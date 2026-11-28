@@ -332,8 +332,10 @@ def history(profile, params, before=None):
             (*key, before, before, admission_preview, row["latest_in"]),
         )
         rows = cur.fetchall()
-        from tenant_operator_widget import confirmed_authors
-        crm_authors = confirmed_authors(cur, key[0], row["revision"], [str(m["mid"]) for m in rows])
+        from tenant_operator_widget import confirmed_replies
+        crm_replies = confirmed_replies(cur, key[0], row["revision"], [str(m["mid"]) for m in rows], actor)
+        crm_authors = {reply["message_id"]: reply["name"] for reply in crm_replies if reply["name"]}
+        own_replies = {reply["message_id"]: reply["own_request_id"] for reply in crm_replies if reply["own_request_id"]}
         cur.execute(
             """SELECT id,author_name,note,created_at FROM saas_dialog_internal_comments WHERE
             tenant_id=%s AND provider=%s AND channel_id=%s AND conversation_id=%s AND lead_id=%s
@@ -361,6 +363,8 @@ def history(profile, params, before=None):
     messages = [
         {
             "id": str(m["mid"]),
+            **({"send_request_id": own_replies[str(m["mid"])]}
+               if m["sender"] == "operator" and str(m["mid"]) in own_replies else {}),
             "body": m["body"],
             "widget_attachment": m["attachment"],
             "direction": directions[m["sender"]],

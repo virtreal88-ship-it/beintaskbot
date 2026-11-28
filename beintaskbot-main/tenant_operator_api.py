@@ -69,25 +69,29 @@ class DialogListObserver:
         self._thread = None
         self._lock = threading.Lock()
 
-    def submit(self, tenant, failed, logger):
+    def submit(self, tenant, failed, logger, signal='dialog_list'):
         with self._lock:
             if self._thread is None or not self._thread.is_alive():
                 self._thread = threading.Thread(target=self._run, daemon=True)
                 self._thread.start()
         try:
-            self._queue.put_nowait((str(tenant), bool(failed), logger))
+            self._queue.put_nowait((str(tenant), bool(failed), logger, signal))
         except queue.Full:
             logger.warning('CRM dialog list alert checkpoint queue full')
 
     def _run(self):
         while True:
-            tenant, failed, logger = self._queue.get()
+            tenant, failed, logger, signal = self._queue.get()
             try:
                 if self._record is not None:
-                    self._record(tenant, failed)
-                else:
+                    if signal == 'dialog_list': self._record(tenant, failed)
+                    else: self._record(tenant, signal, failed)
+                elif signal == 'dialog_list':
                     from tenant_owner_operational_alerts import observe_dialog_list
                     observe_dialog_list(tenant, failed=failed)
+                else:
+                    from tenant_owner_operational_alerts import observe_dialog_operation
+                    observe_dialog_operation(tenant, signal, failed=failed)
             except Exception:
                 logger.warning('CRM dialog list alert checkpoint unavailable')
             finally:
@@ -102,6 +106,8 @@ def handler(member_from_request,origin,logger,resource, *, group_work_updates=No
         headers={'Cache-Control':'no-store'}
         scope_verified=False
         dialog_list_attempt=False
+        dialog_history_attempt=False
+        dialog_operation_attempt=None
         revision_read=resource=='history' and request.query.get('group_work_revision')=='1'
         timing=ReadTiming(1 if resource=='dialogs' else 2,logger) if request.method=='GET' and resource in {'dialogs','history'} and not revision_read else None
         try:
@@ -273,6 +279,7 @@ def handler(member_from_request,origin,logger,resource, *, group_work_updates=No
                     if colleague is not None:
                         options['observed_operator_id']=colleague
                     read=partial(history,**options) if options else history
+                    dialog_history_attempt=True
                     result=await timing.run(read,profile,query.get('provider',''),query.get('lead_id'),query.get('channel_id',''),query.get('conversation_id',''),
                         None if case_only else query.get('before'),None if case_only else query.get('anchor'))
                     dialog=result.get('dialog') or {}
@@ -339,16 +346,26 @@ def handler(member_from_request,origin,logger,resource, *, group_work_updates=No
                     from tenant_dialog_quick_replies import quick_replies
                     result=await asyncio.to_thread(quick_replies,profile,payload)
                     return web.json_response({'success':True,'result':result},headers=headers)
+                if resource=='dialogs_lifecycle' and payload.get('action') in {'accept','start','close'}:
+                    dialog_operation_attempt='dialog_'+payload['action']
                 result=await asyncio.to_thread(presence_set_status if resource=='presence' else dialog_view_preferences if resource=='view_preferences' else company_panel_preferences if resource=='company_panel_preferences' else dialog_lifecycle if resource=='dialogs_lifecycle' else dialog_sources if resource=='sources' else mark_read if resource=='dialogs_read' else mark_all_read if resource=='dialogs_read_all' else run_copilot if resource=='copilot' else assignment_bulk_apply if resource=='agent_assignment_bulk' else grant_continuation if resource=='legacy_continuation' else recover_legacy if resource=='legacy_recovery' else register_employee if resource=='group_staff' else configure_group if resource=='group_coordination' else assign_agent if resource=='agent_assignment' else save_display_name,profile,payload)
                 if group_work_updates and resource=='dialogs_lifecycle' and result.get('group_changed'):
                     group_work_updates.publish(profile,payload.get('conversation_id'))
             response=web.json_response({'success':True,'result':result},headers=headers)
             if dialog_list_attempt:
                 _dialog_list_observer.submit(profile['tenant_id'], False, logger)
+            if dialog_history_attempt:
+                _dialog_list_observer.submit(profile['tenant_id'], False, logger, 'dialog_history')
+            if dialog_operation_attempt:
+                _dialog_list_observer.submit(profile['tenant_id'], False, logger, dialog_operation_attempt)
             return response
         except CapacityUnavailable:
             if dialog_list_attempt:
                 _dialog_list_observer.submit(profile['tenant_id'], True, logger)
+            if dialog_history_attempt:
+                _dialog_list_observer.submit(profile['tenant_id'], True, logger, 'dialog_history')
+            if dialog_operation_attempt:
+                _dialog_list_observer.submit(profile['tenant_id'], True, logger, dialog_operation_attempt)
             return web.json_response({'success':False,'error':'Диалоги временно недоступны.'}, status=503, headers=headers)
         except TenantLinearError as error:
             if dialog_list_attempt:
@@ -358,6 +375,14 @@ def handler(member_from_request,origin,logger,resource, *, group_work_updates=No
                         _dialog_list_observer.submit(profile['tenant_id'], True, logger)
                 except Exception:
                     logger.warning('CRM dialog list alert checkpoint unavailable')
+            if dialog_history_attempt or dialog_operation_attempt:
+                try:
+                    from tenant_owner_operational_alerts import dialog_operation_failure
+                    if dialog_operation_failure(error):
+                        signal = dialog_operation_attempt or 'dialog_history'
+                        _dialog_list_observer.submit(profile['tenant_id'], True, logger, signal)
+                except Exception:
+                    logger.warning('CRM dialog operation alert checkpoint unavailable')
             return web.json_response({'success':False,'error':str(error),
                 **({'keep_request':error.keep_request} if resource=='copilot' and type(getattr(error,'keep_request',None)) is bool else {}),
                 **({'scope_verified':True} if scope_verified and error.status==409 else {})},status=error.status,headers=headers)
@@ -371,6 +396,14 @@ def handler(member_from_request,origin,logger,resource, *, group_work_updates=No
                         _dialog_list_observer.submit(profile['tenant_id'], True, logger)
                 except Exception:
                     logger.warning('CRM dialog list alert checkpoint unavailable')
+            if dialog_history_attempt or dialog_operation_attempt:
+                try:
+                    from tenant_owner_operational_alerts import dialog_operation_failure
+                    if dialog_operation_failure(error):
+                        signal = dialog_operation_attempt or 'dialog_history'
+                        _dialog_list_observer.submit(profile['tenant_id'], True, logger, signal)
+                except Exception:
+                    logger.warning('CRM dialog operation alert checkpoint unavailable')
             logger.exception('Operator dialog read failed')
             return web.json_response({'success':False,'error':'Диалоги временно недоступны.'},status=503,headers=headers)
         finally:

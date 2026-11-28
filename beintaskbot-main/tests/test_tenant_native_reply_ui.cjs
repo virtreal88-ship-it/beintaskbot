@@ -21,7 +21,10 @@ const read=p=>fs.readFileSync(p,'utf8'),tick=()=>new Promise(resolve=>setTimeout
  w.eval(read('docs/tenant-operator-i18n.js'));w.eval(read('docs/tenant-chat-send.js'));w.eval(read('docs/tenant-operator-dialogs.js'));await tick();await tick();await w.tenantOperator.openDialog(route);await tick();
  const replyButtons=[...d.querySelectorAll('[data-reply-message]')];assert.equal(replyButtons.length,3);assert(replyButtons.every(b=>b.getAttribute('aria-label')&&b.querySelector('[aria-hidden]')));replyButtons[1].click();assert(d.getElementById('operatorReplyQuote').hidden);assert(d.getElementById('operatorChatError').textContent);assert.equal(calls.filter(x=>x.url.endsWith('/chat/send')).length,0);
  d.querySelector('[data-reply-message]').click();assert.equal(d.getElementById('operatorReplyQuote').hidden,false);assert(d.getElementById('operatorReplyQuote').textContent.includes('Please help'));
- d.getElementById('operatorReplyQuote').querySelector('button').click();assert(d.getElementById('operatorReplyQuote').hidden);d.querySelector('[data-reply-message]').click();d.getElementById('chatText').value='Answer';d.getElementById('sendChat').click();d.getElementById('sendChat').click();await tick();await tick();
+ d.getElementById('operatorReplyQuote').querySelector('button').click();assert(d.getElementById('operatorReplyQuote').hidden);d.querySelector('[data-reply-message]').click();d.getElementById('chatText').value='Answer';d.getElementById('sendChat').click();
+ assert.equal(d.getElementById('chatText').value,'','the quoted reply immediately leaves the composer');
+ assert.match(d.querySelector('#chatRows [data-pending-text-send]').textContent,/Answer/);
+ d.getElementById('sendChat').click();await tick();await tick();
  let sent=calls.filter(x=>x.url.endsWith('/chat/send'));
  assert.equal(sent.length,1);
  const pendingQuote=d.getElementById('operatorReplyQuote');

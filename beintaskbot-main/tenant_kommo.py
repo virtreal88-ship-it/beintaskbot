@@ -11,6 +11,17 @@ from datetime import datetime, timedelta, timezone
 from urllib.parse import urlparse
 
 import requests
+
+
+def _observe_auth(tenant_id: str, failed: bool) -> None:
+    # Best effort and non-blocking: the original Kommo result is never changed.
+    try:
+        from tenant_owner_integration_auth import submit
+        submit(tenant_id, 'kommo', failed=failed)
+    except Exception:
+        return
+
+
 _rate_lock = threading.Lock()
 _next_request: dict[str, float] = {}
 
@@ -165,6 +176,10 @@ class TenantKommo:
             response=requests.request(method, f"https://{binding.account_id}/api/v4/{path}", **query,
                 json=json_body, headers={'Authorization':f"Bearer {credentials['access_token']}",
                                          'Accept':'application/json'}, timeout=20, allow_redirects=False)
+            if response.status_code == 401:
+                _observe_auth(binding.tenant_id, True)
+            elif 200 <= response.status_code < 300:
+                _observe_auth(binding.tenant_id, False)
             # A redirect is not the authorized exact record, and 307/308 would
             # replay a PATCH automatically. Never follow or accept one here.
             if response.status_code < 200 or response.status_code >= 300:
@@ -174,7 +189,9 @@ class TenantKommo:
                 logging.getLogger(__name__).warning(
                     'Kommo bound request rejected: status=%s category=%s',
                     response.status_code, category)
-                raise self.context.platform_error('Scalar CRM request was not accepted.')
+                error = self.context.platform_error('Scalar CRM request was not accepted.')
+                error.provider_status = response.status_code
+                raise error
             payload=response.json() if response.content else {}
             if not isinstance(payload,dict):
                 raise self.context.platform_error('Scalar CRM response is invalid.')
@@ -193,6 +210,8 @@ class TenantKommo:
             )
             if response.status_code != 200:
                 self.context.logger.warning("Kommo OAuth refresh failed: status=%s", response.status_code)
+                if response.status_code == 401:
+                    _observe_auth(tenant_id, True)
                 raise self.context.platform_error("Kommo bağlantısının vaxtı bitib. Yenidən qoşulun.")
             payload = response.json()
             if not isinstance(payload, dict):
@@ -220,6 +239,12 @@ class TenantKommo:
             if response.status_code == 401 and credentials.get("auth_mode") != "manual":
                 credentials = refresh(credentials)
                 response = send(credentials)
+            # Only the final result counts: a first 401 followed by a successful
+            # token refresh and retry is a recovery/valid connection, not failure.
+            if response.status_code == 401:
+                _observe_auth(tenant_id, True)
+            elif 200 <= response.status_code < 300:
+                _observe_auth(tenant_id, False)
             # The chat send endpoint is accepted only on HTTP 202. A generic
             # successful JSON response must never be recorded as a delivered AI reply.
             if message_send and response.status_code != 202:

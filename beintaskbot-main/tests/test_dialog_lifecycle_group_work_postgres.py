@@ -322,6 +322,8 @@ def test_operators_can_share_an_authorized_whatsapp_source(collaboration, monkey
     assert row(database,55)['operator_id']==33
     own=history(55)['dialog']
     assert own['can_send'] and own['lifecycle']['group_work']['role']=='participant'
+    assert [(entry['name'],entry['number']) for entry in own['group_active_operator_details']]==[
+        ('Operator 55','+994500000111'),('Operator A','+994500000111')]
     assert card(55)['lifecycle']['group_work']['role']=='participant'
     for actor in (33,55):
         item,author,route=prepare(actor)
@@ -338,6 +340,7 @@ def test_operators_can_share_an_authorized_whatsapp_source(collaboration, monkey
     for channel,lead,_ in (SOURCES[33],SOURCES[44]):
         owner=dialogs.history(profile(11),'connect',lead,channel,GROUP,owner_overview=True)['dialog']
         assert owner['group_active_operators']==['Operator 55','Operator B']
+    assert history(33)['dialog']['group_active_operators']==['Operator 55']
     assert row(database,55)['operator_id']==55 and row(database,55)['state']=='accepted'
     assert history(55)['dialog']['lifecycle']['group_work']['role']=='leader'
     assert history(44)['dialog']['can_send']
@@ -363,8 +366,14 @@ def test_operators_can_share_an_authorized_whatsapp_source(collaboration, monkey
     assert card(33,lifecycle='completed')['lifecycle']['can_start']
     assert not database.execute("""SELECT 1 FROM saas_dialog_group_participants
       WHERE episode_id=%s AND left_at IS NULL""",(episode,))
-    archive=history(33)['dialog']['lifecycle']
-    reopened=action(33,'start',archive['revision'])
+    archived=history(33)['dialog']
+    assert archived['archive_read_only']
+    assert archived['lifecycle']['can_start'] and 'group_work' not in archived['lifecycle']
+    assert group_work.read_revision(profile(33),CA,GROUP,1001)['revision']==archived['group_work_revision']
+    with pytest.raises(TenantLinearError) as denied:
+        group_work.read_revision(profile(33),CB,GROUP,1002)
+    assert denied.value.status in (403,404)
+    reopened=action(33,'start',archived['lifecycle']['revision'])
     assert reopened['lifecycle']['id']!=episode
     assert reopened['controls']['can_send']
 
@@ -373,6 +382,14 @@ def test_owner_can_complete_and_return_from_owner_overview(collaboration,monkeyp
     connection,_,_=collaboration
     monkeypatch.setitem(SOURCES,11,SOURCES[33])
     episode=action(11,'accept')['lifecycle']['id']
+    alternate=dialogs.history(profile(11),'connect',SOURCES[44][1],CB,GROUP,owner_overview=True)['dialog']
+    assert not alternate['can_send']
+    preferred=alternate['group_reply_source']
+    assert preferred['channel_id']==CA and preferred['lead_id']==SOURCES[11][1]
+    assert card(11,owner_overview=True)['group_reply_source']==preferred
+    own=dialogs.history(profile(11),preferred['provider'],preferred['lead_id'],preferred['channel_id'],
+        preferred['conversation_id'],owner_overview=True)['dialog']
+    assert own['can_send'] and own['lifecycle']['can_close']
     action(33,'join_group',row(connection,33)['revision'],expected_group_episode_id=episode)
     action(11,'leave_group',row(connection,11)['revision'],expected_group_episode_id=episode)
 
@@ -380,6 +397,7 @@ def test_owner_can_complete_and_return_from_owner_overview(collaboration,monkeyp
     assert completed['lifecycle']['state']=='closed'
     assert completed['lifecycle']['group_work']['left']
     assert completed['lifecycle']['group_work']['can_join']
+    assert 'group_reply_source' not in completed
     assert not completed['can_send']
     assert card(11,lifecycle='completed',owner_overview=True)['lifecycle']['state']=='closed'
     assert history(33)['dialog']['can_send']
@@ -390,11 +408,74 @@ def test_owner_can_complete_and_return_from_owner_overview(collaboration,monkeyp
     assert joined['can_send']
 
 
+def test_owner_can_switch_reply_source_without_leaving_group(collaboration,monkeypatch):
+    database,membership,delivered=collaboration
+    monkeypatch.setitem(SOURCES,11,SOURCES[33])
+    episode=action(11,'accept')['lifecycle']['id']
+    action(44,'join_group',expected_group_episode_id=episode)
+    channel,lead,account=SOURCES[44]
+    sources=history(11,owner_overview=True)['dialog']['lifecycle']['group_work']['reply_sources']
+    assert {source['channel_id'] for source in sources}=={CA,CB}
+    assert {source['number'] for source in sources}=={'+994500000111','+994500000112'}
+    assert 'reply_sources' not in history(44)['dialog']['lifecycle']['group_work']
+    with pytest.raises(TenantLinearError,match='Недостаточно прав'):
+        action(44,'switch_group_source',row(database,44)['revision'],
+               expected_group_episode_id=episode,expected_group_source=CA)
+
+    target=next(source for source in sources if source['channel_id']==channel)
+    command={'channel_id':channel,'lead_id':lead,'expected_group_episode_id':episode,
+             'expected_group_source':CA,'expected_group_number':target['number'],'request_id':str(uuid.uuid4())}
+    membership[account]=False
+    with pytest.raises(TenantLinearError):
+        action(11,'switch_group_source',target['revision'],**command)
+    assert history(11)['dialog']['can_send']
+    assert row(database,11)['state']=='accepted'
+    membership[account]=True
+    with pytest.raises(TenantLinearError,match='Номер источника изменился'):
+        action(11,'switch_group_source',target['revision'],**{**command,'expected_group_number':'+994500000999'})
+    result=action(11,'switch_group_source',target['revision'],**command)
+    assert action(11,'switch_group_source',target['revision'],**command)==result
+    assert result['lifecycle']['id']==episode and result['group_changed']
+    assert row(database,11)['state']=='closed'
+    assert history(44)['dialog']['can_send']
+    with pytest.raises(TenantLinearError):
+        prepare(11)
+
+    monkeypatch.setitem(SOURCES,11,SOURCES[44])
+    view=history(11,owner_overview=True)['dialog']
+    assert view['lifecycle']['group_work']['role']=='leader' and view['can_send']
+    item,_,route=prepare(11)
+    sent=dispatch(item,route)
+    sends.finish(item,'accepted',sent['message_id'])
+    assert delivered[-1][:2]==(CB,account)
+    assert database.execute('''SELECT channel_id::text FROM saas_dialog_group_participants
+      WHERE tenant_id=%s AND episode_id=%s AND actor_id=11 AND left_at IS NULL''',(A,episode))==[{'channel_id':CB}]
+
+    original=next(source for source in view['lifecycle']['group_work']['reply_sources'] if source['channel_id']==CA)
+    action(11,'switch_group_source',original['revision'],channel_id=CA,lead_id=original['lead_id'],
+           expected_group_episode_id=episode,expected_group_source=CB,expected_group_number=original['number'])
+    assert history(44)['dialog']['can_send']
+    assert row(database,44)['operator_id']==44
+    assert database.execute('''SELECT group_leader_channel_id::text FROM saas_dialog_episodes
+      WHERE tenant_id=%s AND id=%s AND closed_at IS NULL''',(A,episode))==[{'group_leader_channel_id':CA}]
+
+
 def test_two_sources_share_episode_and_only_leader_can_transfer_or_close(collaboration):
     database,_,_=collaboration
     episode=join(database)
-    assert dialogs.history(profile(11),'connect',SOURCES[33][1],CA,GROUP)['dialog'][
-        'group_active_operators']==['Operator A','Operator B']
+    overview=dialogs.history(profile(11),'connect',SOURCES[33][1],CA,GROUP)['dialog']
+    assert overview['group_active_operators']==['Operator A','Operator B']
+    assert 'group_reply_source' not in overview
+    assert [(entry['name'],entry['number']) for entry in overview['group_active_operator_details']]==[
+        ('Operator A','+994500000111'),('Operator B','+994500000112')]
+    for actor,name in ((33,'Operator A'),(44,'Operator B')):
+        view=history(actor)['dialog']
+        assert view['group_active_operators']==[name]
+        assert [entry['name'] for entry in view['group_active_operator_details']]==[name]
+        assert view['group_reply_source']['channel_id']==SOURCES[actor][0]
+        listing=card(actor)
+        assert listing['group_active_operators']==[name]
+        assert listing['group_reply_source']==view['group_reply_source']
     for actor,role in ((33,'leader'),(44,'participant')):
         group=card(actor)['lifecycle']['group_work']
         assert group['id']==episode and group['role']==role
@@ -552,9 +633,10 @@ def test_existing_source_episode_finishes_before_shared_admission(collaboration,
     assert owner_peer['lifecycle']['state']=='waiting'
     assert owner['group_active_operators']==owner_peer['group_active_operators']==['Operator A']
     for search in ('',GROUP):
-        card=next(item for item in dialogs.listing(profile(11),search=search)['dialogs'] if item['conversation_id']==GROUP)
-        assert card['group_active_operators']==['Operator A']
-    assert 'group_active_operators' not in history(44)['dialog']
+        owner_card=next(item for item in dialogs.listing(profile(11),search=search)['dialogs'] if item['conversation_id']==GROUP)
+        assert owner_card['group_active_operators']==['Operator A']
+    assert history(44)['dialog']['group_active_operators']==[]
+    assert card(44)['group_active_operators']==[]
     from tenant_operator_group_status import attach_active_operators
     from tenant_policy import TenantPolicy
     database.execute("""INSERT INTO saas_dialog_source_members(tenant_id,provider,source_id,employee_id,updated_by)

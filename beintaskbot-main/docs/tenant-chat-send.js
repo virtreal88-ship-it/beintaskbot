@@ -36,7 +36,44 @@
     az:{sending:'Göndərilir',unknown:'Vəziyyəti yoxlanılır',accepted:'Göndərilməyə qəbul edildi'},
     en:{sending:'Sending',unknown:'Status unconfirmed',accepted:'Accepted for sending'}
   };
-  function bind({api,identity,leadId,me,isCurrent,reload,provider='kommo',channelId='',draftKey='',onAccepted=()=>{},getQuote=()=>null,onPending=()=>{},onDiscard=()=>{},isQuoteCurrent=()=>true,controls,commandContext,timeline,onError=error=>alert(error.message)}){
+  function paintPreview(timeline,pending,state,emptyText,receipt){
+    if(!timeline?.isConnected)return;
+    let row=[...timeline.querySelectorAll('[data-pending-text-send]')].find(node=>node.dataset.pendingTextSend===pending.request_id);
+    if(!state){
+      if(row){
+        row.remove();
+        if(!timeline.hasChildNodes()&&emptyText)timeline.textContent=emptyText;
+      }
+      return;
+    }
+    const scroll=timeline.scrollHeight-timeline.scrollTop-timeline.clientHeight<28;
+    if(!row){
+      if(emptyText&&timeline.textContent.trim()===emptyText&&!timeline.children.length)timeline.replaceChildren();
+      row=document.createElement('article');row.className='operator-message';
+      row.dataset.direction='outgoing';row.dataset.pendingTextSend=pending.request_id;
+      const body=document.createElement('p');body.className='operator-message-caption';
+      body.textContent=pending.text;
+      const status=document.createElement('footer');status.className='operator-message-meta operator-delivery-note';
+      status.setAttribute('role','status');row.append(body,status);timeline.append(row);
+    }
+    if(receipt){
+      row.dataset.pendingMessageId=receipt.id;
+      row.dataset.pendingMessageKey=receipt.key;
+    }
+    row.lastElementChild.textContent=previewCopy[language()][state];
+    if(scroll)timeline.scrollTop=timeline.scrollHeight;
+  }
+  function reconcilePreview(timeline,messages){
+    for(const row of timeline?.querySelectorAll('[data-pending-message-id]')||[]){
+      if(messages.some(message=>message.direction==='outgoing'&&
+        String(message[row.dataset.pendingMessageKey]||'')===row.dataset.pendingMessageId))row.remove();
+    }
+  }
+  function replaceInput(input,value,draftRestored=false){
+    input.value=value;
+    input.dispatchEvent(new CustomEvent('input',{bubbles:true,detail:{draftRestored}}));
+  }
+  function bind({api,identity,leadId,me,isCurrent,reload,provider='kommo',channelId='',draftKey='',onAccepted=()=>{},getQuote=()=>null,onPending=()=>{},onDiscard=()=>{},isQuoteCurrent=()=>true,controls,commandContext,timeline,emptyText,onError=error=>alert(error.message)}){
     activeReceiptDiagnostics=()=>{};
     activePrimaryObserver?.disconnect();activePrimaryObserver=null;
     const {button,input,primary}=controls||{button:document.getElementById('sendChat'),input:document.getElementById('chatText'),primary:document.getElementById('tcComposerPrimary')};
@@ -56,26 +93,23 @@
     const key='tenant-chat-send:'+identity+':'+leadId;
     const scope=JSON.stringify([key,provider,String(channelId),draftKey]);
     const sendKey=pending=>scope+':'+pending.request_id;
-    function preview(pending,state){
-      if(!timeline?.isConnected||provider!=='connect'||!isCurrent())return;
-      let row=timeline.querySelector('[data-pending-text-send]');
-      if(!state){
-        if(row?.dataset.pendingTextSend===pending.request_id)row.remove();
-        return;
-      }
-      const scroll=timeline.scrollHeight-timeline.scrollTop-timeline.clientHeight<28;
-      if(row?.dataset.pendingTextSend!==pending.request_id){
-        row?.remove();
-        row=document.createElement('article');row.className='operator-message';
-        row.dataset.direction='outgoing';row.dataset.pendingTextSend=pending.request_id;
-        const body=document.createElement('p');body.className='operator-message-caption';
-        body.textContent=pending.text;
-        const status=document.createElement('footer');status.className='operator-message-meta operator-delivery-note';
-        status.setAttribute('role','status');row.append(body,status);timeline.append(row);
-      }
-      row.lastElementChild.textContent=previewCopy[language()][state];
-      if(scroll)timeline.scrollTop=timeline.scrollHeight;
+    const restoredKey=draftKey&&draftKey+':restored-quote-request';
+    let restoredQuoteRequest;
+    try{restoredQuoteRequest=restoredKey&&sessionStorage.getItem(restoredKey);}catch{}
+    function markRestoredQuote(requestId){
+      restoredQuoteRequest=requestId;
+      if(!restoredKey)return;
+      try{
+        if(requestId)sessionStorage.setItem(restoredKey,requestId);
+        else sessionStorage.removeItem(restoredKey);
+      }catch{}
     }
+    input.addEventListener('input',event=>{
+      if(restoredQuoteRequest&&event.detail?.draftRestored!==true)markRestoredQuote(null);
+    });
+    const preview=(pending,state,receipt)=>{
+      if(isCurrent())paintPreview(timeline,pending,state,emptyText,receipt);
+    };
     const updatePreview=(pending,state)=>{
       if(activeSend?.scope===scope&&activeSend.current())activeSend.preview(pending,state);
     };
@@ -142,17 +176,32 @@
     const clearSavedDraft=text=>{
       if(draftKey&&sessionStorage.getItem(draftKey)?.trim()===text)sessionStorage.removeItem(draftKey);
     };
+    function restoreDraft(pending,unconfirmedQuote=false){
+      if(!pending.cleared_draft)return;
+      if(activeSend?.scope===scope&&activeSend.current())activeSend.restore(pending,unconfirmedQuote);
+      else if(draftKey&&sessionStorage.getItem(draftKey)===''){
+        sessionStorage.setItem(draftKey,pending.cleared_draft);
+        if(unconfirmedQuote)markRestoredQuote(pending.request_id);
+      }
+    }
     const binding={
       scope,
       current:()=>input.isConnected&&isCurrent(),
       preview,
+      restore:(pending,unconfirmedQuote)=>{
+        if(input.value===''){
+          if(unconfirmedQuote)markRestoredQuote(pending.request_id);
+          replaceInput(input,pending.cleared_draft,true);
+        }
+      },
       unlock:()=>{button.disabled=false;button.classList.remove('loading');},
       async accepted(pending,sent){
-        if(onAccepted(pending.text)!==true){
+        const restored=restoredQuoteRequest===pending.request_id;
+        if(restored)markRestoredQuote(null);
+        if(onAccepted(pending.text)!==true&&(!pending.cleared_draft||restored)){
           clearSavedDraft(pending.text);
           if(input.value.trim()===pending.text){
-            input.value='';
-            input.dispatchEvent(new Event('input',{bubbles:true}));
+            replaceInput(input,'');
           }
         }
         button.textContent=copy('send','Göndər');
@@ -162,9 +211,14 @@
           const status=controls?.status||document.getElementById('tenantChatSendStatus');
           if(status&&isCurrent()&&input.isConnected)status.textContent='';
         }
-        preview(pending,'accepted');
-        await reload(sent);
-        preview(pending,null);
+        const receipt=provider==='connect'&&sent.message_id?{key:'external_id',id:'connect:'+sent.message_id}:null;
+        preview(pending,'accepted',receipt);
+        try{
+          if(await reload(sent)||!receipt)preview(pending,null);
+        }catch(error){
+          if(!receipt)preview(pending,null);
+          if(isCurrent())onError(error);
+        }
       }
     };
     activeSend=binding;
@@ -183,19 +237,22 @@
       const text=input.value.trim();if(!pending&&!text)return;
       const quote=getQuote();
       if(pending?.quote_message_id&&!isQuoteCurrent(pending)){alert('Əvvəlki mesaj başqa dialoqa aiddir.');return;}
-      if(!pending){pending={...commandContext,lead_id:leadId,text,request_id:crypto.randomUUID(),expected_tenant_id:me.tenant_id,expected_user_id:me.telegram_id,...(quote||{})};try{sessionStorage.setItem(key,JSON.stringify(pending));}catch(e){alert('Göndərmə yaddaşı əlçatan deyil.');return;}}
+      if(!pending){pending={...commandContext,lead_id:leadId,text,request_id:crypto.randomUUID(),expected_tenant_id:me.tenant_id,expected_user_id:me.telegram_id,...(quote||{}),...(timeline?{cleared_draft:input.value}:{})};try{sessionStorage.setItem(key,JSON.stringify(pending));}catch(e){alert('Göndərmə yaddaşı əlçatan deyil.');return;}}
       button.disabled=true;button.classList.add('loading');
       if(!checking){
         activeTextSends.add(sendKey(pending));
         presentPending(pending,true);
+        if(pending.cleared_draft)replaceInput(input,'');
       }
       try{
-        const sent=checking?await checkPending(pending):await api('/api/platform/crm/chat/send',{method:'POST',body:JSON.stringify(pending)});
+        const {cleared_draft,...command}=pending;
+        const sent=checking?await checkPending(pending):await api('/api/platform/crm/chat/send',{method:'POST',body:JSON.stringify(command)});
         activeTextSends.delete(sendKey(pending));
         if(checking&&sent.state==='blocked'&&sent.quote_protocol!==true){
           updatePreview(pending,null);
-          if(forgetPending(pending.request_id)&&isCurrent()){
-            onDiscard();button.textContent=copy('send','Göndər');showAccepted(checkCopy('blocked'));
+          if(forgetPending(pending.request_id)){
+            restoreDraft(pending);
+            if(isCurrent()){onDiscard();button.textContent=copy('send','Göndər');showAccepted(checkCopy('blocked'));}
           }
           return;
         }
@@ -205,22 +262,31 @@
         }
         if(sent.quote_protocol===true)showDiagnostic({...sent,request_id:sent.request_id||pending.request_id});
         if(pending.quote_message_id&&sent.quote_protocol===true&&sent.provider_accepted!==true&&sent.manual_review!==true){
-          if(sent.delivery_state==='failed'&&sent.retry_safe===true&&!sent.provider_message_id){updatePreview(pending,null);if(forgetPending(pending.request_id)&&isCurrent()){onDiscard();button.textContent=copy('send','Göndər');}}
-          else if(isCurrent()){presentPending(pending);button.textContent=copy('checkSend','Vəziyyəti yoxla');}
+          if(sent.delivery_state==='failed'&&sent.retry_safe===true&&!sent.provider_message_id){updatePreview(pending,null);if(forgetPending(pending.request_id)){restoreDraft(pending);if(isCurrent()){onDiscard();button.textContent=copy('send','Göndər');}}}
+          else {
+            restoreDraft(pending,true);
+            if(isCurrent()){presentPending(pending);button.textContent=copy('checkSend','Vəziyyəti yoxla');}
+          }
           if(isCurrent()){alert(diagnostic(sent));await reload();}return;
         }
         if(!forgetPending(pending.request_id))return;
         // A refresh can replace the composer while this request is in flight.
         // Settle the visible draft only for the same employee and physical dialog.
         if(activeSend?.scope===scope&&activeSend.current())await activeSend.accepted(pending,sent);
-        else clearSavedDraft(pending.text);
+        else if(!pending.cleared_draft||restoredKey&&sessionStorage.getItem(restoredKey)===pending.request_id){
+          if(pending.cleared_draft)markRestoredQuote(null);
+          clearSavedDraft(pending.text);
+        }
       }catch(e){
         activeTextSends.delete(sendKey(pending));
         const discard=!checking&&e.keepRequest===false&&(!pending?.quote_message_id||e.deliveryPhase==='not_sent');
-        if(discard){updatePreview(pending,null);if(forgetPending(pending.request_id)&&isCurrent())onDiscard();}
+        if(discard){updatePreview(pending,null);if(forgetPending(pending.request_id)){restoreDraft(pending);if(isCurrent())onDiscard();}}
         else{
           updatePreview(pending,'unknown');
-          if(isCurrent()&&pending.quote_message_id)presentPending(pending);
+          if(pending.quote_message_id){
+            restoreDraft(pending,true);
+            if(isCurrent())presentPending(pending);
+          }
         }
         if(isCurrent()){
           button.textContent=discard?copy('send','Göndər'):copy('checkSend','Vəziyyəti yoxla');
@@ -275,5 +341,5 @@
       finally{busy=false;button.disabled=false;choose.disabled=false;send.disabled=false;input.disabled=false;}
     };
   }
-  window.tenantChatSend={bind,groupSendCopy,renderDiagnostics:container=>activeReceiptDiagnostics(container),clearDiagnostics:()=>{activeReceiptDiagnostics=()=>{};}};
+  window.tenantChatSend={bind,groupSendCopy,paintPreview,reconcilePreview,renderDiagnostics:container=>activeReceiptDiagnostics(container),clearDiagnostics:()=>{activeReceiptDiagnostics=()=>{};}};
 })();

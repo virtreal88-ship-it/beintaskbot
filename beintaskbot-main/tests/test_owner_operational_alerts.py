@@ -53,7 +53,7 @@ class SignalTests(unittest.TestCase):
         select = [stmt for stmt in cur.statements if ' LIMIT ' in stmt[0]]
         self.assertEqual([stmt[1] for stmt in select],[('tenant',21),('tenant',17)])
         self.assertTrue(all('count(*)' in stmt[0] and 'tenant_id=%s::uuid' in stmt[0] for stmt in select))
-        for item in (signal for signal in alerts.SIGNS if signal != 'dialog_list'):
+        for item in (signal for signal in alerts.SIGNS if signal not in {'dialog_list','hot_order_reward'}):
             rendered = alerts._message(item, {'kind':'down','count':21,'recipient_id':123456789})
             self.assertIn('20+',rendered)
             self.assertNotIn('123456789',rendered)
@@ -121,6 +121,75 @@ class PostgresSamples(unittest.TestCase):
             self.assertEqual(alerts._count(cur,str(tenant),'send'),1)
             self.assertEqual(alerts._count(cur,str(tenant),'queue'),2)
             self.assertEqual(alerts._count(cur,str(tenant),'sync'),1)
+
+
+    def test_order_reward_mismatch_counts_only_proven_in_tenant_invariant_breaks(self):
+        import os
+        from uuid import uuid4
+        dsn = os.environ.get('TEST_POSTGRES_DSN')
+        if not dsn:
+            self.skipTest('Disposable Postgres fixture only')
+        import psycopg
+        from psycopg.rows import dict_row
+        tenant, other = uuid4(), uuid4()
+        missing, valid, submitted, cancelled, zero, foreign, wrong = [uuid4() for _ in range(7)]
+        valid_entry, wrong_entry = uuid4(), uuid4()
+        with psycopg.connect(dsn, row_factory=dict_row) as conn, conn.cursor() as cur:
+            cur.execute("""CREATE TEMP TABLE saas_hot_orders(
+                tenant_id UUID, id UUID, status TEXT, reward_minor BIGINT,
+                reward_entry_id UUID, claimed_by BIGINT
+            ) ON COMMIT DROP""")
+            cur.execute("""CREATE TEMP TABLE saas_finance_entries(
+                tenant_id UUID, id UUID, hot_order_id UUID, kind TEXT,
+                member_id BIGINT, amount_minor BIGINT
+            ) ON COMMIT DROP""")
+            cur.execute("""INSERT INTO saas_hot_orders VALUES
+                (%s,%s,'completed',2500,NULL,22),
+                (%s,%s,'completed',2500,%s,22),
+                (%s,%s,'submitted',2500,NULL,22),
+                (%s,%s,'cancelled',2500,NULL,22),
+                (%s,%s,'completed',0,NULL,22),
+                (%s,%s,'completed',2500,NULL,22),
+                (%s,%s,'completed',2500,%s,22)""",
+                (tenant,missing,tenant,valid,valid_entry,tenant,submitted,tenant,cancelled,
+                 tenant,zero,other,foreign,tenant,wrong,wrong_entry))
+            cur.execute("""INSERT INTO saas_finance_entries VALUES
+                (%s,%s,%s,'credit',22,2500),
+                (%s,%s,%s,'credit',22,2499)""",
+                (tenant,valid_entry,valid,tenant,wrong_entry,wrong))
+            self.assertEqual(alerts._count(cur,str(tenant),'hot_order_reward'),2)
+            # A second tenant's missing credit, routine non-final/cancelled work,
+            # zero reward and a correctly linked credit do not count.
+            cur.execute("UPDATE saas_finance_entries SET amount_minor=2500 WHERE id=%s",(wrong_entry,))
+            self.assertEqual(alerts._count(cur,str(tenant),'hot_order_reward'),1)
+            missing_entry=uuid4()
+            cur.execute("INSERT INTO saas_finance_entries VALUES (%s,%s,%s,'credit',22,2500)",
+                        (tenant,missing_entry,missing))
+            cur.execute("UPDATE saas_hot_orders SET reward_entry_id=%s WHERE tenant_id=%s AND id=%s",
+                        (missing_entry,tenant,missing))
+            self.assertEqual(alerts._count(cur,str(tenant),'hot_order_reward'),0)
+
+    def test_order_reward_notice_deduplicates_and_recovers_after_confirmed_match(self):
+        state, item = alerts.transition({}, 21, 0, 123, lambda:'reward-incident')
+        self.assertIsNone(item)
+        state, down = alerts.transition(state, 21, 60, 123, lambda:'reward-incident')
+        self.assertEqual(down['kind'],'down')
+        self.assertIsNone(alerts.transition(state, 21, 120, 123)[1])
+        state['acknowledged']=True
+        state, item = alerts.transition(state, 0, 180, 123)
+        self.assertIsNone(item)
+        state, up = alerts.transition(state, 0, 240, 123)
+        self.assertEqual(up['kind'],'up')
+        self.assertEqual(up['incident'],down['incident'])
+        self.assertIsNone(alerts.transition(state, 0, 300, 123)[1])
+        message = alerts._message('hot_order_reward',down)
+        self.assertIn('завершённым заказам',message)
+        self.assertIn('Время Баку:',message)
+        self.assertIn('Область: рабочее пространство CRM',message)
+        self.assertIn('https://crm.pro.az/app',message)
+        self.assertNotIn('20+',message)
+        self.assertNotIn('2500',message)
+        self.assertNotIn('123',message)
 
 
     def test_checkpoint_claim_ack_and_recovery_use_private_storage(self):
@@ -402,6 +471,188 @@ class DialogListHandlerTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn('список «Диалоги»',notices[0])
         self.assertIn('Время Баку:',notices[0])
         confirm.assert_called_once()
+
+
+
+class DialogOperationSignalTests(unittest.TestCase):
+    def test_only_confirmed_unexpected_server_errors_qualify(self):
+        from tenant_linear_policy import TenantLinearError
+        for error in (
+            TenantLinearError('denied',403), TenantLinearError('missing',404),
+            TenantLinearError('conflict',409), TenantLinearError('invalid',422),
+            SimpleNamespace(status=404), ValueError('bad input'),
+            TimeoutError('request cancelled'), ConnectionResetError('client disconnected')
+        ):
+            with self.subTest(error=type(error).__name__):
+                self.assertFalse(alerts.dialog_operation_failure(error))
+        self.assertTrue(alerts.dialog_operation_failure(RuntimeError('private payload')))
+        self.assertTrue(alerts.dialog_operation_failure(SimpleNamespace(status=503)))
+        self.assertFalse(alerts.dialog_operation_failure(SimpleNamespace(status=429)))
+
+    def test_deduplication_and_recovery_are_per_operation(self):
+        accept, item = alerts.dialog_operation_transition({}, True, 0, 123, 'dialog_accept', lambda:'accept-id')
+        self.assertIsNone(item)
+        accept, item = alerts.dialog_operation_transition(accept, True, 60, 123, 'dialog_accept', lambda:'accept-id')
+        self.assertEqual(item['incident'], 'accept-id')
+        self.assertEqual(item['kind'], 'down')
+        accept, item = alerts.dialog_operation_transition(accept, True, 120, 123, 'dialog_accept')
+        self.assertIsNone(item)
+
+        history, item = alerts.dialog_operation_transition({}, False, 120, 123, 'dialog_history')
+        self.assertIsNone(item)
+        history, item = alerts.dialog_operation_transition(history, False, 180, 123, 'dialog_history')
+        self.assertIsNone(item)
+        self.assertIn('incident', accept)
+        self.assertIsNone(alerts.dialog_operation_transition({}, True, 0, 123, 'dialog_unknown')[1])
+
+        accept['acknowledged'] = True
+        accept, item = alerts.dialog_operation_transition(accept, False, 180, 123, 'dialog_accept')
+        self.assertIsNone(item)
+        accept, item = alerts.dialog_operation_transition(accept, False, 240, 123, 'dialog_accept')
+        self.assertEqual(item['kind'], 'up')
+        self.assertEqual(item['incident'], 'accept-id')
+        self.assertNotIn('incident', accept)
+
+    def test_operation_notice_has_function_workspace_time_and_approved_link_only(self):
+        for signal in alerts.DIALOG_OPERATION_LABELS:
+            text = alerts._message(signal, {'kind':'down'})
+            self.assertRegex(text, r'Время Баку: \d{4}-\d{2}-\d{2} \d{2}:\d{2}')
+            self.assertIn('Область: рабочее пространство CRM', text)
+            self.assertIn('https://crm.pro.az/app', text)
+            self.assertNotIn('private payload', text)
+            self.assertNotIn('123456789', text)
+
+    def test_checkpoint_rejects_other_tenants_and_scopes_sql(self):
+        from contextlib import nullcontext
+        import sys
+        statements = []
+        class Cursor:
+            def __enter__(self): return self
+            def __exit__(self, *args): return False
+            def execute(self, sql, params=()): statements.append((sql,params))
+            def fetchone(self): return {'value': {}}
+        class Connection:
+            def cursor(self): return Cursor()
+        access=SimpleNamespace(configured_workspace_id=lambda:'tenant-a')
+        owner=SimpleNamespace(_owner=lambda cur, tenant:123)
+        with patch.dict(sys.modules,{
+            'tenant_beinsystems_operator_access':access,
+            'tenant_connect_health':owner,
+        }), patch.object(alerts,'_db',return_value=nullcontext(Connection())) as db:
+            alerts.observe_dialog_operation('tenant-b','dialog_history',failed=True,now=0)
+            db.assert_not_called()
+            alerts.observe_dialog_operation('tenant-a','dialog_history',failed=True,now=0)
+        scoped=[params for sql,params in statements if 'tenant_id=%s::uuid' in sql]
+        self.assertTrue(scoped)
+        self.assertTrue(all('tenant-a' in params for params in scoped))
+        self.assertTrue(all('dialog_history' in params for sql,params in statements if 'signal=%s' in sql or 'VALUES(%s::uuid,%s)' in sql))
+
+    def test_schema_migration_allows_only_named_dialog_operations(self):
+        from tenant_platform_schema_operations import migrate_operations_schema
+        class Capture:
+            def __init__(self): self.sql=[]
+            def execute(self,sql,*args): self.sql.append(sql)
+        capture=Capture()
+        migrate_operations_schema(capture)
+        checks=[sql for sql in capture.sql if 'saas_owner_operational_alert_checkpoints_signal_check' in sql]
+        self.assertTrue(checks)
+        joined=' '.join(checks)
+        for signal in alerts.DIALOG_OPERATION_LABELS:
+            self.assertIn(signal,joined)
+        self.assertIn('%dialog_close%',joined)
+
+
+class DialogOperationHandlerTests(unittest.IsolatedAsyncioTestCase):
+    async def test_history_and_accept_failures_reach_notice_through_authorized_handlers(self):
+        import sys
+        import logging
+        import tenant_operator_api as api
+        import tenant_chat_history_api as chat_history_api
+        from aiohttp import web
+        from aiohttp.test_utils import TestClient, TestServer
+        profile={'tenant_id':'tenant-a','telegram_id':123,'role':'operator','active':True}
+        states={}
+        times={'dialog_history':iter([0,60,120,180]),'dialog_accept':iter([0,60])}
+        def checkpoint(tenant,signal,failed):
+            self.assertEqual(tenant,'tenant-a')
+            state,item=alerts.dialog_operation_transition(states.get(signal,{}),failed,
+                next(times[signal]),123,signal,lambda:signal+'-incident')
+            if item: state['pending']=dict(item)
+            states[signal]=state
+        observer=api.DialogListObserver(capacity=8,record=checkpoint)
+        class Timing:
+            def __init__(self,*args): pass
+            async def authenticate(self,member,request): return profile
+            async def run(self,func,*args): return func(*args)
+            def finish(self): pass
+        class Pool:
+            async def run(self,func,*args):
+                result=func(*args)
+                return await result if hasattr(result,'__await__') else result
+        class HistoryIO:
+            async def run(self,func,*args): return func(*args)
+        app=web.Application()
+        app.router.add_get('/api/platform/operator/history',
+            api.handler(lambda request:profile,'https://crm.test',logging.getLogger(__name__),'history'))
+        app.router.add_get('/api/platform/crm/chat/history',
+            chat_history_api.handler(lambda request:profile,logging.getLogger(__name__)))
+        app.router.add_post('/api/platform/operator/dialogs_lifecycle',
+            api.handler(lambda request:profile,'https://crm.test',logging.getLogger(__name__),'dialogs_lifecycle'))
+        notices=[]
+        async def transport_attempt(item,destination,bot,*,text,parts):
+            notices.append(text(item))
+            return SimpleNamespace(status='delivered',message_id=7)
+        def claim(tenant,signal):
+            state=states.get(signal,{})
+            return state.pop('pending',None)
+        with patch.object(api,'ReadTiming',Timing), patch.object(api,'session_io',Pool()), \
+             patch.object(api,'history',side_effect=RuntimeError('synthetic history backend failure')), \
+             patch.object(chat_history_api,'session_io',Pool()), patch.object(chat_history_api,'dialog_io',HistoryIO()), \
+             patch.object(chat_history_api,'page',side_effect=RuntimeError('synthetic paged history failure')), \
+             patch.object(api,'dialog_lifecycle',side_effect=RuntimeError('synthetic lifecycle backend failure')), \
+             patch.object(api,'_dialog_list_observer',observer), \
+             patch.object(alerts,'_claim_dialog_list',return_value=None), \
+             patch.object(alerts,'_claim_dialog_operation',side_effect=claim), \
+             patch.object(alerts,'_still_owner',return_value=True), \
+             patch.object(alerts,'_step',return_value=None), \
+             patch.object(alerts,'_confirm') as confirm, \
+             patch.object(alerts,'attempt',side_effect=transport_attempt), \
+             patch.dict(sys.modules,{'tenant_beinsystems_operator_access':SimpleNamespace(configured_workspace_id=lambda:'tenant-a')}):
+            async with TestClient(TestServer(app)) as client:
+                for _ in range(2):
+                    response=await asyncio.wait_for(client.get(
+                        '/api/platform/operator/history?provider=connect&lead_id=7&channel_id=channel-a&conversation_id=conversation-a'),
+                        timeout=0.5)
+                    self.assertEqual(response.status,503)
+                for _ in range(2):
+                    response=await asyncio.wait_for(client.get(
+                        '/api/platform/crm/chat/history?lead_id=7&expected_tenant_id=tenant-a&expected_user_id=123'),
+                        timeout=0.5)
+                    self.assertEqual(response.status,503)
+                for _ in range(2):
+                    response=await asyncio.wait_for(client.post('/api/platform/operator/dialogs_lifecycle',
+                        json={'action':'accept','expected_tenant_id':'tenant-a','expected_user_id':'123'},
+                        headers={'Origin':'https://crm.test'}),timeout=0.5)
+                    self.assertEqual(response.status,503)
+                await asyncio.wait_for(asyncio.to_thread(observer._queue.join),timeout=1)
+                self.assertEqual(states['dialog_history'].get('incident'),'dialog_history-incident')
+                self.assertEqual(states['dialog_accept'].get('incident'),'dialog_accept-incident')
+                from tenant_linear_policy import TenantLinearError
+                with patch.object(api,'dialog_lifecycle',side_effect=TenantLinearError('Обычный отказ',404)):
+                    denied=await client.post('/api/platform/operator/dialogs_lifecycle',
+                        json={'action':'close','expected_tenant_id':'tenant-a','expected_user_id':'123'},
+                        headers={'Origin':'https://crm.test'})
+                    self.assertEqual(denied.status,404)
+                await asyncio.wait_for(asyncio.to_thread(observer._queue.join),timeout=1)
+                self.assertEqual(observer._queue.qsize(),0)
+                await alerts.deliver(SimpleNamespace(),logging.getLogger(__name__))
+        self.assertEqual(len(notices),2)
+        self.assertTrue(any('чтение истории диалогов' in text for text in notices))
+        self.assertTrue(any('принятие диалога' in text for text in notices))
+        self.assertTrue(all('conversation-a' not in text for text in notices))
+        self.assertTrue(all('channel-a' not in text for text in notices))
+        self.assertEqual(confirm.call_count,2)
+
 
 if __name__ == '__main__':
     unittest.main()

@@ -6,23 +6,24 @@ const {chromium} = require(process.env.PLAYWRIGHT_MODULE || '../.support-test-de
 const docs = path.resolve(__dirname, '../docs');
 const html = fs.readFileSync(path.join(docs, 'tenant-app.html'), 'utf8').replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, '');
 
-async function setup(page, {emptySecondRoute=false, archiveFirstRoute=false, sharedFirstRoute=false}={}) {
+async function setup(page, {emptySecondRoute=false, archiveFirstRoute=false, sharedFirstRoute=false, adminReplySources=false}={}) {
   await page.route('**/*', route => route.request().isNavigationRequest() ?
     route.fulfill({contentType:'text/html',body:html}) : route.abort());
   await page.goto('https://example.test/app?view=dialogs');
-  await page.evaluate(({emptySecondRoute, archiveFirstRoute, sharedFirstRoute}) => {
+  await page.evaluate(({emptySecondRoute, archiveFirstRoute, sharedFirstRoute, adminReplySources}) => {
     document.querySelectorAll('.view').forEach(node => node.classList.toggle('active',node.id==='view-dialogs'));
     window.tenantProfileSnapshot={
-      member:{tenant_id:'fixture',telegram_id:44,role:'operator',active:true},
+      member:{tenant_id:'fixture',telegram_id:44,role:adminReplySources?'owner':'operator',active:true},
       capabilities:{modules:{dialogs:true}}
     };
     const group = '120363432608782851@g.us';
     const episode = 'b585cdde-a2a2-4fa5-aae5-47a3b620b051';
-    let joined = false;
+    let joined = adminReplySources;
+    let ownChannel = sharedFirstRoute?'b':'c';
     let completed = false;
-    let leader = false;
+    let leader = adminReplySources;
     let revision = 0;
-    let active = archiveFirstRoute||sharedFirstRoute;
+    let active = archiveFirstRoute||sharedFirstRoute||adminReplySources;
     let alone = false;
     let holdHistory = false;
     const acceptance = {id:'accepted',kind:'accept',employee_name:'Operator A',at:'2026-11-26T08:00:01Z'};
@@ -31,22 +32,30 @@ async function setup(page, {emptySecondRoute=false, archiveFirstRoute=false, sha
       channel_name:'Fixture '+id,lead_id:lead,conversation_id:group,number});
     const routes = [makeRoute('b',42,'+994500000112'),makeRoute('c',43,'+994500000113')];
     function dialog(route) {
-      const own = joined && route.channel_id===(sharedFirstRoute?'b':'c');
+      const own = joined && route.channel_id===ownChannel;
       const shared = sharedFirstRoute&&route.channel_id==='b';
       const archive = archiveFirstRoute&&route.channel_id==='b';
       const hasInbound = !emptySecondRoute || route.channel_id!=='c' || own;
       return {...route,customer_name:'Fixture group',customer_kind:'group',lifecycle_enabled:true,
+        ...(adminReplySources&&joined?{group_reply_source:routes.find(route=>route.channel_id===ownChannel)}:{}),
         group_work_revision:`${active?episode:'waiting'}:${revision}`,
         archive_read_only:archive,can_send:own,
         lifecycle:{state:completed?'closed':own||shared?'accepted':archive?'closed':'waiting',operator_id:own||completed?44:archive||shared?33:null,has_inbound:hasInbound,
           id:own||shared?episode:null,revision,can_close:own&&alone,
           ...(active?{group_work:{id:episode,left:completed,role:own?(leader?'leader':'participant'):null,can_join:!joined&&!archive,
             can_leave:own&&!alone,number:route.number,colleagues:own&&!alone?peers:[],
+            ...(adminReplySources&&own?{reply_sources:routes.map(source=>({...source,revision}))}:{}),
             ...(!joined?{sources:archiveFirstRoute?[routes[1]]:sharedFirstRoute?[routes[0]]:routes}:{})}}:
-            {group_available:true,can_accept:hasInbound,last_inbound_id:hasInbound?'fixture-inbound':null})}};
+            {group_available:true,can_accept:hasInbound&&!completed,can_start:completed,
+              last_inbound_id:hasInbound?'fixture-inbound':null})}};
     }
     window.groupRequests=[];
     window.otherOperatorAccepted=()=>{active=true;};
+    window.lastOperatorCompletes=()=>{
+      active=false;
+      completed=true;
+      if(sharedFirstRoute)revision++;
+    };
     window.otherOperatorLeft=()=>{alone=leader=true;revision++;};
     window.makeLead=()=>{leader=true;return window.tenantOperator.openDialog(dialog(routes[1]),true);};
     window.fetch=async (input, options={}) => {
@@ -66,12 +75,16 @@ async function setup(page, {emptySecondRoute=false, archiveFirstRoute=false, sha
       }else if(url.pathname.endsWith('/dialogs_lifecycle')){
         const command=JSON.parse(options.body);
         window.groupRequests.push(command);
+        if(command.action==='switch_group_source'&&window.rejectGroupSwitch){
+          return {ok:false,status:409,json:async()=>({success:false,error:'Number is unavailable'})};
+        }
         if(command.action==='accept'){
           await new Promise(resolve=>{window.confirmGroupAcceptance=resolve;});
           active=joined=leader=holdHistory=true;
         }
         revision++;
         if(command.action==='join_group'){joined=true;completed=false;}
+        if(command.action==='switch_group_source')ownChannel=command.channel_id;
         if(command.action==='leave_group'||command.action==='close'){joined=false;completed=true;}
         if(command.action==='transfer_group')leader=false;
         const view=dialog(sharedFirstRoute?routes[0]:routes[1]);
@@ -81,14 +94,14 @@ async function setup(page, {emptySecondRoute=false, archiveFirstRoute=false, sha
           result.controls={can_send:view.can_send,lifecycle:view.lifecycle,group_work_revision:view.group_work_revision};
         }
       }else if(url.pathname.endsWith('/dialogs')){
-        const sources=joined?[dialog(sharedFirstRoute?routes[0]:routes[1])]:sharedFirstRoute?[dialog(routes[0])]:routes.map(dialog);
+        const sources=joined?[dialog(routes.find(route=>route.channel_id===ownChannel))]:sharedFirstRoute?[dialog(routes[0])]:routes.map(dialog);
         result={dialogs:[{...sources[0],group_sources:sources,unread_count:2}],channels:[],agents:[],total_count:1};
       }else{
         result={};
       }
       return {ok:true,status:200,json:async()=>({success:true,result})};
     };
-  }, {emptySecondRoute, archiveFirstRoute, sharedFirstRoute});
+  }, {emptySecondRoute, archiveFirstRoute, sharedFirstRoute, adminReplySources});
   for (const asset of ['tenant-operator-i18n.js','tenant-operator-dialogs.js']) {
     await page.addScriptTag({path:path.join(docs,asset)});
   }
@@ -163,6 +176,29 @@ async function verifyJoinFromArchive(page) {
   assert.equal(await page.locator('#chatText').isDisabled(),false);
 }
 
+async function verifyStartAfterLastOperatorCompletes(page, sameNumber) {
+  await setup(page,sameNumber?{sharedFirstRoute:true}:{archiveFirstRoute:true});
+  await page.locator('.operator-row').click();
+  const join=page.locator('[data-operator-lifecycle="join_group"]');
+  const archiveJoin=page.locator('[data-group-join-source]');
+  if(sameNumber){
+    await join.click();
+    await page.locator('[data-operator-lifecycle="leave_group"]').click();
+    await join.waitFor();
+    assert.match(await join.innerText(),/^(Return to dialogue|Вернуться в диалог|Dialoqa qayıt)$/);
+  }else{
+    await archiveJoin.waitFor();
+  }
+
+  await page.evaluate(()=>window.lastOperatorCompletes());
+  const start=page.locator('[data-operator-lifecycle="start"]');
+  await start.waitFor({timeout:5000});
+  assert.match(await start.innerText(),/^(Start dialogue|Начать диалог|Dialoqa başla)$/);
+  assert.equal(await join.count(),0);
+  assert.equal(await archiveJoin.count(),0);
+  assert.equal(await page.locator('#chatText').isDisabled(),true);
+}
+
 async function verifyJoinSharedNumber(page) {
   await setup(page,{sharedFirstRoute:true});
   await page.locator('.operator-row').click();
@@ -226,6 +262,32 @@ async function verifyBackgroundAcceptance(page) {
   assert.deepEqual(await page.evaluate(()=>window.groupRequests),[]);
 }
 
+async function verifyAdminReplySources(page){
+  await setup(page,{adminReplySources:true});
+  await page.locator('.operator-row').click();
+  const picker=page.locator('#operatorComposerSourceSelect');
+  await picker.waitFor();
+  assert.deepEqual(await picker.locator('option').allTextContents(),['Fixture c · +994500000113','Fixture b · +994500000112']);
+  assert.equal(await picker.inputValue(),'0');
+  assert.equal(await page.locator('#chatText').isDisabled(),false);
+  await page.evaluate(()=>{window.rejectGroupSwitch=true;});
+  await picker.selectOption({label:'Fixture b · +994500000112'});
+  await page.locator('#operatorChatError').filter({hasText:'Number is unavailable'}).waitFor();
+  assert.match(await picker.locator('option:checked').textContent(),/\+994500000113/);
+  assert.equal(await page.locator('#chatText').isDisabled(),false);
+  await page.evaluate(()=>{window.rejectGroupSwitch=false;});
+  await picker.selectOption({label:'Fixture b · +994500000112'});
+  await page.waitForFunction(()=>window.tenantOperator.currentDialog?.channel_id==='b'&&document.querySelector('#chatText')?.disabled===false);
+  assert.match(await picker.locator('option:checked').textContent(),/\+994500000112/);
+  assert.match(await page.locator('[data-group-sending-number]').innerText(),/\+994500000112/);
+  const command=await page.evaluate(()=>window.groupRequests.at(-1));
+  assert.equal(command.action,'switch_group_source');
+  assert.equal(command.channel_id,'b');
+  assert.equal(command.expected_group_source,'c');
+  assert.equal(command.expected_group_number,'+994500000112');
+  assert.equal(command.expected_revision,0);
+}
+
 (async()=>{
   const browser=await chromium.launch({headless:true,executablePath:process.env.CHROMIUM_PATH||undefined});
   try {
@@ -233,6 +295,9 @@ async function verifyBackgroundAcceptance(page) {
       const page=await browser.newPage({viewport:{width,height:900}});
       await verify(page);
       await page.close();
+      const admin=await browser.newPage({viewport:{width,height:900}});
+      await verifyAdminReplySources(admin);
+      await admin.close();
       const receipt=await browser.newPage({viewport:{width,height:900}});
       await verifyAcceptanceReceipt(receipt);
       await receipt.close();
@@ -245,9 +310,14 @@ async function verifyBackgroundAcceptance(page) {
       const shared=await browser.newPage({viewport:{width,height:900}});
       await verifyJoinSharedNumber(shared);
       await shared.close();
+      for(const sameNumber of [false,true]){
+        const finished=await browser.newPage({viewport:{width,height:900}});
+        await verifyStartAfterLastOperatorCompletes(finished,sameNumber);
+        await finished.close();
+      }
     }
   } finally {
     await browser.close();
   }
-  console.log('PASS desktop and mobile group acceptance, shared-number and archive join, timeline, author, leave and handoff');
+  console.log('PASS desktop and mobile group acceptance, shared-number and archive join, timeline, author, completion, restart and handoff');
 })().catch(error=>{console.error(error);process.exit(1);});

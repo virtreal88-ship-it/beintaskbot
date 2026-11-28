@@ -40,6 +40,71 @@ class ProviderErrorTests(unittest.TestCase):
         self.assertNotIn('yazma', message)
         self.assertIn('operation=viewer', log)
 
+    def test_auth_classification_is_internal_and_403_is_not_authentication(self):
+        for status, expected in ((401, 'authentication'), (403, 'permission'),
+                                 (429, 'rate_limit'), (503, 'http')):
+            response = Mock(status_code=status)
+            response.json.return_value = {}
+            response.raise_for_status.side_effect = requests.HTTPError('private response secret')
+            with patch.object(provider.requests, 'post', return_value=response):
+                with self.assertRaises(TenantLinearError) as caught:
+                    provider.query('secret-key', 'query { viewer { id } }')
+            self.assertEqual(getattr(caught.exception, 'provider_kind', None), expected)
+            self.assertEqual(getattr(caught.exception, 'provider_status', None), status)
+
+    def test_real_query_hook_observes_only_auth_refusal_and_success(self):
+        import tenant_owner_integration_auth as auth
+        def response(status, payload):
+            item = Mock(status_code=status)
+            item.json.return_value = payload
+            if status >= 400:
+                item.raise_for_status.side_effect = requests.HTTPError('private')
+            return item
+        with patch.object(auth, 'observe_linear_key') as observe, patch.object(
+            provider.requests, 'post', return_value=response(401, {})
+        ):
+            with self.assertRaises(TenantLinearError):
+                provider.query('synthetic-key', 'query { viewer { id } }')
+        observe.assert_called_once_with('synthetic-key', failed=True)
+        observe.reset_mock()
+        with patch.object(auth, 'observe_linear_key') as observe, patch.object(
+            provider.requests, 'post', return_value=response(403, {})
+        ):
+            with self.assertRaises(TenantLinearError):
+                provider.query('synthetic-key', 'query { viewer { id } }')
+        observe.assert_not_called()
+        with patch.object(auth, 'observe_linear_key') as observe, patch.object(
+            provider.requests, 'post', return_value=response(200, {'data': {'viewer': {'id': 'synthetic'}}})
+        ):
+            self.assertEqual(provider.query('synthetic-key', 'query { viewer { id } }'),
+                             {'viewer': {'id': 'synthetic'}})
+        observe.assert_called_once_with('synthetic-key', failed=False)
+
+    def test_authorization_error_is_operation_permission_not_authentication(self):
+        response = Mock(status_code=200)
+        response.json.return_value = {'data': {}, 'errors': [
+            {'extensions': {'code': 'AUTHORIZATION_ERROR'}, 'message': 'private'}]}
+        with patch.object(provider, '_observe_auth') as observe, \
+             patch.object(provider.requests, 'post', return_value=response):
+            with self.assertRaises(TenantLinearError) as caught:
+                provider.query('secret-key', 'mutation { issueUpdate { success } }')
+        self.assertEqual(getattr(caught.exception, 'provider_kind', None), 'permission')
+        observe.assert_not_called()
+
+    def test_429_and_5xx_error_bodies_cannot_become_auth_alerts(self):
+        import tenant_owner_integration_auth as auth
+        for status, expected_kind in ((403, 'permission'), (429, 'rate_limit'), (503, 'graphql')):
+            response = Mock(status_code=status)
+            response.json.return_value = {'data': {}, 'errors': [
+                {'extensions': {'code': 'UNAUTHENTICATED'}, 'message': 'private'}]}
+            response.raise_for_status.side_effect = requests.HTTPError('private')
+            with patch.object(provider, '_observe_auth') as observe, \
+                 patch.object(provider.requests, 'post', return_value=response):
+                with self.assertRaises(TenantLinearError) as caught:
+                    provider.query('secret-key', 'query { viewer { id } }')
+            self.assertEqual(getattr(caught.exception, 'provider_kind', None), expected_kind)
+            observe.assert_not_called()
+
     def test_auth_and_rate_limit_are_distinct(self):
         for status, kind, text in ((401,'authentication','autentifikasiyası'),(429,'rate_limit','limiti')):
             message, log = self.request(status, {})

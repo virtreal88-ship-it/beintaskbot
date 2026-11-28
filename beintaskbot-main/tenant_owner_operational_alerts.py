@@ -9,6 +9,12 @@ from tenant_notice_transport import attempt
 
 MIN_COUNT = 3
 CAP = 20
+DIALOG_OPERATION_LABELS = {
+    'dialog_history': 'чтение истории диалогов',
+    'dialog_accept': 'принятие диалога',
+    'dialog_start': 'повторное открытие диалога',
+    'dialog_close': 'завершение диалога',
+}
 SIGNS = {
     'send': ('Проверить отправку сообщений', (
         ("saas_chat_send_receipts", """state IN ('sending','unknown') AND
@@ -30,6 +36,8 @@ SIGNS = {
           updated_at >= now()-interval '30 minutes'"""),
         ("saas_crm_relation_outbox", """state IN ('conflict','unknown') AND
           updated_at >= now()-interval '30 minutes'"""))),
+    # Internal hot-order employee reward ledger only; this is not a payment-provider reconciliation.
+    'hot_order_reward': ('Проверить начисления по завершённым заказам', ()),
     'dialog_list': ('Проверить список CRM «Диалоги»', ()),
 }
 # Delivery states are evidence of CRM uncertainty, not evidence of customer
@@ -73,6 +81,23 @@ def dialog_list_failure(error):
             return True
     except Exception:
         pass
+    status = getattr(error, 'status', getattr(error, 'status_code', None))
+    if type(status) is int and 400 <= status < 500:
+        return False
+    try:
+        from tenant_linear_policy import TenantLinearError
+        if isinstance(error, TenantLinearError) and error.status < 500:
+            return False
+    except Exception:
+        pass
+    return True
+
+
+def dialog_operation_failure(error):
+    """Exclude expected denials, input errors, cancellations, and network exits."""
+    if isinstance(error, (asyncio.CancelledError, TimeoutError, OSError, ConnectionError,
+                          TypeError, ValueError, KeyError)):
+        return False
     status = getattr(error, 'status', getattr(error, 'status_code', None))
     if type(status) is int and 400 <= status < 500:
         return False
@@ -130,6 +155,73 @@ def observe_dialog_list(tenant, *, failed, now=None):
               WHERE tenant_id=%s::uuid AND signal='dialog_list'""", (json.dumps(result),tenant))
 
 
+def dialog_operation_transition(state, failed, now, owner, signal, incident_factory=uuid4):
+    """Two confirmed samples dedupe per operation; only its own success recovers."""
+    if signal not in DIALOG_OPERATION_LABELS or type(failed) is not bool:
+        return dict(state or {}), None
+    current, item = transition(state, MIN_COUNT if failed else 0, now, owner, incident_factory)
+    if item:
+        current['pending'] = dict(item)
+    elif not failed and not current.get('incident'):
+        pending = current.get('pending')
+        if isinstance(pending, dict) and pending.get('kind') == 'down':
+            current.pop('pending', None)
+    return current, item
+
+
+def observe_dialog_operation(tenant, signal, *, failed, now=None):
+    """Persist only low-data outcomes for the configured workspace and operation."""
+    from tenant_beinsystems_operator_access import configured_workspace_id
+    tenant = str(tenant or '')
+    configured = str(configured_workspace_id() or '')
+    if not tenant or tenant != configured or signal not in DIALOG_OPERATION_LABELS or type(failed) is not bool:
+        return
+    from tenant_connect_health import _owner
+    now = int(datetime.now(timezone.utc).timestamp()) if now is None else int(now)
+    with _db() as conn, conn.cursor() as cur:
+        owner = _owner(cur, tenant)
+        if owner is None:
+            return
+        cur.execute("""INSERT INTO saas_owner_operational_alert_checkpoints(tenant_id,signal)
+          VALUES(%s::uuid,%s) ON CONFLICT DO NOTHING""", (tenant,signal))
+        cur.execute("""SELECT value FROM saas_owner_operational_alert_checkpoints
+          WHERE tenant_id=%s::uuid AND signal=%s FOR UPDATE""", (tenant,signal))
+        row = cur.fetchone()
+        if row is None:
+            return
+        state = row['value']
+        result, _ = dialog_operation_transition(state, failed, now, owner, signal)
+        if result != state:
+            cur.execute("""UPDATE saas_owner_operational_alert_checkpoints SET value=%s::jsonb,updated_at=now()
+              WHERE tenant_id=%s::uuid AND signal=%s""", (json.dumps(result),tenant,signal))
+
+
+def _claim_dialog_operation(tenant, signal):
+    if signal not in DIALOG_OPERATION_LABELS:
+        return None
+    from tenant_connect_health import _owner
+    with _db() as conn, conn.cursor() as cur:
+        owner = _owner(cur, tenant)
+        if owner is None:
+            return None
+        cur.execute("""SELECT value FROM saas_owner_operational_alert_checkpoints
+          WHERE tenant_id=%s::uuid AND signal=%s FOR UPDATE""", (tenant,signal))
+        row = cur.fetchone()
+        if row is None:
+            return None
+        state = dict(row['value'] or {})
+        item = state.pop('pending', None)
+        if item is None:
+            return None
+        if not isinstance(item, dict) or item.get('recipient_id') != owner:
+            cur.execute("""UPDATE saas_owner_operational_alert_checkpoints SET value=%s::jsonb,updated_at=now()
+              WHERE tenant_id=%s::uuid AND signal=%s""", (json.dumps(state),tenant,signal))
+            return None
+        cur.execute("""UPDATE saas_owner_operational_alert_checkpoints SET value=%s::jsonb,updated_at=now()
+          WHERE tenant_id=%s::uuid AND signal=%s""", (json.dumps(state),tenant,signal))
+        return item
+
+
 def _claim_dialog_list(tenant):
     from tenant_connect_health import _owner
     with _db() as conn, conn.cursor() as cur:
@@ -160,6 +252,27 @@ def _db():
 
 
 def _count(cur, tenant, signal):
+    # Completed orders with a positive snapshotted reward must point to the
+    # matching credit entry from the same tenant. Both writes are atomic in
+    # completion_command; zero-reward and pre-feature historical orders are excluded.
+    if signal == 'hot_order_reward':
+        for table in ('saas_hot_orders', 'saas_finance_entries'):
+            cur.execute("SELECT to_regclass(%s) IS NOT NULL AS ready", (table,))
+            if not (cur.fetchone() or {}).get('ready'):
+                return None
+        cur.execute("""SELECT count(*) AS n FROM (
+          SELECT 1 FROM saas_hot_orders o
+          LEFT JOIN saas_finance_entries f
+            ON f.tenant_id=o.tenant_id AND f.hot_order_id=o.id
+          WHERE o.tenant_id=%s::uuid AND o.status='completed' AND o.reward_minor>0
+            AND (o.reward_entry_id IS NULL OR f.id IS NULL
+              OR f.id IS DISTINCT FROM o.reward_entry_id
+              OR f.kind IS DISTINCT FROM 'credit'
+              OR f.member_id IS DISTINCT FROM o.claimed_by
+              OR f.amount_minor IS DISTINCT FROM o.reward_minor)
+          LIMIT %s
+        ) mismatches""", (tenant, CAP+1))
+        return int(cur.fetchone()['n'])
     total = 0
     for table, predicates in SIGNS[signal][1]:
         cur.execute("SELECT to_regclass(%s) IS NOT NULL AS ready", (table,))
@@ -218,12 +331,20 @@ def _still_owner(tenant, item):
 
 
 def _message(signal, item):
-    label = SIGNS[signal][0]
+    label = DIALOG_OPERATION_LABELS.get(signal, SIGNS.get(signal, ('', ()))[0])
+    if signal in DIALOG_OPERATION_LABELS:
+        at = datetime.now(ZoneInfo('Asia/Baku')).strftime('%Y-%m-%d %H:%M')
+        detail = 'восстановлено' if item['kind'] == 'up' else 'устойчивый сбой'
+        return f"CRM: {detail}: {label}. Область: рабочее пространство CRM. Время Баку: {at}. https://crm.pro.az/app"
     if signal == 'dialog_list':
         at = datetime.now(ZoneInfo('Asia/Baku')).strftime('%Y-%m-%d %H:%M')
         detail = ('снова успешно загружается' if item['kind'] == 'up'
                   else 'устойчивые ошибки при чтении')
         return f"CRM: список «Диалоги» {detail}. Время Баку: {at}. https://crm.pro.az/app"
+    if signal == 'hot_order_reward':
+        at = datetime.now(ZoneInfo('Asia/Baku')).strftime('%Y-%m-%d %H:%M')
+        detail = 'сверка начислений по завершённым заказам восстановлена' if item['kind'] == 'up' else 'устойчивая ошибка сверки начислений по завершённым заказам'
+        return f"CRM: {detail}. Область: рабочее пространство CRM. Время Баку: {at}. https://crm.pro.az/app"
     if item['kind'] == 'up':
         return f"CRM: порог по сигналу «{label}» больше не превышен. Это не подтверждает доставку или обработку отдельных записей."
     count = f"{CAP}+" if item['count'] > CAP else str(item['count'])
@@ -231,6 +352,7 @@ def _message(signal, item):
         'send':'Не подтверждено принятие провайдером или отправка зависла',
         'queue':'Задания задержаны минимум на 5 минут',
         'sync':'За последние 30 минут есть ошибки или неподтверждённые изменения',
+        'hot_order_reward':'завершённые заказы и связанные внутренние начисления не согласованы',
     }[signal]
     return f"CRM: {label}. {details}: {count}.\nhttps://crm.pro.az/app"
 
@@ -240,9 +362,14 @@ async def deliver(bot, logger):
     tenant = configured_workspace_id()
     if bot is None or not tenant:
         return
-    for signal in SIGNS:
+    for signal in (*SIGNS, *DIALOG_OPERATION_LABELS):
         try:
-            item = await asyncio.to_thread(_claim_dialog_list, tenant) if signal == 'dialog_list' else await asyncio.to_thread(_step, tenant, signal, int(datetime.now(timezone.utc).timestamp()))
+            if signal == 'dialog_list':
+                item = await asyncio.to_thread(_claim_dialog_list, tenant)
+            elif signal in DIALOG_OPERATION_LABELS:
+                item = await asyncio.to_thread(_claim_dialog_operation, tenant, signal)
+            else:
+                item = await asyncio.to_thread(_step, tenant, signal, int(datetime.now(timezone.utc).timestamp()))
             if not item or not await asyncio.to_thread(_still_owner, tenant, item):
                 continue
             result = await asyncio.wait_for(

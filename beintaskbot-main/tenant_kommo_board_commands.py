@@ -18,7 +18,9 @@ def execute_sync(profile, payload, request, *, operation, path, prepare, verifie
         if entity == 'tasks': store.lock_task(int(ident))
         else: store.lock_deal(int(ident))
         if store.state.get('step') == 'rejected':
-            exc=TaskFlowError(store.state.get('code', 'board_conflict'),409); exc.keep_request=False
+            code = store.state.get('code', 'board_conflict')
+            exc = TaskFlowError(code, 402 if code == 'kommo_subscription_required' else 409)
+            exc.keep_request = False
             raise exc
         # The durable checkpoint precedes network I/O. An interrupted attempt is
         # read-verified, never sent twice. Read/profile locks are reacquired below.
@@ -61,7 +63,15 @@ def execute_sync(profile, payload, request, *, operation, path, prepare, verifie
                     result = verified(remote, payload)
                 else:
                     patched = True
-                    request(binding, 'PATCH', path, json_body=body)
+                    try:
+                        request(binding, 'PATCH', path, json_body=body)
+                    except Exception as exc:
+                        if operation == 'deal_stage_move' and getattr(exc, 'provider_status', None) == 402:
+                            # Kommo explicitly refused the write because of billing.
+                            # A failed verification GET or a transport error stays uncertain.
+                            patched = False
+                            raise TaskFlowError('kommo_subscription_required', 402) from exc
+                        raise
                     result = verified(request(binding, 'GET', path), payload)
                 result = {**result, 'request_id':payload['request_id'], 'state':'confirmed'}
                 if cache_confirmed and not done:
