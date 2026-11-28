@@ -7,8 +7,17 @@ async function mount(config={},url='https://fixture.test/app?view=tasks&lang=ru'
  const errors=[],console=new VirtualConsole();console.on('jsdomError',error=>errors.push(error.message));
  const dom=new JSDOM(appHtml(),{url,runScripts:'dangerously',pretendToBeVisual:true,virtualConsole:console,beforeParse(window){window.Response=Response;window.Headers=Headers;window.Request=Request;window.matchMedia=()=>({matches:false,addEventListener(){}});window.eval('('+installFixture.toString()+')('+JSON.stringify(config)+')');}});await settle();return{w:dom.window,d:dom.window.document,f:dom.window.taskFlowFixture,errors};
 }
-const el=(b,id)=>b.d.getElementById(id),posts=b=>b.f.calls.filter(row=>row.method==='POST');
-async function create(b,source){el(b,'nativeTaskCreate').click();await settle();b.d.querySelector('[data-task-create-source="'+source+'"]').click();await settle();}
+const el=(b,id)=>b.d.getElementById(id),posts=b=>b.f.calls.filter(row=>row.method==='POST'&&!row.path.endsWith('/task-view-preferences'));
+async function create(b,source){
+ const select=el(b,'taskFeedSource');
+ if(select.value!==source){
+  select.value=source;select.dispatchEvent(new b.w.Event('change'));await settle();
+ }
+ assert.equal(select.value,source);
+ el(b,'nativeTaskCreate').click();await settle();
+ assert.equal(el(b,'taskSourceModal'),null);
+ assert(el(b,source==='native'?'nativeTaskModal':'tenantTaskModal').classList.contains('show'));
+}
 async function refreshProfile(b,change){change(b.f);b.w.tenantRequestCoordinator.reset();await b.w.tenantReloadProfile();await settle();}
 const tests=[];function test(name,fn){tests.push([name,fn]);}
 test('integration refresh timestamps retain task nodes, source, filters and open card; binding changes conceal',async()=>{
@@ -85,10 +94,22 @@ test('native task create and edit show read-only client context without changing
  const edited=await mount();try{await edited.w.tenantTaskFlow.open('native',edited.f.task);await settle();edited.d.querySelector('[data-task-card-edit]').click();await settle();assert.equal(el(edited,'nativeTaskCustomerName').value,'Client A');assert.equal(el(edited,'nativeTaskCustomerPhone').value,'+994501234567');assert.equal(el(edited,'nativeTaskText').value,'PRIVATE task A');assert.equal(posts(edited).length,0);assert.deepEqual(edited.errors,[]);}finally{edited.w.close();}
 });
 test('normal bootstrap and reload read two bounded sources; one explicit creation entry',async()=>{
- const b=await mount();try{assert.deepEqual(b.errors,[]);assert.equal(b.d.querySelectorAll('#view-tasks .crm-toolbar-actions .primary').length,1);assert.equal(el(b,'nativeTaskCount').textContent,'Задач: 1 / 1');assert.match(el(b,'nativeTaskCount').title,/1.*1.*загруженных/);assert.equal(el(b,'kommoTaskCount').textContent,'Задач: 1 / 1');assert.match(el(b,'kommoTaskCount').title,/1.*1.*загруженных/);assert.equal(el(b,'kommoTaskCount').getAttribute('aria-label'),el(b,'kommoTaskCount').title);assert(el(b,'kommoTaskCount').classList.contains('task-source-count'));assert.equal(b.f.calls.some(row=>/refresh=|full=/.test(row.url)),false);el(b,'tasksRefresh').click();await settle();for(const call of b.f.calls.filter(row=>row.url.includes('flow=1'))){const url=new URL(call.url,'https://fixture.test');assert.equal(url.searchParams.get('expected_tenant_id'),b.f.A);assert.equal(url.searchParams.get('expected_user_id'),'11');}assert.equal(posts(b).length,0);el(b,'nativeTaskCreate').click();await settle();assert.equal(el(b,'taskSourceModal').classList.contains('show'),true);assert.equal(el(b,'nativeTaskModal').classList.contains('show'),false);assert.equal(el(b,'tenantTaskModal').classList.contains('show'),false);}finally{b.w.close();}
+ const b=await mount();try{assert.deepEqual(b.errors,[]);assert.equal(b.d.querySelectorAll('#view-tasks .crm-toolbar-actions .primary').length,1);assert.equal(el(b,'nativeTaskCount').textContent,'Задач: 1 / 1');assert.match(el(b,'nativeTaskCount').title,/1.*1.*загруженных/);assert.equal(el(b,'kommoTaskCount').textContent,'Задач: 1 / 1');assert.match(el(b,'kommoTaskCount').title,/1.*1.*загруженных/);assert.equal(el(b,'kommoTaskCount').getAttribute('aria-label'),el(b,'kommoTaskCount').title);assert(el(b,'kommoTaskCount').classList.contains('task-source-count'));assert.equal(b.f.calls.some(row=>/refresh=|full=/.test(row.url)),false);el(b,'tasksRefresh').click();await settle();for(const call of b.f.calls.filter(row=>row.url.includes('flow=1'))){const url=new URL(call.url,'https://fixture.test');assert.equal(url.searchParams.get('expected_tenant_id'),b.f.A);assert.equal(url.searchParams.get('expected_user_id'),'11');}assert.equal(posts(b).length,0);el(b,'nativeTaskCreate').click();await settle();assert.equal(el(b,'taskSourceModal'),null);assert.equal(el(b,'nativeTaskModal').classList.contains('show'),true);assert.equal(el(b,'tenantTaskModal').classList.contains('show'),false);}finally{b.w.close();}
 });
 test('bounded task count stays compact and preserves its accessible explanation',async()=>{
  const b=await mount({hasMore:true});try{const count=el(b,'kommoTaskCount');assert.equal(count.textContent,'Задач: 1 / 1 +');assert.match(count.title,/Есть ещё задачи/);assert.equal(count.getAttribute('aria-label'),count.title);el(b,'taskSearch').value='missing';el(b,'taskSearch').dispatchEvent(new b.w.Event('input'));assert.equal(count.textContent,'Задач: 0 / 1 +');}finally{b.w.close();}
+});
+test('a read-only selected source cannot fall through to a writable source',async()=>{
+ const b=await mount({taskSource:'kommo'});try{
+  b.f.flags.find(row=>row.source==='kommo').create=false;
+  await b.w.tenantTaskFlow.refreshSource('kommo',{force:true});
+  assert.equal(el(b,'taskFeedSource').value,'kommo');
+  assert.equal(el(b,'nativeTaskCreate').disabled,true);
+  b.w.tenantTaskFlow.openCreateForActiveSource();
+  assert.equal(b.d.querySelector('#nativeTaskModal.show, #tenantTaskModal.show'),null);
+  await create(b,'native');
+  assert.equal(posts(b).length,0);
+ }finally{b.w.close();}
 });
 test('contact opens only its exact authorized linked deal without opening task',async()=>{
  const b=await mount();try{
@@ -164,7 +185,7 @@ test('native state uses returned exact status and version; external large ID sta
  const b=await mount();try{await b.w.tenantTaskFlow.open('native',b.f.task);b.d.querySelector('[data-task-card-state]').click();await settle();assert.equal(posts(b).length,1);assert.equal(posts(b)[0].body.action,'complete');assert.equal(posts(b)[0].body.expected_updated_at,'2026-11-03T00:00:00+00:00');assert.equal(el(b,'taskFlowCard').querySelector('[data-task-card-status]').textContent,'Завершена');el(b,'taskFlowCard').querySelector('[data-task-card-close]').click();b.d.querySelector('[data-task-flow-open="9007199254740993"]').click();await settle();assert.equal(new URL(b.w.location.href).searchParams.get('task_id'),'9007199254740993');assert.equal(el(b,'taskFlowCard').querySelector('[data-task-complete]'),null);assert.match(el(b,'taskFlowCardActions').textContent,/идентификатора недоступно/);assert.equal(posts(b).length,1);assert.deepEqual(b.errors,[]);}finally{b.w.close();}
 });
 test('explicit granular-native route reads native only while coarse menu and external actions stay denied',async()=>{
- const b=await mount({nativeOnly:true});try{assert.equal(b.f.profile.capabilities.modules.tasks,false);assert.equal(b.d.querySelector('.nav [data-view="tasks"]').hidden,true);assert.equal(el(b,'view-tasks').classList.contains('active'),true);assert.match(el(b,'nativeTasksList').textContent,/PRIVATE task A/);assert.match(el(b,'tasksNotice').textContent,/недоступны/);el(b,'nativeTaskCreate').click();await settle();assert.equal(b.d.querySelector('[data-task-create-source="native"]').disabled,false);assert.equal(b.d.querySelector('[data-task-create-source="kommo"]').disabled,true);b.d.querySelector('[data-task-create-source="native"]').click();await settle();assert.equal(el(b,'nativeTaskModal').classList.contains('show'),true);assert.equal(el(b,'nativeTaskResponsible').options.length,3);assert.equal(posts(b).length,0);assert.deepEqual(b.errors,[]);}finally{b.w.close();}
+ const b=await mount({nativeOnly:true});try{assert.equal(b.f.profile.capabilities.modules.tasks,false);assert.equal(b.d.querySelector('.nav [data-view="tasks"]').hidden,true);assert.equal(el(b,'view-tasks').classList.contains('active'),true);assert.match(el(b,'nativeTasksList').textContent,/PRIVATE task A/);assert.match(el(b,'tasksNotice').textContent,/недоступны/);assert.equal(el(b,'taskFeedSource').querySelector('[value="kommo"]').disabled,true);await create(b,'native');assert.equal(el(b,'nativeTaskModal').classList.contains('show'),true);assert.equal(el(b,'nativeTaskResponsible').options.length,3);assert.equal(posts(b).length,0);assert.deepEqual(b.errors,[]);}finally{b.w.close();}
 });
 test('task-card completion has one visible overlay, localized fields, exact receipt and guarded cancel restoration',async()=>{
  const config={empty:true,kommo:[{source:'kommo',id:'9',text:'External completion target',status:'open',completed:false}]},b=await mount(config);try{await b.w.tenantTaskFlow.open('kommo','9');b.d.querySelector('#taskFlowCard [data-task-complete]').click();assert.equal(el(b,'taskFlowCard').classList.contains('show'),false);assert.equal(el(b,'tenantCompleteModal').classList.contains('show'),true);assert.match(el(b,'tenantCompleteModal').querySelector('h2').textContent,/Завершить задачу/);el(b,'completeCancel').click();await settle();assert.equal(el(b,'taskFlowCard').classList.contains('show'),true);b.d.querySelector('#taskFlowCard [data-task-complete]').click();el(b,'completeText').value='Exact result';b.f.completeReceipt={task_id:10,completed:true};el(b,'completeForm').requestSubmit();await settle();assert.equal(posts(b).length,1);assert.equal(el(b,'tenantCompleteModal').classList.contains('show'),true);assert.equal(el(b,'completeText').disabled,true);assert.equal(Object.keys(b.w.sessionStorage).filter(key=>key.startsWith('crm-task-complete:')).length,1);el(b,'completeCancel').click();await settle();assert.equal(el(b,'taskFlowCard').classList.contains('show'),true);assert.equal(el(b,'taskFlowCard').querySelector('[data-task-card-status]').textContent,'Открыта');assert.equal(posts(b).length,1);assert.deepEqual(b.errors,[]);}finally{b.w.close();}

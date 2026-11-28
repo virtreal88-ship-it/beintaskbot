@@ -761,7 +761,16 @@ body[data-app-ui=kwid] .app-avatar-button{position:relative;border-radius:50%}
       }});
     }
     if(nativeAction('tasks','view')){
-      const node=document.createElement('section');let loaded=false;
+      const node=document.createElement('section'),displayedTasks=new Set();let loaded=false;
+      const addTask=task=>{
+        const id=String(task.id);
+        if(displayedTasks.has(id))return;
+        displayedTasks.add(id);
+        const when=task.created_at||task.due_at;
+        const entry=card.activity(labels.tasks,task.text,when),button=document.createElement('button');
+        button.type='button';button.className='outline';button.dataset.nativeOpen='task:'+id;button.textContent=labels.open;
+        entry.append(document.createElement('br'),button);view.entry(entry,when);
+      };
       sections.push({key:'tasks',label:labels.tasks,node,load:async()=>{
         if(loaded)return;
         loaded=true;node.textContent='…';
@@ -770,11 +779,27 @@ body[data-app-ui=kwid] .app-avatar-button{position:relative;border-radius:50%}
           const result=await flow.read('native',{deal_filter:String(x.id)});
           if(!current())return;
           node.replaceChildren();
-          for(const task of (result.tasks||[]).filter(t=>String(t.deal_id)===String(x.id))){
-            const when=task.created_at||task.due_at;
-            const entry=card.activity(labels.tasks,task.text,when),button=document.createElement('button');
-            button.type='button';button.className='outline';button.dataset.nativeOpen='task:'+task.id;button.textContent=labels.open;
-            entry.append(document.createElement('br'),button);view.entry(entry,when);
+          for(const task of (result.tasks||[]).filter(t=>String(t.deal_id)===String(x.id)))addTask(task);
+          if(result.source==='native'&&result.sources?.find(source=>source.source==='native')?.create===true){
+            const create=document.createElement('button'),status=document.createElement('p');
+            create.type='button';create.className='primary';create.dataset.relatedCreate='';
+            create.textContent='+ '+nativeTaskLabels().create;status.setAttribute('role','status');node.append(create,status);
+            create.onclick=async()=>{
+              if(!current())return;
+              const revision=modal.dataset.revision,originView=state.view,scope=flow.capture();
+              const restore=task=>{
+                if(!node.isConnected||modal.dataset.revision!==revision||state.view!==originView||!flow.current(scope))return;
+                modal.classList.add('show');
+                if(task&&String(task.deal_id)===String(x.id))addTask(task);
+                create.focus();
+              };
+              create.disabled=true;status.textContent='';
+              try{
+                if(await flow.createForNativeDeal(x,current,restore)&&current())modal.classList.remove('show');
+                else if(current())status.textContent=flow.labels().unavailable;
+              }catch(error){if(current())status.textContent=error.message;}
+              finally{create.disabled=false;}
+            };
           }
         }catch(error){if(current())node.textContent=error.message;}
       }});
@@ -1031,7 +1056,11 @@ body[data-app-ui=kwid] .app-avatar-button{position:relative;border-radius:50%}
   }
   $('nativeDealCreate').onclick=()=>openNativeDealCreate();
   $('nativeCompanyCreate').onclick=async()=>{if(!nativeCompanyAction('create'))return; resetNativeCompanyForm();$('nativeCompanyModalTitle').textContent='Şirkət yarat';notice('nativeCompanyModalError','');await loadNativeDealOptions();openCrmModal('nativeCompanyModal')};
-  $('nativeTaskCreate').onclick=async()=>{if(window.tenantTaskFlow)return window.tenantTaskFlow.chooseSource();resetNativeTaskForm();openNativeTaskForm();await loadNativeTaskOptions()};
+  $('nativeTaskCreate').onclick=async()=>{
+    if(window.tenantTaskFlow)return window.tenantTaskFlow.openCreateForActiveSource();
+    if($('taskFeedSource').value!=='native')return;
+    resetNativeTaskForm();openNativeTaskForm();await loadNativeTaskOptions();
+  };
   const resetNativeDealForm=()=>{
     dialogDealDraft=null;
     $('nativeDealContactSelect').hidden=$('nativeDealCompanySelect').hidden=false;
@@ -1071,6 +1100,7 @@ body[data-app-ui=kwid] .app-avatar-button{position:relative;border-radius:50%}
   async function loadTasks(refresh=false){if(window.tenantTaskFlow)return window.tenantTaskFlow.refreshSource('kommo');const b=$('tasksRefresh');if(refresh)setLoading(b,true);try{const d=await api('/api/platform/crm/tasks'+(refresh?'?refresh=1':''));state.tasks=d.tasks||[];if(window.tenantChakraCRM?.renderTasks)window.tenantChakraCRM.renderTasks(state.tasks);else $('tasksList').innerHTML=state.tasks.length?state.tasks.map(t=>`<div class="row"><div><div class="deal-title">${esc((t.text||'Tapşırıq').replace(/\n?\[CRM:[a-f0-9]{32}\]/g,''))}</div><div class="sub">${t.kommo_lead_id?'Sövdələşmə #'+esc(t.kommo_lead_id):'Sövdələşməsiz'}</div>${!t.completed?`<button type="button" class="outline" style="margin-top:8px" data-task-complete="${esc(t.kommo_task_id)}">Tamamla</button>`:''}</div><div class="hide-mobile sub">Tapşırıq #${esc(t.kommo_task_id)}</div><div class="hide-mobile"><span class="badge">${t.completed?'Tamamlandı':'Açıq'}</span></div><div class="sub">${date(t.due_at)}</div></div>`).join(''):'<div class="empty">Açıq tapşırıq yoxdur.</div>';notice('tasksNotice',d.warning);if(refresh&&!d.warning)window.tenantCrmSyncWatch?.()}catch(e){notice('tasksNotice',e.message)}finally{setLoading(b,false)}}
   let nativeTaskOptions=null,nativeTaskOptionsSerial=0,nativeTaskFormEpoch=0,nativeTaskSaving=false,nativeTaskPaused=false,nativeTaskDetailLoading=false,nativeTaskContactContext=null;
   let nativeTaskProfile=null,nativeTaskProfileKey='',nativeTaskStatus='loading',nativeTaskError='',nativeTaskDesiredResponsible='',nativeTaskReturnFocus=null,nativeTaskVersion='',nativeTaskHold='',nativeTaskFeedback='',nativeTaskReplayAllowed=false;
+  let nativeTaskOnClose=null;
   const nativeTaskCopy={
     ru:{create:'Создать задачу',edit:'Редактировать задачу',deal:'Сделка',customer:'Клиент',phone:'Телефон',text:'Задача',assignee:'Ответственный сотрудник',due:'Срок',cancel:'Отмена',save:'Сохранить',close:'Закрыть',retry:'Проверить ещё раз',staff:'Сотрудники и доступ',choose:'Выберите сотрудника',criterion:'Доступны активные сотрудники этой компании, у которых в приложении открыт раздел «Задачи» и есть права просмотра и изменения задач. Для менеджера учитываются воронка и этап выбранной сделки.',self:'Ваша роль разрешает назначать задачи только себе. Выбор ограничен сервером.',loading:'Проверяем доступных исполнителей…',ready:'Список проверен для выбранной сделки.',no_deals:'Нет доступной сделки для этой задачи. Проверьте доступ к сделкам.',no_eligible_members:'Для выбранной сделки нет сотрудников с нужным доступом. Сотрудники с неактивным доступом или без нужных прав в список не входят.',selection:'Прежний исполнитель больше недоступен. Выберите сотрудника из текущего списка.',error:'Не удалось проверить исполнителей. Введённые данные сохранены; повторите проверку.',auth:'Проверяем текущий доступ…',discard:'Есть несохранённые изменения. Закрыть форму?',task_access_revoked:'Доступ к задачам изменился. Введённые данные сохранены. Проверьте доступ и исполнителей ещё раз.',task_unavailable:'Эта задача больше недоступна. Проверьте доступ к задаче.',forbidden_assignment:'Назначение этому сотруднику запрещено. Проверьте текущий список исполнителей.',assignee_unavailable:'Сотрудник больше не может выполнять эту задачу. Проверьте список и выберите доступного исполнителя.',deal_unavailable:'Выбранная сделка больше недоступна. Проверьте доступ к сделке.',approval_required:'Для этого действия требуется согласование владельца.',scope_changed:'Сессия или права изменились. Проверьте текущий доступ ещё раз.',save_error:'Не удалось сохранить задачу. Введённые данные сохранены.'},
     az:{create:'Tapşırıq yarat',edit:'Tapşırığı redaktə et',deal:'Sövdələşmə',customer:'Müştəri adı',phone:'Müştəri telefonu',text:'Tapşırıq',assignee:'Məsul əməkdaş',due:'Son tarix',cancel:'Ləğv et',save:'Yadda saxla',close:'Bağla',retry:'Yenidən yoxla',staff:'Əməkdaşlar və giriş',choose:'Əməkdaş seçin',criterion:'Bu şirkətin tətbiqdə Tapşırıqlar bölməsinə, tapşırıqlara baxış və dəyişiklik hüquqlarına malik aktiv əməkdaşları göstərilir. Menecer üçün seçilmiş sövdələşmənin hunisi və mərhələsi nəzərə alınır.',self:'Rolunuz tapşırıqları yalnız özünüzə təyin etməyə icazə verir. Seçimi server məhdudlaşdırır.',loading:'Uyğun icraçılar yoxlanılır…',ready:'Siyahı seçilmiş sövdələşmə üçün yoxlanılıb.',no_deals:'Bu tapşırıq üçün əlçatan sövdələşmə yoxdur. Sövdələşmələrə girişi yoxlayın.',no_eligible_members:'Seçilmiş sövdələşmə üçün lazımi girişi olan əməkdaş yoxdur. Girişi qeyri-aktiv və ya hüquqları çatışmayan əməkdaşlar siyahıya daxil edilmir.',selection:'Əvvəlki icraçı artıq əlçatan deyil. Cari siyahıdan əməkdaş seçin.',error:'İcraçıları yoxlamaq mümkün olmadı. Daxil etdiyiniz məlumatlar saxlanılıb; yenidən yoxlayın.',auth:'Cari giriş yoxlanılır…',discard:'Saxlanılmamış dəyişikliklər var. Forma bağlansın?',task_access_revoked:'Tapşırıqlara giriş dəyişib. Daxil etdiyiniz məlumatlar saxlanılıb. Girişi və icraçıları yenidən yoxlayın.',task_unavailable:'Bu tapşırıq artıq əlçatan deyil. Tapşırığa girişi yoxlayın.',forbidden_assignment:'Bu əməkdaşa təyin etməyə icazə yoxdur. Cari icraçı siyahısını yoxlayın.',assignee_unavailable:'Əməkdaş artıq bu tapşırığı yerinə yetirə bilmir. Siyahını yoxlayın və əlçatan icraçı seçin.',deal_unavailable:'Seçilmiş sövdələşmə artıq əlçatan deyil. Ona girişi yoxlayın.',approval_required:'Bu əməliyyat üçün sahibin təsdiqi tələb olunur.',scope_changed:'Sessiya və ya hüquqlar dəyişib. Cari girişi yenidən yoxlayın.',save_error:'Tapşırığı saxlamaq mümkün olmadı. Daxil etdiyiniz məlumatlar saxlanılıb.'},
@@ -1107,16 +1137,47 @@ body[data-app-ui=kwid] .app-avatar-button{position:relative;border-radius:50%}
     const placeholder=$('nativeTaskResponsible').querySelector('option[value=""]');if(placeholder)placeholder.textContent=c.choose;
   }
   function openNativeTaskForm(){nativeTaskReturnFocus=document.activeElement;openCrmModal('nativeTaskModal');renderNativeTaskForm();$('nativeTaskText').focus()}
-  function closeNativeTaskForm({restore=true}={}){if($('nativeTaskForm').dataset.dirty==='true'&&!confirm(nativeTaskLabels().discard))return false;$('nativeTaskForm').dataset.dirty='false';closeCrmModal('nativeTaskModal');nativeTaskOptionsSerial++;nativeTaskFormEpoch++;nativeTaskReturnFocus?.focus?.();if(restore)void window.tenantTaskFlow?.resumeCard();return true}
+  function openNativeTaskCreate({deal=null,onClose=null}={}){
+    if($('nativeTaskModal').classList.contains('show'))return false;
+    resetNativeTaskForm();
+    const flow=window.tenantTaskFlow,pending=flow?.pending('native');
+    const dealId=pending?.command.deal_id||deal?.id;
+    if(dealId)$('nativeTaskDeal').replaceChildren(new Option(deal?.title||nativeTaskLabels().deal,dealId));
+    if(pending){
+      const command=pending.command;
+      $('nativeTaskRequest').value=command.request_id;
+      $('nativeTaskText').value=command.text;
+      nativeTaskDesiredResponsible=String(command.responsible_id);
+      if(command.due_at){
+        const due=new Date(command.due_at);
+        $('nativeTaskDue').value=new Date(due.getTime()-due.getTimezoneOffset()*60000).toISOString().slice(0,16);
+      }
+      nativeTaskHold='unknown';nativeTaskFeedback=flow.labels().unknown;
+    }
+    nativeTaskOnClose=onClose;
+    openNativeTaskForm();void loadNativeTaskOptions();
+    return true;
+  }
+  function closeNativeTaskForm({restore=true,task=null}={}){
+    if($('nativeTaskForm').dataset.dirty==='true'&&!confirm(nativeTaskLabels().discard))return false;
+    $('nativeTaskForm').dataset.dirty='false';closeCrmModal('nativeTaskModal');nativeTaskOptionsSerial++;nativeTaskFormEpoch++;
+    const onClose=nativeTaskOnClose;nativeTaskOnClose=null;
+    if(onClose)onClose(task);
+    else{
+      nativeTaskReturnFocus?.focus?.();
+      if(restore)void window.tenantTaskFlow?.resumeCard();
+    }
+    return true;
+  }
   $('nativeTaskModal').querySelectorAll('[data-crm-close]').forEach(button=>button.onclick=closeNativeTaskForm);
   $('nativeTaskModal').onclick=event=>{if(event.target===$('nativeTaskModal'))closeNativeTaskForm()};
   document.addEventListener('keydown',event=>{if(!$('nativeTaskModal').classList.contains('show'))return;if(event.key==='Escape'){event.preventDefault();event.stopImmediatePropagation();closeNativeTaskForm()}else if(event.key==='Tab'){const controls=[...$('nativeTaskModal').querySelectorAll('button,input:not([type=hidden]),select')].filter(node=>!node.disabled&&!node.hidden);const first=controls[0],last=controls.at(-1);if(event.shiftKey&&document.activeElement===first){event.preventDefault();last?.focus()}else if(!event.shiftKey&&document.activeElement===last){event.preventDefault();first?.focus()}}},true);
   document.addEventListener('tenant-language',renderNativeTaskForm);
   $('nativeTaskStaff').onclick=()=>{if(nativeTaskStaffAllowed()&&closeNativeTaskForm())window.tenantOpenSettingsSection('employees')};
   $('nativeTaskOptionsRetry').onclick=()=>nativeTaskDetailLoading?loadNativeTaskDetail():loadNativeTaskOptions();
-  $('nativeTaskReplayOriginal').onclick=async()=>{const flow=window.tenantTaskFlow,pending=flow?.pending('native');if(!nativeTaskReplayAllowed||!pending||nativeTaskSaving)return;const epoch=nativeTaskFormEpoch,key=nativeTaskProfileKey;nativeTaskReplayAllowed=false;nativeTaskSaving=true;renderNativeTaskForm();try{const task=await flow.saveNative('',pending.command,undefined,{replay:true});if(key!==nativeTaskProfileKey||epoch!==nativeTaskFormEpoch||!nativeTaskAllowed())return;$('nativeTaskForm').dataset.dirty='false';closeNativeTaskForm({restore:false});resetNativeTaskForm();flow.confirmed('native',task);await flow.open('native',task.id,{push:false});}catch(error){if(key===nativeTaskProfileKey&&epoch===nativeTaskFormEpoch)nativeTaskFeedback=flow.labels().unknown;}finally{if(key===nativeTaskProfileKey&&epoch===nativeTaskFormEpoch){nativeTaskSaving=false;renderNativeTaskForm();}}};
+  $('nativeTaskReplayOriginal').onclick=async()=>{const flow=window.tenantTaskFlow,pending=flow?.pending('native');if(!nativeTaskReplayAllowed||!pending||nativeTaskSaving)return;const epoch=nativeTaskFormEpoch,key=nativeTaskProfileKey;nativeTaskReplayAllowed=false;nativeTaskSaving=true;renderNativeTaskForm();try{const task=await flow.saveNative('',pending.command,undefined,{replay:true});if(key!==nativeTaskProfileKey||epoch!==nativeTaskFormEpoch||!nativeTaskAllowed())return;$('nativeTaskForm').dataset.dirty='false';closeNativeTaskForm({restore:false,task});resetNativeTaskForm();flow.confirmed('native',task);await flow.open('native',task.id,{push:false});}catch(error){if(key===nativeTaskProfileKey&&epoch===nativeTaskFormEpoch)nativeTaskFeedback=flow.labels().unknown;}finally{if(key===nativeTaskProfileKey&&epoch===nativeTaskFormEpoch){nativeTaskSaving=false;renderNativeTaskForm();}}};
   $('nativeTaskReloadCurrent').onclick=()=>{if(!confirm(nativeTaskLabels().discard))return;nativeTaskHold='';nativeTaskFeedback='';nativeTaskDetailLoading=true;return loadNativeTaskDetail()};
-  $('nativeTaskCheckSave').onclick=async()=>{const flow=window.tenantTaskFlow,pending=flow?.pending('native');if(!pending||nativeTaskSaving)return;const epoch=nativeTaskFormEpoch,key=nativeTaskProfileKey;nativeTaskSaving=true;nativeTaskReplayAllowed=false;renderNativeTaskForm();try{const outcome=await flow.checkRequest('native',pending.command.request_id);if(key!==nativeTaskProfileKey||epoch!==nativeTaskFormEpoch||!nativeTaskViewAllowed())return;if(outcome.state==='created'){flow.clearPending('native');$('nativeTaskForm').dataset.dirty='false';closeNativeTaskForm({restore:false});resetNativeTaskForm();flow.commandNotice(outcome);}else{nativeTaskReplayAllowed=outcome.state==='not_confirmed';nativeTaskFeedback=flow.labels()[outcome.state==='unknown'?'unknown':outcome.state==='rejected'?'rejected':'notConfirmed'];}}catch(error){if(key===nativeTaskProfileKey&&epoch===nativeTaskFormEpoch){nativeTaskFeedback=flow.labels().unknown;if(error.status===403||error.status===409)void flow.proveAccess();}}finally{if(key===nativeTaskProfileKey&&epoch===nativeTaskFormEpoch){nativeTaskSaving=false;renderNativeTaskForm();}}};
+  $('nativeTaskCheckSave').onclick=async()=>{const flow=window.tenantTaskFlow,pending=flow?.pending('native');if(!pending||nativeTaskSaving)return;const epoch=nativeTaskFormEpoch,key=nativeTaskProfileKey;nativeTaskSaving=true;nativeTaskReplayAllowed=false;renderNativeTaskForm();try{const outcome=await flow.checkRequest('native',pending.command.request_id);if(key!==nativeTaskProfileKey||epoch!==nativeTaskFormEpoch||!nativeTaskViewAllowed())return;if(outcome.state==='created'){flow.clearPending('native');$('nativeTaskForm').dataset.dirty='false';closeNativeTaskForm({restore:false,task:outcome.task});resetNativeTaskForm();flow.commandNotice(outcome);}else{nativeTaskReplayAllowed=outcome.state==='not_confirmed';nativeTaskFeedback=flow.labels()[outcome.state==='unknown'?'unknown':outcome.state==='rejected'?'rejected':'notConfirmed'];}}catch(error){if(key===nativeTaskProfileKey&&epoch===nativeTaskFormEpoch){nativeTaskFeedback=flow.labels().unknown;if(error.status===403||error.status===409)void flow.proveAccess();}}finally{if(key===nativeTaskProfileKey&&epoch===nativeTaskFormEpoch){nativeTaskSaving=false;renderNativeTaskForm();}}};
   $('nativeTaskDeal').onchange=()=>{renderNativeTaskContact(null);loadNativeTaskOptions()};
   $('nativeTaskResponsible').onchange=()=>{nativeTaskDesiredResponsible=$('nativeTaskResponsible').value;if(nativeTaskOptions?.assignment.status==='ready')nativeTaskStatus='ready';renderNativeTaskForm()};
   function invalidateNativeTaskAuth(){nativeTaskPaused=true;nativeTaskOptionsSerial++;nativeTaskDesiredResponsible=$('nativeTaskResponsible').value||nativeTaskDesiredResponsible;nativeTaskOptions=null;nativeTaskStatus='auth';$('nativeTaskResponsible').replaceChildren();$('nativeTaskModal').style.visibility='hidden';renderNativeTaskForm()}
@@ -1157,7 +1218,7 @@ body[data-app-ui=kwid] .app-avatar-button{position:relative;border-radius:50%}
       nativeTaskVersion=t.updated_at||'';nativeTaskDetailLoading=false;await loadNativeTaskOptions();
     }catch(error){if(nativeTaskCurrent(serial,key,epoch)){nativeTaskStatus='error';nativeTaskError=nativeTaskLabels()[error.message]?error.message:'error';renderNativeTaskForm()}}
   }
-  const resetNativeTaskForm=()=>{window.tenantTaskFlow?.beginEditor();nativeTaskFormEpoch++;nativeTaskOptionsSerial++;nativeTaskOptions=null;nativeTaskSaving=false;nativeTaskDetailLoading=false;nativeTaskDesiredResponsible='';nativeTaskStatus='loading';nativeTaskError='';nativeTaskVersion='';nativeTaskHold='';nativeTaskFeedback='';nativeTaskReplayAllowed=false;$('nativeTaskForm').reset();$('nativeTaskDeal').replaceChildren();$('nativeTaskResponsible').replaceChildren();renderNativeTaskContact(null);nativeTaskContactContext=null;$('nativeTaskId').value='';$('nativeTaskRequest').value='';$('nativeTaskForm').dataset.dirty='false';renderNativeTaskForm()};
+  const resetNativeTaskForm=()=>{nativeTaskOnClose=null;window.tenantTaskFlow?.beginEditor();nativeTaskFormEpoch++;nativeTaskOptionsSerial++;nativeTaskOptions=null;nativeTaskSaving=false;nativeTaskDetailLoading=false;nativeTaskDesiredResponsible='';nativeTaskStatus='loading';nativeTaskError='';nativeTaskVersion='';nativeTaskHold='';nativeTaskFeedback='';nativeTaskReplayAllowed=false;$('nativeTaskForm').reset();$('nativeTaskDeal').replaceChildren();$('nativeTaskResponsible').replaceChildren();renderNativeTaskContact(null);nativeTaskContactContext=null;$('nativeTaskId').value='';$('nativeTaskRequest').value='';$('nativeTaskForm').dataset.dirty='false';renderNativeTaskForm()};
   $('nativeTaskForm').onsubmit=async event=>{
     event.preventDefault();if($('nativeTaskSave').disabled||!nativeTaskAllowed()||!nativeTaskOptions||$('nativeTaskDeal').value!==nativeTaskOptions.selected_deal_id||!nativeTaskOptions.members.some(row=>String(row.telegram_id)===$('nativeTaskResponsible').value))return;
     const epoch=nativeTaskFormEpoch,key=nativeTaskProfileKey,id=$('nativeTaskId').value,identity=nativeTaskIdentity();nativeTaskSaving=true;nativeTaskError='';renderNativeTaskForm();
@@ -1167,7 +1228,7 @@ body[data-app-ui=kwid] .app-avatar-button{position:relative;border-radius:50%}
       else if(id)await api('/api/platform/crm/native/tasks/'+id,{method:'POST',body:JSON.stringify({action:'update',...body})});
       else{if(!$('nativeTaskRequest').value)$('nativeTaskRequest').value=crypto.randomUUID();await api('/api/platform/crm/native/tasks',{method:'POST',body:JSON.stringify({deal_id:$('nativeTaskDeal').value,...body,request_id:$('nativeTaskRequest').value})})}
       if(key!==nativeTaskProfileKey||epoch!==nativeTaskFormEpoch||!nativeTaskAllowed())return;
-      $('nativeTaskForm').dataset.dirty='false';closeNativeTaskForm({restore:false});resetNativeTaskForm();
+      $('nativeTaskForm').dataset.dirty='false';closeNativeTaskForm({restore:false,task});resetNativeTaskForm();
       if(task){window.tenantTaskFlow.confirmed('native',task);await window.tenantTaskFlow.open('native',task.id,{push:false});}else await loadNativeTasks();
     }catch(error){if(key===nativeTaskProfileKey&&epoch===nativeTaskFormEpoch&&(window.tenantTaskFlow||nativeTaskAllowed())){
       if(window.tenantTaskFlow){nativeTaskHold=error.unknown?'unknown':error.code==='task_conflict'?'conflict':'';nativeTaskFeedback=error.unknown?window.tenantTaskFlow.labels().unknown:error.code==='task_conflict'?window.tenantTaskFlow.labels().conflict:error.status===403?window.tenantTaskFlow.labels().writeDenied:'';if(error.status===403||error.status===409&&error.code!=='task_conflict')void window.tenantTaskFlow.proveAccess();}
@@ -1400,7 +1461,7 @@ body[data-app-ui=kwid] .app-avatar-button{position:relative;border-radius:50%}
   $('testKommo').onclick=async()=>{const b=$('testKommo');b.disabled=true;try{const d=await api('/api/platform/integrations/kommo/test');$('integrationInfo').textContent=`Kommo işləyir: ${d.account?.name||'bağlantı təsdiqləndi'}`}catch(e){$('integrationInfo').textContent=e.message}finally{b.disabled=false}};
   $('disconnectKommo').onclick=async()=>{if(!confirm('Kommo bağlantısı ayrılsın? Yenidən qoşmaq üçün OAuth lazımdır.'))return;try{await api('/api/platform/integrations/disconnect',{method:'POST',body:JSON.stringify({provider:'kommo'})});loadSettings(true)}catch(e){alert(e.message)}};
   $('logout').onclick=async()=>{if(!confirm('Bu cihazda sistemdən çıxmaq istəyirsiniz?'))return;const b=$('logout');b.disabled=true;try{if(window.tenantPushLogout)await window.tenantPushLogout();await api('/api/platform/logout',{method:'POST',body:'{}'});try{await window.tenantCustomerVoiceForget?.()}catch{}location.href='/login'}catch(e){alert(e.message)}finally{b.disabled=false}};
-  window.tenantTaskBridge={openCreate:async()=>{resetNativeTaskForm();const pending=window.tenantTaskFlow?.pending('native');if(pending){const command=pending.command;$('nativeTaskRequest').value=command.request_id;$('nativeTaskDeal').innerHTML='<option></option>';$('nativeTaskDeal').options[0].value=command.deal_id;$('nativeTaskDeal').options[0].textContent=nativeTaskLabels().deal;$('nativeTaskText').value=command.text;nativeTaskDesiredResponsible=String(command.responsible_id);if(command.due_at){const due=new Date(command.due_at);$('nativeTaskDue').value=new Date(due.getTime()-due.getTimezoneOffset()*60000).toISOString().slice(0,16);}nativeTaskHold='unknown';nativeTaskFeedback=window.tenantTaskFlow.labels().unknown;}openNativeTaskForm();await loadNativeTaskOptions()},edit:editNativeTask,render:renderNativeTaskForm,reset:resetNativeTaskForm,refreshOptions:loadNativeTaskOptions,blockOptions:()=>{if(!nativeTaskHold||nativeTaskHold==='options'){nativeTaskHold='options';nativeTaskFeedback=nativeTaskLabels().error;}nativeTaskStatus='error';renderNativeTaskForm();},readOnly:()=>{if(!nativeTaskHold)nativeTaskFeedback=window.tenantTaskFlow.labels().writeDenied;nativeTaskStatus='task_access_revoked';renderNativeTaskForm();},snapshot:()=>nativeTaskFormEpoch,same:value=>value===nativeTaskFormEpoch,leave:()=>{nativeTaskFormEpoch++;nativeTaskOptionsSerial++;$('nativeTaskModal').classList.remove('show')},origin:()=>{const modal=$('nativeEntityCard');return modal?.classList.contains('show')&&['company','deal'].includes(modal.dataset.type)?{type:modal.dataset.type,id:modal.dataset.id}:null;},hideOrigin:()=>{$('nativeEntityCard')?.classList.remove('show')},restoreOrigin:openNativeEntityCard};
+  window.tenantTaskBridge={openCreate:openNativeTaskCreate,edit:editNativeTask,render:renderNativeTaskForm,reset:resetNativeTaskForm,refreshOptions:loadNativeTaskOptions,blockOptions:()=>{if(!nativeTaskHold||nativeTaskHold==='options'){nativeTaskHold='options';nativeTaskFeedback=nativeTaskLabels().error;}nativeTaskStatus='error';renderNativeTaskForm();},readOnly:()=>{if(!nativeTaskHold)nativeTaskFeedback=window.tenantTaskFlow.labels().writeDenied;nativeTaskStatus='task_access_revoked';renderNativeTaskForm();},snapshot:()=>nativeTaskFormEpoch,same:value=>value===nativeTaskFormEpoch,leave:()=>{nativeTaskFormEpoch++;nativeTaskOptionsSerial++;$('nativeTaskModal').classList.remove('show')},origin:()=>{const modal=$('nativeEntityCard');return modal?.classList.contains('show')&&['company','deal'].includes(modal.dataset.type)?{type:modal.dataset.type,id:modal.dataset.id}:null;},hideOrigin:()=>{$('nativeEntityCard')?.classList.remove('show')},restoreOrigin:openNativeEntityCard};
   window.tenantContactsBridge={ensureCard:ensureNativeEntityCard,openEntity:openNativeEntityCard,openLegacyDeal:openDeal};
   window.tenantDealCreate={canCreate:()=>nativeAction('deals','create'),label:nativeDealCreateLabel,open:openNativeDealCreate};
   (async()=>{try{await api('/api/platform/me')}catch(e){if(e.message==='Request scope changed'){try{await window.tenantRequestCoordinator.revalidateProfile()}catch{location.href='/login';return}}else{location.href='/login';return}}
