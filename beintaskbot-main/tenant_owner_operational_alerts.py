@@ -217,7 +217,7 @@ def _message(signal, item):
         at = datetime.now(ZoneInfo('Asia/Baku')).strftime('%Y-%m-%d %H:%M')
         detail = ('снова успешно загружается' if item['kind'] == 'up'
                   else 'устойчивые ошибки при чтении')
-        return f"CRM: список «Диалоги» {detail}. Время Баку: {at}. https://crm.pro.az/app
+        return f"CRM: список «Диалоги» {detail}. Время Баку: {at}. https://crm.pro.az/app"
     if item['kind'] == 'up':
         return f"CRM: порог по сигналу «{label}» больше не превышен. Это не подтверждает доставку или обработку отдельных записей."
     count = f"{CAP}+" if item['count'] > CAP else str(item['count'])
