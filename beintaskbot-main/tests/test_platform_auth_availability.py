@@ -128,7 +128,7 @@ class PlatformAuthAvailabilityTests(unittest.IsolatedAsyncioTestCase):
         # recovery; no session, customer, or credential value is retained.
         async def successful_run(fn, *_args, **_kwargs):
             if fn is self.email_auth.login:
-                return {"tenant_id": TENANT_A, "actor_id": 7}
+                return {"tenant_id": TENANT_A, "actor_id": 7, "_credential_fingerprint": "a" * 64}
             if fn is self.context.tenants_for_user:
                 return [{"id": TENANT_A, "name": "A"}]
             raise AssertionError("unexpected synthetic function")
@@ -153,6 +153,40 @@ class PlatformAuthAvailabilityTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(forbidden.status, 403)
         self.witness.drain_pending_for_test()
         self.assertEqual(self.sender.call_count, 2)
+
+
+    async def test_authenticated_me_failure_and_route_specific_recovery(self):
+        async def capacity_failure(*_args, **_kwargs):
+            raise CapacityUnavailable()
+
+        cookies = {COOKIE_NAME: "synthetic-session-cookie"}
+        with patch("tenant_auth_api.session_io.run", new=AsyncMock(side_effect=capacity_failure)):
+            responses = [await self.api["me"](Request(method="GET", cookies=cookies))
+                         for _ in range(3)]
+        self.assertEqual([response.status for response in responses], [503, 503, 503])
+        self.witness.drain_pending_for_test()
+        self.sender.assert_called_once()
+        self.assertIn("Сбой входа/сессии CRM", self.sender.call_args.args[0])
+
+        profile = {"tenant_id": TENANT_A, "telegram_id": 7, "role": "owner"}
+        async def successful_me(fn, *_args, **_kwargs):
+            if fn is self.context.member:
+                return profile
+            if fn is self.context.list_integrations:
+                return []
+            if fn is self.context.tenants_for_user:
+                return []
+            if fn is self.context.capabilities:
+                return {}
+            raise AssertionError("unexpected synthetic function")
+
+        with patch("tenant_auth_api.session_io.run", new=AsyncMock(side_effect=successful_me)):
+            recovered = await self.api["me"](Request(method="GET", cookies=cookies))
+        self.assertEqual(recovered.status, 200)
+        self.witness.drain_pending_for_test()
+        self.assertEqual(self.sender.call_count, 2)
+        self.assertIn("Восстановление входа в CRM", self.sender.call_args.args[0])
+        self.assertNotIn(TENANT_A, self.sender.call_args.args[0])
 
 
 if __name__ == "__main__":
