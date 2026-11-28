@@ -36,6 +36,8 @@ SIGNS = {
           updated_at >= now()-interval '30 minutes'"""),
         ("saas_crm_relation_outbox", """state IN ('conflict','unknown') AND
           updated_at >= now()-interval '30 minutes'"""))),
+    # Internal hot-order employee reward ledger only; this is not a payment-provider reconciliation.
+    'hot_order_reward': ('Проверить начисления по завершённым заказам', ()),
     'dialog_list': ('Проверить список CRM «Диалоги»', ()),
 }
 # Delivery states are evidence of CRM uncertainty, not evidence of customer
@@ -250,6 +252,27 @@ def _db():
 
 
 def _count(cur, tenant, signal):
+    # Completed orders with a positive snapshotted reward must point to the
+    # matching credit entry from the same tenant. Both writes are atomic in
+    # completion_command; zero-reward and pre-feature historical orders are excluded.
+    if signal == 'hot_order_reward':
+        for table in ('saas_hot_orders', 'saas_finance_entries'):
+            cur.execute("SELECT to_regclass(%s) IS NOT NULL AS ready", (table,))
+            if not (cur.fetchone() or {}).get('ready'):
+                return None
+        cur.execute("""SELECT count(*) AS n FROM (
+          SELECT 1 FROM saas_hot_orders o
+          LEFT JOIN saas_finance_entries f
+            ON f.tenant_id=o.tenant_id AND f.hot_order_id=o.id
+          WHERE o.tenant_id=%s::uuid AND o.status='completed' AND o.reward_minor>0
+            AND (o.reward_entry_id IS NULL OR f.id IS NULL
+              OR f.id IS DISTINCT FROM o.reward_entry_id
+              OR f.kind IS DISTINCT FROM 'credit'
+              OR f.member_id IS DISTINCT FROM o.claimed_by
+              OR f.amount_minor IS DISTINCT FROM o.reward_minor)
+          LIMIT %s
+        ) mismatches""", (tenant, CAP+1))
+        return int(cur.fetchone()['n'])
     total = 0
     for table, predicates in SIGNS[signal][1]:
         cur.execute("SELECT to_regclass(%s) IS NOT NULL AS ready", (table,))
@@ -318,6 +341,10 @@ def _message(signal, item):
         detail = ('снова успешно загружается' if item['kind'] == 'up'
                   else 'устойчивые ошибки при чтении')
         return f"CRM: список «Диалоги» {detail}. Время Баку: {at}. https://crm.pro.az/app"
+    if signal == 'hot_order_reward':
+        at = datetime.now(ZoneInfo('Asia/Baku')).strftime('%Y-%m-%d %H:%M')
+        detail = 'сверка начислений по завершённым заказам восстановлена' if item['kind'] == 'up' else 'устойчивая ошибка сверки начислений по завершённым заказам'
+        return f"CRM: {detail}. Область: рабочее пространство CRM. Время Баку: {at}. https://crm.pro.az/app"
     if item['kind'] == 'up':
         return f"CRM: порог по сигналу «{label}» больше не превышен. Это не подтверждает доставку или обработку отдельных записей."
     count = f"{CAP}+" if item['count'] > CAP else str(item['count'])
@@ -325,6 +352,7 @@ def _message(signal, item):
         'send':'Не подтверждено принятие провайдером или отправка зависла',
         'queue':'Задания задержаны минимум на 5 минут',
         'sync':'За последние 30 минут есть ошибки или неподтверждённые изменения',
+        'hot_order_reward':'завершённые заказы и связанные внутренние начисления не согласованы',
     }[signal]
     return f"CRM: {label}. {details}: {count}.\nhttps://crm.pro.az/app"
 
