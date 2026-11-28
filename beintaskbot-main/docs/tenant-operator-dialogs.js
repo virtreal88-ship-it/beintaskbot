@@ -2866,14 +2866,14 @@
   function parkConversation(){
     if(currentDialog||pendingDialogRoute||$('operatorTransferConfirmation'))closeDialog(false,true);
   }
-  function mountConversation(host,route,{snapshot=null,onAccessLost=()=>{},onPhoneLookup=null,separateCompany=false}={}){
+  function mountConversation(host,route,{snapshot=null,onAccessLost=()=>{},onPhoneLookup=null,separateCompany=false,expandGroupParticipants=false}={}){
     if(embeddedConversation||!hasRight('dialogs'))return null;
     install();
     const pane=$('operatorConversationPane'),origin=pane?.parentElement;
     if(!origin)return null;
     const previousSelection=selectedDialog,previousOwner=selectedDialogOwner;
     parkConversation();
-    const session={host,controller:new AbortController(),snapshot,onAccessLost,onPhoneLookup,separateCompany,refreshing:null};
+    const session={host,controller:new AbortController(),snapshot,onAccessLost,onPhoneLookup,separateCompany,expandGroupParticipants,refreshing:null};
     embeddedConversation=session;
     host.append(pane);
     return {
@@ -3481,7 +3481,11 @@
       opener=button;if(!restore)dialogueBlock.open=true;if(typeof card.showModal==='function')card.showModal();else card.setAttribute('open','');for(const control of [trigger,title])control.setAttribute('aria-expanded','true');
       resizePanel();
       void refreshCase(true);
-      if(!route.archive_read_only){loadRoster();void showClientTransfer(route,card,current);}
+      if(!route.archive_read_only){
+        if(groupBlock&&embeddedConversation?.expandGroupParticipants&&!restore)groupBlock.open=true;
+        else loadRoster();
+        void showClientTransfer(route,card,current);
+      }
       if(!snapshot)$('operatorCancelConversationName').focus({preventScroll:true});
     };
     trigger.onclick=()=>open(trigger);title.onclick=()=>open(title);

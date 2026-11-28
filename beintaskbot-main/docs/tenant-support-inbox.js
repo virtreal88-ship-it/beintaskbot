@@ -76,7 +76,7 @@
       #supportOpenDialogue{margin-inline-start:auto;min-height:38px}
       #supportCustomerOverlay{position:absolute;inset:0;z-index:9;display:grid;grid-template-rows:auto auto minmax(0,1fr);background:var(--card);padding:10px;min-height:0}
       #supportCustomerOverlay[hidden]{display:none}
-      #supportCustomerOverlay header{display:flex;justify-content:space-between;align-items:center;gap:8px}
+      #supportCustomerOverlay>header{display:flex;justify-content:space-between;align-items:center;gap:8px}
       #supportLinkedDialog,#supportLinkedDialog #operatorConversationPane{height:100%;min-height:0}
       #supportResolveWarning{background:var(--card);color:var(--ink);border:1px solid var(--line);border-radius:12px;padding:20px;max-width:min(400px,90vw)}
       #supportResolveWarning::backdrop{background:#0008}
@@ -114,8 +114,7 @@
       #supportDetail .support-developer-form{display:grid;gap:8px;margin:0 0 12px}
       #supportDetail .support-developer-form textarea{max-width:100%;min-width:0;min-height:80px;resize:vertical}
       #supportDetail .support-developer-form button{justify-self:start}
-      #supportDetail .support-linked-dialog :is(#operatorDialogTitleSlot,#operatorClientCardOpen,[data-header-phone],#operatorCreateTicketHost,#operatorDialogCompanyName){display:none!important}
-      #supportDetail .support-linked-dialog [data-header-meta]>span[aria-hidden]{display:none!important}
+      #supportDetail .support-linked-dialog :is(#operatorCreateTicketHost,#operatorDialogCompanyName){display:none!important}
       #supportDetail #supportHistory [data-user-content]{overflow-wrap:anywhere}
       #supportDetail .support-case-data{padding:16px;overflow:auto;overscroll-behavior:contain}
       #supportDetail .support-case-data h3{margin:0 0 10px;font-size:16px}
@@ -311,6 +310,7 @@
       if(!current())return;
       const session=operator.mountConversation?.(host,caseRoute(state.ticket),{
         separateCompany:true,
+        expandGroupParticipants:true,
         onAccessLost:()=>{if(current()){releaseCaseDialog(state);message.textContent=tabText('noDialog');}}
       });
       if(!session){message.textContent=tabText('noDialog');return;}
