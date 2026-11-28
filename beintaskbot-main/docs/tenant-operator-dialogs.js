@@ -261,8 +261,9 @@
     groupWorkRequest?.abort();
   }
   function canRefreshGroupWork(route){
+    // A source archive can still offer Join while another operator leads the group.
     return groupWorkVisible()&&member?.active===true&&route?.group_work_revision&&
-      !route.archive_read_only&&!route.search_overview_read_only&&!route.colleague_read_only&&!route.source_message_id;
+      !route.owner_overview_read_only&&!route.search_overview_read_only&&!route.colleague_read_only&&!route.source_message_id;
   }
   function scheduleGroupWorkRefresh(delay=0){
     if(!canRefreshGroupWork(currentDialog)){stopGroupWorkRefresh();return;}
