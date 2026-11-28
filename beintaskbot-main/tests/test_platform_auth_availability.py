@@ -163,7 +163,7 @@ class PlatformAuthAvailabilityTests(unittest.IsolatedAsyncioTestCase):
             bad_password = await self.api["email_login"](Request(request_data))
         self.assertEqual(bad_password.status, 401)
         with patch("tenant_auth_api.session_io.run", new=AsyncMock(side_effect=[
-            {"tenant_id": TENANT_A, "actor_id": 7}, [{"id": TENANT_A, "name": "A"}]
+            {"tenant_id": TENANT_A, "actor_id": 7, "_credential_fingerprint": "a" * 64}, [{"id": TENANT_A, "name": "A"}]
         ])):
             forbidden = await self.api["email_login"](
                 Request({**request_data, "tenant_id": TENANT_B}))
