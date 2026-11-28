@@ -3280,7 +3280,9 @@
     trigger.onclick=()=>open(trigger);title.onclick=()=>open(title);
     $('operatorCancelConversationName').onclick=()=>close();
     card.addEventListener('cancel',event=>{event.preventDefault();close();});
-    const companyAllowed=()=>current()&&(hasCompany()||hasCrm()||canSidebarTransfer(currentDialog)||hasReminder(currentDialog)||canCreateDeal()||hasGroupOperators());
+    const hasLegacyCompanyPanel=()=>hasCompany()||canSidebarTransfer(currentDialog)||hasReminder(currentDialog)||canCreateDeal()||hasGroupOperators();
+    const companyAllowed=()=>current()&&(hasLegacyCompanyPanel()||hasCrm());
+    const shouldAutoRestoreCompanyPanel=()=>shouldRestoreCompanyPanel()&&(!hasCrm()||hasLegacyCompanyPanel());
     const openCompany=(restore=false)=>{
       if(!companyAllowed()||!companyPanel||companyPanel.open)return;
       companyPanel.setAttribute('open','');companyTrigger?.setAttribute('aria-expanded','true');resizePanel();
@@ -3291,7 +3293,7 @@
       const onCompanyPanelViewportChange=event=>{
         const mobile=event.matches===true;
         if(mobile&&!companyPanelWasMobile)closeCompany(false);
-        else if(!mobile&&companyPanelWasMobile&&companyPanel&&shouldRestoreCompanyPanel())openCompany(true);
+        else if(!mobile&&companyPanelWasMobile&&companyPanel&&shouldAutoRestoreCompanyPanel())openCompany(true);
         companyPanelWasMobile=mobile;
         resizePanel();
       };
@@ -3306,7 +3308,7 @@
         savePanelPreference(true);openCompany();
       };
       $('operatorCompanyPanelClose').onclick=dismissCompany;
-      if(shouldRestoreCompanyPanel())openCompany(true);
+      if(shouldAutoRestoreCompanyPanel())openCompany(true);
     }
     for(const target of [window,window.visualViewport])if(target?.addEventListener){
       target.addEventListener('resize',resizePanel);
@@ -3326,7 +3328,7 @@
     listen('tenant-auth-invalid',destroy);
     const closeAll=()=>{close(false);closeCompany(false);};
     listen('tenant-auth-pending',()=>{authorized=false;closeAll();});
-    listen('tenant-view',event=>{if(event.detail?.view!=='dialogs')closeAll();else if(companyPanel&&shouldRestoreCompanyPanel())openCompany(true);});
+    listen('tenant-view',event=>{if(event.detail?.view!=='dialogs')closeAll();else if(companyPanel&&shouldAutoRestoreCompanyPanel())openCompany(true);});
     listen('tenant-profile',()=>{
       authorized=owner===identity(member)&&hasRight('dialogs');
       if(!current()){closeAll();return;}
@@ -3336,7 +3338,7 @@
       companyTrigger.hidden=!companyAllowed();
       if(!companyAllowed())closeCompany(false);
       else if(companyPanel.open)window.tenantDialogueCompany?.refreshPublicLink?.(true);
-      else if(shouldRestoreCompanyPanel())openCompany(true);
+      else if(shouldAutoRestoreCompanyPanel())openCompany(true);
     });
     listen('tenant-dialog-reauthorized',()=>{if(card.open)void refreshCase(true);});
     clientCardDispose=(preservePublicLink=false)=>{if(refreshClientSupportCase===refreshCase)refreshClientSupportCase=()=>{};listeners.forEach(remove=>remove());close(false);closeCompany(false,preservePublicLink);companyPanel?.remove();};
@@ -3403,7 +3405,7 @@
       input.onblur=()=>void persistName();
       input.oninput=()=>{saved.hidden=true;error.textContent='';};
     }
-    if(companySnapshot&&companyPanel&&shouldRestoreCompanyPanel()){
+    if(companySnapshot&&companyPanel&&shouldAutoRestoreCompanyPanel()){
       openCompany(true);
       if(companySnapshot.focus&&companyPanel.contains($(companySnapshot.focus)))$(companySnapshot.focus).focus({preventScroll:true});
       companyPanel.querySelector('.operator-client-panel-content').scrollTop=companySnapshot.scroll;
