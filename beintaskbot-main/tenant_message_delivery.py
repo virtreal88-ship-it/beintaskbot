@@ -5,11 +5,13 @@ Never update CRM messages, infer delivery from direction, or look up by text.
 """
 import asyncio
 import json
+import logging
 import re
 import uuid
 from urllib.parse import urlsplit
 
 import aiohttp
+from psycopg import OperationalError
 from tenant_connect_media import PublicResolver
 from tenant_connect_transport import CONNECT_URL, connect_route
 from tenant_operator_access import access, assert_route
@@ -17,6 +19,7 @@ from tenant_platform import _connect
 from tenant_linear_policy import TenantLinearError
 
 STATES = {'pending', 'retrying', 'unknown', 'failed', 'sent', 'delivered', 'read'}
+logger = logging.getLogger(__name__)
 
 
 def candidates(result):
@@ -127,11 +130,17 @@ def apply_status(message, state):
 async def enrich_history(profile, result):
     batches = candidates(result)
     if not batches: return result
-    routes = await asyncio.to_thread(authorized_routes, profile, batches)
-    keys = list(routes)
-    # Max eight exact sources, max 50 visible messages, no provider calls or DB writes.
-    statuses = await asyncio.gather(*(fetch_statuses(routes[key], batches[key]) for key in keys))
-    latest = await asyncio.to_thread(authorized_routes, profile, batches)
+    try:
+        routes = await asyncio.to_thread(authorized_routes, profile, batches)
+        keys = list(routes)
+        # Max eight exact sources and 50 visible messages. No database writes.
+        statuses = await asyncio.gather(*(fetch_statuses(routes[key], batches[key]) for key in keys))
+        latest = await asyncio.to_thread(authorized_routes, profile, batches)
+    except OperationalError as error:
+        # History has already passed its own access checks. Keep stored delivery
+        # evidence if either check for live receipts could not complete.
+        logger.warning('Dialog delivery lookup deferred (%s)', type(error).__name__)
+        return result
     for key, values in zip(keys, statuses):
         if latest.get(key) != routes[key]:
             raise TenantLinearError('Источник изменился. Откройте диалог заново.', 409)
