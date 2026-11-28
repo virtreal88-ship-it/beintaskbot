@@ -45,7 +45,7 @@ let readThrough=new Map(),unreadValue=1,soundCalls=0;const latest=()=>({success:
  const dom=new JSDOM(read('docs/tenant-app.html'),{url:'https://crm.test/app/dialogs',runScripts:'outside-only'}),w=dom.window,calls=[],timers=new Map();let timerId=0;Object.defineProperty(w.document,'hidden',{configurable:true,value:false});
  w.setTimeout=(fn,delay=0)=>{const id=++timerId;timers.set(id,{fn,delay});return id;};w.clearTimeout=id=>timers.delete(id);
  const member={tenant_id:tenant,telegram_id:33,role:'worker',permissions:['dialogs'],active:true},profile={member,capabilities:{modules:{dialogs:true}}};w.tenantProfileSnapshot=profile;w.AudioContext=class{constructor(){this.state='suspended';this.currentTime=1;soundCalls++;}resume(){this.state='running';return Promise.resolve();}createOscillator(){return{type:'',frequency:{value:0},connect(){},start(){soundCalls++;},stop(){}};}createGain(){return{gain:{setValueAtTime(){},exponentialRampToValueAtTime(){}},connect(){}};}};
- let historyName=route.customer_name,historyRouteOverride={},readCursorOverride,messageRevision='revision-3',holdList;
+ let historyName=route.customer_name,historyRouteOverride={},readCursorOverride,messageRevision='revision-3',holdList,historyUnavailable=false;
  w.fetch=async (url,options={})=>{
   const value=String(url);calls.push(value);
   if(value.includes('/dialogs/updates?')){
@@ -53,7 +53,10 @@ let readThrough=new Map(),unreadValue=1,soundCalls=0;const latest=()=>({success:
    return{ok:true,json:async()=>({success:true,result:{revision:messageRevision,selected_latest:query.get('conversation_id')===route.conversation_id}})};
   }
   if(value.includes('/dialogs/read')){const body=JSON.parse(options.body||'{}');readThrough.set(body.conversation_id,body.message_id);return{ok:true,json:async()=>({success:true,result:{updated:true}})}}
-  if(value.includes('/dialogs/history'))return{ok:true,json:async()=>({success:true,result:{dialog:{...route,...historyRouteOverride,customer_name:historyName,last_message_id:messages.at(-1).id},messages:messages.map(m=>({...m})),next_before:null,...(readCursorOverride?{read_through_message_id:readCursorOverride}:{})}})};
+  if(value.includes('/dialogs/history')){
+   if(historyUnavailable)return{ok:false,status:503,json:async()=>({success:false,error:'Диалоги временно недоступны.'})};
+   return{ok:true,json:async()=>({success:true,result:{dialog:{...route,...historyRouteOverride,customer_name:historyName,last_message_id:messages.at(-1).id},messages:messages.map(m=>({...m})),next_before:null,...(readCursorOverride?{read_through_message_id:readCursorOverride}:{})}})};
+  }
   if(value.includes('/dialogs?')){await holdList;return{ok:true,json:async()=>({success:true,result:{...latest().result,message_revision:messageRevision}})}}
   if(value.includes('/api/platform/me'))return{ok:true,json:async()=>profile};
   throw Error('Unexpected request '+value);
@@ -74,6 +77,22 @@ let readThrough=new Map(),unreadValue=1,soundCalls=0;const latest=()=>({success:
  Object.defineProperty(chat,'scrollHeight',{configurable:true,get:()=>chat.querySelectorAll('.operator-message').length*100});Object.defineProperty(chat,'clientHeight',{configurable:true,value:100});chat.scrollTop=45;
  composer.value='Draft stays';copilot.hidden=false;w.document.getElementById('operatorCopilotPrompt').value='Internal copilot prompt';
  const d=w.document,title=d.getElementById('operatorDialogTitleText'),oldAuthor=chat.querySelector('[data-message-id="message-3"] [data-direct-message-author]');
+ const warning=()=>d.getElementById('operatorHistoryRefreshError');
+ const existingRows=[...chat.children];
+ historyUnavailable=true;
+ await w.tenantOperator.openDialog(route,true,'',{suppressRead:true});
+ assert.equal(warning()?.textContent,'Диалоги временно недоступны.');
+ assert.deepEqual([...chat.children],existingRows,'temporary failure keeps the loaded transcript');
+ d.getElementById('operatorChatError').textContent='A separate action failure';
+ historyUnavailable=false;
+ const recoveryReads=calls.filter(url=>url.includes('/dialogs/history')).length;
+ await w.tenantOperator.refresh();await settle();
+ assert.equal(calls.filter(url=>url.includes('/dialogs/history')).length,recoveryReads+1,'a failed history read is retried even when the list is unchanged');
+ assert.equal(warning(),null,'successful history read without new messages clears the warning');
+ assert.equal(d.getElementById('operatorChatError').textContent,'A separate action failure');
+ assert.deepEqual([...chat.children],existingRows);
+ assert.equal(composer.value,'Draft stays');
+ d.getElementById('operatorChatError').textContent='';
  assert.equal(oldAuthor.textContent,'Customer');const beforeNames=calls.length,article=oldAuthor.closest('article');
  route.customer_name='List projection hint';historyName='New <verified> customer';messages[2].author_name=historyName;
  await w.tenantOperator.refresh();await settle();

@@ -1,6 +1,8 @@
 import asyncio
+import json
 from unittest.mock import AsyncMock, Mock, patch
 import pytest
+from psycopg.errors import DeadlockDetected, LockNotAvailable, QueryCanceled
 import tenant_message_delivery as module
 from tenant_linear_policy import TenantLinearError
 
@@ -73,6 +75,37 @@ def test_lookup_failure_keeps_saved_status_never_infers_delivery():
         assert asyncio.run(module.enrich_history({},result()))['messages'][0]['delivery_state']=='pending'
 
 
+@pytest.mark.parametrize('failed_check', [0, 1])
+@pytest.mark.parametrize('db_error', [DeadlockDetected, LockNotAvailable, QueryCanceled])
+def test_database_failure_during_live_receipt_lookup_preserves_history(failed_check, db_error, caplog):
+    row = message(delivery_state='sent', body='Synthetic history')
+    page = result(row)
+    expected = result(dict(row))
+    checks = [{KEY: ROUTE}, {KEY: ROUTE}]
+    checks[failed_check] = db_error('unpublished diagnostic details')
+    fetch = AsyncMock(return_value={ID: 'read'})
+    with patch.object(module, 'authorized_routes', side_effect=checks), patch.object(module, 'fetch_statuses', fetch):
+        assert asyncio.run(module.enrich_history({}, page)) == expected
+    assert fetch.await_count == failed_check
+    assert db_error.__name__ in caplog.text
+    assert 'unpublished diagnostic details' not in caplog.text
+
+
+def test_history_http_response_is_successful_when_live_delivery_check_deadlocks(monkeypatch):
+    from aiohttp.test_utils import make_mocked_request
+    import tenant_operator_api as operator
+
+    page = result(message(delivery_state='delivered', body='Saved history'))
+    monkeypatch.setattr(operator, 'history', Mock(return_value=page))
+    monkeypatch.setattr(operator, '_dialog_list_observer', Mock())
+    monkeypatch.setattr(module, 'authorized_routes', Mock(side_effect=DeadlockDetected()))
+    handle = operator.handler(lambda _: {'tenant_id': 'fixture', 'telegram_id': 11, 'role': 'owner'},
+                              'https://fixture.test', Mock(), 'history')
+    response = asyncio.run(handle(make_mocked_request('GET', '/history?provider=connect&lead_id=12')))
+    assert response.status == 200
+    assert json.loads(response.text) == {'success': True, 'result': page}
+
+
 def test_direct_conversation_is_scoped_independently():
     row=message(source_conversation_id='123@s.whatsapp.net')
     assert (CHANNEL,'123@s.whatsapp.net',12) in module.candidates(result(row))
@@ -90,7 +123,6 @@ def test_http_scope_content_limits_and_transport_fail_closed():
             assert session.get.call_args.kwargs['allow_redirects'] is False
             return found
     headers={'X-Connect-Channel-Id':CHANNEL,'X-Connect-Conversation-Id':'123@g.us','Content-Type':'application/json'}
-    import json
     body=json.dumps(receipt()).encode()
     assert asyncio.run(run(headers,body))=={ID:'delivered'}
     for bad,content,status in [({**headers,'X-Connect-Channel-Id':'other'},body,200),
