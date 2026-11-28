@@ -9,16 +9,39 @@ from tenant_read_session import require_read_session
 def handler(member_from_request, logger):
     async def handle(request):
         headers = {'Cache-Control':'no-store'}
+        attempted = False
+
+        def observe(failed):
+            try:
+                from tenant_operator_api import _dialog_list_observer
+                _dialog_list_observer.submit(session['tenant_id'], failed, logger, 'dialog_history')
+            except Exception:
+                logger.warning('CRM dialog history alert checkpoint unavailable')
+
         try:
             session = await session_io.run(require_read_session, request, member_from_request)
+            attempted = True
             result = await dialog_io.run(page, session, request.query.get('lead_id'),
                 request.query.get('cursor', ''), request.query.get('limit', '120'))
+            observe(False)
             return web.json_response({'success':True, **result}, headers=headers)
         except TenantLinearError as error:
+            if attempted:
+                try:
+                    from tenant_owner_operational_alerts import dialog_operation_failure
+                    if dialog_operation_failure(error): observe(True)
+                except Exception:
+                    logger.warning('CRM dialog history alert checkpoint unavailable')
             return web.json_response({'success':False, 'error':str(error)}, status=error.status, headers=headers)
         except (ValueError, TypeError, KeyError):
             return web.json_response({'success':False, 'error':'Tarixçə səhifəsi düzgün deyil.'}, status=400, headers=headers)
-        except Exception:
+        except Exception as error:
+            if attempted:
+                try:
+                    from tenant_owner_operational_alerts import dialog_operation_failure
+                    if dialog_operation_failure(error): observe(True)
+                except Exception:
+                    logger.warning('CRM dialog history alert checkpoint unavailable')
             logger.error('Tenant history page unavailable')
             return web.json_response({'success':False, 'error':'Tarixçə yüklənmədi. Yenidən yoxlayın.'}, status=503, headers=headers)
     return handle
