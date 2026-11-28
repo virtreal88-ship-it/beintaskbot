@@ -257,30 +257,9 @@ class DialogListSignalTests(unittest.TestCase):
 
 
 class DialogListHandlerTests(unittest.IsolatedAsyncioTestCase):
-    async def _client(self, observer, listing):
-        from aiohttp import web
-        from aiohttp.test_utils import TestClient, TestServer
-        import inspect
-        import tenant_operator_api as api
-        profile = {'tenant_id':'tenant-a','telegram_id':123,'role':'operator','active':True}
-        class Timing:
-            def __init__(self,*args): pass
-            async def authenticate(self, member, request): return profile
-            async def run(self, func, *args): return func(*args)
-            def finish(self): pass
-        class Pool:
-            async def run(self, func, *args):
-                result=func(*args)
-                return await result if inspect.isawaitable(result) else result
-        app=web.Application()
-        app.router.add_get('/api/platform/operator/dialogs',
-            api.handler(lambda request: profile,'https://crm.test',unittest.mock.Mock(),'dialogs'))
-        return api, app, TestClient(TestServer(app)), Timing, Pool, profile, listing
-
     async def test_authorized_list_recheck_failure_reaches_checkpoint_and_telegram_notice(self):
         import tenant_operator_api as api
         from tenant_operator_list_access import ListAccessRevalidationError
-        from unittest.mock import AsyncMock
         samples=iter([0,60])
         state={}
         def checkpoint(tenant, failed):
@@ -288,7 +267,6 @@ class DialogListHandlerTests(unittest.IsolatedAsyncioTestCase):
             nonlocal state
             state, _ = alerts.dialog_list_transition(state, failed, next(samples), 123, lambda:'synthetic-incident')
         observer=api.DialogListObserver(capacity=2, record=checkpoint)
-        app, _ = __import__('aiohttp').web.Application(), None
         from aiohttp.test_utils import TestClient, TestServer
         profile={'tenant_id':'tenant-a','telegram_id':123,'role':'operator','active':True}
         class Timing:
@@ -301,7 +279,7 @@ class DialogListHandlerTests(unittest.IsolatedAsyncioTestCase):
                 result=func(*args)
                 return await result if hasattr(result,'__await__') else result
         app.router.add_get('/api/platform/operator/dialogs',
-            api.handler(lambda request: profile,'https://crm.test',unittest.mock.Mock(),'dialogs'))
+            api.handler(lambda request: profile,'https://crm.test',__import__('logging').getLogger(__name__),'dialogs'))
         notices=[]
         async def transport_attempt(item, destination, bot, *, text, parts):
             notices.append(text(item))
@@ -349,7 +327,7 @@ class DialogListHandlerTests(unittest.IsolatedAsyncioTestCase):
                 return await result if hasattr(result,'__await__') else result
         app=web.Application()
         app.router.add_get('/api/platform/operator/dialogs',
-            api.handler(lambda request: profile,'https://crm.test',unittest.mock.Mock(),'dialogs'))
+            api.handler(lambda request: profile,'https://crm.test',__import__('logging').getLogger(__name__),'dialogs'))
         try:
             with patch.object(api,'ReadTiming',Timing), patch.object(api,'session_io',Pool()), \
                  patch.object(api,'listing',side_effect=ListAccessRevalidationError()), \
