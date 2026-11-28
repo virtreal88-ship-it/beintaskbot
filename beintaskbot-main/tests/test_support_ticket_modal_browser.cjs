@@ -24,6 +24,8 @@ function installCardFixture(){
     Object.assign(ticket,{creator_name:'Original author',original_description:'Original description',priority:'normal',
       assigned_developer_channel_id:channel,assigned_developer_conversation_id:developer.conversation_id});
   }
+  const legacy=fixture.tickets.find(ticket=>ticket.id===caseB);
+  Object.assign(legacy,{priority:'low',response_due_at:'2026-11-05T10:00:00Z'});
   const message=(id,type,body)=>({id,external_id:'connect:'+id,direction:'incoming',source:'connect',message_type:type,author_name:'Customer',
     author_type:'customer',body,happened_at:'2026-11-02T12:00:00Z',media_version:'a'.repeat(64)});
   const reply=(result,status=200)=>new Response(JSON.stringify(status>=400?{success:false,error:result}:{success:true,result}),
@@ -155,6 +157,7 @@ function installCardFixture(){
    assert.equal(await page.locator('#supportCreator').textContent(),'Original author');
    const created=await page.locator('#supportCreatedAt').textContent();
    await page.locator('#supportLinkCopy').waitFor();
+   assert.deepEqual(await page.locator('#supportPriority option').evaluateAll(nodes=>nodes.map(n=>n.value)),['urgent','high','normal']);
    await page.locator('#supportPriority').selectOption('urgent');
    await page.locator('#supportEditAssignee').selectOption('33');
    await page.locator('#supportTab-activity').click();
@@ -184,10 +187,26 @@ function installCardFixture(){
    await page.locator('#supportCompanyHost').getByText('Bound company',{exact:true}).first().waitFor({state:'attached'});
    await page.locator('#supportClose').click();
    await page.locator('#supportDetail').waitFor({state:'hidden'});
-   await page.evaluate(()=>{notificationCaseFixture.readOnly=true;notificationCaseFixture.noCompany=true;});
    await rows.nth(1).click();
    await page.locator('#supportTicketTitle').waitFor();
    if(width<900)await page.locator('#supportTab-details').click();
+   assert.equal(await page.locator('#supportPriority').inputValue(),'low');
+   assert.equal(await page.locator('#supportPriority option:checked').textContent(),'Низкий');
+   await page.locator('#supportPriority').selectOption('normal');
+   await page.locator('#supportPriority').selectOption('low');
+   await page.locator('#supportEditAssignee').selectOption('33');
+   await page.locator('#supportSave').click();
+   await page.waitForFunction(()=>notificationCaseFixture.patches.length===2&&!document.querySelector('#supportSave').disabled);
+   assert.equal(await page.locator('#supportPriority').inputValue(),'low');
+   const preserved=await page.evaluate(()=>({patch:notificationCaseFixture.patches.at(-1),ticket:notificationCaseFixture.tickets.find(ticket=>ticket.id===notificationCaseFixture.caseB)}));
+   assert.equal('priority' in preserved.patch||'response_due_at' in preserved.patch,false);
+   assert.equal(preserved.ticket.response_due_at,'2026-11-05T10:00:00Z');
+   await page.locator('#supportClose').click();
+   await page.locator('#supportDetail').waitFor({state:'hidden'});
+   await page.evaluate(()=>{notificationCaseFixture.readOnly=true;notificationCaseFixture.noCompany=true;});
+   await rows.nth(1).click();
+   await page.locator('#supportTicketTitle').waitFor();
+   if(width<900&&!await page.locator('#supportPanel-details').isVisible())await page.locator('#supportTab-details').click();
    await page.locator('#supportPublicLink').getByText('Активной ссылки нет.').waitFor();
    assert.equal(await page.locator('#supportLinkCopy').count(),0);
    if(width<900)await page.locator('#supportTab-company').click();

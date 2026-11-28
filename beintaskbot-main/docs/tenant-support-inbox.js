@@ -441,10 +441,11 @@
     detailData={ticket,messages:new Map(),attachedMedia:[...(result.attached_media||[])],scope:result.scope,tabScroll:{},activeTab:null};
     rememberMessages(result.messages);
     const state=detailData,host=$('supportDetailContent'),phone=verifiedCasePhone(ticket);
+    const currentPriority=ticket.priority||'normal';
     const priorityChoices=['urgent','high','normal'];
-    if(ticket.priority==='low')priorityChoices.push('low');
+    if(currentPriority==='low')priorityChoices.push('low');
     host.innerHTML=`<div class="support-heading">
-      <h2 id="supportTicketTitle">${workspaceText('case')} #${esc(ticket.id.slice(0,8).toUpperCase())}</h2>
+      <h2 id="supportTicketTitle" title="${esc(ticket.id)}">${workspaceText('case')} #${esc(ticket.id.slice(0,8).toUpperCase())}</h2>
       <div class="support-header-actions">
         <button type="button" class="outline" id="supportClose">${t('close')}</button>
         <button type="button" class="primary" id="supportSave">${t('save')}</button>
@@ -466,7 +467,7 @@
         <div><dt>${t('assignee')}</dt><dd><select id="supportEditAssignee" aria-label="${esc(t('assignee'))}">${assigneeOptions(ticket.assigned_to)}</select></dd></div>
         <div><dt>${cardText('creator')}</dt><dd id="supportCreator" data-user-content>${esc(ticket.creator_name||cardText('unknown'))}</dd></div>
         <div><dt>${cardText('createdAt')}</dt><dd id="supportCreatedAt">${esc(i18n.date(ticket.created_at))}</dd></div>
-        <div><dt><label for="supportPriority">${cardText('priority')}</label></dt><dd><select id="supportPriority">${priorityChoices.map(key=>`<option value="${key}" ${key===(ticket.priority||'normal')?'selected':''} ${key==='low'?'disabled':''}>${cardText(key)}</option>`).join('')}</select></dd></div>
+        <div><dt><label for="supportPriority">${cardText('priority')}</label></dt><dd><select id="supportPriority">${priorityChoices.map(key=>`<option value="${key}" ${key===currentPriority?'selected':''}>${cardText(key)}</option>`).join('')}</select></dd></div>
       </dl></section>
       <section class="support-data-block"><h3>${cardText('publicLink')}</h3><div id="supportPublicLink"></div></section>
     </div>
@@ -490,7 +491,7 @@
       if(!description){selectCaseTab('activity');field.setCustomValidity(cardText('missingDescription'));field.reportValidity();return;}
       const priority=$('supportPriority').value;
       return mutate(ticket.id,{status:$('supportEditStatus').value,assigned_to:$('supportEditAssignee').value||null,
-        description,next_steps:$('supportNextSteps').value,...(priority===ticket.priority?{}:{priority})},true);
+        description,next_steps:$('supportNextSteps').value,...(priority===currentPriority?{}:{priority})},true);
     };
     $('supportTake').onclick=()=>mutate(ticket.id,{status:'in_progress',assigned_to:member.telegram_id});
     $('supportResolve').onclick=()=>mutate(ticket.id,{status:'resolved'});

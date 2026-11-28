@@ -272,6 +272,30 @@ def test_support_copilot_sla_validation_and_owner_policy(db,monkeypatch):
     with pytest.raises(TenantLinearError):store.update(PROFILE,ticket,{'priority':[]})
 
 
+
+@pytest.mark.parametrize('manual_due',[False,True])
+def test_support_card_keeps_legacy_priority_and_sla_when_editing_other_fields(db,monkeypatch,manual_due):
+    from datetime import datetime,timedelta
+    import tenant_support_copilot as copilot
+    monkeypatch.setattr(copilot,'_connect',lambda:db)
+    copilot.save_sla_policy(PROFILE,{'response_hours':{'urgent':1,'high':4,'normal':24,'low':72}})
+    ticket=manual()['ticket']
+    fields={'priority':'low'}
+    created_at=datetime.fromisoformat(ticket['created_at'])
+    if manual_due:
+        fields['response_due_at']=(created_at+timedelta(hours=10)).isoformat()
+    store.update(PROFILE,ticket['id'],fields)
+    before=store.detail(PROFILE,ticket['id'],card_history=True)['ticket']
+    assert datetime.fromisoformat(before['response_due_at_effective'])==created_at+timedelta(hours=10 if manual_due else 72)
+    store.update(PROFILE,ticket['id'],{'assigned_to':11,'status':before['status'],'description':'Updated details','next_steps':'Check connection'})
+    after=store.detail(PROFILE,ticket['id'],card_history=True)['ticket']
+    for field in ('priority','created_at','response_due_at','response_due_at_effective','response_due_manual'):
+        assert after[field]==before[field]
+    store.update(PROFILE,ticket['id'],{'priority':'high'})
+    changed=store.detail(PROFILE,ticket['id'],card_history=True)['ticket']
+    assert datetime.fromisoformat(changed['response_due_at_effective'])==created_at+timedelta(hours=10 if manual_due else 4)
+
+
 def test_support_copilot_recommendations_use_only_published_company_sources_and_resolved_cases(db,monkeypatch):
     import tenant_support_copilot as copilot
     monkeypatch.setattr(copilot,'_connect',lambda:db)
