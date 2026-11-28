@@ -29,4 +29,9 @@ def context(cur, session):
         key = payload['api_key']
     except Exception:
         raise TenantLinearError('Linear təhlükəsizlik ayarlarını yoxlayın.', 503) from None
+    try:
+        from tenant_owner_integration_auth import register_linear_key
+        register_linear_key(key, tenant)
+    except Exception:
+        pass
     return profile, config, key, str(connection['updated_at'])

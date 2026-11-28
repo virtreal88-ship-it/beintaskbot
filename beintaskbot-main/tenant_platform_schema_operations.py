@@ -20,6 +20,25 @@ def migrate_operations_schema(cur) -> None:
           CHECK (signal IN ('send','queue','sync','dialog_list','dialog_history','dialog_accept','dialog_start','dialog_close'));
       END IF;
     END $$""")
+    cur.execute("""CREATE TABLE IF NOT EXISTS saas_owner_integration_auth_state (
+      tenant_id UUID NOT NULL REFERENCES saas_tenants(id) ON DELETE CASCADE,
+      provider TEXT NOT NULL CHECK(provider IN ('kommo','linear')),
+      state JSONB NOT NULL DEFAULT '{}'::jsonb CHECK(jsonb_typeof(state)='object'),
+      updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+      PRIMARY KEY(tenant_id,provider))""")
+    cur.execute("""CREATE TABLE IF NOT EXISTS saas_owner_integration_auth_notices (
+      tenant_id UUID NOT NULL, provider TEXT NOT NULL, incident_id UUID NOT NULL,
+      kind TEXT NOT NULL CHECK(kind IN ('down','up')),
+      recipient_id BIGINT NOT NULL,
+      status TEXT NOT NULL DEFAULT 'pending'
+        CHECK(status IN ('pending','sending','delivered','unknown','skipped')),
+      message_id BIGINT, updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+      PRIMARY KEY(tenant_id,provider,incident_id,kind),
+      FOREIGN KEY(tenant_id,provider)
+        REFERENCES saas_owner_integration_auth_state(tenant_id,provider) ON DELETE CASCADE)""")
+    cur.execute("""CREATE INDEX IF NOT EXISTS saas_owner_integration_auth_pending_idx
+      ON saas_owner_integration_auth_notices(updated_at)
+      WHERE status IN ('pending','sending')""")
     cur.execute("""
         CREATE TABLE IF NOT EXISTS saas_crm_deals (
             tenant_id UUID NOT NULL REFERENCES saas_tenants(id) ON DELETE CASCADE,

@@ -76,6 +76,27 @@ class KommoTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(self.credentials.call_count, 2)
             self.replace.assert_called_once()
 
+    async def test_auth_observation_uses_only_final_post_refresh_result(self):
+        credentials = {"account_domain": "demo.kommo.com", "access_token": "old",
+                       "refresh_token": "refresh", "token_expires_at": "2999-01-01T00:00:00+00:00"}
+        refreshed = {**credentials, "access_token": "new"}
+        self.credentials.side_effect = [credentials, refreshed]
+        with patch("tenant_kommo.wait_slot"), \
+             patch("tenant_kommo.requests.request", side_effect=[Response(401), Response(200, {"id": 1})]), \
+             patch("tenant_kommo.requests.post", return_value=Response(200, {"access_token": "new"})), \
+             patch("tenant_kommo._observe_auth") as observe:
+            await self.service.request("company", "GET", "account")
+        observe.assert_called_once_with("company", False)
+
+        self.credentials.side_effect = [credentials, refreshed]
+        with patch("tenant_kommo.wait_slot"), \
+             patch("tenant_kommo.requests.request", side_effect=[Response(401), Response(401)]), \
+             patch("tenant_kommo.requests.post", return_value=Response(200, {"access_token": "new"})), \
+             patch("tenant_kommo._observe_auth") as observe:
+            with self.assertRaises(StoreError):
+                await self.service.request("company", "GET", "account")
+        observe.assert_called_once_with("company", True)
+
     async def test_provider_errors_do_not_log_token_response_body(self):
         credentials = {"account_domain": "demo.kommo.com", "access_token": "old",
                        "refresh_token": "refresh", "token_expires_at": "2000-01-01T00:00:00+00:00"}

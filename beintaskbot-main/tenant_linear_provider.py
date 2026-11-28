@@ -6,6 +6,16 @@ from tenant_linear_policy import TenantLinearError
 
 
 _LOG = logging.getLogger(__name__)
+
+
+def _observe_auth(key, failed):
+    try:
+        from tenant_owner_integration_auth import observe_linear_key
+        observe_linear_key(key, failed=failed)
+    except Exception:
+        return
+
+
 _CODES = frozenset({'UNAUTHENTICATED', 'FORBIDDEN', 'AUTHENTICATION_ERROR',
     'AUTHORIZATION_ERROR', 'RATELIMITED', 'RATE_LIMITED', 'GRAPHQL_VALIDATION_FAILED',
     'GRAPHQL_PARSE_FAILED', 'BAD_USER_INPUT', 'INTERNAL_SERVER_ERROR'})
@@ -31,7 +41,11 @@ def _failure(document, kind, status=0, codes=()):
         message = 'Linear ilə əlaqə alınmadı. Əməliyyatın nəticəsi təsdiqlənmədi. Təkrar etməzdən əvvəl cari nəticəni yoxlayın.'
     else:
         message = 'Linear sorğunu tamamlaya bilmədi. Əməliyyatın nəticəsi təsdiqlənmədi. Dəstəyə müraciət edin.'
-    raise TenantLinearError(message, 502) from None
+    failure = TenantLinearError(message, 502)
+    # Internal bounded classifier; never copy provider bodies or credentials.
+    failure.provider_kind = kind
+    failure.provider_status = status
+    raise failure from None
 
 
 def query(key, document, variables=None, *, timeout=(5, 20)):
@@ -55,6 +69,7 @@ def query(key, document, variables=None, *, timeout=(5, 20)):
             if isinstance(code, str) and code.upper() in _CODES:
                 codes.add(code.upper())
     if status == 401 or codes & {'UNAUTHENTICATED', 'AUTHENTICATION_ERROR'}:
+        _observe_auth(key, True)
         _failure(document, 'authentication', status, codes)
     if status == 403 or codes & {'FORBIDDEN', 'AUTHORIZATION_ERROR'}:
         _failure(document, 'permission', status, codes)
@@ -70,6 +85,7 @@ def query(key, document, variables=None, *, timeout=(5, 20)):
         _failure(document, 'http', status, codes)
     if not isinstance(payload, dict) or not isinstance(payload.get('data'), dict):
         _failure(document, 'invalid_response', status, codes)
+    _observe_auth(key, False)
     return payload['data']
 
 
