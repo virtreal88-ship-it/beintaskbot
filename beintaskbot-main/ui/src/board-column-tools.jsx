@@ -1,0 +1,175 @@
+import React, {useEffect, useRef, useState} from 'react';
+import {Button, Dialog, Portal, Stack} from '@chakra-ui/react';
+
+const dragType = 'application/x-beintaskbot-stage';
+const labels = {
+  ru:{settings:'Настроить этап',drag:'Перетащить этап',pipeline:'Название воронки',stage:'Название этапа',color:'Цвет колонки',auto:'Цвет по умолчанию',save:'Сохранить',reset:'Сбросить настройки воронки к значениям Kommo',cancel:'Закрыть',error:'Не удалось сохранить настройки этапов. Обновите список и повторите попытку.',left:'Передвинуть влево',right:'Передвинуть вправо'},
+  az:{settings:'Mərhələ ayarları',drag:'Mərhələni daşı',pipeline:'Vərəqin adı',stage:'Mərhələnin adı',color:'Sütunun rəngi',auto:'Standart rəng',save:'Saxla',reset:'Vərəqin Kommo ayarlarını bərpa et',cancel:'Bağla',error:'Mərhələ ayarları saxlanmadı. Siyahını yeniləyib təkrar yoxlayın.',left:'Sola çək',right:'Sağa çək'},
+  en:{settings:'Stage settings',drag:'Drag stage',pipeline:'Pipeline name',stage:'Stage name',color:'Column color',auto:'Default color',save:'Save',reset:'Restore pipeline settings from Kommo',cancel:'Close',error:'Could not save stage settings. Refresh the list and try again.',left:'Move left',right:'Move right'},
+};
+const copy = () => labels[document.documentElement.lang] || labels.az;
+const scope = () => {
+  const member = window.tenantProfileSnapshot?.member;
+  return member?.active === true && member.role === 'owner' ? member : null;
+};
+
+export function useBoardColumnTools(source, onSaved) {
+  const [dragging, setDragging] = useState(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const drag = useRef(null);
+  const request = useRef(null);
+  const clearDrag = () => {drag.current = null;setDragging(null);};
+
+  useEffect(() => {
+    const clear = () => {
+      request.current?.abort();
+      request.current = null;
+      clearDrag();setBusy(false);setError('');
+    };
+    let fingerprint = identity();
+    const changed = () => {const next = identity();if(next !== fingerprint){fingerprint=next;clear();}};
+    for(const event of ['tenant-auth-invalid','tenant-auth-pending']) document.addEventListener(event,clear);
+    document.addEventListener('tenant-profile',changed);
+    return () => {
+      request.current?.abort();
+      for(const event of ['tenant-auth-invalid','tenant-auth-pending']) document.removeEventListener(event,clear);
+      document.removeEventListener('tenant-profile',changed);
+    };
+  }, []);
+
+  function identity() {
+    const member = scope();
+    const integrations = window.tenantProfileSnapshot?.integrations;
+    const integration = (Array.isArray(integrations)?integrations:[]).filter(row=>['kommo','kommo_manual'].includes(row.provider))
+      .map(({provider,account_domain,connected_at,status})=>[provider,account_domain,connected_at,status]);
+    return JSON.stringify([member?.tenant_id,member?.telegram_id,source==='kommo'?integration:null]);
+  }
+
+  async function save(pipelineId, change) {
+    const member = scope();
+    if(!member||request.current)return false;
+    const controller = new AbortController();
+    const current = identity();
+    request.current = controller;setBusy(true);setError('');
+    const query = new URLSearchParams({expected_tenant_id:member.tenant_id,expected_user_id:String(member.telegram_id)});
+    try {
+      const response = await fetch('/api/platform/crm/board-columns?'+query,{method:'POST',credentials:'same-origin',
+        signal:controller.signal,headers:{'Content-Type':'application/json'},
+        body:JSON.stringify({source,pipeline_id:String(pipelineId),...change})});
+      const result = await response.json();
+      if(!response.ok||result.success!==true||String(result.pipeline?.pipeline_id)!==String(pipelineId)
+          ||!Array.isArray(result.pipeline.stages))throw Error();
+      if(controller.signal.aborted||identity()!==current)return false;
+      onSaved(result.pipeline);
+      return true;
+    } catch {
+      if(!controller.signal.aborted&&identity()===current)setError(copy().error);
+      return false;
+    } finally {
+      if(request.current===controller){request.current=null;setBusy(false);}
+    }
+  }
+  const target = (column, pipelineId, stageId) => !!column
+    && column.pipelineId===String(pipelineId) && column.stageId!==String(stageId);
+  const isColumnDrag = event => Array.from(event.dataTransfer?.types||[]).includes(dragType);
+  const moveRelative = (pipelineId, stageId, anchorId, position) =>
+    save(pipelineId,{action:'move_stage',stage_id:String(stageId),anchor_id:String(anchorId),position});
+
+  function dropProps(pipelineId, stageId) {
+    return {
+      'data-column-drop-target':target(dragging,pipelineId,stageId)?'':undefined,
+      onDragOverCapture:event=>{
+        if(!isColumnDrag(event))return;
+        event.stopPropagation();
+        if(!busy&&target(drag.current,pipelineId,stageId)){event.preventDefault();event.dataTransfer.dropEffect='move';}
+      },
+      onDropCapture:event=>{
+        if(!isColumnDrag(event))return;
+        event.stopPropagation();event.preventDefault();
+        const column=drag.current;clearDrag();
+        if(busy||!target(column,pipelineId,stageId))return;
+        const bounds=event.currentTarget.getBoundingClientRect();
+        void moveRelative(pipelineId,column.stageId,stageId,event.clientX<bounds.left+bounds.width/2?'before':'after');
+      },
+    };
+  }
+
+  function startDrag(event, pipelineId, stageId) {
+    event.stopPropagation();
+    if(!scope()||busy){event.preventDefault();return;}
+    const column = {pipelineId:String(pipelineId),stageId:String(stageId)};
+    drag.current=column;setDragging(column);
+    event.dataTransfer.effectAllowed='move';
+    event.dataTransfer.setData(dragType,column.stageId);
+    const wholeColumn = event.currentTarget.closest('[data-native-stage],[data-kommo-stage-key]');
+    if(wholeColumn&&event.dataTransfer.setDragImage)event.dataTransfer.setDragImage(wholeColumn,20,20);
+  }
+  return {busy,error,save,startDrag,clearDrag,dropProps,moveRelative};
+}
+
+export function BoardColumnTools({tools, pipeline, stage, appearance, source, previous, next}) {
+  const [open,setOpen] = useState(false);
+  const [pipelineName,setPipelineName] = useState('');
+  const [stageName,setStageName] = useState('');
+  const [color,setColor] = useState('');
+  const [automatic,setAutomatic] = useState(false);
+  const c = copy(), trigger = useRef(null);
+  if(pipeline.can_manage_columns!==true)return null;
+  const currentAutomatic=source==='kommo'?!stage.has_color_override:!stage.color;
+  const nameChanged=stageName.trim()!==stage.name.trim();
+  const colorChanged=automatic!==currentAutomatic||!automatic&&color!==appearance.color;
+  const changeOpen = nextOpen => {
+    if(nextOpen){
+      setPipelineName(pipeline.name);
+      setStageName(stage.name);
+      setColor(appearance.color);
+      setAutomatic(currentAutomatic);
+    }
+    setOpen(nextOpen);
+  };
+  const closeAfter = async action => {if(await action)setOpen(false);};
+  const editStage = () => tools.save(pipeline.pipeline_id,{
+    action:'edit_stage',stage_id:String(stage.stage_id),
+    ...(nameChanged?{name:stageName}:{}),...(colorChanged?{color:automatic?null:color}:{})
+  });
+  return <div data-board-column-tools="" style={{display:'flex',alignItems:'center',gap:4,flexShrink:0}}>
+    <button type="button" className="outline" draggable={!tools.busy} disabled={tools.busy} title={c.drag} aria-label={c.drag}
+      style={{cursor:'grab',padding:'4px 7px'}}
+      onDragStart={event=>tools.startDrag(event,pipeline.pipeline_id,stage.stage_id)}
+      onDragEnd={tools.clearDrag}
+      onKeyDown={event=>{
+        const anchor = event.key==='ArrowLeft'?previous:event.key==='ArrowRight'?next:null;
+        if(!anchor)return;
+        event.preventDefault();
+        void tools.moveRelative(pipeline.pipeline_id,stage.stage_id,anchor,event.key==='ArrowLeft'?'before':'after');
+      }}>⋮⋮</button>
+    <button type="button" className="outline" ref={trigger} disabled={tools.busy} title={c.settings} aria-label={c.settings}
+      style={{padding:'4px 7px'}} onClick={()=>changeOpen(true)}>⋯</button>
+    <Dialog.Root open={open} onOpenChange={event=>{if(!tools.busy)changeOpen(event.open);}} finalFocusEl={()=>trigger.current} placement="center" size="sm">
+      <Portal><Dialog.Backdrop/><Dialog.Positioner><Dialog.Content bg="app.surface" color="app.ink">
+        <Dialog.Header><Dialog.Title>{c.settings}</Dialog.Title></Dialog.Header>
+        <Dialog.Body><Stack gap="3">
+          <form onSubmit={event=>{event.preventDefault();void closeAfter(tools.save(pipeline.pipeline_id,{action:'rename_pipeline',name:pipelineName}));}}>
+            <Stack gap="2"><label>{c.pipeline}<input value={pipelineName} required maxLength={180} onChange={event=>setPipelineName(event.target.value)}/></label>
+              <Button type="submit" disabled={tools.busy||!pipelineName.trim()||pipelineName.trim()===pipeline.name.trim()}>{c.save}</Button></Stack>
+          </form>
+          <form onSubmit={event=>{event.preventDefault();void closeAfter(editStage());}}>
+            <Stack gap="2"><label>{c.stage}<input value={stageName} required maxLength={180} onChange={event=>setStageName(event.target.value)}/></label>
+              <label>{c.color} <input type="color" value={color} disabled={automatic} onChange={event=>setColor(event.target.value)}/></label>
+              <label><input type="checkbox" checked={automatic} onChange={event=>setAutomatic(event.target.checked)}/> {c.auto}</label>
+              <Button type="submit" disabled={tools.busy||!stageName.trim()||!nameChanged&&!colorChanged}>{c.save}</Button></Stack>
+          </form>
+          <div style={{display:'flex',flexWrap:'wrap',gap:8}}>
+            {previous&&<Button variant="outline" disabled={tools.busy} onClick={()=>void closeAfter(tools.moveRelative(pipeline.pipeline_id,stage.stage_id,previous,'before'))}>{c.left}</Button>}
+            {next&&<Button variant="outline" disabled={tools.busy} onClick={()=>void closeAfter(tools.moveRelative(pipeline.pipeline_id,stage.stage_id,next,'after'))}>{c.right}</Button>}
+          </div>
+          {source==='kommo'&&pipeline.has_column_overrides&&<Button variant="outline" whiteSpace="normal" height="auto" minH="44px"
+            disabled={tools.busy} onClick={()=>void closeAfter(tools.save(pipeline.pipeline_id,{action:'reset'}))}>{c.reset}</Button>}
+          {tools.error&&<p role="alert">{tools.error}</p>}
+        </Stack></Dialog.Body>
+        <Dialog.Footer><Button variant="outline" disabled={tools.busy} onClick={()=>changeOpen(false)}>{c.cancel}</Button></Dialog.Footer>
+      </Dialog.Content></Dialog.Positioner></Portal>
+    </Dialog.Root>
+  </div>;
+}

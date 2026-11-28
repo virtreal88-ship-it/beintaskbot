@@ -265,11 +265,11 @@ class TenantKommo:
             # Preserve the source of this existing read without adding requests,
             # changing payloads, or trusting provider-supplied metadata. Redirects
             # are compatible with legacy callers but never identity evidence.
-            if (method.upper() == 'GET' and path.lstrip('/') in ('contacts', 'leads', 'tasks')
+            if (method.upper() == 'GET' and path.lstrip('/') in ('contacts', 'leads', 'tasks', 'leads/pipelines')
                     and 200 <= response.status_code < 300
                     and getattr(response, 'history', None) == []):
                 from tenant_crm_import_provenance import observe_page
-                return observe_page(tenant_id, path.lstrip('/'), credentials, payload)
+                return observe_page(tenant_id, path.rsplit('/', 1)[-1], credentials, payload)
             return payload
 
         return await asyncio.to_thread(run)

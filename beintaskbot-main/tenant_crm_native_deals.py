@@ -223,10 +223,13 @@ def deal_options(tenant_id, *, actor_id=None, action='view'):
         _ensure_schema(conn)
         with conn.cursor() as cur:
             profile = current_access(cur, tenant_id, actor_id, 'deals', action)
-            cur.execute("""SELECT p.pipeline_id,p.name AS pipeline_name,s.stage_id,s.name AS stage_name,s.sort_order
+            cur.execute("""SELECT p.pipeline_id,p.name AS pipeline_name,s.stage_id,s.name AS stage_name,s.sort_order,
+                       s.settings->>'color' AS color,
+                       (%s AND (p.settings->>'provider'='beintaskbot'
+                        OR (COALESCE(p.settings->>'provider','')='' AND p.pipeline_id !~ '^[1-9][0-9]*$'))) AS can_manage_columns
                 FROM saas_tenant_pipelines p JOIN saas_tenant_pipeline_stages s
                 USING (tenant_id,pipeline_id) WHERE p.tenant_id=%s::uuid AND p.active=TRUE
-                ORDER BY p.name,s.sort_order,s.name""",(tenant_id,))
+                ORDER BY p.name,p.pipeline_id,s.sort_order,s.name,s.stage_id""",(bool(profile and profile.get('role') == 'owner'), tenant_id))
             workflows=cur.fetchall()
             cur.execute("SELECT telegram_id,display_name FROM saas_tenant_members WHERE tenant_id=%s::uuid AND active=TRUE ORDER BY display_name",(tenant_id,))
             members=cur.fetchall()

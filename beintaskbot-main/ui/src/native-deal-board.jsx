@@ -2,6 +2,7 @@ import React, {useEffect, useRef, useState} from 'react';
 import {useDealCardActivation} from './deal-card-activation.js';
 import {stageStyle} from './deal-stage-style.js';
 import {DealStageBadge, DealStageSelect} from './deal-stage-badge.jsx';
+import {BoardColumnTools, useBoardColumnTools} from './board-column-tools.jsx';
 
 export const dealProfileScope = (data=window.tenantProfileSnapshot||{}) => JSON.stringify([data.member,data.capabilities,data.role_permissions,Array.isArray(data.integrations)?data.integrations.map(({updated_at,...binding})=>binding):data.integrations]);
 
@@ -12,6 +13,7 @@ const copy = {
 };
 export function NativeDealBoard({rows=[], settings={}}) {
   const c=copy[document.documentElement.lang]||copy.az;
+  const columnTools=useBoardColumnTools('native',settings.onColumnsSaved);
   const cardActivation=useDealCardActivation(settings.onOpen);
   const [mode,setMode]=useState('board'), [items,setItems]=useState(rows), [pending,setPending]=useState(''), [error,setError]=useState('');
   const latestRows=useRef(rows); latestRows.current=rows;
@@ -45,5 +47,9 @@ export function NativeDealBoard({rows=[], settings={}}) {
     {canMove(row)&&<button className="outline" aria-label={`${c.drag}: ${row.title}`} style={{touchAction:'none',minHeight:44,marginTop:8}} onPointerDown={e=>{if(e.pointerType==='mouse')return;drag.current=row;e.currentTarget.setPointerCapture(e.pointerId);}} onPointerUp={e=>{const selected=drag.current;drag.current=null;if(!selected||e.pointerType==='mouse')return;const col=document.elementFromPoint(e.clientX,e.clientY)?.closest('[data-native-stage]');if(col&&col.dataset.nativePipeline===String(row.pipeline_id))move(row,col.dataset.nativeStage);}} onPointerCancel={()=>{drag.current=null;}}>{c.drag}</button>}
     {pending===String(row.id)&&<p role="status">{c.saving}</p>}
   </article>;
-  return <section data-native-deal-board=""><div role="group" style={{display:'flex',gap:8}}>{['board','table'].map(m=><button key={m} className="outline" aria-pressed={mode===m} onClick={()=>setMode(m)}>{c[m]}</button>)}</div>{error&&<p role="alert">{error}</p>}{!items.length&&<p>{c.empty}</p>}{mode==='table'?items.map(card):<div style={{display:'flex',overflowX:'auto',gap:16,alignItems:'flex-start'}}>{groups.map(g=><section key={`${g.pipeline_id}:${g.stage_id}`} data-native-stage={g.stage_id} data-native-pipeline={g.pipeline_id} onDragOver={e=>{if(drag.current&&String(drag.current.pipeline_id)===String(g.pipeline_id)){e.preventDefault();e.dataTransfer.dropEffect='move';}}} onDrop={e=>{e.preventDefault();const row=drag.current;drag.current=null;if(row&&String(row.pipeline_id)===String(g.pipeline_id))move(row,g.stage_id);}} style={{flex:'0 0 280px',maxWidth:'82vw',minHeight:150,padding:8}}><div data-deal-stage-header="" style={{borderBottom:`2px solid ${appearance(g).color}`,paddingBottom:12,marginBottom:12,overflowWrap:"anywhere"}}><small>{g.pipeline_name}</small><h3>{g.stage_name} · {g.rows.length}</h3></div>{g.rows.map(card)}</section>)}</div>}</section>;
+  return <section data-native-deal-board=""><div role="group" style={{display:'flex',gap:8}}>{['board','table'].map(m=><button key={m} className="outline" aria-pressed={mode===m} onClick={()=>setMode(m)}>{c[m]}</button>)}</div>{error&&<p role="alert">{error}</p>}{columnTools.error&&<p role="alert">{columnTools.error}</p>}{!items.length&&<p>{c.empty}</p>}{mode==='table'?items.map(card):<div style={{display:'flex',overflowX:'auto',gap:16,alignItems:'flex-start'}}>{groups.map((g,index)=><section key={`${g.pipeline_id}:${g.stage_id}`} data-native-stage={g.stage_id} data-native-pipeline={g.pipeline_id} {...(g.can_manage_columns===true?columnTools.dropProps(g.pipeline_id,g.stage_id):{})} onDragOver={e=>{if(drag.current&&String(drag.current.pipeline_id)===String(g.pipeline_id)){e.preventDefault();e.dataTransfer.dropEffect='move';}}} onDrop={e=>{e.preventDefault();const row=drag.current;drag.current=null;if(row&&String(row.pipeline_id)===String(g.pipeline_id))move(row,g.stage_id);}} style={{flex:'0 0 280px',maxWidth:'82vw',minHeight:150,padding:8}}><div data-deal-stage-header="" style={{borderBottom:`2px solid ${appearance(g).color}`,paddingBottom:12,marginBottom:12,overflowWrap:"anywhere"}}><div style={{display:'flex',alignItems:'start',justifyContent:'space-between',gap:8}}><div><small>{g.pipeline_name}</small><h3>{g.stage_name} · {g.rows.length}</h3></div>
+       <BoardColumnTools tools={columnTools} pipeline={{pipeline_id:g.pipeline_id,name:g.pipeline_name,can_manage_columns:g.can_manage_columns}}
+         stage={{stage_id:g.stage_id,name:g.stage_name,color:g.color||g.stage_color}} appearance={appearance(g)} source="native"
+         previous={groups[index-1]?.pipeline_id===g.pipeline_id?groups[index-1]?.stage_id:null}
+         next={groups[index+1]?.pipeline_id===g.pipeline_id?groups[index+1]?.stage_id:null}/></div></div>{g.rows.map(card)}</section>)}</div>}</section>;
 }

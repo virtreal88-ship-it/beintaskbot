@@ -18688,6 +18688,9 @@ def _register_tenant_web_routes(app_web: web.Application) -> None:
         tenant_deal_board_handler(DealBoardContext(member=_tenant_member_from_request,
             preferences=tenant_deal_board_preferences, origin=CANONICAL_WEB_ORIGIN,
             platform_error=TenantPlatformError)))
+    from tenant_board_columns_api import handler as board_columns_handler
+    app_web.router.add_post('/api/platform/crm/board-columns',
+        board_columns_handler(_tenant_member_from_request, CANONICAL_WEB_ORIGIN, logger))
     from tenant_deal_view_preferences import preferences as tenant_deal_view_preferences
     from tenant_deal_view_api import DealViewContext, handler as tenant_deal_view_handler
     app_web.router.add_route('*', '/api/platform/crm/deal-view-preferences',

@@ -1,5 +1,100 @@
 const {chromium}=require(process.env.PLAYWRIGHT_PATH||'../.support-test-deps/node_modules/playwright');
 const fs=require('node:fs'),assert=require('node:assert/strict');
+async function checkColumnSettings(browser,source){
+ const page=await browser.newPage({viewport:{width:1440,height:900}});
+ const native=source==='native';
+ try{
+  await page.setContent('<html lang="en"><body><div id="dealsList"></div><div id="nativeDealsList"></div></body></html>');
+  await page.evaluate(({native})=>{
+   window.tenantProfileSnapshot={member:{tenant_id:'workspace',telegram_id:11,role:'owner',active:true}};
+   window.tenantViewDemand={watch(){}};
+   const base=[{pipeline_id:'10',name:'Original pipeline',can_manage_columns:true,stages:[
+     {stage_id:'100',name:'New',color:'#345678'},{stage_id:'101',name:'Review'},{stage_id:'102',name:'Done'}]},
+     {pipeline_id:'20',name:'Unrelated pipeline',can_manage_columns:true,stages:[{stage_id:'200',name:'Other'}]}];
+   window.writes=[];
+   let catalog=structuredClone(base);
+   window.fetch=async(url,options={})=>{
+    if(options.method==='POST'){
+     const payload=JSON.parse(options.body);
+     writes.push({url,payload});
+     if(!url.startsWith('/api/platform/crm/board-columns?'))throw Error('Unexpected write');
+     const idx=catalog.findIndex(p=>p.pipeline_id===payload.pipeline_id);
+     let pipeline=catalog[idx];
+     if(payload.action==='edit_stage'){
+      const stage=pipeline.stages.find(s=>s.stage_id===payload.stage_id);
+      if('name' in payload)stage.name=payload.name;
+      if('color' in payload){stage.color=payload.color;stage.has_color_override=!!payload.color;}
+     }else if(payload.action==='rename_pipeline')pipeline.name=payload.name;
+     else if(payload.action==='move_stage'){
+      const column=pipeline.stages.splice(pipeline.stages.findIndex(s=>s.stage_id===payload.stage_id),1)[0];
+      const index=pipeline.stages.findIndex(s=>s.stage_id===payload.anchor_id);
+      pipeline.stages.splice(index+(payload.position==='after'),0,column);
+     }else if(payload.action==='reset')pipeline=catalog[idx]=structuredClone(base[idx]);
+     pipeline.has_column_overrides=payload.action!=='reset';
+     return {ok:true,json:async()=>({success:true,pipeline:structuredClone(pipeline)})};
+    }
+    return {ok:true,json:async()=>({success:true,catalog:structuredClone(catalog),hidden_stage_keys:[]})};
+   };
+   window.renderBoard=()=>{
+    if(native){
+     const workflows=catalog.flatMap(p=>p.stages.map(s=>({pipeline_id:p.pipeline_id,pipeline_name:p.name,stage_id:s.stage_id,
+       stage_name:s.name,color:s.color,can_manage_columns:true})));
+     tenantChakraCRM.renderNativeDeals([{id:'kept',title:'Same deal',pipeline_id:'10',stage_id:'100'}],
+      {tenantId:'workspace',userId:11,workflows,onColumnsSaved:()=>renderBoard()});
+    }else{
+     tenantChakraCRM.renderDeals('dealsList',[{kommo_lead_id:55,name:'Same deal',pipeline_id:'10',status_id:'100'}],false,()=>{});
+    }
+   };
+  },{native});
+  await page.addScriptTag({content:fs.readFileSync('docs/tenant-chakra-ui.js','utf8')});
+  await page.evaluate(()=>renderBoard());
+  const column=stage=>page.locator(native?`[data-native-stage="${stage}"]`:`[data-kommo-stage-key="${stage==='200'?'20':'10'}:${stage}"]`);
+  const settings=column('100').getByRole('button',{name:'Stage settings'});
+  await settings.click();
+  let dialog=page.getByRole('dialog',{name:'Stage settings'});
+  await dialog.getByLabel('Stage name').fill('Renamed column');
+  const automatic=dialog.getByLabel('Default color');
+  if(await automatic.isChecked())await automatic.uncheck();
+  await dialog.getByLabel('Column color',{exact:true}).fill('#112233');
+  await dialog.getByLabel('Stage name').locator('xpath=ancestor::form').getByRole('button',{name:'Save'}).click();
+  await dialog.waitFor({state:'hidden'});
+  assert.match(await column('100').locator('[data-deal-stage-header]').innerText(),/Renamed column/);
+  assert.equal(await column('100').locator('[data-deal-stage-header]').evaluate(n=>getComputedStyle(n).borderBottomColor),'rgb(17, 34, 51)');
+  await settings.click();
+  await dialog.getByLabel('Pipeline name').fill('Renamed pipeline');
+  await dialog.getByLabel('Pipeline name').locator('xpath=ancestor::form').getByRole('button',{name:'Save'}).click();
+  await dialog.waitFor({state:'hidden'});
+  assert.match(await column('101').locator('[data-deal-stage-header]').innerText(),/Renamed pipeline/);
+
+  const handle=column('100').getByRole('button',{name:'Drag stage'});
+  const transfer=await page.evaluateHandle(()=>new DataTransfer());
+  await handle.dispatchEvent('dragstart',{dataTransfer:transfer});
+  await column('101').locator('xpath=self::*[@data-column-drop-target]').waitFor();
+  assert.equal(await column('200').getAttribute('data-column-drop-target'),null);
+  await column('200').dispatchEvent('drop',{dataTransfer:transfer});
+  assert.equal(await page.evaluate(()=>writes.length),2);
+  await handle.dispatchEvent('dragstart',{dataTransfer:transfer});
+  const anchor=await column('101').boundingBox();
+  await column('101').dispatchEvent('drop',{dataTransfer:transfer,clientX:anchor.x+anchor.width-5});
+  const stageIds=()=>page.locator(native?'[data-native-stage]':'[data-kommo-stage-key]').evaluateAll(nodes=>
+   nodes.map(n=>n.dataset.nativeStage||n.dataset.kommoStageKey.split(':')[1]));
+  await page.waitForFunction(({native})=>document.querySelector(native?'[data-native-stage]':'[data-kommo-stage-key]')
+   ?.getAttribute(native?'data-native-stage':'data-kommo-stage-key')===(native?'101':'10:101'),{native});
+  assert.deepEqual(await stageIds(),['101','100','102','200']);
+  assert.match(await column('100').innerText(),/Same deal/);
+  assert.equal(await column('101').getByText('Same deal',{exact:true}).count(),0);
+  const commands=await page.evaluate(()=>writes);
+  assert.equal(commands.length,3);
+  assert.deepEqual(commands[2].payload,{source,pipeline_id:'10',action:'move_stage',stage_id:'100',anchor_id:'101',position:'after'});
+  assert(commands.every(({url})=>url.includes('/board-columns?expected_tenant_id=workspace&expected_user_id=11')));
+  if(!native){
+   await settings.click();await dialog.getByRole('button',{name:'Restore pipeline settings from Kommo'}).click();
+   await dialog.waitFor({state:'hidden'});
+   assert.deepEqual(await stageIds(),['100','101','102','200']);
+   assert.match(await column('100').innerText(),/Original pipeline/);
+  }
+ }finally{await page.close();}
+}
 (async()=>{const browser=await chromium.launch({executablePath:process.env.CHROMIUM_EXECUTABLE_PATH||'/usr/bin/chromium',args:['--no-sandbox']});try{for(const width of [390,1440]){
  const page=await browser.newPage({viewport:{width,height:900}});await page.setContent('<html lang="en"><body><div id="nativeDealsList"></div></body></html>');await page.addScriptTag({content:fs.readFileSync('docs/tenant-chakra-ui.js','utf8')});
  await page.evaluate(()=>{window.calls=[];window.settings={tenantId:'a',userId:7,canUpdate:true,workflows:[{pipeline_id:'p',stage_id:'a',stage_name:'New'},{pipeline_id:'p',stage_id:'b',stage_name:'Done'},{pipeline_id:'q',stage_id:'c',stage_name:'Other'}],onMove:async(row,stage)=>{calls.push({id:row.id,stage});if(window.fail)throw Error('Rejected');return {...row,stage_id:stage,updated_at:'2026-11-15T00:00:00Z'};}};window.row={id:'1',title:'Client deal',pipeline_id:'p',stage_id:'a',updated_at:'2026-11-14T00:00:00Z',actions:{update:true}};tenantChakraCRM.renderNativeDeals([row],settings);});
@@ -8,4 +103,7 @@ const fs=require('node:fs'),assert=require('node:assert/strict');
  await page.evaluate(()=>window.fail=true);await select.selectOption('a');await page.getByRole('alert').waitFor();assert.equal(await select.inputValue(),'b');
  assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
  await page.evaluate(()=>document.dispatchEvent(new CustomEvent('tenant-profile',{detail:{}})));assert.equal(await page.locator('[data-native-deal-card]').count(),0);await page.close();
- } console.log('PASS native stage board scoped targets, keyboard, rollback and identity clear');}finally{await browser.close()}})().catch(e=>{console.error(e);process.exitCode=1});
+ } console.log('PASS native stage board scoped targets, keyboard, rollback and identity clear');
+ for(const source of ['native','kommo'])await checkColumnSettings(browser,source);
+ console.log('PASS column names, colors, drag scoping and Kommo reset; no deal mutations');
+ }finally{await browser.close()}})().catch(e=>{console.error(e);process.exitCode=1});

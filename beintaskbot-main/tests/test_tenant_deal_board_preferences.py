@@ -78,11 +78,36 @@ def test_store_fails_closed_without_access(monkeypatch):
     connect.assert_not_called()
 
 
+def test_column_command_checks_expected_workspace_actor_and_origin(monkeypatch):
+    import tenant_board_columns_api as columns
+
+    profile = {'tenant_id': TENANT, 'telegram_id': 17, 'role': 'owner', 'active': True}
+    save = Mock(return_value={'pipeline_id':'10','stages':[]})
+    monkeypatch.setattr(columns, 'save', save)
+    handle = columns.handler(lambda _: profile, 'https://crm.test', Mock())
+    data = {'source':'native','pipeline_id':'10','action':'rename_pipeline','name':'Sales'}
+    request = Request('POST', data)
+    request.content_type = 'application/json'
+    request.query = {'expected_tenant_id':TENANT,'expected_user_id':'18'}
+    assert asyncio.run(handle(request)).status == 409
+    request.query['expected_user_id'] = '17'
+    request.headers['Origin'] = 'https://other.test'
+    assert asyncio.run(handle(request)).status == 403
+    request.headers['Origin'] = 'https://crm.test'
+    profile['role'] = 'manager'
+    assert asyncio.run(handle(request)).status == 403
+    save.assert_not_called()
+    profile['role'] = 'owner'
+    assert asyncio.run(handle(request)).status == 200
+    save.assert_called_once_with(TENANT, 17, data)
+
+
 def test_jsonb_write_preserves_grants_users_and_tenants(monkeypatch):
     from test_tenant_account_notification_preferences import Database
     database = Database()
     policy = SimpleNamespace(kommo_access=lambda: True, deal_board=lambda: CATALOG, member_settings={}, requires_deal_approval=lambda: False)
     monkeypatch.setattr(store, 'TenantPolicy', lambda _: policy)
+    monkeypatch.setattr(store, 'kommo_presentation', lambda tenant,catalog,**kw: catalog)
     monkeypatch.setattr(store, '_connect', lambda: database)
     monkeypatch.setattr(store, 'member', lambda tenant, actor: {'tenant_id': tenant, 'telegram_id': actor})
     try:
