@@ -131,6 +131,8 @@ class PlatformAuthAvailabilityTests(unittest.IsolatedAsyncioTestCase):
                 return {"tenant_id": TENANT_A, "actor_id": 7, "_credential_fingerprint": "a" * 64}
             if fn is self.context.tenants_for_user:
                 return [{"id": TENANT_A, "name": "A"}]
+            if fn is self.context.issue_session:
+                return "synthetic-session"
             raise AssertionError("unexpected synthetic function")
 
         with patch("tenant_auth_api.session_io.run", new=AsyncMock(side_effect=successful_run)):
@@ -175,6 +177,8 @@ class PlatformAuthAvailabilityTests(unittest.IsolatedAsyncioTestCase):
             if fn is self.context.list_integrations:
                 return []
             if fn is self.context.tenants_for_user:
+                return []
+            if fn is self.context.list_members:
                 return []
             if fn is self.context.capabilities:
                 return {}
