@@ -352,12 +352,18 @@ class DialogListHandlerTests(unittest.IsolatedAsyncioTestCase):
 
 
 
-    async def test_generic_server_error_is_queued_for_authorized_dialog_list(self):
+    async def test_generic_server_error_reaches_checkpoint_and_notice(self):
+        import sys
         import tenant_operator_api as api
         from aiohttp import web
         from aiohttp.test_utils import TestClient, TestServer
-        events=[]
-        observer=api.DialogListObserver(capacity=2,record=lambda tenant,failed: events.append((tenant,failed)))
+        samples=iter([0,60])
+        state={}
+        def checkpoint(tenant, failed):
+            self.assertEqual(tenant,'tenant-a')
+            nonlocal state
+            state, _ = alerts.dialog_list_transition(state,failed,next(samples),123,lambda:'synthetic-incident')
+        observer=api.DialogListObserver(capacity=2,record=checkpoint)
         profile={'tenant_id':'tenant-a','telegram_id':123,'role':'operator','active':True}
         class Timing:
             def __init__(self,*args): pass
@@ -371,14 +377,31 @@ class DialogListHandlerTests(unittest.IsolatedAsyncioTestCase):
         app=web.Application()
         app.router.add_get('/api/platform/operator/dialogs',
             api.handler(lambda request: profile,'https://crm.test',logging.getLogger(__name__),'dialogs'))
+        notices=[]
+        async def transport_attempt(item, destination, bot, *, text, parts):
+            notices.append(text(item))
+            return SimpleNamespace(status='delivered',message_id=8)
         with patch.object(api,'ReadTiming',Timing), patch.object(api,'session_io',Pool()), \
              patch.object(api,'listing',side_effect=RuntimeError('synthetic server failure')), \
-             patch.object(api,'_dialog_list_observer',observer):
+             patch.object(api,'_dialog_list_observer',observer), \
+             patch.object(alerts,'_claim_dialog_list',side_effect=lambda tenant:state.pop('pending',None)), \
+             patch.object(alerts,'_still_owner',return_value=True), \
+             patch.object(alerts,'_step',return_value=None), patch.object(alerts,'_confirm') as confirm, \
+             patch.object(alerts,'attempt',side_effect=transport_attempt):
             async with TestClient(TestServer(app)) as client:
-                response=await asyncio.wait_for(client.get('/api/platform/operator/dialogs'),timeout=0.5)
-                self.assertEqual(response.status,503)
+                for _ in range(2):
+                    response=await asyncio.wait_for(client.get('/api/platform/operator/dialogs'),timeout=0.5)
+                    self.assertEqual(response.status,503)
                 await asyncio.wait_for(asyncio.to_thread(observer._queue.join),timeout=1)
-        self.assertEqual(events,[('tenant-a',True)])
+                self.assertEqual(state.get('incident'),'synthetic-incident')
+                self.assertEqual(state.get('pending',{}).get('kind'),'down')
+                with patch.dict(sys.modules,{'tenant_beinsystems_operator_access':SimpleNamespace(
+                    configured_workspace_id=lambda:'tenant-a')}):
+                    await alerts.deliver(SimpleNamespace(),logging.getLogger(__name__))
+        self.assertEqual(len(notices),1)
+        self.assertIn('список «Диалоги»',notices[0])
+        self.assertIn('Время Баку:',notices[0])
+        confirm.assert_called_once()
 
 if __name__ == '__main__':
     unittest.main()
