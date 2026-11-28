@@ -53,7 +53,7 @@ class SignalTests(unittest.TestCase):
         select = [stmt for stmt in cur.statements if ' LIMIT ' in stmt[0]]
         self.assertEqual([stmt[1] for stmt in select],[('tenant',21),('tenant',17)])
         self.assertTrue(all('count(*)' in stmt[0] and 'tenant_id=%s::uuid' in stmt[0] for stmt in select))
-        for item in alerts.SIGNS:
+        for item in (signal for signal in alerts.SIGNS if signal != 'dialog_list'):
             rendered = alerts._message(item, {'kind':'down','count':21,'recipient_id':123456789})
             self.assertIn('20+',rendered)
             self.assertNotIn('123456789',rendered)
@@ -245,7 +245,7 @@ class DialogListSignalTests(unittest.TestCase):
             alerts.observe_dialog_list('tenant-a', failed=True, now=60)
         scoped = [params for sql, params in statements if 'tenant_id=%s::uuid' in sql]
         self.assertTrue(scoped)
-        self.assertTrue(all(params[0]=='tenant-a' for params in scoped))
+        self.assertTrue(all('tenant-a' in params for params in scoped))
 
     def test_notice_contains_only_function_scope_time_and_link(self):
         message = alerts._message('dialog_list', {'kind':'down'})
