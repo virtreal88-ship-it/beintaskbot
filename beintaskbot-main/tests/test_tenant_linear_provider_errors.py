@@ -80,6 +80,17 @@ class ProviderErrorTests(unittest.TestCase):
                              {'viewer': {'id': 'synthetic'}})
         observe.assert_called_once_with('synthetic-key', failed=False)
 
+    def test_authorization_error_is_operation_permission_not_authentication(self):
+        response = Mock(status_code=200)
+        response.json.return_value = {'data': {}, 'errors': [
+            {'extensions': {'code': 'AUTHORIZATION_ERROR'}, 'message': 'private'}]}
+        with patch.object(provider, '_observe_auth') as observe, \
+             patch.object(provider.requests, 'post', return_value=response):
+            with self.assertRaises(TenantLinearError) as caught:
+                provider.query('secret-key', 'mutation { issueUpdate { success } }')
+        self.assertEqual(getattr(caught.exception, 'provider_kind', None), 'permission')
+        observe.assert_not_called()
+
     def test_auth_and_rate_limit_are_distinct(self):
         for status, kind, text in ((401,'authentication','autentifikasiyası'),(429,'rate_limit','limiti')):
             message, log = self.request(status, {})
