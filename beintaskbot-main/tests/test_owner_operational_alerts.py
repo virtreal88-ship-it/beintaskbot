@@ -183,7 +183,7 @@ class PostgresSamples(unittest.TestCase):
         self.assertEqual(up['incident'],down['incident'])
         self.assertIsNone(alerts.transition(state, 0, 300, 123)[1])
         message = alerts._message('hot_order_reward',down)
-        self.assertIn('завершённые заказы',message)
+        self.assertIn('завершённым заказам',message)
         self.assertIn('Время Баку:',message)
         self.assertIn('Область: рабочее пространство CRM',message)
         self.assertIn('https://crm.pro.az/app',message)
