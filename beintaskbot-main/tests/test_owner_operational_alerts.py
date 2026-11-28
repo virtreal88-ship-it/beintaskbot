@@ -175,6 +175,9 @@ class DialogListSignalTests(unittest.TestCase):
                 self.assertFalse(alerts.dialog_list_failure(error))
         self.assertTrue(alerts.dialog_list_failure(RuntimeError('private payload')))
         self.assertTrue(alerts.dialog_list_failure(SimpleNamespace(status=503)))
+        from tenant_operator_list_access import ListAccessRevalidationError
+        self.assertTrue(alerts.dialog_list_failure(ListAccessRevalidationError()))
+        self.assertFalse(alerts.dialog_list_failure(TenantLinearError('ordinary missing',404)))
 
     def test_two_failed_reads_dedupe_and_two_empty_successes_recover(self):
         state, item = alerts.dialog_list_transition({}, True, 0, 123, lambda:'incident')
