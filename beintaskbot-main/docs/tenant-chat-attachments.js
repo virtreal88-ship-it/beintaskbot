@@ -52,9 +52,11 @@
   const evictionCandidate=()=>[...previews].find(([,preview])=>!playing(preview)&&!photoVisible(preview.host))||[...previews].find(([,preview])=>!playing(preview));
   const previewRoom=()=>previews.size<3||!!evictionCandidate();
   function photoVisible(host){
-    if(document.hidden||!freshProfile||!member||!host.isConnected||!host.closest?.('#chatRows')||!host.closest('#view-dialogs.active,.deal-linked-dialog:not([hidden])'))return false;
+    const scope=host.closest?.('#chatRows,[data-support-dialog-history]');
+    if(document.hidden||!freshProfile||!member||!host.isConnected||!scope||
+      !host.closest('#view-dialogs.active,.deal-linked-dialog:not([hidden]),#supportDetail:not([hidden])'))return false;
     if(document.getElementById('operatorCopilotBackdrop')?.hidden===false)return false;
-    const rect=host.getBoundingClientRect(),chat=host.closest('#chatRows').getBoundingClientRect();
+    const rect=host.getBoundingClientRect(),chat=scope.getBoundingClientRect();
     return rect.width>0&&rect.height>0&&rect.bottom>Math.max(0,chat.top)&&rect.top<Math.min(innerHeight,chat.bottom)&&rect.right>0&&rect.left<innerWidth;
   }
   function photoBackpressure(host,response){
@@ -99,7 +101,8 @@
     }
   }
   function queuePhotoCache(host,load){
-    if(!member||!automaticKinds.has(host.dataset.mediaKind)||host.dataset.connectMedia!=='true'||!host.closest?.('#chatRows')||!/^[a-f0-9]{64}$/.test(host.dataset.mediaVersion||''))return;
+    const caseFile=host.dataset.mediaKind==='document'&&host.closest?.('[data-support-dialog-history]');
+    if(!member||!(automaticKinds.has(host.dataset.mediaKind)||caseFile)||host.dataset.connectMedia!=='true'||!host.closest?.('#chatRows,[data-support-dialog-history]')||!/^[a-f0-9]{64}$/.test(host.dataset.mediaVersion||''))return;
     host._photoCacheLoad=load;
     if(photoQueued.has(host)){enqueuePhoto(host);pumpPhotoCache();return;}photoQueued.add(host);
     if(window.IntersectionObserver){if(!photoObserver)photoObserver=new IntersectionObserver(entries=>{for(const entry of entries){if(entry.isIntersecting)enqueuePhoto(entry.target);else photoProbed.delete(entry.target);}stopHiddenPhotos();},{threshold:.01});photoObserver.observe(host);}
@@ -226,7 +229,8 @@
       updateMediaMenu(host);
       if(host.querySelector('[data-media-preview]'))return;
       if(host.querySelector('.operator-native-audio')&&!status.textContent)status.textContent=({ru:'Аудио не загружено',az:'Səs yüklənməyib',en:'Audio not loaded'}[window.tenantI18n?.language]||'Audio is not loaded in this tab');
-      const mediaQuery=()=>new URLSearchParams({lead_id:host.dataset.attachmentLeadId||viewLead(host),message_id:host.dataset.chatAttachment,...(host.closest?.('[data-owner-overview-read-only]')?{owner_overview:'1'}:{}),expected_tenant_id:member.tenant_id,expected_user_id:member.telegram_id,...(host.dataset.channelId&&host.dataset.conversationId?{channel_id:host.dataset.channelId,conversation_id:host.dataset.conversationId}:{}),...(/^[a-f0-9]{64}$/.test(host.dataset.mediaVersion||'')?{expected_media_version:host.dataset.mediaVersion}:{})});
+      const ticket=host.dataset.mediaKind==='document'&&host.closest?.('[data-support-dialog-history]')?.dataset.supportTicketId;
+      const mediaQuery=()=>new URLSearchParams({lead_id:host.dataset.attachmentLeadId||viewLead(host),message_id:host.dataset.chatAttachment,...(ticket?{support_ticket_id:ticket}:{}),...(host.closest?.('[data-owner-overview-read-only]')?{owner_overview:'1'}:{}),expected_tenant_id:member.tenant_id,expected_user_id:member.telegram_id,...(host.dataset.channelId&&host.dataset.conversationId?{channel_id:host.dataset.channelId,conversation_id:host.dataset.conversationId}:{}),...(/^[a-f0-9]{64}$/.test(host.dataset.mediaVersion||'')?{expected_media_version:host.dataset.mediaVersion}:{})});
       const previewKey=()=>mediaQuery().toString()+'|'+String(host.dataset.mediaVersion||'');
       const load=async(cachedOnly=false,automatic=false,intentBinding=null,serverCacheOnly=false,photoAuto=false)=>{
         if(button.disabled||!member||!(viewLead(host)||host.dataset.attachmentLeadId))return;

@@ -276,6 +276,28 @@ def test_documents_remain_explicit_even_with_automatic_preview_flag(monkeypatch)
     fetched.assert_not_awaited()
 
 
+
+def test_case_document_auto_preview_rechecks_case_permission(monkeypatch):
+    from tenant_media_evidence import media_version
+    import tenant_support_case_context
+    current=item()
+    current['row'].update(message_type='document',id='synthetic-message')
+    monkeypatch.setattr(api,'load',Mock(return_value=current))
+    permit=Mock()
+    monkeypatch.setattr(tenant_support_case_context,'require_card_message',permit)
+    fetched=AsyncMock(return_value=(b'synthetic-document','application/pdf'))
+    monkeypatch.setattr(media,'download_media',fetched)
+    query={'lead_id':'41','message_id':'connect:'+MID,'expected_tenant_id':A,'expected_user_id':'11',
+           'auto_preview':'1','expected_media_version':media_version({}),'support_ticket_id':'ticket'}
+    handle=api.handler(lambda _:PROFILE,AsyncMock(),Mock())
+    response=run(handle(SimpleNamespace(query=query,headers={})))
+    assert response.status==200 and permit.call_count==2
+    fetched.assert_awaited_once_with(current,preview_documents=True,automatic_photo=True)
+    permit.side_effect=TenantLinearError('Wrong period',403)
+    assert run(handle(SimpleNamespace(query=query,headers={}))).status==403
+    fetched.assert_awaited_once()
+
+
 def test_images_and_audio_share_existing_eight_per_tenant_automatic_budget():
     for n in range(8):api.admit({'tenant_id':A,'telegram_id':str(n)},automatic_photo=True)
     with pytest.raises(TenantLinearError) as error:api.admit({'tenant_id':A,'telegram_id':'other'},automatic_photo=True)

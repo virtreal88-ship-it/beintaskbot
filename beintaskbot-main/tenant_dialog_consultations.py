@@ -771,6 +771,11 @@ def dispatch(profile,key,request,*,auto_dispatch_id=None):
                         or int(source_guard.get('source_revision') or -1)!=int(gate.get('current_source_revision') or -2)
                         or str(source_guard.get('source_assignment_id') or '')!=str(gate.get('current_source_assignment') or '')):
                         raise TenantLinearError('Состояние диалога изменилось после постановки в очередь.',409)
+                if (item.get('evidence') or {}).get('case_manual_v1') is True:
+                    from tenant_dialog_access import require_source
+                    _,_,update_policy=access(cur,profile,'dialogs','update')
+                    require_source(cur,tenant,update_policy,'connect',str(item['channel_id']),'update')
+                    require_source(cur,tenant,update_policy,'connect',str(delivery['channel_id']),'update')
                 target=developer_target(cur,tenant,policy,str(delivery['channel_id']),delivery['conversation_id'])
                 cur.execute('''SELECT 1 FROM saas_public_case_shares WHERE tenant_id=%s::uuid AND consultation_id=%s::uuid
                   AND revoked_at IS NULL AND expires_at>now() FOR SHARE''',(tenant,key))
@@ -985,7 +990,8 @@ def admit_case_followup_intent(cur,tenant,channel,conversation,source_external_i
       JOIN saas_ai_agent_settings s ON s.tenant_id=a.tenant_id AND s.enabled=TRUE AND s.auto_send_enabled=TRUE AND s.emergency_stop=FALSE
       JOIN saas_tenants tn ON tn.id=t.tenant_id
       WHERE d.tenant_id=%s::uuid AND d.channel_id=%s::uuid AND d.conversation_id=%s
-        AND d.state IN ('sending','pending','unknown','sent')''',(tenant,channel,conversation))
+        AND d.state IN ('sending','pending','unknown','sent')
+        AND COALESCE(c.evidence->>'case_manual_v1','false')<>'true' ''',(tenant,channel,conversation))
     admitted={str(row['case_id']):{'agent_id':row['agent_id'],'assignment_id':row['assignment_id'],
       'version':row['version'],'owner_id':row['owner_telegram_id']} for row in cur.fetchall()}
     if admitted:
@@ -1017,6 +1023,7 @@ def record_reply(cur,tenant,channel,conversation,message_id,text,quoted=None,aut
     cur.execute('''SELECT d.consultation_id::text AS id,bool_or(d.provider_message_id=%s) AS quote_match
       FROM saas_consultation_group_deliveries d JOIN saas_internal_consultations c ON c.tenant_id=d.tenant_id AND c.id=d.consultation_id
       WHERE d.tenant_id=%s::uuid AND d.channel_id=%s::uuid AND d.conversation_id=%s AND d.state='sent'
+        AND COALESCE(c.evidence->>'case_manual_v1','false')<>'true'
         AND (d.provider_message_id=%s OR d.consultation_id::text=%s) GROUP BY d.consultation_id''',
       (quoted,tenant,channel,conversation,quoted,marker));rows=cur.fetchall()
     if len(rows)!=1:return None

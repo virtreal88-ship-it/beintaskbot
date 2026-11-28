@@ -450,17 +450,21 @@
       const title=document.createElement('h2');title.id='operatorCreateCaseTitle';title.textContent=t('createTicket');
       const form=document.createElement('form'),intro=document.createElement('p');intro.textContent=manualCaseCopy('intro');
       const status=document.createElement('p');status.setAttribute('role','status');status.setAttribute('aria-live','polite');
-      const actions=document.createElement('div'),submit=document.createElement('button'),cancel=document.createElement('button');actions.className='operator-complete-actions';submit.type='submit';submit.className='primary';submit.textContent=t('createTicket');cancel.type='button';cancel.className='outline';cancel.textContent=manualCaseCopy('cancel');actions.append(submit,cancel);form.append(intro,status,actions);card.append(title,form);modal.append(card);document.body.append(modal);
-      const paintSaved=()=>{if(!saved)return;submit.textContent=manualCaseCopy('check');submit.disabled=!!saved.hold||manualCaseFlights.has(key);status.textContent=manualCaseCopy(saved.hold?'mismatch':'pending');};paintSaved();
+      const descriptionLabel=document.createElement('label'),description=document.createElement('textarea');
+      descriptionLabel.textContent=t('description');description.required=true;description.maxLength=1000;description.rows=3;
+      descriptionLabel.append(description);description.oninput=()=>description.setCustomValidity('');
+      const actions=document.createElement('div'),submit=document.createElement('button'),cancel=document.createElement('button');actions.className='operator-complete-actions';submit.type='submit';submit.className='primary';submit.textContent=t('createTicket');cancel.type='button';cancel.className='outline';cancel.textContent=manualCaseCopy('cancel');actions.append(submit,cancel);form.append(intro,descriptionLabel,status,actions);card.append(title,form);modal.append(card);document.body.append(modal);
+      const paintSaved=()=>{if(!saved)return;if(saved.payload.description){description.value=saved.payload.description;description.disabled=true;}submit.textContent=manualCaseCopy('check');submit.disabled=!!saved.hold||manualCaseFlights.has(key);status.textContent=manualCaseCopy(saved.hold?'mismatch':'pending');};paintSaved();
       let posting=false;
       const dispose=()=>{modal.remove();document.removeEventListener('keydown',onKey,true);for(const type of ['tenant-profile','tenant-auth-invalid','tenant-chat-close','tenant-view'])document.removeEventListener(type,onScope);};const onScope=()=>{if(!same())dispose();};
       const close=()=>{if(posting)return;dispose();if(same()){button.disabled=false;button.focus();}};cancel.onclick=close;modal.onclick=event=>{if(event.target===modal)close();};
-      const onKey=event=>{if(!modal.isConnected)return;if(event.key==='Escape'){event.preventDefault();event.stopPropagation();close();}else if(event.key==='Tab'){const controls=[...card.querySelectorAll('button,input,select')].filter(node=>!node.disabled&&!node.hidden);if(!controls.length)return;const first=controls[0],last=controls.at(-1);if(event.shiftKey&&document.activeElement===first){event.preventDefault();last.focus();}else if(!event.shiftKey&&document.activeElement===last){event.preventDefault();first.focus();}else if(!card.contains(document.activeElement)){event.preventDefault();first.focus();}}};document.addEventListener('keydown',onKey,true);for(const type of ['tenant-profile','tenant-auth-invalid','tenant-chat-close','tenant-view'])document.addEventListener(type,onScope);
+      const onKey=event=>{if(!modal.isConnected)return;if(event.key==='Escape'){event.preventDefault();event.stopPropagation();close();}else if(event.key==='Tab'){const controls=[...card.querySelectorAll('button,input,select,textarea')].filter(node=>!node.disabled&&!node.hidden);if(!controls.length)return;const first=controls[0],last=controls.at(-1);if(event.shiftKey&&document.activeElement===first){event.preventDefault();last.focus();}else if(!event.shiftKey&&document.activeElement===last){event.preventDefault();first.focus();}else if(!card.contains(document.activeElement)){event.preventDefault();first.focus();}}};document.addEventListener('keydown',onKey,true);for(const type of ['tenant-profile','tenant-auth-invalid','tenant-chat-close','tenant-view'])document.addEventListener(type,onScope);
       form.onsubmit=async event=>{
         event.preventDefault();if(posting||manualCaseFlights.has(key)||saved?.hold||!same())return;
-        if(!saved){
-          saved={payload:{request_id:crypto.randomUUID(),lead_id:route.lead_id,channel_id:route.channel_id,conversation_id:route.conversation_id,expected_tenant_id:member.tenant_id,expected_user_id:member.telegram_id,...(route.lifecycle_enabled?{episode_id:route.lifecycle.id,expected_revision:route.lifecycle.revision}:{})}};
-          try{sessionStorage.setItem(key,JSON.stringify(saved));}catch{saved=null;status.textContent=manualCaseCopy('storage');return;}
+        if(!saved?.payload.description){
+          if(!description.value.trim()){description.setCustomValidity(t('description'));description.reportValidity();return;}
+          const proposed=saved?{...saved,payload:{...saved.payload,description:description.value.trim()}}:{payload:{request_id:crypto.randomUUID(),description:description.value.trim(),lead_id:route.lead_id,channel_id:route.channel_id,conversation_id:route.conversation_id,expected_tenant_id:member.tenant_id,expected_user_id:member.telegram_id,...(route.lifecycle_enabled?{episode_id:route.lifecycle.id,expected_revision:route.lifecycle.revision}:{})}};
+          try{sessionStorage.setItem(key,JSON.stringify(proposed));saved=proposed;}catch{status.textContent=manualCaseCopy('storage');return;}
         }
         paintSaved();posting=true;manualCaseFlights.add(key);submit.disabled=true;cancel.disabled=true;
         try{
@@ -2585,7 +2589,7 @@
     const directAudio=media&&['audio','voice','voice_message','ptt'].includes(String(m.message_type||'').toLowerCase());
     const video=media&&m.message_type==='video';
     const fileActuators=media&&!video?`${readOnly?'':`<button type="button" data-media-menu-load>${esc(t('loadAttachment'))}</button>`}<button type="button" data-media-download="${esc(attachmentUrl(m,route,true))}">${esc(t('downloadAttachment'))}</button>`:'';
-    const audioActions=directAudio?`<div data-media-actions ${readOnly?'':'hidden'}>${fileActuators}${m.id&&!route?.owner_overview_read_only?`<div data-audio-transcription-menu data-message-row-id="${esc(m.id)}" data-message-id="${esc(m.external_id)}" hidden><span data-audio-transcription-status role="status" aria-live="polite"></span><div data-audio-transcription-actions></div></div>`:''}</div>`:'';
+    const audioActions=directAudio?`<div data-media-actions ${readOnly?'':'hidden'}>${fileActuators}${m.id&&!readOnly?`<div data-audio-transcription-menu data-message-row-id="${esc(m.id)}" data-message-id="${esc(m.external_id)}" hidden><span data-audio-transcription-status role="status" aria-live="polite"></span><div data-audio-transcription-actions></div></div>`:''}</div>`:'';
     const mediaActions=media&&!directAudio&&!video?`<div data-media-actions ${readOnly?'':'hidden'}>${fileActuators}</div>`:'';
     const knownSize=m.media_size_bytes!==undefined&&m.media_size_bytes!==null&&m.media_size_bytes!==''&&Number.isSafeInteger(Number(m.media_size_bytes))&&Number(m.media_size_bytes)>0;
     const mediaMeta=!knownSize?'':mediaSize(m.media_size_bytes);
@@ -2706,14 +2710,14 @@
   function parkConversation(){
     if(currentDialog||pendingDialogRoute||$('operatorTransferConfirmation'))closeDialog(false,true);
   }
-  function mountConversation(host,route,{snapshot=null,onAccessLost=()=>{},onPhoneLookup=null}={}){
+  function mountConversation(host,route,{snapshot=null,onAccessLost=()=>{},onPhoneLookup=null,separateCompany=false}={}){
     if(embeddedConversation||!hasRight('dialogs'))return null;
     install();
     const pane=$('operatorConversationPane'),origin=pane?.parentElement;
     if(!origin)return null;
     const previousSelection=selectedDialog,previousOwner=selectedDialogOwner;
     parkConversation();
-    const session={host,controller:new AbortController(),snapshot,onAccessLost,onPhoneLookup,refreshing:null};
+    const session={host,controller:new AbortController(),snapshot,onAccessLost,onPhoneLookup,separateCompany,refreshing:null};
     embeddedConversation=session;
     host.append(pane);
     return {
@@ -2933,6 +2937,7 @@
     if(label)nameHost.title=label;else nameHost.removeAttribute('title');
   }
   function mountDialogCompany(route,useSnapshot=true){
+    if(embeddedConversation?.separateCompany)return;
     if(route.provider==='operator_widget'){
       window.tenantDialogueCompany?.clear();
       paintArchiveCompany(route);
@@ -3100,7 +3105,7 @@
     card.innerHTML=`<header class="operator-client-panel-header"><h2 id="operatorClientCardTitle">${esc(clientCardText('title'))}</h2><button type="button" id="operatorCancelConversationName" aria-label="${esc(clientCardText('close'))}" autofocus>×</button></header><div class="operator-client-panel-content"><div class="operator-client-panel-block">${display}${nameForm}${phoneRow}${widgetCompanyRow}</div>${conversation}<div data-client-support-case hidden></div>${roster}</div>`;
     layout.append(card);
     const historyToolbar=$('operatorConversationContent')?.querySelector('.operator-history-tools');
-    if(hasCompany()||hasTransfer||canScheduleReminder||canCreateDeal()||hasGroupOperators())historyToolbar?.insertAdjacentHTML('beforeend',`<button type="button" class="operator-icon-button" id="operatorCompanyPanelOpen" aria-controls="operatorCompanyPanel" aria-expanded="false" aria-label="${esc(panelTitle)}" title="${esc(panelTitle)}"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><rect x="3.5" y="4.5" width="17" height="15" rx="2"/><path d="M14.5 4.5v15m2.5-10.5h1m-1 3h1"/></svg></button>`);
+    if((hasCompany()&&!embeddedConversation?.separateCompany)||hasTransfer||canScheduleReminder||canCreateDeal()||hasGroupOperators())historyToolbar?.insertAdjacentHTML('beforeend',`<button type="button" class="operator-icon-button" id="operatorCompanyPanelOpen" aria-controls="operatorCompanyPanel" aria-expanded="false" aria-label="${esc(panelTitle)}" title="${esc(panelTitle)}"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><rect x="3.5" y="4.5" width="17" height="15" rx="2"/><path d="M14.5 4.5v15m2.5-10.5h1m-1 3h1"/></svg></button>`);
     const companyTrigger=$('operatorCompanyPanelOpen');
     const companyPanel=companyTrigger?document.createElement('dialog'):null;
     const companyPanelResize=companyPanel?document.createElement('button'):null;
@@ -3851,7 +3856,7 @@
       appendMenu(comment);
     }
     if(route.lifecycle_enabled)renderLifecycleActions(route,primaryHost);
-    if(route.provider==='connect'&&canCreateSupport()&&canCreateManualCase(route)){const create=document.createElement('button');create.type='button';create.className='outline operator-create-ticket-compact';create.setAttribute('aria-label',t('createTicket'));create.title=t('createTicket');const plus=document.createElement('span');plus.textContent='+';plus.setAttribute('aria-hidden','true');const caption=document.createElement('span');caption.textContent=({ru:'Обращение',az:'sorğu',en:'Ticket'}[i18n.language]||t('createTicketCompact'));create.append(plus,caption);create.onclick=()=>openManualCaseCreate(route,create,same);create.dataset.operatorCreateTicket='true';$('operatorCreateTicketHost')?.append(create);if(!route.lifecycle_enabled){const complete=document.createElement('button');complete.type='button';complete.className='outline';complete.textContent=completionText('complete');complete.dataset.operatorComplete='true';complete.onclick=()=>openCompletion(route);primaryHost.append(complete);}}
+    if(route.provider==='connect'&&canCreateSupport()&&canCreateManualCase(route)){if(!embeddedConversation?.separateCompany){const create=document.createElement('button');create.type='button';create.className='outline operator-create-ticket-compact';create.setAttribute('aria-label',t('createTicket'));create.title=t('createTicket');const plus=document.createElement('span');plus.textContent='+';plus.setAttribute('aria-hidden','true');const caption=document.createElement('span');caption.textContent=({ru:'Обращение',az:'sorğu',en:'Ticket'}[i18n.language]||t('createTicketCompact'));create.append(plus,caption);create.onclick=()=>openManualCaseCreate(route,create,same);create.dataset.operatorCreateTicket='true';$('operatorCreateTicketHost')?.append(create);}if(!route.lifecycle_enabled){const complete=document.createElement('button');complete.type='button';complete.className='outline';complete.textContent=completionText('complete');complete.dataset.operatorComplete='true';complete.onclick=()=>openCompletion(route);primaryHost.append(complete);}}
     if(!route.archive_read_only){const diagnostics=document.createElement('button');diagnostics.type='button';diagnostics.textContent=t('diagnostics');diagnostics.dataset.operatorDiagnostics='true';diagnostics.onclick=()=>{menu.open=false;openDialogDiagnostics(route);};appendMenu(diagnostics);}
     if(route.can_remove_dialog===true&&!embeddedConversation&&!route.case_attachment&&!route.owner_overview_read_only&&!route.search_overview_read_only&&!route.colleague_read_only)
       appendMenu(removalButton(route,menu,same));

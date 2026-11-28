@@ -141,6 +141,13 @@ def admit(session, *, automatic_photo=False, video=False):
 
 def _check_case_attachment(session, item, query):
     keys=('case_id','case_message_id','case_version')
+    if query.get('support_ticket_id'):
+        if any(query.get(k) for k in keys) or item.get('provider')!='connect' or item['row']['message_type']!='document':
+            raise TenantLinearError('Некорректная ссылка на вложение.', 400)
+        from tenant_support_case_context import require_card_message
+        route = item.get('route') or {}
+        return require_card_message(session, query['support_ticket_id'], route.get('channel_id'),
+                                    route.get('conversation_id'), query.get('lead_id'), item['row']['id'])
     if not any(query.get(k) for k in keys):return
     if not all(query.get(k) for k in keys):raise TenantLinearError('Некорректная ссылка на вложение.',400)
     from tenant_knowledge_candidates_store import conversation_link
@@ -166,7 +173,7 @@ def handler(member_from_request, request_provider, logger):
                    'conversation_id':request.query.get('conversation_id') or None}
             from tenant_operator_access import observed_operator
             colleague=observed_operator(request.query,incompatible=('owner_overview','search_overview',
-                'case_id','case_message_id','case_version'))
+                'case_id','case_message_id','case_version','support_ticket_id'))
             if colleague is not None:
                 scope['observed_operator_id']=colleague
             elif all(scope.values()) and not {'case_id','case_message_id'} & request.query.keys():
@@ -185,8 +192,11 @@ def handler(member_from_request, request_provider, logger):
                 from tenant_media_evidence import media_version
                 if expected_version != media_version((item.get('row') or {}).get('raw')):
                     raise TenantLinearError('Fayl dəyişib. Dialoqu yeniləyin.', 409)
-            if automatic_photo and (item.get('provider') != 'connect' or item['row']['message_type'] not in {'image', 'audio', 'voice', 'video'}):
-                raise TenantLinearError('Avtomatik baxış yalnız şəkil, səs və video üçündür.', 400)
+            automatic_kinds = {'image', 'audio', 'voice', 'video'}
+            if request.query.get('support_ticket_id'):
+                automatic_kinds.add('document')
+            if automatic_photo and (item.get('provider') != 'connect' or item['row']['message_type'] not in automatic_kinds):
+                raise TenantLinearError('Bu fayl növü üçün avtomatik baxış mümkün deyil.', 400)
             key = _media_key(session, item, lead, message)
             result = _cache_get(key)
             if result is None and video:

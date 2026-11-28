@@ -31,6 +31,11 @@ def handler(member_from_request, origin, logger, resource):
                     result=await record_read_io.run(available_case_media,profile,request.match_info['ticket_id'],request.query.get('before'))
                 elif resource=='ticket_messages':
                     result=await record_read_io.run(available_case_messages,profile,request.match_info['ticket_id'],request.query.get('before'))
+                elif resource in {'ticket_developer','ticket_developer_link'}:
+                    from tenant_support_case_developer import read, link
+                    _expected(request.query,profile)
+                    result=await record_read_io.run(read if resource=='ticket_developer' else link,
+                        profile,request.match_info['ticket_id'])
                 elif resource=='ticket_recommendations':
                     from tenant_support_copilot import recommendations
                     result=await record_read_io.run(recommendations,profile,request.match_info['ticket_id'])
@@ -43,6 +48,8 @@ def handler(member_from_request, origin, logger, resource):
                     result=await record_read_io.run(context,profile,request.match_info['ticket_id'])
                 else:
                     options={}
+                    if request.query.get('card_history')=='1':
+                        options['card_history']=True
                     if 'notification_id' in request.query:
                         fields=('notification_id','expected_tenant_id','expected_user_id')
                         if any(len(request.query.getall(key,[]))!=1 for key in fields):
@@ -67,6 +74,10 @@ def handler(member_from_request, origin, logger, resource):
                     result = await asyncio.to_thread(complete,profile,payload)
                 elif resource=='tickets' and request.method=='POST':
                     result = await asyncio.to_thread(create,profile,payload)
+                elif resource in {'ticket_developer','ticket_developer_link'} and request.method=='POST':
+                    from tenant_support_case_developer import send, link
+                    result=await asyncio.to_thread(send if resource=='ticket_developer' else link,
+                        profile,request.match_info['ticket_id'],payload)
                 elif resource=='ticket' and request.method=='PATCH':
                     result = await asyncio.to_thread(update,profile,request.match_info['ticket_id'],payload)
                 elif resource=='ticket' and request.method=='DELETE' and not payload:

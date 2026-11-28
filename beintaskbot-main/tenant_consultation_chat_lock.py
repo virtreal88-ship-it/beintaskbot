@@ -16,7 +16,8 @@ def lock_consultation(cur,profile,key):
     cur.execute('''SELECT c.case_id::text,d.channel_id::text,d.conversation_id
       FROM saas_internal_consultations c JOIN saas_consultation_group_deliveries d
         ON d.tenant_id=c.tenant_id AND d.consultation_id=c.id
-      WHERE c.tenant_id=%s::uuid AND c.id=%s::uuid AND d.is_chat_followup=FALSE
-      ORDER BY d.created_at,d.request_id LIMIT 1''',(tenant,key))
+      WHERE c.tenant_id=%s::uuid AND c.id=%s::uuid
+        AND (d.is_chat_followup=FALSE OR c.evidence->>'case_manual_v1'='true')
+      ORDER BY d.is_chat_followup,d.created_at,d.request_id LIMIT 1''',(tenant,key))
     row=cur.fetchone()
     if row:lock_route(cur,tenant,row['case_id'],row['channel_id'],row['conversation_id'])
