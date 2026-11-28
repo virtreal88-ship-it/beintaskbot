@@ -204,6 +204,8 @@ class TenantKommo:
             )
             if response.status_code != 200:
                 self.context.logger.warning("Kommo OAuth refresh failed: status=%s", response.status_code)
+                if response.status_code == 401:
+                    _observe_auth(tenant_id, True)
                 raise self.context.platform_error("Kommo bağlantısının vaxtı bitib. Yenidən qoşulun.")
             payload = response.json()
             if not isinstance(payload, dict):
