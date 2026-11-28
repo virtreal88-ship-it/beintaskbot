@@ -28,6 +28,7 @@ const settle=async()=>{for(let i=0;i<12;i++)await new Promise(resolve=>setTimeou
     const storageKey='crm-task:'+f.A+':11';
     assert.deepEqual(JSON.parse(w.sessionStorage.getItem(storageKey)),original);
     assert.equal($('taskBody').disabled,true);assert.match($('taskSubmit').textContent,/Проверить/);
+    assert.equal($('kommoTaskSource').disabled,true,'an unresolved request stays bound to Kommo');
     $('taskCancel').click();$('nativeTaskCreate').click();await settle();
     assert($('tenantTaskModal').classList.contains('show'));
     assert.equal($('taskBody').value,'Call client');assert.equal($('taskBody').disabled,true);

@@ -291,10 +291,36 @@
   }
   const refresh=()=>Promise.allSettled(['native','kommo'].map(source=>refreshSource(source)));
   const start=()=>Promise.allSettled(['native','kommo'].map(source=>rows[source].phase==='idle'?refreshSource(source):rows[source].promise));
+  const formSourceLabel=()=>({ru:'Источник',az:'Mənbə',en:'Source'}[window.tenantI18n?.language]||'Mənbə');
+  const formSourceName=source=>source==='native'?'Beintaskbot':'Kommo';
+  const hasPendingCreate=source=>source==='native'?!!pending('native'):window.tenantExternalTasks?.hasPending()===true;
+  const canSwitchTo=source=>allowed()&&['native','kommo'].includes(source)
+    &&(source==='native'?window.tenantTaskBridge?.openCreate:window.tenantExternalTasks?.open)&&rows[source].phase!=='forbidden'
+    &&sourceActions(source).view===true&&sourceActions(source).create===true&&!hasPendingCreate(source);
+  function renderFormSource(select,source,editable,context){
+    const target=source==='native'?'kommo':'native';
+    const canSwitch=editable&&context&&canSwitchTo(target);
+    select.labels[0].querySelector('span').textContent=formSourceLabel();
+    select.replaceChildren(new Option(formSourceName(source),source));
+    if(canSwitch)select.add(new Option(formSourceName(target),target));
+    select.disabled=!canSwitch;
+  }
+  function openCreate(source,context,draft={},isOriginCurrent){
+    if(source==='native')return window.tenantTaskBridge?.openCreate({context,draft});
+    return window.tenantExternalTasks?.open({
+      initial:{lead_id:context.leadId,...draft},context,isOriginCurrent,onDismiss:context.onClose
+    });
+  }
+  function switchFormSource(select,source,editable,context,draft,hideForm){
+    const target=select.value;
+    select.value=source;
+    if(!editable||!context||target===source||hasPendingCreate(source)||!canSwitchTo(target))return;
+    hideForm();
+    void openCreate(target,context,draft);
+  }
   function openCreateForActiveSource(){
     if(!canCreateFromFeed())return;
-    if(activeSource==='native')return window.tenantTaskBridge?.openCreate();
-    return window.tenantExternalTasks?.open();
+    return openCreate(activeSource,{opener:document.activeElement});
   }
   function hide(modal,focus=true){modal.classList.remove('show');if(focus&&allowed())(opener?.isConnected?opener:$('nativeTaskCreate'))?.focus();}
   function clearCardPrivate(){for(const id of ['taskFlowCardTitle','taskFlowCardBody','taskFlowCardNotice','taskFlowCardActions'])$(id)?.replaceChildren();$('taskFlowCardNotice')?.classList.remove('show');}
@@ -357,7 +383,7 @@
   }
   function renderCard(){if(!card?.task)return;const c=text(),f=formLabels(),row=card.task,source=card.source,actions=card.actions||{},body=$('taskFlowCardBody');$('taskFlowCardTitle').textContent=cleanText(row.display_title||row.text);$('taskFlowCard').querySelector('[data-task-card-close]').setAttribute('aria-label',c.close);
     const field=(label,value)=>`<div class="task-detail-field"><b>${esc(label)}</b><div ${label===c.status?'data-task-card-status':''}>${esc(value||c.none)}</div></div>`;
-    body.innerHTML=source==='kommo'?`<div class="task-detail-fields">${field(f.contact,row.contact_name)}${field(f.phone,row.phone)}${field(c.assignee,row.responsible_name)}${actions.reschedule===true&&row.status==='open'&&row.source_revision?`<label class="task-detail-field"><b>${esc(c.due)}</b><input id="kommoTaskDue" type="datetime-local" required value="${esc(localDue(row.due_at))}" ${card.saving||pendingMove('kommo',row.id)||textUpdatePending(row.id)?'disabled':''}></label>`:field(c.due,date(row.due_at))}${field(c.deal,row.deal_title)}${field(c.status,c[row.status])}</div><label class="task-detail-description"><b>${esc(f.body)}</b><textarea id="kommoTaskText" data-task-description rows="4" maxlength="3500" ${actions.edit_text===true&&row.status==='open'&&row.source_revision&&!textUpdatePending(row.id)&&!card.saving?'':'readonly'}>${esc(card.textDraft??textUpdatePending(row.id)?.text??cleanText(row.text))}</textarea></label>`:`<p class="sub">${esc(c[source])}</p><div class="meta">${field(c.status,c[row.status])}${field(c.assignee,row.responsible_name)}${field(c.due,date(row.due_at))}${field(c.deal,row.deal_title)}</div>`;
+    body.innerHTML=source==='kommo'?`<div class="task-detail-fields">${field(formSourceLabel(),'Kommo')}${field(f.contact,row.contact_name)}${field(f.phone,row.phone)}${field(c.assignee,row.responsible_name)}${actions.reschedule===true&&row.status==='open'&&row.source_revision?`<label class="task-detail-field"><b>${esc(c.due)}</b><input id="kommoTaskDue" type="datetime-local" required value="${esc(localDue(row.due_at))}" ${card.saving||pendingMove('kommo',row.id)||textUpdatePending(row.id)?'disabled':''}></label>`:field(c.due,date(row.due_at))}${field(c.deal,row.deal_title)}${field(c.status,c[row.status])}</div><label class="task-detail-description"><b>${esc(f.body)}</b><textarea id="kommoTaskText" data-task-description rows="4" maxlength="3500" ${actions.edit_text===true&&row.status==='open'&&row.source_revision&&!textUpdatePending(row.id)&&!card.saving?'':'readonly'}>${esc(card.textDraft??textUpdatePending(row.id)?.text??cleanText(row.text))}</textarea></label>`:`<div class="meta">${field(formSourceLabel(),c[source])}${field(c.status,c[row.status])}${field(c.assignee,row.responsible_name)}${field(c.due,date(row.due_at))}${field(c.deal,row.deal_title)}</div>`;
     if($('kommoTaskDue'))$('kommoTaskDue').onchange=()=>{ $('kommoTaskDue').setCustomValidity('');void saveCardDue();};
     if($('kommoTaskText'))$('kommoTaskText').oninput=event=>{card.textDraft=event.target.value};
     const notice=$('taskFlowCardNotice');notice.textContent=card.message||'';notice.classList.toggle('show',!!card.message);
@@ -427,7 +453,7 @@
   document.addEventListener('tenant-crm-cache-refresh',event=>{if(event.detail?.resource==='tasks'&&event.detail.tenant_id===profile?.member?.tenant_id&&event.detail.expected_user_id===String(profile?.member?.telegram_id)&&activeSource==='native')void refreshSource('native');});
   document.addEventListener('tenant-crm-sync-complete',event=>{if(event.detail?.tenant_id===profile?.member?.tenant_id&&event.detail?.resources?.includes('tasks'))void refresh();});
   document.addEventListener('keydown',event=>{const modal=$('taskFlowCard');if(!modal?.classList.contains('show'))return;if(event.key==='Escape'){event.preventDefault();event.stopImmediatePropagation();closeCard();}else if(event.key==='Tab'){const controls=[...modal.querySelectorAll('button,a,input,select')].filter(node=>!node.disabled&&!node.hidden),first=controls[0],last=controls.at(-1);if(event.shiftKey&&document.activeElement===first){event.preventDefault();last?.focus();}else if(!event.shiftKey&&document.activeElement===last){event.preventDefault();first?.focus();}}},true);
-  async function createForKommoDeal(leadId,isCurrent=()=>true,onDismiss=null){const scope=capture();if(!allowed()||!isCurrent())return false;const result=await read('kommo',{},scope);if(!current(scope)||!isCurrent()||result.source!=='kommo'||result.sources?.find(item=>item.source==='kommo')?.create!==true)return false;rows.kommo.page={...rows.kommo.page,sources:result.sources};return window.tenantExternalTasks?.open({initial:{lead_id:String(leadId)},isOriginCurrent:isCurrent,onDismiss});}
+  async function createForKommoDeal(leadId,isCurrent=()=>true,onDismiss=null){const scope=capture();if(!allowed()||!isCurrent())return false;const result=await read('kommo',{},scope);if(!current(scope)||!isCurrent()||result.source!=='kommo'||result.sources?.find(item=>item.source==='kommo')?.create!==true)return false;rows.kommo.page={...rows.kommo.page,sources:result.sources};return openCreate('kommo',{leadId:String(leadId),opener:document.activeElement,onClose:onDismiss},{},isCurrent);}
   async function createForNativeDeal(deal,isCurrent,onClose){
     const scope=capture();
     if(!allowed()||!isCurrent())return false;
@@ -436,8 +462,8 @@
     const draft=pending('native');
     if(draft&&draft.command.deal_id!==String(deal.id))throw new Error(text().unknown);
     rows.native.page={...rows.native.page,sources:result.sources};
-    return window.tenantTaskBridge?.openCreate({deal,onClose});
+    return openCreate('native',{deal,opener:document.activeElement,onClose});
   }
-  window.tenantTaskFlow={createForKommoDeal,createForNativeDeal,openCreateForActiveSource,start,ready:allowed,editorReady:()=>!editorPaused,beginEditor,proveEditor,openFromLink,suspendForCompletion,restoreAfterCompletion,operationMessage,refresh,refreshSource,open,edit,read,api,capture,current,identity,sourceActions,labels:text,proveAccess,pending,savePending,clearPending,saveNative,checkRequest,validCommand,commandNotice,confirmed,resumeCard:route};
+  window.tenantTaskFlow={createForKommoDeal,createForNativeDeal,openCreateForActiveSource,renderFormSource,switchFormSource,start,ready:allowed,editorReady:()=>!editorPaused,beginEditor,proveEditor,openFromLink,suspendForCompletion,restoreAfterCompletion,operationMessage,refresh,refreshSource,open,edit,read,api,capture,current,identity,sourceActions,labels:text,proveAccess,pending,savePending,clearPending,saveNative,checkRequest,validCommand,commandNotice,confirmed,resumeCard:route};
   if(window.tenantProfileSnapshot)apply(window.tenantProfileSnapshot);else render();
 })();
