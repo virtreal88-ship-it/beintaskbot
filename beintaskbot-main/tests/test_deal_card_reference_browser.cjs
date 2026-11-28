@@ -237,6 +237,21 @@ async function checkCreateTaskFromDeal(browser,native){
     assert.equal(await page.locator('#taskSourceModal').count(),0);
     const expectedDeal=native?await page.evaluate(()=>taskFlowFixture.deal):'7';
     assert.equal(await form.locator(native?'#nativeTaskDeal':'#taskLead').inputValue(),expectedDeal);
+    const opposite=page.locator(native?'#tenantTaskModal':'#nativeTaskModal');
+    const formSource=form.getByLabel('Источник',{exact:true});
+    await formSource.selectOption(native?'kommo':'native');
+    await form.waitFor({state:'hidden'});
+    await opposite.waitFor();
+    if(native)assert.equal(await opposite.locator('#taskLead').inputValue(),'');
+    else{
+      await opposite.locator('#nativeTaskDeal option[value=""]').waitFor({state:'attached'});
+      assert.equal(await opposite.locator('#nativeTaskDeal').inputValue(),'');
+      assert.equal(await opposite.locator('#nativeTaskSave').isDisabled(),true);
+    }
+    await opposite.getByLabel('Источник',{exact:true}).selectOption(native?'native':'kommo');
+    await opposite.waitFor({state:'hidden'});
+    await form.waitFor();
+    assert.equal(await form.locator(native?'#nativeTaskDeal':'#taskLead').inputValue(),expectedDeal);
     await (native?form.getByRole('button',{name:'Отмена',exact:true}):form.locator('#taskCancel')).click();
     await deal.waitFor();
     assert.equal(await create.evaluate(button=>button===document.activeElement),true);

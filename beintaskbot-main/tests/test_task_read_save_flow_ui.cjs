@@ -108,7 +108,50 @@ test('a read-only selected source cannot fall through to a writable source',asyn
   b.w.tenantTaskFlow.openCreateForActiveSource();
   assert.equal(b.d.querySelector('#nativeTaskModal.show, #tenantTaskModal.show'),null);
   await create(b,'native');
+  const source=el(b,'nativeTaskSource');
+  assert.equal(source.disabled,true);
+  assert.deepEqual([...source.options].map(option=>option.value),['native']);
   assert.equal(posts(b).length,0);
+ }finally{b.w.close();}
+});
+test('create switches both ways, preserving text and due date and writing to the final source only',async()=>{
+ const b=await mount();try{
+  await create(b,'native');
+  const text='Switch source draft',due='2031-01-01T10:00';
+  const change=async(id,target)=>{const source=el(b,id);assert.equal(source.disabled,false);source.value=target;source.dispatchEvent(new b.w.Event('change',{bubbles:true}));await settle();};
+  el(b,'nativeTaskText').value=text;el(b,'nativeTaskDue').value=due;
+  await change('nativeTaskSource','kommo');
+  assert.equal(el(b,'nativeTaskModal').classList.contains('show'),false);
+  assert.equal(el(b,'tenantTaskModal').classList.contains('show'),true);
+  assert.equal(el(b,'taskLead').value,'');
+  assert.equal(el(b,'taskBody').value,text);assert.equal(el(b,'taskDue').value,due);
+  await change('kommoTaskSource','native');
+  assert.equal(el(b,'tenantTaskModal').classList.contains('show'),false);
+  assert.equal(el(b,'nativeTaskModal').classList.contains('show'),true);
+  assert.equal(el(b,'nativeTaskText').value,text);assert.equal(el(b,'nativeTaskDue').value,due);
+  await change('nativeTaskSource','kommo');
+  assert.equal(el(b,'taskFeedSource').value,'native');
+  assert.equal(b.f.calls.filter(row=>row.method==='POST').length,0);
+  el(b,'taskLead').value='7';el(b,'tenantTaskForm').requestSubmit();await settle();
+  const requests=posts(b);
+  assert.equal(requests.length,1);
+  assert.equal(new URL(requests[0].url,'https://fixture.test').searchParams.get('source'),'kommo');
+  assert.equal(requests[0].body.text,text);assert.equal(requests[0].body.lead_id,'7');
+  assert.deepEqual(b.errors,[]);
+ }finally{b.w.close();}
+});
+test('existing tasks show their own source while editing',async()=>{
+ const b=await mount();try{
+  await b.w.tenantTaskFlow.open('native',b.f.task);
+  b.d.querySelector('[data-task-card-edit]').click();await settle();
+  const native=el(b,'nativeTaskSource');assert.equal(native.value,'native');
+  assert.equal(native.disabled,true);assert.match(native.labels[0].textContent,/Источник.*Beintaskbot/);
+  assert.equal(b.w.tenantTaskFlow.ready(),true);
+  el(b,'nativeTaskModal').querySelector('[data-crm-close]').click();await settle();
+  assert.equal(await b.w.tenantTaskFlow.open('kommo','9007199254740993'),true);
+  assert.match(el(b,'taskFlowCardBody').textContent,/ИсточникKommo/);
+  assert.equal(el(b,'taskFlowCardBody').querySelector('select'),null);
+  assert.deepEqual(b.errors,[]);
  }finally{b.w.close();}
 });
 test('contact opens only its exact authorized linked deal without opening task',async()=>{
