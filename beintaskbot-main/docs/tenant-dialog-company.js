@@ -68,7 +68,7 @@
     if(s.reminder?.host===host)return;
     releaseReminder(s);
     const home=host?.closest('[data-company-reminder-fallback]');
-    if(home){s.reminder={host,home};s.main.append(host);}
+    if(home){s.reminder={host,home};if(s.bindingEnabled)s.main.append(host);}
   }
   function clear(){
     const old=state;state=null;

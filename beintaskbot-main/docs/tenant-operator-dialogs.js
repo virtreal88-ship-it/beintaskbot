@@ -2938,8 +2938,11 @@
     }
     const host=$('operatorClientCompanyHost'),owner=identity(member);
     const bindingEnabled=capabilities.dialog_company_binding===true;
-    const crmEnabled=['connect','kommo'].includes(route.provider)&&!route.archive_read_only&&
+    const crmEnabled=['connect','kommo'].includes(route.provider)&&
+      (capabilities.dialog_company_binding===true||hasRight('customers')||hasRight('deals')||hasRight('tasks'))&&
+      !route.archive_read_only&&
       !route.owner_overview_read_only&&!route.search_overview_read_only&&!embeddedConversation;
+    if(!bindingEnabled&&!crmEnabled){window.tenantDialogueCompany?.clear();return;}
     const current=()=>inDialogsView()&&
       owner===identity(member)&&host?.isConnected&&sameDialog(route,currentDialog);
     let crmMount=null;
@@ -3042,7 +3045,9 @@
     if(!head||!layout)return;
     const hasCompany=()=>route.provider==='operator_widget'||capabilities.dialog_company_binding===true&&(member?.role==='owner'||(!route.archive_read_only&&!route.owner_overview_read_only));
     const hasGroupOperators=()=>Boolean(currentDialog?.group_active_operators?.some(Boolean));
-    const hasCrm=()=>['connect','kommo'].includes(route.provider)&&!embeddedConversation&&!route.archive_read_only&&!route.owner_overview_read_only&&!route.search_overview_read_only;
+    const hasCrm=()=>['connect','kommo'].includes(route.provider)&&
+      (capabilities.dialog_company_binding===true||hasRight('customers')||hasRight('deals')||hasRight('tasks'))&&
+      !embeddedConversation&&!route.archive_read_only&&!route.owner_overview_read_only&&!route.search_overview_read_only;
     const hasReminder=dialog=>(capabilities.shared_dialog_reminder_creation===true||capabilities.shared_dialog_reminders===true)&&dialog?.shared_reminder?.can_schedule===true;
     const dealCreate=window.tenantDealCreate;
     const canCreateDeal=()=>!embeddedConversation&&!route.archive_read_only&&!route.owner_overview_read_only
