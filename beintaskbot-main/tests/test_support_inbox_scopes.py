@@ -187,7 +187,7 @@ def test_independent_update_and_summary_guard(db,seeded):
 
 def test_create_only_and_upsert_cannot_update_foreign_case(db,seeded):
     keys,_,_=seeded;profile=configure(db,view='none',create='self',update='none')
-    request={'request_id':str(uuid.uuid4()),'lead_id':41}
+    request={'request_id':str(uuid.uuid4()),'description':'Synthetic case description','lead_id':41}
     result=store.create(profile,request)
     assert store.create(profile,request)==result
     assert result['readable'] is False
@@ -195,7 +195,7 @@ def test_create_only_and_upsert_cannot_update_foreign_case(db,seeded):
     assert stored['access_responsible_id']==31
     db.commit()
     with pytest.raises(TenantLinearError):
-        store.create(profile,{'request_id':str(uuid.uuid4()),'lead_id':101})
+        store.create(profile,{'request_id':str(uuid.uuid4()),'description':'Synthetic case description','lead_id':101})
     with pytest.raises(TenantLinearError):
         with db.cursor() as cur:
             store.create_in_transaction(cur,A,CA,'case-1','forbidden handoff','new-handoff',actor=31)
@@ -268,7 +268,7 @@ def test_complete_and_current_member_revocation(db,seeded):
     assert store.complete(profile,payload)['readable'] is False
     assert store.complete(profile,payload)['ticket']['id']==keys[0]
     with pytest.raises(TenantLinearError):
-        store.complete(profile,{**payload,'request_id':str(uuid.uuid4()),'lead_id':101,'conversation_id':'case-1'})
+        store.complete(profile,{**payload,'request_id':str(uuid.uuid4()),'description':'Synthetic case description','lead_id':101,'conversation_id':'case-1'})
     db.execute('UPDATE saas_tenant_members SET active=FALSE WHERE tenant_id=%s AND telegram_id=31',(A,));db.commit()
     with pytest.raises(TenantLinearError):store.update(profile,keys[0],{'description':'stale actor'})
 
@@ -277,7 +277,7 @@ def test_no_create_without_department_and_no_delete_catalog(db,seeded):
     from tenant_scoped_access import SCOPE_ACTION_CATALOG
     profile=configure(db,view='all',create='department')
     db.execute('UPDATE saas_tenant_members SET department_id=NULL WHERE tenant_id=%s AND telegram_id=31',(A,));db.commit()
-    with pytest.raises(TenantLinearError):store.create(profile,{'request_id':str(uuid.uuid4()),'lead_id':41})
+    with pytest.raises(TenantLinearError):store.create(profile,{'request_id':str(uuid.uuid4()),'description':'Synthetic case description','lead_id':41})
     assert SCOPE_ACTION_CATALOG['support']==('view','create','update')
 
 

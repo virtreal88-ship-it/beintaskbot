@@ -160,7 +160,12 @@ def test_chromium_real_local_backend_signed_reply_and_unsent_draft(db, monkeypat
         app.router.add_post('/simulate/reply', developer_reply)
         app.router.add_post('/simulate/receipt', provider_receipt)
         app.router.add_post('/simulate/client-attachment', client_attachment)
-        for suffix, resource, methods in [('support-tickets', 'tickets', ('GET',)), ('support-tickets/{ticket_id}', 'ticket', ('GET',)), ('support-tickets/{ticket_id}/messages', 'ticket_messages', ('GET', 'POST'))]:
+        for suffix, resource, methods in [
+            ('support-tickets', 'tickets', ('GET',)),
+            ('support-tickets/{ticket_id}', 'ticket', ('GET',)),
+            ('support-tickets/{ticket_id}/messages', 'ticket_messages', ('GET', 'POST')),
+            ('support-tickets/{ticket_id}/developer', 'ticket_developer', ('GET', 'POST')),
+        ]:
             for method in methods:
                 app.router.add_route(method, '/api/platform/ai/'+suffix, handler(member, origin, logging.getLogger(__name__), resource))
         for suffix, resource, methods in [('preview', 'preview', ('POST',)), ('destinations', 'destinations', ('GET',)), ('replies', 'replies', ('GET',)), ('', 'prepare', ('POST',)), ('{id}/dispatch', 'dispatch', ('POST',)), ('{id}/messages', 'messages', ('POST',)), ('replies/{id}/draft', 'draft', ('POST',))]:

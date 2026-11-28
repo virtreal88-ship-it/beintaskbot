@@ -593,3 +593,56 @@ def test_empty_case_id_cannot_bypass_independent_uncertain_or_sent_dedup(ready,s
     with pytest.raises(TenantLinearError):
         flow.prepare(PROFILE,{**data,'request_id':str(uuid.uuid4()),'case_id':empty_case},'https://crm.test')
     assert local.execute('SELECT count(*) AS n FROM saas_internal_consultations')[0]['n']==1
+
+
+def test_support_card_messages_are_explicit_and_separate_by_case(case_ready):
+    from tenant_support_case_developer import send, read
+    local,data,sender=case_ready
+    first=data['case_id']
+    local.execute("INSERT INTO saas_connect_conversations(tenant_id,connect_channel_id,conversation_id,lead_id) VALUES(%s,%s,'other-client',81)",(A,CA))
+    local.commit()
+    second=inbox_store.create(PROFILE,{'request_id':str(uuid.uuid4()),'lead_id':81,
+                                      'description':'Another client'})['ticket']['id']
+    one={'request_id':str(uuid.uuid4()),'channel_id':CA,'conversation_id':TARGET,'text':'First case message'}
+    second_payload={**one,'request_id':str(uuid.uuid4()),'text':'Second case message'}
+    assert read(PROFILE,first)['deliveries']==[]
+    assert not sender.called
+    assert send(PROFILE,first,one)['state']=='sent'
+    assert send(PROFILE,first,one)['state']=='sent'
+    with pytest.raises(TenantLinearError):
+        send(PROFILE,second,one)
+    assert send(PROFILE,second,second_payload)['state']=='sent'
+    assert [call.args[1] for call in sender.call_args_list]==[one['text'],second_payload['text']]
+    assert [row['body'] for row in read(PROFILE,first)['deliveries']]==[one['text']]
+    assert [row['body'] for row in read(PROFILE,second)['deliveries']]==[second_payload['text']]
+    with pytest.raises(TenantLinearError):
+        read({'tenant_id':B,'telegram_id':22},first)
+    with local.cursor() as cur:
+        assert flow.record_reply(cur,A,CA,TARGET,'TEST_DEV_REPLY','Quoted answer',quoted='PROVIDER_123') is None
+    assert not local.execute('SELECT 1 FROM saas_public_case_shares')
+    assert not local.execute('SELECT 1 FROM saas_dialog_consultation_replies')
+
+
+def test_support_card_public_link_expires_and_does_not_send(case_ready,monkeypatch):
+    from cryptography.fernet import Fernet
+    from tenant_support_case_developer import link
+    local,data,sender=case_ready
+    key=data['case_id']
+    monkeypatch.setenv('TENANT_ENCRYPTION_KEY',Fernet.generate_key().decode())
+    local.execute("UPDATE saas_support_tickets SET created_at=now()-interval '1 hour' WHERE id=%s",(key,))
+    local.commit()
+    assert link(PROFILE,key)['link'] is None
+    target={'channel_id':CA,'conversation_id':TARGET}
+    created=link(PROFILE,key,target)['link']
+    assert link(PROFILE,key)['link']==created
+    assert link(PROFILE,key,target)['link']==created
+    token=created['path'].rsplit('/',1)[-1]
+    assert public.read(token,'test-link')['public_messages'][0]['text']=='Internet is down'
+    assert abs(float(local.execute("SELECT extract(epoch from (expires_at-created_at)) AS seconds FROM saas_public_case_shares")[0]['seconds'])-604800)<2
+    local.execute("UPDATE saas_public_case_shares SET expires_at=now()-interval '1 second'")
+    local.commit()
+    assert link(PROFILE,key)['link'] is None
+    with pytest.raises(TenantLinearError) as expired:
+        public.read(token,'test-link')
+    assert expired.value.status==404
+    assert not sender.called

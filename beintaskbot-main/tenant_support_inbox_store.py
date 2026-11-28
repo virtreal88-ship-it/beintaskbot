@@ -164,16 +164,17 @@ def create_in_transaction(cur, tenant, channel, conversation, reason, event_key,
         latest = cur.fetchone() or {}
         description = str(latest.get('body') or '')[:240]
     ticket_id = str(uuid.uuid4())
+    initial_description = str(description or reason or 'Требуется помощь сотрудника')[:1000]
     scope_kind = 'selected' if bounded_episode or message_ids is not None else 'snapshot'
-    cur.execute('''INSERT INTO saas_support_tickets(tenant_id,id,channel_id,conversation_id,source,reason,description,status,created_by,history_scope,access_responsible_id,dialog_episode_id,history_started_at,history_frozen_at,created_at)
-      VALUES(%s::uuid,%s::uuid,%s::uuid,%s,%s,%s,%s,%s,%s,%s,%s,%s::uuid,%s::timestamptz,%s::timestamptz,COALESCE(%s::timestamptz,now()))
+    cur.execute('''INSERT INTO saas_support_tickets(tenant_id,id,channel_id,conversation_id,source,reason,description,original_description,status,created_by,history_scope,access_responsible_id,dialog_episode_id,history_started_at,history_frozen_at,created_at)
+      VALUES(%s::uuid,%s::uuid,%s::uuid,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s::uuid,%s::timestamptz,%s::timestamptz,COALESCE(%s::timestamptz,now()))
       ON CONFLICT(tenant_id,channel_id,conversation_id)
       WHERE status<>'resolved' AND completion_outcome<>'test_stopped' DO UPDATE
         SET source=CASE WHEN EXCLUDED.source='ai_handoff' THEN 'ai_handoff' ELSE saas_support_tickets.source END,
         reason=CASE WHEN EXCLUDED.source='ai_handoff' THEN EXCLUDED.reason ELSE saas_support_tickets.reason END,
         status=CASE WHEN EXCLUDED.source='ai_handoff' AND saas_support_tickets.status='new' THEN 'waiting' ELSE saas_support_tickets.status END
       RETURNING id''', (tenant,ticket_id,channel,conversation,source,str(reason or 'Требуется помощь сотрудника')[:1000],
-        str(description or reason or 'Требуется помощь сотрудника')[:1000], 'waiting' if source=='ai_handoff' else 'new',actor,scope_kind,actor,episode_id if episode else None,episode['accepted_at'] if episode else None,
+        initial_description, initial_description, 'waiting' if source=='ai_handoff' else 'new',actor,scope_kind,actor,episode_id if episode else None,episode['accepted_at'] if episode else None,
         episode['frozen_at'] if episode else None,episode['frozen_at'] if episode else None))
     result_id = str(cur.fetchone()['id'])
     if scoped_actor and result_id != ticket_id:
@@ -364,7 +365,7 @@ def summarize_created(tenant, receipt):
             logging.getLogger(__name__).warning('Support summary unavailable; ticket preserved')
 
 
-_SELECT = '''SELECT t.*,c.contact_name,c.phone,c.lead_id,COALESCE(lm.last_message_at,c.last_message_at) AS last_message_at,ch.name AS channel_name,m.display_name AS assignee_name,
+_SELECT = '''SELECT t.*,c.contact_name,c.phone,c.lead_id,COALESCE(lm.last_message_at,c.last_message_at) AS last_message_at,ch.name AS channel_name,m.display_name AS assignee_name,creator.display_name AS creator_name,
  (SELECT substring(e.event_key from 8) FROM saas_support_events e WHERE e.tenant_id=t.tenant_id
    AND e.ticket_id=t.id AND e.event_key LIKE 'manual:%%' ORDER BY e.event_key LIMIT 1) AS create_request_id,
  cs.state AS ai_state,cs.reason AS ai_reason,a.name AS agent_name,cs.agent_id AS agent_id,
@@ -388,6 +389,7 @@ _SELECT = '''SELECT t.*,c.contact_name,c.phone,c.lead_id,COALESCE(lm.last_messag
  LEFT JOIN saas_ai_conversation_state cs ON cs.tenant_id=t.tenant_id AND cs.provider='connect' AND cs.conversation_id=t.conversation_id AND cs.channel_id=t.channel_id::text
  LEFT JOIN saas_ai_agents a ON a.tenant_id=t.tenant_id AND a.id=cs.agent_id
  LEFT JOIN saas_tenant_members m ON m.tenant_id=t.tenant_id AND m.telegram_id=t.assigned_to
+ LEFT JOIN saas_tenant_members creator ON creator.tenant_id=t.tenant_id AND creator.telegram_id=t.created_by
  LEFT JOIN saas_connect_conversations dc ON dc.tenant_id=t.tenant_id
    AND dc.connect_channel_id=t.assigned_developer_channel_id AND dc.conversation_id=t.assigned_developer_conversation_id
  LEFT JOIN saas_support_sla_policies sla ON sla.tenant_id=t.tenant_id
@@ -493,7 +495,7 @@ def listing(profile, status='unresolved', assignee='', offset=0, search='', chan
     return result
 
 
-def detail(profile, ticket_id, before=None, message_id=None, *, notification_id=None):
+def detail(profile, ticket_id, before=None, message_id=None, *, notification_id=None, card_history=False):
     ticket_id=identifier(ticket_id)
     with _connect() as conn:
         ensure_schema(conn)
@@ -514,15 +516,26 @@ def detail(profile, ticket_id, before=None, message_id=None, *, notification_id=
             ticket['summary_hash'] = summary_fingerprint(ticket)
             applied_summary = applied_version(cur,tenant,ticket_id,ticket['summary_hash'])
             ticket['summary_language'] = applied_summary.get('language') if applied_summary else None
-            from tenant_support_case_context import load_scope, messages, metadata, history_projection
+            from tenant_support_case_context import load_scope, messages, metadata, history_projection, card_history_projection
             material_scope = load_scope(cur, tenant, ticket_id)
-            display_scope = history_projection(cur, material_scope)
+            display_scope = (card_history_projection if card_history else history_projection)(cur, material_scope)
             history_context = display_scope['history_context']
             scope_metadata = metadata(cur, display_scope)
             rows = list(reversed(messages(cur, display_scope, limit=51, before=before)))
             # Keep internal raw/URLs out of the case browser projection.
             fields = ('id','external_id','direction','author_name','body','message_type','happened_at','created_at')
-            rows = [{key: row.get(key) for key in fields} for row in rows]
+            if card_history:
+                from tenant_operator_dialogs import _message
+                from tenant_ai_group_coordination import group_jid
+                group = group_jid(ticket['conversation_id'])
+                rows = [_message(row, group=group, contact_name=ticket.get('contact_name') or '',
+                                 contact_route=ticket['conversation_id']) for row in rows]
+                # Period history still uses the ordinary exact-source media authorization.
+                for row in rows:
+                    row.pop('participant_jid', None)
+                    row.pop('participant_alt', None)
+            else:
+                rows = [{key: row.get(key) for key in fields} for row in rows]
             restricted_ai = _scoped_ai_documents(policy)
             from tenant_scoped_access_store import owned_resource_metadata
             can_update=(policy.legacy_allows('support') if policy.action_scope('support','update') is None else
@@ -723,6 +736,9 @@ def create(profile, data):
     if not isinstance(data, dict) or set(data) - {'request_id','lead_id','channel_id','conversation_id','reason','description','message_ids',
         'assigned_developer_channel_id','assigned_developer_conversation_id','developer_confirmed','episode_id','expected_revision'}:
         raise TenantLinearError('Некорректные поля обращения.')
+    description=data.get('description')
+    if not isinstance(description,str) or not description.strip() or len(description.strip())>1000:
+        raise TenantLinearError('Укажите описание обращения (до 1000 символов).',400)
     legacy_developer=any(key in data for key in ('assigned_developer_channel_id','assigned_developer_conversation_id','developer_confirmed'))
     if legacy_developer and (data.get('developer_confirmed') is not True or not data.get('assigned_developer_channel_id')
             or not isinstance(data.get('assigned_developer_conversation_id'),str)
@@ -744,7 +760,7 @@ def create(profile, data):
                     identifier(data['assigned_developer_channel_id']),data['assigned_developer_conversation_id'])
             receipt = create_in_transaction(cur,tenant,data.get('channel_id'),data.get('conversation_id'),
                 data.get('reason') or 'Создано сотрудником','manual:'+request_id,actor=actor,
-                description=data.get('description',''),source='manual',lead_id=data.get('lead_id'),message_ids=data.get('message_ids'),
+                description=description.strip(),source='manual',lead_id=data.get('lead_id'),message_ids=data.get('message_ids'),
                 episode_id=data.get('episode_id'),expected_revision=data.get('expected_revision'))
             if legacy_developer:
                 cur.execute('''SELECT assigned_developer_channel_id::text,assigned_developer_conversation_id
@@ -846,6 +862,8 @@ def update(profile, ticket_id, data):
         raise TenantLinearError('Некорректные поля обращения.')
     if 'status' in data and data['status'] not in STATUSES:
         raise TenantLinearError('Некорректный статус.')
+    if 'description' in data and (not isinstance(data['description'],str) or not data['description'].strip()):
+        raise TenantLinearError('Укажите описание обращения.',400)
     if 'priority' in data and (not isinstance(data['priority'], str) or data['priority'] not in PRIORITIES):
         raise TenantLinearError('Некорректный приоритет.')
     with _connect() as conn:
@@ -901,7 +919,7 @@ def update(profile, ticket_id, data):
                 args.append(value)
             if not fields: raise TenantLinearError('Нет изменений.')
             if 'status' in data:
-                fields.append("resolved_at=CASE WHEN %s='resolved' THEN now() ELSE NULL END");args.append(data['status'])
+                fields.append("resolved_at=CASE WHEN %s='resolved' THEN COALESCE(resolved_at,now()) ELSE NULL END");args.append(data['status'])
             try:
                 cur.execute('UPDATE saas_support_tickets SET '+','.join(fields)+',updated_at=now() WHERE tenant_id=%s::uuid AND id=%s::uuid RETURNING id', (*args,tenant,ticket_id))
             except Exception as error:

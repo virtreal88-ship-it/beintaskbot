@@ -209,7 +209,7 @@ _SCHEMA_COLUMNS = {
     'saas_support_tickets': (
         'access_responsible_id assigned_developer_channel_id assigned_developer_conversation_id assigned_to '
         'channel_id completion_note completion_outcome conversation_id created_at created_by deleted_at '
-        'description history_scope dialog_episode_id history_started_at history_frozen_at id knowledge_candidate_requested next_steps reason '
+        'description history_scope dialog_episode_id history_started_at history_frozen_at original_description id knowledge_candidate_requested next_steps reason '
         'risk_assessment reply_draft priority priority_suggestion priority_reason response_due_at response_due_manual '
         'resolved_at source status suggestions summary summary_agent_binding '
         'summary_scope_hash summary_state tenant_id updated_at '
@@ -272,7 +272,7 @@ def _schema_current(conn, *, include_support_sla=True, include_support_episode=T
     indexes = [*_SCHEMA_INDEXES, *spend_indexes, *connect_indexes]
     if not include_support_episode:
         columns['saas_support_tickets']=[name for name in columns['saas_support_tickets']
-            if name not in {'dialog_episode_id','history_started_at','history_frozen_at'}]
+            if name not in {'dialog_episode_id','history_started_at','history_frozen_at','original_description'}]
     if not include_support_sla:
         columns.pop('saas_support_sla_policies', None)
         sla_columns={'risk_assessment','reply_draft','priority','priority_suggestion',

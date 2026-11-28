@@ -45,8 +45,10 @@
   function openTask(s,task){if(current(s))window.tenantContactsBridge?.openEntity?.('task',task.id);}
   function openConversation(s,dialog){
     if(!current(s))return;
-    window.tenantOperator?.openDialog?.({provider:dialog.provider,lead_id:dialog.lead_id,
-      channel_id:dialog.channel_id,conversation_id:dialog.conversation_id});
+    const route={provider:dialog.provider,lead_id:dialog.lead_id,
+      channel_id:dialog.channel_id,conversation_id:dialog.conversation_id};
+    if(s.onOpenConversation)s.onOpenConversation(route);
+    else window.tenantOperator?.openDialog?.(route);
   }
   function contactSection(s,data){
     const section=node('section'),heading=node('h3',text('contacts'));section.append(heading);
@@ -145,9 +147,9 @@
     catch{if(!current(s))return;s.host.replaceChildren();const line=node('p',text('error'));line.setAttribute('role','status');s.host.append(line,button(text('retry'),()=>{s.loaded=false;void load(s,true);}));}
     finally{if(current(s))s.loading=false;}
   }
-  function mount({host,route,member,api,isCurrent}){
+  function mount({host,route,member,api,isCurrent,onOpenConversation}){
     clear();if(!host?.isConnected||!route||!member||!isCurrent())return;
-    const s={host,route,member,api,isCurrent,disposed:false,data:null,loaded:false,loading:false};active=s;
+    const s={host,route,member,api,isCurrent,onOpenConversation,disposed:false,data:null,loaded:false,loading:false};active=s;
     return {load:()=>load(s),dispose:()=>{s.disposed=true;if(active===s)active=null;}};
   }
   function clear(){if(active)active.disposed=true;active=null;}

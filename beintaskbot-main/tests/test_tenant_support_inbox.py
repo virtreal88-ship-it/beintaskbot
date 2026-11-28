@@ -248,7 +248,7 @@ def test_pglite_startup_borrow_cannot_discard_caller_transaction_or_locks(db):
 
 def manual(**values):
     target=prepare_manual_developer()
-    return store.create(PROFILE,{'request_id':str(uuid.uuid4()),'lead_id':41,
+    return store.create(PROFILE,{'request_id':str(uuid.uuid4()),'description':'Internet is down','lead_id':41,
         'assigned_developer_channel_id':CA,'assigned_developer_conversation_id':target,
         'developer_confirmed':True,**values})
 
@@ -270,6 +270,30 @@ def test_support_copilot_sla_validation_and_owner_policy(db,monkeypatch):
     for invalid in ({**hours,'urgent':0},{**hours,'urgent':True},{'urgent':1}):
         with pytest.raises(TenantLinearError):copilot._validated_hours(invalid)
     with pytest.raises(TenantLinearError):store.update(PROFILE,ticket,{'priority':[]})
+
+
+
+@pytest.mark.parametrize('manual_due',[False,True])
+def test_support_card_keeps_legacy_priority_and_sla_when_editing_other_fields(db,monkeypatch,manual_due):
+    from datetime import datetime,timedelta
+    import tenant_support_copilot as copilot
+    monkeypatch.setattr(copilot,'_connect',lambda:db)
+    copilot.save_sla_policy(PROFILE,{'response_hours':{'urgent':1,'high':4,'normal':24,'low':72}})
+    ticket=manual()['ticket']
+    fields={'priority':'low'}
+    created_at=datetime.fromisoformat(ticket['created_at'])
+    if manual_due:
+        fields['response_due_at']=(created_at+timedelta(hours=10)).isoformat()
+    store.update(PROFILE,ticket['id'],fields)
+    before=store.detail(PROFILE,ticket['id'],card_history=True)['ticket']
+    assert datetime.fromisoformat(before['response_due_at_effective'])==created_at+timedelta(hours=10 if manual_due else 72)
+    store.update(PROFILE,ticket['id'],{'assigned_to':11,'status':before['status'],'description':'Updated details','next_steps':'Check connection'})
+    after=store.detail(PROFILE,ticket['id'],card_history=True)['ticket']
+    for field in ('priority','created_at','response_due_at','response_due_at_effective','response_due_manual'):
+        assert after[field]==before[field]
+    store.update(PROFILE,ticket['id'],{'priority':'high'})
+    changed=store.detail(PROFILE,ticket['id'],card_history=True)['ticket']
+    assert datetime.fromisoformat(changed['response_due_at_effective'])==created_at+timedelta(hours=10 if manual_due else 4)
 
 
 def test_support_copilot_recommendations_use_only_published_company_sources_and_resolved_cases(db,monkeypatch):
@@ -522,7 +546,7 @@ def test_attach_media_is_owner_only_even_with_dialog_grant(db,monkeypatch):
 def test_route_and_event_dedup_even_after_resolution(db):
     with patch.object(store,'summarize_created'):
         prepare_manual_developer()
-        data={'request_id':str(uuid.uuid4()),'lead_id':41,'assigned_developer_channel_id':CA,
+        data={'request_id':str(uuid.uuid4()),'description':'Synthetic case description','lead_id':41,'assigned_developer_channel_id':CA,
           'assigned_developer_conversation_id':'synthetic-dev@g.us','developer_confirmed':True}
         first=store.create(PROFILE,data)['ticket']['id']
         assert store.create(PROFILE,data)['ticket']['id']==first
@@ -538,8 +562,8 @@ def test_cross_tenant_read_update_create_and_channel_are_denied(db):
     foreign={'tenant_id':B,'telegram_id':22}
     with pytest.raises(TenantLinearError):store.detail(foreign,ticket)
     with pytest.raises(TenantLinearError):store.update(foreign,ticket,{'status':'resolved'})
-    with pytest.raises(TenantLinearError):store.create(PROFILE,{'request_id':str(uuid.uuid4()),'lead_id':42})
-    with pytest.raises(TenantLinearError):store.create(PROFILE,{'request_id':str(uuid.uuid4()),'channel_id':CB,'conversation_id':'client'})
+    with pytest.raises(TenantLinearError):store.create(PROFILE,{'request_id':str(uuid.uuid4()),'description':'Synthetic case description','lead_id':42})
+    with pytest.raises(TenantLinearError):store.create(PROFILE,{'request_id':str(uuid.uuid4()),'description':'Synthetic case description','channel_id':CB,'conversation_id':'client'})
     assert store.listing(foreign)['tickets']==[]
     assert store.detail(PROFILE,ticket)['ticket']['status']=='new'
 
@@ -928,7 +952,7 @@ def test_http_origin_identity_and_tenant_scope(db):
         app.router.add_route('GET','/tickets/{ticket_id}',handler(member,'https://crm.test',logging.getLogger(__name__),'ticket'))
         app.router.add_route('PATCH','/tickets/{ticket_id}',handler(member,'https://crm.test',logging.getLogger(__name__),'ticket'))
         async with TestClient(TestServer(app)) as client:
-            data={'request_id':str(uuid.uuid4()),'lead_id':41,'expected_tenant_id':A,'expected_user_id':11,
+            data={'request_id':str(uuid.uuid4()),'description':'Synthetic case description','lead_id':41,'expected_tenant_id':A,'expected_user_id':11,
               'assigned_developer_channel_id':CA,'assigned_developer_conversation_id':'synthetic-dev@g.us','developer_confirmed':True}
             assert (await client.post('/tickets',json=data)).status==403
             assert (await client.post('/tickets',headers={'Origin':'https://evil.test'},json=data)).status==403
@@ -1844,7 +1868,7 @@ def test_manual_case_creation_without_developer_is_independent_and_idempotent(db
     db.execute("INSERT INTO saas_tenant_members(tenant_id,telegram_id,role,display_name,permissions) VALUES(%s::uuid,33,'operator','Support employee','[\"support\",\"dialogs\"]'::jsonb)",(A,))
     db.commit()
     employee={'tenant_id':A,'telegram_id':33}
-    payload={'request_id':str(uuid.uuid4()),'lead_id':41}
+    payload={'request_id':str(uuid.uuid4()),'description':'Synthetic case description','lead_id':41}
     created=store.create(employee,payload)
     repeated=store.create(employee,payload)
     first,again=created['ticket'],repeated['ticket']
@@ -1863,8 +1887,10 @@ def test_dialog_case_events_match_exact_route_and_support_read_access(db):
     from contextlib import nullcontext
     from tenant_support_access import policy_access
 
-    created=store.create(PROFILE,{'request_id':str(uuid.uuid4()),'lead_id':41})
-    store.create({'tenant_id':B,'telegram_id':22},{'request_id':str(uuid.uuid4()),'lead_id':42})
+    created=store.create(PROFILE,{
+        'request_id':str(uuid.uuid4()),'lead_id':41,'description':'Synthetic case description'})
+    store.create({'tenant_id':B,'telegram_id':22},{
+        'request_id':str(uuid.uuid4()),'lead_id':42,'description':'Foreign case description'})
     db.execute("""INSERT INTO saas_tenant_members(tenant_id,telegram_id,role,permissions)
        VALUES(%s::uuid,33,'operator','["dialogs"]')""",(A,))
     # The PGlite adapter exposes one SQL session. Test the real projection
@@ -1884,7 +1910,7 @@ def test_dialog_case_events_match_exact_route_and_support_read_access(db):
 
 def test_new_case_create_does_not_clear_existing_legacy_developer(db):
     old=manual()['ticket']
-    current=store.create(PROFILE,{'request_id':str(uuid.uuid4()),'lead_id':41})['ticket']
+    current=store.create(PROFILE,{'request_id':str(uuid.uuid4()),'description':'Synthetic case description','lead_id':41})['ticket']
     assert current['id']==old['id']
     assert current['assigned_developer_conversation_id']==old['assigned_developer_conversation_id']
 
@@ -1893,7 +1919,7 @@ def test_new_case_create_does_not_clear_existing_legacy_developer(db):
     {'assigned_developer_channel_id':CA,'assigned_developer_conversation_id':'dev@g.us'}])
 def test_incomplete_legacy_developer_create_still_rejected(db,extra):
     with pytest.raises(TenantLinearError):
-        store.create(PROFILE,{'request_id':str(uuid.uuid4()),'lead_id':41,**extra})
+        store.create(PROFILE,{'request_id':str(uuid.uuid4()),'description':'Synthetic case description','lead_id':41,**extra})
     assert not db.execute('SELECT id FROM saas_support_tickets')
 
 
@@ -1901,7 +1927,7 @@ def test_developer_free_create_retains_source_dialog_permission(db):
     db.execute("INSERT INTO saas_tenant_members(tenant_id,telegram_id,role,display_name,permissions) VALUES(%s::uuid,33,'operator','Support only','[\"support\"]'::jsonb)",(A,))
     db.commit()
     with pytest.raises(TenantLinearError) as denied:
-        store.create({'tenant_id':A,'telegram_id':33},{'request_id':str(uuid.uuid4()),'lead_id':41})
+        store.create({'tenant_id':A,'telegram_id':33},{'request_id':str(uuid.uuid4()),'description':'Synthetic case description','lead_id':41})
     assert denied.value.status==403
     assert not db.execute('SELECT id FROM saas_support_tickets')
 
@@ -1950,3 +1976,48 @@ def test_support_sla_upgrade_cannot_be_hidden_by_schema_readiness(db, missing, m
         from tenant_support_inbox_schema import create_sla_schema
         create_sla_schema(db)
         db.commit()
+
+
+def test_support_card_period_priority_and_original_description(db,monkeypatch):
+    monkeypatch.setattr(store,'summarize_created',lambda *_:None)
+    payload={'request_id':str(uuid.uuid4()),'lead_id':41,'description':'Original customer issue'}
+    for invalid in ('','   ',None):
+        with pytest.raises(TenantLinearError) as error:
+            store.create(PROFILE,{**payload,'description':invalid})
+        assert error.value.status==400
+    initial=store.create(PROFILE,payload)['ticket']
+    key=initial['id']
+    def message(text,seconds):
+        db.execute('''INSERT INTO saas_crm_messages (id,tenant_id,kommo_lead_id,external_id,channel,direction,body,message_type,created_at,happened_at)
+          VALUES(%s,%s,41,%s,%s,'incoming',%s,'text',%s::timestamptz+make_interval(secs=>%s),%s::timestamptz+make_interval(secs=>%s))''',
+          (uuid.uuid4(),A,text,'connect:'+CA,text,initial['created_at'],seconds,initial['created_at'],seconds))
+    # Leave enough time on either side of the fixture's closed interval.
+    db.execute("UPDATE saas_support_tickets SET created_at=created_at-interval '1 hour' WHERE id=%s",(key,))
+    for text,seconds in [('before',-3700),('during',-1800),('after',1800)]:
+        message(text,seconds)
+    db.commit()
+    with pytest.raises(TenantLinearError):store.update(PROFILE,key,{'description':'   '})
+    store.update(PROFILE,key,{'priority':'urgent','assigned_to':11,'description':'Edited description'})
+    active=store.detail(PROFILE,key,card_history=True)
+    assert active['ticket']['priority']=='urgent'
+    assert active['ticket']['original_description']==payload['description']
+    assert active['ticket']['creator_name']=='Owner'
+    assert active['ticket']['created_by']==initial['created_by']
+    store.update(PROFILE,key,{'status':'resolved'})
+    closed_at=store.detail(PROFILE,key)['ticket']['resolved_at']
+    store.update(PROFILE,key,{'status':'resolved','assigned_to':None})
+    view=store.detail(PROFILE,key,card_history=True)
+    assert view['ticket']['created_at']==active['ticket']['created_at']
+    assert view['ticket']['resolved_at']==closed_at
+    bodies={row['body'] for row in view['messages']}
+    assert 'during' in bodies and not bodies.intersection({'before','after'})
+    from tenant_support_case_context import require_card_message
+    import tenant_platform_core
+    monkeypatch.setattr(tenant_platform_core,'_connect',lambda:db)
+    ids={row['external_id']:row['id'] for row in db.execute(
+        "SELECT external_id,id FROM saas_crm_messages WHERE external_id IN ('before','during','after')")}
+    require_card_message(PROFILE,key,CA,'client',41,ids['during'])
+    for channel, lead, message_id in [(CA,41,ids['before']),(CA,41,ids['after']),
+                                      (CB,41,ids['during']),(CA,42,ids['during'])]:
+        with pytest.raises(TenantLinearError):
+            require_card_message(PROFILE,key,channel,'client',lead,message_id)

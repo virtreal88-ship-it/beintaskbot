@@ -124,3 +124,4 @@ def create_episode_schema(conn):
         cur.execute('ALTER TABLE saas_support_tickets ADD COLUMN IF NOT EXISTS dialog_episode_id UUID NULL')
         cur.execute('ALTER TABLE saas_support_tickets ADD COLUMN IF NOT EXISTS history_started_at TIMESTAMPTZ NULL')
         cur.execute('ALTER TABLE saas_support_tickets ADD COLUMN IF NOT EXISTS history_frozen_at TIMESTAMPTZ NULL')
+        cur.execute('ALTER TABLE saas_support_tickets ADD COLUMN IF NOT EXISTS original_description TEXT NULL')

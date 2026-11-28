@@ -81,6 +81,41 @@ def history_projection(cur, scope):
             'history_context': context}
 
 
+def card_history_projection(cur, scope):
+    # This is the employee's live case interval. AI and previously shared
+    # evidence continue to use the original, frozen material scope.
+    cur.execute('''SELECT created_at,resolved_at,status,now() AS viewed_at
+      FROM saas_support_tickets WHERE tenant_id=%s::uuid AND id=%s::uuid AND deleted_at IS NULL''',
+      (scope['tenant_id'], scope['ticket_id']))
+    row = cur.fetchone()
+    if not row:
+        raise TenantLinearError('Обращение недоступно.', 404)
+    start = scope.get('history_started_at') or row['created_at']
+    end = (row['resolved_at'] or row['created_at']) if row['status'] == 'resolved' else row['viewed_at']
+    return {**scope, 'kind':'conversation', 'dialog_episode_id':None, 'history_start':start, 'history_end':end,
+            'history_context':{'boundary_status':'case_interval','started_at':start.isoformat(),
+                               'ended_at':end.isoformat(),'resolved':row['status']=='resolved'}}
+
+
+
+def require_card_message(profile, ticket_id, channel_id, conversation_id, lead_id, message_id):
+    """Authorize a media row against the same exact interval shown on the card."""
+    from tenant_support_access import require
+    from tenant_platform_core import _connect
+    if not channel_id or not conversation_id:
+        raise TenantLinearError('Вложение недоступно в этом обращении.', 403)
+    with _connect() as conn, conn.cursor() as cur:
+        tenant, _, _ = require(cur, profile, ticket_id)
+        scope = card_history_projection(cur, load_scope(cur, tenant, ticket_id, channel_id, conversation_id))
+        if str(scope['lead_id']) != str(lead_id):
+            raise TenantLinearError('Вложение недоступно в этом обращении.', 403)
+        where, args = predicate(scope)
+        cur.execute('SELECT 1 FROM saas_crm_messages m WHERE ' + where + ' AND m.id=%s::uuid',
+                    (*args, identifier(message_id)))
+        if not cur.fetchone():
+            raise TenantLinearError('Вложение недоступно в этом обращении.', 403)
+
+
 def predicate(scope):
     if scope.get('dialog_episode_id'):
         sql = '''m.tenant_id=%s::uuid AND m.channel=%s AND m.direction IN ('incoming','outgoing')'''

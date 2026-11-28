@@ -45,7 +45,7 @@ def test_manual_support_creator_is_responsible_not_executor_and_hidden(db, monke
     monkeypatch.setattr(store, 'summarize_created', lambda *_: None)
     db.execute("INSERT INTO saas_tenant_members(tenant_id,telegram_id,role,permissions) VALUES(%s,33,'operator','[\"support\"]')", (A,))
     db.commit()
-    request = {'request_id': str(uuid.uuid4()), 'lead_id': 41}
+    request = {'request_id': str(uuid.uuid4()), 'description': 'Synthetic case description', 'lead_id': 41}
     result = store.create(PROFILE, request)
     key = result['ticket']['id']
     assert 'access_responsible_id' not in result['ticket']

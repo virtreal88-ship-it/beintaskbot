@@ -8,7 +8,29 @@ const {chromium}=require('../.support-test-deps/node_modules/playwright');
  try{
   const page=await browser.newPage({viewport:{width:390,height:844}}),writes=[];
   page.on('request',request=>{if(request.method()==='POST'&&new URL(request.url()).pathname.startsWith('/api/'))writes.push(new URL(request.url()).pathname);});
-  await page.goto(origin+'/app');await page.locator('[data-support-id="'+ticket+'"]').click();await page.locator('#supportTab-developer').click();await page.locator('[data-consult-id="'+oldConsult+'"]').waitFor();
+  async function openLegacyConsultation(){
+   await page.locator('#supportTab-developer').click();
+   await page.evaluate(async id=>{
+    const panel=document.getElementById('supportPanel-developer'),host=document.createElement('div');
+    panel.append(host);
+    const [profile,response]=await Promise.all([
+      fetch('/api/platform/me').then(r=>r.json()),
+      fetch('/api/platform/ai/support-tickets/'+encodeURIComponent(id)).then(r=>r.json())
+    ]);
+    const {ticket,messages,capabilities}=response.result;
+    tenantCaseConsultations.mount({host,member:profile.member,
+      ticket:{...ticket,support_update_allowed:capabilities.update!==false},
+      getMessages:()=>messages,isCurrent:()=>host.isConnected});
+   },ticket);
+  }
+  await page.goto(origin+'/app');await page.locator('[data-support-id="'+ticket+'"]').click();
+  const caseDeveloper=page.waitForResponse(response=>new URL(response.url()).pathname.endsWith('/'+ticket+'/developer'));
+  await openLegacyConsultation();
+  const caseDeveloperResponse=await caseDeveloper;
+  assert.equal(caseDeveloperResponse.status(),200,await caseDeveloperResponse.text());
+  assert.equal(await page.locator('#supportDeveloperText').inputValue(),'');
+  assert.equal(writes.length,0,'opening the case and the legacy controller does not send');
+  await page.locator('[data-consult-id="'+oldConsult+'"]').waitFor();
   async function sendImage(id,summary){
    await page.locator('#supportTab-developer').click();await page.locator('#consultCreate').click();const form=page.locator('#caseDeveloperForm');await form.waitFor();assert.equal(await form.locator('#consultRecipient').count(),1);
    assert.equal(await form.locator('#consultReason').inputValue(),'','a follow-up never reuses an earlier remote access code');
@@ -28,8 +50,14 @@ const {chromium}=require('../.support-test-deps/node_modules/playwright');
   await first.getByRole('button',{name:'Подготовить AI-черновик клиенту',exact:true}).click();const draft=await draftResponse,draftResult=await draft.json();assert.equal(draft.status(),200,JSON.stringify(draftResult));assert.equal(draftResult.result?.customer_message_sent,false);await first.getByText('We are checking.',{exact:true}).waitFor();
   assert.equal((await page.request.post(origin+'/simulate/client-attachment')).status(),200);
   await page.reload();await page.locator('#supportTicketTitle').waitFor();assert.equal(new URL(page.url()).searchParams.get('support_ticket_id'),ticket,'reload restores the exact case');
-  await page.getByText('We are checking.',{exact:true}).waitFor();
-  await page.locator('#supportTab-history').click();assert.equal(await page.locator('[data-message-id="'+image2+'"]').count(),0,'new customer attachments do not expand the frozen case');
+  await openLegacyConsultation();await page.getByText('We are checking.',{exact:true}).waitFor();
+  await page.locator('#supportTab-history').click();
+  const detailUrl=origin+'/api/platform/ai/support-tickets/'+ticket;
+  const [frozen,period]=await Promise.all([detailUrl,detailUrl+'?card_history=1'].map(async url=>{
+   const response=await page.request.get(url);assert.equal(response.status(),200);return (await response.json()).result.messages;
+  }));
+  assert.equal(frozen.some(row=>row.id===image2),false,'new attachments do not expand frozen consultation evidence');
+  assert.equal(period.some(row=>row.id===image2),true,'open case period includes its new messages');
   await page.locator('#supportTab-developer').click();const composer=page.locator('.developer-chat-composer');await composer.locator('textarea').fill('Customer provided a new image.');const followupResponse=page.waitForResponse(response=>response.request().method()==='POST'&&new URL(response.url()).pathname.endsWith('/messages'));await composer.locator('button[type=submit]').click();assert.equal((await followupResponse).status(),200);const second=first;
   const secondEarly=await page.request.post(origin+'/simulate/reply');assert.equal(secondEarly.status(),200);assert.equal((await secondEarly.json()).linked_replies,1,'second pending request cannot bind before its own receipt');
   const secondReceipt=await page.request.post(origin+'/simulate/receipt');assert.equal(secondReceipt.status(),200);assert.equal((await secondReceipt.json()).state,'sent');

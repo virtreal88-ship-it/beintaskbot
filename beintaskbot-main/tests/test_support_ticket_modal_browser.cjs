@@ -1,98 +1,256 @@
+/* Real card, shared company panel and conversation against isolated fixtures. */
 const assert=require('node:assert/strict');
 const fs=require('node:fs');
-const http=require('node:http');
 const path=require('node:path');
 const {chromium}=require(process.env.SUPPORT_CASES_PLAYWRIGHT||'../.support-test-deps/node_modules/playwright');
-const root=path.join(__dirname,'..');const artifacts=path.join(root,'output/case-card-tabs');fs.mkdirSync(artifacts,{recursive:true});
-const ticketId='c0ffee00-0000-4000-8000-000000000001';
-const ticket={id:ticketId,contact_name:'Synthetic overnight ticket',customer_verified_phone:'+15550001111',assigned_developer_channel_id:'developer-channel',assigned_developer_conversation_id:'120363411822115409@g.us',assigned_developer_name:'Developers',channel_id:'channel-a',channel_name:'Synthetic WhatsApp',conversation_id:'conversation-a',lead_id:41,description:'Synthetic issue description',summary:'Synthetic persisted summary',summary_state:'completed',suggestions:'Synthetic check already done',next_steps:'Synthetic next step',status:'waiting',assigned_to:null,assignee_name:'Support',source:'ai_handoff',reason:'Synthetic reason',created_at:'2026-10-31T08:00:00Z',updated_at:'2026-10-31T08:30:00Z',last_message_at:'2026-10-31T08:30:00Z',ai_state:'human',agent_id:'agent-a'};
-const message={id:'d0ffee00-0000-4000-8000-000000000001',external_id:'connect:synthetic-photo',direction:'incoming',author_name:'Synthetic customer author',body:'Synthetic attachment metadata',message_type:'image',happened_at:'2026-10-31T08:25:00Z',media_filename:'synthetic.png',media_size_bytes:3};
-const earlierMessage={...message,id:'e0ffee00-0000-4000-8000-000000000002',external_id:'connect:synthetic-document',message_type:'document',media_filename:'synthetic.txt'};
-const baseConsult='/api/platform/ai/dialog-consultations';
-const textMessage={...message,author_name:'Nigar — verified staff author',direction:'outgoing',id:'a0ffee00-0000-4000-8000-000000000003',external_id:'connect:synthetic-text',message_type:'text',body:'Printer cannot connect',happened_at:'2026-10-31T08:20:00Z'};
-const audioMessage={...message,id:'a0ffee00-0000-4000-8000-000000000004',external_id:'connect:synthetic-audio',message_type:'audio',body:'',happened_at:'2026-10-31T08:21:00Z'};
-const videoMessage={...message,id:'a0ffee00-0000-4000-8000-000000000005',external_id:'connect:synthetic-video',message_type:'video',body:'',happened_at:'2026-10-31T08:22:00Z'};
-const initialMessages=[textMessage,audioMessage,videoMessage,message];
-const publicHeader={version:1,customer_name:'Synthetic customer',verified_phone:'+15550001111',phone_status:'verified',company_name:'Synthetic client company',operator_name:'Synthetic Support'},publicHeaderHash='a'.repeat(64);
-const previewMessages=[earlierMessage,...initialMessages].map((row,index)=>({...row,public_sender_version:'b'.repeat(64),source_version:(index+1).toString(16).repeat(64),public_speaker:row.direction==='incoming'?'Müştəri':'Əməkdaş',public_text:row.body,media_shareable:row.message_type!=='text'}));
-const legacyAssignment=()=>({channel:ticket.assigned_developer_channel_id,conversation:ticket.assigned_developer_conversation_id,name:ticket.assigned_developer_name});
-const savedLegacyAssignment=legacyAssignment();let lastTicketPatch=null;
-let mediaRequests=0,holdConsultations=false,consultationWaiter=null,releaseConsultations=null,consultations=[],replies=[],prepared=[],dispatched=[],unexpectedPosts=[],rejectPrepare=false;
-function holdNextConsultation(){holdConsultations=true;return new Promise(resolve=>{consultationWaiter=resolve;});}
-const server=http.createServer(async(req,res)=>{
-  const pathname=new URL(req.url,'http://fixture').pathname;let body={};if(['POST','PATCH'].includes(req.method)){for await(const chunk of req){body.raw=(body.raw||'')+chunk;}body=body.raw?JSON.parse(body.raw):{};if(req.method==='POST'&&![baseConsult+'/preview',baseConsult,baseConsult+'/synthetic-consultation/dispatch'].includes(pathname))unexpectedPosts.push(pathname);}
-  if(req.url.startsWith('/app')){res.writeHead(200,{'content-type':'text/html'});res.end('<!doctype html><html><head><style>:root{--card:#fff;--ink:#17212b;--line:#d8e0ea;--paper:#f4f7fb;--muted:#64748b;--brand:#0f766e;--app-warning-bg:#fffbeb;--app-warning-ink:#92400e}body{font:15px system-ui,sans-serif;color:var(--ink);background:#f3f5f7;margin:24px}button,input,select,textarea{font:inherit}button{border:1px solid var(--line);border-radius:8px;padding:8px 12px;background:var(--card);color:var(--ink)}#operatorSupport{max-width:1200px;margin:auto}</style></head><body><section id="view-support"><div id="operatorSupport"></div></section></body></html>');return;}if(req.url==='/favicon.ico'){res.writeHead(204);res.end();return;}
-  const headers={'content-type':'application/json','cache-control':'no-store'};
-  if(req.url.startsWith('/api/platform/ai/support-tickets?')){res.writeHead(200,headers);res.end(JSON.stringify({success:true,result:{tickets:[ticket],members:[{telegram_id:11,display_name:'Synthetic Support'}],channels:[],next_offset:null,unresolved_count:1}}));return;}
-  if(req.url==='/api/platform/ai/support-tickets/'+ticketId&&req.method==='GET'){res.writeHead(200,headers);res.end(JSON.stringify({success:true,result:{ticket,messages:initialMessages,attached_media:[],expert_results:[],next_before:'older-cursor'}}));return;}
-  if(req.url.startsWith('/api/platform/ai/support-tickets/'+ticketId+'?before=')){res.writeHead(200,headers);res.end(JSON.stringify({success:true,result:{ticket,messages:[earlierMessage],attached_media:[],expert_results:[],next_before:null}}));return;}
-  if(req.url==='/api/platform/ai/support-tickets/'+ticketId&&req.method==='PATCH'){lastTicketPatch=body;res.writeHead(200,headers);res.end(JSON.stringify({success:true,result:{ticket:{...ticket,status:'in_progress'},messages:initialMessages,attached_media:[],expert_results:[],next_before:'older-cursor'}}));return;}
-  if(pathname==='/api/platform/ai/dialogs/history'){res.writeHead(200,headers);res.end(JSON.stringify({success:true,result:{dialog:{provider:'connect',lead_id:41,channel_id:ticket.channel_id,conversation_id:ticket.conversation_id},messages:[],next_before:null}}));return;}
-  if(pathname===baseConsult+'/replies'){if(holdConsultations){holdConsultations=false;consultationWaiter?.();await new Promise(resolve=>{releaseConsultations=resolve;});}res.writeHead(200,headers);res.end(JSON.stringify({success:true,result:{consultations,replies}}));return;}
-  if(pathname===baseConsult+'/destinations'){res.writeHead(200,headers);res.end(JSON.stringify({success:true,result:{destinations:[{channel_id:'developer-channel',conversation_id:'120363411822115409@g.us',customer_name:'Developers',channel_name:'Support WhatsApp'}]}}));return;}
-  if(pathname===baseConsult+'/preview'){res.writeHead(200,headers);res.end(JSON.stringify({success:true,result:{case_history_hash:'c'.repeat(64),scope:{message_count:previewMessages.length},case_id:ticketId,messages:previewMessages,has_earlier:false,public_header:publicHeader,public_header_hash:publicHeaderHash}}));return;}
-  if(pathname===baseConsult&&req.method==='POST'){if(rejectPrepare){res.writeHead(409,headers);res.end(JSON.stringify({success:false,error:'Developer recipient is no longer available'}));return;}prepared.push(body);consultations=[{id:'synthetic-consultation',case_id:ticketId,request_id:body.request_id,source_channel:ticket.channel_id,source_conversation:ticket.conversation_id,destination_channel:body.destination_channel_id,destination_conversation:body.destination_conversation_id,recipient:'Developers',reason:body.summary,state:'ready',can_dispatch:true,can_manual_reply:true,created_at:'2026-11-01T12:00:00Z',expires_at:'2099-11-08T12:00:00Z'}];res.writeHead(200,headers);res.end(JSON.stringify({success:true,result:{id:'synthetic-consultation',state:'ready'}}));return;}
-  if(pathname===baseConsult+'/synthetic-consultation/dispatch'){dispatched.push(body);consultations[0].state='pending';consultations[0].can_dispatch=false;res.writeHead(200,headers);res.end(JSON.stringify({success:true,result:{state:'pending'}}));return;}
-  if(req.url.startsWith('/api/platform/support-cases/'+ticketId+'/public-shares')){res.writeHead(200,headers);res.end(JSON.stringify({success:true,result:[]}));return;}
-  if(req.url.startsWith('/api/platform/crm/chat/attachment?')){mediaRequests++;res.writeHead(200,{'content-type':'image/png','cache-control':'no-store','content-disposition':'inline; filename="synthetic.png"'});res.end(Buffer.from([1,2,3]));return;}
-  res.writeHead(404,headers);res.end(JSON.stringify({success:false,error:'synthetic route not found'}));
-});
-(async()=>{
-  await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
-  let browser;
-  try{
-    browser=await chromium.launch({headless:true,executablePath:process.env.CHROMIUM_PATH||'/usr/bin/chromium',args:['--no-sandbox']});
-    const base='http://127.0.0.1:'+server.address().port;
-    async function openPage(width,height,url='/app?view=support'){
-      const context=await browser.newContext({viewport:{width,height}}),page=await context.newPage();
-      await page.addInitScript(({ticketId})=>{
-        window.tenantProfileSnapshot={member:{tenant_id:'synthetic-company',telegram_id:11,role:'owner'}};window.tenantAppNavigate=view=>{window.__navigatedView=view;document.dispatchEvent(new CustomEvent('tenant-view',{detail:{view}}));};document.addEventListener('tenant-support-open',event=>window.__supportOpenDetail=event.detail);
-        window.tenantOperator={messageMarkup:()=>'',hasRight:permission=>permission==='support'||permission==='dialogs'};
-      },{ticketId});
-      page.on('console',message=>console.log('browser console:',message.text()));page.on('pageerror',error=>console.log('browser pageerror:',error.message));page.on('requestfailed',request=>console.log('browser requestfailed:',request.url(),request.failure()?.errorText));
-      await page.goto(base+url);
-      await page.addScriptTag({path:path.join(root,'docs/tenant-operator-i18n.js')});
-      // All calls use this local synthetic fixture server.
-      await page.addScriptTag({path:path.join(root,'docs/tenant-support-consultations.js')});
-      await page.addScriptTag({path:path.join(root,'docs/tenant-support-inbox.js')});
-      try{await page.waitForSelector('[data-support-id]',{timeout:5000});}catch(error){console.log('page html:',(await page.locator('body').innerText()).slice(0,1000));throw error;}
-      return {context,page};
-    }
-    // Use only the local synthetic fixture server.
-    async function developerJourney(page,label){
-      await page.locator('#supportTab-developer').click();const beforeMedia=mediaRequests;await page.locator('#consultCreate').click();const form=page.locator('#caseDeveloperForm');await form.waitFor();
-      assert.equal(await form.locator('#consultRecipient').count(),1,'one Developer receiver control');assert.equal(await form.locator('#consultRecipient').inputValue(),'0','one marked Developer is selected once');assert.equal(await form.locator('#caseConsultRecipientConfirm').count(),0,'explicit Send replaces the checkbox');
-      await form.locator('#consultReason').fill('Printer cannot connect after the documented checks');assert.equal(await form.locator('#caseConsultFirst,#caseConsultLast').count(),0,'automatic case interval has no manual bounds');assert.equal(await form.locator('[data-case-media-check]').count(),0);assert.equal(await page.locator('.support-modal-card').evaluate(node=>node.scrollWidth<=node.clientWidth+1),true,'developer form fits the modal width');await page.screenshot({path:path.join(artifacts,'legacy-developer-form-'+label+'.png')});
-      assert.equal(await form.locator('#caseConsultSend').isEnabled(),true,'complete reviewed public header enables explicit Send');assert.equal(await form.locator('[data-public-header-preview]').count(),0);assert.match(await form.locator('[data-public-scope]').textContent(),/переписка, файлы, имена, компания и телефон.*7 дней/);await form.locator('#caseConsultSend').evaluate(button=>{button.click();button.click();});await page.locator('#consultRows').getByText(/принял запрос в очередь/).waitFor();assert.equal(prepared.length,1);assert.equal(dispatched.length,1);assert.equal(prepared[0].request_id,dispatched[0].request_id);assert.equal(prepared[0].automatic_case_history,true);assert.equal(prepared[0].case_history_hash,'c'.repeat(64));for(const key of ['message_ids','media_ids','public_sender_versions','public_header_source_versions','question_draft_request_id'])assert.equal(key in prepared[0],false);assert.equal(prepared[0].public_header_version,1);assert.equal(prepared[0].public_header_hash,publicHeaderHash);assert.equal(prepared[0].public_dialog_version,1);assert.equal(mediaRequests,beforeMedia,'request sends selected references without downloading files');assert.equal(await page.locator('[data-consult-dispatch]').count(),0,'pending delivery cannot be dispatched again');assert.equal(await page.locator('textarea[data-consult-answer]').count(),0,'no unexplained manual answer input');
-      consultations[0].state='sent';replies=[{id:'late-developer-reply',consultation_id:'synthetic-consultation',author:'Developer',body:'Replace the printer cable, then retry the connection.',source_kind:'provider',draft_state:'not_requested',can_draft:true,happened_at:'2026-11-01T13:00:00Z',url:'/app?view=dialogs&open_dialog=1&provider=connect&lead_id=41&channel_id=channel-a&conversation_id=conversation-a'}];
-      await page.locator('#supportConsultations .support-heading').getByRole('button',{name:'Обновить',exact:true}).click();await page.locator('[data-consultation-reply="late-developer-reply"]').getByText('Replace the printer cable, then retry the connection.',{exact:true}).waitFor();assert.equal(await page.locator('textarea[data-consult-answer]').count(),0);assert.equal(await page.locator('#consultRows').getByRole('button',{name:'Добавить ответ вручную',exact:true}).count(),0,'replies must arrive through the provider');assert.equal(mediaRequests,beforeMedia);assert.deepEqual(unexpectedPosts,[],'late reply never starts AI or sends to customer');await page.screenshot({path:path.join(artifacts,'legacy-developer-flow-'+label+'.png')});
-      rejectPrepare=true;await page.locator('#consultCreate').click();const follow=page.locator('#caseDeveloperForm');await follow.waitFor();assert.equal(await follow.locator('#consultRecipient').inputValue(),'0','follow-up preselects the last confirmed Developer receiver');await follow.locator('#consultReason').fill('Does the cable need replacement?');await follow.locator('#caseConsultSend').click();await follow.getByText('Developer recipient is no longer available',{exact:true}).waitFor();assert.equal(await page.locator('#supportNotice').textContent(),'');assert.equal(await follow.evaluate(node=>document.getElementById('supportDetail').contains(node)),true,'request errors stay inside the open modal');await follow.getByRole('button',{name:'Закрыть',exact:true}).click();rejectPrepare=false;assert.equal(dispatched.length,1,'rejected follow-up does not dispatch');assert.deepEqual(unexpectedPosts,[]);
-    }
-    const desktop=await openPage(1280,900);
-    await desktop.page.locator('[data-support-id]').click();
-    await desktop.page.waitForSelector('#supportTicketTitle');
-    assert.equal(await desktop.page.locator('#supportVerifiedPhone').textContent(),'+15550001111','case data shows provider-verified phone');assert.match(await desktop.page.locator('#supportHistory').textContent(),/Synthetic customer author/);assert.match(await desktop.page.locator('#supportHistory').textContent(),/Nigar — verified staff author/);assert.equal(await desktop.page.locator('#supportEditAssignee').inputValue(),'','CRM employee assignee stays independent of Developer');assert.equal(await desktop.page.locator('#supportDeveloperAssignee').count(),0,'Developer assignment is not offered');assert.equal(await desktop.page.locator('[data-legacy-developer]').count(),0,'retired legacy assignment control is absent');assert.deepEqual(legacyAssignment(),savedLegacyAssignment,'opening does not change persisted legacy assignment');
-    assert.equal(await desktop.page.locator('#supportDetail').getAttribute('aria-modal'),'true');
-    assert.equal(new URL(desktop.page.url()).searchParams.get('support_ticket_id'),ticketId);
-    assert.equal(await desktop.page.locator('#supportRows').count(),1,'filtered queue stays mounted behind the modal');
-    const bounds=await desktop.page.locator('#supportDetail').boundingBox();assert.ok(bounds.width>1000&&bounds.height>850,'desktop modal is roomy and centered');await desktop.page.screenshot({path:path.join(artifacts,'legacy-modal-desktop.png')});await desktop.page.keyboard.press('Shift+Tab');assert.equal(await desktop.page.evaluate(()=>document.getElementById('supportDetail').contains(document.activeElement)),true,'focus stays inside the dialog');
-    assert.equal(mediaRequests,0,'ticket open does not fetch attachment bytes');
-    assert.equal(await desktop.page.locator('article.support-message img,article.support-message video,article.support-message audio').count(),0,'media src is absent before an explicit click');
-    await desktop.page.locator('#supportTake').click();await desktop.page.waitForFunction(()=>document.querySelector('#supportEditStatus')?.value==='in_progress');assert.equal(mediaRequests,0,'status action rerender does not fetch attachment bytes');for(const field of ['assigned_developer_channel_id','assigned_developer_conversation_id','assigned_developer_name'])assert.equal(field in lastTicketPatch,false,'status action does not overwrite legacy assignment');assert.deepEqual(legacyAssignment(),savedLegacyAssignment);await desktop.page.locator('#supportTab-history').click();await desktop.page.locator('#supportEarlier').click();await desktop.page.locator('[data-ticket-media-open="e0ffee00-0000-4000-8000-000000000002"]').click();
-    await desktop.page.waitForSelector('.support-media-preview a');assert.equal(mediaRequests,1,'media attached after action rerender and pagination loads only on explicit click');
-    await desktop.page.keyboard.press('Escape');await desktop.page.locator('#supportDetail').waitFor({state:'hidden'});
-    await desktop.page.waitForFunction(()=>!new URL(location.href).searchParams.has('support_ticket_id'));
-    assert.equal(await desktop.page.locator('[data-support-id]').evaluate(node=>node===document.activeElement),true,'closing restores the invoking control');
-    const consultPending=holdNextConsultation();await desktop.page.locator('[data-support-id]').click();await desktop.page.waitForSelector('#supportTicketTitle');await consultPending;await desktop.page.locator('#supportCaseEdit>summary').click();await desktop.page.locator('#supportDescription').fill('Unsaved edit during consultation load');releaseConsultations?.();await desktop.page.waitForSelector('#supportConsultations',{state:'attached'});assert.equal(await desktop.page.locator('#supportDescription').inputValue(),'Unsaved edit during consultation load','late consultation response preserves edits made while it was loading');await desktop.page.keyboard.press('Escape');await desktop.page.locator('#supportDetail').waitFor({state:'hidden'});await desktop.page.locator('[data-support-id]').click();await desktop.page.waitForSelector('#supportTicketTitle');assert.equal(await desktop.page.locator('#supportDescription').inputValue(),'Unsaved edit during consultation load','closing and reopening keeps the unsaved draft');
-    await developerJourney(desktop.page,'desktop');await desktop.context.close();consultations=[];replies=[];prepared=[];dispatched=[];
+const {docs,assets,appHtml,installNotificationCaseFixture}=require('./notification_case_targets_fixture.cjs');
+const staticAssets=new Set([...assets,'tenant-chat-attachments.js','tenant-dialog-company.js','tenant-dialogue-crm-panel.js']);
+const executable=process.env.CHROMIUM_EXECUTABLE_PATH||process.env.CHROMIUM_PATH||(fs.existsSync('/usr/bin/chromium')?'/usr/bin/chromium':undefined);
+const app=appHtml().replace('</body>','<script src="/assets/tenant-chat-attachments.js"></script><script src="/assets/tenant-dialogue-crm-panel.js"></script><script src="/assets/tenant-dialog-company.js"></script></body>');
+const photo=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a1ZkAAAAASUVORK5CYII=','base64');
+const audio=fs.readFileSync(path.join(__dirname,'fixtures/connect-voice-tone.ogg'));
+const video=Buffer.from('GkXfo59ChoEBQveBAULygQRC84EIQoKEd2VibUKHgQJChYECGFOAZwEAAAAAAAIlEU2bdLpNu4tTq4QVSalmU6yBoU27i1OrhBZUrmtTrIHWTbuMU6uEElTDZ1OsggEyTbuMU6uEHFO7a1OsggIP7AEAAAAAAABZAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAVSalmsCrXsYMPQkBNgIxMYXZmNjMuMS4xMDFXQYxMYXZmNjMuMS4xMDFEiYhAf0AAAAAAABZUrmvXrgEAAAAAAABO14EBc8WI5hv6Of/0PD6cgQAitZyDdW5kiIEAhoVWX1ZQOIOBASPjg4QO5rKA4JCwgRi6gRiagQJVsIRVuYEBVe6BAOwBAAAAAAAAAgAAElTDZ/pzc59jwIBnyJlFo4dFTkNPREVSRIeMTGF2ZjYzLjEuMTAxc3PVY8CLY8WI5hv6Of/0PD5nyKBFo4dFTkNPREVSRIeTTGF2YzYzLjEuMTAxIGxpYnZweGfIoUWjiERVUkFUSU9ORIeTMDA6MDA6MDAuNTAwMDAwMDAwAB9DtnXZ54EAo72BAACA0AIAnQEqGAAYAABHCIWFiIWEiAICAnWqA/gCCCEIPQD+/00S//xYV/FhX8WFf/FhX/z8zu3F/OYAo5WBAPoAsQEABRCsABgAGFgv9AAIcAAcU7trkbuPs4EAt4r3gQHxggGx8IED','base64'); // 24 × 24 synthetic WebM, two solid-color frames.
 
-    const mobile=await openPage(390,844,'/app?view=support&support_ticket_id='+ticketId);
-    await mobile.page.waitForSelector('#supportTicketTitle');assert.equal(await mobile.page.locator('#supportDetail').getAttribute('aria-modal'),'true');
-    const mobileBounds=await mobile.page.locator('#supportDetail').boundingBox();assert.equal(Math.round(mobileBounds.width),390);assert.equal(Math.round(mobileBounds.height),844);await mobile.page.screenshot({path:path.join(artifacts,'legacy-modal-mobile.png')});
-    assert.equal(mediaRequests,1,'deep link open also avoids loading attachment bytes');
-    for(const size of [{width:320,height:844},{width:390,height:390},{width:390,height:844}]){await mobile.page.setViewportSize(size);await mobile.page.locator('#supportTab-details').click();await mobile.page.locator('#supportCaseEdit').evaluate(node=>node.open=true);await mobile.page.locator('#supportDescription').focus();await mobile.page.locator('#supportDetailContent').evaluate(node=>node.scrollTop=node.scrollHeight);const geometry=await mobile.page.evaluate(()=>{const close=document.querySelector('#supportClose').getBoundingClientRect(),developer=document.querySelector('.support-case-tabs').getBoundingClientRect(),card=document.querySelector('#supportDetailContent');return{close:{top:close.top,bottom:close.bottom,right:close.right},developer:{top:developer.top,bottom:developer.bottom,right:developer.right},overflow:card.scrollWidth>card.clientWidth+1,height:innerHeight,width:innerWidth};});assert(geometry.close.top>=0&&geometry.close.bottom<=geometry.height,'Close stays visible after long scroll and keyboard-sized resize');assert(geometry.developer.top>=0&&geometry.developer.bottom<=geometry.height,'case tabs stay visible after long scroll');assert(geometry.close.right<=geometry.width+1&&geometry.developer.right<=geometry.width+1&&!geometry.overflow,'sticky controls fit narrow mobile width');assert.equal(await mobile.page.locator('#supportDeveloperAssignee').count(),0,'mobile does not restore Developer assignment');assert.equal(await mobile.page.locator('[data-legacy-developer]').count(),0,'mobile does not restore retired legacy assignment controls');assert.deepEqual(legacyAssignment(),savedLegacyAssignment,'mobile keeps legacy assignment persisted but does not edit it');await mobile.page.locator('#supportClose').focus();await mobile.page.keyboard.press('Tab');assert.equal(await mobile.page.evaluate(()=>document.querySelector('#supportDetail').contains(document.activeElement)),true);}
-    await mobile.page.locator('#supportDetailContent').evaluate(node=>node.scrollTop=0);await developerJourney(mobile.page,'mobile');await mobile.page.locator('#supportClose').click();await mobile.page.locator('#supportDetail').waitFor({state:'hidden'});await mobile.page.waitForFunction(()=>!new URL(location.href).searchParams.has('support_ticket_id'),'close button removes deep-link ticket state');await mobile.page.locator('[data-support-id]').click();await mobile.page.waitForSelector('#supportTicketTitle');await mobile.page.locator('#supportTab-dialog').click();await mobile.page.locator('#supportOpenChat').click();await mobile.page.waitForFunction(()=>document.getElementById('supportDetail').hidden&&window.__navigatedView==='dialogs'&&window.__supportOpenDetail?.lead_id===41,'opening chat closes the modal before navigating to the selected dialog');assert.equal(new URL(mobile.page.url()).searchParams.has('support_ticket_id'),false,'chat navigation clears ticket deep-link state');
-    await mobile.context.close();ticket.customer_verified_phone='120363411822115409@g.us';message.author_name='123456789@lid';const guarded=await openPage(390,844,'/app?view=support&support_ticket_id='+ticketId);await guarded.page.waitForSelector('#supportTicketTitle');assert.equal(await guarded.page.locator('#supportVerifiedPhone').count(),0,'transport group JID cannot become a verified phone');assert.doesNotMatch(await guarded.page.locator('#supportHistory').textContent(),/123456789@lid/,'transport LID cannot become a display author');await guarded.context.close();
-    console.log('PASS: desktop/390px ticket modal, one Developer request, pending/late reply, inline errors, no customer/AI sends, click-only media, deep links and drafts.');
-  }finally{if(browser)await browser.close();await new Promise(resolve=>server.close(resolve));}
+function installCardFixture(){
+  installNotificationCaseFixture({}); // Replaced by the fixture source before execution.
+  const fixture=window.notificationCaseFixture,previous=window.fetch;
+  const {caseA,caseB,channel,route,profile}=fixture;
+  fixture.developerPosts=[];fixture.patches=[];fixture.media=[];fixture.companyReads=[];
+  fixture.crmReads=[];
+  fixture.deliveries={[caseA]:[],[caseB]:[]};fixture.readOnly=false;
+  profile.capabilities.dialog_company_binding=true;
+  const source='/api/platform/ai/support-tickets/';
+  const developer={customer_name:'Synthetic developer',channel_name:'Testing',channel_id:channel,conversation_id:'120363411822115409@g.us'};
+  for(const ticket of fixture.tickets){
+    Object.assign(ticket,{creator_name:'Original author',original_description:'Original description',priority:'normal',
+      assigned_developer_channel_id:channel,assigned_developer_conversation_id:developer.conversation_id});
+  }
+  const legacy=fixture.tickets.find(ticket=>ticket.id===caseB);
+  Object.assign(legacy,{priority:'low',response_due_at:'2026-11-05T10:00:00Z'});
+  const message=(id,type,body)=>({id,external_id:'connect:'+id,direction:'incoming',source:'connect',message_type:type,author_name:'Customer',
+    author_type:'customer',body,happened_at:'2026-11-02T12:00:00Z',media_version:'a'.repeat(64)});
+  const reply=(result,status=200)=>new Response(JSON.stringify(status>=400?{success:false,error:result}:{success:true,result}),
+    {status,headers:{'Content-Type':'application/json'}});
+  const native=fixture.nativeFetch;
+  window.fetch=async(input,options={})=>{
+    const url=new URL(String(input),location),method=options.method||'GET';
+    if(url.pathname==='/api/platform/crm/chat/attachment'){
+      fixture.media.push(Object.fromEntries(url.searchParams));
+      return native(input,options);
+    }
+    if(url.pathname.endsWith('/dialogs/crm-relations')){
+      const scope=Object.fromEntries(url.searchParams);fixture.crmReads.push(scope);
+      if(fixture.readOnly)return reply('CRM records are restricted',403);
+      return reply({contacts:[{id:'synthetic-contact',display_name:'Permitted CRM contact',selected:true}],
+        tasks:[{id:'synthetic-task',title:'Native CRM task'}],contact_binding:{contact_id:'synthetic-contact'}});
+    }
+    if(url.pathname.startsWith('/api/platform/operator/dialog-company')){
+      const body=options.body?JSON.parse(options.body):{};
+      fixture.companyReads.push({path:url.pathname,query:Object.fromEntries(url.searchParams),body});
+      const general=url.pathname==='/api/platform/operator/dialog-company';
+      const profile=body.action==='company_profile',section=body.action==='company_tasks';
+      const extra=profile?{company_profile:{state:'available',actions:[],registration_phone:'+994000000000'}}:section?{company_section:{state:'available',rows:[]}}:{};
+      return new Response(JSON.stringify(general?{success:true,...extra,binding:fixture.noCompany?null:{company_id:'internal-company',company_name:'Bound company',can_manage:false}}:{success:true,public_link:{state:'not_found'}}),{headers:{'Content-Type':'application/json'}});
+    }
+    if(url.pathname.endsWith('/dialogs/history')){
+      fixture.fullHistory=Object.fromEntries(url.searchParams);
+      return reply({dialog:{...route,can_send:!fixture.readOnly,controls_allowed:!fixture.readOnly},
+        messages:[message('outside-case','text','Older outside-case message')],next_before:null});
+    }
+    if(url.pathname.startsWith(source)){
+      const [id,part]=url.pathname.slice(source.length).split('/'),ticket=fixture.tickets.find(item=>item.id===id);
+      if(!ticket)return reply('Not found',404);
+      if(part==='developer-link')return reply({link:{path:'/public/case/'+'a'.repeat(43),expires_at:new Date(Date.now()+(id===caseA?3600000:-1)).toISOString()}});
+      if(part==='developer'){
+        if(method==='POST'){
+          const body=JSON.parse(options.body);fixture.developerPosts.push({id,body});
+          fixture.deliveries[id].push({state:'sent',body:body.text,author_name:'Synthetic owner',created_at:'2026-11-02T12:00:00Z'});
+          return reply({state:'sent',request_id:body.request_id});
+        }
+        return reply({destinations:[developer],deliveries:fixture.deliveries[id]});
+      }
+      if(method==='PATCH'){
+        const {expected_tenant_id,expected_user_id,...fields}=JSON.parse(options.body);
+        fixture.patches.push(fields);
+        assert(Boolean(expected_tenant_id)&&Boolean(expected_user_id));
+        Object.assign(ticket,fields);
+      }
+      if(method!=='GET'&&method!=='PATCH')throw Error('Unexpected ticket mutation '+method);
+      const before=url.searchParams.has('before');
+      const messages=before?[{...message('document','document',''),media_filename:'sample.pdf',happened_at:'2026-11-02T10:00:00Z'},message('earlier','text','Earlier within-case message')]:[
+        message('within','text','Within-case message'),message('photo','image','Photo'),message('voice','audio',''),message('video','video',''),
+      ];
+      return reply({ticket,messages,next_before:before?null:'before',capabilities:
+        {delete:profile.member.role==='owner',update:!fixture.readOnly}});
+    }
+    if(url.pathname==='/api/platform/ai/support-tickets')return reply({tickets:fixture.tickets,
+      members:[{telegram_id:11,display_name:'Original owner'},{telegram_id:33,display_name:'Another employee'}],channels:[],next_offset:null});
+    return previous(input,options);
+  };
+  function assert(value){if(!value)throw Error('Missing mutation identity');}
+}
+
+(async()=>{
+ const browser=await chromium.launch({headless:true,executablePath:executable});
+ try{
+  for(const width of [1280,390]){
+   const context=await browser.newContext({viewport:{width,height:844}}),page=await context.newPage();
+   const problems=[];
+   page.setDefaultTimeout(12000);
+   page.on('pageerror',error=>problems.push(error.message));
+   await page.addInitScript({content:'window.caseNativeFetch=window.fetch.bind(window);('+installCardFixture.toString()
+     .replace('installNotificationCaseFixture({});','('+installNotificationCaseFixture.toString()+')({});')
+     .replace('const native=fixture.nativeFetch;','const native=window.caseNativeFetch;')+')();'});
+   await page.route('**/*',route=>{
+     const url=new URL(route.request().url());
+     if(url.pathname==='/app')return route.fulfill({contentType:'text/html',body:app});
+     const name=path.basename(url.pathname);
+     if(url.pathname.startsWith('/assets/')&&staticAssets.has(name))
+       return route.fulfill({contentType:'text/javascript',body:fs.readFileSync(path.join(docs,name),'utf8')});
+     if(url.pathname==='/api/platform/crm/chat/attachment'){
+       const id=url.searchParams.get('message_id');
+       const attachments={voice:['audio/ogg',audio],video:['video/webm',video],document:['application/pdf',Buffer.from('%PDF-1.4\n%%EOF\n')]};
+       const [contentType,body]=attachments[id.split(':').at(-1)]||['image/png',photo];
+       return route.fulfill({contentType,body,...(id==='connect:document'?{headers:{'Content-Disposition':'attachment; filename=sample.pdf'}}:{})});
+     }
+     return route.abort();
+   });
+   await page.goto('https://example.test/app?view=support&lang=ru');
+   const rows=page.locator('[data-support-id]');
+   await rows.first().click();
+   await page.locator('#supportTicketTitle').waitFor();
+   await page.locator('#supportHistory').getByText('Within-case message').waitFor();
+   assert.equal(await page.locator('#supportPanel-history textarea, #supportOpenChat, #supportCreateTask').count(),0);
+   assert.equal(await page.locator('#supportPanel-history [data-reply-message]').count(),0);
+   assert.equal(await page.locator('#supportClose').textContent(),'Закрыть');
+   if(width>900){
+     const tracks=await page.locator('.support-card-columns').evaluate(node=>getComputedStyle(node).gridTemplateColumns.split(' ').map(parseFloat));
+     const total=tracks.reduce((x,y)=>x+y,0);
+     assert.deepEqual(tracks.map(x=>Math.round(x/total*100)),[30,50,20]);
+     const divider=page.getByRole('separator');
+     const bounds=await divider.boundingBox();
+     await page.mouse.move(bounds.x+bounds.width/2,bounds.y+40);await page.mouse.down();
+     await page.mouse.move(bounds.x-80,bounds.y+40,{steps:5});await page.mouse.up();
+     assert(Number(await divider.getAttribute('aria-valuenow'))>20);
+     await divider.focus();await page.keyboard.press('Home');assert.equal(await divider.getAttribute('aria-valuenow'),'20');
+   }else{
+     assert.equal(await page.locator('#supportDetailContent').evaluate(n=>n.scrollWidth<=n.clientWidth+1),true);
+     assert.equal(await page.evaluate(()=>notificationCaseFixture.companyReads.length),0);
+     await page.locator('#supportTab-company').click();
+   }
+   await page.locator('#supportCompanyHost').getByText('Bound company',{exact:true}).first().waitFor({state:'attached'});
+   assert.equal(await page.evaluate(()=>notificationCaseFixture.companyReads.some(row=>row.path==='/api/platform/operator/dialog-company'&&row.query.channel_id===notificationCaseFixture.channel)),true);
+   assert.equal(await page.evaluate(()=>notificationCaseFixture.companyReads.some(row=>['company_tasks','company_modules','company_history'].includes(row.body.action))),false);
+   const tasks=page.locator('#operatorCompanyTab-tasks');await tasks.click();
+   await page.waitForFunction(()=>notificationCaseFixture.companyReads.some(row=>row.body.action==='company_tasks'&&row.body.expected_company_id==='internal-company'));
+   await page.locator('#operatorCompanyTab-main').click();
+   assert.equal(await page.evaluate(()=>notificationCaseFixture.crmReads.length),0);
+   await page.locator('#operatorCompanyTab-crm').click();
+   await page.locator('#operatorCompanyView-crm').getByText('Permitted CRM contact').waitFor();
+   await page.locator('#operatorCompanyView-crm').getByText('Native CRM task').waitFor();
+   assert.equal(await page.evaluate(()=>{
+     const f=notificationCaseFixture,scope=f.crmReads[0];
+     return f.crmReads.length===1&&scope.channel_id===f.channel&&scope.lead_id==='41'&&
+       scope.conversation_id===f.route.conversation_id&&scope.expected_tenant_id===f.tenant&&scope.expected_user_id==='11';
+   }),true);
+   await page.locator('#operatorCompanyTab-main').click();
+   if(width<900)await page.locator('#supportTab-history').click();
+   await page.locator('#supportHistory [data-chat-attachment="connect:photo"] img[data-media-preview]').waitFor();
+   await page.locator('#supportHistory audio[src^="blob:"]').waitFor();
+   const voice=page.locator('#supportHistory audio[src^="blob:"]');
+   await voice.evaluate(async node=>{node.muted=true;await node.play();});
+   await page.waitForFunction(()=>document.querySelector('#supportHistory audio')?.currentTime>0);
+   const player=page.locator('#supportHistory video[src^="blob:"]');
+   await player.waitFor();await player.evaluate(async node=>{node.muted=true;await node.play();});
+   await page.waitForFunction(()=>document.querySelector('#supportHistory video')?.currentTime>0);
+   if(process.env.SUPPORT_CARD_SCREENSHOTS){const folder=process.env.SUPPORT_CARD_SCREENSHOTS;fs.mkdirSync(folder,{recursive:true});await page.screenshot({path:path.join(folder,'support-ticket-'+width+'.png')});}
+   assert.equal(await page.evaluate(()=>notificationCaseFixture.media.every(row=>row.channel_id===notificationCaseFixture.channel&&row.lead_id==='41')),true);
+   await page.locator('#supportHistoryScroll').evaluate(node=>{
+     node.scrollTop=0;node.dispatchEvent(new Event('scroll'));
+   });
+   await page.locator('#supportHistory').getByText('Earlier within-case message').waitFor();
+   const file=page.locator('#supportHistory [data-chat-attachment="connect:document"]');await file.scrollIntoViewIfNeeded();
+   await file.locator('a[data-media-preview="file"][download="sample.pdf"]').waitFor();
+   assert.equal(await page.evaluate(()=>notificationCaseFixture.media.some(row=>row.message_id==='connect:document'&&row.support_ticket_id===notificationCaseFixture.caseA&&row.channel_id===notificationCaseFixture.channel)),true);
+   if(width<900)await page.locator('#supportTab-details').click();
+   assert.equal(await page.locator('#supportCreator').textContent(),'Original author');
+   const created=await page.locator('#supportCreatedAt').textContent();
+   await page.locator('#supportLinkCopy').waitFor();
+   assert.deepEqual(await page.locator('#supportPriority option').evaluateAll(nodes=>nodes.map(n=>n.value)),['urgent','high','normal']);
+   await page.locator('#supportPriority').selectOption('urgent');
+   await page.locator('#supportEditAssignee').selectOption('33');
+   await page.locator('#supportTab-activity').click();
+   assert.equal(await page.locator('#supportOriginalDescription').textContent(),'Original description');
+   await page.locator('#supportDescription').fill('   ');
+   await page.locator('#supportSave').click();
+   assert.equal(await page.evaluate(()=>notificationCaseFixture.patches.length),0);
+   await page.locator('#supportDescription').fill('New employee description');
+   await page.locator('#supportSave').click();
+   await page.waitForFunction(()=>notificationCaseFixture.patches.length===1);
+   await page.waitForFunction(()=>!document.querySelector('#supportSave').disabled);
+   assert.equal(await page.locator('#supportOriginalDescription').textContent(),'Original description');
+   assert.equal(await page.locator('#supportCreatedAt').textContent(),created);
+   await page.locator('#supportTab-developer').click();
+   const input=page.locator('#supportDeveloperText');
+   await input.waitFor();
+   assert.equal(await input.inputValue(),'');
+   assert.equal(await page.evaluate(()=>notificationCaseFixture.developerPosts.length),0);
+   await input.fill('First exact message');
+   await page.locator('#supportDeveloperSend').evaluate(button=>{button.click();button.click();});
+   await page.locator('#supportDeveloperHistory').getByText('First exact message',{exact:true}).waitFor();
+   assert.deepEqual(await page.evaluate(()=>notificationCaseFixture.developerPosts.map(post=>post.body.text)),['First exact message']);
+   await page.locator('#supportTab-dialog').click();
+   await page.locator('#supportLinkedDialog').getByText('Older outside-case message').waitFor();
+   assert.equal(await page.locator('[data-operator-create-ticket]').count(),0);
+   if(width<900)await page.locator('#supportTab-company').click();
+   await page.locator('#supportCompanyHost').getByText('Bound company',{exact:true}).first().waitFor({state:'attached'});
+   await page.locator('#supportClose').click();
+   await page.locator('#supportDetail').waitFor({state:'hidden'});
+   await rows.nth(1).click();
+   await page.locator('#supportTicketTitle').waitFor();
+   if(width<900)await page.locator('#supportTab-details').click();
+   assert.equal(await page.locator('#supportPriority').inputValue(),'low');
+   assert.equal(await page.locator('#supportPriority option:checked').textContent(),'Низкий');
+   await page.locator('#supportPriority').selectOption('normal');
+   await page.locator('#supportPriority').selectOption('low');
+   await page.locator('#supportEditAssignee').selectOption('33');
+   await page.locator('#supportSave').click();
+   await page.waitForFunction(()=>notificationCaseFixture.patches.length===2&&!document.querySelector('#supportSave').disabled);
+   assert.equal(await page.locator('#supportPriority').inputValue(),'low');
+   const preserved=await page.evaluate(()=>({patch:notificationCaseFixture.patches.at(-1),ticket:notificationCaseFixture.tickets.find(ticket=>ticket.id===notificationCaseFixture.caseB)}));
+   assert.equal('priority' in preserved.patch||'response_due_at' in preserved.patch,false);
+   assert.equal(preserved.ticket.response_due_at,'2026-11-05T10:00:00Z');
+   await page.locator('#supportClose').click();
+   await page.locator('#supportDetail').waitFor({state:'hidden'});
+   await page.evaluate(()=>{notificationCaseFixture.readOnly=true;notificationCaseFixture.noCompany=true;});
+   await rows.nth(1).click();
+   await page.locator('#supportTicketTitle').waitFor();
+   if(width<900&&!await page.locator('#supportPanel-details').isVisible())await page.locator('#supportTab-details').click();
+   await page.locator('#supportPublicLink').getByText('Активной ссылки нет.').waitFor();
+   assert.equal(await page.locator('#supportLinkCopy').count(),0);
+   if(width<900)await page.locator('#supportTab-company').click();
+   await page.locator('#supportCompanyHost [data-company-value]').getByText('Недоступна',{exact:true}).waitFor();
+   await page.locator('#operatorCompanyTab-crm').click();
+   await page.locator('#operatorCompanyView-crm').getByText('Не удалось загрузить связанные записи.').waitFor();
+   assert.equal(await page.locator('#operatorCompanyView-crm').getByText('Permitted CRM contact').count(),0);
+   await page.locator('#supportTab-developer').click();
+   await page.locator('#supportDeveloperText').waitFor();
+   assert.equal(await page.locator('#supportDeveloperSend').isDisabled(),true);
+   assert.equal(await page.locator('#supportDeveloperHistory').getByText('First exact message').count(),0);
+   await page.locator('#supportTab-dialog').click();
+   await page.locator('#supportLinkedDialog #chatText').waitFor();
+   assert.equal(await page.locator('#supportLinkedDialog #chatText').isDisabled(),true);
+   assert.equal(await page.locator('#supportLinkedDialog #operatorBrowserCallHost button:enabled').count(),0);
+   for(const [locale,labels] of [['az',['Müraciətlər','Dialoq','Lent','Tərtibatçı']],['en',['Tickets','Dialogue','Activity','Developer']],['ru',['Обращения','Диалог','Лента','Разработчик']]]){
+     await page.evaluate(value=>tenantI18n.setLanguage(value),locale);
+     await page.waitForFunction(label=>document.querySelector('#supportTab-developer')?.textContent===label,labels[3]);
+     const actual=await page.locator('#supportTab-history,#supportTab-dialog,#supportTab-activity,#supportTab-developer').allTextContents();
+     assert.deepEqual(actual,labels);
+     assert.equal(await page.locator('#supportDetailContent').evaluate(node=>node.scrollWidth<=node.clientWidth+1),true);
+   }
+   assert.deepEqual(problems,[]);
+   await context.close();
+  }
+  console.log('PASS support card on desktop and mobile, period media, exact developer send, priority, expiry and read-only dialogue');
+ }finally{await browser.close();}
 })().catch(error=>{console.error(error);process.exitCode=1;});

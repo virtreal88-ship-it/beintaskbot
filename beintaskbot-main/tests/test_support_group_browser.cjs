@@ -20,6 +20,7 @@ const ticket={id:ticketId,contact_name:'Synthetic client',channel_id:'channel-1'
    if(url.pathname==='/api/platform/me')return route.fulfill({status:200,json:{member:{tenant_id:'company-a',telegram_id:11,role:'owner'}}});
    if(url.pathname==='/api/platform/ai/support-tickets')result={tickets:[ticket],members:[{telegram_id:11,display_name:'Owner'}],next_offset:null};
    else if(url.pathname==='/api/platform/ai/support-tickets/'+ticketId)result={ticket,messages:[{id:messageId,message_type:'image',direction:'incoming',happened_at:'2026-10-16T00:00:00Z'}],expert_results:[],next_before:null};
+   else if(url.pathname==='/api/platform/ai/support-tickets/'+ticketId+'/developer')result={destinations:[],deliveries:[]};
    else if(url.pathname==='/api/platform/ai/dialog-consultations/replies')result={consultations,replies};
    else if(url.pathname==='/api/platform/ai/internal-consultations')result={consultations:internal,replies:[]};
    else if(url.pathname==='/api/platform/ai/internal-consultations/legacy-internal/reply'&&method==='POST'){internal[0].response=body.response;result={id:'legacy-internal'};}else return route.fulfill({status:400,json:{success:false,error:'Unexpected synthetic request: '+url.pathname}});
@@ -32,6 +33,14 @@ const ticket={id:ticketId,contact_name:'Synthetic client',channel_id:'channel-1'
   await page.addScriptTag({path:path.join(base,'docs/tenant-support-inbox.js')});
   await page.locator('[data-support-id]').click();
   await page.locator('#supportTab-developer').click();
+  assert.equal(await page.locator('#supportDeveloperText').inputValue(),'');
+  assert.equal(await page.locator('[data-consult-id]').count(),0,'the current case opens an empty manual composer, separate from legacy replies');
+  await page.locator('#supportClose').click();await page.locator('#supportDetail').waitFor({state:'hidden'});
+  await page.evaluate(ticket=>{
+   const host=document.createElement('div');host.id='legacyFixture';document.body.append(host);
+   window.legacyController=tenantCaseConsultations.mount({host,ticket,member:{tenant_id:'company-a',telegram_id:11,role:'owner'},
+    getMessages:()=>[],isCurrent:()=>host.isConnected});
+  },ticket);
   const row=page.locator('[data-consult-id="'+consultId+'"]');
   await row.getByText('We are investigating',{exact:true}).waitFor();
   await row.getByText('Historical phone answer',{exact:true}).waitFor();
@@ -47,8 +56,7 @@ const ticket={id:ticketId,contact_name:'Synthetic client',channel_id:'channel-1'
   await page.locator('[data-consultation-reply="verified-later-reply"]').getByText('Replace the cable',{exact:true}).waitFor();
   assert.match(await page.locator('[data-consultation-reply="verified-later-reply"]').innerText(),/Verified developer/);
   assert.equal(calls.filter(call=>call.method==='POST').length,0,'verified provider reply is read-only, not a fabricated manual write');
-  // Close the actual modal before mounting an independent legacy fixture.
-  await page.locator('#supportClose').click();await page.locator('#supportDetail').waitFor({state:'hidden'});
+  await page.evaluate(()=>{legacyController.dispose();document.getElementById('legacyFixture').remove();});
   // Older internal-only records retain their explicitly labelled manual note workflow.
   await page.evaluate(ticket=>{document.getElementById('operatorSupport').replaceChildren();window.tenantOperator={hasRight:right=>right!=='dialogs'};const host=document.createElement('div');host.id='internalFixture';document.body.append(host);window.internalController=tenantCaseConsultations.mount({host,ticket,member:{tenant_id:'company-a',telegram_id:11,role:'owner'},getMessages:()=>[],isCurrent:()=>true});},ticket);
   const old=page.locator('#internalFixture [data-consult-id="legacy-internal"]');await old.getByText('Saved internal answer',{exact:true}).waitFor();
