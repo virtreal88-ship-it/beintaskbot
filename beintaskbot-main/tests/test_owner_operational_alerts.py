@@ -53,7 +53,7 @@ class SignalTests(unittest.TestCase):
         select = [stmt for stmt in cur.statements if ' LIMIT ' in stmt[0]]
         self.assertEqual([stmt[1] for stmt in select],[('tenant',21),('tenant',17)])
         self.assertTrue(all('count(*)' in stmt[0] and 'tenant_id=%s::uuid' in stmt[0] for stmt in select))
-        for item in (signal for signal in alerts.SIGNS if signal != 'dialog_list'):
+        for item in (signal for signal in alerts.SIGNS if signal not in {'dialog_list','hot_order_reward'}):
             rendered = alerts._message(item, {'kind':'down','count':21,'recipient_id':123456789})
             self.assertIn('20+',rendered)
             self.assertNotIn('123456789',rendered)
@@ -184,7 +184,10 @@ class PostgresSamples(unittest.TestCase):
         self.assertIsNone(alerts.transition(state, 0, 300, 123)[1])
         message = alerts._message('hot_order_reward',down)
         self.assertIn('завершённые заказы',message)
-        self.assertIn('20+',message)
+        self.assertIn('Время Баку:',message)
+        self.assertIn('Область: рабочее пространство CRM',message)
+        self.assertIn('https://crm.pro.az/app',message)
+        self.assertNotIn('20+',message)
         self.assertNotIn('2500',message)
         self.assertNotIn('123',message)
 
