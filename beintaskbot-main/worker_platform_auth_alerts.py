@@ -45,6 +45,7 @@ class PlatformAuthWitness:
         self._failures = deque()
         self._incident = False
         self._incident_routes = set()
+        self._recovered_routes = set()
         self._incident_notified = False
         self._queue_full_logged = False
 
@@ -140,21 +141,28 @@ class PlatformAuthWitness:
         if kind == "failure":
             if self._incident:
                 self._incident_routes.add(action)
+                self._recovered_routes.discard(action)
                 return
             self._failures.append((observed_monotonic, action))
             if len(self._failures) >= _FAILURE_THRESHOLD:
                 self._incident = True
                 self._incident_routes = {route for _, route in self._failures}
+                self._recovered_routes.clear()
                 self._incident_notified = self._send(False, observed_at)
         elif self._incident and action in self._incident_routes:
+            self._recovered_routes.add(action)
+            # A mixed login/session incident recovers only after each affected
+            # action has produced its own confirmed success.
+            if not self._incident_routes.issubset(self._recovered_routes):
+                return
             # Never announce recovery for an incident alert Telegram did not
             # acknowledge. Keep an acknowledged incident open until its
             # recovery notice is itself acknowledged.
-            if self._incident_notified:
-                if not self._send(True, observed_at):
-                    return
+            if self._incident_notified and not self._send(True, observed_at):
+                return
             self._incident = False
             self._incident_routes.clear()
+            self._recovered_routes.clear()
             self._incident_notified = False
             self._failures.clear()
 
