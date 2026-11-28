@@ -176,6 +176,10 @@ class TenantKommo:
             response=requests.request(method, f"https://{binding.account_id}/api/v4/{path}", **query,
                 json=json_body, headers={'Authorization':f"Bearer {credentials['access_token']}",
                                          'Accept':'application/json'}, timeout=20, allow_redirects=False)
+            if response.status_code == 401:
+                _observe_auth(binding.tenant_id, True)
+            elif 200 <= response.status_code < 300:
+                _observe_auth(binding.tenant_id, False)
             # A redirect is not the authorized exact record, and 307/308 would
             # replay a PATCH automatically. Never follow or accept one here.
             if response.status_code < 200 or response.status_code >= 300:
