@@ -53,7 +53,6 @@ class ProviderErrorTests(unittest.TestCase):
             self.assertEqual(getattr(caught.exception, 'provider_status', None), status)
 
     def test_real_query_hook_observes_only_auth_refusal_and_success(self):
-        import tenant_owner_integration_auth as auth
         def response(status, payload):
             item = Mock(status_code=status)
             item.json.return_value = payload
@@ -93,7 +92,7 @@ class ProviderErrorTests(unittest.TestCase):
 
     def test_429_and_5xx_error_bodies_cannot_become_auth_alerts(self):
         import tenant_owner_integration_auth as auth
-        for status, expected_kind in ((403, 'graphql'), (429, 'rate_limit'), (503, 'graphql')):
+        for status, expected_kind in ((403, 'permission'), (429, 'rate_limit'), (503, 'graphql')):
             response = Mock(status_code=status)
             response.json.return_value = {'data': {}, 'errors': [
                 {'extensions': {'code': 'UNAUTHENTICATED'}, 'message': 'private'}]}
