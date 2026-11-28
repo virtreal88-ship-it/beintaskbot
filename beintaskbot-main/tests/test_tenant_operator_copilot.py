@@ -160,6 +160,48 @@ def test_copilot_uses_assigned_model_and_never_sends_a_message(monkeypatch):
     assert 'tenant-chat-ai:'+tenant in str(cur.execute.call_args_list)
 
 
+def test_case_description_formats_only_the_employee_text_under_existing_policy(monkeypatch):
+    import tenant_episode_media
+    import tenant_support_access
+    tenant='aaaaaaaa-aaaa-4aaa-aaaa-aaaaaaaaaaaa'
+    profile={'tenant_id':tenant,'telegram_id':22}
+    request_data=request()
+    payload={key:request_data[key] for key in ('request_id','channel_id','conversation_id','lead_id')}
+    payload['description']='Printer stopped printing. Check the printer.'
+    conn=MagicMock()
+    conn.__enter__.return_value=conn
+    cur=conn.cursor.return_value.__enter__.return_value
+    cur.fetchone.side_effect=[{'secrets':b'cipher','metadata':{'enabled':True,'consent':True},'updated_at':'v1'},
+                              None,{'used':0},{'used':0},{'used':0}]
+    monkeypatch.setattr(copilot,'_connect',lambda:conn)
+    monkeypatch.setattr(copilot,'ensure_schema',Mock())
+    monkeypatch.setattr(copilot,'access',Mock(return_value=(tenant,22,SimpleNamespace(can_use_chat_ai=lambda:True))))
+    monkeypatch.setattr(copilot,'assert_route',Mock(return_value={'lead_id':payload['lead_id']}))
+    monkeypatch.setattr(copilot,'_assigned_context',Mock(return_value={'agent_id':tenant,'model':'assigned-model','version':1}))
+    monkeypatch.setattr(copilot,'_fernet',lambda:SimpleNamespace(decrypt=lambda _:json.dumps({'tenant_id':tenant,'provider':'chat_ai','api_key':'test-key'}).encode()))
+    ensure_create=Mock()
+    monkeypatch.setattr(tenant_support_access,'require_create',ensure_create)
+    history=Mock(side_effect=AssertionError('no private conversation history'))
+    monkeypatch.setattr(copilot,'_read_history',history)
+    monkeypatch.setattr(tenant_episode_media,'ManualExecution',Mock())
+    finish=Mock()
+    monkeypatch.setattr(copilot,'_finish',finish)
+    parts={'description':'Printer stopped printing.','next_steps':'Check the printer.'}
+    generate=Mock(return_value=(json.dumps(parts),{}))
+    monkeypatch.setattr(copilot,'generate',generate)
+    assert copilot.format_case_description(profile,payload)==parts
+    ensure_create.assert_called_once_with(cur,profile)
+    assert generate.call_args.args[3:]==([],payload['description'])
+    assert generate.call_args.kwargs['extra_context'] is None
+    assert 'Never add a cause' in generate.call_args.kwargs['instructions']
+    assert finish.call_args.args[1]['_case_description'] is True
+    with pytest.raises(TenantLinearError):
+        copilot._case_description_output('{"description":"text","next_steps":" "}')
+    with pytest.raises(TenantLinearError):
+        copilot.format_case_description(profile,{**payload,'description':' '})
+    assert generate.call_count==1
+
+
 def test_provider_failure_logs_only_allowlisted_metadata(monkeypatch):
     tenant='aaaaaaaa-aaaa-4aaa-aaaa-aaaaaaaaaaaa';actor=22
     connection={'secrets':b'cipher','metadata':{'enabled':True,'consent':True,'model':'agent-model',

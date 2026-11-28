@@ -55,6 +55,23 @@ def create_schema(conn):
               CHECK((assigned_developer_channel_id IS NULL)=(assigned_developer_conversation_id IS NULL));
           END IF;
         END $$''')
+        cur.execute("""CREATE TABLE IF NOT EXISTS saas_support_developer_chats(
+          tenant_id UUID NOT NULL,ticket_id UUID NOT NULL,id UUID NOT NULL,
+          channel_id UUID NOT NULL,conversation_id TEXT NOT NULL,
+          opened_by BIGINT NOT NULL,opened_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+          closed_by BIGINT,closed_at TIMESTAMPTZ,
+          PRIMARY KEY(tenant_id,ticket_id,id),
+          FOREIGN KEY(tenant_id,ticket_id) REFERENCES saas_support_tickets(tenant_id,id) ON DELETE CASCADE,
+          FOREIGN KEY(tenant_id,channel_id,conversation_id)
+            REFERENCES saas_connect_conversations(tenant_id,connect_channel_id,conversation_id) ON DELETE RESTRICT)""")
+        cur.execute("""CREATE UNIQUE INDEX IF NOT EXISTS saas_support_developer_chat_open_idx
+          ON saas_support_developer_chats(tenant_id,ticket_id) WHERE closed_at IS NULL""")
+        cur.execute("""DO $$ BEGIN
+          IF to_regclass('saas_public_case_shares') IS NOT NULL THEN
+            ALTER TABLE saas_public_case_shares ALTER COLUMN group_channel_id DROP NOT NULL,
+              ALTER COLUMN group_conversation_id DROP NOT NULL;
+          END IF;
+        END $$""")
         cur.execute('DROP INDEX IF EXISTS saas_support_open_route_idx')
         cur.execute("CREATE UNIQUE INDEX saas_support_open_route_idx ON saas_support_tickets(tenant_id,channel_id,conversation_id) WHERE status<>'resolved' AND completion_outcome<>'test_stopped'")
         cur.execute('''CREATE TABLE IF NOT EXISTS saas_support_completions(

@@ -234,6 +234,7 @@ class Routes(unittest.IsolatedAsyncioTestCase):
         expected |= {('POST','/api/platform/ai/knowledge-candidates/'+name) for name in ('operator-preview','operator-submit')}
         expected |= {('HEAD', path) for method, path in EXPECTED_API if method == 'GET'}
         expected |= set(AI_API)
+        expected.add(('POST','/api/platform/ai/support-tickets/description'))
         expected |= set(MCP_API)
         expected |= {('HEAD',path) for method,path in MCP_API if method=='GET'}
         expected |= {('HEAD', path) for method, path in AI_API if method == 'GET'}

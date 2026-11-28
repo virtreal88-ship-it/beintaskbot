@@ -419,6 +419,8 @@ def record_customer_verification(cur,tenant,channel,conversation,message_id,text
     if len(rows)!=1:
         return None
     item=rows[0]
+    from tenant_support_case_developer import may_resolve
+    if not may_resolve(cur,tenant,item['case_id']):return None
     cur.execute('''UPDATE saas_support_tickets SET status='resolved',resolved_at=COALESCE(resolved_at,now()),
         completion_outcome='resolved_confirmed',completion_note='Customer explicitly verified the pilot result.',
         updated_at=now() WHERE tenant_id=%s::uuid AND id=%s::uuid AND status<>'resolved' RETURNING id''',

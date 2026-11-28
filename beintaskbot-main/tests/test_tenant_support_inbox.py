@@ -253,6 +253,28 @@ def manual(**values):
         'developer_confirmed':True,**values})
 
 
+@pytest.mark.parametrize('priority,hours',[('normal',24),('high',4),('urgent',1)])
+def test_manual_create_applies_priority_and_existing_sla_in_same_write(db,monkeypatch,priority,hours):
+    from datetime import datetime,timedelta
+    import tenant_support_copilot as sla
+    monkeypatch.setattr(sla,'_connect',lambda:db)
+    sla.save_sla_policy(PROFILE,{'response_hours':{'urgent':1,'high':4,'normal':24,'low':72}})
+    payload={'request_id':str(uuid.uuid4()),'lead_id':41,'description':'Printer does not respond',
+             'original_description':'  Check why the printer does not respond  ','next_steps':'Check the printer',
+             'priority':priority}
+    ticket=store.create(PROFILE,payload)['ticket']
+    assert ticket['priority']==priority
+    assert ticket['description']==payload['description']
+    assert ticket['original_description']==payload['original_description'].strip()
+    assert ticket['next_steps']==payload['next_steps']
+    assert datetime.fromisoformat(ticket['response_due_at_effective'])==datetime.fromisoformat(ticket['created_at'])+timedelta(hours=hours)
+    retry=store.create(PROFILE,payload)['ticket']
+    assert retry['id']==ticket['id'] and retry['response_due_at_effective']==ticket['response_due_at_effective']
+    for invalid in ({'description':'  '},{'priority':'low'}):
+        with pytest.raises(TenantLinearError):
+            store.create(PROFILE,{**payload,**invalid})
+
+
 def test_support_copilot_sla_validation_and_owner_policy(db,monkeypatch):
     import tenant_support_copilot as copilot
     monkeypatch.setattr(copilot,'_connect',lambda:db)

@@ -33,7 +33,7 @@ def _schema(conn):
         cur.execute('''CREATE TABLE IF NOT EXISTS saas_public_case_shares(
           id UUID PRIMARY KEY, tenant_id UUID NOT NULL, ticket_id UUID NOT NULL,
           channel_id UUID NOT NULL, conversation_id TEXT NOT NULL,
-          group_channel_id UUID NOT NULL, group_conversation_id TEXT NOT NULL,
+          group_channel_id UUID, group_conversation_id TEXT,
           token_hash TEXT NOT NULL UNIQUE, selected_message_ids JSONB NOT NULL,
           selected_media_ids JSONB NOT NULL DEFAULT '[]'::jsonb,
           public_messages JSONB NOT NULL, created_by BIGINT NULL,
@@ -50,6 +50,7 @@ def _schema(conn):
           ON saas_public_case_shares(expires_at) WHERE revoked_at IS NULL''')
         cur.execute("ALTER TABLE saas_public_case_shares ADD COLUMN IF NOT EXISTS revision_key TEXT NOT NULL DEFAULT ''")
         cur.execute("ALTER TABLE saas_public_case_shares ALTER COLUMN created_by DROP NOT NULL")
+        cur.execute("ALTER TABLE saas_public_case_shares ALTER COLUMN group_channel_id DROP NOT NULL, ALTER COLUMN group_conversation_id DROP NOT NULL")
         cur.execute("ALTER TABLE saas_public_case_shares ADD COLUMN IF NOT EXISTS snapshot_revision INTEGER NOT NULL DEFAULT 1")
         cur.execute("ALTER TABLE saas_public_case_shares ADD COLUMN IF NOT EXISTS is_partial BOOLEAN NOT NULL DEFAULT FALSE")
         cur.execute("ALTER TABLE saas_public_case_shares ADD COLUMN IF NOT EXISTS updated_at TIMESTAMPTZ NOT NULL DEFAULT now()")
