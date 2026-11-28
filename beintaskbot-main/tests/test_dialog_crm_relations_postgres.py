@@ -1,0 +1,264 @@
+"""Real PostgreSQL coverage for lazy dialogue/deal CRM relationship reads.
+
+Set BEINTASKBOT_TEST_POSTGRES_DSN to a disposable localhost PostgreSQL 17+.
+The imported fixture creates and drops an isolated database; providers are not called.
+"""
+import os
+import uuid
+
+import pytest
+
+from test_connect_channel_multiprocess import database
+from test_tenant_support_inbox import A, PROFILE
+
+
+def _id():
+    return str(uuid.uuid4())
+
+
+@pytest.fixture
+def crm_db(database, monkeypatch):
+    import tenant_ai_agents_schema
+    import tenant_chat_ai_schema
+    import tenant_connect_transport
+    import tenant_dialog_lifecycle
+    import tenant_platform_schema
+    import tenant_beinsystems_operator_schema
+    import tenant_operator_dialogs
+    import tenant_platform_core
+    import tenant_crm_native_deals
+    import tenant_dialog_crm_relations as crm
+
+    db = database
+    tenant_platform_schema._schema_ready = False
+    tenant_ai_agents_schema._ready = False
+    tenant_chat_ai_schema._ready = False
+    tenant_platform_schema._ensure_schema(db)
+    tenant_ai_agents_schema.ensure_schema(db)
+    tenant_chat_ai_schema.ensure_schema(db)
+    tenant_connect_transport._schema(db)
+    with db.cursor() as cur:
+        tenant_dialog_lifecycle.migrate(cur)
+        tenant_beinsystems_operator_schema.migrate_operator_identity_links(cur)
+    db.commit()
+
+    tenant = _id()
+    channel = _id()
+    actor = 810011
+    db.execute("""INSERT INTO saas_tenants(id,slug,name,status,owner_telegram_id)
+        VALUES(%s::uuid,%s,'CRM relations test','active',%s)""", (tenant, 'crm-rel-' + uuid.uuid4().hex, actor))
+    db.execute("""INSERT INTO saas_tenant_members(tenant_id,telegram_id,role,display_name,permissions)
+        VALUES(%s::uuid,%s,'owner','CRM Test Owner','[]'::jsonb)""", (tenant, actor))
+    db.execute("""INSERT INTO saas_connect_channels(tenant_id,connect_channel_id,name)
+        VALUES(%s::uuid,%s::uuid,'WhatsApp')""", (tenant, channel))
+    db.commit()
+
+    monkeypatch.setenv('BEINSYSTEMS_OPERATOR_TENANT_ID', tenant)
+    monkeypatch.setattr(crm, '_connect', lambda: db)
+    monkeypatch.setattr(tenant_operator_dialogs, '_connect', lambda: db)
+    monkeypatch.setattr(tenant_platform_core, '_connect', lambda: db)
+    monkeypatch.setattr(tenant_crm_native_deals, '_connect', lambda: db)
+    profile = {'tenant_id': tenant, 'telegram_id': actor}
+    yield {'db': db, 'tenant': tenant, 'channel': channel, 'actor': actor,
+           'profile': profile, 'crm': crm}
+    db.rollback()
+
+
+def _dialog(f, conversation, lead, *, kind='contact', phone='', identity=''):
+    db, tenant, channel = f['db'], f['tenant'], f['channel']
+    db.execute("""INSERT INTO saas_connect_conversations
+        (tenant_id,connect_channel_id,conversation_id,lead_id,contact_name,phone,conversation_kind,last_message_at)
+        VALUES(%s::uuid,%s::uuid,%s,%s,'Synthetic client',%s,%s,now())""",
+        (tenant, channel, conversation, lead, phone, kind))
+    if identity:
+        db.execute("""INSERT INTO saas_connect_direct_identities
+            (tenant_id,connect_channel_id,identity_key,canonical_conversation_id)
+            VALUES(%s::uuid,%s::uuid,%s,%s)""", (tenant, channel, identity, conversation))
+    db.commit()
+    return {'provider': 'connect', 'lead_id': lead, 'channel_id': channel,
+            'conversation_id': conversation}
+
+
+def _company(f, name, phone=''):
+    ident = _id()
+    f['db'].execute("""INSERT INTO saas_crm_native_companies
+        (id,tenant_id,name,phone,responsible_id,access_responsible_id)
+        VALUES(%s::uuid,%s::uuid,%s,%s,%s,%s)""",
+        (ident, f['tenant'], name, phone, f['actor'], f['actor']))
+    f['db'].commit()
+    return ident
+
+
+def _contact(f, name, phone, company=None):
+    ident = _id()
+    f['db'].execute("""INSERT INTO saas_crm_native_contacts
+        (id,tenant_id,display_name,phone,company_id,access_responsible_id)
+        VALUES(%s::uuid,%s::uuid,%s,%s,%s::uuid,%s)""",
+        (ident, f['tenant'], name, phone, company, f['actor']))
+    f['db'].commit()
+    return ident
+
+
+def _pipeline(f):
+    db, tenant = f['db'], f['tenant']
+    pipeline = 'crm-relations'
+    db.execute("INSERT INTO saas_tenant_pipelines(tenant_id,pipeline_id,name) VALUES(%s::uuid,%s,'CRM relations')", (tenant, pipeline))
+    db.execute("""INSERT INTO saas_tenant_pipeline_stages(tenant_id,pipeline_id,stage_id,name)
+        VALUES(%s::uuid,%s,'new','New')""", (tenant, pipeline))
+    db.commit()
+    return pipeline
+
+
+def _deal(f, title, contact=None, company=None, phone=''):
+    ident, pipeline = _id(), _pipeline(f)
+    f['db'].execute("""INSERT INTO saas_crm_native_deals
+        (id,tenant_id,title,pipeline_id,stage_id,contact_id,company_id,responsible_id,
+         access_responsible_id,dialog_phone)
+        VALUES(%s::uuid,%s::uuid,%s,%s,'new',%s::uuid,%s::uuid,%s,%s,%s)""",
+        (ident, f['tenant'], title, pipeline, contact, company, f['actor'], f['actor'], phone))
+    f['db'].commit()
+    return ident
+
+
+def _task(f, deal_id, contact, title):
+    ident = _id()
+    f['db'].execute("""INSERT INTO saas_crm_native_tasks
+        (id,tenant_id,deal_id,contact_id,text,responsible_id,created_by,access_responsible_id)
+        VALUES(%s::uuid,%s::uuid,%s::uuid,%s::uuid,%s,%s,%s,%s)""",
+        (ident, f['tenant'], deal_id, contact, title, f['actor'], f['actor'], f['actor']))
+    f['db'].commit()
+    return ident
+
+
+def _bind_company(f, route, company):
+    f['db'].execute("""INSERT INTO saas_beinsystems_operator_dialog_company_bindings
+        (tenant_id,channel_id,conversation_id,company_id,created_by,updated_by)
+        VALUES(%s::uuid,%s::uuid,%s,%s::uuid,%s,%s)""",
+        (f['tenant'], route['channel_id'], route['conversation_id'], company, f['actor'], f['actor']))
+    f['db'].commit()
+
+
+def test_postgres_group_number_then_later_deal_and_task_link_both_ways(crm_db):
+    f = crm_db
+    route = _dialog(f, '12025550123@g.us', 9001, kind='group')
+    saved = f['crm'].save_contact(f['profile'], {**route, 'phone': '+12025550123', 'name': 'Group customer'})
+    assert saved['created'] is True
+    assert f['db'].execute("SELECT conversation_id FROM saas_connect_conversations WHERE tenant_id=%s::uuid AND lead_id=9001", (f['tenant'],))[0]['conversation_id'] == route['conversation_id']
+    contact = saved['contact_id']
+    deal = _deal(f, 'Later deal', contact=contact)
+    task = _task(f, deal, contact, 'Later internal task')
+
+    result = f['crm'].read(f['profile'], route)
+    assert [row['id'] for row in result['deals']] == [deal], {k: result.get(k) for k in ('company','source_errors','deals','tasks')}
+    assert not result['source_errors'], result['source_errors']
+    assert [row['id'] for row in result['tasks']] == [task], {k: result.get(k) for k in ('company','source_errors','deals','tasks')}
+    assert result['contacts'][0]['id'] == contact
+
+    related = f['crm'].related_dialogs_for_deal(f['profile'], 'native', deal)
+    assert [(row['conversation_id'], row['relation']) for row in related] == [(route['conversation_id'], 'contact')]
+
+
+def test_postgres_exact_verified_phone_links_unbound_whatsapp_and_deal_both_ways(crm_db):
+    f = crm_db
+    number = "+12025550127"
+    route = _dialog(f, "12025550127@s.whatsapp.net", 9005,
+                    phone=number[1:], identity="12025550127@s.whatsapp.net")
+    deal = _deal(f, 'Exact-phone deal', phone=number)
+    task = _task(f, deal, None, 'Exact-phone task')
+
+    result = f['crm'].read(f['profile'], route)
+    assert result['company']['id'] == ''
+    assert [row['id'] for row in result['deals']] == [deal]
+    assert [row['id'] for row in result['tasks']] == [task]
+    related = f['crm'].related_dialogs_for_deal(f['profile'], 'native', deal)
+    assert [(row['conversation_id'], row['customer_phone'], row['relation'])
+            for row in related] == [(route['conversation_id'], number, 'contact')]
+
+
+def test_postgres_explicit_company_choice_persists_contact_company_link(crm_db):
+    f = crm_db
+    number = "+12025550128"
+    company = _company(f, 'Exact-phone company', number)
+    route = _dialog(f, '12025550128@g.us', 9006, kind='group')
+    choices = f['crm'].read(f['profile'], {**route, 'lookup_phone': number})
+    assert choices['company_candidates'] == [{'id': company, 'name': 'Exact-phone company'}]
+
+    saved = f['crm'].save_contact(f['profile'], {**route, 'phone': number,
+        'name': 'Chosen company contact', 'company_id': company})
+    linked = f['db'].execute("SELECT company_id::text AS company_id FROM saas_crm_native_contacts WHERE tenant_id=%s::uuid AND id=%s::uuid",
+        (f['tenant'], saved['contact_id']))[0]
+    assert linked['company_id'] == company
+    assert f['crm'].read(f['profile'], route)['company']['id'] == company
+    assert f['db'].execute("SELECT count(*) AS n FROM saas_beinsystems_operator_dialog_company_bindings WHERE tenant_id=%s::uuid AND channel_id=%s::uuid AND conversation_id=%s",
+        (f['tenant'], route['channel_id'], route['conversation_id']))[0]['n'] == 0
+
+
+def test_postgres_conflicting_company_numbers_require_explicit_choice(crm_db):
+    f = crm_db
+    number = '+12025550130'
+    one = _company(f, 'Conflicting company one', number)
+    two = _company(f, 'Conflicting company two', number)
+    route = _dialog(f, '12025550130@g.us', 9008, kind='group')
+    choices = f['crm'].read(f['profile'], {**route, 'lookup_phone': number})
+    assert choices['company_conflict'] is True
+    assert {row['id'] for row in choices['company_candidates']} == {one, two}
+
+    saved = f['crm'].save_contact(f['profile'], {**route, 'phone': number, 'name': 'Unassigned customer'})
+    result = f['crm'].read(f['profile'], route)
+    assert result['company_conflict'] is True
+    assert result['company']['id'] == ''
+    contact = f['db'].execute("SELECT company_id::text AS company_id FROM saas_crm_native_contacts WHERE tenant_id=%s::uuid AND id=%s::uuid",
+        (f['tenant'], saved['contact_id']))[0]
+    assert contact['company_id'] is None
+
+
+def test_postgres_company_binding_shows_other_exact_whatsapp_numbers(crm_db):
+    f = crm_db
+    company = _company(f, 'Two-number company')
+    one, two, three = '+12025550124', '+12025550125', '+12025550129'
+    first = _contact(f, 'Contact one', one, company)
+    second = _contact(f, 'Contact two', two, company)
+    route_one = _dialog(f, '12025550124@s.whatsapp.net', 9002, phone=one[1:], identity='12025550124@s.whatsapp.net')
+    route_two = _dialog(f, '12025550125@s.whatsapp.net', 9003, phone=two[1:], identity='12025550125@s.whatsapp.net')
+    route_three = _dialog(f, '12025550129@s.whatsapp.net', 9007, phone=three[1:], identity='12025550129@s.whatsapp.net')
+    _bind_company(f, route_one, company)
+    deal = _deal(f, 'Company deal', contact=first, company=company, phone=three)
+    _task(f, deal, first, 'Company task')
+
+    result = f['crm'].read(f['profile'], route_one)
+    assert not result['source_errors'], {k: result.get(k) for k in ('company','source_errors','dialogs')}
+    observed = {(row['conversation_id'], row['customer_phone']) for row in result['dialogs']}
+    assert observed == {(route_one['conversation_id'], one), (route_two['conversation_id'], two),
+                        (route_three['conversation_id'], three)}, result
+    assert {row['relation'] for row in result['dialogs']} == {'company'}
+    assert {row['id'] for row in result['deals']} == {deal}
+
+
+def test_postgres_exact_phone_conflict_and_restricted_record_permissions(crm_db, monkeypatch):
+    f = crm_db
+    route = _dialog(f, '12025550126@g.us', 9004, kind='group')
+    contact_one = _contact(f, 'Duplicate one', '+12025550126')
+    contact_two = _contact(f, 'Duplicate two', '+12025550126')
+    choices = f['crm'].read(f['profile'], {**route, 'lookup_phone': '+12025550126'})
+    assert choices['contact_conflict'] is True
+    assert {row['id'] for row in choices['matching_contacts']} == {contact_one, contact_two}
+
+    deal = _deal(f, 'Owner-only deal', contact=contact_one)
+    _task(f, deal, contact_one, 'Owner-only task')
+    f['db'].execute("""INSERT INTO saas_tenant_members
+        (tenant_id,telegram_id,role,display_name,permissions)
+        VALUES(%s::uuid,810012,'manager','Restricted employee','[\"dialogs\",\"deals\",\"tasks\"]'::jsonb)""", (f['tenant'],))
+    import json
+    scopes = {'810012': {'access_scopes': {'dialogs': {'view': 'all', 'update': 'none'},
+        'deals': {'view': 'self'}, 'tasks': {'view': 'self'}, 'customers': {'view': 'all'}}}}
+    f['db'].execute("""INSERT INTO saas_tenant_workflow_policies(tenant_id,policy_key,value)
+        VALUES(%s::uuid,'members',%s::jsonb)""", (f['tenant'], json.dumps(scopes)))
+    f['db'].execute("UPDATE saas_crm_native_deals SET access_responsible_id=%s WHERE id=%s::uuid", (f['actor'], deal))
+    f['db'].execute("UPDATE saas_crm_native_tasks SET access_responsible_id=%s WHERE deal_id=%s::uuid", (f['actor'], deal))
+    f['db'].commit()
+    monkeypatch.setenv('TENANT_SCOPED_ACCESS_ENABLED', 'true')
+    restricted = f['crm'].read({'tenant_id': f['tenant'], 'telegram_id': 810012}, route)
+    assert restricted['deals'] == []
+    assert restricted['tasks'] == []
+    assert restricted.get('source_errors', {}).get('Beintaskbot') is None
+    assert restricted['phone'] == ''  # No auto-phone association was saved for the group.

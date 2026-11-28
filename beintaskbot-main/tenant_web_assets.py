@@ -73,6 +73,7 @@ ASSETS = (
     ('/assets/tenant-dialog-new-chat.js', 'tenant-dialog-new-chat.js', 'no-store'),
     ('/assets/tenant-whatsapp-message-actions.js', 'tenant-whatsapp-message-actions.js', 'no-store'),
     ('/assets/tenant-dialog-company.js', 'tenant-dialog-company.js', 'no-store'),
+    ('/assets/tenant-dialogue-crm-panel.js', 'tenant-dialogue-crm-panel.js', 'no-store'),
     ('/assets/tenant-voice-recorder.js', 'tenant-voice-recorder.js', 'no-store'),
     ('/assets/tenant-microphone-lease.js', 'tenant-microphone-lease.js', 'no-store'),
     ('/assets/tenant-customer-voice-store.js', 'tenant-customer-voice-store.js', 'no-store'),

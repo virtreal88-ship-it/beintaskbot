@@ -181,6 +181,8 @@ def ai_agent_routes(context: TenantWebContext, prefix: str = '/api/platform/ai/'
         ('dialogs', operator_handler(member, origin, logger, 'dialogs'), ('GET',)),
         ('dialogs/updates', operator_handler(member, origin, logger, 'message_updates',message_updates=message_updates), ('GET',)),
         ('dialogs/for-deal', operator_handler(member, origin, logger, 'deal_dialogs'), ('GET',)),
+        ('dialogs/crm-relations', operator_handler(member, origin, logger, 'crm_relations'), ('GET',)),
+        ('dialogs/crm-contact', operator_handler(member, origin, logger, 'crm_contact'), ('POST',)),
         ('dialogs/deal-link', operator_handler(member, origin, logger, 'deal_dialog_link'), ('POST',)),
         ('dialogs/deal-history', operator_handler(member, origin, logger, 'deal_dialog_history'), ('GET',)),
         ('dialogs/deal-phone-candidates', operator_handler(member, origin, logger, 'deal_dialog_phone_candidates'), ('GET',)),

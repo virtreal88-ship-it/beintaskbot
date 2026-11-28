@@ -217,7 +217,7 @@ async function assertArchivedHeader(browser){
   assert.match(await panel.locator('[data-company-profile]').textContent(),/0\.00/);
   assert(!await card.isVisible());
   const companyHeader=panel.locator('.operator-client-panel-header');
-  assert.deepEqual(await companyHeader.getByRole('tab').allTextContents(),['Main','Tasks','Modules','Payments']);
+  assert.deepEqual(await companyHeader.getByRole('tab').allTextContents(),['Main','Tasks','Modules','Payments','CRM']);
   const panelClose=panel.locator('#operatorCompanyPanelClose');
   assert.equal(await panelClose.isVisible(),width<=900,'only mobile has a visible in-panel close');
   assert.equal(await panel.getAttribute('aria-label'),'Company details');
@@ -229,7 +229,7 @@ async function assertArchivedHeader(browser){
     return {height:h.height,tabHeight:tabs.height,contained:tabs.top>=h.top&&tabs.bottom<=h.bottom&&tabs.right<=h.right,
       paddingStart:style.paddingBlockStart,paddingEnd:style.paddingBlockEnd};
   });
-  assert(compactHeader.contained&&compactHeader.height<=(width<=900?56:60),'four tabs fit the chat-aligned header: '+JSON.stringify(compactHeader));
+  assert(compactHeader.contained&&compactHeader.height<=(width<=900?56:60),'five tabs fit the chat-aligned header: '+JSON.stringify(compactHeader));
   assert.deepEqual([compactHeader.paddingStart,compactHeader.paddingEnd],['0px','0px'],'tabs fill the aligned header without extra vertical padding');
   for(const tab of await companyHeader.getByRole('tab').all()){
     assert.deepEqual(await tab.evaluate(corners),['0px','0px','0px','0px'],'tab edges and the active underline are square');
