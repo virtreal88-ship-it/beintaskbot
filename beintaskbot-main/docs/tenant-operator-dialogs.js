@@ -2524,11 +2524,6 @@
     slot.replaceChildren();slot.hidden=!sources.length||(sources.length<2&&currentAvailable);
     if(work?.role||work?.can_join){
       slot.hidden=false;
-      if(work.number){
-        const number=document.createElement('span');number.className='sub';
-        number.textContent=[work.role?groupWorkText(work.role):null,groupWorkText('number'),work.number].filter(Boolean).join(' · ');
-        number.dataset.groupSendingNumber='true';slot.append(number);
-      }
       const actions=work.can_join?['join_group']:[];
       if(work.can_leave)actions.push('leave_group');
       if(work.role==='leader'&&work.colleagues?.length)actions.push('transfer_group');
@@ -2538,7 +2533,10 @@
         button.onclick=()=>action==='transfer_group'?openGroupWorkModal(currentDialog):void lifecycleAction(currentDialog,action,button);
         slot.append(button);
       }
-      if(work.role&&!alternatives.length||sources.length<2&&currentAvailable)return;
+      if((work.role&&!alternatives.length)||(sources.length<2&&currentAvailable)){
+        slot.hidden=!slot.childElementCount;
+        return;
+      }
     }
     if(work&&!work.role&&!currentAvailable&&sources.length===1){
       const original=currentDialog, source=sources[0];

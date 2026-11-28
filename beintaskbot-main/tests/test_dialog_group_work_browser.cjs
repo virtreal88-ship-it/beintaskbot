@@ -124,10 +124,10 @@ async function verify(page) {
   await page.locator('#operatorComposerSourceSelect').selectOption('1');
   await page.waitForFunction(()=>window.tenantOperator.currentDialog?.channel_id==='c');
   await join.click();
-  await page.locator('[data-group-sending-number]').filter({hasText:'+994500000113'}).waitFor();
   await page.waitForFunction(()=>document.querySelector('#chatText')?.disabled===false);
   assert.match(await page.locator('#chatRows').innerText(),/Operator A · \+994500000111/);
   assert.equal(await page.locator('#operatorComposerSourceSelect').count(),0);
+  assert.equal(await page.locator('[data-group-sending-number]').count(),0);
   const leave=page.locator('[data-operator-lifecycle="leave_group"]');
   assert.equal(await leave.innerText(),'Завершить своё участие');
   await leave.click();
@@ -289,7 +289,8 @@ async function verifyAdminReplySources(page){
   await picker.selectOption({label:'Fixture b · +994500000112'});
   await page.waitForFunction(()=>window.tenantOperator.currentDialog?.channel_id==='b'&&document.querySelector('#chatText')?.disabled===false);
   assert.match(await picker.locator('option:checked').textContent(),/\+994500000112/);
-  assert.match(await page.locator('[data-group-sending-number]').innerText(),/\+994500000112/);
+  assert.equal(await page.locator('[data-group-sending-number]').count(),0);
+  assert.match(await picker.locator('..').textContent(),/Ответить через/);
   const command=await page.evaluate(()=>window.groupRequests.at(-1));
   assert.equal(command.action,'switch_group_source');
   assert.equal(command.channel_id,'b');
