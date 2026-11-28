@@ -9,7 +9,7 @@ const html = fs.readFileSync(path.join(docs, 'tenant-app.html'), 'utf8').replace
 async function setup(page, {emptySecondRoute=false, archiveFirstRoute=false, sharedFirstRoute=false, adminReplySources=false}={}) {
   await page.route('**/*', route => route.request().isNavigationRequest() ?
     route.fulfill({contentType:'text/html',body:html}) : route.abort());
-  await page.goto('https://example.test/app?view=dialogs');
+  await page.goto('https://example.test/app?view=dialogs&site_lang=ru');
   await page.evaluate(({emptySecondRoute, archiveFirstRoute, sharedFirstRoute, adminReplySources}) => {
     document.querySelectorAll('.view').forEach(node => node.classList.toggle('active',node.id==='view-dialogs'));
     window.tenantProfileSnapshot={
@@ -129,7 +129,7 @@ async function verify(page) {
   assert.match(await page.locator('#chatRows').innerText(),/Operator A · \+994500000111/);
   assert.equal(await page.locator('#operatorComposerSourceSelect').count(),0);
   const leave=page.locator('[data-operator-lifecycle="leave_group"]');
-  assert.match(await leave.innerText(),/^(Complete|Завершить|Tamamla)$/);
+  assert.equal(await leave.innerText(),'Завершить своё участие');
   await leave.click();
   await join.waitFor();
   assert.match(await join.innerText(),/^(Return to dialogue|Вернуться в диалог|Dialoqa qayıt)$/);
@@ -152,8 +152,18 @@ async function verify(page) {
   assert(sent.every(cmd=>cmd.channel_id==='c'&&cmd.lead_id===43&&cmd.expected_group_episode_id===sent[0].expected_group_episode_id));
   assert.equal(sent.at(-1).target_employee_id,33);
   await page.evaluate(()=>window.otherOperatorLeft());
-  await page.locator('[data-operator-lifecycle="close"]').waitFor({timeout:8000});
+  const close=page.locator('[data-operator-lifecycle="close"]');
+  await close.waitFor({timeout:8000});
+  const closeLabel=await close.locator('.operator-lifecycle-label').innerText();
+  assert.equal(closeLabel,'Завершить общий диалог');
+  assert(await close.locator('.operator-lifecycle-label').isVisible());
+  assert.equal(await close.getAttribute('aria-label'),closeLabel);
+  assert.equal(await close.getAttribute('title'),closeLabel);
+  const closeBounds=await close.boundingBox();
+  assert(closeBounds.x>=0&&closeBounds.x+closeBounds.width<=page.viewportSize().width+1);
   assert.equal(await leave.count(),0);
+  await close.click();
+  await page.waitForFunction(()=>window.groupRequests.at(-1)?.action==='close');
 }
 
 async function verifyJoinFromArchive(page) {
