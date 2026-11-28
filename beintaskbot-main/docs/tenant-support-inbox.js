@@ -355,8 +355,12 @@
       if(detailData.refreshDeveloper)detailData.refreshDeveloper(true);
       else void loadDeveloperPanel(detailData);
     }
-    if(name==='history'&&previous&&previous!=='history'&&detailData.ticket.status!=='resolved')
-      void loadDialogueHistory(false,true);
+    if(name==='history'){
+      // The first page already arrived with the card. Revisit a live history to refresh it.
+      if(detailData.historyVisited&&previous!=='history'&&detailData.ticket.status!=='resolved')
+        void loadDialogueHistory(false,true);
+      detailData.historyVisited=true;
+    }
   }
   function installCaseTabs(ticket){
     const host=$('supportCaseBody'),tabs=document.createElement('div');tabs.className='support-case-tabs';tabs.setAttribute('role','tablist');tabs.setAttribute('aria-label',tabText('tabs'));
