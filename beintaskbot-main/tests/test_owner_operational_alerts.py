@@ -53,7 +53,7 @@ class SignalTests(unittest.TestCase):
         select = [stmt for stmt in cur.statements if ' LIMIT ' in stmt[0]]
         self.assertEqual([stmt[1] for stmt in select],[('tenant',21),('tenant',17)])
         self.assertTrue(all('count(*)' in stmt[0] and 'tenant_id=%s::uuid' in stmt[0] for stmt in select))
-        for item in alerts.SIGNS:
+        for item in (signal for signal in alerts.SIGNS if signal != 'dialog_list'):
             rendered = alerts._message(item, {'kind':'down','count':21,'recipient_id':123456789})
             self.assertIn('20+',rendered)
             self.assertNotIn('123456789',rendered)
@@ -162,6 +162,193 @@ class PostgresSamples(unittest.TestCase):
                 self.assertEqual(up['kind'],'up')
                 self.assertEqual(up['incident'],down['incident'])
                 self.assertIsNone(alerts._step(tenant,'send',300))
+
+
+
+class DialogListSignalTests(unittest.TestCase):
+    def test_only_unexpected_server_errors_qualify(self):
+        from tenant_linear_policy import TenantLinearError
+        for error in (TenantLinearError('denied',403), TenantLinearError('missing',404),
+                      TenantLinearError('conflict',409), SimpleNamespace(status=404),
+                      TimeoutError('cancelled'), ConnectionResetError('client disconnected')):
+            with self.subTest(error=type(error).__name__):
+                self.assertFalse(alerts.dialog_list_failure(error))
+        self.assertTrue(alerts.dialog_list_failure(RuntimeError('private payload')))
+        self.assertTrue(alerts.dialog_list_failure(SimpleNamespace(status=503)))
+        from tenant_operator_list_access import ListAccessRevalidationError
+        self.assertTrue(alerts.dialog_list_failure(ListAccessRevalidationError()))
+        self.assertFalse(alerts.dialog_list_failure(TenantLinearError('ordinary missing',404)))
+
+    def test_two_failed_reads_dedupe_and_two_empty_successes_recover(self):
+        state, item = alerts.dialog_list_transition({}, True, 0, 123, lambda:'incident')
+        self.assertIsNone(item)
+        state, item = alerts.dialog_list_transition(state, True, 60, 123, lambda:'incident')
+        self.assertEqual(item['kind'], 'down')
+        self.assertEqual(item['recipient_id'], 123)
+        self.assertEqual(state['incident'], 'incident')
+        state, item = alerts.dialog_list_transition(state, True, 120, 123)
+        self.assertIsNone(item)
+        state['acknowledged'] = True
+        state, item = alerts.dialog_list_transition(state, False, 180, 123)
+        self.assertIsNone(item)
+        state, item = alerts.dialog_list_transition(state, False, 240, 123)
+        self.assertEqual(item['kind'], 'up')
+        self.assertEqual(item['incident'], 'incident')
+        state, item = alerts.dialog_list_transition(state, False, 300, 123)
+        self.assertIsNone(item)
+
+    def test_short_fault_and_long_sampling_gap_do_not_alert(self):
+        state, item = alerts.dialog_list_transition({}, True, 0, 123)
+        state, item = alerts.dialog_list_transition(state, False, 20, 123)
+        self.assertIsNone(item)
+        state, item = alerts.dialog_list_transition({}, True, 0, 123)
+        state, item = alerts.dialog_list_transition(state, True, 181, 123)
+        self.assertIsNone(item)
+
+    def test_unacknowledged_failure_clears_without_recovery_notice(self):
+        state, _ = alerts.dialog_list_transition({}, True, 0, 123)
+        state, down = alerts.dialog_list_transition(state, True, 60, 123, lambda:'incident')
+        state, _ = alerts.dialog_list_transition(state, False, 120, 123)
+        state, up = alerts.dialog_list_transition(state, False, 180, 123)
+        self.assertIsNone(up)
+        self.assertNotIn('incident', state)
+        self.assertNotIn('pending', state)
+
+    def test_tenant_mismatch_never_touches_checkpoint(self):
+        import sys
+        with patch.dict(sys.modules, {
+            'tenant_beinsystems_operator_access': SimpleNamespace(configured_workspace_id=lambda:'tenant-a')
+        }), patch.object(alerts,'_db') as db:
+            alerts.observe_dialog_list('tenant-b', failed=True, now=60)
+            db.assert_not_called()
+
+    def test_selector_is_exact_and_read_only(self):
+        self.assertTrue(alerts.is_dialog_list_request('dialogs','GET',{}))
+        self.assertFalse(alerts.is_dialog_list_request('history','GET',{}))
+        self.assertFalse(alerts.is_dialog_list_request('dialogs','POST',{}))
+        self.assertFalse(alerts.is_dialog_list_request('dialogs','GET',{'colleague_options':'1'}))
+
+    def test_checkpoint_scopes_every_read_and_write_to_configured_tenant(self):
+        from contextlib import nullcontext
+        import sys
+        statements = []
+        class Cursor:
+            def __enter__(self): return self
+            def __exit__(self, *args): return False
+            def execute(self, sql, params=()):
+                statements.append((sql, params))
+            def fetchone(self):
+                return {'value': {}}
+        class Connection:
+            def cursor(self): return Cursor()
+        with patch.dict(sys.modules, {
+            'tenant_beinsystems_operator_access': SimpleNamespace(configured_workspace_id=lambda:'tenant-a'),
+            'tenant_connect_health': SimpleNamespace(_owner=lambda cur, tenant: 123),
+        }), patch.object(alerts, '_db', return_value=nullcontext(Connection())):
+            alerts.observe_dialog_list('tenant-a', failed=True, now=60)
+        scoped = [params for sql, params in statements if 'tenant_id=%s::uuid' in sql]
+        self.assertTrue(scoped)
+        self.assertTrue(all('tenant-a' in params for params in scoped))
+
+    def test_notice_contains_only_function_scope_time_and_link(self):
+        message = alerts._message('dialog_list', {'kind':'down'})
+        self.assertIn('Диалоги', message)
+        self.assertRegex(message, r'Время Баку: \d{4}-\d{2}-\d{2} \d{2}:\d{2}')
+        self.assertIn('https://crm.pro.az/app', message)
+        self.assertNotIn('private payload', message)
+        self.assertNotIn('123', message)
+
+
+class DialogListHandlerTests(unittest.IsolatedAsyncioTestCase):
+    async def test_authorized_list_recheck_failure_reaches_checkpoint_and_telegram_notice(self):
+        import tenant_operator_api as api
+        from tenant_operator_list_access import ListAccessRevalidationError
+        samples=iter([0,60])
+        state={}
+        def checkpoint(tenant, failed):
+            self.assertEqual(tenant,'tenant-a')
+            nonlocal state
+            state, _ = alerts.dialog_list_transition(state, failed, next(samples), 123, lambda:'synthetic-incident')
+        observer=api.DialogListObserver(capacity=2, record=checkpoint)
+        from aiohttp import web
+        from aiohttp.test_utils import TestClient, TestServer
+        profile={'tenant_id':'tenant-a','telegram_id':123,'role':'operator','active':True}
+        class Timing:
+            def __init__(self,*args): pass
+            async def authenticate(self, member, request): return profile
+            async def run(self, func, *args): return func(*args)
+            def finish(self): pass
+        class Pool:
+            async def run(self, func, *args):
+                result=func(*args)
+                return await result if hasattr(result,'__await__') else result
+        app=web.Application()
+        app.router.add_get('/api/platform/operator/dialogs',
+            api.handler(lambda request: profile,'https://crm.test',__import__('logging').getLogger(__name__),'dialogs'))
+        notices=[]
+        async def transport_attempt(item, destination, bot, *, text, parts):
+            notices.append(text(item))
+            return SimpleNamespace(status='delivered',message_id=7)
+        with patch.object(api,'ReadTiming',Timing), patch.object(api,'session_io',Pool()), \
+             patch.object(api,'listing',side_effect=ListAccessRevalidationError()), \
+             patch.object(api,'_dialog_list_observer',observer), \
+             patch.object(alerts,'_claim_dialog_list',side_effect=lambda tenant: state.pop('pending',None)), \
+             patch.object(alerts,'_still_owner',return_value=True), \
+             patch.object(alerts,'_step',return_value=None), patch.object(alerts,'_confirm') as confirm, \
+             patch.object(alerts,'attempt',side_effect=transport_attempt):
+            async with TestClient(TestServer(app)) as client:
+                for _ in range(2):
+                    response=await asyncio.wait_for(client.get('/api/platform/operator/dialogs'),timeout=0.5)
+                    self.assertEqual(response.status,404)
+                await asyncio.wait_for(asyncio.to_thread(observer._queue.join),timeout=1)
+                self.assertEqual(state.get('incident'),'synthetic-incident')
+                self.assertEqual(state.get('pending',{}).get('kind'),'down')
+                import sys
+                with patch.dict(sys.modules,{'tenant_beinsystems_operator_access':SimpleNamespace(configured_workspace_id=lambda:'tenant-a')}):
+                    await alerts.deliver(SimpleNamespace(),logging.getLogger(__name__))
+        self.assertEqual(len(notices),1)
+        self.assertIn('список «Диалоги»',notices[0])
+        self.assertIn('Время Баку:',notices[0])
+        confirm.assert_called_once()
+
+    async def test_blocked_checkpoint_writer_never_blocks_handler_or_grows_queue(self):
+        import threading
+        import tenant_operator_api as api
+        from tenant_operator_list_access import ListAccessRevalidationError
+        from aiohttp import web
+        from aiohttp.test_utils import TestClient, TestServer
+        started, release = threading.Event(), threading.Event()
+        def blocked_record(tenant, failed):
+            started.set()
+            release.wait(2)
+        observer=api.DialogListObserver(capacity=1,record=blocked_record)
+        profile={'tenant_id':'tenant-a','telegram_id':123,'role':'operator','active':True}
+        class Timing:
+            def __init__(self,*args): pass
+            async def authenticate(self, member, request): return profile
+            async def run(self, func, *args): return func(*args)
+            def finish(self): pass
+        class Pool:
+            async def run(self, func, *args):
+                result=func(*args)
+                return await result if hasattr(result,'__await__') else result
+        app=web.Application()
+        app.router.add_get('/api/platform/operator/dialogs',
+            api.handler(lambda request: profile,'https://crm.test',__import__('logging').getLogger(__name__),'dialogs'))
+        try:
+            with patch.object(api,'ReadTiming',Timing), patch.object(api,'session_io',Pool()), \
+                 patch.object(api,'listing',side_effect=ListAccessRevalidationError()), \
+                 patch.object(api,'_dialog_list_observer',observer):
+                async with TestClient(TestServer(app)) as client:
+                    response=await asyncio.wait_for(client.get('/api/platform/operator/dialogs'),timeout=0.5)
+                    self.assertEqual(response.status,404)
+                    self.assertTrue(await asyncio.to_thread(started.wait,1))
+                    for _ in range(3):
+                        response=await asyncio.wait_for(client.get('/api/platform/operator/dialogs'),timeout=0.5)
+                        self.assertEqual(response.status,404)
+                    self.assertLessEqual(observer._queue.qsize(),1)
+        finally:
+            release.set()
 
 
 if __name__ == '__main__':

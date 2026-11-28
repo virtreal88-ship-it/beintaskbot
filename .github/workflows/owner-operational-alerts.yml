@@ -5,6 +5,9 @@ on:
       - '.github/workflows/owner-operational-alerts.yml'
       - 'beintaskbot-main/bot.py'
       - 'beintaskbot-main/tenant_owner_operational_alerts.py'
+      - 'beintaskbot-main/tenant_operator_api.py'
+      - 'beintaskbot-main/tenant_operator_list_access.py'
+      - 'beintaskbot-main/tenant_platform_schema_operations.py'
       - 'beintaskbot-main/tests/test_owner_operational_alerts.py'
 permissions:
   contents: read
@@ -33,5 +36,5 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           persist-credentials: false
-      - run: python3 -m pip install 'psycopg[binary]==3.2.10'
+      - run: python3 -m pip install 'psycopg[binary]==3.2.10' 'aiohttp>=3.9,<4'
       - run: python3 -m unittest discover -s tests -p test_owner_operational_alerts.py

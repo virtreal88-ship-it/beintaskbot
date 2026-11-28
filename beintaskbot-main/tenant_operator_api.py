@@ -1,5 +1,7 @@
 """Tenant-isolated operator dialog projection and local display-name overrides."""
 import asyncio
+import queue
+import threading
 import json
 from functools import partial
 from uuid import UUID
@@ -59,10 +61,47 @@ class GroupWorkUpdates:
                 changed.set()
 
 
+class DialogListObserver:
+    """Bounded background writer; CRM responses never wait on alert storage."""
+    def __init__(self, capacity=64, record=None):
+        self._queue = queue.Queue(maxsize=capacity)
+        self._record = record
+        self._thread = None
+        self._lock = threading.Lock()
+
+    def submit(self, tenant, failed, logger):
+        with self._lock:
+            if self._thread is None or not self._thread.is_alive():
+                self._thread = threading.Thread(target=self._run, daemon=True)
+                self._thread.start()
+        try:
+            self._queue.put_nowait((str(tenant), bool(failed), logger))
+        except queue.Full:
+            logger.warning('CRM dialog list alert checkpoint queue full')
+
+    def _run(self):
+        while True:
+            tenant, failed, logger = self._queue.get()
+            try:
+                if self._record is not None:
+                    self._record(tenant, failed)
+                else:
+                    from tenant_owner_operational_alerts import observe_dialog_list
+                    observe_dialog_list(tenant, failed=failed)
+            except Exception:
+                logger.warning('CRM dialog list alert checkpoint unavailable')
+            finally:
+                self._queue.task_done()
+
+
+_dialog_list_observer = DialogListObserver()
+
+
 def handler(member_from_request,origin,logger,resource, *, group_work_updates=None,message_updates=None):
     async def handle(request):
         headers={'Cache-Control':'no-store'}
         scope_verified=False
+        dialog_list_attempt=False
         revision_read=resource=='history' and request.query.get('group_work_revision')=='1'
         timing=ReadTiming(1 if resource=='dialogs' else 2,logger) if request.method=='GET' and resource in {'dialogs','history'} and not revision_read else None
         try:
@@ -177,6 +216,8 @@ def handler(member_from_request,origin,logger,resource, *, group_work_updates=No
                     elif query.get('message_revision')=='1':
                         options['include_message_revision']=True
                     read=partial(listing,**options) if options else listing
+                    from tenant_owner_operational_alerts import is_dialog_list_request
+                    dialog_list_attempt = is_dialog_list_request(resource, request.method, query)
                     result=await timing.run(read,profile,query.get('search',''),query.get('channel',''),query.get('agent',''),query.get('state',''),query.get('offset',0))
                 elif revision_read:
                     _expected(query,profile)
@@ -292,16 +333,35 @@ def handler(member_from_request,origin,logger,resource, *, group_work_updates=No
                 result=await asyncio.to_thread(presence_set_status if resource=='presence' else dialog_view_preferences if resource=='view_preferences' else company_panel_preferences if resource=='company_panel_preferences' else dialog_lifecycle if resource=='dialogs_lifecycle' else dialog_sources if resource=='sources' else mark_read if resource=='dialogs_read' else mark_all_read if resource=='dialogs_read_all' else run_copilot if resource=='copilot' else assignment_bulk_apply if resource=='agent_assignment_bulk' else grant_continuation if resource=='legacy_continuation' else recover_legacy if resource=='legacy_recovery' else register_employee if resource=='group_staff' else configure_group if resource=='group_coordination' else assign_agent if resource=='agent_assignment' else save_display_name,profile,payload)
                 if group_work_updates and resource=='dialogs_lifecycle' and result.get('group_changed'):
                     group_work_updates.publish(profile,payload.get('conversation_id'))
-            return web.json_response({'success':True,'result':result},headers=headers)
+            response=web.json_response({'success':True,'result':result},headers=headers)
+            if dialog_list_attempt:
+                _dialog_list_observer.submit(profile['tenant_id'], False, logger)
+            return response
         except CapacityUnavailable:
+            if dialog_list_attempt:
+                _dialog_list_observer.submit(profile['tenant_id'], True, logger)
             return web.json_response({'success':False,'error':'Диалоги временно недоступны.'}, status=503, headers=headers)
         except TenantLinearError as error:
+            if dialog_list_attempt:
+                try:
+                    from tenant_owner_operational_alerts import dialog_list_failure
+                    if dialog_list_failure(error):
+                        _dialog_list_observer.submit(profile['tenant_id'], True, logger)
+                except Exception:
+                    logger.warning('CRM dialog list alert checkpoint unavailable')
             return web.json_response({'success':False,'error':str(error),
                 **({'keep_request':error.keep_request} if resource=='copilot' and type(getattr(error,'keep_request',None)) is bool else {}),
                 **({'scope_verified':True} if scope_verified and error.status==409 else {})},status=error.status,headers=headers)
         except (TypeError,ValueError,KeyError):
             return web.json_response({'success':False,'error':'Некорректный запрос.'},status=400,headers=headers)
-        except Exception:
+        except Exception as error:
+            if dialog_list_attempt:
+                try:
+                    from tenant_owner_operational_alerts import dialog_list_failure
+                    if dialog_list_failure(error):
+                        await _record_dialog_list(profile['tenant_id'], True, logger)
+                except Exception:
+                    logger.warning('CRM dialog list alert checkpoint unavailable')
             logger.exception('Operator dialog read failed')
             return web.json_response({'success':False,'error':'Диалоги временно недоступны.'},status=503,headers=headers)
         finally:

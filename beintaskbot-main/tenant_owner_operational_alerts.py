@@ -1,6 +1,7 @@
 """Owner-only, incident-deduplicated alerts from existing CRM queues and receipts."""
 import asyncio
 from datetime import datetime, timezone
+from zoneinfo import ZoneInfo
 import json
 from uuid import uuid4
 
@@ -29,6 +30,7 @@ SIGNS = {
           updated_at >= now()-interval '30 minutes'"""),
         ("saas_crm_relation_outbox", """state IN ('conflict','unknown') AND
           updated_at >= now()-interval '30 minutes'"""))),
+    'dialog_list': ('Проверить список CRM «Диалоги»', ()),
 }
 # Delivery states are evidence of CRM uncertainty, not evidence of customer
 # non-delivery. Aged-out samples are not presented as repaired records.
@@ -59,6 +61,97 @@ def transition(state, count, now, owner, incident_factory=uuid4):
         if acknowledged and recipient == owner:
             return current, dict(incident=incident, recipient_id=owner, kind='up', send=True)
     return current, None
+
+
+def dialog_list_failure(error):
+    """Only unexpected server failures from the exact CRM list read qualify."""
+    if isinstance(error, (asyncio.CancelledError, TimeoutError, OSError, ConnectionError)):
+        return False
+    try:
+        from tenant_operator_list_access import ListAccessRevalidationError
+        if isinstance(error, ListAccessRevalidationError):
+            return True
+    except Exception:
+        pass
+    status = getattr(error, 'status', getattr(error, 'status_code', None))
+    if type(status) is int and 400 <= status < 500:
+        return False
+    try:
+        from tenant_linear_policy import TenantLinearError
+        if isinstance(error, TenantLinearError) and error.status < 500:
+            return False
+    except Exception:
+        pass
+    return True
+
+
+def is_dialog_list_request(resource, method, query):
+    return resource == 'dialogs' and method == 'GET' and query.get('colleague_options') != '1'
+
+
+def dialog_list_transition(state, failed, now, owner, incident_factory=uuid4):
+    """Use actual list outcomes as samples; two failures/successes must span 55s."""
+    if type(failed) is not bool:
+        return dict(state or {}), None
+    current, item = transition(state, MIN_COUNT if failed else 0, now, owner, incident_factory)
+    if item:
+        current['pending'] = dict(item)
+    elif not failed and not current.get('incident'):
+        pending = current.get('pending')
+        if isinstance(pending, dict) and pending.get('kind') == 'down':
+            current.pop('pending', None)
+    return current, item
+
+
+def observe_dialog_list(tenant, *, failed, now=None):
+    """Record only the configured tenant's authorized CRM list outcome."""
+    from tenant_beinsystems_operator_access import configured_workspace_id
+    tenant = str(tenant or '')
+    configured = str(configured_workspace_id() or '')
+    if not tenant or tenant != configured or type(failed) is not bool:
+        return
+    from tenant_connect_health import _owner
+    now = int(datetime.now(timezone.utc).timestamp()) if now is None else int(now)
+    with _db() as conn, conn.cursor() as cur:
+        owner = _owner(cur, tenant)
+        if owner is None:
+            return
+        cur.execute("""INSERT INTO saas_owner_operational_alert_checkpoints(tenant_id,signal)
+          VALUES(%s::uuid,'dialog_list') ON CONFLICT DO NOTHING""", (tenant,))
+        cur.execute("""SELECT value FROM saas_owner_operational_alert_checkpoints
+          WHERE tenant_id=%s::uuid AND signal='dialog_list' FOR UPDATE""", (tenant,))
+        row = cur.fetchone()
+        if row is None:
+            return
+        state = row['value']
+        result, _ = dialog_list_transition(state, failed, now, owner)
+        if result != state:
+            cur.execute("""UPDATE saas_owner_operational_alert_checkpoints SET value=%s::jsonb,updated_at=now()
+              WHERE tenant_id=%s::uuid AND signal='dialog_list'""", (json.dumps(result),tenant))
+
+
+def _claim_dialog_list(tenant):
+    from tenant_connect_health import _owner
+    with _db() as conn, conn.cursor() as cur:
+        owner = _owner(cur, tenant)
+        if owner is None:
+            return None
+        cur.execute("""SELECT value FROM saas_owner_operational_alert_checkpoints
+          WHERE tenant_id=%s::uuid AND signal='dialog_list' FOR UPDATE""", (tenant,))
+        row = cur.fetchone()
+        if row is None:
+            return None
+        state = dict(row['value'] or {})
+        item = state.pop('pending', None)
+        if item is None:
+            return None
+        if not isinstance(item, dict) or item.get('recipient_id') != owner:
+            cur.execute("""UPDATE saas_owner_operational_alert_checkpoints SET value=%s::jsonb,updated_at=now()
+              WHERE tenant_id=%s::uuid AND signal='dialog_list'""", (json.dumps(state),tenant))
+            return None
+        cur.execute("""UPDATE saas_owner_operational_alert_checkpoints SET value=%s::jsonb,updated_at=now()
+          WHERE tenant_id=%s::uuid AND signal='dialog_list'""", (json.dumps(state),tenant))
+        return item
 
 
 def _db():
@@ -126,6 +219,11 @@ def _still_owner(tenant, item):
 
 def _message(signal, item):
     label = SIGNS[signal][0]
+    if signal == 'dialog_list':
+        at = datetime.now(ZoneInfo('Asia/Baku')).strftime('%Y-%m-%d %H:%M')
+        detail = ('снова успешно загружается' if item['kind'] == 'up'
+                  else 'устойчивые ошибки при чтении')
+        return f"CRM: список «Диалоги» {detail}. Время Баку: {at}. https://crm.pro.az/app"
     if item['kind'] == 'up':
         return f"CRM: порог по сигналу «{label}» больше не превышен. Это не подтверждает доставку или обработку отдельных записей."
     count = f"{CAP}+" if item['count'] > CAP else str(item['count'])
@@ -144,7 +242,7 @@ async def deliver(bot, logger):
         return
     for signal in SIGNS:
         try:
-            item = await asyncio.to_thread(_step, tenant, signal, int(datetime.now(timezone.utc).timestamp()))
+            item = await asyncio.to_thread(_claim_dialog_list, tenant) if signal == 'dialog_list' else await asyncio.to_thread(_step, tenant, signal, int(datetime.now(timezone.utc).timestamp()))
             if not item or not await asyncio.to_thread(_still_owner, tenant, item):
                 continue
             result = await asyncio.wait_for(
