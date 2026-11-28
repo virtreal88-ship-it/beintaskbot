@@ -4,6 +4,9 @@ on:
     paths:
       - '.github/workflows/crm-fault-isolation.yml'
       - 'beintaskbot-main/worker_crm_*.py'
+      - 'beintaskbot-main/tests/test_platform_auth_availability.py'
+      - 'beintaskbot-main/tenant_auth_api.py'
+      - 'beintaskbot-main/worker_platform_auth_alerts.py'
       - 'beintaskbot-main/tenant_connect_avatars.py'
       - 'beintaskbot-main/tenant_deal_dialogs.py'
       - 'beintaskbot-main/tenant_dialog_crm_relations.py'
