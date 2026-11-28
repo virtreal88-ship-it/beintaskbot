@@ -133,7 +133,10 @@ def read_revision(profile, channel, conversation, lead_id):
         with _connect() as conn, conn.cursor() as cur:
             cur.execute("SET LOCAL lock_timeout = '250ms'")
             tenant,_,policy=access(cur,profile,'dialogs')
-            assert_route(cur,tenant,policy,'connect',conversation,channel,int(lead_id))
+            # Match the history read grant when the shared route closes under
+            # another operator. The same exact source and lead are still required.
+            assert_route(cur,tenant,policy,'connect',conversation,channel,int(lead_id),
+                         allow_closed_archive=True)
             from tenant_whatsapp_native_rollout import modes
             group = (snapshot(cur,tenant,conversation,**source_selection(modes(cur,tenant,conversation=conversation)))
                      if enabled(cur,tenant) else None)
