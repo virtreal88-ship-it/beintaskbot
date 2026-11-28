@@ -31,9 +31,22 @@ def current_binding(cur, tenant, *, lock=True):
         cur.execute('SELECT id FROM saas_tenants WHERE id=%s::uuid FOR UPDATE', (tenant,))
         if not cur.fetchone():
             return None
+    return _select_binding(cur, tenant, lock_rows=lock)
+
+
+def lock_read_binding(cur, tenant):
+    """Protect existing integration rows without blocking tenant session inserts.
+
+    A read must recheck the selected binding before returning results because a
+    previously missing, higher priority integration row can still be inserted.
+    """
+    return _select_binding(cur, tenant, lock_rows=True)
+
+
+def _select_binding(cur, tenant, *, lock_rows):
     cur.execute('''SELECT provider,status,account_domain,connected_at FROM saas_tenant_integrations
       WHERE tenant_id=%s::uuid AND provider IN ('kommo','kommo_manual')
-      ORDER BY provider''' + (' FOR SHARE' if lock else ''), (tenant,))
+      ORDER BY provider''' + (' FOR SHARE' if lock_rows else ''), (tenant,))
     rows = {row['provider']: row for row in cur.fetchall()}
     selected = next((rows[p] for p in ('kommo', 'kommo_manual')
                      if rows.get(p, {}).get('status') == 'connected'), None)

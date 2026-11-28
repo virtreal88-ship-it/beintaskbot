@@ -164,27 +164,32 @@ def public_deal(row, profile):
 
 
 def get_deal(tenant_id, deal_id, *, actor_id=None):
-    ident = _uuid(deal_id, 'deal id')
     with _connect() as conn:
         _ensure_schema(conn)
         with conn.cursor() as cur:
-            profile = current_access(cur, tenant_id, actor_id, 'deals', 'view')
-            where, params = scoped_sql(profile, 'deals', 'view', 'd')
-            columns, action_params = action_columns(profile, 'deals', 'd')
-            # The allowed deal contains its related client information, even
-            # when the separate contact/company directory is closed.
-            cur.execute(f"""SELECT d.id,d.title,d.pipeline_id,d.stage_id,d.contact_id,c.display_name AS contact_name,
-                d.dialog_phone,c.phone AS contact_phone,c.email AS contact_email,
-                d.company_id,co.name AS company_name,co.phone AS company_phone,co.email AS company_email,
-                d.responsible_id,m.display_name AS responsible_name,
-                d.channel_id,d.conversation_id,d.description,d.created_at,d.updated_at {columns}
-                FROM saas_crm_native_deals d LEFT JOIN saas_crm_native_contacts c
-                  ON c.tenant_id=d.tenant_id AND c.id=d.contact_id
-                LEFT JOIN saas_crm_native_companies co ON co.tenant_id=d.tenant_id AND co.id=d.company_id
-                LEFT JOIN saas_tenant_members m ON m.tenant_id=d.tenant_id AND m.telegram_id=d.responsible_id
-                WHERE d.tenant_id=%s::uuid AND d.id=%s::uuid AND d.archived_at IS NULL AND ({where})""",
-                [*action_params, tenant_id, ident, *params])
-            return public_deal(cur.fetchone(), profile)
+            return read_deal(cur, tenant_id, deal_id, actor_id=actor_id)
+
+
+def read_deal(cur, tenant_id, deal_id, *, actor_id=None):
+    """Read an authorized native deal within an existing transaction."""
+    ident = _uuid(deal_id, 'deal id')
+    profile = current_access(cur, tenant_id, actor_id, 'deals', 'view')
+    where, params = scoped_sql(profile, 'deals', 'view', 'd')
+    columns, action_params = action_columns(profile, 'deals', 'd')
+    # The allowed deal contains its related client information, even
+    # when the separate contact/company directory is closed.
+    cur.execute(f"""SELECT d.id,d.title,d.pipeline_id,d.stage_id,d.contact_id,c.display_name AS contact_name,
+        d.dialog_phone,c.phone AS contact_phone,c.email AS contact_email,
+        d.company_id,co.name AS company_name,co.phone AS company_phone,co.email AS company_email,
+        d.responsible_id,m.display_name AS responsible_name,
+        d.channel_id,d.conversation_id,d.description,d.created_at,d.updated_at {columns}
+        FROM saas_crm_native_deals d LEFT JOIN saas_crm_native_contacts c
+          ON c.tenant_id=d.tenant_id AND c.id=d.contact_id
+        LEFT JOIN saas_crm_native_companies co ON co.tenant_id=d.tenant_id AND co.id=d.company_id
+        LEFT JOIN saas_tenant_members m ON m.tenant_id=d.tenant_id AND m.telegram_id=d.responsible_id
+        WHERE d.tenant_id=%s::uuid AND d.id=%s::uuid AND d.archived_at IS NULL AND ({where})""",
+        [*action_params, tenant_id, ident, *params])
+    return public_deal(cur.fetchone(), profile)
 
 
 def list_deals(tenant_id, search='', limit=50, *, actor_id=None, offset=0):

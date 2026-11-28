@@ -324,8 +324,15 @@
       if(!member||!window.tenantOperator?.hasRight('dialogs')){message(c.empty);return;}
       const controller=new AbortController();
       request=controller;
+      relationshipError=false;
       message(c.loading);
       const query=new URLSearchParams({source,deal_id:id,expected_tenant_id:member.tenant_id,expected_user_id:member.telegram_id});
+      const timeout=setTimeout(()=>{
+        if(request!==controller)return;
+        controller.abort();
+        request=null;
+        if(visible())message(c.error,resolve);
+      },10000);
       try{
         const response=await api('/api/platform/ai/dialogs/for-deal?'+query,{signal:controller.signal});
         if(!visible()||controller.signal.aborted)return;
@@ -338,12 +345,16 @@
         if(selected)void show(selected);
         else if(routes.length===1)void show(routes[0]);
         else if(routes.length)choose();
+        else if(relationshipError)message(c.error,resolve);
         else message(c.empty);
       }catch(error){
         if(!visible()||controller.signal.aborted)return;
         if([401,403,404].includes(error.status))message(c.empty);
         else message(c.error,resolve);
-      }finally{if(request===controller)request=null;}
+      }finally{
+        clearTimeout(timeout);
+        if(request===controller)request=null;
+      }
     }
     function hide(){
       active=false;
@@ -365,7 +376,8 @@
     function changePane(event){
       if(event.detail.selected==='dialog'){
         active=true;
-        if(selection)void show(selection);
+        if(relationshipError)void resolve();
+        else if(selection)void show(selection);
         else if(routes?.length)choose();
         else void resolve();
       }else{

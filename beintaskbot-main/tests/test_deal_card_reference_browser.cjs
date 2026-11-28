@@ -152,9 +152,18 @@ function installDealResponses({native, linking, limited, operatorCompany, longDe
     }
     if(p==='/api/platform/ai/dialogs/for-deal'){
       if(linking==='denied')return json({error:'Forbidden'},403);
+      if(dealProof.dialogRead==='stalled'){
+        return new Promise((_,reject)=>options.signal.addEventListener('abort',()=>{
+          dealProof.dealReadAborts=(dealProof.dealReadAborts||0)+1;
+          reject(new DOMException('Aborted','AbortError'));
+        },{once:true}));
+      }
+      if(dealProof.dialogRead==='error')return json({error:'Unavailable'},503);
       if(pilot)return json({result:{dialogs:[tiktokRoute,...(dealProof.linked?[{...whatsapp,deal_link_id:'test-link'}]:[])],
         can_find_whatsapp:phoneInChat===true,...(scopedAuto?{auto_whatsapp:autoSettings()}: {})}});
       const selected={...route,provider:native?'connect':'kommo',lead_id:native?77:7,customer_name:'Тестовый клиент',channel_name:'Тестовый источник'};
+      if(dealProof.dialogRead==='partial')return json({result:{dialogs:[{...selected,relation:'direct'}],source_errors:{CRM:'Unavailable'}}});
+      if(dealProof.dialogRead==='related')return json({result:{dialogs:[{...selected,relation:'direct'},{...whatsapp,relation:'contact'}]}});
       return json({result:{dialogs:['linked','empty'].includes(linking)?[selected]:[]}});
     }
     if(p==='/api/platform/ai/dialogs/history'){
@@ -369,6 +378,56 @@ async function checkNumberInTikTokMessage(browser, {width=1300,autoLink=false}={
   await page.close();
 }
 
+async function checkDealDialogueRecovery(browser){
+  const page=await browser.newPage({viewport:{width:1440,height:900}});
+  const errors=[];
+  page.on('pageerror',error=>errors.push(error.message));
+  try{
+    await page.addInitScript(installFixture,{});
+    await page.addInitScript(installDealResponses,{native:false,linking:'linked'});
+    await page.route('**/*',r=>r.request().isNavigationRequest()?r.fulfill({contentType:'text/html',body:html}):r.abort());
+    await page.goto('https://fixture.test/app?view=deals&lang=ru');
+    const modal=await open(page,false);
+    const dialogue=modal.getByRole('tab',{name:'Диалог',exact:true});
+    const chat=modal.getByRole('tab',{name:'Чат',exact:true});
+    const retry=modal.getByRole('button',{name:'Повторить',exact:true});
+    const reads=()=>page.evaluate(()=>dealProof.requests.filter(r=>r.p.endsWith('/dialogs/for-deal')).length);
+    assert.equal(await reads(),0,'related chats are lazy');
+
+    await page.evaluate(()=>{dealProof.dialogRead='stalled';});
+    await dialogue.click();
+    await page.waitForFunction(()=>dealProof.requests.some(r=>r.p.endsWith('/dialogs/for-deal')));
+    await chat.click();
+    await page.waitForFunction(()=>dealProof.dealReadAborts===1);
+    assert.equal(await retry.count(),0,'leaving the tab aborts the request');
+
+    await dialogue.click();
+    await retry.waitFor({timeout:12000});
+    assert.equal(await reads(),2);
+    assert.equal(await page.evaluate(()=>dealProof.dealReadAborts),2);
+    await modal.getByText('Не удалось загрузить диалог.',{exact:true}).waitFor();
+
+    await page.evaluate(()=>{dealProof.dialogRead='error';});
+    await retry.click();
+    await retry.waitFor();
+    assert.equal(await reads(),3);
+
+    await page.evaluate(()=>{dealProof.dialogRead='partial';});
+    await retry.click();
+    await modal.getByText('Часть связей CRM временно недоступна.',{exact:true}).waitFor();
+    await modal.getByText('Запись операторского диалога',{exact:true}).waitFor();
+    assert.equal(await reads(),4,'the direct chat is still readable');
+
+    await chat.click();
+    await page.evaluate(()=>{dealProof.dialogRead='related';});
+    await dialogue.click();
+    await modal.getByRole('button',{name:/Напрямую/}).waitFor();
+    await modal.getByRole('button',{name:/По контакту/}).waitFor();
+    assert.equal(await reads(),5,'reopening retries an incomplete result');
+    assert.deepEqual(errors,[]);
+  }finally{await page.close();}
+}
+
 (async()=>{
   const browser=await chromium.launch({executablePath:process.env.CHROMIUM_EXECUTABLE_PATH||'/usr/bin/chromium',args:['--no-sandbox']});
   const screenshots=process.env.DEAL_CARD_SCREENSHOTS;
@@ -580,6 +639,7 @@ async function checkNumberInTikTokMessage(browser, {width=1300,autoLink=false}={
     }
     for(const width of [1440,390])await checkCreateDealFromDialog(browser,{width});
     await checkCreateDealFromDialog(browser,{width:1440,limited:true});
+    await checkDealDialogueRecovery(browser);
     console.log('PASS deal card: Chromium native + Kommo, scoped WhatsApp linkage, responsive layout, stage/edit, lazy related data, authorised and missing routes');
   }finally{await browser.close();}
 })().catch(error=>{console.error(error);process.exitCode=1;});

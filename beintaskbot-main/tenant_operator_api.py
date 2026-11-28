@@ -177,8 +177,8 @@ def handler(member_from_request,origin,logger,resource, *, group_work_updates=No
                     result=await asyncio.to_thread(transfer_details,profile,dict(query))
                 elif resource=='deal_dialogs':
                     _expected(query,profile)
-                    from tenant_deal_dialogs import linked_dialogs
-                    result=await asyncio.to_thread(linked_dialogs,profile,query.get('source'),query.get('deal_id'))
+                    from tenant_deal_dialogs import read_for_request
+                    result=await read_for_request(request,profile,query.get('source'),query.get('deal_id'))
                 elif resource=='crm_relations':
                     _expected(query,profile)
                     from tenant_dialog_crm_relations import read

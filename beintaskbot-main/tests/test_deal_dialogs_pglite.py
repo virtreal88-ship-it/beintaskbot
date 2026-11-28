@@ -19,12 +19,12 @@ def test_native_uses_saved_route_within_actor_source_scope(db, monkeypatch):
     deal_id = str(uuid.uuid4())
     fixture = {'channel_id': CA, 'conversation_id': 'client'}
 
-    def get_deal(tenant, requested, *, actor_id):
+    def read_deal(cur, tenant, requested, *, actor_id):
         assert requested == deal_id
         assert actor_id in (11, 22, 33)
         return fixture if tenant == A else None
 
-    monkeypatch.setattr(tenant_crm_native_deals, 'get_deal', get_deal)
+    monkeypatch.setattr(tenant_crm_native_deals, 'read_deal', read_deal)
     dialogs = linked.linked_dialogs(PROFILE, 'native', deal_id)['dialogs']
     assert [(row['lead_id'], row['channel_id']) for row in dialogs] == [(41, CA)]
     with pytest.raises(TenantLinearError) as foreign:
