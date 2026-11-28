@@ -170,7 +170,7 @@ class PlatformAuthAvailabilityTests(unittest.IsolatedAsyncioTestCase):
         self.sender.assert_called_once()
         self.assertIn("Сбой входа/сессии CRM", self.sender.call_args.args[0])
 
-        profile = {"tenant_id": TENANT_A, "telegram_id": 7, "role": "owner"}
+        profile = {"tenant_id": TENANT_A, "telegram_id": 7, "role": "employee", "active": False, "tenant_status": "inactive"}
         async def successful_me(fn, *_args, **_kwargs):
             if fn is self.context.member:
                 return profile
