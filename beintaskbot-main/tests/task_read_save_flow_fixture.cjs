@@ -12,6 +12,7 @@ function installFixture(config={}){
   if(config.nativeOnly){profile.capabilities.modules.tasks=false;profile.member.permissions=['tasks:view','tasks:create','tasks:update'];}
   if(config.manager)initial.responsible_id=11;
   f.flags=['native','kommo'].map(source=>({source,view:true,create:true,update:source==='native',complete:true,archive:source==='native',sync:source==='kommo'}));if(config.nativeOnly)Object.assign(f.flags[1],{view:false,create:false,update:false,complete:false,archive:false,sync:false});
+  const taskPreference={source:config.taskSource||'native',status:'open'};
   for(const [key,value] of Object.entries(config.storage||{}))sessionStorage.setItem(key,value);
   window.confirm=()=>{f.confirmations++;return true;};window.alert=()=>{};window.scrollTo=()=>{};if(!Element.prototype.scrollIntoView)Element.prototype.scrollIntoView=function(){};
   const response=(data,status=200)=>new Response(JSON.stringify(data),{status,headers:{'Content-Type':'application/json'}}),success=data=>response({success:true,...data});
@@ -20,6 +21,10 @@ function installFixture(config={}){
     const pair=body?.expected_tenant_id?body:Object.fromEntries(url.searchParams),mismatch=pair.expected_tenant_id&&pair.expected_tenant_id!==f.profile.member.tenant_id||pair.expected_user_id&&pair.expected_user_id!==String(f.profile.member.telegram_id);
     if(url.pathname==='/api/platform/me')return success(JSON.parse(JSON.stringify(f.profile)));
     if(mismatch)return response({success:false,error:'task_context_changed'},409);
+    if(url.pathname==='/api/platform/crm/task-view-preferences'){
+      if(method==='POST')Object.assign(taskPreference,body);
+      return success(taskPreference);
+    }
     if(method==='POST'&&f.dropNextWrite){f.dropNextWrite=false;throw new TypeError('Connection lost before delivery');}
     let result;
     if(url.pathname==='/api/platform/crm/tasks'&&url.searchParams.get('flow')==='1'&&method==='GET'){

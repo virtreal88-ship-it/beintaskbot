@@ -6,7 +6,7 @@ const {chromium,devices} = require('../.support-test-deps/node_modules/playwrigh
 const {installFixture} = require('./task_read_save_flow_fixture.cjs');
 const docs = path.resolve(__dirname, '../docs');
 const assets = new Set(['tenant-operator-i18n.js', 'tenant-request-coordinator.js', 'tenant-view-demand.js',
-  'tenant-task-flow.js', 'tenant-kommo-deal-card.js', 'tenant-deal-chat.js', 'tenant-chat-history.js', 'tenant-chat-ai.js',
+  'tenant-task-flow.js', 'tenant-tasks.js', 'tenant-kommo-deal-card.js', 'tenant-deal-chat.js', 'tenant-chat-history.js', 'tenant-chat-ai.js',
   'tenant-dialog-company.js', 'tenant-deal-dialogue.js', 'tenant-operator-dialogs.js', 'tenant-chat-send.js',
   'tenant-dialog-composer.js', 'tenant-customer-media-ui.js', 'tenant-search-inputs.js']);
 const html = fs.readFileSync(path.join(docs, 'tenant-app.html'), 'utf8').replace(
@@ -217,6 +217,41 @@ async function open(page, native) {
   const modal=page.locator(native?'#nativeEntityCard':'#dealModal');
   await modal.getByRole('tab',{name:'Чат',exact:true}).waitFor();
   return modal;
+}
+
+async function checkCreateTaskFromDeal(browser,native){
+  const page=await browser.newPage({viewport:{width:390,height:900}});
+  page.setDefaultTimeout(8000);
+  try{
+    await page.addInitScript(installFixture,{empty:true,taskSource:native?'kommo':'native'});
+    await page.addInitScript(installDealResponses,{native,linking:'none',limited:false});
+    await page.route('**/*',route=>route.request().isNavigationRequest()?route.fulfill({contentType:'text/html',body:html}):route.abort());
+    await page.goto('https://fixture.test/app?view=deals&lang=ru');
+    const deal=await open(page,native);
+    await deal.getByRole('tab',{name:'Лента'}).click();
+    const create=deal.locator('[data-related-create]');
+    await create.click();
+    const form=page.locator(native?'#nativeTaskModal':'#tenantTaskModal');
+    await deal.waitFor({state:'hidden'});
+    assert(await form.isVisible());
+    assert.equal(await page.locator('#taskSourceModal').count(),0);
+    const expectedDeal=native?await page.evaluate(()=>taskFlowFixture.deal):'7';
+    assert.equal(await form.locator(native?'#nativeTaskDeal':'#taskLead').inputValue(),expectedDeal);
+    await (native?form.getByRole('button',{name:'Отмена',exact:true}):form.locator('#taskCancel')).click();
+    await deal.waitFor();
+    assert.equal(await create.evaluate(button=>button===document.activeElement),true);
+    assert.equal(await page.evaluate(()=>taskFlowFixture.calls.filter(call=>call.method==='POST'&&call.path.includes('/tasks')).length),0);
+    if(native){
+      await create.click();
+      await form.locator('#nativeTaskText').fill('Задача из карточки сделки');
+      await form.locator('#nativeTaskResponsible').selectOption('22');
+      await form.locator('#nativeTaskSave').click();
+      await deal.getByText('Задача из карточки сделки').waitFor();
+      const write=await page.evaluate(()=>taskFlowFixture.calls.find(call=>call.method==='POST'&&call.path.includes('/tasks')));
+      assert.equal(write.path,'/api/platform/crm/native/tasks');
+      assert.equal(write.body.deal_id,expectedDeal);
+    }
+  }finally{await page.close();}
 }
 
 async function checkCreateDealFromDialog(browser,{width,limited=false}){
@@ -640,6 +675,7 @@ async function checkDealDialogueRecovery(browser){
     for(const width of [1440,390])await checkCreateDealFromDialog(browser,{width});
     await checkCreateDealFromDialog(browser,{width:1440,limited:true});
     await checkDealDialogueRecovery(browser);
+    for(const native of [true,false])await checkCreateTaskFromDeal(browser,native);
     console.log('PASS deal card: Chromium native + Kommo, scoped WhatsApp linkage, responsive layout, stage/edit, lazy related data, authorised and missing routes');
   }finally{await browser.close();}
 })().catch(error=>{console.error(error);process.exitCode=1;});
