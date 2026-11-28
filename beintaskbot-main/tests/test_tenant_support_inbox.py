@@ -1887,8 +1887,10 @@ def test_dialog_case_events_match_exact_route_and_support_read_access(db):
     from contextlib import nullcontext
     from tenant_support_access import policy_access
 
-    created=store.create(PROFILE,{'request_id':str(uuid.uuid4()),'lead_id':41})
-    store.create({'tenant_id':B,'telegram_id':22},{'request_id':str(uuid.uuid4()),'lead_id':42})
+    created=store.create(PROFILE,{
+        'request_id':str(uuid.uuid4()),'lead_id':41,'description':'Synthetic case description'})
+    store.create({'tenant_id':B,'telegram_id':22},{
+        'request_id':str(uuid.uuid4()),'lead_id':42,'description':'Foreign case description'})
     db.execute("""INSERT INTO saas_tenant_members(tenant_id,telegram_id,role,permissions)
        VALUES(%s::uuid,33,'operator','["dialogs"]')""",(A,))
     # The PGlite adapter exposes one SQL session. Test the real projection
