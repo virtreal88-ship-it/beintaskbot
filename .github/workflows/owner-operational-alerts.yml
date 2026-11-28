@@ -11,6 +11,7 @@ on:
       - 'beintaskbot-main/tenant_owner_integration_auth.py'
       - 'beintaskbot-main/tenant_kommo.py'
       - 'beintaskbot-main/tenant_linear_provider.py'
+      - 'beintaskbot-main/tenant_linear_context.py'
       - 'beintaskbot-main/tenant_linear_observer.py'
       - 'beintaskbot-main/tests/test_owner_operational_alerts.py'
       - 'beintaskbot-main/tests/test_owner_integration_auth.py'
