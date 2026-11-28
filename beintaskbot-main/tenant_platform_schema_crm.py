@@ -10,8 +10,10 @@ from tenant_beinsystems_operator_schema import migrate_operator_identity_links
 from tenant_deal_dialog_link_schema import migrate as migrate_deal_dialog_links
 
 def migrate_crm_schema(cur) -> None:
+    from tenant_board_columns import migrate as migrate_board_columns
     from tenant_kommo_board_provenance import migrate as migrate_board_provenance
     migrate_board_provenance(cur)
+    migrate_board_columns(cur)
     migrate_crm_identity_schema(cur)
     migrate_native_contacts(cur)
     migrate_relation_schema(cur)

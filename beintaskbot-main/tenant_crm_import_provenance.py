@@ -56,7 +56,7 @@ def board_observation_digest(resource, raw):
 
 def observe_page(tenant, resource, credentials, payload):
     """Called only by transport after a direct successful GET with no redirect."""
-    if resource not in ('contacts', 'leads', 'tasks'):
+    if resource not in ('contacts', 'leads', 'tasks', 'pipelines'):
         return payload
     binding = connection_binding(tenant, {
         'provider': credentials.get('provider'), 'status': 'connected',
