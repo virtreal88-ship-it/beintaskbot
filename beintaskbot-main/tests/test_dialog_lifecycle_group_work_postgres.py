@@ -335,6 +335,9 @@ def test_operators_can_share_an_authorized_whatsapp_source(collaboration, monkey
 
     completed=action(33,'leave_group',row(database,33)['revision'],expected_group_episode_id=episode)
     assert completed['lifecycle']['state']=='closed' and completed['lifecycle']['operator_id']==33
+    for channel,lead,_ in (SOURCES[33],SOURCES[44]):
+        owner=dialogs.history(profile(11),'connect',lead,channel,GROUP,owner_overview=True)['dialog']
+        assert owner['group_active_operators']==['Operator 55','Operator B']
     assert row(database,55)['operator_id']==55 and row(database,55)['state']=='accepted'
     assert history(55)['dialog']['lifecycle']['group_work']['role']=='leader'
     assert history(44)['dialog']['can_send']
@@ -390,6 +393,8 @@ def test_owner_can_complete_and_return_from_owner_overview(collaboration,monkeyp
 def test_two_sources_share_episode_and_only_leader_can_transfer_or_close(collaboration):
     database,_,_=collaboration
     episode=join(database)
+    assert dialogs.history(profile(11),'connect',SOURCES[33][1],CA,GROUP)['dialog'][
+        'group_active_operators']==['Operator A','Operator B']
     for actor,role in ((33,'leader'),(44,'participant')):
         group=card(actor)['lifecycle']['group_work']
         assert group['id']==episode and group['role']==role
@@ -406,6 +411,8 @@ def test_two_sources_share_episode_and_only_leader_can_transfer_or_close(collabo
     database.commit()
     action(44,'leave_group',row(database,44)['revision'],expected_group_episode_id=episode)
     database.commit()
+    assert dialogs.history(profile(11),'connect',SOURCES[33][1],CA,GROUP)['dialog'][
+        'group_active_operators']==['Operator A']
     assert card(33)['lifecycle']['can_close']
     departed=card(44,lifecycle='completed')
     assert departed['lifecycle']['state']=='closed' and departed['lifecycle']['group_work']['can_join']
@@ -541,6 +548,23 @@ def test_existing_source_episode_finishes_before_shared_admission(collaboration,
     assert incumbent['can_send'] and incumbent['lifecycle']['can_close']
     owner=dialogs.history(profile(11),'connect',SOURCES[33][1],CA,GROUP,owner_overview=True)['dialog']
     assert owner['owner_overview_read_only'] and not owner['lifecycle']['can_takeover']
+    owner_peer=dialogs.history(profile(11),'connect',SOURCES[44][1],CB,GROUP)['dialog']
+    assert owner_peer['lifecycle']['state']=='waiting'
+    assert owner['group_active_operators']==owner_peer['group_active_operators']==['Operator A']
+    for search in ('',GROUP):
+        card=next(item for item in dialogs.listing(profile(11),search=search)['dialogs'] if item['conversation_id']==GROUP)
+        assert card['group_active_operators']==['Operator A']
+    assert 'group_active_operators' not in history(44)['dialog']
+    from tenant_operator_group_status import attach_active_operators
+    from tenant_policy import TenantPolicy
+    database.execute("""INSERT INTO saas_dialog_source_members(tenant_id,provider,source_id,employee_id,updated_by)
+      VALUES(%s,'connect',%s,11,11) ON CONFLICT DO NOTHING""",(A,CB))
+    database.commit()
+    policy=TenantPolicy({'tenant_id':A,'role':'owner','active':True,'telegram_id':11})
+    with monkeypatch.context() as scoped, database.cursor() as cur:
+        scoped.setattr(TenantPolicy,'action_scope',lambda self,module,action:'self')
+        attach_active_operators(cur,A,policy,[owner_peer])
+        assert owner_peer['group_active_operators']==[]
     with pytest.raises(TenantLinearError,match='ранее принятые'):
         lifecycle.mutate(profile(11),{'provider':'connect','channel_id':CA,'conversation_id':GROUP,
             'lead_id':SOURCES[33][1],'request_id':str(uuid.uuid4()),'action':'takeover',
@@ -551,6 +575,7 @@ def test_existing_source_episode_finishes_before_shared_admission(collaboration,
     with pytest.raises(TenantLinearError,match='ранее принятые'):
         action(44,'accept')
     assert action(33,'close',row(database,33)['revision'])['lifecycle']['state']=='closed'
+    assert dialogs.history(profile(11),'connect',SOURCES[44][1],CB,GROUP)['dialog']['group_active_operators']==[]
     available=history(44)['dialog']
     assert available['lifecycle']['can_accept'] is True
     assert available['group_work_revision'] != waiting['group_work_revision']
@@ -587,6 +612,8 @@ def test_group_with_a_legacy_sender_preserves_source_local_work(collaboration):
     assert not first.get('group_changed') and not other.get('group_changed')
     assert first['lifecycle']['id'] != other['lifecycle']['id']
     assert history(33)['dialog']['can_send'] and history(44)['dialog']['can_send']
+    owner_view=dialogs.history(profile(11),'connect',SOURCES[33][1],CA,GROUP,owner_overview=True)['dialog']
+    assert len(owner_view['group_active_operators'])==2
 
 
 def test_failed_membership_at_join_keeps_the_existing_leader(collaboration):
