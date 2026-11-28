@@ -151,7 +151,7 @@ def _record_event(tenant, provider, failed, at):
                   WHERE tenant_id=%s::uuid AND provider=%s AND incident_id=%s::uuid AND kind='down'""",
                   (tenant, provider, notice['incident_id']))
                 down = cur.fetchone()
-                if not down or down['status'] != 'delivered':
+                if not down or down['status'] in ('unknown','skipped'):
                     cur.execute("""UPDATE saas_owner_integration_auth_notices SET status='skipped',updated_at=now()
                       WHERE tenant_id=%s::uuid AND provider=%s AND incident_id=%s::uuid
                         AND kind='down' AND status='pending'""",
@@ -189,6 +189,12 @@ def _claim():
           WHERE n.tenant_id=%s::uuid AND n.status='pending' AND NOT EXISTS (
             SELECT 1 FROM saas_tenant_integrations i JOIN saas_tenants t ON t.id=i.tenant_id
             WHERE i.tenant_id=n.tenant_id AND i.provider=n.provider AND i.status='connected' AND t.status='active')""",
+          (tenant,))
+        cur.execute("""UPDATE saas_owner_integration_auth_notices u SET status='skipped',updated_at=now()
+          WHERE u.tenant_id=%s::uuid AND u.kind='up' AND u.status='pending' AND EXISTS (
+            SELECT 1 FROM saas_owner_integration_auth_notices d
+            WHERE d.tenant_id=u.tenant_id AND d.provider=u.provider
+              AND d.incident_id=u.incident_id AND d.kind='down' AND d.status IN ('unknown','skipped'))""",
           (tenant,))
         cur.execute("""SELECT n.* FROM saas_owner_integration_auth_notices n
           JOIN saas_tenants t ON t.id=n.tenant_id
