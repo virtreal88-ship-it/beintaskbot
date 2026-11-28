@@ -498,11 +498,12 @@ class DialogOperationHandlerTests(unittest.IsolatedAsyncioTestCase):
         import sys
         import logging
         import tenant_operator_api as api
+        import tenant_chat_history_api as chat_history_api
         from aiohttp import web
         from aiohttp.test_utils import TestClient, TestServer
         profile={'tenant_id':'tenant-a','telegram_id':123,'role':'operator','active':True}
         states={}
-        times={'dialog_history':iter([0,60]),'dialog_accept':iter([0,60])}
+        times={'dialog_history':iter([0,60,120,180]),'dialog_accept':iter([0,60])}
         def checkpoint(tenant,signal,failed):
             self.assertEqual(tenant,'tenant-a')
             state,item=alerts.dialog_operation_transition(states.get(signal,{}),failed,
@@ -519,9 +520,13 @@ class DialogOperationHandlerTests(unittest.IsolatedAsyncioTestCase):
             async def run(self,func,*args):
                 result=func(*args)
                 return await result if hasattr(result,'__await__') else result
+        class HistoryIO:
+            async def run(self,func,*args): return func(*args)
         app=web.Application()
         app.router.add_get('/api/platform/operator/history',
             api.handler(lambda request:profile,'https://crm.test',logging.getLogger(__name__),'history'))
+        app.router.add_get('/api/platform/crm/chat/history',
+            chat_history_api.handler(lambda request:profile,logging.getLogger(__name__)))
         app.router.add_post('/api/platform/operator/dialogs_lifecycle',
             api.handler(lambda request:profile,'https://crm.test',logging.getLogger(__name__),'dialogs_lifecycle'))
         notices=[]
@@ -533,6 +538,8 @@ class DialogOperationHandlerTests(unittest.IsolatedAsyncioTestCase):
             return state.pop('pending',None)
         with patch.object(api,'ReadTiming',Timing), patch.object(api,'session_io',Pool()), \
              patch.object(api,'history',side_effect=RuntimeError('synthetic history backend failure')), \
+             patch.object(chat_history_api,'session_io',Pool()), patch.object(chat_history_api,'dialog_io',HistoryIO()), \
+             patch.object(chat_history_api,'page',side_effect=RuntimeError('synthetic paged history failure')), \
              patch.object(api,'dialog_lifecycle',side_effect=RuntimeError('synthetic lifecycle backend failure')), \
              patch.object(api,'_dialog_list_observer',observer), \
              patch.object(alerts,'_claim_dialog_list',return_value=None), \
@@ -546,6 +553,11 @@ class DialogOperationHandlerTests(unittest.IsolatedAsyncioTestCase):
                 for _ in range(2):
                     response=await asyncio.wait_for(client.get(
                         '/api/platform/operator/history?provider=connect&lead_id=7&channel_id=channel-a&conversation_id=conversation-a'),
+                        timeout=0.5)
+                    self.assertEqual(response.status,503)
+                for _ in range(2):
+                    response=await asyncio.wait_for(client.get(
+                        '/api/platform/crm/chat/history?lead_id=7&expected_tenant_id=tenant-a&expected_user_id=123'),
                         timeout=0.5)
                     self.assertEqual(response.status,503)
                 for _ in range(2):
