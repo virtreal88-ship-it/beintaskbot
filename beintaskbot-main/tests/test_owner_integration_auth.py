@@ -45,6 +45,24 @@ class PolicyTests(unittest.TestCase):
         self.assertEqual(up, {'kind': 'up', 'incident_id': 'incident', 'recipient_id': 7})
         self.assertIsNone(state['incident_id'])
 
+    def test_linear_key_hash_is_tenant_scoped_and_ambiguous_keys_fail_closed(self):
+        while True:
+            try:
+                auth._EVENTS.get_nowait()
+            except Exception:
+                break
+        auth._LINEAR_KEY_TENANTS.clear()
+        with patch.object(auth, '_configured_tenant', return_value='tenant-a'):
+            self.assertTrue(auth.register_linear_key('synthetic-linear-key', 'tenant-a'))
+            self.assertTrue(auth.observe_linear_key('synthetic-linear-key', failed=True))
+            auth.register_linear_key('synthetic-linear-key', 'tenant-b')
+            self.assertFalse(auth.observe_linear_key('synthetic-linear-key', failed=True))
+        while True:
+            try:
+                auth._EVENTS.get_nowait()
+            except Exception:
+                break
+
     def test_message_contains_only_provider_scope_time_and_diagnostic_link(self):
         item = {'tenant_id': str(uuid4()), 'provider': 'kommo', 'kind': 'down'}
         rendered = auth._message(item)
