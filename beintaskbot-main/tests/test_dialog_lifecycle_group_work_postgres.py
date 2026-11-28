@@ -333,18 +333,61 @@ def test_operators_can_share_an_authorized_whatsapp_source(collaboration, monkey
     assert {(m['author_name'],m['sending_number']) for m in history(55)['messages'] if m.get('sending_number')}=={
         ('Operator A','+994500000111'),('Operator 55','+994500000111')}
 
-    action(33,'leave_group',row(database,33)['revision'],expected_group_episode_id=episode)
+    completed=action(33,'leave_group',row(database,33)['revision'],expected_group_episode_id=episode)
+    assert completed['lifecycle']['state']=='closed' and completed['lifecycle']['operator_id']==33
+    for channel,lead,_ in (SOURCES[33],SOURCES[44]):
+        owner=dialogs.history(profile(11),'connect',lead,channel,GROUP,owner_overview=True)['dialog']
+        assert owner['group_active_operators']==['Operator 55','Operator B']
     assert row(database,55)['operator_id']==55 and row(database,55)['state']=='accepted'
     assert history(55)['dialog']['lifecycle']['group_work']['role']=='leader'
     assert history(44)['dialog']['can_send']
-    assert not history(33)['dialog']['can_send']
+    assert history(55)['dialog']['can_send']
+    own=history(33)['dialog']
+    assert not own['can_send']
+    assert own['lifecycle']['state']=='closed' and own['lifecycle']['group_work']['left']
+    assert own['lifecycle']['group_work']['can_join']
+    assert card(33,lifecycle='active') is None
+    assert card(33,lifecycle='completed')['lifecycle']['state']=='closed'
+    assert card(33,lifecycle='all')['lifecycle']['state']=='closed'
+    assert card(55,lifecycle='active')['lifecycle']['state']=='accepted'
+    assert card(55,lifecycle='completed') is None
     with pytest.raises(TenantLinearError):
         prepare(33)
+    action(33,'join_group',own['lifecycle']['revision'],expected_group_episode_id=episode)
+    assert history(33)['dialog']['can_send']
+    assert card(33,lifecycle='completed') is None
+    action(33,'leave_group',row(database,33)['revision'],expected_group_episode_id=episode)
     action(44,'leave_group',row(database,44)['revision'],expected_group_episode_id=episode)
     action(55,'close',row(database,55)['revision'],expected_group_episode_id=episode)
     assert row(database,55)['state']=='closed'
+    assert card(33,lifecycle='completed')['lifecycle']['can_start']
     assert not database.execute("""SELECT 1 FROM saas_dialog_group_participants
       WHERE episode_id=%s AND left_at IS NULL""",(episode,))
+    archive=history(33)['dialog']['lifecycle']
+    reopened=action(33,'start',archive['revision'])
+    assert reopened['lifecycle']['id']!=episode
+    assert reopened['controls']['can_send']
+
+
+def test_owner_can_complete_and_return_from_owner_overview(collaboration,monkeypatch):
+    connection,_,_=collaboration
+    monkeypatch.setitem(SOURCES,11,SOURCES[33])
+    episode=action(11,'accept')['lifecycle']['id']
+    action(33,'join_group',row(connection,33)['revision'],expected_group_episode_id=episode)
+    action(11,'leave_group',row(connection,11)['revision'],expected_group_episode_id=episode)
+
+    completed=history(11,owner_overview=True)['dialog']
+    assert completed['lifecycle']['state']=='closed'
+    assert completed['lifecycle']['group_work']['left']
+    assert completed['lifecycle']['group_work']['can_join']
+    assert not completed['can_send']
+    assert card(11,lifecycle='completed',owner_overview=True)['lifecycle']['state']=='closed'
+    assert history(33)['dialog']['can_send']
+
+    action(11,'join_group',completed['lifecycle']['revision'],expected_group_episode_id=episode)
+    joined=history(11,owner_overview=True)['dialog']
+    assert joined['lifecycle']['group_work']['role']=='participant'
+    assert joined['can_send']
 
 
 def test_two_sources_share_episode_and_only_leader_can_transfer_or_close(collaboration):

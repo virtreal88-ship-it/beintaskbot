@@ -1247,6 +1247,16 @@ def listing(profile,search='',channel='',agent='',state='',offset=0,*,all_rows=F
             if lifecycle != 'all' and not history_pairs:
                 sql=sql.replace('visible AS MATERIALIZED (','eligible AS MATERIALIZED (')
                 completed="EXISTS(SELECT 1 FROM saas_dialog_workflows dw WHERE dw.tenant_id='"+str(uuid.UUID(str(tenant)))+"'::uuid AND dw.channel_id::text=eligible.channel_id AND dw.conversation_id=eligible.conversation_id AND dw.state IN ('closed','dismissed'))"
+                if lifecycle=='completed' and rollout.enforced:
+                    from tenant_dialog_group_work import ready as group_work_ready
+                    if group_work_ready(cur):
+                        completed=f'''({completed} OR ({group_fold} AND EXISTS(
+                          SELECT 1 FROM saas_dialog_episodes ep JOIN saas_dialog_group_participants p
+                            ON p.tenant_id=ep.tenant_id AND p.episode_id=ep.id
+                          WHERE ep.tenant_id='{str(uuid.UUID(str(tenant)))}'::uuid
+                            AND ep.conversation_id=eligible.conversation_id AND ep.closed_at IS NULL
+                            AND ep.group_leader_channel_id IS NOT NULL
+                            AND p.actor_id={int(actor)} AND p.left_at IS NOT NULL)))'''
                 condition=("provider='connect' AND "+completed if lifecycle=='completed' else "provider<>'connect' OR NOT "+completed) if rollout.enforced else ('FALSE' if lifecycle=='completed' else 'TRUE')
                 sql+=" , visible AS (SELECT eligible.* FROM eligible WHERE "+condition+") "
             cur.execute(sql+"""
@@ -1285,7 +1295,7 @@ def listing(profile,search='',channel='',agent='',state='',offset=0,*,all_rows=F
                     r['agent_status_reason']=('assignment_required' if len(r['agent_assignment'].get('agents') or [])==1 else
                       'agent_selection_required' if len(r['agent_assignment'].get('agents') or [])>1 else r['agent_assignment'].get('reason') or '')
             from tenant_dialog_access import apply_capabilities
-            from tenant_dialog_lifecycle import decorate as lifecycle_decorate, is_owner_observer
+            from tenant_dialog_lifecycle import decorate as lifecycle_decorate, is_owner_observer, is_shared_archive
             from tenant_operator_list_access import ListAccess
             list_access=ListAccess(cur,tenant,policy,rows,rollout) if rollout.enforced or policy.has_scoped_access('dialogs') else None
             inbound=_completion_inbound_snapshot(cur,tenant,rows,presence_only=not completion_preview) if rollout.enforced else {}
@@ -1320,7 +1330,7 @@ def listing(profile,search='',channel='',agent='',state='',offset=0,*,all_rows=F
                 if group_conversations:
                     from tenant_whatsapp_native_rollout import modes as native_modes
                     group_modes=native_modes(cur,tenant)
-                    group_work_snapshots=group_work.snapshots(cur,tenant,group_conversations,
+                    group_work_snapshots=group_work.snapshots(cur,tenant,group_conversations,actor=actor,
                         **group_work.source_selection(group_modes))
                 if completion_preview:
                     import tenant_dialog_company_completion as completion
@@ -1335,8 +1345,10 @@ def listing(profile,search='',channel='',agent='',state='',offset=0,*,all_rows=F
                 if rollout.enforced:
                     workflow=workflows.get((str(r['channel_id']),r['conversation_id']))
                     online=policy.profile.get('role')=='owner' or presence_online or bool(presence_sources and str(r['channel_id']) not in presence_sources)
-                    observer=owner_overview and r['provider']=='connect' and is_owner_observer(cur,tenant,actor,r['channel_id'],workflow,online=online)
                     group=group_work_snapshots.get(r['conversation_id']) if r['provider']=='connect' else None
+                    observer=(owner_overview and r['provider']=='connect'
+                        and not group_work.personal_active_route(group,workflow,actor,r['channel_id'])
+                        and is_owner_observer(cur,tenant,actor,r['channel_id'],workflow,online=online))
                     group_source=group_modes.get(r['channel_id'],{})
                     search_observer=(search_overview and not observer and r['provider']=='connect' and workflow
                         and workflow.get('state')=='accepted' and int(workflow.get('operator_id') or 0)!=int(actor)
@@ -1353,7 +1365,9 @@ def listing(profile,search='',channel='',agent='',state='',offset=0,*,all_rows=F
                         _last_inbound=inbound.get((str(r['channel_id']),r['conversation_id'],int(r['lead_id']))) if completion_preview else None)
                     if group and not search_observer:
                         group_work.decorate(r,actor,group,workflow,source=group_source,admission=rollout.admission_enabled,
-                            can_update=action_capabilities.get('update',False),online=online)
+                            can_update=action_capabilities.get('update',False),online=online,
+                            allow_archive_join=group_work.active(group) and group['actor_left']
+                                and is_shared_archive(workflow,actor))
                     if completion_preview and r.get('lifecycle_enabled'):
                         row_lifecycle=r['lifecycle']
                         if row_lifecycle.get('group_work'):
@@ -1394,14 +1408,13 @@ def listing(profile,search='',channel='',agent='',state='',offset=0,*,all_rows=F
                                    if p['primary_lead'] not in exact_shared and p['alternate_lead'] not in exact_shared]
                 rows,history_companions=fold_cards(rows,history_pairs)
             if lifecycle != 'all':
-                if lifecycle == 'active' and group_work_snapshots:
-                    left_groups={r['conversation_id'] for r in rows if r['provider']=='connect'
-                                 and (r['lifecycle'].get('group_work') or {}).get('left')}
-                    joined_groups={r['conversation_id'] for r in rows if r['provider']=='connect'
-                                   and (r['lifecycle'].get('group_work') or {}).get('role')}
-                    personally_closed=left_groups-joined_groups
-                    if personally_closed:
-                        rows=[r for r in rows if r['provider']!='connect' or r['conversation_id'] not in personally_closed]
+                if group_work_snapshots:
+                    joined_groups={chat for chat, group in group_work_snapshots.items()
+                                   if group_work.active(group) and group_work.participant(group,actor)}
+                    completed_groups={chat for chat, group in group_work_snapshots.items()
+                                      if group_work.active(group) and group['actor_left']} - joined_groups
+                    excluded_groups=completed_groups if lifecycle=='active' else joined_groups
+                    rows=[r for r in rows if r['provider']!='connect' or r['conversation_id'] not in excluded_groups]
                 rows=[r for r in rows if ((r.get('lifecycle') or {}).get('state') in {'closed','dismissed'}) == (lifecycle=='completed')]
             if history_pairs:
                 count=len({('group',r['conversation_id']) if r['provider']=='connect' and group_jid(r['conversation_id'])
@@ -1689,8 +1702,10 @@ def history(profile,provider,lead_id,channel='',conversation='',before=None,anch
                 from tenant_whatsapp_native_rollout import modes as native_modes
                 group_modes=native_modes(cur,tenant)
                 group_mode=group_modes.get(channel,{})
-                if not (owner_observer or colleague) and lifecycle_enabled(cur,tenant):
-                    group_dialog=group_work.snapshot(cur,tenant,conversation,**group_work.source_selection(group_modes))
+                if not colleague and lifecycle_enabled(cur,tenant):
+                    group_dialog=group_work.snapshot(cur,tenant,conversation,actor=actor,**group_work.source_selection(group_modes))
+                    if owner_observer and group_work.personal_active_route(group_dialog,workflow,actor,channel):
+                        owner_observer=False
                     if (search_observer and group_work.accepted_route(group_dialog,workflow)
                             and group_work.source_available(group_mode)):
                         search_observer=False
@@ -1925,16 +1940,11 @@ def history(profile,provider,lead_id,channel='',conversation='',before=None,anch
                 _can_update=not colleague and action_capabilities.get('update',False),_policy=policy)
             from tenant_operator_group_status import attach_active_operators
             attach_active_operators(cur,tenant,policy,[dialog])
-            if owner_observer:
-                # The owner dashboard deliberately retains archive isolation;
-                # consult group state only to suppress legacy takeover, never
-                # hydrate a colleague's sender routes or grant action rights.
-                import tenant_dialog_group_work as group_work
-                protected_group=group_work.snapshot(cur,tenant,conversation,**group_work.source_selection(group_modes))
-                if protected_group:
-                    group_work.decorate(dialog,actor,protected_group,workflow,source=group_mode,
-                        admission=False,can_update=False,online=False)
-            if group_dialog:
+            if owner_observer and group_dialog:
+                # Suppress legacy takeover in the read-only owner overview.
+                group_work.decorate(dialog,actor,group_dialog,workflow,source=group_mode,
+                    admission=False,can_update=False,online=False)
+            if group_dialog and not owner_observer:
                 from tenant_dialog_presence import is_online
                 group_admission=acceptance_enabled(cur,tenant)
                 group_work.decorate(dialog,actor,group_dialog,workflow,source=group_mode,

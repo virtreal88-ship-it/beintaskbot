@@ -188,7 +188,7 @@
     .operator-photo-analysis{border-top:1px solid var(--line);font-size:12px;color:var(--muted)}.operator-photo-analysis>summary{min-height:44px;display:flex;align-items:center;cursor:pointer}
     .operator-message .operator-media-card>button[data-photo-preview]{position:relative;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:5px;box-sizing:border-box;width:min(260px,100%);min-width:0;min-height:150px;overflow:hidden;padding:12px;background:var(--paper);color:var(--muted);white-space:normal}.operator-media-card [data-photo-preview] [data-media-thumbnail]{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;filter:blur(7px);opacity:.55;transform:scale(1.1);pointer-events:none}.operator-media-card [data-photo-preview]>span,.operator-media-card [data-photo-preview]>small{position:relative;z-index:1;background:var(--card);padding:3px 5px;border-radius:4px;max-width:100%;overflow-wrap:anywhere}.operator-media-card [data-photo-preview] [data-photo-placeholder]{width:48px;height:48px}.operator-media-card[data-media-kind=image]>[data-media-preview=image]{display:block;max-width:100%;height:auto;max-height:320px;object-fit:contain}
     .operator-copy-control{display:inline-flex;align-items:center;gap:3px;max-width:100%;vertical-align:middle}.operator-copy-message{display:inline-grid;place-items:center;min-width:32px;min-height:32px;margin:0 0 0 3px;padding:0;border:0;background:transparent;color:var(--muted);cursor:pointer;vertical-align:middle}.operator-copy-message:focus-visible{outline:2px solid var(--brand);outline-offset:1px}.operator-copy-control [data-copy-status]{font-size:11px;color:var(--muted);overflow-wrap:anywhere}.operator-copy-control [data-copy-status]:empty{display:none}@media(max-width:900px){.operator-copy-message{min-width:44px;min-height:44px}}
-    .operator-message .operator-message-meta{display:flex;flex-wrap:wrap;align-items:flex-end;gap:4px;margin-top:4px;min-width:0}.operator-message-origin{display:flex;flex:1 1 130px;flex-wrap:wrap;align-items:center;gap:4px;min-width:0;overflow-wrap:anywhere}.operator-message-sources{flex:1 0 100%;display:grid;min-width:0;gap:2px}.operator-message-source-line{min-width:0;overflow-wrap:anywhere}.operator-message-source-line[data-group-source=outgoing]{color:var(--ink);font-weight:600}.operator-message-actions{display:inline-flex;align-items:center;justify-content:flex-end;gap:2px;flex:0 1 auto;max-width:100%;margin-left:auto}.operator-copy-control{min-width:0}.operator-copy-control [data-copy-status]{max-width:150px}.operator-delivery-ticks{display:inline-flex;flex:none;align-items:center;color:#64746f}.operator-delivery-ticks[data-delivery-state=read]{color:#096db3}.operator-delivery-note{font-size:11px;max-width:170px;overflow-wrap:anywhere;color:var(--muted)}.operator-delivery-note[data-delivery-state=failed]{color:var(--danger)}html[data-app-theme=dark] .operator-delivery-ticks{color:#aab8b2}html[data-app-theme=dark] .operator-delivery-ticks[data-delivery-state=read]{color:#73c7ff}.operator-reply-context-menu [role=status]:empty{display:none}@media(max-width:900px){.operator-message:has(.operator-reply-action:focus-visible) .operator-message-actions{margin-right:48px}}
+    .operator-message .operator-message-meta{display:flex;flex-wrap:wrap;align-items:flex-end;gap:4px;margin-top:4px;min-width:0}.operator-message-origin{display:flex;flex:1 1 130px;flex-wrap:wrap;align-items:center;gap:4px;min-width:0;overflow-wrap:anywhere}.operator-message-sources{flex:1 0 100%;display:grid;min-width:0;gap:2px}.operator-message-source-line{min-width:0;overflow-wrap:anywhere}.operator-message-actions{display:inline-flex;align-items:center;justify-content:flex-end;gap:2px;flex:0 1 auto;max-width:100%;margin-left:auto}.operator-copy-control{min-width:0}.operator-copy-control [data-copy-status]{max-width:150px}.operator-delivery-ticks{display:inline-flex;flex:none;align-items:center;color:#64746f}.operator-delivery-ticks[data-delivery-state=read]{color:#096db3}.operator-delivery-note{font-size:11px;max-width:170px;overflow-wrap:anywhere;color:var(--muted)}.operator-delivery-note[data-delivery-state=failed]{color:var(--danger)}html[data-app-theme=dark] .operator-delivery-ticks{color:#aab8b2}html[data-app-theme=dark] .operator-delivery-ticks[data-delivery-state=read]{color:#73c7ff}.operator-reply-context-menu [role=status]:empty{display:none}@media(max-width:900px){.operator-message:has(.operator-reply-action:focus-visible) .operator-message-actions{margin-right:48px}}
     .operator-reaction-row{display:flex;flex-wrap:wrap;gap:4px;margin-top:4px}.operator-reaction-row[hidden]{display:none}
     [data-whatsapp-reaction]:not([hidden]),.operator-peer-reaction{display:inline-flex;align-items:center;gap:4px;padding:2px 7px;border:1px solid var(--line);border-radius:14px;background:var(--card)}
     .operator-reaction-picker{display:grid;grid-template-columns:repeat(3,1fr);gap:2px;border-top:1px solid var(--line)}
@@ -758,7 +758,7 @@
       const result=await api('dialogs_lifecycle','POST',payload);
       lifecycleRequests.delete(key);
       if(version!==epoch)return;
-      if(['accept','takeover','start','close','dismiss'].includes(action))updateLifecycleList(route,result.lifecycle||result.dialog?.lifecycle);
+      if(['accept','takeover','start','close','dismiss','leave_group'].includes(action))updateLifecycleList(route,result.lifecycle||result.dialog?.lifecycle);
       if(view!==openRevision||!sameDialog(route,currentDialog))return;
       closeLifecycleModal();dialogPageCache.delete(pageCacheKey(route));
       if(result.group_changed){
@@ -831,9 +831,9 @@
     }
   }
   const groupWorkText=key=>({
-    ru:{join:'Присоединиться',leave:'Выйти',transfer:'Передать ведение',accepting:'Принимаем…',starting:'Начинаем…',leader:'Ведущий',participant:'Участник',number:'Номер отправки',offline:'Установите статус «В сети», чтобы ответить.',join_group:'Подключился к диалогу',leave_group:'Завершил участие',transfer_group:'Ведение передано'},
-    az:{join:'Qoşul',leave:'Çıx',transfer:'Rəhbərliyi ötür',accepting:'Qəbul edilir…',starting:'Başladılır…',leader:'Aparıcı',participant:'İştirakçı',number:'Göndərən nömrə',offline:'Cavab vermək üçün «Onlayn» statusunu seçin.',join_group:'Dialoqa qoşuldu',leave_group:'İştirakı bitirdi',transfer_group:'Rəhbərlik ötürüldü'},
-    en:{join:'Join',leave:'Leave',transfer:'Transfer lead',accepting:'Accepting…',starting:'Starting…',leader:'Lead',participant:'Participant',number:'Sending number',offline:'Go online to reply.',join_group:'Joined the conversation',leave_group:'Left the conversation',transfer_group:'Lead transferred'}
+    ru:{join:'Присоединиться',return:'Вернуться в диалог',leave:'Завершить',transfer:'Передать ведение',accepting:'Принимаем…',starting:'Начинаем…',leader:'Ведущий',participant:'Участник',number:'Номер отправки',offline:'Установите статус «В сети», чтобы ответить.',join_group:'Подключился к диалогу',leave_group:'Завершил участие',transfer_group:'Ведение передано'},
+    az:{join:'Qoşul',return:'Dialoqa qayıt',leave:'Tamamla',transfer:'Rəhbərliyi ötür',accepting:'Qəbul edilir…',starting:'Başladılır…',leader:'Aparıcı',participant:'İştirakçı',number:'Göndərən nömrə',offline:'Cavab vermək üçün «Onlayn» statusunu seçin.',join_group:'Dialoqa qoşuldu',leave_group:'İştirakı tamamladı',transfer_group:'Rəhbərlik ötürüldü'},
+    en:{join:'Join',return:'Return to dialogue',leave:'Complete',transfer:'Transfer lead',accepting:'Accepting…',starting:'Starting…',leader:'Lead',participant:'Participant',number:'Sending number',offline:'Go online to reply.',join_group:'Joined the conversation',leave_group:'Completed their participation',transfer_group:'Lead transferred'}
   }[i18n.language]||{})[key];
   function openGroupWorkModal(route){
     closeLifecycleModal();
@@ -1991,7 +1991,7 @@
     if(row.group_active_operators?.length)return lifecycleBadge({lifecycle_enabled:true,lifecycle:{state:'accepted'}});
     if(!row.group_sources?.length)return lifecycleBadge(row);
     const sources=activeGroupSources(row);
-    if(row.lifecycle?.group_work?.role)return lifecycleBadge(row);
+    if(row.lifecycle?.group_work?.role||row.lifecycle?.group_work?.left)return lifecycleBadge(row);
     const route=['waiting','accepted','closed','dismissed'].map(state=>sources.find(source=>source.lifecycle_enabled&&source.lifecycle?.state===state&&!(state==='waiting'&&source.lifecycle.has_inbound===false))).find(Boolean);
     return lifecycleBadge(route);
   }
@@ -2373,7 +2373,7 @@
       if(work.role==='leader'&&work.colleagues?.length)actions.push('transfer_group');
       for(const action of actions){
         const button=document.createElement('button');button.type='button';button.className=work.can_join?'primary':'outline';
-        button.textContent=groupWorkText(action.replace('_group',''));button.dataset.operatorLifecycle=action;
+        button.textContent=groupWorkText(action==='join_group'&&work.left?'return':action.replace('_group',''));button.dataset.operatorLifecycle=action;
         button.onclick=()=>action==='transfer_group'?openGroupWorkModal(currentDialog):void lifecycleAction(currentDialog,action,button);
         slot.append(button);
       }
@@ -2382,7 +2382,7 @@
     if(work&&!work.role&&!currentAvailable&&sources.length===1){
       const original=currentDialog, source=sources[0];
       const button=document.createElement('button');button.type='button';button.className='primary';
-      button.textContent=[groupWorkText('join'),source.number].filter(Boolean).join(' · ');
+      button.textContent=[groupWorkText(work.left?'return':'join'),source.number].filter(Boolean).join(' · ');
       button.dataset.groupJoinSource='true';
       button.onclick=async()=>{
         if(!sameDialog(original,currentDialog)||button.disabled)return;
@@ -2551,11 +2551,11 @@
   function groupSourceAttribution(sources){
     if(!Array.isArray(sources)||!sources.length)return '';
     const labels=({ru:{outgoing:'Отправлено через',incoming:'Получено в'},az:{outgoing:'Göndərilən mənbə',incoming:'Qəbul edən mənbələr'},en:{outgoing:'Sent via',incoming:'Received on'}})[i18n.language]||{outgoing:'Sent via',incoming:'Received on'};
-    const line=(direction,tag)=>{
+    const line=direction=>{
       const names=[...new Set(sources.filter(s=>s?.direction===direction&&typeof s.channel_name==='string'&&s.channel_name.trim()).map(s=>s.channel_name.trim()))];
-      return names.length?`<span class="operator-message-source-line" data-group-source="${direction}"><${tag}>${esc(labels[direction])}:</${tag}> <span data-user-content>${esc(names.join(', '))}</span></span>`:'';
+      return names.length?`<span class="operator-message-source-line" data-group-source="${direction}"><span>${esc(labels[direction])}:</span> <span data-user-content>${esc(names.join(', '))}</span></span>`:'';
     };
-    const lines=line('outgoing','strong')+line('incoming','span');
+    const lines=line('outgoing')+line('incoming');
     return lines?`<span class="operator-message-sources">${lines}</span>`:'';
   }
   function messageMarkup(items,route=currentDialog,{readOnly=false,offerPhoneLookup=false}={}){readOnly=readOnly||route?.owner_overview_read_only===true||route?.search_overview_read_only===true;return items.map((m,index)=>{

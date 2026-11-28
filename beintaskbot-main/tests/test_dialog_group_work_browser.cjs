@@ -19,6 +19,7 @@ async function setup(page, {emptySecondRoute=false, archiveFirstRoute=false, sha
     const group = '120363432608782851@g.us';
     const episode = 'b585cdde-a2a2-4fa5-aae5-47a3b620b051';
     let joined = false;
+    let completed = false;
     let leader = false;
     let revision = 0;
     let active = archiveFirstRoute||sharedFirstRoute;
@@ -37,9 +38,9 @@ async function setup(page, {emptySecondRoute=false, archiveFirstRoute=false, sha
       return {...route,customer_name:'Fixture group',customer_kind:'group',lifecycle_enabled:true,
         group_work_revision:`${active?episode:'waiting'}:${revision}`,
         archive_read_only:archive,can_send:own,
-        lifecycle:{state:own||shared?'accepted':archive?'closed':'waiting',operator_id:own?44:archive||shared?33:null,has_inbound:hasInbound,
+        lifecycle:{state:completed?'closed':own||shared?'accepted':archive?'closed':'waiting',operator_id:own||completed?44:archive||shared?33:null,has_inbound:hasInbound,
           id:own||shared?episode:null,revision,can_close:own&&alone,
-          ...(active?{group_work:{id:episode,role:own?(leader?'leader':'participant'):null,can_join:!joined&&!archive,
+          ...(active?{group_work:{id:episode,left:completed,role:own?(leader?'leader':'participant'):null,can_join:!joined&&!archive,
             can_leave:own&&!alone,number:route.number,colleagues:own&&!alone?peers:[],
             ...(!joined?{sources:archiveFirstRoute?[routes[1]]:sharedFirstRoute?[routes[0]]:routes}:{})}}:
             {group_available:true,can_accept:hasInbound,last_inbound_id:hasInbound?'fixture-inbound':null})}};
@@ -70,8 +71,8 @@ async function setup(page, {emptySecondRoute=false, archiveFirstRoute=false, sha
           active=joined=leader=holdHistory=true;
         }
         revision++;
-        if(command.action==='join_group')joined=true;
-        if(command.action==='leave_group'||command.action==='close')joined=false;
+        if(command.action==='join_group'){joined=true;completed=false;}
+        if(command.action==='leave_group'||command.action==='close'){joined=false;completed=true;}
         if(command.action==='transfer_group')leader=false;
         const view=dialog(sharedFirstRoute?routes[0]:routes[1]);
         result={group_changed:true,lifecycle:view.lifecycle};
@@ -115,8 +116,11 @@ async function verify(page) {
   assert.match(await page.locator('#chatRows').innerText(),/Operator A · \+994500000111/);
   assert.equal(await page.locator('#operatorComposerSourceSelect').count(),0);
   const leave=page.locator('[data-operator-lifecycle="leave_group"]');
+  assert.match(await leave.innerText(),/^(Complete|Завершить|Tamamla)$/);
   await leave.click();
   await join.waitFor();
+  assert.match(await join.innerText(),/^(Return to dialogue|Вернуться в диалог|Dialoqa qayıt)$/);
+  await page.waitForFunction(()=>window.tenantOperator.currentDialog?.lifecycle.state==='closed');
   assert.equal(await page.locator('#chatText').isDisabled(),true);
   await join.click();
   await leave.waitFor();
@@ -172,6 +176,15 @@ async function verifyJoinSharedNumber(page) {
   assert.equal(command.channel_id,'b');
   assert.equal(command.lead_id,42);
   assert.equal(await page.locator('#chatText').isDisabled(),false);
+
+  await page.locator('[data-operator-lifecycle="leave_group"]').click();
+  await page.waitForFunction(()=>window.tenantOperator.currentDialog?.lifecycle.group_work?.left);
+  assert.equal(await page.locator('#chatText').isDisabled(),true);
+  await join.click();
+  await page.waitForFunction(()=>window.tenantOperator.currentDialog?.lifecycle.group_work?.role==='participant');
+  assert.equal(await page.locator('#chatText').isDisabled(),false);
+  const actions=await page.evaluate(()=>window.groupRequests.map(({action,channel_id})=>[action,channel_id]));
+  assert.deepEqual(actions,[['join_group','b'],['leave_group','b'],['join_group','b']]);
 }
 
 async function verifyAcceptanceReceipt(page) {
