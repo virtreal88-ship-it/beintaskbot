@@ -275,10 +275,7 @@ def handler(member_from_request,origin,logger,resource, *, group_work_updates=No
                 if resource=='dialogs_remove':
                     from tenant_operator_dialog_removal import remove
                     result=await asyncio.to_thread(remove,profile,payload)
-                    response=web.json_response({'success':True,'result':result},headers=headers)
-            if dialog_list_attempt:
-                await _record_dialog_list(profile['tenant_id'], False, logger)
-            return response
+                    return web.json_response({'success':True,'result':result},headers=headers)
                 if resource=='deal_dialog_link':
                     from tenant_deal_dialog_links import attach
                     result=await asyncio.to_thread(attach,profile,payload)
@@ -306,7 +303,10 @@ def handler(member_from_request,origin,logger,resource, *, group_work_updates=No
                 result=await asyncio.to_thread(presence_set_status if resource=='presence' else dialog_view_preferences if resource=='view_preferences' else company_panel_preferences if resource=='company_panel_preferences' else dialog_lifecycle if resource=='dialogs_lifecycle' else dialog_sources if resource=='sources' else mark_read if resource=='dialogs_read' else mark_all_read if resource=='dialogs_read_all' else run_copilot if resource=='copilot' else assignment_bulk_apply if resource=='agent_assignment_bulk' else grant_continuation if resource=='legacy_continuation' else recover_legacy if resource=='legacy_recovery' else register_employee if resource=='group_staff' else configure_group if resource=='group_coordination' else assign_agent if resource=='agent_assignment' else save_display_name,profile,payload)
                 if group_work_updates and resource=='dialogs_lifecycle' and result.get('group_changed'):
                     group_work_updates.publish(profile,payload.get('conversation_id'))
-            return web.json_response({'success':True,'result':result},headers=headers)
+            response=web.json_response({'success':True,'result':result},headers=headers)
+            if dialog_list_attempt:
+                await _record_dialog_list(profile['tenant_id'], False, logger)
+            return response
         except CapacityUnavailable:
             if dialog_list_attempt:
                 await _record_dialog_list(profile['tenant_id'], True, logger)
