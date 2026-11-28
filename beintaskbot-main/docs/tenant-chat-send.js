@@ -93,6 +93,20 @@
     const key='tenant-chat-send:'+identity+':'+leadId;
     const scope=JSON.stringify([key,provider,String(channelId),draftKey]);
     const sendKey=pending=>scope+':'+pending.request_id;
+    const restoredKey=draftKey&&draftKey+':restored-quote-request';
+    let restoredQuoteRequest;
+    try{restoredQuoteRequest=restoredKey&&sessionStorage.getItem(restoredKey);}catch{}
+    function markRestoredQuote(requestId){
+      restoredQuoteRequest=requestId;
+      if(!restoredKey)return;
+      try{
+        if(requestId)sessionStorage.setItem(restoredKey,requestId);
+        else sessionStorage.removeItem(restoredKey);
+      }catch{}
+    }
+    input.addEventListener('input',event=>{
+      if(restoredQuoteRequest&&event.detail?.draftRestored!==true)markRestoredQuote(null);
+    });
     const preview=(pending,state,receipt)=>{
       if(isCurrent())paintPreview(timeline,pending,state,emptyText,receipt);
     };
@@ -162,19 +176,29 @@
     const clearSavedDraft=text=>{
       if(draftKey&&sessionStorage.getItem(draftKey)?.trim()===text)sessionStorage.removeItem(draftKey);
     };
-    function restoreDraft(pending){
+    function restoreDraft(pending,unconfirmedQuote=false){
       if(!pending.cleared_draft)return;
-      if(activeSend?.scope===scope&&activeSend.current())activeSend.restore(pending);
-      else if(draftKey&&sessionStorage.getItem(draftKey)==='')sessionStorage.setItem(draftKey,pending.cleared_draft);
+      if(activeSend?.scope===scope&&activeSend.current())activeSend.restore(pending,unconfirmedQuote);
+      else if(draftKey&&sessionStorage.getItem(draftKey)===''){
+        sessionStorage.setItem(draftKey,pending.cleared_draft);
+        if(unconfirmedQuote)markRestoredQuote(pending.request_id);
+      }
     }
     const binding={
       scope,
       current:()=>input.isConnected&&isCurrent(),
       preview,
-      restore:pending=>{if(input.value==='')replaceInput(input,pending.cleared_draft,true);},
+      restore:(pending,unconfirmedQuote)=>{
+        if(input.value===''){
+          if(unconfirmedQuote)markRestoredQuote(pending.request_id);
+          replaceInput(input,pending.cleared_draft,true);
+        }
+      },
       unlock:()=>{button.disabled=false;button.classList.remove('loading');},
       async accepted(pending,sent){
-        if(onAccepted(pending.text)!==true&&!pending.cleared_draft){
+        const restored=restoredQuoteRequest===pending.request_id;
+        if(restored)markRestoredQuote(null);
+        if(onAccepted(pending.text)!==true&&(!pending.cleared_draft||restored)){
           clearSavedDraft(pending.text);
           if(input.value.trim()===pending.text){
             replaceInput(input,'');
@@ -239,21 +263,30 @@
         if(sent.quote_protocol===true)showDiagnostic({...sent,request_id:sent.request_id||pending.request_id});
         if(pending.quote_message_id&&sent.quote_protocol===true&&sent.provider_accepted!==true&&sent.manual_review!==true){
           if(sent.delivery_state==='failed'&&sent.retry_safe===true&&!sent.provider_message_id){updatePreview(pending,null);if(forgetPending(pending.request_id)){restoreDraft(pending);if(isCurrent()){onDiscard();button.textContent=copy('send','Göndər');}}}
-          else if(isCurrent()){presentPending(pending);button.textContent=copy('checkSend','Vəziyyəti yoxla');}
+          else {
+            restoreDraft(pending,true);
+            if(isCurrent()){presentPending(pending);button.textContent=copy('checkSend','Vəziyyəti yoxla');}
+          }
           if(isCurrent()){alert(diagnostic(sent));await reload();}return;
         }
         if(!forgetPending(pending.request_id))return;
         // A refresh can replace the composer while this request is in flight.
         // Settle the visible draft only for the same employee and physical dialog.
         if(activeSend?.scope===scope&&activeSend.current())await activeSend.accepted(pending,sent);
-        else if(!pending.cleared_draft)clearSavedDraft(pending.text);
+        else if(!pending.cleared_draft||restoredKey&&sessionStorage.getItem(restoredKey)===pending.request_id){
+          if(pending.cleared_draft)markRestoredQuote(null);
+          clearSavedDraft(pending.text);
+        }
       }catch(e){
         activeTextSends.delete(sendKey(pending));
         const discard=!checking&&e.keepRequest===false&&(!pending?.quote_message_id||e.deliveryPhase==='not_sent');
         if(discard){updatePreview(pending,null);if(forgetPending(pending.request_id)){restoreDraft(pending);if(isCurrent())onDiscard();}}
         else{
           updatePreview(pending,'unknown');
-          if(isCurrent()&&pending.quote_message_id)presentPending(pending);
+          if(pending.quote_message_id){
+            restoreDraft(pending,true);
+            if(isCurrent())presentPending(pending);
+          }
         }
         if(isCurrent()){
           button.textContent=discard?copy('send','Göndər'):copy('checkSend','Vəziyyəti yoxla');
