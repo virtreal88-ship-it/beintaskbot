@@ -351,5 +351,34 @@ class DialogListHandlerTests(unittest.IsolatedAsyncioTestCase):
             release.set()
 
 
+
+    async def test_generic_server_error_is_queued_for_authorized_dialog_list(self):
+        import tenant_operator_api as api
+        from aiohttp import web
+        from aiohttp.test_utils import TestClient, TestServer
+        events=[]
+        observer=api.DialogListObserver(capacity=2,record=lambda tenant,failed: events.append((tenant,failed)))
+        profile={'tenant_id':'tenant-a','telegram_id':123,'role':'operator','active':True}
+        class Timing:
+            def __init__(self,*args): pass
+            async def authenticate(self, member, request): return profile
+            async def run(self, func, *args): return func(*args)
+            def finish(self): pass
+        class Pool:
+            async def run(self, func, *args):
+                result=func(*args)
+                return await result if hasattr(result,'__await__') else result
+        app=web.Application()
+        app.router.add_get('/api/platform/operator/dialogs',
+            api.handler(lambda request: profile,'https://crm.test',logging.getLogger(__name__),'dialogs'))
+        with patch.object(api,'ReadTiming',Timing), patch.object(api,'session_io',Pool()), \
+             patch.object(api,'listing',side_effect=RuntimeError('synthetic server failure')), \
+             patch.object(api,'_dialog_list_observer',observer):
+            async with TestClient(TestServer(app)) as client:
+                response=await asyncio.wait_for(client.get('/api/platform/operator/dialogs'),timeout=0.5)
+                self.assertEqual(response.status,503)
+                await asyncio.wait_for(asyncio.to_thread(observer._queue.join),timeout=1)
+        self.assertEqual(events,[('tenant-a',True)])
+
 if __name__ == '__main__':
     unittest.main()
