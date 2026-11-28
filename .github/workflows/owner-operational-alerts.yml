@@ -6,6 +6,7 @@ on:
       - 'beintaskbot-main/bot.py'
       - 'beintaskbot-main/tenant_owner_operational_alerts.py'
       - 'beintaskbot-main/tenant_operator_api.py'
+      - 'beintaskbot-main/tenant_operator_list_access.py'
       - 'beintaskbot-main/tenant_platform_schema_operations.py'
       - 'beintaskbot-main/tests/test_owner_operational_alerts.py'
 permissions:
