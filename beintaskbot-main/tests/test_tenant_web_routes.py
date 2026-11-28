@@ -59,10 +59,13 @@ EXPECTED_ASSETS += ['/assets/tenant-dialog-quick-replies.js', '/assets/tenant-di
 EXPECTED_ASSETS += ['/assets/tenant-personal-dialog-reminders.js']
 EXPECTED_ASSETS += ['/assets/tenant-shared-dialog-reminders.js']
 EXPECTED_ASSETS += ['/assets/tenant-dialog-company.js']
+EXPECTED_ASSETS += ['/assets/tenant-dialogue-crm-panel.js']
 
 AI_API = tuple((method, '/api/platform/ai/' + path) for path, methods in [
     ('dialogs/updates', ('GET',)),
     ('dialogs/for-deal', ('GET',)),
+    ('dialogs/crm-relations', ('GET',)),
+    ('dialogs/crm-contact', ('POST',)),
     ('dialogs/deal-link', ('POST',)),
     ('dialogs/deal-history', ('GET',)),
     ('dialogs/deal-phone-candidates', ('GET',)),

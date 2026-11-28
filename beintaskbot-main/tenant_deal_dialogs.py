@@ -23,10 +23,14 @@ def linked_dialogs(profile, source, deal_id):
         if not deal:
             raise TenantLinearError('Сделка не найдена.', 404)
         channel, conversation = deal.get('channel_id'), deal.get('conversation_id')
-        if not (channel and conversation) and not deal_links_enabled(tenant):
-            return {'dialogs': []}
-        predicate = "provider='connect' AND channel_id=%s AND conversation_id=%s"
-        params = (str(channel), conversation)
+        if channel and conversation:
+            predicate = "provider='connect' AND channel_id=%s AND conversation_id=%s"
+            params = (str(channel), conversation)
+        else:
+            # The existing deal tab is still useful when company/contact/phone
+            # relationships prove chats, even if optional deal-link proposals are off.
+            predicate = 'FALSE'
+            params = ()
     elif source == 'kommo' and isinstance(deal_id, str) and deal_id.isascii() and deal_id.isdecimal() and len(deal_id) < 20 and 0 < int(deal_id) < 2**63:
         # Connect and Kommo allocate IDs independently. A matching numeric ID
         # across providers is insufficient to authorize a conversation link.
@@ -61,7 +65,7 @@ def linked_dialogs(profile, source, deal_id):
             owner_overview = policy.profile.get('role') == 'owner'
             sql, scopes = projection(cur, policy, allow_closed_archive=True, owner_overview=owner_overview)
             cur.execute(sql + f"""
-                SELECT provider, lead_id, channel_id, conversation_id, customer_name, channel_name
+                SELECT provider, lead_id, channel_id, conversation_id, customer_name, channel_name, assigned_to, assignee_name
                 FROM visible WHERE {predicate}
                 ORDER BY channel_name, channel_id, conversation_id
                 """, (tenant, tenant, *scopes, runtime_flag('AI_AGENTS_ENABLED'), *params))
@@ -79,8 +83,27 @@ def linked_dialogs(profile, source, deal_id):
                 dialogs.append(dict(row))
             attached = routes(cur, tenant, policy, source, deal_id, binding)
             attached_keys = {(row['provider'],row['channel_id'],row['conversation_id']) for row in attached}
-            result = {'dialogs': [row for row in dialogs
-                                  if (row['provider'],row['channel_id'],row['conversation_id']) not in attached_keys]+attached}
+            result = {'dialogs': [dict(row,relation='direct') for row in dialogs
+                                  if (row['provider'],row['channel_id'],row['conversation_id']) not in attached_keys]
+                                  +[dict(row,relation='direct') for row in attached]}
+            # This endpoint is called only when the deal's existing Dialog tab
+            # opens. Add chats proved by a linked contact, company or full phone.
+            relationship_errors={}
+            try:
+                from tenant_dialog_crm_relations import related_dialogs_for_deal
+                related = related_dialogs_for_deal(profile,source,deal_id,relationship_errors)
+                seen={(row['provider'],str(row['lead_id']),str(row['channel_id']),row['conversation_id'])
+                      for row in result['dialogs']}
+                for row in related:
+                    key=(row['provider'],str(row['lead_id']),str(row['channel_id']),row['conversation_id'])
+                    if key not in seen:
+                        seen.add(key);result['dialogs'].append(row)
+            except Exception:
+                # Existing direct deal chats remain available if enrichment
+                # from company/contact relationships is temporarily unavailable.
+                result['source_errors']={'CRM':'Не удалось загрузить дополнительные связи контакта и компании.'}
+            if relationship_errors:
+                result['source_errors']=relationship_errors
             if (source == 'kommo' and deal_links_enabled(tenant)
                     and any(row['provider']=='kommo' and row['channel_name'].lower() in ('tiktok','tiktok_kommo')
                             for row in dialogs)):

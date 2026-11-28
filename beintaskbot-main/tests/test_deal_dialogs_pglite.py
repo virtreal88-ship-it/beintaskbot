@@ -5,6 +5,7 @@ import pytest
 
 import tenant_crm_native_deals
 import tenant_deal_dialogs as linked
+import tenant_dialog_crm_relations as crm_relations
 from tenant_kommo_board_provenance import digest, migrate
 from tenant_crm_relation_identity import current_binding
 from tenant_linear_policy import TenantLinearError
@@ -13,6 +14,7 @@ from test_tenant_support_inbox import A, B, CA, CB, PROFILE, database, db
 
 def test_native_uses_saved_route_within_actor_source_scope(db, monkeypatch):
     monkeypatch.setattr(linked, '_connect', lambda: db)
+    monkeypatch.setattr(crm_relations, '_connect', lambda: db)
     monkeypatch.setenv('TENANT_SCOPED_ACCESS_ENABLED', 'true')
     deal_id = str(uuid.uuid4())
     fixture = {'channel_id': CA, 'conversation_id': 'client'}
@@ -43,6 +45,7 @@ def test_native_uses_saved_route_within_actor_source_scope(db, monkeypatch):
 
 def test_kommo_uses_exact_lead_with_proof_for_the_current_connection(db, monkeypatch):
     monkeypatch.setattr(linked, '_connect', lambda: db)
+    monkeypatch.setattr(crm_relations, '_connect', lambda: db)
     with db.cursor() as cur:
         migrate(cur)
         cur.execute("""INSERT INTO saas_tenant_integrations(tenant_id,provider,status,account_domain,connected_at)

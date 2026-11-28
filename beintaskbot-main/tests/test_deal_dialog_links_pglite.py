@@ -8,6 +8,7 @@ import pytest
 
 import tenant_deal_dialog_links as links
 import tenant_deal_dialogs
+import tenant_dialog_crm_relations
 import tenant_operator_dialogs
 from tenant_crm_sync_schema import ensure_sync_schema
 from tenant_crm_sync_store import connection_id
@@ -66,7 +67,7 @@ def sale(ready, monkeypatch):
     db, reference = ready
     activate(db)
     monkeypatch.setenv('CRM_DEAL_DIALOG_LINK_TENANTS', A)
-    for module in (links, tenant_deal_dialogs, tenant_operator_dialogs):
+    for module in (links, tenant_deal_dialogs, tenant_dialog_crm_relations, tenant_operator_dialogs):
         monkeypatch.setattr(module, '_connect', lambda: db)
     import tenant_crm_sync_schema as sync_schema
     monkeypatch.setattr(sync_schema, '_ready', False)
@@ -161,7 +162,7 @@ def test_first_phone_message_and_one_click_keep_the_original_tiktok_deal(sale):
     assert page['messages'][0]['author_name'] == 'Unknown sender'
     assert page['dialog']['deal_proposal']['suggested'] is True
     assert [(d['source'],d['id']) for d in page['dialog']['deal_proposal']['deals']] == [('kommo',LEAD)]
-    assert [r['channel_name'] for r in tenant_deal_dialogs.linked_dialogs(PROFILE,'kommo',LEAD)['dialogs']] == ['TikTok']
+    assert [r['channel_name'] for r in tenant_deal_dialogs.linked_dialogs(PROFILE,'kommo',LEAD)['dialogs']] == ['TikTok','WhatsApp']
 
     request = command(page)
     saved = asyncio.run(attach_from_browser(request))

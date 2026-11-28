@@ -334,6 +334,9 @@ def _schema(conn) -> None:
         )''')
         cur.execute('''CREATE INDEX IF NOT EXISTS saas_connect_direct_canonical_idx
           ON saas_connect_direct_identities(tenant_id,connect_channel_id,canonical_conversation_id)''')
+        cur.execute('''CREATE INDEX IF NOT EXISTS saas_connect_direct_phone_idx
+          ON saas_connect_direct_identities(tenant_id,
+            regexp_replace(split_part(identity_key,'@',1),'[^0-9]','','g'),connect_channel_id,canonical_conversation_id)''')
         cur.execute('''CREATE TABLE IF NOT EXISTS saas_connect_participant_display_names (
           tenant_id UUID NOT NULL REFERENCES saas_tenants(id) ON DELETE CASCADE,
           connect_channel_id UUID NOT NULL,

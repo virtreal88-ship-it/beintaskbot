@@ -87,7 +87,10 @@ const read=p=>fs.readFileSync(p,'utf8');
   const localWrites=()=>calls.filter(c=>c.body?.company_id);
   const source=async ix=>{const picker=$('#operatorComposerSourceSelect');picker.value=String(ix);picker.dispatchEvent(new w.Event('change'));await tick();await tick();};
   announce();await w.tenantOperator.refresh();await w.tenantOperator.openDialog(kommo);await tick();
-  assert(!section()&&!calls.some(c=>c.path.endsWith('/dialog-company')),'no capability means no UI or read');
+  assert($('#operatorCompanyTab-crm'),'owner CRM access is distinct from Company-binding access');
+  assert(!$('#operatorDialogueCompanySearch')&&!calls.some(c=>c.path.endsWith('/dialog-company')),
+    'no Company capability means no Company editor or binding read');
+  assert(!calls.some(c=>c.path.endsWith('/crm-relations')),'opening a dialogue does not load CRM relations');
   profile.capabilities={...profile.capabilities,dialog_company_binding:true};announce();await w.tenantOperator.refresh();
   await w.tenantOperator.openDialog(kommo);await tick();
   assert.equal(value(),'Company K',JSON.stringify({current:w.tenantOperator.currentDialog,
@@ -107,7 +110,7 @@ const read=p=>fs.readFileSync(p,'utf8');
   search().blur();
 
   const tabs=()=>[...$('#operatorCompanyPanel .operator-client-panel-header').querySelectorAll('[role=tab]')];
-  for(const [lang,labels] of Object.entries({en:['Main','Tasks','Modules','Payments'],ru:['Главная','Задачи','Модули','Платежи'],az:['Əsas','Tapşırıqlar','Modullar','Ödənişlər']})){
+  for(const [lang,labels] of Object.entries({en:['Main','Tasks','Modules','Payments','CRM'],ru:['Главная','Задачи','Модули','Платежи','CRM'],az:['Əsas','Tapşırıqlar','Modullar','Ödənişlər','CRM']})){
     w.tenantI18n.setLanguage(lang);
     assert.deepEqual(tabs().map(x=>x.textContent),labels);
   }

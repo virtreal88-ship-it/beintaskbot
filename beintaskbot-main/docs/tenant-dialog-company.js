@@ -68,12 +68,12 @@
     if(s.reminder?.host===host)return;
     releaseReminder(s);
     const home=host?.closest('[data-company-reminder-fallback]');
-    if(home){s.reminder={host,home};s.main.append(host);}
+    if(home){s.reminder={host,home};if(s.bindingEnabled)s.main.append(host);}
   }
   function clear(){
     const old=state;state=null;
     if(!old)return;
-    releaseReminder(old);paintHeader(old);old.tabs.remove();clearPublicLink(old);clearProfile(old);old.read?.abort();old.cancelSearch?.();old.section.remove();old.onClear?.();
+    releaseReminder(old);paintHeader(old);old.tabs.remove();clearPublicLink(old);clearProfile(old);old.read?.abort();old.cancelSearch?.();old.onCrmClear?.();old.section.remove();old.onClear?.();
   }
   async function request(path,member,fields,post=false,signal){
     const data={...fields,expected_tenant_id:String(member.tenant_id),expected_user_id:String(member.telegram_id)};
@@ -92,12 +92,14 @@
   const profileCurrent=(s,company)=>!!company&&current(s)&&!s.writing&&s.binding?.company_id===company;
   const linkCurrent=(s,company)=>profileCurrent(s,company)&&s.section.closest('dialog')?.open===true;
   function clearPublicLink(s){
+    if(!s.linkBox)return;
     s.linkRequest?.abort();s.linkRequest=null;s.linkLookupRequest?.abort();s.linkLookupRequest=null;
     s.linkCompany=null;s.linkLoadedCompany=null;s.linkUrl='';
     s.linkBox.hidden=true;s.linkCopy.disabled=false;s.linkStatus.textContent='';
     if(s.linkAnchor){s.linkAnchor.hidden=true;s.linkAnchor.removeAttribute('href');s.linkAnchor.textContent='';}
   }
   function syncPublicLink(s,force=false){
+    if(!s.bindingEnabled)return;
     const company=s.binding?.company_id;
     if(force||s.linkCompany!==company||!company||!linkCurrent(s,company))clearPublicLink(s);
     if(!company||!linkCurrent(s,company))return;
@@ -125,25 +127,25 @@
     finally{if(s.linkLookupRequest===read){s.linkLookupRequest=null;s.linkLoadedCompany=company;if(s.deal)s.linkCopy.disabled=!s.linkUrl;}}
   }
   const sectionNames={
-    ru:['Главная','Задачи','Модули','Платежи'],
-    az:['Əsas','Tapşırıqlar','Modullar','Ödənişlər'],
-    en:['Main','Tasks','Modules','Payments']
+    ru:['Главная','Задачи','Модули','Платежи','CRM'],
+    az:['Əsas','Tapşırıqlar','Modullar','Ödənişlər','CRM'],
+    en:['Main','Tasks','Modules','Payments','CRM']
   };
-  const tabs=[['main',null],['tasks','company_tasks'],['modules','company_modules'],['history','company_history']];
   function attachTabs(s){
     const header=s.section.closest('dialog')?.querySelector('.operator-client-panel-header');
     if(header&&s.tabs.parentElement!==header)header.append(s.tabs);
   }
   function mountOperatorTabs(s){
+    const tabs=[['main',null],['tasks','company_tasks'],['modules','company_modules'],['history','company_history'],...(s.crmEnabled?[['crm',null]]:[])];
     s.tabs=node('div');s.tabs.className='operator-company-tabs';s.tabs.setAttribute('role','tablist');
     s.panels=tabs.map(([id,action])=>{
       const panel=node('div');panel.id='operatorCompanyView-'+id;panel.setAttribute('role','tabpanel');
       const tab=button('',()=>selectTab(s,id));tab.id='operatorCompanyTab-'+id;tab.setAttribute('role','tab');
       tab.setAttribute('aria-controls',panel.id);panel.setAttribute('aria-labelledby',tab.id);
       let body=null,toolbar=null;
-      if(action){
+      if(action||id==='crm'){
         panel.tabIndex=0;
-        if(id==='tasks'||id==='history'){toolbar=node('div');toolbar.dataset.companyActions='';panel.append(toolbar);}
+        if(action&&(id==='tasks'||id==='history')){toolbar=node('div');toolbar.dataset.companyActions='';panel.append(toolbar);}
         body=node('div');body.dataset.companySectionBody='';panel.append(body);
       }
       s.tabs.append(tab);s.section.append(panel);
@@ -151,7 +153,7 @@
     });
     s.main=s.panels[0].panel;
     s.labelTabs=()=>{
-      const lang=window.tenantI18n?.language||'az',names=sectionNames[lang]||sectionNames.az;
+      const lang=window.tenantI18n?.language||'az',names=[...(sectionNames[lang]||sectionNames.az)];
       s.tabs.setAttribute('aria-label',t('label'));
       s.panels.forEach((item,i)=>{
         item.tab.textContent=names[i];
@@ -165,7 +167,7 @@
       const index=s.panels.findIndex(item=>item.tab===event.target);
       if(index<0||!['ArrowLeft','ArrowRight','Home','End'].includes(event.key))return;
       event.preventDefault();
-      const next=event.key==='Home'?0:event.key==='End'?tabs.length-1:(index+(event.key==='ArrowRight'?1:-1)+tabs.length)%tabs.length;
+      const next=event.key==='Home'?0:event.key==='End'?s.panels.length-1:(index+(event.key==='ArrowRight'?1:-1)+s.panels.length)%s.panels.length;
       selectTab(s,s.panels[next].id);s.panels[next].tab.focus();
     };
     attachTabs(s);s.labelTabs();selectTab(s,'main');
@@ -180,7 +182,8 @@
       item.panel.hidden=!selected;
       if(!selected&&item.read){item.read.abort();item.read=null;}
     }
-    if(changed&&id!=='main')void loadTab(s,s.panels.find(item=>item.id===id));
+    if(changed&&id==='crm')s.onCrmOpen?.(s.panels.find(item=>item.id==='crm')?.body);
+    else if(changed&&id!=='main')void loadTab(s,s.panels.find(item=>item.id===id));
   }
   function statusTone(status){
     const key=status.trim().toLowerCase().replace(/[-_]+/g,' ');
@@ -330,6 +333,7 @@
   }
   function clearProfile(s,keepPartner=false){
     resetCompanySections(s);
+    if(!s.bindingEnabled)return;
     s.profileRequest?.abort();s.profileRequest=null;s.profileCompany=null;
     s.refreshProfileOnOpen=false;
     s.profileBox.hidden=true;s.profileStatus.textContent='';
@@ -337,6 +341,7 @@
     if(!keepPartner)paintPartner(s,'');
   }
   function syncProfile(s){
+    if(!s.bindingEnabled)return;
     const company=s.binding?.company_id;
     const panelOpen=linkCurrent(s,company);
     if(!profileCurrent(s,company)||(!panelOpen&&!desktopPartner(s))){clearProfile(s);return;}
@@ -740,7 +745,8 @@
     };
     s.sync();
   }
-  function mount({host,nameHost,partnerHost,reminderHost,route,member,isCurrent,onChanged,deal=false,onClear}){
+  function mount({host,nameHost,partnerHost,reminderHost,route,member,isCurrent,onChanged,deal=false,onClear,
+      crmEnabled=false,bindingEnabled=true,onCrmOpen,onCrmClear}){
     const validRoute=deal?['native','kommo'].includes(route?.source)&&route.deal_id
       :route?.provider&&route.lead_id&&typeof route.conversation_id==='string'&&typeof route.channel_id==='string'
         &&(route.provider!=='connect'||route.channel_id&&route.conversation_id);
@@ -748,19 +754,19 @@
         ||!member?.tenant_id||member?.telegram_id==null||!isCurrent()){clear();return;}
     const exact=deal?{source:route.source,deal_id:String(route.deal_id)}:{provider:String(route.provider),lead_id:String(route.lead_id),
       channel_id:route.channel_id,conversation_id:route.conversation_id};
-    const key=JSON.stringify([String(member.tenant_id),String(member.telegram_id),exact]);
-    const snapshot=route.company_binding;
+    const key=JSON.stringify([String(member.tenant_id),String(member.telegram_id),exact,crmEnabled,bindingEnabled]);
+    const snapshot=bindingEnabled?route.company_binding:null;
     const lifecycle=JSON.stringify([route.lifecycle?.state,route.lifecycle?.operator_id]);
     if(state?.key===key){
       const s=state;
-      s.isCurrent=isCurrent;s.onChanged=onChanged;s.member=member;
+      s.isCurrent=isCurrent;s.onChanged=onChanged;s.onCrmOpen=onCrmOpen;s.onCrmClear=onCrmClear;s.member=member;
       if(s.section.parentElement!==host)host.append(s.section);
       headerHosts.set(s.section,{nameHost,partnerHost});
-      placeReminder(s,reminderHost);attachTabs(s);labelPublicLink(s);s.labelProfile();s.labelTabs();
+      placeReminder(s,reminderHost);attachTabs(s);if(s.bindingEnabled){labelPublicLink(s);s.labelProfile();}s.labelTabs();
       if(s.lifecycle!==lifecycle){s.lifecycle=lifecycle;clearProfile(s);}
       if(snapshot!==undefined&&snapshot!==s.snapshot&&!s.writing){
         s.snapshot=snapshot;s.read?.abort();s.read=null;paint(s,snapshot);
-      }else{paintHeader(s);s.sync();syncProfile(s);}
+      }else{paintHeader(s);if(s.bindingEnabled){s.sync();syncProfile(s);}}
       return;
     }
     clear();
@@ -770,10 +776,13 @@
     value.dataset.companyValue='';value.setAttribute('role','status');value.setAttribute('aria-live','polite');
     status.className='operator-company-link-status';status.setAttribute('role','status');
     const initialCompanyName=String(route.dialog_company_name||'').trim();
-    const s={section,value,status,member,isCurrent,onChanged,onClear,deal,endpoint:deal?dealEndpoint:endpoint,
+    const s={section,value,status,member,isCurrent,onChanged,onClear,deal,crmEnabled,bindingEnabled,onCrmOpen,onCrmClear,
+      endpoint:deal?dealEndpoint:endpoint,
       route:exact,key,snapshot,lifecycle,initialCompanyName,read:null};
-    host.append(section);state=s;mountOperatorTabs(s);s.main.append(value,status);mountEditor(s);mountProfile(s);mountPublicLink(s);placeReminder(s,reminderHost);paintHeader(s);
-    if(snapshot!==undefined)paint(s,snapshot);else refresh(s);
+    host.append(section);state=s;mountOperatorTabs(s);s.main.append(value,status);
+    if(bindingEnabled){mountEditor(s);mountProfile(s);mountPublicLink(s);}
+    placeReminder(s,reminderHost);paintHeader(s);
+    if(bindingEnabled){if(route.company_binding!==undefined)paint(s,route.company_binding);else refresh(s);}
   }
   function attachDeal({host,source,id,member,isCurrent}){
     const card=host?.closest('.modal');
@@ -948,12 +957,12 @@
         String(next.tenant_id)!==String(state.member.tenant_id)||String(next.telegram_id)!==String(state.member.telegram_id))clear();
   });
   document.addEventListener('tenant-view',event=>{if(state?.deal||event.detail?.view!=='dialogs')clear();});
-  document.addEventListener('tenant-language',()=>{if(state){state.labelTabs();state.labelProfile();labelPublicLink(state);}});
+  document.addEventListener('tenant-language',()=>{if(state){state.labelTabs();if(state.bindingEnabled){state.labelProfile();labelPublicLink(state);}}});
   document.addEventListener('tenant-dialog-reauthorized',()=>{if(!state?.deal&&state?.snapshot===undefined)refresh();});
   window.tenantDialogueCompany={mount,attachDeal,clear,refresh,closePicker(){state?.reset?.();state?.sync?.();},
-    refreshPublicLink(force=false){if(state){syncPublicLink(state,force);syncProfile(state);}},
+    refreshPublicLink(force=false){if(state?.bindingEnabled){syncPublicLink(state,force);syncProfile(state);}},
     hidePublicLink(){
-      if(!state)return;
+      if(!state?.bindingEnabled)return;
       clearPublicLink(state);
       if(desktopPartner(state)){
         resetCompanySections(state);
