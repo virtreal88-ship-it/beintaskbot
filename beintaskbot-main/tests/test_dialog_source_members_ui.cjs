@@ -7,7 +7,7 @@ function open(e,isCurrent=()=>true){e.w.document.dispatchEvent(new e.w.CustomEve
 (async()=>{
  const e=env();let result={sources:[source],preflight:{ready:true}},posts=[],resolvePost;
  e.w.fetch=async(url,opt)=>{if(opt.method==='POST'){posts.push(JSON.parse(opt.body));await new Promise(r=>resolvePost=r);result={sources:[{...source,employee_ids:[33,34],revision:1}],preflight:{ready:true}};}return {ok:true,json:async()=>({success:true,result})}};
- open(e);await tick();e.host.querySelector('input').checked=true;e.host.querySelector('button').click();e.host.querySelector('button').click();await tick();assert.equal(posts.length,1,'repeated click is single flight');assert.deepEqual(posts[0].employee_ids,[34,33]);assert.equal(posts[0].expected_revision,0);assert.equal(posts[0].expected_tenant_id,'a');assert.equal(posts[0].expected_user_id,'11');resolvePost();await tick();await tick();assert.match(e.host.textContent,/assignments saved/);e.dom.window.close();
+ open(e);await tick();e.host.querySelector('.staff-source-toggle').click();e.host.querySelector('input').click();e.host.querySelector('.staff-source-save').click();e.host.querySelector('.staff-source-save').click();await tick();assert.equal(posts.length,1,'repeated click is single flight');assert.deepEqual(posts[0].employee_ids,[34,33]);assert.equal(posts[0].expected_revision,0);assert.equal(posts[0].expected_tenant_id,'a');assert.equal(posts[0].expected_user_id,'11');resolvePost();await tick();await tick();assert.match(e.host.textContent,/assignments saved/);e.dom.window.close();
  const stale=env();let finish,current=true;stale.w.fetch=()=>new Promise(r=>finish=r);open(stale,()=>current);current=false;stale.host.textContent='new company';finish({ok:true,json:async()=>({success:true,result})});await tick();assert.equal(stale.host.textContent,'new company','late response cannot populate a changed card');stale.dom.window.close();
  const denied=env();denied.w.fetch=async()=>({ok:false,json:async()=>({success:false,error:'Source assignments changed. Refresh.'})});open(denied);await tick();assert.match(denied.host.textContent,/Refresh/);assert.equal(denied.host.querySelector('button').disabled,true);denied.dom.window.close();
  for(const kommo of [false,true]){
@@ -19,5 +19,36 @@ function open(e,isCurrent=()=>true){e.w.document.dispatchEvent(new e.w.CustomEve
   assert.equal(advisory.host.querySelector('input').checked,false);
   assert.equal(posts,0,'rendering never assigns sources automatically');advisory.dom.window.close();
  }
+ const picker=env();const pickerPosts=[];
+ const off={...source,source_id:'inactive',name:'Old …5103',active:false,employee_ids:[33,34]};
+ const removed={...source,source_id:'retired',name:'Removed',removed:true,employee_ids:[33]};
+ const other={...source,source_id:'other',name:'WhatsApp main',employee_ids:[33]};
+ let catalog=[source,off,removed,other];
+ picker.w.fetch=async(_,opt)=>{
+  if(opt.method==='POST'){
+   const data=JSON.parse(opt.body);pickerPosts.push(data);
+   catalog=catalog.map(s=>s.source_id===data.source_id?{...s,employee_ids:data.employee_ids,revision:s.revision+1}:s);
+  }
+  return {ok:true,json:async()=>({success:true,result:{sources:catalog,preflight:{unassigned_sources:[off,removed]}}})};
+ };
+ open(picker);await tick();
+ const toggle=picker.host.querySelector('.staff-source-toggle'),options=picker.host.querySelector('.staff-source-options');
+ assert.equal(toggle.getAttribute('aria-expanded'),'false');assert.equal(options.hidden,true);
+ assert.equal(picker.host.querySelector('.staff-source-chip>span').textContent,'WhatsApp main');
+ assert.doesNotMatch(picker.host.textContent,/Old|Removed|restrictions can be saved/);
+ toggle.click();
+ assert.equal(options.hidden,false);assert.equal(toggle.getAttribute('aria-controls'),options.id);
+ assert.deepEqual([...options.querySelectorAll('input')].map(x=>x.dataset.source),[source.source_id,other.source_id]);
+ options.querySelector('input').click();
+ assert.equal(picker.host.querySelectorAll('.staff-source-chip').length,2);
+ picker.host.querySelector('.staff-source-chip:last-child button').click();
+ assert.equal(options.querySelector('[data-source="other"]').checked,false);
+ options.querySelector('input').dispatchEvent(new picker.w.KeyboardEvent('keydown',{key:'Escape',bubbles:true}));
+ assert.equal(options.hidden,true);
+ picker.host.querySelector('.staff-source-save').click();await tick();await tick();
+ assert.deepEqual(pickerPosts.map(x=>x.source_id),[source.source_id,other.source_id]);
+ assert.deepEqual(catalog.find(s=>s.source_id===off.source_id).employee_ids,[33,34]);
+ assert.deepEqual(catalog.find(s=>s.source_id===removed.source_id).employee_ids,[33]);
+ picker.dom.window.close();
  console.log('PASS: source assignments retain other employees, bind identity/version, prevent repeat sends and discard stale card responses.');
 })().catch(e=>{console.error(e);process.exitCode=1});
