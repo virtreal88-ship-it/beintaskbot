@@ -1869,15 +1869,41 @@ def test_manual_case_creation_without_developer_is_independent_and_idempotent(db
     db.commit()
     employee={'tenant_id':A,'telegram_id':33}
     payload={'request_id':str(uuid.uuid4()),'description':'Synthetic case description','lead_id':41}
-    first=store.create(employee,payload)['ticket']
-    again=store.create(employee,payload)['ticket']
+    created=store.create(employee,payload)
+    repeated=store.create(employee,payload)
+    first,again=created['ticket'],repeated['ticket']
     assert first['id']==again['id']
+    event={'id':'support-case:'+first['id'],'kind':'case_created','at':first['created_at']}
+    assert created['case_created_event']==repeated['case_created_event']==event
     assert first['assigned_developer_channel_id'] is None
     assert first['assigned_developer_conversation_id'] is None
     assert first['assigned_to'] is None
     assert not db.execute('SELECT id FROM saas_ai_case_developer_dispatches')
     assert not db.execute('SELECT id FROM saas_internal_consultations')
     forbidden.assert_not_called()
+
+
+def test_dialog_case_events_match_exact_route_and_support_read_access(db):
+    from contextlib import nullcontext
+    from tenant_support_access import policy_access
+
+    created=store.create(PROFILE,{'request_id':str(uuid.uuid4()),'lead_id':41})
+    store.create({'tenant_id':B,'telegram_id':22},{'request_id':str(uuid.uuid4()),'lead_id':42})
+    db.execute("""INSERT INTO saas_tenant_members(tenant_id,telegram_id,role,permissions)
+       VALUES(%s::uuid,33,'operator','["dialogs"]')""",(A,))
+    # The PGlite adapter exposes one SQL session. Test the real projection
+    # SQL through that session with no extra nested-transaction shim.
+    conn=SimpleNamespace(transaction=nullcontext)
+    window={'messages':[],'before':None,'history_leads':[41],'history_channel':'connect:'+CA}
+    with db.cursor() as cur:
+        _,_,owner=policy_access(cur,PROFILE)
+        from tenant_operator_access import access
+        _,_,operator=access(cur,{'tenant_id':A,'telegram_id':33})
+        assert store.case_timeline(conn,cur,owner,A,CA,'client',**window)=={
+            'case_created_events':[created['case_created_event']]}
+        assert store.case_timeline(conn,cur,owner,A,CB,'client',**window)=={'case_created_events':[]}
+        assert store.case_timeline(conn,cur,owner,A,CA,'other',**window)=={'case_created_events':[]}
+        assert store.case_timeline(conn,cur,operator,A,CA,'client',**window)=={'case_created_events':[]}
 
 
 def test_new_case_create_does_not_clear_existing_legacy_developer(db):

@@ -391,7 +391,7 @@
     const suggestions=document.createElement('div');suggestions.className='operator-reply-template-suggestions';suggestions.hidden=true;suggestions.setAttribute('role','listbox');suggestions.setAttribute('aria-label',copy('suggestions'));
     const state={menu,input,root,button,suggestions,identity:owner.key,templates:[],allowed:[],loaded:false,loading:false,loadSerial:0,error:'',available:false,renderManager:null,onInput:null,showSuggestions:false};
     state.onInput=event=>{
-      state.showSuggestions=event.detail?.replyInserted!==true;
+      state.showSuggestions=event.detail?.replyInserted!==true&&event.detail?.draftRestored!==true;
       renderSuggestions(state);
     };
     state.inputObserver=new MutationObserver(()=>{

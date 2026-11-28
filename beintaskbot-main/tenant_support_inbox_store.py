@@ -785,6 +785,48 @@ def create(profile, data):
     result['ticket']['create_request_id']=request_id
     if result.get('readable') is False:
         result['create_receipt']={'tenant_id':tenant,'actor_id':actor,'request_id':request_id}
+    elif result['ticket'].get('created_at'):
+        result['case_created_event'] = _case_created_event(result['ticket'])
+    return result
+
+
+def _case_created_event(ticket):
+    at = ticket['created_at']
+    return {'id': 'support-case:' + str(ticket['id']), 'kind': 'case_created',
+            'at': at.isoformat() if hasattr(at, 'isoformat') else at}
+
+
+def case_timeline(conn, cur, policy, tenant, channel, conversation, **window):
+    """Project case creation to staff who can read both the exact dialog and the case."""
+    from psycopg.errors import LockNotAvailable, QueryCanceled, UndefinedColumn, UndefinedTable
+    from tenant_dialog_operator_timeline import history_window
+
+    where, args = predicate(policy)
+    if where == 'FALSE':
+        return {'case_created_events': []}
+    try:
+        with conn.transaction():
+            cur.execute("""SELECT current_setting('statement_timeout') AS previous,
+                setting::integer AS milliseconds FROM pg_settings WHERE name='statement_timeout'""")
+            timeout = cur.fetchone()
+            cur.execute("SELECT set_config('statement_timeout',%s,true)", (f"{min(timeout['milliseconds'] or 200, 200)}ms",))
+            stamps = history_window(cur, tenant, conversation, **window)
+            rows = []
+            if stamps is not None:
+                lower, upper = stamps
+                cur.execute(f"""SELECT t.id,t.created_at FROM saas_support_tickets t
+                    WHERE t.tenant_id=%s::uuid AND t.channel_id=%s::uuid AND t.conversation_id=%s AND ({where})
+                    AND (%s::timestamptz IS NULL OR t.created_at>=%s::timestamptz)
+                    AND (%s::timestamptz IS NULL OR t.created_at<%s::timestamptz)
+                    ORDER BY t.created_at DESC,t.id DESC LIMIT 61""",
+                    (tenant, channel, conversation, *args, lower, lower, upper, upper))
+                rows = cur.fetchall()
+            cur.execute("SELECT set_config('statement_timeout',%s,true)", (timeout['previous'],))
+    except (LockNotAvailable, QueryCanceled, UndefinedColumn, UndefinedTable):
+        return {}
+    result = {'case_created_events': [_case_created_event(row) for row in reversed(rows[:60])]}
+    if len(rows) > 60:
+        result['case_created_events_omitted_at'] = rows[59]['created_at'].isoformat()
     return result
 
 

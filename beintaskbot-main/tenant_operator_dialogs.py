@@ -1667,6 +1667,7 @@ def history(profile,provider,lead_id,channel='',conversation='',before=None,anch
     operator_timeline={}
     shared_reminder_timeline={}
     internal_comment_timeline={}
+    case_timeline={}
     group_read_targets=[]
     with _connect() as conn:
         ensure_schema(conn)
@@ -1952,9 +1953,13 @@ def history(profile,provider,lead_id,channel='',conversation='',before=None,anch
                     online=policy.profile.get('role')=='owner' or is_online(cur,tenant,actor,source_channel=channel),
                     allow_archive_join=closed_archive)
                 group_state=dialog['lifecycle'].get('group_work')
-                if group_state and not group_state['role'] and not before and not anchor and group_admission:
-                    group_state['sources']=group_work.join_options(cur,tenant,actor,policy,conversation,
-                        group_dialog,group_modes)
+                if group_state and not before and not anchor and group_admission:
+                    if not group_state['role']:
+                        group_state['sources']=group_work.join_options(cur,tenant,actor,policy,conversation,
+                            group_dialog,group_modes)
+                    elif policy.profile.get('role')=='owner' and action_capabilities.get('update',False) and not dialog.get('archive_read_only'):
+                        group_state['reply_sources']=group_work.join_options(cur,tenant,actor,policy,conversation,
+                            group_dialog,group_modes,switching=True)
             if provider=='connect' and not shared_archive and not colleague and dialog.get('wecall'):
                 from tenant_whatsapp_message_edit import attach_capabilities as attach_message_actions
                 attach_message_actions(messages[:50],dialog,actor)
@@ -2047,6 +2052,12 @@ def history(profile,provider,lead_id,channel='',conversation='',before=None,anch
                     and (not dialog.get('lifecycle_enabled') or workflow and workflow['state']=='accepted'
                          and (workflow['operator_id']==actor
                               or work.get('role') in {'leader','participant'})))
+                if provider=='connect' and not support_case_only:
+                    from tenant_support_inbox_store import case_timeline as case_event_page
+                    case_timeline=case_event_page(conn,cur,policy,tenant,channel,conversation,
+                        messages=messages,before=identifier(before) if before else None,history_leads=history_leads,
+                        history_channel=row['history_channel'],group_channels=group_channels,
+                        authorized_before_stamp=merge_timeline_boundary.get('before_stamp'))
     # Unread cursors use insertion order, while the UI orders history by
     # provider time. Capture only records in this response and on this route;
     # a later arrival must never be consumed by this snapshot.
@@ -2061,7 +2072,7 @@ def history(profile,provider,lead_id,channel='',conversation='',before=None,anch
     dialog['test_recording_import_allowed']=not shared_archive and offer_import({**profile,'role':policy.profile.get('role')},dialog)
     from tenant_browser_calls import offer as offer_browser_call
     dialog['browser_call_available']=not shared_archive and offer_browser_call(profile,dialog)
-    return {**operator_timeline,**shared_reminder_timeline,**internal_comment_timeline,
+    return {**operator_timeline,**shared_reminder_timeline,**internal_comment_timeline,**case_timeline,
             **({'group_read_targets':group_read_targets} if group_read_targets else {}),
             'dialog':dialog,'history_scope':history_scope,'anchor_message_id':anchor_target,'read_through_message_id':str(read_through['id']) if read_through else None,'messages':[_message(r, group=dialog.get('customer_kind') == 'group', participant_names=participant_names,employee_participants=employee_participants,
                                          contact_name=dialog.get('customer_name') if dialog.get('customer_kind') == 'contact' else '',
