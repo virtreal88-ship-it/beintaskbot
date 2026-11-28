@@ -1939,7 +1939,7 @@ def history(profile,provider,lead_id,channel='',conversation='',before=None,anch
                 search_observer=search_observer or colleague,
                 _can_update=not colleague and action_capabilities.get('update',False),_policy=policy)
             from tenant_operator_group_status import attach_active_operators
-            attach_active_operators(cur,tenant,policy,[dialog])
+            attach_active_operators(cur,tenant,policy,[dialog],source_modes=group_modes)
             if owner_observer and group_dialog:
                 # Suppress legacy takeover in the read-only owner overview.
                 group_work.decorate(dialog,actor,group_dialog,workflow,source=group_mode,
