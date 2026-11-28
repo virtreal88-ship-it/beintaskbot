@@ -1510,6 +1510,8 @@ def listing(profile,search='',channel='',agent='',state='',offset=0,*,all_rows=F
             if not all_rows:rows=rows[offset:offset+51]
             if interactive and rollout.enforced:
                 _attach_missed_call_attention(cur,tenant,rows[:50])
+                from tenant_operator_group_status import attach_active_operators
+                attach_active_operators(cur,tenant,policy,rows[:50])
             if not all_rows and not completion_preview:
                 from tenant_dialog_company_binding import attach_list_company_names
                 cards = rows[:50]
@@ -1921,6 +1923,8 @@ def history(profile,provider,lead_id,channel='',conversation='',before=None,anch
             lifecycle_decorate(cur,tenant,actor,dialog,_workflow=workflow,allow_closed_archive=closed_archive,owner_observer=owner_observer,
                 search_observer=search_observer or colleague,
                 _can_update=not colleague and action_capabilities.get('update',False),_policy=policy)
+            from tenant_operator_group_status import attach_active_operators
+            attach_active_operators(cur,tenant,policy,[dialog])
             if owner_observer:
                 # The owner dashboard deliberately retains archive isolation;
                 # consult group state only to suppress legacy takeover, never

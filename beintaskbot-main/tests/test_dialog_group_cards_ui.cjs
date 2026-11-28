@@ -5,6 +5,7 @@ const dom=new JSDOM(fs.readFileSync('docs/tenant-app.html','utf8'),{url:'https:/
 const profile={member:{tenant_id:'tenant',telegram_id:33,role:'owner',active:true},capabilities:{modules:{dialogs:true,support:true}}};
 const source=(channel,lead)=>({provider:'connect',lead_id:lead,channel_id:channel,channel_name:channel,channel_active:true,conversation_id:'120363432608782851@g.us',customer_kind:'group',customer_name:'Synthetic group',state:'human',can_send:false,lifecycle_enabled:true,lifecycle:{state:'waiting',revision:0,can_accept:true}});
 const a=source('Source A',41),b=source('Source B',42);let visible=[a,b], single=false;const calls=[];
+d.getElementById('view-dialogs').classList.add('active');
 w.tenantProfileSnapshot=profile;w.matchMedia=()=>({matches:false,addListener(){},removeListener(){}});w.alert=()=>{};
 w.fetch=async(url,options={})=>{url=String(url);calls.push({url,method:options.method||'GET'});let result;
 if(url.endsWith('/dialogs/preferences'))result={channel:'',agent:'',state:'',lifecycle:'all'};
@@ -28,6 +29,20 @@ const before=calls.filter(c=>c.url.includes('/dialogs/history')).length;d.dispat
 assert.equal(d.querySelectorAll('.operator-row [data-lifecycle-state="waiting"]').length,1);
 assert.equal(d.querySelectorAll('[data-group-source-status]').length,0);
 assert.equal(d.querySelector('.operator-unread-count').textContent,'2');
+a.group_active_operators=b.group_active_operators=['Гусейн','Оператор B'];
+await w.tenantOperator.refresh();
+assert.equal(d.querySelector('.operator-row .operator-lifecycle-badge').dataset.lifecycleState,'accepted');
+for(const index of [0,1]){
+ await switchSource(index);
+ const panel=d.getElementById('operatorCompanyPanel');
+ if(!panel.open)d.getElementById('operatorCompanyPanelOpen').click();
+ assert(panel.open);
+ assert.equal(panel.querySelector('[data-group-active-operator-names]').textContent,'Гусейн, Оператор B');
+}
+a.group_active_operators=b.group_active_operators=[];
+await w.tenantOperator.refresh();
+assert.equal(d.querySelector('[data-group-active-operator-names]'),null);
+delete a.group_active_operators;delete b.group_active_operators;
 // Disabled historical sources stay in the server response but not the reply picker or card status.
 const inactive={...source('Disabled 2135103',43),channel_active:false};
 visible=[inactive,{...a,lifecycle:{...a.lifecycle,state:'accepted'}},b];
