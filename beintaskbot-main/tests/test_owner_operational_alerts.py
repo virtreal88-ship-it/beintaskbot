@@ -255,5 +255,116 @@ class DialogListSignalTests(unittest.TestCase):
         self.assertNotIn('private payload', message)
         self.assertNotIn('123', message)
 
+
+class DialogListHandlerTests(unittest.IsolatedAsyncioTestCase):
+    async def _client(self, observer, listing):
+        from aiohttp import web
+        from aiohttp.test_utils import TestClient, TestServer
+        import inspect
+        import tenant_operator_api as api
+        profile = {'tenant_id':'tenant-a','telegram_id':123,'role':'operator','active':True}
+        class Timing:
+            def __init__(self,*args): pass
+            async def authenticate(self, member, request): return profile
+            async def run(self, func, *args): return func(*args)
+            def finish(self): pass
+        class Pool:
+            async def run(self, func, *args):
+                result=func(*args)
+                return await result if inspect.isawaitable(result) else result
+        app=web.Application()
+        app.router.add_get('/api/platform/operator/dialogs',
+            api.handler(lambda request: profile,'https://crm.test',unittest.mock.Mock(),'dialogs'))
+        return api, app, TestClient(TestServer(app)), Timing, Pool, profile, listing
+
+    async def test_authorized_list_recheck_failure_reaches_checkpoint_and_telegram_notice(self):
+        import tenant_operator_api as api
+        from tenant_operator_list_access import ListAccessRevalidationError
+        from unittest.mock import AsyncMock
+        samples=iter([0,60])
+        state={}
+        def checkpoint(tenant, failed):
+            self.assertEqual(tenant,'tenant-a')
+            nonlocal state
+            state, _ = alerts.dialog_list_transition(state, failed, next(samples), 123, lambda:'synthetic-incident')
+        observer=api.DialogListObserver(capacity=2, record=checkpoint)
+        app, _ = __import__('aiohttp').web.Application(), None
+        from aiohttp.test_utils import TestClient, TestServer
+        profile={'tenant_id':'tenant-a','telegram_id':123,'role':'operator','active':True}
+        class Timing:
+            def __init__(self,*args): pass
+            async def authenticate(self, member, request): return profile
+            async def run(self, func, *args): return func(*args)
+            def finish(self): pass
+        class Pool:
+            async def run(self, func, *args):
+                result=func(*args)
+                return await result if hasattr(result,'__await__') else result
+        app.router.add_get('/api/platform/operator/dialogs',
+            api.handler(lambda request: profile,'https://crm.test',unittest.mock.Mock(),'dialogs'))
+        notices=[]
+        async def transport_attempt(item, destination, bot, *, text, parts):
+            notices.append(text(item))
+            return SimpleNamespace(status='delivered',message_id=7)
+        with patch.object(api,'ReadTiming',Timing), patch.object(api,'session_io',Pool()), \
+             patch.object(api,'listing',side_effect=ListAccessRevalidationError()), \
+             patch.object(api,'_dialog_list_observer',observer), \
+             patch.object(alerts,'_claim_dialog_list',side_effect=lambda tenant: state.pop('pending',None)), \
+             patch.object(alerts,'_still_owner',return_value=True), \
+             patch.object(alerts,'_step',return_value=None), patch.object(alerts,'_confirm') as confirm, \
+             patch.object(alerts,'attempt',side_effect=transport_attempt):
+            async with TestClient(TestServer(app)) as client:
+                for _ in range(2):
+                    response=await asyncio.wait_for(client.get('/api/platform/operator/dialogs'),timeout=0.5)
+                    self.assertEqual(response.status,404)
+                await asyncio.wait_for(asyncio.to_thread(observer._queue.join),timeout=1)
+                self.assertEqual(state.get('incident'),'synthetic-incident')
+                self.assertEqual(state.get('pending',{}).get('kind'),'down')
+                await alerts.deliver(SimpleNamespace(),logging.getLogger(__name__))
+        self.assertEqual(len(notices),1)
+        self.assertIn('список «Диалоги»',notices[0])
+        self.assertIn('Время Баку:',notices[0])
+        confirm.assert_called_once()
+
+    async def test_blocked_checkpoint_writer_never_blocks_handler_or_grows_queue(self):
+        import threading
+        import tenant_operator_api as api
+        from tenant_operator_list_access import ListAccessRevalidationError
+        from aiohttp import web
+        from aiohttp.test_utils import TestClient, TestServer
+        started, release = threading.Event(), threading.Event()
+        def blocked_record(tenant, failed):
+            started.set()
+            release.wait(2)
+        observer=api.DialogListObserver(capacity=1,record=blocked_record)
+        profile={'tenant_id':'tenant-a','telegram_id':123,'role':'operator','active':True}
+        class Timing:
+            def __init__(self,*args): pass
+            async def authenticate(self, member, request): return profile
+            async def run(self, func, *args): return func(*args)
+            def finish(self): pass
+        class Pool:
+            async def run(self, func, *args):
+                result=func(*args)
+                return await result if hasattr(result,'__await__') else result
+        app=web.Application()
+        app.router.add_get('/api/platform/operator/dialogs',
+            api.handler(lambda request: profile,'https://crm.test',unittest.mock.Mock(),'dialogs'))
+        try:
+            with patch.object(api,'ReadTiming',Timing), patch.object(api,'session_io',Pool()), \
+                 patch.object(api,'listing',side_effect=ListAccessRevalidationError()), \
+                 patch.object(api,'_dialog_list_observer',observer):
+                async with TestClient(TestServer(app)) as client:
+                    response=await asyncio.wait_for(client.get('/api/platform/operator/dialogs'),timeout=0.5)
+                    self.assertEqual(response.status,404)
+                    self.assertTrue(await asyncio.to_thread(started.wait,1))
+                    for _ in range(3):
+                        response=await asyncio.wait_for(client.get('/api/platform/operator/dialogs'),timeout=0.5)
+                        self.assertEqual(response.status,404)
+                    self.assertLessEqual(observer._queue.qsize(),1)
+        finally:
+            release.set()
+
+
 if __name__ == '__main__':
     unittest.main()
