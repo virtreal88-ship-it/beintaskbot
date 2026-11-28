@@ -37,3 +37,14 @@ console.log('PASS one bounded GET-only reconciliation; unresolved command retain
 storage.clear();requests=[];globalThis.fetch=async()=>{throw Error('must not fetch')};
 assert.equal(await verifyKommoDealMove(row,101,context),null);assert.equal(storage.size,0);
 console.log('PASS verification-only absent request does not post or create a UUID');
+
+storage.clear();requests=[];
+globalThis.fetch=async(url,options={})=>{
+  requests.push({url,options});
+  return {ok:false,json:async()=>({success:false,error:'kommo_subscription_required',keep_request:false})};
+};
+await assert.rejects(moveKommoDeal(row,101,context),/Renew the Kommo subscription/);
+assert.equal(requests.length,1);
+assert.equal(requests[0].options.method,'POST');
+assert.equal(storage.size,0);
+console.log('PASS confirmed billing refusal shows the reason and clears the pending request');
