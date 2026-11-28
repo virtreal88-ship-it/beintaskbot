@@ -52,6 +52,34 @@ class ProviderErrorTests(unittest.TestCase):
             self.assertEqual(getattr(caught.exception, 'provider_kind', None), expected)
             self.assertEqual(getattr(caught.exception, 'provider_status', None), status)
 
+    def test_real_query_hook_observes_only_auth_refusal_and_success(self):
+        import tenant_owner_integration_auth as auth
+        def response(status, payload):
+            item = Mock(status_code=status)
+            item.json.return_value = payload
+            if status >= 400:
+                item.raise_for_status.side_effect = requests.HTTPError('private')
+            return item
+        with patch.object(auth, 'observe_linear_key') as observe, patch.object(
+            provider.requests, 'post', return_value=response(401, {})
+        ):
+            with self.assertRaises(TenantLinearError):
+                provider.query('synthetic-key', 'query { viewer { id } }')
+        observe.assert_called_once_with('synthetic-key', failed=True)
+        observe.reset_mock()
+        with patch.object(auth, 'observe_linear_key') as observe, patch.object(
+            provider.requests, 'post', return_value=response(403, {})
+        ):
+            with self.assertRaises(TenantLinearError):
+                provider.query('synthetic-key', 'query { viewer { id } }')
+        observe.assert_not_called()
+        with patch.object(auth, 'observe_linear_key') as observe, patch.object(
+            provider.requests, 'post', return_value=response(200, {'data': {'viewer': {'id': 'synthetic'}}})
+        ):
+            self.assertEqual(provider.query('synthetic-key', 'query { viewer { id } }'),
+                             {'viewer': {'id': 'synthetic'}})
+        observe.assert_called_once_with('synthetic-key', failed=False)
+
     def test_auth_and_rate_limit_are_distinct(self):
         for status, kind, text in ((401,'authentication','autentifikasiyası'),(429,'rate_limit','limiti')):
             message, log = self.request(status, {})
