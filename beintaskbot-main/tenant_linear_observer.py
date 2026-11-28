@@ -77,6 +77,26 @@ def store_issue(cur, tenant: str, config: dict, issue: dict, *, baseline: bool,
                str(issue.get('title') or '')[:255], summary, json.dumps(issue)))
 
 
+def _sync_query(tenant, key, document, variables):
+    """Observe only this actual scheduled Linear sync request."""
+    try:
+        result = query(key, document, variables)
+    except Exception as error:
+        if getattr(error, 'provider_kind', None) == 'authentication':
+            try:
+                from tenant_owner_integration_auth import submit
+                submit(tenant, 'linear', failed=True)
+            except Exception:
+                pass
+        raise
+    try:
+        from tenant_owner_integration_auth import submit
+        submit(tenant, 'linear', failed=False)
+    except Exception:
+        pass
+    return result
+
+
 def sync_one() -> dict | None:
     with _connect() as conn:
         ensure_observer_schema(conn)
@@ -117,7 +137,8 @@ def sync_one() -> dict | None:
                 issue_filter = {'team': {'id': {'eq': config['team_id']}}, 'updatedAt': {'lte': until.isoformat()}}
                 if since:
                     issue_filter['updatedAt']['gte'] = (since - timedelta(seconds=2)).isoformat()
-                page = query(key, 'query($filter:IssueFilter,$after:String) { issues(first:30,filter:$filter,after:$after,orderBy:updatedAt) { nodes { '
+                page = _sync_query(tenant, key,
+                    'query($filter:IssueFilter,$after:String) { issues(first:30,filter:$filter,after:$after,orderBy:updatedAt) { nodes { '
                     + FIELDS + ' parent { id } labels(first:50) { nodes { name } } } pageInfo { hasNextPage endCursor } } }',
                     {'filter': issue_filter, 'after': state['cursor']})['issues']
                 source_checked_at = datetime.now(timezone.utc)
