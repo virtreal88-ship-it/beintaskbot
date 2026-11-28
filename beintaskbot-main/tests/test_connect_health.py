@@ -168,3 +168,72 @@ def test_owner_error_digest_baku_boundary_and_fixed_safe_payload():
                          'recipient_id': 12345678, 'raw_log': 'SECRET_CUSTOMER_DATA'})
     assert '100+' in text and '18:00' in text
     assert 'SECRET_CUSTOMER_DATA' not in text and '12345678' not in text
+
+
+
+def test_owner_digest_counts_only_exact_recovered_transient_media_pairs():
+    import json
+    import os
+    from uuid import uuid4
+    import psycopg
+    from psycopg.rows import dict_row
+    import tenant_owner_error_digest as digest
+    from datetime import datetime, timezone
+
+    dsn = os.environ.get("TEST_POSTGRES_DSN")
+    if not dsn:
+        import pytest
+        pytest.skip("Disposable PostgreSQL fixture only")
+    tenant, other = uuid4(), uuid4()
+    ids = [uuid4() for _ in range(10)]
+    source = [{"id":"message-a","channel_id":"channel-a","media_kind":"image",
+               "body_hash":"synthetic-body","media_version":"synthetic-version"}]
+    changed_source = [{**source[0],"media_version":"different-version"}]
+
+    def route(retry=None):
+        result={"channel_id":"channel-a","conversation_id":"conversation-a"}
+        if retry is not None:
+            result["retry_of"]=str(retry)
+        return result
+
+    def media(status, *, code="media_processing_failed", failure_code=None, stage="visual_analysis"):
+        result={"id":"message-a","kind":"image","status":status,"code":code,"failure_stage":stage}
+        if failure_code:
+            result["failure_code"]=failure_code
+        return result
+
+    with psycopg.connect(dsn,row_factory=dict_row) as conn, conn.cursor() as cur:
+        cur.execute("""CREATE TEMP TABLE saas_knowledge_extractions(
+          tenant_id UUID,id UUID,status TEXT,route JSONB,source_refs JSONB,media_results JSONB,
+          created_at TIMESTAMPTZ,completed_at TIMESTAMPTZ) ON COMMIT DROP""")
+
+        def row(row_id, owner, status, rt, refs, result, *, parent=False, done=True):
+            cur.execute("""INSERT INTO saas_knowledge_extractions
+              VALUES(%s,%s,%s,%s::jsonb,%s::jsonb,%s::jsonb,
+                now()-CASE WHEN %s THEN interval '2 minutes' ELSE interval '1 minute' END,
+                CASE WHEN %s THEN now() ELSE NULL END)""",
+              (owner,row_id,status,json.dumps(rt),json.dumps(refs),json.dumps(result),parent,done))
+
+        # Two positives: timeout and an explicit 429 limit, each linked to a
+        # successful exact retry. Remaining rows cover ACL, changed source,
+        # missing retry linkage and cross-tenant exclusions.
+        row(ids[0],tenant,'failed',route(),source,[media('error',failure_code='provider_timeout')],parent=True,done=False)
+        row(ids[1],tenant,'completed',route(ids[0]),source,[media('processed')])
+        row(ids[2],tenant,'completed',route(),source,[media('error',code='source_rate_limited',stage='media_download')],parent=True,done=False)
+        row(ids[3],tenant,'completed',route(ids[2]),source,[media('processed')])
+        row(ids[4],tenant,'failed',route(),source,[media('error',code='source_access_denied',stage='media_download')],parent=True,done=False)
+        row(ids[5],tenant,'completed',route(ids[4]),source,[media('processed')])
+        row(ids[6],tenant,'failed',route(),source,[media('error',failure_code='provider_timeout')],parent=True,done=False)
+        row(ids[7],tenant,'completed',route(ids[6]),changed_source,[media('processed')])
+        row(ids[8],other,'failed',route(),source,[media('error',failure_code='provider_timeout')],parent=True,done=False)
+        row(ids[9],tenant,'completed',route(ids[8]),source,[media('processed')])
+
+        items=digest._collect(cur,str(tenant),datetime(2026,1,1,tzinfo=timezone.utc),
+                              datetime(2030,1,1,tzinfo=timezone.utc))
+        assert ('Сбои медиа, исправленные повтором','1') in items
+        assert ('Краткие лимиты медиа, снятые повтором','1') in items
+        text=digest._text({'day':'2026-11-28','items':items})
+        assert 'message-a' not in text and 'channel-a' not in text
+        assert 'synthetic-body' not in text and 'provider_timeout' not in text
+        assert '18:00' in text
+
