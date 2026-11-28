@@ -359,7 +359,7 @@ def handler(member_from_request,origin,logger,resource, *, group_work_updates=No
                 try:
                     from tenant_owner_operational_alerts import dialog_list_failure
                     if dialog_list_failure(error):
-                        await _record_dialog_list(profile['tenant_id'], True, logger)
+                        _dialog_list_observer.submit(profile['tenant_id'], True, logger)
                 except Exception:
                     logger.warning('CRM dialog list alert checkpoint unavailable')
             logger.exception('Operator dialog read failed')
