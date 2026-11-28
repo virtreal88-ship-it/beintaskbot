@@ -70,8 +70,27 @@
     .deal-card-layout .deal-chat-history{flex:1;min-height:0;overflow:auto;overscroll-behavior:contain;padding:10px 16px}
     .deal-chat-history #chatRows{max-height:none;overflow:visible;margin:0}
     .deal-linked-dialog{display:flex;flex:1;min-height:0;min-width:0;flex-direction:column;overflow:hidden}
+    .deal-linked-dialog-layout{display:grid;grid-template-columns:minmax(0,1fr);flex:1;min-height:0;min-width:0}
+    .deal-linked-dialog[data-has-dialogues=true] .deal-linked-dialog-layout{grid-template-columns:clamp(155px,28%,280px) minmax(0,1fr)}
+    .deal-linked-dialog-sidebar{display:flex;min-height:0;min-width:0;flex-direction:column;border-inline-end:1px solid var(--line);background:var(--app-surface,var(--paper))}
+    .deal-linked-dialog-sidebar[hidden]{display:none}
+    .deal-linked-dialog-sidebar h3{margin:0;padding:13px 12px 7px;font-size:15px;font-weight:650}
+    .deal-linked-dialog-choices{min-height:0;overflow:auto;overscroll-behavior:contain;scrollbar-width:thin;padding:3px 8px 8px}
+    .deal-dialogue-choice,.deal-linked-chat-header{display:flex;align-items:flex-start;gap:9px;text-align:start;min-width:0}
+    .deal-dialogue-choice{width:100%;min-height:52px;padding:9px 7px;margin:0 0 3px;border:1px solid transparent;border-radius:9px;background:transparent;color:var(--ink);font:inherit}
+    .deal-dialogue-choice:hover{background:var(--card)}
+    .deal-dialogue-choice[aria-pressed=true]{border-color:color-mix(in srgb,var(--brand) 30%,var(--line));background:var(--app-accent-soft,color-mix(in srgb,var(--brand) 12%,var(--card)))}
+    .deal-dialogue-choice:focus-visible{outline:2px solid var(--brand);outline-offset:-2px}
+    .deal-dialogue-avatar{display:grid;place-items:center;flex:none;width:30px;height:30px;border-radius:50%;background:var(--app-accent-soft,color-mix(in srgb,var(--brand) 13%,var(--card)));color:var(--brand);font-size:13px;font-weight:700}
+    .deal-dialogue-identity{display:grid;gap:3px;min-width:0;overflow-wrap:anywhere}
+    .deal-dialogue-identity strong{font-size:14px;line-height:1.25}
+    .deal-dialogue-identity small{color:var(--muted);font-size:12px;line-height:1.3}
+    .deal-linked-dialog-main{display:flex;flex:1;flex-direction:column;min-width:0;min-height:0;overflow:hidden}
+    .deal-linked-chat-header{flex:none;align-items:center;padding:10px 12px;border-bottom:1px solid var(--line)}
+    .deal-linked-chat-header[hidden],.deal-linked-dialog-back{display:none}
     .deal-linked-dialog-tools{display:flex;align-items:center;gap:6px;flex-wrap:wrap;padding:8px 12px}
     .deal-linked-dialog-tools:empty{display:none}
+    .deal-linked-dialog-tools [data-choose-dialogue]{color:var(--muted)}
     .deal-whatsapp-source:not([hidden]){display:flex;align-items:center;gap:6px 12px;flex-wrap:wrap;padding:6px 12px;border-bottom:1px solid var(--line);font-size:.85rem}
     .deal-whatsapp-source label{display:flex;align-items:center;gap:6px;flex-wrap:wrap;max-width:100%}
     .deal-whatsapp-source select{max-width:100%;min-height:34px;border:1px solid var(--line);border-radius:8px;background:var(--card);color:var(--ink);font:inherit}
@@ -124,6 +143,14 @@
       .deal-card-layout :is(.deal-info-panel,.deal-card-main){flex:1;min-height:0;border:0;border-radius:0}
       .deal-info-panel>h3{display:none}
       .deal-card-layout .deal-info-panel{padding:12px}.deal-chat-header,.deal-card-layout .deal-chat-history{padding-inline:12px}
+      .deal-linked-dialog-layout{display:flex;flex-direction:column}
+      .deal-linked-dialog-sidebar{flex:1;border-inline-end:0}
+      .deal-linked-dialog[data-dialog-selected=true] .deal-linked-dialog-sidebar{display:none}
+      .deal-linked-dialog-back:not([hidden]){display:block;flex:none;align-self:flex-start;min-height:36px;margin:7px 12px 3px}
+      .deal-linked-dialog-back::before{content:'‹';margin-inline-end:7px}
+      .deal-linked-dialog[data-has-dialogues=true][data-dialog-selected=false] .deal-linked-dialog-main{flex:none}
+      .deal-linked-dialog[data-has-dialogues=true][data-dialog-selected=false] .deal-linked-dialog-tools:has(>[data-choose-dialogue]:only-child){display:none}
+      .deal-linked-dialog-tools [data-choose-dialogue]{display:none}
       #nativeEntityCard.deal-conversation[data-type=deal]:not(:has([data-deal-pane=data][aria-selected=true])) .crm-modal-actions{display:none}
       .deal-card-layout .deal-chat-compose textarea{font-size:16px}
       :is(#dealModal,#nativeEntityCard[data-type=deal])>.modal-card>.modal-head{gap:6px;padding:6px 8px}

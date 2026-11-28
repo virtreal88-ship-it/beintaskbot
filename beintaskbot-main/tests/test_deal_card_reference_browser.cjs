@@ -339,20 +339,49 @@ async function checkMultichannelPilot(browser,width) {
   const actions=await page.evaluate(()=>dealProof.requests.filter(r=>r.method==='POST'&&r.p.includes('deal')));
   assert.deepEqual(actions.map(r=>r.p),['/api/platform/ai/dialogs/deal-link']);
   await page.goto('https://fixture.test/app?view=deals&lang=ru');
+  await page.addStyleTag({content:fs.readFileSync(path.join(docs,'../ui/src/app-theme.css'),'utf8')});
   const modal=await open(page,false);
   await modal.getByRole('tab',{name:'Диалог',exact:true}).click();
-  await modal.getByRole('button',{name:'WhatsApp · Test · …101',exact:true}).click();
+  const workspace=modal.locator('.deal-linked-dialog');
+  const sidebar=modal.getByRole('complementary',{name:'Диалоги'});
+  const whatsapp=sidebar.getByRole('button',{name:/Test buyer.*WhatsApp · Test · …101/});
+  const tiktok=sidebar.getByRole('button',{name:'TikTok',exact:true});
+  const back=modal.getByRole('button',{name:'К выбору диалога',exact:true});
+  await sidebar.getByRole('heading',{name:'Диалоги',exact:true}).waitFor();
+  assert.equal(await sidebar.getByRole('button').count(),2);
+  if(process.env.DEAL_CARD_SCREENSHOTS&&width<900){
+    await workspace.screenshot({path:path.join(process.env.DEAL_CARD_SCREENSHOTS,'deal-dialogues-mobile-list.png')});
+  }
+  await whatsapp.click();
   await modal.getByText('First WhatsApp reply from the phone',{exact:true}).waitFor();
+  await modal.locator('.deal-linked-chat-header').getByText('Test buyer',{exact:true}).waitFor();
   assert.equal(await modal.getByText('TikTok test enquiry',{exact:true}).count(),0);
   assert.equal(await modal.locator('.deal-linked-transcript article').count(),1);
   assert(await modal.getByRole('button',{name:'Открыть полную историю чата'}).isVisible());
-  await modal.getByRole('button',{name:'К выбору диалога',exact:true}).click();
-  await modal.getByRole('button',{name:'TikTok',exact:true}).click();
+  if(width>=900){
+    assert.equal(await whatsapp.getAttribute('aria-pressed'),'true');
+    assert.equal(await back.isVisible(),false);
+    const listBounds=await sidebar.boundingBox(),chatBounds=await modal.locator('.deal-linked-dialog-main').boundingBox();
+    assert(listBounds.x+listBounds.width<=chatBounds.x+1&&listBounds.width<chatBounds.width,'the chat has the larger pane to the right of the list');
+  }else{
+    assert.equal(await sidebar.isVisible(),false,'a phone shows the selected chat at full width');
+    assert.equal(await workspace.evaluate(node=>node.scrollWidth<=node.clientWidth+1),true);
+    if(process.env.DEAL_CARD_SCREENSHOTS){
+      await workspace.screenshot({path:path.join(process.env.DEAL_CARD_SCREENSHOTS,'deal-dialogues-mobile-chat.png')});
+    }
+    await back.click();
+    await sidebar.waitFor();
+    assert.equal(await whatsapp.evaluate(button=>button===document.activeElement),true);
+  }
+  if(process.env.DEAL_CARD_SCREENSHOTS&&width>=900){
+    await workspace.screenshot({path:path.join(process.env.DEAL_CARD_SCREENSHOTS,'deal-dialogues-desktop.png')});
+  }
+  await tiktok.click();
   await modal.getByText('TikTok test enquiry',{exact:true}).waitFor();
   assert.equal(await modal.getByText('First WhatsApp reply from the phone',{exact:true}).count(),0);
-  await modal.getByRole('button',{name:'К выбору диалога',exact:true}).click();
+  if(width<900)await back.click();
   await page.evaluate(()=>{dealProof.denied=true;});
-  await modal.getByRole('button',{name:'WhatsApp · Test · …101',exact:true}).click();
+  await whatsapp.click();
   await modal.getByText('К сделке не привязан доступный диалог.',{exact:true}).filter({visible:true}).waitFor();
   assert.equal(await modal.getByText('First WhatsApp reply from the phone',{exact:true}).count(),0);
   assert.deepEqual(errors,[]);
@@ -379,9 +408,16 @@ async function checkNumberInTikTokMessage(browser, {width=1300,autoLink=false}={
       assert.equal(await page.evaluate(()=>dealProof.linked),false);
       await sources.selectOption({label:'Test source · …5105'});
     }
-    const linked=modal.getByRole('button',{name:scopedAuto?'WhatsApp · Test · …5105':'WhatsApp · Test · …101',exact:true});
+    const label=scopedAuto?/WhatsApp · Test · …5105/:/WhatsApp · Test · …101/;
+    if(width<900){
+      await modal.locator('.deal-dialogue-choice').filter({hasText:label}).waitFor({state:'attached'});
+      await modal.getByRole('button',{name:'К выбору диалога',exact:true}).click();
+    }
+    const linked=modal.getByRole('complementary',{name:'Диалоги'}).getByRole('button',{
+      name:label
+    });
     await linked.waitFor();
-    assert(await modal.getByText('055 500 01 03',{exact:true}).isVisible());
+    if(width>=900)assert(await modal.getByText('055 500 01 03',{exact:true}).isVisible());
     await linked.click();
   }else{
     const lookup=modal.getByRole('button',{name:'Найти WhatsApp',exact:true});
