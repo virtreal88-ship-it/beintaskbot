@@ -31,7 +31,11 @@ def _failure(document, kind, status=0, codes=()):
         message = 'Linear ilə əlaqə alınmadı. Əməliyyatın nəticəsi təsdiqlənmədi. Təkrar etməzdən əvvəl cari nəticəni yoxlayın.'
     else:
         message = 'Linear sorğunu tamamlaya bilmədi. Əməliyyatın nəticəsi təsdiqlənmədi. Dəstəyə müraciət edin.'
-    raise TenantLinearError(message, 502) from None
+    failure = TenantLinearError(message, 502)
+    # Internal bounded classifier; never copy provider bodies or credentials.
+    failure.provider_kind = kind
+    failure.provider_status = status
+    raise failure from None
 
 
 def query(key, document, variables=None, *, timeout=(5, 20)):
