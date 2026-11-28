@@ -35,6 +35,47 @@ const label=form=>[...form.querySelectorAll('input[name],select[name]')].map(nod
   const b2=await mount({row:{card_version:null,editable_fields:['display_name']}});try{const form=edit(b2);assert.equal(form.elements.namedItem('display_name').readOnly,true);submit(b2,form);await settle();assert.equal(writes(b2).length,0)}finally{b2.close()}
  }
  console.log('PASS EMP01 exact opaque version/local-only changes, inactive save stays inactive, explicit status transition and server-owned protected/self/owner restrictions fail closed');
+
+ {
+  const b=await mount({role:'owner'});try{
+   const form=edit(b),remove=form.querySelector('[data-staff-remove-member]');
+   assert.equal(remove.textContent,'Remove from company');
+   input(b,form,'display_name','Unsaved employee name');
+   let confirmation='',accepted=false;
+   b.w.confirm=message=>{confirmation=message;return accepted};
+   remove.click();
+   assert.match(confirmation,/PRIVATE EMPLOYEE A/);
+   assert.match(confirmation,/Unsaved changes to this card will be discarded/);
+   assert.equal(writes(b).length,0);
+   assert.equal(form.elements.namedItem('display_name').value,'Unsaved employee name');
+
+   accepted=true;
+   b.f.holdWrite=true;
+   b.f.afterWriteMembers=[serverRow({active:false,card_version:'deactivated-version'})];
+   remove.click();
+   assert.equal(remove.disabled,true);
+   remove.click();
+   assert.equal(writes(b).length,1);
+   assert.deepEqual(writes(b)[0].body,{
+    action:'update_member_card',expected_tenant_id:tenant,expected_user_id:11,
+    telegram_id:22,expected_version:version,changes:{active:false}
+   });
+   b.f.pendingWrites.shift()();
+   await until(()=>!shown(b));
+   assert.match(b.d.getElementById('staffContent').textContent,/Inactive/);
+   const inactive=edit(b);
+   assert.equal(inactive.querySelector('[data-staff-remove-member]'),null);
+   assert.equal(inactive.elements.namedItem('active').disabled,false);
+   assert.deepEqual(b.errors,[]);
+  }finally{b.close()}
+  for(const row of [{active:false},{editable_fields:['display_name']},{card_version:null}]){
+   const b=await mount({row});try{
+    assert.equal(edit(b).querySelector('[data-staff-remove-member]'),null);
+   }finally{b.close()}
+  }
+ }
+ console.log('PASS employee removal confirms and sends only the versioned company deactivation, prevents repeats, and respects server editability');
+
  for(const language of ['ru','az','en'])for(const scope of ['hidden','visible']){
   const hidden=scope==='hidden',permissions=hidden?['tasks','finance','legacy:retained']:['support'];
   const b=await mount({language,row:{permissions,explicit_permissions:permissions,editable_fields:hidden?['active','whatsapp_numbers']:['permissions','active','whatsapp_numbers'],read_only_reasons:{display_name:'permission_scope',role:'permission_scope',...(hidden?{permissions:'permission_scope'}:{})}}});try{

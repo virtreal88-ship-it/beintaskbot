@@ -31,7 +31,8 @@
 #staffMemberModal fieldset.staff-rights{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:4px 16px}
 #staffMemberModal .staff-right span{min-width:0}
 #staffMemberModal .staff-right small{display:block;margin-top:2px}
-#staffMemberModal .staff-tabbed-form>.staff-modal-actions{position:sticky;bottom:0;flex:none;display:flex;justify-content:flex-end;gap:8px;margin:0;padding:12px 20px;border-top:1px solid var(--line);background:var(--app-surface,var(--card,#fff));z-index:2}
+#staffMemberModal .staff-tabbed-form>.staff-modal-actions{position:sticky;bottom:0;flex:none;display:flex;flex-wrap:wrap;justify-content:flex-end;gap:8px;margin:0;padding:12px 20px;border-top:1px solid var(--line);background:var(--app-surface,var(--card,#fff));z-index:2}
+#staffMemberModal .staff-remove-member{margin-inline-end:auto;color:var(--danger,#b42318)}
 #staffMemberModal .staff-tabbed-form>#staffSaveError:not(:empty),#staffMemberModal .staff-tabbed-form>#staffConflict:not(:empty),#staffMemberModal .staff-tabbed-form>#staffErrorDetails{flex:none;margin:4px 20px;max-height:90px;overflow:auto}
 @media(max-width:600px){
  #staffMemberModal .modal-card:has(.staff-tabbed-form){height:calc(100dvh - 24px);max-height:calc(100dvh - 24px)}
