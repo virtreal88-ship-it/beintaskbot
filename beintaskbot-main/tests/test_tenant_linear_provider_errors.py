@@ -53,6 +53,7 @@ class ProviderErrorTests(unittest.TestCase):
             self.assertEqual(getattr(caught.exception, 'provider_status', None), status)
 
     def test_real_query_hook_observes_only_auth_refusal_and_success(self):
+        import tenant_owner_integration_auth as auth
         def response(status, payload):
             item = Mock(status_code=status)
             item.json.return_value = payload
