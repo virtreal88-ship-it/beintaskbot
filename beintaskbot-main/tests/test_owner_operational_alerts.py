@@ -562,7 +562,8 @@ class DialogOperationHandlerTests(unittest.IsolatedAsyncioTestCase):
                     self.assertEqual(response.status,503)
                 for _ in range(2):
                     response=await asyncio.wait_for(client.post('/api/platform/operator/dialogs_lifecycle',
-                        json={'action':'accept'},headers={'Origin':'https://crm.test'}),timeout=0.5)
+                        json={'action':'accept','expected_tenant_id':'tenant-a','expected_user_id':'123'},
+                        headers={'Origin':'https://crm.test'}),timeout=0.5)
                     self.assertEqual(response.status,503)
                 await asyncio.wait_for(asyncio.to_thread(observer._queue.join),timeout=1)
                 self.assertEqual(states['dialog_history'].get('incident'),'dialog_history-incident')
@@ -570,7 +571,8 @@ class DialogOperationHandlerTests(unittest.IsolatedAsyncioTestCase):
                 from tenant_linear_policy import TenantLinearError
                 with patch.object(api,'dialog_lifecycle',side_effect=TenantLinearError('Обычный отказ',404)):
                     denied=await client.post('/api/platform/operator/dialogs_lifecycle',
-                        json={'action':'close'},headers={'Origin':'https://crm.test'})
+                        json={'action':'close','expected_tenant_id':'tenant-a','expected_user_id':'123'},
+                        headers={'Origin':'https://crm.test'})
                     self.assertEqual(denied.status,404)
                 await asyncio.wait_for(asyncio.to_thread(observer._queue.join),timeout=1)
                 self.assertEqual(observer._queue.qsize(),0)
