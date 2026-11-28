@@ -2,7 +2,7 @@ const fs=require('node:fs'),assert=require('node:assert/strict'),{JSDOM}=require
 const tick=()=>new Promise(r=>setTimeout(r,10));
 (async()=>{
 const dom=new JSDOM(fs.readFileSync('docs/tenant-app.html','utf8'),{url:'https://example.test/app?view=dialogs',runScripts:'outside-only'}),w=dom.window,d=w.document;
-const profile={member:{tenant_id:'tenant',telegram_id:33,role:'owner',active:true},capabilities:{modules:{dialogs:true,support:true}}};
+const profile={member:{tenant_id:'tenant',telegram_id:33,role:'operator',active:true},capabilities:{modules:{dialogs:true,support:true}}};
 const source=(channel,lead)=>({provider:'connect',lead_id:lead,channel_id:channel,channel_name:channel,channel_active:true,conversation_id:'120363432608782851@g.us',customer_kind:'group',customer_name:'Synthetic group',state:'human',can_send:false,lifecycle_enabled:true,lifecycle:{state:'waiting',revision:0,can_accept:true}});
 const a=source('Source A',41),b=source('Source B',42);let visible=[a,b], single=false;const calls=[];
 d.getElementById('view-dialogs').classList.add('active');
@@ -39,6 +39,10 @@ for(const index of [0,1]){
  assert(panel.open);
  assert.equal(panel.querySelector('[data-group-active-operator-names]').textContent,'Гусейн, Оператор B');
 }
+visible=[{...a,lifecycle:{...a.lifecycle,state:'closed',group_work:{left:true}}},b];
+await w.tenantOperator.refresh();
+assert.equal(d.querySelector('.operator-row .operator-lifecycle-badge').dataset.lifecycleState,'closed');
+visible=[a,b];
 a.group_active_operators=b.group_active_operators=[];
 await w.tenantOperator.refresh();
 assert.equal(d.querySelector('[data-group-active-operator-names]'),null);

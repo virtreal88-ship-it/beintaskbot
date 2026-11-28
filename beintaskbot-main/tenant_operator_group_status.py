@@ -1,19 +1,20 @@
-"""Owner-only presentation of active work across independently visible group sources."""
+"""Presentation of active work across independently visible group sources."""
 
 from tenant_ai_group_coordination import group_jid
 from tenant_dialog_access import sql_filter
 from tenant_dialog_group_work import ready as group_work_ready
+from tenant_dialog_lifecycle import visibility_sql
 from tenant_operator_dialog_removal import CONNECT_VISIBLE_SQL
 
 
 def attach_active_operators(cur, tenant, policy, cards):
-    if policy.profile.get('role') != 'owner':
-        return
     groups = [card for card in cards if card['provider'] == 'connect'
               and card.get('lifecycle_enabled') and group_jid(card['conversation_id'])]
     if not groups:
         return
     allowed = sql_filter(policy, "'connect'", "c.connect_channel_id::text")
+    visible = visibility_sql(cur, policy, "'connect'", "c.connect_channel_id::text",
+                             "c.conversation_id", owner_overview=True)
     participants = """
       UNION
       SELECT visible.conversation_id,p.actor_id
@@ -28,7 +29,7 @@ def attach_active_operators(cur, tenant, policy, cards):
       SELECT c.tenant_id,c.connect_channel_id,c.conversation_id FROM saas_connect_conversations c
       JOIN saas_connect_channels ch USING(tenant_id,connect_channel_id)
       WHERE c.tenant_id=%s::uuid AND c.conversation_id=ANY(%s::text[]) AND ch.active
-        AND ({allowed}) AND ({CONNECT_VISIBLE_SQL})
+        AND ({allowed}) AND ({visible}) AND ({CONNECT_VISIBLE_SQL})
         AND NOT EXISTS(SELECT 1 FROM saas_connect_dialog_links dl
           WHERE dl.tenant_id=c.tenant_id AND dl.channel_id=c.connect_channel_id
             AND dl.source_id=c.conversation_id AND dl.active)

@@ -1988,10 +1988,11 @@
   const activeGroupSources=row=>(row?.group_sources||[]).filter(source=>source.channel_active!==false);
   function cardLifecycleBadge(row){
     if(queueMode()!=='all')return '';
+    if(row.lifecycle?.group_work?.left)return lifecycleBadge(row);
     if(row.group_active_operators?.length)return lifecycleBadge({lifecycle_enabled:true,lifecycle:{state:'accepted'}});
     if(!row.group_sources?.length)return lifecycleBadge(row);
     const sources=activeGroupSources(row);
-    if(row.lifecycle?.group_work?.role||row.lifecycle?.group_work?.left)return lifecycleBadge(row);
+    if(row.lifecycle?.group_work?.role)return lifecycleBadge(row);
     const route=['waiting','accepted','closed','dismissed'].map(state=>sources.find(source=>source.lifecycle_enabled&&source.lifecycle?.state===state&&!(state==='waiting'&&source.lifecycle.has_inbound===false))).find(Boolean);
     return lifecycleBadge(route);
   }
