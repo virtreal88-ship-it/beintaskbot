@@ -327,10 +327,11 @@
     s.closeAction?.(false);
     s.actionPermissions=null;s.actionBinding=null;
     for(const item of s.panels.slice(1)){
+      if(!item.action)continue;
       item.read?.abort();item.read=null;item.refreshLocale=null;item.body.replaceChildren();
       item.body.removeAttribute('aria-busy');item.toolbar?.replaceChildren();
     }
-    selectTab(s,'main');
+    if(s.activeTab!=='crm')selectTab(s,'main');
   }
   function clearProfile(s,keepPartner=false){
     resetCompanySections(s);
