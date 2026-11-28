@@ -7,7 +7,7 @@ const {installFixture} = require('./task_read_save_flow_fixture.cjs');
 const docs = path.resolve(__dirname, '../docs');
 const assets = new Set(['tenant-operator-i18n.js', 'tenant-request-coordinator.js', 'tenant-view-demand.js',
   'tenant-task-flow.js', 'tenant-tasks.js', 'tenant-kommo-deal-card.js', 'tenant-deal-chat.js', 'tenant-chat-history.js', 'tenant-chat-ai.js',
-  'tenant-dialog-company.js', 'tenant-deal-dialogue.js', 'tenant-operator-dialogs.js', 'tenant-chat-send.js',
+  'tenant-dialog-company.js', 'tenant-dialogue-crm-panel.js', 'tenant-deal-dialogue.js', 'tenant-operator-dialogs.js', 'tenant-chat-send.js',
   'tenant-dialog-composer.js', 'tenant-customer-media-ui.js', 'tenant-search-inputs.js']);
 const html = fs.readFileSync(path.join(docs, 'tenant-app.html'), 'utf8').replace(
   /<script\b[^>]*src="([^"]+)"[^>]*><\/script>/gi,
@@ -268,17 +268,41 @@ async function checkCreateDealFromDialog(browser,{width,limited=false}){
   await page.waitForFunction(()=>window.tenantOperator?.member?.active===true);
   await page.evaluate(()=>window.tenantOperator.openDialog(dealProof.route));
   await page.getByText('Запись операторского диалога',{exact:true}).waitFor();
-  const toggle=page.locator('#operatorCompanyPanelOpen');
-  const create=page.locator('#operatorCompanyPanel').getByRole('button',{name:'Создать сделку',exact:true});
+  const toggle=page.locator('#operatorCompanyPanelOpen'), panel=page.locator('#operatorCompanyPanel');
+  const create=panel.getByRole('button',{name:'Создать сделку',exact:true});
+  const createTask=panel.getByRole('button',{name:'Создать задачу',exact:true});
   const modal=page.locator('#nativeDealModal');
+  assert.equal(await toggle.count(),1,'CRM remains available without edit permissions');
+  if(await toggle.getAttribute('aria-expanded')!=='true')await toggle.click();
+  assert.equal(await create.count(),0,'deal creation is absent on the company tab');
+  assert.equal(await createTask.count(),0,'task creation is absent on the company tab');
+  await panel.getByRole('tab',{name:'CRM',exact:true}).click();
   if(limited){
     assert.equal(await create.count(),0);
-    assert.equal(await toggle.count(),1,'dialog CRM stays available without company-edit permissions');
-    if(await toggle.getAttribute('aria-expanded')!=='true')await toggle.click();
-    assert.equal(await page.locator('#operatorCompanyPanel').getByRole('tab',{name:'CRM'}).count(),1);
+    assert.equal(await createTask.count(),0);
   }else{
-    if(await toggle.getAttribute('aria-expanded')!=='true')await toggle.click();
     await create.waitFor();
+    await createTask.waitFor();
+    const crm=panel.locator('#operatorCompanyView-crm');
+    assert.equal(await crm.locator('#operatorCreateDeal,#operatorCreateTask').count(),2);
+    const taskModal=page.locator('#nativeTaskModal');
+    if(width>=900){
+      await page.evaluate(()=>{taskFlowFixture.flags.find(item=>item.source==='native').create=false;});
+      await createTask.click();
+      await crm.getByText('Не удалось открыть форму. Проверьте доступ и повторите.',{exact:true}).waitFor();
+      assert.equal(await taskModal.isVisible(),false);
+      await page.evaluate(()=>{taskFlowFixture.flags.find(item=>item.source==='native').create=true;});
+    }
+    await createTask.click();
+    await taskModal.waitFor();
+    await taskModal.locator('#nativeTaskDeal option').first().waitFor({state:'attached'});
+    assert.equal(await taskModal.locator('h2').textContent(),'Создать задачу');
+    assert.equal(await taskModal.locator('#nativeTaskDeal option:checked').textContent(),'Sales deal');
+    assert(await page.evaluate(()=>dealProof.requests.some(r=>r.p==='/api/platform/crm/tasks'&&r.method==='GET'&&
+      r.query.includes('source=native')&&r.query.includes('expected_user_id=11'))));
+    await taskModal.locator('[data-crm-close]').first().click();
+    await taskModal.waitFor({state:'hidden'});
+    assert.equal(await crm.isVisible(),true);
     await page.evaluate(()=>{
       document.getElementById('nativeDealChannel').value=dealProof.route.channel_id;
       document.getElementById('nativeDealConversation').value='previous-conversation';

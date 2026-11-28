@@ -3045,6 +3045,19 @@
     nameHost.hidden=!label;
     if(label)nameHost.title=label;else nameHost.removeAttribute('title');
   }
+  const canCreateFromDialog=route=>!!route&&!embeddedConversation&&!route.archive_read_only&&!route.owner_overview_read_only
+    &&!route.search_overview_read_only&&!route.case_attachment;
+  const canCreateDialogDeal=route=>canCreateFromDialog(route)&&window.tenantDealCreate?.canCreate()===true;
+  const canCreateDialogTask=route=>canCreateFromDialog(route)&&window.tenantTaskBridge?.canCreate?.()===true
+    &&typeof window.tenantTaskFlow?.createFromDialog==='function';
+  const hasDialogCrm=route=>['connect','kommo'].includes(route.provider)
+    &&!embeddedConversation&&!route.archive_read_only&&!route.owner_overview_read_only&&!route.search_overview_read_only
+    &&(capabilities.dialog_company_binding===true||hasRight('customers')||hasRight('deals')||hasRight('tasks')
+      ||canCreateDialogDeal(route)||canCreateDialogTask(route));
+  function openDialogDealCreate(route){
+    const phone=isDialogGroup(route)?'':verifiedDialogPhone({phone:visualDialogPhone(route)});
+    return window.tenantDealCreate.open({title:visualDialogTitle(route),dialogPhone:phone});
+  }
   function mountDialogCompany(route,useSnapshot=true){
     if(embeddedConversation?.separateCompany)return;
     if(route.provider==='operator_widget'){
@@ -3076,10 +3089,7 @@
     }
     const host=$('operatorClientCompanyHost'),owner=identity(member);
     const bindingEnabled=capabilities.dialog_company_binding===true;
-    const crmEnabled=['connect','kommo'].includes(route.provider)&&
-      (capabilities.dialog_company_binding===true||hasRight('customers')||hasRight('deals')||hasRight('tasks'))&&
-      !route.archive_read_only&&
-      !route.owner_overview_read_only&&!route.search_overview_read_only&&!embeddedConversation;
+    const crmEnabled=hasDialogCrm(route);
     if(!bindingEnabled&&!crmEnabled){window.tenantDialogueCompany?.clear();return;}
     const current=()=>inDialogsView()&&
       owner===identity(member)&&host?.isConnected&&sameDialog(route,currentDialog);
@@ -3091,7 +3101,15 @@
           const options={method,...(data?{body:JSON.stringify({...data,expected_tenant_id:member?.tenant_id,expected_user_id:member?.telegram_id})}:{})};
           return (await rawApi(endpoint+path,options,{optionalScopedRead:true})).result;
         };
-        crmMount=window.tenantDialogCrm?.mount({host:crmHost,route,member,api:crmApi,isCurrent:()=>current()&&crmHost.isConnected});
+        const actionCurrent=()=>current()&&$('operatorCompanyPanel')?.open&&!crmHost.closest('[hidden]');
+        const actions=[
+          {id:'operatorCreateDeal',label:()=>window.tenantDealCreate?.label(),allowed:()=>canCreateDialogDeal(currentDialog),
+            open:()=>openDialogDealCreate(currentDialog)},
+          {id:'operatorCreateTask',label:()=>window.tenantTaskBridge?.label?.(),allowed:()=>canCreateDialogTask(currentDialog),
+            open:isCurrent=>window.tenantTaskFlow.createFromDialog(isCurrent)}
+        ];
+        crmMount=window.tenantDialogCrm?.mount({host:crmHost,route,member,api:crmApi,actions,actionCurrent,
+          isCurrent:()=>current()&&crmHost.isConnected});
         crmMount?.load();
       },
       onCrmClear:()=>{crmMount?.dispose?.();crmMount=null;window.tenantDialogCrm?.clear?.();},
@@ -3183,13 +3201,10 @@
     if(!head||!layout)return;
     const hasCompany=()=>!embeddedConversation?.separateCompany&&(route.provider==='operator_widget'||capabilities.dialog_company_binding===true&&(member?.role==='owner'||(!route.archive_read_only&&!route.owner_overview_read_only)));
     const hasGroupOperators=()=>Boolean(currentDialog?.group_active_operators?.some(Boolean));
-    const hasCrm=()=>['connect','kommo'].includes(route.provider)&&
-      (capabilities.dialog_company_binding===true||hasRight('customers')||hasRight('deals')||hasRight('tasks'))&&
-      !embeddedConversation&&!route.archive_read_only&&!route.owner_overview_read_only&&!route.search_overview_read_only;
+    const hasCrm=()=>hasDialogCrm(route);
     const hasReminder=dialog=>(capabilities.shared_dialog_reminder_creation===true||capabilities.shared_dialog_reminders===true)&&dialog?.shared_reminder?.can_schedule===true;
     const dealCreate=window.tenantDealCreate;
-    const canCreateDeal=()=>!embeddedConversation&&!route.archive_read_only&&!route.owner_overview_read_only
-      &&!route.search_overview_read_only&&!route.case_attachment&&dealCreate?.canCreate()===true;
+    const canCreateDeal=()=>!hasCrm()&&canCreateDialogDeal(route);
     const hasTransfer=canSidebarTransfer(route),canScheduleReminder=hasReminder(route);
     const panelTitle=hasCrm()&&!hasCompany()?'CRM':hasCompany()||(!hasTransfer&&!canCreateDeal()&&canScheduleReminder)?clientCardText('companyPanel'):clientCardText('dialog');
     const editable=route.provider==='connect'&&!route.archive_read_only,group=route.customer_kind==='group'||route.conversation_kind==='group';
@@ -3241,7 +3256,7 @@
     const companyPanelResize=companyPanel?document.createElement('button'):null;
     if(companyPanel){
       companyPanel.id='operatorCompanyPanel';companyPanel.setAttribute('aria-label',panelTitle);
-      const createDealRow=dealCreate?`<div id="operatorSidebarDealCreate" class="operator-client-panel-row"${canCreateDeal()?'':' hidden'}><button type="button" class="outline" id="operatorCreateDeal">${esc(dealCreate.label())}</button></div>`:'';
+      const createDealRow=dealCreate&&!hasCrm()?`<div id="operatorSidebarDealCreate" class="operator-client-panel-row"${canCreateDeal()?'':' hidden'}><button type="button" class="outline" id="operatorCreateDeal">${esc(dealCreate.label())}</button></div>`:'';
       companyPanel.innerHTML=`<header class="operator-client-panel-header">${hasCompany()&&route.provider!=='operator_widget'?'':`<h2>${esc(panelTitle)}</h2>`}<button type="button" id="operatorCompanyPanelClose" aria-label="${esc(clientCardText('close'))}">×</button></header><div class="operator-client-panel-content"><div id="operatorClientCompanyHost"></div>${createDealRow}${hasTransfer?`<section id="operatorSidebarTransfer"><strong>${esc(clientCardText('dialog'))}</strong><details><summary data-operator-lifecycle="transfer">${esc(lifecycleText('transfer'))}</summary><div data-transfer-targets></div><p role="status"></p><button type="button" data-transfer-retry hidden>${esc(transferSidebarText('retry'))}</button></details></section>`:'<section id="operatorSidebarDialogInfo" hidden></section>'}${reminder}</div>`;
       companyPanelResize.id='operatorCompanyPanelResize';companyPanelResize.type='button';companyPanelResize.setAttribute('role','separator');companyPanelResize.setAttribute('aria-orientation','vertical');companyPanelResize.setAttribute('aria-label',clientCardText('resize'));companyPanelResize.setAttribute('aria-controls',companyPanel.id);companyPanelResize.setAttribute('tabindex','0');
       layout.append(companyPanelResize,companyPanel);
@@ -3279,8 +3294,7 @@
     const createDealButton=companyPanel?.querySelector('#operatorCreateDeal');
     if(createDealButton)createDealButton.onclick=()=>{
       if(!current()||!companyPanel.open||!canCreateDeal())return;
-      const phone=isDialogGroup(currentDialog)?'':verifiedDialogPhone({phone:visualDialogPhone(currentDialog)});
-      void dealCreate.open({title:visualDialogTitle(currentDialog),dialogPhone:phone});
+      void openDialogDealCreate(currentDialog);
     };
     const loadRoster=()=>{if(card.open&&groupBlock?.open)void renderGroupParticipants(route,card,current);};
     groupBlock?.addEventListener('toggle',loadRoster);
