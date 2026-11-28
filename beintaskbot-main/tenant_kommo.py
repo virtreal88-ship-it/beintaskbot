@@ -11,6 +11,17 @@ from datetime import datetime, timedelta, timezone
 from urllib.parse import urlparse
 
 import requests
+
+
+def _observe_auth(tenant_id: str, failed: bool) -> None:
+    # Best effort and non-blocking: the original Kommo result is never changed.
+    try:
+        from tenant_owner_integration_auth import submit
+        submit(tenant_id, 'kommo', failed=failed)
+    except Exception:
+        return
+
+
 _rate_lock = threading.Lock()
 _next_request: dict[str, float] = {}
 
@@ -220,6 +231,12 @@ class TenantKommo:
             if response.status_code == 401 and credentials.get("auth_mode") != "manual":
                 credentials = refresh(credentials)
                 response = send(credentials)
+            # Only the final result counts: a first 401 followed by a successful
+            # token refresh and retry is a recovery/valid connection, not failure.
+            if response.status_code == 401:
+                _observe_auth(tenant_id, True)
+            elif 200 <= response.status_code < 300:
+                _observe_auth(tenant_id, False)
             # The chat send endpoint is accepted only on HTTP 202. A generic
             # successful JSON response must never be recorded as a delivered AI reply.
             if message_send and response.status_code != 202:
