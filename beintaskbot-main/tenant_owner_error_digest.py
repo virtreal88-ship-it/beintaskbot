@@ -32,6 +32,51 @@ def _db():
     return _connect(connect_timeout=3, options="-c lock_timeout=500 -c statement_timeout=2500")
 
 
+def _recovered_media_count(cur, tenant, start, end, category):
+    """Count only exact transient media failures later processed via retry_of."""
+    predicates = {
+        'media': """prior.value->>'failure_code' IN ('provider_timeout','provider_connection_error')
+          AND prior.value->>'failure_stage' IN ('audio_transcription','visual_analysis')""",
+        'rate_limit': """((prior.value->>'code'='source_rate_limited'
+            AND prior.value->>'failure_stage'='media_download')
+          OR (prior.value->>'failure_code'='provider_http_429_rate_limit'
+            AND prior.value->>'failure_stage' IN ('audio_transcription','visual_analysis')))""",
+    }
+    if category not in predicates:
+        return None
+    cur.execute("SELECT to_regclass(%s) IS NOT NULL AS ready", ("saas_knowledge_extractions",))
+    if not (cur.fetchone() or {}).get('ready'):
+        return None
+    cur.execute(f"""WITH children AS (
+        SELECT tenant_id,id,status,route,source_refs,media_results,created_at,completed_at
+        FROM saas_knowledge_extractions
+        WHERE tenant_id=%s::uuid AND status='completed'
+          AND completed_at >= %s AND completed_at < %s
+          AND route ? 'retry_of'
+        ORDER BY completed_at,id LIMIT 101
+    )
+    SELECT count(*) AS n FROM (
+      SELECT DISTINCT parent.id, prior.value->>'id' AS media_ref
+      FROM children child
+      JOIN saas_knowledge_extractions parent
+        ON parent.tenant_id=child.tenant_id AND parent.id::text=child.route->>'retry_of'
+      CROSS JOIN LATERAL jsonb_array_elements(parent.media_results) AS prior(value)
+      JOIN LATERAL jsonb_array_elements(child.media_results) AS recovered(value)
+        ON recovered.value->>'id'=prior.value->>'id'
+      WHERE parent.status IN ('failed','completed') AND parent.created_at < child.created_at
+        AND parent.source_refs=child.source_refs
+        AND parent.route->>'channel_id'=child.route->>'channel_id'
+        AND parent.route->>'conversation_id'=child.route->>'conversation_id'
+        AND prior.value->>'status'='error'
+        AND prior.value->>'kind' IN ('image','audio','voice','document')
+        AND recovered.value->>'status'='processed'
+        AND recovered.value->>'kind'=prior.value->>'kind'
+        AND ${predicates[category]}
+      LIMIT 101
+    ) recovered""", (tenant,start,end))
+    return int(cur.fetchone()['n'])
+
+
 def _collect(cur, tenant, start, end):
     items = []
     for table, label, condition in _COUNTS:
@@ -47,6 +92,14 @@ def _collect(cur, tenant, start, end):
         count = int(cur.fetchone()['n'])
         if count:
             items.append((label, '100+' if count > 100 else str(count)))
+    # Only exact retry_of parent/child pairs with same tenant, route, and
+    # source snapshot qualify. No raw media, message IDs, or query text leave SQL.
+    recovered_media = _recovered_media_count(cur, tenant, start, end, 'media')
+    if recovered_media:
+        items.append(('Сбои медиа, исправленные повтором', '100+' if recovered_media > 100 else str(recovered_media)))
+    recovered_limits = _recovered_media_count(cur, tenant, start, end, 'rate_limit')
+    if recovered_limits:
+        items.append(('Краткие лимиты медиа, снятые повтором', '100+' if recovered_limits > 100 else str(recovered_limits)))
     return items
 
 
