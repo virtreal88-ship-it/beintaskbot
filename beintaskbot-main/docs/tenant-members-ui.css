@@ -93,3 +93,24 @@
 .staff-work-status[data-work-status="online"]::before{background:#259665}
 .staff-work-status[data-work-status="lunch"]::before{background:#b06c06}
 .staff-work-status[data-work-status="away"]::before{background:#7376be}
+
+/* Sources picker in the employee card. Keep its dropdown inside the scrollable modal. */
+.staff-source-picker{max-width:100%;min-width:0}
+.staff-source-field,.staff-source-options{border:1px solid var(--line);border-radius:12px;background:var(--paper,var(--card))}
+.staff-source-field:focus-within{border-color:var(--brand)}
+.staff-source-chips{display:flex;align-items:center;flex-wrap:wrap;gap:6px;padding:8px 9px 0}
+.staff-source-chips:empty{display:none}
+.staff-source-chip{display:inline-flex;gap:3px;align-items:center;max-width:100%;min-width:0;padding:2px 5px 2px 8px;border:1px solid color-mix(in srgb,var(--brand) 24%,var(--line));border-radius:7px;background:color-mix(in srgb,var(--brand) 11%,var(--card));color:var(--brand-deep,var(--brand));font-size:.875rem}
+.staff-source-chip>span{overflow-wrap:anywhere}
+.staff-source-picker button.staff-source-toggle,.staff-source-picker .staff-source-chip button{box-shadow:none;border:0;background:transparent;color:var(--muted);padding:4px 7px;text-align:start}
+.staff-source-picker button.staff-source-toggle{display:flex;align-items:center;justify-content:space-between;gap:12px;width:100%;min-height:38px;padding:7px 11px}
+.staff-source-picker .staff-source-chip button{font-size:1rem;line-height:1;min-width:24px;min-height:24px;border-radius:4px}
+.staff-source-chevron{width:7px;height:7px;border:solid currentColor;border-width:0 2px 2px 0;transform:rotate(45deg);margin-right:3px}
+.staff-source-toggle[aria-expanded=true] .staff-source-chevron{transform:rotate(225deg)}
+.staff-source-options{max-height:200px;overflow:auto;margin-top:5px;padding:4px}
+.staff-source-picker .staff-source-options[hidden]{display:none}
+.staff-source-picker label.staff-source-option{display:flex;align-items:center;gap:9px;padding:7px 8px;margin:0;border-radius:7px;cursor:pointer}
+.staff-source-option:hover,.staff-source-option:focus-within{background:color-mix(in srgb,var(--brand) 9%,var(--card))}
+.staff-source-picker .staff-source-option input[type=checkbox]{width:16px;height:16px;margin:0;flex:none;accent-color:var(--brand)}
+.staff-source-option span{overflow-wrap:anywhere}
+.staff-source-save{margin-top:9px}
