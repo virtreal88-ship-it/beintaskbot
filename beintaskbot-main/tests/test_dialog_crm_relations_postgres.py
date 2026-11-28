@@ -4,6 +4,7 @@ When BEINTASKBOT_TEST_POSTGRES_DSN points to a disposable localhost PostgreSQL 1
 the imported fixture creates and drops an isolated database. Otherwise these cases
 run against the isolated PGlite fixture. Providers are not called.
 """
+import json
 import os
 import uuid
 
@@ -11,6 +12,7 @@ import pytest
 
 from test_connect_channel_multiprocess import database
 from test_tenant_support_inbox import A, PROFILE
+from tenant_linear_policy import TenantLinearError
 
 
 @pytest.fixture(scope='module')
@@ -267,7 +269,6 @@ def test_postgres_exact_phone_conflict_and_restricted_record_permissions(crm_db,
     f['db'].execute("""INSERT INTO saas_tenant_members
         (tenant_id,telegram_id,role,display_name,permissions)
         VALUES(%s::uuid,810012,'manager','Restricted employee','[\"dialogs\",\"deals\",\"tasks\"]'::jsonb)""", (f['tenant'],))
-    import json
     scopes = {'810012': {'access_scopes': {'dialogs': {'view': 'all', 'update': 'none'},
         'deals': {'view': 'self'}, 'tasks': {'view': 'self'}, 'customers': {'view': 'all'}}}}
     f['db'].execute("""INSERT INTO saas_tenant_workflow_policies(tenant_id,policy_key,value)
@@ -281,3 +282,102 @@ def test_postgres_exact_phone_conflict_and_restricted_record_permissions(crm_db,
     assert restricted['tasks'] == []
     assert restricted.get('source_errors', {}).get('Beintaskbot') is None
     assert restricted['phone'] == ''  # No auto-phone association was saved for the group.
+
+
+def _scoped_employee(f, monkeypatch, *, view, update):
+    actor = 810013
+    monkeypatch.setenv('TENANT_SCOPED_ACCESS_ENABLED', 'true')
+    f['db'].execute("""INSERT INTO saas_tenant_members
+        (tenant_id,telegram_id,role,display_name,permissions)
+        VALUES(%s::uuid,%s,'manager','Scoped employee','["dialogs","customers","deals"]'::jsonb)""",
+        (f['tenant'], actor))
+    scopes = {str(actor): {'access_scopes': {
+        'dialogs': {'view': 'all', 'update': 'all'}, 'deals': {'view': 'all'},
+        'customers': {'view': view, 'update': update}, 'companies': {'view': 'all'}}}}
+    f['db'].execute("""INSERT INTO saas_tenant_workflow_policies(tenant_id,policy_key,value)
+        VALUES(%s::uuid,'members',%s::jsonb)""", (f['tenant'], json.dumps(scopes)))
+    f['db'].commit()
+    return {'tenant_id': f['tenant'], 'telegram_id': actor}
+
+
+def _assign_contact(f, contact, employee):
+    f['db'].execute("""UPDATE saas_crm_native_contacts SET access_responsible_id=%s
+        WHERE tenant_id=%s::uuid AND id=%s::uuid""",
+        (employee['telegram_id'], f['tenant'], contact))
+    f['db'].commit()
+
+
+@pytest.mark.parametrize('legacy', [False, True], ids=['dialog-link', 'legacy-link'])
+def test_postgres_saved_contact_view_self(crm_db, monkeypatch, legacy):
+    f = crm_db
+    phone = '+12025550131'
+    route = _dialog(f, '12025550131@g.us', 9012 if legacy else 9010, kind='group')
+    company = _company(f, 'Company derived from the contact')
+    contact = _contact(f, 'Saved customer', phone, company)
+    if legacy:
+        f['db'].execute("""INSERT INTO saas_crm_native_contact_conversations
+            (tenant_id,provider,channel_id,conversation_id,contact_id)
+            VALUES(%s::uuid,'connect',%s::uuid,%s,%s::uuid)""",
+            (f['tenant'], f['channel'], route['conversation_id'], contact))
+        f['db'].commit()
+    else:
+        f['crm'].save_contact(f['profile'], {**route, 'contact_id': contact, 'phone': phone})
+    deal = _deal(f, 'Deal for the saved contact', contact=contact)
+    employee = _scoped_employee(f, monkeypatch, view='self', update='all')
+
+    result = f['crm'].read(employee, route)
+    assert result['contacts'] == result['matching_contacts'] == result['deals'] == []
+    assert result['phone'] == result['company']['id'] == ''
+    assert result['contact_binding'] is result['contact_can_edit'] is False
+    lookup = f['crm'].read(employee, {**route, 'lookup_phone': phone})
+    assert lookup['contacts'] == lookup['matching_contacts'] == []
+    assert lookup['contact_binding'] is False
+    assert f['crm'].related_dialogs_for_deal(employee, 'native', deal) == []
+    with pytest.raises(TenantLinearError) as denied:
+        f['crm'].save_contact(employee, {**route, 'contact_id': contact, 'phone': phone})
+    assert denied.value.status == 403
+
+    _bind_company(f, route, company)
+    f['db'].execute("UPDATE saas_crm_native_deals SET company_id=%s::uuid WHERE id=%s::uuid",
+                    (company, deal))
+    f['db'].commit()
+    result = f['crm'].read(employee, route)
+    assert result['deals'][0]['contact_id'] is None
+    assert result['dialogs'][0]['customer_phone'] == ''
+    related = f['crm'].related_dialogs_for_deal(employee, 'native', deal)
+    assert [(row['conversation_id'], row['customer_phone'], row['relation']) for row in related] == [
+        (route['conversation_id'], '', 'company')]
+
+    _assign_contact(f, contact, employee)
+    result = f['crm'].read(employee, route)
+    assert result['contact_binding'] is True
+    assert [(row['id'], row['phone'], row['selected']) for row in result['contacts']] == [
+        (contact, phone, True)]
+    assert result['company']['id'] == company
+    assert [row['id'] for row in result['deals']] == [deal]
+    related = f['crm'].related_dialogs_for_deal(employee, 'native', deal)
+    assert [(row['conversation_id'], row['customer_phone']) for row in related] == [
+        (route['conversation_id'], phone)]
+
+
+def test_postgres_saved_contact_update_self(crm_db, monkeypatch):
+    f = crm_db
+    phone = '+12025550132'
+    route = _dialog(f, '12025550132@g.us', 9011, kind='group')
+    contact = _contact(f, 'Contact with no company', phone)
+    company = _company(f, 'Selected company')
+    f['crm'].save_contact(f['profile'], {**route, 'contact_id': contact, 'phone': phone})
+    employee = _scoped_employee(f, monkeypatch, view='all', update='self')
+    change = {**route, 'contact_id': contact, 'phone': phone, 'company_id': company}
+
+    assert f['crm'].read(employee, route)['contacts'][0]['id'] == contact
+    with pytest.raises(TenantLinearError) as denied:
+        f['crm'].save_contact(employee, change)
+    assert denied.value.status == 403
+    assert f['crm'].read(employee, route)['contacts'][0]['company_id'] is None
+
+    _assign_contact(f, contact, employee)
+    saved = f['crm'].save_contact(employee, change)
+    assert saved['already_linked'] is True
+    assert saved['company_id'] == company
+    assert f['crm'].read(employee, route)['contacts'][0]['company_id'] == company

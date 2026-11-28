@@ -73,26 +73,20 @@ def _route(cur, profile, data, *, action='view'):
 
 
 def _saved_dialog_contact(cur, tenant, route):
-    cur.execute("""SELECT m.contact_id::text AS contact_id,m.customer_phone,c.display_name,c.phone,
-          c.company_id::text AS company_id,co.name AS company_name
+    cur.execute("""SELECT m.contact_id::text AS contact_id,m.customer_phone
         FROM saas_crm_native_dialog_contacts m
         JOIN saas_crm_native_contacts c ON c.tenant_id=m.tenant_id AND c.id=m.contact_id
           AND c.archived_at IS NULL
-        LEFT JOIN saas_crm_native_companies co ON co.tenant_id=c.tenant_id AND co.id=c.company_id
-          AND co.archived_at IS NULL
         WHERE m.tenant_id=%s::uuid AND m.provider=%s AND m.lead_id=%s
           AND m.channel_id=%s AND m.conversation_id=%s""",
         (tenant,route['provider'],route['lead_id'],route['channel_id'],route['conversation_id']))
     explicit = cur.fetchone()
     legacy = None
     if route['provider'] == 'connect':
-        cur.execute("""SELECT l.contact_id::text AS contact_id,c.phone AS customer_phone,
-              c.display_name,c.phone,c.company_id::text AS company_id,co.name AS company_name
+        cur.execute("""SELECT l.contact_id::text AS contact_id,c.phone AS customer_phone
             FROM saas_crm_native_contact_conversations l
             JOIN saas_crm_native_contacts c ON c.tenant_id=l.tenant_id AND c.id=l.contact_id
               AND c.archived_at IS NULL
-            LEFT JOIN saas_crm_native_companies co ON co.tenant_id=c.tenant_id AND co.id=c.company_id
-              AND co.archived_at IS NULL
             WHERE l.tenant_id=%s::uuid AND l.provider='connect' AND l.channel_id=%s::uuid
               AND l.conversation_id=%s""",
             (tenant,route['channel_id'],route['conversation_id']))
@@ -101,6 +95,26 @@ def _saved_dialog_contact(cur, tenant, route):
             or _phone_digits(explicit['customer_phone'])[0] != _phone_digits(legacy['customer_phone'])[0]):
         return {'conflict': True}
     return explicit or legacy
+
+
+def _contact_view_scope(cur, tenant, actor, alias):
+    try:
+        profile = current_access(cur, tenant, actor, 'customers', 'view')
+    except CRMAccessError:
+        return 'FALSE', []
+    return scoped_sql(profile, 'customers', 'view', alias)
+
+
+def _visible_saved_contact(cur, tenant, profile, binding):
+    where, args = scoped_sql(profile, 'customers', 'view', 'c')
+    cur.execute(f"""SELECT c.id::text AS id,c.display_name,c.phone,c.company_id::text AS company_id,
+          co.name AS company_name
+        FROM saas_crm_native_contacts c
+        LEFT JOIN saas_crm_native_companies co ON co.tenant_id=c.tenant_id AND co.id=c.company_id
+          AND co.archived_at IS NULL
+        WHERE c.tenant_id=%s::uuid AND c.id=%s::uuid AND c.archived_at IS NULL AND ({where})""",
+        [tenant, binding['contact_id'], *args])
+    return cur.fetchone()
 
 
 def _verified_phone(cur, tenant, route):
@@ -190,7 +204,7 @@ def _native_deals(cur, tenant, profile, contact_ids, phone_numbers, company_id, 
     columns, action_args = action_columns(profile,'deals','d')
     cur.execute(f"""SELECT d.id::text AS id,d.title,d.pipeline_id,p.name AS pipeline_name,
           d.stage_id,s.name AS stage_name,d.responsible_id,m.display_name AS responsible_name,
-          d.contact_id::text AS contact_id,c.display_name AS contact_name,
+          c.id::text AS contact_id,c.display_name AS contact_name,
           d.company_id::text AS company_id,co.name AS company_name,d.channel_id::text AS channel_id,
           d.conversation_id,d.created_at,d.updated_at {columns}
         FROM saas_crm_native_deals d
@@ -295,17 +309,20 @@ def _tasks(cur, tenant, actor, contact_ids, deal_ids, company_id, route):
         conditions.append('(t.channel_id=%s::uuid AND t.conversation_id=%s)')
         related.extend([route['channel_id'],route['conversation_id']])
     if not conditions:return []
+    contact_scope,contact_args=_contact_view_scope(cur,tenant,actor,'c')
     cur.execute(f"""SELECT t.id::text AS id,t.text AS title,t.status,t.due_at,t.responsible_id,
-          m.display_name AS responsible_name,t.contact_id::text AS contact_id,d.id::text AS deal_id,
+          m.display_name AS responsible_name,c.id::text AS contact_id,d.id::text AS deal_id,
           d.title AS deal_title,d.company_id::text AS company_id,t.created_by,t.tenant_id,
           t.access_responsible_id,d.pipeline_id,d.stage_id,task_owner.department_id AS access_responsible_department_id
         FROM saas_crm_native_tasks t JOIN saas_crm_native_deals d ON d.tenant_id=t.tenant_id AND d.id=t.deal_id
+        LEFT JOIN saas_crm_native_contacts c ON c.tenant_id=t.tenant_id AND c.id=t.contact_id
+          AND c.archived_at IS NULL AND ({contact_scope})
         LEFT JOIN saas_tenant_members m ON m.tenant_id=t.tenant_id AND m.telegram_id=t.responsible_id
         LEFT JOIN saas_tenant_members task_owner ON task_owner.tenant_id=t.tenant_id
           AND task_owner.telegram_id=t.access_responsible_id
         WHERE {where} AND ({' OR '.join(conditions)})
         ORDER BY (t.status='open') DESC,t.due_at ASC NULLS LAST,t.created_at DESC LIMIT %s""",
-        [*args,*related,PAGE_SIZE])
+        [*contact_args,*args,*related,PAGE_SIZE])
     result=[]
     from tenant_policy import TenantPolicy
     policy=TenantPolicy(profile)
@@ -337,13 +354,8 @@ def _company_dialogs(cur, tenant, policy, company_id, errors=None):
     if present.get('kommo'):
         sources.append("SELECT 'kommo'::text AS provider,b.lead_id,b.channel_id,b.conversation_id,'company'::text AS relation FROM public.saas_beinsystems_kommo_dialog_company_bindings b WHERE b.tenant_id=%s::uuid AND b.company_id=%s::uuid")
         params.extend([tenant,company_id])
-    contact_profile=None
-    try:
-        contact_profile=current_access(cur,tenant,policy.profile.get('telegram_id'),'customers','view')
-    except CRMAccessError:
-        contact_profile=None
-    if contact_profile is not None:
-        contact_scope,contact_args=scoped_sql(contact_profile,'customers','view','c')
+    contact_scope,contact_args=_contact_view_scope(cur,tenant,policy.profile.get('telegram_id'),'c')
+    if contact_scope != 'FALSE':
         if present.get('contact_routes'):
             sources.append(f"""SELECT 'connect'::text AS provider,conv.lead_id,l.channel_id::text AS channel_id,l.conversation_id,'contact'::text AS relation
               FROM saas_crm_native_contact_conversations l JOIN saas_connect_conversations conv
@@ -463,18 +475,22 @@ def _company_dialogs(cur, tenant, policy, company_id, errors=None):
         phones_sql=phone_cte;phone_args=[tenant]
     else:
         phones_sql="route_phones AS (SELECT ''::text AS channel_id,''::text AS conversation_id,''::text AS phone WHERE FALSE)";phone_args=[]
-    dialog_contact_join=("""LEFT JOIN saas_crm_native_dialog_contacts dc ON dc.tenant_id=%s::uuid
+    dialog_contact_join=(f"""LEFT JOIN saas_crm_native_dialog_contacts dc ON dc.tenant_id=%s::uuid
           AND dc.provider=v.provider AND dc.lead_id=v.lead_id AND dc.channel_id=v.channel_id
-          AND dc.conversation_id=v.conversation_id""" if present.get('dialog_contacts') else '')
-    contact_conversation_join=("""LEFT JOIN saas_crm_native_contact_conversations cc ON v.provider='connect'
+          AND dc.conversation_id=v.conversation_id
+          AND EXISTS (SELECT 1 FROM saas_crm_native_contacts c WHERE c.tenant_id=dc.tenant_id
+            AND c.id=dc.contact_id AND c.archived_at IS NULL AND ({contact_scope}))"""
+          if present.get('dialog_contacts') else '')
+    contact_conversation_join=(f"""LEFT JOIN saas_crm_native_contact_conversations cc ON v.provider='connect'
           AND cc.tenant_id=%s::uuid AND cc.provider='connect' AND cc.channel_id::text=v.channel_id
           AND cc.conversation_id=v.conversation_id
-        LEFT JOIN saas_crm_native_contacts contact ON contact.tenant_id=cc.tenant_id
-          AND contact.id=cc.contact_id AND contact.archived_at IS NULL""" if present.get('contact_routes') else '')
+        LEFT JOIN saas_crm_native_contacts c ON c.tenant_id=cc.tenant_id
+          AND c.id=cc.contact_id AND c.archived_at IS NULL AND ({contact_scope})"""
+          if present.get('contact_routes') else '')
     kommo_join=("""LEFT JOIN saas_crm_deals k ON v.provider='kommo' AND k.tenant_id=%s::uuid
           AND k.kommo_lead_id=v.lead_id AND k.deleted_at IS NULL""" if present.get('kommo_deals') else '')
-    dialog_contact_args=[tenant] if present.get('dialog_contacts') else []
-    contact_route_args=[tenant] if present.get('contact_routes') else []
+    dialog_contact_args=[tenant,*contact_args] if present.get('dialog_contacts') else []
+    contact_route_args=[tenant,*contact_args] if present.get('contact_routes') else []
     kommo_join_args=[tenant] if present.get('kommo_deals') else []
     relation_join="""(cr.provider='kommo' AND cr.relation='kommo_company' AND cr.lead_id=v.lead_id) OR
       (cr.provider=v.provider AND cr.relation<>'kommo_company' AND cr.channel_id=v.channel_id
@@ -483,7 +499,7 @@ def _company_dialogs(cur, tenant, policy, company_id, errors=None):
     if present.get('dialog_contacts'):
         connect_phone_parts.insert(0,'dc.customer_phone')
     if present.get('contact_routes'):
-        connect_phone_parts.append('contact.phone')
+        connect_phone_parts.append('c.phone')
     connect_phone='COALESCE('+','.join(connect_phone_parts)+",'')"
     kommo_phone="COALESCE(k.phone,'')" if present.get('kommo_deals') else "''::text"
     cur.execute(sql+f""", company_routes AS ({routes}), {phones_sql}
@@ -514,19 +530,22 @@ def read(profile, data):
         company_id=str(company_binding.get('company_id') or '')
         saved_record=_saved_dialog_contact(cur,tenant,route)
         saved_conflict=bool(saved_record and saved_record.get('conflict'))
-        saved=None if saved_conflict else saved_record
-        number=(saved or {}).get('customer_phone') or _verified_phone(cur,tenant,route)
-        canonical,numbers=_phone_digits(number)
-        if data.get('lookup_phone'):
-            canonical,numbers=_phone_digits(data.get('lookup_phone'))
-            if not canonical:
-                raise TenantLinearError('Введите полный номер телефона.')
-        contact_profile=None
+        saved=None
+        lookup_phone=data.get('lookup_phone')
+        number=lookup_phone or _verified_phone(cur,tenant,route)
+        fallback_phone=_phone_digits(number)
+        canonical,numbers=fallback_phone
+        if lookup_phone and not canonical:
+            raise TenantLinearError('Введите полный номер телефона.')
         contacts=[]
         contact_error=''
         try:
             cur.execute('SAVEPOINT crm_contact_lookup')
             contact_profile=current_access(cur,tenant,actor,'customers','view')
+            if saved_record and not saved_conflict:
+                saved=_visible_saved_contact(cur,tenant,contact_profile,saved_record)
+                if saved and not lookup_phone and saved_record['customer_phone']:
+                    canonical,numbers=_phone_digits(saved_record['customer_phone'])
             contacts=_contact_rows(cur,tenant,contact_profile,numbers,company_id=company_id or None)
             cur.execute('RELEASE SAVEPOINT crm_contact_lookup')
         except CRMAccessError:
@@ -534,13 +553,16 @@ def read(profile, data):
             cur.execute('ROLLBACK TO SAVEPOINT crm_contact_lookup')
             cur.execute('RELEASE SAVEPOINT crm_contact_lookup')
         except Exception:
+            saved=None
+            canonical,numbers=fallback_phone
             contact_error='Источник контактов временно недоступен.'
             cur.execute('ROLLBACK TO SAVEPOINT crm_contact_lookup')
             cur.execute('RELEASE SAVEPOINT crm_contact_lookup')
-        if saved and contact_profile:
-            contacts=[row for row in contacts if row['id']!=saved['contact_id']]
-            contacts.insert(0,{'id':saved['contact_id'],'display_name':saved['display_name'],'phone':saved['phone'],
-                'company_id':saved.get('company_id'),'company_name':saved.get('company_name'),'source':'Beintaskbot','selected':True})
+        if saved:
+            contacts=[row for row in contacts if row['id']!=saved['id']]
+            contacts.insert(0,{**saved,'source':'Beintaskbot','selected':True})
+        contact_can_edit=bool(policy.allows_action('dialogs','update') and not contact_error
+                              and (not saved_record or saved or saved_conflict))
         if not saved and canonical:
             exact=[row for row in contacts if _phone_digits(row.get('phone'))[0]==canonical]
             if len(exact)==1:
@@ -590,11 +612,11 @@ def read(profile, data):
                 'deals':[],'tasks':[],'dialogs':[],'phone':canonical,'company':{'id':'','name':''},
                 'company_candidates':company_candidates,'company_conflict':company_conflict,
                 'contact_conflict':saved_conflict or (len(exact_contacts)>1 and not saved),
-                'contact_binding':bool(saved),'contact_can_edit':bool(policy.allows_action('dialogs','update')),
+                'contact_binding':bool(saved),'contact_can_edit':contact_can_edit,
                 'contact_error':contact_error,'source_errors':{}}
         effective_contact_ids=[str(row['id']) for row in exact_contacts]
         if saved:
-            effective_contact_ids=[str(saved['contact_id'])]
+            effective_contact_ids=[str(saved['id'])]
         deal_rows=[];errors={}
         try:
             cur.execute('SAVEPOINT crm_native_deals')
@@ -624,7 +646,7 @@ def read(profile, data):
             'name':company_binding.get('company_name') or next((row.get('company_name') for row in contacts if row.get('company_id')==effective_company),'')},
             'company_candidates':company_candidates,
             'company_conflict':company_conflict,'contact_conflict':saved_conflict or (len(exact_contacts)>1 and not saved),
-            'contact_binding':bool(saved),'contact_can_edit':bool(policy.allows_action('dialogs','update')),
+            'contact_binding':bool(saved),'contact_can_edit':contact_can_edit,
             'contact_error':contact_error,'source_errors':errors}
 
 
@@ -642,25 +664,29 @@ def save_contact(profile, data):
             company_binding=read_dialogue_binding(cur,tenant,actor,policy,route) or {}
             existing=_saved_dialog_contact(cur,tenant,route)
             try:
-                current_access(cur,tenant,actor,'customers','view')
+                view_profile=current_access(cur,tenant,actor,'customers','view')
             except CRMAccessError:
                 raise TenantLinearError('Нет доступа к контактам.',403) from None
             existing_id=''
             if existing and existing.get('conflict'):
                 raise TenantLinearError('Для диалога сохранены противоречивые связи контакта. Сначала разрешите конфликт в карточке контакта.',409)
             if existing:
+                existing_id=str(existing['contact_id'])
+                row=locked_resource(cur,view_profile,'customers','view',
+                    'saas_crm_native_contacts',tenant,existing_id)
+                if not row:
+                    raise TenantLinearError('Контакт недоступен.',403)
                 if str(existing['contact_id'])!=str(data.get('contact_id') or ''):
                     raise TenantLinearError('У диалога уже есть привязанный контакт. Сначала проверьте существующую связь.',409)
                 if _phone_digits(existing['customer_phone'])[0]!=canonical:
                     raise TenantLinearError('Номер клиента в привязке изменился.',409)
-                existing_id=str(existing['contact_id'])
             ident=data.get('contact_id')
             created=False
             if existing_id:
                 ident=existing_id
             elif ident:
                 ident=_valid_id(ident)
-                row=locked_resource(cur,current_access(cur,tenant,actor,'customers','view'),'customers','view',
+                row=locked_resource(cur,view_profile,'customers','view',
                     'saas_crm_native_contacts',tenant,ident)
                 if not row or _phone_digits(row.get('phone'))[0]!=canonical:
                     raise TenantLinearError('Выберите контакт с точно совпадающим полным номером.',409)
@@ -668,8 +694,8 @@ def save_contact(profile, data):
                 name=str(data.get('name') or '').strip()
                 if not name or len(name)>180:
                     raise TenantLinearError('Укажите имя нового контакта.')
-                profile=current_access(cur,tenant,actor,'customers','create')
-                authorize_create(cur,profile,'customers',tenant,actor)
+                create_profile=current_access(cur,tenant,actor,'customers','create')
+                authorize_create(cur,create_profile,'customers',tenant,actor)
                 cur.execute("""SELECT id FROM saas_crm_native_contacts WHERE tenant_id=%s::uuid
                   AND archived_at IS NULL AND regexp_replace(phone,'[^0-9]','','g')=ANY(%s::text[]) LIMIT 2""",
                   (tenant,numbers))
@@ -677,9 +703,10 @@ def save_contact(profile, data):
                     raise TenantLinearError('По этому номеру уже есть контакт. Выберите его из списка.',409)
                 ident=str(uuid.uuid4())
                 name,phone,email=contact_fields(name,canonical,'')
-                cur.execute("""INSERT INTO saas_crm_native_contacts(id,tenant_id,display_name,phone)
-                  VALUES(%s::uuid,%s::uuid,%s,%s) RETURNING id""",(ident,tenant,name,phone))
+                cur.execute("""INSERT INTO saas_crm_native_contacts(id,tenant_id,display_name,phone,access_responsible_id)
+                  VALUES(%s::uuid,%s::uuid,%s,%s,%s)""",(ident,tenant,name,phone,actor))
                 created=True
+                row={'company_id':None}
             # A company selected in the existing Company pane is authoritative.
             # Preserve any prior contact-company link and report a conflict.
             binding_company=str(company_binding.get('company_id') or '')
@@ -688,15 +715,17 @@ def save_contact(profile, data):
                 raise TenantLinearError('У диалога уже выбрана другая компания. Проверьте связь.',409)
             requested_company=binding_company or explicit_company
             if requested_company:
-                cur.execute("SELECT company_id::text FROM saas_crm_native_contacts WHERE tenant_id=%s::uuid AND id=%s::uuid FOR UPDATE",(tenant,ident))
-                assigned=(cur.fetchone() or {}).get('company_id')
+                assigned=str(row.get('company_id') or '')
                 if assigned and assigned!=requested_company:
                     raise TenantLinearError('У контакта уже привязана другая компания. Связь сохранена.',409)
                 if not assigned:
                     try:
-                        current_access(cur,tenant,actor,'customers','update')
+                        update_profile=current_access(cur,tenant,actor,'customers','update')
                     except CRMAccessError:
-                        raise TenantLinearError('Контакт сохранён, но для связи с компанией нужны права на обновление контакта.',403) from None
+                        raise TenantLinearError('Нет права изменить компанию этого контакта.',403) from None
+                    if not locked_resource(cur,update_profile,'customers','update',
+                            'saas_crm_native_contacts',tenant,ident):
+                        raise TenantLinearError('Нет права изменить компанию этого контакта.',403)
                     if not locked_resource(cur,current_access(cur,tenant,actor,'companies','view'),'companies','view',
                             'saas_crm_native_companies',tenant,requested_company):
                         raise TenantLinearError('Компания недоступна.',404)
@@ -760,7 +789,7 @@ def related_dialogs_for_deal(profile, source, deal_id, source_errors=None):
             if not deal:return []
             contact_ids=[str(deal['contact_id'])] if deal.get('contact_id') else []
             company_id=str(deal.get('company_id') or '')
-            number=deal.get('dialog_phone') or deal.get('contact_phone') or ''
+            number=deal.get('dialog_phone') or ''
             channel,conversation=deal.get('channel_id'),deal.get('conversation_id')
         elif source=='kommo':
             if not str(deal_id).isdigit():return []
@@ -793,6 +822,16 @@ def related_dialogs_for_deal(profile, source, deal_id, source_errors=None):
             channel=conversation=None
         else:
             return []
+        contact_scope,contact_args=_contact_view_scope(cur,tenant,actor,'c')
+        if contact_ids:
+            cur.execute(f"""SELECT c.id::text AS id,c.phone FROM saas_crm_native_contacts c
+              WHERE c.tenant_id=%s::uuid AND c.id=ANY(%s::uuid[])
+                AND c.archived_at IS NULL AND ({contact_scope})""",
+              [tenant,contact_ids,*contact_args])
+            visible_contacts=cur.fetchall()
+            contact_ids=[row['id'] for row in visible_contacts]
+            if source=='native' and not number and visible_contacts:
+                number=visible_contacts[0]['phone']
         canonical,numbers=_phone_digits(number)
         predicates=[];params=[]
         cur.execute("""SELECT to_regclass('saas_beinsystems_operator_dialog_company_bindings') AS connect,
@@ -813,8 +852,8 @@ def related_dialogs_for_deal(profile, source, deal_id, source_errors=None):
             predicates.append("EXISTS(SELECT 1 FROM saas_crm_native_contact_conversations cc WHERE cc.tenant_id=%s::uuid AND cc.provider='connect' AND cc.channel_id::text=v.channel_id AND cc.conversation_id=v.conversation_id AND cc.contact_id=ANY(%s::uuid[]))")
             params.extend([tenant,contact_ids])
         if numbers:
-            predicates.append("EXISTS(SELECT 1 FROM saas_crm_native_dialog_contacts dc WHERE dc.tenant_id=%s::uuid AND regexp_replace(dc.customer_phone,'[^0-9]','','g')=ANY(%s::text[]))")
-            params.extend([tenant,numbers])
+            predicates.append("regexp_replace(dc.customer_phone,'[^0-9]','','g')=ANY(%s::text[])")
+            params.append(numbers)
             predicates.append("EXISTS(SELECT 1 FROM saas_connect_direct_identities di WHERE v.provider='connect' AND di.tenant_id=%s::uuid AND di.connect_channel_id::text=v.channel_id AND di.canonical_conversation_id=v.conversation_id AND split_part(di.identity_key,'@',2) IN ('s.whatsapp.net','c.us') AND regexp_replace(split_part(di.identity_key,'@',1),'[^0-9]','','g')=ANY(%s::text[]) AND NOT EXISTS(SELECT 1 FROM saas_connect_identity_conflicts cf WHERE cf.tenant_id=di.tenant_id AND cf.connect_channel_id=di.connect_channel_id AND cf.conversation_id=di.canonical_conversation_id))")
             params.extend([tenant,numbers])
         if channel and conversation:
@@ -835,7 +874,7 @@ def related_dialogs_for_deal(profile, source, deal_id, source_errors=None):
           )
           SELECT v.provider,v.lead_id,v.channel_id,v.conversation_id,v.customer_name,v.channel_name,
             v.assigned_to,v.assignee_name,
-            CASE WHEN v.provider='connect' THEN COALESCE(dc.customer_phone,rp.phone,contact.phone,'')
+            CASE WHEN v.provider='connect' THEN COALESCE(dc.customer_phone,rp.phone,c.phone,'')
               ELSE COALESCE(k.phone,'') END AS customer_phone
           FROM visible v
           LEFT JOIN route_phones rp ON v.provider='connect' AND rp.channel_id=v.channel_id AND rp.conversation_id=v.conversation_id
@@ -844,13 +883,16 @@ def related_dialogs_for_deal(profile, source, deal_id, source_errors=None):
           LEFT JOIN saas_crm_native_dialog_contacts dc ON dc.tenant_id=%s::uuid
             AND dc.provider=v.provider AND dc.lead_id=v.lead_id AND dc.channel_id=v.channel_id
             AND dc.conversation_id=v.conversation_id
+            AND EXISTS (SELECT 1 FROM saas_crm_native_contacts c WHERE c.tenant_id=dc.tenant_id
+              AND c.id=dc.contact_id AND c.archived_at IS NULL AND ({contact_scope}))
           LEFT JOIN saas_crm_native_contact_conversations cc ON v.provider='connect'
             AND cc.tenant_id=%s::uuid AND cc.provider='connect' AND cc.channel_id::text=v.channel_id
             AND cc.conversation_id=v.conversation_id
-          LEFT JOIN saas_crm_native_contacts contact ON contact.tenant_id=cc.tenant_id
-            AND contact.id=cc.contact_id AND contact.archived_at IS NULL
+          LEFT JOIN saas_crm_native_contacts c ON c.tenant_id=cc.tenant_id
+            AND c.id=cc.contact_id AND c.archived_at IS NULL AND ({contact_scope})
           WHERE ({' OR '.join(predicates)}) ORDER BY v.channel_name,v.conversation_id LIMIT %s""",
-          (tenant,tenant,*scopes,runtime_flag('AI_AGENTS_ENABLED'),tenant,tenant,tenant,tenant,*params,PAGE_SIZE))
+          (tenant,tenant,*scopes,runtime_flag('AI_AGENTS_ENABLED'),tenant,tenant,
+           tenant,*contact_args,tenant,*contact_args,*params,PAGE_SIZE))
         rows=[dict(row) for row in cur.fetchall()]
         result=[]
         contact_keys=set()
