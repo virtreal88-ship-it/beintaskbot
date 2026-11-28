@@ -4,6 +4,9 @@ Only real 2xx/401 outcomes enter this queue. It stores no credential, request,
 response, record ID, or customer data; queue overload drops observations safely.
 """
 import asyncio
+import hashlib
+import threading
+from collections import OrderedDict
 from datetime import datetime, timedelta, timezone
 from queue import Empty, Full, Queue
 from uuid import uuid4
@@ -16,10 +19,43 @@ CAPACITY = 128
 FAILURE_WINDOW = 900
 MIN_FAILURE_GAP = 55
 _EVENTS = Queue(maxsize=CAPACITY)
-_SUBMIT_LOCK = __import__('threading').Lock()
+_SUBMIT_LOCK = threading.Lock()
+_LINEAR_KEY_TENANTS = OrderedDict()
+_LINEAR_KEY_LIMIT = 512
 _LAST_FAILURE = {}
 _LAST_SUCCESS = {}
 _PROVIDERS = {'kommo': 'Kommo', 'linear': 'Linear'}
+
+
+def register_linear_key(key, tenant_id):
+    """Remember only a bounded hash-to-tenant association, never the API key."""
+    if not isinstance(key, str) or not isinstance(tenant_id, str):
+        return False
+    normalized = key.strip()
+    tenant = str(tenant_id)
+    if not 10 <= len(normalized) <= 512 or not tenant:
+        return False
+    fingerprint = hashlib.sha256(normalized.encode()).hexdigest()
+    with _SUBMIT_LOCK:
+        previous = _LINEAR_KEY_TENANTS.get(fingerprint)
+        _LINEAR_KEY_TENANTS[fingerprint] = tenant if previous in (None, tenant) else ''
+        _LINEAR_KEY_TENANTS.move_to_end(fingerprint)
+        while len(_LINEAR_KEY_TENANTS) > _LINEAR_KEY_LIMIT:
+            _LINEAR_KEY_TENANTS.popitem(last=False)
+    return True
+
+
+def observe_linear_key(key, *, failed):
+    if not isinstance(key, str):
+        return False
+    fingerprint = hashlib.sha256(key.strip().encode()).hexdigest()
+    with _SUBMIT_LOCK:
+        tenant = _LINEAR_KEY_TENANTS.get(fingerprint)
+    # An empty association means the same key was observed for multiple tenants;
+    # fail closed rather than risk cross-tenant notices.
+    if not tenant:
+        return False
+    return submit(tenant, 'linear', failed=failed)
 
 
 def _configured_tenant():
