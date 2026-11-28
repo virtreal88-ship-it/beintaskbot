@@ -762,7 +762,7 @@
       s.isCurrent=isCurrent;s.onChanged=onChanged;s.onCrmOpen=onCrmOpen;s.onCrmClear=onCrmClear;s.member=member;
       if(s.section.parentElement!==host)host.append(s.section);
       headerHosts.set(s.section,{nameHost,partnerHost});
-      placeReminder(s,reminderHost);attachTabs(s);labelPublicLink(s);s.labelProfile();s.labelTabs();
+      placeReminder(s,reminderHost);attachTabs(s);if(s.bindingEnabled){labelPublicLink(s);s.labelProfile();}s.labelTabs();
       if(s.lifecycle!==lifecycle){s.lifecycle=lifecycle;clearProfile(s);}
       if(snapshot!==undefined&&snapshot!==s.snapshot&&!s.writing){
         s.snapshot=snapshot;s.read?.abort();s.read=null;paint(s,snapshot);
@@ -957,7 +957,7 @@
         String(next.tenant_id)!==String(state.member.tenant_id)||String(next.telegram_id)!==String(state.member.telegram_id))clear();
   });
   document.addEventListener('tenant-view',event=>{if(state?.deal||event.detail?.view!=='dialogs')clear();});
-  document.addEventListener('tenant-language',()=>{if(state){state.labelTabs();state.labelProfile();labelPublicLink(state);}});
+  document.addEventListener('tenant-language',()=>{if(state){state.labelTabs();if(state.bindingEnabled){state.labelProfile();labelPublicLink(state);}}});
   document.addEventListener('tenant-dialog-reauthorized',()=>{if(!state?.deal&&state?.snapshot===undefined)refresh();});
   window.tenantDialogueCompany={mount,attachDeal,clear,refresh,closePicker(){state?.reset?.();state?.sync?.();},
     refreshPublicLink(force=false){if(state?.bindingEnabled){syncPublicLink(state,force);syncProfile(state);}},
