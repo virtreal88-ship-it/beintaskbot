@@ -363,8 +363,14 @@ def test_operators_can_share_an_authorized_whatsapp_source(collaboration, monkey
     assert card(33,lifecycle='completed')['lifecycle']['can_start']
     assert not database.execute("""SELECT 1 FROM saas_dialog_group_participants
       WHERE episode_id=%s AND left_at IS NULL""",(episode,))
-    archive=history(33)['dialog']['lifecycle']
-    reopened=action(33,'start',archive['revision'])
+    archived=history(33)['dialog']
+    assert archived['archive_read_only']
+    assert archived['lifecycle']['can_start'] and 'group_work' not in archived['lifecycle']
+    assert group_work.read_revision(profile(33),CA,GROUP,1001)['revision']==archived['group_work_revision']
+    with pytest.raises(TenantLinearError) as denied:
+        group_work.read_revision(profile(33),CB,GROUP,1002)
+    assert denied.value.status in (403,404)
+    reopened=action(33,'start',archived['lifecycle']['revision'])
     assert reopened['lifecycle']['id']!=episode
     assert reopened['controls']['can_send']
 

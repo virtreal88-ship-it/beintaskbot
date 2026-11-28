@@ -43,10 +43,16 @@ async function setup(page, {emptySecondRoute=false, archiveFirstRoute=false, sha
           ...(active?{group_work:{id:episode,left:completed,role:own?(leader?'leader':'participant'):null,can_join:!joined&&!archive,
             can_leave:own&&!alone,number:route.number,colleagues:own&&!alone?peers:[],
             ...(!joined?{sources:archiveFirstRoute?[routes[1]]:sharedFirstRoute?[routes[0]]:routes}:{})}}:
-            {group_available:true,can_accept:hasInbound,last_inbound_id:hasInbound?'fixture-inbound':null})}};
+            {group_available:true,can_accept:hasInbound&&!completed,can_start:completed,
+              last_inbound_id:hasInbound?'fixture-inbound':null})}};
     }
     window.groupRequests=[];
     window.otherOperatorAccepted=()=>{active=true;};
+    window.lastOperatorCompletes=()=>{
+      active=false;
+      completed=true;
+      if(sharedFirstRoute)revision++;
+    };
     window.otherOperatorLeft=()=>{alone=leader=true;revision++;};
     window.makeLead=()=>{leader=true;return window.tenantOperator.openDialog(dialog(routes[1]),true);};
     window.fetch=async (input, options={}) => {
@@ -163,6 +169,29 @@ async function verifyJoinFromArchive(page) {
   assert.equal(await page.locator('#chatText').isDisabled(),false);
 }
 
+async function verifyStartAfterLastOperatorCompletes(page, sameNumber) {
+  await setup(page,sameNumber?{sharedFirstRoute:true}:{archiveFirstRoute:true});
+  await page.locator('.operator-row').click();
+  const join=page.locator('[data-operator-lifecycle="join_group"]');
+  const archiveJoin=page.locator('[data-group-join-source]');
+  if(sameNumber){
+    await join.click();
+    await page.locator('[data-operator-lifecycle="leave_group"]').click();
+    await join.waitFor();
+    assert.match(await join.innerText(),/^(Return to dialogue|Вернуться в диалог|Dialoqa qayıt)$/);
+  }else{
+    await archiveJoin.waitFor();
+  }
+
+  await page.evaluate(()=>window.lastOperatorCompletes());
+  const start=page.locator('[data-operator-lifecycle="start"]');
+  await start.waitFor({timeout:5000});
+  assert.match(await start.innerText(),/^(Start dialogue|Начать диалог|Dialoqa başla)$/);
+  assert.equal(await join.count(),0);
+  assert.equal(await archiveJoin.count(),0);
+  assert.equal(await page.locator('#chatText').isDisabled(),true);
+}
+
 async function verifyJoinSharedNumber(page) {
   await setup(page,{sharedFirstRoute:true});
   await page.locator('.operator-row').click();
@@ -245,9 +274,14 @@ async function verifyBackgroundAcceptance(page) {
       const shared=await browser.newPage({viewport:{width,height:900}});
       await verifyJoinSharedNumber(shared);
       await shared.close();
+      for(const sameNumber of [false,true]){
+        const finished=await browser.newPage({viewport:{width,height:900}});
+        await verifyStartAfterLastOperatorCompletes(finished,sameNumber);
+        await finished.close();
+      }
     }
   } finally {
     await browser.close();
   }
-  console.log('PASS desktop and mobile group acceptance, shared-number and archive join, timeline, author, leave and handoff');
+  console.log('PASS desktop and mobile group acceptance, shared-number and archive join, timeline, author, completion, restart and handoff');
 })().catch(error=>{console.error(error);process.exit(1);});
