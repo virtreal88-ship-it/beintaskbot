@@ -303,7 +303,9 @@ class DialogListHandlerTests(unittest.IsolatedAsyncioTestCase):
                 await asyncio.wait_for(asyncio.to_thread(observer._queue.join),timeout=1)
                 self.assertEqual(state.get('incident'),'synthetic-incident')
                 self.assertEqual(state.get('pending',{}).get('kind'),'down')
-                await alerts.deliver(SimpleNamespace(),logging.getLogger(__name__))
+                import sys
+                with patch.dict(sys.modules,{'tenant_beinsystems_operator_access':SimpleNamespace(configured_workspace_id=lambda:'tenant-a')}):
+                    await alerts.deliver(SimpleNamespace(),logging.getLogger(__name__))
         self.assertEqual(len(notices),1)
         self.assertIn('список «Диалоги»',notices[0])
         self.assertIn('Время Баку:',notices[0])
