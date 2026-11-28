@@ -9,37 +9,46 @@ const laterText={id:'10000000-0000-4000-8000-000000000005',external_id:'connect:
 const video={id:'10000000-0000-4000-8000-000000000004',external_id:'connect:video',message_type:'video',body:'',direction:'incoming',created_at:'2026-11-01T12:00:00Z'};
 (async()=>{
  const dom=new JSDOM('<section id="view-support"><div id="operatorSupport"></div></section>',{url:'https://crm.test/app',runScripts:'outside-only'}),w=dom.window,d=w.document,calls=[];
- const member={tenant_id:'company-a',telegram_id:11,role:'owner'};w.tenantOperator={member,hasRight:()=>true};w.HTMLElement.prototype.scrollIntoView=function(){};
- let failDetail=false;const controllers=[],refreshes=[];
+ const member={tenant_id:'company-a',telegram_id:11,role:'owner'};
+ w.tenantOperator={member,hasRight:()=>true,messageMarkup(items,route,options){
+  assert.equal(options.readOnly,true);assert.equal(route.channel_id,ticket.channel_id);
+  return items.map(item=>'<article data-message-id="'+item.id+'"></article>').join('');
+ }};
+ w.HTMLElement.prototype.scrollIntoView=function(){};
+ let failDetail=false,failEarlier=false;
  w.fetch=async(url,init={})=>{
   calls.push({url,init});
+  const parsed=new URL(url,'https://crm.test');
   if(url==='/api/platform/me')return{ok:true,json:async()=>({member})};
-  if(url==='/api/platform/ai/support-tickets/'+ticket.id)return failDetail?{ok:false,status:503,json:async()=>({success:false,error:'Case history unavailable'})}:ok({ticket,messages:[text],attached_media:[],scope:{kind:'selected',message_count:2,media_count:1,has_earlier_source:true},expert_results:[],next_before:'older'});
-  if(url.startsWith('/api/platform/ai/support-tickets/'+ticket.id+'?before='))return ok({ticket,messages:[audio,text],next_before:null});
+  if(parsed.pathname==='/api/platform/ai/support-tickets/'+ticket.id){
+   assert.equal(parsed.searchParams.get('card_history'),'1');
+   if(parsed.searchParams.has('before')){
+    assert.equal(parsed.searchParams.get('before'),'older');
+    return failEarlier?{ok:false,status:503,json:async()=>({success:false,error:'Earlier messages unavailable'})}:ok({ticket,messages:[audio,text],next_before:null});
+   }
+   return failDetail?{ok:false,status:503,json:async()=>({success:false,error:'Case history unavailable'})}:ok({ticket,messages:[text],next_before:'older'});
+  }
   if(url==='/api/platform/ai/support-tickets/'+ticket.id+'/messages')return init.method==='POST'?ok({attached_message_ids:[video.id,laterText.id]}):ok({messages:[video,laterText],next_before:null});
   if(url.endsWith('/public-shares'))return ok([]);
   return ok({tickets:[ticket],members:[{telegram_id:11,display_name:'Owner'}],next_offset:null});
  };
- w.tenantCaseConsultations={mount(config){controllers.push(config);const section=d.createElement('section');section.id='supportConsultations';config.host.append(section);return{refreshMaterials(){refreshes.push(config.getMessages());},dispose(){section.remove();}};}};
+ w.tenantCaseConsultations={mount(){assert.fail('Legacy consultation form cannot mount inside the case card');}};
  w.eval(fs.readFileSync(path.join(__dirname,'../docs/tenant-operator-i18n.js'),'utf8'));w.eval(fs.readFileSync(path.join(__dirname,'../docs/tenant-support-inbox.js'),'utf8'));
  await settle();d.querySelector('[data-support-id]').click();await settle();
  assert.equal(d.querySelector('#supportSummary'),null,'removed AI actions are not mounted');
  assert.equal(d.querySelector('#supportCaseMaterials'),null);assert.equal(d.querySelector('#supportOperatorContext'),null);
- assert.match(d.querySelector('#supportPanel-history').textContent,/Время принятия не сохранено/);
- const controller=controllers.at(-1);assert.deepEqual([...controller.getMessages()].map(row=>row.id),[text.id]);assert.equal(controller.isCurrent(),true);
+ const historyIds=()=>Array.from(d.querySelectorAll('#supportHistory [data-message-id]'),node=>node.dataset.messageId);
+ assert.deepEqual(historyIds(),[text.id]);
+ assert.equal(d.querySelector('#supportPanel-history textarea'),null);
  d.querySelector('#supportDescription').value='Keep my draft';d.querySelector('#supportDescription').dispatchEvent(new w.Event('input',{bubbles:true}));
+ failEarlier=true;d.querySelector('#supportEarlier').click();await settle();
+ assert.equal(d.querySelector('#supportDialogueNotice').textContent,'Earlier messages unavailable');
+ assert.deepEqual(historyIds(),[text.id]);failEarlier=false;
  d.querySelector('#supportEarlier').click();await settle();
- assert.deepEqual([...controller.getMessages()].map(row=>row.id),[audio.id,text.id],'pagination updates the controller material source');
- assert.equal(refreshes.length,1);assert.equal(d.querySelector('#supportDescription').value,'Keep my draft','material updates preserve staff edits');
- assert.equal(d.querySelectorAll('#supportHistory [data-message-id]').length,2,'overlapping history pages do not duplicate messages');
+ assert.deepEqual(historyIds(),[audio.id,text.id],'period history deduplicates overlapping pages');
+ assert.equal(d.querySelector('#supportDescription').value,'Keep my draft','pagination preserves staff edits');
  assert.equal(d.querySelector('#caseMediaLoad'),null,'manual material selection is removed');
- assert.equal(d.querySelectorAll('#supportHistory [data-message-id]').length,2);
- assert.deepEqual([...controller.getMessages()].map(row=>row.id),[audio.id,text.id]);
  assert.equal(calls.some(call=>call.url.endsWith('/messages')),false,'no manual material picker API calls');
- assert.equal(d.querySelectorAll('#supportHistory img,#supportHistory video,#supportHistory audio').length,0,'no media bytes are loaded before a click');
- controller.notice('The request could not be saved');
- assert.equal(d.querySelector('#supportDetailNotice').textContent,'The request could not be saved');
- assert.equal(d.querySelector('#supportNotice').textContent,'');
  assert.equal(calls.some(call=>call.url.includes('/crm/chat/attachment')),false,'material listing never downloads bytes');
  Object.assign(ticket,{agent_id:'agent-a',summary_available:false,summary_state:'generating',summary_current:false,summary:''});
  d.dispatchEvent(new w.CustomEvent('tenant-dialog-state'));await settle();
