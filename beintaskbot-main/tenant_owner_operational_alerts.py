@@ -67,6 +67,12 @@ def dialog_list_failure(error):
     """Only unexpected server failures from the exact CRM list read qualify."""
     if isinstance(error, (asyncio.CancelledError, TimeoutError, OSError, ConnectionError)):
         return False
+    try:
+        from tenant_operator_list_access import ListAccessRevalidationError
+        if isinstance(error, ListAccessRevalidationError):
+            return True
+    except Exception:
+        pass
     status = getattr(error, 'status', getattr(error, 'status_code', None))
     if type(status) is int and 400 <= status < 500:
         return False
