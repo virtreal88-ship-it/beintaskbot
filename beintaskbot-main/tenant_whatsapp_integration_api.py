@@ -23,6 +23,8 @@ def handler(member,origin,logger):
                 if not isinstance(data,dict):raise ValueError()
                 if set(data)=={'action','phone','name'} and data['action']=='begin':
                     result=await asyncio.to_thread(store.begin,profile,data['phone'],data['name'])
+                elif set(data)=={'action','source','name'} and data['action']=='rename':
+                    result=await asyncio.to_thread(store.rename_channel,profile,data['source'],data['name'])
                 elif set(data)=={'action','source'} and data['action']=='activate':
                     result=await asyncio.to_thread(store.activate,profile,data['source'])
                 elif set(data)=={'action','source'} and data['action']=='continue':

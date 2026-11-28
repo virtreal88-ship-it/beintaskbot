@@ -42,6 +42,13 @@ def require_visible(cur,tenant,source):
         raise TenantLinearError('Источник недоступен.',404)
 
 
+def is_pending_source(cur,tenant,source):
+    cur.execute('''SELECT 1 FROM saas_whatsapp_onboarding o
+      LEFT JOIN saas_whatsapp_native_routes r USING(tenant_id,channel_id)
+      WHERE o.tenant_id=%s AND o.channel_id=%s AND r.channel_id IS NULL''',(tenant,source))
+    return bool(cur.fetchone())
+
+
 def owner(cur, profile):
     tenant, actor, policy = access(cur, profile, 'dialogs', action='update')
     if policy.profile.get('role') != 'owner':
@@ -121,6 +128,27 @@ def inventory(profile):
     with ThreadPoolExecutor(max_workers=4) as pool: result=list(pool.map(status,rows))
     with _connect() as conn,conn.cursor() as cur:owner(cur,profile)
     return {'channels':result+pending}
+
+
+@serialized
+def rename_channel(profile,source,name):
+    source = str(uuid.UUID(source))
+    name = name.strip() if isinstance(name,str) else ''
+    if not 1 <= len(name) <= 100 or any(ord(char)<32 or ord(char)==127 for char in name):
+        raise TenantLinearError('Укажите имя канала длиной от 1 до 100 символов.',400)
+    with _connect() as conn,conn.cursor() as cur:
+        tenant,_=rollout.owner(cur,profile,source)
+        schema(cur)
+        require_visible(cur,tenant,source)
+        if source not in rollout.modes(cur,tenant) and not is_pending_source(cur,tenant,source):
+            raise TenantLinearError('Источник недоступен.',404)
+        cur.execute('''UPDATE saas_connect_channels SET name=%s,updated_at=now()
+          WHERE tenant_id=%s AND connect_channel_id=%s
+          RETURNING connect_channel_id::text AS id,name''',(name,tenant,source))
+        updated=cur.fetchone()
+        if not updated:
+            raise TenantLinearError('Источник недоступен.',404)
+    return updated
 
 
 def check_setup():
