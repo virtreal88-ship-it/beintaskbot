@@ -267,6 +267,7 @@ class DialogListHandlerTests(unittest.IsolatedAsyncioTestCase):
             nonlocal state
             state, _ = alerts.dialog_list_transition(state, failed, next(samples), 123, lambda:'synthetic-incident')
         observer=api.DialogListObserver(capacity=2, record=checkpoint)
+        from aiohttp import web
         from aiohttp.test_utils import TestClient, TestServer
         profile={'tenant_id':'tenant-a','telegram_id':123,'role':'operator','active':True}
         class Timing:
@@ -278,6 +279,7 @@ class DialogListHandlerTests(unittest.IsolatedAsyncioTestCase):
             async def run(self, func, *args):
                 result=func(*args)
                 return await result if hasattr(result,'__await__') else result
+        app=web.Application()
         app.router.add_get('/api/platform/operator/dialogs',
             api.handler(lambda request: profile,'https://crm.test',__import__('logging').getLogger(__name__),'dialogs'))
         notices=[]
