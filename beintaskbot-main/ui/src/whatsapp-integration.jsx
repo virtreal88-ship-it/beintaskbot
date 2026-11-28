@@ -4,10 +4,12 @@ import {Box, Button, Flex, Input, Stack, Text} from '@chakra-ui/react';
 export function WhatsAppIntegration({profile, onStatus}) {
   const [channels,setChannels]=useState([]),[form,setForm]=useState(false);
   const [phone,setPhone]=useState(''),[name,setName]=useState('');
+  const [nameEdit,setNameEdit]=useState(null);
   const [pair,setPair]=useState(null),[busy,setBusy]=useState(false),[error,setError]=useState('');
   const [invalid,setInvalid]=useState(false);
   const [confirm,setConfirm]=useState(null);
   const alive=useRef(false),generation=useRef(0),controllers=useRef(new Set());
+  const inventoryRevision=useRef(0);
   const owner=profile?.member?.role==='owner';
   const tenant=profile?.tenant?.id || profile?.member?.tenant_id;
   const actor=profile?.member?.telegram_id;
@@ -21,7 +23,7 @@ export function WhatsAppIntegration({profile, onStatus}) {
         method:data?'POST':'GET',credentials:'same-origin',cache:'no-store',signal:controller.signal,
         headers:{'Content-Type':'application/json'},...(data?{body:JSON.stringify(data)}:{})});
       if(response.status===401 || response.status===403){
-        alive.current=false;generation.current++;setPair(null);setChannels([]);setInvalid(true);
+        alive.current=false;generation.current++;setPair(null);setChannels([]);setNameEdit(null);setInvalid(true);
         for(const pending of controllers.current)if(pending!==controller)pending.abort();
       }
       const value=await response.json();
@@ -30,13 +32,14 @@ export function WhatsAppIntegration({profile, onStatus}) {
     } finally {controllers.current.delete(controller);}
   };
   const load=async()=>{
+    const revision=++inventoryRevision.current;
     const value=await request();
-    if(!alive.current)return;
+    if(!alive.current||revision!==inventoryRevision.current)return;
     setChannels(value.channels);onStatus?.(value.channels.some(c=>c.messages_ready));
   };
   useEffect(()=>{
-    alive.current=true;setInvalid(false);
-    const invalidate=()=>{alive.current=false;generation.current++;setPair(null);setForm(false);setPhone('');setName('');setConfirm(null);setBusy(false);setChannels([]);setInvalid(true);for(const c of controllers.current)c.abort();};
+    alive.current=true;setInvalid(false);setNameEdit(null);
+    const invalidate=()=>{alive.current=false;generation.current++;setPair(null);setForm(false);setPhone('');setName('');setNameEdit(null);setConfirm(null);setBusy(false);setChannels([]);setInvalid(true);for(const c of controllers.current)c.abort();};
     const profileChanged=()=>{const fresh=window.tenantProfileSnapshot?.member;if(fresh && (String(fresh.tenant_id)!==String(tenant)||String(fresh.telegram_id)!==String(actor)||fresh.role!=='owner'))invalidate();};
     document.addEventListener('tenant-auth-invalid',invalidate);document.addEventListener('tenant-auth-pending',invalidate);document.addEventListener('tenant-profile',profileChanged);
     if(owner)load().catch(e=>{if(alive.current)setError(e.message);});
@@ -67,6 +70,18 @@ export function WhatsAppIntegration({profile, onStatus}) {
     try{await action();}catch(e){if(alive.current)setError(e.message);}
     finally{if(alive.current)setBusy(false);}
   };
+  const submitName=(event,channel,value)=>{
+    event.preventDefault();
+    const name=value.trim();
+    if(!name||name===channel.name)return;
+    void run(async()=>{
+      const updated=await request({action:'rename',source:channel.id,name});
+      if(!alive.current)return;
+      inventoryRevision.current++;
+      setChannels(previous=>previous.map(item=>item.id===updated.id?{...item,name:updated.name}:item));
+      setNameEdit(null);
+    });
+  };
   const disconnectable=channels.filter(c=>c.state!=='preparing');
   if(invalid)return <Text role="alert">Доступ изменился. Откройте интеграцию заново.</Text>;
   if(!owner)return <Text>Подключением номеров управляет владелец компании. Доступ сотрудников к диалогам и звонкам задаётся в правах источника.</Text>;
@@ -86,7 +101,7 @@ export function WhatsAppIntegration({profile, onStatus}) {
     </Box>}
     {!form ? <>
       <Flex gap="2" wrap="wrap">
-        <Button disabled={busy} onClick={()=>{setPair(null);setPhone('');setName('');setForm(true);setError('');}}>Подключить номер</Button>
+        <Button disabled={busy} onClick={()=>{setPair(null);setPhone('');setName('');setNameEdit(null);setForm(true);setError('');}}>Подключить номер</Button>
         <Button variant="outline" disabled={busy} onClick={()=>run(load)}>Обновить</Button>
         {disconnectable.length>0 && <Button variant="outline" disabled={busy} onClick={()=>setConfirm({all:true,sources:disconnectable.map(c=>c.id)})}>Отключить интеграцию</Button>}
       </Flex>
@@ -94,15 +109,26 @@ export function WhatsAppIntegration({profile, onStatus}) {
       {channels.map(c=><Box key={c.id} p="4" borderWidth="1px" borderRadius="xl" data-whatsapp-source={c.id}>
         <Flex justify="space-between" gap="3" wrap="wrap"><Box><Text fontWeight="700">{c.name}</Text><Text color="app.muted">+{c.phone}</Text></Box>
           <Flex gap="2" wrap="wrap">
+          {nameEdit?.source!==c.id && <Button size="sm" variant="outline" disabled={busy} onClick={()=>{
+            setError('');setNameEdit({source:c.id,value:c.name||''});
+          }}>Изменить имя</Button>}
           {c.state!=='stopping' && !c.duplicate_pending && <Button size="sm" variant="outline" disabled={busy} onClick={()=>run(async()=>{
             const action=c.paused?'resume':c.activation_pending?'continue':null;
             const value=action?await request({action,source:c.id}):await request(null,c.id);
-            if(alive.current){setPair(value);setForm(true);}
+            if(alive.current){setPair(value);setNameEdit(null);setForm(true);}
           })}>{c.paused?'Подключить снова':c.activation_pending?'Продолжить подключение':'Подключение'}</Button>}
           {c.state!=='stopped' && c.state!=='preparing' && (!c.duplicate_pending || c.state==='stopping') && <Button size="sm" variant="outline" disabled={busy} onClick={()=>setConfirm({sources:[c.id],name:'+'+c.phone})}>{c.state==='stopping'?'Повторить отключение':'Отключить номер'}</Button>}
           {c.can_remove && <Button size="sm" variant="outline" colorPalette="red" disabled={busy} onClick={()=>setConfirm({remove:true,source:c.id,name:'+'+c.phone})}>Удалить</Button>}
           </Flex>
         </Flex>
+        {nameEdit?.source===c.id && <Box as="form" mt="3" onSubmit={event=>submitName(event,c,nameEdit.value)}>
+          <label>Имя канала<Input required maxLength={100} autoFocus value={nameEdit.value} disabled={busy}
+            onChange={event=>setNameEdit({source:c.id,value:event.target.value})}/></label>
+          <Flex gap="2" mt="2" wrap="wrap">
+            <Button size="sm" type="submit" disabled={busy||!nameEdit.value.trim()||nameEdit.value.trim()===c.name}>Сохранить</Button>
+            <Button size="sm" type="button" variant="outline" disabled={busy} onClick={()=>{setNameEdit(null);setError('');}}>Отмена</Button>
+          </Flex>
+        </Box>}
         {c.duplicate_pending && <Text mt="2" fontSize="sm" color="app.muted">Повторная запись. У номера уже есть другой источник.</Text>}
         {c.paused?<Text mt="2" fontSize="sm">{c.state==='stopped'?'Номер отключён. История сохранена.':'Новые операции остановлены. Подтверждение отключения ещё не получено; повторите отключение.'}</Text>:<Flex gap="4" mt="2" wrap="wrap"><Text fontSize="sm">Переписка: {c.messages_ready?'подключена':c.activation_pending?'ожидает подключения':'недоступна'}</Text><Text fontSize="sm">Звонки: {c.calls_ready?'подключены':'недоступны'}</Text></Flex>}
       </Box>)}
