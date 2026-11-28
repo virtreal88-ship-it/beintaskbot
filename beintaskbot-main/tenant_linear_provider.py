@@ -68,7 +68,7 @@ def query(key, document, variables=None, *, timeout=(5, 20)):
             code = extensions.get('code') if isinstance(extensions, dict) else None
             if isinstance(code, str) and code.upper() in _CODES:
                 codes.add(code.upper())
-    if status == 401 or codes & {'UNAUTHENTICATED', 'AUTHENTICATION_ERROR'}:
+    if status == 401 or (200 <= status < 300 and codes & {'UNAUTHENTICATED', 'AUTHENTICATION_ERROR'}):
         _observe_auth(key, True)
         _failure(document, 'authentication', status, codes)
     if status == 403 or codes & {'FORBIDDEN', 'AUTHORIZATION_ERROR'}:
