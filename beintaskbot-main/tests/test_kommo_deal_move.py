@@ -202,3 +202,39 @@ class PipelineBoundTransportTests(unittest.IsolatedAsyncioTestCase):
     with self.subTest(path=path,body=body):
      with self.assertRaisesRegex(RuntimeError,'Scalar CRM fields are invalid'):await service.request_bound(binding,'PATCH',path,json_body=body)
    send.assert_not_called();context.credentials.assert_not_called()
+
+
+class KommoStageBillingTests(unittest.TestCase):
+ def test_billing_refusal_is_final_only_during_the_stage_write(self):
+  from unittest.mock import MagicMock
+  from tenant_crm_relation_contract import ProviderBinding
+  import tenant_kommo_board_commands as commands
+
+  binding = ProviderBinding('11111111-1111-4111-8111-111111111111', 'kommo', 'example.kommo.com', 'kommo_manual:test')
+  context = {**P, 'tenant_id':binding.tenant_id, 'telegram_id':7}
+  remote = {'id':7,'pipeline_id':10,'status_id':100,'updated_at':1000}
+  for failed_call, expected in ((2, 'kommo_subscription_required'), (3, 'board_outcome_unknown')):
+   with self.subTest(failed_call=failed_call):
+    store = MagicMock()
+    store.state = {}
+    store.save.side_effect = lambda state: setattr(store, 'state', state)
+    store.conn.cursor.return_value.__enter__.return_value.fetchone.return_value = None
+    refusal = RuntimeError('Payment required')
+    refusal.provider_status = 402
+    responses = [remote, refusal] if failed_call == 2 else [remote, {}, refusal]
+    request = Mock(side_effect=responses)
+    kwargs = dict(operation='deal_stage_move',path='leads/7',
+                  prepare=Mock(return_value={'status_id':101}),verified=move.verified)
+    with patch.object(commands,'TaskCommandStore',return_value=store), patch.object(commands,'current_binding',return_value=binding), patch.object(commands,'_profiles',return_value=(context,None)), patch.object(commands,'_require_schema'), patch('tenant_kommo_board_provenance.require',return_value='a'*64):
+     with self.assertRaises(TaskFlowError) as error:
+      commands.execute_sync(context,PAYLOAD,request,**kwargs)
+     self.assertEqual(error.exception.code,expected)
+     self.assertEqual(error.exception.keep_request,failed_call==3)
+     self.assertEqual(request.call_count,failed_call)
+     self.assertEqual(store.state['step'],'rejected' if failed_call==2 else 'board_sending')
+     if failed_call==2:
+      self.assertEqual(error.exception.status,402)
+      with self.assertRaises(TaskFlowError) as replay:
+       commands.execute_sync(context,PAYLOAD,request,verify_only=True,**kwargs)
+      self.assertEqual(replay.exception.status,402)
+      self.assertEqual(request.call_count,2)

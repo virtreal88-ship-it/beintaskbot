@@ -174,7 +174,9 @@ class TenantKommo:
                 logging.getLogger(__name__).warning(
                     'Kommo bound request rejected: status=%s category=%s',
                     response.status_code, category)
-                raise self.context.platform_error('Scalar CRM request was not accepted.')
+                error = self.context.platform_error('Scalar CRM request was not accepted.')
+                error.provider_status = response.status_code
+                raise error
             payload=response.json() if response.content else {}
             if not isinstance(payload,dict):
                 raise self.context.platform_error('Scalar CRM response is invalid.')
