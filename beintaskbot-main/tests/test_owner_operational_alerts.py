@@ -164,5 +164,96 @@ class PostgresSamples(unittest.TestCase):
                 self.assertIsNone(alerts._step(tenant,'send',300))
 
 
+
+class DialogListSignalTests(unittest.TestCase):
+    def test_only_unexpected_server_errors_qualify(self):
+        from tenant_linear_policy import TenantLinearError
+        for error in (TenantLinearError('denied',403), TenantLinearError('missing',404),
+                      TenantLinearError('conflict',409), SimpleNamespace(status=404),
+                      TimeoutError('cancelled'), ConnectionResetError('client disconnected')):
+            with self.subTest(error=type(error).__name__):
+                self.assertFalse(alerts.dialog_list_failure(error))
+        self.assertTrue(alerts.dialog_list_failure(RuntimeError('private payload')))
+        self.assertTrue(alerts.dialog_list_failure(SimpleNamespace(status=503)))
+
+    def test_two_failed_reads_dedupe_and_two_empty_successes_recover(self):
+        state, item = alerts.dialog_list_transition({}, True, 0, 123, lambda:'incident')
+        self.assertIsNone(item)
+        state, item = alerts.dialog_list_transition(state, True, 60, 123, lambda:'incident')
+        self.assertEqual(item['kind'], 'down')
+        self.assertEqual(item['recipient_id'], 123)
+        self.assertEqual(state['incident'], 'incident')
+        state, item = alerts.dialog_list_transition(state, True, 120, 123)
+        self.assertIsNone(item)
+        state['acknowledged'] = True
+        state, item = alerts.dialog_list_transition(state, False, 180, 123)
+        self.assertIsNone(item)
+        state, item = alerts.dialog_list_transition(state, False, 240, 123)
+        self.assertEqual(item['kind'], 'up')
+        self.assertEqual(item['incident'], 'incident')
+        state, item = alerts.dialog_list_transition(state, False, 300, 123)
+        self.assertIsNone(item)
+
+    def test_short_fault_and_long_sampling_gap_do_not_alert(self):
+        state, item = alerts.dialog_list_transition({}, True, 0, 123)
+        state, item = alerts.dialog_list_transition(state, False, 20, 123)
+        self.assertIsNone(item)
+        state, item = alerts.dialog_list_transition({}, True, 0, 123)
+        state, item = alerts.dialog_list_transition(state, True, 181, 123)
+        self.assertIsNone(item)
+
+    def test_unacknowledged_failure_clears_without_recovery_notice(self):
+        state, _ = alerts.dialog_list_transition({}, True, 0, 123)
+        state, down = alerts.dialog_list_transition(state, True, 60, 123, lambda:'incident')
+        state, _ = alerts.dialog_list_transition(state, False, 120, 123)
+        state, up = alerts.dialog_list_transition(state, False, 180, 123)
+        self.assertIsNone(up)
+        self.assertNotIn('incident', state)
+        self.assertNotIn('pending', state)
+
+    def test_tenant_mismatch_never_touches_checkpoint(self):
+        import sys
+        with patch.dict(sys.modules, {
+            'tenant_beinsystems_operator_access': SimpleNamespace(configured_workspace_id=lambda:'tenant-a')
+        }), patch.object(alerts,'_db') as db:
+            alerts.observe_dialog_list('tenant-b', failed=True, now=60)
+            db.assert_not_called()
+
+    def test_selector_is_exact_and_read_only(self):
+        self.assertTrue(alerts.is_dialog_list_request('dialogs','GET',{}))
+        self.assertFalse(alerts.is_dialog_list_request('history','GET',{}))
+        self.assertFalse(alerts.is_dialog_list_request('dialogs','POST',{}))
+        self.assertFalse(alerts.is_dialog_list_request('dialogs','GET',{'colleague_options':'1'}))
+
+    def test_checkpoint_scopes_every_read_and_write_to_configured_tenant(self):
+        from contextlib import nullcontext
+        import sys
+        statements = []
+        class Cursor:
+            def __enter__(self): return self
+            def __exit__(self, *args): return False
+            def execute(self, sql, params=()):
+                statements.append((sql, params))
+            def fetchone(self):
+                return {'value': {}}
+        class Connection:
+            def cursor(self): return Cursor()
+        with patch.dict(sys.modules, {
+            'tenant_beinsystems_operator_access': SimpleNamespace(configured_workspace_id=lambda:'tenant-a'),
+            'tenant_connect_health': SimpleNamespace(_owner=lambda cur, tenant: 123),
+        }), patch.object(alerts, '_db', return_value=nullcontext(Connection())):
+            alerts.observe_dialog_list('tenant-a', failed=True, now=60)
+        scoped = [params for sql, params in statements if 'tenant_id=%s::uuid' in sql]
+        self.assertTrue(scoped)
+        self.assertTrue(all(params[0]=='tenant-a' for params in scoped))
+
+    def test_notice_contains_only_function_scope_time_and_link(self):
+        message = alerts._message('dialog_list', {'kind':'down'})
+        self.assertIn('Диалоги', message)
+        self.assertRegex(message, r'Время Баку: \d{4}-\d{2}-\d{2} \d{2}:\d{2}')
+        self.assertIn('https://crm.pro.az/app', message)
+        self.assertNotIn('private payload', message)
+        self.assertNotIn('123', message)
+
 if __name__ == '__main__':
     unittest.main()
