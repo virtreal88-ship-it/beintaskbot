@@ -341,6 +341,10 @@ def _message(signal, item):
         detail = ('снова успешно загружается' if item['kind'] == 'up'
                   else 'устойчивые ошибки при чтении')
         return f"CRM: список «Диалоги» {detail}. Время Баку: {at}. https://crm.pro.az/app"
+    if signal == 'hot_order_reward':
+        at = datetime.now(ZoneInfo('Asia/Baku')).strftime('%Y-%m-%d %H:%M')
+        detail = 'сверка начислений по завершённым заказам восстановлена' if item['kind'] == 'up' else 'устойчивая ошибка сверки начислений по завершённым заказам'
+        return f"CRM: {detail}. Область: рабочее пространство CRM. Время Баку: {at}. https://crm.pro.az/app"
     if item['kind'] == 'up':
         return f"CRM: порог по сигналу «{label}» больше не превышен. Это не подтверждает доставку или обработку отдельных записей."
     count = f"{CAP}+" if item['count'] > CAP else str(item['count'])
