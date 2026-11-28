@@ -7,6 +7,12 @@ import json
 from tenant_linear_policy import TenantLinearError
 
 
+class ListAccessRevalidationError(TenantLinearError):
+    """A listed group route vanished at its final ownership recheck."""
+    def __init__(self):
+        super().__init__('Диалог недоступен: его принял другой сотрудник.', 404)
+
+
 class ListAccess:
     def __init__(self, cur, tenant, policy, rows, rollout):
         from tenant_dialog_access import require_source, sql_filter
@@ -87,7 +93,7 @@ class ListAccess:
                     raise TenantLinearError('Адрес диалога изменился. Обновите диалог.', 409)
                 if (row['state'] and row['state']!='waiting' and not row['shared_route']
                         and int(row['operator_id'])!=int(policy.profile['telegram_id'])):
-                    raise TenantLinearError('Диалог недоступен: его принял другой сотрудник.', 404)
+                    raise ListAccessRevalidationError()
         self.groups = {group: set() for group in groups}
         for channel, group in routes:
             self.groups[group].add(channel)
