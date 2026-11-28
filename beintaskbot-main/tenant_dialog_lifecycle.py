@@ -861,7 +861,7 @@ def _mutate_once(profile, payload):
                         or channel!=group['leader_source'] or not row or str(row['id'])!=group['id']):
                     raise TenantLinearError('Завершить общий диалог может только последний участник.',409)
                 if len(group['participants']) > 1:
-                    raise TenantLinearError('Коллега ещё подключён. Выйдите, чтобы завершить только своё участие.',409)
+                    raise TenantLinearError('Коллега ещё подключён. Обновите диалог и завершите своё участие.',409)
             if action in group_work.MEMBER_ACTIONS:
                 promoted=group_work.transition(cur,tenant=tenant,actor=actor,policy=policy,channel=channel,
                     conversation=conversation,lead=int(route['lead_id']),workflow=row,group=group,payload=payload,peer=peer)
@@ -960,6 +960,8 @@ def _mutate_once(profile, payload):
             result={'lifecycle':{k:str(current[k]) if k=='id' else current[k] for k in ('id','state','operator_id','revision')}}
             if grouped or action in group_work.MEMBER_ACTIONS:
                 result['group_changed']=True
+                if action=='leave_group':
+                    result['lifecycle'].update(state='closed',operator_id=actor)
                 if action in {'accept','start'}:
                     result['controls']=_transition_controls(cur,tenant,actor,channel,conversation,route['lead_id'],
                         current,rollout,policy,None,group=group_work.snapshot(cur,tenant,conversation,**selection))
