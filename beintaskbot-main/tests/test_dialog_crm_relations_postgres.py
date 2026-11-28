@@ -1,7 +1,8 @@
-"""Real PostgreSQL coverage for lazy dialogue/deal CRM relationship reads.
+"""PostgreSQL coverage for lazy dialogue/deal CRM relationship reads.
 
-Set BEINTASKBOT_TEST_POSTGRES_DSN to a disposable localhost PostgreSQL 17+.
-The imported fixture creates and drops an isolated database; providers are not called.
+When BEINTASKBOT_TEST_POSTGRES_DSN points to a disposable localhost PostgreSQL 17+,
+the imported fixture creates and drops an isolated database. Otherwise these cases
+run against the isolated PGlite fixture. Providers are not called.
 """
 import os
 import uuid
@@ -12,12 +13,30 @@ from test_connect_channel_multiprocess import database
 from test_tenant_support_inbox import A, PROFILE
 
 
+@pytest.fixture(scope='module')
+def pglite_database():
+    from test_tenant_support_inbox import Database, schema, platform_schema, chat_schema, dialog_consultations
+    db=Database()
+    platform_schema._schema_ready=False
+    schema._ready=False
+    chat_schema._ready=False
+    schema.ensure_schema(db)
+    chat_schema.ensure_schema(db)
+    dialog_consultations.schema(db)
+    yield db
+    db.process.stdin.close()
+    db.process.wait(timeout=10)
+    platform_schema._schema_ready=False
+    schema._ready=False
+    chat_schema._ready=False
+
+
 def _id():
     return str(uuid.uuid4())
 
 
 @pytest.fixture
-def crm_db(database, monkeypatch):
+def crm_db(request, monkeypatch):
     import tenant_ai_agents_schema
     import tenant_chat_ai_schema
     import tenant_connect_transport
@@ -29,7 +48,7 @@ def crm_db(database, monkeypatch):
     import tenant_crm_native_deals
     import tenant_dialog_crm_relations as crm
 
-    db = database
+    db = request.getfixturevalue('database' if os.environ.get('BEINTASKBOT_TEST_POSTGRES_DSN') else 'pglite_database')
     tenant_platform_schema._schema_ready = False
     tenant_ai_agents_schema._ready = False
     tenant_chat_ai_schema._ready = False
