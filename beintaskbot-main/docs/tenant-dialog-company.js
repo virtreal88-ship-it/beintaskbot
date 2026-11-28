@@ -942,14 +942,16 @@
     :is(#operatorCompanyPanel,.operator-deal-company-panel,#supportCompanyHost) .operator-company-copy-icon{grid-column:2;display:grid;place-items:center;width:36px;min-width:36px;height:36px;min-height:36px;padding:0}
   `;document.head.append(style);
   for(const event of ['tenant-auth-invalid','tenant-auth-pending'])document.addEventListener(event,clear);
-  for(const event of ['tenant-chat-open','tenant-chat-close'])document.addEventListener(event,()=>{if(!state?.deal)clear();});
+  for(const event of ['tenant-chat-open','tenant-chat-close'])document.addEventListener(event,()=>{if(!state?.deal&&!state?.embedded)clear();});
   document.addEventListener('tenant-profile',event=>{
     if(!state)return;
     const next=event.detail?.member;
     if(event.detail?.capabilities?.[state.deal?'deal_operator_company':'dialog_company_binding']!==true||!next?.active||
         String(next.tenant_id)!==String(state.member.tenant_id)||String(next.telegram_id)!==String(state.member.telegram_id))clear();
   });
-  document.addEventListener('tenant-view',event=>{if(state?.deal||event.detail?.view!=='dialogs')clear();});
+  document.addEventListener('tenant-view',event=>{
+    if(state?.deal||event.detail?.view!==(state?.embedded?'support':'dialogs'))clear();
+  });
   document.addEventListener('tenant-language',()=>{if(state){state.labelTabs();state.labelProfile();labelPublicLink(state);}});
   document.addEventListener('tenant-dialog-reauthorized',()=>{if(!state?.deal&&state?.snapshot===undefined)refresh();});
   window.tenantDialogueCompany={mount,attachDeal,clear,refresh,closePicker(){state?.reset?.();state?.sync?.();},

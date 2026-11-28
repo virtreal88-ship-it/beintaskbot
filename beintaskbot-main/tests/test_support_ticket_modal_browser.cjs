@@ -180,6 +180,8 @@ function installCardFixture(){
    await page.locator('#supportTab-dialog').click();
    await page.locator('#supportLinkedDialog').getByText('Older outside-case message').waitFor();
    assert.equal(await page.locator('[data-operator-create-ticket]').count(),0);
+   if(width<900)await page.locator('#supportTab-company').click();
+   await page.locator('#supportCompanyHost').getByText('Bound company',{exact:true}).first().waitFor({state:'attached'});
    await page.locator('#supportClose').click();
    await page.locator('#supportDetail').waitFor({state:'hidden'});
    await page.evaluate(()=>{notificationCaseFixture.readOnly=true;notificationCaseFixture.noCompany=true;});

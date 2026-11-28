@@ -72,6 +72,7 @@ def _create_manual_case(db):
     source = db.execute("SELECT id::text FROM saas_crm_messages WHERE tenant_id=%s::uuid AND kommo_lead_id=41", (A,))[0]['id']
     payload = {'request_id': str(uuid.uuid4()), 'lead_id': 41,
                'message_ids': [source], 'reason': 'Customer reports a connection problem',
+               'description': 'Customer reports a connection problem',
                'assigned_developer_channel_id': CA,
                'assigned_developer_conversation_id': DEVELOPER,
                'developer_confirmed': True}
@@ -115,6 +116,7 @@ def test_create_api_acknowledges_each_request_and_holds_changed_developer_replay
     # deterministically from the second POST's request-specific acknowledgement.
     first_request, second_request = (str(uuid.UUID(int=n)) for n in (465001, 465002))
     original = {'request_id': first_request, 'lead_id': 41,
+                'description': 'Synthetic connection issue',
                 'expected_tenant_id': A, 'expected_user_id': 11,
                 'assigned_developer_channel_id': CA,
                 'assigned_developer_conversation_id': DEVELOPER,
