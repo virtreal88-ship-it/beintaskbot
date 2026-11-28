@@ -45,7 +45,14 @@ assert(origin&&mode&&actor&&initialTask,'Isolated task fixture is required');
  const closeCard=async()=>{await page.locator('#taskFlowCard.show [data-task-card-close]').click();await page.waitForFunction(()=>!document.getElementById('taskFlowCard').classList.contains('show'));};
  const card=async(title)=>{await page.locator('#taskFlowCard.show [data-task-card-status]').waitFor();if(title)assert.equal(await page.locator('#taskFlowCardTitle').innerText(),title);const box=await page.locator('#taskFlowCard.show .modal-card').boundingBox();assert(box&&box.x>=-1&&box.x+box.width<=width+1,'Card fits actual viewport');};
  const openRow=async(source,id)=>{if(await page.locator('#taskFeedSource').inputValue()!==source)await (await shownControl('#taskFeedSource')).selectOption(source);await page.waitForFunction(()=>!document.getElementById('taskFeedSource').disabled);await closeToolbar();await page.locator((source==='native'?'#nativeTasksList':'#tasksList')+' [data-task-flow-open="'+id+'"]').click();await card();};
- const choose=async source=>{await page.locator('#nativeTaskCreate').click();await page.locator('#taskSourceModal.show [data-task-create-source='+source+']').click();};
+ const choose=async source=>{
+  if(await page.locator('#taskFeedSource').inputValue()!==source)await (await shownControl('#taskFeedSource')).selectOption(source);
+  await page.waitForFunction(source=>taskFeedSource.value===source&&!taskFeedSource.disabled,source);
+  await closeToolbar();
+  await page.locator('#nativeTaskCreate').click();
+  await page.locator(source==='native'?'#nativeTaskModal.show':'#tenantTaskModal.show').waitFor();
+  assert.equal(await page.locator('#taskSourceModal').count(),0);
+ };
  const nativeForm=async()=>{await choose('native');await page.waitForFunction(()=>!document.getElementById('nativeTaskResponsible').disabled);if([11,81,86].includes(actor)){await page.locator('#nativeTaskDeal').selectOption(deal);await page.waitForFunction(()=>!document.getElementById('nativeTaskResponsible').disabled&&[...document.getElementById('nativeTaskResponsible').options].some(o=>o.value==='41'));await page.locator('#nativeTaskResponsible').selectOption('41');}else{await page.locator('#nativeTaskResponsible').selectOption(String(actor));}await page.waitForFunction(()=>!document.getElementById('nativeTaskSave').disabled);};
  const submitNative=async(text)=>{await page.locator('#nativeTaskText').fill(text);await page.locator('#nativeTaskDue').fill('2099-11-10T10:30');if([11,81,86].includes(actor))await page.locator('#nativeTaskResponsible').selectOption('41');const response=page.waitForResponse(r=>r.request().method()==='POST'&&new URL(r.url()).pathname==='/api/platform/crm/native/tasks');await page.locator('#nativeTaskSave').click();return response;};
  const waitStatus=async value=>{const expected={ru:{open:'Открыта',completed:'Завершена'},az:{open:'Açıq',completed:'Tamamlandı'},en:{open:'Open',completed:'Completed'}}[language][value];await page.waitForFunction(expected=>document.querySelector('#taskFlowCard.show [data-task-card-status]')?.textContent===expected,expected);};
@@ -68,8 +75,7 @@ assert(origin&&mode&&actor&&initialTask,'Isolated task fixture is required');
    assert.equal(await page.evaluate(()=>window.tenantTaskFlow.sourceActions('kommo').view),true);
    assert.equal(await page.evaluate(()=>window.tenantTaskFlow.sourceActions('kommo').create),false);
    assert.equal(await page.evaluate(()=>window.tenantTaskFlow.sourceActions('kommo').complete),false);
-   await page.locator('#nativeTaskCreate').click();assert.equal(await page.locator('[data-task-create-source=native]').isDisabled(),false);assert.equal(await page.locator('[data-task-create-source=kommo]').isDisabled(),true);
-   await page.locator('#taskSourceModal [data-task-flow-close]').click();await nativeForm();const saved=await submitNative('Granular-only native saved task');assert.equal(saved.status(),200);await card('Granular-only native saved task');assert.equal(await page.locator('[data-task-card-edit]').count(),0);assert.equal(await page.evaluate(()=>window.tenantProfileSnapshot.capabilities.modules.tasks),false);assert.equal(writes.length,1);
+   await nativeForm();const saved=await submitNative('Granular-only native saved task');assert.equal(saved.status(),200);await card('Granular-only native saved task');assert.equal(await page.locator('[data-task-card-edit]').count(),0);assert.equal(await page.evaluate(()=>window.tenantProfileSnapshot.capabilities.modules.tasks),false);assert.equal(writes.length,1);
   }else if(mode==='conflict'){
    await openRow('native',initialTask);await page.locator('[data-task-card-edit]').click();await page.waitForFunction(()=>!document.getElementById('nativeTaskSave').disabled);
    await page.locator('#nativeTaskText').fill('PRIVATE stale browser draft');await control('newer');

@@ -9,13 +9,13 @@ const settle=async()=>{for(let i=0;i<12;i++)await new Promise(resolve=>setTimeou
   const dom=new JSDOM(appHtml(),{url:'https://fixture.test/app?view=tasks&lang=ru',runScripts:'dangerously',pretendToBeVisual:true,virtualConsole:console,beforeParse(window){
     window.Response=Response;window.Headers=Headers;window.Request=Request;
     window.matchMedia=()=>({matches:false,addEventListener(){}});
-    window.eval('('+installFixture.toString()+')({})');
+    window.eval('('+installFixture.toString()+')({taskSource:"kommo"})');
   }});
   try{
     const w=dom.window,d=w.document,$=id=>d.getElementById(id),f=w.taskFlowFixture;
     const posts=()=>f.calls.filter(call=>call.method==='POST');
     await settle();$('nativeTaskCreate').click();await settle();
-    d.querySelector('[data-task-create-source="kommo"]').click();await settle();
+    assert.equal($('taskSourceModal'),null);assert($('tenantTaskModal').classList.contains('show'));
     $('taskBody').value='Call client';$('taskDue').value='2031-01-01T10:00';$('taskLead').value='7';
     $('taskLead').dispatchEvent(new w.Event('change'));
     assert.match($('taskRouteHint').textContent,/Воронка и этап сделки сохранятся/);
@@ -29,7 +29,7 @@ const settle=async()=>{for(let i=0;i<12;i++)await new Promise(resolve=>setTimeou
     assert.deepEqual(JSON.parse(w.sessionStorage.getItem(storageKey)),original);
     assert.equal($('taskBody').disabled,true);assert.match($('taskSubmit').textContent,/Проверить/);
     $('taskCancel').click();$('nativeTaskCreate').click();await settle();
-    d.querySelector('[data-task-create-source="kommo"]').click();await settle();
+    assert($('tenantTaskModal').classList.contains('show'));
     assert.equal($('taskBody').value,'Call client');assert.equal($('taskBody').disabled,true);
     assert.deepEqual(JSON.parse(w.sessionStorage.getItem(storageKey)),original);
     const before=f.calls.length;$('tenantTaskForm').requestSubmit();await settle();
