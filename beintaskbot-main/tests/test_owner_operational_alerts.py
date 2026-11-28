@@ -123,6 +123,72 @@ class PostgresSamples(unittest.TestCase):
             self.assertEqual(alerts._count(cur,str(tenant),'sync'),1)
 
 
+    def test_order_reward_mismatch_counts_only_proven_in_tenant_invariant_breaks(self):
+        import os
+        from uuid import uuid4
+        dsn = os.environ.get('TEST_POSTGRES_DSN')
+        if not dsn:
+            self.skipTest('Disposable Postgres fixture only')
+        import psycopg
+        from psycopg.rows import dict_row
+        tenant, other = uuid4(), uuid4()
+        missing, valid, submitted, cancelled, zero, foreign, wrong = [uuid4() for _ in range(7)]
+        valid_entry, wrong_entry = uuid4(), uuid4()
+        with psycopg.connect(dsn, row_factory=dict_row) as conn, conn.cursor() as cur:
+            cur.execute("""CREATE TEMP TABLE saas_hot_orders(
+                tenant_id UUID, id UUID, status TEXT, reward_minor BIGINT,
+                reward_entry_id UUID, claimed_by BIGINT
+            ) ON COMMIT DROP""")
+            cur.execute("""CREATE TEMP TABLE saas_finance_entries(
+                tenant_id UUID, id UUID, hot_order_id UUID, kind TEXT,
+                member_id BIGINT, amount_minor BIGINT
+            ) ON COMMIT DROP""")
+            cur.execute("""INSERT INTO saas_hot_orders VALUES
+                (%s,%s,'completed',2500,NULL,22),
+                (%s,%s,'completed',2500,%s,22),
+                (%s,%s,'submitted',2500,NULL,22),
+                (%s,%s,'cancelled',2500,NULL,22),
+                (%s,%s,'completed',0,NULL,22),
+                (%s,%s,'completed',2500,NULL,22),
+                (%s,%s,'completed',2500,%s,22)""",
+                (tenant,missing,tenant,valid,valid_entry,tenant,submitted,tenant,cancelled,
+                 tenant,zero,other,foreign,tenant,wrong,wrong_entry))
+            cur.execute("""INSERT INTO saas_finance_entries VALUES
+                (%s,%s,%s,'credit',22,2500),
+                (%s,%s,%s,'credit',22,2499)""",
+                (tenant,valid_entry,valid,tenant,wrong_entry,wrong))
+            self.assertEqual(alerts._count(cur,str(tenant),'hot_order_reward'),2)
+            # A second tenant's missing credit, routine non-final/cancelled work,
+            # zero reward and a correctly linked credit do not count.
+            cur.execute("UPDATE saas_finance_entries SET amount_minor=2500 WHERE id=%s",(wrong_entry,))
+            self.assertEqual(alerts._count(cur,str(tenant),'hot_order_reward'),1)
+            missing_entry=uuid4()
+            cur.execute("INSERT INTO saas_finance_entries VALUES (%s,%s,%s,'credit',22,2500)",
+                        (tenant,missing_entry,missing))
+            cur.execute("UPDATE saas_hot_orders SET reward_entry_id=%s WHERE tenant_id=%s AND id=%s",
+                        (missing_entry,tenant,missing))
+            self.assertEqual(alerts._count(cur,str(tenant),'hot_order_reward'),0)
+
+    def test_order_reward_notice_deduplicates_and_recovers_after_confirmed_match(self):
+        state, item = alerts.transition({}, 2, 0, 123, lambda:'reward-incident')
+        self.assertIsNone(item)
+        state, down = alerts.transition(state, 2, 60, 123, lambda:'reward-incident')
+        self.assertEqual(down['kind'],'down')
+        self.assertIsNone(alerts.transition(state, 2, 120, 123)[1])
+        state['acknowledged']=True
+        state, item = alerts.transition(state, 0, 180, 123)
+        self.assertIsNone(item)
+        state, up = alerts.transition(state, 0, 240, 123)
+        self.assertEqual(up['kind'],'up')
+        self.assertEqual(up['incident'],down['incident'])
+        self.assertIsNone(alerts.transition(state, 0, 300, 123)[1])
+        message = alerts._message('hot_order_reward',down)
+        self.assertIn('завершённые заказы',message)
+        self.assertIn('20+',message)
+        self.assertNotIn('2500',message)
+        self.assertNotIn('123',message)
+
+
     def test_checkpoint_claim_ack_and_recovery_use_private_storage(self):
         import os
         import sys
