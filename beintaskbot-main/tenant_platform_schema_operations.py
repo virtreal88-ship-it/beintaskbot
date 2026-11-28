@@ -19,7 +19,7 @@ def migrate_operations_schema(cur) -> None:
           ADD CONSTRAINT saas_owner_operational_alert_checkpoints_signal_check
           CHECK (signal IN ('send','queue','sync','dialog_list','dialog_history','dialog_accept','dialog_start','dialog_close'));
       END IF;
-    END $""")
+    END $$""")
     cur.execute("""CREATE TABLE IF NOT EXISTS saas_owner_integration_auth_state (
       tenant_id UUID NOT NULL REFERENCES saas_tenants(id) ON DELETE CASCADE,
       provider TEXT NOT NULL CHECK(provider IN ('kommo','linear')),
