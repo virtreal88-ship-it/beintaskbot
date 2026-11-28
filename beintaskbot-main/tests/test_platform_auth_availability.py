@@ -135,9 +135,24 @@ class PlatformAuthAvailabilityTests(unittest.IsolatedAsyncioTestCase):
                 return "synthetic-session"
             raise AssertionError("unexpected synthetic function")
 
+        async def chooser_run(fn, *_args, **_kwargs):
+            if fn is self.email_auth.login:
+                return {"tenant_id": TENANT_A, "actor_id": 7, "_credential_fingerprint": "a" * 64}
+            if fn is self.context.tenants_for_user:
+                return [{"id": TENANT_A, "name": "A"}, {"id": TENANT_B, "name": "B"}]
+            raise AssertionError("unexpected chooser function")
+
+        with patch("tenant_auth_api.session_io.run", new=AsyncMock(side_effect=chooser_run)):
+            chooser = await self.api["email_login"](Request(request_data))
+        self.assertEqual(chooser.status, 200)
+        self.assertTrue(json.loads(chooser.text)["select_company"])
+        self.witness.drain_pending_for_test()
+        self.sender.assert_called_once()  # chooser did not issue a session cookie
+
         with patch("tenant_auth_api.session_io.run", new=AsyncMock(side_effect=successful_run)):
             recovered = await self.api["email_login"](Request(request_data))
         self.assertEqual(recovered.status, 200)
+        self.assertIn(COOKIE_NAME, recovered.cookies)
         self.witness.drain_pending_for_test()
         self.assertEqual(self.sender.call_count, 2)
         self.assertIn("Восстановление входа в CRM", self.sender.call_args.args[0])
@@ -191,6 +206,51 @@ class PlatformAuthAvailabilityTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.sender.call_count, 2)
         self.assertIn("Восстановление входа в CRM", self.sender.call_args.args[0])
         self.assertNotIn(TENANT_A, self.sender.call_args.args[0])
+
+
+    async def test_failed_telegram_alert_does_not_emit_recovery(self):
+        self.witness.sender = Mock(return_value=False)
+
+        async def capacity_failure(*_args, **_kwargs):
+            raise CapacityUnavailable()
+
+        request_data = {"email": SECRET_EMAIL, "password": SECRET_PASSWORD}
+        with patch("tenant_auth_api.session_io.run", new=AsyncMock(side_effect=capacity_failure)):
+            for _ in range(3):
+                response = await self.api["email_login"](Request(request_data))
+                self.assertEqual(response.status, 503)
+        self.witness.drain_pending_for_test()
+        self.witness.sender.assert_called_once()
+
+        async def successful_run(fn, *_args, **_kwargs):
+            if fn is self.email_auth.login:
+                return {"tenant_id": TENANT_A, "actor_id": 7, "_credential_fingerprint": "a" * 64}
+            if fn is self.context.tenants_for_user:
+                return [{"id": TENANT_A, "name": "A"}]
+            if fn is self.context.issue_session:
+                return "synthetic-session"
+            raise AssertionError("unexpected synthetic function")
+
+        with patch("tenant_auth_api.session_io.run", new=AsyncMock(side_effect=successful_run)):
+            response = await self.api["email_login"](Request(request_data))
+        self.assertEqual(response.status, 200)
+        self.assertIn(COOKIE_NAME, response.cookies)
+        self.witness.drain_pending_for_test()
+        self.witness.sender.assert_called_once()
+
+    def test_telegram_http_200_without_api_ack_is_delivery_failure(self):
+        response = SimpleNamespace(status_code=200, json=lambda: {"ok": False})
+        witness = PlatformAuthWitness(
+            token="synthetic-token",
+            recipient_id=123,
+            origin=ORIGIN,
+            cookie_name=COOKIE_NAME,
+            logger=Mock(),
+        )
+        with patch("worker_platform_auth_alerts.requests.post", return_value=response) as post:
+            self.assertFalse(witness._send(False, __import__("datetime").datetime.now(
+                __import__("datetime").timezone.utc)))
+        post.assert_called_once()
 
 
 if __name__ == "__main__":

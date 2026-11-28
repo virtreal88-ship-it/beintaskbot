@@ -23,10 +23,10 @@ def install_witness(witness):
     _active_witness = witness
 
 
-def observe_auth_response(action, request, status):
+def observe_auth_response(action, request, status, response=None):
     witness = _active_witness
     if witness is not None:
-        witness.observe_response(action, request, status)
+        witness.observe_response(action, request, status, response)
 
 
 class PlatformAuthWitness:
@@ -45,6 +45,7 @@ class PlatformAuthWitness:
         self._failures = deque()
         self._incident = False
         self._incident_routes = set()
+        self._incident_notified = False
         self._queue_full_logged = False
 
     def _qualified(self, action, request):
@@ -59,13 +60,30 @@ class PlatformAuthWitness:
         cookies = getattr(request, "cookies", {}) or {}
         return method == "GET" and bool(self.cookie_name and cookies.get(self.cookie_name))
 
-    def observe_response(self, action, request, status):
+
+    def _confirmed_recovery(self, action, request, response):
+        if action == "me":
+            # The handler returns 200 only after resolving the authenticated
+            # member through the session cookie carried by this request.
+            return self._qualified(action, request)
+        if action == "email_login":
+            # A multi-tenant chooser is an HTTP 200 but has not established a
+            # session. Recover only after the handler issued the session cookie.
+            cookies = getattr(response, "cookies", {}) or {}
+            cookie = cookies.get(self.cookie_name) if self.cookie_name else None
+            value = getattr(cookie, "value", cookie)
+            return bool(value)
+        return False
+
+    def observe_response(self, action, request, status, response=None):
         """Nonblocking hook called after the exact handler outcome is known."""
         if not self._qualified(action, request):
             return
         if type(status) is not int:
             return
-        kind = "failure" if status >= 500 else "success" if status == 200 else None
+        kind = "failure" if status >= 500 else None
+        if status == 200 and self._confirmed_recovery(action, request, response):
+            kind = "success"
         if kind is None:
             return
         event = (kind, action, time.monotonic(), datetime.now(timezone.utc))
@@ -106,11 +124,13 @@ class PlatformAuthWitness:
                               "disable_web_page_preview": True},
                         timeout=(2, 4),
                     )
-                    delivered = response.status_code == 200
+                    payload = response.json() if response.status_code == 200 else None
+                    delivered = isinstance(payload, dict) and payload.get("ok") is True
         except Exception:
             delivered = False
         if not delivered:
             self.logger.warning("platform_auth_telegram_delivery_unknown")
+        return delivered
 
     def _process(self, event):
         kind, action, observed_monotonic, observed_at = event
@@ -125,11 +145,17 @@ class PlatformAuthWitness:
             if len(self._failures) >= _FAILURE_THRESHOLD:
                 self._incident = True
                 self._incident_routes = {route for _, route in self._failures}
-                self._send(False, observed_at)
+                self._incident_notified = self._send(False, observed_at)
         elif self._incident and action in self._incident_routes:
-            self._send(True, observed_at)
+            # Never announce recovery for an incident alert Telegram did not
+            # acknowledge. Keep an acknowledged incident open until its
+            # recovery notice is itself acknowledged.
+            if self._incident_notified:
+                if not self._send(True, observed_at):
+                    return
             self._incident = False
             self._incident_routes.clear()
+            self._incident_notified = False
             self._failures.clear()
 
     def drain_pending_for_test(self):

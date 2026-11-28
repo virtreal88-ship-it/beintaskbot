@@ -41,22 +41,22 @@ def with_capacity_response(handler):
             response = unavailable_response()
         except Exception as exc:
             if _unexpected_server_exception(exc):
-                _observe_platform_auth(handler, request, 500)
+                _observe_platform_auth(handler, request, 500, None)
             raise
         if response.status == 200 or response.status >= 500:
-            _observe_platform_auth(handler, request, response.status)
+            _observe_platform_auth(handler, request, response.status, response)
         return response
     return handle
 
 
 
 
-def _observe_platform_auth(handler, request, status):
+def _observe_platform_auth(handler, request, status, response=None):
     if getattr(handler, '__name__', '') not in {'email_login', 'me'}:
         return
     try:
         from worker_platform_auth_alerts import observe_auth_response
-        observe_auth_response(handler.__name__, request, status)
+        observe_auth_response(handler.__name__, request, status, response)
     except Exception:
         logging.getLogger(__name__).warning("platform_auth_witness_hook_failed")
 
