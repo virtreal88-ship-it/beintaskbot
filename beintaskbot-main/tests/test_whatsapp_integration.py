@@ -175,6 +175,51 @@ def test_cross_company_revocation_and_pending_limit_fail_closed(setup):
     db.execute('UPDATE saas_tenant_members SET active=TRUE WHERE tenant_id=%s',(A,));db.commit()
 
 
+def test_rename_channel_persists_without_changing_its_connection_or_history(setup):
+    db,account,legacy,remote=setup
+    rollout.stage(PROFILE,CA,account,'rename-test')
+    remote.return_value={'connected':True,'account_jid':account}
+    app.activate(PROFILE,CA)
+    route=db.execute('SELECT * FROM saas_whatsapp_native_routes WHERE channel_id=%s',(CA,))
+    gateway=db.execute('SELECT gateway_id,account_jid FROM saas_browser_call_sources WHERE channel_id=%s',(CA,))
+    history=db.execute('SELECT id,channel FROM saas_crm_messages ORDER BY id')
+    db.commit()
+    remote.reset_mock()
+    legacy.reset_mock()
+
+    assert app.rename_channel(PROFILE,CA,'  Texniki dəstək  ')=={'id':CA,'name':'Texniki dəstək'}
+    assert db.execute('SELECT * FROM saas_whatsapp_native_routes WHERE channel_id=%s',(CA,))==route
+    assert db.execute('SELECT gateway_id,account_jid FROM saas_browser_call_sources WHERE channel_id=%s',(CA,))==gateway
+    assert db.execute('SELECT id,channel FROM saas_crm_messages ORDER BY id')==history
+    assert db.execute('SELECT active,status FROM saas_connect_channels WHERE connect_channel_id=%s',(CA,))==[
+        {'active':True,'status':'connected'}]
+    db.commit()
+    remote.assert_not_called()
+    legacy.assert_not_called()
+    assert next(channel for channel in app.inventory(PROFILE)['channels'] if channel['id']==CA)['name']=='Texniki dəstək'
+
+    for name in ('   ','x'*101,'test\x00name'):
+        with pytest.raises(TenantLinearError) as invalid:
+            app.rename_channel(PROFILE,CA,name)
+        assert invalid.value.status==400
+    with pytest.raises(TenantLinearError) as foreign:
+        app.rename_channel({'tenant_id':B,'telegram_id':22},CA,'Foreign')
+    assert foreign.value.status==404
+    with pytest.raises(TenantLinearError) as legacy_only:
+        app.rename_channel({'tenant_id':B,'telegram_id':22},CB,'Legacy')
+    assert legacy_only.value.status==404
+    db.execute("INSERT INTO saas_tenant_members(tenant_id,telegram_id,role,permissions) VALUES(%s,55,'operator','[\"dialogs\"]')",(A,))
+    db.commit()
+    with pytest.raises(TenantLinearError) as operator:
+        app.rename_channel({'tenant_id':A,'telegram_id':55},CA,'Operator')
+    assert operator.value.status==403
+    db.execute('INSERT INTO saas_whatsapp_integration_removals(tenant_id,channel_id) VALUES(%s,%s)',(A,CA))
+    db.commit()
+    with pytest.raises(TenantLinearError) as removed:
+        app.rename_channel(PROFILE,CA,'Removed')
+    assert removed.value.status==404
+
+
 def test_reserve_connector_cannot_enable_same_native_number_under_another_id(setup):
     db,account,legacy,remote=setup
     app.begin(PROFILE,'994100000777','Synthetic')

@@ -4,7 +4,7 @@ import uuid
 from tenant_platform import _connect, _fernet
 from tenant_linear_policy import TenantLinearError
 from tenant_whatsapp_native_rollout import serialized, modes, migrate, owner as source_owner, legacy_disabled
-from tenant_whatsapp_integration import owner, removed_sources, require_visible, schema
+from tenant_whatsapp_integration import is_pending_source, owner, removed_sources, require_visible, schema
 from tenant_whatsapp_native_transition import source_lock
 import tenant_call_sources as sources_store
 from tenant_call_sources import remote
@@ -82,11 +82,8 @@ def remove(profile,source):
         if mode:
             if mode['active'] or mode['enabled']:
                 raise TenantLinearError('Сначала отключите номер, затем удалите его из списка.',409)
-        else:
-            cur.execute('''SELECT 1 FROM saas_whatsapp_onboarding o
-              LEFT JOIN saas_whatsapp_native_routes r USING(tenant_id,channel_id)
-              WHERE o.tenant_id=%s AND o.channel_id=%s AND r.channel_id IS NULL''',(tenant,source))
-            if not cur.fetchone():raise TenantLinearError('Источник недоступен.',404)
+        elif not is_pending_source(cur,tenant,source):
+            raise TenantLinearError('Источник недоступен.',404)
     if mode:
         disconnect.__wrapped__(profile,[source])
     with _connect() as conn,conn.cursor() as cur:

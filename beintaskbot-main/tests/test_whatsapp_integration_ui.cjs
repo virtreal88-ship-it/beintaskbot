@@ -8,6 +8,7 @@ const fs=require('node:fs'),path=require('node:path'),assert=require('node:asser
   const member={tenant_id:'synthetic-tenant',telegram_id:11,role:'owner',active:true};
   const me={success:true,member,integrations:[{provider:'connect',status:'connected',management_actions:{view:true}}]};
   let mutations=0,reads=0,paired=false,denied=false,stopped=false;
+  let channelName='Texniki Dəstək';
   let includeDuplicates=false,removed=false,refuseRemove=true;
   await page.route('https://app.invalid/**',async route=>{
    const url=new URL(route.request().url());let value={success:true};
@@ -20,6 +21,10 @@ const fs=require('node:fs'),path=require('node:path'),assert=require('node:asser
     if(route.request().method()==='POST'){
       const data=route.request().postDataJSON();mutations++;
       if(data.action==='begin')value={success:true,result:{channel_id:'source-new',phone:data.phone,state:'pairing',activation_pending:true,qr:'YWJj'}};
+      else if(data.action==='rename'){
+        assert.deepEqual(data,{action:'rename',source:'source-101',name:'Команда поддержки'});
+        channelName=data.name;value={success:true,result:{id:data.source,name:channelName}};
+      }
       else if(data.action==='disconnect'||data.action==='disconnect_all'){assert.deepEqual(data.sources,['source-101']);stopped=true;value={success:true,result:{stopped:data.sources}};}
       else if(data.action==='resume'){assert.equal(data.source,'source-101');stopped=false;value={success:true,result:{channel_id:'source-101',phone:'994102135101',state:'pairing',activation_pending:true}};}
       else if(data.action==='continue'){
@@ -38,7 +43,7 @@ const fs=require('node:fs'),path=require('node:path'),assert=require('node:asser
         state:ready?'ready':'pairing',activation_pending:true,qr:ready?null:'YWJj'}};
     }
     else {
-      const channels=[{id:'source-101',name:'Texniki Dəstək',phone:'994102135101',state:stopped?'stopped':'ready',paused:stopped,messages_ready:!stopped,calls_ready:!stopped,can_remove:stopped}];
+      const channels=[{id:'source-101',name:channelName,phone:'994102135101',state:stopped?'stopped':'ready',paused:stopped,messages_ready:!stopped,calls_ready:!stopped,can_remove:stopped}];
       if(includeDuplicates){
         const pending={name:'+994102135103',phone:'994102135103',state:'pairing',activation_pending:true,can_remove:true};
         channels.push({...pending,id:'source-original'});
@@ -81,13 +86,30 @@ const fs=require('node:fs'),path=require('node:path'),assert=require('node:asser
   const duplicate=page.locator('[data-whatsapp-source="source-duplicate"]');
   const active=page.locator('[data-whatsapp-source="source-101"]');
   await duplicate.getByText('Повторная запись.',{exact:false}).waitFor();
+  const editName=active.getByRole('button',{name:'Изменить имя'});
+  const nameInput=active.getByRole('textbox',{name:'Имя канала'});
+  const saveName=active.getByRole('button',{name:'Сохранить',exact:true});
+  await editName.click();
+  assert.equal(await nameInput.inputValue(),'Texniki Dəstək');
+  await nameInput.fill('   ');
+  assert(await saveName.isDisabled());
+  await active.getByRole('button',{name:'Отмена',exact:true}).click();
+  assert.equal(mutations,4);
+  await editName.click();
+  await nameInput.fill('  Команда поддержки  ');
+  await nameInput.press('Enter');
+  await active.getByText('Команда поддержки',{exact:true}).waitFor();
+  assert(await active.getByText('+994102135101',{exact:true}).isVisible());
+  await page.getByRole('button',{name:'Обновить',exact:true}).click();
+  await active.getByText('Команда поддержки',{exact:true}).waitFor();
+  assert.equal(mutations,5,'only submitted renaming changes the source');
   assert.equal(await duplicate.getByRole('button',{name:'Продолжить подключение'}).count(),0);
   assert.equal(await active.getByRole('button',{name:'Удалить',exact:true}).count(),0);
   await duplicate.getByRole('button',{name:'Удалить',exact:true}).click();
   const confirmRemove=page.getByRole('alertdialog',{name:'Подтверждение удаления'});
   await confirmRemove.getByText('Удалить номер +994102135103 из списка?').waitFor();
   await confirmRemove.getByRole('button',{name:'Отмена',exact:true}).click();
-  assert.equal(mutations,4,'cancel leaves the duplicate visible');
+  assert.equal(mutations,5,'cancel leaves the duplicate visible');
   await duplicate.getByRole('button',{name:'Удалить',exact:true}).click();
   await confirmRemove.getByRole('button',{name:'Удалить',exact:true}).click();
   await page.getByRole('alert').filter({hasText:'Остановка пока не подтверждена.'}).waitFor();
@@ -101,7 +123,7 @@ const fs=require('node:fs'),path=require('node:path'),assert=require('node:asser
   assert(await active.isVisible());
   await original.getByRole('button',{name:'Продолжить подключение',exact:true}).click();
   await page.getByAltText('QR подключения WhatsApp').waitFor();
-  assert.equal(mutations,7,'the original was continued by source ID');
+  assert.equal(mutations,8,'the original was continued by source ID');
   assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),'no mobile horizontal overflow');
   if(width===390){denied=true;await page.getByRole('button',{name:'К списку номеров'}).click();}
   else await page.evaluate(()=>document.dispatchEvent(new Event('tenant-auth-invalid')));
@@ -110,6 +132,6 @@ const fs=require('node:fs'),path=require('node:path'),assert=require('node:asser
   const count=reads;await page.waitForTimeout(1500);assert.equal(reads,count,'no polling after access is lost');
   await page.close();
  }
- console.log('PASS shipped bundle: desktop/mobile, explicit QR, one activation, scoped removal and continuation, access cleanup');
+ console.log('PASS shipped bundle: desktop/mobile, channel rename, QR, activation, removal, continuation, access cleanup');
  }finally{await browser.close();}
 })().catch(e=>{console.error(e);process.exitCode=1});
