@@ -170,11 +170,11 @@ class PostgresSamples(unittest.TestCase):
             self.assertEqual(alerts._count(cur,str(tenant),'hot_order_reward'),0)
 
     def test_order_reward_notice_deduplicates_and_recovers_after_confirmed_match(self):
-        state, item = alerts.transition({}, 2, 0, 123, lambda:'reward-incident')
+        state, item = alerts.transition({}, 21, 0, 123, lambda:'reward-incident')
         self.assertIsNone(item)
-        state, down = alerts.transition(state, 2, 60, 123, lambda:'reward-incident')
+        state, down = alerts.transition(state, 21, 60, 123, lambda:'reward-incident')
         self.assertEqual(down['kind'],'down')
-        self.assertIsNone(alerts.transition(state, 2, 120, 123)[1])
+        self.assertIsNone(alerts.transition(state, 21, 120, 123)[1])
         state['acknowledged']=True
         state, item = alerts.transition(state, 0, 180, 123)
         self.assertIsNone(item)
