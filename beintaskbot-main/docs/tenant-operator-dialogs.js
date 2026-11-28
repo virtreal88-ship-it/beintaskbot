@@ -467,7 +467,12 @@
           const created=await api('support-tickets','POST',saved.payload),ticket=created.ticket,payload=saved.payload;
           const writeOnly=created.readable===false&&ticket?.id&&ticket.create_request_id===payload.request_id&&created.create_receipt?.request_id===payload.request_id&&String(created.create_receipt.tenant_id)===String(payload.expected_tenant_id)&&String(created.create_receipt.actor_id)===String(payload.expected_user_id);
           if(!writeOnly&&(!ticket?.id||String(ticket.tenant_id)!==String(payload.expected_tenant_id)||ticket.create_request_id!==payload.request_id||String(ticket.lead_id)!==String(payload.lead_id)||ticket.channel_id!==payload.channel_id||ticket.conversation_id!==payload.conversation_id||(payload.developer_confirmed===true&&(ticket.assigned_developer_channel_id!==payload.assigned_developer_channel_id||ticket.assigned_developer_conversation_id!==payload.assigned_developer_conversation_id)))){saved.hold=true;sessionStorage.setItem(key,JSON.stringify(saved));throw Error(manualCaseCopy('mismatch'));}
-          sessionStorage.removeItem(key);dispose();if(same()){button.textContent=t('ticketSaved');button.setAttribute('aria-label',t('ticketSaved'));button.title=t('ticketSaved');document.dispatchEvent(new CustomEvent('tenant-support-changed'));}
+          sessionStorage.removeItem(key);dispose();if(same()){
+            button.textContent=t('ticketSaved');button.setAttribute('aria-label',t('ticketSaved'));button.title=t('ticketSaved');
+            const event=created.case_created_event;
+            if(event?.id==='support-case:'+ticket.id&&sameDialog(route,currentDialog))showLifecycleTimelineEvent(event,'case_created');
+            document.dispatchEvent(new CustomEvent('tenant-support-changed'));
+          }
         }catch(error){if(route.lifecycle_enabled&&error.status===409&&same()){dispose();await openDialog(route,true);if(owner===identity(member)&&currentDialog?.lead_id===route.lead_id&&currentDialog?.channel_id===route.channel_id&&currentDialog?.conversation_id===route.conversation_id){const errorBox=$('operatorChatError');if(errorBox)errorBox.textContent=error.message;}return;}if(modal.isConnected){status.textContent=error.message+' '+manualCaseCopy(saved.hold?'mismatch':'pending');}}
         finally{posting=false;manualCaseFlights.delete(key);if(modal.isConnected){submit.disabled=!!saved?.hold;cancel.disabled=false;if(!card.contains(document.activeElement))cancel.focus();}}
       };
@@ -701,7 +706,7 @@
   }
   function showLifecycleTimelineEvent(event,kind){
     if(!currentPage||!sameDialog(currentPage.dialog,currentDialog)||event?.kind!==kind||!validOperatorEvent(event))return;
-    retainOperatorEvents(currentPage,{operator_events:[event]});
+    retainOperatorEvents(currentPage,kind==='case_created'?{case_created_events:[event]}:{operator_events:[event]});
     const chat=$('chatRows');
     if(!chat)return;
     const follow=atBottom(chat),top=chat.scrollTop,anchor=follow?null:timelineViewportAnchor(chat);
@@ -1745,9 +1750,10 @@
         const follow=atBottom(chat),top=chat.scrollTop,anchor=follow?null:timelineViewportAnchor(chat);
         patchDirectDialogNames(latest,page,chat);
         let placed=false;
-        if(Array.isArray(latest.shared_reminder_events)||Array.isArray(latest.internal_comments)){
+        if(Array.isArray(latest.shared_reminder_events)||Array.isArray(latest.internal_comments)||Array.isArray(latest.case_created_events)){
           retainInternalComments(page,latest);
           retainSharedReminderEvents(page,latest);
+          retainCaseCreatedEvents(page,latest);
           placed=placeOperatorEvents(chat,page);
         }
         setTimelineScroll(chat,follow?(placed?chat.scrollHeight:top):timelineScrollTop(top,anchor),true);
@@ -1762,9 +1768,10 @@
       const messageKeys=m=>[m.id,m.external_id].filter(Boolean).map(String),seen=new Set((currentPage.messages||[]).flatMap(messageKeys));
       const added=(latest.messages||[]).filter(m=>{const keys=messageKeys(m);if(!keys.length||keys.some(key=>seen.has(key)))return false;keys.forEach(key=>seen.add(key));return true;});
       retainOperatorEvents(currentPage,latest);
+      window.tenantChatSend?.reconcilePreview(chat,latest.messages||[]);
       if(Array.isArray(latest.group_read_targets))currentPage.group_read_targets=latest.group_read_targets;
       else delete currentPage.group_read_targets;
-      if(!added.length){const follow=atBottom(chat),top=chat.scrollTop;if(Array.isArray(latest.operator_events)||Array.isArray(latest.shared_reminder_events)||Array.isArray(latest.internal_comments)){const anchor=follow?null:timelineViewportAnchor(chat),placed=placeOperatorEvents(chat,currentPage);setTimelineScroll(chat,follow?chat.scrollHeight:timelineScrollTop(top,anchor),placed);}if(Object.prototype.hasOwnProperty.call(latest,'read_through_message_id'))currentPage.read_through_message_id=latest.read_through_message_id;else delete currentPage.read_through_message_id;currentPage.dialog=latest.dialog||currentPage.dialog;rememberDialogPage(route,currentPage);if(!suppressRead&&atBottom(chat))void markDialogReadIfVisible(currentPage);return true;}
+      if(!added.length){const follow=atBottom(chat),top=chat.scrollTop;if(Array.isArray(latest.operator_events)||Array.isArray(latest.shared_reminder_events)||Array.isArray(latest.internal_comments)||Array.isArray(latest.case_created_events)){const anchor=follow?null:timelineViewportAnchor(chat),placed=placeOperatorEvents(chat,currentPage);setTimelineScroll(chat,follow?chat.scrollHeight:timelineScrollTop(top,anchor),placed);}if(Object.prototype.hasOwnProperty.call(latest,'read_through_message_id'))currentPage.read_through_message_id=latest.read_through_message_id;else delete currentPage.read_through_message_id;currentPage.dialog=latest.dialog||currentPage.dialog;rememberDialogPage(route,currentPage);if(!suppressRead&&atBottom(chat))void markDialogReadIfVisible(currentPage);return true;}
       const follow=atBottom(chat),oldTop=chat.scrollTop,anchor=follow?null:timelineViewportAnchor(chat);
       const empty=chat.textContent.trim()===t('emptyHistory');if(empty)chat.replaceChildren();
       chat.insertAdjacentHTML('beforeend',dialogMessageMarkup(added,route));
@@ -2100,7 +2107,7 @@
     return query;
   }
   const timelineStamp=value=>Date.parse(value||'');
-  const validOperatorEvent=event=>typeof event?.id==='string'&&!!event.id&&['accept','start','transfer','takeover','no_reply','close','join_group','leave_group','transfer_group'].includes(event.kind)&&typeof event.at==='string'&&Number.isFinite(timelineStamp(event.at));
+  const validOperatorEvent=event=>typeof event?.id==='string'&&!!event.id&&['accept','start','transfer','takeover','no_reply','close','join_group','leave_group','transfer_group','case_created'].includes(event.kind)&&typeof event.at==='string'&&Number.isFinite(timelineStamp(event.at));
   const operatorEventOrder=(a,b)=>timelineStamp(a.at)-timelineStamp(b.at)||a.at.localeCompare(b.at)||a.id.localeCompare(b.id);
   const OPERATOR_TIMELINE_LIMIT=180;
   function noteOperatorEventOmission(page,at){
@@ -2141,6 +2148,7 @@
   function retainOperatorEvents(page,fresh,{older=false}={}){
     retainInternalComments(page,fresh);
     retainSharedReminderEvents(page,fresh);
+    retainCaseCreatedEvents(page,fresh);
     retainOperatorEventRetry(page,fresh);
     if(Number.isSafeInteger(fresh.operatorEventsRetryAt))page.operatorEventsRetryAt=Math.max(page.operatorEventsRetryAt||0,fresh.operatorEventsRetryAt);
     if(!Array.isArray(fresh.operator_events))return;
@@ -2150,6 +2158,12 @@
     page.operator_events=boundedOperatorEvents(page,[...(page.operator_events||[]),...updates]);
     // An older response must not suppress a new lifecycle revision in polling.
     if(!older&&Number.isSafeInteger(fresh.operator_events_revision))page.operator_events_revision=fresh.operator_events_revision;
+  }
+  function retainCaseCreatedEvents(page,fresh){
+    if(!Array.isArray(fresh.case_created_events))return;
+    noteOperatorEventOmission(page,fresh.case_created_events_omitted_at);
+    const cases=fresh.case_created_events.filter(event=>event?.kind==='case_created'&&validOperatorEvent(event));
+    page.caseCreatedTimeline=boundedOperatorEvents(page,[...(page.caseCreatedTimeline||[]),...cases]);
   }
   function restoreOperatorEventsWindow(page,known){
     retainOperatorEventRetry(page,page);
@@ -2188,6 +2202,8 @@
 
   function placeOperatorEvents(chat,page){
     page.operator_events=boundedOperatorEvents(page,page.operator_events||[]);
+    retainCaseCreatedEvents(page,page);
+    delete page.case_created_events;delete page.case_created_events_omitted_at;
     if(Array.isArray(page.shared_reminder_events)){
       retainSharedReminderEvents(page,page);
       delete page.shared_reminder_events;
@@ -2198,10 +2214,10 @@
       delete page.internal_comments;delete page.internal_comments_omitted_at;
     }
     const comments=(page.internalCommentTimeline||[]).map(item=>({...item,id:'internal-comment:'+item.id,kind:'internal_comment'}));
-    const events=[...page.operator_events,...(page.sharedReminderTimeline||[]),...comments].sort(operatorEventOrder);
+    const events=[...page.operator_events,...(page.caseCreatedTimeline||[]),...(page.sharedReminderTimeline||[]),...comments].sort(operatorEventOrder);
     const omissions=[page.operator_events_omitted_at,page.sharedReminderOmission].map(timelineStamp).filter(Number.isFinite);
     const omission=omissions.length?Math.max(...omissions):NaN;
-    if(!events.length&&!Number.isFinite(omission))return false;
+    if(!events.length&&!Number.isFinite(omission)&&!chat.querySelector('[data-operator-timeline-event]'))return false;
     const messageTimes=new Map((page.messages||[]).map(m=>[String(m.id),timelineStamp(m.happened_at||m.created_at)]));
     const labels={
       ru:{accept:'Диалог принят',start:'Диалог начат',transfer:'Диалог передан',takeover:'Диалог взят в работу',
@@ -2217,6 +2233,7 @@
     let omitted=chat.querySelector('[data-operator-timeline-omissions]');
     if(!Number.isFinite(omission))omitted?.remove();
     const messages=[...chat.children].filter(node=>node.dataset.messageId);
+    const pending=chat.querySelector('[data-pending-text-send]');
     if(!messages.length)for(const child of [...chat.childNodes])if(child.nodeType===3&&child.textContent.trim()===t('emptyHistory'))child.remove();
     for(const event of events){
       const at=timelineStamp(event.at);
@@ -2226,7 +2243,8 @@
       const reminderLabel=({ru:'Напоминание',az:'Xatırlatma',en:'Reminder'})[i18n.language]||'Reminder';
       const statusLabel={
         no_reply:{ru:'Ответ риторический',az:'Cavab ritorikdir',en:'Rhetorical reply'},
-        close:{ru:'Диалог завершён',az:'Dialoq tamamlandı',en:'Dialog completed'}
+        close:{ru:'Диалог завершён',az:'Dialoq tamamlandı',en:'Dialog completed'},
+        case_created:{ru:'Создано обращение',az:'Müraciət yaradıldı',en:'Support case created'}
       }[event.kind];
       if(event.kind==='internal_comment'){
         node.classList.add('operator-internal-comment');
@@ -2240,7 +2258,7 @@
         name?text[event.kind]+': '+name:text[event.kind+'Unknown'];
       node.lastElementChild.dateTime=event.at;node.lastElementChild.textContent=i18n.date(event.at);existing.set(event.id,node);
       const next=messages.find(message=>messageTimes.get(message.dataset.messageId)>at);
-      if(next)next.before(node);else chat.append(node);
+      if(next||pending)(next||pending).before(node);else chat.append(node);
     }
     if(Number.isFinite(omission)){
       if(!omitted){omitted=document.createElement('div');omitted.className='operator-timeline-event';omitted.dataset.operatorTimelineOmissions='true';omitted.setAttribute('role','note');}
@@ -2273,7 +2291,7 @@
     renderDialog(page,{suppressRead:true,replaceMergedHistory:true});
     return true;
   }
-  function cloneDialogPage(page){try{const {operator_events,operator_events_revision,operator_events_omitted_at,operator_events_retry_after_ms,operatorEventsRetryAt,shared_reminder_events,shared_reminder_events_omitted_at,sharedReminderTimeline,sharedReminderOmission,...cacheable}=page;return JSON.parse(JSON.stringify(cacheable));}catch{return null;}}
+  function cloneDialogPage(page){try{const {operator_events,operator_events_revision,operator_events_omitted_at,operator_events_retry_after_ms,operatorEventsRetryAt,shared_reminder_events,shared_reminder_events_omitted_at,sharedReminderTimeline,sharedReminderOmission,case_created_events,case_created_events_omitted_at,caseCreatedTimeline,...cacheable}=page;return JSON.parse(JSON.stringify(cacheable));}catch{return null;}}
   function rememberDialogPage(route,page){if(historyMergeId(page)){dialogPageCache.delete(pageCacheKey(route));return;}const copy=cloneDialogPage(page);if(!copy)return;delete copy.scroll_to_latest;if(copy.dialog)delete copy.dialog.compose_draft;const key=pageCacheKey(route);dialogPageCache.delete(key);dialogPageCache.set(key,copy);while(dialogPageCache.size>DIALOG_PAGE_CACHE_LIMIT)dialogPageCache.delete(dialogPageCache.keys().next().value);}
   function cachedDialogPage(route){const key=pageCacheKey(route),page=dialogPageCache.get(key);if(!page||page.dialog?.lifecycle_enabled||!sameDialog(page.dialog,route)){dialogPageCache.delete(key);return null;}dialogPageCache.delete(key);dialogPageCache.set(key,page);return cloneDialogPage(page);}
   function historyMergeRoutes(route,read=false){
@@ -3817,8 +3835,9 @@
         }
         Object.assign(prior,message);}
     }
+    window.tenantChatSend?.reconcilePreview(chat,latest.messages||[]);
     retainOperatorEvents(old,latest);const timelinePlaced=placeOperatorEvents(chat,old);
-    for(const [key,value] of Object.entries(latest))if(!['messages','next_before','anchor_message_id','operator_events','operator_events_revision','operator_events_omitted_at','operator_events_retry_after_ms','operatorEventsRetryAt','shared_reminder_events','shared_reminder_events_omitted_at','sharedReminderTimeline','sharedReminderOmission','internal_comments','internal_comments_omitted_at','internalCommentTimeline'].includes(key))old[key]=value;
+    for(const [key,value] of Object.entries(latest))if(!['messages','next_before','anchor_message_id','operator_events','operator_events_revision','operator_events_omitted_at','operator_events_retry_after_ms','operatorEventsRetryAt','shared_reminder_events','shared_reminder_events_omitted_at','sharedReminderTimeline','sharedReminderOmission','internal_comments','internal_comments_omitted_at','internalCommentTimeline','case_created_events','case_created_events_omitted_at','caseCreatedTimeline'].includes(key))old[key]=value;
     updateLatestIncomingShortcut(chat,old);
     currentDialog=old.dialog;displayedPage=old;renderHistoryMergeReadPicker();if(historyMergeId(old)||$('operatorComposerSource')?.dataset.mergeActionScope)renderComposerSourcePicker();updateDialogueAcceptor(currentDialog);mountDialogCompany(currentDialog);rememberDialogPage(old.dialog,old);restoreCaseDraft(old.dialog,$('chatText'));
     renderDealProposal(currentDialog);
@@ -4264,10 +4283,23 @@
       }
       let sending=false;
       button.onclick=async()=>{
+        const draft=message.value;
         const text=message.value.trim();
         if(!same()||!sendAllowed||!text||sending)return;
         sending=true;button.disabled=true;message.readOnly=true;
         const key=contextKey('widget-reply',route)+'.'+route.widget_revision;
+        let pending;
+        const preview=(state,receipt)=>window.tenantChatSend?.paintPreview(chatRowsHost,pending,state,t('emptyHistory'),receipt);
+        const restoreDraft=()=>{
+          if(!same()){
+            if(sessionStorage.getItem(sendDraftKey)==='')sessionStorage.setItem(sendDraftKey,draft);
+            return;
+          }
+          preview(null);
+          if(message.value!=='')return;
+          message.value=draft;
+          message.dispatchEvent(new CustomEvent('input',{bubbles:true,detail:{draftRestored:true}}));
+        };
         try{
           const bytes=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(text));
           if(!same())return;
@@ -4275,11 +4307,17 @@
           const prior=JSON.parse(sessionStorage.getItem(key)||'null');
           const attempt=prior?.hash===hash?prior:{hash,request_id:crypto.randomUUID()};
           sessionStorage.setItem(key,JSON.stringify(attempt));
+          pending={request_id:attempt.request_id,text};
+          message.value='';message.dispatchEvent(new Event('input',{bubbles:true}));
+          preview('sending',{key:'send_request_id',id:attempt.request_id});
           const result=await rawApi('/api/platform/operator/widget',{method:'POST',body:JSON.stringify({
             action:'reply',chat_id:String(route.lead_id),revision:route.widget_revision,text,request_id:attempt.request_id,
             expected_tenant_id:member.tenant_id,expected_user_id:member.telegram_id})},{optionalScopedRead:true});
           if(['saved','rejected','pending'].includes(result.state))sessionStorage.removeItem(key);
-          if(!same())return;
+          if(!same()){
+            if(result.state!=='saved'&&result.state!=='pending')restoreDraft();
+            return;
+          }
           const statuses={saved:copy[1],unknown:copy[2],rejected:copy[3],pending:copy[4]};
           reason.textContent=result.reason==='chat_not_owned'
             ? copy[5]+(result.operator?' · '+result.operator:'.')
@@ -4289,13 +4327,21 @@
               en:'Operator did not confirm this chat is available. Your reply was not sent. Your draft is kept.'
             }[i18n.language]||copy[3]):statuses[result.state]||copy[2];
           if(result.state==='saved'||result.state==='pending'){
-            message.value='';message.dispatchEvent(new Event('input',{bubbles:true}));
-          }
-        }catch(error){if(same())reason.textContent=error.message;}
+            if([...chatRowsHost.querySelectorAll('[data-pending-text-send]')].some(row=>row.dataset.pendingTextSend===attempt.request_id)){
+              preview('accepted',result.message_id?{key:'id',id:String(result.message_id)}:null);
+              window.tenantChatSend?.reconcilePreview(chatRowsHost,currentPage?.messages||[]);
+            }
+            void appendNewMessages(route,true);
+          }else restoreDraft();
+        }catch(error){
+          if(pending)restoreDraft();
+          if(same())reason.textContent=error.message;
+        }
         finally{if(same()){sending=false;message.readOnly=false;button.disabled=!sendAllowed;}}
       };
-      message.addEventListener('keydown',event=>{if(sendAllowed&&event.key==='Enter'&&!event.shiftKey&&!event.isComposing){
-        event.preventDefault();button.click();
+      message.setAttribute('enterkeyhint','send');
+      message.addEventListener('keydown',event=>{if(sendAllowed&&!event.defaultPrevented&&event.key==='Enter'&&!event.shiftKey&&!event.altKey&&!event.ctrlKey&&!event.metaKey&&!event.isComposing&&event.keyCode!==229){
+        event.preventDefault();if(!event.repeat)button.click();
       }});
     }else if(sendAllowed&&window.tenantChatSend)window.tenantChatSend.bind({
       api:async(url,options)=>{
@@ -4303,12 +4349,12 @@
         try{return await rawApi(url,options);}catch(error){if(same())lifecycleUnavailable(error,route);throw error;}
       },
       identity:who,leadId:route.lead_id,me:member,provider:route.provider,channelId:route.channel_id,draftKey:sendDraftKey,
-      timeline:chatRowsHost,getQuote:()=>draftQuote,onPending:restorePendingReply,onDiscard:settlePendingReply,
+      timeline:chatRowsHost,emptyText:t('emptyHistory'),getQuote:()=>draftQuote,onPending:restorePendingReply,onDiscard:settlePendingReply,
       isQuoteCurrent:pending=>String(pending.quote_channel_id)===String(route.channel_id)&&String(pending.quote_conversation_id)===String(route.conversation_id),
       onAccepted:()=>{settlePendingReply();return !!draftQuote;},isCurrent:same,
       reload:async(sent)=>{
         if(!same())return;
-        if(route.provider==='connect'&&await refreshSentMessage(sent?.message_id))return;
+        if(route.provider==='connect'&&await refreshSentMessage(sent?.message_id))return true;
         if(same()){sessionStorage.removeItem(contextKey('scroll',route));await openDialog(route);}
       }
     });else $('operatorSendReason').textContent=route.owner_overview_read_only?(({ru:'Только просмотр',az:'Yalnız baxış',en:'Read only'})[i18n.language]||'Read only'):route.send_block_reason==='group_offline'?groupWorkText('offline'):route.send_block_reason==='dialog_accept_required'?'':t(route.send_block_reason||'sendUnavailable');

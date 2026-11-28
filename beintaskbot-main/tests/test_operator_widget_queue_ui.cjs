@@ -25,7 +25,7 @@ const wait = async predicate => {
     can_add_internal_comment:true,
     lifecycle:{state:'waiting',revision:1,last_inbound_id:'2',can_accept:true}};
   assert.equal(d.getElementById('operatorWidget'),null,'there is one inbox in Dialogues');
-  const calls=[];let outcome='unknown',removed=false;
+  const calls=[];let outcome='unknown',removed=false,waitForReply,visibleReply;
   w.fetch=async(url,opt={})=>{
     url=String(url);const data=opt.body&&JSON.parse(opt.body);
     calls.push({url,data});let result;
@@ -43,6 +43,7 @@ const wait = async predicate => {
       result={lifecycle:site.lifecycle};
     }else if(url.includes('dialogs/history')){
       result={dialog:{...site},messages:[{id:'2',body:'test',direction:'incoming'}]};
+      if(visibleReply)result.messages.push(visibleReply);
     }
     else if(url.includes('dialogs?'))result={dialogs:removed?[]:[site],channels:[{id:'operator_widget:instance',name:site.channel_name}],agents:[],total_count:removed?0:1};
     else if(url.endsWith('dialogs/remove')){
@@ -53,11 +54,15 @@ const wait = async predicate => {
     else if(url.includes('dialogs/internal-comments'))result={comment:{id:'n',note:data.note,at:new Date().toISOString(),employee_name:'Tester'}};
     else if(url.includes('dialogs/reply-templates'))result={available:true,templates:[
       {id:'t',name:'Greeting',body:'Salam!',visibility:'team'}],allowed_visibility:[]};
-    else if(url.endsWith('/operator/widget'))return {ok:true,status:200,json:async()=>({success:true,state:outcome})};
+    else if(url.endsWith('/operator/widget')){
+      if(waitForReply)await waitForReply;
+      if(outcome==='pending')visibleReply={id:'3',body:data.text,direction:'outgoing',send_request_id:data.request_id};
+      return {ok:true,status:200,json:async()=>({success:true,state:outcome})};
+    }
     else throw Error('Unexpected '+url);
     return {ok:true,status:200,json:async()=>({success:true,result})};
   };
-  for(const f of ['tenant-operator-i18n.js','tenant-dialog-source-tabs.js','tenant-dialog-reply-templates.js','tenant-operator-dialogs.js'])w.eval(read(f));
+  for(const f of ['tenant-operator-i18n.js','tenant-dialog-source-tabs.js','tenant-chat-send.js','tenant-dialog-reply-templates.js','tenant-operator-dialogs.js'])w.eval(read(f));
   await tick();await tick();await w.tenantOperator.openDialog(site);
   const selected=()=>d.querySelector('.dialog-source-tabs [aria-pressed=true]');
   assert.deepEqual([...d.querySelectorAll('.dialog-source-tabs button')].map(b=>b.textContent),['Чат','WhatsApp','Комментарий']);
@@ -127,9 +132,15 @@ const wait = async predicate => {
   assert.equal(input.value,'salam');assert(suggestions().hidden);
   assert.equal(calls.filter(c=>c.url.endsWith('/operator/widget')).length,1);
   outcome='pending';input.value='test reply';input.dispatchEvent(new w.Event('input',{bubbles:true}));
-  d.getElementById('sendChat').click();
-  await wait(()=>calls.some(c=>c.url.endsWith('/operator/widget')));
-  await wait(()=>input.value==='');
+  let releaseReply;
+  waitForReply=new Promise(resolve=>{releaseReply=resolve;});
+  input.dispatchEvent(new w.KeyboardEvent('keydown',{key:'Enter',bubbles:true,cancelable:true}));
+  await wait(()=>calls.filter(c=>c.url.endsWith('/operator/widget')).length===2);
+  assert.equal(input.value,'');
+  assert.match(d.querySelector('#chatRows [data-pending-text-send]').textContent,/test reply.*Отправляется/);
+  releaseReply();
+  await wait(()=>d.querySelector('#chatRows [data-message-id="3"]'));
+  assert.equal(d.querySelector('#chatRows [data-pending-text-send]'),null);
   assert(d.getElementById('operatorSendReason').textContent.includes('Ответ доставлен'));
   const reply=calls.filter(c=>c.url.endsWith('/operator/widget')).at(-1).data;
   assert.deepEqual([reply.chat_id,reply.text,reply.revision,reply.action],['15','test reply',site.widget_revision,'reply']);
