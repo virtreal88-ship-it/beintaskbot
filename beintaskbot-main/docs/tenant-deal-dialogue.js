@@ -2,9 +2,9 @@
 (() => {
   function mount({panel,chat,modal,source,id,member,api,current,resumeChat}){
     const c=({
-      ru:{loading:'Загружаем диалог…',empty:'К сделке не привязан доступный диалог.',error:'Не удалось загрузить диалог.',retry:'Повторить',choose:'Выберите диалог',back:'К выбору диалога'},
-      az:{loading:'Dialoq yüklənir…',empty:'Sövdələşməyə əlçatan dialoq bağlanmayıb.',error:'Dialoqu yükləmək mümkün olmadı.',retry:'Təkrar et',choose:'Dialoq seçin',back:'Dialoq seçiminə qayıt'},
-      en:{loading:'Loading conversation…',empty:'There is no accessible conversation linked to this deal.',error:'Could not load conversation.',retry:'Retry',choose:'Choose a conversation',back:'Choose another conversation'}
+      ru:{loading:'Загружаем диалог…',empty:'К сделке не привязан доступный диалог.',error:'Не удалось загрузить диалог.',retry:'Повторить',choose:'Выберите диалог',back:'К выбору диалога',direct:'Напрямую',contact:'По контакту',company:'По компании',relationshipError:'Часть связей CRM временно недоступна.',responsible:'Ответственный'},
+      az:{loading:'Dialoq yüklənir…',empty:'Sövdələşməyə əlçatan dialoq bağlanmayıb.',error:'Dialoqu yükləmək mümkün olmadı.',retry:'Təkrar et',choose:'Dialoq seçin',back:'Dialoq seçiminə qayıt',direct:'Birbaşa',contact:'Əlaqəyə görə',company:'Şirkətə görə',relationshipError:'CRM əlaqələrinin bir qismi müvəqqəti əlçatan deyil.',responsible:'Məsul şəxs'},
+      en:{loading:'Loading conversation…',empty:'There is no accessible conversation linked to this deal.',error:'Could not load conversation.',retry:'Retry',choose:'Choose a conversation',back:'Choose another conversation',direct:'Direct',contact:'By contact',company:'By company',relationshipError:'Some CRM relationships are temporarily unavailable.',responsible:'Responsible'}
     })[window.tenantI18n?.language||'az'];
     const linkedCopy=({
       ru:{full:'Открыть полную историю чата',scoped:'К переписке по сделке',earlier:'Более ранние сообщения',empty:'В сделке пока нет сообщений этого чата.'},
@@ -38,20 +38,32 @@
     panel.append(sourceControl,tools,body);
     const slot=document.createComment('deal chat position');
     let active=false,disposed=false,resumeNeeded=false,request,conversation,routes,selection,historyRequest;
+    let relationshipError=false;
     let phoneRequest,autoLinkRequest,sourceRequest,autoSettings,canFindWhatsApp=false;
     const snapshots=new Map();
+    const relationLabel=route=>route.relation==='company'?c.company:route.relation==='contact'?c.contact:route.relation==='direct'?c.direct:'';
     const visible=()=>active&&!disposed&&current()&&panel.isConnected&&!panel.hidden;
     const button=(label,callback)=>{
       const node=document.createElement('button');
       node.type='button';node.className='outline';node.textContent=label;node.onclick=callback;
       return node;
     };
+    function relationshipNotice(){
+      if(!relationshipError)return null;
+      const note=document.createElement('span');note.setAttribute('role','status');note.textContent=c.relationshipError;return note;
+    }
+    function appendResponsible(route){
+      const value=route?.assignee_name||'';
+      if(!value)return;
+      const note=document.createElement('span');note.className='deal-dialog-assignee';note.textContent=c.responsible+': '+value;tools.append(note);
+    }
     function message(text,retry){
       const status=document.createElement('span');
       status.setAttribute('role','status');
       status.textContent=text;
       tools.replaceChildren(status);
       if(retry)tools.append(button(c.retry,retry));
+      const notice=relationshipNotice();if(notice)tools.append(notice);
     }
     function stopConversation(keep=true){
       historyRequest?.abort();
@@ -207,8 +219,8 @@
         routes=next;
         autoSettings=refreshed.result?.auto_whatsapp||(autoSettings&&{...autoSettings,locked:true});
         renderSource();
-        const label=['WhatsApp',linked.channel_name==='WhatsApp'?'':linked.channel_name];
-        tools.append(button(label.filter(Boolean).join(' · '),()=>show(linked)));
+        const label=['WhatsApp',linked.channel_name==='WhatsApp'?'':linked.channel_name,linked.customer_phone,linked.assignee_name?c.responsible+': '+linked.assignee_name:''];
+        tools.append(button([...label.filter(Boolean),relationLabel(linked)].filter(Boolean).join(' · '),()=>show(linked)));
         return true;
       }catch{
         // A failed or ambiguous automatic attempt leaves the chat and manual action available.
@@ -222,8 +234,8 @@
       message(c.choose);
       for(const route of routes){
         const label=route.deal_link_id
-          ? ['WhatsApp',route.channel_name==='WhatsApp'?'':route.channel_name]
-          : [route.customer_name,route.channel_name];
+          ? ['WhatsApp',route.channel_name==='WhatsApp'?'':route.channel_name,route.customer_phone,route.assignee_name?c.responsible+': '+route.assignee_name:'',relationLabel(route)]
+          : [route.customer_name,route.channel_name,route.customer_phone,route.assignee_name?c.responsible+': '+route.assignee_name:'',relationLabel(route)];
         tools.append(button(label.filter(Boolean).join(' · '),()=>show(route)));
       }
     }
@@ -258,6 +270,7 @@
           transcript.scrollTop=before?top+transcript.scrollHeight-height:transcript.scrollHeight;
           tools.replaceChildren();
           if(routes.length>1)tools.append(button(c.back,choose));
+          appendResponsible(route);const notice=relationshipNotice();if(notice)tools.append(notice);
           tools.append(button(linkedCopy.full,()=>show(route,true)));
           if(cursor)tools.append(button(linkedCopy.earlier,()=>load(cursor)));
         }catch(error){
@@ -270,7 +283,7 @@
           }else message(c.error,()=>load(before));
         }finally{loading=false;}
       }
-      message(c.loading);
+      message(c.loading);appendResponsible(route);
       await load();
     }
     async function show(route,full=false){
@@ -280,6 +293,7 @@
       if(route.deal_link_id&&!full){void showLinked(route);return;}
       tools.replaceChildren();
       if(routes.length>1)tools.append(button(c.back,choose));
+      appendResponsible(route);const notice=relationshipNotice();if(notice)tools.append(notice);
       if(route.deal_link_id)tools.append(button(linkedCopy.scoped,()=>show(route)));
       chat.replaceWith(slot);
       resumeNeeded=true;
@@ -316,6 +330,7 @@
         const response=await api('/api/platform/ai/dialogs/for-deal?'+query,{signal:controller.signal});
         if(!visible()||controller.signal.aborted)return;
         routes=response.result?.dialogs||[];
+        relationshipError=!!Object.keys(response.result?.source_errors||{}).length;
         canFindWhatsApp=response.result?.can_find_whatsapp===true;
         autoSettings=response.result?.auto_whatsapp;
         renderSource();

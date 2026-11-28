@@ -13,6 +13,9 @@ def migrate_native_contacts(cur):
     )""")
     cur.execute("""CREATE INDEX IF NOT EXISTS saas_crm_native_contacts_tenant_idx
         ON saas_crm_native_contacts(tenant_id, updated_at DESC)""")
+    cur.execute("""CREATE INDEX IF NOT EXISTS saas_crm_native_contacts_phone_exact_idx
+        ON saas_crm_native_contacts(tenant_id,regexp_replace(phone,'[^0-9]','','g'),id)
+        WHERE archived_at IS NULL AND phone<>''""")
     cur.execute("""CREATE UNIQUE INDEX IF NOT EXISTS saas_crm_native_contacts_tenant_id_idx
         ON saas_crm_native_contacts(tenant_id,id)""")
     cur.execute("""CREATE TABLE IF NOT EXISTS saas_crm_native_companies (
@@ -26,6 +29,9 @@ def migrate_native_contacts(cur):
         FOREIGN KEY (tenant_id,responsible_id) REFERENCES saas_tenant_members(tenant_id,telegram_id)
     )""")
     cur.execute("CREATE UNIQUE INDEX IF NOT EXISTS saas_crm_native_companies_tenant_id_idx ON saas_crm_native_companies(tenant_id,id)")
+    cur.execute("""CREATE INDEX IF NOT EXISTS saas_crm_native_companies_phone_exact_idx
+        ON saas_crm_native_companies(tenant_id,regexp_replace(phone,'[^0-9]','','g'),id)
+        WHERE archived_at IS NULL AND phone<>''""")
     cur.execute("CREATE INDEX IF NOT EXISTS saas_crm_native_companies_search_idx ON saas_crm_native_companies(tenant_id,lower(name)) WHERE archived_at IS NULL")
     cur.execute("ALTER TABLE saas_crm_native_contacts ADD COLUMN IF NOT EXISTS company_id UUID NULL")
     cur.execute("ALTER TABLE saas_crm_native_contacts DROP CONSTRAINT IF EXISTS saas_crm_native_contacts_company_fk")
@@ -81,6 +87,11 @@ def migrate_native_contacts(cur):
     cur.execute("ALTER TABLE saas_crm_native_deals ADD CONSTRAINT saas_crm_native_deals_company_fk FOREIGN KEY(tenant_id,company_id) REFERENCES saas_crm_native_companies(tenant_id,id)")
     cur.execute("""CREATE INDEX IF NOT EXISTS saas_crm_native_deals_tenant_idx
         ON saas_crm_native_deals(tenant_id,updated_at DESC) WHERE archived_at IS NULL""")
+    cur.execute("""CREATE INDEX IF NOT EXISTS saas_crm_native_deals_phone_exact_idx
+        ON saas_crm_native_deals(tenant_id,regexp_replace(dialog_phone,'[^0-9]','','g'),id)
+        WHERE archived_at IS NULL AND dialog_phone<>''""")
+    cur.execute("""CREATE INDEX IF NOT EXISTS saas_crm_native_deals_company_idx
+        ON saas_crm_native_deals(tenant_id,company_id,updated_at DESC) WHERE archived_at IS NULL""")
     cur.execute("""CREATE UNIQUE INDEX IF NOT EXISTS saas_crm_native_deals_chat_unique
         ON saas_crm_native_deals(tenant_id,channel_id,conversation_id)
         WHERE archived_at IS NULL AND channel_id IS NOT NULL""")
@@ -114,3 +125,26 @@ def migrate_native_contacts(cur):
         ON saas_crm_native_tasks(tenant_id,idempotency_key) WHERE idempotency_key<>''""")
     cur.execute("""CREATE INDEX IF NOT EXISTS saas_crm_native_tasks_list_idx
         ON saas_crm_native_tasks(tenant_id,responsible_id,status,due_at) WHERE archived_at IS NULL""")
+    cur.execute("""CREATE INDEX IF NOT EXISTS saas_crm_native_tasks_contact_idx
+        ON saas_crm_native_tasks(tenant_id,contact_id,due_at) WHERE archived_at IS NULL""")
+    # This is independent of the provider conversation ID: entering a client
+    # number for a group cannot change the message recipient.
+    cur.execute("""CREATE TABLE IF NOT EXISTS saas_crm_native_dialog_contacts (
+        tenant_id UUID NOT NULL REFERENCES saas_tenants(id) ON DELETE CASCADE,
+        provider TEXT NOT NULL CHECK(provider IN ('connect','kommo')),
+        lead_id BIGINT NOT NULL,
+        channel_id TEXT NOT NULL,
+        conversation_id TEXT NOT NULL,
+        contact_id UUID NOT NULL,
+        customer_phone TEXT NOT NULL,
+        created_by BIGINT NOT NULL,
+        created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+        PRIMARY KEY(tenant_id,provider,lead_id,channel_id,conversation_id),
+        FOREIGN KEY(tenant_id,contact_id) REFERENCES saas_crm_native_contacts(tenant_id,id) ON DELETE CASCADE,
+        FOREIGN KEY(tenant_id,created_by) REFERENCES saas_tenant_members(tenant_id,telegram_id),
+        CHECK(length(customer_phone) BETWEEN 8 AND 16)
+    )""")
+    cur.execute("""CREATE INDEX IF NOT EXISTS saas_crm_native_dialog_contacts_phone_idx
+        ON saas_crm_native_dialog_contacts(tenant_id,regexp_replace(customer_phone,'[^0-9]','','g'))""")
+    cur.execute("""CREATE INDEX IF NOT EXISTS saas_crm_native_dialog_contacts_contact_idx
+        ON saas_crm_native_dialog_contacts(tenant_id,contact_id)""")

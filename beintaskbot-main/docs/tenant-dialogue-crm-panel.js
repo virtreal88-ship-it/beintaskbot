@@ -1,0 +1,187 @@
+/* Lazy CRM relationships inside the existing operator company side panel. */
+(()=>{
+  'use strict';
+  const copy={
+    ru:{company:'Компания',crm:'CRM',deals:'Сделки',tasks:'Задачи',contacts:'Контакты',dialogs:'Диалоги компании',
+      loading:'Загружаем связанные записи…',retry:'Повторить',error:'Не удалось загрузить связанные записи.',empty:'Записей нет.',
+      link:'Привязка',phone:'Контакт клиента',phoneHint:'Введите полный номер с кодом страны.',find:'Найти контакт',
+      create:'Создать контакт и привязать',name:'Имя контакта',choose:'Выбрать контакт',companyChoice:'Связать контакт с компанией',companySelected:'Компания выбрана для контакта.',noBinding:'Привяжите контакт или компанию, чтобы увидеть связанные записи.',
+      direct:'Связано напрямую',contact:'По контакту',companyRelation:'По компании',companyConflict:'Номер связан с несколькими компаниями. Выберите существующий контакт для проверки связи.',
+      contactConflict:'По номеру найдено несколько контактов. Выберите правильный контакт.',source:'Источник',stage:'Этап',owner:'Ответственный',status:'Статус',due:'Срок',channel:'Канал',
+      saveError:'Не удалось сохранить привязку. Проверьте права и связь компании.',saved:'Контакт привязан.',denied:'Источник не ответил или доступ ограничен.'},
+    az:{company:'Şirkət',crm:'CRM',deals:'Sövdələşmələr',tasks:'Tapşırıqlar',contacts:'Əlaqələr',dialogs:'Şirkət dialoqları',
+      loading:'Əlaqəli qeydlər yüklənir…',retry:'Yenidən yoxla',error:'Əlaqəli qeydləri yükləmək olmadı.',empty:'Qeyd yoxdur.',
+      link:'Bağlantı',phone:'Müştərinin əlaqəsi',phoneHint:'Ölkə kodu ilə tam nömrəni daxil edin.',find:'Əlaqə axtar',
+      create:'Əlaqə yarat və bağla',name:'Əlaqənin adı',choose:'Əlaqəni seç',companyChoice:'Əlaqəni şirkətlə bağla',companySelected:'Şirkət əlaqə üçün seçildi.',noBinding:'Əlaqəli qeydləri görmək üçün əlaqəni və ya şirkəti bağlayın.',
+      direct:'Birbaşa bağlıdır',contact:'Əlaqəyə görə',companyRelation:'Şirkətə görə',companyConflict:'Nömrə bir neçə şirkətlə bağlıdır. Əlaqəni yoxlamaq üçün mövcud şəxsi seçin.',
+      contactConflict:'Nömrə üzrə bir neçə əlaqə tapıldı. Doğru əlaqəni seçin.',source:'Mənbə',stage:'Mərhələ',owner:'Məsul şəxs',status:'Status',due:'Son tarix',channel:'Kanal',
+      saveError:'Bağlantını saxlamaq olmadı. İcazələri və şirkət əlaqəsini yoxlayın.',saved:'Əlaqə bağlandı.',denied:'Mənbə cavab vermədi və ya giriş məhduddur.'},
+    en:{company:'Company',crm:'CRM',deals:'Deals',tasks:'Tasks',contacts:'Contacts',dialogs:'Company conversations',
+      loading:'Loading related records…',retry:'Retry',error:'Could not load related records.',empty:'No records found.',
+      link:'Relationship',phone:'Customer contact',phoneHint:'Enter the full number with country code.',find:'Find contact',
+      create:'Create and link contact',name:'Contact name',choose:'Choose contact',companyChoice:'Link contact to company',companySelected:'Company selected for this contact.',noBinding:'Link a contact or company to see related records.',
+      direct:'Directly linked',contact:'By contact',companyRelation:'By company',companyConflict:'This number maps to multiple companies. Choose an existing contact to review the link.',
+      contactConflict:'Several contacts match this number. Choose the correct contact.',source:'Source',stage:'Stage',owner:'Responsible',status:'Status',due:'Due',channel:'Channel',
+      saveError:'Could not save the link. Check permissions and the company relationship.',saved:'Contact linked.',denied:'The source did not respond or access is restricted.'}
+  };
+  const lang=()=>window.tenantI18n?.language||'az';
+  const text=key=>(copy[lang()]||copy.az)[key]||key;
+  const node=(tag,value)=>{const el=document.createElement(tag);if(value!=null)el.textContent=value;return el;};
+  const button=(value,fn)=>{const el=node('button',value);el.type='button';el.onclick=fn;return el;};
+  let active=null;
+  function routeFields(route){return {provider:String(route.provider),lead_id:String(route.lead_id),channel_id:String(route.channel_id),conversation_id:String(route.conversation_id)};}
+  function current(s){return active===s&&!s.disposed&&s.host?.isConnected&&s.isCurrent();}
+  function safePhone(value){return typeof value==='string'&&/^\+?[0-9 ().-]{7,40}$/.test(value.trim());}
+  function exactRouteSearch(s,phone){
+    const query=new URLSearchParams({...routeFields(s.route),expected_tenant_id:String(s.member.tenant_id),expected_user_id:String(s.member.telegram_id),lookup_phone:phone});
+    return s.api('dialogs/crm-relations?'+query);
+  }
+  function openDeal(s,deal){
+    if(!current(s))return;
+    if(deal.source==='Kommo')window.tenantContactsBridge?.openLegacyDeal?.(Number(deal.id));
+    else window.tenantContactsBridge?.openEntity?.('deal',deal.id);
+  }
+  function openContact(s,contact){if(current(s))window.tenantContactsBridge?.openEntity?.('contact',contact.id);}
+  function openTask(s,task){if(current(s))window.tenantContactsBridge?.openEntity?.('task',task.id);}
+  function openConversation(s,dialog){
+    if(!current(s))return;
+    const route={provider:dialog.provider,lead_id:dialog.lead_id,
+      channel_id:dialog.channel_id,conversation_id:dialog.conversation_id};
+    if(s.onOpenConversation)s.onOpenConversation(route);
+    else window.tenantOperator?.openDialog?.(route);
+  }
+  function contactSection(s,data){
+    const section=node('section'),heading=node('h3',text('contacts'));section.append(heading);
+    const contacts=data.contacts||[];
+    for(const contact of contacts){
+      const item=button('',()=>openContact(s,contact));item.className='operator-dialog-crm-card operator-dialog-crm-open';
+      const head=node('div');head.className='operator-dialog-crm-card-head';head.append(node('strong',contact.display_name||'—'));
+      if(contact.phone)head.append(node('span',contact.phone));item.append(head);
+      item.append(node('small',text('source')+': '+(contact.source||'Beintaskbot')));
+      if(contact.company_name)item.append(node('small',text('company')+': '+contact.company_name));
+      if(data.contact_binding&&contact.selected)item.append(node('small',text('link')));
+      section.append(item);
+    }
+    if(data.contact_error)section.append(node('p',data.contact_error));
+    if(data.contact_can_edit&&!data.contact_binding){
+      const companyCandidates=data.company_candidates||[];
+      if(companyCandidates.length){
+        const choices=node('div');choices.className='operator-dialog-crm-company-choices';
+        choices.append(node('small',text('companyChoice')));
+        for(const company of companyCandidates){
+          const choice=button(company.name,()=>{s.selectedCompanyId=company.id;for(const item of choices.querySelectorAll('button'))item.setAttribute('aria-pressed',String(item===choice));const note=s.host.querySelector('[data-crm-contact-form] [role=status]');if(note)note.textContent=text('companySelected');});
+          choice.setAttribute('aria-pressed',String(s.selectedCompanyId===company.id));choices.append(choice);
+        }
+        section.append(choices);
+      }
+      const form=node('form');form.className='operator-dialog-crm-contact-form';
+      const phone=node('input');phone.type='tel';phone.autocomplete='tel';phone.value=data.phone||'';phone.placeholder=text('phoneHint');phone.setAttribute('aria-label',text('phone'));
+      const find=button(text('find'),async()=>{
+        if(!safePhone(phone.value)){status.textContent=text('phoneHint');return;}
+        status.textContent=text('loading');find.disabled=true;
+        try{const next=await exactRouteSearch(s,phone.value.trim());if(!current(s))return;
+          s.selectedCompanyId='';s.data=next;status.textContent='';render(s);
+          if(!next.matching_contacts?.length){const name=node('input');name.maxLength=180;name.placeholder=text('name');name.setAttribute('aria-label',text('name'));name.dataset.newContactName='';const create=button(text('create'),()=>save(s,{phone:phone.value.trim(),name:name.value,...(s.selectedCompanyId?{company_id:s.selectedCompanyId}:{})}));
+            const target=s.host.querySelector('[data-crm-contact-actions]');target?.replaceChildren(name,create);}
+        }catch{if(current(s))status.textContent=text('error');}finally{if(current(s))find.disabled=false;}
+      });
+      const status=node('p');status.setAttribute('role','status');const actions=node('div');actions.dataset.crmContactActions='';
+      form.dataset.crmContactForm='';form.append(node('label',text('phone')),phone,find,status,actions);form.onsubmit=event=>event.preventDefault();section.append(form);
+      if(data.contact_conflict)section.append(node('p',text('contactConflict')));
+      if(data.company_conflict)section.append(node('p',text('companyConflict')));
+      for(const contact of data.matching_contacts||[]){
+        const choose=button(text('choose')+': '+contact.display_name,()=>save(s,{phone:contact.phone,contact_id:contact.id,...(s.selectedCompanyId?{company_id:s.selectedCompanyId}:{})}));
+        choose.className='operator-dialog-crm-contact-choice';section.append(choose);
+      }
+    }
+    return section;
+  }
+  async function save(s,fields){
+    const status=s.host.querySelector('[data-crm-contact-form] [role=status]');
+    const data={...routeFields(s.route),...fields};
+    try{await s.api('dialogs/crm-contact','POST',data);if(!current(s))return;status&&(status.textContent=text('saved'));await load(s,true);}
+    catch(error){if(current(s)&&status)status.textContent=error.message||text('saveError');}
+  }
+  function listSection(title,records,render,empty=true){
+    const section=node('section');section.append(node('h3',title));
+    for(const item of records||[])section.append(render(item));
+    if(empty&&!(records||[]).length)section.append(node('p',text('empty')));
+    return section;
+  }
+  function render(s){
+    if(!current(s))return;
+    const data=s.data||{};s.host.replaceChildren();
+    if(data.source_errors&&Object.keys(data.source_errors).length){
+      const errors=node('div');errors.className='operator-dialog-crm-errors';errors.setAttribute('role','status');
+      for(const [source,message] of Object.entries(data.source_errors))errors.append(node('p',source+': '+message));s.host.append(errors);
+    }
+    if(data.company_conflict)s.host.append(node('p',text('companyConflict')));
+    s.host.append(contactSection(s,data));
+    s.host.append(listSection(text('deals'),data.deals,(deal)=>{
+      const item=button('',()=>openDeal(s,deal));item.className='operator-dialog-crm-card operator-dialog-crm-open';
+      const title=node('strong',deal.title||'—');item.append(title);
+      item.append(node('small',[(deal.stage||deal.stage_name)?text('stage')+': '+(deal.stage||deal.stage_name):'',deal.responsible_name||deal.responsible?text('owner')+': '+(deal.responsible_name||deal.responsible):'',deal.source||'Beintaskbot',text(deal.relation==='company'?'companyRelation':'contact')].filter(Boolean).join(' · ')));
+      return item;
+    }));
+    s.host.append(listSection(text('tasks'),data.tasks,(task)=>{
+      const item=button('',()=>openTask(s,task));item.className='operator-dialog-crm-card operator-dialog-crm-open';item.append(node('strong',task.title||task.text||'—'));
+      const due=task.due_at?new Date(task.due_at).toLocaleString():'';
+      item.append(node('small',[text('status')+': '+(task.status||''),due?text('due')+': '+due:'',task.responsible_name?text('owner')+': '+task.responsible_name:'',task.source||'Beintaskbot'].filter(Boolean).join(' · ')));
+      return item;
+    }));
+    if(data.dialogs?.length)s.host.append(listSection(text('dialogs'),data.dialogs,(dialog)=>{
+      const item=button('',()=>openConversation(s,dialog));item.className='operator-dialog-crm-card operator-dialog-crm-open';
+      item.append(node('strong',dialog.customer_name||dialog.conversation_id));
+      const relation=dialog.relation==='contact'?text('contact'):dialog.relation==='direct'?text('direct'):text('companyRelation');
+      item.append(node('small',[text('channel')+': '+(dialog.channel_name||dialog.provider),dialog.customer_phone||'',dialog.assignee_name?text('owner')+': '+dialog.assignee_name:'',relation].filter(Boolean).join(' · ')));return item;
+    },false));
+    if(!data.contacts?.length&&!data.deals?.length&&!data.tasks?.length&&!data.dialogs?.length&&!data.phone&&!data.company?.id)
+      s.host.append(node('p',text('noBinding')));
+  }
+  async function load(s,retry=false){
+    if(!current(s)||s.loading)return;
+    if(s.loaded&&!retry){render(s);return;}
+    s.loading=true;s.host.replaceChildren(node('p',text('loading')));
+    const query=new URLSearchParams({...routeFields(s.route),expected_tenant_id:String(s.member.tenant_id),expected_user_id:String(s.member.telegram_id)});
+    try{s.data=await s.api('dialogs/crm-relations?'+query);if(!current(s))return;s.loaded=true;render(s);}
+    catch{if(!current(s))return;s.host.replaceChildren();const line=node('p',text('error'));line.setAttribute('role','status');s.host.append(line,button(text('retry'),()=>{s.loaded=false;void load(s,true);}));}
+    finally{if(current(s))s.loading=false;}
+  }
+  function mount({host,route,member,api,isCurrent,onOpenConversation}){
+    clear();if(!host?.isConnected||!route||!member||!isCurrent())return;
+    const s={host,route,member,api,isCurrent,onOpenConversation,disposed:false,data:null,loaded:false,loading:false};active=s;
+    return {load:()=>load(s),dispose:()=>{s.disposed=true;if(active===s)active=null;}};
+  }
+  function clear(){if(active)active.disposed=true;active=null;}
+  function companyChanged(binding){
+    const s=active;if(!s||!current(s)||!s.loaded||!s.data?.contact_binding)return;
+    // Saving the company link is explicit and conditional; an existing contact
+    // company is never replaced on this notification.
+    const contact=s.data.contacts?.find(item=>item.selected);if(!contact)return;
+    void s.api('dialogs/crm-contact','POST',{...routeFields(s.route),contact_id:contact.id,phone:contact.phone,
+      company_id:binding?.company_id||''}).then(()=>load(s,true)).catch(error=>{
+        if(!current(s))return;
+        let note=s.host.querySelector('[data-crm-company-link-error]');
+        if(!note){note=node('p');note.dataset.crmCompanyLinkError='';note.setAttribute('role','status');s.host.prepend(note);}
+        note.textContent=error.message||text('saveError');
+      });
+  }
+  const style=node('style');style.textContent=`
+    .operator-dialog-panel-tabs{display:flex;gap:4px;border-bottom:1px solid var(--line);margin:-2px 0 4px;position:sticky;top:-12px;background:var(--card);z-index:1}
+    .operator-dialog-panel-tabs button{flex:1;border:0;border-radius:0;background:transparent;min-height:38px}
+    .operator-dialog-panel-tabs button[aria-selected=true]{color:var(--brand);box-shadow:inset 0 -2px var(--brand)}
+    .operator-dialog-crm{display:grid;gap:12px;min-width:0}
+    .operator-dialog-crm h3{margin:4px 0;font-size:14px}
+    .operator-dialog-crm section{display:grid;gap:7px}
+    .operator-dialog-crm-card{display:grid;gap:4px;box-sizing:border-box;width:100%;min-width:0;text-align:start;padding:9px;border:1px solid var(--line);border-radius:8px;background:var(--card);color:var(--ink);font:inherit;overflow-wrap:anywhere}
+    .operator-dialog-crm-card-head{display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap}
+    .operator-dialog-crm-card small{color:var(--muted);font-size:12px;line-height:1.4}
+    .operator-dialog-crm-open{cursor:pointer}.operator-dialog-crm-open:hover{border-color:var(--brand)}
+    .operator-dialog-crm-contact-form{display:grid;gap:7px;padding:8px;border:1px solid var(--line);border-radius:8px}
+    .operator-dialog-crm-contact-form label{display:block}
+    .operator-dialog-crm-contact-form input{box-sizing:border-box;width:100%;min-height:38px;padding:7px 9px}
+    .operator-dialog-crm-contact-choice{justify-self:start;min-height:32px}.operator-dialog-crm-company-choices{display:grid;gap:6px;padding:8px;border:1px solid var(--line);border-radius:8px}.operator-dialog-crm-company-choices button{justify-self:start}.operator-dialog-crm-company-choices button[aria-pressed=true]{border-color:var(--brand);color:var(--brand)}
+    .operator-dialog-crm-errors{padding:7px 10px;border-inline-start:3px solid var(--danger,#b44)}
+  `;document.head.append(style);
+  window.tenantDialogCrm={mount,clear,companyChanged};
+})();

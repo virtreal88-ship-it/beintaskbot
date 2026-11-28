@@ -229,11 +229,28 @@
     const host=$('supportCompanyHost');
     if(!host||!activeTicket(state)||state.companyHost===host)return;
     state.companyHost=host;
-    if(!canOpenCaseDialog(state.ticket)||accessCapabilities.dialog_company_binding!==true||!window.tenantDialogueCompany){
+    const bindingEnabled=accessCapabilities.dialog_company_binding===true;
+    const crmEnabled=Boolean(window.tenantDialogCrm)&&(bindingEnabled||['customers','deals','tasks'].some(right=>window.tenantOperator?.hasRight(right)));
+    if(!canOpenCaseDialog(state.ticket)||(!bindingEnabled&&!crmEnabled)||!window.tenantDialogueCompany){
       host.textContent=cardText('noCompany');return;
     }
-    window.tenantDialogueCompany.mount({host,route:caseRoute(state.ticket),member,embedded:true,
-      isCurrent:()=>activeTicket(state)&&host.isConnected});
+    const route=caseRoute(state.ticket),current=()=>activeTicket(state)&&host.isConnected;
+    const crmApi=(path,method,data)=>apiAt(endpoint.replace(/support-tickets$/,''),path,method,data);
+    let crmMount=null;
+    window.tenantDialogueCompany.mount({host,route,member,embedded:true,bindingEnabled,crmEnabled,isCurrent:current,
+      onCrmOpen:crmHost=>{
+        if(!crmEnabled||!current()||!crmHost?.isConnected)return;
+        crmMount??=window.tenantDialogCrm.mount({host:crmHost,route,member,api:crmApi,
+          isCurrent:()=>current()&&crmHost.isConnected,
+          onOpenConversation:target=>{
+            window.tenantAppNavigate?.('dialogs',false);
+            window.tenantOperator?.openDialog(target);
+          }});
+        crmMount?.load();
+      },
+      onCrmClear:()=>{crmMount?.dispose();crmMount=null;},
+      onChanged:binding=>{if(current()&&crmMount)window.tenantDialogCrm?.companyChanged(binding);}
+    });
   }
   function installCompanyDivider(columns,node){
     const setWidth=value=>{

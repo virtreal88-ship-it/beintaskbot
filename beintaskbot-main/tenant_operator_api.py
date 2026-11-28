@@ -179,6 +179,10 @@ def handler(member_from_request,origin,logger,resource, *, group_work_updates=No
                     _expected(query,profile)
                     from tenant_deal_dialogs import linked_dialogs
                     result=await asyncio.to_thread(linked_dialogs,profile,query.get('source'),query.get('deal_id'))
+                elif resource=='crm_relations':
+                    _expected(query,profile)
+                    from tenant_dialog_crm_relations import read
+                    result=await asyncio.to_thread(read,profile,dict(query))
                 elif resource=='deal_dialog_history':
                     _expected(query,profile)
                     from tenant_deal_dialog_links import history as deal_history
@@ -297,7 +301,7 @@ def handler(member_from_request,origin,logger,resource, *, group_work_updates=No
                     raise TenantLinearError('Метод не поддерживается.',405)
             else:
                 _origin(request,origin)
-                if request.method!='POST' or resource not in {'presence','view_preferences','company_panel_preferences','dialogs_lifecycle','dialogs_remove','sources','display_name','agent_assignment','agent_assignment_bulk','group_coordination','group_staff','legacy_recovery','legacy_continuation','copilot','dialogs_read','dialogs_read_all','dialog_duplicates','dialog_duplicate_preview','contact_display_phone','dialog_history_merges','quick_replies','internal_comments','deal_dialog_link'} or request.content_type!='application/json':
+                if request.method!='POST' or resource not in {'presence','view_preferences','company_panel_preferences','dialogs_lifecycle','dialogs_remove','sources','display_name','agent_assignment','agent_assignment_bulk','group_coordination','group_staff','legacy_recovery','legacy_continuation','copilot','dialogs_read','dialogs_read_all','dialog_duplicates','dialog_duplicate_preview','contact_display_phone','dialog_history_merges','quick_replies','internal_comments','deal_dialog_link','crm_contact'} or request.content_type!='application/json':
                     raise TenantLinearError('Метод не поддерживается.',405)
                 if request.content_length is not None and request.content_length>20_000:
                     raise TenantLinearError('Слишком большой запрос.',413)
@@ -316,6 +320,11 @@ def handler(member_from_request,origin,logger,resource, *, group_work_updates=No
                 if resource=='deal_dialog_link':
                     from tenant_deal_dialog_links import attach
                     result=await asyncio.to_thread(attach,profile,payload)
+                    return web.json_response({'success':True,'result':result},headers=headers)
+                if resource=='crm_contact':
+                    _expected(payload,profile)
+                    from tenant_dialog_crm_relations import save_contact
+                    result=await asyncio.to_thread(save_contact,profile,payload)
                     return web.json_response({'success':True,'result':result},headers=headers)
                 if resource=='dialog_history_merges':
                     from tenant_dialog_history_merge_jobs import action as history_merge_action

@@ -75,6 +75,7 @@ jobs:
           tests/test_crm_scoped_access_postgres.py
           tests/test_crm_source_card_relations.py
           tests/test_crm_source_card_relations_postgres.py
+          tests/test_dialog_crm_relations_postgres.py
           tests/test_native_crud_dispatch.py
           tests/test_sparse_crm_read_boundary.py
           tests/test_sparse_crm_read_boundary_sql.py

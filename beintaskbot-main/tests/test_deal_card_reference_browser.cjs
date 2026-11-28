@@ -229,7 +229,9 @@ async function checkCreateDealFromDialog(browser,{width,limited=false}){
   const modal=page.locator('#nativeDealModal');
   if(limited){
     assert.equal(await create.count(),0);
-    assert.equal(await toggle.count(),0);
+    assert.equal(await toggle.count(),1,'dialog CRM stays available without company-edit permissions');
+    if(await toggle.getAttribute('aria-expanded')!=='true')await toggle.click();
+    assert.equal(await page.locator('#operatorCompanyPanel').getByRole('tab',{name:'CRM'}).count(),1);
   }else{
     if(await toggle.getAttribute('aria-expanded')!=='true')await toggle.click();
     await create.waitFor();

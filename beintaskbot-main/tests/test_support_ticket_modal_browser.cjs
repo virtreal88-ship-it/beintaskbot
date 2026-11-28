@@ -4,9 +4,9 @@ const fs=require('node:fs');
 const path=require('node:path');
 const {chromium}=require(process.env.SUPPORT_CASES_PLAYWRIGHT||'../.support-test-deps/node_modules/playwright');
 const {docs,assets,appHtml,installNotificationCaseFixture}=require('./notification_case_targets_fixture.cjs');
-const staticAssets=new Set([...assets,'tenant-chat-attachments.js','tenant-dialog-company.js']);
+const staticAssets=new Set([...assets,'tenant-chat-attachments.js','tenant-dialog-company.js','tenant-dialogue-crm-panel.js']);
 const executable=process.env.CHROMIUM_EXECUTABLE_PATH||process.env.CHROMIUM_PATH||(fs.existsSync('/usr/bin/chromium')?'/usr/bin/chromium':undefined);
-const app=appHtml().replace('</body>','<script src="/assets/tenant-chat-attachments.js"></script><script src="/assets/tenant-dialog-company.js"></script></body>');
+const app=appHtml().replace('</body>','<script src="/assets/tenant-chat-attachments.js"></script><script src="/assets/tenant-dialogue-crm-panel.js"></script><script src="/assets/tenant-dialog-company.js"></script></body>');
 const photo=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a1ZkAAAAASUVORK5CYII=','base64');
 const audio=fs.readFileSync(path.join(__dirname,'fixtures/connect-voice-tone.ogg'));
 const video=Buffer.from('GkXfo59ChoEBQveBAULygQRC84EIQoKEd2VibUKHgQJChYECGFOAZwEAAAAAAAIlEU2bdLpNu4tTq4QVSalmU6yBoU27i1OrhBZUrmtTrIHWTbuMU6uEElTDZ1OsggEyTbuMU6uEHFO7a1OsggIP7AEAAAAAAABZAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAVSalmsCrXsYMPQkBNgIxMYXZmNjMuMS4xMDFXQYxMYXZmNjMuMS4xMDFEiYhAf0AAAAAAABZUrmvXrgEAAAAAAABO14EBc8WI5hv6Of/0PD6cgQAitZyDdW5kiIEAhoVWX1ZQOIOBASPjg4QO5rKA4JCwgRi6gRiagQJVsIRVuYEBVe6BAOwBAAAAAAAAAgAAElTDZ/pzc59jwIBnyJlFo4dFTkNPREVSRIeMTGF2ZjYzLjEuMTAxc3PVY8CLY8WI5hv6Of/0PD5nyKBFo4dFTkNPREVSRIeTTGF2YzYzLjEuMTAxIGxpYnZweGfIoUWjiERVUkFUSU9ORIeTMDA6MDA6MDAuNTAwMDAwMDAwAB9DtnXZ54EAo72BAACA0AIAnQEqGAAYAABHCIWFiIWEiAICAnWqA/gCCCEIPQD+/00S//xYV/FhX8WFf/FhX/z8zu3F/OYAo5WBAPoAsQEABRCsABgAGFgv9AAIcAAcU7trkbuPs4EAt4r3gQHxggGx8IED','base64'); // 24 × 24 synthetic WebM, two solid-color frames.
@@ -16,6 +16,7 @@ function installCardFixture(){
   const fixture=window.notificationCaseFixture,previous=window.fetch;
   const {caseA,caseB,channel,route,profile}=fixture;
   fixture.developerPosts=[];fixture.patches=[];fixture.media=[];fixture.companyReads=[];
+  fixture.crmReads=[];
   fixture.deliveries={[caseA]:[],[caseB]:[]};fixture.readOnly=false;
   profile.capabilities.dialog_company_binding=true;
   const source='/api/platform/ai/support-tickets/';
@@ -36,6 +37,12 @@ function installCardFixture(){
     if(url.pathname==='/api/platform/crm/chat/attachment'){
       fixture.media.push(Object.fromEntries(url.searchParams));
       return native(input,options);
+    }
+    if(url.pathname.endsWith('/dialogs/crm-relations')){
+      const scope=Object.fromEntries(url.searchParams);fixture.crmReads.push(scope);
+      if(fixture.readOnly)return reply('CRM records are restricted',403);
+      return reply({contacts:[{id:'synthetic-contact',display_name:'Permitted CRM contact',selected:true}],
+        tasks:[{id:'synthetic-task',title:'Native CRM task'}],contact_binding:{contact_id:'synthetic-contact'}});
     }
     if(url.pathname.startsWith('/api/platform/operator/dialog-company')){
       const body=options.body?JSON.parse(options.body):{};
@@ -137,6 +144,16 @@ function installCardFixture(){
    const tasks=page.locator('#operatorCompanyTab-tasks');await tasks.click();
    await page.waitForFunction(()=>notificationCaseFixture.companyReads.some(row=>row.body.action==='company_tasks'&&row.body.expected_company_id==='internal-company'));
    await page.locator('#operatorCompanyTab-main').click();
+   assert.equal(await page.evaluate(()=>notificationCaseFixture.crmReads.length),0);
+   await page.locator('#operatorCompanyTab-crm').click();
+   await page.locator('#operatorCompanyView-crm').getByText('Permitted CRM contact').waitFor();
+   await page.locator('#operatorCompanyView-crm').getByText('Native CRM task').waitFor();
+   assert.equal(await page.evaluate(()=>{
+     const f=notificationCaseFixture,scope=f.crmReads[0];
+     return f.crmReads.length===1&&scope.channel_id===f.channel&&scope.lead_id==='41'&&
+       scope.conversation_id===f.route.conversation_id&&scope.expected_tenant_id===f.tenant&&scope.expected_user_id==='11';
+   }),true);
+   await page.locator('#operatorCompanyTab-main').click();
    if(width<900)await page.locator('#supportTab-history').click();
    await page.locator('#supportHistory [data-chat-attachment="connect:photo"] img[data-media-preview]').waitFor();
    await page.locator('#supportHistory audio[src^="blob:"]').waitFor();
@@ -148,7 +165,9 @@ function installCardFixture(){
    await page.waitForFunction(()=>document.querySelector('#supportHistory video')?.currentTime>0);
    if(process.env.SUPPORT_CARD_SCREENSHOTS){const folder=process.env.SUPPORT_CARD_SCREENSHOTS;fs.mkdirSync(folder,{recursive:true});await page.screenshot({path:path.join(folder,'support-ticket-'+width+'.png')});}
    assert.equal(await page.evaluate(()=>notificationCaseFixture.media.every(row=>row.channel_id===notificationCaseFixture.channel&&row.lead_id==='41')),true);
-   if(await page.locator('#supportEarlier').isVisible())await page.locator('#supportEarlier').click();
+   await page.locator('#supportHistoryScroll').evaluate(node=>{
+     node.scrollTop=0;node.dispatchEvent(new Event('scroll'));
+   });
    await page.locator('#supportHistory').getByText('Earlier within-case message').waitFor();
    const file=page.locator('#supportHistory [data-chat-attachment="connect:document"]');await file.scrollIntoViewIfNeeded();
    await file.locator('a[data-media-preview="file"][download="sample.pdf"]').waitFor();
@@ -211,6 +230,9 @@ function installCardFixture(){
    assert.equal(await page.locator('#supportLinkCopy').count(),0);
    if(width<900)await page.locator('#supportTab-company').click();
    await page.locator('#supportCompanyHost [data-company-value]').getByText('Недоступна',{exact:true}).waitFor();
+   await page.locator('#operatorCompanyTab-crm').click();
+   await page.locator('#operatorCompanyView-crm').getByText('Не удалось загрузить связанные записи.').waitFor();
+   assert.equal(await page.locator('#operatorCompanyView-crm').getByText('Permitted CRM contact').count(),0);
    await page.locator('#supportTab-developer').click();
    await page.locator('#supportDeveloperText').waitFor();
    assert.equal(await page.locator('#supportDeveloperSend').isDisabled(),true);

@@ -17,7 +17,7 @@ import tenant_dialog_consultations as consultations
 DEVELOPER='synthetic-request-schema-developer'
 
 def manual_case_request(request_id):
-    return {'request_id':request_id,'lead_id':41,'assigned_developer_channel_id':CA,
+    return {'request_id':request_id,'lead_id':41,'description':'Synthetic case description','assigned_developer_channel_id':CA,
       'assigned_developer_conversation_id':DEVELOPER,'developer_confirmed':True}
 
 def mark_synthetic_developer(db):
