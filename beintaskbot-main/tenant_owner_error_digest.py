@@ -71,7 +71,7 @@ def _recovered_media_count(cur, tenant, start, end, category):
         AND prior.value->>'kind' IN ('image','audio','voice','document')
         AND recovered.value->>'status'='processed'
         AND recovered.value->>'kind'=prior.value->>'kind'
-        AND ${predicates[category]}
+        AND {predicates[category]}
       LIMIT 101
     ) recovered""", (tenant,start,end))
     return int(cur.fetchone()['n'])
