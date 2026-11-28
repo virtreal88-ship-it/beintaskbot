@@ -18,6 +18,7 @@ from tenant_platform import _connect
 
 
 PAGE_SIZE = 100
+_BINDING_NOT_READ = object()
 
 
 def _optional(cur, savepoint, label, action, errors):
@@ -335,7 +336,7 @@ def _tasks(cur, tenant, actor, contact_ids, deal_ids, company_id, route):
     return result
 
 
-def _company_dialogs(cur, tenant, policy, company_id, errors=None):
+def _company_dialogs(cur, tenant, policy, company_id, errors=None, *, binding=_BINDING_NOT_READ):
     if not company_id:
         return []
     from tenant_operator_dialogs import projection, runtime_flag
@@ -431,7 +432,8 @@ def _company_dialogs(cur, tenant, policy, company_id, errors=None):
             from tenant_crm_relation_identity import current_binding
             from tenant_deal_dialog_candidates import allowed_kommo
             from tenant_kommo_board_provenance import revisions
-            binding=current_binding(cur,tenant)
+            if binding is _BINDING_NOT_READ:
+                binding=current_binding(cur,tenant)
             if binding:
                 cur.execute("""SELECT external_id FROM saas_crm_relation_identities
                   WHERE tenant_id=%s::uuid AND provider='kommo' AND entity_type='company'
@@ -770,177 +772,171 @@ def save_contact(profile, data):
             'already_linked':bool(existing_id)}
 
 
-def related_dialogs_for_deal(profile, source, deal_id, source_errors=None):
-    """Return extra authorized chats by exact contact/company/phone for a deal."""
-    from tenant_crm_native_deals import get_deal
-    from tenant_crm_relation_identity import current_binding
+def related_dialogs_for_deal(cur, tenant, policy, source, deal, *, binding=None, source_errors=None):
+    """Enrich a deal already authorized on this cursor, without opening a transaction."""
+    from tenant_crm_relation_identity import current_binding, lock_read_binding
     from tenant_kommo_board_provenance import revisions
     from tenant_operator_dialogs import projection, runtime_flag
-    tenant=str(profile.get('tenant_id') or '')
-    actor=profile.get('telegram_id')
-    with _connect() as conn, conn.cursor() as cur:
-        tenant,_,policy=access(cur,profile,'dialogs')
-        contact_ids=[];company_id='';number=''
-        if source=='native':
-            try:
-                deal=get_deal(tenant,deal_id,actor_id=actor)
-            except (CRMAccessError,TenantLinearError,ValueError):
-                return []
-            if not deal:return []
-            contact_ids=[str(deal['contact_id'])] if deal.get('contact_id') else []
-            company_id=str(deal.get('company_id') or '')
-            number=deal.get('dialog_phone') or ''
-            channel,conversation=deal.get('channel_id'),deal.get('conversation_id')
-        elif source=='kommo':
-            if not str(deal_id).isdigit():return []
-            cur.execute("SELECT * FROM saas_crm_deals WHERE tenant_id=%s::uuid AND kommo_lead_id=%s AND deleted_at IS NULL",(tenant,int(deal_id)))
-            deal=cur.fetchone()
-            if not deal or not policy.can_access_kommo_deal(deal):return []
-            binding=current_binding(cur,tenant)
-            if not binding or str(deal_id) not in revisions(cur,tenant,'leads',[int(deal_id)],binding=binding,
-                expected_raw={str(deal_id):deal.get('raw') or {}}):return []
-            raw=deal.get('raw') if isinstance(deal.get('raw'),dict) else {}
-            embedded=raw.get('_embedded') if isinstance(raw.get('_embedded'),dict) else {}
-            company=embedded.get('company') if isinstance(embedded.get('company'),dict) else {}
-            external_company=str(company.get('id') or raw.get('company_id') or '')
-            company_id=''
-            if external_company:
-                cur.execute("""SELECT internal_id::text AS internal_id FROM saas_crm_relation_identities
-                  WHERE tenant_id=%s::uuid AND provider='kommo' AND entity_type='company'
-                    AND account_id=%s AND connection_generation=%s AND external_id=%s""",
-                  (tenant,binding.account_id,binding.connection_generation,external_company))
-                mapped=cur.fetchone()
-                company_id=str((mapped or {}).get('internal_id') or '')
-            number=deal.get('phone') or ''
-            contacts=embedded.get('contacts') or []
-            external_ids=[str(item.get('id')) for item in contacts if isinstance(item,dict) and item.get('id')]
-            if binding and external_ids:
-                cur.execute("""SELECT internal_id::text FROM saas_crm_relation_identities WHERE tenant_id=%s::uuid
-                  AND provider='kommo' AND entity_type='contact' AND account_id=%s AND connection_generation=%s
-                  AND external_id=ANY(%s::text[])""",(tenant,binding.account_id,binding.connection_generation,external_ids))
-                contact_ids=[row['internal_id'] for row in cur.fetchall()]
-            channel=conversation=None
+
+    actor = policy.profile['telegram_id']
+    contact_ids = []
+    company_id = ''
+    channel = conversation = None
+    if source == 'native':
+        if deal.get('contact_id'):
+            contact_ids = [str(deal['contact_id'])]
+        company_id = str(deal.get('company_id') or '')
+        number = deal.get('dialog_phone') or ''
+        channel, conversation = deal.get('channel_id'), deal.get('conversation_id')
+        if company_id and policy.kommo_access():
+            binding = lock_read_binding(cur, tenant)
+    else:
+        raw = deal.get('raw') if isinstance(deal.get('raw'), dict) else {}
+        embedded = raw.get('_embedded') if isinstance(raw.get('_embedded'), dict) else {}
+        company = embedded.get('company') if isinstance(embedded.get('company'), dict) else {}
+        external_company = str(company.get('id') or raw.get('company_id') or '')
+        if external_company:
+            cur.execute("""SELECT internal_id::text AS internal_id FROM saas_crm_relation_identities
+                WHERE tenant_id=%s::uuid AND provider='kommo' AND entity_type='company'
+                  AND account_id=%s AND connection_generation=%s AND external_id=%s""",
+                (tenant, binding.account_id, binding.connection_generation, external_company))
+            mapped = cur.fetchone()
+            company_id = str((mapped or {}).get('internal_id') or '')
+        number = deal.get('phone') or ''
+        contacts = embedded.get('contacts') or []
+        external_ids = [str(item['id']) for item in contacts if isinstance(item, dict) and item.get('id')]
+        if external_ids:
+            cur.execute("""SELECT internal_id::text FROM saas_crm_relation_identities
+                WHERE tenant_id=%s::uuid AND provider='kommo' AND entity_type='contact'
+                  AND account_id=%s AND connection_generation=%s AND external_id=ANY(%s::text[])""",
+                (tenant, binding.account_id, binding.connection_generation, external_ids))
+            contact_ids = [row['internal_id'] for row in cur.fetchall()]
+    contact_scope,contact_args=_contact_view_scope(cur,tenant,actor,'c')
+    if contact_ids:
+        cur.execute(f"""SELECT c.id::text AS id,c.phone FROM saas_crm_native_contacts c
+          WHERE c.tenant_id=%s::uuid AND c.id=ANY(%s::uuid[])
+            AND c.archived_at IS NULL AND ({contact_scope})""",
+          [tenant,contact_ids,*contact_args])
+        visible_contacts=cur.fetchall()
+        contact_ids=[row['id'] for row in visible_contacts]
+        if source=='native' and not number and visible_contacts:
+            number=visible_contacts[0]['phone']
+    canonical,numbers=_phone_digits(number)
+    predicates=[];params=[]
+    cur.execute("""SELECT to_regclass('saas_beinsystems_operator_dialog_company_bindings') AS connect,
+      to_regclass('public.saas_beinsystems_kommo_dialog_company_bindings') AS kommo""")
+    company_tables=cur.fetchone()
+    company_predicates=[];company_params=[]
+    if company_id and company_tables.get('connect'):
+        company_predicates.append("EXISTS(SELECT 1 FROM saas_beinsystems_operator_dialog_company_bindings cb WHERE cb.tenant_id=%s::uuid AND cb.channel_id::text=v.channel_id AND cb.conversation_id=v.conversation_id AND cb.company_id=%s::uuid)")
+        company_params.extend([tenant,company_id])
+    if company_id and company_tables.get('kommo'):
+        company_predicates.append("EXISTS(SELECT 1 FROM public.saas_beinsystems_kommo_dialog_company_bindings cb WHERE cb.tenant_id=%s::uuid AND cb.lead_id=v.lead_id AND cb.channel_id=v.channel_id AND cb.conversation_id=v.conversation_id AND cb.company_id=%s::uuid)")
+        company_params.extend([tenant,company_id])
+    if company_predicates:
+        predicates.extend(company_predicates);params.extend(company_params)
+    if contact_ids:
+        predicates.append("EXISTS(SELECT 1 FROM saas_crm_native_dialog_contacts dc WHERE dc.tenant_id=%s::uuid AND dc.provider=v.provider AND dc.lead_id=v.lead_id AND dc.channel_id=v.channel_id AND dc.conversation_id=v.conversation_id AND dc.contact_id=ANY(%s::uuid[]))")
+        params.extend([tenant,contact_ids])
+        predicates.append("EXISTS(SELECT 1 FROM saas_crm_native_contact_conversations cc WHERE cc.tenant_id=%s::uuid AND cc.provider='connect' AND cc.channel_id::text=v.channel_id AND cc.conversation_id=v.conversation_id AND cc.contact_id=ANY(%s::uuid[]))")
+        params.extend([tenant,contact_ids])
+    if numbers:
+        predicates.append("regexp_replace(dc.customer_phone,'[^0-9]','','g')=ANY(%s::text[])")
+        params.append(numbers)
+        predicates.append("EXISTS(SELECT 1 FROM saas_connect_direct_identities di WHERE v.provider='connect' AND di.tenant_id=%s::uuid AND di.connect_channel_id::text=v.channel_id AND di.canonical_conversation_id=v.conversation_id AND split_part(di.identity_key,'@',2) IN ('s.whatsapp.net','c.us') AND regexp_replace(split_part(di.identity_key,'@',1),'[^0-9]','','g')=ANY(%s::text[]) AND NOT EXISTS(SELECT 1 FROM saas_connect_identity_conflicts cf WHERE cf.tenant_id=di.tenant_id AND cf.connect_channel_id=di.connect_channel_id AND cf.conversation_id=di.canonical_conversation_id))")
+        params.extend([tenant,numbers])
+    if channel and conversation:
+        predicates.append('(v.provider=\'connect\' AND v.channel_id=%s AND v.conversation_id=%s)')
+        params.extend([str(channel),conversation])
+    if not predicates:return []
+    sql,scopes=projection(cur,policy,allow_closed_archive=True,owner_overview=policy.profile.get('role')=='owner')
+    cur.execute(sql+f""", route_phones AS (
+        SELECT di.connect_channel_id::text AS channel_id,di.canonical_conversation_id AS conversation_id,
+          CASE WHEN count(DISTINCT regexp_replace(split_part(di.identity_key,'@',1),'[^0-9]','','g'))=1
+            THEN '+'||min(regexp_replace(split_part(di.identity_key,'@',1),'[^0-9]','','g')) ELSE '' END AS phone
+        FROM saas_connect_direct_identities di WHERE di.tenant_id=%s::uuid
+          AND split_part(di.identity_key,'@',2) IN ('s.whatsapp.net','c.us')
+          AND NOT EXISTS(SELECT 1 FROM saas_connect_identity_conflicts cf
+            WHERE cf.tenant_id=di.tenant_id AND cf.connect_channel_id=di.connect_channel_id
+              AND cf.conversation_id=di.canonical_conversation_id)
+        GROUP BY di.connect_channel_id,di.canonical_conversation_id
+      )
+      SELECT v.provider,v.lead_id,v.channel_id,v.conversation_id,v.customer_name,v.channel_name,
+        v.assigned_to,v.assignee_name,
+        CASE WHEN v.provider='connect' THEN COALESCE(dc.customer_phone,rp.phone,c.phone,'')
+          ELSE COALESCE(k.phone,'') END AS customer_phone
+      FROM visible v
+      LEFT JOIN route_phones rp ON v.provider='connect' AND rp.channel_id=v.channel_id AND rp.conversation_id=v.conversation_id
+      LEFT JOIN saas_crm_deals k ON v.provider='kommo' AND k.tenant_id=%s::uuid
+        AND k.kommo_lead_id=v.lead_id AND k.deleted_at IS NULL
+      LEFT JOIN saas_crm_native_dialog_contacts dc ON dc.tenant_id=%s::uuid
+        AND dc.provider=v.provider AND dc.lead_id=v.lead_id AND dc.channel_id=v.channel_id
+        AND dc.conversation_id=v.conversation_id
+        AND EXISTS (SELECT 1 FROM saas_crm_native_contacts c WHERE c.tenant_id=dc.tenant_id
+          AND c.id=dc.contact_id AND c.archived_at IS NULL AND ({contact_scope}))
+      LEFT JOIN saas_crm_native_contact_conversations cc ON v.provider='connect'
+        AND cc.tenant_id=%s::uuid AND cc.provider='connect' AND cc.channel_id::text=v.channel_id
+        AND cc.conversation_id=v.conversation_id
+      LEFT JOIN saas_crm_native_contacts c ON c.tenant_id=cc.tenant_id
+        AND c.id=cc.contact_id AND c.archived_at IS NULL AND ({contact_scope})
+      WHERE ({' OR '.join(predicates)}) ORDER BY v.channel_name,v.conversation_id LIMIT %s""",
+      (tenant,tenant,*scopes,runtime_flag('AI_AGENTS_ENABLED'),tenant,tenant,
+       tenant,*contact_args,tenant,*contact_args,*params,PAGE_SIZE))
+    rows=[dict(row) for row in cur.fetchall()]
+    result=[]
+    contact_keys=set()
+    if contact_ids:
+        cur.execute("""SELECT provider,lead_id::text AS lead_id,channel_id,conversation_id
+          FROM saas_crm_native_dialog_contacts WHERE tenant_id=%s::uuid AND contact_id=ANY(%s::uuid[])""",
+          (tenant,contact_ids))
+        contact_keys.update((row['provider'],str(row['lead_id']),str(row['channel_id']),row['conversation_id']) for row in cur.fetchall())
+        cur.execute("""SELECT 'connect'::text AS provider,conv.lead_id::text AS lead_id,
+            cc.channel_id::text AS channel_id,cc.conversation_id
+          FROM saas_crm_native_contact_conversations cc JOIN saas_connect_conversations conv
+            ON conv.tenant_id=cc.tenant_id AND conv.connect_channel_id=cc.channel_id AND conv.conversation_id=cc.conversation_id
+          WHERE cc.tenant_id=%s::uuid AND cc.provider='connect' AND cc.contact_id=ANY(%s::uuid[])""",
+          (tenant,contact_ids))
+        contact_keys.update((row['provider'],str(row['lead_id']),str(row['channel_id']),row['conversation_id']) for row in cur.fetchall())
+    company_rows=[]
+    if company_id:
+        cur.execute('SAVEPOINT crm_deal_company_dialogs')
+        try:
+            company_rows=_company_dialogs(cur,tenant,policy,company_id,source_errors,binding=binding)
+            cur.execute('RELEASE SAVEPOINT crm_deal_company_dialogs')
+        except Exception:
+            cur.execute('ROLLBACK TO SAVEPOINT crm_deal_company_dialogs')
+            cur.execute('RELEASE SAVEPOINT crm_deal_company_dialogs')
+            if source_errors is not None:
+                source_errors.setdefault('Beintaskbot','Источник диалогов Beintaskbot временно недоступен.')
+    by_key={}
+    company_keys={(row['provider'],str(row['lead_id']),str(row['channel_id']),row['conversation_id'])
+                  for row in company_rows}
+    for row in [*rows,*company_rows]:
+        key=(row['provider'],str(row['lead_id']),str(row['channel_id']),row['conversation_id'])
+        direct=bool(source=='native' and channel and str(channel)==str(row['channel_id']) and conversation==row['conversation_id'])
+        same_contact=key in contact_keys or bool(canonical and _phone_digits(row.get('customer_phone'))[0]==canonical)
+        same_company=key in company_keys
+        relation='direct' if direct else 'contact' if same_contact else 'company' if same_company else 'contact'
+        rank={'direct':3,'contact':2,'company':1}[relation]
+        previous=by_key.get(key)
+        if not previous or rank>previous[0]:by_key[key]=(rank,{**row,'relation':relation})
+    result=[item[1] for item in by_key.values()]
+    # The cached Kommo snapshots are authorized independently of route visibility.
+    kommo_ids=sorted({int(row['lead_id']) for row in result if row['provider']=='kommo'})
+    if kommo_ids:
+        if source == 'native' and not company_id:
+            binding = lock_read_binding(cur, tenant)
+        if not binding:
+            result=[row for row in result if row['provider']!='kommo']
         else:
-            return []
-        contact_scope,contact_args=_contact_view_scope(cur,tenant,actor,'c')
-        if contact_ids:
-            cur.execute(f"""SELECT c.id::text AS id,c.phone FROM saas_crm_native_contacts c
-              WHERE c.tenant_id=%s::uuid AND c.id=ANY(%s::uuid[])
-                AND c.archived_at IS NULL AND ({contact_scope})""",
-              [tenant,contact_ids,*contact_args])
-            visible_contacts=cur.fetchall()
-            contact_ids=[row['id'] for row in visible_contacts]
-            if source=='native' and not number and visible_contacts:
-                number=visible_contacts[0]['phone']
-        canonical,numbers=_phone_digits(number)
-        predicates=[];params=[]
-        cur.execute("""SELECT to_regclass('saas_beinsystems_operator_dialog_company_bindings') AS connect,
-          to_regclass('public.saas_beinsystems_kommo_dialog_company_bindings') AS kommo""")
-        company_tables=cur.fetchone()
-        company_predicates=[];company_params=[]
-        if company_id and company_tables.get('connect'):
-            company_predicates.append("EXISTS(SELECT 1 FROM saas_beinsystems_operator_dialog_company_bindings cb WHERE cb.tenant_id=%s::uuid AND cb.channel_id::text=v.channel_id AND cb.conversation_id=v.conversation_id AND cb.company_id=%s::uuid)")
-            company_params.extend([tenant,company_id])
-        if company_id and company_tables.get('kommo'):
-            company_predicates.append("EXISTS(SELECT 1 FROM public.saas_beinsystems_kommo_dialog_company_bindings cb WHERE cb.tenant_id=%s::uuid AND cb.lead_id=v.lead_id AND cb.channel_id=v.channel_id AND cb.conversation_id=v.conversation_id AND cb.company_id=%s::uuid)")
-            company_params.extend([tenant,company_id])
-        if company_predicates:
-            predicates.extend(company_predicates);params.extend(company_params)
-        if contact_ids:
-            predicates.append("EXISTS(SELECT 1 FROM saas_crm_native_dialog_contacts dc WHERE dc.tenant_id=%s::uuid AND dc.provider=v.provider AND dc.lead_id=v.lead_id AND dc.channel_id=v.channel_id AND dc.conversation_id=v.conversation_id AND dc.contact_id=ANY(%s::uuid[]))")
-            params.extend([tenant,contact_ids])
-            predicates.append("EXISTS(SELECT 1 FROM saas_crm_native_contact_conversations cc WHERE cc.tenant_id=%s::uuid AND cc.provider='connect' AND cc.channel_id::text=v.channel_id AND cc.conversation_id=v.conversation_id AND cc.contact_id=ANY(%s::uuid[]))")
-            params.extend([tenant,contact_ids])
-        if numbers:
-            predicates.append("regexp_replace(dc.customer_phone,'[^0-9]','','g')=ANY(%s::text[])")
-            params.append(numbers)
-            predicates.append("EXISTS(SELECT 1 FROM saas_connect_direct_identities di WHERE v.provider='connect' AND di.tenant_id=%s::uuid AND di.connect_channel_id::text=v.channel_id AND di.canonical_conversation_id=v.conversation_id AND split_part(di.identity_key,'@',2) IN ('s.whatsapp.net','c.us') AND regexp_replace(split_part(di.identity_key,'@',1),'[^0-9]','','g')=ANY(%s::text[]) AND NOT EXISTS(SELECT 1 FROM saas_connect_identity_conflicts cf WHERE cf.tenant_id=di.tenant_id AND cf.connect_channel_id=di.connect_channel_id AND cf.conversation_id=di.canonical_conversation_id))")
-            params.extend([tenant,numbers])
-        if channel and conversation:
-            predicates.append('(v.provider=\'connect\' AND v.channel_id=%s AND v.conversation_id=%s)')
-            params.extend([str(channel),conversation])
-        if not predicates:return []
-        sql,scopes=projection(cur,policy,allow_closed_archive=True,owner_overview=policy.profile.get('role')=='owner')
-        cur.execute(sql+f""", route_phones AS (
-            SELECT di.connect_channel_id::text AS channel_id,di.canonical_conversation_id AS conversation_id,
-              CASE WHEN count(DISTINCT regexp_replace(split_part(di.identity_key,'@',1),'[^0-9]','','g'))=1
-                THEN '+'||min(regexp_replace(split_part(di.identity_key,'@',1),'[^0-9]','','g')) ELSE '' END AS phone
-            FROM saas_connect_direct_identities di WHERE di.tenant_id=%s::uuid
-              AND split_part(di.identity_key,'@',2) IN ('s.whatsapp.net','c.us')
-              AND NOT EXISTS(SELECT 1 FROM saas_connect_identity_conflicts cf
-                WHERE cf.tenant_id=di.tenant_id AND cf.connect_channel_id=di.connect_channel_id
-                  AND cf.conversation_id=di.canonical_conversation_id)
-            GROUP BY di.connect_channel_id,di.canonical_conversation_id
-          )
-          SELECT v.provider,v.lead_id,v.channel_id,v.conversation_id,v.customer_name,v.channel_name,
-            v.assigned_to,v.assignee_name,
-            CASE WHEN v.provider='connect' THEN COALESCE(dc.customer_phone,rp.phone,c.phone,'')
-              ELSE COALESCE(k.phone,'') END AS customer_phone
-          FROM visible v
-          LEFT JOIN route_phones rp ON v.provider='connect' AND rp.channel_id=v.channel_id AND rp.conversation_id=v.conversation_id
-          LEFT JOIN saas_crm_deals k ON v.provider='kommo' AND k.tenant_id=%s::uuid
-            AND k.kommo_lead_id=v.lead_id AND k.deleted_at IS NULL
-          LEFT JOIN saas_crm_native_dialog_contacts dc ON dc.tenant_id=%s::uuid
-            AND dc.provider=v.provider AND dc.lead_id=v.lead_id AND dc.channel_id=v.channel_id
-            AND dc.conversation_id=v.conversation_id
-            AND EXISTS (SELECT 1 FROM saas_crm_native_contacts c WHERE c.tenant_id=dc.tenant_id
-              AND c.id=dc.contact_id AND c.archived_at IS NULL AND ({contact_scope}))
-          LEFT JOIN saas_crm_native_contact_conversations cc ON v.provider='connect'
-            AND cc.tenant_id=%s::uuid AND cc.provider='connect' AND cc.channel_id::text=v.channel_id
-            AND cc.conversation_id=v.conversation_id
-          LEFT JOIN saas_crm_native_contacts c ON c.tenant_id=cc.tenant_id
-            AND c.id=cc.contact_id AND c.archived_at IS NULL AND ({contact_scope})
-          WHERE ({' OR '.join(predicates)}) ORDER BY v.channel_name,v.conversation_id LIMIT %s""",
-          (tenant,tenant,*scopes,runtime_flag('AI_AGENTS_ENABLED'),tenant,tenant,
-           tenant,*contact_args,tenant,*contact_args,*params,PAGE_SIZE))
-        rows=[dict(row) for row in cur.fetchall()]
-        result=[]
-        contact_keys=set()
-        if contact_ids:
-            cur.execute("""SELECT provider,lead_id::text AS lead_id,channel_id,conversation_id
-              FROM saas_crm_native_dialog_contacts WHERE tenant_id=%s::uuid AND contact_id=ANY(%s::uuid[])""",
-              (tenant,contact_ids))
-            contact_keys.update((row['provider'],str(row['lead_id']),str(row['channel_id']),row['conversation_id']) for row in cur.fetchall())
-            cur.execute("""SELECT 'connect'::text AS provider,conv.lead_id::text AS lead_id,
-                cc.channel_id::text AS channel_id,cc.conversation_id
-              FROM saas_crm_native_contact_conversations cc JOIN saas_connect_conversations conv
-                ON conv.tenant_id=cc.tenant_id AND conv.connect_channel_id=cc.channel_id AND conv.conversation_id=cc.conversation_id
-              WHERE cc.tenant_id=%s::uuid AND cc.provider='connect' AND cc.contact_id=ANY(%s::uuid[])""",
-              (tenant,contact_ids))
-            contact_keys.update((row['provider'],str(row['lead_id']),str(row['channel_id']),row['conversation_id']) for row in cur.fetchall())
-        company_rows=[]
-        if company_id:
-            cur.execute('SAVEPOINT crm_deal_company_dialogs')
-            try:
-                company_rows=_company_dialogs(cur,tenant,policy,company_id,source_errors)
-                cur.execute('RELEASE SAVEPOINT crm_deal_company_dialogs')
-            except Exception:
-                cur.execute('ROLLBACK TO SAVEPOINT crm_deal_company_dialogs')
-                cur.execute('RELEASE SAVEPOINT crm_deal_company_dialogs')
-                if source_errors is not None:
-                    source_errors.setdefault('Beintaskbot','Источник диалогов Beintaskbot временно недоступен.')
-        by_key={}
-        for row in [*rows,*company_rows]:
-            key=(row['provider'],str(row['lead_id']),str(row['channel_id']),row['conversation_id'])
-            direct=bool(source=='native' and channel and str(channel)==str(row['channel_id']) and conversation==row['conversation_id'])
-            same_contact=key in contact_keys or bool(canonical and _phone_digits(row.get('customer_phone'))[0]==canonical)
-            same_company=key in {(item['provider'],str(item['lead_id']),str(item['channel_id']),item['conversation_id']) for item in company_rows}
-            relation='direct' if direct else 'contact' if same_contact else 'company' if same_company else 'contact'
-            rank={'direct':3,'contact':2,'company':1}[relation]
-            previous=by_key.get(key)
-            if not previous or rank>previous[0]:by_key[key]=(rank,{**row,'relation':relation})
-        result=[item[1] for item in by_key.values()]
-        # The cached Kommo snapshots are authorized independently of route visibility.
-        kommo_ids=sorted({int(row['lead_id']) for row in result if row['provider']=='kommo'})
-        if kommo_ids:
-            binding=current_binding(cur,tenant)
-            if not binding:result=[row for row in result if row['provider']!='kommo']
-            else:
-                cur.execute("""SELECT * FROM saas_crm_deals WHERE tenant_id=%s::uuid AND deleted_at IS NULL
-                  AND kommo_lead_id=ANY(%s::bigint[])""",(tenant,kommo_ids))
-                kommo_deals=[row for row in cur.fetchall() if policy.can_access_kommo_deal(row)]
-                proof=revisions(cur,tenant,'leads',[row['kommo_lead_id'] for row in kommo_deals],binding=binding,
-                  expected_raw={str(row['kommo_lead_id']):row.get('raw') or {} for row in kommo_deals}) if kommo_deals else {}
-                allowed={str(row['kommo_lead_id']) for row in kommo_deals if str(row['kommo_lead_id']) in proof}
-                result=[row for row in result if row['provider']!='kommo' or str(row['lead_id']) in allowed]
-        return result[:PAGE_SIZE]
+            cur.execute("""SELECT * FROM saas_crm_deals WHERE tenant_id=%s::uuid AND deleted_at IS NULL
+              AND kommo_lead_id=ANY(%s::bigint[])""",(tenant,kommo_ids))
+            kommo_deals=[row for row in cur.fetchall() if policy.can_access_kommo_deal(row)]
+            proof=revisions(cur,tenant,'leads',[row['kommo_lead_id'] for row in kommo_deals],binding=binding,
+              expected_raw={str(row['kommo_lead_id']):row.get('raw') or {} for row in kommo_deals}) if kommo_deals else {}
+            # The Kommo caller rechecks its binding after all optional reads.
+            # Native deals can also show Kommo chats; recheck those here.
+            if source == 'native' and binding != current_binding(cur, tenant, lock=False):
+                proof = {}
+            result=[row for row in result if row['provider']!='kommo' or str(row['lead_id']) in proof]
+    return result[:PAGE_SIZE]

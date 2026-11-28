@@ -12,6 +12,7 @@ import pytest
 
 from test_connect_channel_multiprocess import database
 from test_tenant_support_inbox import A, PROFILE
+from tenant_deal_dialogs import linked_dialogs
 from tenant_linear_policy import TenantLinearError
 
 
@@ -48,6 +49,7 @@ def crm_db(request, monkeypatch):
     import tenant_operator_dialogs
     import tenant_platform_core
     import tenant_crm_native_deals
+    import tenant_deal_dialogs
     import tenant_dialog_crm_relations as crm
 
     db = request.getfixturevalue('database' if os.environ.get('BEINTASKBOT_TEST_POSTGRES_DSN') else 'pglite_database')
@@ -79,6 +81,7 @@ def crm_db(request, monkeypatch):
     monkeypatch.setattr(tenant_operator_dialogs, '_connect', lambda: db)
     monkeypatch.setattr(tenant_platform_core, '_connect', lambda: db)
     monkeypatch.setattr(tenant_crm_native_deals, '_connect', lambda: db)
+    monkeypatch.setattr(tenant_deal_dialogs, '_connect', lambda: db)
     profile = {'tenant_id': tenant, 'telegram_id': actor}
     yield {'db': db, 'tenant': tenant, 'channel': channel, 'actor': actor,
            'profile': profile, 'crm': crm}
@@ -175,7 +178,7 @@ def test_postgres_group_number_then_later_deal_and_task_link_both_ways(crm_db):
     assert [row['id'] for row in result['tasks']] == [task], {k: result.get(k) for k in ('company','source_errors','deals','tasks')}
     assert result['contacts'][0]['id'] == contact
 
-    related = f['crm'].related_dialogs_for_deal(f['profile'], 'native', deal)
+    related = linked_dialogs(f['profile'], 'native', deal)['dialogs']
     assert [(row['conversation_id'], row['relation']) for row in related] == [(route['conversation_id'], 'contact')]
 
 
@@ -191,7 +194,7 @@ def test_postgres_exact_verified_phone_links_unbound_whatsapp_and_deal_both_ways
     assert result['company']['id'] == ''
     assert [row['id'] for row in result['deals']] == [deal]
     assert [row['id'] for row in result['tasks']] == [task]
-    related = f['crm'].related_dialogs_for_deal(f['profile'], 'native', deal)
+    related = linked_dialogs(f['profile'], 'native', deal)['dialogs']
     assert [(row['conversation_id'], row['customer_phone'], row['relation'])
             for row in related] == [(route['conversation_id'], number, 'contact')]
 
@@ -332,7 +335,7 @@ def test_postgres_saved_contact_view_self(crm_db, monkeypatch, legacy):
     lookup = f['crm'].read(employee, {**route, 'lookup_phone': phone})
     assert lookup['contacts'] == lookup['matching_contacts'] == []
     assert lookup['contact_binding'] is False
-    assert f['crm'].related_dialogs_for_deal(employee, 'native', deal) == []
+    assert linked_dialogs(employee, 'native', deal)['dialogs'] == []
     with pytest.raises(TenantLinearError) as denied:
         f['crm'].save_contact(employee, {**route, 'contact_id': contact, 'phone': phone})
     assert denied.value.status == 403
@@ -344,7 +347,7 @@ def test_postgres_saved_contact_view_self(crm_db, monkeypatch, legacy):
     result = f['crm'].read(employee, route)
     assert result['deals'][0]['contact_id'] is None
     assert result['dialogs'][0]['customer_phone'] == ''
-    related = f['crm'].related_dialogs_for_deal(employee, 'native', deal)
+    related = linked_dialogs(employee, 'native', deal)['dialogs']
     assert [(row['conversation_id'], row['customer_phone'], row['relation']) for row in related] == [
         (route['conversation_id'], '', 'company')]
 
@@ -355,7 +358,7 @@ def test_postgres_saved_contact_view_self(crm_db, monkeypatch, legacy):
         (contact, phone, True)]
     assert result['company']['id'] == company
     assert [row['id'] for row in result['deals']] == [deal]
-    related = f['crm'].related_dialogs_for_deal(employee, 'native', deal)
+    related = linked_dialogs(employee, 'native', deal)['dialogs']
     assert [(row['conversation_id'], row['customer_phone']) for row in related] == [
         (route['conversation_id'], phone)]
 
