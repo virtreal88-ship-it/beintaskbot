@@ -403,5 +403,187 @@ class DialogListHandlerTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn('Время Баку:',notices[0])
         confirm.assert_called_once()
 
+
+
+class DialogOperationSignalTests(unittest.TestCase):
+    def test_only_confirmed_unexpected_server_errors_qualify(self):
+        from tenant_linear_policy import TenantLinearError
+        for error in (
+            TenantLinearError('denied',403), TenantLinearError('missing',404),
+            TenantLinearError('conflict',409), TenantLinearError('invalid',422),
+            SimpleNamespace(status=404), ValueError('bad input'),
+            TimeoutError('request cancelled'), ConnectionResetError('client disconnected')
+        ):
+            with self.subTest(error=type(error).__name__):
+                self.assertFalse(alerts.dialog_operation_failure(error))
+        self.assertTrue(alerts.dialog_operation_failure(RuntimeError('private payload')))
+        self.assertTrue(alerts.dialog_operation_failure(SimpleNamespace(status=503)))
+        self.assertFalse(alerts.dialog_operation_failure(SimpleNamespace(status=429)))
+
+    def test_deduplication_and_recovery_are_per_operation(self):
+        accept, item = alerts.dialog_operation_transition({}, True, 0, 123, 'dialog_accept', lambda:'accept-id')
+        self.assertIsNone(item)
+        accept, item = alerts.dialog_operation_transition(accept, True, 60, 123, 'dialog_accept', lambda:'accept-id')
+        self.assertEqual(item['incident'], 'accept-id')
+        self.assertEqual(item['kind'], 'down')
+        accept, item = alerts.dialog_operation_transition(accept, True, 120, 123, 'dialog_accept')
+        self.assertIsNone(item)
+
+        history, item = alerts.dialog_operation_transition({}, False, 120, 123, 'dialog_history')
+        self.assertIsNone(item)
+        history, item = alerts.dialog_operation_transition(history, False, 180, 123, 'dialog_history')
+        self.assertIsNone(item)
+        self.assertIn('incident', accept)
+        self.assertIsNone(alerts.dialog_operation_transition({}, True, 0, 123, 'dialog_unknown')[1])
+
+        accept['acknowledged'] = True
+        accept, item = alerts.dialog_operation_transition(accept, False, 180, 123, 'dialog_accept')
+        self.assertIsNone(item)
+        accept, item = alerts.dialog_operation_transition(accept, False, 240, 123, 'dialog_accept')
+        self.assertEqual(item['kind'], 'up')
+        self.assertEqual(item['incident'], 'accept-id')
+        self.assertNotIn('incident', accept)
+
+    def test_operation_notice_has_function_workspace_time_and_approved_link_only(self):
+        for signal in alerts.DIALOG_OPERATION_LABELS:
+            text = alerts._message(signal, {'kind':'down'})
+            self.assertRegex(text, r'Время Баку: \d{4}-\d{2}-\d{2} \d{2}:\d{2}')
+            self.assertIn('Область: рабочее пространство CRM', text)
+            self.assertIn('https://crm.pro.az/app', text)
+            self.assertNotIn('private payload', text)
+            self.assertNotIn('123456789', text)
+
+    def test_checkpoint_rejects_other_tenants_and_scopes_sql(self):
+        from contextlib import nullcontext
+        import sys
+        statements = []
+        class Cursor:
+            def __enter__(self): return self
+            def __exit__(self, *args): return False
+            def execute(self, sql, params=()): statements.append((sql,params))
+            def fetchone(self): return {'value': {}}
+        class Connection:
+            def cursor(self): return Cursor()
+        access=SimpleNamespace(configured_workspace_id=lambda:'tenant-a')
+        owner=SimpleNamespace(_owner=lambda cur, tenant:123)
+        with patch.dict(sys.modules,{
+            'tenant_beinsystems_operator_access':access,
+            'tenant_connect_health':owner,
+        }), patch.object(alerts,'_db',return_value=nullcontext(Connection())) as db:
+            alerts.observe_dialog_operation('tenant-b','dialog_history',failed=True,now=0)
+            db.assert_not_called()
+            alerts.observe_dialog_operation('tenant-a','dialog_history',failed=True,now=0)
+        scoped=[params for sql,params in statements if 'tenant_id=%s::uuid' in sql]
+        self.assertTrue(scoped)
+        self.assertTrue(all('tenant-a' in params for params in scoped))
+        self.assertTrue(all('dialog_history' in params for sql,params in statements if 'signal=%s' in sql or 'VALUES(%s::uuid,%s)' in sql))
+
+    def test_schema_migration_allows_only_named_dialog_operations(self):
+        from tenant_platform_schema_operations import migrate_operations_schema
+        class Capture:
+            def __init__(self): self.sql=[]
+            def execute(self,sql,*args): self.sql.append(sql)
+        capture=Capture()
+        migrate_operations_schema(capture)
+        checks=[sql for sql in capture.sql if 'saas_owner_operational_alert_checkpoints_signal_check' in sql]
+        self.assertTrue(checks)
+        joined=' '.join(checks)
+        for signal in alerts.DIALOG_OPERATION_LABELS:
+            self.assertIn(signal,joined)
+        self.assertIn('%dialog_close%',joined)
+
+
+class DialogOperationHandlerTests(unittest.IsolatedAsyncioTestCase):
+    async def test_history_and_accept_failures_reach_notice_through_authorized_handlers(self):
+        import sys
+        import logging
+        import tenant_operator_api as api
+        import tenant_chat_history_api as chat_history_api
+        from aiohttp import web
+        from aiohttp.test_utils import TestClient, TestServer
+        profile={'tenant_id':'tenant-a','telegram_id':123,'role':'operator','active':True}
+        states={}
+        times={'dialog_history':iter([0,60,120,180]),'dialog_accept':iter([0,60])}
+        def checkpoint(tenant,signal,failed):
+            self.assertEqual(tenant,'tenant-a')
+            state,item=alerts.dialog_operation_transition(states.get(signal,{}),failed,
+                next(times[signal]),123,signal,lambda:signal+'-incident')
+            if item: state['pending']=dict(item)
+            states[signal]=state
+        observer=api.DialogListObserver(capacity=8,record=checkpoint)
+        class Timing:
+            def __init__(self,*args): pass
+            async def authenticate(self,member,request): return profile
+            async def run(self,func,*args): return func(*args)
+            def finish(self): pass
+        class Pool:
+            async def run(self,func,*args):
+                result=func(*args)
+                return await result if hasattr(result,'__await__') else result
+        class HistoryIO:
+            async def run(self,func,*args): return func(*args)
+        app=web.Application()
+        app.router.add_get('/api/platform/operator/history',
+            api.handler(lambda request:profile,'https://crm.test',logging.getLogger(__name__),'history'))
+        app.router.add_get('/api/platform/crm/chat/history',
+            chat_history_api.handler(lambda request:profile,logging.getLogger(__name__)))
+        app.router.add_post('/api/platform/operator/dialogs_lifecycle',
+            api.handler(lambda request:profile,'https://crm.test',logging.getLogger(__name__),'dialogs_lifecycle'))
+        notices=[]
+        async def transport_attempt(item,destination,bot,*,text,parts):
+            notices.append(text(item))
+            return SimpleNamespace(status='delivered',message_id=7)
+        def claim(tenant,signal):
+            state=states.get(signal,{})
+            return state.pop('pending',None)
+        with patch.object(api,'ReadTiming',Timing), patch.object(api,'session_io',Pool()), \
+             patch.object(api,'history',side_effect=RuntimeError('synthetic history backend failure')), \
+             patch.object(chat_history_api,'session_io',Pool()), patch.object(chat_history_api,'dialog_io',HistoryIO()), \
+             patch.object(chat_history_api,'page',side_effect=RuntimeError('synthetic paged history failure')), \
+             patch.object(api,'dialog_lifecycle',side_effect=RuntimeError('synthetic lifecycle backend failure')), \
+             patch.object(api,'_dialog_list_observer',observer), \
+             patch.object(alerts,'_claim_dialog_list',return_value=None), \
+             patch.object(alerts,'_claim_dialog_operation',side_effect=claim), \
+             patch.object(alerts,'_still_owner',return_value=True), \
+             patch.object(alerts,'_step',return_value=None), \
+             patch.object(alerts,'_confirm') as confirm, \
+             patch.object(alerts,'attempt',side_effect=transport_attempt), \
+             patch.dict(sys.modules,{'tenant_beinsystems_operator_access':SimpleNamespace(configured_workspace_id=lambda:'tenant-a')}):
+            async with TestClient(TestServer(app)) as client:
+                for _ in range(2):
+                    response=await asyncio.wait_for(client.get(
+                        '/api/platform/operator/history?provider=connect&lead_id=7&channel_id=channel-a&conversation_id=conversation-a'),
+                        timeout=0.5)
+                    self.assertEqual(response.status,503)
+                for _ in range(2):
+                    response=await asyncio.wait_for(client.get(
+                        '/api/platform/crm/chat/history?lead_id=7&expected_tenant_id=tenant-a&expected_user_id=123'),
+                        timeout=0.5)
+                    self.assertEqual(response.status,503)
+                for _ in range(2):
+                    response=await asyncio.wait_for(client.post('/api/platform/operator/dialogs_lifecycle',
+                        json={'action':'accept','expected_tenant_id':'tenant-a','expected_user_id':'123'},
+                        headers={'Origin':'https://crm.test'}),timeout=0.5)
+                    self.assertEqual(response.status,503)
+                await asyncio.wait_for(asyncio.to_thread(observer._queue.join),timeout=1)
+                self.assertEqual(states['dialog_history'].get('incident'),'dialog_history-incident')
+                self.assertEqual(states['dialog_accept'].get('incident'),'dialog_accept-incident')
+                from tenant_linear_policy import TenantLinearError
+                with patch.object(api,'dialog_lifecycle',side_effect=TenantLinearError('Обычный отказ',404)):
+                    denied=await client.post('/api/platform/operator/dialogs_lifecycle',
+                        json={'action':'close','expected_tenant_id':'tenant-a','expected_user_id':'123'},
+                        headers={'Origin':'https://crm.test'})
+                    self.assertEqual(denied.status,404)
+                await asyncio.wait_for(asyncio.to_thread(observer._queue.join),timeout=1)
+                self.assertEqual(observer._queue.qsize(),0)
+                await alerts.deliver(SimpleNamespace(),logging.getLogger(__name__))
+        self.assertEqual(len(notices),2)
+        self.assertTrue(any('чтение истории диалогов' in text for text in notices))
+        self.assertTrue(any('принятие диалога' in text for text in notices))
+        self.assertTrue(all('conversation-a' not in text for text in notices))
+        self.assertTrue(all('channel-a' not in text for text in notices))
+        self.assertEqual(confirm.call_count,2)
+
+
 if __name__ == '__main__':
     unittest.main()
