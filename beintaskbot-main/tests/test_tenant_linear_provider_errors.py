@@ -91,6 +91,20 @@ class ProviderErrorTests(unittest.TestCase):
         self.assertEqual(getattr(caught.exception, 'provider_kind', None), 'permission')
         observe.assert_not_called()
 
+    def test_429_and_5xx_error_bodies_cannot_become_auth_alerts(self):
+        import tenant_owner_integration_auth as auth
+        for status, expected_kind in ((403, 'graphql'), (429, 'rate_limit'), (503, 'graphql')):
+            response = Mock(status_code=status)
+            response.json.return_value = {'data': {}, 'errors': [
+                {'extensions': {'code': 'UNAUTHENTICATED'}, 'message': 'private'}]}
+            response.raise_for_status.side_effect = requests.HTTPError('private')
+            with patch.object(provider, '_observe_auth') as observe, \
+                 patch.object(provider.requests, 'post', return_value=response):
+                with self.assertRaises(TenantLinearError) as caught:
+                    provider.query('secret-key', 'query { viewer { id } }')
+            self.assertEqual(getattr(caught.exception, 'provider_kind', None), expected_kind)
+            observe.assert_not_called()
+
     def test_auth_and_rate_limit_are_distinct(self):
         for status, kind, text in ((401,'authentication','autentifikasiyası'),(429,'rate_limit','limiti')):
             message, log = self.request(status, {})
