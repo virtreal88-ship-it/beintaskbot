@@ -4,7 +4,7 @@ def migrate_operations_schema(cur) -> None:
     # Internal delivery checkpoint: never part of employee/workflow settings.
     cur.execute("""CREATE TABLE IF NOT EXISTS saas_owner_operational_alert_checkpoints (
       tenant_id UUID NOT NULL REFERENCES saas_tenants(id) ON DELETE CASCADE,
-      signal TEXT NOT NULL CHECK (signal IN ('send','queue','sync','dialog_list')),
+      signal TEXT NOT NULL CHECK (signal IN ('send','queue','sync','dialog_list','dialog_history','dialog_accept','dialog_start','dialog_close')),
       value JSONB NOT NULL DEFAULT '{}'::jsonb CHECK (jsonb_typeof(value)='object'),
       updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
       PRIMARY KEY (tenant_id, signal))""")
@@ -12,12 +12,12 @@ def migrate_operations_schema(cur) -> None:
     cur.execute("""DO $$ BEGIN
       IF NOT EXISTS (SELECT 1 FROM pg_constraint
         WHERE conname='saas_owner_operational_alert_checkpoints_signal_check'
-          AND pg_get_constraintdef(oid) LIKE '%dialog_list%') THEN
+          AND pg_get_constraintdef(oid) LIKE '%dialog_close%') THEN
         ALTER TABLE saas_owner_operational_alert_checkpoints
           DROP CONSTRAINT IF EXISTS saas_owner_operational_alert_checkpoints_signal_check;
         ALTER TABLE saas_owner_operational_alert_checkpoints
           ADD CONSTRAINT saas_owner_operational_alert_checkpoints_signal_check
-          CHECK (signal IN ('send','queue','sync','dialog_list'));
+          CHECK (signal IN ('send','queue','sync','dialog_list','dialog_history','dialog_accept','dialog_start','dialog_close'));
       END IF;
     END $$""")
     cur.execute("""
