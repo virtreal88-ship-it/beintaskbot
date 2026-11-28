@@ -185,6 +185,9 @@ def _claim():
         owner = _owner(cur, tenant)
         if owner is None:
             return None
+        cur.execute("""UPDATE saas_owner_integration_auth_notices SET status='unknown',updated_at=now()
+          WHERE tenant_id=%s::uuid AND status='sending' AND updated_at<now()-interval '5 minutes'""",
+          (tenant,))
         cur.execute("""UPDATE saas_owner_integration_auth_notices n SET status='skipped',updated_at=now()
           WHERE n.tenant_id=%s::uuid AND n.status='pending' AND NOT EXISTS (
             SELECT 1 FROM saas_tenant_integrations i JOIN saas_tenants t ON t.id=i.tenant_id
