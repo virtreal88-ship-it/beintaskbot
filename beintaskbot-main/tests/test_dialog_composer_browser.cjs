@@ -12,7 +12,7 @@ const profile={success:true,member:{tenant_id:tenant,telegram_id:33,role:'worker
   for(const [width,height,language] of [[320,760,'ru'],[320,760,'az'],[360,800,'ru'],[360,800,'az'],[390,844,'ru'],[390,844,'az'],[430,900,'ru'],[430,900,'az'],[1280,900,'ru'],[1280,900,'az']]){
    const page=await browser.newPage({viewport:{width,height}}),errors=[],calls=[];let attachmentPosts=0,mediaRequests=0,mediaStatus=503,mediaGate=null,releaseMedia=null;
    const testsEnter=language==='ru'&&(width===390||width===1280);
-   let finishSend;
+   let finishSend,accepted=false;
    const sendGate=new Promise(resolve=>{finishSend=resolve;});
    const sendCalls=()=>calls.filter(call=>call.path==='/api/platform/crm/chat/send'&&call.method==='POST');
    // Hold visibility delivery so this suite exercises the explicit menu fallback.
@@ -28,7 +28,8 @@ const profile={success:true,member:{tenant_id:tenant,telegram_id:33,role:'worker
     if(name==='/api/platform/me')return route.fulfill({json:profile});
     if(name==='/api/platform/crm/chat/send'&&request.method()==='POST'){
      if(testsEnter)await sendGate;
-     return route.fulfill({json:{success:true,state:'accepted'}});
+     accepted=true;
+     return route.fulfill({json:{success:true,state:'accepted',message_id:'confirmed-reply'}});
     }
     if(name.endsWith('/crm/chat/media-capability'))return route.fulfill({json:{success:true,enabled:width===1280&&language==='ru'}});
     if(name.endsWith('/crm/chat/send-media')){
@@ -43,6 +44,7 @@ const profile={success:true,member:{tenant_id:tenant,telegram_id:33,role:'worker
     else if(name.endsWith('/dialogs'))result={dialogs:[{...dialog,last_message_id:'m1',last_message_direction:'incoming',last_message_text:'Customer question',last_message_at:'2026-10-21T10:00:00Z'}],channels:[{id:'connect:'+channel,name:'WhatsApp'}],agents:[],next_offset:null};
     else if(name.endsWith('/developer-marker'))result={enabled:false};
     else if(name.endsWith('/replies'))result={replies:[],consultations:[]};
+    if(name.endsWith('/dialogs/history')&&accepted)result.messages.push({id:'sent-row',external_id:'connect:confirmed-reply',direction:'outgoing',message_type:'text',body:'First line\nSecond line',happened_at:'2026-10-21T10:02:00Z'});
     return route.fulfill({json:{success:true,result}});
    });
    try{
@@ -91,10 +93,16 @@ const profile={success:true,member:{tenant_id:tenant,telegram_id:33,role:'worker
       await input.evaluate(node=>node.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',isComposing:true,bubbles:true,cancelable:true})));
       assert.equal(sendCalls().length,0,'IME confirmation does not send');
       await Promise.all([page.waitForRequest(request=>new URL(request.url()).pathname==='/api/platform/crm/chat/send'&&request.method()==='POST'),input.press('Enter')]);
+      assert.equal(await input.inputValue(),'','Enter clears the input before the send API responds');
+      const pending=page.locator('#chatRows [data-pending-text-send]');
+      assert(await pending.isVisible(),'the reply is visible during its first send');
+      assert.match(await pending.innerText(),/First line\s+Second line\s+Отправляется/);
       await input.press('Enter');
       assert.equal(sendCalls().length,1,'a second Enter while sending cannot submit twice');
       assert.equal(JSON.parse(sendCalls()[0].body).text,'First line\nSecond line');
-      finishSend();await page.waitForFunction(()=>document.querySelector('#chatText').value==='');
+      finishSend();
+      await page.locator('#chatRows [data-message-id="sent-row"]').waitFor();
+      assert.equal(await pending.count(),0,'the exact saved reply replaces the preview');
     }
     if(width===1280&&language==='ru'){
       await page.waitForFunction(()=>document.querySelector('#operatorMediaAdd')?.disabled===false);

@@ -225,12 +225,17 @@ def handle(profile, data):
 
 
 def confirmed_authors(cur, tenant, revision, message_ids):
+    return {r["message_id"]: r["name"] for r in confirmed_replies(cur, tenant, revision, message_ids) if r["name"]}
+
+
+def confirmed_replies(cur, tenant, revision, message_ids, actor=None):
     if not message_ids:
-        return {}
-    cur.execute("""SELECT message_id,min(crm_author_name) AS name FROM saas_operator_widget_replies
+        return []
+    cur.execute("""SELECT message_id,min(crm_author_name) AS name,
+                min(CASE WHEN actor=%s THEN request_id::text END) AS own_request_id FROM saas_operator_widget_replies
                 WHERE tenant_id=%s AND route_revision=%s AND state='saved' AND message_id=ANY(%s::text[])
-                GROUP BY message_id HAVING count(*)=1""",(tenant,revision,message_ids))
-    return {r["message_id"]: r["name"] for r in cur.fetchall() if r["name"]}
+                GROUP BY message_id HAVING count(*)=1""",(actor,tenant,revision,message_ids))
+    return cur.fetchall()
 
 
 def _reconcile(cur, tenant, chat, revision, rows):
