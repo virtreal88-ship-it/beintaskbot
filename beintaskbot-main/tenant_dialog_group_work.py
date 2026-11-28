@@ -11,7 +11,7 @@ from tenant_ai_group_coordination import group_jid
 from tenant_linear_policy import TenantLinearError
 
 
-MEMBER_ACTIONS = {'join_group', 'leave_group', 'transfer_group'}
+MEMBER_ACTIONS = {'join_group', 'leave_group', 'transfer_group', 'switch_group_source'}
 
 
 def migrate(cur):
@@ -252,9 +252,28 @@ def prepare_transfer(cur, tenant, group, target):
     return peer
 
 
+def release_participation(cur, tenant, conversation, group, member, workflow):
+    channel = member['channel_id']
+    cur.execute("""UPDATE saas_dialog_group_participants SET left_at=clock_timestamp()
+      WHERE tenant_id=%s::uuid AND id=%s::uuid AND left_at IS NULL RETURNING left_at""",(tenant,member['id']))
+    left_at = cur.fetchone()['left_at']
+    remaining = [p for p in group['participants'] if p['id']!=member['id']]
+    same_route = next((p for p in remaining if p['channel_id']==channel), None)
+    if not same_route:
+        cur.execute("""UPDATE saas_dialog_workflows SET state='closed',closed_at=%s,
+          revision=revision+1,updated_at=%s
+          WHERE tenant_id=%s::uuid AND channel_id=%s::uuid AND conversation_id=%s""",
+          (left_at,left_at,tenant,channel,conversation))
+    elif workflow['operator_id']==member['actor_id']:
+        cur.execute("""UPDATE saas_dialog_workflows SET operator_id=%s
+          WHERE tenant_id=%s::uuid AND channel_id=%s::uuid AND conversation_id=%s""",
+          (same_route['actor_id'],tenant,channel,conversation))
+    return same_route or (remaining[0] if remaining else None)
+
+
 def transition(cur, *, tenant, actor, policy, channel, conversation, lead, workflow, group, payload, peer):
     """Apply one transition under the existing group lock and route grants."""
-    from tenant_dialog_lifecycle import require_access
+    from tenant_dialog_lifecycle import _row, require_access
 
     action = payload['action']
     if not active(group) or payload.get('expected_group_episode_id') != group['id']:
@@ -263,10 +282,18 @@ def transition(cur, *, tenant, actor, policy, channel, conversation, lead, workf
     own = participant(group, actor, channel)
     leader = actor == group['operator_id'] and channel == group['leader_source']
     successor = None
-    if action == 'join_group':
+    if action in {'join_group', 'switch_group_source'}:
         require_access(cur,tenant,actor,'connect',channel,conversation,'view',
                        allow_closed_archive=True,owner=policy.profile.get('role')=='owner')
-        if participant(group,actor):
+        joined = participant(group,actor)
+        previous = None
+        if action == 'switch_group_source':
+            if not joined or joined['channel_id']!=payload['expected_group_source'] or own:
+                raise TenantLinearError('Ваш номер в группе изменился. Обновите диалог.',409)
+            previous = _row(cur,tenant,joined['channel_id'],conversation)
+            if not accepted_route(group,previous):
+                raise TenantLinearError('Ваш номер в группе изменился. Обновите диалог.',409)
+        elif joined:
             raise TenantLinearError('Вы уже подключены к группе.',409)
         existing_route = accepted_route(group, workflow)
         if workflow and workflow['state']=='accepted' and not existing_route:
@@ -277,11 +304,18 @@ def transition(cur, *, tenant, actor, policy, channel, conversation, lead, workf
             if not cur.fetchone()['ready']:
                 raise TenantLinearError('Работа с общим номером будет доступна после обновления CRM.',409)
         binding = verified_route(cur,tenant,actor,policy,channel,conversation,lead)
-        if not join_source_matches(group,channel,binding['scope']['account']):
+        account = binding['scope']['account']
+        if previous and payload.get('expected_group_number') != '+'+account.split('@',1)[0]:
+            raise TenantLinearError('Номер источника изменился. Обновите диалог.',409)
+        if not join_source_matches(group,channel,account):
             raise TenantLinearError('Связь номера WhatsApp с источником группы изменилась.',409)
         for member in group['participants']:
             if member['channel_id']==channel:
                 check_binding(member, {'native':binding})
+        if previous:
+            release_participation(cur,tenant,conversation,group,joined,previous)
+            if actor==group['operator_id'] and joined['channel_id']==group['leader_source']:
+                successor={'actor_id':actor,'channel_id':channel}
         enroll(cur,tenant,episode,actor,channel,conversation,binding)
         if not existing_route:
             cur.execute("""INSERT INTO saas_dialog_workflows(tenant_id,channel_id,conversation_id,id,state,operator_id,revision)
@@ -294,22 +328,9 @@ def transition(cur, *, tenant, actor, policy, channel, conversation, lead, workf
         if action == 'leave_group':
             if len(group['participants']) == 1:
                 raise TenantLinearError('Вы остались последним участником. Завершите диалог.',409)
-            cur.execute("""UPDATE saas_dialog_group_participants SET left_at=clock_timestamp()
-              WHERE tenant_id=%s::uuid AND id=%s::uuid AND left_at IS NULL RETURNING left_at""",(tenant,own['id']))
-            left_at=cur.fetchone()['left_at']
-            remaining = [p for p in group['participants'] if p['id']!=own['id']]
-            same_route = next((p for p in remaining if p['channel_id']==channel), None)
-            if not same_route:
-                cur.execute("""UPDATE saas_dialog_workflows SET state='closed', closed_at=%s,
-                  revision=revision+1,updated_at=%s
-                  WHERE tenant_id=%s::uuid AND channel_id=%s::uuid AND conversation_id=%s""",
-                  (left_at,left_at,tenant,channel,conversation))
-            elif workflow['operator_id']==actor:
-                cur.execute("""UPDATE saas_dialog_workflows SET operator_id=%s
-                  WHERE tenant_id=%s::uuid AND channel_id=%s::uuid AND conversation_id=%s""",
-                  (same_route['actor_id'],tenant,channel,conversation))
+            next_leader = release_participation(cur,tenant,conversation,group,own,workflow)
             if leader:
-                successor=same_route or remaining[0]
+                successor=next_leader
         elif action == 'transfer_group':
             if not leader or peer['actor_id']==actor or participant(group,peer['actor_id'])!=peer:
                 raise TenantLinearError('Ведение группы или подключение коллеги изменилось. Обновите диалог.',409)
@@ -440,14 +461,15 @@ def decorate(dialog, actor, group, workflow, *, source, admission, can_update, o
         dialog['send_block_reason'] = 'group_offline' if not online else 'channel_inactive'
 
 
-def join_options(cur, tenant, actor, policy, conversation, group, modes):
+def join_options(cur, tenant, actor, policy, conversation, group, modes, *, switching=False):
     from tenant_dialog_presence import is_online
 
     remaining = [channel for channel,source in modes.items()
                  if source_available(source) and join_source_matches(group,channel,source['account_jid'])]
-    if not remaining or participant(group,actor):
+    if not remaining or (participant(group,actor) and not switching):
         return []
-    cur.execute("""SELECT c.connect_channel_id::text AS channel_id,c.lead_id,c.conversation_id,ch.name AS channel_name
+    cur.execute("""SELECT c.connect_channel_id::text AS channel_id,c.lead_id,c.conversation_id,
+        ch.name AS channel_name,COALESCE(w.revision,0) AS revision
       FROM saas_connect_conversations c JOIN saas_connect_channels ch USING(tenant_id,connect_channel_id)
       LEFT JOIN saas_dialog_workflows w ON w.tenant_id=c.tenant_id AND w.channel_id=c.connect_channel_id
         AND w.conversation_id=c.conversation_id

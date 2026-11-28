@@ -1952,9 +1952,13 @@ def history(profile,provider,lead_id,channel='',conversation='',before=None,anch
                     online=policy.profile.get('role')=='owner' or is_online(cur,tenant,actor,source_channel=channel),
                     allow_archive_join=closed_archive)
                 group_state=dialog['lifecycle'].get('group_work')
-                if group_state and not group_state['role'] and not before and not anchor and group_admission:
-                    group_state['sources']=group_work.join_options(cur,tenant,actor,policy,conversation,
-                        group_dialog,group_modes)
+                if group_state and not before and not anchor and group_admission:
+                    if not group_state['role']:
+                        group_state['sources']=group_work.join_options(cur,tenant,actor,policy,conversation,
+                            group_dialog,group_modes)
+                    elif policy.profile.get('role')=='owner' and action_capabilities.get('update',False) and not dialog.get('archive_read_only'):
+                        group_state['reply_sources']=group_work.join_options(cur,tenant,actor,policy,conversation,
+                            group_dialog,group_modes,switching=True)
             if provider=='connect' and not shared_archive and not colleague and dialog.get('wecall'):
                 from tenant_whatsapp_message_edit import attach_capabilities as attach_message_actions
                 attach_message_actions(messages[:50],dialog,actor)

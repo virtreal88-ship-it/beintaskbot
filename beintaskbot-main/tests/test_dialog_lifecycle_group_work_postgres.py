@@ -408,6 +408,58 @@ def test_owner_can_complete_and_return_from_owner_overview(collaboration,monkeyp
     assert joined['can_send']
 
 
+def test_owner_can_switch_reply_source_without_leaving_group(collaboration,monkeypatch):
+    database,membership,delivered=collaboration
+    monkeypatch.setitem(SOURCES,11,SOURCES[33])
+    episode=action(11,'accept')['lifecycle']['id']
+    action(44,'join_group',expected_group_episode_id=episode)
+    channel,lead,account=SOURCES[44]
+    sources=history(11,owner_overview=True)['dialog']['lifecycle']['group_work']['reply_sources']
+    assert {source['channel_id'] for source in sources}=={CA,CB}
+    assert {source['number'] for source in sources}=={'+994500000111','+994500000112'}
+    assert 'reply_sources' not in history(44)['dialog']['lifecycle']['group_work']
+    with pytest.raises(TenantLinearError,match='Недостаточно прав'):
+        action(44,'switch_group_source',row(database,44)['revision'],
+               expected_group_episode_id=episode,expected_group_source=CA)
+
+    target=next(source for source in sources if source['channel_id']==channel)
+    command={'channel_id':channel,'lead_id':lead,'expected_group_episode_id':episode,
+             'expected_group_source':CA,'expected_group_number':target['number'],'request_id':str(uuid.uuid4())}
+    membership[account]=False
+    with pytest.raises(TenantLinearError):
+        action(11,'switch_group_source',target['revision'],**command)
+    assert history(11)['dialog']['can_send']
+    assert row(database,11)['state']=='accepted'
+    membership[account]=True
+    with pytest.raises(TenantLinearError,match='Номер источника изменился'):
+        action(11,'switch_group_source',target['revision'],**{**command,'expected_group_number':'+994500000999'})
+    result=action(11,'switch_group_source',target['revision'],**command)
+    assert action(11,'switch_group_source',target['revision'],**command)==result
+    assert result['lifecycle']['id']==episode and result['group_changed']
+    assert row(database,11)['state']=='closed'
+    assert history(44)['dialog']['can_send']
+    with pytest.raises(TenantLinearError):
+        prepare(11)
+
+    monkeypatch.setitem(SOURCES,11,SOURCES[44])
+    view=history(11,owner_overview=True)['dialog']
+    assert view['lifecycle']['group_work']['role']=='leader' and view['can_send']
+    item,_,route=prepare(11)
+    sent=dispatch(item,route)
+    sends.finish(item,'accepted',sent['message_id'])
+    assert delivered[-1][:2]==(CB,account)
+    assert database.execute('''SELECT channel_id::text FROM saas_dialog_group_participants
+      WHERE tenant_id=%s AND episode_id=%s AND actor_id=11 AND left_at IS NULL''',(A,episode))==[{'channel_id':CB}]
+
+    original=next(source for source in view['lifecycle']['group_work']['reply_sources'] if source['channel_id']==CA)
+    action(11,'switch_group_source',original['revision'],channel_id=CA,lead_id=original['lead_id'],
+           expected_group_episode_id=episode,expected_group_source=CB,expected_group_number=original['number'])
+    assert history(44)['dialog']['can_send']
+    assert row(database,44)['operator_id']==44
+    assert database.execute('''SELECT group_leader_channel_id::text FROM saas_dialog_episodes
+      WHERE tenant_id=%s AND id=%s AND closed_at IS NULL''',(A,episode))==[{'group_leader_channel_id':CA}]
+
+
 def test_two_sources_share_episode_and_only_leader_can_transfer_or_close(collaboration):
     database,_,_=collaboration
     episode=join(database)

@@ -478,6 +478,7 @@
 
   const lifecycleText=key=>({dismiss:{ru:'Риторический вопрос',az:'Ritorik sual',en:'Rhetorical question'},accept:{ru:'Принять диалог',az:'Dialoqu qəbul et',en:'Accept dialogue'},start:{ru:'Начать диалог',az:'Dialoqa başla',en:'Start dialogue'},close:{ru:'Завершить',az:'Tamamla',en:'Complete'},transfer:{ru:'Передать',az:'Ötür',en:'Transfer'},recipient:{ru:'Сотрудник',az:'Əməkdaş',en:'Employee'},episode:{ru:'Завершённое обращение',az:'Tamamlanmış müraciət',en:'Completed request'},cancel:{ru:'Отмена',az:'Ləğv et',en:'Cancel'},case:{ru:'Отправить в кейсы',az:'Hallara göndər',en:'Send to cases'},casePublished:{ru:'Кейс опубликован для назначенного агента.',az:'Hal təyin edilmiş agent üçün dərc edildi.',en:'Case published for the assigned agent.'},caseDone:{ru:'Черновик кейса создан. Публикации не было.',az:'Halın qaralaması yaradıldı. Dərc edilmədi.',en:'Case draft created. Nothing was published.'},caseBudget:{ru:'AI проверит выбранное обращение. Подтверждённое решение публикуется только для назначенного агента при наличии ваших прав; иначе сохраняется черновик с причиной. Используется действующий AI-бюджет, без дополнительного платного анализа вложений.',az:'AI seçilmiş müraciəti yoxlayacaq. Təsdiqlənmiş həll yalnız hüquqlarınız olduqda təyin edilmiş agent üçün dərc edilir, əks halda səbəbi ilə qaralama saxlanılır. Mövcud AI büdcəsi istifadə olunur; əlavələrə əlavə ödəniş yoxdur.',en:'AI checks only the selected completed request. Proven solutions publish to the assigned agent only with your existing permissions; otherwise a draft explains why. Uses the existing AI budget without additional paid attachment analysis.'},casePending:{ru:'Анализ ещё не завершён. Повторное нажатие проверит тот же запрос, без нового платного запуска.',az:'Təhlil hələ tamamlanmayıb. Təkrar klik eyni sorğunu yoxlayır, yeni ödənişli iş başlatmır.',en:'Analysis is not complete. Clicking again checks the same request without a new paid run.'},caseUnsuitable:{ru:'AI не нашёл материала, пригодного для обучения. Кейс не создан.',az:'AI təlim üçün uyğun material tapmadı. Hal yaradılmadı.',en:'AI found no suitable learning material. No case was created.'},caseFailed:{ru:'Черновик не создан. Новый платный запуск не выполнялся. Проверьте результат анализа в диагностике.',az:'Qaralama yaradılmadı. Yeni ödənişli iş başladılmadı. Təhlilin nəticəsini diaqnostikada yoxlayın.',en:'No draft was created. No new paid run was started. Review the analysis diagnostic.'},unavailable:{ru:'Диалог больше недоступен в вашей очереди.',az:'Dialoq artıq növbənizdə əlçatan deyil.',en:'Dialogue is no longer available in your queue.'},retry:{ru:'Повторить проверку',az:'Yenidən yoxla',en:'Check again'}}[key]?.[i18n.language]||key);
   const lifecycleRequests=new Map(),lifecycleListStates=new Map(),lifecycleInFlight=new Set();
+  let groupReplySwitch=null;
   function rememberLifecycleListState(route,state){
     if(!route?.lifecycle_enabled||!state||!Number.isInteger(state.revision))return;
     const key=contextKey('lifecycle-list',route),previous=lifecycleListStates.get(key);
@@ -1490,7 +1491,7 @@
     workspaceStyle.textContent+=`@media(max-width:520px){.operator-conversation-head-copy{flex-direction:column;align-items:stretch;gap:2px}.operator-conversation-header .operator-dialog-head-main{flex:1 1 150px;min-width:150px;flex-wrap:wrap}.operator-conversation-header .operator-dialog-title{flex:0 1 auto;max-width:46vw}.operator-conversation-header .operator-client-phone{font-size:10px}}`;workspaceStyle.textContent+=`@media(max-width:600px){.operator-advanced{display:none}.operator-advanced[data-open=true]{display:grid;grid-template-columns:1fr}}.operator-list-pane [hidden]{display:none!important}.operator-conversation-content>[data-operator-dialog]{width:100%}.operator-row:focus-visible{outline:2px solid var(--brand);outline-offset:-2px}.operator-row-preview:empty{display:none}.operator-search-label{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}.operator-conversation-head-copy{display:flex;flex:1;min-width:0;align-items:center;gap:10px}.operator-conversation-header .operator-dialog-head{display:flex;flex:1;min-width:0;flex-direction:column;gap:2px}.operator-conversation-header .operator-dialog-head-row{width:100%;min-height:25px;gap:7px}.operator-conversation-header .operator-dialog-head-main{gap:6px}.operator-conversation-header .operator-client-phone{flex:none;color:var(--muted);font-size:12px;white-space:nowrap}.operator-conversation-header .operator-dialog-head-secondary{min-width:0;gap:7px}.operator-conversation-header .operator-more-actions{flex:none}.operator-conversation-header .operator-more-actions summary{display:grid;place-items:center;width:30px;height:30px;padding:0;border-radius:7px;font-size:20px}.operator-conversation-header .operator-action-menu{display:none;position:absolute;right:0;top:calc(100% + 4px);z-index:10;min-width:220px;padding:7px;border:1px solid var(--line);border-radius:10px;background:var(--card);box-shadow:0 8px 24px #0003}.operator-conversation-header .operator-more-actions[open] .operator-action-menu{display:grid}.operator-conversation-header .operator-action-menu #operatorMenuExtra{display:grid}.operator-conversation-header .operator-primary-action{display:grid;min-width:0}.operator-conversation-header .operator-primary-action button{white-space:normal}.operator-conversation-header .operator-assignment-form{padding:8px}.operator-dialog-body #operatorChatError:not(:empty){flex:none;padding:5px 10px}.operator-chat-main{overflow:hidden}.operator-chat-scrollarea>#operatorEarlier{flex:none}.operator-chat-history{overflow-y:auto;overscroll-behavior:contain;scrollbar-gutter:stable}`;
     workspaceStyle.textContent+=`.operator-lifecycle-badge{align-self:center;flex:none;display:inline-flex;align-items:center;white-space:nowrap;border-radius:999px;padding:3px 8px;font-size:11px;font-weight:600;line-height:1.25;background:var(--panel);color:var(--text);border:1px solid var(--border)}.operator-lifecycle-badge[data-lifecycle-state="waiting"]{background:#be123c;color:#fff;border-color:transparent}.operator-lifecycle-badge[data-lifecycle-state="accepted"]{background:#1d4ed8;color:#fff;border-color:transparent}.operator-lifecycle-badge[data-lifecycle-state="closed"]{color:var(--muted)}.operator-unread-count{align-self:center;flex:none;min-width:22px;height:22px;padding:0 6px;display:inline-flex;align-items:center;justify-content:center;border-radius:999px;background:#b91c1c;color:#fff;font-size:11px;font-weight:700;line-height:1;font-variant-numeric:tabular-nums}.operator-tools-menu #operatorSoundStatus{display:block;max-width:240px;padding:4px 8px;color:var(--muted);font-size:12px}.operator-tools-menu[open] #operatorSoundStatus:empty{display:none}`;
     document.head.appendChild(workspaceStyle);
-    style.textContent+=`.operator-group-composer-source:not([hidden]){display:flex;align-items:center;flex-wrap:wrap;gap:6px 10px;margin:0 2px 4px}.operator-group-composer-source label,.operator-group-composer-source select{max-width:100%;min-width:0}.operator-group-composer-source button{padding:5px 9px;font-size:12px}`;
+    style.textContent+=`.operator-group-composer-source:not([hidden]){display:flex;align-items:center;flex-wrap:wrap;gap:6px 10px;margin:0 2px 4px}.operator-group-composer-source label,.operator-group-composer-source select{max-width:100%;min-width:0}.operator-group-composer-source [data-group-reply-source]{display:flex;align-items:center;gap:8px;flex:1 0 100%}.operator-group-composer-source button{padding:5px 9px;font-size:12px}`;
     const rowStatusStyle=document.createElement('style');rowStatusStyle.textContent='#operatorRows .operator-row :is(.operator-row-status,.operator-row-company){font-weight:400}.operator-row-company,.operator-row-source{display:block;min-width:0;width:fit-content;max-width:100%;box-sizing:border-box;padding:2px 7px;font-size:10px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.operator-row-context{grid-column:1/-1;display:flex;align-items:center;gap:8px;min-width:0}.operator-row-source{margin-inline-start:auto;padding-inline-end:0;text-align:end;color:var(--brand);font-weight:400}.operator-row-sub:empty,.operator-row-indicators:empty{display:none}.operator-row-context-with-preview .operator-row-preview{flex:1 1 0;min-width:0}.operator-row-context-with-preview .operator-row-source{max-width:55%}';document.head.append(rowStatusStyle);
     const mobileStyle=document.createElement('style');mobileStyle.textContent=`@media(max-width:900px){#view-dialogs.active{height:calc(var(--operator-visual-height,100dvh) - 104px);min-height:0;padding-bottom:env(safe-area-inset-bottom)}#operatorDialogs[data-conversation-open=true]>.operator-page-top{display:none}.operator-list-pane,.operator-conversation-pane,.operator-conversation-content,.operator-dialog-body,.operator-chat-main{min-height:0}.operator-list-pane #operatorRows,.operator-chat-history{-webkit-overflow-scrolling:touch;overscroll-behavior:contain}.operator-chat-scrollarea{flex:1 1 0;min-height:0}.operator-chat-history{flex:1 1 0;min-height:0;max-height:none;overflow-y:auto}.operator-chat-scrollarea>#operatorEarlier,.operator-chat-scrollarea>#operatorNewMessages{flex:none}.operator-row{min-height:66px}.operator-filters input,.operator-filters select,.operator-composer textarea,.operator-copilot textarea{font-size:16px}.operator-composer{margin-bottom:max(6px,env(safe-area-inset-bottom));}.operator-dialog-body{position:relative}.operator-copilot-backdrop{display:none}.operator-dialog-body[data-copilot-open=true] .operator-copilot-backdrop{display:block;position:absolute;inset:0;z-index:20;border:0;padding:0;background:#071d1688}.operator-copilot-backdrop[hidden]{display:none!important}.operator-dialog-body .operator-copilot{position:absolute;left:8px;right:8px;bottom:calc(var(--operator-composer-height,76px) + env(safe-area-inset-bottom) + 10px);z-index:21;width:auto;height:auto;max-height:min(68%,520px);overflow:auto;margin:0;border:1px solid var(--line);border-radius:16px;background:var(--card);box-shadow:0 16px 42px #0004;padding:12px}.operator-copilot-header{display:flex;align-items:center;justify-content:space-between;gap:8px;min-height:36px;padding-bottom:8px;border-bottom:1px solid var(--line);margin-bottom:8px}.operator-copilot-header strong{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.operator-copilot-header button{flex:none;min-width:36px;min-height:36px;font-size:20px}.operator-copilot textarea{width:100%;max-width:100%;min-height:76px;max-height:20dvh;box-sizing:border-box}.operator-copilot-result{max-height:22dvh;overflow:auto}.operator-composer textarea{scroll-margin-bottom:8px}#operatorCopilotBackdrop{touch-action:manipulation}}@media(max-width:440px){.operator-dialog-body .operator-copilot{left:6px;right:6px;padding:10px}.operator-composer-actions button{min-height:40px;touch-action:manipulation}.operator-row{padding:11px 8px}}@media(orientation:landscape) and (max-width:900px){#view-dialogs.active{height:calc(var(--operator-visual-height,100dvh) - 104px)}.operator-dialog-body .operator-copilot{max-height:min(62%,340px)}.operator-composer{margin:3px 4px 4px;padding:4px 6px}#chatText{min-height:34px!important;max-height:64px}.operator-composer-actions button{min-height:32px;padding:4px 7px}#chatSendReview{max-height:48px;overflow:auto;flex:none;margin:4px 4px 0!important;padding:4px 6px!important}#chatSendReview>button{min-height:32px;padding:4px 8px;font-size:11px}}`;
     mobileStyle.textContent+=` .operator-menu-agent{display:none}.operator-composer #chatText,.operator-composer #chatText:focus,.operator-composer #chatText:focus-visible{border:0!important;box-shadow:none!important;outline:none!important}.operator-composer:focus-within{border-color:var(--line)!important;box-shadow:none!important}.operator-composer:has(#chatText:focus-visible){outline:none!important;outline-offset:0!important}.operator-composer #chatText{scrollbar-width:none}.operator-composer #chatText::-webkit-scrollbar{width:0;height:0}.operator-composer #chatText:focus{scrollbar-width:thin}.operator-composer #chatText:focus::-webkit-scrollbar{width:6px;height:6px}@media(max-width:900px){body[data-app-ui=kwid]:has(#view-dialogs.active) main{padding-top:64px!important}#view-dialogs.active{height:calc(var(--operator-visual-height,100dvh) - 64px)}#view-dialogs.active .operator-list-pane{border-radius:0;padding:4px 6px}.operator-filters input,.operator-filter-toggle,.operator-tools-menu summary{min-height:44px}.operator-filter-toggle,.operator-tools-menu summary{min-width:44px}.operator-conversation-header{position:relative;padding-right:50px}.operator-conversation-header .operator-dialog-head-secondary{position:absolute;right:4px;top:4px}.operator-conversation-header .operator-dialog-head-secondary>.operator-agent-label{display:none}.operator-conversation-header .operator-dialog-head-secondary>.operator-assignee-label{display:none}.operator-conversation-header .operator-more-actions summary{width:44px;height:44px}.operator-conversation-header .operator-action-menu{position:absolute;top:calc(100% + 4px);right:0;max-width:calc(100vw - 16px)}.operator-menu-agent{display:grid;gap:3px;padding:8px 9px;border-bottom:1px solid var(--line);overflow-wrap:anywhere}.operator-menu-agent small{color:var(--muted)}}`;
@@ -2355,16 +2356,62 @@
     if(routes.length)renderHistoryMergePicker(slot,currentDialog,routes,{read:true});
     else if(!slot.hidden){slot.replaceChildren();slot.hidden=true;delete slot.dataset.mergeReadScope;}
   }
+  async function switchGroupReplySource(route,target){
+    const work=route.lifecycle?.group_work;
+    if(!work?.role||!sameDialog(route,currentDialog)||groupReplySwitch?.epoch===epoch)return;
+    const pending={epoch,conversation:route.conversation_id};
+    groupReplySwitch=pending;
+    const key=contextKey('switch-group-source',route)+'.'+target.channel_id+'.'+target.revision+'.'+target.number+'.'+work.id;
+    let payload=lifecycleRequests.get(key);
+    if(!payload){
+      payload={action:'switch_group_source',provider:target.provider,channel_id:target.channel_id,
+        conversation_id:route.conversation_id,lead_id:target.lead_id,expected_revision:target.revision,
+        expected_group_episode_id:work.id,expected_group_source:route.channel_id,
+        expected_group_number:target.number,request_id:crypto.randomUUID()};
+      lifecycleRequests.set(key,payload);
+    }
+    renderComposerSourcePicker();
+    try{
+      await api('dialogs_lifecycle','POST',payload);
+      lifecycleRequests.delete(key);
+      if(pending.epoch!==epoch||!sameDialog(route,currentDialog))return;
+      dialogPageCache.delete(pageCacheKey(route));
+      await openDialog(target,false,'',{userOpened:true,keepGroupSource:true,suppressRead:true});
+      listFlight=null;lastListAt=0;void refresh(false,false,{suppressRead:true});
+    }catch(error){
+      if([400,403,404,409,422].includes(error.status))lifecycleRequests.delete(key);
+      if(pending.epoch===epoch&&sameDialog(route,currentDialog)){
+        await openDialog(route,true,'',{suppressRead:true,preferGroupSource:true});
+        const status=$('operatorChatError');
+        if(sameDialog(route,currentDialog)&&status)status.textContent=error.message;
+      }
+    }finally{
+      if(groupReplySwitch===pending){
+        groupReplySwitch=null;
+        renderComposerSourcePicker();
+      }
+    }
+  }
   function renderComposerSourcePicker(){
     const slot=$('operatorComposerSource');if(!slot)return;
+    const composer=slot.closest('.operator-composer');
+    const switching=groupReplySwitch?.epoch===epoch&&groupReplySwitch.conversation===currentDialog?.conversation_id;
+    if(composer){
+      composer.inert=switching;
+      if(switching)composer.setAttribute('aria-busy','true');
+      else composer.removeAttribute('aria-busy');
+    }
     const mergeRoutes=historyMergeReadRoutes(currentDialog).length?[]:historyMergeActionRoutes(currentDialog);
     if(mergeRoutes.length){renderHistoryMergePicker(slot,currentDialog,mergeRoutes);return;}
     delete slot.dataset.mergeActionScope;
     const group=rows.find(row=>row.group_sources?.some(source=>sameDialog(source,currentDialog)));
     const work=currentDialog?.lifecycle?.group_work;
+    const alternatives=member?.role==='owner'&&work?.role
+      ?(work.reply_sources||[]).filter(source=>!sameDialog(source,currentDialog)):[];
     slot.classList.toggle('operator-group-composer-source',!!work);
     let sources=activeGroupSources(group);
-    if(work){
+    if(alternatives.length)sources=[currentDialog,...alternatives];
+    else if(work){
       sources=work.sources?[...work.sources]:sources.filter(source=>source.lifecycle?.group_work?.id===work.id&&source.lifecycle.group_work.can_join);
       if(work.can_join&&!sources.some(source=>sameDialog(source,currentDialog)))sources.push(currentDialog);
     }
@@ -2386,7 +2433,7 @@
         button.onclick=()=>action==='transfer_group'?openGroupWorkModal(currentDialog):void lifecycleAction(currentDialog,action,button);
         slot.append(button);
       }
-      if(work.role||sources.length<2&&currentAvailable)return;
+      if(work.role&&!alternatives.length||sources.length<2&&currentAvailable)return;
     }
     if(work&&!work.role&&!currentAvailable&&sources.length===1){
       const original=currentDialog, source=sources[0];
@@ -2406,14 +2453,22 @@
     }
     if(slot.hidden)return;
     const label=document.createElement('label');
+    if(alternatives.length)label.dataset.groupReplySource='true';
     label.textContent=({ru:'Ответить через',az:'Cavab mənbəyi',en:'Reply via'})[i18n.language]||'Reply via';
     const select=document.createElement('select');select.id='operatorComposerSourceSelect';
+    select.disabled=switching;
     if(!currentAvailable){const option=document.createElement('option');option.value='';option.textContent=({ru:'Выберите источник',az:'Mənbə seçin',en:'Choose source'})[i18n.language]||'Choose source';option.disabled=true;option.selected=true;select.append(option);}
     sources.forEach((source,index)=>{const option=document.createElement('option');option.value=String(index);option.textContent=[source.channel_name,source.number||source.lifecycle?.group_work?.number].filter(Boolean).join(' · ');option.selected=sameDialog(source,currentDialog);select.append(option);});
     const original=currentDialog;
     select.onchange=()=>{
       if(!sameDialog(original,currentDialog))return;
       const candidate=sources[Number(select.value)];
+      if(alternatives.length){
+        const target=currentDialog.lifecycle?.group_work?.reply_sources?.find(source=>sameDialog(source,candidate));
+        if(target&&!sameDialog(target,currentDialog))void switchGroupReplySource(currentDialog,target);
+        else renderComposerSourcePicker();
+        return;
+      }
       const available=work&&currentDialog.lifecycle?.group_work?.sources;
       const fresh=(available||rows.flatMap(row=>row.group_sources||[row])).find(source=>candidate&&sameDialog(source,candidate));
       if(!fresh||fresh.channel_active===false){renderComposerSourcePicker();return;}

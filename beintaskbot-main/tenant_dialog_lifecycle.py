@@ -738,7 +738,7 @@ def _mutate_once(profile, payload):
             rollout = guard(cur, tenant)
             if not rollout.enforced:
                 raise TenantLinearError('Новая очередь диалогов ещё не включена.',409)
-            if action in {'accept','start','dismiss','takeover','join_group'} and not rollout.admission_enabled:
+            if action in {'accept','start','dismiss','takeover','join_group','switch_group_source'} and not rollout.admission_enabled:
                 raise TenantLinearError('Приём новых диалогов приостановлен.',409)
             tenant,actor,policy=access(cur,profile,action='update')
             if payload.get('provider')!='connect': raise TenantLinearError('Выберите источник Connect.')
@@ -785,6 +785,16 @@ def _mutate_once(profile, payload):
                 transfer_source_active = bool(cur.fetchone())
             require_source(cur,tenant,policy,'connect',channel,'view')
             require_source(cur,tenant,policy,'connect',channel,'update')
+            if action=='switch_group_source':
+                if policy.profile.get('role')!='owner':
+                    raise TenantLinearError('Недостаточно прав.',403)
+                previous_channel=payload.get('expected_group_source')
+                try:
+                    if str(uuid.UUID(str(previous_channel)))!=previous_channel or previous_channel==channel:
+                        raise ValueError
+                except (ValueError,TypeError):
+                    raise TenantLinearError('Выберите другой номер группы.',400) from None
+                group_work.require_permissions(cur,tenant,policy,previous_channel)
             peer = None
             if action=='transfer_group':
                 observed=group_work.snapshot(cur,tenant,conversation)
@@ -979,8 +989,10 @@ def _mutate_once(profile, payload):
                 else:
                     audit_episode=current['id']
                 audit_payload['group_work']=True
-            if action in {'join_group','leave_group'}:
+            if action in {'join_group','leave_group','switch_group_source'}:
                 audit_payload['operator_id']=actor
+            if action=='switch_group_source':
+                audit_payload['previous_channel_id']=previous_channel
             if action=='transfer_group':
                 audit_payload['operator_id']=peer['actor_id']
             if takeover:
