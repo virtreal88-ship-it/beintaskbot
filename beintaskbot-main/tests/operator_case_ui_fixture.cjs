@@ -20,6 +20,10 @@ function installOperatorCaseFixture({mode='manual',cached=false,storage={}}={}){
     }
     if(path==='/api/platform/ai/dialogs/read')return ok({updated:true});
     if(path==='/api/platform/ai/dialog-consultations/destinations')return ok({destinations:[{channel_id:'developer-a-channel',conversation_id:'developer-a',customer_name:'Developer A'},{channel_id:'developer-b-channel',conversation_id:'developer-b',customer_name:'Developer B'}]});
+    if(path==='/api/platform/ai/support-tickets/description'&&options.method==='POST'){
+      if(fixture.formatUnavailable)return{ok:false,status:503,json:async()=>({success:false,error:'AI unavailable'})};
+      return ok({description:body.description,next_steps:'Inspect the stated issue'});
+    }
     if(path==='/api/platform/ai/support-tickets'&&options.method==='POST'){
       if(fixture.createOutcome==='lost')throw Error('Response lost after create');
       if(fixture.createOutcome==='rejected')return{ok:false,status:422,json:async()=>({success:false,error:'Developer unavailable'})};

@@ -2,11 +2,14 @@
 import asyncio
 import json
 from aiohttp import web
-from worker_crm_capacity import CapacityUnavailable, record_read_io, session_io
+from worker_crm_capacity import CapacityUnavailable, WorkPool, record_read_io, session_io
 from tenant_ai_agents_api import _origin, _expected, _json_dumps
 from tenant_linear_policy import TenantLinearError
 from tenant_support_inbox_store import listing, detail, create, update, delete, complete, attach_case_media, available_case_media, attach_case_messages, available_case_messages
 from tenant_support_inbox_summary import regenerate
+
+
+description_io=WorkPool('support-description',2,4,25,6000)
 
 
 def handler(member_from_request, origin, logger, resource):
@@ -34,8 +37,11 @@ def handler(member_from_request, origin, logger, resource):
                 elif resource in {'ticket_developer','ticket_developer_link'}:
                     from tenant_support_case_developer import read, link
                     _expected(request.query,profile)
-                    result=await record_read_io.run(read if resource=='ticket_developer' else link,
-                        profile,request.match_info['ticket_id'])
+                    key=request.match_info['ticket_id']
+                    if resource=='ticket_developer':
+                        result=await record_read_io.run(read,profile,key,request.query.get('before'))
+                    else:
+                        result=await record_read_io.run(link,profile,key)
                 elif resource=='ticket_recommendations':
                     from tenant_support_copilot import recommendations
                     result=await record_read_io.run(recommendations,profile,request.match_info['ticket_id'])
@@ -72,12 +78,15 @@ def handler(member_from_request, origin, logger, resource):
                 payload = {k:v for k,v in data.items() if k not in {'expected_tenant_id','expected_user_id'}}
                 if resource=='complete' and request.method=='POST':
                     result = await asyncio.to_thread(complete,profile,payload)
+                elif resource=='ticket_description' and request.method=='POST':
+                    from tenant_operator_copilot import format_case_description
+                    result=await description_io.run(format_case_description,profile,payload)
                 elif resource=='tickets' and request.method=='POST':
                     result = await asyncio.to_thread(create,profile,payload)
                 elif resource in {'ticket_developer','ticket_developer_link'} and request.method=='POST':
-                    from tenant_support_case_developer import send, link
-                    result=await asyncio.to_thread(send if resource=='ticket_developer' else link,
-                        profile,request.match_info['ticket_id'],payload)
+                    from tenant_support_case_developer import chat_action, send, link
+                    action=link if resource=='ticket_developer_link' else chat_action if 'action' in payload else send
+                    result=await asyncio.to_thread(action,profile,request.match_info['ticket_id'],payload)
                 elif resource=='ticket' and request.method=='PATCH':
                     result = await asyncio.to_thread(update,profile,request.match_info['ticket_id'],payload)
                 elif resource=='ticket' and request.method=='DELETE' and not payload:

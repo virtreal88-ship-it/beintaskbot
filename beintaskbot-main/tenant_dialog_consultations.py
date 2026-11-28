@@ -617,6 +617,11 @@ def _consult(cur,profile,key,*,manual=False,sending=False,validate_draft=True):
     cur.execute('''SELECT * FROM saas_internal_consultations WHERE tenant_id=%s::uuid AND id=%s::uuid
       FOR UPDATE''',(tenant,identifier(key)));item=cur.fetchone()
     if not item:raise TenantLinearError('Консультация недоступна.',404)
+    if sending and (item.get('evidence') or {}).get('case_chat_id'):
+        from tenant_support_case_developer import _chat_scope
+        ticket=str(item['case_id'])
+        _,_,_,source=_chat_scope(cur,profile,ticket)
+        return tenant,actor,policy,item,source
     if item.get('case_id'):
         _case_access(cur,profile,str(item['case_id']),str(item['channel_id']),item['conversation_id'],sending=sending)
     source=route(cur,tenant,policy,str(item['channel_id']),item['conversation_id'],
@@ -772,6 +777,10 @@ def dispatch(profile,key,request,*,auto_dispatch_id=None):
                         or str(source_guard.get('source_assignment_id') or '')!=str(gate.get('current_source_assignment') or '')):
                         raise TenantLinearError('Состояние диалога изменилось после постановки в очередь.',409)
                 if (item.get('evidence') or {}).get('case_manual_v1') is True:
+                    from tenant_support_case_developer import assert_chat_send
+                    chat_id=item['evidence'].get('case_chat_id')
+                    if chat_id:
+                        assert_chat_send(cur,tenant,str(item['case_id']),chat_id,str(delivery['channel_id']),delivery['conversation_id'])
                     from tenant_dialog_access import require_source
                     _,_,update_policy=access(cur,profile,'dialogs','update')
                     require_source(cur,tenant,update_policy,'connect',str(item['channel_id']),'update')
@@ -865,7 +874,7 @@ def _reply_notice(cur,tenant,consultation_id,reply_id,text):
           (uuid.uuid4(),tenant,recipient,'dialog_consultation:'+reply_id,source['customer'],text[:180],deep_link(source,reply_id)))
 
 
-def _store_reply(cur,tenant,consultation_id,channel,conversation,message_id,text,author='',at=None,*,source_kind='provider',source_actor=None,message_type='text',source_external_id='',explicit_resolution=False,request_draft=False,quoted_message_id='',fresh_followup=False):
+def _store_reply(cur,tenant,consultation_id,channel,conversation,message_id,text,author='',at=None,*,source_kind='provider',source_actor=None,message_type='text',source_external_id='',explicit_resolution=False,request_draft=False,quoted_message_id='',fresh_followup=False,case_chat=False):
     cur.execute('''SELECT c.case_id,a.mode AS case_agent_mode FROM saas_internal_consultations c
       LEFT JOIN saas_support_tickets t ON t.tenant_id=c.tenant_id AND t.id=c.case_id
       LEFT JOIN saas_ai_conversation_state cs ON cs.tenant_id=t.tenant_id AND cs.provider='connect'
@@ -902,6 +911,7 @@ def _store_reply(cur,tenant,consultation_id,channel,conversation,message_id,text
       ON CONFLICT DO NOTHING RETURNING id''',
       (tenant,ident,consultation_id,channel,conversation,message_id,str(author or '')[:180],text[:4000],at,draft_state,source_kind,source_actor,message_type,str(source_external_id or '')[:240]))
     if not cur.fetchone():return None
+    if case_chat:return ident
     if consult.get('case_id') and request_draft is True and fresh_followup is True and consult.get('case_agent_mode')=='automatic':
         # Only a newly observed exact provider reply admits continuation work.
         # Old records deliberately keep NULL, including after mode changes.
@@ -913,6 +923,10 @@ def _store_reply(cur,tenant,consultation_id,channel,conversation,message_id,text
       (at,text[:4000],'manual_reply' if source_kind=='manual' else 'developer_reply',tenant,consultation_id,at))
     resolution_binding=_case_reply_binding(cur,tenant,ident) if explicit_resolution and source_kind=='provider' and consult.get('case_id') else None
     if resolution_binding and case_developer_followup_current(cur,tenant,resolution_binding):
+        from tenant_support_case_developer import may_resolve
+        if not may_resolve(cur,tenant,consult['case_id']):
+            _reply_notice(cur,tenant,consultation_id,ident,text)
+            return ident
         # A case resolves only on an exact command quoted against the sent
         # receipt for this consultation. The ordinary reply remains answered.
         cur.execute('''UPDATE saas_support_tickets SET status='resolved',resolved_at=COALESCE(resolved_at,now()),
@@ -1009,7 +1023,7 @@ def record_reply(cur,tenant,channel,conversation,message_id,text,quoted=None,aut
     source_external_id=source_external_id or 'connect:'+message_id
     if source_actor is None:
         source_actor=verified_group_reply_actor(cur,tenant,channel,conversation,source_external_id)
-    cur.execute('''SELECT raw->'_case_followup_intent' AS intent,raw->>'quotedExternalMessageId' AS quote_id,body AS source_body FROM saas_crm_messages
+    cur.execute('''SELECT raw->'_case_followup_intent' AS intent,raw->>'quotedExternalMessageId' AS quote_id,body AS source_body,kommo_lead_id FROM saas_crm_messages
       WHERE tenant_id=%s::uuid AND external_id=%s AND channel='connect:'||%s::uuid::text AND direction='incoming' ''',
       (tenant,source_external_id,channel))
     saved_intent=cur.fetchone() or {}
@@ -1020,6 +1034,24 @@ def record_reply(cur,tenant,channel,conversation,message_id,text,quoted=None,aut
     if len(markers)>1:return None
     marker=next(iter(markers),'');quoted=quoted if isinstance(quoted,str) and quoted else None
     if not marker and not quoted:return None
+    if quoted and saved_intent.get('quote_id')==quoted and saved_intent.get('source_body')==text:
+        cur.execute('''SELECT d.consultation_id::text AS id
+          FROM saas_consultation_group_deliveries d
+          JOIN saas_internal_consultations c ON c.tenant_id=d.tenant_id AND c.id=d.consultation_id AND c.case_id=d.case_id
+          JOIN saas_connect_conversations r ON r.tenant_id=d.tenant_id AND r.connect_channel_id=d.channel_id
+            AND r.conversation_id=d.conversation_id AND r.lead_id=%s
+          JOIN saas_support_developer_chats h ON h.tenant_id=d.tenant_id AND h.ticket_id=d.case_id
+            AND h.id::text=c.evidence->>'case_chat_id' AND h.channel_id=d.channel_id AND h.conversation_id=d.conversation_id
+          WHERE d.tenant_id=%s::uuid AND d.channel_id=%s::uuid AND d.conversation_id=%s
+            AND d.state='sent' AND d.provider_message_id=%s AND c.evidence ? 'case_chat_id' LIMIT 2''',
+          (saved_intent['kommo_lead_id'],tenant,channel,conversation,quoted))
+        case_chat=cur.fetchall()
+        if case_chat:
+            if len(case_chat)!=1 or (marker and marker!=case_chat[0]['id']):return None
+            body=text.strip() or {'audio':'Аудио','video':'Видео','image':'Изображение','document':'Документ'}.get(kind,'Вложение')
+            return _store_reply(cur,tenant,case_chat[0]['id'],channel,conversation,message_id,body,author,at,
+                source_actor=source_actor if type(source_actor) is int else None,message_type=kind,
+                source_external_id=source_external_id,case_chat=True)
     cur.execute('''SELECT d.consultation_id::text AS id,bool_or(d.provider_message_id=%s) AS quote_match
       FROM saas_consultation_group_deliveries d JOIN saas_internal_consultations c ON c.tenant_id=d.tenant_id AND c.id=d.consultation_id
       WHERE d.tenant_id=%s::uuid AND d.channel_id=%s::uuid AND d.conversation_id=%s AND d.state='sent'
