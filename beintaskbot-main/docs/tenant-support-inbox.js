@@ -598,7 +598,8 @@
 
   async function showSavedDeveloperReply(state,replyId){
     const query=new URLSearchParams({case_id:state.ticket.id});
-    const data=await apiAt(endpoint.replace(/support-tickets$/,'dialog-consultations'),'/replies?'+query);
+    const consultationApi=(path,method,data)=>apiAt(endpoint.replace(/support-tickets$/,'dialog-consultations'),path,method,data);
+    const data=await consultationApi('/replies?'+query);
     const reply=(data.replies||[]).find(item=>item.id===replyId);
     if(!reply||!activeTicket(state))return false;
     const article=document.createElement('article');article.className='support-message';article.tabIndex=-1;
@@ -606,7 +607,13 @@
     const author=document.createElement('strong'),message=document.createElement('p');
     const presentation=window.tenantConsultationPresentation;
     author.textContent=reply.author||tabText('developer');message.textContent=presentation?.body(reply)??reply.body??'';
-    article.append(author,message);const original=presentation?.original(reply);if(original)article.append(original);$('supportPanel-developer').append(article);article.focus();article.scrollIntoView?.({block:'center'});return true;
+    article.append(author,message);
+    const original=presentation?.original?.(reply);if(original)article.append(original);
+    const control=state.ticket.support_update_allowed&&window.tenantCaseConsultations?.replyHandledControl?.(reply,consultationApi,{
+      current:()=>activeTicket(state)&&state.activeTab==='developer',failed:error=>notice(error.message||t('error'))
+    });
+    if(control)article.append(control);
+    $('supportPanel-developer').append(article);article.focus();article.scrollIntoView?.({block:'center'});return true;
   }
 
   async function loadPublicLink(state){

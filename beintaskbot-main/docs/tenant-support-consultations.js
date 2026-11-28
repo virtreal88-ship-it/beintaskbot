@@ -37,6 +37,21 @@
     en:{historyAuto:'The entire accepted cycle through case creation is selected automatically.',olderMessages:'Earlier messages',chat:'Developer chat',newChat:'Another developer',chatText:'Message to developer',chatSend:'Send',chatReplyHint:'The developer must use Reply on the request message for their answer to appear in this case.',openDeveloper:'Open the full developer conversation',fullChatHint:'Additional features are available in the full conversation. Sends from there are not automatically added to this case.',noEvidence:'No saved conversation is available to share.',chatUnconfirmed:'A send has an unconfirmed outcome. Check its status before sending another message.'}
   };Object.keys(copy).forEach(key=>Object.assign(copy[key],chatCopy[key]));
   const el=(tag,text)=>{const node=document.createElement(tag);if(text!==undefined)node.textContent=String(text);return node;};
+  function replyHandledControl(reply,api,{current=()=>true,changed=()=>{},failed=()=>{}}={}){
+    const labels=copy[window.tenantI18n?.language]||copy.en;
+    if(reply.handled_at)return el('small',labels.handled);
+    return button(labels.handle,async event=>{
+      const target=event.currentTarget;
+      if(target.disabled||!current())return;
+      target.disabled=true;
+      try{
+        await api('/replies/'+encodeURIComponent(reply.id)+'/action','POST',{action:'handled'});
+        if(current()&&target.isConnected){target.replaceWith(el('small',labels.handled));await changed();}
+        document.dispatchEvent(new CustomEvent('tenant-consultation-changed'));
+      }catch(error){if(current()&&target.isConnected){target.disabled=false;failed(error);}}
+    });
+  }
+
   const button=(text,action)=>{const node=el('button',text);node.type='button';node.className='outline';node.onclick=action;return node;};
   const mediaKinds=new Set(['image','audio','voice','video','document']);
   const drafts=new Map();
@@ -79,8 +94,7 @@
         const draft=button(t('draft'),async()=>{draft.disabled=true;try{await api('/replies/'+encodeURIComponent(reply.id)+'/draft','POST',{request_id:crypto.randomUUID()});await loadThread();}catch(error){showError(error);draft.disabled=false;}});draft.disabled=!ticket.agent_id||reply.can_draft===false;draft.title=draft.disabled?t('noAgent'):'';article.append(draft);
       }
       article.append(originalLink(reply));
-      if(reply.handled_at)article.append(el('small',t('handled')));
-      else article.append(button(t('handle'),async event=>{const target=event.currentTarget;target.disabled=true;try{await api('/replies/'+encodeURIComponent(reply.id)+'/action','POST',{action:'handled'});await loadThread();document.dispatchEvent(new CustomEvent('tenant-consultation-changed'));}catch(error){showError(error);}}));
+      article.append(replyHandledControl(reply,api,{current,changed:loadThread,failed:showError}));
       return article;
     }
     function mediaRecovery(item,sent,bubble){
@@ -215,5 +229,5 @@
     return {focusReply,refreshMaterials(){if(formState?.busy)return;if(formOpening){formRevision++;formOpening=false;void openForm();return;}if(formState){rememberForm();const followup=formState.followup;formState=null;void openForm(followup);}else if(current())void loadThread();},dispose(){rememberForm();rememberChat();mediaController?.dispose();disposed=true;formRevision++;clearInterval(timer);section.remove();}};
   }
   const style=el('style');style.textContent='.support-case-consultations{margin-top:0;padding-top:0;min-width:0}.developer-chat-tabs{display:flex;gap:8px;overflow:auto;padding:8px 0}.developer-chat-tabs [aria-selected=true]{background:var(--brand);color:#fff}.developer-chat-history{max-height:52vh;min-height:100px;overflow:auto;overscroll-behavior:contain;display:flex;flex-direction:column;gap:12px;padding:12px;background:var(--panel)}.developer-chat-history .support-message{min-width:0;overflow-wrap:anywhere}.developer-chat-outgoing{margin-left:12%;padding:12px;background:var(--app-accent-soft,#eef3ff);border-radius:12px}.developer-chat-outgoing p,.developer-chat-history p{white-space:pre-wrap;overflow-wrap:anywhere}.developer-chat-history .support-message .support-message{margin:10px 12% 10px 0;padding:12px;border:1px solid var(--line);border-radius:12px}.developer-chat-composer{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px}.developer-chat-composer textarea{flex:1;min-width:160px}.developer-chat-composer button{min-height:44px}.developer-chat-composer [role=status]{flex-basis:100%}.case-consult-source-message{display:grid;gap:4px;white-space:pre-wrap;overflow-wrap:anywhere}.support-case-consultations .support-edit{min-width:0}.support-case-consultations #caseDeveloperForm{display:flex;flex-direction:column;gap:0;max-height:76vh;max-height:76dvh;overflow:hidden;padding:0}.case-consult-body{min-height:0;overflow-y:auto;overscroll-behavior:contain;display:grid;gap:14px;padding:12px}.case-consult-preview{background:var(--panel,#f5f7fa);border:1px solid var(--line);border-radius:12px;padding:12px;overflow-wrap:anywhere}.case-consult-preview h4{margin:0 0 10px}.case-consult-preview p{white-space:pre-wrap}.case-consult-preview [data-case-preview-messages]{max-height:180px;overflow:auto}.case-consult-preview [data-case-preview-messages] p{display:grid;gap:4px;border-top:1px solid var(--line);padding-top:8px}.case-consult-preview strong,.case-consult-preview small{font-size:12px}.case-consult-footer{flex:none;display:flex;flex-wrap:wrap;gap:8px;padding:12px;padding-bottom:max(12px,env(safe-area-inset-bottom));border-top:1px solid var(--line);background:var(--panel,#fff)}.case-consult-footer>strong{flex-basis:100%;overflow-wrap:anywhere}.case-consult-footer>small,.case-consult-footer>[role=status]{flex-basis:100%;margin:0}.case-consult-footer button{min-height:44px;white-space:normal;overflow-wrap:anywhere}.case-consult-footer .primary{flex:1;min-width:0}.case-consult-materials summary{cursor:pointer;min-height:44px;display:flex;align-items:center;font-weight:600}.case-consult-materials[open]{display:grid;gap:12px}.case-consult-body select,.case-consult-body textarea{font-size:16px}.case-consult-body select{min-height:44px}.case-consult-file{display:flex;align-items:center;justify-content:space-between;gap:10px;overflow-wrap:anywhere}.case-consult-file[hidden]{display:none}.case-consult-file button{min-height:44px;flex:0 1 auto;max-width:55%;white-space:normal;overflow-wrap:anywhere}.case-consult-file [aria-pressed=true]{border-color:var(--brand)}.support-case-consultations label{display:grid;gap:6px;min-width:0}.support-case-consultations label[hidden]{display:none!important}.support-case-consultations select,.support-case-consultations textarea{box-sizing:border-box;min-width:0;max-width:100%;width:100%}.support-case-consultations fieldset{min-width:0;border:1px solid var(--line);border-radius:10px;padding:12px}.support-case-consultations fieldset label{display:flex;align-items:center;justify-content:space-between;gap:10px;margin:8px 0}.support-case-consultations input[type=checkbox]{width:auto!important;flex:none}.support-case-consultations form button{justify-self:start}.support-case-consultations [role=alert]{color:var(--app-danger-ink,#b42318)}.support-case-consultations .support-message .support-message{border-inline-start:3px solid var(--brand);margin-inline-start:8px}.support-case-consultations a{display:inline-block;margin:6px 0}.support-case-consultations details{margin:16px 0}';document.head.append(style);
-  window.tenantCaseConsultations={mount};
+  window.tenantCaseConsultations={mount,replyHandledControl};
 })();
