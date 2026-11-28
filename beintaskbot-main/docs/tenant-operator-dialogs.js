@@ -758,7 +758,7 @@
       const result=await api('dialogs_lifecycle','POST',payload);
       lifecycleRequests.delete(key);
       if(version!==epoch)return;
-      if(['accept','takeover','start','close','dismiss'].includes(action))updateLifecycleList(route,result.lifecycle||result.dialog?.lifecycle);
+      if(['accept','takeover','start','close','dismiss','leave_group'].includes(action))updateLifecycleList(route,result.lifecycle||result.dialog?.lifecycle);
       if(view!==openRevision||!sameDialog(route,currentDialog))return;
       closeLifecycleModal();dialogPageCache.delete(pageCacheKey(route));
       if(result.group_changed){
@@ -831,9 +831,9 @@
     }
   }
   const groupWorkText=key=>({
-    ru:{join:'Присоединиться',leave:'Выйти',transfer:'Передать ведение',accepting:'Принимаем…',starting:'Начинаем…',leader:'Ведущий',participant:'Участник',number:'Номер отправки',offline:'Установите статус «В сети», чтобы ответить.',join_group:'Подключился к диалогу',leave_group:'Завершил участие',transfer_group:'Ведение передано'},
-    az:{join:'Qoşul',leave:'Çıx',transfer:'Rəhbərliyi ötür',accepting:'Qəbul edilir…',starting:'Başladılır…',leader:'Aparıcı',participant:'İştirakçı',number:'Göndərən nömrə',offline:'Cavab vermək üçün «Onlayn» statusunu seçin.',join_group:'Dialoqa qoşuldu',leave_group:'İştirakı bitirdi',transfer_group:'Rəhbərlik ötürüldü'},
-    en:{join:'Join',leave:'Leave',transfer:'Transfer lead',accepting:'Accepting…',starting:'Starting…',leader:'Lead',participant:'Participant',number:'Sending number',offline:'Go online to reply.',join_group:'Joined the conversation',leave_group:'Left the conversation',transfer_group:'Lead transferred'}
+    ru:{join:'Присоединиться',return:'Вернуться в диалог',leave:'Завершить',transfer:'Передать ведение',accepting:'Принимаем…',starting:'Начинаем…',leader:'Ведущий',participant:'Участник',number:'Номер отправки',offline:'Установите статус «В сети», чтобы ответить.',join_group:'Подключился к диалогу',leave_group:'Завершил участие',transfer_group:'Ведение передано'},
+    az:{join:'Qoşul',return:'Dialoqa qayıt',leave:'Tamamla',transfer:'Rəhbərliyi ötür',accepting:'Qəbul edilir…',starting:'Başladılır…',leader:'Aparıcı',participant:'İştirakçı',number:'Göndərən nömrə',offline:'Cavab vermək üçün «Onlayn» statusunu seçin.',join_group:'Dialoqa qoşuldu',leave_group:'İştirakı tamamladı',transfer_group:'Rəhbərlik ötürüldü'},
+    en:{join:'Join',return:'Return to dialogue',leave:'Complete',transfer:'Transfer lead',accepting:'Accepting…',starting:'Starting…',leader:'Lead',participant:'Participant',number:'Sending number',offline:'Go online to reply.',join_group:'Joined the conversation',leave_group:'Completed their participation',transfer_group:'Lead transferred'}
   }[i18n.language]||{})[key];
   function openGroupWorkModal(route){
     closeLifecycleModal();
@@ -1990,7 +1990,7 @@
     if(queueMode()!=='all')return '';
     if(!row.group_sources?.length)return lifecycleBadge(row);
     const sources=activeGroupSources(row);
-    if(row.lifecycle?.group_work?.role)return lifecycleBadge(row);
+    if(row.lifecycle?.group_work?.role||row.lifecycle?.group_work?.left)return lifecycleBadge(row);
     const route=['waiting','accepted','closed','dismissed'].map(state=>sources.find(source=>source.lifecycle_enabled&&source.lifecycle?.state===state&&!(state==='waiting'&&source.lifecycle.has_inbound===false))).find(Boolean);
     return lifecycleBadge(route);
   }
@@ -2372,7 +2372,7 @@
       if(work.role==='leader'&&work.colleagues?.length)actions.push('transfer_group');
       for(const action of actions){
         const button=document.createElement('button');button.type='button';button.className=work.can_join?'primary':'outline';
-        button.textContent=groupWorkText(action.replace('_group',''));button.dataset.operatorLifecycle=action;
+        button.textContent=groupWorkText(action==='join_group'&&work.left?'return':action.replace('_group',''));button.dataset.operatorLifecycle=action;
         button.onclick=()=>action==='transfer_group'?openGroupWorkModal(currentDialog):void lifecycleAction(currentDialog,action,button);
         slot.append(button);
       }
@@ -2381,7 +2381,7 @@
     if(work&&!work.role&&!currentAvailable&&sources.length===1){
       const original=currentDialog, source=sources[0];
       const button=document.createElement('button');button.type='button';button.className='primary';
-      button.textContent=[groupWorkText('join'),source.number].filter(Boolean).join(' · ');
+      button.textContent=[groupWorkText(work.left?'return':'join'),source.number].filter(Boolean).join(' · ');
       button.dataset.groupJoinSource='true';
       button.onclick=async()=>{
         if(!sameDialog(original,currentDialog)||button.disabled)return;

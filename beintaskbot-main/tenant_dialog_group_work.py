@@ -67,7 +67,7 @@ def ready(cur):
     return cur.fetchone()['ready']
 
 
-def snapshots(cur, tenant, conversations, *, sources=(), native_markers=()):
+def snapshots(cur, tenant, conversations, *, sources=(), native_markers=(), actor=None):
     groups = sorted({chat for chat in conversations if group_jid(chat)})
     if not groups or not ready(cur):
         return {}
@@ -87,15 +87,18 @@ def snapshots(cur, tenant, conversations, *, sources=(), native_markers=()):
           JOIN saas_tenant_members m ON m.tenant_id=p.tenant_id AND m.telegram_id=p.actor_id
           WHERE p.tenant_id=%s::uuid AND p.episode_id=latest.id AND p.left_at IS NULL
         ) END AS participants,
+        EXISTS(SELECT 1 FROM saas_dialog_group_participants p
+          WHERE p.tenant_id=latest.tenant_id AND p.episode_id=latest.id
+            AND p.actor_id=%s AND p.left_at IS NOT NULL) AS actor_left,
         EXISTS(SELECT 1 FROM saas_dialog_workflows w
           WHERE w.tenant_id=%s::uuid AND w.conversation_id=requested.chat
             AND w.state='accepted' AND w.id IS DISTINCT FROM latest.id) AS legacy_active
       FROM unnest(%s::text[]) AS requested(chat)
       LEFT JOIN LATERAL (
-        SELECT id,operator_id,group_leader_channel_id,closed_at FROM saas_dialog_episodes
+        SELECT tenant_id,id,operator_id,group_leader_channel_id,closed_at FROM saas_dialog_episodes
         WHERE tenant_id=%s::uuid AND conversation_id=requested.chat AND group_leader_channel_id IS NOT NULL
         ORDER BY (closed_at IS NULL) DESC,accepted_at DESC,id DESC LIMIT 1
-      ) latest ON TRUE""",(tenant, list(sources), tenant, list(native_markers), tenant, tenant, groups, tenant))
+      ) latest ON TRUE""",(tenant, list(sources), tenant, list(native_markers), tenant, actor, tenant, groups, tenant))
     result={}
     for row in cur.fetchall():
         if row['id'] or row['configured']:
@@ -147,6 +150,12 @@ def participant(group, actor, channel=None):
 def accepted_route(group, workflow):
     return bool(active(group) and workflow and workflow['state']=='accepted'
                 and str(workflow['id'])==group['id'])
+
+
+def personal_active_route(group, workflow, actor, channel):
+    return accepted_route(group,workflow) and bool(
+        participant(group,actor,channel) or (group['actor_left'] and not participant(group,actor))
+    )
 
 
 def queue_has_inbound(group, workflow, has_inbound):
@@ -334,7 +343,7 @@ def check_binding(member, route):
     binding = route.get('native') if route else None
     if not binding or (binding['scope']['account'],binding['scope']['generation'],binding['gateway_id']) != (
             member['account_jid'],member['generation'],member['gateway_id']):
-        raise TenantLinearError('Подключение номера WhatsApp изменилось. Выйдите и подключитесь заново.',409)
+        raise TenantLinearError('Подключение номера WhatsApp изменилось. Завершите своё участие и вернитесь в диалог.',409)
 
 
 def send_context(cur, tenant, actor, policy, route):
@@ -395,21 +404,22 @@ def decorate(dialog, actor, group, workflow, *, source, admission, can_update, o
         return
     channel = dialog['channel_id']
     own = participant(group,actor,channel)
+    joined = participant(group,actor)
     leader = bool(own and actor==group['operator_id'] and channel==group['leader_source'])
     others = [{'employee_id':str(p['actor_id']),'name':p['name'] or ''}
               for p in group['participants'] if int(p['actor_id']) != actor]
     alone = len(group['participants']) == 1
-    left = bool(workflow and str(workflow['id'])==group['id'] and workflow['state']=='closed'
-                and workflow['operator_id']==actor)
+    # The same physical workflow can remain open for a colleague on this number.
+    left = group['actor_left'] and not joined
     state.update(can_accept=False,can_start=False,can_takeover=False,can_transfer=False,
                  can_close=bool(leader and alone and can_update),can_dismiss=bool(leader and state['can_dismiss']))
     if left:
-        state['can_submit_case'] = False
+        state.update(state='closed',operator_id=actor,can_dismiss=False,can_submit_case=False,no_reply_needed=False)
     if own:
         state['operator_id'] = actor
     state['group_work'] = {
         'id':group['id'], 'role':'leader' if leader else 'participant' if own else None,
-        'can_join':bool(admission and can_update and online and ready_source and not participant(group,actor)
+        'can_join':bool(admission and can_update and online and ready_source and not joined
                         and (state['state'] in {'waiting','closed','dismissed'} or accepted_route(group,workflow))
                         and join_source_matches(group,channel,source['account_jid'])),
         'can_leave':bool(own and not alone and can_update),
