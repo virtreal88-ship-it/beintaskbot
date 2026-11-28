@@ -438,6 +438,16 @@
     rows.native.page={...rows.native.page,sources:result.sources};
     return window.tenantTaskBridge?.openCreate({deal,onClose});
   }
-  window.tenantTaskFlow={createForKommoDeal,createForNativeDeal,openCreateForActiveSource,start,ready:allowed,editorReady:()=>!editorPaused,beginEditor,proveEditor,openFromLink,suspendForCompletion,restoreAfterCompletion,operationMessage,refresh,refreshSource,open,edit,read,api,capture,current,identity,sourceActions,labels:text,proveAccess,pending,savePending,clearPending,saveNative,checkRequest,validCommand,commandNotice,confirmed,resumeCard:route};
+  async function createFromDialog(isCurrent){
+    const bridge=window.tenantTaskBridge,scope=capture();
+    if(!allowed()||!isCurrent()||!bridge?.canCreate())return false;
+    const result=await read('native',{},scope);
+    const actions=result.sources?.find(item=>item.source==='native');
+    if(!current(scope)||!isCurrent()||!bridge.canCreate()||result.source!=='native'
+      ||actions?.view!==true||actions?.create!==true)return false;
+    rows.native.page={...rows.native.page,sources:result.sources};
+    return bridge.openCreate();
+  }
+  window.tenantTaskFlow={createFromDialog,createForKommoDeal,createForNativeDeal,openCreateForActiveSource,start,ready:allowed,editorReady:()=>!editorPaused,beginEditor,proveEditor,openFromLink,suspendForCompletion,restoreAfterCompletion,operationMessage,refresh,refreshSource,open,edit,read,api,capture,current,identity,sourceActions,labels:text,proveAccess,pending,savePending,clearPending,saveNative,checkRequest,validCommand,commandNotice,confirmed,resumeCard:route};
   if(window.tenantProfileSnapshot)apply(window.tenantProfileSnapshot);else render();
 })();

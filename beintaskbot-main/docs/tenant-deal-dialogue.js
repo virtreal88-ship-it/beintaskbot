@@ -2,9 +2,9 @@
 (() => {
   function mount({panel,chat,modal,source,id,member,api,current,resumeChat}){
     const c=({
-      ru:{loading:'Загружаем диалог…',empty:'К сделке не привязан доступный диалог.',error:'Не удалось загрузить диалог.',retry:'Повторить',choose:'Выберите диалог',back:'К выбору диалога',direct:'Напрямую',contact:'По контакту',company:'По компании',relationshipError:'Часть связей CRM временно недоступна.',responsible:'Ответственный'},
-      az:{loading:'Dialoq yüklənir…',empty:'Sövdələşməyə əlçatan dialoq bağlanmayıb.',error:'Dialoqu yükləmək mümkün olmadı.',retry:'Təkrar et',choose:'Dialoq seçin',back:'Dialoq seçiminə qayıt',direct:'Birbaşa',contact:'Əlaqəyə görə',company:'Şirkətə görə',relationshipError:'CRM əlaqələrinin bir qismi müvəqqəti əlçatan deyil.',responsible:'Məsul şəxs'},
-      en:{loading:'Loading conversation…',empty:'There is no accessible conversation linked to this deal.',error:'Could not load conversation.',retry:'Retry',choose:'Choose a conversation',back:'Choose another conversation',direct:'Direct',contact:'By contact',company:'By company',relationshipError:'Some CRM relationships are temporarily unavailable.',responsible:'Responsible'}
+      ru:{title:'Диалоги',loading:'Загружаем диалог…',empty:'К сделке не привязан доступный диалог.',error:'Не удалось загрузить диалог.',retry:'Повторить',choose:'Выберите диалог',back:'К выбору диалога',direct:'Напрямую',contact:'По контакту',company:'По компании',relationshipError:'Часть связей CRM временно недоступна.',responsible:'Ответственный'},
+      az:{title:'Dialoqlar',loading:'Dialoq yüklənir…',empty:'Sövdələşməyə əlçatan dialoq bağlanmayıb.',error:'Dialoqu yükləmək mümkün olmadı.',retry:'Təkrar et',choose:'Dialoq seçin',back:'Dialoq seçiminə qayıt',direct:'Birbaşa',contact:'Əlaqəyə görə',company:'Şirkətə görə',relationshipError:'CRM əlaqələrinin bir qismi müvəqqəti əlçatan deyil.',responsible:'Məsul şəxs'},
+      en:{title:'Conversations',loading:'Loading conversation…',empty:'There is no accessible conversation linked to this deal.',error:'Could not load conversation.',retry:'Retry',choose:'Choose a conversation',back:'Choose another conversation',direct:'Direct',contact:'By contact',company:'By company',relationshipError:'Some CRM relationships are temporarily unavailable.',responsible:'Responsible'}
     })[window.tenantI18n?.language||'az'];
     const linkedCopy=({
       ru:{full:'Открыть полную историю чата',scoped:'К переписке по сделке',earlier:'Более ранние сообщения',empty:'В сделке пока нет сообщений этого чата.'},
@@ -31,23 +31,94 @@
         error:'Could not save the source. Refresh the deal.'}
     })[window.tenantI18n?.language||'az'];
     const tools=document.createElement('div'),body=document.createElement('div'),sourceControl=document.createElement('div');
+    const layout=document.createElement('div'),sidebar=document.createElement('div'),
+      heading=document.createElement('h3'),choices=document.createElement('div'),main=document.createElement('div'),
+      linkedHeader=document.createElement('header');
+    layout.className='deal-linked-dialog-layout';
+    sidebar.className='deal-linked-dialog-sidebar';
+    sidebar.setAttribute('role','complementary');
+    sidebar.setAttribute('aria-label',c.title);
+    sidebar.hidden=true;
+    heading.textContent=c.title;
+    choices.className='deal-linked-dialog-choices';
+    sidebar.append(heading,choices);
+    main.className='deal-linked-dialog-main';
+    linkedHeader.className='deal-linked-chat-header';
+    linkedHeader.hidden=true;
     sourceControl.className='deal-whatsapp-source';
     sourceControl.hidden=true;
     tools.className='deal-linked-dialog-tools';
     body.className='deal-linked-dialog-body';
-    panel.append(sourceControl,tools,body);
+    const back=button(c.title,()=>{
+      const previous=selection;
+      choose();
+      if(previous)routeButtons.get(routeKey(previous))?.focus();
+    });
+    back.className='deal-linked-dialog-back outline';
+    back.setAttribute('aria-label',c.back);
+    back.hidden=true;
+    main.append(back,linkedHeader,tools,body);
+    layout.append(sidebar,main);
+    panel.append(sourceControl,layout);
     const slot=document.createComment('deal chat position');
     let active=false,disposed=false,resumeNeeded=false,request,conversation,routes,selection,historyRequest;
     let relationshipError=false;
     let phoneRequest,autoLinkRequest,sourceRequest,autoSettings,canFindWhatsApp=false;
     const snapshots=new Map();
+    const routeButtons=new Map();
+    const routeKey=route=>JSON.stringify([route.provider,String(route.lead_id),route.channel_id,route.conversation_id,route.deal_link_id||'']);
     const relationLabel=route=>route.relation==='company'?c.company:route.relation==='contact'?c.contact:route.relation==='direct'?c.direct:'';
     const visible=()=>active&&!disposed&&current()&&panel.isConnected&&!panel.hidden;
-    const button=(label,callback)=>{
+    function button(label,callback){
       const node=document.createElement('button');
       node.type='button';node.className='outline';node.textContent=label;node.onclick=callback;
       return node;
-    };
+    }
+    const routeName=route=>route.customer_name||route.channel_name||(route.provider==='connect'?'WhatsApp':c.title);
+    const routeMeta=route=>[route.provider==='connect'?'WhatsApp':'',route.channel_name,route.customer_phone]
+      .filter((part,index,all)=>part&&all.indexOf(part)===index).join(' · ');
+    function routeIdentity(route){
+      const name=routeName(route), avatar=document.createElement('span'), content=document.createElement('span'),
+        title=document.createElement('strong'),meta=document.createElement('small');
+      avatar.className='deal-dialogue-avatar';
+      avatar.setAttribute('aria-hidden','true');
+      avatar.textContent=Array.from(name.trim())[0]?.toLocaleUpperCase()||'?';
+      content.className='deal-dialogue-identity';
+      title.textContent=name;
+      content.append(title);
+      const details=routeMeta(route);
+      if(details&&details!==name){meta.textContent=details;content.append(meta);}
+      return {avatar,content};
+    }
+    function updateSelection(route){
+      selection=route;
+      const selected=route?routeKey(route):null;
+      panel.dataset.dialogSelected=String(Boolean(route));
+      back.hidden=!route||!routeButtons.size;
+      for(const [key,choice] of routeButtons)choice.setAttribute('aria-pressed',String(key===selected));
+    }
+    function renderChoices(){
+      routeButtons.clear();
+      choices.replaceChildren();
+      sidebar.hidden=!routes?.length;
+      for(const route of routes||[]){
+        const key=routeKey(route);
+        const item=button('',()=>{if(!selection||routeKey(selection)!==key)void show(route);});
+        item.className='deal-dialogue-choice';
+        const {avatar,content}=routeIdentity(route);
+        const detail=[route.assignee_name?c.responsible+': '+route.assignee_name:'',relationLabel(route)].filter(Boolean);
+        if(detail.length){
+          const subtitle=document.createElement('small');
+          subtitle.textContent=detail.join(' · ');
+          content.append(subtitle);
+        }
+        item.append(avatar,content);
+        routeButtons.set(key,item);
+        choices.append(item);
+      }
+      panel.dataset.hasDialogues=String(!sidebar.hidden);
+      updateSelection(selection);
+    }
     function relationshipNotice(){
       if(!relationshipError)return null;
       const note=document.createElement('span');note.setAttribute('role','status');note.textContent=c.relationshipError;return note;
@@ -74,10 +145,12 @@
       autoLinkRequest=null;
       if(conversation){
         const snapshot=conversation.release();
-        if(keep&&snapshot&&selection)snapshots.set(selection,snapshot);
+        if(keep&&snapshot&&selection)snapshots.set(routeKey(selection),snapshot);
         conversation=null;
       }
       if(slot.parentNode)slot.replaceWith(chat);
+      linkedHeader.hidden=true;
+      linkedHeader.replaceChildren();
       body.replaceChildren();
     }
     async function findWhatsApp(route,messageId){
@@ -91,8 +164,9 @@
       status.textContent=whatsappCopy.loading;
       const dismiss=button(whatsappCopy.close,()=>{
         controller.abort();
+        phoneRequest=null;
         tools.replaceChildren();
-        if(routes.length>1)tools.append(button(c.back,choose));
+        appendResponsible(route);const notice=relationshipNotice();if(notice)tools.append(notice);
       });
       tools.replaceChildren(status,dismiss);
       const query=new URLSearchParams({deal_id:id,message_id:messageId,
@@ -119,7 +193,7 @@
               if(!currentPhone())return;
               if(!result.result?.link_id)throw Error(whatsappCopy.error);
               stopConversation();
-              selection=null;
+              updateSelection(null);
               routes=null;
               void resolve(result.result.link_id);
             }catch(error){
@@ -161,7 +235,7 @@
           phoneRequest.abort();
           phoneRequest=null;
           tools.replaceChildren();
-          if(routes.length>1)tools.append(button(c.back,choose));
+          appendResponsible(selection);const notice=relationshipNotice();if(notice)tools.append(notice);
         }
         autoLinkRequest?.abort();
         autoLinkRequest=null;
@@ -217,10 +291,9 @@
         const linked=next.find(item=>item.deal_link_id===linkId);
         if(!linked)return;
         routes=next;
+        renderChoices();
         autoSettings=refreshed.result?.auto_whatsapp||(autoSettings&&{...autoSettings,locked:true});
         renderSource();
-        const label=['WhatsApp',linked.channel_name==='WhatsApp'?'':linked.channel_name,linked.customer_phone,linked.assignee_name?c.responsible+': '+linked.assignee_name:''];
-        tools.append(button([...label.filter(Boolean),relationLabel(linked)].filter(Boolean).join(' · '),()=>show(linked)));
         return true;
       }catch{
         // A failed or ambiguous automatic attempt leaves the chat and manual action available.
@@ -230,14 +303,9 @@
     }
     function choose(){
       stopConversation();
-      selection=null;
+      updateSelection(null);
       message(c.choose);
-      for(const route of routes){
-        const label=route.deal_link_id
-          ? ['WhatsApp',route.channel_name==='WhatsApp'?'':route.channel_name,route.customer_phone,route.assignee_name?c.responsible+': '+route.assignee_name:'',relationLabel(route)]
-          : [route.customer_name,route.channel_name,route.customer_phone,route.assignee_name?c.responsible+': '+route.assignee_name:'',relationLabel(route)];
-        tools.append(button(label.filter(Boolean).join(' · '),()=>show(route)));
-      }
+      tools.firstElementChild.dataset.chooseDialogue='';
     }
     async function showLinked(route){
       const controller=new AbortController();
@@ -246,6 +314,9 @@
       const transcript=document.createElement('div');
       transcript.className='operator-chat-history deal-linked-transcript';
       transcript.setAttribute('aria-label','WhatsApp');
+      const {avatar,content}=routeIdentity(route);
+      linkedHeader.replaceChildren(avatar,content);
+      linkedHeader.hidden=false;
       const messages=[];
       let cursor=null,loading=false;
       async function load(before=null){
@@ -269,16 +340,16 @@
           document.dispatchEvent(new CustomEvent('tenant-chat-attachments-ready'));
           transcript.scrollTop=before?top+transcript.scrollHeight-height:transcript.scrollHeight;
           tools.replaceChildren();
-          if(routes.length>1)tools.append(button(c.back,choose));
           appendResponsible(route);const notice=relationshipNotice();if(notice)tools.append(notice);
           tools.append(button(linkedCopy.full,()=>show(route,true)));
           if(cursor)tools.append(button(linkedCopy.earlier,()=>load(cursor)));
         }catch(error){
           if(!currentHistory())return;
           if([401,403,404,409].includes(error.status)){
-            body.replaceChildren();
-            selection=null;
+            stopConversation(false);
+            updateSelection(null);
             routes=null;
+            renderChoices();
             message(c.empty,resolve);
           }else message(c.error,()=>load(before));
         }finally{loading=false;}
@@ -289,23 +360,23 @@
     async function show(route,full=false){
       if(!visible())return;
       stopConversation();
-      selection=route;
+      updateSelection(route);
       if(route.deal_link_id&&!full){void showLinked(route);return;}
       tools.replaceChildren();
-      if(routes.length>1)tools.append(button(c.back,choose));
       appendResponsible(route);const notice=relationshipNotice();if(notice)tools.append(notice);
       if(route.deal_link_id)tools.append(button(linkedCopy.scoped,()=>show(route)));
       chat.replaceWith(slot);
       resumeNeeded=true;
-      const cached=snapshots.get(route);
+      const cached=snapshots.get(routeKey(route));
       conversation=window.tenantOperator?.mountConversation(body,cached?.dialog||route,{
         snapshot:cached,
         onPhoneLookup:canFindWhatsApp&&route.provider==='kommo'?messageId=>findWhatsApp(route,messageId):null,
         onAccessLost:error=>{
-          snapshots.delete(route);
+          snapshots.delete(routeKey(route));
           stopConversation(false);
           routes=null;
-          selection=null;
+          updateSelection(null);
+          renderChoices();
           if(visible())message(error.status===409?c.error:c.empty,resolve);
         }
       });
@@ -325,6 +396,8 @@
       const controller=new AbortController();
       request=controller;
       relationshipError=false;
+      routes=null;
+      renderChoices();
       message(c.loading);
       const query=new URLSearchParams({source,deal_id:id,expected_tenant_id:member.tenant_id,expected_user_id:member.telegram_id});
       const timeout=setTimeout(()=>{
@@ -337,6 +410,7 @@
         const response=await api('/api/platform/ai/dialogs/for-deal?'+query,{signal:controller.signal});
         if(!visible()||controller.signal.aborted)return;
         routes=response.result?.dialogs||[];
+        renderChoices();
         relationshipError=!!Object.keys(response.result?.source_errors||{}).length;
         canFindWhatsApp=response.result?.can_find_whatsapp===true;
         autoSettings=response.result?.auto_whatsapp;
@@ -359,7 +433,7 @@
     function hide(){
       active=false;
       if(sourceRequest){
-        sourceRequest.abort();sourceRequest=null;routes=null;selection=null;
+        sourceRequest.abort();sourceRequest=null;routes=null;updateSelection(null);renderChoices();
       }
       request?.abort();
       request=null;

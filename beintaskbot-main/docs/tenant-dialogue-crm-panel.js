@@ -3,21 +3,21 @@
   'use strict';
   const copy={
     ru:{company:'Компания',crm:'CRM',deals:'Сделки',tasks:'Задачи',contacts:'Контакты',dialogs:'Диалоги компании',
-      loading:'Загружаем связанные записи…',retry:'Повторить',error:'Не удалось загрузить связанные записи.',empty:'Записей нет.',
+      loading:'Загружаем связанные записи…',retry:'Повторить',error:'Не удалось загрузить связанные записи.',empty:'Записей нет.',actionError:'Не удалось открыть форму. Проверьте доступ и повторите.',
       link:'Привязка',phone:'Контакт клиента',phoneHint:'Введите полный номер с кодом страны.',find:'Найти контакт',
       create:'Создать контакт и привязать',name:'Имя контакта',choose:'Выбрать контакт',companyChoice:'Связать контакт с компанией',companySelected:'Компания выбрана для контакта.',noBinding:'Привяжите контакт или компанию, чтобы увидеть связанные записи.',
       direct:'Связано напрямую',contact:'По контакту',companyRelation:'По компании',companyConflict:'Номер связан с несколькими компаниями. Выберите существующий контакт для проверки связи.',
       contactConflict:'По номеру найдено несколько контактов. Выберите правильный контакт.',source:'Источник',stage:'Этап',owner:'Ответственный',status:'Статус',due:'Срок',channel:'Канал',
       saveError:'Не удалось сохранить привязку. Проверьте права и связь компании.',saved:'Контакт привязан.',denied:'Источник не ответил или доступ ограничен.'},
     az:{company:'Şirkət',crm:'CRM',deals:'Sövdələşmələr',tasks:'Tapşırıqlar',contacts:'Əlaqələr',dialogs:'Şirkət dialoqları',
-      loading:'Əlaqəli qeydlər yüklənir…',retry:'Yenidən yoxla',error:'Əlaqəli qeydləri yükləmək olmadı.',empty:'Qeyd yoxdur.',
+      loading:'Əlaqəli qeydlər yüklənir…',retry:'Yenidən yoxla',error:'Əlaqəli qeydləri yükləmək olmadı.',empty:'Qeyd yoxdur.',actionError:'Formanı açmaq olmadı. Girişi yoxlayıb yenidən cəhd edin.',
       link:'Bağlantı',phone:'Müştərinin əlaqəsi',phoneHint:'Ölkə kodu ilə tam nömrəni daxil edin.',find:'Əlaqə axtar',
       create:'Əlaqə yarat və bağla',name:'Əlaqənin adı',choose:'Əlaqəni seç',companyChoice:'Əlaqəni şirkətlə bağla',companySelected:'Şirkət əlaqə üçün seçildi.',noBinding:'Əlaqəli qeydləri görmək üçün əlaqəni və ya şirkəti bağlayın.',
       direct:'Birbaşa bağlıdır',contact:'Əlaqəyə görə',companyRelation:'Şirkətə görə',companyConflict:'Nömrə bir neçə şirkətlə bağlıdır. Əlaqəni yoxlamaq üçün mövcud şəxsi seçin.',
       contactConflict:'Nömrə üzrə bir neçə əlaqə tapıldı. Doğru əlaqəni seçin.',source:'Mənbə',stage:'Mərhələ',owner:'Məsul şəxs',status:'Status',due:'Son tarix',channel:'Kanal',
       saveError:'Bağlantını saxlamaq olmadı. İcazələri və şirkət əlaqəsini yoxlayın.',saved:'Əlaqə bağlandı.',denied:'Mənbə cavab vermədi və ya giriş məhduddur.'},
     en:{company:'Company',crm:'CRM',deals:'Deals',tasks:'Tasks',contacts:'Contacts',dialogs:'Company conversations',
-      loading:'Loading related records…',retry:'Retry',error:'Could not load related records.',empty:'No records found.',
+      loading:'Loading related records…',retry:'Retry',error:'Could not load related records.',empty:'No records found.',actionError:'Could not open the form. Check access and try again.',
       link:'Relationship',phone:'Customer contact',phoneHint:'Enter the full number with country code.',find:'Find contact',
       create:'Create and link contact',name:'Contact name',choose:'Choose contact',companyChoice:'Link contact to company',companySelected:'Company selected for this contact.',noBinding:'Link a contact or company to see related records.',
       direct:'Directly linked',contact:'By contact',companyRelation:'By company',companyConflict:'This number maps to multiple companies. Choose an existing contact to review the link.',
@@ -108,51 +108,81 @@
     if(empty&&!(records||[]).length)section.append(node('p',text('empty')));
     return section;
   }
+  function syncActions(s){
+    for(const {control,action} of s.actions)control.hidden=!action.allowed();
+    s.toolbar.hidden=s.actions.every(({control})=>control.hidden);
+  }
   function render(s){
     if(!current(s))return;
-    const data=s.data||{};s.host.replaceChildren();
+    const data=s.data||{},results=s.results;results.replaceChildren();
     if(data.source_errors&&Object.keys(data.source_errors).length){
       const errors=node('div');errors.className='operator-dialog-crm-errors';errors.setAttribute('role','status');
-      for(const [source,message] of Object.entries(data.source_errors))errors.append(node('p',source+': '+message));s.host.append(errors);
+      for(const [source,message] of Object.entries(data.source_errors))errors.append(node('p',source+': '+message));results.append(errors);
     }
-    if(data.company_conflict)s.host.append(node('p',text('companyConflict')));
-    s.host.append(contactSection(s,data));
-    s.host.append(listSection(text('deals'),data.deals,(deal)=>{
+    if(data.company_conflict)results.append(node('p',text('companyConflict')));
+    results.append(contactSection(s,data));
+    results.append(listSection(text('deals'),data.deals,(deal)=>{
       const item=button('',()=>openDeal(s,deal));item.className='operator-dialog-crm-card operator-dialog-crm-open';
       const title=node('strong',deal.title||'—');item.append(title);
       item.append(node('small',[(deal.stage||deal.stage_name)?text('stage')+': '+(deal.stage||deal.stage_name):'',deal.responsible_name||deal.responsible?text('owner')+': '+(deal.responsible_name||deal.responsible):'',deal.source||'Beintaskbot',text(deal.relation==='company'?'companyRelation':'contact')].filter(Boolean).join(' · ')));
       return item;
     }));
-    s.host.append(listSection(text('tasks'),data.tasks,(task)=>{
+    results.append(listSection(text('tasks'),data.tasks,(task)=>{
       const item=button('',()=>openTask(s,task));item.className='operator-dialog-crm-card operator-dialog-crm-open';item.append(node('strong',task.title||task.text||'—'));
       const due=task.due_at?new Date(task.due_at).toLocaleString():'';
       item.append(node('small',[text('status')+': '+(task.status||''),due?text('due')+': '+due:'',task.responsible_name?text('owner')+': '+task.responsible_name:'',task.source||'Beintaskbot'].filter(Boolean).join(' · ')));
       return item;
     }));
-    if(data.dialogs?.length)s.host.append(listSection(text('dialogs'),data.dialogs,(dialog)=>{
+    if(data.dialogs?.length)results.append(listSection(text('dialogs'),data.dialogs,(dialog)=>{
       const item=button('',()=>openConversation(s,dialog));item.className='operator-dialog-crm-card operator-dialog-crm-open';
       item.append(node('strong',dialog.customer_name||dialog.conversation_id));
       const relation=dialog.relation==='contact'?text('contact'):dialog.relation==='direct'?text('direct'):text('companyRelation');
       item.append(node('small',[text('channel')+': '+(dialog.channel_name||dialog.provider),dialog.customer_phone||'',dialog.assignee_name?text('owner')+': '+dialog.assignee_name:'',relation].filter(Boolean).join(' · ')));return item;
     },false));
     if(!data.contacts?.length&&!data.deals?.length&&!data.tasks?.length&&!data.dialogs?.length&&!data.phone&&!data.company?.id)
-      s.host.append(node('p',text('noBinding')));
+      results.append(node('p',text('noBinding')));
   }
   async function load(s,retry=false){
     if(!current(s)||s.loading)return;
     if(s.loaded&&!retry){render(s);return;}
-    s.loading=true;s.host.replaceChildren(node('p',text('loading')));
+    s.loading=true;s.results.replaceChildren(node('p',text('loading')));
     const query=new URLSearchParams({...routeFields(s.route),expected_tenant_id:String(s.member.tenant_id),expected_user_id:String(s.member.telegram_id)});
     try{s.data=await s.api('dialogs/crm-relations?'+query);if(!current(s))return;s.loaded=true;render(s);}
-    catch{if(!current(s))return;s.host.replaceChildren();const line=node('p',text('error'));line.setAttribute('role','status');s.host.append(line,button(text('retry'),()=>{s.loaded=false;void load(s,true);}));}
+    catch{if(!current(s))return;const line=node('p',text('error'));line.setAttribute('role','status');s.results.replaceChildren(line,button(text('retry'),()=>{s.loaded=false;void load(s,true);}));}
     finally{if(current(s))s.loading=false;}
   }
-  function mount({host,route,member,api,isCurrent,onOpenConversation}){
+  function mount({host,route,member,api,isCurrent,onOpenConversation,actions=[],actionCurrent=isCurrent}){
     clear();if(!host?.isConnected||!route||!member||!isCurrent())return;
-    const s={host,route,member,api,isCurrent,onOpenConversation,disposed:false,data:null,loaded:false,loading:false};active=s;
+    const toolbar=node('div'),results=node('div'),status=node('p');
+    toolbar.className='operator-dialog-crm-actions';
+    results.className='operator-dialog-crm-results';
+    status.setAttribute('role','status');
+    const s={host,toolbar,results,route,member,api,isCurrent,onOpenConversation,actions:[],
+      disposed:false,data:null,loaded:false,loading:false};active=s;
+    for(const action of actions){
+      const canOpen=()=>current(s)&&actionCurrent()&&action.allowed();
+      let opening=false;
+      const control=button(action.label(),async()=>{
+        if(opening||!canOpen())return;
+        status.textContent='';
+        opening=true;
+        control.setAttribute('aria-busy','true');
+        try{if(await action.open(canOpen)===false&&canOpen())status.textContent=text('actionError');}
+        catch{if(canOpen())status.textContent=text('actionError');}
+        finally{opening=false;control.removeAttribute('aria-busy');}
+      });
+      control.id=action.id;
+      control.className='outline';
+      s.actions.push({control,action});
+      toolbar.append(control);
+    }
+    toolbar.append(status);
+    syncActions(s);
+    host.replaceChildren(toolbar,results);
     return {load:()=>load(s),dispose:()=>{s.disposed=true;if(active===s)active=null;}};
   }
   function clear(){if(active)active.disposed=true;active=null;}
+  document.addEventListener('tenant-profile',()=>{if(active&&current(active))syncActions(active);});
   function companyChanged(binding){
     const s=active;if(!s||!current(s)||!s.loaded||!s.data?.contact_binding)return;
     // Saving the company link is explicit and conditional; an existing contact
@@ -170,7 +200,12 @@
     .operator-dialog-panel-tabs{display:flex;gap:4px;border-bottom:1px solid var(--line);margin:-2px 0 4px;position:sticky;top:-12px;background:var(--card);z-index:1}
     .operator-dialog-panel-tabs button{flex:1;border:0;border-radius:0;background:transparent;min-height:38px}
     .operator-dialog-panel-tabs button[aria-selected=true]{color:var(--brand);box-shadow:inset 0 -2px var(--brand)}
-    .operator-dialog-crm{display:grid;gap:12px;min-width:0}
+    .operator-dialog-crm,.operator-dialog-crm-results{display:grid;gap:12px;min-width:0}
+    .operator-dialog-crm-actions:not([hidden]){display:flex;flex-wrap:wrap;gap:6px}
+    .operator-dialog-crm-actions button{min-height:36px;max-width:100%;white-space:normal}
+    .operator-dialog-crm-actions [role=status]{flex-basis:100%;margin:0}
+    .operator-dialog-crm-actions [role=status]:empty{display:none}
+    body:has(#operatorCompanyPanel[open]) #nativeTaskModal{z-index:150}
     .operator-dialog-crm h3{margin:4px 0;font-size:14px}
     .operator-dialog-crm section{display:grid;gap:7px}
     .operator-dialog-crm-card{display:grid;gap:4px;box-sizing:border-box;width:100%;min-width:0;text-align:start;padding:9px;border:1px solid var(--line);border-radius:8px;background:var(--card);color:var(--ink);font:inherit;overflow-wrap:anywhere}
