@@ -6,6 +6,7 @@ import asyncio
 from collections.abc import Callable
 
 from aiohttp import web
+from psycopg.errors import LockNotAvailable
 from worker_crm_capacity import session_io, with_capacity_response
 
 import tenant_beinsystems_operator as operator
@@ -260,6 +261,14 @@ def accounts_handler(member: Callable, origin: str, logger):
     return endpoint
 
 
+def _company_set_mode(data):
+    if "company_set" not in data:
+        return {}
+    if data.pop("company_set") is not True:
+        raise operator.OperatorError("Некорректный режим привязки.")
+    return {"company_set": True}
+
+
 def dialog_company_handler(member: Callable, origin: str, logger):
     @with_capacity_response
     async def endpoint(request: web.Request):
@@ -269,12 +278,17 @@ def dialog_company_handler(member: Callable, origin: str, logger):
                                      status=404, headers={"Cache-Control": "no-store"})
         try:
             from tenant_dialog_company_binding import binding as exact_binding
+            from tenant_dialog_company_set import endpoint as company_set_endpoint
             legacy = {"channel_id", "conversation_id"}
             exact = legacy | {"provider", "lead_id"}
             if request.method == "GET":
                 query = dict(request.query)
                 _context(query, profile)
                 fields = set(query) - {"expected_tenant_id", "expected_user_id"}
+                if fields == exact | {"company_set"} and query["company_set"] == "1":
+                    result = await asyncio.to_thread(company_set_endpoint, profile,
+                        **{key: query[key] for key in exact})
+                    return _json_response(result)
                 if fields == exact:
                     found = await asyncio.to_thread(exact_binding, profile,
                         **{key: query[key] for key in exact})
@@ -285,35 +299,44 @@ def dialog_company_handler(member: Callable, origin: str, logger):
                     raise operator.OperatorError("Поля привязки компании некорректны.")
                 return _json_response({"binding": found})
             data = await _body(request, profile, origin)
-            if set(data) == exact | {"action","expected_company_id"} and data["action"] in ("company_tasks","company_modules","company_history"):
+            mode = _company_set_mode(data)
+            action = data.get("action")
+            company_fields = {
+                "select_company": {"company_id"},
+                "remove_company": {"company_id", "revision"},
+                "search_companies": {"search"},
+                "add_crm_company": {"company_id"},
+            }
+            if mode and isinstance(action, str) and action in company_fields:
+                if set(data) != exact | {"action"} | company_fields[action]:
+                    raise operator.OperatorError("Поля привязки компании некорректны.")
+                return _json_response(await asyncio.to_thread(company_set_endpoint, profile, **data))
+            if set(data) == exact | {"action", "expected_company_id"} and action in (
+                    "company_tasks", "company_modules", "company_history"):
                 from tenant_dialog_company_public_link import lookup_section
-                result=await asyncio.to_thread(lookup_section,profile,section=data["action"],
-                                               **{key:data[key] for key in exact | {"expected_company_id"}})
-                return _json_response({"company_section":result})
-            if set(data) == exact | {"action", "expected_company_id"} and data["action"] == "company_profile":
+                result = await asyncio.to_thread(lookup_section, profile, section=action, **mode,
+                    **{key: data[key] for key in exact | {"expected_company_id"}})
+                return _json_response({"company_section": result})
+            if set(data) == exact | {"action", "expected_company_id"} and action == "company_profile":
                 from tenant_dialog_company_public_link import lookup_profile
-                try:
-                    result = await asyncio.to_thread(lookup_profile, profile,
-                        **{key: data[key] for key in exact | {"expected_company_id"}})
-                except operator.OperatorError:
-                    raise
-                except Exception:
-                    logger.error("Operator dialogue company profile request failed")
-                    raise operator.OperatorError("Данные компании недоступны.", 503) from None
+                result = await asyncio.to_thread(lookup_profile, profile, **mode,
+                    **{key: data[key] for key in exact | {"expected_company_id"}})
                 return _json_response({"company_profile": result})
             fields = set(data) - ({"selection_search"} if "operator_account" in data else set())
-            if fields in (exact | {"operator_search"}, exact | {"operator_account"},
-                          exact | {"operator_account", "expected_company_id"}):
+            choice_fields = (exact | {"operator_account"}, exact | {"operator_account", "expected_company_id"})
+            if fields == exact | {"operator_search"} or fields in choice_fields:
+                if mode and "expected_company_id" in data:
+                    raise operator.OperatorError("Выберите компанию в списке привязок.")
                 from tenant_dialog_company_operator import chooser
                 choice = "operator_account" in data
-                if "selection_search" in data and not isinstance(data["selection_search"],str):
+                if "selection_search" in data and not isinstance(data["selection_search"], str):
                     raise operator.OperatorError("Invalid account search.")
                 term = data["operator_account"] if choice else data["operator_search"]
                 expected = {"expected_company_id": data["expected_company_id"]} if "expected_company_id" in data else {}
-                result = await asyncio.to_thread(chooser,profile,**{key:data[key] for key in exact},
-                    term=term,choice=choice,selection_search=data.get("selection_search"),**expected)
+                result = await asyncio.to_thread(chooser, profile, **{key: data[key] for key in exact},
+                    term=term, choice=choice, selection_search=data.get("selection_search"), **expected, **mode)
                 return _json_response(result)
-            if set(data) == exact | {"company_id", "expected_company_id"} and data["company_id"] is None:
+            if not mode and set(data) == exact | {"company_id", "expected_company_id"} and data["company_id"] is None:
                 found = await asyncio.to_thread(exact_binding, profile, **data)
             else:
                 raise operator.OperatorError("Выберите аккаунт Operator в поиске диалога.")
@@ -321,9 +344,12 @@ def dialog_company_handler(member: Callable, origin: str, logger):
         except operator.OperatorError as error:
             return web.json_response({"success": False, "error": str(error)}, status=error.status,
                                      headers={"Cache-Control": "no-store"})
+        except LockNotAvailable:
+            return web.json_response({"success": False, "error": "Привязки обновляются. Повторите запрос."},
+                                     status=409, headers={"Cache-Control": "no-store"})
         except Exception:
             logger.exception("Operator dialog company binding failed")
-            return web.json_response({"success": False, "error": "Не удалось сохранить компанию диалога."},
+            return web.json_response({"success": False, "error": "Данные компании диалога недоступны."},
                                      status=503, headers={"Cache-Control": "no-store"})
     return endpoint
 
@@ -394,13 +420,16 @@ def dialog_company_action_handler(member, origin, logger):
                 raise operator.OperatorError("Unavailable", 404)
             from tenant_dialog_company_actions import perform
             data = await _body(request, profile, origin)
+            mode = _company_set_mode(data)
             if set(data) != {"provider","lead_id","channel_id","conversation_id","expected_company_id",
                              "expected_binding","kind","request_id","fields"}:
                 raise operator.OperatorError("Invalid fields", 400)
-            state = await asyncio.to_thread(perform, profile, **data)
+            state = await asyncio.to_thread(perform, profile, **data, **mode)
             return _json_response({"state": state})
         except (operator.OperatorError, TenantLinearError) as error:
             return web.json_response({"success":False},status=error.status,headers=headers)
+        except LockNotAvailable:
+            return web.json_response({"success": False}, status=409, headers=headers)
         except Exception:
             logger.error("Operator company action unavailable")
             return web.json_response({"success":False},status=503,headers=headers)
@@ -417,6 +446,7 @@ def dialog_company_public_link_handler(member: Callable, origin: str, logger):
         try:
             from tenant_dialog_company_public_link import copy_link, lookup_link
             data = await _body(request, profile, origin)
+            mode = _company_set_mode(data)
             fields = {"provider", "lead_id", "channel_id", "conversation_id", "expected_company_id"}
             lookup = lookup_link
             if data.get("action") == "copy_customer_link":
@@ -424,10 +454,12 @@ def dialog_company_public_link_handler(member: Callable, origin: str, logger):
                 del data["action"]
             if set(data) != fields:
                 raise operator.OperatorError("Поля публичной ссылки некорректны.")
-            result = await asyncio.to_thread(lookup, profile, **data)
+            result = await asyncio.to_thread(lookup, profile, **data, **mode)
             return _json_response({"public_link": result})
-        except operator.OperatorError as error:
+        except (operator.OperatorError, TenantLinearError) as error:
             return web.json_response({"success": False}, status=error.status, headers=headers)
+        except LockNotAvailable:
+            return web.json_response({"success": False}, status=409, headers=headers)
         except Exception:
             # No exception body, provider response, account, JWT, or public link in logs.
             logger.error("Operator dialogue public link request failed")

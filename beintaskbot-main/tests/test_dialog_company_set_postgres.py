@@ -1,0 +1,403 @@
+"""Company selection on disposable PostgreSQL with simulated Operator transport."""
+import asyncio
+import json
+import logging
+import uuid
+from concurrent.futures import ThreadPoolExecutor
+from threading import Barrier
+
+import psycopg
+import pytest
+from aiohttp import web
+from aiohttp.test_utils import TestClient, TestServer
+from cryptography.fernet import Fernet
+from psycopg.rows import dict_row
+
+import tenant_beinsystems_operator as operator
+import tenant_dialog_company_actions as actions
+import tenant_dialog_company_binding as binding
+import tenant_dialog_company_operator as chooser
+import tenant_dialog_company_public_link as links
+from tenant_beinsystems_operator_api import (dialog_company_action_handler, dialog_company_handler,
+                                          dialog_company_public_link_handler)
+from tenant_dialog_company_set import endpoint, operator_company
+from tenant_dialog_operator_account import row, save
+from test_connect_channel_multiprocess import database
+
+
+PHONE = '12025550123'
+OWNER, EMPLOYEE, VIEWER = 910051, 910052, 910053
+GENERATION = 'synthetic-generation'
+PATH = '/api/platform/operator/dialog-company'
+ORIGIN = 'https://dialog-companies.test'
+
+
+def new_id():
+    return str(uuid.uuid4())
+
+
+def route_key(route):
+    return binding._key(**route)
+
+
+def connect_chat(cur, tenant, peer, *, alias=None, kind='contact'):
+    channel = new_id()
+    cur.execute("""INSERT INTO saas_connect_channels(tenant_id,connect_channel_id,name)
+      VALUES(%s,%s,'Test WhatsApp')""", (tenant, channel))
+    cur.execute("""INSERT INTO saas_connect_conversations
+      (tenant_id,connect_channel_id,conversation_id,contact_name,phone,conversation_kind)
+      VALUES(%s,%s,%s,'Same display name',%s,%s) RETURNING lead_id""",
+                (tenant, channel, peer, PHONE, kind))
+    lead = cur.fetchone()['lead_id']
+    if alias:
+        cur.execute("""INSERT INTO saas_connect_direct_identities
+          (tenant_id,connect_channel_id,identity_key,canonical_conversation_id)
+          VALUES(%s,%s,%s,%s)""", (tenant, channel, alias, peer))
+    cur.execute("""INSERT INTO saas_crm_messages
+      (id,tenant_id,kommo_lead_id,external_id,channel,direction,body)
+      VALUES(%s,%s,%s,%s,%s,'incoming','Retain this history')""",
+                (new_id(), tenant, lead, 'fixture:' + channel, 'connect:' + channel))
+    return dict(provider='connect', lead_id=lead, channel_id=channel, conversation_id=peer)
+
+
+def confirm_phone(cur, tenant, route, phone=PHONE):
+    contact = new_id()
+    cur.execute("""INSERT INTO saas_crm_native_contacts(id,tenant_id,display_name,phone)
+      VALUES(%s,%s,'Confirmed customer',%s)""", (contact, tenant, '+' + phone))
+    cur.execute("""INSERT INTO saas_crm_native_dialog_contacts
+      (tenant_id,provider,lead_id,channel_id,conversation_id,contact_id,customer_phone,created_by)
+      VALUES(%s,%s,%s,%s,%s,%s,%s,%s)""", (tenant, *route_key(route), contact, '+' + phone, OWNER))
+
+
+@pytest.fixture
+def fixture(database, monkeypatch):
+    from tenant_connect_transport import _schema
+    _schema(database)
+    tenant, foreign, instance = new_id(), new_id(), new_id()
+    monkeypatch.setenv('DATABASE_URL', database.dsn)
+    monkeypatch.setenv('BEINSYSTEMS_OPERATOR_TENANT_ID', tenant)
+    monkeypatch.setenv('BEINSYSTEMS_DIALOG_OPERATOR_CHOOSER_ENABLED', 'true')
+    monkeypatch.setenv('TENANT_SCOPED_ACCESS_ENABLED', 'true')
+    cipher = Fernet(Fernet.generate_key())
+    monkeypatch.setattr(operator, '_fernet', lambda: cipher)
+    monkeypatch.setattr(operator, '_ensure_schema', lambda *_: None)
+    monkeypatch.setattr(operator, '_record_operator_read', lambda *_: None)
+
+    def connect():
+        return psycopg.connect(database.dsn, row_factory=dict_row)
+
+    monkeypatch.setattr(binding, '_connect', connect)
+    monkeypatch.setattr(operator, '_connect', connect)
+    with connect() as conn, conn.cursor() as cur:
+        for workspace in (tenant, foreign):
+            cur.execute("""INSERT INTO saas_tenants(id,slug,name,status,owner_telegram_id)
+              VALUES(%s,%s,'Disposable test workspace','active',%s)""", (workspace, workspace, OWNER))
+            cur.execute("""INSERT INTO saas_tenant_members(tenant_id,telegram_id,role,display_name,permissions)
+              VALUES(%s,%s,'owner','Owner','[]'),(%s,%s,'operator','Operator','["dialogs","operator_api"]'),
+                    (%s,%s,'operator','Viewer','["dialogs","operator_data"]')""",
+                        (workspace, OWNER, workspace, EMPLOYEE, workspace, VIEWER))
+            policy = {str(VIEWER): {'access_scopes': {'dialogs': {'view': 'all', 'update': 'none'}}}}
+            cur.execute("""INSERT INTO saas_tenant_workflow_policies(tenant_id,policy_key,value)
+              VALUES(%s,'members',%s::jsonb),(%s,'modules','{"operator_data":true}')""",
+                        (workspace, json.dumps(policy), workspace))
+            secret = cipher.encrypt(json.dumps({'tenant_id': workspace, 'provider': operator.PROVIDER,
+                'connection_instance_id': instance, 'token': 'synthetic-only'}).encode())
+            metadata = {'connection_instance_id': instance, 'generation': GENERATION}
+            cur.execute("""INSERT INTO saas_tenant_integrations(tenant_id,provider,status,metadata,secrets)
+              VALUES(%s,%s,'connected',%s::jsonb,%s)""",
+                        (workspace, operator.PROVIDER, json.dumps(metadata), secret))
+        routes = {
+            'first': connect_chat(cur, tenant, PHONE+'@s.whatsapp.net'),
+            'second': connect_chat(cur, tenant, '12345678001@lid', alias=PHONE+'@c.us'),
+            'new': connect_chat(cur, tenant, PHONE+'@c.us'),
+            'unknown': connect_chat(cur, tenant, PHONE+'@lid'),
+            'other': connect_chat(cur, tenant, '44205550123@s.whatsapp.net'),
+            'group': connect_chat(cur, tenant, '12025550123@g.us', kind='group'),
+            'foreign': connect_chat(cur, foreign, PHONE+'@s.whatsapp.net'),
+        }
+        confirm_phone(cur, tenant, routes['group'])
+        for name, account in {'first': 'Akul', 'second': 'Zooplaza', 'unknown': 'Local',
+                              'other': 'Other', 'group': 'Group', 'foreign': 'Foreign'}.items():
+            save(cur, foreign if name == 'foreign' else tenant, OWNER, route_key(routes[name]),
+                 None, account, GENERATION, instance)
+        routes['kommo'] = dict(provider='kommo', lead_id=991061, channel_id='fixture-kommo', conversation_id='')
+        cur.execute("""INSERT INTO saas_crm_deals(tenant_id,kommo_lead_id,name,phone)
+          VALUES(%s,%s,'Cached deal',%s)""", (tenant, routes['kommo']['lead_id'], PHONE))
+        cur.execute("""INSERT INTO saas_crm_messages
+          (id,tenant_id,kommo_lead_id,external_id,channel,direction,body)
+          VALUES(%s,%s,%s,'test-kommo','fixture-kommo','incoming','Kommo history')""",
+                    (new_id(), tenant, routes['kommo']['lead_id']))
+        save(cur, tenant, OWNER, route_key(routes['kommo']), None, 'Kommo company', GENERATION, instance)
+
+    calls = []
+
+    def request(endpoint_name, data, **credentials):
+        assert credentials['token'] == 'synthetic-only'
+        calls.append((endpoint_name, data))
+        if endpoint_name == 'me':
+            return {'status': 'success', 'data': {'identifier': 'synthetic-owner', 'role': 'owner'}}
+        if endpoint_name == 'accounts':
+            return {'status': 'success', 'data': [{'account': data['search']}]}
+        assert endpoint_name == 'account_info'
+        account = data['account']
+        return {'status': 'success', 'data': {'account': account, 'partner_name': account + ' partner',
+                'balance': {'Akul': 11, 'Zooplaza': 22}[account]}}
+
+    def lookup_link(account, **credentials):
+        assert credentials['token'] == 'synthetic-only'
+        calls.append(('public_link', {'account': account}))
+        return 'https://1000.az/' + {'Akul': 'Akul01', 'Zooplaza': 'Zoo002'}[account]
+
+    def issue_link(account, credentials):
+        assert credentials['token'] == 'synthetic-only'
+        calls.append(('issue_link', {'account': account}))
+        return 'https://1000.az/Zoo002'
+
+    def section(section_name):
+        def lookup(account, **credentials):
+            assert credentials['token'] == 'synthetic-only'
+            calls.append((section_name, {'account': account}))
+            return {'rows': [[account]]}
+        return lookup
+
+    def send(kind, data, credentials):
+        assert credentials['token'] == 'synthetic-only'
+        calls.append((kind, data))
+        return 'done'
+
+    monkeypatch.setattr(operator, '_request_operator', request)
+    monkeypatch.setattr(links, '_lookup_public_link', lookup_link)
+    monkeypatch.setattr(links, '_issue', issue_link)
+    monkeypatch.setattr(links, 'section_reader', section)
+    monkeypatch.setattr(actions, '_send', send)
+    return {'connect': connect, 'tenant': tenant, 'foreign': foreign, 'instance': instance,
+            'routes': routes, 'calls': calls}
+
+
+def actor(f, user=OWNER, tenant=None):
+    return {'tenant_id': tenant or f['tenant'], 'telegram_id': user, 'active': True,
+            'role': 'owner' if user == OWNER else 'operator'}
+
+
+def companies(f, name, user=OWNER, **change):
+    return endpoint(actor(f, user), **f['routes'][name], **change)['company_set']
+
+
+def ids(data):
+    return {company['name']: company['id'] for company in data['companies']}
+
+
+def remove(f, route, name):
+    selected = next(company for company in companies(f, route)['companies'] if company['name'] == name)
+    return companies(f, route, action='remove_company', company_id=selected['id'], revision=selected['revision'])
+
+
+def test_exact_phone_union_is_lazy_and_choice_is_per_employee_and_dialog(fixture, monkeypatch):
+    f = fixture
+    first, second, third = (companies(f, name) for name in ('first', 'second', 'new'))
+    available = ids(first)
+    assert available.keys() == {'Akul', 'Zooplaza'}
+    assert ids(second) == ids(third) == available
+    assert [first['active_company_id'], second['active_company_id'], third['active_company_id']] == [
+        available['Akul'], available['Zooplaza'], None]
+    assert f['calls'] == []
+
+    assert companies(f, 'first', action='select_company', company_id=available['Zooplaza'])[
+        'active_company_id'] == available['Zooplaza']
+    assert companies(f, 'first', EMPLOYEE)['active_company_id'] == available['Akul']
+    companies(f, 'new', EMPLOYEE, action='select_company', company_id=available['Akul'])
+    assert companies(f, 'first')['active_company_id'] == available['Zooplaza']
+    assert companies(f, 'new', EMPLOYEE)['active_company_id'] == available['Akul']
+    assert companies(f, 'new')['active_company_id'] is None
+    viewer = companies(f, 'first', VIEWER)
+    assert ids(viewer) == available and not viewer['can_manage']
+    with pytest.raises(operator.OperatorError) as denied:
+        companies(f, 'first', VIEWER, action='remove_company', company_id=available['Akul'],
+                  revision=first['companies'][0]['revision'])
+    assert denied.value.status == 403
+
+    for name, expected in [('unknown', 'Local'), ('group', 'Group'), ('other', 'Other')]:
+        assert list(ids(companies(f, name))) == [expected]
+    assert set(ids(companies(f, 'kommo'))) == {'Kommo company'}
+    with pytest.raises(operator.OperatorError):
+        endpoint(actor(f), **f['routes']['foreign'])
+    monkeypatch.setenv('BEINSYSTEMS_OPERATOR_TENANT_ID', f['foreign'])
+    foreign = endpoint(actor(f, tenant=f['foreign']), **f['routes']['foreign'])['company_set']
+    assert list(ids(foreign)) == ['Foreign']
+    monkeypatch.setenv('BEINSYSTEMS_OPERATOR_TENANT_ID', f['tenant'])
+
+    chooser.chooser(actor(f), **f['routes']['unknown'], term='Before confirmation', choice=True, company_set=True)
+    chooser.chooser(actor(f), **f['routes']['group'], term='Group only', choice=True, company_set=True)
+    assert set(ids(companies(f, 'unknown'))) == {'Local', 'Before confirmation'}
+    assert set(ids(companies(f, 'group'))) == {'Group', 'Group only'}
+    assert set(ids(companies(f, 'first'))) == {'Akul', 'Zooplaza'}
+    with f['connect']() as conn, conn.cursor() as cur:
+        confirm_phone(cur, f['tenant'], f['routes']['unknown'])
+    newly_proved = companies(f, 'unknown')
+    assert set(ids(newly_proved)) == {'Akul', 'Zooplaza', 'Local', 'Before confirmation'}
+    assert newly_proved['active_company_id'] == ids(newly_proved)['Local']
+    assert set(ids(remove(f, 'group', 'Group only'))) == {'Group'}
+    assert ids(companies(f, 'first')) == ids(newly_proved)
+    with f['connect']() as conn, conn.cursor() as cur:
+        confirm_phone(cur, f['tenant'], f['routes']['kommo'])
+        confirm_phone(cur, f['tenant'], f['routes']['second'], phone='44205550124')
+    # The manually confirmed Kommo route joins. Contradictory evidence keeps
+    # the second WhatsApp route independent until its identity is resolved.
+    assert ids(companies(f, 'first')).keys() == {'Akul', 'Local', 'Before confirmation', 'Kommo company'}
+    assert ids(companies(f, 'kommo')) == ids(companies(f, 'first'))
+    assert ids(companies(f, 'second')).keys() == {'Zooplaza'}
+
+
+def test_concurrent_add_and_remove_preserve_other_actor_changes(fixture):
+    f = fixture
+    barrier = Barrier(2, timeout=10)
+
+    def add(route, account, user):
+        barrier.wait()
+        return chooser.chooser(actor(f, user), **f['routes'][route], term=account,
+                               choice=True, company_set=True)
+
+    with ThreadPoolExecutor(2) as workers:
+        left = workers.submit(add, 'first', 'Company C', OWNER)
+        right = workers.submit(add, 'second', 'Company D', EMPLOYEE)
+        assert left.result(15)['company_set'] and right.result(15)['company_set']
+    before = companies(f, 'first')
+    available = ids(before)
+    assert set(available) == {'Akul', 'Zooplaza', 'Company C', 'Company D'}
+    saved = next(c for c in before['companies'] if c['name'] == 'Akul')
+    with f['connect']() as conn, conn.cursor() as cur:
+        original = row(cur, f['tenant'], route_key(f['routes']['first']))
+        cur.execute("SELECT id,body FROM saas_crm_messages WHERE tenant_id=%s ORDER BY id", (f['tenant'],))
+        history = cur.fetchall()
+        cur.execute("""SELECT id FROM saas_crm_native_companies WHERE tenant_id=%s ORDER BY id""", (f['tenant'],))
+        catalogue = cur.fetchall()
+
+    def detach():
+        barrier.wait()
+        return remove(f, 'first', 'Akul')
+
+    with ThreadPoolExecutor(2) as workers:
+        removing = workers.submit(detach)
+        adding = workers.submit(add, 'second', 'Company E', EMPLOYEE)
+        assert removing.result(15) and adding.result(15)
+    assert ids(companies(f, 'first')) == ids(companies(f, 'second'))
+    assert set(ids(companies(f, 'second'))) == {'Zooplaza', 'Company C', 'Company D', 'Company E'}
+    with f['connect']() as conn, conn.cursor() as cur:
+        route = route_key(f['routes']['first'])
+        assert row(cur, f['tenant'], route) is None
+        cur.execute("SELECT id,body FROM saas_crm_messages WHERE tenant_id=%s ORDER BY id", (f['tenant'],))
+        assert history == cur.fetchall()
+        cur.execute("""SELECT id FROM saas_crm_native_companies WHERE tenant_id=%s AND name<>'Company E'
+          ORDER BY id""", (f['tenant'],))
+        assert catalogue == cur.fetchall()
+        # Simulate a legacy sync restoring a previously confirmed exact row.
+        save(cur, f['tenant'], OWNER, route, None, original['account'], GENERATION, f['instance'])
+        resynced = row(cur, f['tenant'], route)
+    assert 'Akul' not in ids(companies(f, 'first'))
+    assert 'Akul' not in ids(companies(f, 'second'))
+    with pytest.raises(operator.OperatorError) as removed:
+        links._snapshot(actor(f), route, resynced['id'], owner_read=True)
+    assert removed.value.status == 409
+    chooser.chooser(actor(f), **f['routes']['second'], term='Akul', choice=True, company_set=True)
+    with pytest.raises(operator.OperatorError) as stale:
+        companies(f, 'first', action='remove_company', company_id=saved['id'], revision=saved['revision'])
+    assert stale.value.status == 409
+    assert ids(companies(f, 'first'))['Akul'] == saved['id']
+
+
+def test_native_company_path_uses_the_saved_uuid_and_tombstone(fixture, monkeypatch):
+    f = fixture
+    monkeypatch.delenv('BEINSYSTEMS_DIALOG_OPERATOR_CHOOSER_ENABLED')
+    ident = new_id()
+    with f['connect']() as conn, conn.cursor() as cur:
+        cur.execute("""INSERT INTO saas_crm_native_companies(id,tenant_id,name)
+          VALUES(%s,%s,'Native Company')""", (ident, f['tenant']))
+    assert endpoint(actor(f), **f['routes']['first'], action='search_companies', search='native') == {
+        'companies': [{'id': ident, 'name': 'Native Company'}]}
+    companies(f, 'first', action='add_crm_company', company_id=ident)
+    assert companies(f, 'second')['active_company_id'] == ident
+    assert remove(f, 'second', 'Native Company')['companies'] == []
+    with f['connect']() as conn, conn.cursor() as cur:
+        cur.execute("""INSERT INTO saas_beinsystems_operator_dialog_company_bindings
+          (tenant_id,channel_id,conversation_id,company_id,created_by,updated_by)
+          VALUES(%s,%s,%s,%s,%s,%s)""", (f['tenant'], f['routes']['first']['channel_id'],
+                                       f['routes']['first']['conversation_id'], ident, OWNER, OWNER))
+    assert companies(f, 'first')['companies'] == []
+    assert companies(f, 'second')['companies'] == []
+
+
+def test_http_profile_sections_and_writes_stay_with_exact_active_company(fixture):
+    f = fixture
+
+    async def scenario():
+        member = lambda request: actor(f, int(request.headers.get('X-Test-Member', OWNER)))
+        logger = logging.getLogger(__name__)
+        app = web.Application()
+        app.router.add_get(PATH, dialog_company_handler(member, ORIGIN, logger))
+        app.router.add_post(PATH, dialog_company_handler(member, ORIGIN, logger))
+        app.router.add_post(PATH+'/action', dialog_company_action_handler(member, ORIGIN, logger))
+        app.router.add_post(PATH+'/public-link', dialog_company_public_link_handler(member, ORIGIN, logger))
+        async with TestClient(TestServer(app)) as client:
+            route = f['routes']['first']
+
+            async def post(data, *, status=200, path=PATH, user=OWNER, exact=route):
+                headers = {'Origin': ORIGIN, 'X-Test-Member': str(user)}
+                payload = {**exact, 'expected_tenant_id': f['tenant'], 'expected_user_id': str(user),
+                           'company_set': True, **data}
+                response = await client.post(path, json=payload, headers=headers)
+                result = await response.json()
+                assert response.status == status, result
+                return result
+
+            response = await client.get(PATH, params={**route, 'expected_tenant_id': f['tenant'],
+                'expected_user_id': str(OWNER), 'company_set': '1'})
+            assert response.status == 200
+            available = ids((await response.json())['company_set'])
+            akul, zoo = available['Akul'], available['Zooplaza']
+            assert akul == operator_company(f['tenant'], 'Akul', GENERATION, f['instance']).id
+            credit = {'amount': '1.20', 'info': 'Test amount'}
+            task = {'title': 'Test task', 'description': 'Synthetic only', 'project': 'Akul Admin', 'priority': 3}
+            initial = (await post({'action': 'company_profile', 'expected_company_id': akul}))['company_profile']
+            assert initial['balance'] == 11
+            await post({'action': 'select_company', 'company_id': zoo})
+            result = (await post({'action': 'company_profile', 'expected_company_id': zoo}))['company_profile']
+            assert result['balance'] == 22 and result['task_options']['account'] == 'Zooplaza'
+            for key in ('tasks', 'history', 'modules'):
+                data = await post({'action': 'company_'+key, 'expected_company_id': zoo})
+                assert data['company_section'] == {'state': 'available', 'rows': [['Zooplaza']]}
+            assert (await post({'expected_company_id': zoo}, path=PATH+'/public-link'))['public_link'] == {
+                'state': 'available', 'url': 'https://1000.az/Zoo002'}
+            assert (await post({'expected_company_id': zoo, 'action': 'copy_customer_link'},
+                               path=PATH+'/public-link'))['public_link']['url'] == 'https://1000.az/Zoo002'
+            assert ('issue_link', {'account': 'Zooplaza'}) in f['calls']
+
+            async def write(kind, fields, *, company=zoo, token=result['action_binding'], status=200, user=OWNER):
+                return await post({'kind': kind, 'fields': fields, 'expected_company_id': company,
+                    'expected_binding': token, 'request_id': new_id()}, status=status, path=PATH+'/action', user=user)
+
+            await write('credit', credit, company=akul, token=initial['action_binding'], status=409)
+            for kind, fields in [('credit', credit), ('task', task)]:
+                assert (await write(kind, fields))['state'] == 'done'
+            writes = [(name, payload['account']) for name, payload in f['calls'] if name in {'task', 'credit'}]
+            assert writes == [('credit', 'Zooplaza'), ('task', 'Zooplaza')]
+            await post({'action': 'company_profile', 'expected_company_id': akul}, status=409)
+            await post({'action': 'select_company', 'company_id': zoo}, user=EMPLOYEE)
+            employee = (await post({'action': 'company_profile', 'expected_company_id': zoo},
+                                   user=EMPLOYEE))['company_profile']
+            with f['connect']() as conn, conn.cursor() as cur:
+                # Grant read-only Operator details while revoking write capability.
+                cur.execute("""UPDATE saas_tenant_members SET permissions='["dialogs","operator_data"]'
+                  WHERE tenant_id=%s AND telegram_id=%s""", (f['tenant'], EMPLOYEE))
+            await write('task', task, token=employee['action_binding'], status=403, user=EMPLOYEE)
+            after_revoke = (await post({'action': 'company_profile', 'expected_company_id': zoo},
+                                   user=EMPLOYEE))['company_profile']
+            assert after_revoke['actions'] == {'task': False, 'credit': False}
+            assert 'action_binding' not in after_revoke
+            assert (await asyncio.to_thread(remove, f, 'second', 'Zooplaza'))['active_company_id'] == akul
+            await write('credit', credit, status=409)
+            await asyncio.to_thread(chooser.chooser, actor(f), **route, term='Zooplaza',
+                                    choice=True, company_set=True)
+            await post({'action': 'select_company', 'company_id': zoo})
+            await write('credit', credit, status=409)
+            assert [(name, payload['account']) for name, payload in f['calls'] if name in {'task', 'credit'}] == writes
+    asyncio.run(scenario())

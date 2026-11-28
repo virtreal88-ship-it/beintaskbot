@@ -373,6 +373,7 @@ def handlers(context: AuthApiContext) -> dict[str, Callable]:
                 capabilities["operator_widget"] = True
             if dialog_company_feature_for(profile):
                 capabilities["dialog_company_binding"] = True
+                capabilities["dialog_company_set"] = True
             from tenant_deal_operator_company import feature_for as deal_company_feature_for
             if deal_company_feature_for(profile):
                 capabilities["deal_operator_company"] = True

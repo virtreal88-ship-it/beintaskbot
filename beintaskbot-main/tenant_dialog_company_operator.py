@@ -175,7 +175,7 @@ def _ensure_catalogue_company(cur, tenant, actor, account, credentials):
 
 
 def chooser(profile, *, provider, lead_id, channel_id, conversation_id, term, choice=False,
-            expected_company_id=dialogue._UNCHECKED, selection_search=None):
+            expected_company_id=dialogue._UNCHECKED, selection_search=None, company_set=False):
     route=dialogue._key(provider,lead_id,channel_id,conversation_id)
     term=_term(term,exact=choice)
     if selection_search is not None:
@@ -187,30 +187,47 @@ def chooser(profile, *, provider, lead_id, channel_id, conversation_id, term, ch
     try:
         tenant,actor,source,credentials,verified=_read_live(profile,route,term,choice=choice,selection_search=selection_search)
         with dialogue._connect() as conn, conn.cursor() as cur:
+            if company_set:
+                from tenant_dialog_company_set import budget
+                budget(cur)
             if choice:
                 lock_name_writes(cur,tenant,wait=True)
             policy=_fenced_local(cur,profile,route,tenant,actor,source,credentials)
             _assert_fresh(cur,tenant,actor,source,credentials)
             if not choice:
-                return {'accounts':[{'account':account} for account in verified]}
-            current=accounts.row(cur,tenant,route,lock=True)
-            actual=current['id'] if current and current['account'] else None
-            if expected_company_id is dialogue._UNCHECKED:
-                if policy.profile.get('role')!='owner' or (actual and current['account']!=term):
-                    raise operator.OperatorError('Обновите диалог перед выбором компании.',409)
+                rows = [{'account': account} for account in verified]
+                if company_set:
+                    from tenant_dialog_company_set import operator_company
+                    for row in rows:
+                        row['id'] = operator_company(tenant, row['account'], credentials['generation'],
+                                                     credentials['connection_instance_id']).id
+                return {'accounts': rows}
+            if company_set:
+                from tenant_dialog_company_set import add_verified_account, snapshot as set_snapshot
+                changed = add_verified_account(cur, tenant, actor, route, term, credentials)
             else:
-                dialogue.assert_expected_company(actual,expected_company_id)
-            saved=accounts.save(cur,tenant,actor,route,current,term,
-                                credentials['generation'],credentials['connection_instance_id'])
+                current=accounts.row(cur,tenant,route,lock=True)
+                actual=current['id'] if current and current['account'] else None
+                if expected_company_id is dialogue._UNCHECKED:
+                    if policy.profile.get('role')!='owner' or (actual and current['account']!=term):
+                        raise operator.OperatorError('Обновите диалог перед выбором компании.',409)
+                else:
+                    dialogue.assert_expected_company(actual,expected_company_id)
+                saved=accounts.save(cur,tenant,actor,route,current,term,
+                                    credentials['generation'],credentials['connection_instance_id'])
+                changed = not current or current['id']!=saved['id']
             materialized=_ensure_catalogue_company(cur,tenant,actor,term,credentials)
-            if not current or current['id']!=saved['id'] or materialized in {'create','bind'}:
+            if changed or materialized in {'create','bind'}:
                 account_hash=hashlib.sha256(term.encode('utf-8')).hexdigest()
                 cur.execute("""INSERT INTO saas_tenant_audit_events
                   (id,tenant_id,actor_telegram_id,action,entity_type,entity_id,payload)
                   VALUES(%s,%s::uuid,%s,'operator_dialog_company_selected','operator_endpoint',%s,%s::jsonb)""",
                   (str(uuid.uuid4()),tenant,actor,account_hash,
                    operator._json({'account_hash':account_hash,'source':source,'catalogue_result':materialized})))
-            result={'binding':accounts.snapshot(cur,tenant,policy,route,True,record=saved)}
+            if company_set:
+                result = {'company_set': set_snapshot(cur, tenant, actor, policy, route, write=True)}
+            else:
+                result = {'binding': accounts.snapshot(cur,tenant,policy,route,True,record=saved)}
             conn.commit()
             return result
     except TenantLinearError as error:

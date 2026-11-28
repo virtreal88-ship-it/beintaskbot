@@ -39,6 +39,8 @@
   const headerHosts=new WeakMap();
   const current=s=>s===state&&s.section.isConnected&&s.isCurrent();
   const companyName=binding=>binding?.company_id&&typeof binding.company_name==='string'?binding.company_name:'';
+  const panelOpen=s=>s.embedded||s.section.closest('dialog')?.open===true;
+  const companyContext=(s,company)=>({expected_company_id:company,...(s.multi?{company_set:true}:{})});
   function paintHeaderLabel(el,name){
     if(!el?.isConnected)return;
     el.textContent=name;el.hidden=!name;
@@ -47,7 +49,7 @@
   function paintHeader(s){
     const {nameHost,partnerHost}=headerHosts.get(s.section);
     const active=current(s);
-    paintHeaderLabel(nameHost,active?(s.binding===undefined?s.initialCompanyName:companyName(s.binding)):'');
+    paintHeaderLabel(nameHost,active?(s.binding===undefined&&!s.multi?s.initialCompanyName:companyName(s.binding)):'');
     paintHeaderLabel(partnerHost,active?s.partnerName||'':'');
   }
   const desktopPartner=s=>headerHosts.get(s.section).partnerHost?.isConnected&&
@@ -90,7 +92,7 @@
     return payload;
   }
   const profileCurrent=(s,company)=>!!company&&current(s)&&!s.writing&&s.binding?.company_id===company;
-  const linkCurrent=(s,company)=>profileCurrent(s,company)&&(s.embedded||s.section.closest('dialog')?.open===true);
+  const linkCurrent=(s,company)=>profileCurrent(s,company)&&panelOpen(s);
   function clearPublicLink(s){
     if(!s.linkBox)return;
     s.linkRequest?.abort();s.linkRequest=null;s.linkLookupRequest?.abort();s.linkLookupRequest=null;
@@ -112,7 +114,7 @@
     const active=()=>s.linkLookupRequest===read&&linkCurrent(s,company);
     try{
       const {public_link:link}=await request(s.endpoint+'/public-link',s.member,
-        {...s.route,expected_company_id:company},true,read.signal);
+        {...s.route,...companyContext(s,company)},true,read.signal);
       if(!active())return;
       if(link?.state==='available'&&typeof link.url==='string'&&/^https:\/\/1000\.az\/[A-Za-z0-9_-]{6}$/.test(link.url)){
         s.linkUrl=link.url;s.linkAnchor.href=link.url;s.linkAnchor.textContent=link.url;s.linkAnchor.hidden=false;s.linkStatus.textContent='';
@@ -307,13 +309,13 @@
   async function loadTab(s,item){
     item.read?.abort();item.read=null;item.refreshLocale=null;
     const company=s.binding?.company_id,body=item.body;
-    if(!company||!linkCurrent(s,company)){body.textContent=t(company?'unavailable':'unknown');return;}
+    if(!company||!linkCurrent(s,company)){body.textContent=s.multi?companyPickerText(s.companySet?.companies.length?'choose':'unknown'):t(company?'unavailable':'unknown');return;}
     const read=new AbortController();item.read=read;
     const active=()=>item.read===read&&s.activeTab===item.id&&linkCurrent(s,company);
     body.textContent=t('loading');body.setAttribute('aria-busy','true');
     try{
       const {company_section:section}=await request(s.endpoint,s.member,
-        {...s.route,action:item.action,expected_company_id:company},true,read.signal);
+        {...s.route,action:item.action,...companyContext(s,company)},true,read.signal);
       if(!active())return;
       if(section?.state!=='available'){
         body.textContent=['not_connected','not_linked'].includes(section?.state)?linkProblem(section.state):profileText('error');return;
@@ -331,12 +333,12 @@
       item.read?.abort();item.read=null;item.refreshLocale=null;item.body.replaceChildren();
       item.body.removeAttribute('aria-busy');item.toolbar?.replaceChildren();
     }
-    if(s.activeTab!=='crm')selectTab(s,'main');
+    if(!s.multi&&s.activeTab!=='crm')selectTab(s,'main');
   }
   function clearProfile(s,keepPartner=false){
     resetCompanySections(s);
     if(!s.bindingEnabled)return;
-    s.profileRequest?.abort();s.profileRequest=null;s.profileCompany=null;
+    s.profileRequest?.abort();s.profileRequest=null;s.profileCompany=null;s.profileEpoch=(s.profileEpoch||0)+1;
     s.refreshProfileOnOpen=false;
     s.profileBox.hidden=true;s.profileStatus.textContent='';
     s.registrationPhone.textContent=s.balance.textContent='—';
@@ -346,14 +348,14 @@
     if(!s.bindingEnabled)return;
     const company=s.binding?.company_id;
     const panelOpen=linkCurrent(s,company);
-    if(!profileCurrent(s,company)||(!panelOpen&&!desktopPartner(s))){clearProfile(s);return;}
+    if(!profileCurrent(s,company)||(!panelOpen&&(s.multi||!desktopPartner(s)))){clearProfile(s);return;}
     const sameCompany=s.profileCompany===company;
     if(sameCompany&&(!s.refreshProfileOnOpen||!panelOpen||s.profileRequest))return;
     clearProfile(s,sameCompany);
     s.profileCompany=company;s.profileBox.hidden=false;
     const read=new AbortController();s.profileRequest=read;
     const active=()=>s.profileRequest===read&&profileCurrent(s,company);
-    void request(s.endpoint,s.member,{...s.route,action:'company_profile',expected_company_id:company},true,read.signal)
+    void request(s.endpoint,s.member,{...s.route,action:'company_profile',...companyContext(s,company)},true,read.signal)
       .then(({company_profile:profile})=>{
         if(!active())return;
         paintPartner(s,profile?.state==='available'&&typeof profile.partner_name==='string'?profile.partner_name.trim():'');
@@ -423,6 +425,19 @@
       if(key)controls[key]=input;
       return input;
     };
+    const companyLabel=node('p',companyName(s.binding));companyLabel.className='operator-company-action-context';form.append(companyLabel);
+    if(s.multi&&s.companySet.companies.length>1){
+      const chooser=node('label'),label=node('span',companyPickerText('active')),select=node('select');
+      label.id='operatorActionCompanyLabel';select.setAttribute('aria-labelledby',label.id);
+      fillActiveSelect(select,s);
+      select.dataset.actionCompanySelect='';
+      select.onchange=()=>{
+        const choice=select.value;
+        select.value=company;
+        void chooseCompany(s,choice);
+      };
+      chooser.append(label,select);form.append(chooser);
+    }
     if(task){
       field(form,'title',labels[2],'input').maxLength=240;
       const row=node('div');row.className='operator-company-action-grid';form.append(row);
@@ -431,7 +446,6 @@
       field(row,'project',labels[4],'select',[['','—'],...options.projects.map(x=>[x,x])]);
       field(form,'description',labels[3],'textarea').maxLength=8000;
     }else{
-      const companyLabel=node('p',companyName(s.binding));companyLabel.className='operator-company-action-context';form.append(companyLabel);
       const amount=field(form,'amount',labels[9],'input');
       amount.type='number';amount.min='0.01';amount.step='0.01';amount.max='999999999.99';
       field(form,'info',labels[10],'input').maxLength=500;
@@ -441,9 +455,12 @@
     footer.append(cancel,submit);form.append(status,footer);
     const live=()=>s.closeAction===close&&dialog.isConnected&&s.activeTab===item.id&&linkCurrent(s,company)&&s.actionBinding===binding&&s.actionPermissions?.[kind]===true;
     const disable=value=>{for(const el of [...Object.values(controls),submit])el.disabled=value;};
+    const formValues=()=>JSON.stringify(Object.values(controls).map(input=>input.value));
+    let initialValues=formValues();
+    s.confirmActionSwitch=()=>formValues()===initialValues||window.confirm(companyPickerText('discard'));
     function close(restore=true){
       if(s.closeAction!==close)return;
-      s.closeAction=null;s.settleAction=null;
+      s.closeAction=null;s.settleAction=null;s.confirmActionSwitch=null;
       if(typeof dialog.close==='function'&&dialog.open)dialog.close();
       dialog.remove();
       if(restore&&trigger.isConnected&&!item.panel.hidden&&linkCurrent(s,company))trigger.focus({preventScroll:true});
@@ -461,6 +478,7 @@
       if(event.shiftKey&&document.activeElement===controls[0]){event.preventDefault();controls.at(-1)?.focus();}
       else if(!event.shiftKey&&document.activeElement===controls.at(-1)){event.preventDefault();controls[0]?.focus();}
     });
+    const revision=s.binding?.revision;
     form.onsubmit=async event=>{
       event.preventDefault();
       if(submit.disabled||unsettledActions.has(actionKey)||!live()||!form.reportValidity())return;
@@ -472,7 +490,7 @@
       unsettledActions.set(actionKey,'pending');disable(true);status.textContent=t('loading');
       let result;
       try{
-        result=(await request(s.endpoint+'/action',s.member,{...s.route,expected_company_id:company,
+        result=(await request(s.endpoint+'/action',s.member,{...s.route,...companyContext(s,company),
           expected_binding:binding,kind,fields,request_id:requestId},true)).state;
       }catch(error){result=error.status===409?'stale':[400,403,404].includes(error.status)?'denied':'unconfirmed';}
       if(['done','denied','stale'].includes(result))unsettledActions.delete(actionKey);
@@ -485,13 +503,21 @@
       if(key!==actionKey||!live())return;
       const confirmed=result==='done'||result==='denied';
       status.textContent=labels[result==='done'?12:result==='denied'?13:result==='stale'?15:14];
+      if(s.multi&&result==='stale'){
+        close(false);
+        s.status.textContent=labels[15];
+        refresh(s,true);
+      }
       if(!confirmed)return;
       disable(false);
       if(result==='done'){
         for(const el of Object.values(controls))if(el.tagName!=='SELECT')el.value='';
+        initialValues=formValues();
         void loadTab(s,item);
-        if(!task)void request(s.endpoint,s.member,{...s.route,expected_company_id:company,action:'company_profile'},true)
-          .then(({company_profile:p})=>{if(linkCurrent(s,company)&&Number.isFinite(p.balance))
+        const loadedRevision=s.profileEpoch;
+        if(!task)void request(s.endpoint,s.member,{...s.route,...companyContext(s,company),action:'company_profile'},true)
+          .then(({company_profile:p})=>{if(linkCurrent(s,company)&&s.binding?.revision===revision
+            &&s.profileEpoch===loadedRevision&&Number.isFinite(p.balance))
             s.balance.textContent=new Intl.NumberFormat(lang,{style:'currency',currency:'AZN'}).format(p.balance);}).catch(()=>{});
       }
     };
@@ -531,7 +557,7 @@
     const active=()=>s.linkRequest===read&&linkCurrent(s,company);
     let received=false;
     const pending=request(s.endpoint+'/public-link',s.member,
-      {...s.route,action:'copy_customer_link',expected_company_id:company},true,read.signal).then(({public_link:link})=>{
+      {...s.route,action:'copy_customer_link',...companyContext(s,company)},true,read.signal).then(({public_link:link})=>{
         if(!active())throw Error('stale');
         if(['unconfirmed','not_found','not_connected','not_linked'].includes(link?.state))
           throw Object.assign(Error('unavailable'),{status:404,linkState:link.state});
@@ -592,8 +618,9 @@
     if(!same||binding?.can_manage!==true||!s.editing)s.reset();
     s.sync();syncPublicLink(s);syncProfile(s);
   }
-  function refresh(s=state){
+  function refresh(s=state,keepStatus=false){
     if(!s||!current(s)||s.read||s.writing)return;
+    if(s.multi){if(panelOpen(s))refreshCompanySet(s,keepStatus);return;}
     const read=new AbortController();s.read=read;
     void request(s.endpoint,s.member,s.route,false,read.signal)
       .then(payload=>{if(s.read===read)paint(s,payload.binding);},error=>{
@@ -748,8 +775,212 @@
     };
     s.sync();
   }
+  const companyPickerLabels={
+    ru:{companies:'Компании',active:'Активная компания',choose:'Выберите активную компанию',
+      search:'Поиск компаний',add:'Добавить компанию',empty:'Компании не найдены.',hint:'Введите минимум два символа.',
+      unknown:'Компании ещё не привязаны.',remove:'Отвязать компанию',retry:'Повторить',
+      discard:'При смене компании несохранённые данные формы будут сброшены. Продолжить?',
+      changed:'Связь с активной компанией изменилась. Форма закрыта.'},
+    az:{companies:'Şirkətlər',active:'Aktiv şirkət',choose:'Aktiv şirkəti seçin',
+      search:'Şirkət axtarışı',add:'Şirkət əlavə et',empty:'Şirkət tapılmadı.',hint:'Ən azı iki simvol yazın.',
+      unknown:'Hələ şirkət bağlanmayıb.',remove:'Şirkətin əlaqəsini sil',retry:'Təkrar et',
+      discard:'Şirkəti dəyişəndə formadakı saxlanılmamış məlumatlar itəcək. Davam edilsin?',
+      changed:'Aktiv şirkətin əlaqəsi dəyişdi. Forma bağlandı.'},
+    en:{companies:'Companies',active:'Active company',choose:'Select the active company',
+      search:'Search companies',add:'Add company',empty:'No companies found.',hint:'Enter at least two characters.',
+      unknown:'No companies linked yet.',remove:'Unlink company',retry:'Retry',
+      discard:'Switching companies will discard the unsaved form. Continue?',
+      changed:'The active company link changed. The form was closed.'}
+  };
+  const companyPickerText=key=>(companyPickerLabels[window.tenantI18n?.language]||companyPickerLabels.az)[key];
+
+  function fillActiveSelect(select,s){
+    const placeholder=node('option',companyPickerText('choose'));placeholder.value='';placeholder.disabled=true;
+    const companies=s.companySet?.companies||[];
+    select.replaceChildren(placeholder);
+    for(const company of companies){
+      const option=node('option',company.name);option.value=company.id;select.append(option);
+    }
+    select.value=s.companySet?.active_company_id||'';
+    select.disabled=s.writing||companies.length<=1;
+  }
+
+  function paintCompanySet(s,data){
+    if(!current(s)||!panelOpen(s))return;
+    if(!Array.isArray(data?.companies))throw Error(t('error'));
+    const picked=data.companies.find(company=>company.id===data.active_company_id);
+    const changed=s.binding===undefined||s.binding?.company_id!==picked?.id||s.binding?.revision!==picked?.revision;
+    const changedWithForm=changed&&s.closeAction;
+    s.companySet=data;
+    s.binding=picked?{company_id:picked.id,company_name:picked.name,revision:picked.revision}:null;
+    if(changed){
+      clearPublicLink(s);clearProfile(s);
+      if(changedWithForm)s.status.textContent=companyPickerText('changed');
+    }
+    const name=companyName(s.binding);
+    s.value.textContent=name||companyPickerText(data.companies.length?'choose':'unknown');
+    paintHeader(s);s.sync();syncProfile(s);syncPublicLink(s);
+    const item=s.panels.find(panel=>panel.id===s.activeTab);
+    if(item.action&&(changed||!picked||!item.body.firstChild))void loadTab(s,item);
+  }
+
+  function setError(s,error){
+    s.status.textContent=error.message||t('error');
+    const retryButton=button(companyPickerText('retry'),()=>refresh(s));
+    retryButton.className='outline';s.status.append(' ',retryButton);
+  }
+
+  async function refreshCompanySet(s,keepStatus){
+    const read=new AbortController();s.read=read;
+    const live=()=>s.read===read&&current(s)&&panelOpen(s);
+    if(!s.companySet)s.status.textContent=t('loading');
+    try{
+      const {company_set:data}=await request(s.endpoint,s.member,{...s.route,company_set:1},false,read.signal);
+      if(!live())return;
+      if(!keepStatus)s.status.textContent='';
+      paintCompanySet(s,data);
+    }catch(error){
+      if(!live())return;
+      if([401,403,404].includes(error.status))paintCompanySet(s,{companies:[],can_manage:false});
+      setError(s,error);
+    }finally{if(s.read===read)s.read=null;}
+  }
+
+  async function changeCompanySet(s,fields,{membership=false,afterSave}={}){
+    if(!current(s)||!panelOpen(s)||s.writing||(membership&&s.companySet?.can_manage!==true))return;
+    const panelEpoch=s.panelEpoch;
+    const live=()=>current(s)&&panelOpen(s)&&s.panelEpoch===panelEpoch;
+    s.read?.abort();s.read=null;s.writing=true;s.cancelSearch();
+    clearPublicLink(s);clearProfile(s);s.sync();s.status.textContent=t('loading');
+    let recheck=false;
+    try{
+      const {company_set:data}=await request(s.endpoint,s.member,{...s.route,company_set:true,...fields},true);
+      if(!live())return;
+      s.writing=false;s.status.textContent='';s.reset();paintCompanySet(s,data);
+      afterSave?.();
+      if(membership)void s.onMembershipChanged?.();
+    }catch(error){
+      if(live()){
+        setError(s,error);
+        recheck=[401,403,404,409].includes(error.status);
+      }
+    }finally{
+      s.writing=false;
+      if(current(s)){
+        s.sync();
+        if(recheck||!live())refresh(s,recheck);
+        else if(s.binding?.company_id&&!s.profileCompany){
+          syncProfile(s);syncPublicLink(s);
+          const item=s.panels.find(panel=>panel.id===s.activeTab);
+          if(item.action)void loadTab(s,item);
+        }
+      }
+    }
+  }
+
+  function chooseCompany(s,company){
+    if(!company||company===s.binding?.company_id||s.confirmActionSwitch?.()===false)return;
+    return changeCompanySet(s,{action:'select_company',company_id:company});
+  }
+
+  function mountCompanySet(s){
+    const panel=node('div'),label=node('span'),field=node('div'),chips=node('div');
+    const disclosure=button('',()=>setOpen(list.hidden)),caption=node('span'),arrow=node('span');
+    const list=node('div'),search=node('input'),results=node('div'),notice=node('p');
+    const choice=node('label'),choiceLabel=node('span'),select=node('select');
+    panel.dataset.companySetPicker='';panel.className='operator-company-set-picker';
+    field.className='operator-company-set-field';chips.className='operator-company-set-chips';
+    arrow.className='operator-company-set-chevron';arrow.setAttribute('aria-hidden','true');
+    label.id='operatorCompanySetLabel';panel.setAttribute('aria-labelledby',label.id);panel.setAttribute('role','group');
+    list.id='operatorCompanySetSearch';disclosure.setAttribute('aria-controls',list.id);
+    disclosure.className='operator-company-set-disclosure';disclosure.append(caption,arrow);
+    field.append(chips,disclosure);search.type='search';search.autocomplete='off';search.maxLength=120;
+    search.setAttribute('data-lpignore','true');search.setAttribute('data-1p-ignore','true');
+    search.setAttribute('data-form-type','other');notice.setAttribute('role','status');
+    list.className='operator-company-set-options';list.append(search,results,notice);
+    select.dataset.activeCompanySelect='';choice.append(choiceLabel,select);
+    choiceLabel.id='operatorActiveCompanyLabel';select.setAttribute('aria-labelledby',choiceLabel.id);
+    panel.append(label,field,list,choice);s.section.insertBefore(panel,s.main);panel.after(s.status);
+    select.onchange=()=>{const id=select.value;select.value=s.binding?.company_id||'';void chooseCompany(s,id);};
+
+    let timer=null,searchRequest=null;
+    const valid=()=>current(s)&&panelOpen(s);
+    s.cancelSearch=()=>{clearTimeout(timer);timer=null;searchRequest?.abort();searchRequest=null;};
+    function setOpen(open){
+      list.hidden=!open;disclosure.setAttribute('aria-expanded',String(open));
+      if(open){search.focus();schedule();}
+      else{s.cancelSearch();search.value='';results.replaceChildren();notice.textContent='';}
+    }
+    panel.addEventListener('keydown',event=>{
+      if(event.key==='Escape'&&!list.hidden){event.stopPropagation();event.preventDefault();setOpen(false);disclosure.focus();}
+      if(event.target===search&&event.key==='Enter')event.preventDefault();
+    });
+    panel.addEventListener('focusout',event=>{
+      if(event.relatedTarget&&!panel.contains(event.relatedTarget))setOpen(false);
+    });
+    s.reset=()=>setOpen(false);
+    s.labelPicker=()=>{
+      label.textContent=companyPickerText('companies');caption.textContent=companyPickerText('add');
+      search.placeholder=companyPickerText('search');search.setAttribute('aria-label',search.placeholder);
+      choiceLabel.textContent=companyPickerText('active');s.sync();
+    };
+    s.sync=()=>{
+      const editing=s.companySet?.can_manage===true&&!s.writing;
+      disclosure.disabled=!editing;search.disabled=!editing;
+      if(!editing&&!list.hidden&&!s.writing)setOpen(false);
+      fillActiveSelect(select,s);
+      chips.replaceChildren();
+      for(const company of s.companySet?.companies||[]){
+        const chip=node('span'),name=node('span',company.name);
+        chip.className='operator-company-set-chip';chip.append(name);
+        if(s.companySet.can_manage){
+          const remove=button('×',()=>{
+            if(company.id===s.binding?.company_id&&s.confirmActionSwitch?.()===false)return;
+            void changeCompanySet(s,{action:'remove_company',company_id:company.id,revision:company.revision},
+              {membership:true,afterSave:()=>disclosure.focus()});
+          });
+          remove.disabled=!editing;remove.setAttribute('aria-label',companyPickerText('remove')+' '+company.name);
+          chip.append(remove);
+        }
+        chips.append(chip);
+      }
+    };
+    async function find(term){
+      const read=new AbortController();searchRequest=read;
+      const searchIsCurrent=()=>searchRequest===read&&valid()&&!list.hidden&&!s.writing;
+      const external=s.companySet.can_search_operator;
+      try{
+        const fields=external?{operator_search:term}:{action:'search_companies',search:term};
+        const found=await request(s.endpoint,s.member,{...s.route,company_set:true,...fields},true,read.signal);
+        if(!searchIsCurrent())return;
+        const matches=external?(found.accounts||[]).filter(row=>!s.companySet.companies.some(c=>c.id===row.id)).map(row=>({
+          name:row.account,fields:{operator_account:row.account,selection_search:term}
+        })):(found.companies||[]).filter(row=>!s.companySet.companies.some(c=>c.id===row.id)).map(row=>({
+          name:row.name,fields:{action:'add_crm_company',company_id:row.id}
+        }));
+        for(const match of matches)results.append(button(match.name,()=>{
+          void changeCompanySet(s,match.fields,{membership:true,afterSave:()=>disclosure.focus()});
+        }));
+        notice.textContent=matches.length?'':companyPickerText('empty');
+      }catch(error){if(searchIsCurrent())notice.textContent=error.message||t('error');}
+      finally{if(searchRequest===read)searchRequest=null;}
+    }
+    function schedule(){
+      s.cancelSearch();results.replaceChildren();notice.textContent='';
+      const term=search.value.trim();
+      if(!valid()||s.writing||!s.companySet?.can_manage)return;
+      if([...term].length<2){notice.textContent=companyPickerText('hint');return;}
+      notice.textContent=t('loading');timer=setTimeout(()=>void find(term),300);
+    }
+    search.addEventListener('input',event=>{
+      if(!event.isComposing&&event.inputType!=='insertReplacementText'&&document.activeElement===search)schedule();
+    });
+    search.addEventListener('compositionend',schedule);
+    setOpen(false);s.labelPicker();
+  }
+
   function mount({host,nameHost,partnerHost,reminderHost,route,member,isCurrent,onChanged,deal=false,onClear,
-      embedded=false,crmEnabled=false,bindingEnabled=true,onCrmOpen,onCrmClear}){
+      embedded=false,crmEnabled=false,bindingEnabled=true,multiCompany=false,onCrmOpen,onCrmClear,onMembershipChanged}){
     const validRoute=deal?['native','kommo'].includes(route?.source)&&route.deal_id
       :route?.provider&&route.lead_id&&typeof route.conversation_id==='string'&&typeof route.channel_id==='string'
         &&(route.provider!=='connect'||route.channel_id&&route.conversation_id);
@@ -757,16 +988,17 @@
         ||!member?.tenant_id||member?.telegram_id==null||!isCurrent()){clear();return;}
     const exact=deal?{source:route.source,deal_id:String(route.deal_id)}:{provider:String(route.provider),lead_id:String(route.lead_id),
       channel_id:route.channel_id,conversation_id:route.conversation_id};
-    const key=JSON.stringify([String(member.tenant_id),String(member.telegram_id),exact,embedded,crmEnabled,bindingEnabled]);
-    const snapshot=bindingEnabled?route.company_binding:null;
+    const multi=multiCompany&&bindingEnabled&&!deal&&!embedded;
+    const key=JSON.stringify([String(member.tenant_id),String(member.telegram_id),exact,embedded,crmEnabled,bindingEnabled,multi]);
+    const snapshot=bindingEnabled&&!multi?route.company_binding:undefined;
     const lifecycle=JSON.stringify([route.lifecycle?.state,route.lifecycle?.operator_id]);
     if(state?.key===key){
       const s=state;
-      s.isCurrent=isCurrent;s.onChanged=onChanged;s.onCrmOpen=onCrmOpen;s.onCrmClear=onCrmClear;s.member=member;
+      s.isCurrent=isCurrent;s.onChanged=onChanged;s.onMembershipChanged=onMembershipChanged;s.onCrmOpen=onCrmOpen;s.onCrmClear=onCrmClear;s.member=member;
       if(s.section.parentElement!==host)host.append(s.section);
       headerHosts.set(s.section,{nameHost,partnerHost});
       placeReminder(s,reminderHost);attachTabs(s);if(s.bindingEnabled){labelPublicLink(s);s.labelProfile();}s.labelTabs();
-      if(s.lifecycle!==lifecycle){s.lifecycle=lifecycle;clearProfile(s);}
+      if(s.lifecycle!==lifecycle){s.lifecycle=lifecycle;clearProfile(s);if(s.multi)refresh(s);}
       if(snapshot!==undefined&&snapshot!==s.snapshot&&!s.writing){
         s.snapshot=snapshot;s.read?.abort();s.read=null;paint(s,snapshot);
       }else{paintHeader(s);if(s.bindingEnabled){s.sync();syncProfile(s);}}
@@ -779,11 +1011,11 @@
     value.dataset.companyValue='';value.setAttribute('role','status');value.setAttribute('aria-live','polite');
     status.className='operator-company-link-status';status.setAttribute('role','status');
     const initialCompanyName=String(route.dialog_company_name||'').trim();
-    const s={section,value,status,member,isCurrent,onChanged,onClear,deal,embedded,crmEnabled,bindingEnabled,onCrmOpen,onCrmClear,
-      endpoint:deal?dealEndpoint:endpoint,
-      route:exact,key,snapshot,lifecycle,initialCompanyName,read:null};
+    const s={section,value,status,member,isCurrent,onChanged,onClear,deal,embedded,crmEnabled,bindingEnabled,multi,
+      onCrmOpen,onCrmClear,onMembershipChanged,endpoint:deal?dealEndpoint:endpoint,
+      route:exact,key,snapshot,lifecycle,initialCompanyName,read:null,panelEpoch:0};
     host.append(section);state=s;mountOperatorTabs(s);s.main.append(value,status);
-    if(bindingEnabled){mountEditor(s);mountProfile(s);mountPublicLink(s);}
+    if(bindingEnabled){if(multi)mountCompanySet(s);else mountEditor(s);mountProfile(s);mountPublicLink(s);}
     placeReminder(s,reminderHost);paintHeader(s);
     if(bindingEnabled){if(snapshot!==undefined)paint(s,snapshot);else refresh(s);}
   }
@@ -927,6 +1159,23 @@
     #operatorDialogueCompanyPicker .operator-dialog-company-results{display:grid;gap:4px;max-height:clamp(112px,35dvh,205px);overflow:auto;overscroll-behavior:auto}
     :is(#operatorCompanyPanel,.operator-deal-company-panel,#supportCompanyHost) #operatorDialogueCompanyPicker .operator-dialog-company-results button{display:block;width:100%;min-height:36px;text-align:start;border:0;color:inherit;background:var(--card)}
     :is(#operatorCompanyPanel,.operator-deal-company-panel,#supportCompanyHost) #operatorDialogueCompanyPicker .operator-dialog-company-results button:hover{background:var(--paper)}
+    .operator-company-set-picker,.operator-company-set-options{display:grid;gap:6px;min-width:0}
+    .operator-company-set-picker{margin-block:0 8px}
+    .operator-company-set-field,.operator-company-set-options{box-sizing:border-box;border:1px solid var(--line);border-radius:12px;background:var(--paper,var(--card))}
+    .operator-company-set-field:focus-within{border-color:var(--brand)}
+    .operator-company-set-chips{display:flex;flex-wrap:wrap;gap:6px;padding:7px 8px 0}
+    .operator-company-set-chips:empty,.operator-company-set-options[hidden]{display:none!important}
+    .operator-company-set-chip{display:inline-flex;align-items:center;gap:4px;min-width:0;max-width:100%;padding:1px 4px 1px 7px;border:1px solid var(--line);border-radius:8px;color:var(--brand-deep,var(--brand));background:color-mix(in srgb,var(--brand) 11%,var(--card))}
+    .operator-company-set-chip span{overflow-wrap:anywhere}
+    #operatorCompanyPanel .operator-company-set-chip button,#operatorCompanyPanel .operator-company-set-disclosure{border:0;box-shadow:none;background:transparent}
+    #operatorCompanyPanel .operator-company-set-chip button{flex:none;padding:2px 5px;min-width:30px;min-height:30px;color:var(--muted)}
+    #operatorCompanyPanel .operator-company-set-disclosure{display:flex;align-items:center;justify-content:space-between;width:100%;text-align:start;color:var(--muted)}
+    .operator-company-set-chevron{width:7px;height:7px;border:solid currentColor;border-width:0 2px 2px 0;transform:rotate(45deg);margin:0 4px 3px}
+    .operator-company-set-disclosure[aria-expanded=true] .operator-company-set-chevron{transform:rotate(225deg)}
+    .operator-company-set-options{padding:6px}
+    .operator-company-set-options>div:not(:empty){display:grid;gap:4px;max-height:190px;overflow:auto}
+    .operator-company-set-options>p:empty{display:none!important}
+    .operator-company-set-options button{text-align:start}
     .operator-company-link-row{position:relative;display:block;min-width:0}
     [data-operator-dialog-company] [data-company-value]{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
     :is(#operatorCompanyPanel,.operator-deal-company-panel,#supportCompanyHost) #operatorDialogueCompanySearch{padding-inline-end:32px}
@@ -962,14 +1211,17 @@
   document.addEventListener('tenant-view',event=>{
     if(state?.deal||event.detail?.view!==(state?.embedded?'support':'dialogs'))clear();
   });
-  document.addEventListener('tenant-language',()=>{if(state){state.labelTabs();if(state.bindingEnabled){state.labelProfile();labelPublicLink(state);}}});
+  document.addEventListener('tenant-language',()=>{if(state){state.labelTabs();if(state.bindingEnabled){state.labelProfile();labelPublicLink(state);state.labelPicker?.();}}});
   document.addEventListener('tenant-dialog-reauthorized',()=>{if(!state?.deal&&state?.snapshot===undefined)refresh();});
   window.tenantDialogueCompany={mount,attachDeal,clear,refresh,closePicker(){state?.reset?.();state?.sync?.();},
-    refreshPublicLink(force=false){if(state?.bindingEnabled){syncPublicLink(state,force);syncProfile(state);}},
+    refreshPublicLink(force=false){if(state?.bindingEnabled){if(state.multi){refresh(state);return;}syncPublicLink(state,force);syncProfile(state);}},
     hidePublicLink(){
       if(!state?.bindingEnabled)return;
       clearPublicLink(state);
-      if(desktopPartner(state)){
+      if(state.multi){
+        state.panelEpoch++;state.read?.abort();state.read=null;state.companySet=null;state.binding=undefined;state.status.textContent='';
+        state.reset();state.sync();clearProfile(state);
+      }else if(desktopPartner(state)){
         resetCompanySections(state);
         state.refreshProfileOnOpen=!state.profileRequest;
       }else clearProfile(state);

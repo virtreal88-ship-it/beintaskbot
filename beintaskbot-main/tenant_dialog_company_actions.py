@@ -78,7 +78,7 @@ def _send(kind, data, credentials):
 
 
 def perform(profile, *, provider, lead_id, channel_id, conversation_id, expected_company_id,
-            expected_binding, kind, request_id, fields):
+            expected_binding, kind, request_id, fields, company_set=False):
     tenant = operator._tenant(profile)
     actor = int(profile["telegram_id"])
     route = links.dialogue._key(provider,lead_id,channel_id,conversation_id)
@@ -93,13 +93,14 @@ def perform(profile, *, provider, lead_id, channel_id, conversation_id, expected
     except ValueError:
         raise operator.OperatorError("Invalid operation identity",400) from None
     credentials = operator._credentials(tenant)
+    mode = {"company_set": True} if company_set else {}
     with links.dialogue._connect() as db, db.cursor() as cur:
-        scope = links._locked_snapshot(cur,profile,route,company)
+        scope = links._locked_snapshot(cur,profile,route,company,**mode)
         if isinstance(scope,str):
             raise operator.OperatorError("No verified company",409)
         if not hmac.compare_digest(expected_binding,links._action_binding_token(actor,route,company,scope)):
             raise operator.OperatorError('Company binding changed',409)
-        _, account, generation, instance = scope
+        _, account, generation, instance = scope[:4]
         if (generation,instance) != (credentials["generation"],credentials["connection_instance_id"]):
             raise operator.OperatorError("Connection changed",409)
         if not capabilities(operator._current_profile(cur,tenant,actor))[kind]:
@@ -122,7 +123,7 @@ def perform(profile, *, provider, lead_id, channel_id, conversation_id, expected
     # Reacquire the dialogue and current member locks after committing the reservation.
     with links.dialogue._connect() as db, db.cursor() as cur:
         try:
-            fresh = links._locked_snapshot(cur,profile,route,company)
+            fresh = links._locked_snapshot(cur,profile,route,company,**mode)
             allowed = capabilities(operator._current_profile(cur,tenant,actor))[kind]
             if fresh != scope or not allowed:
                 raise operator.OperatorError("Context changed",409)
