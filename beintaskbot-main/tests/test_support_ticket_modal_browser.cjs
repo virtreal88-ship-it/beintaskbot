@@ -56,7 +56,7 @@ function installCardFixture(){
       fixture.companyReads.push({path:url.pathname,query:Object.fromEntries(url.searchParams),body});
       const general=url.pathname==='/api/platform/operator/dialog-company';
       const profile=body.action==='company_profile',section=body.action==='company_tasks';
-      const extra=profile?{company_profile:{state:'available',actions:[],registration_phone:'+994000000000'}}:section?{company_section:{state:'available',rows:[]}}:{};
+      const extra=profile?{company_profile:{state:'available',actions:[],registration_phone:'+994000000000',balance:25}}:section?{company_section:{state:'available',rows:[]}}:{};
       return new Response(JSON.stringify(general?{success:true,...extra,binding:fixture.noCompany?null:{company_id:'internal-company',company_name:'Bound company',can_manage:false}}:{success:true,public_link:{state:'not_found'}}),{headers:{'Content-Type':'application/json'}});
     }
     if(url.pathname.endsWith('/dialogs/history')){
@@ -168,6 +168,16 @@ function installCardFixture(){
      await page.locator('#supportTab-company').click();
    }
    await page.locator('#supportCompanyHost').getByText('Bound company',{exact:true}).first().waitFor({state:'attached'});
+   const company=page.locator('#supportCompanyHost');
+   await company.getByText('+994000000000',{exact:true}).waitFor();
+   await page.evaluate(()=>document.dispatchEvent(new CustomEvent('tenant-auth-pending')));
+   assert.equal(await company.locator('[data-operator-dialog-company]').count(),0);
+   await page.evaluate(()=>document.dispatchEvent(new CustomEvent('tenant-profile',{detail:notificationCaseFixture.profile})));
+   await company.getByText('+994000000000',{exact:true}).waitFor({timeout:4000});
+   const binding=company.getByRole('searchbox');
+   assert(await binding.isVisible());
+   assert.equal(await binding.inputValue(),'Bound company');
+   await company.getByText(/25.*AZN/).waitFor();
    assert.equal(await page.evaluate(()=>notificationCaseFixture.companyReads.some(row=>row.path==='/api/platform/operator/dialog-company'&&row.query.channel_id===notificationCaseFixture.channel)),true);
    assert.equal(await page.evaluate(()=>notificationCaseFixture.companyReads.some(row=>['company_tasks','company_modules','company_history'].includes(row.body.action))),false);
    const tasks=page.locator('#operatorCompanyTab-tasks');await tasks.click();
