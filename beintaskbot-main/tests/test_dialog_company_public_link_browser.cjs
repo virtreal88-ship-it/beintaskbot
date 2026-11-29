@@ -12,7 +12,7 @@ const {chromium}=require(process.env.PLAYWRIGHT_MODULE||'../.support-test-deps/n
    const request=route.request(),address=new URL(request.url());
    if(address.origin!==origin)return route.abort();
    if(request.isNavigationRequest())return route.fulfill({contentType:'text/html',
-    body:'<dialog><div id="host"></div></dialog><span id="name"></span>'});
+    body:'<dialog><header class="operator-client-panel-header"></header><div id="host"></div></dialog><span id="name"></span>'});
    if(address.pathname==='/api/platform/operator/dialog-company'&&request.method()==='POST'
       &&request.postDataJSON()?.action==='company_tasks')return route.fulfill({json:{success:true,company_section:{state:'available',rows:[]}}});
    if(address.pathname!=='/api/platform/operator/dialog-company/public-link')return route.abort();
