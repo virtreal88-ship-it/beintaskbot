@@ -628,8 +628,8 @@ def test_dialog_case_progress_is_exact_and_read_only(fixture, monkeypatch):
         ensure_schema(conn)
         for case_id,status in ((ticket,'in_progress'),(other,'resolved')):
             cur.execute("""INSERT INTO saas_support_tickets
-              (tenant_id,id,channel_id,conversation_id,status,reason,description)
-              VALUES(%s,%s,%s,%s,%s,'fixture','Never included in progress')""",
+              (tenant_id,id,channel_id,conversation_id,status,source,reason,description)
+              VALUES(%s,%s,%s,%s,%s,'manual','fixture','Never included in progress')""",
               (f['tenant'],case_id,route['channel_id'],route['conversation_id'],status))
         store._audit(cur,f['tenant'],OWNER,'support_update','support_ticket',ticket,
                      {'status':'in_progress','case_progress_take':True,'description':'Private audit data'})
