@@ -890,10 +890,12 @@
     let recheck=false;
     try{
       const {company_set:data}=await request(s.endpoint,s.member,{...s.route,company_set:true,...fields},true);
+      if(!Array.isArray(data?.companies))throw Error(t('error'));
+      const active=data.companies.find(company=>company.id===data.active_company_id);
+      s.onCompanySetChanged?.(active?.name||'');
       if(!live())return;
       s.writing=false;s.status.textContent='';s.reset();paintCompanySet(s,data);
       afterSave?.();
-      if(membership)void s.onMembershipChanged?.();
     }catch(error){
       if(live()){
         setError(s,error);
@@ -1036,7 +1038,7 @@
   }
 
   function mount({host,nameHost,partnerHost,route,member,isCurrent,onChanged,deal=false,onClear,
-      embedded=false,crmEnabled=false,casesEnabled=false,bindingEnabled=true,multiCompany=false,onCrmOpen,onCrmClear,onMembershipChanged}){
+      embedded=false,crmEnabled=false,casesEnabled=false,bindingEnabled=true,multiCompany=false,onCrmOpen,onCrmClear,onCompanySetChanged}){
     const validRoute=deal?['native','kommo'].includes(route?.source)&&route.deal_id
       :route?.provider&&route.lead_id&&typeof route.conversation_id==='string'&&typeof route.channel_id==='string'
         &&(route.provider!=='connect'||route.channel_id&&route.conversation_id);
@@ -1050,7 +1052,7 @@
     const lifecycle=JSON.stringify([route.lifecycle?.state,route.lifecycle?.operator_id]);
     if(state?.key===key){
       const s=state;
-      s.isCurrent=isCurrent;s.onChanged=onChanged;s.onMembershipChanged=onMembershipChanged;s.onCrmOpen=onCrmOpen;s.onCrmClear=onCrmClear;s.member=member;
+      s.isCurrent=isCurrent;s.onChanged=onChanged;s.onCompanySetChanged=onCompanySetChanged;s.onCrmOpen=onCrmOpen;s.onCrmClear=onCrmClear;s.member=member;
       if(s.section.parentElement!==host)host.append(s.section);
       headerHosts.set(s.section,{nameHost,partnerHost});
       attachTabs(s);if(s.bindingEnabled){labelPublicLink(s);s.labelProfile();}s.labelTabs();
@@ -1068,7 +1070,7 @@
     status.className='operator-company-link-status';status.setAttribute('role','status');
     const initialCompanyName=String(route.dialog_company_name||'').trim();
     const s={section,value,status,member,isCurrent,onChanged,onClear,deal,embedded,crmEnabled,casesEnabled,bindingEnabled,multi,
-      onCrmOpen,onCrmClear,onMembershipChanged,endpoint:deal?dealEndpoint:endpoint,
+      onCrmOpen,onCrmClear,onCompanySetChanged,endpoint:deal?dealEndpoint:endpoint,
       route:exact,key,snapshot,lifecycle,initialCompanyName,read:null,panelEpoch:0};
     host.append(section);state=s;mountOperatorTabs(s);s.main.append(value,status);
     if(bindingEnabled){if(multi)mountCompanySet(s);else mountEditor(s);mountProfile(s);mountPublicLink(s);}
