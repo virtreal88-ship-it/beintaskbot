@@ -1080,10 +1080,14 @@
     if(visible())void load();
   }
   document.addEventListener('tenant-support-changed',markQueueChanged);
-  document.addEventListener('tenant-dialog-state',()=>{
+  document.addEventListener('tenant-dialog-state',event=>{
     markQueueChanged();
-    // Dialogue presence/assignment may affect the queue, but does not replace an
-    // open case, its selected tab, or any draft. The separate dialogue enforces its own access.
+    const ticket=detailData?.ticket,route=event.detail?.route;
+    // Only a committed change to this case's exact linked conversation can
+    // affect the card's authority. An unrelated dialogue must not remount it.
+    if(ticket&&route&&String(ticket.lead_id)===String(route.lead_id)&&
+       ticket.channel_id===route.channel_id&&ticket.conversation_id===route.conversation_id&&
+       $('supportCustomerOverlay')?.hidden)void open(ticket.id);
   });
   document.addEventListener('tenant-operator-error',event=>notice(event.detail.message));
   document.addEventListener('tenant-language',()=>{if(!$('supportInbox'))return;const status=$('supportStatus').value,assignee=$('supportAssignee').value,channel=$('supportChannel').value,search=$('supportSearch').value,id=selected,opener=returnFocus;saveDraft(id);disposeDetail();modalOpen=false;document.body.style.overflow=bodyOverflow;$('supportInbox')?.removeAttribute('inert');$('supportDetail')?.remove();$('supportInbox').remove();install();$('supportStatus').value=status;$('supportAssignee').value=assignee;$('supportChannel').value=channel;$('supportSearch').value=search;load();if(id){const notificationId=new URLSearchParams(location.search).get('notification_id')?.toLowerCase();open(id,'',true,false,notificationId?{keepError:true,notificationId}:{});}if(opener?.isConnected)returnFocus=opener;});
