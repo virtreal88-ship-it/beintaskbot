@@ -678,7 +678,7 @@
   }
   function refresh(s=state,keepStatus=false){
     if(!s?.bindingEnabled||!current(s)||s.read||s.writing)return;
-    if(s.multi){if(panelOpen(s))refreshCompanySet(s,keepStatus);return;}
+    if(s.multi)return panelOpen(s)?refreshCompanySet(s,keepStatus):undefined;
     const read=new AbortController();s.read=read;
     void request(s.endpoint,s.member,s.route,false,read.signal)
       .then(payload=>{if(s.read===read)paint(s,payload.binding);},error=>{
@@ -897,10 +897,12 @@
       if(!live())return;
       if(!keepStatus)s.status.textContent='';
       paintCompanySet(s,data);
+      return true;
     }catch(error){
       if(!live())return;
       if([401,403,404].includes(error.status))paintCompanySet(s,{companies:[],can_manage:false});
       setError(s,error);
+      return false;
     }finally{if(s.read===read)s.read=null;}
   }
 
@@ -1309,7 +1311,12 @@
   });
   document.addEventListener('tenant-support-changed',()=>void refreshCases(state,true));
   window.tenantDialogueCompany={mount,attachDeal,clear,refresh,closePicker(){state?.reset?.();state?.sync?.();},
-    refreshActiveCompany(){if(state?.multi)refresh(state);},
+    refreshActiveCompany(force=false){
+      const s=state;
+      if(!s?.multi||!current(s)||!panelOpen(s)||s.writing)return;
+      if(force&&s.read){s.read.abort();s.read=null;}
+      return refresh(s);
+    },
     refreshPublicLink(force=false){void refreshCases();if(state?.bindingEnabled){if(state.multi){refresh(state);return;}syncPublicLink(state,force);syncProfile(state);}},
     hidePublicLink(){
       if(state?.cases){state.cases.loaded=false;cancelCaseRead(state.cases);}

@@ -203,7 +203,7 @@ def chooser(profile, *, provider, lead_id, channel_id, conversation_id, term, ch
                                                      credentials['connection_instance_id']).id
                 return {'accounts': rows}
             if company_set:
-                from tenant_dialog_company_set import add_verified_account, snapshot as set_snapshot
+                from tenant_dialog_company_set import add_verified_account, mark_changed, snapshot as set_snapshot
                 changed = add_verified_account(cur, tenant, actor, route, term, credentials)
             else:
                 current=accounts.row(cur,tenant,route,lock=True)
@@ -226,6 +226,8 @@ def chooser(profile, *, provider, lead_id, channel_id, conversation_id, term, ch
                    operator._json({'account_hash':account_hash,'source':source,'catalogue_result':materialized})))
             if company_set:
                 result = {'company_set': set_snapshot(cur, tenant, actor, policy, route, write=True)}
+                if changed or materialized in {'create', 'bind'}:
+                    mark_changed(cur, tenant)
             else:
                 result = {'binding': accounts.snapshot(cur,tenant,policy,route,True,record=saved)}
             conn.commit()

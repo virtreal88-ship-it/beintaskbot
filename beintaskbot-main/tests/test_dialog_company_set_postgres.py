@@ -261,6 +261,60 @@ def test_list_uses_the_panel_choice_and_batches_the_page(fixture):
     assert f['calls'] == api_calls
 
 
+def test_company_switch_wakes_colleague_with_unchanged_message_revision(fixture, monkeypatch):
+    from tenant_dialog_message_revision import read_revision
+    import tenant_dialog_message_revision as revisions
+    from tenant_operator_api import GroupWorkUpdates, handler as operator_handler
+    from tenant_operator_dialogs import listing
+
+    f = fixture
+    monkeypatch.setattr(revisions, '_connect', f['connect'])
+    initial = listing(actor(f), lifecycle='all', include_message_revision=True)
+    assert initial['company_revision'] == '0'
+    route = f['routes']['first']
+    new_choice = ids(companies(f, 'first'))['Zooplaza']
+
+    async def scenario():
+        sleeping = asyncio.Event()
+
+        class ObservedUpdates(GroupWorkUpdates):
+            async def read(self, profile, conversation, known_revision, fetch, **kwargs):
+                async def read_and_signal():
+                    result = await fetch()
+                    sleeping.set()
+                    return result
+                return await super().read(profile, conversation, known_revision, read_and_signal, **kwargs)
+
+        updates = ObservedUpdates(timeout=12)
+        app = web.Application()
+        def member(request):
+            return actor(f, int(request.headers.get('X-Test-Actor', OWNER)))
+        logger = logging.getLogger(__name__)
+        app.router.add_get('/updates', operator_handler(member, ORIGIN, logger, 'message_updates',
+                                                         message_updates=updates))
+        app.router.add_post(PATH, dialog_company_handler(member, ORIGIN, logger, message_updates=updates))
+        async with TestClient(TestServer(app)) as client:
+            query = {'expected_tenant_id': f['tenant'], 'expected_user_id': str(OWNER),
+                     'revision': initial['message_revision'], 'company_revision': initial['company_revision']}
+            pending = asyncio.create_task(client.get('/updates', params=query))
+            await asyncio.wait_for(sleeping.wait(), 6)
+            assert not pending.done(), 'the owner already has an open update wait'
+            payload = {**route, 'expected_tenant_id': f['tenant'], 'expected_user_id': str(EMPLOYEE),
+                       'company_set': True, 'action': 'select_company', 'company_id': new_choice}
+            response = await client.post(PATH, json=payload,
+                headers={'Origin': ORIGIN, 'X-Test-Actor': str(EMPLOYEE)})
+            assert response.status == 200, await response.text()
+            response = await asyncio.wait_for(pending, 5)
+            assert response.status == 200
+            update = (await response.json())['result']
+            assert update['revision'] == initial['message_revision']
+            assert update['company_revision'] != initial['company_revision']
+            assert update == read_revision(actor(f), include_company=True)
+            assert companies(f, 'first')['active_company_id'] == new_choice
+
+    asyncio.run(scenario())
+
+
 def test_exact_phone_union_is_lazy_and_choice_is_shared(fixture, monkeypatch):
     f = fixture
     first, second, third = (companies(f, name) for name in ('first', 'second', 'new'))

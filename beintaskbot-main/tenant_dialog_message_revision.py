@@ -5,7 +5,7 @@ from tenant_operator_access import access
 from tenant_platform import _connect
 
 
-def visible_revision(cur, tenant, policy, selected=None):
+def visible_revision(cur, tenant, policy, selected=None, *, include_company=False):
     source = 'c.connect_channel_id::text'
     allowed = sql_filter(policy, "'connect'", source)
     visible = visibility_sql(cur, policy, "'connect'", source, 'c.conversation_id')
@@ -23,12 +23,23 @@ def visible_revision(cur, tenant, policy, selected=None):
               AND (c.last_message_at IS NULL OR removed.removed_at >= c.last_message_at))""",
         (*(selected or (None,None)),tenant))
     row = cur.fetchone()
-    return {'revision':row['revision'],**({'selected_latest':row['selected_latest'] is True} if selected else {})}
+    result = {'revision': row['revision']}
+    if selected:
+        result['selected_latest'] = row['selected_latest'] is True
+    if include_company:
+        from tenant_dialog_company_set import revision_for_viewer
+        company_revision = revision_for_viewer(cur, tenant, policy)
+        if company_revision is not None:
+            result['company_revision'] = company_revision
+    return result
 
 
-def read_revision(profile, selected=None):
+def read_revision(profile, selected=None, *, include_company=False):
     with _connect() as conn, conn.cursor() as cur:
         cur.execute("SET LOCAL statement_timeout = '1500ms'")
         cur.execute("SET LOCAL lock_timeout = '250ms'")
         tenant, _, policy = access(cur, profile, 'dialogs')
-        return visible_revision(cur, tenant, policy, selected)
+        result = visible_revision(cur, tenant, policy, selected, include_company=include_company)
+        if include_company:
+            result.setdefault('company_revision', '0')
+        return result

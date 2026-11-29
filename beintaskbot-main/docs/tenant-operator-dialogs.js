@@ -318,7 +318,7 @@
   }
   function stopAutoRefresh(){clearTimeout(autoRefreshTimer);autoRefreshTimer=null;}
   function scheduleAutoRefresh(delay=AUTO_REFRESH_MS){stopAutoRefresh();const backgroundNoticePolling=document.hidden&&window.Notification?.permission==='granted'&&!pushDeviceConnected;if((document.hidden&&!backgroundNoticePolling)||!hasRight('dialogs'))return;autoRefreshTimer=setTimeout(async()=>{if(autoRefreshBusy){scheduleAutoRefresh();return;}autoRefreshBusy=true;void refreshClientSupportCase();try{await refresh();if(!document.hidden)window.tenantDialogueCompany?.refreshActiveCompany?.();}finally{autoRefreshBusy=false;scheduleAutoRefresh();}},delay);}
-  let messageRevision='',messageUpdateTimer=null,messageUpdateRequest=null;
+  let messageRevision='',companyRevision='',messageUpdateTimer=null,messageUpdateRequest=null;
   const canWatchMessages=()=>!document.hidden&&inDialogsView()&&!embeddedConversation&&
     member?.active===true&&hasRight('dialogs')&&!colleagueId();
   function stopMessageUpdates(){
@@ -340,6 +340,7 @@
     let retry=1000;
     try{
       const query=new URLSearchParams({revision:messageRevision});
+      if(companyRevision)query.set('company_revision',companyRevision);
       const selected=currentDialog?.provider==='connect'&&currentPage?currentDialog:null;
       if(selected){
         query.set('channel_id',selected.channel_id);
@@ -347,17 +348,27 @@
       }
       const {result}=await rawApi(endpoint+'dialogs/updates?'+query,{signal:controller.signal},{optionalScopedRead:true});
       if(!current()||typeof result?.revision!=='string')return;
-      if(result.revision!==messageRevision){
+      const messagesChanged=result.revision!==messageRevision;
+      const companyChanged=typeof result.company_revision==='string'&&result.company_revision!==companyRevision;
+      if(messagesChanged||companyChanged){
         let liveHistory=null;
-        if(result.selected_latest&&selected&&sameDialog(selected,currentDialog)&&!pendingDialogRoute){
+        if(messagesChanged&&result.selected_latest&&selected&&sameDialog(selected,currentDialog)&&!pendingDialogRoute){
           const promise=selected.lifecycle_enabled||selected.wecall||historyMergeId(currentPage)
             ?openDialog(selected,true):appendNewMessages(selected);
           liveHistory={route:selected,promise};
         }
         // A list started before the commit can have a stale snapshot.
-        await listFlight?.promise;
+        if(companyChanged){listFlight=null;lastListAt=0;}
+        else await listFlight?.promise;
         if(!current())return;
-        if(await refresh(false,false,{messageChangeOnly:true,liveHistory})&&current())messageRevision=result.revision;
+        const panel=companyChanged?window.tenantDialogueCompany?.refreshActiveCompany?.(true):null;
+        const list=refresh(false,false,{messageChangeOnly:true,liveHistory,keepPages:companyChanged,
+          listOnly:companyChanged&&!messagesChanged});
+        const [loaded,panelReady]=await Promise.all([list,panel]);
+        if(loaded&&!loaded.groups_pending&&current()){
+          messageRevision=result.revision;
+          if(companyChanged&&panelReady!==false)companyRevision=result.company_revision;
+        }
       }
     }catch{retry=10000;}
     finally{
@@ -1666,6 +1677,7 @@
       }
       if(needsRevision&&typeof result.message_revision==='string'){
         messageRevision=result.message_revision;
+        companyRevision=typeof result.company_revision==='string'?result.company_revision:'';
         scheduleMessageUpdates();
       }
       if(observed){
@@ -4736,7 +4748,7 @@
     const next=data.member||null,changed=identity(next)!==identity(member)||JSON.stringify(next?.permissions)!==JSON.stringify(member?.permissions)||next?.role!==member?.role||next?.active!==member?.active||next?.department_id!==member?.department_id||JSON.stringify(data.capabilities)!==JSON.stringify(capabilities)||JSON.stringify(data.role_permissions)!==permissionScope;
     permissionScope=JSON.stringify(data.role_permissions);
     member=next;capabilities=data.capabilities||{};loadSoundPreference();
-    if(changed){stopMessageUpdates();messageRevision='';mergeRequests.clear();closeDuplicateSearch(true);}syncDuplicateButton();
+    if(changed){stopMessageUpdates();messageRevision='';companyRevision='';mergeRequests.clear();closeDuplicateSearch(true);}syncDuplicateButton();
     if($('operatorBulkAssignment')){$('operatorBulkAssignment').hidden=member?.role!=='owner';$('operatorBulkAssignment').textContent=bulkText('preview');}
 if(changed){colleagueChoicesFlight=null;if($('operatorColleague')){$('operatorColleagueLabel').remove();$('operatorAgent').disabled=false;$('operatorState').disabled=false;$('operatorCompleteAll').hidden=false;$('operatorMarkAllRead').hidden=false;}companyPanelPreference=null;filterPreferencesLoaded=false;filterPreferencesFlight=null;filterSaveQueue=Promise.resolve();if($('operatorState'))$('operatorState').value='';if($('operatorFilterSaveStatus'))$('operatorFilterSaveStatus').textContent='';if($('operatorLifecycle'))$('operatorLifecycle').value='all';rememberOwnerOverviewMode();completeAllNotice('');viewReturnDialog=null;viewReturnDialogOwner='';pendingCopilotRequests.clear();lifecycleRequests.clear();lifecycleListStates.clear();dialogPageCache.clear();selectedDialog=null;selectedDialogOwner='';readMarkers.clear();readInFlight.clear();clearContactLookups();avatarAttempts.clear();avatarReady.clear();avatarQueue.length=0;listFlight=null;lastListKey='';lastListAt=0;stopAutoRefresh();latestMessageIds.clear();hasInitialDialogSnapshot=false;lastDialogSnapshotAt=0;epoch++;listRevision++;closeDialog(false);helperDrafts.clear();caseLinkKey='';rows=[];nextOffset=null;badge(0);if($('operatorRows'))$('operatorRows').innerHTML='';if($('operatorConversationContent'))$('operatorConversationContent').innerHTML=`<div class="operator-conversation-placeholder">${t('chooseDialog')}</div>`;if($('operatorChannel')){$('operatorChannel').value='';$('operatorAgent').value='';setOptions('operatorChannel',[],'allChannels');setOptions('operatorAgent',[],'allAgents');}}
     if(hasRight('dialogs')){if(!changed&&pendingDialogRoute)void openDialog(pendingDialogRoute);refresh(false,true);scheduleAutoRefresh();const fromNotification=!notificationRouteHandled?notificationDialogRoute():null;if(fromNotification){notificationRouteHandled=true;clearNotificationDialogRoute();const version=epoch;setTimeout(()=>{if(version===epoch&&!currentDialog&&hasRight('dialogs'))openDialog(fromNotification);},0);return;}if(openLocationCaseLink())return;const route=history.state?.view==='dialogs'&&history.state?.operatorDialogOwner===identity(member)&&new URLSearchParams(location.search).get('view')==='dialogs'?history.state.operatorDialog:null;if(route?.channel_id&&route?.conversation_id&&!currentDialog&&!pendingDialogRoute&&!caseLinkPending){const version=epoch,revision=openRevision;setTimeout(()=>{if(version===epoch&&revision===openRevision&&!currentDialog&&!pendingDialogRoute&&!caseLinkPending&&hasRight('dialogs')&&$('view-dialogs')?.classList.contains('active'))openDialog(route,true);},0);}}else stopAutoRefresh();
