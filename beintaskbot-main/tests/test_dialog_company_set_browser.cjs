@@ -43,7 +43,7 @@ async function openApp(browser, width) {
       const stale = ()=>route.fulfill({status:409,json:{success:false}});
       if(url.pathname==='/api/platform/me')return route.fulfill({json:{
         member:{tenant_id:tenant,telegram_id:user,role:'owner',active:true},
-        capabilities:{modules:{dialogs:true},dialog_company_binding:true,dialog_company_set:true}
+        capabilities:{modules:{dialogs:true,support:true},dialog_company_binding:true,dialog_company_set:true}
       }});
       if(url.pathname.endsWith('/dialogs/history')){
         const dialog = dialogues.find(d=>d.channel_id===url.searchParams.get('channel_id'));

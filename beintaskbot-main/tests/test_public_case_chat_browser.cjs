@@ -64,5 +64,20 @@ const snapshot={snapshot_at:'2026-11-01T10:00:00Z',snapshot_revision:2,is_partia
  if(process.env.PUBLIC_CHAT_SCREENSHOT_DIR)await page.screenshot({path:path.join(process.env.PUBLIC_CHAT_SCREENSHOT_DIR,`public-named-${width}.png`),fullPage:true});
  await page.close();
  }
- const page=await browser.newPage();await page.setContent(template.replace('__CASE_DATA__','{}'));assert.match(await page.locator('.empty').textContent(),/mesaj yoxdur/);await page.close();console.log('Public case chat: desktop/mobile, snapshot safety, empty state, media retry and keyboard zoom passed.');
+ const page=await browser.newPage({viewport:{width:320,height:850}});
+ await page.setContent(template.replace('__CASE_DATA__','{}'));
+ assert.match(await page.locator('.empty').textContent(),/mesaj yoxdur/);
+ const caseInfo={version:1,customer_name:'Synthetic customer',phone_status:'verified',verified_phone:'+15550001111',operator_name:'Operator',
+  case:{number:'A44D30AB',source_name:'Support channel',assignee_name:'Assigned employee',created_at:'2026-11-02T11:03:00Z',
+   status:'waiting',priority:'high',description:'Synthetic description',next_steps:'Check cable'}};
+ await page.setContent(template.replace('__CASE_DATA__',JSON.stringify({public_identity:caseInfo})));
+ assert.equal(await page.locator('h1').textContent(),'Müraciət #A44D30AB');
+ const values=await page.locator('.case-details dd').allTextContents();
+ assert.deepEqual(values.slice(0,2),['Support channel','Assigned employee']);
+ assert.match(values[2],/\d/);
+ assert.deepEqual(values.slice(3),['Gözləyir','Yüksək','Synthetic description','Check cable']);
+ assert.equal(await page.locator('.case-details dt').filter({hasText:'Qəbul edilib'}).count(),0);
+ assert.match(await page.locator('.empty').textContent(),/Qəbul vaxtı təsdiqlənməyib/);
+ assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+ await page.close();console.log('Public case chat: desktop/mobile, case metadata, snapshot safety, empty state, media retry and keyboard zoom passed.');
 }finally{await browser.close()}})().catch(error=>{console.error(error);process.exit(1)});

@@ -217,7 +217,7 @@ async function assertArchivedHeader(browser){
   assert.match(await panel.locator('[data-company-profile]').textContent(),/0\.00/);
   assert(!await card.isVisible());
   const companyHeader=panel.locator('.operator-client-panel-header');
-  assert.deepEqual(await companyHeader.getByRole('tab').allTextContents(),['Main','Tasks','Modules','Payments','CRM']);
+  assert.deepEqual(await companyHeader.getByRole('tab').allTextContents(),['Main','Tasks','Modules','Payments','CRM','Cases']);
   const panelClose=panel.locator('#operatorCompanyPanelClose');
   assert.equal(await panelClose.isVisible(),width<=900,'only mobile has a visible in-panel close');
   assert.equal(await panel.getAttribute('aria-label'),'Company details');
