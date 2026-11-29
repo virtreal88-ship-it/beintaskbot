@@ -84,7 +84,7 @@
       #supportDetail .support-card-live-dialog .support-company-divider{display:none}
       #supportResolveWarning{background:var(--card);color:var(--ink);border:1px solid var(--line);border-radius:12px;padding:20px;max-width:min(400px,90vw)}
       #supportResolveWarning::backdrop{background:#0008}
-      body:has(#supportDetail:not([hidden])) :is(#dealModal,#nativeEntityCard[data-type=deal]).show{z-index:10001}
+      body:has(#supportDetail:not([hidden])) :is(#dealModal,#nativeDealModal,#nativeTaskModal,#nativeEntityCard[data-type=deal]).show{z-index:10001}
       @media(max-width:600px){
         #supportDetail .support-card-header>.support-heading{grid-template-columns:minmax(0,1fr)}
         #supportDetail .support-case-navigation{flex-wrap:wrap}
@@ -308,7 +308,18 @@
     window.tenantDialogueCompany.mount({host,route,member,embedded:true,bindingEnabled,crmEnabled,isCurrent:current,
       onCrmOpen:crmHost=>{
         if(!crmEnabled||!current()||!crmHost?.isConnected)return;
-        crmMount??=window.tenantDialogCrm.mount({host:crmHost,route,member,api:crmApi,
+        const canCreate=()=>state.ticket.support_update_allowed===true&&canOpenCaseDialog(state.ticket);
+        const actionCurrent=()=>current()&&!companyAuthPending&&!crmHost.closest('[hidden]')&&canCreate();
+        const actions=[
+          {id:'supportCrmCreateDeal',section:'deals',label:()=>window.tenantDealCreate?.label(),
+            allowed:()=>canCreate()&&window.tenantDealCreate?.canCreate()===true,
+            open:()=>window.tenantDealCreate.open({title:displayName(state.ticket),
+              dialogPhone:/@g\.us$/i.test(route.conversation_id)?'':verifiedCasePhone(state.ticket)})},
+          {id:'supportCrmCreateTask',section:'tasks',label:()=>window.tenantTaskBridge?.label?.(),
+            allowed:()=>canCreate()&&window.tenantTaskBridge?.canCreate?.()===true&&typeof window.tenantTaskFlow?.createFromDialog==='function',
+            open:isCurrent=>window.tenantTaskFlow.createFromDialog(isCurrent)}
+        ];
+        crmMount??=window.tenantDialogCrm.mount({host:crmHost,route,member,api:crmApi,actions,actionCurrent,
           isCurrent:()=>current()&&crmHost.isConnected,
           onOpenConversation:target=>{
             window.tenantAppNavigate?.('dialogs',false);
@@ -1057,7 +1068,7 @@ const developerPath=(state,suffix='/developer')=>ticketPath(state.ticket,suffix)
     }else{routeChange=true;const url=ticketUrl();history.replaceState({...history.state,supportTicketModal:false,supportTicketId:null},'',url.pathname+url.search+url.hash);}}const fallback=[...document.querySelectorAll('[data-support-id]')].find(node=>node.dataset.supportId===closedId);if(returnFocus?.isConnected&&returnFocus!==document.body){const target=returnFocus.closest?.('.app-user-menu[hidden]')?document.querySelector('.app-avatar-button'):returnFocus;target?.focus();}else fallback?.focus();returnFocus=null;}
   function trapTicketFocus(event){
     if(!modalOpen)return;
-    if($('supportDescriptionReview')?.open||$('supportResolveWarning')?.open||document.querySelector('#dealModal.show,#nativeEntityCard[data-type="deal"].show'))return;
+    if($('supportDescriptionReview')?.open||$('supportResolveWarning')?.open||document.querySelector('#dealModal.show,#nativeDealModal.show,#nativeTaskModal.show,#nativeEntityCard[data-type="deal"].show'))return;
     if(event.key==='Escape'){
       if(event.defaultPrevented)return;
       event.preventDefault();

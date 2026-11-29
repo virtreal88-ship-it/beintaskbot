@@ -73,7 +73,8 @@ function installCardFixture(){
       if(fixture.readOnly)return reply('CRM records are restricted',403);
       return reply({contacts:[{id:'synthetic-contact',display_name:'Permitted CRM contact',selected:true}],
         tasks:[{id:'synthetic-task',title:'Native CRM task'}],
-        deals:[{id:'native-id',title:'Native fixture deal',source:'Beintaskbot'},{id:'42',title:'Kommo fixture deal',source:'Kommo'}],contact_binding:{contact_id:'synthetic-contact'}});
+        deals:[{id:'native-id',title:'Native fixture deal',source:'Beintaskbot'},{id:'42',title:'Kommo fixture deal',source:'Kommo'}],
+        source_errors:{Kommo:'Temporary source failure'},contact_binding:{contact_id:'synthetic-contact'}});
     }
     if(url.pathname.startsWith('/api/platform/operator/dialog-company')){
       const body=options.body?JSON.parse(options.body):{};
@@ -277,9 +278,35 @@ function installCardFixture(){
    await page.waitForFunction(()=>notificationCaseFixture.companyReads.some(row=>row.body.action==='company_tasks'&&row.body.expected_company_id==='internal-company'));
    await page.locator('#operatorCompanyTab-main').click();
    assert.equal(await page.evaluate(()=>notificationCaseFixture.crmReads.length),0);
+   await page.evaluate(()=>{
+     const f=notificationCaseFixture;
+     f.crmCreationOpens=[];
+     Object.assign(window.tenantDealCreate,{
+       canCreate:()=>true,label:()=> 'Создать сделку',open:fields=>f.crmCreationOpens.push({kind:'deal',...fields})
+     });
+     Object.assign(window.tenantTaskBridge,{canCreate:()=>true,label:()=> 'Создать задачу'});
+     window.tenantTaskFlow={
+       ready:()=>false,pending:()=>null,editorReady:()=>true,sourceActions:()=>({create:true}),labels:()=>({}),
+       createFromDialog:current=>{
+         if(!current())return false;
+         f.crmCreationOpens.push({kind:'task'});
+         return true;
+       }
+     };
+   });
    await page.locator('#operatorCompanyTab-crm').click();
-   await page.locator('#operatorCompanyView-crm').getByText('Permitted CRM contact').waitFor();
-   await page.locator('#operatorCompanyView-crm').getByText('Native CRM task').waitFor();
+   const caseCrm=page.locator('#operatorCompanyView-crm');
+   await caseCrm.getByText('Permitted CRM contact').waitFor();
+   await caseCrm.getByText('Native CRM task').waitFor();
+   await caseCrm.getByText('Kommo: Temporary source failure').waitFor();
+   const createDeal=caseCrm.locator('section > h3:text-is("Сделки") + div').getByRole('button',{name:'Создать сделку',exact:true});
+   const createTask=caseCrm.locator('section > h3:text-is("Задачи") + div').getByRole('button',{name:'Создать задачу',exact:true});
+   await createDeal.click();
+   await createTask.click();
+   assert.deepEqual(await page.evaluate(()=>notificationCaseFixture.crmCreationOpens),[
+     {kind:'deal',title:'Synthetic customer group',dialogPhone:''},{kind:'task'}
+   ]);
+   await page.evaluate(()=>{delete window.tenantTaskFlow;});
    assert.equal(await page.evaluate(()=>{
      const f=notificationCaseFixture,scope=f.crmReads[0];
      return f.crmReads.length===1&&scope.channel_id===f.channel&&scope.lead_id==='41'&&
@@ -535,6 +562,7 @@ function installCardFixture(){
    await page.locator('#operatorCompanyTab-crm').click();
    await page.locator('#operatorCompanyView-crm').getByText('Не удалось загрузить связанные записи.').waitFor();
    assert.equal(await page.locator('#operatorCompanyView-crm').getByText('Permitted CRM contact').count(),0);
+   assert.equal(await caseCrm.getByRole('button',{name:/Создать (сделку|задачу)/}).count(),0);
    await page.locator('#supportTab-developer').click();
    assert.equal(await page.locator('#supportDeveloperText').isVisible(),false);
    assert.equal(await page.locator('#supportDeveloperSend').isDisabled(),true);
