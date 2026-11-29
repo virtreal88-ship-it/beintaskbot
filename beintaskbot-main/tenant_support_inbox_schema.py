@@ -74,8 +74,7 @@ def create_schema(conn):
               ALTER COLUMN group_conversation_id DROP NOT NULL;
           END IF;
         END $$""")
-        cur.execute('DROP INDEX IF EXISTS saas_support_open_route_idx')
-        cur.execute("CREATE UNIQUE INDEX saas_support_open_route_idx ON saas_support_tickets(tenant_id,channel_id,conversation_id) WHERE status<>'resolved' AND completion_outcome<>'test_stopped'")
+        create_manual_cases_schema(conn)
         cur.execute('''CREATE TABLE IF NOT EXISTS saas_support_completions(
           tenant_id UUID NOT NULL REFERENCES saas_tenants(id) ON DELETE CASCADE,
           request_id UUID NOT NULL,actor_id BIGINT NOT NULL,channel_id UUID NOT NULL,conversation_id TEXT NOT NULL,
@@ -111,6 +110,21 @@ def create_schema(conn):
           ON saas_support_ticket_messages(tenant_id,ticket_id,created_at,message_id)''')
 
     create_customer_identity_schema(conn)
+
+
+def create_manual_cases_schema(conn):
+    with conn.cursor() as cur:
+        cur.execute("ALTER TABLE saas_support_tickets ADD COLUMN IF NOT EXISTS employee_request TEXT NOT NULL DEFAULT ''")
+        cur.execute("ALTER TABLE saas_support_tickets ADD COLUMN IF NOT EXISTS manual_input_hash TEXT NULL")
+        # Preserve the existing route slot for automated handoffs and legacy cases.
+        # Explicit employee requests are keyed by their durable support event instead.
+        cur.execute("""CREATE UNIQUE INDEX IF NOT EXISTS saas_support_dedup_route_idx
+          ON saas_support_tickets(tenant_id,channel_id,conversation_id)
+          WHERE status<>'resolved' AND completion_outcome<>'test_stopped' AND manual_input_hash IS NULL""")
+        cur.execute('DROP INDEX IF EXISTS saas_support_open_route_idx')
+        cur.execute("""CREATE INDEX IF NOT EXISTS saas_support_dialog_lookup_idx
+          ON saas_support_tickets(tenant_id,channel_id,conversation_id,created_at DESC,id DESC)
+          WHERE deleted_at IS NULL""")
 
 
 def create_customer_identity_schema(conn):

@@ -28,7 +28,9 @@ function installOperatorCaseFixture({mode='manual',cached=false,storage={}}={}){
     if(path==='/api/platform/ai/support-tickets'&&options.method==='POST'){
       if(fixture.createOutcome==='lost')throw Error('Response lost after create');
       if(fixture.createOutcome==='rejected')return{ok:false,status:422,json:async()=>({success:false,error:'Developer unavailable'})};
-      const ticket={id:'created-case',tenant_id:body.expected_tenant_id,create_request_id:body.request_id,lead_id:body.lead_id,channel_id:body.channel_id,conversation_id:body.conversation_id,assigned_developer_channel_id:body.assigned_developer_channel_id,assigned_developer_conversation_id:body.assigned_developer_conversation_id,...fixture.responseChange};return ok({ticket});
+      if(fixture.createOutcome==='write-only')return ok({readable:false,create_receipt:{
+        request_id:body.request_id,tenant_id:body.expected_tenant_id,actor_id:body.expected_user_id}});
+      const ticket={id:body.request_id,tenant_id:body.expected_tenant_id,create_request_id:body.request_id,lead_id:body.lead_id,channel_id:body.channel_id,conversation_id:body.conversation_id,assigned_developer_channel_id:body.assigned_developer_channel_id,assigned_developer_conversation_id:body.assigned_developer_conversation_id,...fixture.responseChange};return ok({ticket});
     }
     if(path==='/api/platform/ai/dialog-consultations/replies')return ok({consultations:[{id:'consultation',case_id:'case-with-reply',state:'sent',recipient:'Developer A'}],auto_dispatches:[],replies:[{id:'developer-reply',consultation_id:'consultation',source_kind:'provider',author:'Developer A',draft:'Private developer follow-up draft',draft_state:'completed',body:'Will review tomorrow',happened_at:'2026-11-01T13:00:00Z',handled_at:'2026-11-01T13:01:00Z'}]});
     if(path==='/api/platform/ai/internal-consultations')return ok({consultations:[]});

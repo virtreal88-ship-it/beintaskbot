@@ -11,7 +11,7 @@ async function setup(options={}){
  return{dom,w,d,state:w.caseUI,posts:()=>w.caseUI.calls.filter(c=>c.method==='POST'&&c.path==='/api/platform/ai/support-tickets'),sends:()=>w.caseUI.calls.filter(c=>c.method==='POST'&&c.path==='/api/platform/crm/chat/send'),close:()=>dom.window.close()};
 }
 async function openCreate(ctx){ctx.d.querySelector('[data-operator-create-ticket]').click();await settle();const modal=ctx.d.querySelector('#operatorCreateCaseModal');assert(modal);return modal;}
-const submit=async(ctx,form)=>{const field=form.querySelector('textarea');if(field&&!field.disabled&&!field.value)field.value='Synthetic case description';form.dispatchEvent(new ctx.w.Event('submit',{bubbles:true,cancelable:true}));};
+const submit=async(ctx,form)=>{const field=form.querySelector('textarea');if(field&&!field.disabled&&!field.value)field.value='Synthetic case description';const request=form.elements.employee_request;if(request&&!request.disabled&&!request.value)request.value='Verify the issue';form.dispatchEvent(new ctx.w.Event('submit',{bubbles:true,cancelable:true}));};
 const selectDeveloper=modal=>{assert.equal(modal.querySelector('select')?.id,'operatorCreateCasePriority');assert.equal(modal.querySelector('[type=checkbox]'),null);};
 function closeCreate(ctx,modal){modal.dispatchEvent(new ctx.w.KeyboardEvent('keydown',{key:'Escape',bubbles:true,cancelable:true}));assert.equal(ctx.d.querySelector('#operatorCreateCaseModal'),null);}
 async function mountDraft(ctx){
@@ -28,15 +28,15 @@ async function mountDraft(ctx){
   }finally{ctx.close();}
  }
  for(const [field,value]of Object.entries({id:'',tenant_id:'other-tenant',create_request_id:'other-request',lead_id:42,channel_id:'wrong-channel',conversation_id:'wrong-client'})){
-  const ctx=await setup();try{await ctx.w.tenantOperator.openDialog(ctx.state.route);let modal=await openCreate(ctx);selectDeveloper(modal);ctx.state.responseChange={[field]:value};await submit(ctx,modal.querySelector('form'));await settle();assert.equal(modal.querySelector('[type=submit]').disabled,true,'wrong '+field+' must hold');closeCreate(ctx,modal);modal=await openCreate(ctx);assert.equal(modal.querySelector('[type=submit]').disabled,true);await submit(ctx,modal.querySelector('form'));await settle();assert.equal(ctx.posts().length,1,'mismatched identity is never silently retried');}finally{ctx.close();}
+  const ctx=await setup();try{await ctx.w.tenantOperator.openDialog(ctx.state.route);let modal=await openCreate(ctx);selectDeveloper(modal);ctx.state.responseChange={[field]:value};await submit(ctx,modal.querySelector('form'));await settle();assert(modal.isConnected,'wrong '+field+' cannot be confirmed');assert.equal(ctx.posts().length,1,'mismatched identity is never silently retried');closeCreate(ctx,modal);modal=await openCreate(ctx);await submit(ctx,modal.querySelector('form'));await settle();assert.deepEqual(ctx.posts()[1].body,ctx.posts()[0].body,'explicit retry uses the same request');}finally{ctx.close();}
  }
  // Saved pre-upgrade payloads keep their original request and validated recipient.
  const old=await setup();try{
   await old.w.tenantOperator.openDialog(old.state.route);
-  const payload={request_id:'legacy-saved-request',lead_id:41,channel_id:'client-channel',conversation_id:'client-conversation',expected_tenant_id:'ui-tenant',expected_user_id:11,assigned_developer_channel_id:'developer-channel',assigned_developer_conversation_id:'developer-a',developer_confirmed:true};
+  const payload={request_id:'70000000-0000-4000-8000-000000000001',lead_id:41,channel_id:'client-channel',conversation_id:'client-conversation',expected_tenant_id:'ui-tenant',expected_user_id:11,assigned_developer_channel_id:'developer-channel',assigned_developer_conversation_id:'developer-a',developer_confirmed:true};
   old.w.sessionStorage.setItem('tenant.operator.manual-case.ui-tenant:11.41',JSON.stringify({payload,recipient:'Developer A'}));
   const modal=await openCreate(old);assert.equal(modal.querySelector('select')?.id,'operatorCreateCasePriority');await submit(old,modal.querySelector('form'));await settle();
-  assert.deepEqual(JSON.parse(JSON.stringify(old.posts()[0].body)),{...payload,description:'Synthetic case description',next_steps:'',priority:'normal',original_description:'Synthetic case description'});assert.equal(old.d.querySelector('#operatorCreateCaseModal'),null);
+  assert.deepEqual(JSON.parse(JSON.stringify(old.posts()[0].body)),{...payload,description:'Synthetic case description',employee_request:'Verify the issue',priority:'normal'});assert.equal(old.d.querySelector('#operatorCreateCaseModal'),null);
   assert.equal(old.state.calls.some(c=>c.path.endsWith('/dialog-consultations/destinations')),false,'recovery needs no recipient catalog');
  }finally{old.close();}
  // The legacy CRM chat action resolves a server source route and uses the same ledger.

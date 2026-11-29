@@ -3,7 +3,7 @@ import json
 import uuid
 from unittest.mock import patch
 import pytest
-from test_tenant_support_inbox import database, db, A, B, CA, CB, AGENT, PROFILE, manual, seed_job, config_company, regeneration_command
+from test_tenant_support_inbox import database, db, A, B, CA, CB, AGENT, PROFILE, manual, automatic_case, seed_job, config_company, regeneration_command
 import tenant_support_inbox_store as tickets
 import tenant_support_inbox_summary as summary
 import tenant_support_case_context as context
@@ -91,7 +91,7 @@ def test_legacy_intentional_episode_is_preserved(db):
 
 
 def test_later_handoff_cannot_redefine_existing_legacy_full_history(db):
-    audio=add(db,'audio');ticket=manual()['ticket']['id'];legacy(db,ticket)
+    audio=add(db,'audio');ticket=automatic_case(db,summarize=False)['ticket']['id'];legacy(db,ticket)
     before=tickets.detail(PROFILE,ticket)
     job=seed_job(db)
     with db.cursor() as cur:
@@ -174,7 +174,9 @@ def test_summary_uses_current_assignment_instructions_language_and_exact_case(db
     db.execute('UPDATE saas_ai_conversation_state SET agent_id=%s::uuid,revision=revision+1 WHERE tenant_id=%s::uuid',(second,A))
     db.execute("UPDATE saas_ai_agent_settings SET company_instructions='Current company instructions' WHERE tenant_id=%s::uuid",(A,));db.commit()
     with patch.object(summary,'_fernet',return_value=cipher),patch.object(summary,'generate',return_value=(json.dumps(OUTPUT),{'total_tokens':9})) as provider:
-        page=manual(message_ids=[first,last])
+        ticket=manual(message_ids=[first,last])['ticket']['id']
+        summary.summarize(A,ticket,PROFILE)
+        page=tickets.detail(PROFILE,ticket)
     assert page['ticket']['summary_state']=='completed'
     assert page['ticket']['agent_id']==second and page['ticket']['summary_current']
     instructions=provider.call_args.kwargs['instructions']
@@ -210,6 +212,7 @@ def test_saved_summary_is_historical_and_explicitly_regenerates_after_agent_edit
     cipher=config_company(db,assign_agent=True)
     with patch.object(summary,'_fernet',return_value=cipher),patch.object(summary,'generate',return_value=(json.dumps(OUTPUT),{})) as provider:
         ticket=manual()['ticket']['id']
+        summary.summarize(A,ticket,PROFILE)
         assert tickets.detail(PROFILE,ticket)['ticket']['summary_current']
         summary.summarize(A,ticket,PROFILE)
         assert provider.call_count==1
@@ -234,6 +237,7 @@ def test_new_exact_media_receipt_invalidates_summary_without_changing_crm_source
     cipher=config_company(db,assign_agent=True);audio=add(db,'audio')
     with patch.object(summary,'_fernet',return_value=cipher),patch.object(summary,'generate',return_value=(json.dumps(OUTPUT),{})) as provider:
         ticket=manual()['ticket']['id']
+        summary.summarize(A,ticket,PROFILE)
         assert tickets.detail(PROFILE,ticket)['ticket']['summary_current']
         before=db.execute('SELECT body,raw FROM saas_crm_messages WHERE id=%s::uuid',(audio,))[0];db.commit()
         save_audio_receipt(db,audio,'New saved transcript proving a different issue')
@@ -266,7 +270,9 @@ def test_summary_keeps_initial_case_problem_before_more_than_thirty_followups(db
     first=add(db,body='The initial and only problem is duplicate receipt printing')
     ids=[first]+[add(db,body='Followup acknowledgement '+str(i)) for i in range(44)]
     with patch.object(summary,'_fernet',return_value=cipher),patch.object(summary,'generate',return_value=(json.dumps(OUTPUT),{})) as provider:
-        page=manual(message_ids=ids)
+        ticket=manual(message_ids=ids)['ticket']['id']
+        summary.summarize(A,ticket,PROFILE)
+        page=tickets.detail(PROFILE,ticket)
     assert page['ticket']['summary_state']=='completed'
     lines=provider.call_args.args[3]
     assert len(lines)==45

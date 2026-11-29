@@ -248,7 +248,7 @@ def test_pglite_startup_borrow_cannot_discard_caller_transaction_or_locks(db):
 
 def manual(**values):
     target=prepare_manual_developer()
-    return store.create(PROFILE,{'request_id':str(uuid.uuid4()),'description':'Internet is down','lead_id':41,
+    return store.create(PROFILE,{'request_id':str(uuid.uuid4()),'employee_request':'Check the reported issue','description':'Internet is down','lead_id':41,
         'assigned_developer_channel_id':CA,'assigned_developer_conversation_id':target,
         'developer_confirmed':True,**values})
 
@@ -261,12 +261,14 @@ def test_manual_create_applies_priority_and_existing_sla_in_same_write(db,monkey
     sla.save_sla_policy(PROFILE,{'response_hours':{'urgent':1,'high':4,'normal':24,'low':72}})
     payload={'request_id':str(uuid.uuid4()),'lead_id':41,'description':'Printer does not respond',
              'original_description':'  Check why the printer does not respond  ','next_steps':'Check the printer',
+             'employee_request':'Find the asset owner',
              'priority':priority}
     ticket=store.create(PROFILE,payload)['ticket']
     assert ticket['priority']==priority
     assert ticket['description']==payload['description']
     assert ticket['original_description']==payload['original_description'].strip()
     assert ticket['next_steps']==payload['next_steps']
+    assert ticket['employee_request']==payload['employee_request']
     assert datetime.fromisoformat(ticket['response_due_at_effective'])==datetime.fromisoformat(ticket['created_at'])+timedelta(hours=hours)
     retry=store.create(PROFILE,payload)['ticket']
     assert retry['id']==ticket['id'] and retry['response_due_at_effective']==ticket['response_due_at_effective']
@@ -443,7 +445,7 @@ def test_support_cards_expose_verified_direct_phone_but_never_group_address(db):
     with db.cursor() as cur:backfill(cur)
     db.commit()
     assert store.detail(PROFILE,group)['ticket']['contact_name']=='', 'the migration is one-shot'
-    other=store.create({'tenant_id':B,'telegram_id':22},{'request_id':str(uuid.uuid4()),'lead_id':42,'description':'Other tenant'})['ticket']
+    other=store.create({'tenant_id':B,'telegram_id':22},{'request_id':str(uuid.uuid4()),'lead_id':42,'employee_request':'Check the reported issue','description':'Other tenant'})['ticket']
     assert other['customer_verified_phone']=='', 'same conversation ID in another tenant/channel is not evidence'
 
 
@@ -515,9 +517,11 @@ def test_employee_rights_round_trip_preserves_hidden_and_legacy_grants(db, monke
     assert target['legacy_permissions']==['legacy:retired']
 
 
-def test_manual_ticket_survives_unavailable_ai(db):
-    result=manual()
-    assert result['ticket']['summary_state']=='unavailable'
+def test_manual_ticket_does_not_start_ai_summary(db):
+    with patch.object(store,'summarize_created') as summarize:
+        result=manual()
+    summarize.assert_not_called()
+    assert result['ticket']['summary_state']=='pending'
     assert result['ticket']['description']=='Internet is down'
     assert len(result['messages'])==1
     assert db.execute("SELECT count(*) AS n FROM saas_tenant_integrations WHERE provider='kommo'")[0]['n']==0
@@ -585,18 +589,20 @@ def test_attach_media_is_owner_only_even_with_dialog_grant(db,monkeypatch):
     assert db.execute('SELECT count(*) AS n FROM saas_support_ticket_messages WHERE tenant_id=%s::uuid AND ticket_id=%s::uuid AND message_id=%s::uuid',(A,ticket,media_id))[0]['n']==0
 
 
-def test_route_and_event_dedup_even_after_resolution(db):
+def test_manual_event_dedup_even_after_resolution(db):
     with patch.object(store,'summarize_created'):
         prepare_manual_developer()
-        data={'request_id':str(uuid.uuid4()),'description':'Synthetic case description','lead_id':41,'assigned_developer_channel_id':CA,
+        data={'request_id':str(uuid.uuid4()),'employee_request':'Check the reported issue','description':'Synthetic case description','lead_id':41,'assigned_developer_channel_id':CA,
           'assigned_developer_conversation_id':'synthetic-dev@g.us','developer_confirmed':True}
         first=store.create(PROFILE,data)['ticket']['id']
         assert store.create(PROFILE,data)['ticket']['id']==first
-        assert manual()['ticket']['id']==first
+        second=manual()['ticket']['id']
+        assert second!=first
         store.update(PROFILE,first,{'status':'resolved'})
+        assert [row['id'] for row in store.list_dialog_cases(PROFILE,CA,'client',41)['tickets']]==[second]
         assert store.create(PROFILE,data)['ticket']['id']==first
         assert manual()['ticket']['id']!=first
-        assert len(store.listing(PROFILE,status='all')['tickets'])==2
+        assert len(store.listing(PROFILE,status='all')['tickets'])==3
 
 
 def test_cross_tenant_read_update_create_and_channel_are_denied(db):
@@ -604,8 +610,8 @@ def test_cross_tenant_read_update_create_and_channel_are_denied(db):
     foreign={'tenant_id':B,'telegram_id':22}
     with pytest.raises(TenantLinearError):store.detail(foreign,ticket)
     with pytest.raises(TenantLinearError):store.update(foreign,ticket,{'status':'resolved'})
-    with pytest.raises(TenantLinearError):store.create(PROFILE,{'request_id':str(uuid.uuid4()),'description':'Synthetic case description','lead_id':42})
-    with pytest.raises(TenantLinearError):store.create(PROFILE,{'request_id':str(uuid.uuid4()),'description':'Synthetic case description','channel_id':CB,'conversation_id':'client'})
+    with pytest.raises(TenantLinearError):store.create(PROFILE,{'request_id':str(uuid.uuid4()),'employee_request':'Check the reported issue','description':'Synthetic case description','lead_id':42})
+    with pytest.raises(TenantLinearError):store.create(PROFILE,{'request_id':str(uuid.uuid4()),'employee_request':'Check the reported issue','description':'Synthetic case description','channel_id':CB,'conversation_id':'client'})
     assert store.listing(foreign)['tickets']==[]
     assert store.detail(PROFILE,ticket)['ticket']['status']=='new'
 
@@ -826,11 +832,21 @@ def config_company(db,limit=50,*,assign_agent=False):
     return cipher
 
 
+def automatic_case(db, *, summarize=True):
+    with db.cursor() as cur:
+        receipt=store.create_in_transaction(cur,A,CA,'client','Agent requested help',
+                                            'handoff:'+str(uuid.uuid4()))
+    db.commit()
+    if summarize:
+        store.summarize_created(A,receipt)
+    return store.detail(PROFILE,receipt['id'])
+
+
 def test_ai_summary_fields_and_shared_budget_receipt(db):
     cipher=config_company(db,assign_agent=True)
     output={'description':'Нет интернета','summary':'Клиент без связи','suggestions':'Перезагрузка','next_steps':'Проверить линию'}
     with patch.object(summary,'_fernet',return_value=cipher),patch.object(summary,'generate',return_value=(json.dumps(output),{'total_tokens':12})) as provider:
-        result=manual()
+        result=automatic_case(db)
     assert result['ticket']['summary_state']=='completed'
     for key,value in output.items():assert result['ticket'][key]==value
     assert provider.call_args.args[2]=='summary'
@@ -849,7 +865,7 @@ def test_russian_support_history_produces_azerbaijani_ticket_fields_without_tran
         'next_steps':'İnternet xəttini və modemin bağlantısını yoxlayın.',
     }
     with patch.object(summary,'_fernet',return_value=cipher),patch.object(summary,'generate',return_value=(json.dumps(output,ensure_ascii=False),{'total_tokens':12})) as provider:
-        result=manual()
+        result=automatic_case(db)
 
     for key,value in output.items():
         assert result['ticket'][key]==value
@@ -865,7 +881,7 @@ def test_russian_support_history_produces_azerbaijani_ticket_fields_without_tran
 def test_ai_failure_keeps_ticket_and_consumes_reservation(db):
     cipher=config_company(db,assign_agent=True)
     with patch.object(summary,'_fernet',return_value=cipher),patch.object(summary,'generate',side_effect=RuntimeError('unavailable')):
-        result=manual()
+        result=automatic_case(db)
     assert result['ticket']['summary_state']=='unavailable'
     assert result['ticket']['description']=='Internet is down'
     assert db.execute('SELECT reserved_calls,state FROM saas_ai_agent_runs')[0]=={'reserved_calls':1,'state':'unknown'}
@@ -876,7 +892,7 @@ def test_daily_budget_exhaustion_never_calls_provider(db):
     cipher=config_company(db,1,assign_agent=True)
     db.execute("INSERT INTO saas_chat_ai_runs(tenant_id,request_id,requested_by,lead_id,input_hash,config_version,status,reserved_calls) VALUES(%s::uuid,%s::uuid,11,41,'x','v','unknown',1)",(A,str(uuid.uuid4())));db.commit()
     with patch.object(summary,'_fernet',return_value=cipher),patch.object(summary,'generate') as provider:
-        result=manual()
+        result=automatic_case(db)
     provider.assert_not_called()
     assert result['ticket']['summary_state']=='unavailable'
 
@@ -886,14 +902,14 @@ def test_platform_summary_uses_existing_agent_run_and_token_accounting(db):
     db.execute("UPDATE saas_ai_agents SET model='platform-test-model' WHERE tenant_id=%s::uuid",(A,));db.commit()
     output={k:'Test' for k in ('description','summary','suggestions','next_steps')}
     with patch.object(summary,'choose_api_credential',return_value=('platform-test-key','platform')),patch.object(summary,'platform_model_allowed',return_value=True),patch.object(summary,'generate',return_value=(json.dumps(output),{'input_tokens':10,'output_tokens':5,'total_tokens':15})):
-        result=manual()
+        result=automatic_case(db)
     assert result['ticket']['summary_state']=='completed'
     assert db.execute('SELECT total_tokens FROM saas_ai_agent_token_usage')[0]['total_tokens']==15
     assert db.execute('SELECT state FROM saas_ai_agent_runs')[0]['state']=='completed';db.commit()
 
 
-def test_database_constraints_block_cross_tenant_route_and_duplicate_open(db):
-    manual()
+def test_database_constraints_block_cross_tenant_route_and_duplicate_automatic_open(db):
+    automatic_case(db,summarize=False)
     with pytest.raises(pg_errors.ForeignKeyViolation):
         with db:
             db.execute("INSERT INTO saas_support_tickets(tenant_id,id,channel_id,conversation_id,source) VALUES(%s::uuid,%s::uuid,%s::uuid,'client','manual')",(A,str(uuid.uuid4()),CB))
@@ -920,9 +936,10 @@ def test_failed_route_check_rolls_back_handoff_and_creates_no_ticket(db):
     assert store.listing(PROFILE)['tickets']==[]
 
 
-def test_reopening_conflicting_ticket_returns_409(db):
-    first=manual()['ticket']['id'];store.update(PROFILE,first,{'status':'resolved'})
-    manual()
+def test_reopening_conflicting_automatic_ticket_returns_409(db):
+    first=automatic_case(db,summarize=False)['ticket']['id']
+    store.update(PROFILE,first,{'status':'resolved'})
+    automatic_case(db,summarize=False)
     with pytest.raises(TenantLinearError) as caught:store.update(PROFILE,first,{'status':'waiting'})
     assert caught.value.status==409
 
@@ -1000,7 +1017,7 @@ def test_http_origin_identity_and_tenant_scope(db):
         app.router.add_route('GET','/tickets/{ticket_id}',handler(member,'https://crm.test',logging.getLogger(__name__),'ticket'))
         app.router.add_route('PATCH','/tickets/{ticket_id}',handler(member,'https://crm.test',logging.getLogger(__name__),'ticket'))
         async with TestClient(TestServer(app)) as client:
-            data={'request_id':str(uuid.uuid4()),'description':'Synthetic case description','lead_id':41,'expected_tenant_id':A,'expected_user_id':11,
+            data={'request_id':str(uuid.uuid4()),'employee_request':'Check the reported issue','description':'Synthetic case description','lead_id':41,'expected_tenant_id':A,'expected_user_id':11,
               'assigned_developer_channel_id':CA,'assigned_developer_conversation_id':'synthetic-dev@g.us','developer_confirmed':True}
             assert (await client.post('/tickets',json=data)).status==403
             assert (await client.post('/tickets',headers={'Origin':'https://evil.test'},json=data)).status==403
@@ -1953,7 +1970,7 @@ def test_manual_case_creation_without_developer_is_independent_and_idempotent(db
     db.execute("INSERT INTO saas_tenant_members(tenant_id,telegram_id,role,display_name,permissions) VALUES(%s::uuid,33,'operator','Support employee','[\"support\",\"dialogs\"]'::jsonb)",(A,))
     db.commit()
     employee={'tenant_id':A,'telegram_id':33}
-    payload={'request_id':str(uuid.uuid4()),'description':'Synthetic case description','lead_id':41}
+    payload={'request_id':str(uuid.uuid4()),'employee_request':'Check the reported issue','description':'Synthetic case description','lead_id':41}
     created=store.create(employee,payload)
     repeated=store.create(employee,payload)
     first,again=created['ticket'],repeated['ticket']
@@ -1973,9 +1990,9 @@ def test_dialog_case_events_match_exact_route_and_support_read_access(db):
     from tenant_support_access import policy_access
 
     created=store.create(PROFILE,{
-        'request_id':str(uuid.uuid4()),'lead_id':41,'description':'Synthetic case description'})
+        'request_id':str(uuid.uuid4()),'lead_id':41,'employee_request':'Check the reported issue','description':'Synthetic case description'})
     store.create({'tenant_id':B,'telegram_id':22},{
-        'request_id':str(uuid.uuid4()),'lead_id':42,'description':'Foreign case description'})
+        'request_id':str(uuid.uuid4()),'lead_id':42,'employee_request':'Check the reported issue','description':'Foreign case description'})
     db.execute("""INSERT INTO saas_tenant_members(tenant_id,telegram_id,role,permissions)
        VALUES(%s::uuid,33,'operator','["dialogs"]')""",(A,))
     # The PGlite adapter exposes one SQL session. Test the real projection
@@ -1995,16 +2012,17 @@ def test_dialog_case_events_match_exact_route_and_support_read_access(db):
 
 def test_new_case_create_does_not_clear_existing_legacy_developer(db):
     old=manual()['ticket']
-    current=store.create(PROFILE,{'request_id':str(uuid.uuid4()),'description':'Synthetic case description','lead_id':41})['ticket']
-    assert current['id']==old['id']
-    assert current['assigned_developer_conversation_id']==old['assigned_developer_conversation_id']
+    current=store.create(PROFILE,{'request_id':str(uuid.uuid4()),'employee_request':'Check the reported issue','description':'Synthetic case description','lead_id':41})['ticket']
+    assert current['id']!=old['id']
+    assert current['assigned_developer_conversation_id'] is None
+    assert store.detail(PROFILE,old['id'])['ticket']['assigned_developer_conversation_id']==old['assigned_developer_conversation_id']
 
 
 @pytest.mark.parametrize('extra',[{'developer_confirmed':True},{'assigned_developer_channel_id':CA},
     {'assigned_developer_channel_id':CA,'assigned_developer_conversation_id':'dev@g.us'}])
 def test_incomplete_legacy_developer_create_still_rejected(db,extra):
     with pytest.raises(TenantLinearError):
-        store.create(PROFILE,{'request_id':str(uuid.uuid4()),'description':'Synthetic case description','lead_id':41,**extra})
+        store.create(PROFILE,{'request_id':str(uuid.uuid4()),'employee_request':'Check the reported issue','description':'Synthetic case description','lead_id':41,**extra})
     assert not db.execute('SELECT id FROM saas_support_tickets')
 
 
@@ -2012,7 +2030,7 @@ def test_developer_free_create_retains_source_dialog_permission(db):
     db.execute("INSERT INTO saas_tenant_members(tenant_id,telegram_id,role,display_name,permissions) VALUES(%s::uuid,33,'operator','Support only','[\"support\"]'::jsonb)",(A,))
     db.commit()
     with pytest.raises(TenantLinearError) as denied:
-        store.create({'tenant_id':A,'telegram_id':33},{'request_id':str(uuid.uuid4()),'description':'Synthetic case description','lead_id':41})
+        store.create({'tenant_id':A,'telegram_id':33},{'request_id':str(uuid.uuid4()),'employee_request':'Check the reported issue','description':'Synthetic case description','lead_id':41})
     assert denied.value.status==403
     assert not db.execute('SELECT id FROM saas_support_tickets')
 
@@ -2065,12 +2083,17 @@ def test_support_sla_upgrade_cannot_be_hidden_by_schema_readiness(db, missing, m
 
 def test_support_card_period_priority_and_original_description(db,monkeypatch):
     monkeypatch.setattr(store,'summarize_created',lambda *_:None)
-    payload={'request_id':str(uuid.uuid4()),'lead_id':41,'description':'Original customer issue'}
+    payload={'request_id':str(uuid.uuid4()),'lead_id':41,'employee_request':'Check the reported issue','description':'Original customer issue'}
     for invalid in ('','   ',None):
         with pytest.raises(TenantLinearError) as error:
             store.create(PROFILE,{**payload,'description':invalid})
         assert error.value.status==400
+    for invalid in ('','   ',None):
+        with pytest.raises(TenantLinearError) as error:
+            store.create(PROFILE,{**payload,'employee_request':invalid})
+        assert error.value.status==400
     initial=store.create(PROFILE,payload)['ticket']
+    assert initial['employee_request']==payload['employee_request']
     key=initial['id']
     def message(text,seconds):
         db.execute('''INSERT INTO saas_crm_messages (id,tenant_id,kommo_lead_id,external_id,channel,direction,body,message_type,created_at,happened_at)
