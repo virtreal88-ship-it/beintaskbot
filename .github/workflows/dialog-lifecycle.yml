@@ -25,6 +25,7 @@ on:
       - 'beintaskbot-main/tests/test_tenant_operator_presence_ui.cjs'
       - 'beintaskbot-main/tests/test_employee_work_status_ui.cjs'
       - 'beintaskbot-main/tests/test_dialog_operator_timeline_ui.cjs'
+      - 'beintaskbot-main/tests/test_dialog_message_details_ui.cjs'
       - 'beintaskbot-main/tenant_dialog_operator_timeline.py'
       - 'beintaskbot-main/docs/tenant-profile-work-status.js'
       - 'beintaskbot-main/tenant_employee_work_status_api.py'
@@ -102,3 +103,4 @@ jobs:
           NODE_PATH=.support-test-deps/node_modules node tests/test_tenant_operator_presence_ui.cjs
           NODE_PATH=.support-test-deps/node_modules node tests/test_employee_work_status_ui.cjs
           NODE_PATH=.support-test-deps/node_modules node tests/test_dialog_operator_timeline_ui.cjs
+          node tests/test_dialog_message_details_ui.cjs
