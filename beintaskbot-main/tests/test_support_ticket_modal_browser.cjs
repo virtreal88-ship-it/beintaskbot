@@ -178,8 +178,9 @@ function installCardFixture(){
      const ai=button.getBoundingClientRect(),dialog=button.previousElementSibling.getBoundingClientRect();
      return ai.left>=dialog.right&&ai.top<dialog.bottom&&ai.bottom>dialog.top;
    }),true,'the AI and dialogue actions share one row');
-   const statusField=page.locator('#supportCaseData #supportEditStatus');
-   assert.equal(await page.locator('.support-card-header #supportEditStatus').count(),0);
+   const statusField=page.locator('#supportCaseData #supportCaseStatus');
+   const resolve=page.locator('.support-card-header #supportResolve');
+   await resolve.waitFor();
    assert.equal(await page.locator('.support-card-header').evaluate(header=>{
      const card=header.closest('#supportDetailContent').getBoundingClientRect();
      const bounds=header.getBoundingClientRect();
@@ -188,7 +189,7 @@ function installCardFixture(){
    }),true);
    if(width<900)await page.locator('#supportTab-details').click();
    await statusField.waitFor();
-   assert.equal(await page.locator('#supportTab-dialog,#supportTake,#supportResolve').count(),0);
+   assert.equal(await page.locator('#supportTab-dialog,#supportEditStatus').count(),0);
    assert.equal(await page.locator('#supportCaseData').getByRole('heading',{name:'Контакт',exact:true}).count(),0);
    assert.deepEqual(avatarReads,[],'hidden history does not fetch the conversation avatar');
    assert.deepEqual(await page.evaluate(()=>notificationCaseFixture.media),[],'hidden case history makes no attachment requests');
@@ -337,10 +338,10 @@ function installCardFixture(){
    await page.locator('#supportDeveloperStart').click();
    await input.waitFor();
    if(width<900)await page.locator('#supportTab-details').click();
-   const originalStatus=await statusField.inputValue();
-   await statusField.selectOption('resolved');
+   const originalStatus=await statusField.getAttribute('data-status');
+   await resolve.click();
    await page.getByText('Сначала завершите диалог с разработчиком',{exact:true}).waitFor();
-   assert.equal(await statusField.inputValue(),originalStatus);
+   assert.equal(await statusField.getAttribute('data-status'),originalStatus);
    await page.locator('#supportResolveWarning button').click();
    if(width<900)await page.locator('#supportTab-developer').click();
    assert.equal(await input.inputValue(),'');
@@ -361,9 +362,9 @@ function installCardFixture(){
    await page.locator('#supportDeveloperEnd').click();
    await page.locator('#supportDeveloperEnd').waitFor({state:'hidden'});
    if(width<900)await page.locator('#supportTab-details').click();
-   await statusField.selectOption('resolved');
-   await page.waitForFunction(()=>!document.querySelector('#supportEditStatus').disabled);
-   assert.equal(await statusField.inputValue(),'resolved');
+   await resolve.click();
+   await page.locator('#supportCaseStatus[data-status=resolved]').waitFor();
+   await resolve.waitFor({state:'hidden'});
    await page.locator('#supportTab-activity').click();
    await page.locator('#supportDescription').fill('Unsaved note');
    const companyReadsBeforeChat=await page.evaluate(()=>notificationCaseFixture.companyReads.length);

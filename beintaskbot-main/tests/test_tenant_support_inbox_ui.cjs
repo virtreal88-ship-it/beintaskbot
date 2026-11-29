@@ -26,7 +26,10 @@ function setup(fetch,url='https://crm.test/app',rights=true,realOperator=false){
    if(url.endsWith('/recommendations'))return response({read_only:true,knowledge:[{title:'Network support <img src=x>',excerpt:'<script>alert(1)</script>',source_ref:{chunk_no:3}}],similar_cases:[],evidence_coverage:{complete:1,partial:0,unavailable:0,unprocessed:0}});
    const body=init.body?JSON.parse(init.body):{};
    if(url==='/api/platform/ai/support-tickets/description')return response({description:body.description,next_steps:'Check'});if(url==='/api/platform/ai/support-tickets'&&init.method==='POST')return response({ticket:{id:'created-ticket',tenant_id:body.expected_tenant_id,create_request_id:body.request_id,lead_id:body.lead_id,channel_id:body.channel_id,conversation_id:body.conversation_id,assigned_developer_channel_id:body.assigned_developer_channel_id,assigned_developer_conversation_id:body.assigned_developer_conversation_id}});
-   if(init.method==='PATCH')Object.assign(ticket,body);
+   if(init.method==='PATCH'){
+     if(body.action==='take')Object.assign(ticket,{assigned_to:profile.telegram_id,status:'in_progress'});
+     else Object.assign(ticket,body);
+   }
    return response({ticket,expert_results:[{id:'internal-expert',expert_name:'Expert <img src=x>',model:'approved',status:'completed',result:{cause:'Требуется проверка линии',evidence:['API не подключён'],confidence:'low',safe_actions:['Уточнить код ошибки'],additional_information:'Версия приложения',requires_human:true,ticket_summary:'Проблема не подтверждена'}}],messages:[{id:'message-1',direction:'incoming',body:'Не работает интернет',message_type:'text'}],next_before:null});
  },'https://crm.test/app',true,true);
  await settle();const doc=dom.window.document;
@@ -45,9 +48,13 @@ function setup(fetch,url='https://crm.test/app',rights=true,realOperator=false){
  assert.equal(doc.querySelector('[data-consult-answer]'),null,'manual developer answer is not an unexplained initial field');
  assert.equal(doc.querySelector('#supportRecommendations'),null);assert.equal(doc.querySelector('#supportCaseContext'),null);assert.equal(doc.querySelector('#supportCaseMaterials'),null);assert.equal(doc.querySelector('#supportSummary'),null);assert.equal(calls.some(call=>call.url.startsWith('/api/platform/ai/dialogs/history')),false,'case history never loads unrestricted dialogue history');
  assert.equal(doc.querySelector('#supportOpenChat'),null);
- doc.querySelector('#supportEditStatus').value='in_progress';doc.querySelector('#supportEditStatus').dispatchEvent(new dom.window.Event('change'));await settle();
+ const status=doc.querySelector('#supportCaseData #supportCaseStatus');
+ assert.equal(status.dataset.status,'waiting');assert.equal(doc.querySelector('#supportEditStatus'),null);
+ doc.querySelector('.support-card-header #supportTake').click();await settle();
  const take=calls.find(x=>x.init.method==='PATCH');const data=JSON.parse(take.init.body);
- assert.equal(data.assigned_to,undefined);assert.equal(data.status,'in_progress');assert.equal(data.expected_tenant_id,'company-a');
+ assert.equal(data.action,'take');assert.equal(data.expected_tenant_id,'company-a');
+ assert.equal(status.dataset.status,'in_progress');assert.equal(doc.querySelector('#supportTake').hidden,true);
+ assert.equal(doc.querySelector('#supportEditAssignee').value,'11');
  doc.querySelector('#supportDescription').value='Edited description';doc.querySelector('#supportSave').click();await settle();const saved=calls.filter(x=>x.init.method==='PATCH').at(-1);assert.equal(JSON.parse(saved.init.body).description,'Edited description');assert.equal('risk_assessment' in JSON.parse(saved.init.body),false,'hidden AI data is never overwritten');ticket.description='Нет связи';
  doc.querySelector('#supportStatus').value='waiting';doc.querySelector('#supportStatus').dispatchEvent(new dom.window.Event('change'));await settle();
  assert.ok(calls.some(x=>x.url.includes('status=waiting')));
