@@ -82,13 +82,11 @@
       #supportDetail .support-case-navigation-actions{display:flex;align-items:center;justify-content:flex-end;gap:6px;margin-inline-start:auto;flex-wrap:wrap}
       #supportDetail .support-case-navigation-actions:not(:has(>button:not([hidden]))){display:none}
       #supportDetail .support-case-navigation-actions button{min-height:38px;white-space:nowrap}
-      #supportCustomerOverlay{position:absolute;inset:0;z-index:9;display:grid;grid-template-rows:auto auto minmax(0,1fr);background:var(--card);padding:10px;min-height:0}
-      #supportCustomerOverlay[hidden]{display:none}
-      #supportCustomerOverlay>header{display:flex;justify-content:space-between;align-items:center;gap:8px}
-      #supportLinkedDialog,#supportLinkedDialog #operatorConversationPane{height:100%;min-height:0}
+      #supportDetail .support-card-live-dialog .support-case-main{grid-column:2/-1;grid-row:1}
+      #supportDetail .support-card-live-dialog .support-company-divider{display:none}
       #supportResolveWarning{background:var(--card);color:var(--ink);border:1px solid var(--line);border-radius:12px;padding:20px;max-width:min(400px,90vw)}
       #supportResolveWarning::backdrop{background:#0008}
-      body:has(#supportDetail:not([hidden])) :is(#dealModal,#nativeEntityCard[data-type=deal]).show{z-index:10001}
+      body:has(#supportDetail:not([hidden])) :is(#dealModal,#nativeDealModal,#nativeTaskModal,#nativeEntityCard[data-type=deal]).show{z-index:10001}
       @media(max-width:600px){
         #supportDetail .support-card-header>.support-heading{grid-template-columns:minmax(0,1fr)}
         #supportDetail .support-case-navigation{flex-wrap:wrap}
@@ -273,9 +271,9 @@
     en:{history:'Case',details:'Data',activity:'Activity',developer:'Developer',dialog:'Dialogue',company:'Company',tabs:'Case',noAcceptedHistory:'The acceptance time could not be verified. The case history is unavailable.',noDialog:'The linked conversation is unavailable.'}
   }[i18n.language]||{})[key]||key;
   const cardText=key=>({
-    ru:{creator:'Создал',createdAt:'Дата создания',description:'Описание обращения',employeeRequest:'Что требуется сотруднику',original:'Исходное описание',unknown:'Не указано',missingDescription:'Введите описание обращения.',copy:'Копировать ссылку',copied:'Ссылка скопирована.',createLink:'Создать ссылку',noLink:'Активной ссылки нет.',expired:'Срок ссылки истёк.',linkConfirm:'Создать на 7 дней публичную ссылку с данными обращения и перепиской от принятия диалога до создания обращения? По ссылке будут видны имя клиента и подтверждённый номер.',noCompany:'Компания недоступна или не привязана.',resize:'Изменить ширину панели компании',write:'Сообщение разработчику',choose:'Выберите разработчика',notSent:'Не отправлено',sent:'Отправлено',waiting:'Отправка проверяется',noTargets:'Нет доступных чатов разработчиков.',check:'Проверить отправку',noOutgoing:'Отправленных сообщений пока нет.',closed:'Обращение завершено.',readOnly:'Отправка недоступна.',priority:'Приоритет',urgent:'Срочный',high:'Высокий',normal:'Обычный',low:'Низкий'},
-    az:{creator:'Yaradan',createdAt:'Yaradılma tarixi',description:'Müraciətin təsviri',employeeRequest:'Əməkdaşdan nə tələb olunur',original:'İlkin təsvir',unknown:'Göstərilməyib',missingDescription:'Müraciətin təsvirini yazın.',copy:'Keçidi kopyala',copied:'Keçid kopyalandı.',createLink:'Keçid yarat',noLink:'Aktiv keçid yoxdur.',expired:'Keçidin müddəti bitib.',linkConfirm:'Müraciətin məlumatları və dialoqun qəbulundan müraciətin yaradılmasına qədərki yazışma üçün 7 günlük açıq keçid yaradılsın? Keçiddə müştərinin adı və təsdiqlənmiş nömrəsi görünəcək.',noCompany:'Şirkət əlçatan deyil və ya bağlanmayıb.',resize:'Şirkət panelinin enini dəyiş',write:'Tərtibatçıya mesaj',choose:'Tərtibatçı seçin',notSent:'Göndərilmədi',sent:'Göndərildi',waiting:'Göndəriş yoxlanılır',noTargets:'Əlçatan tərtibatçı söhbəti yoxdur.',check:'Göndərişi yoxla',noOutgoing:'Göndərilən mesaj yoxdur.',closed:'Müraciət tamamlanıb.',readOnly:'Göndərmək mümkün deyil.',priority:'Prioritet',urgent:'Təcili',high:'Yüksək',normal:'Adi',low:'Aşağı'},
-    en:{creator:'Created by',createdAt:'Created at',description:'Case description',employeeRequest:'What the employee needs to do',original:'Original description',unknown:'Unspecified',missingDescription:'Enter a case description.',copy:'Copy link',copied:'Link copied.',createLink:'Create link',noLink:'No active link.',expired:'The link has expired.',linkConfirm:'Create a 7-day public link with case details and messages between accepting the dialogue and creating the case? The link will show the customer name and verified phone.',noCompany:'The company is unavailable or unlinked.',resize:'Resize the company panel',write:'Message to the developer',choose:'Choose a developer',notSent:'Not sent',sent:'Sent',waiting:'Checking delivery',noTargets:'No developer chats are available.',check:'Check delivery',noOutgoing:'No outgoing messages yet.',closed:'The case is closed.',readOnly:'Sending is unavailable.',priority:'Priority',urgent:'Urgent',high:'High',normal:'Normal',low:'Low'}
+    ru:{creator:'Создал',createdAt:'Дата создания',description:'Описание обращения',employeeRequest:'Что требуется сотруднику',original:'Исходное описание',unknown:'Не указано',missingDescription:'Введите описание обращения.',copy:'Копировать ссылку',copied:'Ссылка скопирована.',createLink:'Создать ссылку',noLink:'Активной ссылки нет.',expired:'Срок ссылки истёк.',linkConfirm:'Создать на 7 дней публичную ссылку с данными обращения и перепиской от принятия диалога до создания обращения? По ссылке будут видны имя клиента и подтверждённый номер.',noCompany:'Компания недоступна или не привязана.',resize:'Изменить ширину панели компании',choose:'Выберите разработчика',notSent:'Не отправлено',sent:'Отправлено',waiting:'Отправка проверяется',noTargets:'Нет доступных чатов разработчиков.',check:'Проверить отправку',noOutgoing:'Отправленных сообщений пока нет.',closed:'Обращение завершено.',readOnly:'Отправка недоступна.',priority:'Приоритет',urgent:'Срочный',high:'Высокий',normal:'Обычный',low:'Низкий'},
+    az:{creator:'Yaradan',createdAt:'Yaradılma tarixi',description:'Müraciətin təsviri',employeeRequest:'Əməkdaşdan nə tələb olunur',original:'İlkin təsvir',unknown:'Göstərilməyib',missingDescription:'Müraciətin təsvirini yazın.',copy:'Keçidi kopyala',copied:'Keçid kopyalandı.',createLink:'Keçid yarat',noLink:'Aktiv keçid yoxdur.',expired:'Keçidin müddəti bitib.',linkConfirm:'Müraciətin məlumatları və dialoqun qəbulundan müraciətin yaradılmasına qədərki yazışma üçün 7 günlük açıq keçid yaradılsın? Keçiddə müştərinin adı və təsdiqlənmiş nömrəsi görünəcək.',noCompany:'Şirkət əlçatan deyil və ya bağlanmayıb.',resize:'Şirkət panelinin enini dəyiş',choose:'Tərtibatçı seçin',notSent:'Göndərilmədi',sent:'Göndərildi',waiting:'Göndəriş yoxlanılır',noTargets:'Əlçatan tərtibatçı söhbəti yoxdur.',check:'Göndərişi yoxla',noOutgoing:'Göndərilən mesaj yoxdur.',closed:'Müraciət tamamlanıb.',readOnly:'Göndərmək mümkün deyil.',priority:'Prioritet',urgent:'Təcili',high:'Yüksək',normal:'Adi',low:'Aşağı'},
+    en:{creator:'Created by',createdAt:'Created at',description:'Case description',employeeRequest:'What the employee needs to do',original:'Original description',unknown:'Unspecified',missingDescription:'Enter a case description.',copy:'Copy link',copied:'Link copied.',createLink:'Create link',noLink:'No active link.',expired:'The link has expired.',linkConfirm:'Create a 7-day public link with case details and messages between accepting the dialogue and creating the case? The link will show the customer name and verified phone.',noCompany:'The company is unavailable or unlinked.',resize:'Resize the company panel',choose:'Choose a developer',notSent:'Not sent',sent:'Sent',waiting:'Checking delivery',noTargets:'No developer chats are available.',check:'Check delivery',noOutgoing:'No outgoing messages yet.',closed:'The case is closed.',readOnly:'Sending is unavailable.',priority:'Priority',urgent:'Urgent',high:'High',normal:'Normal',low:'Low'}
   }[i18n.language]||{})[key]||key;
   const deleteCopy=key=>({
     ru:{button:'Удалить',confirm:'Удалить это обращение? Переписка WhatsApp сохранится, а ссылки на обращение станут недоступны.',done:'Обращение удалено.'},
@@ -287,7 +285,7 @@
     az:{button:'AI ilə hazırla',working:'AI təsviri hazırlayır…',review:'Nəticəni yoxlayın və «Yadda saxla» düyməsini basın.',changed:'Emal zamanı mətn dəyişdi. AI-ni yenidən başladın.'},
     en:{button:'Format with AI',working:'AI is formatting the description…',review:'Review the result and select Save.',changed:'The text changed during formatting. Run AI again.'}
   }[i18n.language]||{})[key]||'';
-  const casePanes=['history','developer','details','company'];
+  const casePanes=['history','dialog','developer','details','company'];
   const editDescriptionText=()=>({ru:'Редактировать описание',az:'Təsviri redaktə et',en:'Edit description'}[i18n.language]||'Edit description');
   const chatCopy=key=>({
     ru:{started:'Диалог начат',ended:'Диалог завершён',source:'Источник WhatsApp',message:'Сообщение',start:'Начать диалог',end:'Завершить диалог',openFirst:'Сначала завершите диалог с разработчиком',closed:'Начните диалог с разработчиком.',received:'Получено',latest:'К последним',previous:'Завершённый разговор',legacy:'Предыдущие сообщения',quote:'Здесь появятся ответы разработчика с цитатой сообщения из этого обращения.',empty:'Переписка ещё не началась.'},
@@ -307,7 +305,7 @@
     if(state?.companyHost?.querySelector('[data-operator-dialog-company]'))window.tenantDialogueCompany?.clear();
   }
   function mountCaseCompany(state){
-    if(companyAuthPending||!activeTicket(state)||$('supportCustomerOverlay')?.hidden===false||
+    if(companyAuthPending||!activeTicket(state)||state.activeTab==='dialog'||
        (!desktopCase()&&state.activeTab!=='company'))return;
     const host=$('supportCompanyHost');
     if(!host||host.querySelector('[data-operator-dialog-company]'))return;
@@ -323,7 +321,18 @@
     window.tenantDialogueCompany.mount({host,route,member,embedded:true,bindingEnabled,crmEnabled,isCurrent:current,
       onCrmOpen:crmHost=>{
         if(!crmEnabled||!current()||!crmHost?.isConnected)return;
-        crmMount??=window.tenantDialogCrm.mount({host:crmHost,route,member,api:crmApi,
+        const canCreate=()=>state.ticket.support_update_allowed===true&&canOpenCaseDialog(state.ticket);
+        const actionCurrent=()=>current()&&!companyAuthPending&&!crmHost.closest('[hidden]')&&canCreate();
+        const actions=[
+          {id:'supportCrmCreateDeal',section:'deals',label:()=>window.tenantDealCreate?.label(),
+            allowed:()=>canCreate()&&window.tenantDealCreate?.canCreate()===true,
+            open:()=>window.tenantDealCreate.open({title:displayName(state.ticket),
+              dialogPhone:/@g\.us$/i.test(route.conversation_id)?'':verifiedCasePhone(state.ticket)})},
+          {id:'supportCrmCreateTask',section:'tasks',label:()=>window.tenantTaskBridge?.label?.(),
+            allowed:()=>canCreate()&&window.tenantTaskBridge?.canCreate?.()===true&&typeof window.tenantTaskFlow?.createFromDialog==='function',
+            open:isCurrent=>window.tenantTaskFlow.createFromDialog(isCurrent)}
+        ];
+        crmMount??=window.tenantDialogCrm.mount({host:crmHost,route,member,api:crmApi,actions,actionCurrent,
           isCurrent:()=>current()&&crmHost.isConnected,
           onOpenConversation:target=>{
             window.tenantAppNavigate?.('dialogs',false);
@@ -351,39 +360,32 @@
     };
   }
   function releaseCaseDialog(state=detailData){
-    if(!state?.dialogSession)return;
-    const session=state.dialogSession;
-    state.dialogSession=null;
-    session.release();
+    const visit=state?.dialogVisit;
+    if(!visit)return;
+    state.dialogVisit=null;
+    visit.session?.release();
   }
-  function closeCaseDialog(state=detailData){
-    const overlay=$('supportCustomerOverlay');
-    if(!overlay||overlay.hidden)return;
-    releaseCaseDialog(state);
-    overlay.hidden=true;$('supportCaseBody').inert=false;
-    mountCaseCompany(state);
-    state?.dialogTrigger?.focus({preventScroll:true});
-  }
-  async function showCaseDialog(trigger){
-    const state=detailData,host=$('supportLinkedDialog'),message=$('supportLinkedNotice'),overlay=$('supportCustomerOverlay');
-    if(!state||!overlay?.hidden||!canOpenCaseDialog(state.ticket))return;
-    state.dialogTrigger=trigger;
-    overlay.hidden=false;$('supportCaseBody').inert=true;$('supportCustomerClose').focus();
-    const current=()=>activeTicket(state)&&!overlay.hidden;
+  async function showCaseDialog(state){
+    const host=$('supportLinkedDialog'),message=$('supportLinkedNotice');
+    if(!activeTicket(state)||state.activeTab!=='dialog'||state.dialogVisit)return;
+    if(!canOpenCaseDialog(state.ticket)){message.textContent=tabText('noDialog');return;}
+    const visit={session:null};
+    state.dialogVisit=visit;
+    const current=()=>activeTicket(state)&&state.activeTab==='dialog'&&state.dialogVisit===visit&&host.isConnected;
+    const unavailable=()=>{
+      if(!current())return;
+      releaseCaseDialog(state);
+      message.textContent=tabText('noDialog');
+    };
     message.textContent=t('loading');
     try{
       const operator=await ensureManualCaseUI();
       if(!current())return;
       releaseCaseCompany(state);
-      const session=operator.mountConversation?.(host,caseRoute(state.ticket),{
-        supportCase:true,
-        onAccessLost:()=>{if(current()){releaseCaseDialog(state);message.textContent=tabText('noDialog');}}
-      });
-      if(!session){message.textContent=tabText('noDialog');return;}
-      state.dialogSession=session;
-      if(await session.open()&&current())message.textContent='';
-      else if(current()){releaseCaseDialog(state);message.textContent=tabText('noDialog');}
-    }catch{if(current()){releaseCaseDialog(state);message.textContent=tabText('noDialog');}}
+      visit.session=operator.mountConversation?.(host,caseRoute(state.ticket),{supportCase:true,onAccessLost:unavailable});
+      if(!visit.session||!await visit.session.open()){unavailable();return;}
+      if(current())message.textContent='';
+    }catch{unavailable();}
   }
   function syncCasePanels(){
     if(!detailData||!modalOpen)return;
@@ -395,12 +397,12 @@
     const navigation=tabs.parentElement,tabHost=desktop?host.querySelector('.support-case-main'):$('supportCaseBody');
     if(navigation.parentNode!==tabHost){if(desktop)tabHost.prepend(navigation);else host.querySelector('.support-card-header').after(navigation);}
     host.querySelector('.support-case-main').hidden=['details','company'].includes(active);
-    $('supportOpenDialogue').hidden=active!=='history'||!canOpenCaseDialog(detailData.ticket);
+    host.querySelector('.support-card-columns').classList.toggle('support-card-live-dialog',desktop&&active==='dialog');
     const format=$('supportFormatDescription');
     if(format)format.hidden=active!=='history';
     for(const name of casePanes){
       const panel=$('supportPanel-'+name),tab=$('supportTab-'+name),dataRegion=desktop&&['details','company'].includes(name);
-      panel.hidden=!dataRegion&&name!==active;
+      panel.hidden=(!dataRegion&&name!==active)||(name==='company'&&active==='dialog');
       panel.setAttribute('role',dataRegion?'region':'tabpanel');
       panel.setAttribute('aria-labelledby',dataRegion?(name==='company'?'supportCompanyHeading':'supportDataHeading'):tab.id);
       tab.hidden=dataRegion;tab.setAttribute('aria-selected',String(name===active));tab.tabIndex=name===active?0:-1;
@@ -415,6 +417,7 @@
     const previous=detailData.activeTab;
     if(previous)detailData.tabScroll[previous]=scrollPanel(previous)?.scrollTop||0;
     detailData.activeTab=name;
+    if(previous==='dialog'&&name!=='dialog')releaseCaseDialog(detailData);
     syncCasePanels();
     if(focus)$('supportTab-'+name)?.focus({preventScroll:true});
     const activePanel=scrollPanel(name);
@@ -424,7 +427,7 @@
     if(name==='developer'){
       if(detailData.refreshDeveloper)detailData.refreshDeveloper('visit');
       else void loadDeveloperPanel(detailData);
-    }
+    }else if(name==='dialog')void showCaseDialog(detailData);
   }
   function renderCaseClient(ticket){
     const host=$('supportCaseClient'),operator=window.tenantOperator;
@@ -453,15 +456,13 @@
     divider.tabIndex=0;divider.setAttribute('role','separator');divider.setAttribute('aria-orientation','vertical');
     divider.setAttribute('aria-label',cardText('resize'));divider.setAttribute('aria-valuemin','16');divider.setAttribute('aria-valuemax','40');divider.setAttribute('aria-valuenow','20');
     columns.append(panels.details,main,divider,panels.company);host.append(columns);installCompanyDivider(columns,divider);
-    const navigation=document.createElement('div'),actions=document.createElement('div'),open=document.createElement('button');
+    const navigation=document.createElement('div'),actions=document.createElement('div');
     navigation.className='support-case-navigation';
     actions.className='support-case-navigation-actions';
-    open.type='button';open.className='outline';open.id='supportOpenDialogue';open.textContent=tabText('dialog');
-    open.hidden=!canOpenCaseDialog(ticket);open.onclick=()=>void showCaseDialog(open);
-    actions.append(open);
     if(format)actions.append(format);
     navigation.append(tabs,actions);
-    main.append(navigation,panels.history,panels.developer);
+    main.append(navigation,panels.history,panels.dialog,panels.developer);
+    panels.dialog.innerHTML='<p id="supportLinkedNotice" role="status" aria-live="polite"></p><div id="supportLinkedDialog" class="support-linked-dialog"></div>';
     panels.history.innerHTML=`<div id="supportHistoryScroll" class="support-case-scroll" data-support-dialog-history data-support-ticket-id="${esc(ticket.id)}" data-lead-id="${esc(ticket.lead_id)}"><p id="supportDialogueNotice" role="status" aria-live="polite"></p></div>`;
     renderCaseClient(ticket);
     const scroller=$('supportHistoryScroll');scroller.append(earlier,history,$('supportCaseActivity'));
@@ -673,15 +674,10 @@
     ${canFormat?'<button type="button" class="outline" id="supportFormatDescription">'+formatCopy('button')+'</button>':''}
     <button type="button" class="outline" id="supportEarlier" ${nextBefore?'':'hidden'}>${t('earlier')}</button>
     <div id="supportHistory"></div></div>
-    <section id="supportCustomerOverlay" role="dialog" aria-label="${esc(tabText('dialog'))}" aria-modal="true" hidden>
-      <header><strong>${tabText('dialog')}</strong><button type="button" class="outline" id="supportCustomerClose">${t('close')}</button></header>
-      <p id="supportLinkedNotice" role="status"></p><div id="supportLinkedDialog" class="support-linked-dialog"></div>
-    </section>
     <dialog id="supportResolveWarning"><p>${chatCopy('openFirst')}</p><form method="dialog"><button class="primary">${t('close')}</button></form></dialog>`;
     installCaseTabs(ticket);appendMaterialMessages();
     updateOriginalDescription(ticket);
     if(result.history_context?.boundary_status==='boundary_unknown')$('supportDialogueNotice').textContent=tabText('noAcceptedHistory');
-    $('supportCustomerClose').onclick=()=>closeCaseDialog();
     $('supportClose').onclick=()=>closeTicketModal();
     $('supportDescription').oninput=event=>event.target.setCustomValidity('');
     $('supportEditDescription').onclick=()=>setDescriptionEditing(state,true,{focus:true});
@@ -808,7 +804,6 @@ const developerPath=(state,suffix='/developer')=>ticketPath(state.ticket,suffix)
     const host=$('supportPanel-developer');
     host.innerHTML=`
       <div class="support-history-actions">
-        <button id="supportDeveloperNew" type="button" class="outline" aria-expanded="false" aria-controls="supportDeveloperComposer" aria-label="${esc(cardText('write'))}" hidden>+</button>
         <button id="supportDeveloperLatest" type="button" class="outline" hidden>${chatCopy('latest')}</button>
         <button id="supportDeveloperEarlier" type="button" class="outline" hidden>${t('earlier')}</button>
         <button id="supportDeveloperEnd" type="button" class="outline" hidden>${chatCopy('end')}</button>
@@ -828,15 +823,16 @@ const developerPath=(state,suffix='/developer')=>ticketPath(state.ticket,suffix)
       <small id="supportDeveloperQuoteHint" hidden>${chatCopy('quote')}</small>
       <p id="supportDeveloperStatus" role="status">${esc(t('loading'))}</p>`;
     const input=$('supportDeveloperText'),select=$('supportDeveloperTarget'),source=$('supportDeveloperSource'),
-      send=$('supportDeveloperSend'),add=$('supportDeveloperNew'),end=$('supportDeveloperEnd'),
+      send=$('supportDeveloperSend'),end=$('supportDeveloperEnd'),
       composer=$('supportDeveloperComposer'),routeForm=$('supportDeveloperRoute'),status=$('supportDeveloperStatus'),
       history=$('supportDeveloperHistory'),earlier=$('supportDeveloperEarlier'),latest=$('supportDeveloperLatest'),
       hint=$('supportDeveloperQuoteHint'),mediaHost=$('supportDeveloperMedia');
     const current=()=>activeTicket(state)&&host.isConnected;
     const canChange=()=>state.ticket.support_update_allowed&&canOpenCaseDialog(state.ticket);
     const canWrite=()=>canChange()&&state.ticket.status!=='resolved';
+    const originalDraft=state.ticket.original_description||'';
     const requestKey=chatId=>'tenant-support-developer:'+JSON.stringify([identity(member),state.ticket.id,chatId||'first']);
-    let targets=[],chat=null,attempt=null,starting=false,showForm=false,media=null,mediaKey='',mediaBusy=false;
+    let targets=[],chat=null,attempt=null,starting=false,media=null,mediaKey='',mediaBusy=false;
     let busy=false,reading=false,loaded=false,lastRead=0,hasHistory=false,renderedHistory='',readRevision=0,before='',nextBefore='';
     function forgetAttempt(){
       if(attempt)try{sessionStorage.removeItem(requestKey(attempt.chat_id));}catch{}
@@ -851,7 +847,6 @@ const developerPath=(state,suffix='/developer')=>ticketPath(state.ticket,suffix)
       }catch{}
     }
     restoreAttempt(null);
-    showForm=!!attempt;
     const selection=()=>targets.find(item=>item.channel_id===source.value&&developerRecipient(item)===select.value);
     function pickSources(preferred){
       const choices=targets.filter(item=>developerRecipient(item)===select.value);
@@ -869,7 +864,7 @@ const developerPath=(state,suffix='/developer')=>ticketPath(state.ticket,suffix)
     function useChat(active){
       if(chat?.id!==active?.id){
         if(attempt&&!attempt.chat_id&&attempt.request_id===active?.id)forgetAttempt();
-        attempt=null;input.value='';showForm=false;
+        attempt=null;input.value=active?'':originalDraft;
         if(active)restoreAttempt(active.id);
       }
       chat=active;
@@ -877,8 +872,9 @@ const developerPath=(state,suffix='/developer')=>ticketPath(state.ticket,suffix)
     state.disposeDeveloper=()=>{media?.dispose();media=null;};
     function repaint(){
       if(!current())return;
-      const canSend=canWrite()&&!!chat&&!chat.restricted&&chat.can_send!==false;
-      const first=canWrite()&&!chat&&showForm;
+      const writable=canWrite();
+      const canSend=writable&&!!chat&&!chat.restricted&&chat.can_send!==false;
+      const first=writable&&loaded&&!chat;
       const key=canSend&&chat.consultation_id&&chat.lead_id?chat.id:'';
       if(key!==mediaKey){
         mediaKey=key;media?.dispose();media=null;mediaBusy=false;
@@ -894,14 +890,11 @@ const developerPath=(state,suffix='/developer')=>ticketPath(state.ticket,suffix)
       hint.hidden=!canSend;
       earlier.hidden=!nextBefore;latest.hidden=!before;
       earlier.disabled=latest.disabled=busy||reading;
-      add.hidden=!canWrite()||!!chat||!targets.length;
-      add.disabled=!loaded||busy||starting||!!attempt;
-      add.setAttribute('aria-expanded',String(first));
       end.hidden=!chat||!canChange();
       end.disabled=busy||!loaded;
       composer.hidden=!first&&!canSend;
       routeForm.hidden=!!chat;
-      send.disabled=busy||!loaded||mediaBusy||(!attempt&&(!input.value.trim()||(!chat&&(!selection()||starting))));
+      send.disabled=composer.hidden||busy||!loaded||mediaBusy||(!attempt&&(!input.value.trim()||(!chat&&(!selection()||starting))));
       send.textContent=attempt?cardText('check'):t('send');
       input.readOnly=busy||mediaBusy||!!attempt;
       select.disabled=!loaded||busy||!!attempt||!targets.length;
@@ -918,6 +911,7 @@ const developerPath=(state,suffix='/developer')=>ticketPath(state.ticket,suffix)
         if(!current()||revision!==readRevision)return;
         const previous=attempt||{...selection(),recipient_key:select.value};
         useChat(data.active_chat||null);
+        if(!loaded&&!chat&&!attempt)input.value=originalDraft;
         starting=data.starting_chat===true;
         targets=data.destinations||[];
         paintRoutes(previous);
@@ -968,7 +962,6 @@ const developerPath=(state,suffix='/developer')=>ticketPath(state.ticket,suffix)
     latest.onclick=()=>void refresh(false,'').catch(failed);
     input.oninput=repaint;
     select.onchange=()=>{pickSources();repaint();};source.onchange=repaint;
-    add.onclick=()=>{showForm=!showForm;repaint();if(showForm)select.focus();};
     end.onclick=()=>{if(chat&&!end.disabled)void perform({action:'end',chat_id:chat.id});};
     composer.onsubmit=event=>{
       event.preventDefault();
@@ -983,7 +976,7 @@ const developerPath=(state,suffix='/developer')=>ticketPath(state.ticket,suffix)
       void perform(attempt,true);
     };
     state.developerTimer=setInterval(()=>{
-      if(current()&&state.activeTab==='developer'&&(chat||starting)&&!before&&!busy&&!document.hidden&&$('supportCustomerOverlay')?.hidden)
+      if(current()&&state.activeTab==='developer'&&(chat||starting)&&!before&&!busy&&!document.hidden)
         void refresh().catch(failed);
     },5000);
     try{
@@ -1117,10 +1110,11 @@ const developerPath=(state,suffix='/developer')=>ticketPath(state.ticket,suffix)
     }else{routeChange=true;const url=ticketUrl();history.replaceState({...history.state,supportTicketModal:false,supportTicketId:null},'',url.pathname+url.search+url.hash);}}const fallback=[...document.querySelectorAll('[data-support-id]')].find(node=>node.dataset.supportId===closedId);if(returnFocus?.isConnected&&returnFocus!==document.body){const target=returnFocus.closest?.('.app-user-menu[hidden]')?document.querySelector('.app-avatar-button'):returnFocus;target?.focus();}else fallback?.focus();returnFocus=null;}
   function trapTicketFocus(event){
     if(!modalOpen)return;
-    if($('supportResolveWarning')?.open||document.querySelector('#dealModal.show,#nativeEntityCard[data-type="deal"].show'))return;
+    if($('supportResolveWarning')?.open||document.querySelector('#dealModal.show,#nativeDealModal.show,#nativeTaskModal.show,#nativeEntityCard[data-type="deal"].show'))return;
     if(event.key==='Escape'){
+      if(event.defaultPrevented)return;
       event.preventDefault();
-      if(!$('supportCustomerOverlay')?.hidden&&$('supportCustomerOverlay'))closeCaseDialog();
+      if(detailData?.activeTab==='dialog')selectCaseTab('history',{focus:true});
       else if($('supportDescription')?.readOnly===false&&$('supportCaseActivity')?.contains(document.activeElement))
         $('supportCloseDescription').click();
       else closeTicketModal();
@@ -1291,7 +1285,7 @@ const developerPath=(state,suffix='/developer')=>ticketPath(state.ticket,suffix)
     // affect the card's authority. An unrelated dialogue must not remount it.
     if(ticket&&route&&String(ticket.lead_id)===String(route.lead_id)&&
        ticket.channel_id===route.channel_id&&ticket.conversation_id===route.conversation_id&&
-       $('supportCustomerOverlay')?.hidden)void open(ticket.id);
+       detailData.activeTab!=='dialog')void open(ticket.id);
   });
   document.addEventListener('tenant-operator-error',event=>notice(event.detail.message));
   document.addEventListener('tenant-language',()=>{if(!$('supportInbox'))return;const status=$('supportStatus').value,assignee=$('supportAssignee').value,channel=$('supportChannel').value,search=$('supportSearch').value,id=selected,opener=returnFocus;saveDraft(id);disposeDetail();modalOpen=false;document.body.style.overflow=bodyOverflow;$('supportInbox')?.removeAttribute('inert');$('supportDetail')?.remove();$('supportInbox').remove();install();$('supportStatus').value=status;$('supportAssignee').value=assignee;$('supportChannel').value=channel;$('supportSearch').value=search;load();if(id){const notificationId=new URLSearchParams(location.search).get('notification_id')?.toLowerCase();open(id,'',true,false,notificationId?{keepError:true,notificationId}:{});}if(opener?.isConnected)returnFocus=opener;});

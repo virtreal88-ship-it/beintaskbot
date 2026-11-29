@@ -599,8 +599,8 @@ async function checkDealDialogueRecovery(browser){
         }
         await panel.getByText('+994 12 123 45 67',{exact:true}).waitFor();
         await panel.getByText('Test partner',{exact:true}).waitFor();
-        await panel.getByRole('link',{name:'https://1000.az/test01'}).waitFor();
         await panel.getByRole('tab',{name:'Задачи'}).click();
+        await panel.getByRole('link',{name:'https://1000.az/test01'}).waitFor();
         await panel.getByText('Operator task',{exact:true}).waitFor();
         await panel.getByRole('tab',{name:'Модули'}).click();
         await panel.getByText('Point of sale',{exact:true}).waitFor();
