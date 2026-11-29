@@ -50,11 +50,16 @@ const video={id:'10000000-0000-4000-8000-000000000004',external_id:'connect:vide
  assert.equal(d.querySelector('#caseMediaLoad'),null,'manual material selection is removed');
  assert.equal(calls.some(call=>call.url.endsWith('/messages')),false,'no manual material picker API calls');
  assert.equal(calls.some(call=>call.url.includes('/crm/chat/attachment')),false,'material listing never downloads bytes');
+ const changed=()=>d.dispatchEvent(new w.CustomEvent('tenant-dialog-state',{detail:{route:{lead_id:ticket.lead_id,channel_id:ticket.channel_id,conversation_id:ticket.conversation_id}}}));
+ const before=calls.length;
+ d.dispatchEvent(new w.CustomEvent('tenant-dialog-state',{detail:{route:{lead_id:ticket.lead_id,channel_id:'other',conversation_id:ticket.conversation_id}}}));
+ await settle();assert.equal(calls.length,before,'another route is not a case refresh');
+ assert.equal(d.querySelector('#supportDescription').value,'Keep my draft');
  Object.assign(ticket,{agent_id:'agent-a',summary_available:false,summary_state:'generating',summary_current:false,summary:''});
- d.dispatchEvent(new w.CustomEvent('tenant-dialog-state'));await settle();
+ changed();await settle();
  assert.equal(d.querySelector('#supportSummaryHistorical'),null,'a pending summary is not a historical result');
  assert.equal(d.querySelector('#supportSummary'),null,'a generating summary cannot be retried');
- failDetail=true;d.dispatchEvent(new w.CustomEvent('tenant-dialog-state'));await settle();
+ failDetail=true;changed();await settle();
  assert.equal(d.querySelector('#supportDetail').hidden,true);
  assert.equal(d.querySelector('#supportNotice').textContent,'Case history unavailable','detail loading errors survive closing the loading modal');
  dom.window.close();console.log('PASS: pinned case history, pagination, removed material/AI controls and modal errors');

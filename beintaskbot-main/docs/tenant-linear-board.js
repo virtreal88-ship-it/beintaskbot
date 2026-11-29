@@ -78,17 +78,19 @@
         ${row.capabilities?.can_edit?'<button class="outline" data-edit>Redaktə</button>':''}${row.capabilities?.can_change_status?'<button class="outline" data-status>Status</button>':''}
         ${(row.capabilities?.buttons||[]).map(button=>`<button class="outline" data-button-id="${esc(button.id)}">${esc(button.label)}</button>`).join('')}</div></article>`).join('')+'</section>';}).join('')||'<div class="empty">Bu səhifədə uyğun tapşırıq yoxdur. Daha çox düyməsi varsa növbəti səhifəni açın.</div>';
   }
+  let lastListRead=0;
+  function revisit(){if(!loading&&(!lastListRead||loadedSearch!==$('tlSearch').value.trim()||Date.now()-lastListRead>=30000))void load();}
   async function load(more=false){if(!profile||(more&&loading))return;const current=epoch,request=++loadEpoch;const search=$('tlSearch').value.trim();
     if(more&&search!==loadedSearch){notice('Axtarış dəyişib. Əvvəlcə Axtar düyməsini basın.');return;}
     const active=()=>current===epoch&&request===loadEpoch;let append=more;const seen=new Set();
     loading=true;$('tlNext').disabled=true;notice('Yüklənir…');
-    if(!more){rows=[];cursor=null;rights={};render();}
+    if(!more&&loadedSearch!==search){rows=[];cursor=null;rights={};render();}
     try{for(let page=0;page<100;page++){
       const after=append?cursor:null;if(after)seen.add(after);
       const result=await api('?search='+encodeURIComponent(search)+(after?'&after='+encodeURIComponent(after):''));
       if(!active())return;if(String(result.tenant_id)!==String(profile.tenant_id)||String(result.user_id)!==String(profile.telegram_id)){const error=new Error('Kabinet dəyişib. Yeniləyin.');error.status=403;throw error;}
       if(append&&version!==result.config_version){const error=new Error('Qaydalar dəyişib. Siyahını yeniləyin.');error.status=409;throw error;}
-      rows=append?[...new Map([...rows,...result.issues].map(row=>[row.id,row])).values()]:result.issues;if(!append&&Array.isArray(result.statuses))statuses=result.statuses;version=result.config_version;rights=result.capabilities;loadedSearch=search;
+      rows=append?[...new Map([...rows,...result.issues].map(row=>[row.id,row])).values()]:result.issues;if(!append&&Array.isArray(result.statuses))statuses=result.statuses;version=result.config_version;rights=result.capabilities;loadedSearch=search;lastListRead=Date.now();
       const next=result.pageInfo.hasNextPage?result.pageInfo.endCursor:null;
       cursor=next;render();append=true;
       if(result.pageInfo.hasNextPage&&(!next||seen.has(next))){cursor=null;render();throw new Error('Səhifələmə dayandı. Siyahını yeniləyin.');}
@@ -96,7 +98,7 @@
       notice(`Yüklənir… ${rows.length} tapşırıq`);
     }
     notice('Yükləmə limiti çatdı. Davam etmək üçün Daha çox düyməsini basın.');
-    }catch(error){if(active()){if(!append||[403,409].includes(error.status)){rows=[];cursor=null;rights={};render();}notice(error.message);}}
+    }catch(error){if(active()){if([401,403,409].includes(error.status)){lastListRead=0;rows=[];cursor=null;rights={};render();}notice(error.message);}}
     finally{if(active()){loading=false;$('tlRefresh').disabled=false;$('tlNext').disabled=false;}}}
   function close(){if(!sending){dialogEpoch++;$('tlTaskModal').classList.remove('show');}}
   function frozen(){if(!pending)return;const current=epoch;$('tlTaskTitle').textContent='Yarımçıq sorğu';$('tlTaskFields').innerHTML='<p>Sorğunun məlumatları saxlanılıb. Yenidən yoxlama eyni ID və eyni məlumatla aparılır; yeni tapşırıq yaradılmır.</p>';
@@ -140,7 +142,7 @@
   function apply(data){const next=data.member;const identity=JSON.stringify([next.tenant_id,next.telegram_id,next.role,next.permissions,next.workflow,data.capabilities]);
     const changed=!profile||identity!==profile.identity;profile={...next,identity};const allowed=!!data.capabilities?.modules?.linear;
     $('tlNav').hidden=!allowed;$('tlNav').style.display=allowed?'':'none';
-    if(changed||!allowed){epoch++;selectedState=null;rows=[];statuses=[];cursor=null;rights={};version='';loading=false;sending=false;pending=null;$('tlSearch').value='';$('tlTaskModal').classList.remove('show');$('tlRefresh').disabled=false;$('tlNext').disabled=false;render();
+    if(changed||!allowed){epoch++;lastListRead=0;selectedState=null;rows=[];statuses=[];cursor=null;rights={};version='';loading=false;sending=false;pending=null;$('tlSearch').value='';$('tlTaskModal').classList.remove('show');$('tlRefresh').disabled=false;$('tlNext').disabled=false;render();
       try{const saved=JSON.parse(sessionStorage.getItem(storageKey())||'null');if(saved&&String(saved.expected_tenant_id)===String(next.tenant_id)&&String(saved.expected_user_id)===String(next.telegram_id))pending=saved;}catch{}
       if(!allowed){$('view-linear').classList.remove('active');return;}}
     return changed&&allowed;
@@ -160,9 +162,9 @@
     if($('tlNav').hidden)return;
     const intended=new URLSearchParams(window.location?.search||'').get('view')||sessionStorage.getItem('tenant.app.view');
     if(intended==='linear'&&!$('view-linear').classList.contains('active'))window.tenantAppNavigate?.('linear',false);
-    if($('view-linear').classList.contains('active')&&!loading)load();
+    if($('view-linear').classList.contains('active'))revisit();
   }
-  document.addEventListener('tenant-view',event=>{if(event.detail?.view==='linear')load();});
+  document.addEventListener('tenant-view',event=>{if(event.detail?.view==='linear')revisit();});
   document.addEventListener('tenant-profile',event=>{const changed=apply(event.detail);if(changed)restoreView();});const initial=epoch;
   fetch('/api/platform/me',{credentials:'same-origin',cache:'no-store'}).then(r=>r.ok?r.json():null).then(data=>{if(initial===epoch&&data?.member){apply(data);restoreView();}}).catch(()=>{});
 })();

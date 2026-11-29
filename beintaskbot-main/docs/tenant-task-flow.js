@@ -226,7 +226,7 @@
     }catch(error){if(current(scope)){const box=$('tasksFlowNotice');box.textContent=error.unknown?text().unknown:error.status===409?text().conflict:text().writeDenied;box.classList.add('show');}throw error;}
     finally{movingTasks.delete(lock);}
   }
-  async function refreshSource(source, {force=false, append=false}={}) {
+  async function refreshSource(source, {force=false, append=false, visit=false}={}) {
     if (!allowed() || !visible() || routeTarget()?.error) return;
     const scope = capture();
     if (preferenceRead) await preferenceRead;
@@ -236,6 +236,7 @@
     const previous = state.query===key, offset = append ? state.page?.next_offset : 0;
     if (append && (source!==activeSource || !previous || !Number.isSafeInteger(offset))) return;
     if (state.promise && !force) return state.promise;
+    if (visit && previous && state.phase==='ready' && Date.now()-state.loadedAt<30000) return;
     const serial = ++state.serial;
     const requestCurrent = () => current(scope) && serial===state.serial && key===queryKey(filters());
     if (!state.page) {
@@ -264,6 +265,7 @@
         state.query = key;
         state.rows = [...new Map(merged.map(row => [row.id, row])).values()];
         state.page = {...page, next_offset:next};
+        state.loadedAt = Date.now();
         state.phase = 'ready';
       } catch (error) {
         if (!requestCurrent() || error.stale) return;
@@ -290,6 +292,7 @@
     return promise;
   }
   const refresh=()=>Promise.allSettled(['native','kommo'].map(source=>refreshSource(source)));
+  const revisit=()=>Promise.allSettled(['native','kommo'].map(source=>refreshSource(source,{visit:true})));
   const start=()=>Promise.allSettled(['native','kommo'].map(source=>rows[source].phase==='idle'?refreshSource(source):rows[source].promise));
   function openCreateForActiveSource(){
     if(!canCreateFromFeed())return;
@@ -420,7 +423,7 @@
   document.addEventListener('tenant-profile',event=>apply(event.detail));
   document.addEventListener('tenant-auth-pending',()=>{paused=true;clear();});document.addEventListener('tenant-auth-invalid',()=>{paused=true;profile=null;key='';clear();});
   document.addEventListener('tenant-language',()=>{render();renderCard();});document.addEventListener('tenant-chakra-ready',render);
-  document.addEventListener('tenant-view',()=>{if(visible()){void route();void refresh();}else{$('taskFlowCard')?.classList.remove('show');cardRevision++;window.tenantTaskBridge?.leave();window.tenantExternalTasks?.leave();window.tenantTaskCompletion?.leave();}});
+  document.addEventListener('tenant-view',()=>{if(visible()){void route();void revisit();}else{$('taskFlowCard')?.classList.remove('show');cardRevision++;window.tenantTaskBridge?.leave();window.tenantExternalTasks?.leave();window.tenantTaskCompletion?.leave();}});
   window.addEventListener('popstate',()=>{if(!visible()){const origin=history.state?.taskOrigin;if(origin&&origin.tenant===profile?.member?.tenant_id&&origin.actor===String(profile?.member?.telegram_id)&&['deal','company'].includes(origin.type)&&uuid(origin.id))void window.tenantTaskBridge?.restoreOrigin(origin.type,origin.id);}void route();if(visible() && rows[activeSource].query!==queryKey(filters()))void refreshSource(activeSource,{force:true});});
   document.addEventListener('tenant-crm-refresh-failed',()=>{if(visible()&&allowed()&&rows[activeSource].page){rows[activeSource].phase='stale';renderSource(activeSource);}});
   document.addEventListener('tenant-crm-reauthorized',()=>{if(visible()&&allowed())void refreshSource(activeSource);});

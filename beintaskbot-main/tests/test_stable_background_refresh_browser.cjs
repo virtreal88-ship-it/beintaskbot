@@ -18,6 +18,12 @@ const source=file=>baseline?cp.execFileSync('git',['show',(process.env.BASELINE_
   await page.evaluate(()=>{for(let i=0;i<5;i++)tenantTaskFlow.refresh();});assert.equal(await page.evaluate(()=>readCount),2,'same in-flight source reads coalesce');
   await page.evaluate(()=>{holdReads=false;readResolvers.splice(0).forEach(r=>r());return refreshDone;});await page.waitForTimeout(80);
   const stable=await page.evaluate(()=>originalCard===document.querySelector('#nativeTasksList [data-task-card]'));if(!baseline)assert(stable,'unchanged snapshot must preserve task DOM');
+  if(!baseline){
+    const before=await page.evaluate(()=>allTaskReads);
+    await page.evaluate(()=>{window.tenantAppNavigate('profile',true);window.tenantAppNavigate('tasks',true);});
+    await page.waitForTimeout(100);
+    assert.equal(await page.evaluate(()=>allTaskReads),before,'returning to warm Tasks does not reread feeds');
+  }
   await page.evaluate(()=>{allTaskReads=0;document.dispatchEvent(new CustomEvent('tenant-crm-sync-complete',{detail:{tenant_id:taskFlowFixture.A,resources:['tasks']}}));});await page.waitForTimeout(120);const syncReads=await page.evaluate(()=>allTaskReads);if(!baseline)assert.equal(syncReads,2,'sync only reads native and Kommo source once');
   await page.evaluate(()=>{taskFlowFixture.native[0].text='Changed single task';return tenantTaskFlow.refreshSource('native');});await page.getByText('Changed single task',{exact:true}).first().waitFor();
   if(!baseline){
