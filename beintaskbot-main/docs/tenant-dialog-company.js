@@ -63,6 +63,7 @@
   function clear(){
     const old=state;state=null;
     if(!old)return;
+    old.panels.find(item=>item.id==='cases')?.read?.abort();
     paintHeader(old);old.tabs.remove();clearPublicLink(old);clearProfile(old);old.read?.abort();old.cancelSearch?.();old.onCrmClear?.();old.section.remove();old.onClear?.();
   }
   async function request(path,member,fields,post=false,signal){
@@ -121,20 +122,27 @@
     az:['Əsas','Tapşırıqlar','Modullar','Ödənişlər','CRM'],
     en:['Main','Tasks','Modules','Payments','CRM']
   };
+  const caseLabels={
+    ru:{tab:'Обращения',empty:'Активных обращений нет.',error:'Не удалось загрузить обращения.',denied:'Нет доступа к обращениям этого диалога.'},
+    az:{tab:'Müraciətlər',empty:'Aktiv müraciət yoxdur.',error:'Müraciətləri yükləmək mümkün olmadı.',denied:'Bu dialoqun müraciətlərinə giriş icazəsi yoxdur.'},
+    en:{tab:'Cases',empty:'No active cases.',error:'Could not load cases.',denied:'You do not have access to cases in this dialogue.'}
+  };
+  const caseText=key=>(caseLabels[window.tenantI18n?.language]||caseLabels.az)[key];
   function attachTabs(s){
     const header=s.section.closest('dialog')?.querySelector('.operator-client-panel-header');
     const host=header||(s.embedded?s.section:null);
     if(host&&s.tabs.parentElement!==host){if(header)host.append(s.tabs);else host.prepend(s.tabs);}
   }
   function mountOperatorTabs(s){
-    const tabs=[['main',null],['tasks','company_tasks'],['modules','company_modules'],['history','company_history'],...(s.crmEnabled?[['crm',null]]:[])];
+    const tabs=[['main',null],['tasks','company_tasks'],['modules','company_modules'],['history','company_history'],
+      ...(s.crmEnabled?[['crm',null]]:[]),...(s.casesEnabled?[['cases',null]]:[])];
     s.tabs=node('div');s.tabs.className='operator-company-tabs';s.tabs.setAttribute('role','tablist');
     s.panels=tabs.map(([id,action])=>{
       const panel=node('div');panel.id='operatorCompanyView-'+id;panel.setAttribute('role','tabpanel');
       const tab=button('',()=>selectTab(s,id));tab.id='operatorCompanyTab-'+id;tab.setAttribute('role','tab');
       tab.setAttribute('aria-controls',panel.id);panel.setAttribute('aria-labelledby',tab.id);
       let body=null,toolbar=null;
-      if(action||id==='crm'){
+      if(action||id==='crm'||id==='cases'){
         panel.tabIndex=0;
         if(action&&(id==='tasks'||id==='history')){toolbar=node('div');toolbar.dataset.companyActions='';panel.append(toolbar);}
         body=node('div');body.dataset.companySectionBody='';panel.append(body);
@@ -147,7 +155,7 @@
       const lang=window.tenantI18n?.language||'az',names=[...(sectionNames[lang]||sectionNames.az)];
       s.tabs.setAttribute('aria-label',t('label'));
       s.panels.forEach((item,i)=>{
-        item.tab.textContent=names[i];
+        item.tab.textContent=item.id==='cases'?caseText('tab'):names[i];
         if(s.activeTab===item.id)item.refreshLocale?.();
       });
       for(const trigger of s.section.querySelectorAll('[data-company-action]')){
@@ -174,7 +182,46 @@
       if(!selected&&item.read){item.read.abort();item.read=null;}
     }
     if(changed&&id==='crm')s.onCrmOpen?.(s.panels.find(item=>item.id==='crm')?.body);
+    else if(changed&&id==='cases')void refreshCases(s);
     else if(changed&&id!=='main')void loadTab(s,s.panels.find(item=>item.id===id));
+  }
+  async function refreshCases(s=state){
+    if(!s||s.activeTab!=='cases'||!current(s)||!panelOpen(s))return;
+    const item=s.panels.find(panel=>panel.id==='cases'),body=item.body;
+    item.read?.abort();
+    const read=new AbortController();item.read=read;
+    const active=()=>item.read===read&&current(s)&&panelOpen(s)&&s.activeTab==='cases';
+    item.refreshLocale=null;body.textContent=t('loading');body.setAttribute('aria-busy','true');
+    const {channel_id,conversation_id,lead_id}=s.route;
+    const supportPath=(window.TENANT_AI_AGENTS_CONFIG?.endpoint||'/api/platform/ai/')+'support-tickets';
+    try{
+      const {result}=await request(supportPath,s.member,{dialog_cases:1,channel_id,conversation_id,lead_id},false,read.signal);
+      if(!active())return;
+      if(!Array.isArray(result?.tickets))throw Error();
+      item.refreshLocale=()=>{
+        const list=node('ul');list.className='operator-company-section-list';
+        for(const ticket of result.tickets){
+          if(!/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(ticket.id))continue;
+          const row=node('li'),info=node('div'),ref='#'+ticket.id.slice(0,8).toUpperCase();
+          const title=ticket.description?.trim();
+          const link=node('a',title||ref);
+          link.href='/app?'+new URLSearchParams({view:'support',support_ticket_id:ticket.id});
+          const meta=[title?ref:'',ticket.responsible_name].filter(Boolean).join(' · ');
+          info.append(link);if(meta)info.append(node('small',meta));
+          const status=node('span',window.tenantI18n.t(ticket.status));
+          status.className='operator-company-badge';status.dataset.tone=statusTone(status.textContent);
+          row.append(info,status);list.append(row);
+        }
+        body.replaceChildren(list.childElementCount?list:node('p',caseText('empty')));
+      };
+      item.refreshLocale();
+    }catch(error){
+      if(active()){
+        item.refreshLocale=()=>{body.textContent=caseText([401,403,404].includes(error.status)?'denied':'error');};
+        item.refreshLocale();
+      }
+    }
+    finally{if(item.read===read){item.read=null;body.removeAttribute('aria-busy');}}
   }
   function statusTone(status){
     const key=status.trim().toLowerCase().replace(/[-_]+/g,' ');
@@ -989,7 +1036,7 @@
   }
 
   function mount({host,nameHost,partnerHost,route,member,isCurrent,onChanged,deal=false,onClear,
-      embedded=false,crmEnabled=false,bindingEnabled=true,multiCompany=false,onCrmOpen,onCrmClear,onMembershipChanged}){
+      embedded=false,crmEnabled=false,casesEnabled=false,bindingEnabled=true,multiCompany=false,onCrmOpen,onCrmClear,onMembershipChanged}){
     const validRoute=deal?['native','kommo'].includes(route?.source)&&route.deal_id
       :route?.provider&&route.lead_id&&typeof route.conversation_id==='string'&&typeof route.channel_id==='string'
         &&(route.provider!=='connect'||route.channel_id&&route.conversation_id);
@@ -998,7 +1045,7 @@
     const exact=deal?{source:route.source,deal_id:String(route.deal_id)}:{provider:String(route.provider),lead_id:String(route.lead_id),
       channel_id:route.channel_id,conversation_id:route.conversation_id};
     const multi=multiCompany&&bindingEnabled&&!deal&&!embedded;
-    const key=JSON.stringify([String(member.tenant_id),String(member.telegram_id),exact,embedded,crmEnabled,bindingEnabled,multi]);
+    const key=JSON.stringify([String(member.tenant_id),String(member.telegram_id),exact,embedded,crmEnabled,casesEnabled,bindingEnabled,multi]);
     const snapshot=bindingEnabled&&!multi?route.company_binding:undefined;
     const lifecycle=JSON.stringify([route.lifecycle?.state,route.lifecycle?.operator_id]);
     if(state?.key===key){
@@ -1020,7 +1067,7 @@
     value.dataset.companyValue='';value.setAttribute('role','status');value.setAttribute('aria-live','polite');
     status.className='operator-company-link-status';status.setAttribute('role','status');
     const initialCompanyName=String(route.dialog_company_name||'').trim();
-    const s={section,value,status,member,isCurrent,onChanged,onClear,deal,embedded,crmEnabled,bindingEnabled,multi,
+    const s={section,value,status,member,isCurrent,onChanged,onClear,deal,embedded,crmEnabled,casesEnabled,bindingEnabled,multi,
       onCrmOpen,onCrmClear,onMembershipChanged,endpoint:deal?dealEndpoint:endpoint,
       route:exact,key,snapshot,lifecycle,initialCompanyName,read:null,panelEpoch:0};
     host.append(section);state=s;mountOperatorTabs(s);s.main.append(value,status);
@@ -1218,7 +1265,9 @@
   document.addEventListener('tenant-profile',event=>{
     if(!state)return;
     const next=event.detail?.member;
-    if((state.bindingEnabled&&event.detail?.capabilities?.[state.deal?'deal_operator_company':'dialog_company_binding']!==true)||!next?.active||
+    const caps=event.detail?.capabilities;
+    if((state.bindingEnabled&&caps?.[state.deal?'deal_operator_company':'dialog_company_binding']!==true)||
+        (state.casesEnabled&&(caps?.support?.view??caps?.modules?.support)!==true)||!next?.active||
         String(next.tenant_id)!==String(state.member.tenant_id)||String(next.telegram_id)!==String(state.member.telegram_id))clear();
   });
   document.addEventListener('tenant-view',event=>{
@@ -1226,8 +1275,9 @@
   });
   document.addEventListener('tenant-language',()=>{if(state){state.labelTabs();if(state.bindingEnabled){state.labelProfile();labelPublicLink(state);state.labelPicker?.();}}});
   document.addEventListener('tenant-dialog-reauthorized',()=>{if(!state?.deal&&state?.snapshot===undefined)refresh();});
+  document.addEventListener('tenant-support-changed',()=>void refreshCases());
   window.tenantDialogueCompany={mount,attachDeal,clear,refresh,closePicker(){state?.reset?.();state?.sync?.();},
-    refreshPublicLink(force=false){if(state?.bindingEnabled){if(state.multi){refresh(state);return;}syncPublicLink(state,force);syncProfile(state);}},
+    refreshPublicLink(force=false){void refreshCases();if(state?.bindingEnabled){if(state.multi){refresh(state);return;}syncPublicLink(state,force);syncProfile(state);}},
     hidePublicLink(){
       if(!state?.bindingEnabled)return;
       clearPublicLink(state);

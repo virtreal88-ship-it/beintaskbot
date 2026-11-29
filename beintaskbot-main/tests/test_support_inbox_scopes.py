@@ -43,6 +43,32 @@ def configure(db,**scopes):
     return {'tenant_id':A,'telegram_id':31,'role':'owner'} # stale/forged role ignored
 
 
+def test_dialog_case_list_is_active_and_requires_both_view_permissions(db, seeded):
+    tickets, _, _ = seeded
+    def view(profile, conversation='case-0', lead=100):
+        return store.list_dialog_cases(profile,CA,conversation,lead)['tickets']
+    assert [row['id'] for row in view(PROFILE)] == [tickets[0]]
+    assert [row['id'] for row in view(PROFILE,'case-1',101)] == [tickets[1]]
+    reader=configure(db, view='self')
+    assert [row['id'] for row in view(reader)] == [tickets[0]]
+    assert view(reader,'case-1',101) == []
+    with pytest.raises(TenantLinearError):
+        view(configure(db,view='none'))
+    with pytest.raises(TenantLinearError):
+        view(PROFILE,'case-1',100)
+    with pytest.raises(TenantLinearError):
+        view({'tenant_id':B,'telegram_id':22})
+    reader=configure(db,view='all')
+    db.execute("""UPDATE saas_tenant_workflow_policies
+        SET value=jsonb_set(value,'{31,access_scopes,dialogs}','{"view":"none"}'::jsonb)
+        WHERE tenant_id=%s AND policy_key='members'""",(A,))
+    db.commit()
+    with pytest.raises(TenantLinearError):
+        view(reader)
+    store.update(PROFILE,tickets[0],{'status':'resolved'})
+    assert view(PROFILE) == []
+
+
 def test_owner_can_remove_ticket_without_removing_chat_or_other_tenants(db, seeded):
     from tenant_public_case import _schema
 
