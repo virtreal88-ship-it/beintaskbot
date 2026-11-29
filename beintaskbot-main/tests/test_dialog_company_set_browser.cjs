@@ -30,7 +30,7 @@ async function openApp(browser, width) {
     return {companies:state.companies,active_company_id:id,can_manage:user!==33,can_search_operator:user!==33};
   };
   state.keepPrimaryCompanySnapshot = () => { state.primaryCompanySnapshot=companyResult(); };
-  async function openPage(user) {
+  async function openPage(user,language='en') {
     const page = await context.newPage();
     await page.route('**/*',async route=>{
       const request = route.request(), url = new URL(request.url());
@@ -140,10 +140,10 @@ async function openApp(browser, width) {
         element=>element.classList.toggle('active',element.id==='view-dialogs')));
       for(const file of ['tenant-operator-i18n.js','tenant-dialog-company.js','tenant-operator-dialogs.js'])
         await page.addScriptTag({path:path.join(docs,file)});
-      await page.evaluate(()=>{
-        window.tenantI18n.setLanguage('en');
+      await page.evaluate(language=>{
+        window.tenantI18n.setLanguage(language);
         return window.tenantOperator.refresh();
-      });
+      },language);
     }
     await load();
     return {page,load};
@@ -423,6 +423,17 @@ async function check(browser,width) {
     assert.equal(await selected.textContent(),akul.name);
     assert.deepEqual(await chips.allTextContents(),['Akul']);
     assert.equal(state.writes.length,2,'a removed company receives no write');
+
+    if(width===390){
+      for(const [language,label] of [['en','Registration number'],['az','Qeydiyyat nömrəsi'],['ru','Регистрационный номер']]){
+        const {page:localizedPage}=await openPage(11,language);
+        const localizedPanel=await showChat(localizedPage,0);
+        const registrationNumber=localizedPanel.locator('[data-company-profile]').getByText('+12025550111',{exact:true});
+        await registrationNumber.waitFor();
+        assert.equal(await registrationNumber.evaluate(value=>value.previousElementSibling.textContent),label);
+        await localizedPage.close();
+      }
+    }
 
     if(width===1440){
       state.paged=true;

@@ -83,9 +83,12 @@ const wait = async predicate => {
   await w.tenantOperator.openDialog(site);
   assert.match(d.getElementById('operatorClientCompanyHost').textContent,/недоступны по вашим правам/);
   Object.assign(site,{company_status:'linked',crm_company_id:'confirmed-company',dialog_company_name:'Verified Company',
-    company_details:{email:'synthetic@example.invalid'}});
+    company_details:{phone:'+12025550123',email:'synthetic@example.invalid'}});
   await w.tenantOperator.openDialog(site);
-  assert.match(d.getElementById('operatorClientCompanyHost').textContent,/Verified Company.*synthetic@example.invalid/);
+  const companyDetails=d.getElementById('operatorClientCompanyHost');
+  assert.match(companyDetails.textContent,/Verified Company.*synthetic@example.invalid/);
+  assert.equal([...companyDetails.querySelectorAll('span')].find(value=>value.textContent==='+12025550123')
+    .previousElementSibling.textContent,'Регистрационный номер');
   Object.assign(site,{company_status:'unlinked',crm_company_id:null,dialog_company_name:'test',company_details:undefined});
   await w.tenantOperator.openDialog(site);
   d.querySelector('[data-operator-lifecycle=accept]').click();
