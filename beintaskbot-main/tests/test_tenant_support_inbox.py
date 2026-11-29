@@ -990,6 +990,43 @@ def test_http_origin_identity_and_tenant_scope(db):
     asyncio.run(scenario())
 
 
+def test_case_action_denial_identifies_verified_session(monkeypatch):
+    import asyncio
+    import logging
+    from aiohttp import web
+    from aiohttp.test_utils import TestClient, TestServer
+    import tenant_operator_copilot as copilot
+    import tenant_support_inbox_api as api
+
+    def deny(_profile, _payload):
+        raise TenantLinearError('Action not permitted.', 403)
+
+    monkeypatch.setattr(copilot, 'format_case_description', deny)
+    monkeypatch.setattr(api, 'create', deny)
+
+    async def scenario():
+        app = web.Application()
+        origin = 'https://crm.test'
+        member = lambda request: PROFILE if request.headers.get('X-Test-Session') else None
+        app.router.add_post('/tickets', api.handler(member, origin, logging.getLogger(__name__), 'tickets'))
+        app.router.add_post('/tickets/description',
+                            api.handler(member, origin, logging.getLogger(__name__), 'ticket_description'))
+        data = {'expected_tenant_id': PROFILE['tenant_id'], 'expected_user_id': PROFILE['telegram_id']}
+        async with TestClient(TestServer(app)) as client:
+            for path in ('/tickets/description', '/tickets'):
+                headers = {'Origin': origin, 'X-Test-Session': 'active'}
+                response = await client.post(path, headers=headers, json=data)
+                assert response.status == 403 and (await response.json())['scope_verified'] is True
+                response = await client.post(path, headers={'Origin': origin}, json=data)
+                assert response.status == 403 and 'scope_verified' not in await response.json()
+                response = await client.post(path, headers=headers, json={**data, 'expected_user_id': 999})
+                assert response.status == 409 and 'scope_verified' not in await response.json()
+                response = await client.post(path, headers={**headers, 'Origin': 'https://other.test'}, json=data)
+                assert response.status == 403 and 'scope_verified' not in await response.json()
+
+    asyncio.run(scenario())
+
+
 def test_handoff_trigger_still_records_ticket_if_operator_won_state_race(db):
     job=seed_job(db)
     db.execute("UPDATE saas_ai_conversation_state SET state='human',reason='manager_replied'");db.commit()
@@ -2013,14 +2050,21 @@ def test_support_card_period_priority_and_original_description(db,monkeypatch):
         db.execute('''INSERT INTO saas_crm_messages (id,tenant_id,kommo_lead_id,external_id,channel,direction,body,message_type,created_at,happened_at)
           VALUES(%s,%s,41,%s,%s,'incoming',%s,'text',%s::timestamptz+make_interval(secs=>%s),%s::timestamptz+make_interval(secs=>%s))''',
           (uuid.uuid4(),A,text,'connect:'+CA,text,initial['created_at'],seconds,initial['created_at'],seconds))
-    # Leave enough time on either side of the fixture's closed interval.
-    db.execute("UPDATE saas_support_tickets SET created_at=created_at-interval '1 hour' WHERE id=%s",(key,))
+    from tenant_dialog_lifecycle import migrate
+    with db.cursor() as cur:
+        migrate(cur)
+        cur.execute("""INSERT INTO saas_dialog_episodes(tenant_id,id,channel_id,conversation_id,lead_id,accepted_by,operator_id,accepted_at)
+          VALUES(%s,%s,%s,'client',41,11,11,%s::timestamptz-interval '1 hour')""",
+          (A,uuid.uuid4(),CA,initial['created_at']))
+    db.execute("UPDATE saas_support_tickets SET history_scope='conversation' WHERE id=%s",(key,))
     for text,seconds in [('before',-3700),('during',-1800),('after',1800)]:
         message(text,seconds)
     db.commit()
     with pytest.raises(TenantLinearError):store.update(PROFILE,key,{'description':'   '})
     store.update(PROFILE,key,{'priority':'urgent','assigned_to':11,'description':'Edited description'})
     active=store.detail(PROFILE,key,card_history=True)
+    active_bodies={row['body'] for row in active['messages']}
+    assert 'during' in active_bodies and not active_bodies.intersection({'before','after'})
     assert active['ticket']['priority']=='urgent'
     assert active['ticket']['original_description']==payload['description']
     assert active['ticket']['creator_name']=='Owner'

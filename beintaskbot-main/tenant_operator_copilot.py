@@ -520,6 +520,13 @@ def format_case_description(profile, data):
     return run(profile,{**command,'provider':'connect','mode':'instruction','prompt':description},case_description=True)
 
 
+def _require_case_description_ai(cur, profile, policy):
+    from tenant_support_access import require_create
+    if not policy.can_format_support_case_with_ai():
+        raise TenantLinearError('У сотрудника нет доступа к функциям Chat AI.', 403)
+    require_create(cur, profile)
+
+
 def _case_description_output(text):
     try:
         value=json.loads(text)
@@ -546,11 +553,11 @@ def run(profile, data, *, consultation_reply_id=None, developer_question=None,ca
         ensure_schema(conn)
         with conn.cursor() as cur:
             tenant, actor, policy = access(cur, profile, 'dialogs')
-            from tenant_dialog_access import require_independent_ai
-            require_independent_ai(policy)
             if case_description:
-                from tenant_support_access import require_create
-                require_create(cur,profile)
+                _require_case_description_ai(cur, profile, policy)
+            else:
+                from tenant_dialog_access import require_independent_ai
+                require_independent_ai(policy)
             route = assert_route(cur, tenant, policy, 'connect', command['conversation_id'], command['channel_id'], command['lead_id'])
             if int(route.get('lead_id') or 0) != command['lead_id']:
                 raise TenantLinearError('Диалог изменился. Обновите его.', 409)
@@ -587,7 +594,7 @@ def run(profile, data, *, consultation_reply_id=None, developer_question=None,ca
             from tenant_connect_identity import conflicted
             if conflicted(cur, tenant, command['channel_id'], command['conversation_id']):
                 raise TenantLinearError('История разделена между WhatsApp JID/LID. Требуется проверка идентификаторов диалога.', 409)
-            if not policy.can_use_chat_ai():
+            if not case_description and not policy.can_use_chat_ai():
                 raise TenantLinearError('У сотрудника нет доступа к функциям Chat AI.', 403)
             cur.execute('SELECT pg_advisory_xact_lock(hashtextextended(%s,0))', ('tenant-chat-ai:' + tenant,))
             cur.execute("SELECT secrets,metadata,updated_at FROM saas_tenant_integrations WHERE tenant_id=%s::uuid AND provider='chat_ai' FOR SHARE", (tenant,))
@@ -769,14 +776,17 @@ def _finish(tenant, command, actor, result, turns, request, answer, *, coverage_
         with conn.cursor() as cur:
             status = 'unknown'
             if result is not None:
-                current_tenant, current_actor, current_policy = access(cur, {'tenant_id': tenant, 'telegram_id': actor}, 'dialogs')
-                from tenant_dialog_access import require_independent_ai
-                require_independent_ai(current_policy)
-                if command.get('_case_description'):
-                    from tenant_support_access import require_create
-                    require_create(cur,{'tenant_id':tenant,'telegram_id':actor})
+                profile = {'tenant_id': tenant, 'telegram_id': actor}
+                current_tenant, _, current_policy = access(cur, profile, 'dialogs')
+                case_description = command.get('_case_description')
+                if case_description:
+                    _require_case_description_ai(cur, profile, current_policy)
+                else:
+                    from tenant_dialog_access import require_independent_ai
+                    require_independent_ai(current_policy)
                 assert_route(cur, current_tenant, current_policy, 'connect', command['conversation_id'], command['channel_id'], command['lead_id'])
-                if not current_policy.can_use_chat_ai() or _agent_binding(_assigned_context(cur, tenant, command)) != command['_agent_binding']:
+                if ((not case_description and not current_policy.can_use_chat_ai())
+                        or _agent_binding(_assigned_context(cur, tenant, command)) != command['_agent_binding']):
                     raise TenantLinearError('Назначение агента или доступ изменились. Результат AI скрыт.', 409)
                 if coverage_manifest is not None:coverage_manifest.validate(cur,tenant,command['channel_id'],command['lead_id'],lines=coverage_lines)
                 if command.get('_developer_question'):

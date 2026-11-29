@@ -15,6 +15,7 @@ description_io=WorkPool('support-description',2,4,25,6000)
 def handler(member_from_request, origin, logger, resource):
     async def handle(request):
         headers = {'Cache-Control':'no-store'}
+        scope_verified = False
         try:
             profile = await session_io.run(member_from_request, request)
             if not profile: raise TenantLinearError('Нет доступа.',403)
@@ -75,6 +76,7 @@ def handler(member_from_request, origin, logger, resource):
                 data = json.loads(raw)
                 if not isinstance(data,dict): raise TenantLinearError('Некорректный запрос.')
                 _expected(data,profile)
+                scope_verified = True
                 payload = {k:v for k,v in data.items() if k not in {'expected_tenant_id','expected_user_id'}}
                 if resource=='complete' and request.method=='POST':
                     result = await asyncio.to_thread(complete,profile,payload)
@@ -116,7 +118,9 @@ def handler(member_from_request, origin, logger, resource):
                 else: raise TenantLinearError('Метод не поддерживается.',405)
             return web.json_response({'success':True,'result':result},headers=headers,dumps=_json_dumps)
         except TenantLinearError as error:
-            return web.json_response({'success':False,'error':str(error)},status=error.status,headers=headers)
+            scoped_denial = scope_verified and error.status == 403 and resource in {'ticket_description', 'tickets'}
+            return web.json_response({'success':False,'error':str(error),
+                **({'scope_verified':True} if scoped_denial else {})},status=error.status,headers=headers)
         except (TypeError,ValueError,KeyError):
             return web.json_response({'success':False,'error':'Некорректный запрос.'},status=400,headers=headers)
         except Exception as error:

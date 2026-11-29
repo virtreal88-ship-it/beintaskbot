@@ -474,7 +474,9 @@
       }
       const actions=document.createElement('div'),submit=document.createElement('button'),cancel=document.createElement('button'),original=document.createElement('button');
       actions.className='operator-complete-actions';
-      submit.type='submit';submit.className='primary';submit.textContent=caseCreationText('prepare');
+      const canFormatWithAi=(capabilities.support_case_ai??capabilities.chat_ai)!==false;
+      const submitLabel=canFormatWithAi?caseCreationText('prepare'):t('createTicket');
+      submit.type='submit';submit.className='primary';submit.textContent=submitLabel;
       original.type='button';original.className='outline';original.id='operatorCreateCaseOriginal';original.textContent=caseCreationText('original');original.hidden=true;
       cancel.type='button';cancel.className='outline';cancel.textContent=manualCaseCopy('cancel');
       actions.append(submit,original,cancel);form.append(intro,descriptionLabel,priorityLabel,preview,status,actions);
@@ -491,7 +493,7 @@
       let posting=false,formatting=false,formatted=null,allowOriginal=false;
       description.oninput=()=>{
         description.setCustomValidity('');formatted=null;preview.hidden=true;original.hidden=true;
-        status.textContent='';submit.textContent=caseCreationText('prepare');
+        status.textContent='';submit.textContent=submitLabel;
       };
       original.onclick=()=>{allowOriginal=true;form.requestSubmit();allowOriginal=false;};
       async function prepareDescription(text){
@@ -504,8 +506,8 @@
           if(typeof result.description!=='string'||typeof result.next_steps!=='string'||!result.description.trim()||!result.next_steps.trim())throw Error(caseCreationText('unavailable'));
           formatted=result;problem.textContent=result.description;steps.textContent=result.next_steps;preview.hidden=false;
           status.textContent='';submit.textContent=t('createTicket');original.hidden=false;
-        }catch{
-          if(same()&&modal.isConnected){status.textContent=caseCreationText('unavailable');submit.textContent=caseCreationText('retry');original.hidden=false;}
+        }catch(error){
+          if(same()&&modal.isConnected){status.textContent=error.status===403?error.message:caseCreationText('unavailable');submit.textContent=caseCreationText('retry');original.hidden=false;}
         }finally{formatting=false;submit.disabled=false;description.readOnly=false;}
       }
       const dispose=()=>{modal.remove();document.removeEventListener('keydown',onKey,true);for(const type of ['tenant-profile','tenant-auth-invalid','tenant-chat-close','tenant-view'])document.removeEventListener(type,onScope);};const onScope=()=>{if(!same())dispose();};
@@ -516,8 +518,9 @@
         if(!saved?.payload.description){
           const text=description.value.trim();
           if(!text){description.setCustomValidity(caseCreationText('description'));description.reportValidity();return;}
-          if(!formatted&&!allowOriginal){await prepareDescription(text);return;}
-          const content={description:allowOriginal?text:formatted.description,next_steps:allowOriginal?'':formatted.next_steps,
+          const useOriginal=!canFormatWithAi||allowOriginal;
+          if(!formatted&&!useOriginal){await prepareDescription(text);return;}
+          const content={description:useOriginal?text:formatted.description,next_steps:useOriginal?'':formatted.next_steps,
             original_description:text,priority:priority.value};
           const base=saved?.payload||{request_id:crypto.randomUUID(),lead_id:route.lead_id,channel_id:route.channel_id,conversation_id:route.conversation_id,
             expected_tenant_id:member.tenant_id,expected_user_id:member.telegram_id,...(route.lifecycle_enabled?{episode_id:route.lifecycle.id,expected_revision:route.lifecycle.revision}:{})};
@@ -1179,7 +1182,8 @@
     const response=await fetch(url,{...options,credentials:'same-origin',cache:'no-store',headers:{...(options.body?{'Content-Type':'application/json'}:{}),...((options.method||'GET')==='GET'?{'X-Tenant-Id':String(member?.tenant_id||''),'X-User-Id':String(member?.telegram_id||'')}:{ }),...options.headers}});
     const payload=await response.json();
     if(!document?.body||version!==epoch||who!==identity(member))throw new Error(t('companyChanged'));
-    if(!optionalScopedRead&&(response.status===401||response.status===403||((options.method||'GET')==='GET'&&response.status===409&&payload.scope_verified!==true))){profileChanged({});if(response.status===409)void window.tenantRequestCoordinator?.revalidateProfile().catch(()=>{});}
+    const unverifiedScope=payload.scope_verified!==true;
+    if(!optionalScopedRead&&(response.status===401||(unverifiedScope&&(response.status===403||((options.method||'GET')==='GET'&&response.status===409))))){profileChanged({});if(response.status===409)void window.tenantRequestCoordinator?.revalidateProfile().catch(()=>{});}
     if((options.method||'GET')!=='GET'){listFlight=null;lastListAt=0;}
     if(!response.ok||!payload.success){
       const error=new Error(payload.error||t('error'));

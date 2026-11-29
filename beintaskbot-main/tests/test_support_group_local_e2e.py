@@ -56,6 +56,12 @@ def test_chromium_real_local_backend_signed_reply_and_unsent_draft(db, monkeypat
     db.execute("INSERT INTO saas_crm_messages(id,tenant_id,kommo_lead_id,external_id,channel,direction,message_type) VALUES(%s::uuid,%s::uuid,41,%s,%s,'incoming','image')", (image, A, 'connect:'+str(uuid.uuid4()), 'connect:'+CA))
     with db.cursor() as cur:
         tickets.record_case_selected_message_ids(cur, A, case, [image], 'local-browser-selected-photo')
+        from tenant_dialog_lifecycle import migrate
+        migrate(cur)
+        cur.execute("""INSERT INTO saas_dialog_episodes(tenant_id,id,channel_id,conversation_id,lead_id,accepted_by,operator_id,accepted_at)
+          SELECT %s,%s,%s,'client',41,11,11,min(COALESCE(happened_at,created_at))-interval '1 second'
+          FROM saas_crm_messages WHERE tenant_id=%s AND channel=%s AND kommo_lead_id=41""",
+          (A,uuid.uuid4(),CA,A,'connect:'+CA))
     db.execute('UPDATE saas_support_tickets SET created_at=clock_timestamp() WHERE tenant_id=%s::uuid AND id=%s::uuid',(A,case))
     cipher=Fernet(Fernet.generate_key())
     db.execute("INSERT INTO saas_tenant_integrations(tenant_id,provider,status,secrets) VALUES(%s::uuid,'connect','connected',%s)",
