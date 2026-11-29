@@ -41,7 +41,7 @@ function installCardFixture(){
     directory_revision:'directory',company_revision:fixture.companyVersion,can_start:!fixture.readOnly,
     active_chat:fixture.chats[id]||null,sessions:fixture.sessions[id],deliveries:fixture.deliveries[id]});
   for(const ticket of fixture.tickets){
-    Object.assign(ticket,{creator_name:'Original author',original_description:'Original description',priority:'normal',
+    Object.assign(ticket,{creator_name:'Original author',original_description:'Original description',priority:'normal',employee_request:'Check the source connection',
       assigned_developer_channel_id:channel,assigned_developer_conversation_id:developer.conversation_id});
   }
   const legacy=fixture.tickets.find(ticket=>ticket.id===caseB);
@@ -267,6 +267,8 @@ function installCardFixture(){
    assert.equal(await formatAction.isVisible(),true);
    assert.equal(await page.locator('#supportHistory + #supportCaseActivity #supportOriginalDescription').textContent(),'Original description');
    await page.locator('#supportCaseActivity').getByRole('heading',{name:'Описание обращения',exact:true}).waitFor();
+   assert.equal(await page.locator('#supportEmployeeRequest h4').textContent(),'Что требуется сотруднику');
+   assert.equal(await page.locator('#supportEmployeeRequest p').textContent(),'Check the source connection');
    const descriptionLayout=await page.locator('#supportCaseActivity').evaluate(card=>{
      const heading=card.querySelector('.support-description-heading');
      const edit=card.querySelector('#supportEditDescription'),scroller=card.parentElement;

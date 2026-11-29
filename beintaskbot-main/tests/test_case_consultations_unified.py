@@ -603,7 +603,7 @@ def test_support_card_messages_are_explicit_and_separate_by_case(case_ready):
     local.execute("INSERT INTO saas_connect_conversations(tenant_id,connect_channel_id,conversation_id,lead_id) VALUES(%s,%s,'other-client',81)",(A,CA))
     local.commit()
     second=inbox_store.create(PROFILE,{'request_id':str(uuid.uuid4()),'lead_id':81,
-                                      'description':'Another client'})['ticket']['id']
+                                      'description':'Another client','employee_request':'Check the report'})['ticket']['id']
     target={'channel_id':CA,'conversation_id':TARGET}
     one={'request_id':str(uuid.uuid4()),**target,'text':'First case message'}
     assert read(PROFILE,first)['deliveries']==[]

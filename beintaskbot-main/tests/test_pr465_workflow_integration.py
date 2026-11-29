@@ -72,7 +72,7 @@ def _create_manual_case(db):
     source = db.execute("SELECT id::text FROM saas_crm_messages WHERE tenant_id=%s::uuid AND kommo_lead_id=41", (A,))[0]['id']
     payload = {'request_id': str(uuid.uuid4()), 'lead_id': 41,
                'message_ids': [source], 'reason': 'Customer reports a connection problem',
-               'description': 'Customer reports a connection problem',
+               'description': 'Customer reports a connection problem', 'employee_request': 'Verify the report',
                'assigned_developer_channel_id': CA,
                'assigned_developer_conversation_id': DEVELOPER,
                'developer_confirmed': True}
@@ -100,7 +100,7 @@ def _enable_private_copilot(db, cipher):
     db.commit()
 
 
-def test_create_api_acknowledges_each_request_and_holds_changed_developer_replays(isolated):
+def test_create_api_acknowledges_independent_cases_and_rejects_changed_request_input(isolated):
     from aiohttp import web
     from aiohttp.test_utils import TestClient, TestServer
     from tenant_support_inbox_api import handler
@@ -112,11 +112,9 @@ def test_create_api_acknowledges_each_request_and_holds_changed_developer_replay
       VALUES(%s::uuid,%s::uuid,%s,89,'Alternate developer',now())""", (A, CA, alternate))
     db.commit()
     flow.developer_marker(PROFILE, {'channel_id': CA, 'conversation_id': alternate, 'enabled': True})
-    # Sorting the request UUIDs makes the old earliest-event projection differ
-    # deterministically from the second POST's request-specific acknowledgement.
     first_request, second_request = (str(uuid.UUID(int=n)) for n in (465001, 465002))
     original = {'request_id': first_request, 'lead_id': 41,
-                'description': 'Synthetic connection issue',
+                'description': 'Synthetic connection issue', 'employee_request': 'Verify the connection',
                 'expected_tenant_id': A, 'expected_user_id': 11,
                 'assigned_developer_channel_id': CA,
                 'assigned_developer_conversation_id': DEVELOPER,
@@ -139,8 +137,8 @@ def test_create_api_acknowledges_each_request_and_holds_changed_developer_replay
             first = await create(original)
             case_id = first['id']
 
-            def exact(ticket, request_id, developer=DEVELOPER):
-                assert ticket['id'] == case_id
+            def exact(ticket, request_id, expected_case_id=case_id, developer=DEVELOPER):
+                assert ticket['id'] == expected_case_id
                 assert ticket['create_request_id'] == request_id
                 assert ticket['channel_id'] == CA and ticket['conversation_id'] == 'client'
                 assert ticket['assigned_developer_channel_id'] == CA
@@ -148,26 +146,29 @@ def test_create_api_acknowledges_each_request_and_holds_changed_developer_replay
 
             exact(first, first_request)
             exact(await create(original), first_request)
-            exact(await create({**original, 'request_id': second_request}), second_request)
+            second_input = {**original, 'request_id': second_request, 'description': 'Separate issue'}
+            second = await create(second_input)
+            second_id = second['id']
+            assert second_id != case_id
+            exact(second, second_request, second_id)
             exact(await create(original), first_request)
             await create({**original, 'assigned_developer_conversation_id': alternate}, 409)
-            assert db.execute('SELECT count(*) AS n FROM saas_support_tickets')[0]['n'] == 1
-            assert db.execute('SELECT assigned_developer_conversation_id FROM saas_support_tickets')[0]['assigned_developer_conversation_id'] == DEVELOPER
+            assert db.execute('SELECT count(*) AS n FROM saas_support_tickets')[0]['n'] == 2
+            assert {row['assigned_developer_conversation_id'] for row in
+                    db.execute('SELECT assigned_developer_conversation_id FROM saas_support_tickets')} == {DEVELOPER}
 
             changed = await client.patch(path + '/' + case_id, headers={'Origin': 'https://crm.test'}, json={
                 'expected_tenant_id': A, 'expected_user_id': 11,
                 'assigned_developer_channel_id': CA, 'assigned_developer_conversation_id': alternate})
             assert changed.status == 200, await changed.json()
-            # The old pending payload stays immutable after another employee
-            # action changes the assignment. It cannot acknowledge the new
-            # developer as if the original Create had requested that developer.
-            await create(original, 409)
-            await create({**original, 'request_id': second_request}, 409)
+            # A retry returns the same card with its current assignment.
+            exact(await create(original), first_request, developer=alternate)
+            exact(await create(second_input), second_request, second_id)
             current = await client.get(path + '/' + case_id)
             assert current.status == 200
             ticket = (await current.json())['result']['ticket']
             assert ticket['id'] == case_id and ticket['assigned_developer_conversation_id'] == alternate
-            assert db.execute('SELECT count(*) AS n FROM saas_support_tickets')[0]['n'] == 1
+            assert db.execute('SELECT count(*) AS n FROM saas_support_tickets')[0]['n'] == 2
             assert {row['event_key'] for row in db.execute('SELECT event_key FROM saas_support_events')} == {
                 'manual:' + first_request, 'manual:' + second_request}
 

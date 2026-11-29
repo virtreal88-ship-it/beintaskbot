@@ -215,7 +215,7 @@ _SCHEMA_COLUMNS = {
         'description history_scope dialog_episode_id history_started_at history_frozen_at original_description id knowledge_candidate_requested next_steps reason '
         'risk_assessment reply_draft priority priority_suggestion priority_reason response_due_at response_due_manual '
         'resolved_at source status suggestions summary summary_agent_binding '
-        'summary_scope_hash summary_state tenant_id updated_at '
+        'summary_scope_hash summary_state tenant_id updated_at employee_request manual_input_hash '
     ).split(),
     'saas_crm_messages': 'id tenant_id external_id direction author_name raw'.split(),
     'saas_tenant_members': 'tenant_id telegram_id'.split(),
@@ -255,7 +255,8 @@ _SCHEMA_INDEXES = [
     'saas_knowledge_review_queue_idx',
     'saas_media_evidence_lookup_idx',
     'saas_operator_dialog_reads_member_idx',
-    'saas_support_open_route_idx',
+    'saas_support_dedup_route_idx',
+    'saas_support_dialog_lookup_idx',
     'saas_support_developer_chat_open_idx',
     'saas_support_queue_idx',
     'saas_support_attention_idx',
@@ -265,7 +266,8 @@ _SCHEMA_INDEXES = [
 ]
 
 
-def _schema_current(conn, *, include_support_sla=True, include_support_episode=True, include_case_customer_identity=True):
+def _schema_current(conn, *, include_support_sla=True, include_support_episode=True,
+                    include_case_customer_identity=True, include_manual_cases=True):
     """Certify the selected schema without DDL, locks on business rows or commits."""
     from tenant_schema_preflight import ready
     from tenant_ai_spend_budget import _SCHEMA_COLUMNS as spend_columns, _SCHEMA_INDEXES as spend_indexes
@@ -279,6 +281,10 @@ def _schema_current(conn, *, include_support_sla=True, include_support_episode=T
     if not include_support_episode:
         columns['saas_support_tickets']=[name for name in columns['saas_support_tickets']
             if name not in {'dialog_episode_id','history_started_at','history_frozen_at','original_description'}]
+    if not include_manual_cases:
+        columns['saas_support_tickets'] = [name for name in columns['saas_support_tickets']
+            if name not in {'employee_request', 'manual_input_hash'}]
+        indexes = [name for name in indexes if name not in {'saas_support_dedup_route_idx', 'saas_support_dialog_lookup_idx'}]
     if not include_support_sla:
         columns.pop('saas_support_sla_policies', None)
         sla_columns={'risk_assessment','reply_draft','priority','priority_suggestion',
@@ -383,6 +389,19 @@ def _ensure_platform_schema(conn):
 def ensure_schema(conn):
     global _ready
     if _schema_current(conn):
+        return
+    if _schema_current(conn, include_manual_cases=False):
+        with _lock:
+            from tenant_schema_preflight import lock_schema
+            with conn.cursor() as cur:
+                lock_schema(cur)
+            if _schema_current(conn):
+                return
+            from tenant_support_inbox_schema import create_manual_cases_schema
+            create_manual_cases_schema(conn)
+            if not _schema_current(conn):
+                raise RuntimeError('Manual case schema upgrade did not certify the expected schema.')
+            conn.commit()
         return
     if _schema_current(conn, include_case_customer_identity=False):
         with _lock:

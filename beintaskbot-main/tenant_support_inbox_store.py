@@ -20,6 +20,7 @@ def public(row):
     # Internal responsibility is not an editable/displayed employee field yet.
     row.pop('access_responsible_id', None)
     row.pop('deleted_at', None)
+    row.pop('manual_input_hash', None)
     if 'ai_state' in row:
         effective=_decorate_conversation_state({**row,'provider':'connect','state':row.get('ai_state') or 'active'})
         row['ai_state']=effective['display_state'] if row.get('agent_id') or row.get('ai_state') in {'human','paused'} else 'unmanaged'
@@ -78,17 +79,17 @@ def route(cur, tenant, channel, conversation, lead_id=None):
     return dict(value)
 
 
-def create_in_transaction(cur, tenant, channel, conversation, reason, event_key, *, actor=None, description='', source='ai_handoff', lead_id=None, message_ids=None, bounded_episode=False, episode_id=None, expected_revision=None, priority='normal', next_steps='', original_description=None):
+def create_in_transaction(cur, tenant, channel, conversation, reason, event_key, *, actor=None, description='', source='ai_handoff', lead_id=None, message_ids=None, bounded_episode=False, episode_id=None, expected_revision=None, priority='normal', next_steps='', original_description=None, employee_request='', manual_input_hash=None):
     """Caller initializes schema first; ticket and handoff commit together. No provider calls."""
     from tenant_dialog_lifecycle import enabled as lifecycle_enabled
     lifecycle = lifecycle_enabled(cur, tenant)
-    if lifecycle:
-        if actor is None or source == 'ai_handoff':
-            return {'id': None, 'created': False, 'disabled': 'manual_episode_required'}
+    if lifecycle and (actor is None or source == 'ai_handoff'):
+        return {'id': None, 'created': False, 'disabled': 'manual_episode_required'}
+    if lifecycle and not manual_input_hash:
         if not episode_id or type(expected_revision) is not int or expected_revision<0 or message_ids is not None:
             raise TenantLinearError('Обновите принятый диалог перед созданием обращения.',409)
         episode_id=identifier(episode_id)
-    elif episode_id is not None or expected_revision is not None:
+    elif not lifecycle and not manual_input_hash and (episode_id is not None or expected_revision is not None):
         raise TenantLinearError('Состояние диалога изменилось. Обновите его.',409)
     tenant = identifier(tenant)
     cur.execute('SELECT status FROM saas_tenants WHERE id=%s::uuid FOR SHARE', (tenant,))
@@ -115,23 +116,28 @@ def create_in_transaction(cur, tenant, channel, conversation, reason, event_key,
         # Same lock/order as lifecycle close/start/transfer and message admission.
         # Creation cannot race into a different episode or change its state.
         lock_dialog(cur,tenant,'connect',channel,conversation)
+    if lifecycle or manual_input_hash:
         from tenant_dialog_access import require_source
         from tenant_dialog_consultations import access as dialogs_access
         from tenant_dialog_lifecycle import require_access
         _,_,dialog_policy=dialogs_access(cur,{'tenant_id':tenant,'telegram_id':actor},'dialogs')
         require_source(cur,tenant,dialog_policy,'connect',channel,'view')
         require_source(cur,tenant,dialog_policy,'connect',channel,'update')
-        require_access(cur,tenant,actor,'connect',channel,conversation,'view',
-                       owner=dialog_policy.profile.get('role')=='owner')
+        if lifecycle and not manual_input_hash:
+            require_access(cur,tenant,actor,'connect',channel,conversation,'view',
+                           owner=dialog_policy.profile.get('role')=='owner')
     cur.execute('SELECT pg_advisory_xact_lock(hashtextextended(%s,0))', ('support:' + tenant + ':' + channel + ':' + conversation,))
     event_key = str(event_key)
     if not event_key or len(event_key) > 500:
         raise TenantLinearError('Некорректный код события.')
     cur.execute('SELECT pg_advisory_xact_lock(hashtextextended(%s,0))', ('support-event:'+tenant+':'+event_key,))
-    cur.execute('SELECT e.ticket_id,t.channel_id,t.conversation_id,t.created_by,t.dialog_episode_id::text AS dialog_episode_id FROM saas_support_events e JOIN saas_support_tickets t ON t.tenant_id=e.tenant_id AND t.id=e.ticket_id WHERE e.tenant_id=%s::uuid AND e.event_key=%s', (tenant, event_key))
+    cur.execute('SELECT e.ticket_id,t.channel_id,t.conversation_id,t.created_by,t.dialog_episode_id::text AS dialog_episode_id,t.manual_input_hash FROM saas_support_events e JOIN saas_support_tickets t ON t.tenant_id=e.tenant_id AND t.id=e.ticket_id WHERE e.tenant_id=%s::uuid AND e.event_key=%s', (tenant, event_key))
     previous = cur.fetchone()
     if previous:
-        if lifecycle and (previous.get('dialog_episode_id')!=episode_id or previous['created_by']!=actor):
+        if manual_input_hash:
+            if previous['manual_input_hash'] != manual_input_hash or previous['created_by'] != actor:
+                raise TenantLinearError('Этот код запроса уже использован.', 409)
+        elif lifecycle and (previous.get('dialog_episode_id')!=episode_id or previous['created_by']!=actor):
             raise TenantLinearError('Код запроса принадлежит другому циклу диалога.',409)
         if str(previous['channel_id']) != channel or previous['conversation_id'] != conversation:
             raise TenantLinearError('Код события уже использован для другого диалога.',409)
@@ -139,6 +145,15 @@ def create_in_transaction(cur, tenant, channel, conversation, reason, event_key,
             require(cur,scoped_actor,previous['ticket_id'],'update',lock=True)
         return {'id': str(previous['ticket_id']), 'created': False}
     episode=None
+    if manual_input_hash:
+        if lifecycle:
+            if not episode_id or type(expected_revision) is not int or expected_revision < 0 or message_ids is not None:
+                raise TenantLinearError('Обновите принятый диалог перед созданием обращения.', 409)
+            episode_id=identifier(episode_id)
+            require_access(cur,tenant,actor,'connect',channel,conversation,'view',
+                           owner=dialog_policy.profile.get('role')=='owner')
+        elif episode_id is not None or expected_revision is not None:
+            raise TenantLinearError('Состояние диалога изменилось. Обновите его.', 409)
     if lifecycle:
         from tenant_dialog_group_work import accepted_route, participant, snapshot
         from tenant_dialog_lifecycle import _row
@@ -162,11 +177,6 @@ def create_in_transaction(cur, tenant, channel, conversation, reason, event_key,
           FOR UPDATE''', (tenant,episode_id,conversation,channel,actor,shared))
         episode=cur.fetchone()
         if not episode:raise TenantLinearError('Текущий цикл диалога не подтверждён.',409)
-        cur.execute('''SELECT id FROM saas_support_tickets WHERE tenant_id=%s::uuid AND channel_id=%s::uuid
-          AND conversation_id=%s AND status<>'resolved' AND completion_outcome<>'test_stopped'
-          AND dialog_episode_id IS DISTINCT FROM %s::uuid FOR UPDATE''',(tenant,channel,conversation,episode_id))
-        if cur.fetchone():
-            raise TenantLinearError('В этом диалоге есть незавершённое обращение другого цикла. Завершите его перед созданием нового.',409)
     if not description:
         cur.execute('''SELECT body FROM saas_crm_messages WHERE tenant_id=%s::uuid AND kommo_lead_id=%s
           AND channel=%s AND direction='incoming' AND body<>''
@@ -179,16 +189,20 @@ def create_in_transaction(cur, tenant, channel, conversation, reason, event_key,
     scope_kind = 'selected' if bounded_episode or message_ids is not None else 'snapshot'
     from tenant_support_customer_identity import snapshot
     customer_name, customer_phone = snapshot(cur, tenant, channel, conversation)
-    cur.execute('''INSERT INTO saas_support_tickets(tenant_id,id,channel_id,conversation_id,source,reason,description,original_description,priority,next_steps,status,created_by,history_scope,access_responsible_id,dialog_episode_id,history_started_at,history_frozen_at,created_at,customer_display_name,customer_phone)
-      VALUES(%s::uuid,%s::uuid,%s::uuid,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s::uuid,%s::timestamptz,%s::timestamptz,COALESCE(%s::timestamptz,now()),%s,%s)
-      ON CONFLICT(tenant_id,channel_id,conversation_id)
-      WHERE status<>'resolved' AND completion_outcome<>'test_stopped' DO UPDATE
-        SET source=CASE WHEN EXCLUDED.source='ai_handoff' THEN 'ai_handoff' ELSE saas_support_tickets.source END,
-        reason=CASE WHEN EXCLUDED.source='ai_handoff' THEN EXCLUDED.reason ELSE saas_support_tickets.reason END,
-        status=CASE WHEN EXCLUDED.source='ai_handoff' AND saas_support_tickets.status='new' THEN 'waiting' ELSE saas_support_tickets.status END
+    conflict = ''
+    if manual_input_hash is None:
+        conflict = '''
+          ON CONFLICT(tenant_id,channel_id,conversation_id)
+          WHERE status<>'resolved' AND completion_outcome<>'test_stopped' AND manual_input_hash IS NULL DO UPDATE
+            SET source=CASE WHEN EXCLUDED.source='ai_handoff' THEN 'ai_handoff' ELSE saas_support_tickets.source END,
+            reason=CASE WHEN EXCLUDED.source='ai_handoff' THEN EXCLUDED.reason ELSE saas_support_tickets.reason END,
+            status=CASE WHEN EXCLUDED.source='ai_handoff' AND saas_support_tickets.status='new' THEN 'waiting' ELSE saas_support_tickets.status END'''
+    cur.execute('''INSERT INTO saas_support_tickets(tenant_id,id,channel_id,conversation_id,source,reason,description,original_description,priority,next_steps,status,created_by,history_scope,access_responsible_id,dialog_episode_id,history_started_at,history_frozen_at,created_at,customer_display_name,customer_phone,employee_request,manual_input_hash)
+      VALUES(%s::uuid,%s::uuid,%s::uuid,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s::uuid,%s::timestamptz,%s::timestamptz,COALESCE(%s::timestamptz,now()),%s,%s,%s,%s)''' + conflict + '''
       RETURNING id''', (tenant,ticket_id,channel,conversation,source,str(reason or 'Требуется помощь сотрудника')[:1000],
         initial_description, original_description or initial_description, priority, next_steps, 'waiting' if source=='ai_handoff' else 'new',actor,scope_kind,actor,episode_id if episode else None,episode['accepted_at'] if episode else None,
-        episode['frozen_at'] if episode else None,episode['frozen_at'] if episode else None,customer_name,customer_phone))
+        episode['frozen_at'] if episode else None,episode['frozen_at'] if episode else None,customer_name,customer_phone,
+        employee_request,manual_input_hash))
     result_id = str(cur.fetchone()['id'])
     if scoped_actor and result_id != ticket_id:
         require(cur,scoped_actor,result_id,'update',lock=True)
@@ -760,7 +774,7 @@ def _attach_case_materials(profile,ticket_id,message_ids,*,media_only):
 
 def create(profile, data):
     if not isinstance(data, dict) or set(data) - {'request_id','lead_id','channel_id','conversation_id','reason','description','message_ids',
-        'assigned_developer_channel_id','assigned_developer_conversation_id','developer_confirmed','episode_id','expected_revision','priority','next_steps','original_description'}:
+        'assigned_developer_channel_id','assigned_developer_conversation_id','developer_confirmed','episode_id','expected_revision','priority','next_steps','original_description','employee_request'}:
         raise TenantLinearError('Некорректные поля обращения.')
     description=data.get('description')
     if not isinstance(description,str) or not description.strip() or len(description.strip())>1000:
@@ -769,6 +783,9 @@ def create(profile, data):
     if priority not in ('normal','high','urgent'):
         raise TenantLinearError('Некорректный приоритет.',400)
     next_steps=data.get('next_steps','')
+    employee_request=data.get('employee_request')
+    if not isinstance(employee_request,str) or not employee_request.strip() or len(employee_request.strip())>1000:
+        raise TenantLinearError('Укажите, что требуется сотруднику (до 1000 символов).',400)
     original=data.get('original_description',description)
     if not isinstance(next_steps,str) or len(next_steps.strip())>1000:
         raise TenantLinearError('Укажите, что нужно сделать (до 1000 символов).',400)
@@ -782,47 +799,46 @@ def create(profile, data):
     if 'message_ids' in data and (not isinstance(data['message_ids'], list) or not 1 <= len(data['message_ids']) <= 80):
         raise TenantLinearError('Выберите от 1 до 80 сообщений обращения.')
     request_id = identifier(data.get('request_id'))
+    input_data = {key: value for key, value in data.items() if key != 'request_id'}
+    input_hash = hashlib.sha256(json.dumps(input_data,sort_keys=True,ensure_ascii=False).encode()).hexdigest()
     with _connect() as conn:
         ensure_schema(conn)
         with conn.cursor() as cur:
-            tenant, actor, policy = require_create(cur, profile)
+            tenant, actor, _ = require_create(cur, profile)
             from tenant_dialog_consultations import access as dialogs_access,developer_target
             access_tenant,_dialog_actor,dialogs_policy=dialogs_access(cur,profile,'dialogs')
             if str(access_tenant)!=str(tenant):raise TenantLinearError('Диалог вне выбранной компании.',403)
-            destination=None
-            if legacy_developer:
-                destination=developer_target(cur,tenant,dialogs_policy,
-                    identifier(data['assigned_developer_channel_id']),data['assigned_developer_conversation_id'])
             receipt = create_in_transaction(cur,tenant,data.get('channel_id'),data.get('conversation_id'),
                 data.get('reason') or 'Создано сотрудником','manual:'+request_id,actor=actor,
                 description=description.strip(),source='manual',lead_id=data.get('lead_id'),message_ids=data.get('message_ids'),
                 episode_id=data.get('episode_id'),expected_revision=data.get('expected_revision'),
-                priority=priority,next_steps=next_steps.strip(),original_description=original.strip())
-            if legacy_developer:
-                cur.execute('''SELECT assigned_developer_channel_id::text,assigned_developer_conversation_id
-                  FROM saas_support_tickets WHERE tenant_id=%s::uuid AND id=%s::uuid FOR UPDATE''',(tenant,receipt['id']))
-                existing=cur.fetchone() or {}
-                if not receipt.get('created') and (str(existing.get('assigned_developer_channel_id') or '')!=str(destination.get('channel_id') or destination['connect_channel_id'])
-                    or str(existing.get('assigned_developer_conversation_id') or '')!=str(destination['conversation_id'])):
-                    raise TenantLinearError('Обращение уже существует с другим разработчиком. Проверьте его назначение.',409)
-                if receipt.get('created'):
+                priority=priority,next_steps=next_steps.strip(),original_description=original.strip(),
+                employee_request=employee_request.strip(),manual_input_hash=input_hash)
+            if receipt['created']:
+                audit={'request_id':request_id, 'episode_id':data.get('episode_id'),
+                       'lead_id':data.get('lead_id'), 'channel_id':data.get('channel_id'),
+                       'developer_assignment':legacy_developer}
+                if legacy_developer:
+                    destination=developer_target(cur,tenant,dialogs_policy,
+                        identifier(data['assigned_developer_channel_id']),data['assigned_developer_conversation_id'])
+                    destination_channel=str(destination.get('channel_id') or destination['connect_channel_id'])
                     cur.execute('''UPDATE saas_support_tickets SET assigned_developer_channel_id=%s::uuid,
                       assigned_developer_conversation_id=%s WHERE tenant_id=%s::uuid AND id=%s::uuid''',
-                      (str(destination.get('channel_id') or destination['connect_channel_id']),destination['conversation_id'],tenant,receipt['id']))
-                _audit(cur,tenant,actor,'support_create','support_ticket',receipt['id'],
-                  {'developer_confirmed':True,'developer_channel_id':str(destination.get('channel_id') or destination['connect_channel_id'])})
-            else:
-                _audit(cur,tenant,actor,'support_create','support_ticket',receipt['id'],{'developer_assignment':False})
+                      (destination_channel,destination['conversation_id'],tenant,receipt['id']))
+                    audit.update(developer_confirmed=True,developer_channel_id=destination_channel)
+                _audit(cur,tenant,actor,'support_create','support_ticket',receipt['id'],audit)
         conn.commit()
-    if not data.get('episode_id') and 'original_description' not in data:summarize_created(tenant,receipt)
-    result=mutation_result(profile,receipt['id'])
-    # This response acknowledges this exact idempotent request, including a
-    # new explicit request that attached to an already open dialog case.
-    result['ticket']['create_request_id']=request_id
+    try:
+        result=mutation_result(profile,receipt['id'])
+    except TenantLinearError as error:
+        # A read may be revoked after the commit or during the data projection.
+        if error.status not in (403,404): raise
+        result={'readable':False}
     if result.get('readable') is False:
-        result['create_receipt']={'tenant_id':tenant,'actor_id':actor,'request_id':request_id}
-    elif result['ticket'].get('created_at'):
-        result['case_created_event'] = _case_created_event(result['ticket'])
+        return {'readable':False,'create_receipt':{'tenant_id':tenant,'actor_id':actor,'request_id':request_id}}
+    ticket=result['ticket']
+    ticket['create_request_id']=request_id
+    result['case_created_event'] = _case_created_event(ticket)
     return result
 
 
@@ -1025,10 +1041,13 @@ def complete(profile, data):
                 require(cur,profile,ticket_id,'update',lock=True)
             else:
                 cur.execute('''SELECT id FROM saas_support_tickets WHERE tenant_id=%s::uuid AND channel_id=%s::uuid AND conversation_id=%s
-                  AND status<>'resolved' ORDER BY created_at DESC,id DESC LIMIT 1 FOR UPDATE''',(tenant,channel,conversation))
-                ticket=cur.fetchone()
-                if ticket:
-                    ticket_id=str(ticket['id'])
+                  AND status<>'resolved' AND deleted_at IS NULL AND completion_outcome<>'test_stopped'
+                  ORDER BY created_at DESC,id DESC LIMIT 2 FOR UPDATE''',(tenant,channel,conversation))
+                open_tickets=cur.fetchall()
+                if len(open_tickets)>1:
+                    raise TenantLinearError('Откройте нужное обращение и завершите его в карточке.',409)
+                if open_tickets:
+                    ticket_id=str(open_tickets[0]['id'])
                 else:
                     require_create(cur,profile)
                     receipt=create_in_transaction(cur,tenant,channel,conversation,'Завершено сотрудником','completion:'+request_id,
