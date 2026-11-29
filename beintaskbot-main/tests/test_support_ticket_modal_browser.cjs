@@ -24,7 +24,9 @@ function installCardFixture(){
   // Only the parallel deal chat API is stubbed. The host deal modal and deal lookup are real.
   window.tenantDealChat={read:()=>Promise.resolve(null)};
   fixture.deliveries={[caseA]:[],[caseB]:[]};fixture.chats={};fixture.linkPosts=[];fixture.readOnly=false;
+  fixture.formatPosts=[];
   profile.capabilities.dialog_company_binding=true;
+  profile.capabilities.support_case_ai=true;
   const source='/api/platform/ai/support-tickets/';
   const developer={customer_name:'Synthetic developer',channel_name:'Testing',channel_id:channel,conversation_id:'120363411822115409@g.us'};
   for(const ticket of fixture.tickets){
@@ -76,6 +78,11 @@ function installCardFixture(){
     if(url.pathname.startsWith(source)){
       const [id,part]=url.pathname.slice(source.length).split('/'),ticket=fixture.tickets.find(item=>item.id===id);
       if(!ticket)return reply('Not found',404);
+      if(part==='description'&&method==='POST'){
+        fixture.formatPosts.push({id,body:JSON.parse(options.body)});
+        if(fixture.failFormatting)return reply('AI unavailable',503);
+        return reply({description:'Formatted problem',next_steps:'Check cable'});
+      }
       if(part==='developer-link'){
         if(method==='POST'){
           fixture.linkPosts.push({id,body:JSON.parse(options.body)});
@@ -276,6 +283,24 @@ function installCardFixture(){
    await page.locator('#supportSave').click();
    assert.equal(await page.evaluate(()=>notificationCaseFixture.patches.length),1);
    await page.locator('#supportDescription').fill('New employee description');
+   const format=page.getByRole('button',{name:'Обработать с ИИ'});
+   assert.equal(await page.evaluate(()=>notificationCaseFixture.formatPosts.length),0);
+   await page.evaluate(()=>notificationCaseFixture.failFormatting=true);
+   await format.click();
+   await page.locator('#supportFormatStatus').getByText('AI unavailable').waitFor();
+   assert.equal(await page.locator('#supportDescription').inputValue(),'New employee description');
+   assert.equal(await page.locator('#supportNextSteps').inputValue(),'Employee next step');
+   await page.locator('#supportNextSteps').fill('');
+   await page.evaluate(()=>notificationCaseFixture.failFormatting=false);
+   await format.click();
+   await page.locator('#supportFormatStatus').getByText(/Проверьте результат/).waitFor();
+   assert.equal(await page.locator('#supportDescription').inputValue(),'Formatted problem');
+   assert.equal(await page.locator('#supportNextSteps').inputValue(),'Check cable');
+   assert.equal(await page.evaluate(()=>{
+     const f=notificationCaseFixture,{id,body}=f.formatPosts.at(-1);
+     return id===f.caseA&&body.description==='New employee description'&&
+       body.expected_tenant_id===f.tenant&&String(body.expected_user_id)==='11'&&f.patches.length===1;
+   }),true);
    await page.locator('#supportSave').click();
    await page.waitForFunction(()=>notificationCaseFixture.patches.length===2);
    await page.waitForFunction(()=>!document.querySelector('#supportSave').disabled);
@@ -408,6 +433,7 @@ function installCardFixture(){
    await page.evaluate(()=>{notificationCaseFixture.readOnly=true;notificationCaseFixture.noCompany=true;});
    await rows.nth(1).click();
    await page.locator('#supportTicketTitle').waitFor();
+   assert.equal(await page.locator('#supportFormatDescription').count(),0);
    if(width<900&&!await page.locator('#supportPanel-details').isVisible())await page.locator('#supportTab-details').click();
    await page.locator('#supportPublicLink').getByText('Активной ссылки нет.').waitFor();
    assert.equal(await page.locator('#supportLinkCopy').count(),0);

@@ -228,6 +228,11 @@
     az:{button:'Sil',confirm:'Bu müraciət silinsin? WhatsApp yazışması saxlanacaq, müraciətin keçidləri isə əlçatan olmayacaq.',done:'Müraciət silindi.'},
     en:{button:'Delete',confirm:'Delete this request? WhatsApp history will be kept and request links will stop working.',done:'Request deleted.'}
   }[i18n.language]||{})[key]||'';
+  const formatCopy=key=>({
+    ru:{button:'Обработать с ИИ',working:'ИИ обрабатывает описание…',review:'Проверьте результат и нажмите «Сохранить».',changed:'Текст изменился во время обработки. Запустите ИИ ещё раз.'},
+    az:{button:'AI ilə hazırla',working:'AI təsviri hazırlayır…',review:'Nəticəni yoxlayın və «Yadda saxla» düyməsini basın.',changed:'Emal zamanı mətn dəyişdi. AI-ni yenidən başladın.'},
+    en:{button:'Format with AI',working:'AI is formatting the description…',review:'Review the result and select Save.',changed:'The text changed during formatting. Run AI again.'}
+  }[i18n.language]||{})[key]||'';
   const casePanes=['activity','history','developer','details','company'];
   const chatCopy=key=>({
     ru:{start:'Начать диалог',end:'Завершить диалог',openFirst:'Сначала завершите диалог с разработчиком',closed:'Начните диалог с разработчиком.',received:'Получено',latest:'К последним',previous:'Завершённый разговор',legacy:'Предыдущие сообщения',quote:'Здесь появятся ответы разработчика с цитатой сообщения из этого обращения.',empty:'Переписка ещё не началась.'},
@@ -487,6 +492,8 @@
     const state=detailData,host=$('supportDetailContent'),phone=verifiedCasePhone(ticket);
     const currentPriority=ticket.priority||'normal';
     const priorityChoices=['urgent','high','normal'];
+    const canFormat=result.capabilities?.update!==false&&accessCapabilities.support_case_ai===true
+      &&ticket.lead_id&&ticket.channel_id&&ticket.conversation_id;
     if(currentPriority==='low')priorityChoices.push('low');
     host.innerHTML=`<div id="supportCaseBody"><div class="support-heading">
       <h2 id="supportTicketTitle" title="${esc(ticket.id)}">${workspaceText('case')} #${esc(ticket.id.slice(0,8).toUpperCase())}</h2>
@@ -524,6 +531,8 @@
         <label>${cardText('problem')}<textarea id="supportDescription" maxlength="4000" rows="3" required>${esc(ticket.description)}</textarea></label>
         <label>${t('nextSteps')}<textarea id="supportNextSteps" maxlength="4000" rows="3">${esc(ticket.next_steps)}</textarea></label>
       </div>
+      ${canFormat?`<button type="button" class="outline" id="supportFormatDescription">${formatCopy('button')}</button>
+      <p id="supportFormatStatus" class="sub" role="status"></p>`:''}
     </section>
     <button type="button" class="outline" id="supportEarlier" ${nextBefore?'':'hidden'}>${t('earlier')}</button>
     <div id="supportHistory"></div></div>
@@ -537,6 +546,8 @@
     $('supportCustomerClose').onclick=()=>closeCaseDialog();
     $('supportClose').onclick=()=>closeTicketModal();
     $('supportDescription').oninput=event=>event.target.setCustomValidity('');
+    const format=$('supportFormatDescription');
+    if(format)format.onclick=()=>formatCaseDescription(state,format);
     $('supportSave').onclick=()=>{
       const field=$('supportDescription'),description=field.value.trim();
       const data={},assigned=$('supportEditAssignee').value,nextSteps=$('supportNextSteps').value;
@@ -558,6 +569,34 @@
     selectCaseTab(casePanes.includes(requested)?requested:'activity');
     if(requested==='history')$('supportHistoryScroll').scrollTop=$('supportHistoryScroll').scrollHeight;
     void loadPublicLink(state);
+  }
+
+  async function formatCaseDescription(state,button){
+    if(!activeTicket(state)||button.disabled||state.saving)return;
+    const description=$('supportDescription'),steps=$('supportNextSteps'),status=$('supportFormatStatus');
+    const draft=description.value,previousSteps=steps.value;
+    if(!draft.trim()){
+      description.setCustomValidity(cardText('missingDescription'));
+      description.reportValidity();
+      return;
+    }
+    button.disabled=true;status.textContent=formatCopy('working');
+    try{
+      const formatted=await api(ticketPath(state.ticket,'/description'),'POST',{
+        request_id:crypto.randomUUID(),description:draft.trim()
+      });
+      if(!activeTicket(state))return;
+      if(description.value!==draft||steps.value!==previousSteps||state.saving){
+        status.textContent=formatCopy('changed');
+        return;
+      }
+      if(!formatted?.description?.trim()||!formatted?.next_steps?.trim())throw Error(t('error'));
+      description.value=formatted.description;
+      description.setCustomValidity('');
+      if(!previousSteps.trim())steps.value=formatted.next_steps;
+      status.textContent=formatCopy('review');
+    }catch(error){if(activeTicket(state))status.textContent=error.message||t('error');}
+    finally{if(activeTicket(state))button.disabled=false;}
   }
 
   function disposeDetail(){

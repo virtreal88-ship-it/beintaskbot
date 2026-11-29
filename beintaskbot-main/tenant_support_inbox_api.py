@@ -83,6 +83,9 @@ def handler(member_from_request, origin, logger, resource):
                 elif resource=='ticket_description' and request.method=='POST':
                     from tenant_operator_copilot import format_case_description
                     result=await description_io.run(format_case_description,profile,payload)
+                elif resource=='saved_ticket_description' and request.method=='POST':
+                    from tenant_operator_copilot import format_saved_case_description
+                    result=await description_io.run(format_saved_case_description,profile,request.match_info['ticket_id'],payload)
                 elif resource=='tickets' and request.method=='POST':
                     result = await asyncio.to_thread(create,profile,payload)
                 elif resource in {'ticket_developer','ticket_developer_link'} and request.method=='POST':

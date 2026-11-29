@@ -328,7 +328,7 @@ def _prepare_copilot_media(tenant, actor, command, rows, model, *, include_media
     return media
 
 
-def _clean(data):
+def _clean(data, *, prompt_limit=1600):
     if not isinstance(data, dict) or data.get('provider') != 'connect':
         raise TenantLinearError('Выберите диалог Connect.')
     mode = data.get('mode')
@@ -342,8 +342,8 @@ def _clean(data):
     prompt = data.get('prompt', '')
     if not channel or len(channel) > 80 or not conversation or len(conversation) > 160:
         raise TenantLinearError('Диалог не выбран.')
-    if not isinstance(prompt, str) or len(prompt) > 1600:
-        raise TenantLinearError('Инструкция слишком длинная (максимум 1600 символов).')
+    if not isinstance(prompt, str) or len(prompt) > prompt_limit:
+        raise TenantLinearError(f'Инструкция слишком длинная (максимум {prompt_limit} символов).')
     if mode in {'instruction', 'chat'} and not prompt.strip():
         raise TenantLinearError('Введите инструкцию для AI.')
     if mode == 'clear':
@@ -520,11 +520,47 @@ def format_case_description(profile, data):
     return run(profile,{**command,'provider':'connect','mode':'instruction','prompt':description},case_description=True)
 
 
-def _require_case_description_ai(cur, profile, policy):
-    from tenant_support_access import require_create
+def format_saved_case_description(profile, ticket_id, data):
+    if set(data) != {'request_id', 'description'}:
+        raise TenantLinearError('Некорректный запрос.', 400)
+    request_id = identifier(data['request_id'])
+    ticket_id = identifier(ticket_id)
+    description = data['description']
+    if not isinstance(description, str) or not description.strip() or len(description.strip()) > 4000:
+        raise TenantLinearError('Укажите описание обращения (до 4000 символов).', 400)
+    with _connect() as conn:
+        with conn.cursor() as cur:
+            route = _case_description_ticket_route(cur, profile, ticket_id)
+    return run(profile, {**route, 'provider': 'connect', 'mode': 'instruction',
+                         'request_id': request_id, 'prompt': description.strip()},
+               case_description=True, case_ticket_id=ticket_id)
+
+
+def _case_description_ticket_route(cur, profile, ticket_id):
+    from tenant_support_access import require
+    tenant, _, _ = require(cur, profile, ticket_id)
+    require(cur, profile, ticket_id, 'update')
+    cur.execute('''SELECT t.channel_id::text AS channel_id,t.conversation_id,c.lead_id
+      FROM saas_support_tickets t JOIN saas_connect_conversations c
+        ON c.tenant_id=t.tenant_id AND c.connect_channel_id=t.channel_id AND c.conversation_id=t.conversation_id
+      WHERE t.tenant_id=%s::uuid AND t.id=%s::uuid AND t.deleted_at IS NULL''', (tenant, ticket_id))
+    route = cur.fetchone()
+    if not route:
+        raise TenantLinearError('Связанный диалог недоступен.', 404)
+    return route
+
+
+def _require_case_description_ai(cur, profile, policy, command):
     if not policy.can_format_support_case_with_ai():
         raise TenantLinearError('У сотрудника нет доступа к функциям Chat AI.', 403)
-    require_create(cur, profile)
+    ticket_id = command.get('_case_ticket_id')
+    if not ticket_id:
+        from tenant_support_access import require_create
+        require_create(cur, profile)
+        return
+    route = _case_description_ticket_route(cur, profile, ticket_id)
+    if any(route[field] != command[field] for field in ('channel_id', 'conversation_id', 'lead_id')):
+        raise TenantLinearError('Связанный диалог изменился. Откройте обращение снова.', 409)
 
 
 def _case_description_output(text):
@@ -539,7 +575,7 @@ def _case_description_output(text):
         raise TenantLinearError('AI не вернул описание в нужном формате.',503) from None
 
 
-def run(profile, data, *, consultation_reply_id=None, developer_question=None,case_description=False):
+def run(profile, data, *, consultation_reply_id=None, developer_question=None,case_description=False,case_ticket_id=None):
     if isinstance(data,dict) and 'saved_only' in data and data['saved_only'] is not True:raise TenantLinearError('Invalid saved-only mode.',400)
     if isinstance(data,dict) and data.get('saved_only') is True:
         if consultation_reply_id is not None:raise TenantLinearError('Saved-only mode cannot replace consultation evidence.',409)
@@ -547,14 +583,15 @@ def run(profile, data, *, consultation_reply_id=None, developer_question=None,ca
         return execute(profile,data)
     if developer_question is not None and (consultation_reply_id is not None or data.get('saved_only') or data.get('mode') != 'instruction'):
         raise TenantLinearError('Некорректный режим вопроса разработчику.', 400)
-    command = _clean(data)
+    command = _clean(data, prompt_limit=4000) if case_ticket_id else _clean(data)
     if case_description:command['_case_description']=True
+    if case_ticket_id:command['_case_ticket_id']=case_ticket_id
     with _connect() as conn:
         ensure_schema(conn)
         with conn.cursor() as cur:
             tenant, actor, policy = access(cur, profile, 'dialogs')
             if case_description:
-                _require_case_description_ai(cur, profile, policy)
+                _require_case_description_ai(cur, profile, policy, command)
             else:
                 from tenant_dialog_access import require_independent_ai
                 require_independent_ai(policy)
@@ -780,7 +817,7 @@ def _finish(tenant, command, actor, result, turns, request, answer, *, coverage_
                 current_tenant, _, current_policy = access(cur, profile, 'dialogs')
                 case_description = command.get('_case_description')
                 if case_description:
-                    _require_case_description_ai(cur, profile, current_policy)
+                    _require_case_description_ai(cur, profile, current_policy, command)
                 else:
                     from tenant_dialog_access import require_independent_ai
                     require_independent_ai(current_policy)
