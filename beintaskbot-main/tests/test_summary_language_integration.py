@@ -154,10 +154,12 @@ def _case(f, messages, *, ui='ru', expected='az', automatic=True, profile=None, 
     ids = _messages(f, messages, tenant=tenant, channel=channel, lead=lead)
     f['output_language'] = expected
     result = cases.create(profile, {'request_id': str(uuid.uuid4()), 'lead_id': lead, 'message_ids': ids,
-        'description': 'Synthetic support request',
+        'description': 'Synthetic support request', 'employee_request': 'Verify customer evidence',
         'assigned_developer_channel_id': channel, 'assigned_developer_conversation_id': developer,
         'developer_confirmed': True})
-    return result, ids
+    case_id = result['ticket']['id']
+    cases.summarize_created(tenant, {'id': case_id, 'created': True})
+    return cases.detail(profile, case_id), ids
 
 
 def _assert_language(f, result, language, *, method=None):

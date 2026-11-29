@@ -120,7 +120,7 @@ def test_support_case_formatting_uses_its_own_permission_and_no_dialog_history(r
     generated.assert_called_once()
     assert db.execute('SELECT count(*) AS n FROM saas_support_tickets')[0]['n'] == 0
     submission = {**payload, **formatted, 'request_id': str(uuid.uuid4()),
-                  'original_description': payload['description']}
+                  'original_description': payload['description'], 'employee_request': 'Verify the report'}
     case = create(employee, submission)
     assert create(employee, submission)['ticket']['id'] == case['ticket']['id']
     assert db.execute('SELECT count(*) AS n FROM saas_support_tickets')[0]['n'] == 1
@@ -156,7 +156,7 @@ def test_format_saved_case_requires_edit_and_keeps_original_text(ready, monkeypa
     original = 'Printer stopped printing. Check it.'
     create_payload = {key: data[key] for key in ('request_id', 'channel_id', 'conversation_id', 'lead_id')}
     ticket_id = create(PROFILE, {**create_payload, 'description': original,
-                                 'original_description': original})['ticket']['id']
+                                 'original_description': original, 'employee_request': 'Check the printer'})['ticket']['id']
     payload = {'request_id': str(uuid.uuid4()), 'description': original}
     result = {'description': 'Printer stopped printing.', 'next_steps': 'Check the printer.'}
 
