@@ -484,7 +484,7 @@
       return input;
     };
     const companyLabel=node('p',companyName(s.binding));companyLabel.className='operator-company-action-context';form.append(companyLabel);
-    if(s.multi&&s.companySet.companies.length>1){
+    if(s.multi&&s.companySet?.can_manage===true&&s.companySet.companies.length>1){
       const chooser=node('label'),label=node('span',companyPickerText('active')),select=node('select');
       label.id='operatorActionCompanyLabel';select.setAttribute('aria-labelledby',label.id);
       fillActiveSelect(select,s);
@@ -939,7 +939,7 @@
   }
 
   function chooseCompany(s,company,afterSave){
-    if(!company||s.confirmActionSwitch?.()===false)return;
+    if(!company||s.companySet?.can_manage!==true||s.confirmActionSwitch?.()===false)return;
     return changeCompanySet(s,{action:'select_company',company_id:company},{afterSave});
   }
 
@@ -996,7 +996,7 @@
           void chooseCompany(s,company.id,()=>chips.querySelector('[aria-pressed=true]')?.focus());
         });
         chip.toggleAttribute('data-active',active);name.setAttribute('aria-pressed',String(active));
-        name.className='operator-company-set-name';name.disabled=s.writing;
+        name.className='operator-company-set-name';name.disabled=!editing;
         name.dataset.companyChoice=company.id;
         if(company.id===focusedCompany&&!name.disabled)focusAfterSync=name;
         chip.className='operator-company-set-chip';chip.append(name);

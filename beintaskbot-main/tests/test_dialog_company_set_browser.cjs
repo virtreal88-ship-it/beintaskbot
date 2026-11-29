@@ -24,10 +24,10 @@ async function openApp(browser, width) {
   const context = await browser.newContext({viewport:{width,height:800},hasTouch:width<=900});
   await context.grantPermissions(['clipboard-read','clipboard-write'],{origin});
   const state = {companies:[akul,zoo],activeCompany:akul.id,calls:[],writes:[],held:[],holdAkul:true,caseReads:[],caseActive:false,paged:false,listOffsets:[]};
-  const companyResult = () => {
+  const companyResult = user => {
     const id = state.companies.length===1 ? state.companies[0].id
       : state.companies.some(company=>company.id===state.activeCompany) ? state.activeCompany : null;
-    return {companies:state.companies,active_company_id:id,can_manage:true,can_search_operator:true};
+    return {companies:state.companies,active_company_id:id,can_manage:user!==33,can_search_operator:user!==33};
   };
   state.keepPrimaryCompanySnapshot = () => { state.primaryCompanySnapshot=companyResult(); };
   async function openPage(user) {
@@ -77,7 +77,7 @@ async function openApp(browser, width) {
       assert.equal(data.expected_tenant_id,tenant);
       assert.equal(data.expected_user_id,String(user));
       assert.equal(data.company_set,post?true:'1');
-      if(!post)return ok({company_set:(user===11&&state.primaryCompanySnapshot)||companyResult()});
+      if(!post)return ok({company_set:(user===11&&state.primaryCompanySnapshot)||companyResult(user)});
       if(data.action==='select_company'){
         if(!state.companies.some(c=>c.id===data.company_id))return stale();
         state.activeCompany=data.company_id;
@@ -184,6 +184,19 @@ async function check(browser,width) {
     assert.deepEqual(await chips.allTextContents(),['Akul','Zooplaza']);
     assert.equal(await selected.textContent(),akul.name);
     assert.equal(await picker.getByLabel('Active company',{exact:true}).count(),0);
+    const {page:viewerPage}=await openPage(33);
+    const viewerPanel=await showChat(viewerPage,0);
+    const viewerPicker=viewerPanel.locator('[data-company-set-picker]');
+    const viewerChoice=viewerPicker.getByRole('button',{name:'Zooplaza',exact:true});
+    await viewerChoice.waitFor();
+    assert(await viewerChoice.isDisabled(),'view-only users cannot switch the shared company');
+    assert.equal(await viewerPicker.locator('[aria-pressed=true]').textContent(),akul.name);
+    const beforeViewer=state.calls.filter(call=>call.post&&call.data.action==='select_company').length;
+    await viewerChoice.evaluate(button=>button.click());
+    assert.equal(state.calls.filter(call=>call.post&&call.data.action==='select_company').length,beforeViewer);
+    await viewerPage.close();
+    state.caseReads=state.caseReads.filter(query=>query.expected_user_id!=='33');
+    state.calls=state.calls.filter(call=>call.data.expected_user_id!=='33');
     const backgrounds=await chips.evaluateAll(buttons=>buttons.map(b=>getComputedStyle(b.parentElement).backgroundColor));
     assert.notEqual(backgrounds[0],backgrounds[1]);
     assert.equal(state.calls.filter(c=>!c.post).length,1);
