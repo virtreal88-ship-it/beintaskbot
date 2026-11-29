@@ -195,6 +195,25 @@ def remove(f, route, name):
     return companies(f, route, action='remove_company', company_id=selected['id'], revision=selected['revision'])
 
 
+def test_first_added_company_remains_active_until_explicit_selection(fixture):
+    f = fixture
+    route = f['routes']['group']
+    initial = companies(f, 'group')
+    for name in list(ids(initial)):
+        remove(f, 'group', name)
+    chooser.chooser(actor(f), **route, term='First new company', choice=True, company_set=True)
+    first = companies(f, 'group')
+    first_id = ids(first)['First new company']
+    assert first['active_company_id'] == first_id
+    chooser.chooser(actor(f), **route, term='Second new company', choice=True, company_set=True)
+    second = companies(f, 'group')
+    assert second['active_company_id'] == first_id
+    second_id = ids(second)['Second new company']
+    companies(f, 'group', action='select_company', company_id=second_id)
+    chooser.chooser(actor(f), **route, term='Third new company', choice=True, company_set=True)
+    assert companies(f, 'group')['active_company_id'] == second_id
+
+
 def test_list_uses_the_panel_choice_and_batches_the_page(fixture):
     from tenant_operator_dialogs import listing
 

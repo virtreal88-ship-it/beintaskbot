@@ -80,6 +80,7 @@ async function openApp(browser, width) {
       if(!post)return ok({company_set:(user===11&&state.primaryCompanySnapshot)||companyResult(user)});
       if(data.action==='select_company'){
         if(!state.companies.some(c=>c.id===data.company_id))return stale();
+        if(state.holdSelection){await new Promise(resolve=>state.releaseSelection=resolve);state.holdSelection=false;}
         state.activeCompany=data.company_id;
         return ok({company_set:companyResult()});
       }
@@ -227,11 +228,19 @@ async function check(browser,width) {
     await lateProfile;
     await panel.getByText('+12025550222',{exact:true}).waitFor();
     assert.equal(await label(0).textContent(),zoo.name);
-    await panel.getByRole('link',{name:'https://1000.az/Zoo002'}).waitFor();
+    const customerLink=panel.locator('[data-company-public-link]');
+    assert.equal(await panel.locator('#operatorCompanyView-main [data-company-public-link]').count(),0);
+    assert.equal(await customerLink.isVisible(),false);
+    await panel.getByRole('tab',{name:'Tasks',exact:true}).click();
+    const tasks=panel.locator('#operatorCompanyView-tasks');
+    await tasks.getByRole('link',{name:'https://1000.az/Zoo002'}).waitFor();
+    await tasks.getByText('Zooplaza task',{exact:true}).waitFor();
     await panel.getByRole('button',{name:'Copy link',exact:true}).click();
     await panel.getByText('Link copied',{exact:true}).waitFor();
     assert.equal(await page.evaluate(()=>navigator.clipboard.readText()),'https://1000.az/Zoo002');
     assert(state.calls.some(c=>c.data.action==='copy_customer_link'&&c.data.expected_company_id===zoo.id));
+    await panel.getByRole('tab',{name:'Main',exact:true}).click();
+    assert.equal(await customerLink.isVisible(),false);
     state.holdAkul=false;
     state.held.splice(0).forEach(release=>release());
     assert.match(await panel.locator('[data-company-profile]').textContent(),/22[.,]00/);
@@ -334,6 +343,15 @@ async function check(browser,width) {
     assert.equal(await search.inputValue(),'Pe');
     await page.waitForTimeout(350);
     assert(!state.calls.some(call=>JSON.stringify(call).includes('SYNTHETIC_')),'neither replacement nor silent refocus submits a saved value');
+    state.holdSelection=true;
+    await picker.getByRole('button',{name:'Zooplaza',exact:true}).click();
+    await picker.getByRole('button',{name:'Akul',exact:true}).click();
+    assert.equal(typeof state.releaseSelection,'function');
+    state.releaseSelection();
+    await page.waitForFunction(id=>document.querySelector('[data-company-choice="'+id+'"]')?.getAttribute('aria-pressed')==='true',akul.id);
+    assert.equal(state.activeCompany,akul.id,'a click during a pending save is applied after it');
+    await picker.getByRole('button',{name:'Zooplaza',exact:true}).click();
+    await page.waitForFunction(id=>document.querySelector('[data-company-choice="'+id+'"]')?.getAttribute('aria-pressed')==='true',zoo.id);
     await search.fill('Pet');
     const result=panel.getByRole('button',{name:'Pet Market',exact:true});
     await result.waitFor();
