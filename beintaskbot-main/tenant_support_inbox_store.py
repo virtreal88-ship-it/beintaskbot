@@ -879,7 +879,8 @@ def delete(profile, ticket_id):
 
 
 def update(profile, ticket_id, data):
-    if set(data)-{'status','assigned_to','description','next_steps','suggestions','risk_assessment','priority','response_due_at','assigned_developer_channel_id','assigned_developer_conversation_id'}:
+    take = set(data) == {'action'} and data['action'] == 'take'
+    if not take and set(data)-{'status','assigned_to','description','next_steps','suggestions','risk_assessment','priority','response_due_at','assigned_developer_channel_id','assigned_developer_conversation_id'}:
         raise TenantLinearError('Некорректные поля обращения.')
     if 'status' in data and data['status'] not in STATUSES:
         raise TenantLinearError('Некорректный статус.')
@@ -896,9 +897,15 @@ def update(profile, ticket_id, data):
             source_case=cur.fetchone()
             if not source_case:raise TenantLinearError('Обращение не найдено.',404)
             lock_dialog(cur,tenant,'connect',source_case['channel_id'],source_case['conversation_id'])
-            cur.execute('SELECT id FROM saas_support_tickets WHERE tenant_id=%s::uuid AND id=%s::uuid FOR UPDATE',(tenant,ticket_id))
-            cur.fetchone()
+            cur.execute('SELECT status,assigned_to FROM saas_support_tickets WHERE tenant_id=%s::uuid AND id=%s::uuid FOR UPDATE',(tenant,ticket_id))
+            current=cur.fetchone()
             require(cur,profile,ticket_id,'update',lock=True)
+            if take:
+                if current['status']=='resolved':
+                    raise TenantLinearError('Обращение уже решено.',409)
+                if current['assigned_to'] not in (None,actor):
+                    raise TenantLinearError('Обращение уже взял другой сотрудник.',409)
+                data={'status':'in_progress','assigned_to':actor}
             if data.get('status')=='resolved':
                 from tenant_support_case_developer import ensure_no_open_chat
                 ensure_no_open_chat(cur,tenant,ticket_id)

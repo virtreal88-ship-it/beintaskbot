@@ -62,8 +62,8 @@
       #supportInbox #supportSlaSettings .support-sla-form{position:absolute;right:0;top:44px;z-index:8;width:min(360px,calc(100vw - 48px));box-sizing:border-box;padding:16px;border:1px solid var(--line);border-radius:12px;background:var(--card);box-shadow:0 12px 32px rgb(0 0 0 / 12%);grid-template-columns:1fr 1fr}
       #supportDetail{padding:0}
       #supportDetail .support-card-header h2{font-size:19px;font-weight:650}
-      #supportDetail .support-heading{display:flex;justify-content:space-between;align-items:center;gap:8px;margin:0}
-      #supportDetail .support-header-actions{display:flex;align-items:center;gap:6px;flex:none}
+      #supportDetail .support-heading{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:8px;margin:0}
+      #supportDetail .support-header-actions{display:flex;flex-wrap:wrap;justify-content:flex-end;align-items:center;gap:6px;max-width:100%;margin-inline-start:auto}
       #supportDetail .support-header-actions button,#supportDetail .support-header-actions summary{min-height:38px;padding:6px 10px}
       #supportDetail .support-header-menu{position:relative}
       #supportDetail .support-header-menu summary{display:grid;place-items:center;cursor:pointer;list-style:none;box-sizing:border-box}
@@ -84,7 +84,6 @@
       body:has(#supportDetail:not([hidden])) :is(#dealModal,#nativeEntityCard[data-type=deal]).show{z-index:10001}
       @media(max-width:600px){
         #supportDetail .support-card-header>.support-heading{grid-template-columns:minmax(0,1fr)}
-        #supportDetail .support-header-actions{justify-content:flex-end;flex-wrap:wrap}
         #supportDetail .support-case-navigation{flex-wrap:wrap}
         #supportDetail .support-case-tabs{display:flex;flex-wrap:wrap}
       }
@@ -92,7 +91,6 @@
       #supportDetail .support-edit textarea{color:var(--ink);font:inherit;font-size:14px;line-height:1.5;resize:vertical}
       #supportDetail .support-modal-card{width:100%;height:100dvh;max-height:100dvh;box-sizing:border-box;padding:0;border-radius:0;box-shadow:none;display:flex;flex-direction:column;overflow:hidden}
       #supportDetail .support-card-header{position:relative;top:0;z-index:4;flex:none;padding:max(12px,env(safe-area-inset-top)) 18px 10px;background:var(--card);border-bottom:1px solid var(--line)}
-      #supportDetail .support-heading{flex-wrap:nowrap}
       #supportDetail .support-case-tabs{display:flex;position:static;flex:none;min-width:0;gap:4px;padding:0 18px;border-bottom:1px solid var(--line)}
       #supportDetail .support-case-tabs button{min-height:42px;padding:4px 12px;border:0;border-radius:0;font:inherit}
       #supportDetail .support-case-tabs [aria-selected=true]{background:transparent;color:var(--brand);box-shadow:inset 0 -2px var(--brand);font-weight:600}
@@ -118,9 +116,10 @@
       #supportDetail #supportHistory [data-user-content]{overflow-wrap:anywhere}
       #supportDetail .support-case-data{padding:16px;overflow:auto;overscroll-behavior:contain}
       #supportDetail .support-case-data h3{margin:0 0 10px;font-size:16px}
-      #supportDetail .support-case-stage{margin:0 0 18px}
-      #supportDetail #supportEditStatus{min-height:54px;padding:12px 14px;border-color:transparent;background-color:#99ccff;color:#172b40;font:inherit}
-      #supportDetail .support-case-stage option{background:var(--card);color:var(--ink)}
+      #supportDetail #supportCaseStatus{margin:0 0 18px;font-weight:650}
+      #supportDetail #supportCaseStatus[data-status=waiting]{color:var(--app-warning-ink,color-mix(in srgb,#b68021 65%,var(--ink)))}
+      #supportDetail #supportCaseStatus[data-status=in_progress]{color:var(--brand)}
+      #supportDetail #supportCaseStatus[data-status=resolved]{color:var(--app-success-ink,color-mix(in srgb,#248455 65%,var(--ink)))}
       #supportDetail .support-data-block{margin:0 0 18px}
       #supportDetail .support-data-block dl{margin:0;padding:4px 12px;border:1px solid var(--line);border-radius:10px;background:var(--app-raised,var(--paper))}
       #supportDetail .support-data-block dl>div{display:grid;grid-template-columns:minmax(88px,.7fr) minmax(0,1fr);gap:10px;align-items:center;padding:9px 0;overflow-wrap:anywhere}
@@ -558,6 +557,16 @@
     }}finally{if(listFlight===flight)listFlight=null;}})();
     return flight.promise;
   }
+  function renderCaseStatus(ticket){
+    const resolved=ticket.status==='resolved',assigned=ticket.assigned_to!=null;
+    const status=resolved?'resolved':assigned?'in_progress':'waiting';
+    const label=$('supportCaseStatus');
+    label.dataset.status=status;
+    label.textContent=i18n.language==='ru'
+      ?({waiting:'Ждёт сотрудника',in_progress:'Взято в работу',resolved:'Решено'})[status]:t(status);
+    $('supportTake').hidden=!ticket.support_update_allowed||resolved||assigned;
+    $('supportResolve').hidden=!ticket.support_update_allowed||resolved;
+  }
   function renderDetail(result){
     const ticket=result.ticket;ticket.support_update_allowed=result.capabilities?.update!==false;
     disposeDetail();selected=ticket.id;nextBefore=result.next_before;
@@ -573,6 +582,8 @@
       <h2 id="supportTicketTitle" title="${esc(ticket.id)}">${workspaceText('case')} #${esc(ticket.id.slice(0,8).toUpperCase())}</h2>
       <div class="support-header-actions">
         <button type="button" class="outline" id="supportClose">${t('close')}</button>
+        <button type="button" class="outline" id="supportTake" hidden>${t('take')}</button>
+        <button type="button" class="outline" id="supportResolve" hidden>${t('resolve')}</button>
         <button type="button" class="primary" id="supportSave">${t('save')}</button>
         ${result.capabilities?.delete===true?`<details class="support-header-menu"><summary aria-label="${esc(t('moreActions'))}">⋯</summary><button type="button" class="outline" id="supportDelete">${deleteCopy('button')}</button></details>`:''}
       </div>
@@ -580,11 +591,7 @@
     <p id="supportDetailNotice" role="alert" aria-live="polite"></p>
     <div id="supportCaseData">
       <h3 id="supportDataHeading">${tabText('details')}</h3>
-      <div class="support-case-stage">
-        <select id="supportEditStatus" aria-label="${esc(t('status'))}">
-          ${statuses.map(key=>`<option value="${key}" ${key===ticket.status?'selected':''}>${t(key)}</option>`).join('')}
-        </select>
-      </div>
+      <p id="supportCaseStatus" role="status"></p>
       <section class="support-data-block"><h3>${workspaceText('case')}</h3><dl>
         ${ticket.channel_name?`<div><dt>${t('channel')}</dt><dd data-user-content>${esc(ticket.channel_name)}</dd></div>`:''}
         <div><dt>${t('assignee')}</dt><dd><select id="supportEditAssignee" aria-label="${esc(t('assignee'))}">${assigneeOptions(ticket.assigned_to)}</select></dd></div>
@@ -629,12 +636,14 @@
       }
       if(Object.keys(data).length)return mutate(ticket.id,data,true);
     };
-    for(const [id,field] of [['supportEditStatus','status'],['supportPriority','priority']])
-      $(id).onchange=event=>void mutate(ticket.id,{[field]:event.target.value});
+    $('supportTake').onclick=()=>void mutate(ticket.id,{action:'take'});
+    $('supportResolve').onclick=()=>void mutate(ticket.id,{status:'resolved'});
+    $('supportPriority').onchange=event=>void mutate(ticket.id,{priority:event.target.value});
+    renderCaseStatus(ticket);
     const remove=$('supportDelete');if(remove)remove.onclick=()=>removeTicket(ticket.id,remove);
     $('supportEarlier').onclick=()=>void loadEarlierCaseHistory();
     if(result.capabilities?.update===false)
-      for(const id of ['supportSave','supportDescription','supportNextSteps','supportEditStatus','supportEditAssignee','supportPriority'])$(id).disabled=true;
+      for(const id of ['supportSave','supportDescription','supportNextSteps','supportEditAssignee','supportPriority'])$(id).disabled=true;
     const requested=new URLSearchParams(location.search).get('support_ticket_tab')||caseTabs.get(identity(member)+':'+ticket.id)||'activity';
     selectCaseTab(casePanes.includes(requested)?requested:'activity');
     if(requested==='history')$('supportHistoryScroll').scrollTop=$('supportHistoryScroll').scrollHeight;
@@ -1028,22 +1037,26 @@
     directTicketKey=key;const replyId=query.get('consultation_reply_id');if(replyId&&!notificationId){void openNotification({ticketId:id,replyId});return;}void open(id,focus,true,false,notificationId?{keepError:true,notificationId}:{});
   }
   async function mutate(id,data,save=false){
-    if(!detailData||selected!==id||detailData.saving)return;
+    if(!detailData||selected!==id||detailData.saving||!detailData.ticket.support_update_allowed)return;
     const state=detailData;state.saving=true;notice('');
-    const controls=['supportSave','supportEditStatus','supportPriority'].map($);
+    const controls=['supportSave','supportTake','supportResolve','supportPriority'].map($);
     controls.forEach(button=>button.disabled=true);
     try{
       const result=await api('/'+encodeURIComponent(id),'PATCH',data);
       if(!activeTicket(state))return;
       if(result.readable===false){closeTicketModal();await load();return;}
       if(!result.ticket||result.ticket.id!==state.ticket.id)throw Error(t('error'));
+      const assignee=$('supportEditAssignee');
+      const syncAssignee=data.action==='take'||'assigned_to' in data||assignee.value===String(state.ticket.assigned_to??'');
       Object.assign(state.ticket,result.ticket);
+      if(typeof result.capabilities?.update==='boolean')state.ticket.support_update_allowed=result.capabilities.update;
+      if(syncAssignee)assignee.innerHTML=assigneeOptions(state.ticket.assigned_to);
+      renderCaseStatus(state.ticket);
       if(save)saveDraft(id);
       state.refreshDeveloper?.();
       void load();
     }catch(error){
       if(activeTicket(state)){
-        $('supportEditStatus').value=state.ticket.status;
         $('supportPriority').value=state.ticket.priority||'normal';
         if(error.message==='support_developer_chat_open')$('supportResolveWarning').showModal();
         else notice(chatError(error));
