@@ -102,15 +102,19 @@
     try{await s.api('dialogs/crm-contact','POST',data);if(!current(s))return;status&&(status.textContent=text('saved'));await load(s,true);}
     catch(error){if(current(s)&&status)status.textContent=error.message||text('saveError');}
   }
-  function listSection(title,records,render,empty=true){
-    const section=node('section');section.append(node('h3',title));
+  function listSection(s,key,records,render,empty=true){
+    const section=node('section');section.append(node('h3',text(key)));
+    for(const {action,group} of s.actions)if(action.section===key)section.append(group);
     for(const item of records||[])section.append(render(item));
     if(empty&&!(records||[]).length)section.append(node('p',text('empty')));
     return section;
   }
   function syncActions(s){
-    for(const {control,action} of s.actions)control.hidden=!action.allowed();
-    s.toolbar.hidden=s.actions.every(({control})=>control.hidden);
+    for(const {control,action,group} of s.actions){
+      control.hidden=!action.allowed();
+      if(action.section)group.hidden=control.hidden;
+    }
+    s.toolbar.hidden=s.actions.every(({control,action})=>action.section||control.hidden);
   }
   function render(s){
     if(!current(s))return;
@@ -121,19 +125,19 @@
     }
     if(data.company_conflict)results.append(node('p',text('companyConflict')));
     results.append(contactSection(s,data));
-    results.append(listSection(text('deals'),data.deals,(deal)=>{
+    results.append(listSection(s,'deals',data.deals,(deal)=>{
       const item=button('',()=>openDeal(s,deal));item.className='operator-dialog-crm-card operator-dialog-crm-open';
       const title=node('strong',deal.title||'—');item.append(title);
       item.append(node('small',[(deal.stage||deal.stage_name)?text('stage')+': '+(deal.stage||deal.stage_name):'',deal.responsible_name||deal.responsible?text('owner')+': '+(deal.responsible_name||deal.responsible):'',deal.source||'Beintaskbot',text(deal.relation==='company'?'companyRelation':'contact')].filter(Boolean).join(' · ')));
       return item;
     }));
-    results.append(listSection(text('tasks'),data.tasks,(task)=>{
+    results.append(listSection(s,'tasks',data.tasks,(task)=>{
       const item=button('',()=>openTask(s,task));item.className='operator-dialog-crm-card operator-dialog-crm-open';item.append(node('strong',task.title||task.text||'—'));
       const due=task.due_at?new Date(task.due_at).toLocaleString():'';
       item.append(node('small',[text('status')+': '+(task.status||''),due?text('due')+': '+due:'',task.responsible_name?text('owner')+': '+task.responsible_name:'',task.source||'Beintaskbot'].filter(Boolean).join(' · ')));
       return item;
     }));
-    if(data.dialogs?.length)results.append(listSection(text('dialogs'),data.dialogs,(dialog)=>{
+    if(data.dialogs?.length)results.append(listSection(s,'dialogs',data.dialogs,(dialog)=>{
       const item=button('',()=>openConversation(s,dialog));item.className='operator-dialog-crm-card operator-dialog-crm-open';
       item.append(node('strong',dialog.customer_name||dialog.conversation_id));
       const relation=dialog.relation==='contact'?text('contact'):dialog.relation==='direct'?text('direct'):text('companyRelation');
@@ -141,6 +145,7 @@
     },false));
     if(!data.contacts?.length&&!data.deals?.length&&!data.tasks?.length&&!data.dialogs?.length&&!data.phone&&!data.company?.id)
       results.append(node('p',text('noBinding')));
+    syncActions(s);
   }
   async function load(s,retry=false){
     if(!current(s)||s.loading)return;
@@ -160,21 +165,27 @@
     const s={host,toolbar,results,route,member,api,isCurrent,onOpenConversation,actions:[],
       disposed:false,data:null,loaded:false,loading:false};active=s;
     for(const action of actions){
-      const canOpen=()=>current(s)&&actionCurrent()&&action.allowed();
+      const group=action.section?node('div'):toolbar,feedback=action.section?node('p'):status;
+      const canOpen=()=>current(s)&&control.isConnected&&actionCurrent()&&action.allowed();
       let opening=false;
       const control=button(action.label(),async()=>{
         if(opening||!canOpen())return;
-        status.textContent='';
+        feedback.textContent='';
         opening=true;
         control.setAttribute('aria-busy','true');
-        try{if(await action.open(canOpen)===false&&canOpen())status.textContent=text('actionError');}
-        catch{if(canOpen())status.textContent=text('actionError');}
+        try{if(await action.open(canOpen)===false&&canOpen())feedback.textContent=text('actionError');}
+        catch{if(canOpen())feedback.textContent=text('actionError');}
         finally{opening=false;control.removeAttribute('aria-busy');}
       });
       control.id=action.id;
       control.className='outline';
-      s.actions.push({control,action});
-      toolbar.append(control);
+      group.append(control);
+      if(action.section){
+        group.className=toolbar.className;
+        feedback.setAttribute('role','status');
+        group.append(feedback);
+      }
+      s.actions.push({control,action,group});
     }
     toolbar.append(status);
     syncActions(s);
