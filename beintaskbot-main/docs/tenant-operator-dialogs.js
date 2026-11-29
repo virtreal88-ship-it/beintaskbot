@@ -197,7 +197,7 @@
     .operator-photo-analysis{border-top:1px solid var(--line);font-size:12px;color:var(--muted)}.operator-photo-analysis>summary{min-height:44px;display:flex;align-items:center;cursor:pointer}
     .operator-message .operator-media-card>button[data-photo-preview]{position:relative;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:5px;box-sizing:border-box;width:min(260px,100%);min-width:0;min-height:150px;overflow:hidden;padding:12px;background:var(--paper);color:var(--muted);white-space:normal}.operator-media-card [data-photo-preview] [data-media-thumbnail]{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;filter:blur(7px);opacity:.55;transform:scale(1.1);pointer-events:none}.operator-media-card [data-photo-preview]>span,.operator-media-card [data-photo-preview]>small{position:relative;z-index:1;background:var(--card);padding:3px 5px;border-radius:4px;max-width:100%;overflow-wrap:anywhere}.operator-media-card [data-photo-preview] [data-photo-placeholder]{width:48px;height:48px}.operator-media-card[data-media-kind=image]>[data-media-preview=image]{display:block;max-width:100%;height:auto;max-height:320px;object-fit:contain}
     .operator-copy-control{display:inline-flex;align-items:center;gap:3px;max-width:100%;vertical-align:middle}.operator-copy-message{display:inline-grid;place-items:center;min-width:32px;min-height:32px;margin:0 0 0 3px;padding:0;border:0;background:transparent;color:var(--muted);cursor:pointer;vertical-align:middle}.operator-copy-message:focus-visible{outline:2px solid var(--brand);outline-offset:1px}.operator-copy-control [data-copy-status]{font-size:11px;color:var(--muted);overflow-wrap:anywhere}.operator-copy-control [data-copy-status]:empty{display:none}@media(max-width:900px){.operator-copy-message{min-width:44px;min-height:44px}}
-    .operator-message .operator-message-meta{display:flex;flex-wrap:wrap;align-items:flex-end;gap:4px;margin-top:4px;min-width:0}.operator-message-origin{display:flex;flex:1 1 130px;flex-wrap:wrap;align-items:center;gap:4px;min-width:0;overflow-wrap:anywhere}.operator-message-sources{flex:1 0 100%;display:grid;min-width:0;gap:2px}.operator-message-source-line{min-width:0;overflow-wrap:anywhere}.operator-message-actions{display:inline-flex;align-items:center;justify-content:flex-end;gap:2px;flex:0 1 auto;max-width:100%;margin-left:auto}.operator-copy-control{min-width:0}.operator-copy-control [data-copy-status]{max-width:150px}.operator-delivery-ticks{display:inline-flex;flex:none;align-items:center;color:#64746f}.operator-delivery-ticks[data-delivery-state=read]{color:#096db3}.operator-delivery-note{font-size:11px;max-width:170px;overflow-wrap:anywhere;color:var(--muted)}.operator-delivery-note[data-delivery-state=failed]{color:var(--danger)}html[data-app-theme=dark] .operator-delivery-ticks{color:#aab8b2}html[data-app-theme=dark] .operator-delivery-ticks[data-delivery-state=read]{color:#73c7ff}.operator-reply-context-menu [role=status]:empty{display:none}@media(max-width:900px){.operator-message:has(.operator-reply-action:focus-visible) .operator-message-actions{margin-right:48px}}
+    .operator-message .operator-message-meta{display:flex;flex-wrap:wrap;align-items:center;gap:2px 4px;margin-top:2px;min-width:0}.operator-message-origin{display:flex;flex:1 1 130px;flex-wrap:wrap;align-items:center;gap:4px;min-width:0;overflow-wrap:anywhere}.operator-message-sources{flex:1 0 100%;display:grid;min-width:0;gap:2px}.operator-message-source-line{min-width:0;overflow-wrap:anywhere}.operator-message-actions{display:inline-flex;align-items:center;justify-content:flex-end;gap:2px;flex:0 1 auto;max-width:100%;margin-left:auto}.operator-copy-control{min-width:0}.operator-copy-control [data-copy-status]{max-width:150px}.operator-delivery-ticks{display:inline-flex;flex:none;align-items:center;color:#64746f}.operator-delivery-ticks[data-delivery-state=read]{color:#096db3}.operator-delivery-note{font-size:11px;max-width:170px;overflow-wrap:anywhere;color:var(--muted)}.operator-delivery-note[data-delivery-state=failed]{color:var(--danger)}html[data-app-theme=dark] .operator-delivery-ticks{color:#aab8b2}html[data-app-theme=dark] .operator-delivery-ticks[data-delivery-state=read]{color:#73c7ff}.operator-reply-context-menu [role=status]:empty{display:none}@media(max-width:900px){.operator-message:has(.operator-reply-action:focus-visible) .operator-message-actions{margin-right:48px}}
     .operator-message-day{align-self:center;text-align:center;width:fit-content;max-width:100%;margin:8px auto 4px;padding:4px 12px;border:1px solid var(--line);border-radius:16px;color:var(--muted);font-size:12px}
     .operator-message-meta time{white-space:nowrap}.operator-message .operator-message-origin{flex:1 1 auto;font-weight:400}
     .operator-message .operator-message-details>summary{list-style:none;display:grid;place-items:center;min-width:32px;min-height:32px;cursor:pointer;font-size:18px;line-height:1}
@@ -209,7 +209,7 @@
     .operator-message .operator-quote{display:grid;gap:2px;min-width:0}
     .operator-quote-author{color:var(--brand)}.operator-quote-preview{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:100%}
     @media(max-width:900px){.operator-message .operator-message-details>summary{min-width:44px;min-height:44px}}
-    .operator-reaction-row{display:flex;justify-content:flex-end;flex-wrap:wrap;gap:4px;margin-top:4px}.operator-reaction-row[hidden]{display:none}
+    .operator-reaction-row{display:flex;justify-content:flex-end;align-items:center;flex-wrap:wrap;min-width:0;gap:3px;margin:0}.operator-message-actions>time,.operator-message-details{flex:none}.operator-reaction-row[hidden]{display:none}
     [data-whatsapp-reaction]:not([hidden]),.operator-peer-reaction{display:inline-flex;align-items:center;gap:4px;padding:2px 7px;border:1px solid var(--line);border-radius:14px;background:var(--card)}
     .operator-reaction-picker{display:grid;grid-template-columns:repeat(3,1fr);gap:2px;border-top:1px solid var(--line)}
     .operator-reaction-picker>span{grid-column:1/-1;padding:5px 10px;font-size:12px;color:var(--muted)}
@@ -2659,14 +2659,14 @@
     const own=message.wa_reaction;
     const peers=message.wa_peer_reactions||[];
     if(!message.wa_reaction_available&&!own&&!peers.length)return '';
-    return `<div class="operator-reaction-row" data-whatsapp-reactions ${own||peers.length?'':'hidden'}><span data-whatsapp-reaction aria-label="${esc(reactionCopy('action'))}" ${own?'':'hidden'}>${esc(own||'')}</span>${peers.map(({emoji,count})=>`<span class="operator-peer-reaction" title="${esc(reactionCopy('peers'))}">${esc(emoji)}${count>1?` <small>${esc(count)}</small>`:''}</span>`).join('')}</div>`;
+    return `<span class="operator-reaction-row" data-whatsapp-reactions ${own||peers.length?'':'hidden'}><span data-whatsapp-reaction aria-label="${esc(reactionCopy('action'))}" ${own?'':'hidden'}>${esc(own||'')}</span>${peers.map(({emoji,count})=>`<span class="operator-peer-reaction" title="${esc(reactionCopy('peers'))}">${esc(emoji)}${count>1?` <small>${esc(count)}</small>`:''}</span>`).join('')}</span>`;
   }
   function paintReactions(article,message){
     if(!article)return;
     const row=article.querySelector('[data-whatsapp-reactions]');
     const markup=reactionMarkup(message);
     if(row){row.insertAdjacentHTML('beforebegin',markup);row.remove();}
-    else if(markup)article.querySelector('footer')?.insertAdjacentHTML('beforebegin',markup);
+    else if(markup)article.querySelector('footer > .operator-message-actions')?.insertAdjacentHTML('afterbegin',markup);
   }
   function dialogMessageMarkup(items,route=currentDialog){
     return messageMarkup(items,route,{offerPhoneLookup:Boolean(embeddedConversation?.onPhoneLookup)});
@@ -2717,10 +2717,13 @@
   function groupCustomerPhone(m,route){
     if((m.author_type!=='participant'&&m.author_type!=='customer')||m.direction!=='incoming')return '';
     if(route?.customer_kind!=='group'&&route?.conversation_kind!=='group'&&!/@g[.]us$/i.test(route?.conversation_id||''))return '';
-    // Only a phone-addressed participant is proof; never treat a privacy LID
-    // or one of the company's sender/receiver routes as the customer's number.
-    const digits=/^([0-9]{8,15})@s[.]whatsapp[.]net$/i.exec(String(m.participant_jid||''))?.[1];
-    if(!digits)return '';
+    // An alternative address from the same message can carry the phone
+    // alongside a privacy LID. It is display evidence only, not an identity
+    // merge. Conflicting phone addresses or a bare LID are not a phone.
+    const phones=new Set([m.participant_jid,m.participant_alt].map(value=>
+      /^([1-9][0-9]{7,14})(?::[0-9]+)?@(?:s[.]whatsapp[.]net|c[.]us)$/i.exec(String(value||''))?.[1]).filter(Boolean));
+    if(phones.size!==1)return '';
+    const [digits]=phones;
     const name=String(m.author_name||'').trim();
     return /^\+?[0-9 ().-]+$/.test(name)&&name.replace(/\D/g,'')===digits?'':'+'+digits;
   }
@@ -2732,7 +2735,7 @@
       en:{details:'Message details',date:'Date and time',sender:'Sending number'}})[i18n.language]||{details:'Message details',date:'Date and time',sender:'Sending number'};
     const sources=groupSourceAttribution(m.sources);
     const details=clock||sources||m.sending_number?`<details class="operator-message-details"><summary aria-label="${esc(copy.details)}" title="${esc(copy.details)}">⋯</summary><div class="operator-message-detail-panel"><strong>${esc(copy.details)}</strong>${clock?`<span>${esc(copy.date)}: ${esc(i18n.date(stamp))}</span>`:''}${m.sending_number?`<span>${esc(copy.sender)}: ${esc(m.sending_number)}</span>`:''}${sources}</div></details>`:'';
-    return `<footer class="operator-message-meta"><div class="operator-message-origin">${author}${phone?`<span class="operator-message-participant-phone" data-user-content>· ${esc(phone)}</span>`:''}</div><div class="operator-message-actions">${clock?`<time datetime="${esc(new Date(stamp).toISOString())}">${esc(clock)}</time>`:''}${details}<span class="operator-message-actions" data-message-footer-actions>${actions}</span></div></footer>`;
+    return `<footer class="operator-message-meta"><div class="operator-message-origin">${author}${phone?`<span class="operator-message-participant-phone" data-user-content>· ${esc(phone)}</span>`:''}</div><div class="operator-message-actions">${reactionMarkup(m)}${clock?`<time datetime="${esc(new Date(stamp).toISOString())}">${esc(clock)}</time>`:''}${details}<span class="operator-message-actions" data-message-footer-actions>${actions}</span></div></footer>`;
   }
   const quoteChannel=(m,route)=>String(m.source_channel_id||route?.channel_id||'');
   const quoteConversation=(m,route)=>String(m.source_conversation_id||route?.conversation_id||'');
@@ -2790,7 +2793,7 @@
       &&number.length<=80&&/^\+?[0-9 ()-]+$/.test(number)&&number.replace(/\D/g,'').length>=9;
     const lookupLabel=({ru:'Найти WhatsApp',az:'WhatsApp söhbətini tap',en:'Find WhatsApp chat'})[i18n.language];
     const phoneAction=phoneLookup?`<button type="button" class="outline" data-deal-phone-message="${esc(m.id)}">${esc(lookupLabel)}</button>`:'';
-    return `<article class="operator-message" ${readOnly?'':'tabindex="0" aria-haspopup="menu"'} data-direction="${esc(m.direction)}" data-message-index="${index}" data-message-id="${esc(quoteRowId(m))}" ${quoteRowAttributes(m,route)} ${m.customer_voice_status===true?`data-customer-voice-status="true" data-customer-voice-lead="${esc(m.source_lead_id||route?.lead_id||'')}"`:''}>${quote}${content}${phoneAction}${transcript}${reactionMarkup(m)}${messageFooter(m,route,author,actionStatus+deliveryMarkup(m)+copyControlMarkup(m))}${reply}</article>`;
+    return `<article class="operator-message" ${readOnly?'':'tabindex="0" aria-haspopup="menu"'} data-direction="${esc(m.direction)}" data-message-index="${index}" data-message-id="${esc(quoteRowId(m))}" ${quoteRowAttributes(m,route)} ${m.customer_voice_status===true?`data-customer-voice-status="true" data-customer-voice-lead="${esc(m.source_lead_id||route?.lead_id||'')}"`:''}>${quote}${content}${phoneAction}${transcript}${messageFooter(m,route,author,actionStatus+deliveryMarkup(m)+copyControlMarkup(m))}${reply}</article>`;
   }).join('');}
 
   // The case history uses the same presentation without activating a composer or dialogue side effects.
@@ -2860,7 +2863,7 @@
       const attachment=item.source==='connect'&&['image','video','audio','voice','ptt','voice_message','document'].includes(String(item.message_type||'').toLowerCase());
       if(!attachment)return messageMarkup([item],route,{readOnly:true,quoteItems:page.messages});
       const caption=attachmentCaption(item);
-      return `<article class="operator-message" data-direction="${esc(item.direction)}" data-message-id="${esc(quoteRowId(item))}" ${quoteRowAttributes(item,route)}>${caption?`<div data-user-content>${esc(caption)}</div>`:''}${colleagueMediaMarkup(item,route)}${reactionMarkup(item)}${messageFooter(item,route,`<span data-user-content>${esc(compactMessageAuthor(item))}</span>`)}</article>`;
+      return `<article class="operator-message" data-direction="${esc(item.direction)}" data-message-id="${esc(quoteRowId(item))}" ${quoteRowAttributes(item,route)}>${caption?`<div data-user-content>${esc(caption)}</div>`:''}${colleagueMediaMarkup(item,route)}${messageFooter(item,route,`<span data-user-content>${esc(compactMessageAuthor(item))}</span>`)}</article>`;
     }).join('');
     chat.innerHTML=markup(page.messages)||esc(t('emptyHistory'));syncMessageDays(chat);chat.scrollTop=chat.scrollHeight;
     bindHistoryMessages(chat,page.messages,current);

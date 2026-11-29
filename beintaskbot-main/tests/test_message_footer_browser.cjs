@@ -5,7 +5,7 @@ const {fixture,server,message,launch,deferred}=require('./visible_media_fixture.
  for(const width of [320,390,1280])for(const language of ['ru','az']){
   const states=['sent','delivered','read','pending','retrying','failed','unknown'],s=server();
   const rows=states.map(state=>({...message('status-'+state,'text'),direction:'outgoing',body:'Long message '+('слово söz '.repeat(35)),delivery_state:state,author_type:'operator',author_name:'A long operator name '.repeat(5)}));
-  rows.push({...message('incoming','text'),body:'Incoming copied text',delivery_state:'read'},
+  rows.push({...message('incoming','text'),body:'Incoming copied text',delivery_state:'read',author_name:'Umi Jafarov',wa_peer_reactions:[{emoji:'👍',count:1}]},
    {...message('unproven','text'),direction:'outgoing',body:'No receipt',read:true,delivered:true},
    {...message('voice','audio'),has_transcription:true,audio_transcript:'Saved voice transcript'});
   const f=await fixture(browser,s,{width,messages:rows});try{
@@ -26,7 +26,13 @@ const {fixture,server,message,launch,deferred}=require('./visible_media_fixture.
    assert.equal(colors.sent,colors.delivered);assert.notEqual(colors.read,colors.delivered,'only explicit read is blue');
    if(width===320&&language==='ru'){await f.page.locator('article[data-message-id=status-read]').scrollIntoViewIfNeeded();await f.page.screenshot({path:'/tmp/message-footer-320-ru.png'});}
    for(const id of ['incoming','unproven'])assert.equal(await f.page.locator('article[data-message-id="'+id+'"] .operator-delivery-ticks').count(),0);
-   const incoming=f.page.locator('article[data-message-id=incoming]');await incoming.scrollIntoViewIfNeeded();await incoming.locator('[data-copy-message]').focus();await f.page.keyboard.press('Enter');assert.equal(await f.page.evaluate(()=>window.copiedText),'Incoming copied text');assert.ok((await incoming.locator('[data-copy-status]').innerText()).trim());assert.equal(await f.page.locator('.operator-reply-context-menu').count(),0);
+   const incoming=f.page.locator('article[data-message-id=incoming]');await incoming.scrollIntoViewIfNeeded();
+   const footer=incoming.locator('footer');
+   await footer.locator('[data-whatsapp-reactions]').waitFor();
+   const line=await footer.evaluate(node=>['[data-whatsapp-reactions]','time','summary','[data-copy-message]'].map(selector=>{const r=node.querySelector(selector).getBoundingClientRect();return {center:(r.top+r.bottom)/2,left:r.left,right:r.right};}));
+   assert(line.every(r=>Math.abs(r.center-line[0].center)<2),'reaction, time, details and copy share one baseline');
+   assert(line.every((r,i)=>i===0||r.left>=line[i-1].right-1),'footer actions do not overlap');
+   assert((await footer.boundingBox()).height<70,'single reaction does not add a separate row');await incoming.locator('[data-copy-message]').focus();await f.page.keyboard.press('Enter');assert.equal(await f.page.evaluate(()=>window.copiedText),'Incoming copied text');assert.ok((await incoming.locator('[data-copy-status]').innerText()).trim());assert.equal(await f.page.locator('.operator-reply-context-menu').count(),0);
    await f.card('voice').scrollIntoViewIfNeeded();await f.loaded('voice');assert.equal(await f.page.locator('article[data-message-id=voice] [data-copy-message]').count(),1);await f.page.locator('article[data-message-id=voice] [data-copy-message]').click();assert.equal(await f.page.evaluate(()=>window.copiedText),'Saved voice transcript');
    await f.page.evaluate(()=>{window.keptMessageAudio=document.querySelector('[data-chat-attachment=voice] audio');window.keptMessageAudio.currentTime=.2;});f.state.messages.find(m=>m.id==='status-delivered').delivery_state='read';await f.refresh();assert.equal(await f.page.locator('article[data-message-id=status-delivered] .operator-delivery-ticks').getAttribute('data-delivery-state'),'read');assert.equal(await f.page.evaluate(()=>document.querySelector('[data-chat-attachment=voice] audio')===window.keptMessageAudio),true,'saved receipt refresh keeps the existing player');
    assert.doesNotMatch(await f.card('voice').innerText(),/Файл загружен|Səs yükləndi|Audio loaded/);await f.page.locator('article[data-message-id=voice]').focus();await f.page.keyboard.press('Shift+F10');const menu=f.page.locator('.operator-reply-context-menu');await menu.waitFor();assert.doesNotMatch(await menu.innerText(),/Файл загружен|Səs yükləndi|Audio loaded/);assert.equal(await menu.locator('[data-context-file-action=load]').isVisible(),false);await f.page.keyboard.press('Escape');
