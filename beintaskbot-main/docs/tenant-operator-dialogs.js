@@ -175,6 +175,12 @@
       .operator-active-lifecycle-actions [data-group-close]{display:inline-flex;align-items:center;gap:5px;width:auto;height:auto;white-space:normal}
       .operator-active-lifecycle-actions [data-group-close] .operator-lifecycle-label{display:inline}
       .operator-active-lifecycle-actions [data-group-close] .operator-lifecycle-icon{flex:none}}`;
+  composerStyle.textContent+=`
+    .operator-accept-action:has(>[data-group-return]){padding-block-start:2px}
+    #operatorComposerSource.operator-group-composer-source{padding-block-start:0}
+    .operator-active-lifecycle-actions [data-operator-lifecycle=leave_group]{white-space:normal}
+    @media(max-width:900px){.operator-accept-action>[data-group-return],.operator-active-lifecycle-actions [data-operator-lifecycle=leave_group]{min-height:44px}}
+  `;
   composerStyle.textContent+=`#operatorMergedReadRoutes[hidden]{display:none}#operatorMergedReadRoutes{flex:none;min-width:0;padding:4px 10px;border-bottom:1px solid var(--line);font-size:12px}#operatorMergedReadRoutes label{display:flex;align-items:center;flex-wrap:wrap;gap:6px;min-width:0}#operatorMergedReadRoutes select{width:auto;max-width:100%;min-height:36px;font:inherit;background:var(--card);color:var(--ink)}#operatorComposerSource[hidden]{display:none}#operatorComposerSource{grid-column:1/-1;min-width:0;padding:2px 7px;font-size:12px}#operatorComposerSource label{display:flex;align-items:center;gap:5px;min-width:0}#operatorComposerSource select{min-width:0;max-width:100%;width:auto;border:0;background:transparent;color:var(--brand);font:inherit;min-height:28px;padding:2px 4px}.operator-group-sources{display:flex;flex-wrap:wrap;gap:4px;font-size:11px}`;
   composerStyle.textContent+=`.operator-case-draft-review{box-sizing:border-box;flex:none;max-height:35dvh;overflow:auto;padding:12px;background:var(--paper);border:1px solid var(--line);border-radius:10px}.operator-case-draft-review p{white-space:pre-wrap;overflow-wrap:anywhere}.operator-case-draft-review button{min-height:44px}`;
   composerStyle.textContent+=`.operator-message{position:relative}.operator-reply-action{position:absolute;top:10px;right:auto;left:calc(100% + 4px);transform:none;opacity:1;pointer-events:auto}@media (min-width:901px){.operator-message[data-direction=outgoing] .operator-reply-action{left:-44px}.operator-reply-action{opacity:0;pointer-events:auto;transition:opacity .14s ease}.operator-message:hover .operator-reply-action,.operator-message:focus-within .operator-reply-action,.operator-reply-action:hover,.operator-reply-action:focus-visible{opacity:1;pointer-events:auto}}@media(max-width:900px){.operator-message{touch-action:pan-y}.operator-message:has(.operator-media-card){touch-action:auto}.operator-message-meta{padding-right:0}.operator-message .operator-reply-action{position:absolute;top:auto;right:8px;bottom:6px;left:auto;width:1px;height:1px;min-width:1px;min-height:1px;padding:0;transform:none;opacity:0;clip-path:inset(50%);overflow:hidden;pointer-events:none}.operator-message .operator-reply-action:focus-visible{width:44px;height:44px;min-width:44px;min-height:44px;opacity:1;clip-path:none;pointer-events:auto;outline:2px solid var(--brand);outline-offset:2px}}.operator-message[data-swipe-reply-feedback=true]{border-color:var(--brand);transition:border-color .16s ease}@media(prefers-reduced-motion:reduce){.operator-reply-action,.operator-message[data-swipe-reply-feedback=true]{transition:none}}.operator-reply-context-menu{position:fixed;z-index:10050;display:grid;min-width:160px;max-width:min(240px,calc(100vw - 16px));padding:5px;background:var(--card);color:var(--ink);border:1px solid var(--line);border-radius:10px;box-shadow:0 8px 28px #0004}.operator-reply-context-menu button{display:block;width:100%;min-height:44px;padding:8px 12px;border:0;border-radius:7px;background:transparent;color:inherit;text-align:left;font:inherit;cursor:pointer}.operator-reply-context-menu button:focus-visible{outline:2px solid var(--brand);outline-offset:-2px}.operator-reply-context-menu [role=status]{padding:4px 10px;font-size:12px}.operator-diagnostic-audio{margin-top:14px;padding-top:10px;border-top:1px solid var(--line)}.operator-diagnostic-audio h3{margin:0 0 8px;font-size:15px}.operator-diagnostic-audio [data-audio-diagnostic]{padding:10px 0;border-bottom:1px solid var(--line)}.operator-diagnostic-audio [data-audio-diagnostic]>summary{cursor:pointer;min-height:44px;padding:10px 0}.operator-diagnostic-audio [data-audio-diagnostic]>div{margin:4px 0;overflow-wrap:anywhere}.operator-quote-receipt-diagnostic{margin-top:14px;padding-top:10px;border-top:1px solid var(--line)}.operator-quote-receipt-diagnostic>summary{cursor:pointer;min-height:44px;padding:10px 0}`;
@@ -2503,6 +2509,9 @@
   }
   function renderComposerSourcePicker(){
     const slot=$('operatorComposerSource');if(!slot)return;
+    const entryActions=$('operatorAcceptAction'),activeActions=$('operatorActiveLifecycleActions');
+    entryActions.querySelector('[data-group-return]')?.remove();
+    activeActions.querySelector('[data-operator-lifecycle="leave_group"]')?.remove();
     const composer=slot.closest('.operator-composer');
     const switching=groupReplySwitch?.epoch===epoch&&groupReplySwitch.conversation===currentDialog?.conversation_id;
     if(composer){
@@ -2515,6 +2524,7 @@
     delete slot.dataset.mergeActionScope;
     const group=rows.find(row=>row.group_sources?.some(source=>sameDialog(source,currentDialog)));
     const work=currentDialog?.lifecycle?.group_work;
+    const joinHost=work?.left?entryActions:slot;
     const alternatives=member?.role==='owner'&&work?.role
       ?(work.reply_sources||[]).filter(source=>!sameDialog(source,currentDialog)):[];
     slot.classList.toggle('operator-group-composer-source',!!work);
@@ -2535,7 +2545,11 @@
         const button=document.createElement('button');button.type='button';button.className=work.can_join?'primary':'outline';
         button.textContent=groupWorkText(action==='join_group'&&work.left?'return':action.replace('_group',''));button.dataset.operatorLifecycle=action;
         button.onclick=()=>action==='transfer_group'?openGroupWorkModal(currentDialog):void lifecycleAction(currentDialog,action,button);
-        slot.append(button);
+        if(action==='join_group'){
+          button.toggleAttribute('data-group-return',Boolean(work.left));
+          joinHost.append(button);
+        }else if(action==='leave_group')activeActions.append(button);
+        else slot.append(button);
       }
       if((work.role&&!alternatives.length)||(sources.length<2&&currentAvailable)){
         slot.hidden=!slot.childElementCount;
@@ -2547,22 +2561,24 @@
       const button=document.createElement('button');button.type='button';button.className='primary';
       button.textContent=[groupWorkText(work.left?'return':'join'),source.number].filter(Boolean).join(' · ');
       button.dataset.groupJoinSource='true';
+      button.toggleAttribute('data-group-return',Boolean(work.left));
       button.onclick=async()=>{
         if(!sameDialog(original,currentDialog)||button.disabled)return;
         button.disabled=true;
         if(!await openDialog(source,false,'',{keepGroupSource:true}))return;
-        const action=$('operatorComposerSource')?.querySelector('[data-operator-lifecycle="join_group"]');
+        const action=$('operatorConversationContent')?.querySelector('[data-operator-lifecycle="join_group"]');
         if(action&&sameDialog(source,currentDialog)&&currentDialog.lifecycle?.group_work?.can_join)
           await lifecycleAction(currentDialog,'join_group',action);
       };
-      slot.append(button);
+      joinHost.append(button);
+      slot.hidden=!slot.childElementCount;
       return;
     }
     if(slot.hidden)return;
     const label=document.createElement('label');
     if(alternatives.length)label.dataset.groupReplySource='true';
-    label.textContent=({ru:'Ответить через',az:'Cavab mənbəyi',en:'Reply via'})[i18n.language]||'Reply via';
     const select=document.createElement('select');select.id='operatorComposerSourceSelect';
+    select.setAttribute('aria-label',({ru:'Ответить через',az:'Cavab mənbəyi',en:'Reply via'})[i18n.language]||'Reply via');
     select.disabled=switching;
     if(!currentAvailable){const option=document.createElement('option');option.value='';option.textContent=({ru:'Выберите источник',az:'Mənbə seçin',en:'Choose source'})[i18n.language]||'Choose source';option.disabled=true;option.selected=true;select.append(option);}
     sources.forEach((source,index)=>{const option=document.createElement('option');option.value=String(index);option.textContent=[source.channel_name,source.number||source.lifecycle?.group_work?.number].filter(Boolean).join(' · ');option.selected=sameDialog(source,currentDialog);select.append(option);});

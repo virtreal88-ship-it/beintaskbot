@@ -130,9 +130,16 @@ async function verify(page) {
   assert.equal(await page.locator('[data-group-sending-number]').count(),0);
   const leave=page.locator('[data-operator-lifecycle="leave_group"]');
   assert.equal(await leave.innerText(),'Завершить своё участие');
+  assert(await page.locator('#operatorActiveLifecycleActions').getByRole('button',{name:'Завершить своё участие'}).isVisible());
+  assert.equal(await page.locator('#operatorComposerSource [data-operator-lifecycle="leave_group"]').count(),0);
+  const leaveBounds=await leave.boundingBox();
+  assert(leaveBounds.x>=0&&leaveBounds.x+leaveBounds.width<=page.viewportSize().width+1);
   await leave.click();
   await join.waitFor();
   assert.match(await join.innerText(),/^(Return to dialogue|Вернуться в диалог|Dialoqa qayıt)$/);
+  assert(await page.locator('#operatorAcceptAction [data-group-return]').isVisible());
+  assert.equal(await page.locator('#operatorAcceptAction').evaluate(node=>getComputedStyle(node).paddingBlockStart),'2px');
+  assert.equal(await page.locator('#operatorComposerSource [data-operator-lifecycle="join_group"]').count(),0);
   await page.waitForFunction(()=>window.tenantOperator.currentDialog?.lifecycle.state==='closed');
   assert.equal(await page.locator('#chatText').isDisabled(),true);
   await join.click();
@@ -174,6 +181,7 @@ async function verifyJoinFromArchive(page) {
   });
   const join=page.locator('[data-group-join-source]');
   await join.waitFor();
+  const archiveRoute=await page.evaluate(()=>window.tenantOperator.currentDialog);
   assert.match(await join.innerText(),/994500000113/);
   assert.equal(await page.locator('#chatText').isDisabled(),true);
   await join.click();
@@ -184,6 +192,16 @@ async function verifyJoinFromArchive(page) {
   assert.equal(commands[0].channel_id,'c');
   assert.equal(commands[0].lead_id,43);
   assert.equal(await page.locator('#chatText').isDisabled(),false);
+
+  await page.locator('#operatorActiveLifecycleActions [data-operator-lifecycle="leave_group"]').click();
+  await page.locator('#operatorAcceptAction [data-operator-lifecycle="join_group"]').waitFor();
+  await page.evaluate(route=>window.tenantOperator.openDialog(route,true,'',{keepGroupSource:true}),archiveRoute);
+  const returnToGroup=page.locator('#operatorAcceptAction [data-group-join-source]');
+  assert.match(await returnToGroup.innerText(),/^Вернуться в диалог/);
+  await returnToGroup.click();
+  await page.waitForFunction(()=>window.tenantOperator.currentDialog?.lifecycle.group_work?.role==='participant');
+  assert.deepEqual(await page.evaluate(()=>window.groupRequests.map(({action,channel_id})=>[action,channel_id])),
+    [['join_group','c'],['leave_group','c'],['join_group','c']]);
 }
 
 async function verifyStartAfterLastOperatorCompletes(page, sameNumber) {
@@ -290,7 +308,8 @@ async function verifyAdminReplySources(page){
   await page.waitForFunction(()=>window.tenantOperator.currentDialog?.channel_id==='b'&&document.querySelector('#chatText')?.disabled===false);
   assert.match(await picker.locator('option:checked').textContent(),/\+994500000112/);
   assert.equal(await page.locator('[data-group-sending-number]').count(),0);
-  assert.match(await picker.locator('..').textContent(),/Ответить через/);
+  assert.equal(await picker.getAttribute('aria-label'),'Ответить через');
+  assert.equal(await picker.locator('..').getByText('Ответить через',{exact:true}).count(),0);
   const command=await page.evaluate(()=>window.groupRequests.at(-1));
   assert.equal(command.action,'switch_group_source');
   assert.equal(command.channel_id,'b');
