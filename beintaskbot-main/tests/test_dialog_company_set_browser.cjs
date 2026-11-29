@@ -119,8 +119,13 @@ async function openApp(browser, width) {
           // The switch may already have cancelled this request.
           if(page.isClosed())return;
         }
+        if(selected===zoo&&state.holdZoo){
+          await new Promise(release=>{state.releaseZoo=release;state.zooReadReady();});
+          state.holdZoo=false;
+        }
+        if(selected===zoo&&state.failZoo)return route.fulfill({status:503,json:{success:false}});
         return ok({company_profile:{state:'available',registration_phone:selected===akul?'+12025550111':'+12025550222',
-          balance:selected===akul?11:22,actions:{credit:true,task:true},action_binding:selected.revision,
+          balance:selected===akul?11:state.zooBalance??22,actions:{credit:true,task:true},action_binding:selected.revision,
           task_options:{account:selected.name,projects:['Umumi'],priorities:[2,3,4]}}}).catch(()=>{
             assert(selected===akul && !state.holdAkul, 'only the intentionally late profile may be aborted');
           });
@@ -276,7 +281,35 @@ async function check(browser,width) {
     assert.equal(await customerLink.isVisible(),false);
     state.holdAkul=false;
     state.held.splice(0).forEach(release=>release());
-    assert.match(await panel.locator('[data-company-profile]').textContent(),/22[.,]00/);
+    const profile=panel.locator('[data-company-profile]');
+    assert.match(await profile.textContent(),/22[.,]00/);
+    const refreshData=picker.getByRole('button',{name:'Refresh company data',exact:true});
+    await refreshData.waitFor();
+    const writesBeforeRefresh=state.writes.length;
+    const caseReadsBeforeRefresh=state.caseReads.length;
+    const profilesBeforeRefresh=state.calls.filter(c=>c.data.action==='company_profile').length;
+    state.holdZoo=true;state.zooBalance=33;
+    const manualRead=new Promise(resolve=>state.zooReadReady=resolve);
+    await refreshData.click();await manualRead;
+    await picker.locator('[data-refreshing]').waitFor();
+    await refreshData.evaluate(button=>button.click());
+    assert.match(await profile.textContent(),/22[.,]00/,'manual refresh keeps the old amount visible while waiting');
+    assert.equal(await selected.textContent(),zoo.name);
+    assert.equal(typeof state.releaseZoo,'function');
+    state.releaseZoo();
+    await profile.getByText(/33[.,]00/).waitFor();
+    assert.equal(state.calls.filter(c=>c.data.action==='company_profile').length,profilesBeforeRefresh+1);
+    assert.equal(state.calls.filter(c=>c.data.action==='company_profile').at(-1).data.expected_company_id,zoo.id);
+    assert.equal(state.writes.length,writesBeforeRefresh);
+    assert.equal(state.caseReads.length,caseReadsBeforeRefresh);
+    state.failZoo=true;
+    await refreshData.click();
+    await profile.getByText('Operator request failed',{exact:true}).waitFor();
+    assert.match(await profile.textContent(),/33[.,]00/,'transient error does not replace the last balance');
+    state.failZoo=false;
+    await refreshData.click();
+    await profile.getByText('Operator request failed',{exact:true}).waitFor({state:'hidden'});
+    assert.equal(await selected.textContent(),zoo.name);
     assert.equal(await panel.getByText('+12025550111',{exact:true}).count(),0);
     await panel.getByRole('tab',{name:'Modules'}).click();
     await panel.getByText('Zooplaza module',{exact:true}).waitFor();
@@ -451,7 +484,7 @@ async function check(browser,width) {
     }
     console.log('PASS '+width+'px: saved company after reload without Retry, shared chips, exact credit/task and revocation');
   }finally{
-    state.holdAkul=false;state.held.splice(0).forEach(release=>release());
+    state.releaseZoo?.();state.holdAkul=false;state.held.splice(0).forEach(release=>release());
     await context.close();
   }
 }
