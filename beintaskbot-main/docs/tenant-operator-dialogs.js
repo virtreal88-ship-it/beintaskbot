@@ -844,9 +844,11 @@
     const participation=action==='join_group'||action==='leave_group';
     const confirmingGroup=route.lifecycle?.group_available&&['accept','start'].includes(action);
     const originalLabel=button.textContent;
-    if(confirmingGroup||participation){
+    const pendingLabel=confirmingGroup||participation
+      ?groupWorkText(({accept:'accepting',start:'starting',join_group:'joining',leave_group:'leaving'})[action]):null;
+    if(pendingLabel){
       button.setAttribute('aria-busy','true');
-      button.textContent=groupWorkText(({accept:'accepting',start:'starting',join_group:'joining',leave_group:'leaving'})[action]);
+      button.textContent=pendingLabel;
     }
     try{
       const result=await api('dialogs_lifecycle','POST',payload);
@@ -925,9 +927,9 @@
       }
     }finally{
       lifecycleInFlight.delete(key);button.removeAttribute('aria-busy');
-      if((confirmingGroup||participation)&&version===epoch&&view===openRevision&&sameDialog(route,currentDialog)&&button.isConnected){
+      if(pendingLabel&&version===epoch&&view===openRevision&&sameDialog(route,currentDialog)&&button.isConnected){
         button.disabled=false;
-        button.textContent=originalLabel;
+        if(button.textContent===pendingLabel)button.textContent=originalLabel;
       }
     }
   }
