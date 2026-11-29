@@ -235,7 +235,7 @@ async function check(browser,width) {
     assert.equal(await progress.getByText(/Took the case/).count(),0);
     assert.deepEqual(state.progressReads,[testCase.id,secondCase.id]);
     assert.equal(page.url(),originalUrl,'dialogue remains open; no full case card is opened');
-    await mainCases.getByText(/Synthetic employee/).waitFor();
+    await caseLink.locator('..').getByText(/Synthetic employee/).waitFor();
     await panel.getByRole('tab',{name:'Modules',exact:true}).click();
     await mainCases.waitFor({state:'hidden'});
     const readsBeforeReturn=state.caseReads.length;
