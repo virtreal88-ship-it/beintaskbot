@@ -179,7 +179,7 @@ class SyncPageStore:
         self.conn.commit()
         return matches
 
-    def save_page(self, snapshots: list[dict], *, done: bool, observation=None) -> None:
+    def save_page(self, snapshots: list[dict], *, done: bool, observation=None, pipeline_catalog=None) -> None:
         tenant, resource = str(self.row['tenant_id']), self.row['resource']
         deleted = resource == 'leads' and self.row.get('phase') == 'deleted'
         rows = ([(tenant, int(item['kommo_lead_id']), item['deleted_at']) for item in snapshots]
@@ -187,6 +187,12 @@ class SyncPageStore:
         switch_phase = done and resource == 'leads' and not deleted
         done = done and not switch_phase
         with self.conn.cursor() as cur:
+            if pipeline_catalog is not None and resource == 'leads' and not deleted:
+                from tenant_crm_import_provenance import board_observation_digest, validate_observation
+                pipelines, catalog_observation = pipeline_catalog
+                validate_observation(cur, tenant, 'pipelines', pipelines, catalog_observation)
+                if catalog_observation.raw_digests != tuple((str(p['id']), board_observation_digest('pipelines', p)) for p in pipelines):
+                    raise ValueError('Pipeline catalog evidence changed')
             if observation is not None:
                 from tenant_crm_import_provenance import validate_observation
                 validate_observation(cur, tenant, resource,
@@ -203,6 +209,9 @@ class SyncPageStore:
                 self.conn.rollback()
                 self.fail(permanent=True)
                 return
+            if pipeline_catalog is not None and resource == 'leads' and not deleted:
+                from tenant_board_columns import store_original
+                store_original(cur, catalog_observation.binding, pipelines)
             if rows and deleted:
                 # Store a tombstone even for a lead not previously cached, so
                 # a late historical page cannot reintroduce it as active.

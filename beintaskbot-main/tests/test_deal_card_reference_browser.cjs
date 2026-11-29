@@ -17,7 +17,7 @@ const html = fs.readFileSync(path.join(docs, 'tenant-app.html'), 'utf8').replace
       fs.readFileSync(path.join(docs, file), 'utf8').replace(/<\/script/gi, '<\\/script') + '</script>' : '';
   });
 
-function installDealResponses({native, linking, limited, operatorCompany, longDetails, pilot, phoneInChat, autoLink, dialogPhone}) {
+function installDealResponses({native, linking, limited, operatorCompany, longDetails, pilot, phoneInChat, autoLink, dialogPhone, dialogCompany}) {
   const f = window.taskFlowFixture, originalFetch = window.fetch;
   const channel = '10000000-0000-4000-8000-000000000301';
   const route = {provider:'connect', channel_id:channel,
@@ -65,6 +65,7 @@ function installDealResponses({native, linking, limited, operatorCompany, longDe
   f.profile.capabilities.actions={deals:access,tasks:access,customers:{view:!limited}};
   f.profile.capabilities.pages={deals:true,dialogs:true,tasks:true,profile:true};
   f.profile.capabilities.deal_operator_company=operatorCompany;
+  if(dialogCompany)f.profile.capabilities.dialog_company_binding=true;
   f.profile.integrations=[{provider:'kommo',status:'connected'}];
   f.kommo=[{source:'kommo',id:'8',kommo_lead_id:7,description:'Согласовать время установки'}];
   window.dealProof={route,requests:[],rejectMove:false,
@@ -76,6 +77,7 @@ function installDealResponses({native, linking, limited, operatorCompany, longDe
   window.fetch=async (input,options={})=>{
     const url=new URL(input,location.href),p=url.pathname,method=options.method||'GET';
     dealProof.requests.push({p,method,query:url.search,body:options.body?JSON.parse(options.body):null});
+    if(dialogCompany&&p==='/api/platform/operator/dialog-company'&&method==='GET')return json({binding:binding()});
     if(p.startsWith('/api/platform/operator/deal-company')){
       const fields=method==='GET'?Object.fromEntries(url.searchParams):JSON.parse(options.body);
       if(fields.source==='native'&&fields.action==='create_search')
@@ -262,7 +264,7 @@ async function checkCreateDealFromDialog(browser,{width,limited=false}){
   page.on('pageerror',error=>errors.push(error.message));
   await page.addInitScript(installFixture,{});
   await page.addInitScript(installDealResponses,{native:true,linking:'linked',limited,dialogPhone:phone,
-    operatorCompany:!limited});
+    operatorCompany:!limited,dialogCompany:!limited});
   await page.route('**/*',r=>r.request().isNavigationRequest()?r.fulfill({contentType:'text/html',body:html}):r.abort());
   await page.goto('https://fixture.test/app?view=dialogs&lang=ru');
   await page.waitForFunction(()=>window.tenantOperator?.member?.active===true);
@@ -285,6 +287,13 @@ async function checkCreateDealFromDialog(browser,{width,limited=false}){
     await createTask.waitFor();
     const crm=panel.locator('#operatorCompanyView-crm');
     assert.equal(await crm.locator('#operatorCreateDeal,#operatorCreateTask').count(),2);
+    const refreshCompany=()=>page.evaluate(()=>window.tenantDialogueCompany.refreshPublicLink(true));
+    const assertCrmSelected=async()=>{
+      assert.equal(await panel.getByRole('tab',{name:'CRM',exact:true}).getAttribute('aria-selected'),'true');
+      assert.equal(await crm.isVisible(),true);
+    };
+    await refreshCompany();
+    await assertCrmSelected();
     const taskModal=page.locator('#nativeTaskModal');
     if(width>=900){
       await page.evaluate(()=>{taskFlowFixture.flags.find(item=>item.source==='native').create=false;});
@@ -300,9 +309,10 @@ async function checkCreateDealFromDialog(browser,{width,limited=false}){
     assert.equal(await taskModal.locator('#nativeTaskDeal option:checked').textContent(),'Sales deal');
     assert(await page.evaluate(()=>dealProof.requests.some(r=>r.p==='/api/platform/crm/tasks'&&r.method==='GET'&&
       r.query.includes('source=native')&&r.query.includes('expected_user_id=11'))));
+    await refreshCompany();
     await taskModal.locator('[data-crm-close]').first().click();
     await taskModal.waitFor({state:'hidden'});
-    assert.equal(await crm.isVisible(),true);
+    await assertCrmSelected();
     await page.evaluate(()=>{
       document.getElementById('nativeDealChannel').value=dealProof.route.channel_id;
       document.getElementById('nativeDealConversation').value='previous-conversation';
@@ -311,9 +321,12 @@ async function checkCreateDealFromDialog(browser,{width,limited=false}){
     await modal.waitFor();
     assert.equal(await modal.locator('h2').textContent(),'Создать сделку');
     assert.equal(await modal.locator('#nativeDealTitle').inputValue(),'Тестовый клиент');
+    await refreshCompany();
     await page.keyboard.press('Escape');
     await modal.waitFor({state:'hidden'});
-    assert(await create.isVisible());
+    await assertCrmSelected();
+    assert.equal(await page.evaluate(()=>dealProof.requests.some(r=>r.method==='POST'&&
+      ['/api/platform/crm/native/deals','/api/platform/crm/native/tasks'].includes(r.p))),false);
     await create.click();
     await modal.locator('#nativeDealStage option').first().waitFor({state:'attached'});
     const phoneField=modal.locator('#nativeDealPhone');

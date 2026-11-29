@@ -251,6 +251,7 @@
   #appStartup a{justify-self:center;color:inherit;text-underline-offset:3px}
   #appStartup a[hidden]{display:none}
 </style>
+<style>[data-column-drop-target]{outline:2px dashed var(--brand,#3182ce);outline-offset:-2px}</style>
 </head>
 <body data-app-ui="kwid">
 <div id="appStartup">
@@ -892,7 +893,19 @@ body[data-app-ui=kwid] .app-avatar-button{position:relative;border-radius:50%}
   function renderNativeDealBoard(rows){
     if(!window.tenantChakraCRM?.renderNativeDeals)return false;
     const move=nativeDealMoveScope(),{tenant,actor}=move;
-    window.tenantChakraCRM.renderNativeDeals(rows,{tenantId:tenant,userId:actor,workflows:nativeDealBoardCatalog.identity===`${tenant}:${actor}`?nativeDealBoardCatalog.workflows:[],canUpdate:nativeAction('deals','update'),onOpen:id=>openNativeEntityCard('deal',id),onEdit:id=>editNativeDeal(id),onMove:(row,stage)=>moveNativeDealStage(row,stage,move)});
+    window.tenantChakraCRM.renderNativeDeals(rows,{tenantId:tenant,userId:actor,workflows:nativeDealBoardCatalog.identity===`${tenant}:${actor}`?nativeDealBoardCatalog.workflows:[],canUpdate:nativeAction('deals','update'),onOpen:id=>openNativeEntityCard('deal',id),onEdit:id=>editNativeDeal(id),onMove:(row,stage)=>moveNativeDealStage(row,stage,move),
+      onColumnsSaved:pipeline=>{
+        if(!move.current()||nativeDealBoardCatalog.identity!==`${tenant}:${actor}`)return;
+        const workflows=nativeDealBoardCatalog.workflows,pid=String(pipeline.pipeline_id);
+        const index=workflows.findIndex(row=>String(row.pipeline_id)===pid);
+        if(index<0)return;
+        const others=workflows.filter(row=>String(row.pipeline_id)!==pid);
+        const ordered=pipeline.stages.map((stage,sort_order)=>({pipeline_id:pid,pipeline_name:pipeline.name,
+          stage_id:stage.stage_id,stage_name:stage.name,color:stage.color,sort_order,can_manage_columns:true}));
+        others.splice(index,0,...ordered);
+        nativeDealBoardCatalog={...nativeDealBoardCatalog,workflows:others};
+        renderDealFeeds();
+      }});
     return true;
   }
   function renderNativeDealRows(rows){

@@ -11,6 +11,7 @@ import "./app-shell.js";
 import {taskColumns, taskBoardLabels} from "./task-columns.js";
 import {dealColumns} from "./deal-columns.js";
 import {DealStageBadge, DealStageSelect} from "./deal-stage-badge.jsx";
+import {BoardColumnTools, useBoardColumnTools} from "./board-column-tools.jsx";
 import { AIDashboard } from "./ai-dashboard.jsx";
 import { WhatsAppIntegration } from "./whatsapp-integration.jsx";
 import {
@@ -655,8 +656,9 @@ function dealCardPreview(deal) {
   return name === `Lead #${deal.kommo_lead_id}` ? '' : name;
 }
 
-function DealKanban({ rows = [], catalog = [], hidden = [], onOpen, moveTargets = [], moveSources = [], completionApproval = false, moveContext }) {
+function DealKanban({ rows = [], catalog = [], hidden = [], onOpen, moveTargets = [], moveSources = [], completionApproval = false, moveContext, onColumnsSaved }) {
   const cardActivation=useDealCardActivation(onOpen);
+  const columnTools=useBoardColumnTools('kommo',onColumnsSaved);
   const [displayRows,setDisplayRows]=useState(rows),[pending,setPending]=useState(''),[moveError,setMoveError]=useState('');
   const moveFailure=useRef(null);
   const drag=useRef(null),busy=useRef(false),moveSnapshots=useRef(new Map()),revision=useRef(0),alive=useRef(true);
@@ -705,10 +707,11 @@ function DealKanban({ rows = [], catalog = [], hidden = [], onOpen, moveTargets 
   if (!groups.length) return <Empty>Kanbanda sövdələşmə yoxdur.</Empty>;
   return (
     <Box>{completionApproval&&<Text fontSize="sm" color="app.muted">{document.documentElement.lang==='ru'?'Для успешного завершения используйте «Завершить сделку»: требуется подтверждение.':document.documentElement.lang==='en'?'Use Complete deal for successful completion: approval is required.':'Uğurlu tamamlamaq üçün «Sövdələşməni tamamla» istifadə edin: təsdiq tələb olunur.'}</Text>}{moveError&&<Box><Text role="alert">{moveError}</Text>{moveFailure.current&&<Button size="sm" disabled={!!pending} onClick={()=>void checkFailure(moveFailure.current)}>{document.documentElement.lang==='ru'?'Проверить':document.documentElement.lang==='en'?'Check':'Yoxla'}</Button>}</Box>}<Flex data-horizontal-scroll="" gap="4" align="flex-start" overflowX="auto" pb="3">
-      {groups.map(({key, pipeline, name: stage, appearance, rows: items}) => (
+      {groups.map(({key, pipeline, name: stage, appearance, rows: items, pipelineRecord, stageRecord},index) => (
         <Box
           key={key}
           data-kommo-stage-key={key}
+          {...(pipelineRecord?.can_manage_columns===true?columnTools.dropProps(pipelineRecord.pipeline_id,stageRecord.stage_id):{})}
           onDragOver={event=>{const row=drag.current;if(row&&targets(row).some(t=>`${t.pipeline_id}:${t.stage_id}`===key)){event.preventDefault();event.dataTransfer.dropEffect='move';}}}
           onDrop={event=>{event.preventDefault();const row=drag.current;drag.current=null;if(row&&key.startsWith(String(row.pipeline_id)+':'))move(row,key.slice(key.indexOf(':')+1));}}
           minW="300px"
@@ -720,6 +723,9 @@ function DealKanban({ rows = [], catalog = [], hidden = [], onOpen, moveTargets 
           <Flex data-deal-stage-header="" align="center" justify="space-between" mb="3" pb="3" borderBottomWidth="2px" borderColor={appearance.color} gap="2">
             <Box minW="0"><Text fontSize="xs" color="app.muted">{pipeline}</Text><Heading size="sm" overflowWrap="anywhere">{stage}</Heading></Box>
             <Badge borderRadius="full">{items.length}</Badge>
+            {pipelineRecord&&<BoardColumnTools tools={columnTools} pipeline={pipelineRecord} stage={stageRecord} appearance={appearance}
+              source="kommo" previous={groups[index-1]?.pipelineRecord===pipelineRecord?groups[index-1].stageRecord.stage_id:null}
+              next={groups[index+1]?.pipelineRecord===pipelineRecord?groups[index+1].stageRecord.stage_id:null}/>}
           </Flex>
           <Stack gap="3">
             {items.map((deal) => (
@@ -764,7 +770,7 @@ function DealKanban({ rows = [], catalog = [], hidden = [], onOpen, moveTargets 
           </Stack>
         </Box>
       ))}
-    </Flex></Box>
+    </Flex>{columnTools.error&&<Text role="alert">{columnTools.error}</Text>}</Box>
   );
 }
 
@@ -779,31 +785,38 @@ function DealsView({ rows = [], customer = false, onOpen }) {
   const [data, setData] = useState(null), [error, setError] = useState("");
   const [open, setOpen] = useState(false), [draft, setDraft] = useState([]), [saving, setSaving] = useState(false);
   const [language, setLanguage] = useState(document.documentElement.lang || "az");
-  const generation = useRef(0), alive = useRef(false), columnTrigger = useRef(null);
-  const load = async () => {
-    const token = ++generation.current;
-    setData(null); setError(""); setOpen(false); setSaving(false);
+  const generation = useRef(0), catalogRead = useRef(0), alive = useRef(false), columnTrigger = useRef(null);
+  const load = async (retain = false) => {
+    const token = retain===true?generation.current:++generation.current, read = ++catalogRead.current;
+    const current = () => alive.current && token === generation.current && read === catalogRead.current;
+    if(retain!==true){setData(null);setError("");setOpen(false);setSaving(false);}
     try { const response = await api("/api/platform/crm/deal-board-preferences");
-      if (alive.current && token === generation.current) setData(response);
-    } catch (e) { if (alive.current && token === generation.current) setError(e.message); }
+      if(current())setData(previous=>retain===true&&previous?{...response,hidden_stage_keys:previous.hidden_stage_keys}:response);
+    } catch (e) { if(current()&&retain!==true)setError(e.message); }
   };
   useEffect(() => {
     if (customer) return;
     alive.current = true;
-    const scope = profile => JSON.stringify([profile?.member, profile?.capabilities, profile?.role_permissions]);
+    const scope = profile => dealProfileScope(profile||{});
     let identity = scope(window.tenantProfileSnapshot);
     const changed = event => {const next = scope(event.detail);if (next !== identity) {identity = next;setDraft([]);load();}};
     const invalid = () => {identity = '';generation.current++;setData(null);setDraft([]);setOpen(false);setSaving(false);setError('');};
     const relabel = () => setLanguage(document.documentElement.lang || "az");
+    const refreshed = event => {
+      const member=window.tenantProfileSnapshot?.member;
+      if(member&&event.detail?.resources?.includes('leads')&&event.detail.tenant_id===member.tenant_id
+          &&event.detail.expected_user_id===String(member.telegram_id))void load(true);
+    };
     load(); document.addEventListener("tenant-profile", changed); document.addEventListener("tenant-auth-invalid", invalid); document.addEventListener("tenant-language", relabel);
-    return () => {alive.current = false; generation.current++; document.removeEventListener("tenant-profile", changed); document.removeEventListener("tenant-auth-invalid", invalid); document.removeEventListener("tenant-language", relabel);};
+    document.addEventListener("tenant-crm-sync-complete",refreshed);
+    return () => {alive.current = false; generation.current++; document.removeEventListener("tenant-profile", changed); document.removeEventListener("tenant-auth-invalid", invalid); document.removeEventListener("tenant-language", relabel);document.removeEventListener("tenant-crm-sync-complete",refreshed);};
   }, [customer]);
   const copy = dealColumnCopy[language] || dealColumnCopy.az;
   const save = async () => {
     if (saving) return;
     const token = generation.current; setSaving(true); setError("");
     try { const response = await api("/api/platform/crm/deal-board-preferences", {method:"POST", body:JSON.stringify({hidden_stage_keys:draft})});
-      if (alive.current && token === generation.current) {setData(response); setOpen(false);}
+      if (alive.current && token === generation.current) {catalogRead.current++;setData(response); setOpen(false);}
     } catch(e) {if (alive.current && token === generation.current) setError(e.message);}
     finally {if (alive.current && token === generation.current) setSaving(false);}
   };
@@ -819,7 +832,11 @@ function DealsView({ rows = [], customer = false, onOpen }) {
   return <Stack gap="3">
     {controlsTarget ? createPortal(controls, controlsTarget) : controls}
     {error && <Box role="alert"><Text color="red.500">{error}</Text>{!open && <Button onClick={load}>{copy.retry}</Button>}</Box>}
-    {mode === "kanban" ? <DealKanban rows={rows} catalog={catalog} hidden={hidden} onOpen={onOpen} moveTargets={data?.move_stage_targets || []} moveSources={data?.move_stage_sources || []} completionApproval={data?.move_stage_completion_requires_approval===true} moveContext={data?.move_context}/> : <DealTable rows={rows} onOpen={onOpen} catalog={catalog}/>}
+    {mode === "kanban" ? <DealKanban rows={rows} catalog={catalog} hidden={hidden} onOpen={onOpen} moveTargets={data?.move_stage_targets || []} moveSources={data?.move_stage_sources || []} completionApproval={data?.move_stage_completion_requires_approval===true} moveContext={data?.move_context}
+      onColumnsSaved={pipeline=>{
+        catalogRead.current++;
+        setData(previous=>previous?{...previous,catalog:previous.catalog.map(item=>String(item.pipeline_id)===String(pipeline.pipeline_id)?pipeline:item)}:previous);
+      }}/> : <DealTable rows={rows} onOpen={onOpen} catalog={catalog}/>}
     <Dialog.Root finalFocusEl={() => columnTrigger.current} open={open} onOpenChange={e => {if (!saving) setOpen(e.open);}} placement="center" size="sm">
       <Portal><Dialog.Backdrop/><Dialog.Positioner><Dialog.Content bg="app.surface" color="app.ink">
         <Dialog.Header><Dialog.Title>{copy.columns}</Dialog.Title></Dialog.Header>

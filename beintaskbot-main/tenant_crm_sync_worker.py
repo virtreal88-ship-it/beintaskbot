@@ -23,16 +23,20 @@ async def store_call(function, *args, **kwargs):
 
 
 async def sync_one_page(store: SyncPageStore, request: KommoRead) -> None:
+    from tenant_crm_import_provenance import ObservedKommoPage
     row = store.row
     tenant, resource = str(row['tenant_id']), row['resource']
     if not await store_call(store.connection_is_current):
         await store_call(store.fail, permanent=True)
         return
     stage_names = {}
+    catalog_evidence = {}
     deleted = resource == 'leads' and row.get('phase') == 'deleted'
     if resource == 'leads' and not deleted:
         catalog = await request(tenant, 'GET', 'leads/pipelines')
         pipelines = page_catalog(catalog)
+        if isinstance(catalog, ObservedKommoPage):
+            catalog_evidence = {'pipeline_catalog': (pipelines, catalog.observation)}
         for pipeline in pipelines:
             for stage in (pipeline.get('_embedded') or {}).get('statuses') or []:
                 stage_names[int(stage['id'])] = str(stage.get('name') or '')
@@ -50,10 +54,9 @@ async def sync_one_page(store: SyncPageStore, request: KommoRead) -> None:
     snapshots = deleted_page(items) if deleted else ([{'raw':item} for item in items] if resource=='contacts' else normalize_page(resource, items, stage_names))
     # A full page always probes another page, regardless of HAL links. Never
     # follow a provider-supplied URL (host and credentials stay server-owned).
-    from tenant_crm_import_provenance import ObservedKommoPage
     evidence = ({'observation': payload.observation}
                 if isinstance(payload, ObservedKommoPage) and not deleted else {})
-    await store_call(store.save_page, snapshots, done=len(items) < PAGE_SIZE, **evidence)
+    await store_call(store.save_page, snapshots, done=len(items) < PAGE_SIZE, **evidence, **catalog_evidence)
 
 
 def page_catalog(payload: dict) -> list[dict]:

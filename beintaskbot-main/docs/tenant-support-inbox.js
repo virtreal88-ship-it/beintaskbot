@@ -186,6 +186,7 @@
   let member=null,epoch=0,listRevision=0,detailRevision=0,members=[],channels=[],selected=null,nextOffset=null,nextBefore=null,rows=[],timer,directTicketKey='',returnFocus=null,modalOpen=false,routeChange=false,bodyOverflow='',drafts=new Map(),detailData=null;
   const identity=person=>person?String(person.tenant_id)+':'+String(person.telegram_id):'';
   let accessCapabilities={};
+  let companyAuthPending=false;
   const allowed=()=>window.tenantOperator?.hasRight('support')??(!!member&&member.active!==false&&accessCapabilities.modules?.support===true);
   let manualCaseUILoad=null;
   function ensureManualCaseUI(){
@@ -245,8 +246,9 @@
     if(state?.companyHost?.querySelector('[data-operator-dialog-company]'))window.tenantDialogueCompany?.clear();
   }
   function mountCaseCompany(state){
+    if(companyAuthPending||!activeTicket(state)||(!desktopCase()&&state.activeTab!=='company'))return;
     const host=$('supportCompanyHost');
-    if(!host||!activeTicket(state)||state.companyHost===host)return;
+    if(!host||host.querySelector('[data-operator-dialog-company]'))return;
     state.companyHost=host;
     const bindingEnabled=accessCapabilities.dialog_company_binding===true;
     const crmEnabled=Boolean(window.tenantDialogCrm)&&(bindingEnabled||['customers','deals','tasks'].some(right=>window.tenantOperator?.hasRight(right)));
@@ -337,7 +339,7 @@
       tab.hidden=dataRegion;tab.setAttribute('aria-selected',String(name===active));tab.tabIndex=name===active?0:-1;
       if(panel.hidden)panel.querySelectorAll('audio,video').forEach(media=>media.pause?.());
     }
-    if(desktop||active==='company')mountCaseCompany(detailData);
+    mountCaseCompany(detailData);
     if(active==='history')document.dispatchEvent(new CustomEvent('tenant-chat-attachments-ready'));
   }
   function selectCaseTab(name,{focus=false,persist=true,clearReply=false}={}){
@@ -968,7 +970,12 @@
   const syncSupportViewport=()=>{const host=$('supportDetail');if(!host)return;host.style.setProperty('--support-visual-top',(window.visualViewport?.offsetTop||0)+'px');host.style.setProperty('--support-visual-height',(window.visualViewport?.height||window.innerHeight)+'px');syncCasePanels();};window.addEventListener('resize',syncSupportViewport);window.visualViewport?.addEventListener('resize',syncSupportViewport);window.visualViewport?.addEventListener('scroll',syncSupportViewport);
   document.addEventListener('keydown',trapTicketFocus);
   window.addEventListener('popstate',()=>{const query=new URLSearchParams(location.search),id=query.get('support_ticket_id');if(id===selected&&modalOpen&&document.querySelector('.operator-photo-viewer'))return;if(id&&query.get('view')==='support'){directTicketKey='';openDirectTicket();}else if(modalOpen)closeTicketModal(true);});
-  document.addEventListener('tenant-profile',event=>profileChanged(event.detail));
+  for(const event of ['tenant-auth-pending','tenant-auth-invalid'])document.addEventListener(event,()=>{companyAuthPending=true;});
+  document.addEventListener('tenant-profile',event=>{
+    profileChanged(event.detail);
+    companyAuthPending=false;
+    mountCaseCompany(detailData);
+  });
   document.addEventListener('tenant-view',event=>{if(event.detail.view==='support'){load();openDirectTicket();}else if(modalOpen){closeTicketModal(true);if(new URLSearchParams(location.search).has('support_ticket_id'))writeTicketRoute('','',true);}});
   document.addEventListener('tenant-support-changed',()=>load());
   document.addEventListener('tenant-dialog-state',()=>{load();if(selected&&$('supportCustomerOverlay')?.hidden)open(selected);});

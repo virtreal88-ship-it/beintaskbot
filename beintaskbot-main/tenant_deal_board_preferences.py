@@ -4,6 +4,7 @@ import re
 from tenant_platform_core import _connect, _json, TenantPlatformError
 from tenant_member_store import member
 from tenant_policy import TenantPolicy
+from tenant_board_columns import kommo_presentation
 
 _KEY = re.compile(r'[1-9][0-9]{0,18}:[1-9][0-9]{0,18}\Z')
 _MAX_HIDDEN = 1000
@@ -46,6 +47,7 @@ def preferences(*, tenant_id: str, actor_id: int, hidden=None) -> dict:
                     (tenant_id, actor_key, value, int(actor_id), actor_key, actor_key, actor_key, value, int(actor_id)))
             conn.commit()
     from tenant_kommo_deal_move import stage_choices
+    catalog = kommo_presentation(tenant_id, catalog, owner=current.get('role') == 'owner')
     return {'catalog': catalog, 'hidden_stage_keys': saved,
         'move_stage_targets':stage_choices(current), 'move_stage_sources':stage_choices(current,target=False),
         'move_stage_completion_requires_approval':policy.requires_deal_approval(),

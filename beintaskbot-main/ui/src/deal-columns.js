@@ -5,7 +5,8 @@ export function dealColumns(rows, catalog = [], hidden = []) {
   const result = new Map();
   for (const p of catalog) for (const [index, s] of (p.stages || []).entries()) {
     const key = stageKey(p.pipeline_id, s.stage_id);
-    result.set(key, {key, pipeline: p.name || `#${p.pipeline_id}`, name: s.name || `#${s.stage_id}`, appearance: stageStyle(s.color, index), rows: []});
+    result.set(key, {key, pipeline: p.name || `#${p.pipeline_id}`, name: s.name || `#${s.stage_id}`,
+      pipelineRecord:p, stageRecord:s, appearance: stageStyle(s.color, index), rows: []});
   }
   for (const row of rows) {
     const key = stageKey(row.pipeline_id, row.status_id);
