@@ -125,7 +125,6 @@ async def test_media_service_acceptance_projects_case_attachment_and_quote(media
     from test_dialog_consultations import reply,flow
     local,data,key,command=media_case
     monkeypatch.setattr(media,'_connect',lambda:local)
-    monkeypatch.setattr(media,'authority',store.authority)
     receipt={'provider_accepted':True,'state':'accepted','message_id':str(uuid.uuid4()),'provider_message_id':'CASE_MEDIA_PROVIDER',
              'delivery_state':'sent','media_type':'document','operation_id':str(uuid.uuid4()),'delivered':False,'retry_safe':False}
     calls=[]

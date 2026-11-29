@@ -45,12 +45,12 @@ const response=(result,status=200)=>({status,ok:status===200,json:async()=>statu
   const developer=d.querySelector('#supportPanel-developer');
   const input=d.querySelector('#supportDeveloperText');
   input.value='Draft stays here';
-  tab('history');tab('activity');tab('developer');tab('history');tab('developer');
+  tab('history');tab('details');tab('developer');tab('history');tab('developer');
   await wait();
   assert.equal(counts.card,1);assert.equal(counts.developer,1,'only the first developer visit reads');
   assert.equal(input,d.querySelector('#supportDeveloperText'));assert.equal(input.value,'Draft stays here');
   assert.equal(developer,d.querySelector('#supportPanel-developer'));
-  offset+=31000;tab('activity');tab('developer');await wait();assert.equal(counts.developer,2,'stale developer viewport revalidates in place');
+  offset+=31000;tab('history');tab('developer');await wait();assert.equal(counts.developer,2,'stale developer viewport revalidates in place');
   assert.equal(input,d.querySelector('#supportDeveloperText'));assert.equal(input.value,'Draft stays here');
   hold={};d.querySelector('#supportRefresh').click();await wait();
   assert.equal(row,d.querySelector('[data-support-id]'),'explicit slow refresh preserves the queue');

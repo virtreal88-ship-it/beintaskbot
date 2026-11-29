@@ -68,8 +68,10 @@ class VoiceHistoryPostgres(unittest.TestCase):
                          (TENANT,20,REQUEST,7,'unknown',json.dumps({'voice_protocol':True,'channel_id':CHANNEL,'conversation_id':JID})))
             conn.commit()
         self.mark = Mock()
+        authority=Mock(return_value=({'tenant_id':TENANT,'telegram_id':20,'display_name':'Employee'},
+            ITEM['connection'],{'route':{'channel_id':CHANNEL,'conversation_id':JID,'api_key':'synthetic'}}))
         self.patches = [patch('tenant_customer_voice_service._connect',self.factory),
-            patch('tenant_customer_voice_service.authority',return_value=({'tenant_id':TENANT,'telegram_id':20,'display_name':'Employee'},ITEM['connection'],{'route':{'channel_id':CHANNEL,'conversation_id':JID,'api_key':'synthetic'}})),
+            patch('tenant_chat_send_store.authority',authority),patch('tenant_customer_voice_service.authority',authority),
             patch('tenant_ai_agents_schema.ensure_schema'),patch('tenant_chat_send_schema.ensure_schema'),
             patch('tenant_connect_transport._schema'),patch('tenant_ai_dialog_scope.lock_dialog'),
             patch('tenant_ai_agent_connect.mark_operator_reply',self.mark)]

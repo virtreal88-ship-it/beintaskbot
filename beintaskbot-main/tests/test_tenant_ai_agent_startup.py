@@ -53,6 +53,7 @@ class TenantAiAgentStartupTests(unittest.TestCase):
             return run
         modules={'tenant_platform_core':SimpleNamespace(_connect=Connection,_fernet=lambda:None),
           'tenant_ai_agents_schema':SimpleNamespace(ensure_schema=migrate('core')),
+          'tenant_support_customer_identity':SimpleNamespace(backfill=lambda _cur:events.append('case_customers')),
           'tenant_connect_health':SimpleNamespace(prepare_database=migrate('connect_health')),
           'tenant_dialog_duplicate_actions':SimpleNamespace(prepare_schema=lambda _conn:events.append('dialogue_duplicates')),
           'tenant_dialog_consultations':SimpleNamespace(schema=migrate('unified'),require_schema=lambda _conn:events.append('verified'))}
@@ -67,7 +68,8 @@ class TenantAiAgentStartupTests(unittest.TestCase):
         with patch.dict('sys.modules',self._bootstrap_modules(events)):prepare_database()
         self.assertLess(events.index('lock'),events.index('core'))
         self.assertLess(events.index('unified'),events.index('chat'))
-        self.assertLess(events.index('apply'),events.index('verified'))
+        self.assertLess(events.index('apply'),events.index('case_customers'))
+        self.assertLess(events.index('case_customers'),events.index('verified'))
         self.assertLess(events.index('verified'),events.index('dialogue_duplicates'))
         self.assertLess(events.index('dialogue_duplicates'),events.index('close'))
         self.assertGreater(events.count('commit'),3)

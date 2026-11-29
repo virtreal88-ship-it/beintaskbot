@@ -643,6 +643,16 @@ def _lock_dispatch_routes(cur,tenant,routes):
         lock_dialog(cur,tenant,'connect',channel,conversation)
 
 
+def require_case_group_paused(cur,tenant,channel,conversation):
+    from tenant_ai_group_coordination import read as group_state
+    state=group_state(cur,tenant,conversation)
+    cur.execute('''SELECT 1 FROM saas_ai_agent_jobs WHERE tenant_id=%s::uuid AND provider='connect'
+      AND channel_id=%s AND conversation_id=%s AND state IN ('queued','processing') LIMIT 1''',
+      (tenant,channel,conversation))
+    if state.get('state') not in {'human','paused'} or cur.fetchone():
+        raise TenantLinearError('Группа должна быть остановлена без активных AI-заданий.',409)
+
+
 def _question_dispatch_projection(cur,tenant,key,request,*,locked=False):
     # This minimal row read must not resolve a route or acquire a group lock.
     cur.execute("""SELECT CASE WHEN d.is_chat_followup THEN NULL ELSE c.evidence->'question_draft' END AS question_draft,c.case_id::text AS case_id,
@@ -702,7 +712,11 @@ def dispatch(profile,key,request,*,auto_dispatch_id=None):
                   AND state IN ('sending','pending','unknown') LIMIT 1""",
                   (tenant,item['case_id'],delivery['channel_id'],delivery['conversation_id'],request))
                 if cur.fetchone():raise TenantLinearError('Дождитесь проверки предыдущей отправки.',409)
-            developer_target(cur,tenant,policy,str(delivery['channel_id']),delivery['conversation_id'])
+            if (item.get('evidence') or {}).get('case_manual_v1') is True:
+                from tenant_support_case_developer import delivery_target
+                delivery_target(cur,tenant,policy,str(delivery['channel_id']),delivery['conversation_id'])
+            else:
+                developer_target(cur,tenant,policy,str(delivery['channel_id']),delivery['conversation_id'])
             cur.execute("UPDATE saas_consultation_group_deliveries SET state='sending',updated_at=now() WHERE tenant_id=%s::uuid AND request_id=%s::uuid",(tenant,request))
         conn.commit()
     attempted=False
@@ -777,29 +791,32 @@ def dispatch(profile,key,request,*,auto_dispatch_id=None):
                         or str(source_guard.get('source_assignment_id') or '')!=str(gate.get('current_source_assignment') or '')):
                         raise TenantLinearError('Состояние диалога изменилось после постановки в очередь.',409)
                 if (item.get('evidence') or {}).get('case_manual_v1') is True:
-                    from tenant_support_case_developer import assert_chat_send
+                    from tenant_support_case_developer import assert_chat_send, require_whatsapp
                     chat_id=item['evidence'].get('case_chat_id')
                     if chat_id:
-                        assert_chat_send(cur,tenant,str(item['case_id']),chat_id,str(delivery['channel_id']),delivery['conversation_id'])
+                        assert_chat_send(cur,tenant,str(item['case_id']),chat_id,str(delivery['channel_id']),
+                                         delivery['conversation_id'],initial=item['evidence'].get('case_chat_initial_v2') is True)
+                    require_whatsapp(cur,tenant,str(delivery['channel_id']))
                     from tenant_dialog_access import require_source
                     _,_,update_policy=access(cur,profile,'dialogs','update')
                     require_source(cur,tenant,update_policy,'connect',str(item['channel_id']),'update')
                     require_source(cur,tenant,update_policy,'connect',str(delivery['channel_id']),'update')
-                target=developer_target(cur,tenant,policy,str(delivery['channel_id']),delivery['conversation_id'])
+                if (item.get('evidence') or {}).get('case_manual_v1') is True:
+                    from tenant_support_case_developer import delivery_target
+                    target=delivery_target(cur,tenant,policy,str(delivery['channel_id']),delivery['conversation_id'])
+                else:
+                    target=developer_target(cur,tenant,policy,str(delivery['channel_id']),delivery['conversation_id'])
                 cur.execute('''SELECT 1 FROM saas_public_case_shares WHERE tenant_id=%s::uuid AND consultation_id=%s::uuid
                   AND revoked_at IS NULL AND expires_at>now() FOR SHARE''',(tenant,key))
                 if not cur.fetchone() and not followup:raise TenantLinearError('Ссылка недоступна.',409)
                 if item.get('case_id') and delivery['conversation_id'].endswith('@g.us'):
-                    from tenant_ai_group_coordination import read as group_state
-                    state=group_state(cur,tenant,delivery['conversation_id'])
-                    cur.execute('''SELECT 1 FROM saas_ai_agent_jobs WHERE tenant_id=%s::uuid AND provider='connect'
-                      AND channel_id=%s AND conversation_id=%s AND state IN ('queued','processing') LIMIT 1''',
-                      (tenant,str(delivery['channel_id']),delivery['conversation_id']))
-                    if state.get('state') not in {'human','paused'} or cur.fetchone():
-                        raise TenantLinearError('Группа должна быть остановлена без активных AI-заданий.',409)
+                    require_case_group_paused(cur,tenant,str(delivery['channel_id']),delivery['conversation_id'])
                 current=connect_route(cur,tenant,int(target['lead_id']))
                 if not current or current['channel_id']!=str(delivery['channel_id']) or current['conversation_id']!=delivery['conversation_id']:
                     raise TenantLinearError('Получатель изменился.',409)
+                if current.get('native') and (item.get('evidence') or {}).get('case_manual_v1') is True:
+                    current={**current,'_native_cursor':cur,'native_actor_id':actor,
+                             'verify_group_membership':delivery['conversation_id'].endswith('@g.us')}
                 if not followup and (item.get('evidence') or {}).get('question_draft'):
                     from tenant_developer_question_draft import lock_for_dispatch
                     lock_for_dispatch(cur,profile,item['evidence']['question_draft'])
@@ -818,6 +835,9 @@ def dispatch(profile,key,request,*,auto_dispatch_id=None):
                   WHERE tenant_id=%s::uuid AND request_id=%s::uuid AND state='sending' RETURNING consultation_id""",
                   (receipt['message_id'],receipt['external_message_id'],tenant,request))
                 if not cur.fetchone():raise TenantLinearError('Квитанция требует проверки.',409)
+                if (item.get('evidence') or {}).get('case_chat_initial_v2') is True:
+                    from tenant_support_case_developer import open_on_receipt
+                    open_on_receipt(cur,tenant,str(item['case_id']),request,str(delivery['channel_id']),delivery['conversation_id'],actor)
                 # Native Reply reads the provider ID from this CRM row, not
                 # the delivery ledger. Preserve the confirmed synchronous receipt
                 # without waiting for an optional signed outbound webhook echo.
@@ -875,7 +895,7 @@ def _reply_notice(cur,tenant,consultation_id,reply_id,text):
 
 
 def _store_reply(cur,tenant,consultation_id,channel,conversation,message_id,text,author='',at=None,*,source_kind='provider',source_actor=None,message_type='text',source_external_id='',explicit_resolution=False,request_draft=False,quoted_message_id='',fresh_followup=False,case_chat=False):
-    cur.execute('''SELECT c.case_id,a.mode AS case_agent_mode FROM saas_internal_consultations c
+    cur.execute('''SELECT c.case_id,c.evidence->>'case_chat_id' AS case_chat_id,a.mode AS case_agent_mode FROM saas_internal_consultations c
       LEFT JOIN saas_support_tickets t ON t.tenant_id=c.tenant_id AND t.id=c.case_id
       LEFT JOIN saas_ai_conversation_state cs ON cs.tenant_id=t.tenant_id AND cs.provider='connect'
         AND cs.channel_id=t.channel_id::text AND cs.conversation_id=t.conversation_id
@@ -883,6 +903,12 @@ def _store_reply(cur,tenant,consultation_id,channel,conversation,message_id,text
       WHERE c.tenant_id=%s::uuid AND c.id=%s::uuid FOR UPDATE OF c''',(tenant,consultation_id))
     consult=cur.fetchone()
     if not consult:return None
+    if case_chat:
+        cur.execute('''SELECT 1 FROM saas_support_developer_chats
+          WHERE tenant_id=%s::uuid AND ticket_id=%s::uuid AND id=%s::uuid
+            AND channel_id=%s::uuid AND conversation_id=%s AND closed_at IS NULL FOR SHARE''',
+          (tenant,consult['case_id'],consult['case_chat_id'],channel,conversation))
+        if not cur.fetchone():return None
     if source_external_id:message_id=message_identity(source_external_id,{'id':message_id})
     aliases={message_id}
     if source_external_id:aliases.add(str(source_external_id))
@@ -1706,12 +1732,24 @@ def observe_outbound_receipt(cur,tenant,channel,conversation,data):
     else:token=None
     cur.execute("SELECT to_regclass('saas_dialog_consultation_replies') AS ready")
     if not (cur.fetchone() or {}).get('ready'):return False
-    cur.execute('''SELECT d.* FROM saas_consultation_group_deliveries d JOIN saas_internal_consultations c
+    matching='''FROM saas_consultation_group_deliveries d JOIN saas_internal_consultations c
       ON c.tenant_id=d.tenant_id AND c.id=d.consultation_id
       WHERE d.tenant_id=%s::uuid AND d.channel_id=%s::uuid AND d.conversation_id=%s
         AND d.state IN ('sending','pending','unknown','sent')
-        AND (d.connect_message_id=%s OR (%s::text IS NOT NULL AND d.request_id::text=%s)) FOR UPDATE OF d''',
-      (tenant,channel,conversation,message,token,token))
+        AND (d.connect_message_id=%s OR (%s::text IS NOT NULL AND d.request_id::text=%s))'''
+    args=(tenant,channel,conversation,message,token,token)
+    # For a first send the ticket must be locked before its delivery. This
+    # serializes opening with closing, retries and first sends on another route.
+    cur.execute("SELECT d.case_id::text "+matching+
+                " AND c.evidence->>'case_chat_initial_v2'='true' AND c.evidence->>'case_chat_id'=d.request_id::text"
+                " AND d.state<>'sent' LIMIT 2",args)
+    starting=cur.fetchall()
+    if len(starting)>1:return False
+    if starting:
+        from tenant_support_case_developer import _lock_ticket
+        _lock_ticket(cur,tenant,starting[0]['case_id'])
+    cur.execute("SELECT d.*,c.evidence->>'case_chat_initial_v2' AS initial,c.evidence->>'case_chat_id' AS chat_id "+
+                matching+" FOR UPDATE OF d",args)
     rows=cur.fetchall()
     if len(rows)!=1:return False
     row=rows[0]
@@ -1721,6 +1759,9 @@ def observe_outbound_receipt(cur,tenant,channel,conversation,data):
     if row.get('provider_message_id') and row['provider_message_id']!=external:return False
     cur.execute('''UPDATE saas_consultation_group_deliveries SET state='sent',connect_message_id=%s,provider_message_id=%s,updated_at=now()
       WHERE tenant_id=%s::uuid AND request_id=%s::uuid''',(message,external,tenant,row['request_id']))
+    if starting and row['initial']=='true' and row['chat_id']==str(row['request_id']) and row['state']!='sent':
+        from tenant_support_case_developer import open_on_receipt
+        open_on_receipt(cur,tenant,str(row['case_id']),str(row['request_id']),channel,conversation,row['created_by'])
     return True
 
 

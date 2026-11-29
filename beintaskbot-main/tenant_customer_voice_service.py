@@ -150,12 +150,8 @@ def own_receipt(session, lead_id, request_id):
             # Case/source locks precede target-dialog locks, matching dispatch.
             cur.execute('SELECT route FROM saas_chat_send_receipts WHERE tenant_id=%s::uuid AND actor_id=%s AND request_id=%s::uuid AND lead_id=%s',(session['tenant_id'],session['telegram_id'],request_id,lead_id))
             prior=(cur.fetchone() or {}).get('route') or {}
-            if prior.get('consultation_id'):
-                from tenant_consultation_chat_media import authorize as case_authorize
-                case_authorize(cur,session,{'consultation_id':prior['consultation_id'],'lead_id':lead_id},sending=False)
-            from tenant_dialog_lifecycle import enabled as lifecycle_enabled
-            options={'lifecycle_status':request_id} if lifecycle_enabled(cur, session['tenant_id']) else {}
-            profile, connection, integration = authority(cur, session, lead_id,**options)
+            from tenant_consultation_chat_media import receipt_authority
+            (profile,connection,integration),_,_=receipt_authority(cur,session,lead_id,request_id,prior)
             cur.execute('''SELECT state,message_id,route FROM saas_chat_send_receipts WHERE tenant_id=%s::uuid
               AND actor_id=%s AND lead_id=%s AND request_id=%s::uuid''',
                         (profile['tenant_id'], profile['telegram_id'], lead_id, request_id))
@@ -180,10 +176,11 @@ def own_receipt(session, lead_id, request_id):
                     'connection': connection,
                     'credentials': {**integration['route'],'author_id':int(profile['telegram_id']),'crm_conversation_id':lead_id},
                     'receipt_state': row['state'],
+                    'metadata':route,
                     'manual_confirmation': ({'outcome':manual['outcome'],'recorded_at':manual['recorded_at'].isoformat()} if manual else None)}
 
 
-def can_send(session, lead_id):
+def can_send(session, lead_id, consultation_id=None):
     try:
         lead_id = int(lead_id)
         if not 0 < lead_id < 2**63:
@@ -192,7 +189,8 @@ def can_send(session, lead_id):
         raise TenantLinearError('Sorğu düzgün deyil.', 400) from None
     with _connect() as conn:
         with conn.cursor() as cur:
-            _, connection, integration = authority(cur, session, lead_id)
+            from tenant_consultation_chat_media import authority_for_case
+            _,connection,integration=authority_for_case(cur,session,lead_id,consultation_id)
             return _voice_supported(connection, integration)
 
 
@@ -210,9 +208,9 @@ def record_acceptance(session, item, receipt):
         ensure_ai_schema(conn); ensure_schema(conn); ensure_connect_schema(conn)
         conn.commit()
         with conn.cursor() as cur:
-            from tenant_dialog_lifecycle import enabled as lifecycle_enabled
-            receipt_options={'lifecycle_status':request_id} if lifecycle_enabled(cur, session['tenant_id']) else {}
-            profile, connection, integration = authority(cur, session, item['lead_id'],**receipt_options)
+            from tenant_consultation_chat_media import receipt_authority
+            binding=item.get('metadata') or item.get('command') or {}
+            (profile,connection,integration),episode_bound,separate=receipt_authority(cur,session,item['lead_id'],request_id,binding)
             if connection != item['connection'] or connection[0] != 'connect':
                 raise TenantLinearError('Dialoqa giriş dəyişib.', 409)
             lock_dialog(cur, tenant, 'connect', connection[1], connection[2])
@@ -220,7 +218,7 @@ def record_acceptance(session, item, receipt):
             if native:
                 from tenant_whatsapp_native_status import lock as status_lock
                 status_lock(cur,tenant,connection[1],receipt['provider_message_id'])
-            if lifecycle_enabled(cur, session['tenant_id']):
+            if episode_bound:
                 from tenant_dialog_lifecycle import record_reconciled_dispatch
                 record_reconciled_dispatch(cur,tenant,actor,item['lead_id'],request_id,connection[1],connection[2],receipt)
             cur.execute('''SELECT state,route,message_id FROM saas_chat_send_receipts WHERE tenant_id=%s::uuid AND actor_id=%s
@@ -292,12 +290,12 @@ def record_acceptance(session, item, receipt):
             if native:
                 from tenant_whatsapp_native_status import reconcile
                 reconcile(cur,tenant,connection[1],receipt['provider_message_id'])
-            if lifecycle_enabled(cur, session['tenant_id']):
+            if episode_bound:
                 from tenant_dialog_lifecycle import record_message
                 cur.execute('SELECT id FROM saas_crm_messages WHERE tenant_id=%s::uuid AND external_id=%s AND channel=%s AND kommo_lead_id=%s',(tenant,external,'connect:'+connection[1],item['lead_id']))
                 membership_row=cur.fetchone()
                 if membership_row:record_message(cur,tenant,connection[1],connection[2],str(membership_row['id']))
-            if not already:
+            if not already and not separate:
                 mark_operator_reply(tenant, item['lead_id'], connection[1], connection[2], connection=conn, actor=actor)
             if saved['state'] != 'accepted':
                 cur.execute('''INSERT INTO saas_tenant_audit_events(id,tenant_id,actor_telegram_id,action,entity_type,entity_id,payload)

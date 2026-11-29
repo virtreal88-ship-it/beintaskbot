@@ -40,6 +40,7 @@
       #supportInbox .support-row:hover{background:color-mix(in srgb,var(--brand) 3%,var(--card))}
       #supportInbox .support-row>div{min-width:0}
       #supportInbox .support-case-link{display:block;max-width:100%;padding:0;border:0;background:none;color:var(--ink);font:inherit;font-weight:650;text-align:left;white-space:normal;overflow-wrap:anywhere}
+      #supportInbox .support-customer-phone{display:block;color:var(--muted);margin-top:2px}
       #supportInbox .support-case-link:hover{color:var(--brand)}
       #supportInbox .support-case-link:focus-visible{outline:2px solid var(--brand);outline-offset:4px;border-radius:3px}
       #supportInbox .support-excerpt{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;margin:5px 0;color:var(--muted);font-size:13px;line-height:1.45}
@@ -68,7 +69,8 @@
       #supportDetail .support-header-menu{position:relative}
       #supportDetail .support-header-menu summary{display:grid;place-items:center;cursor:pointer;list-style:none;box-sizing:border-box}
       #supportDetail .support-header-menu summary::-webkit-details-marker{display:none}
-      #supportDetail .support-header-menu button{position:absolute;z-index:3;inset-inline-end:0;top:100%;white-space:nowrap;background:var(--card);color:var(--danger)}
+      #supportDetail .support-header-menu-items{position:absolute;z-index:3;inset-inline-end:0;top:100%;display:grid;gap:4px;padding:6px;white-space:nowrap;background:var(--card);border:1px solid var(--line);border-radius:8px}
+      #supportDetail #supportDelete{color:var(--danger)}
       #supportCaseBody{display:flex;flex:1 1 auto;flex-direction:column;min-width:0;min-height:0;width:100%}
       #supportDetail .support-case-navigation{display:flex;gap:6px;align-items:center;border-bottom:1px solid var(--line);padding-inline:8px}
       #supportDetail .support-case-tabs{flex:1;min-width:0;border-bottom:0}
@@ -85,12 +87,14 @@
       @media(max-width:600px){
         #supportDetail .support-card-header>.support-heading{grid-template-columns:minmax(0,1fr)}
         #supportDetail .support-case-navigation{flex-wrap:wrap}
-        #supportDetail .support-case-tabs{display:flex;flex-wrap:wrap}
+        #supportDetail .support-case-navigation>.support-case-tabs{flex:1 0 100%;display:flex;flex-wrap:wrap;padding-inline:0}
+        #supportDetail .support-case-navigation-actions{padding-block-end:4px}
       }
       #supportDetail .support-edit label{font-size:13px;color:var(--muted)}
       #supportDetail .support-edit textarea{color:var(--ink);font:inherit;font-size:14px;line-height:1.5;resize:vertical}
       #supportDetail .support-modal-card{width:100%;height:100dvh;max-height:100dvh;box-sizing:border-box;padding:0;border-radius:0;box-shadow:none;display:flex;flex-direction:column;overflow:hidden}
       #supportDetail .support-card-header{position:relative;top:0;z-index:4;flex:none;padding:max(12px,env(safe-area-inset-top)) 18px 10px;background:var(--card);border-bottom:1px solid var(--line)}
+      #supportDetail .support-card-header:has(#supportHeaderMenu[open]){z-index:8}
       #supportDetail .support-case-tabs{display:flex;position:static;flex:none;min-width:0;gap:4px;padding:0 18px;border-bottom:1px solid var(--line)}
       #supportDetail .support-case-tabs button{min-height:42px;padding:4px 12px;border:0;border-radius:0;font:inherit}
       #supportDetail .support-case-tabs [aria-selected=true]{background:transparent;color:var(--brand);box-shadow:inset 0 -2px var(--brand);font-weight:600}
@@ -116,7 +120,7 @@
       #supportDetail #supportHistory [data-user-content]{overflow-wrap:anywhere}
       #supportDetail .support-case-data{padding:16px;overflow:auto;overscroll-behavior:contain}
       #supportDetail .support-case-data h3{margin:0 0 10px;font-size:16px}
-      #supportDetail #supportCaseStatus{margin:0 0 18px;font-weight:650}
+      #supportDetail #supportCaseStatus{grid-row:1;grid-column:2;min-width:0;max-width:100%;width:auto;margin:0;padding:2px 4px;font-size:12px;font-weight:600}
       #supportDetail #supportCaseStatus[data-status=waiting]{color:var(--app-warning-ink,color-mix(in srgb,#b68021 65%,var(--ink)))}
       #supportDetail #supportCaseStatus[data-status=in_progress]{color:var(--brand)}
       #supportDetail #supportCaseStatus[data-status=resolved]{color:var(--app-success-ink,color-mix(in srgb,#248455 65%,var(--ink)))}
@@ -130,14 +134,25 @@
       #supportDetail #supportCaseEdit>summary{padding:8px 0;color:var(--brand);cursor:pointer}
       #supportDetail #supportCaseEdit .support-edit{margin-top:8px}
       #supportDetail .support-case-main,#supportDetail .support-case-main>[data-support-panel]{display:flex;flex-direction:column;flex:1;min-width:0;min-height:0;overflow:hidden;padding:0}
-      #supportDetail #supportPanel-developer,#supportDetail #supportPanel-activity{overflow:auto;padding:12px 16px}
-      #supportHistoryHeader:empty{display:none}
-      #supportHistoryHeader .operator-dialog-head-main{width:100%}
-      #supportHistoryHeader .operator-dialog-title{max-width:100%;font-weight:600}
-      #supportHistoryHeader .operator-dialog-title-text{display:block}
-      #supportHistoryHeader .operator-header-avatar{flex:none}
-      #supportHistoryHeader:has(details[open]){position:relative;z-index:2}
-      #supportHistoryHeader .operator-action-menu{position:absolute;top:calc(100% + 4px);right:0}
+      #supportDetail #supportPanel-developer{padding:12px 16px;gap:8px;overflow:auto}
+      #supportDeveloperHistory{flex:1;min-height:0;overflow:auto;overscroll-behavior:contain;background:var(--app-raised,var(--paper));border-radius:10px;padding:8px}
+      #supportDeveloperPastHistory details{border-bottom:1px solid var(--line);padding:8px}
+      #supportDeveloperPastHistory summary{cursor:pointer}
+      #supportDeveloperRoute{display:grid;gap:8px;grid-template-columns:repeat(auto-fit,minmax(min(180px,100%),1fr))}
+      #supportDeveloperComposer{flex:none;max-height:55%;overflow:auto}
+      #supportDeveloperComposer[hidden],#supportDeveloperRoute[hidden]{display:none}
+      .support-chat-marker{font-size:12px;text-align:center;color:var(--muted)}
+      #supportDeveloperStatus,#supportDeveloperQuoteHint{margin:0}
+      #supportCaseClient{margin-bottom:16px}
+      #supportCaseClient .operator-dialog-head-identity{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:4px 6px;width:100%}
+      #supportCaseClient .operator-header-meta{grid-column:1/-1}
+      #supportCaseClient .operator-dialog-title{min-width:0}
+      #supportCaseClient .operator-dialog-title-text{display:block;white-space:normal;overflow-wrap:anywhere}
+      #supportCaseActivity{margin-top:16px;padding:14px;border:1px solid var(--line);border-radius:10px;background:var(--card)}
+      #supportDescriptionReview{color:var(--ink);background:var(--card);border:1px solid var(--line);border-radius:12px;width:min(520px,calc(100% - 40px))}
+      #supportDescriptionReview::backdrop{background:#0008}
+      #supportDescriptionReview textarea{display:block;width:100%;box-sizing:border-box}
+      #supportDescriptionReview .support-review-actions{display:flex;justify-content:flex-end;gap:8px}
       #supportDetail .support-case-scroll{flex:1;min-height:0;padding:10px 16px;overflow:auto;overscroll-behavior:contain;background:var(--app-raised,var(--paper))}
       #supportDetail .support-case-scroll .support-visually-hidden{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
       #supportDetail .support-case-compose{flex:none;padding:8px 12px max(8px,env(safe-area-inset-bottom));border-top:1px solid var(--line)}
@@ -233,9 +248,9 @@
     document.dispatchEvent(new CustomEvent('tenant-chat-attachments-ready'));
   }
   const tabText=key=>({
-    ru:{history:'Обращения',details:'Данные',activity:'Лента',developer:'Разработчик',dialog:'Диалог',company:'Компания',tabs:'Обращение',noAcceptedHistory:'Не удалось подтвердить время принятия. История обращения недоступна.',noDialog:'Связанный диалог недоступен.'},
-    az:{history:'Müraciətlər',details:'Məlumat',activity:'Lent',developer:'Tərtibatçı',dialog:'Dialoq',company:'Şirkət',tabs:'Müraciət',noAcceptedHistory:'Qəbul vaxtı təsdiqlənməyib. Müraciətin yazışması əlçatan deyil.',noDialog:'Əlaqəli dialoq əlçatan deyil.'},
-    en:{history:'Tickets',details:'Data',activity:'Activity',developer:'Developer',dialog:'Dialogue',company:'Company',tabs:'Case',noAcceptedHistory:'The acceptance time could not be verified. The case history is unavailable.',noDialog:'The linked conversation is unavailable.'}
+    ru:{history:'Обращение',details:'Данные',activity:'Лента',developer:'Разработчик',dialog:'Диалог',company:'Компания',tabs:'Обращение',noAcceptedHistory:'Не удалось подтвердить время принятия. История обращения недоступна.',noDialog:'Связанный диалог недоступен.'},
+    az:{history:'Müraciət',details:'Məlumat',activity:'Lent',developer:'Tərtibatçı',dialog:'Dialoq',company:'Şirkət',tabs:'Müraciət',noAcceptedHistory:'Qəbul vaxtı təsdiqlənməyib. Müraciətin yazışması əlçatan deyil.',noDialog:'Əlaqəli dialoq əlçatan deyil.'},
+    en:{history:'Case',details:'Data',activity:'Activity',developer:'Developer',dialog:'Dialogue',company:'Company',tabs:'Case',noAcceptedHistory:'The acceptance time could not be verified. The case history is unavailable.',noDialog:'The linked conversation is unavailable.'}
   }[i18n.language]||{})[key]||key;
   const cardText=key=>({
     ru:{creator:'Создал',createdAt:'Дата создания',original:'Исходное описание',problem:'Краткое описание проблемы',unknown:'Не указано',missingDescription:'Введите описание обращения.',publicLink:'Публичная ссылка для разработчика',copy:'Копировать ссылку',copied:'Ссылка скопирована.',createLink:'Создать ссылку',noLink:'Активной ссылки нет.',expired:'Срок ссылки истёк.',linkConfirm:'Создать на 7 дней публичную ссылку с данными обращения и перепиской от принятия диалога до создания обращения? По ссылке будут видны имя клиента и подтверждённый номер.',noCompany:'Компания недоступна или не привязана.',resize:'Изменить ширину панели компании',write:'Сообщение разработчику',choose:'Выберите разработчика',notSent:'Не отправлено',sent:'Отправлено',waiting:'Отправка проверяется',noTargets:'Нет доступных чатов разработчиков.',check:'Проверить отправку',noOutgoing:'Отправленных сообщений пока нет.',closed:'Обращение завершено.',readOnly:'Отправка недоступна.',priority:'Приоритет',urgent:'Срочный',high:'Высокий',normal:'Обычный',low:'Низкий'},
@@ -248,15 +263,16 @@
     en:{button:'Delete',confirm:'Delete this request? WhatsApp history will be kept and request links will stop working.',done:'Request deleted.'}
   }[i18n.language]||{})[key]||'';
   const formatCopy=key=>({
-    ru:{button:'Обработать с ИИ',working:'ИИ обрабатывает описание…',review:'Проверьте результат и нажмите «Сохранить».',changed:'Текст изменился во время обработки. Запустите ИИ ещё раз.'},
+    ru:{button:'Обработка ИИ',working:'ИИ обрабатывает описание…',review:'Проверьте результат и нажмите «Сохранить».',changed:'Текст изменился во время обработки. Запустите ИИ ещё раз.'},
     az:{button:'AI ilə hazırla',working:'AI təsviri hazırlayır…',review:'Nəticəni yoxlayın və «Yadda saxla» düyməsini basın.',changed:'Emal zamanı mətn dəyişdi. AI-ni yenidən başladın.'},
     en:{button:'Format with AI',working:'AI is formatting the description…',review:'Review the result and select Save.',changed:'The text changed during formatting. Run AI again.'}
   }[i18n.language]||{})[key]||'';
-  const casePanes=['activity','history','developer','details','company'];
+  const casePanes=['history','developer','details','company'];
+  const editDescriptionText=()=>({ru:'Редактировать описание',az:'Təsviri redaktə et',en:'Edit description'}[i18n.language]||'Edit description');
   const chatCopy=key=>({
-    ru:{start:'Начать диалог',end:'Завершить диалог',openFirst:'Сначала завершите диалог с разработчиком',closed:'Начните диалог с разработчиком.',received:'Получено',latest:'К последним',previous:'Завершённый разговор',legacy:'Предыдущие сообщения',quote:'Здесь появятся ответы разработчика с цитатой сообщения из этого обращения.',empty:'Переписка ещё не началась.'},
-    az:{start:'Dialoqa başla',end:'Dialoqu tamamla',openFirst:'Əvvəlcə tərtibatçı ilə dialoqu tamamlayın',closed:'Tərtibatçı ilə dialoqa başlayın.',received:'Alındı',latest:'Son mesajlar',previous:'Tamamlanmış dialoq',legacy:'Əvvəlki mesajlar',quote:'Bu müraciətdən göndərilən mesaja sitatla cavablar burada görünəcək.',empty:'Yazışma hələ başlamayıb.'},
-    en:{start:'Start dialogue',end:'End dialogue',openFirst:'End the conversation with the developer first',closed:'Start a conversation with the developer.',received:'Received',latest:'Latest messages',previous:'Ended conversation',legacy:'Previous messages',quote:'Developer replies that quote a message from this case will appear here.',empty:'No messages yet.'}
+    ru:{started:'Диалог начат',ended:'Диалог завершён',source:'Источник WhatsApp',message:'Сообщение',start:'Начать диалог',end:'Завершить диалог',openFirst:'Сначала завершите диалог с разработчиком',closed:'Начните диалог с разработчиком.',received:'Получено',latest:'К последним',previous:'Завершённый разговор',legacy:'Предыдущие сообщения',quote:'Здесь появятся ответы разработчика с цитатой сообщения из этого обращения.',empty:'Переписка ещё не началась.'},
+    az:{started:'Dialoq başlayıb',ended:'Dialoq tamamlanıb',source:'WhatsApp mənbəyi',message:'Mesaj',start:'Dialoqa başla',end:'Dialoqu tamamla',openFirst:'Əvvəlcə tərtibatçı ilə dialoqu tamamlayın',closed:'Tərtibatçı ilə dialoqa başlayın.',received:'Alındı',latest:'Son mesajlar',previous:'Tamamlanmış dialoq',legacy:'Əvvəlki mesajlar',quote:'Bu müraciətdən göndərilən mesaja sitatla cavablar burada görünəcək.',empty:'Yazışma hələ başlamayıb.'},
+    en:{started:'Conversation started',ended:'Conversation ended',source:'WhatsApp source',message:'Message',start:'Start dialogue',end:'End dialogue',openFirst:'End the conversation with the developer first',closed:'Start a conversation with the developer.',received:'Received',latest:'Latest messages',previous:'Ended conversation',legacy:'Previous messages',quote:'Developer replies that quote a message from this case will appear here.',empty:'No messages yet.'}
   }[i18n.language]||{})[key]||key;
   const chatError=error=>error.message==='support_developer_chat_open'?chatCopy('openFirst'):
     error.message==='support_developer_chat_closed'?chatCopy('closed'):error.message;
@@ -284,8 +300,7 @@
     const route=caseRoute(state.ticket),current=()=>activeTicket(state)&&host.isConnected;
     const crmApi=(path,method,data)=>apiAt(endpoint.replace(/support-tickets$/,''),path,method,data);
     let crmMount=null;
-    const nameHost=$('supportHistoryHeader')?.querySelector('[data-header-company]');
-    window.tenantDialogueCompany.mount({host,nameHost,route,member,embedded:true,bindingEnabled,crmEnabled,isCurrent:current,
+    window.tenantDialogueCompany.mount({host,route,member,embedded:true,bindingEnabled,crmEnabled,isCurrent:current,
       onCrmOpen:crmHost=>{
         if(!crmEnabled||!current()||!crmHost?.isConnected)return;
         crmMount??=window.tenantDialogCrm.mount({host:crmHost,route,member,api:crmApi,
@@ -353,16 +368,16 @@
   function syncCasePanels(){
     if(!detailData||!modalOpen)return;
     const desktop=desktopCase();
-    if(desktop&&['details','company'].includes(detailData.activeTab))detailData.activeTab='activity';
+    if(desktop&&['details','company'].includes(detailData.activeTab))detailData.activeTab='history';
     const active=detailData.activeTab;
     const host=$('supportDetailContent'),tabs=host.querySelector('.support-case-tabs');
     if(!tabs)return;
     const navigation=tabs.parentElement,tabHost=desktop?host.querySelector('.support-case-main'):$('supportCaseBody');
     if(navigation.parentNode!==tabHost){if(desktop)tabHost.prepend(navigation);else host.querySelector('.support-card-header').after(navigation);}
     host.querySelector('.support-case-main').hidden=['details','company'].includes(active);
-    $('supportOpenDialogue').hidden=!canOpenCaseDialog(detailData.ticket)||(active==='history'&&!!$('supportHistoryOpenDialogue'));
+    $('supportOpenDialogue').hidden=active!=='history'||!canOpenCaseDialog(detailData.ticket);
     const format=$('supportFormatDescription');
-    if(format)format.hidden=active!=='activity';
+    if(format)format.hidden=active!=='history';
     for(const name of casePanes){
       const panel=$('supportPanel-'+name),tab=$('supportTab-'+name),dataRegion=desktop&&['details','company'].includes(name);
       panel.hidden=!dataRegion&&name!==active;
@@ -375,6 +390,7 @@
     if(active==='history')document.dispatchEvent(new CustomEvent('tenant-chat-attachments-ready'));
   }
   function selectCaseTab(name,{focus=false,persist=true,clearReply=false}={}){
+    if(name==='activity')name='history';
     if(!detailData||!casePanes.includes(name))return;
     const previous=detailData.activeTab;
     if(previous)detailData.tabScroll[previous]=scrollPanel(previous)?.scrollTop||0;
@@ -390,26 +406,14 @@
       else void loadDeveloperPanel(detailData);
     }
   }
-  function renderCaseHistoryHeader(ticket){
-    const host=$('supportHistoryHeader'),operator=window.tenantOperator;
-    if(!operator?.renderHistoryHeader)return;
-    const canOpen=canOpenCaseDialog(ticket);
-    const route={...caseRoute(ticket),channel_name:ticket.channel_name,
-      customer_kind:/@g\.us$/i.test(ticket.conversation_id||'')?'group':'contact'};
-    operator.renderHistoryHeader(host,route,{name:displayName(ticket),phone:verifiedCasePhone(ticket),showAvatar:canOpen});
-    if(!canOpen)return;
-    const menu=document.createElement('details');
-    const label=esc(t('moreActions'));
-    menu.className='operator-more-actions';
-    menu.innerHTML=`<summary class="operator-icon-button" aria-label="${label}" title="${label}">⋯</summary>
-      <div class="operator-action-menu"><button type="button" id="supportHistoryOpenDialogue">${esc(tabText('dialog'))}</button></div>`;
-    host.append(menu);
-    const summary=menu.querySelector('summary');
-    $('supportHistoryOpenDialogue').onclick=()=>{menu.open=false;void showCaseDialog(summary);};
-    menu.onkeydown=event=>{
-      if(event.key!=='Escape'||!menu.open)return;
-      event.preventDefault();event.stopPropagation();menu.open=false;summary.focus();
-    };
+  function renderCaseClient(ticket){
+    const host=$('supportCaseClient'),operator=window.tenantOperator,status=$('supportCaseStatus');
+    const route={...caseRoute(ticket),customer_kind:/@g\.us$/i.test(ticket.conversation_id||'')?'group':'contact'};
+    const name=displayName(ticket),phone=verifiedCasePhone(ticket);
+    if(operator?.renderHistoryHeader)
+      operator.renderHistoryHeader(host,route,{name,phone,showAvatar:canOpenCaseDialog(ticket)});
+    else host.innerHTML='<div class="operator-dialog-head-identity"><strong data-user-content>'+esc(name)+'</strong><span class="operator-header-meta" data-user-content>'+esc(phone)+'</span></div>';
+    host.querySelector('.operator-dialog-head-identity').append(status);
   }
   function installCaseTabs(ticket){
     const host=$('supportCaseBody'),tabs=document.createElement('div');tabs.className='support-case-tabs';tabs.setAttribute('role','tablist');tabs.setAttribute('aria-label',tabText('tabs'));
@@ -424,7 +428,6 @@
     panels.details.className='support-case-data';panels.details.append($('supportCaseData'));
     panels.company.className='support-case-company';
     panels.company.innerHTML=`<h3 id="supportCompanyHeading">${esc(tabText('company'))}</h3><div id="supportCompanyHost"></div>`;
-    panels.activity.className='support-activity';panels.activity.append($('supportCaseActivity'));
     const heading=document.createElement('header');heading.className='support-card-header';host.prepend(heading);heading.append(host.querySelector('.support-heading'));
     const columns=document.createElement('div'),main=document.createElement('div'),divider=document.createElement('div');
     columns.className='support-card-columns';main.className='support-case-main';divider.className='support-company-divider';
@@ -439,11 +442,10 @@
     actions.append(open);
     if(format)actions.append(format);
     navigation.append(tabs,actions);
-    main.append(navigation,panels.activity,panels.history,panels.developer);
-    panels.history.innerHTML=`<header id="supportHistoryHeader" class="operator-conversation-header"></header>
-      <div id="supportHistoryScroll" class="support-case-scroll" data-support-dialog-history data-support-ticket-id="${esc(ticket.id)}" data-lead-id="${esc(ticket.lead_id)}"><p id="supportDialogueNotice" role="status" aria-live="polite"></p></div>`;
-    renderCaseHistoryHeader(ticket);
-    const scroller=$('supportHistoryScroll');scroller.append(earlier,history);
+    main.append(navigation,panels.history,panels.developer);
+    panels.history.innerHTML=`<div id="supportHistoryScroll" class="support-case-scroll" data-support-dialog-history data-support-ticket-id="${esc(ticket.id)}" data-lead-id="${esc(ticket.lead_id)}"><p id="supportDialogueNotice" role="status" aria-live="polite"></p></div>`;
+    renderCaseClient(ticket);
+    const scroller=$('supportHistoryScroll');scroller.append(earlier,history,$('supportCaseActivity'));
     scroller.addEventListener('scroll',()=>{if(scroller.scrollTop<24&&nextBefore&&detailData?.activeTab==='history')void loadEarlierCaseHistory();},{passive:true});
     tabs.onkeydown=event=>{
       const names=desktopCase()?casePanes.filter(name=>!['details','company'].includes(name)):casePanes;
@@ -544,7 +546,7 @@
       members=result.members;channels=result.channels||[];rows=append?rows.concat(result.tickets):result.tickets;nextOffset=result.next_offset;activeAttentionCount=Number(result.attention_count)||0;badge(result.unresolved_count||0);updateAttentionButton();renderSlaSettings(result.sla_policy);filterOptions();
       const focusedTicket=$('supportRows').contains(document.activeElement)?document.activeElement.closest('[data-support-id]')?.dataset.supportId:null;
       $('supportCount').textContent=workspaceText('shown')+': '+rows.length+(nextOffset!==null?'+':'');
-      const markup=rows.map(ticket=>`<article class="support-row"><div class="support-case-cell"><button type="button" class="support-case-link" data-support-id="${esc(ticket.id)}" title="#${esc(ticket.id.slice(0,8).toUpperCase())}" aria-label="${esc(t('open')+': '+displayName(ticket))}" data-user-content>${esc(displayName(ticket))}</button><p class="support-excerpt" data-user-content>${esc(ticket.description)}</p><small class="support-source" data-user-content>${esc(ticket.channel_name||ticket.channel_id)}${ticket.source==='ai_handoff'?' · '+t('human'):''}</small></div><div class="support-state-cell"><span class="support-status" data-status="${esc(statuses.includes(ticket.status)?ticket.status:'new')}">${ticketStatus(ticket)}</span>${['high','urgent'].includes(ticket.priority)?`<small class="support-priority" data-priority="${esc(ticket.priority)}">${priorityText(ticket.priority)}</small>`:''}${ticket.response_due_at_effective?`<small class="support-due">${t('responseDue')}: ${esc(i18n.date(ticket.response_due_at_effective))}</small>`:''}</div><div class="support-owner-cell"><span class="support-cell-label">${t('assignee')}</span><span data-user-content>${esc(ticket.assignee_name||t('unassigned'))}</span></div><div class="support-date-cell"><span class="support-cell-label">${t('lastMessage')}</span><span>${esc(i18n.date(ticket.last_message_at))}</span></div></article>`).join('')||`<div class="support-empty">${workspaceText('empty')}</div>`;
+      const markup=rows.map(ticket=>`<article class="support-row"><div class="support-case-cell"><button type="button" class="support-case-link" data-support-id="${esc(ticket.id)}" title="#${esc(ticket.id.slice(0,8).toUpperCase())}" aria-label="${esc(t('open')+': '+displayName(ticket))}" data-user-content>${esc(displayName(ticket))}</button>${verifiedCasePhone(ticket)?`<small class="support-customer-phone" data-user-content>${esc(verifiedCasePhone(ticket))}</small>`:''}<p class="support-excerpt" data-user-content>${esc(ticket.description)}</p><small class="support-source" data-user-content>${esc(ticket.channel_name||ticket.channel_id)}${ticket.source==='ai_handoff'?' · '+t('human'):''}</small></div><div class="support-state-cell"><span class="support-status" data-status="${esc(statuses.includes(ticket.status)?ticket.status:'new')}">${ticketStatus(ticket)}</span>${['high','urgent'].includes(ticket.priority)?`<small class="support-priority" data-priority="${esc(ticket.priority)}">${priorityText(ticket.priority)}</small>`:''}${ticket.response_due_at_effective?`<small class="support-due">${t('responseDue')}: ${esc(i18n.date(ticket.response_due_at_effective))}</small>`:''}</div><div class="support-owner-cell"><span class="support-cell-label">${t('assignee')}</span><span data-user-content>${esc(ticket.assignee_name||t('unassigned'))}</span></div><div class="support-date-cell"><span class="support-cell-label">${t('lastMessage')}</span><span>${esc(i18n.date(ticket.last_message_at))}</span></div></article>`).join('')||`<div class="support-empty">${workspaceText('empty')}</div>`;
       if(markup===lastListMarkup&&$('supportRows').childElementCount){$('supportMore').hidden=nextOffset===null;if(!modalOpen)notice('');return;}
       lastListMarkup=markup;$('supportRows').innerHTML=markup;
       $('supportMore').hidden=nextOffset===null;$('supportRows').querySelectorAll('[data-support-id]').forEach(button=>button.onclick=()=>open(button.dataset.supportId,'',false,true));$('supportRows').querySelectorAll('.support-row').forEach(row=>row.onclick=event=>{if(event.target.closest('button,a,input,select')||window.getSelection?.()?.toString())return;row.querySelector('[data-support-id]')?.click();});if(focusedTicket&&!modalOpen)[...$('supportRows').querySelectorAll('[data-support-id]')].find(button=>button.dataset.supportId===focusedTicket)?.focus({preventScroll:true});if(!modalOpen)notice('');
@@ -559,14 +561,17 @@
   }
   function renderCaseStatus(ticket){
     const resolved=ticket.status==='resolved',assigned=ticket.assigned_to!=null;
-    const status=resolved?'resolved':assigned?'in_progress':'waiting';
-    const label=$('supportCaseStatus');
-    label.dataset.status=status;
-    label.textContent=i18n.language==='ru'
-      ?({waiting:'Ждёт сотрудника',in_progress:'Взято в работу',resolved:'Решено'})[status]:t(status);
+    const status=$('supportCaseStatus');
+    status.value=ticket.status;
+    status.dataset.status=ticket.status;
+    status.disabled=!ticket.support_update_allowed||!!detailData?.saving;
     $('supportTake').hidden=!ticket.support_update_allowed||resolved||assigned;
     $('supportResolve').hidden=!ticket.support_update_allowed||resolved;
+    $('supportEditDescription').hidden=!ticket.support_update_allowed;
+    $('supportHeaderMenu').hidden=['supportEditDescription','supportTake','supportResolve','supportDelete'].every(id=>!$(id)||$(id).hidden);
   }
+  const caseStatusText=key=>i18n.language==='ru'
+    ?({new:'Новое',waiting:'Ждёт сотрудника',in_progress:'Взято в работу',resolved:'Решено'})[key]:t(key);
   function renderDetail(result){
     const ticket=result.ticket;ticket.support_update_allowed=result.capabilities?.update!==false;
     disposeDetail();selected=ticket.id;nextBefore=result.next_before;
@@ -581,17 +586,27 @@
     host.innerHTML=`<div id="supportCaseBody"><div class="support-heading">
       <h2 id="supportTicketTitle" title="${esc(ticket.id)}">${workspaceText('case')} #${esc(ticket.id.slice(0,8).toUpperCase())}</h2>
       <div class="support-header-actions">
-        <button type="button" class="outline" id="supportClose">${t('close')}</button>
-        <button type="button" class="outline" id="supportTake" hidden>${t('take')}</button>
-        <button type="button" class="outline" id="supportResolve" hidden>${t('resolve')}</button>
+        <details class="support-header-menu" id="supportHeaderMenu">
+          <summary aria-label="${esc(t('moreActions'))}">⋯</summary>
+          <div class="support-header-menu-items">
+            <button type="button" class="outline" id="supportEditDescription">${esc(editDescriptionText())}</button>
+            <button type="button" class="outline" id="supportTake" hidden>${t('take')}</button>
+            <button type="button" class="outline" id="supportResolve" hidden>${t('resolve')}</button>
+            ${result.capabilities?.delete===true?'<button type="button" class="outline" id="supportDelete">'+deleteCopy('button')+'</button>':''}
+          </div>
+        </details>
         <button type="button" class="primary" id="supportSave">${t('save')}</button>
-        ${result.capabilities?.delete===true?`<details class="support-header-menu"><summary aria-label="${esc(t('moreActions'))}">⋯</summary><button type="button" class="outline" id="supportDelete">${deleteCopy('button')}</button></details>`:''}
+        <button type="button" class="outline" id="supportClose">${t('close')}</button>
       </div>
     </div>
     <p id="supportDetailNotice" role="alert" aria-live="polite"></p>
     <div id="supportCaseData">
       <h3 id="supportDataHeading">${tabText('details')}</h3>
-      <p id="supportCaseStatus" role="status"></p>
+      <section id="supportCaseClient">
+        <select id="supportCaseStatus" aria-label="${esc(t('status'))}">
+          ${statuses.map(key=>'<option value="'+key+'">'+esc(caseStatusText(key))+'</option>').join('')}
+        </select>
+      </section>
       <section class="support-data-block"><h3>${workspaceText('case')}</h3><dl>
         ${ticket.channel_name?`<div><dt>${t('channel')}</dt><dd data-user-content>${esc(ticket.channel_name)}</dd></div>`:''}
         <div><dt>${t('assignee')}</dt><dd><select id="supportEditAssignee" aria-label="${esc(t('assignee'))}">${assigneeOptions(ticket.assigned_to)}</select></dd></div>
@@ -601,16 +616,21 @@
       </dl></section>
       <section class="support-data-block"><h3>${cardText('publicLink')}</h3><div id="supportPublicLink"></div></section>
     </div>
-    <section id="supportCaseActivity">
+    <section id="supportCaseActivity" class="support-activity">
       <h3>${cardText('original')}</h3><p id="supportOriginalDescription" data-user-content>${esc(ticket.original_description||cardText('unknown'))}</p>
-      ${ticket.creator_name?`<p class="sub" data-user-content>${esc(ticket.creator_name)}</p>`:''}
+    </section>
+    ${canFormat?'<button type="button" class="outline" id="supportFormatDescription">'+formatCopy('button')+'</button>':''}
+    <dialog id="supportDescriptionReview" aria-label="${esc(editDescriptionText())}">
       <div class="support-edit">
         <label>${cardText('problem')}<textarea id="supportDescription" maxlength="4000" rows="3" required>${esc(ticket.description)}</textarea></label>
         <label>${t('nextSteps')}<textarea id="supportNextSteps" maxlength="4000" rows="3">${esc(ticket.next_steps)}</textarea></label>
       </div>
-      ${canFormat?`<button type="button" class="outline" id="supportFormatDescription">${formatCopy('button')}</button>
-      <p id="supportFormatStatus" class="sub" role="status"></p>`:''}
-    </section>
+      <p id="supportFormatStatus" class="sub" role="status"></p>
+      <div class="support-review-actions">
+        <button type="button" class="primary" id="supportSaveReview">${t('save')}</button>
+        <form method="dialog"><button class="outline">${t('close')}</button></form>
+      </div>
+    </dialog>
     <button type="button" class="outline" id="supportEarlier" ${nextBefore?'':'hidden'}>${t('earlier')}</button>
     <div id="supportHistory"></div></div>
     <section id="supportCustomerOverlay" role="dialog" aria-label="${esc(tabText('dialog'))}" aria-modal="true" hidden>
@@ -623,6 +643,9 @@
     $('supportCustomerClose').onclick=()=>closeCaseDialog();
     $('supportClose').onclick=()=>closeTicketModal();
     $('supportDescription').oninput=event=>event.target.setCustomValidity('');
+    $('supportEditDescription').onclick=()=>{$('supportHeaderMenu').open=false;$('supportDescriptionReview').showModal();};
+    $('supportSaveReview').onclick=()=> $('supportSave').click();
+    $('supportCaseStatus').onchange=event=>void mutate(ticket.id,{status:event.target.value});
     const format=$('supportFormatDescription');
     if(format)format.onclick=()=>formatCaseDescription(state,format);
     $('supportSave').onclick=()=>{
@@ -631,22 +654,27 @@
       if(assigned!==String(ticket.assigned_to??''))data.assigned_to=assigned||null;
       if(nextSteps!==(ticket.next_steps||''))data.next_steps=nextSteps;
       if(description!==String(ticket.description||'').trim()){
-        if(!description){selectCaseTab('activity');field.setCustomValidity(cardText('missingDescription'));field.reportValidity();return;}
+        if(!description){selectCaseTab('history');if(!$('supportDescriptionReview').open)$('supportDescriptionReview').showModal();field.setCustomValidity(cardText('missingDescription'));field.reportValidity();return;}
         data.description=description;
       }
       if(Object.keys(data).length)return mutate(ticket.id,data,true);
+      $('supportDescriptionReview').close();
     };
-    $('supportTake').onclick=()=>void mutate(ticket.id,{action:'take'});
-    $('supportResolve').onclick=()=>void mutate(ticket.id,{status:'resolved'});
+    $('supportTake').onclick=()=>{$('supportHeaderMenu').open=false;void mutate(ticket.id,{action:'take'});};
+    $('supportResolve').onclick=()=>{$('supportHeaderMenu').open=false;void mutate(ticket.id,{status:'resolved'});};
     $('supportPriority').onchange=event=>void mutate(ticket.id,{priority:event.target.value});
     renderCaseStatus(ticket);
     const remove=$('supportDelete');if(remove)remove.onclick=()=>removeTicket(ticket.id,remove);
+    $('supportHeaderMenu').onkeydown=event=>{
+      if(event.key!=='Escape'||!event.currentTarget.open)return;
+      event.stopPropagation();event.preventDefault();
+      event.currentTarget.open=false;event.currentTarget.querySelector('summary').focus();
+    };
     $('supportEarlier').onclick=()=>void loadEarlierCaseHistory();
     if(result.capabilities?.update===false)
       for(const id of ['supportSave','supportDescription','supportNextSteps','supportEditAssignee','supportPriority'])$(id).disabled=true;
-    const requested=new URLSearchParams(location.search).get('support_ticket_tab')||caseTabs.get(identity(member)+':'+ticket.id)||'activity';
-    selectCaseTab(casePanes.includes(requested)?requested:'activity');
-    if(requested==='history')$('supportHistoryScroll').scrollTop=$('supportHistoryScroll').scrollHeight;
+    const requested=new URLSearchParams(location.search).get('support_ticket_tab')||caseTabs.get(identity(member)+':'+ticket.id)||'history';
+    selectCaseTab(requested==='activity'||casePanes.includes(requested)?requested:'history');
     void loadPublicLink(state);
   }
 
@@ -660,6 +688,7 @@
       return;
     }
     button.disabled=true;status.textContent=formatCopy('working');
+    $('supportDescriptionReview').showModal();
     try{
       const formatted=await api(ticketPath(state.ticket,'/description'),'POST',{
         request_id:crypto.randomUUID(),description:draft.trim()
@@ -682,130 +711,190 @@
     if(!detailData)return;
     clearTimeout(detailData.linkTimer);
     clearInterval(detailData.developerTimer);
+    detailData.disposeDeveloper?.();
     releaseCaseDialog();releaseCaseCompany();
   }
 
-  const developerPath=(state,suffix='/developer')=>ticketPath(state.ticket,suffix);
-  const developerOptions=(targets,prompt)=>`<option value="">${esc(prompt)}</option>`+targets.map((item,index)=>
-    `<option value="${index}">${esc(item.customer_name||item.channel_name||cardText('unknown'))}${item.customer_name&&item.channel_name?' · '+esc(item.channel_name):''}</option>`).join('');
-  function developerPayload(target){
-    return {channel_id:target.channel_id,conversation_id:target.conversation_id};
-  }
-  function renderDeveloperHistory(host,deliveries,chat){
+const developerPath=(state,suffix='/developer')=>ticketPath(state.ticket,suffix);
+  const developerOptions=(items,prompt,label,value)=>'<option value="">'+esc(prompt)+'</option>'+items.map(item=>
+    '<option value="'+esc(value(item))+'">'+esc(label(item))+'</option>').join('');
+  const developerPayload=target=>({channel_id:target.channel_id,conversation_id:target.conversation_id});
+  const developerRecipient=target=>target?.recipient_key||target?.conversation_id||'';
+  function renderDeveloperHistory(host,deliveries,sessions,chat){
     const opened=new Set([...host.querySelectorAll('details[open]')].map(section=>section.dataset.chatSession));
-    const previous=new Map(),current=[];
+    const grouped=new Map(sessions.map(session=>[session.id,[]]));
+    const routes=new Map(sessions.map(session=>[session.id,{...session,provider:'connect'}]));
     for(const item of deliveries){
-      if(chat&&item.chat_id===chat.id){current.push(item);continue;}
       const key=item.chat_id||'legacy';
-      if(!previous.has(key))previous.set(key,[]);
-      previous.get(key).push(item);
+      if(!grouped.has(key))grouped.set(key,[]);
+      grouped.get(key).push(item);
     }
-    const render=items=>items.map(item=>{
-      const incoming=item.direction==='incoming';
-      const state=item.state==='sent'?'sent':item.state==='blocked'?'notSent':'waiting';
-      return `<article class="support-message" data-direction="${incoming?'incoming':'outgoing'}" data-delivery-state="${esc(item.state)}">
-        <small>${esc(item.author_name||(incoming?tabText('developer'):t('employee')))} · ${esc(i18n.date(item.created_at))}</small>
-        <p data-user-content>${esc(item.body)}</p><small>${incoming?chatCopy('received'):cardText(state)}</small></article>`;
+    const sessionMap=new Map(sessions.map(session=>[session.id,session]));
+    const marker=(label,date)=>date?'<p class="support-chat-marker">'+esc(chatCopy(label))+' · '+esc(i18n.date(date))+'</p>':'';
+    const messages=[];
+    const render=(key,items)=>items.map(item=>{
+      const route=routes.get(key);
+      const mediaTypes={picture:'image',file:'document',image:'image',audio:'audio',video:'video',document:'document'};
+      const message={
+        id:item.message_id,body:item.body,direction:item.direction,author_name:item.author_name,
+        created_at:item.created_at,message_type:route?.lead_id&&mediaTypes[item.media_type]&&item.external_id?mediaTypes[item.media_type]:'text',
+        external_id:item.external_id,source:'connect',media_filename:item.attachment_name
+      };
+      messages.push(message);
+      const markup=window.tenantOperator?.messageMarkup?.([message],route||null,{readOnly:true});
+      if(markup)return markup+(item.direction==='outgoing'&&item.state!=='sent'?
+        '<p class="support-chat-marker">'+esc(cardText(item.state==='blocked'?'notSent':'waiting'))+'</p>':'');
+      return '<article class="operator-message support-message" data-direction="'+esc(item.direction)+'" data-delivery-state="'+esc(item.state)+'">'
+        +'<small>'+esc(item.author_name||'')+' · '+esc(i18n.date(item.created_at))+'</small><p data-user-content>'+esc(item.body)+'</p></article>';
     }).join('');
-    const history=[...previous.entries()].reverse().map(([key,items])=>{
-      const heading=key==='legacy'?chatCopy('legacy'):chatCopy('previous')+' · '+i18n.date(items[0].chat_opened_at);
-      return `<details data-chat-session="${esc(key)}" ${opened.has(key)?'open':''}><summary>${esc(heading)}</summary>${render(items)}</details>`;
+    const past=[...grouped].filter(([id])=>id!==chat?.id).map(([id,items])=>{
+      const session=sessionMap.get(id),title=id==='legacy'?chatCopy('legacy'):chatCopy('previous');
+      const openedAt=session?.opened_at||items[0]?.chat_opened_at;
+      return '<details data-chat-session="'+esc(id)+'" '+(opened.has(id)?'open':'')+'><summary>'+esc(title+(openedAt?' · '+i18n.date(openedAt):''))
+        +'</summary>'+marker('started',openedAt)+render(id,items)+marker('ended',session?.closed_at)+'</details>';
     }).join('');
-    const latest=render(current)||`<p class="sub">${chatCopy('empty')}</p>`;
-    host.innerHTML=`${chat||!history?`<div id="supportDeveloperCurrentHistory">${latest}</div>`:''}
-      <div id="supportDeveloperPastHistory">${history}</div>`;
+    const active=chat&&!chat.restricted?marker('started',chat.opened_at)+render(chat.id,grouped.get(chat.id)||[]):'';
+    host.innerHTML='<div id="supportDeveloperPastHistory">'+past+'</div><div id="supportDeveloperCurrentHistory">'+active+'</div>';
+    window.tenantOperator?.bindHistoryMessages?.(host,messages,()=>host.isConnected&&!host.closest('[hidden]'));
+    document.dispatchEvent(new CustomEvent('tenant-chat-attachments-ready'));
   }
   async function loadDeveloperPanel(state){
     if(!activeTicket(state)||state.developerStarted)return;
     state.developerStarted=true;
     const host=$('supportPanel-developer');
-    host.innerHTML=`<div class="support-developer-form">
-      <label>${cardText('choose')}<select id="supportDeveloperTarget" disabled></select></label>
+    host.innerHTML=`
       <div class="support-history-actions">
+        <button id="supportDeveloperNew" type="button" class="outline" aria-expanded="false" aria-controls="supportDeveloperComposer" aria-label="${esc(cardText('write'))}" hidden>+</button>
         <button id="supportDeveloperLatest" type="button" class="outline" hidden>${chatCopy('latest')}</button>
         <button id="supportDeveloperEarlier" type="button" class="outline" hidden>${t('earlier')}</button>
+        <button id="supportDeveloperEnd" type="button" class="outline" hidden>${chatCopy('end')}</button>
       </div>
       <div id="supportDeveloperHistory" class="developer-chat-history" hidden></div>
+      <form id="supportDeveloperComposer" class="support-developer-form" hidden>
+        <div id="supportDeveloperRoute">
+          <label>${tabText('developer')}<select id="supportDeveloperTarget"></select></label>
+          <label>${chatCopy('source')}<select id="supportDeveloperSource"></select></label>
+        </div>
+        <label>${chatCopy('message')}<textarea id="supportDeveloperText" maxlength="4000" rows="2"></textarea></label>
+        <div class="support-history-actions"><button id="supportDeveloperSend" type="submit" class="primary" disabled>${t('send')}</button></div>
+        <div id="supportDeveloperMedia"></div>
+      </form>
       <small id="supportDeveloperQuoteHint" hidden>${chatCopy('quote')}</small>
-      <button id="supportDeveloperStart" type="button" class="primary" disabled hidden>${chatCopy('start')}</button>
-      <div id="supportDeveloperComposer" hidden>
-        <label>${cardText('write')}<textarea id="supportDeveloperText" maxlength="4000" rows="3"></textarea></label>
-        <button id="supportDeveloperSend" type="button" class="primary" disabled>${t('send')}</button>
-      </div>
-      <button id="supportDeveloperEnd" type="button" class="outline" hidden>${chatCopy('end')}</button>
-      <p id="supportDeveloperStatus" role="status">${esc(t('loading'))}</p>
-    </div>`;
-    const input=$('supportDeveloperText'),select=$('supportDeveloperTarget'),send=$('supportDeveloperSend'),
-      start=$('supportDeveloperStart'),end=$('supportDeveloperEnd'),composer=$('supportDeveloperComposer'),
-      status=$('supportDeveloperStatus'),history=$('supportDeveloperHistory');
-    const earlier=$('supportDeveloperEarlier'),latest=$('supportDeveloperLatest'),hint=$('supportDeveloperQuoteHint');
+      <p id="supportDeveloperStatus" role="status">${esc(t('loading'))}</p>`;
+    const input=$('supportDeveloperText'),select=$('supportDeveloperTarget'),source=$('supportDeveloperSource'),
+      send=$('supportDeveloperSend'),add=$('supportDeveloperNew'),end=$('supportDeveloperEnd'),
+      composer=$('supportDeveloperComposer'),routeForm=$('supportDeveloperRoute'),status=$('supportDeveloperStatus'),
+      history=$('supportDeveloperHistory'),earlier=$('supportDeveloperEarlier'),latest=$('supportDeveloperLatest'),
+      hint=$('supportDeveloperQuoteHint'),mediaHost=$('supportDeveloperMedia');
     const current=()=>activeTicket(state)&&host.isConnected;
     const canChange=()=>state.ticket.support_update_allowed&&canOpenCaseDialog(state.ticket);
-    const canSend=()=>canChange()&&state.ticket.status!=='resolved'&&chat&&!chat.restricted;
-    const requestKey=chatId=>'tenant-support-developer:'+JSON.stringify([identity(member),state.ticket.id,chatId]);
-    let attempt=null,targets=[],chat=null,hasHistory=false,busy=false,reading=false,loaded=false,lastRead=0,renderedHistory='',readRevision=0,before='',nextBefore='';
+    const canWrite=()=>canChange()&&state.ticket.status!=='resolved';
+    const requestKey=chatId=>'tenant-support-developer:'+JSON.stringify([identity(member),state.ticket.id,chatId||'first']);
+    let targets=[],chat=null,attempt=null,starting=false,showForm=false,media=null,mediaKey='',mediaBusy=false;
+    let busy=false,reading=false,loaded=false,lastRead=0,hasHistory=false,renderedHistory='',readRevision=0,before='',nextBefore='';
     function forgetAttempt(){
       if(attempt)try{sessionStorage.removeItem(requestKey(attempt.chat_id));}catch{}
       attempt=null;
     }
-    function useChat(active){
-      const changed=chat?.id!==active?.id;
-      chat=active;
-      if(!changed)return;
-      attempt=null;
-      if(chat)try{
-        const saved=JSON.parse(sessionStorage.getItem(requestKey(chat.id))||'null');
-        if(saved?.chat_id===chat.id)attempt=saved;
+    function restoreAttempt(chatId){
+      try{
+        const saved=JSON.parse(sessionStorage.getItem(requestKey(chatId))||'null');
+        if(saved?.request_id&&(saved.chat_id||null)===(chatId||null)){
+          attempt=saved;input.value=saved.text;
+        }
       }catch{}
-      input.value=attempt?.text||'';
     }
-    const selectTarget=()=>select.value===''?null:targets[Number(select.value)];
+    restoreAttempt(null);
+    showForm=!!attempt;
+    const selection=()=>targets.find(item=>item.channel_id===source.value&&developerRecipient(item)===select.value);
+    function pickSources(preferred){
+      const choices=targets.filter(item=>developerRecipient(item)===select.value);
+      source.innerHTML=developerOptions(choices,chatCopy('source'),item=>item.channel_name||'WhatsApp',item=>item.channel_id);
+      source.value=choices.some(item=>item.channel_id===preferred)?preferred:choices.length===1?choices[0].channel_id:'';
+    }
+    function paintRoutes(previous){
+      const recipients=[...new Map(targets.map(item=>[developerRecipient(item),item])).values()];
+      select.innerHTML=developerOptions(recipients,cardText(targets.length?'choose':'noTargets'),
+        item=>item.customer_name||item.conversation_id,developerRecipient);
+      const previousRoute=targets.find(item=>item.channel_id===previous?.channel_id&&item.conversation_id===previous?.conversation_id);
+      select.value=developerRecipient(previousRoute)||previous?.recipient_key||'';
+      pickSources(previous?.channel_id);
+    }
+    function useChat(active){
+      if(chat?.id!==active?.id){
+        if(attempt&&!attempt.chat_id&&attempt.request_id===active?.id)forgetAttempt();
+        attempt=null;input.value='';showForm=false;
+        if(active)restoreAttempt(active.id);
+      }
+      chat=active;
+    }
+    state.disposeDeveloper=()=>{media?.dispose();media=null;};
     function repaint(){
       if(!current())return;
-      const target=selectTarget();
-      history.hidden=!target&&!chat&&!hasHistory;
-      hint.hidden=!chat||chat.restricted;
+      const canSend=canWrite()&&!!chat&&!chat.restricted&&chat.can_send!==false;
+      const first=canWrite()&&!chat&&showForm;
+      const key=canSend&&chat.consultation_id&&chat.lead_id?chat.id:'';
+      if(key!==mediaKey){
+        mediaKey=key;media?.dispose();media=null;mediaBusy=false;
+        if(key){
+          media=window.tenantCaseChatMedia?.mount({host:mediaHost,member,leadId:chat.lead_id,
+            consultation:{id:chat.consultation_id,case_id:state.ticket.id,destination_channel:chat.channel_id,
+              destination_conversation:chat.conversation_id,case_media_enabled:true},
+            isCurrent:()=>current()&&mediaKey===key,onBusy:value=>{mediaBusy=value;repaint();},
+            onSent:()=>void refresh(true,'').catch(failed)});
+        }
+      }
+      history.hidden=!hasHistory;
+      hint.hidden=!canSend;
       earlier.hidden=!nextBefore;latest.hidden=!before;
       earlier.disabled=latest.disabled=busy||reading;
-      start.hidden=!!chat||!canChange()||state.ticket.status==='resolved'||!target;
-      start.disabled=busy||!loaded||Boolean(attempt);
+      add.hidden=!canWrite()||!!chat||!targets.length;
+      add.disabled=!loaded||busy||starting||!!attempt;
+      add.setAttribute('aria-expanded',String(first));
       end.hidden=!chat||!canChange();
       end.disabled=busy||!loaded;
-      composer.hidden=!canChange()||(!canSend()&&!attempt);
-      send.disabled=busy||!loaded||(!attempt&&(!canSend()||!input.value.trim()));
+      composer.hidden=!first&&!canSend;
+      routeForm.hidden=!!chat;
+      send.disabled=busy||!loaded||mediaBusy||(!attempt&&(!input.value.trim()||(!chat&&(!selection()||starting))));
       send.textContent=attempt?cardText('check'):t('send');
-      input.readOnly=busy||Boolean(attempt);
-      select.disabled=!loaded||busy||Boolean(chat)||Boolean(attempt)||!targets.length;
+      input.readOnly=busy||mediaBusy||!!attempt;
+      select.disabled=!loaded||busy||!!attempt||!targets.length;
+      source.disabled=select.disabled||!select.value;
     }
+    function failed(error){if(current())status.textContent=chatError(error);}
     async function refresh(force=false,cursor=before){
       if((reading&&!force)||!current())return;
-      const revision=++readRevision;reading=true;repaint();
+      const revision=++readRevision;
+      reading=true;repaint();
       try{
         const query=scopedParams();if(cursor)query.set('before',cursor);
         const data=await api(developerPath(state)+'?'+query);
         if(!current()||revision!==readRevision)return;
-        const previous=attempt||selectTarget();
+        const previous=attempt||{...selection(),recipient_key:select.value};
         useChat(data.active_chat||null);
+        starting=data.starting_chat===true;
         targets=data.destinations||[];
-        select.innerHTML=developerOptions(targets,cardText(targets.length?'choose':'noTargets'));
-        const match=target=>targets.findIndex(item=>item.channel_id===target?.channel_id&&item.conversation_id===target?.conversation_id);
-        const index=match(chat||previous||{channel_id:state.ticket.assigned_developer_channel_id,conversation_id:state.ticket.assigned_developer_conversation_id});
-        select.value=index>=0?String(index):'';
-        hasHistory=!!data.deliveries?.length;
-        const signature=JSON.stringify([chat?.id,data.deliveries||[]]);
-        if(renderedHistory!==signature){renderDeveloperHistory(history,data.deliveries||[],chat);renderedHistory=signature;}
+        paintRoutes(previous);
+        hasHistory=!!(data.sessions?.length||data.deliveries?.length);
+        const signature=JSON.stringify([chat?.id,data.sessions||[],data.deliveries||[]]);
+        if(renderedHistory!==signature){
+          renderDeveloperHistory(history,data.deliveries||[],data.sessions||[],chat);renderedHistory=signature;
+        }
         before=cursor;nextBefore=data.next_before||'';loaded=true;lastRead=Date.now();
       }catch(error){
-        if(current()&&revision===readRevision&&[401,403,404,409].includes(error.status)){
-          loaded=false;lastRead=0;targets=[];useChat(null);input.value='';history.replaceChildren();select.replaceChildren();
+        if(current()&&revision===readRevision&&[401,403,404].includes(error.status)){
+          loaded=false;lastRead=0;targets=[];useChat(null);input.value='';history.replaceChildren();paintRoutes(null);
           before='';nextBefore='';hasHistory=false;renderedHistory='';
         }
         throw error;
       }finally{if(revision===readRevision){reading=false;repaint();}}
     }
-    state.refreshDeveloper=(reload=false)=>{
+    state.refreshDeveloper=(reason)=>{
+      if(reason==='profile'){
+        mediaKey='';media=null;mediaBusy=false;
+      }
       repaint();
-      if(reload==='visit'&&(!loaded||!before&&Date.now()-lastRead>=listFreshFor))void refresh().catch(error=>{if(current())status.textContent=chatError(error);});
+      if(reason==='visit'&&(!loaded||!before&&Date.now()-lastRead>=listFreshFor))void refresh().catch(failed);
     };
     async function perform(payload,delivery=false){
       if(busy||!current())return;
@@ -826,33 +915,39 @@
       }catch(error){
         if(!current())return;
         if(delivery&&([400,403,404].includes(error.status)||error.message==='support_developer_chat_closed'))forgetAttempt();
-        status.textContent=chatError(error);
+        failed(error);
       }finally{busy=false;repaint();}
     }
-    earlier.onclick=()=>void refresh(false,nextBefore).catch(error=>{if(current())status.textContent=chatError(error);});
-    latest.onclick=()=>void refresh(false,'').catch(error=>{if(current())status.textContent=chatError(error);});
-    input.oninput=repaint;select.onchange=repaint;
-    start.onclick=()=>{const target=selectTarget();if(target&&!start.disabled)void perform({action:'start',...developerPayload(target)});};
+    earlier.onclick=()=>void refresh(false,nextBefore).catch(failed);
+    latest.onclick=()=>void refresh(false,'').catch(failed);
+    input.oninput=repaint;
+    select.onchange=()=>{pickSources();repaint();};source.onchange=repaint;
+    add.onclick=()=>{showForm=!showForm;repaint();if(showForm)select.focus();};
     end.onclick=()=>{if(chat&&!end.disabled)void perform({action:'end',chat_id:chat.id});};
-    send.onclick=()=>{
+    composer.onsubmit=event=>{
+      event.preventDefault();
       if(!current()||send.disabled)return;
       if(!attempt){
-        attempt={...developerPayload(chat),chat_id:chat.id,text:input.value.trim(),request_id:crypto.randomUUID()};
-        try{sessionStorage.setItem(requestKey(chat.id),JSON.stringify(attempt));}
+        const target=chat||selection();
+        if(!target)return;
+        attempt={...developerPayload(target),...(chat?{chat_id:chat.id}:{}),text:input.value.trim(),request_id:crypto.randomUUID()};
+        try{sessionStorage.setItem(requestKey(attempt.chat_id),JSON.stringify(attempt));}
         catch{attempt=null;status.textContent=t('error');return;}
       }
       void perform(attempt,true);
     };
+    state.developerTimer=setInterval(()=>{
+      if(current()&&state.activeTab==='developer'&&(chat||starting)&&!before&&!busy&&!document.hidden&&$('supportCustomerOverlay')?.hidden)
+        void refresh().catch(failed);
+    },5000);
     try{
       await refresh();
-      if(current()){
-        status.textContent=attempt?cardText('waiting'):state.ticket.status==='resolved'?cardText('closed'):'';
-        state.developerTimer=setInterval(()=>{
-          if(current()&&state.activeTab==='developer'&&chat&&!before&&!busy&&!document.hidden&&$('supportCustomerOverlay')?.hidden)void refresh().catch(()=>{});
-        },5000);
-      }
-    }catch(error){if(current()){status.textContent=chatError(error);state.developerStarted=false;}}
+      if(current())status.textContent=attempt||starting?cardText('waiting'):
+        state.ticket.status==='resolved'?cardText('closed'):targets.length||chat?'':cardText('noTargets');
+    }catch(error){failed(error);}
   }
+
+
 
   async function showSavedDeveloperReply(state,replyId){
     const query=new URLSearchParams({case_id:state.ticket.id});
@@ -923,7 +1018,7 @@
         void window.tenantDownloadAttachment(button,'/api/platform/crm/chat/attachment?'+query,status);
       };section.append(button);
     }else status.textContent=t('error');
-    section.append(status);$('supportCaseActivity').prepend(section);selectCaseTab('activity');
+    section.append(status);$('supportHistoryScroll').prepend(section);selectCaseTab('history');
   }
   const caseNotificationCopy={
     ru:{source:'Событие уведомления',ai_handoff:'Требуется ответ сотрудника',ai_consultation:'Требуется консультация разработчика',customer_requested_manager:'Клиент попросил сотрудника.',customer_dissatisfied:'Клиент выразил недовольство.',unsupported_evidence:'Для ответа недостаточно проверенных подтверждений. Сотруднику нужно проверить обращение.',unknown:'Не удалось завершить действие. Откройте обращение для проверки.',original:'Исходный текст',technical:'Технические подробности',unavailable:'Связанное обращение или событие недоступно. Возможно, ссылка устарела или доступ изменился.',forbidden:'Нет доступа к этому обращению. Проверьте текущие права.',changed:'Связь уведомления с обращением изменилась. Обновите уведомления и откройте его ещё раз.',failure:'Не удалось загрузить обращение и исходное событие. Попробуйте ещё раз.'},
@@ -971,7 +1066,7 @@
     }else{routeChange=true;const url=ticketUrl();history.replaceState({...history.state,supportTicketModal:false,supportTicketId:null},'',url.pathname+url.search+url.hash);}}const fallback=[...document.querySelectorAll('[data-support-id]')].find(node=>node.dataset.supportId===closedId);if(returnFocus?.isConnected&&returnFocus!==document.body){const target=returnFocus.closest?.('.app-user-menu[hidden]')?document.querySelector('.app-avatar-button'):returnFocus;target?.focus();}else fallback?.focus();returnFocus=null;}
   function trapTicketFocus(event){
     if(!modalOpen)return;
-    if($('supportResolveWarning')?.open||document.querySelector('#dealModal.show,#nativeEntityCard[data-type="deal"].show'))return;
+    if($('supportDescriptionReview')?.open||$('supportResolveWarning')?.open||document.querySelector('#dealModal.show,#nativeEntityCard[data-type="deal"].show'))return;
     if(event.key==='Escape'){event.preventDefault();if(!$('supportCustomerOverlay')?.hidden&&$('supportCustomerOverlay'))closeCaseDialog();else closeTicketModal();return;}
     if(event.key!=='Tab')return;
     const container=$('supportDetailContent'),nodes=[...container.querySelectorAll('button,a[href],input,select,textarea,summary,[tabindex]')].filter(node=>{
@@ -996,7 +1091,7 @@
     try{const result=await api('/'+encodeURIComponent(id)+(query.size?'?'+query:''));if(revision!==detailRevision||selected!==id)return false;
       if(String(result.ticket?.id).toLowerCase()!==String(id).toLowerCase())throw new Error(t('error'));
       if(options.notificationId&&!validNotificationContext(result.notification_context,id,options.notificationId))throw new Error('notification_context_invalid');
-      renderDetail(result);renderFocusedAttachment(result);restoreDraft(id);if(result.focus_message)selectCaseTab('activity');if(options.notificationId){selectCaseTab('activity');detailData.notificationContext=result.notification_context;renderNotificationContext(result.notification_context);$('supportNotificationContext').focus({preventScroll:true});}else ($('supportClose')||$('supportDetailContent')).focus();return true;
+      renderDetail(result);renderFocusedAttachment(result);restoreDraft(id);if(result.focus_message)selectCaseTab('history');if(options.notificationId){selectCaseTab('history');detailData.notificationContext=result.notification_context;renderNotificationContext(result.notification_context);$('supportNotificationContext').focus({preventScroll:true});}else ($('supportClose')||$('supportDetailContent')).focus();return true;
     }catch(error){if(version===epoch&&revision===detailRevision){if(options.keepError){const message=document.createElement('p');message.id='supportDetailNotice';message.setAttribute('role','alert');message.setAttribute('aria-live','polite');message.textContent=options.notificationId?caseNotificationError(error):error.message;title.append(message);if(options.notificationId){message.tabIndex=-1;message.focus({preventScroll:true});const details=document.createElement('details'),label=document.createElement('summary'),code=document.createElement('p');label.textContent=caseNotificationText('technical');code.textContent=error.message;details.append(label,code);title.append(details);}}else{notice(error.message);closeTicketModal();}}return false;}
   }
   async function openNotification({ticketId,replyId}={}){
@@ -1039,7 +1134,7 @@
   async function mutate(id,data,save=false){
     if(!detailData||selected!==id||detailData.saving||!detailData.ticket.support_update_allowed)return;
     const state=detailData;state.saving=true;notice('');
-    const controls=['supportSave','supportTake','supportResolve','supportPriority'].map($);
+    const controls=['supportSave','supportSaveReview','supportCaseStatus','supportTake','supportResolve','supportPriority'].map($);
     controls.forEach(button=>button.disabled=true);
     try{
       const result=await api('/'+encodeURIComponent(id),'PATCH',data);
@@ -1052,12 +1147,13 @@
       if(typeof result.capabilities?.update==='boolean')state.ticket.support_update_allowed=result.capabilities.update;
       if(syncAssignee)assignee.innerHTML=assigneeOptions(state.ticket.assigned_to);
       renderCaseStatus(state.ticket);
-      if(save)saveDraft(id);
+      if(save){saveDraft(id);$('supportDescriptionReview').close();}
       state.refreshDeveloper?.();
       void load();
     }catch(error){
       if(activeTicket(state)){
         $('supportPriority').value=state.ticket.priority||'normal';
+        $('supportCaseStatus').value=state.ticket.status;
         if(error.message==='support_developer_chat_open')$('supportResolveWarning').showModal();
         else notice(chatError(error));
       }
@@ -1111,6 +1207,7 @@
     accessCapabilities=data?.capabilities||{};member=data?.member||null;
     if(changed||member?.active===false)clearSupport();
     lastSupportScope=next;curtain(false);
+    if(!changed&&detailData)queueMicrotask(()=>detailData?.refreshDeveloper?.('profile'));
     if(allowed()){void load(false,{visit:!changed});if(visible()||changed)openDirectTicket();}
   }
   const syncSupportViewport=()=>{const host=$('supportDetail');if(!host)return;host.style.setProperty('--support-visual-top',(window.visualViewport?.offsetTop||0)+'px');host.style.setProperty('--support-visual-height',(window.visualViewport?.height||window.innerHeight)+'px');syncCasePanels();};window.addEventListener('resize',syncSupportViewport);window.visualViewport?.addEventListener('resize',syncSupportViewport);window.visualViewport?.addEventListener('scroll',syncSupportViewport);

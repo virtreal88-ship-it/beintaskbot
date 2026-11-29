@@ -195,6 +195,68 @@ def remove(f, route, name):
     return companies(f, route, action='remove_company', company_id=selected['id'], revision=selected['revision'])
 
 
+def test_list_uses_the_panel_choice_and_batches_the_page(fixture):
+    from tenant_operator_dialogs import listing
+
+    f = fixture
+    with f['connect']() as conn, conn.cursor() as cur:
+        overlay = connect_chat(cur, f['tenant'], '994500000121@s.whatsapp.net')
+        second_group = connect_chat(cur, f['tenant'], f['routes']['group']['conversation_id'], kind='group')
+        fanu = connect_chat(cur, f['tenant'], '994500000122@s.whatsapp.net')
+        save(cur, f['tenant'], OWNER, route_key(fanu), None, 'fanu', GENERATION, f['instance'])
+        save(cur, f['tenant'], OWNER, route_key(second_group), None, 'Other group', GENERATION, f['instance'])
+    f['routes']['overlay'] = overlay
+
+    def labels(user=OWNER, **options):
+        return {row['lead_id']: row.get('dialog_company_name')
+                for row in listing(actor(f, user), lifecycle='all', **options)['dialogs']}
+
+    first = f['routes']['first']['lead_id']
+    related = f['routes']['new']['lead_id']
+    other = fanu['lead_id']
+    group = f['routes']['group']['lead_id']
+    assert labels()[first] == 'Akul'
+    assert labels()[related] is None
+    assert labels()[other] == 'fanu'
+    group_labels = labels()
+    assert group_labels.get(group) is None and group_labels.get(second_group['lead_id']) is None
+    assert labels(channel='connect:'+f['routes']['group']['channel_id'])[group] == 'Group'
+
+    available = ids(companies(f, 'first'))
+    companies(f, 'first', action='select_company', company_id=available['Zooplaza'])
+    companies(f, 'first', VIEWER, action='select_company', company_id=available['Akul'])
+    assert labels()[first] == 'Zooplaza'
+    assert labels(VIEWER)[first] == 'Akul'
+    assert labels()[first] == 'Zooplaza'
+
+    chooser.chooser(actor(f), **overlay, term='glamourcosmetics', choice=True, company_set=True)
+    assert labels()[overlay['lead_id']] == 'glamourcosmetics'
+    with f['connect']() as conn, conn.cursor() as cur:
+        class CountingCursor:
+            count = 0
+
+            def execute(self, statement, params):
+                self.count += 1
+                cur.execute(statement, params)
+
+            def __getattr__(self, name):
+                return getattr(cur, name)
+
+        cursor = CountingCursor()
+        routes = {route_key(f['routes'][key]) for key in ('first', 'second', 'new', 'other', 'overlay', 'group')}
+        company_sets.active_list_companies(cursor, f['tenant'], OWNER, {route_key(overlay)}, chooser=True)
+        single = cursor.count
+        cursor.count = 0
+        company_sets.active_list_companies(cursor, f['tenant'], OWNER, routes, chooser=True)
+        assert cursor.count == single
+
+    api_calls = list(f['calls'])
+    assert remove(f, 'overlay', 'glamourcosmetics')['active_company_id'] is None
+    assert labels()[overlay['lead_id']] is None
+    assert labels()[other] == 'fanu'
+    assert f['calls'] == api_calls
+
+
 def test_exact_phone_union_is_lazy_and_choice_is_per_employee_and_dialog(fixture, monkeypatch):
     f = fixture
     first, second, third = (companies(f, name) for name in ('first', 'second', 'new'))

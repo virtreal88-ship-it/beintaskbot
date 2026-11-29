@@ -79,32 +79,48 @@ def proven_phones(cur, tenant, routes):
     return proved
 
 
-def same_phone_routes(cur, tenant, route, phone):
-    if not phone:
-        return [route]
-    # Start from the exact phone indexes. Verify candidates again before admitting
-    # their bindings, including the other aliases of each candidate's route.
+def routes_by_phone(cur, tenant, requested):
+    """Reuse the same indexed candidates and proof for one or many dialogues."""
+    phones = sorted(set(requested.values()))
+    if not phones:
+        return {}
     cur.execute("""
-      SELECT 'connect' AS provider,c.lead_id,c.connect_channel_id::text AS channel_id,c.conversation_id
+      SELECT 'connect' AS provider,c.lead_id,c.connect_channel_id::text AS channel_id,c.conversation_id,
+             regexp_replace(split_part(a.identity_key,'@',1),'[^0-9]','','g') AS phone
       FROM saas_connect_direct_identities a JOIN saas_connect_conversations c
         ON c.tenant_id=a.tenant_id AND c.connect_channel_id=a.connect_channel_id
           AND c.conversation_id=a.canonical_conversation_id
       WHERE a.tenant_id=%s::uuid
-        AND regexp_replace(split_part(a.identity_key,'@',1),'[^0-9]','','g')=%s
+        AND regexp_replace(split_part(a.identity_key,'@',1),'[^0-9]','','g')=ANY(%s::text[])
         AND split_part(a.identity_key,'@',2) IN ('s.whatsapp.net','c.us')
       UNION
-      SELECT 'connect',c.lead_id,c.connect_channel_id::text,c.conversation_id
+      SELECT 'connect',c.lead_id,c.connect_channel_id::text,c.conversation_id,
+             split_part(c.conversation_id,'@',1)
       FROM saas_connect_channels ch JOIN saas_connect_conversations c
         ON c.tenant_id=ch.tenant_id AND c.connect_channel_id=ch.connect_channel_id
           AND c.conversation_id=ANY(%s::text[])
       WHERE ch.tenant_id=%s::uuid
       UNION
-      SELECT s.provider,s.lead_id,s.channel_id,s.conversation_id
+      SELECT s.provider,s.lead_id,s.channel_id,s.conversation_id,
+             regexp_replace(s.customer_phone,'[^0-9]','','g')
       FROM saas_crm_native_dialog_contacts s WHERE s.tenant_id=%s::uuid
-        AND regexp_replace(s.customer_phone,'[^0-9]','','g')=%s
-    """, (tenant, phone, [phone + '@s.whatsapp.net', phone + '@c.us'], tenant, tenant, phone))
-    candidates = {route}
-    candidates.update((r['provider'], r['lead_id'], r['channel_id'], r['conversation_id'])
-                      for r in cur.fetchall())
-    return [candidate for candidate, verified in proven_phones(cur, tenant, sorted(candidates)).items()
-            if verified == phone]
+        AND regexp_replace(s.customer_phone,'[^0-9]','','g')=ANY(%s::text[])
+    """, (tenant, phones, [phone + domain for phone in phones
+                          for domain in ('@s.whatsapp.net','@c.us')], tenant, tenant, phones))
+    candidates = {}
+    for row in cur.fetchall():
+        route = (row['provider'], row['lead_id'], row['channel_id'], row['conversation_id'])
+        candidates.setdefault(route, set()).add(row['phone'])
+    public = {phone: [] for phone in phones}
+    verified = proven_phones(cur, tenant, sorted(candidates.keys() | requested.keys()))
+    for route, phone in verified.items():
+        if phone in candidates.get(route, ()):
+            public[phone].append(route)
+    return {route: sorted(set(public[phone]) | ({route} if verified.get(route) == phone else set()))
+            for route, phone in requested.items()}
+
+
+def same_phone_routes(cur, tenant, route, phone):
+    if not phone:
+        return [route]
+    return routes_by_phone(cur, tenant, {route: phone})[route]

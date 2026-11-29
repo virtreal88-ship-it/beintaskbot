@@ -16,7 +16,6 @@ def enabled():
 def authorize(cur,session,command,*,sending=True):
     key=command.get('consultation_id')
     if not key:return None
-    if sending and not enabled():raise TenantLinearError('Вложения в чате обращения пока недоступны.',409)
     import tenant_dialog_consultations as flow
     if not flow.schema_ready(cur):raise TenantLinearError('Требуется обновление схемы консультаций.',503)
     if sending:
@@ -24,15 +23,50 @@ def authorize(cur,session,command,*,sending=True):
         lock_consultation(cur,session,key)
     tenant,actor,policy,item,_=flow._consult(cur,session,identifier(key),sending=sending,validate_draft=False)
     if not item.get('case_id'):raise TenantLinearError('Вложения доступны только в обращении.',409)
+    chat_id=(item.get('evidence') or {}).get('case_chat_id')
+    if sending and not chat_id and not enabled():
+        raise TenantLinearError('Вложения в чате обращения пока недоступны.',409)
     cur.execute('''SELECT channel_id::text,conversation_id,state FROM saas_consultation_group_deliveries
-      WHERE tenant_id=%s::uuid AND consultation_id=%s::uuid AND is_chat_followup=FALSE
-      ORDER BY created_at,request_id LIMIT 1''',(tenant,key))
+      WHERE tenant_id=%s::uuid AND consultation_id=%s::uuid AND media_metadata='{}'::jsonb
+        AND (%s OR is_chat_followup=FALSE)
+      ORDER BY created_at,request_id LIMIT 1''',(tenant,key,bool(chat_id)))
     original=cur.fetchone()
     if not original or original['state']!='sent':raise TenantLinearError('Первоначальный запрос ещё не отправлен.',409)
-    target=flow.developer_target(cur,tenant,policy,original['channel_id'],original['conversation_id']) if sending else flow.route(cur,tenant,policy,original['channel_id'],original['conversation_id'])
+    from tenant_support_case_developer import delivery_target
+    target_check=(delivery_target if chat_id else flow.developer_target) if sending else flow.route
+    target=target_check(cur,tenant,policy,original['channel_id'],original['conversation_id'])
     if int(target['lead_id'])!=int(command['lead_id']):raise TenantLinearError('Получатель обращения изменился.',409)
+    if chat_id and sending:
+        from tenant_support_case_developer import assert_chat_send, require_whatsapp
+        from tenant_dialog_access import require_source
+        from tenant_operator_access import access
+        assert_chat_send(cur,tenant,str(item['case_id']),chat_id,original['channel_id'],original['conversation_id'])
+        require_whatsapp(cur,tenant,original['channel_id'])
+        _,_,send_policy=access(cur,session,'dialogs','update')
+        require_source(cur,tenant,send_policy,'connect',str(item['channel_id']),'update')
+        require_source(cur,tenant,send_policy,'connect',original['channel_id'],'update')
+        if original['conversation_id'].endswith('@g.us'):
+            from tenant_dialog_consultations import require_case_group_paused
+            require_case_group_paused(cur,tenant,original['channel_id'],original['conversation_id'])
     return {'consultation_id':str(item['id']),'case_id':str(item['case_id']),'channel_id':original['channel_id'],
-            'conversation_id':original['conversation_id'],'tenant_id':tenant,'actor':actor,'lead_id':int(target['lead_id'])}
+            'conversation_id':original['conversation_id'],'tenant_id':tenant,'actor':actor,
+            'lead_id':int(target['lead_id']),'case_chat':bool(chat_id)}
+
+
+def authority_for_case(cur, session, lead_id, consultation_id, *, sending=True, **options):
+    from tenant_chat_send_store import authority
+    binding=authorize(cur,session,{'lead_id':lead_id,'consultation_id':consultation_id},sending=sending)
+    return authority(cur,session,lead_id,case_binding=binding,**options)
+
+
+def receipt_authority(cur,session,lead_id,request_id,route):
+    from tenant_chat_send_store import authority, separate_case_delivery
+    from tenant_dialog_lifecycle import enabled as lifecycle_enabled
+    binding=authorize(cur,session,{'consultation_id':route.get('consultation_id'),'lead_id':lead_id},sending=False)
+    separate=separate_case_delivery(binding)
+    episode_bound=lifecycle_enabled(cur,session['tenant_id']) and not separate
+    return authority(cur,session,lead_id,case_binding=binding,
+                     lifecycle_status=request_id if episode_bound else None),episode_bound,separate
 
 
 def reserve(cur,session,command,connection,binding):
