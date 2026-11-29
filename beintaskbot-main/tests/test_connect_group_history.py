@@ -7,6 +7,10 @@ import tenant_ai_agent_connect as connect
 from tenant_connect_group_history import page
 from tenant_linear_policy import TenantLinearError
 
+AUTHOR_LID = '123456789012345@lid'
+AUTHOR_PHONE = '+12025550101'
+AUTHOR_JID = AUTHOR_PHONE[1:] + '@s.whatsapp.net'
+
 @pytest.fixture
 def history_db(group,monkeypatch):
     d=group['db'];monkeypatch.setattr(dialogs,'_connect',lambda:d);monkeypatch.setattr(dialogs,'runtime_flag',lambda _:True)
@@ -48,6 +52,122 @@ def test_only_verified_duplicates_collapsed(history_db):
     merged=next(x for x in values if len(x['sources'])==2)
     assert {x['channel_id'] for x in merged['sources']}=={CA,CB}
     assert len(d.execute('SELECT id FROM saas_crm_messages WHERE kommo_lead_id IN (1001,1002)'))==7
+
+
+@pytest.mark.parametrize('participant,patch', [
+    (AUTHOR_JID, {}),
+    ('12025550101:7@c.us', {}),
+    (AUTHOR_LID, {'participantAlt': AUTHOR_JID}),
+    (AUTHOR_LID, {'participantIdentity': {'lid': AUTHOR_LID, 'jid': AUTHOR_JID}}),
+])
+def test_incoming_group_author_phone_from_saved_message(history_db, participant, patch):
+    add(history_db, 1, participant=participant, raw_patch=patch)
+    message, = dialogs.history(PROFILE, 'connect', 1001, CA, G)['messages']
+    assert message['participant_phone'] == AUTHOR_PHONE
+    assert message['author_name'] == 'Real sender' and message['participant_jid'] == participant
+    assert 'raw' not in message and '_participant_phone' not in message
+
+
+@pytest.mark.parametrize('participant,patch', [
+    (AUTHOR_LID, {'participantAlt': AUTHOR_JID}),
+    (AUTHOR_JID, {'participantIdentity': {'lid': AUTHOR_LID, 'jid': AUTHOR_JID}}),
+])
+def test_group_author_phone_uses_the_other_visible_copy(history_db, monkeypatch, participant, patch):
+    from test_tenant_operator_workspace import employee
+
+    d = history_db
+    add(d, 1, CA, event='SAME_AUTHOR', participant=AUTHOR_LID)
+    add(d, 2, CB, event='SAME_AUTHOR', participant=participant, raw_patch=patch)
+    owner_message, = dialogs.history(PROFILE, 'connect', 1001, CA, G)['messages']
+    assert owner_message['source_channel_id'] == CA and owner_message['participant_jid'] == AUTHOR_LID
+    assert len(owner_message['sources']) == 2 and owner_message['participant_phone'] == AUTHOR_PHONE
+
+    operator = employee(d, ['dialogs'], role='operator')
+    monkeypatch.setenv('TENANT_SCOPED_ACCESS_ENABLED', 'true')
+    d.execute("""INSERT INTO saas_tenant_workflow_policies(tenant_id,policy_key,value)
+      VALUES(%s,'members',%s::jsonb) ON CONFLICT(tenant_id,policy_key) DO UPDATE SET value=EXCLUDED.value""",
+        (A, json.dumps({'33': {'access_scopes': {'dialogs': {'view': 'self', 'update': 'self'}}}})))
+    d.execute("""INSERT INTO saas_dialog_source_members(tenant_id,provider,source_id,employee_id,updated_by)
+      VALUES(%s,'connect',%s,33,11)""", (A, CA))
+    d.commit()
+
+    visible_message, = dialogs.history(operator, 'connect', 1001, CA, G)['messages']
+    assert visible_message['id'] == owner_message['id']
+    assert [source['channel_id'] for source in visible_message['sources']] == [CA]
+    assert 'participant_phone' not in visible_message
+
+
+@pytest.mark.parametrize('other_participant,other_event,patch', [
+    ('223456789012345@lid', 'SAME_AUTHOR', {}),
+    (AUTHOR_LID, 'DIFFERENT_EVENT', {}),
+    (AUTHOR_LID, 'SAME_AUTHOR', {'channelId': CA}),
+    (AUTHOR_LID, 'SAME_AUTHOR', {'conversationId': '120363999999999@g.us'}),
+])
+def test_group_author_phone_rejects_unrelated_copies(history_db, other_participant, other_event, patch):
+    add(history_db, 1, CA, event='SAME_AUTHOR', participant=AUTHOR_LID)
+    add(history_db, 2, CB, event=other_event, participant=other_participant,
+        raw_patch={'participantAlt': AUTHOR_JID, **patch})
+    messages = dialogs.history(PROFILE, 'connect', 1001, CA, G)['messages']
+    assert len(messages) == 2 and all(len(message['sources']) == 1 for message in messages)
+    assert 'participant_phone' not in next(message for message in messages if message['source_channel_id'] == CA)
+
+
+@pytest.mark.parametrize('patch', [{'externalMessageId': 12345}, {'fromMe': True}])
+def test_group_author_phone_does_not_use_unproven_merged_copy(history_db, patch):
+    add(history_db, 1, CA, event='12345', participant=AUTHOR_LID)
+    add(history_db, 2, CB, event='12345', participant=AUTHOR_LID, raw_patch={'participantAlt': AUTHOR_JID, **patch})
+    message, = dialogs.history(PROFILE, 'connect', 1001, CA, G)['messages']
+    assert len(message['sources']) == 2
+    assert message['source_channel_id'] == CA and 'participant_phone' not in message
+
+
+@pytest.mark.parametrize('patch', [
+    {},
+    {'participantIdentity': {'lid': '223456789012345@lid', 'jid': AUTHOR_JID}},
+    {'participantIdentity': {'lid': AUTHOR_LID, 'jid': '12025550101@lid'}},
+    {'participantIdentity': {'lid': AUTHOR_LID, 'jid': AUTHOR_JID}, 'participantIdentityConflict': True},
+    {'participantAlt': AUTHOR_JID, 'conversationIdentityConflict': True},
+    {'participantAlt': AUTHOR_JID, 'fromMe': True},
+    {'participantAlt': '12025550102@s.whatsapp.net', 'participantIdentity': {'lid': AUTHOR_LID, 'jid': AUTHOR_JID}},
+])
+def test_group_author_phone_requires_consistent_phone_evidence(history_db, patch):
+    add(history_db, 1, participant=AUTHOR_LID, raw_patch=patch)
+    message, = dialogs.history(PROFILE, 'connect', 1001, CA, G)['messages']
+    assert message['author_name'] == 'Real sender' and 'participant_phone' not in message
+
+
+@pytest.mark.parametrize('use_alias_pair', [False, True])
+def test_group_author_phone_conflicts_across_visible_copies(history_db, use_alias_pair):
+    d = history_db
+    add(d, 1, CA, event='CONFLICT_EVENT', participant=AUTHOR_LID)
+    for index, jid in enumerate((AUTHOR_JID, '12025550102@s.whatsapp.net'), start=2):
+        if use_alias_pair:
+            add(d, index, CB, event='CONFLICT_EVENT', participant=jid,
+                raw_patch={'participantIdentity': {'lid': AUTHOR_LID, 'jid': jid}, 'participantName': ''})
+            d.execute('UPDATE saas_crm_messages SET author_name=%s WHERE external_id=%s',
+                      (jid.split('@')[0], f'connect:stored_{index}'))
+            d.commit()
+        else:
+            add(d, index, CB, event='CONFLICT_EVENT', participant=AUTHOR_LID, raw_patch={'participantAlt': jid})
+    messages = dialogs.history(PROFILE, 'connect', 1001, CA, G)['messages']
+    assert len(messages) == (3 if use_alias_pair else 1)
+    assert all('participant_phone' not in message for message in messages)
+    assert messages[0]['author_name'] == 'Real sender'
+    if use_alias_pair:
+        assert all(message['author_name'] == '' for message in messages[1:])
+
+
+def test_author_phone_is_only_projected_for_incoming_group_participants(history_db):
+    d = history_db
+    add(d, 1, direction='outgoing', participant=AUTHOR_JID)
+    add(d, 2, participant=AUTHOR_JID, raw_patch={'verified_employee_id': 11})
+    add(d, 3, lead=41, participant=AUTHOR_JID, raw_patch={'conversationId': 'client'})
+    group_messages = dialogs.history(PROFILE, 'connect', 1001, CA, G)['messages']
+    direct_messages = dialogs.history(PROFILE, 'connect', 41, CA, 'client')['messages']
+    assert [message['author_type'] for message in group_messages] == ['operator', 'employee']
+    direct = next(message for message in direct_messages if message['external_id'] == 'connect:stored_3')
+    assert direct['author_type'] == 'customer'
+    assert all('participant_phone' not in message for message in [*group_messages, direct])
 
 
 @pytest.mark.parametrize('message_type', ['text', 'video'])

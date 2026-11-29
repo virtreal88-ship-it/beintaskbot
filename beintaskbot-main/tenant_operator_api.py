@@ -32,7 +32,7 @@ class GroupWorkUpdates:
         self.reject_when_full=reject_when_full
         self.waiters={}
 
-    async def read(self, profile, conversation, known_revision, read_revision):
+    async def read(self, profile, conversation, known_revision, read_revision, *, revision_fields=("revision",)):
         scope=(str(profile['tenant_id']),conversation)
         actor=(scope[0],str(profile['telegram_id']))
         if len(self.waiters)>=128 or sum(owner==actor for _,owner in self.waiters.values())>=3:
@@ -44,7 +44,9 @@ class GroupWorkUpdates:
         try:
             # Subscribe before reading so a concurrent acceptance wakes the card.
             result=await read_revision()
-            if result.get('revision')!=known_revision:
+            revisions = tuple(result.get(field) for field in revision_fields)
+            known = (known_revision,) if len(revision_fields) == 1 else known_revision
+            if revisions != known:
                 return result
             try:
                 await asyncio.wait_for(changed.wait(),timeout=self.timeout)
@@ -138,6 +140,9 @@ def handler(member_from_request,origin,logger,resource, *, group_work_updates=No
                             raise ValueError('Invalid selected dialog')
                         selected=(str(UUID(channel)),conversation)
                     initial = True
+                    known_company = query.get('company_revision')
+                    if known_company is not None and known_company != '0':
+                        known_company = str(UUID(known_company))
 
                     async def read_message_revision():
                         nonlocal initial
@@ -147,11 +152,16 @@ def handler(member_from_request,origin,logger,resource, *, group_work_updates=No
                             raise TenantLinearError('Нет доступа.',403)
                         _expected({'expected_tenant_id':profile['tenant_id'],
                                    'expected_user_id':profile['telegram_id']},current)
-                        return await dialog_revision_io.run(read_revision,current,selected)
+                        return await dialog_revision_io.run(read_revision,current,selected,
+                            include_company=known_company is not None)
 
                     known=query.get('revision','')
                     if message_updates and 0<len(known)<=80:
-                        result=await message_updates.read(profile,'',known,read_message_revision)
+                        if known_company is None:
+                            result=await message_updates.read(profile,'',known,read_message_revision)
+                        else:
+                            result=await message_updates.read(profile,'',(known,known_company),read_message_revision,
+                                revision_fields=('revision','company_revision'))
                     else:
                         result=await read_message_revision()
                 elif resource=='presence':

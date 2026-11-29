@@ -50,7 +50,10 @@ function installAliasFixture(mode){
      assert.deepEqual(errors,[]);
      continue;
    }
-   await page.locator('#supportEarlier').click();
+   const scroll=page.locator('#supportHistoryScroll');
+   const initial=await scroll.evaluate(node=>({top:node.scrollTop,max:node.scrollHeight-node.clientHeight}));
+   assert(initial.top>24&&Math.abs(initial.top-initial.max)<=1,'case opens at the latest messages');
+   await scroll.evaluate(node=>{node.scrollTop=0;});
    if(mode==='rejected'){await page.locator('#supportDialogueNotice').filter({hasText:'Case history access revoked'}).waitFor();assert.equal(await page.locator('#supportHistory [data-message-id]').count(),50,'denied pagination does not append or erase the accepted page');}
    else{await page.locator('#supportHistory [data-message-id=older-case-message]').waitFor();assert.equal(await page.locator('#supportHistory [data-message-id]').count(),70,'entire accepted cycle exceeding 50 is retained without truncation');assert.equal(await page.locator('#supportEarlier').isVisible(),false);}
    if(mode==='accepted'){

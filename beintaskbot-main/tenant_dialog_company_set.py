@@ -22,6 +22,7 @@ from tenant_operator_access import access
 _LINKS = 'saas_dialog_company_memberships'
 _CHOICES = 'saas_dialog_company_choices'
 _ACTIVE = 'saas_dialog_company_active'
+_REVISION = 'saas_dialog_company_revision'
 _OPERATOR_ID_NAMESPACE = uuid.UUID('0a64ab7e-fe0e-402f-84e0-76ea97dda797')
 
 
@@ -56,12 +57,32 @@ def migrate(cur):
       selected_at TIMESTAMPTZ NOT NULL,
       PRIMARY KEY(tenant_id,subject)
     )""")
+    cur.execute(f"""CREATE TABLE IF NOT EXISTS {_REVISION} (
+      tenant_id UUID PRIMARY KEY REFERENCES saas_tenants(id) ON DELETE CASCADE,
+      revision UUID NOT NULL
+    )""")
     cur.execute(f"""CREATE INDEX IF NOT EXISTS saas_dialog_company_choices_company_idx
       ON {_CHOICES}(tenant_id,company_id,route)""")
     cur.execute(f"""CREATE INDEX IF NOT EXISTS saas_dialog_company_choices_route_idx
       ON {_CHOICES}(tenant_id,route,company_id)""")
     cur.execute(f"""CREATE INDEX IF NOT EXISTS saas_dialog_company_removed_idx
       ON {_LINKS}(tenant_id,company_id,subject) WHERE NOT linked""")
+
+
+def revision_for_viewer(cur, tenant, policy):
+    if not dialogue.feature_for(policy.profile):
+        return None
+    if dialogue_chooser_enabled(tenant) and not policy.allows_action('operator_data', 'view'):
+        return None
+    cur.execute(f"SELECT revision::text FROM {_REVISION} WHERE tenant_id=%s::uuid", (tenant,))
+    return (cur.fetchone() or {}).get('revision', '0')
+
+
+def mark_changed(cur, tenant):
+    # Send only a generic signal. The list and panel authorize their own reads.
+    cur.execute(f"""INSERT INTO {_REVISION}(tenant_id,revision)
+      VALUES(%s::uuid,%s::uuid) ON CONFLICT(tenant_id)
+      DO UPDATE SET revision=EXCLUDED.revision""", (tenant, str(uuid.uuid4())))
 
 
 def budget(cur):
@@ -493,7 +514,10 @@ def endpoint(profile, *, provider, lead_id, channel_id, conversation_id, action=
                 elif action == 'select_company':
                     _save_choice(cur, tenant, current.subject, ident)
                 current = read_set(cur, tenant, route, write=writing)
-            return {'company_set': _projection(cur, tenant, actor, policy, route, current)}
+            result = {'company_set': _projection(cur, tenant, actor, policy, route, current)}
+            if writing:
+                mark_changed(cur, tenant)
+            return result
     except (TenantLinearError, CRMAccessError) as error:
         raise operator.OperatorError(str(error), error.status) from error
 

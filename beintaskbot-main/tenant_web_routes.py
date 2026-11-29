@@ -9,6 +9,7 @@ from logging import Logger
 from aiohttp import web
 from tenant_notice_transport import TelegramBot
 from tenant_finance_api import finance_handler
+from tenant_beinsystems_operator_api import dialog_company_handler
 from tenant_linear_api import linear_handler
 from tenant_linear_tasks_api import tasks_handler
 from tenant_proactive_risk_api import handler as proactive_risk_handler, alert_handler as proactive_risk_alert_handler
@@ -81,6 +82,8 @@ def feature_routes(context: TenantWebContext) -> list[tuple[str, str, Handler]]:
     member, origin, logger = context.member, context.origin, context.logger
     message_updates = GroupWorkUpdates(timeout=15, reject_when_full=True)
     bindings = [
+        ('/api/platform/operator/dialog-company',
+         dialog_company_handler(member, origin, logger, message_updates=message_updates), ('GET','POST')),
         ('/api/platform/test-call-recordings', call_recordings_handler(member,origin,logger), ('GET','POST')),
         ('/api/platform/browser-calls', browser_calls_handler(member,origin,logger), ('GET','POST')),
         ('/api/platform/call-sources/{channel_id:[0-9a-fA-F-]{36}}', call_sources_handler(member,origin,logger), ('GET','POST')),

@@ -44,20 +44,25 @@ let readThrough=new Map(),unreadValue=1,soundCalls=0;const latest=()=>({success:
  }
  const dom=new JSDOM(read('docs/tenant-app.html'),{url:'https://crm.test/app/dialogs',runScripts:'outside-only'}),w=dom.window,calls=[],timers=new Map();let timerId=0;Object.defineProperty(w.document,'hidden',{configurable:true,value:false});
  w.setTimeout=(fn,delay=0)=>{const id=++timerId;timers.set(id,{fn,delay});return id;};w.clearTimeout=id=>timers.delete(id);
- const member={tenant_id:tenant,telegram_id:33,role:'worker',permissions:['dialogs'],active:true},profile={member,capabilities:{modules:{dialogs:true}}};w.tenantProfileSnapshot=profile;w.AudioContext=class{constructor(){this.state='suspended';this.currentTime=1;soundCalls++;}resume(){this.state='running';return Promise.resolve();}createOscillator(){return{type:'',frequency:{value:0},connect(){},start(){soundCalls++;},stop(){}};}createGain(){return{gain:{setValueAtTime(){},exponentialRampToValueAtTime(){}},connect(){}};}};
- let historyName=route.customer_name,historyRouteOverride={},readCursorOverride,messageRevision='revision-3',holdList,historyUnavailable=false;
+ const member={tenant_id:tenant,telegram_id:33,role:'worker',permissions:['dialogs'],active:true},profile={member,capabilities:{modules:{dialogs:true},dialog_company_binding:true}};w.tenantProfileSnapshot=profile;w.AudioContext=class{constructor(){this.state='suspended';this.currentTime=1;soundCalls++;}resume(){this.state='running';return Promise.resolve();}createOscillator(){return{type:'',frequency:{value:0},connect(){},start(){soundCalls++;},stop(){}};}createGain(){return{gain:{setValueAtTime(){},exponentialRampToValueAtTime(){}},connect(){}};}};
+ let historyName=route.customer_name,historyRouteOverride={},readCursorOverride,messageRevision='revision-3',companyRevision='0',companyName='Original company',holdList,historyUnavailable=false;
  w.fetch=async (url,options={})=>{
   const value=String(url);calls.push(value);
   if(value.includes('/dialogs/updates?')){
    const query=new URL(value,'https://crm.test').searchParams;
-   return{ok:true,json:async()=>({success:true,result:{revision:messageRevision,selected_latest:query.get('conversation_id')===route.conversation_id}})};
+   return{ok:true,json:async()=>({success:true,result:{revision:messageRevision,company_revision:companyRevision,selected_latest:query.get('conversation_id')===route.conversation_id}})};
   }
   if(value.includes('/dialogs/read')){const body=JSON.parse(options.body||'{}');readThrough.set(body.conversation_id,body.message_id);return{ok:true,json:async()=>({success:true,result:{updated:true}})}}
   if(value.includes('/dialogs/history')){
    if(historyUnavailable)return{ok:false,status:503,json:async()=>({success:false,error:'Диалоги временно недоступны.'})};
    return{ok:true,json:async()=>({success:true,result:{dialog:{...route,...historyRouteOverride,customer_name:historyName,last_message_id:messages.at(-1).id},messages:messages.map(m=>({...m})),next_before:null,...(readCursorOverride?{read_through_message_id:readCursorOverride}:{})}})};
   }
-  if(value.includes('/dialogs?')){await holdList;return{ok:true,json:async()=>({success:true,result:{...latest().result,message_revision:messageRevision}})}}
+  if(value.includes('/dialogs?')){
+   const batch=latest().result;
+   batch.dialogs[0].dialog_company_name=companyName;
+   await holdList;
+   return{ok:true,json:async()=>({success:true,result:{...batch,message_revision:messageRevision,company_revision:companyRevision}})};
+  }
   if(value.includes('/api/platform/me'))return{ok:true,json:async()=>profile};
   throw Error('Unexpected request '+value);
  };
@@ -69,6 +74,7 @@ let readThrough=new Map(),unreadValue=1,soundCalls=0;const latest=()=>({success:
  await tickMessageWatch();
  const watchUrl=new URL(calls.find(url=>url.includes('/dialogs/updates?')),'https://crm.test');
  assert.equal(watchUrl.searchParams.get('revision'),'revision-3','the first update wait uses the list snapshot revision');
+ assert.equal(watchUrl.searchParams.get('company_revision'),'0','company changes are included in the existing wait');
  assert.equal(calls.filter(url=>url.includes('/dialogs?')).length,startupListReads,'starting the watch does not reload the list');
  assert.ok([...timers.values()].some(timer=>timer.delay===30000),'visible dialogs view schedules a refresh every 30 seconds');
  const firstTimer=[...timers.entries()].find(([,timer])=>timer.delay===30000);timers.delete(firstTimer[0]);await firstTimer[1].fn();await settle();assert.ok([...timers.values()].some(timer=>timer.delay===30000),'subsequent refresh remains at 30 seconds');
@@ -77,6 +83,38 @@ let readThrough=new Map(),unreadValue=1,soundCalls=0;const latest=()=>({success:
  Object.defineProperty(chat,'scrollHeight',{configurable:true,get:()=>chat.querySelectorAll('.operator-message').length*100});Object.defineProperty(chat,'clientHeight',{configurable:true,value:100});chat.scrollTop=45;
  composer.value='Draft stays';copilot.hidden=false;w.document.getElementById('operatorCopilotPrompt').value='Internal copilot prompt';
  const d=w.document,title=d.getElementById('operatorDialogTitleText'),oldAuthor=chat.querySelector('[data-message-id="message-3"] [data-direct-message-author]');
+ const beforeCompany=calls.length;
+ let panelRefreshed=false;
+ w.tenantDialogueCompany={async refreshActiveCompany(force){panelRefreshed=force;return{route,name:companyName};}};
+ companyName='Selected by a colleague';companyRevision='company-revision-1';
+ const originalRow=d.querySelector('[data-open-operator]');
+ let releaseCompanyList;
+ holdList=new Promise(resolve=>{releaseCompanyList=resolve;});
+ const companyUpdate=tickMessageWatch();
+ await settle();
+ assert.equal(d.querySelector('.operator-row-company').textContent,companyName,'the open row uses the panel result before the full list returns');
+ assert.equal(d.querySelector('[data-open-operator]'),originalRow,'patching the label preserves the row');
+ holdList=null;releaseCompanyList();
+ await companyUpdate;await settle();
+ assert.equal(d.querySelector('.operator-row-company').textContent,companyName);
+ assert.equal(panelRefreshed,true,'the same notification refreshes the open panel');
+ assert.equal(calls.slice(beforeCompany).filter(url=>url.includes('/dialogs?')).length,1);
+ assert.ok(!calls.slice(beforeCompany).some(url=>url.includes('/dialogs/history')||url.includes('/dialogs/read')));
+ assert.equal(composer.value,'Draft stays');
+ const afterCompany=calls.length;
+ await tickMessageWatch();await settle();
+ assert.ok(!calls.slice(afterCompany).some(url=>url.includes('/dialogs?')),'the handled company revision does not refresh again');
+
+ let releaseCompanyPanel;
+ w.tenantDialogueCompany.refreshActiveCompany=()=>new Promise(resolve=>{releaseCompanyPanel=resolve;});
+ companyName='Newer list choice';companyRevision='company-revision-2';
+ const racingCompanyUpdate=tickMessageWatch();
+ await settle();
+ assert.equal(d.querySelector('.operator-row-company').textContent,companyName);
+ releaseCompanyPanel({route,name:'Older panel choice'});
+ await racingCompanyUpdate;await settle();
+ assert.equal(d.querySelector('.operator-row-company').textContent,companyName,'a late panel result cannot overwrite the list response');
+ delete w.tenantDialogueCompany;
  const warning=()=>d.getElementById('operatorHistoryRefreshError');
  const existingRows=[...chat.children];
  historyUnavailable=true;

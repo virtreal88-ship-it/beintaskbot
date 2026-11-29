@@ -311,6 +311,7 @@ def _attach_call_recording_directions(cur, tenant, rows):
 
 def _message(item, *, group=False, participant_names=None, employee_participants=None, contact_name='', contact_route=''):
     value = dict(item)
+    confirmed_phone = value.pop('_participant_phone', None)
     call_direction=value.pop('_call_recording_direction',None)
     media_evidence=value.pop('media_evidence',{}) or {}
     value.pop('media_evidence_context',None)
@@ -343,18 +344,35 @@ def _message(item, *, group=False, participant_names=None, employee_participants
     if group and isinstance(raw,dict) and raw.get('ai_authored') is True:
         author_type='ai'
     participant_jid, participant_alt, whatsapp_name = _participant_fields(raw)
-    employee_key=(str(value.get('source_channel_id') or value.get('channel','').removeprefix('connect:')),participant_jid)
+    channel = str(value.get('channel') or '')
+    source = 'connect' if channel.startswith('connect:') else 'kommo'
+    source_channel = str(value.get('source_channel_id') or channel.removeprefix('connect:'))
+    employee_key = (source_channel, participant_jid)
     if direction == 'incoming' and group and employee_key in (employee_participants or set()):
         author_type='employee'
     if group and direction=='outgoing' and author in {'Operator','WhatsApp operator'} and whatsapp_name:
         author=whatsapp_name
+    participant_name = ''
     if direction in {'incoming','outgoing'} and group and author_type!='ai' and not value.get('sending_number'):
         # Resolution is intentionally exact-JID scoped.  Do not conflate a
         # privacy LID with a phone JID, even if both are visible in one event.
-        author = str((participant_names or {}).get((str(value.get('source_channel_id') or value.get('channel','').removeprefix('connect:')),participant_jid)) or (participant_names or {}).get(participant_jid) or author or whatsapp_name or '')
+        names = participant_names or {}
+        participant_name = names.get((source_channel, participant_jid)) or names.get(participant_jid)
+        author = str(participant_name or author or whatsapp_name or '')
+    group_participant = group and direction == 'incoming' and source == 'connect' and author_type == 'participant'
+    if group_participant:
+        if confirmed_phone is None:
+            from tenant_connect_group_history import participant_phone
+            confirmed_phone = participant_phone(raw, channel=source_channel,
+                conversation=value.get('source_conversation_id') or contact_route)
+        if confirmed_phone:
+            value['participant_phone'] = confirmed_phone
+        elif not participant_name and re.fullmatch(r'[+0-9 ().-]+|[0-9]+(?::[0-9]+)?@(?:lid|s[.]whatsapp[.]net|c[.]us)', author.strip(), re.I):
+            # Some stored author labels were filled from the provider address.
+            author = whatsapp_name
     if direction == 'incoming' and group and not author and participant_jid.endswith('@s.whatsapp.net'):
         candidate = participant_jid.split('@', 1)[0]
-        if candidate.isdecimal():
+        if candidate.isdecimal() and (not group_participant or confirmed_phone == '+' + candidate):
             author = candidate
     # Direct Connect chats can retain a technical route fallback in
     # customer_name for routing/search, but that fallback is not an author.
@@ -378,7 +396,7 @@ def _message(item, *, group=False, participant_names=None, employee_participants
     value['author_name'] = author
     value['participant_jid'] = participant_jid
     value['participant_alt'] = participant_alt
-    value['source'] = 'connect' if str(value.get('channel') or '').startswith('connect:') else 'kommo'
+    value['source'] = source
     if value.get('message_type')=='call_recording' and direction=='system' and isinstance(raw,dict):
         try:
             value['call_recording']={'id':str(uuid.UUID(str(raw['recording_id']))),
@@ -1217,12 +1235,13 @@ def listing(profile,search='',channel='',agent='',state='',offset=0,*,all_rows=F
                         or owner_overview or search_overview or agent or state):
                     raise TenantLinearError('Некорректный режим просмотра.',400)
                 return _colleague_listing(cur,tenant,policy,observed_operator_id,search,str(channel or '')[:250],lifecycle,offset)
-            message_revision=None
+            revisions={}
             if include_message_revision:
                 from tenant_dialog_message_revision import visible_revision
                 # Seed the watch before reading the list. A concurrent commit can
                 # cause an extra refresh, but cannot be skipped on startup.
-                message_revision=visible_revision(cur,tenant,policy)['revision']
+                revisions=visible_revision(cur,tenant,policy,include_company=True)
+                revisions['message_revision']=revisions.pop('revision')
             restricted_ai = _scoped_ai_documents(policy)
             if restricted_ai and (agent or state):
                 raise TenantLinearError('ai_shared_filter_requires_unscoped_management',403)
@@ -1554,7 +1573,7 @@ def listing(profile,search='',channel='',agent='',state='',offset=0,*,all_rows=F
                 attach_list_company_names(cur,tenant,company_cards,policy=policy,
                                           show_archive_labels=show_archive_labels)
     return {**({'completion_preview':True} if completion_preview else {}),
-            **({'message_revision':message_revision} if message_revision is not None else {}),
+            **revisions,
             **({'groups_pending':True} if pending_groups else {}),
             'dialogs':rows if all_rows else rows[:50],'channels':channels,'agents':agents,
             'ai_management_restricted':restricted_ai,
@@ -1869,7 +1888,7 @@ def history(profile,provider,lead_id,channel='',conversation='',before=None,anch
                 from tenant_dialog_access import allowed_channels
                 group_channels=[channel] if shared_archive else allowed_channels(cur,tenant,policy,conversation=conversation)
                 messages=group_history(cur,tenant,conversation,before=identifier(before) if before else None,through=anchor_at,
-                  channel_ids=group_channels,transcript_only=shared_archive)
+                  channel_ids=group_channels,transcript_only=shared_archive,include_participant_phones=True)
                 for message in messages:
                     message['source_conversation_id']=conversation
                 if group_dialog:
