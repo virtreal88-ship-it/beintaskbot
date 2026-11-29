@@ -29,6 +29,7 @@ async function openApp(browser, width) {
       : state.companies.some(company=>company.id===state.activeCompany) ? state.activeCompany : null;
     return {companies:state.companies,active_company_id:id,can_manage:true,can_search_operator:true};
   };
+  state.keepPrimaryCompanySnapshot = () => { state.primaryCompanySnapshot=companyResult(); };
   async function openPage(user) {
     const page = await context.newPage();
     await page.route('**/*',async route=>{
@@ -76,7 +77,7 @@ async function openApp(browser, width) {
       assert.equal(data.expected_tenant_id,tenant);
       assert.equal(data.expected_user_id,String(user));
       assert.equal(data.company_set,post?true:'1');
-      if(!post)return ok({company_set:companyResult()});
+      if(!post)return ok({company_set:(user===11&&state.primaryCompanySnapshot)||companyResult()});
       if(data.action==='select_company'){
         if(!state.companies.some(c=>c.id===data.company_id))return stale();
         state.activeCompany=data.company_id;
@@ -95,7 +96,10 @@ async function openApp(browser, width) {
         return ok({company_set:companyResult()});
       }
       const selected = state.companies.find(c=>c.id===data.expected_company_id);
-      if(!selected||companyResult().active_company_id!==selected.id)return stale();
+      if(!selected||companyResult().active_company_id!==selected.id){
+        if(user===11&&url.pathname===api+'/action')state.primaryCompanySnapshot=null;
+        return stale();
+      }
       if(url.pathname===api+'/public-link'){
         return ok({public_link:{state:'available',url:selected===akul?'https://1000.az/Akul01':'https://1000.az/Zoo002'}});
       }
@@ -169,6 +173,7 @@ async function check(browser,width) {
     const panel = await showChat(page,0,{open:false});
     if(width<=900){
       assert.equal(state.calls.length,0,'chat with the panel closed makes no company requests');
+      assert.equal(state.caseReads.length,0,'chat with the panel closed makes no case requests');
       await page.locator('#operatorCompanyPanelOpen').click();
     }
     const picker = panel.locator('[data-company-set-picker]');
@@ -182,20 +187,26 @@ async function check(browser,width) {
     const backgrounds=await chips.evaluateAll(buttons=>buttons.map(b=>getComputedStyle(b.parentElement).backgroundColor));
     assert.notEqual(backgrounds[0],backgrounds[1]);
     assert.equal(state.calls.filter(c=>!c.post).length,1);
-    assert.equal(state.caseReads.length,0,'case data loads only when its tab opens');
-    await panel.getByRole('tab',{name:'Cases'}).click();
-    const caseLink=panel.getByRole('link',{name:testCase.description});
-    await panel.getByText('No active cases.').waitFor();
+    const mainCases=panel.locator('#operatorCompanyView-main > [data-dialog-active-cases]:last-child');
+    await mainCases.getByRole('heading',{name:'Active cases',exact:true}).waitFor();
+    assert.equal(await panel.getByRole('tab',{name:'Cases',exact:true}).count(),0);
+    const caseLink=mainCases.getByRole('link',{name:testCase.description});
+    await mainCases.getByText('No active cases.').waitFor();
+    assert.equal(state.caseReads.length,1,'opening Main requests active cases once');
     state.caseActive=true;
     await page.evaluate(()=>document.dispatchEvent(new CustomEvent('tenant-support-changed')));
     await caseLink.waitFor();
     assert.equal(await caseLink.getAttribute('href'),'/app?view=support&support_ticket_id='+testCase.id);
-    await panel.getByText(/Synthetic employee/).waitFor();
+    await mainCases.getByText(/Synthetic employee/).waitFor();
+    await panel.getByRole('tab',{name:'Modules',exact:true}).click();
+    await mainCases.waitFor({state:'hidden'});
+    const readsBeforeReturn=state.caseReads.length;
     state.caseActive=false;
     await page.evaluate(()=>document.dispatchEvent(new CustomEvent('tenant-support-changed')));
-    await panel.getByText('No active cases.').waitFor();
-    assert.equal(await caseLink.count(),0);
     await panel.getByRole('tab',{name:'Main',exact:true}).click();
+    await mainCases.getByText('No active cases.').waitFor();
+    assert.equal(state.caseReads.length,readsBeforeReturn+1,'case changes refresh only when Main is visible again');
+    assert.equal(await caseLink.count(),0);
     assert(await panel.locator('[data-company-set-picker]').evaluate(el=>el.scrollWidth<=el.clientWidth+1));
     const lateProfile = page.waitForRequest(req=>req.url().endsWith(api)&&req.postDataJSON()?.action==='company_profile'
       &&req.postDataJSON()?.expected_company_id===zoo.id);
@@ -332,10 +343,16 @@ async function check(browser,width) {
     await panel.getByRole('button',{name:'Add credit',exact:true}).click();
     await credit.getByLabel('Amount (AZN)').fill('3.00');
     await credit.getByLabel('Reason').fill('Test removal during entry');
+    // Exercise the server rejection even if a background refresh runs before submission.
+    state.keepPrimaryCompanySnapshot();
     await colleaguePanel.getByRole('button',{name:'Unlink company Zooplaza'}).click();
     await colleaguePanel.getByRole('button',{name:'Unlink company Zooplaza'}).waitFor({state:'detached'});
+    const rejection=page.waitForResponse(response=>response.url().endsWith(api+'/action'));
     page.once('dialog',dialog=>dialog.accept());
     await credit.getByRole('button',{name:'Confirm',exact:true}).click();
+    const rejected=await rejection;
+    assert.equal(rejected.status(),409);
+    assert.equal(rejected.request().postDataJSON().expected_company_id,zoo.id);
     await credit.waitFor({state:'detached'});
     await panel.getByText('The company or connection changed. Reopen the panel.',{exact:true}).waitFor();
     await panel.getByText('Akul payment',{exact:true}).waitFor();
