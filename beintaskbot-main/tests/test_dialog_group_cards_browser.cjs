@@ -15,6 +15,7 @@ const html=fs.readFileSync(path.join(docs,'tenant-app.html'),'utf8').replace(/<s
    window.tenantProfileSnapshot={member,capabilities:{modules:{dialogs:true,support:true},dialog_company_binding:true}};
    const source=(name,id)=>({provider:'connect',channel_id:id,channel_name:name,lead_id:id==='a'?41:42,conversation_id:'120363432608782851@g.us',customer_name:'Synthetic group',customer_kind:'group',can_send:false,lifecycle_enabled:true,lifecycle:{state:'waiting',revision:0,can_accept:true}});
    const sources=[source('Synthetic source A','a'),source('Synthetic source B','b')];window.historyReads=[];window.companyReads=[];window.accountCalls=[];window.listSearches=[];
+   sources[1].group_active_operators=['Synthetic operator'];
    window.blockGroup=true;window.groupListWaiters=[];
    sources[1].lifecycle={...sources[1].lifecycle,id:'episode',revision:2};
    window.fetch=async (target,opt={})=>{const url=String(target);let result={};
@@ -169,6 +170,17 @@ const html=fs.readFileSync(path.join(docs,'tenant-app.html'),'utf8').replace(/<s
    await page.waitForFunction(channel=>window.historyReads.at(-1)===channel,index===0?'a':'b');
    await page.waitForFunction(name=>document.querySelector('[data-company-value]')?.textContent.startsWith(name),index===0?'Company A':'Company B');
    assert.equal(await headerSource.innerText(),index===0?'Synthetic source A':'Synthetic source B','the group picker still updates the exact header source');
+   if(index===1){
+    if(width<900&&!await panel.isVisible())await page.locator('#operatorCompanyPanelOpen').click();
+    const operators=panel.locator('[data-group-active-operator-names]');
+    await operators.waitFor();
+    assert.equal(await operators.innerText(),'Synthetic operator');
+    await panel.locator('#operatorCompanyTab-crm').click();
+    assert(!(await operators.isVisible()),'CRM does not repeat the group operators');
+    await panel.locator('#operatorCompanyTab-main').click();
+    assert(await operators.isVisible(),'Main keeps the group operators');
+    if(width<900)await page.locator('#operatorCompanyPanelClose').click();
+   }
   }
   await page.evaluate(()=>{window.offerOperatorPicker='off';});
   await page.locator('#operatorComposerSourceSelect').selectOption('1');

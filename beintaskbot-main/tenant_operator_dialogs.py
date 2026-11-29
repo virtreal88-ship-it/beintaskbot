@@ -1495,6 +1495,7 @@ def listing(profile,search='',channel='',agent='',state='',offset=0,*,all_rows=F
                     if unread_total is not None:
                         unread_total += sum(w['unread_count'] for w in widget_rows if not w['archive_read_only'])
                     rows.extend(widget_rows)
+            company_matches = set()
             if search:
                 query_text=str(search)[:200].casefold()
                 def matches(row):
@@ -1571,7 +1572,8 @@ def listing(profile,search='',channel='',agent='',state='',offset=0,*,all_rows=F
                     if not r.get('search_overview_read_only')
                     and (not r.get('archive_read_only') or show_archive_labels)]
                 attach_list_company_names(cur,tenant,company_cards,policy=policy,
-                                          show_archive_labels=show_archive_labels)
+                                          show_archive_labels=show_archive_labels,
+                                          company_matches=company_matches)
     return {**({'completion_preview':True} if completion_preview else {}),
             **revisions,
             **({'groups_pending':True} if pending_groups else {}),

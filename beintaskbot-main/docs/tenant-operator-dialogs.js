@@ -3221,7 +3221,7 @@
     :is(#operatorClientCard,#operatorCompanyPanel) h2{margin:0;font-size:1.05rem;line-height:1.3}
     #operatorCompanyPanel h2{font-size:.94rem}
     #operatorCompanyPanel #operatorCompanyPanelClose{display:none}
-    #operatorCompanyPanel .operator-client-panel-content:has(#operatorCompanyView-main[hidden]) :is(#operatorSidebarTransfer,#operatorSidebarDealCreate),
+    #operatorCompanyPanel .operator-client-panel-content:has(#operatorCompanyView-main[hidden]) :is(#operatorSidebarDialogInfo,#operatorSidebarTransfer,#operatorSidebarDealCreate),
     #operatorClientCompanyHost:empty,#operatorSidebarTransfer [data-transfer-retry][hidden],#operatorSidebarTransfer [role=status]:empty{display:none!important}
     #operatorSidebarTransfer{display:grid;gap:6px;border-block-start:1px solid var(--line);padding-block-start:8px;font-size:.8rem}
     #operatorSidebarTransfer summary{min-height:36px;cursor:pointer;padding:8px;color:var(--brand);border:1px solid var(--line);border-radius:8px}

@@ -139,7 +139,7 @@ def _snapshot(profile, route, expected_company, **read_mode):
             return _locked_snapshot(cur,profile,route,expected_company,**read_mode)
 
 
-def _locked_snapshot(cur,profile,route,expected_company,*,owner_read=False,company_set=False):
+def _locked_snapshot(cur,profile,route,expected_company,*,owner_read=False,company_set=False,for_write=False):
     if company_set:
         from tenant_dialog_company_set import active_operator_scope, budget
         budget(cur)
@@ -158,7 +158,8 @@ def _locked_snapshot(cur,profile,route,expected_company,*,owner_read=False,compa
         require_source(cur, tenant, policy, route[0], route[2], 'update')
         dialogue._prove(cur, tenant, policy, route)
     if company_set:
-        return active_operator_scope(cur, tenant, actor, policy, route, expected_company, integration)
+        return active_operator_scope(cur, tenant, actor, policy, route, expected_company, integration,
+                                     for_write=for_write)
     from tenant_beinsystems_operator_access import dialogue_chooser_enabled
     from tenant_dialog_company_set import legacy_member_removed, operator_company
     if dialogue_chooser_enabled(tenant):
@@ -281,7 +282,7 @@ def copy_link(profile, *, provider, lead_id, channel_id, conversation_id, expect
     company=dialogue.normalize_company_id(expected_company_id)
     if not company:
         raise operator.OperatorError('Missing company.')
-    mode = {'company_set': True} if company_set else {}
+    mode = {'company_set': True, 'for_write': True} if company_set else {}
     try:
         scope=_snapshot(profile,route,company,**mode)
         if isinstance(scope,str):
@@ -423,6 +424,8 @@ def lookup_profile(profile, **query):
         tenant, account, _, _ = scope[:4]
         actor = int(profile['telegram_id'])
         actions = capabilities(operator._current_profile(cur,tenant,actor))
+        if query.get('company_set') and not scope[-1]:
+            actions = {name: False for name in actions}
         result = {**fields,'actions':actions}
         if any(actions.values()):
             result['action_binding'] = _action_binding_token(actor,route,company,scope)
