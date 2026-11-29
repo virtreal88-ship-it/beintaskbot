@@ -26,6 +26,7 @@ import tenant_dialog_consultations as consultations
 import tenant_dialog_consultations_worker as worker
 import tenant_public_case as public
 import tenant_support_inbox_store as tickets
+import tenant_support_case_developer as developer
 import tenant_connect_transport as transport
 import tenant_operator_copilot as copilot
 import tenant_episode_media as episode_media
@@ -133,7 +134,8 @@ def test_chromium_real_local_backend_signed_reply_and_unsent_draft(db, monkeypat
             file = {'/i18n.js': 'tenant-operator-i18n.js', '/consultations.js': 'tenant-support-consultations.js', '/support.js': 'tenant-support-inbox.js'}[request.path]
             return web.Response(text=(ROOT/'docs'/file).read_text(), content_type='application/javascript')
         async def profile(_):
-            return web.json_response({'member': {**PROFILE, 'role': 'owner'}})
+            directory = await asyncio.to_thread(developer.workspace_directory, PROFILE)
+            return web.json_response({'member': {**PROFILE, 'role': 'owner'}, 'developer_directory': directory})
         async def developer_reply(_):
             delivery = latest_delivery(); index = str(len(sends))
             event = {'id': 'e2e-inbound-'+index, 'type': 'message.inbound.received', 'data': {

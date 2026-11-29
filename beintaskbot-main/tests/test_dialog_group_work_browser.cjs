@@ -281,6 +281,10 @@ async function verifyJoinSharedNumber(page) {
   await page.evaluate(()=>window.finishGroupHistory());
   await page.locator('#operatorConversationContent[aria-busy="false"]').waitFor();
   assert.equal(await departure.count(),1);
+  for(const event of [departure,rejoined]){
+    assert.equal(await event.evaluate(el=>getComputedStyle(el).backgroundColor),'rgba(0, 0, 0, 0)');
+    assert(await event.locator('time').isVisible(),'system events keep their times');
+  }
   assert.equal(await rejoined.count(),1);
   assert.equal(await page.locator('#chatText').isDisabled(),false);
   const actions=await page.evaluate(()=>window.groupRequests.map(({action,channel_id})=>[action,channel_id]));

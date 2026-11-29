@@ -35,9 +35,9 @@
   const copy=key=>(operatorLabels[window.tenantI18n?.language]||operatorLabels.az)[key];
   const node=(tag,txt)=>{const e=document.createElement(tag);if(txt!=null)e.textContent=txt;return e;};
   const button=(txt,fn)=>{const b=node('button',txt);b.type='button';b.onclick=fn;return b;};
-  let state=null;
+  let state=null,embeddedState=null;
   const headerHosts=new WeakMap();
-  const current=s=>s===state&&s.section.isConnected&&s.isCurrent();
+  const current=s=>(s.embedded?s===embeddedState:s===state&&s.section.isConnected)&&s.isCurrent();
   const companyName=binding=>binding?.company_id&&typeof binding.company_name==='string'?binding.company_name:'';
   const panelOpen=s=>s.embedded||s.section.closest('dialog')?.open===true;
   const companyContext=(s,company)=>({expected_company_id:company,...(s.multi?{company_set:true}:{})});
@@ -60,10 +60,12 @@
     s.partnerRow.hidden=!name;
     paintHeader(s);
   }
-  function clear(){
-    const old=state;state=null;
+  function clear(old=state){
     if(!old)return;
-    closeCaseProgress(old);cancelCaseRead(old.cases);
+    if(old===state)state=null;
+    else if(old===embeddedState)embeddedState=null;
+    else return;
+      closeCaseProgress(old);cancelCaseRead(old.cases);
     paintHeader(old);old.tabs.remove();clearPublicLink(old);clearProfile(old);old.read?.abort();old.cancelSearch?.();old.onCrmClear?.();old.section.remove();old.onClear?.();
   }
   async function request(path,member,fields,post=false,signal){
@@ -95,6 +97,7 @@
     if(force||s.linkCompany!==company||!company||!linkCurrent(s,company))clearPublicLink(s);
     if(!company||!linkCurrent(s,company))return;
     s.linkCompany=company;s.linkBox.hidden=false;
+    s.linkCopy.hidden=s.binding?.linked_on_source===false;
     if(s.deal)s.linkCopy.disabled=!s.linkUrl;
     if(s.linkLoadedCompany!==company&&!s.linkLookupRequest)void loadExistingPublicLink(s,company);
   }
@@ -602,7 +605,7 @@
       else unsettledActions.set(actionKey,'unconfirmed');
       // A newly opened modal for this same exact route/company/kind may be
       // waiting on our write; never update the old disconnected surface.
-      state?.settleAction?.(actionKey,result);
+      state?.settleAction?.(actionKey,result);embeddedState?.settleAction?.(actionKey,result);
     };
     s.settleAction=(key,result)=>{
       if(key!==actionKey||!live())return;
@@ -918,12 +921,14 @@
     const changed=s.binding===undefined||s.binding?.company_id!==picked?.id||s.binding?.revision!==picked?.revision;
     const changedWithForm=changed&&s.closeAction;
     s.companySet=data;
-    s.binding=picked?{company_id:picked.id,company_name:picked.name,revision:picked.revision}:null;
+    s.binding=picked?{company_id:picked.id,company_name:picked.name,revision:picked.revision,
+      linked_on_source:picked.linked_on_source}:null;
     if(changed){
       clearPublicLink(s);clearProfile(s);
       if(changedWithForm)s.status.textContent=companyPickerText('changed');
     }
     const name=companyName(s.binding);
+    s.value.hidden=false;
     s.value.textContent=name||companyPickerText(data.companies.length?'choose':'unknown');
     paintHeader(s);s.sync();syncProfile(s);syncPublicLink(s);
     const item=s.panels.find(panel=>panel.id===s.activeTab);
@@ -948,7 +953,10 @@
       return {route:s.route,name:companyName(s.binding)};
     }catch(error){
       if(!live())return;
-      if([401,403,404].includes(error.status))paintCompanySet(s,{companies:[],can_manage:false});
+      if([401,403,404].includes(error.status)){
+        paintCompanySet(s,{companies:[],can_manage:false});
+        s.value.hidden=true;
+      }else if(!s.companySet)s.value.hidden=true;
       setError(s,error);
       return false;
     }finally{if(s.read===read)s.read=null;}
@@ -1059,7 +1067,7 @@
         name.dataset.companyChoice=company.id;
         if(company.id===focusedCompany&&!name.disabled)focusAfterSync=name;
         chip.className='operator-company-set-chip';chip.append(name);
-        if(s.companySet.can_manage){
+        if(s.companySet.can_manage&&company.linked_on_source!==false){
           const remove=button('×',()=>{
             if(company.id===s.binding?.company_id&&s.confirmActionSwitch?.()===false)return;
             void changeCompanySet(s,{action:'remove_company',company_id:company.id,revision:company.revision},
@@ -1120,31 +1128,32 @@
   }
 
   function mount({host,nameHost,partnerHost,route,member,isCurrent,onChanged,deal=false,onClear,
-      embedded=false,crmEnabled=false,casesEnabled=false,bindingEnabled=true,multiCompany=false,onCrmOpen,onCrmClear,onCompanySetChanged}){
+      embedded=false,visible=true,crmEnabled=false,casesEnabled=false,bindingEnabled=true,multiCompany=false,onCrmOpen,onCrmClear,onCompanySetChanged}){
+    const existing=embedded?embeddedState:state;
     const validRoute=deal?['native','kommo'].includes(route?.source)&&route.deal_id
       :route?.provider&&route.lead_id&&typeof route.conversation_id==='string'&&typeof route.channel_id==='string'
         &&(route.provider!=='connect'||route.channel_id&&route.conversation_id);
     if(!host?.isConnected||!validRoute
-        ||!member?.tenant_id||member?.telegram_id==null||!isCurrent()){clear();return;}
+        ||!member?.tenant_id||member?.telegram_id==null||!isCurrent()){if(existing)clear(existing);return;}
     const exact=deal?{source:route.source,deal_id:String(route.deal_id)}:{provider:String(route.provider),lead_id:String(route.lead_id),
       channel_id:route.channel_id,conversation_id:route.conversation_id};
-    const multi=multiCompany&&bindingEnabled&&!deal&&!embedded;
+    const multi=multiCompany&&bindingEnabled&&!deal;
     const key=JSON.stringify([String(member.tenant_id),String(member.telegram_id),exact,embedded,crmEnabled,casesEnabled,bindingEnabled,multi]);
     const snapshot=bindingEnabled&&!multi?route.company_binding:undefined;
     const lifecycle=JSON.stringify([route.lifecycle?.state,route.lifecycle?.operator_id]);
-    if(state?.key===key){
-      const s=state;
+    if(existing?.key===key){
+      const s=existing;
       s.isCurrent=isCurrent;s.onChanged=onChanged;s.onCompanySetChanged=onCompanySetChanged;s.onCrmOpen=onCrmOpen;s.onCrmClear=onCrmClear;s.member=member;
-      if(s.section.parentElement!==host)host.append(s.section);
+      if(visible&&s.section.parentElement!==host)host.append(s.section);
       headerHosts.set(s.section,{nameHost,partnerHost});
       attachTabs(s);if(s.bindingEnabled){labelPublicLink(s);s.labelProfile();}s.labelTabs();
       if(s.lifecycle!==lifecycle){s.lifecycle=lifecycle;clearProfile(s);if(s.multi)refresh(s);}
       if(snapshot!==undefined&&snapshot!==s.snapshot&&!s.writing){
         s.snapshot=snapshot;s.read?.abort();s.read=null;paint(s,snapshot);
       }else{paintHeader(s);if(s.bindingEnabled){s.sync();syncProfile(s);}}
-      return;
+      return s.handle;
     }
-    clear();
+    if(existing)clear(existing);
     const section=node('div'),value=node('span',t(bindingEnabled?'loading':'unavailable')),status=node('p');
     headerHosts.set(section,{nameHost,partnerHost});
     section.dataset.operatorDialogCompany='';
@@ -1154,11 +1163,25 @@
     const s={section,value,status,member,isCurrent,onChanged,onClear,deal,embedded,crmEnabled,casesEnabled,bindingEnabled,multi,
       onCrmOpen,onCrmClear,onCompanySetChanged,endpoint:deal?dealEndpoint:endpoint,
       route:exact,key,snapshot,lifecycle,initialCompanyName,read:null,panelEpoch:0};
-    host.append(section);state=s;mountOperatorTabs(s);s.main.append(value,status);
+    if(embedded){
+      embeddedState=s;
+      s.handle={
+        setVisible(next){
+          if(!current(s))return;
+          if(next){if(!section.isConnected)host.append(section);}
+          else if(section.isConnected){s.reset?.();s.closeAction?.(false);section.remove();}
+        },
+        refreshActiveCompany:()=>refreshActiveCompany(s,true),
+        clear:()=>clear(s)
+      };
+    }else state=s;
+    if(visible)host.append(section);
+    mountOperatorTabs(s);s.main.append(value,status);
     if(bindingEnabled){if(multi)mountCompanySet(s);else mountEditor(s);mountProfile(s);mountPublicLink(s);}
     if(casesEnabled)mountCases(s);
     paintHeader(s);
     if(bindingEnabled){if(snapshot!==undefined)paint(s,snapshot);else refresh(s);}
+    return s.handle;
   }
   function attachDeal({host,source,id,member,isCurrent}){
     const card=host?.closest('.modal');
@@ -1353,32 +1376,42 @@
     :is(#operatorCompanyPanel,.operator-deal-company-panel,#supportCompanyHost) .operator-company-public-url[hidden]{display:none!important}
     :is(#operatorCompanyPanel,.operator-deal-company-panel,#supportCompanyHost) .operator-company-copy-icon{grid-column:2;display:grid;place-items:center;width:36px;min-width:36px;height:36px;min-height:36px;padding:0}
   `;document.head.append(style);
-  for(const event of ['tenant-auth-invalid','tenant-auth-pending'])document.addEventListener(event,clear);
-  for(const event of ['tenant-chat-open','tenant-chat-close'])document.addEventListener(event,()=>{if(!state?.deal&&!state?.embedded)clear();});
+  for(const event of ['tenant-auth-invalid','tenant-auth-pending'])document.addEventListener(event,()=>{
+    clear();if(embeddedState)clear(embeddedState);
+  });
+  for(const event of ['tenant-chat-open','tenant-chat-close'])document.addEventListener(event,()=>{if(!state?.deal)clear();});
   document.addEventListener('tenant-profile',event=>{
-    if(!state)return;
-    const next=event.detail?.member;
-    const caps=event.detail?.capabilities;
-    if((state.bindingEnabled&&caps?.[state.deal?'deal_operator_company':'dialog_company_binding']!==true)||
-        (state.casesEnabled&&(caps?.support?.view??caps?.modules?.support)!==true)||!next?.active||
-        String(next.tenant_id)!==String(state.member.tenant_id)||String(next.telegram_id)!==String(state.member.telegram_id))clear();
+    const next=event.detail?.member,caps=event.detail?.capabilities;
+    for(const s of [state,embeddedState].filter(Boolean)){
+      if((s.bindingEnabled&&caps?.[s.deal?'deal_operator_company':'dialog_company_binding']!==true)||
+          (s.multi&&caps?.dialog_company_set!==true)||
+          (s.casesEnabled&&(caps?.support?.view??caps?.modules?.support)!==true)||!next?.active||
+          String(next.tenant_id)!==String(s.member.tenant_id)||String(next.telegram_id)!==String(s.member.telegram_id))clear(s);
+    }
   });
   document.addEventListener('tenant-view',event=>{
-    if(state?.deal||event.detail?.view!==(state?.embedded?'support':'dialogs'))clear();
+    if(state?.deal||event.detail?.view!=='dialogs')clear();
+    if(embeddedState&&event.detail?.view!=='support')clear(embeddedState);
   });
-  document.addEventListener('tenant-language',()=>{if(state){state.labelTabs();if(state.bindingEnabled){state.labelProfile();labelPublicLink(state);state.labelPicker?.();}}});
+  document.addEventListener('tenant-language',()=>{
+    for(const s of [state,embeddedState].filter(Boolean)){
+      s.labelTabs();
+      if(s.bindingEnabled){s.labelProfile();labelPublicLink(s);s.labelPicker?.();}
+    }
+  });
   document.addEventListener('tenant-dialog-reauthorized',()=>{
     void refreshCases(state,true);
     if(!state?.deal&&state?.snapshot===undefined)refresh();
   });
   document.addEventListener('tenant-support-changed',()=>void refreshCases(state,true));
+  function refreshActiveCompany(s,force=false){
+    if(!s?.multi||!current(s)||!panelOpen(s))return;
+    if(s.writing)return false;
+    if(force&&s.read){s.read.abort();s.read=null;}
+    return refresh(s);
+  }
   window.tenantDialogueCompany={mount,attachDeal,clear,refresh,closePicker(){state?.reset?.();state?.sync?.();},
-    refreshActiveCompany(force=false){
-      const s=state;
-      if(!s?.multi||!current(s)||!panelOpen(s)||s.writing)return;
-      if(force&&s.read){s.read.abort();s.read=null;}
-      return refresh(s);
-    },
+    refreshActiveCompany(force=false){return refreshActiveCompany(state,force);},
     refreshPublicLink(force=false){void refreshCases();if(state?.bindingEnabled){if(state.multi){refresh(state);return;}syncPublicLink(state,force);syncProfile(state);}},
     hidePublicLink(){
       if(state?.cases){closeCaseProgress(state);state.cases.loaded=false;cancelCaseRead(state.cases);}

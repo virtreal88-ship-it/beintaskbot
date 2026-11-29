@@ -214,6 +214,64 @@ def test_first_added_company_remains_active_until_explicit_selection(fixture):
     assert companies(f, 'group')['active_company_id'] == second_id
 
 
+def test_group_companies_share_the_visible_sources(fixture):
+    f = fixture
+    primary = f['routes']['group']
+    with f['connect']() as conn, conn.cursor() as cur:
+        sibling = connect_chat(cur, f['tenant'], primary['conversation_id'], kind='group')
+        other_group = connect_chat(cur, f['tenant'], '12025550199@g.us', kind='group')
+        foreign = connect_chat(cur, f['foreign'], primary['conversation_id'], kind='group')
+        for tenant, route, account in (
+            (f['tenant'], sibling, 'Zooplaza'),
+            (f['tenant'], other_group, 'Unrelated'),
+            (f['foreign'], foreign, 'Foreign group'),
+        ):
+            save(cur, tenant, OWNER, route_key(route), None, account, GENERATION, f['instance'])
+        cur.execute("""UPDATE saas_tenant_workflow_policies
+          SET value=jsonb_set(value,ARRAY[%s,'access_scopes','dialogs','view'],'"self"')
+          WHERE tenant_id=%s AND policy_key='members'""", (str(VIEWER), f['tenant']))
+        cur.execute("""INSERT INTO saas_dialog_source_members(tenant_id,source_id,employee_id,updated_by)
+          VALUES(%s,%s,%s,%s)""", (f['tenant'], primary['channel_id'], VIEWER, OWNER))
+    f['routes']['sibling'] = sibling
+    added = chooser.chooser(actor(f, EMPLOYEE), **sibling, term='Third company',
+                            choice=True, company_set=True)['company_set']
+    assert ids(added).keys() == {'Group', 'Zooplaza', 'Third company'}
+    zoo = ids(added)['Zooplaza']
+    companies(f, 'sibling', EMPLOYEE, action='select_company', company_id=zoo)
+
+    admin = companies(f, 'group')
+    assert ids(admin) == ids(companies(f, 'sibling', EMPLOYEE))
+    assert admin['active_company_id'] == zoo
+    entry = next(company for company in admin['companies'] if company['id'] == zoo)
+    assert entry['linked_on_source'] is False
+    restricted = companies(f, 'group', VIEWER)
+    assert ids(restricted).keys() == {'Group'}
+    assert restricted['active_company_id'] == ids(restricted)['Group']
+    assert not restricted['can_manage']
+    with pytest.raises(operator.OperatorError) as denied:
+        companies(f, 'sibling', VIEWER)
+    assert denied.value.status in {403, 404}
+    with f['connect']() as conn, conn.cursor() as cur:
+        cur.execute("""UPDATE saas_tenant_workflow_policies
+          SET value=jsonb_set(value,ARRAY[%s,'access_scopes','dialogs','update'],'"self"')
+          WHERE tenant_id=%s AND policy_key='members'""", (str(VIEWER), f['tenant']))
+    assert companies(f, 'group', VIEWER)['can_manage']
+    with pytest.raises(operator.OperatorError) as denied:
+        companies(f, 'group', VIEWER, action='select_company', company_id=zoo)
+    assert denied.value.status == 409
+    with pytest.raises(operator.OperatorError) as denied:
+        remove(f, 'group', 'Zooplaza')
+    assert denied.value.status == 403
+    profile = links.lookup_profile(actor(f), **primary, expected_company_id=zoo, company_set=True)
+    assert profile['balance'] == 22
+    assert not any(profile['actions'].values())
+    with pytest.raises(operator.OperatorError) as denied:
+        links.copy_link(actor(f), **primary, expected_company_id=zoo, company_set=True)
+    assert denied.value.status == 403
+    assert ids(remove(f, 'sibling', 'Third company')).keys() == {'Group', 'Zooplaza'}
+    assert ids(companies(f, 'group')).keys() == {'Group', 'Zooplaza'}
+
+
 def test_list_uses_the_panel_choice_and_batches_the_page(fixture):
     from tenant_operator_dialogs import listing
 
@@ -239,7 +297,10 @@ def test_list_uses_the_panel_choice_and_batches_the_page(fixture):
     assert labels()[other] == 'fanu'
     group_labels = labels()
     assert group_labels.get(group) is None and group_labels.get(second_group['lead_id']) is None
-    assert labels(channel='connect:'+f['routes']['group']['channel_id'])[group] == 'Group'
+    assert labels(channel='connect:'+f['routes']['group']['channel_id'])[group] is None
+    group_company = ids(companies(f, 'group'))['Group']
+    companies(f, 'group', action='select_company', company_id=group_company)
+    assert labels(channel='connect:'+second_group['channel_id'])[second_group['lead_id']] == 'Group'
 
     available = ids(companies(f, 'first'))
     companies(f, 'first', action='select_company', company_id=available['Zooplaza'])

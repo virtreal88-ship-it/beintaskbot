@@ -15,7 +15,7 @@ import tenant_customer_media_service as media
 import tenant_dialog_consultations as flow
 from tenant_chat_upload_policy import prepare
 from tenant_linear_policy import TenantLinearError
-from tenant_support_case_developer import chat_action, read, send
+from tenant_support_case_developer import card_workspace, chat_action, read, select_recipient, send, watch, workspace_directory
 from test_case_consultations_unified import case_ready, ready
 from test_case_consultations_unified import test_support_card_messages_are_explicit_and_separate_by_case as case_isolation
 from test_connect_channel_multiprocess import database
@@ -66,11 +66,18 @@ async def test_two_sources_first_receipt_and_attachment_without_accepting_dialog
     route={'tenant_id':A,'channel_id':alternate,'conversation_id':direct,'api_key':'synthetic'}
     monkeypatch.setattr(transport,'connect_route',lambda cur,tenant,lead:route if lead==111 else None)
     monkeypatch.setattr(sends,'connect_route',transport.connect_route)
-    visible={row['channel_id'] for row in read(PROFILE,ticket)['destinations'] if row['conversation_id']==direct}
+    visible={row['channel_id'] for row in select_recipient(PROFILE,ticket,direct)['destinations'] if row['conversation_id']==direct}
     assert visible=={CA,alternate}
+    assert workspace_directory(PROFILE)['recipients'].count({'recipient_key':direct,'customer_name':'Developer'})==1
+    assert 'destinations' not in read(PROFILE,ticket)
+    with connection() as conn, conn.cursor() as cur:
+        initial=card_workspace(cur,PROFILE,ticket)
+        assert initial['revision']=='0' and initial['can_start']
+        assert 'deliveries' not in initial
+        assert conn.execute("SELECT count(*) AS n FROM saas_support_developer_chats WHERE ticket_id=%s",(ticket,)).fetchone()['n']==0
     payload={'request_id':str(uuid.uuid4()),'channel_id':alternate,'conversation_id':direct,'text':'Test first message'}
     restricted={'tenant_id':A,'telegram_id':33}
-    assert {row['channel_id'] for row in read(restricted,ticket)['destinations'] if row['conversation_id']==direct}=={CA}
+    assert {row['channel_id'] for row in select_recipient(restricted,ticket,direct)['destinations'] if row['conversation_id']==direct}=={CA}
     with pytest.raises(TenantLinearError) as denied:
         send(restricted,ticket,payload)
     assert denied.value.status==403
@@ -86,7 +93,9 @@ async def test_two_sources_first_receipt_and_attachment_without_accepting_dialog
     with ThreadPoolExecutor(max_workers=2) as pool:
         first=pool.submit(send,PROFILE,ticket,payload)
         try:
-            assert at_provider.wait(3)
+            if not at_provider.wait(6):
+                first.result(timeout=1)
+                pytest.fail('The first send did not reach the provider')
             with connection() as conn:
                 assert conn.execute("SELECT count(*) AS n FROM saas_support_developer_chats WHERE ticket_id=%s",(ticket,)).fetchone()['n']==0
             competing=pool.submit(send,PROFILE,ticket,{**payload,'request_id':str(uuid.uuid4()),'channel_id':CA})
@@ -97,6 +106,12 @@ async def test_two_sources_first_receipt_and_attachment_without_accepting_dialog
             competing.result(timeout=6)
     chat=read(PROFILE,ticket)['active_chat']
     assert chat['channel_id']==alternate and chat['lead_id']=='111' and sender.call_count==1
+    with connection() as conn, conn.cursor() as cur:
+        resumed=card_workspace(cur,PROFILE,ticket)
+        assert [row['body'] for row in resumed['deliveries']]==['Test first message']
+        assert resumed['active_chat']['id']==chat['id']
+        assert 'destinations' not in resumed
+    assert watch(PROFILE,ticket,chat['id'])['revision']==resumed['revision']
     from tenant_support_dialog_progress import read_progress
     import tenant_support_inbox_store as support_store
     monkeypatch.setattr(support_store,'_connect',connection)
@@ -135,6 +150,14 @@ async def test_two_sources_first_receipt_and_attachment_without_accepting_dialog
         await media.run(PROFILE,{**command,'request_id':str(uuid.uuid4())},content,logging.getLogger(__name__))
     assert selected==[(alternate,direct)]
 
+
+    closed_history_revision=watch(restricted,ticket)['history_access_revision']
+    local.execute("""UPDATE saas_tenant_workflow_policies SET value=jsonb_set(value,'{33,access_scopes,dialogs,view}',%s::jsonb)
+      WHERE tenant_id=%s AND policy_key='members'""",(json.dumps('self'),A))
+    local.commit()
+    assert watch(restricted,ticket)['history_access_revision']!=closed_history_revision
+    assert not read(restricted,ticket)['deliveries']
+
     # A current native source still works when the legacy Connect integration is off.
     from tenant_whatsapp_native_rollout import migrate as migrate_native
     with local.cursor() as cur:migrate_native(cur)
@@ -151,4 +174,4 @@ async def test_two_sources_first_receipt_and_attachment_without_accepting_dialog
       VALUES(%s,%s,'case-test',TRUE)""",(A,alternate))
     local.execute("UPDATE saas_tenant_integrations SET status='disconnected' WHERE tenant_id=%s AND provider='connect'",(A,))
     local.commit()
-    assert {row['channel_id'] for row in read(PROFILE,ticket)['destinations'] if row['conversation_id']==direct}=={alternate}
+    assert {row['channel_id'] for row in select_recipient(PROFILE,ticket,direct)['destinations'] if row['conversation_id']==direct}=={alternate}

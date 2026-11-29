@@ -645,11 +645,16 @@ def detail(profile, ticket_id, before=None, message_id=None, *, notification_id=
             else:
                 summary_history=[{key:value for key,value in item.items()
                     if key not in {'run_id','agent_binding'}} for item in summary_history]
+            developer_workspace=None
+            if card_history and not before:
+                from tenant_support_case_developer import card_workspace
+                developer_workspace=card_workspace(cur,profile,ticket_id)
     result={'expert_results':expert_results,'ticket':_ticket_public(ticket,policy),'summary_history':summary_history,
             'summary_pending_request':summary_pending_request,'messages':[public(row) for row in reversed(rows[:50])],
             'attached_media':attached_media,'scope':scope_metadata,'history_context':history_context,
             'focus_message':public(focus_message) if focus_message else None,
             'next_before':str(rows[49]['id']) if len(rows)>50 else None}
+    if developer_workspace is not None:result['developer_workspace']=developer_workspace
     if policy.has_scoped_access('support'):result['capabilities']={'update':can_update}
     if policy.profile.get('role')=='owner':result.setdefault('capabilities',{})['delete']=True
     if notification_id is not None:result['notification_context']=notification_context
