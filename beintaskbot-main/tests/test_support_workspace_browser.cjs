@@ -32,7 +32,9 @@ const read=file=>fs.readFileSync(path.join(__dirname,'..',file),'utf8');
       const fields=JSON.parse(options.body);
       Object.assign(ticket,fields.action==='take'?{status:'in_progress',assigned_to:fields.expected_user_id}:fields);
      }
-     return ok({ticket,capabilities:{update:!testSupport.readOnly},history_context:{boundary_status:'accepted_interval',accepted_at:'2026-11-17T08:00:00Z',created_at:'2026-11-17T08:15:00Z'},messages:[{id:'message-1',direction:'incoming',message_type:'text',body:'После замены принтера чек не печатается.',happened_at:'2026-11-17T08:01:00Z'},{id:'message-2',direction:'outgoing',message_type:'text',body:'Проверим подключение и тестовую печать.',happened_at:'2026-11-17T08:02:00Z'}],next_before:null});
+     const older=Array.from({length:18},(_,index)=>({id:'older-'+index,direction:'incoming',message_type:'text',
+      body:'Раннее сообщение '+index,happened_at:'2026-11-17T08:00:'+String(index).padStart(2,'0')+'Z'}));
+     return ok({ticket,capabilities:{update:!testSupport.readOnly},history_context:{boundary_status:'accepted_interval',accepted_at:'2026-11-17T08:00:00Z',created_at:'2026-11-17T08:15:00Z'},messages:[...older,{id:'message-1',direction:'incoming',message_type:'text',body:'После замены принтера чек не печатается.',happened_at:'2026-11-17T08:01:00Z'},{id:'message-2',direction:'outgoing',message_type:'text',body:'Проверим подключение и тестовую печать.',happened_at:'2026-11-17T08:02:00Z'}],next_before:null});
     }
     if(u.pathname==='/api/platform/ai/dialogs/history'){const ticket=tickets.find(t=>String(t.lead_id)===u.searchParams.get('lead_id'));return ok({dialog:{provider:'connect',lead_id:ticket.lead_id,channel_id:ticket.channel_id,conversation_id:ticket.conversation_id},messages:[{id:'message-1',body:'Учебное сообщение клиента'}],next_before:null});}
     if(u.pathname==='/api/platform/ai/dialogs')return ok({dialogs:[],channels:[],agents:[],next_offset:null});
@@ -64,28 +66,34 @@ const read=file=>fs.readFileSync(path.join(__dirname,'..',file),'utf8');
   await page.locator('#supportSearch').focus();await page.locator('#supportSearch').fill('absent');await page.locator('#supportSearch').press('Enter');await page.locator('.support-empty').waitFor();assert.equal(new URL(page.url()).searchParams.get('view'),'support');
   await page.locator('#supportSearch').focus();await page.locator('#supportSearch').fill('');await page.locator('[data-support-id]').first().waitFor();
   await page.locator('[data-support-id]').first().click();await page.locator('#supportTicketTitle').waitFor();
-  assert.equal(await page.locator('#supportHistory [data-message-id]').count(),2);await screenshot('history');assert.equal(await page.locator('#supportTakeover').count(),0);
+  assert.equal(await page.locator('#supportHistory [data-message-id]').count(),20);
+  await page.waitForFunction(()=>{
+    const scroll=document.querySelector('#supportHistoryScroll'),bounds=scroll.getBoundingClientRect();
+    const description=document.querySelector('#supportDescription'),field=description.getBoundingClientRect();
+    const latest=scroll.querySelector('[data-message-id="message-2"]').getBoundingClientRect();
+    return scroll.scrollTop>0&&field.top>=bounds.top&&field.bottom<=bounds.bottom&&latest.bottom>bounds.top;
+  });
+  await screenshot('history');assert.equal(await page.locator('#supportTakeover').count(),0);
   if(await page.locator('#supportTab-details').isVisible())await page.locator('#supportTab-details').click();
   const status=page.locator('#supportCaseData .support-data-block dl dd#supportCaseStatus');
-  const footer=page.locator('#supportCaseActions'),take=footer.locator('#supportTake'),resolve=footer.locator('#supportResolve');
+  const actions=page.locator('#supportCaseData #supportCaseActions'),take=actions.locator('#supportTake'),resolve=actions.locator('#supportResolve');
   assert.equal(await status.innerText(),'Ждёт сотрудника');
   assert.equal(await status.locator('..').locator('dt').innerText(),'Статус');
   assert(await take.isVisible());assert(await resolve.isVisible());assert.equal(await page.locator('#supportSummaryText').count(),0);
-  assert(await footer.evaluate(node=>{
-    const card=node.closest('#supportDetailContent').getBoundingClientRect(),bar=node.getBoundingClientRect();
-    return Math.abs(bar.bottom-card.bottom)<2&&node.querySelector('button').getBoundingClientRect().left-card.left<20;
-  }),'case actions are at the lower left');
   if(width>600)await page.locator('#supportTab-history').click();
   const detailsBox=await page.locator('#supportPanel-details').boundingBox(),historyBox=await page.locator('#supportPanel-history').boundingBox();
   if(width>600){assert(historyBox&&detailsBox.x+detailsBox.width<=historyBox.x,'data and conversation appear side by side');}
   else{assert.equal(historyBox,null,'mobile shows one panel at a time');const modalBox=await page.locator('#supportDetailContent').boundingBox();assert(modalBox.height>=899,'mobile card fills viewport');}
   assert(await page.locator('#supportDetailContent').evaluate(n=>n.scrollWidth<=n.clientWidth+1),'card fits viewport');
   await page.locator('#supportTab-history').click();
-  assert(await take.isVisible(),'footer actions stay visible outside the details tab');
+  assert.equal(await take.isVisible(),width>=900,'the actions follow the visibility of the left panel');
   assert.equal(await page.locator('#supportHeaderMenu #supportEditDescription').count(),0);
+  assert.equal(await page.locator('#supportDescription').getAttribute('readonly'),'');
   await page.locator('#supportCaseActivity').getByRole('button',{name:'Редактировать описание',exact:true}).click();
+  assert.equal(await page.locator('#supportDescription').evaluate(node=>document.activeElement===node&&!node.readOnly),true);
+  assert.equal(await page.locator('dialog[open]').count(),0);
   await page.locator('#supportDescription').fill('Unsaved case description');
-  await page.locator('#supportDescriptionReview form button').click();
+  await page.locator('#supportCloseDescription').click();
   await page.locator('#supportTab-developer').click();await page.locator('#supportTab-history').click();
   assert.equal(await page.locator('#supportDescription').inputValue(),'Unsaved case description');
   await screenshot('card');if(await page.locator('#supportTab-details').isVisible())await page.locator('#supportTab-details').click();assert.equal(await page.locator('#supportCaseContext').count(),0);assert.equal(await page.locator('#supportCaseMaterials').count(),0);
@@ -94,7 +102,7 @@ const read=file=>fs.readFileSync(path.join(__dirname,'..',file),'utf8');
   assert.equal(await status.innerText(),'Взято в работу');assert.equal(await take.isVisible(),false);
   await resolve.click();
   await page.locator('#supportCaseStatus[data-status=resolved]').waitFor();
-  assert.equal(await status.innerText(),'Решено');assert.equal(await footer.isVisible(),false);
+  assert.equal(await status.innerText(),'Решено');assert.equal(await actions.isVisible(),false);
   assert.equal(await page.locator('#supportDescription').inputValue(),'Unsaved case description');
   assert.deepEqual(await page.evaluate(()=>testSupport.writes.map(({body})=>body.action||body.status)),['take','resolved']);
   await page.locator('#supportClose').click();await page.locator('#supportDetail').waitFor({state:'hidden'});
