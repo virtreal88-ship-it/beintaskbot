@@ -3,6 +3,7 @@ package unified
 import (
 	"context"
 	"encoding/json"
+	"time"
 
 	"go.mau.fi/whatsmeow"
 	"go.mau.fi/whatsmeow/types/events"
@@ -18,6 +19,14 @@ func (j *Journal) Capture(ctx context.Context, raw any, client *whatsmeow.Client
 		}
 		if !retain {
 			return true
+		}
+		if envelope.Variant == "" && envelope.MessageType != "unsupported" &&
+			!envelope.FromMe && event.Info.IsGroup && event.Info.AddressingMode == "" &&
+			event.Info.Edit == "" && (event.Info.SenderAlt.IsEmpty() ||
+			event.Info.SenderAlt.ToNonAD() == event.Info.Sender.ToNonAD()) {
+			if phone := j.groupSenderFrames.take(event.Info, time.Now()); !phone.IsEmpty() {
+				envelope.SenderAlt = phone.String()
+			}
 		}
 		if !envelope.FromMe && envelope.Variant == "control" && client != nil {
 			attachIncomingReaction(ctx, &envelope, event, client.Store)

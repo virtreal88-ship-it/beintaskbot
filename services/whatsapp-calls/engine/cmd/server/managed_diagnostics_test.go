@@ -1,13 +1,21 @@
 package main
 
 import (
+	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
-	waBinary "go.mau.fi/whatsmeow/binary"
-	"go.mau.fi/whatsmeow/types/events"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
+	"time"
+
+	waBinary "go.mau.fi/whatsmeow/binary"
+	"go.mau.fi/whatsmeow/proto/waE2E"
+	"go.mau.fi/whatsmeow/types"
+	"go.mau.fi/whatsmeow/types/events"
+	"google.golang.org/protobuf/proto"
 	"wacalls/internal/unified"
 )
 
@@ -50,5 +58,60 @@ func TestHostedProviderDiagnosticsSourceIsolation(t *testing.T) {
 	}
 	if len(b.providerDiagnostics.snapshot()) != 0 {
 		t.Fatal("source counters leaked")
+	}
+}
+
+// Exercise the logger created for the managed source and the real journal.
+func TestHostedSenderPhoneCaptureReadsReceiveFrameOnly(t *testing.T) {
+	for _, module := range []string{"Recv", "Send"} {
+		t.Run(module, func(t *testing.T) {
+			ctx := context.Background()
+			db, err := openDB(filepath.Join(t.TempDir(), "capture.db"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { db.Close() })
+			scope := unified.Scope{Tenant: "test-tenant", Source: "test-source", Account: "12025550100@s.whatsapp.net", Generation: "test-1"}
+			journal, err := unified.New(ctx, db, scope, bytes.Repeat([]byte{5}, 32))
+			if err != nil {
+				t.Fatal(err)
+			}
+			gateway := &appGateway{messages: journal}
+			manager := &SessionManager{nativeGateway: gateway}
+			chat := types.NewJID("120363000000001", types.GroupServer)
+			lid := types.NewJID("123456789012345", types.HiddenUserServer)
+			phone := types.NewJID("12025550101", types.DefaultUserServer)
+			const id = "SYNTHETIC_GROUP_EVENT"
+			frame := &waBinary.Node{Tag: "message", Attrs: waBinary.Attrs{
+				"from": chat, "participant": lid, "participant_pn": phone, "id": id, "t": "1782135600",
+			}}
+			manager.providerLogger().Sub(module).Debugf("%s", frame)
+			event := &events.Message{Info: types.MessageInfo{
+				MessageSource: types.MessageSource{Chat: chat, Sender: lid, IsGroup: true},
+				ID:            id, Timestamp: time.Unix(1782135600, 0),
+			}, Message: &waE2E.Message{Conversation: proto.String("Synthetic message")}}
+			if !journal.Capture(ctx, event, nil) {
+				t.Fatal("message capture failed")
+			}
+			rows, err := journal.Events(ctx, 0, 2)
+			if err != nil || len(rows) != 1 {
+				t.Fatalf("stored rows = %d, error = %v", len(rows), err)
+			}
+			var envelope unified.Envelope
+			if err := json.Unmarshal(rows[0].Payload, &envelope); err != nil {
+				t.Fatal(err)
+			}
+			var want string
+			if module == "Recv" {
+				want = phone.String()
+			}
+			if envelope.SenderAlt != want {
+				t.Fatalf("stored SenderAlt = %q, want %q", envelope.SenderAlt, want)
+			}
+			raw, _ := json.Marshal(gateway.providerDiagnostics.snapshot())
+			if strings.Contains(string(raw), phone.User) || strings.Contains(string(raw), id) {
+				t.Fatal("diagnostic snapshot exposed sender evidence")
+			}
+		})
 	}
 }

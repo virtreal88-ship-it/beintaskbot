@@ -43,13 +43,14 @@ type Scope struct {
 }
 
 type Journal struct {
-	db             *sql.DB
-	binding        Scope
-	aead           cipher.AEAD
-	key            []byte
-	scope          string
-	operationScope string
-	deliveryReady  chan struct{}
+	db                *sql.DB
+	binding           Scope
+	aead              cipher.AEAD
+	key               []byte
+	scope             string
+	operationScope    string
+	deliveryReady     chan struct{}
+	groupSenderFrames groupSenderFrames
 }
 
 type Event struct {
