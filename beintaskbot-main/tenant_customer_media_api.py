@@ -18,8 +18,8 @@ def handler(member,origin,logger):
         if command.get('file',{}).get('type') not in {'picture','video','file'} or command.get('quote_message_id') or len(command.get('text',''))>4096:
             raise TenantLinearError('JPEG, PNG, WebP, MP4 və PDF dəstəklənir.',400)
         return await run(session,command,content,logger)
-    async def upload_limit(session,data):
-        return await asyncio.to_thread(video_upload_limit,session,data.get('lead_id'),data.get('consultation_id'))
+    async def upload_limit(session,lead_id,*,consultation_id=None):
+        return await asyncio.to_thread(video_upload_limit,session,lead_id,consultation_id)
     inner=upload_handler(member,origin,None,None,logger,runner=media_run,video_limit=upload_limit)
     async def handle(request):
         if not enabled():return web.json_response({'success':False,'error':'Fayl göndərilməsi əlçatan deyil.','keep_request':False},status=404,headers={'Cache-Control':'no-store'})
