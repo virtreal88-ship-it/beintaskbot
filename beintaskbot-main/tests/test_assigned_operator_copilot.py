@@ -652,3 +652,39 @@ def test_kommo_assignment_uses_normalized_scope_not_transport_origin(ready,monke
     db.execute("UPDATE saas_ai_conversation_state SET agent_id=NULL WHERE tenant_id=%s::uuid AND provider='kommo'",(A,));db.commit()
     assert not admission.allowed_job(job)
     generated.assert_not_called()
+
+
+def test_case_developer_ai_only_polishes_draft_for_the_open_session(ready, monkeypatch):
+    from tenant_dialog_consultations import developer_marker
+    from tenant_support_case_developer import chat_action, open_on_receipt
+    from tenant_support_inbox_store import create
+
+    db,_,generated,data=ready
+    monkeypatch.setattr('tenant_dialog_consultations._connect',lambda:db)
+    ticket=create(PROFILE,{'request_id':data['request_id'],'lead_id':41,'description':'Original case'})['ticket']['id']
+    developer='994500000111@s.whatsapp.net'
+    chat_id=str(uuid.uuid4())
+    db.execute("INSERT INTO saas_tenant_integrations(tenant_id,provider,status) VALUES(%s,'connect','connected')",(A,))
+    db.execute("""INSERT INTO saas_connect_conversations(tenant_id,connect_channel_id,conversation_id,lead_id,contact_name)
+        VALUES(%s::uuid,%s::uuid,%s,98,'Developer')""",(A,CA,developer))
+    db.commit()
+    developer_marker(PROFILE,{'channel_id':CA,'conversation_id':developer,'enabled':True})
+    with db.cursor() as cur:
+        open_on_receipt(cur,A,ticket,chat_id,CA,developer,11)
+    db.commit()
+
+    draft='Can you check the report?'
+    payload={'request_id':str(uuid.uuid4()),'chat_id':chat_id,'description':draft}
+    def respond(*args,**kwargs):
+        kwargs['before_dispatch'](None)
+        assert args[3:]==([],draft)
+        assert 'WhatsApp message to a developer' in kwargs['instructions']
+        return 'Could you check the report?',{}
+    generated.side_effect=respond
+    assert copilot.format_saved_case_description(PROFILE,ticket,payload)=={'text':'Could you check the report?'}
+    generated.assert_called_once()
+    assert db.execute('SELECT count(*) AS n FROM saas_chat_send_receipts')[0]['n']==0
+    chat_action(PROFILE,ticket,{'action':'end','chat_id':chat_id})
+    with pytest.raises(TenantLinearError,match='support_developer_chat_closed'):
+        copilot.format_saved_case_description(PROFILE,ticket,payload)
+    generated.assert_called_once()

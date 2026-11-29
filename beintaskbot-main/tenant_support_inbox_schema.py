@@ -66,6 +66,8 @@ def create_schema(conn):
             REFERENCES saas_connect_conversations(tenant_id,connect_channel_id,conversation_id) ON DELETE RESTRICT)""")
         cur.execute("""CREATE UNIQUE INDEX IF NOT EXISTS saas_support_developer_chat_open_idx
           ON saas_support_developer_chats(tenant_id,ticket_id) WHERE closed_at IS NULL""")
+        cur.execute("""CREATE INDEX IF NOT EXISTS saas_support_developer_chat_route_idx
+          ON saas_support_developer_chats(tenant_id,channel_id,conversation_id,opened_at)""")
         cur.execute("""DO $$ BEGIN
           IF to_regclass('saas_public_case_shares') IS NOT NULL THEN
             ALTER TABLE saas_public_case_shares ALTER COLUMN group_channel_id DROP NOT NULL,

@@ -1,7 +1,10 @@
 """Case-local developer conversations on disposable native PostgreSQL."""
+import hashlib
+import hmac
 import json
 import logging
 from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime, timezone
 from threading import Event
 import uuid
 
@@ -26,6 +29,88 @@ def test_late_reply_between_two_cases_on_native_postgres(case_ready,monkeypatch)
     local,_,_=case_ready
     monkeypatch.setattr(flow,'_connect',lambda:psycopg.connect(local.dsn,row_factory=dict_row))
     case_isolation(case_ready)
+
+
+def test_unquoted_reply_routes_only_to_one_open_case_at_signed_ingress(case_ready, monkeypatch):
+    from cryptography.fernet import Fernet
+    from tenant_support_inbox_store import create
+    from test_dialog_consultations import TARGET
+
+    local,data,sender=case_ready
+    first=data['case_id']
+    cipher=Fernet(Fernet.generate_key())
+    secret='synthetic-case-webhook'
+    local.execute("INSERT INTO saas_tenant_integrations(tenant_id,provider,status,secrets) VALUES(%s,'connect','connected',%s)",
+                  (A,cipher.encrypt(json.dumps({'webhook_secret':secret}).encode())))
+    local.execute("INSERT INTO saas_connect_conversations(tenant_id,connect_channel_id,conversation_id,lead_id) VALUES(%s,%s,'other-client',81)",(A,CA))
+    local.commit()
+    monkeypatch.setattr(flow,'_connect',lambda:psycopg.connect(local.dsn,row_factory=dict_row))
+    monkeypatch.setattr(transport,'_connect',flow._connect)
+    monkeypatch.setattr(transport,'_fernet',lambda:cipher)
+    second=create(PROFILE,{'request_id':str(uuid.uuid4()),'lead_id':81,'description':'Another case'})['ticket']['id']
+
+    def start(ticket, label):
+        request=str(uuid.uuid4())
+        sender.return_value={'message_id':'sent-'+label,'external_message_id':'PROVIDER_'+label}
+        assert send(PROFILE,ticket,{'request_id':request,'channel_id':CA,'conversation_id':TARGET,'text':label})['state']=='sent'
+        return request
+
+    def incoming(text, quote=None, timestamp=None, message_id=None):
+        message_id=message_id or str(uuid.uuid4())
+        event={'id':str(uuid.uuid4()),'type':'message.inbound.received',
+               'occurred_at':timestamp or datetime.now(timezone.utc).isoformat(),
+               'data':{'id':message_id,'channelId':CA,'conversationId':TARGET,'fromMe':False,
+                       'type':'text','text':text,'participantName':'Developer',
+                       **({'quotedExternalMessageId':quote} if quote else {})}}
+        raw=json.dumps(event).encode()
+        signature='sha256='+hmac.new(secret.encode(),raw,hashlib.sha256).hexdigest()
+        assert transport.ingest(raw,signature,event)
+        return message_id
+
+    original=start(first,'FIRST')
+    before_delivery=watch(PROFILE,first)['revision']
+    local.execute('''UPDATE saas_crm_messages SET raw=raw||'{"status":"delivered"}'::jsonb
+      WHERE tenant_id=%s AND external_id='connect:sent-FIRST' ''',(A,))
+    local.commit()
+    assert watch(PROFILE,first)['revision']!=before_delivery
+    assert read(PROFILE,first)['deliveries'][0]['delivery_state']=='delivered'
+    incoming('Unquoted first')
+    parallel=start(second,'SECOND')
+    overlap_at=datetime.now(timezone.utc).isoformat()
+    ambiguous=incoming('Ambiguous plain reply')
+    incoming('Quoted second','PROVIDER_SECOND')
+    chat_action(PROFILE,first,{'action':'end','chat_id':original})
+    incoming('Ambiguous plain reply',message_id=ambiguous)
+    incoming('Delayed unquoted reply from overlapping sessions',timestamp=overlap_at)
+    incoming('Late quote','PROVIDER_FIRST')
+    incoming('Unquoted second')
+    chat_action(PROFILE,second,{'action':'end','chat_id':parallel})
+    incoming('Outside a case')
+    start(first,'THIRD')
+    incoming('Delayed event',timestamp='2026-01-01T00:00:00+00:00')
+    incoming('Unquoted in new session')
+    first_history=read(PROFILE,first)
+    second_history=read(PROFILE,second)
+    assert [row['body'] for row in first_history['deliveries']]==[
+        'FIRST','Unquoted first','THIRD','Unquoted in new session']
+    assert [row['body'] for row in second_history['deliveries']]==['SECOND','Quoted second','Unquoted second']
+    assert first_history['sessions'][-1]['opener_name']==first_history['sessions'][-1]['closer_name']
+    assert second_history['deliveries'][1]['quoted_provider_message_id']=='PROVIDER_SECOND'
+
+    latest=first_history['active_chat']
+    following={'chat_id':latest['id'],'request_id':str(uuid.uuid4()),'channel_id':CA,
+               'conversation_id':TARGET,'text':'Quoted follow-up'}
+    with pytest.raises(TenantLinearError,match='support_developer_quote_unavailable'):
+        send(PROFILE,first,{**following,'quote_id':original})
+    with pytest.raises(TenantLinearError,match='support_developer_quote_unavailable'):
+        send(PROFILE,first,{**following,'quote_id':parallel})
+    sender.return_value={'message_id':'quoted-message','external_message_id':'PROVIDER_FOLLOWUP'}
+    assert send(PROFILE,first,{**following,'quote_id':latest['id']})['state']=='sent'
+    assert sender.call_args.kwargs=={'quoted_message_id':'PROVIDER_THIRD'}
+    assert read(PROFILE,first)['deliveries'][-1]['quoted_provider_message_id']=='PROVIDER_THIRD'
+    count=sender.call_count
+    assert send(PROFILE,first,{**following,'quote_id':latest['id']})['state']=='sent'
+    assert sender.call_count==count
 
 
 @pytest.mark.asyncio

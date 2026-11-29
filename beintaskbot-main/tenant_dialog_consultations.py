@@ -823,7 +823,10 @@ def dispatch(profile,key,request,*,auto_dispatch_id=None):
                     # Re-read scope/permissions only after all final locks. They
                     # remain held through the provider call and receipt commit.
                     _consult(cur,profile,key,manual=True,sending=True)
-                attempted=True;receipt=send_consultation_with_receipt(current,delivery['body'],request)
+                quote=(item.get('evidence') or {}).get('case_quote_provider_id')
+                attempted=True
+                receipt=send_consultation_with_receipt(current,delivery['body'],request,
+                    **({'quoted_message_id':quote} if quote else {}))
                 if receipt.get('state')=='pending':
                     cur.execute('''UPDATE saas_consultation_group_deliveries SET state='pending',connect_message_id=%s,updated_at=now()
                       WHERE tenant_id=%s::uuid AND request_id=%s::uuid AND state='sending' RETURNING consultation_id''',
@@ -845,7 +848,7 @@ def dispatch(profile,key,request,*,auto_dispatch_id=None):
                   VALUES(%s::uuid,%s::uuid,%s,%s,'outgoing',%s,'Operator',%s,'text',%s::jsonb) ON CONFLICT DO NOTHING''',
                   (uuid.uuid4(),tenant,target['lead_id'],'connect:'+receipt['message_id'],'connect:'+str(delivery['channel_id']),delivery['body'],_json({'source':'connect','consultation_outbound':True,
                     'id':receipt['message_id'],'externalMessageId':receipt['external_message_id'],
-                    'originClientMessageId':request,'status':'sent'})))
+                    'originClientMessageId':request,'status':'sent',**({'quotedExternalMessageId':quote} if quote else {})})))
                 # Reply correlation is derived, optional work. Its failure
                 # cannot discard a positive provider receipt already obtained.
                 cur.execute('SAVEPOINT consultation_reply_reconcile')
@@ -1041,7 +1044,7 @@ def admit_case_followup_intent(cur,tenant,channel,conversation,source_external_i
     return admitted
 
 
-def record_reply(cur,tenant,channel,conversation,message_id,text,quoted=None,author='',at=None,*,message_type='text',source_external_id='',source_actor=None,fresh_followup=False):
+def record_reply(cur,tenant,channel,conversation,message_id,text,quoted=None,author='',at=None,*,message_type='text',source_external_id='',source_actor=None,fresh_followup=False,fresh_case_message=False):
     """Correlate only signed provider evidence, including legacy CASE replies."""
     kind=_reply_kind(message_type)
     if kind not in {'text',*_MEDIA_TYPES} or not isinstance(text,str) or not isinstance(message_id,str) or not message_id or len(message_id)>200:return None
@@ -1049,7 +1052,8 @@ def record_reply(cur,tenant,channel,conversation,message_id,text,quoted=None,aut
     source_external_id=source_external_id or 'connect:'+message_id
     if source_actor is None:
         source_actor=verified_group_reply_actor(cur,tenant,channel,conversation,source_external_id)
-    cur.execute('''SELECT raw->'_case_followup_intent' AS intent,raw->>'quotedExternalMessageId' AS quote_id,body AS source_body,kommo_lead_id FROM saas_crm_messages
+    cur.execute('''SELECT raw->'_case_followup_intent' AS intent,raw->>'quotedExternalMessageId' AS quote_id,body AS source_body,kommo_lead_id,
+        created_at,COALESCE(happened_at,created_at) AS happened_at FROM saas_crm_messages
       WHERE tenant_id=%s::uuid AND external_id=%s AND channel='connect:'||%s::uuid::text AND direction='incoming' ''',
       (tenant,source_external_id,channel))
     saved_intent=cur.fetchone() or {}
@@ -1059,7 +1063,28 @@ def record_reply(cur,tenant,channel,conversation,message_id,text,quoted=None,aut
     markers={m.lower() for m in _MARKER.findall(text)}
     if len(markers)>1:return None
     marker=next(iter(markers),'');quoted=quoted if isinstance(quoted,str) and quoted else None
-    if not marker and not quoted:return None
+    if not marker and not quoted and not saved_intent.get('quote_id'):
+        # Admit unquoted replies only at verified ingress. A replay after one of
+        # several sessions closes must not turn an ambiguous message into a match.
+        if fresh_case_message is not True or not saved_intent or saved_intent.get('intent'):
+            return None
+        happened_at=min(saved_intent['created_at'],saved_intent['happened_at'])
+        cur.execute('''SELECT d.consultation_id::text AS id,h.closed_at
+          FROM saas_support_developer_chats h
+          JOIN saas_connect_conversations v ON v.tenant_id=h.tenant_id AND v.connect_channel_id=h.channel_id
+            AND v.conversation_id=h.conversation_id AND v.lead_id=%s
+          JOIN saas_consultation_group_deliveries d ON d.tenant_id=h.tenant_id AND d.case_id=h.ticket_id
+            AND d.request_id=h.id AND d.channel_id=h.channel_id AND d.conversation_id=h.conversation_id
+            AND d.state='sent'
+          WHERE h.tenant_id=%s::uuid AND h.channel_id=%s::uuid AND h.conversation_id=%s
+            AND h.opened_at<=%s::timestamptz AND (h.closed_at IS NULL OR h.closed_at>%s::timestamptz)
+          LIMIT 2''',(saved_intent['kommo_lead_id'],tenant,channel,conversation,happened_at,happened_at))
+        matches=cur.fetchall()
+        if len(matches)!=1 or matches[0]['closed_at'] is not None:return None
+        body=text.strip() or {'audio':'Аудио','video':'Видео','image':'Изображение','document':'Документ'}.get(kind,'Вложение')
+        return _store_reply(cur,tenant,matches[0]['id'],channel,conversation,message_id,body,author,saved_intent['happened_at'],
+            source_actor=source_actor if type(source_actor) is int else None,message_type=kind,
+            source_external_id=source_external_id,case_chat=True)
     if quoted and saved_intent.get('quote_id')==quoted and saved_intent.get('source_body')==text:
         cur.execute('''SELECT d.consultation_id::text AS id
           FROM saas_consultation_group_deliveries d
@@ -1772,5 +1797,6 @@ def known_reply(cur,tenant,channel,conversation,message_id):
     cur.execute('''SELECT 1 FROM saas_dialog_consultation_replies r JOIN saas_internal_consultations c
         ON c.tenant_id=r.tenant_id AND c.id=r.consultation_id
       WHERE r.tenant_id=%s::uuid AND r.channel_id=%s::uuid AND r.conversation_id=%s AND r.message_id=%s
-        AND (c.case_id IS NULL OR c.request_key LIKE 'employee:%%' OR r.message_type<>'text')''',(tenant,channel,conversation,message_id))
+        AND (c.case_id IS NULL OR c.request_key LIKE 'employee:%%' OR r.message_type<>'text'
+          OR (c.evidence->>'case_manual_v1'='true' AND c.evidence ? 'case_chat_id'))''',(tenant,channel,conversation,message_id))
     return bool(cur.fetchone())

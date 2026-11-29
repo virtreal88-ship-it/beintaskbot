@@ -41,7 +41,9 @@
     if(deal.source==='Kommo')window.tenantContactsBridge?.openLegacyDeal?.(Number(deal.id));
     else window.tenantContactsBridge?.openEntity?.('deal',deal.id);
   }
-  function openContact(s,contact){if(current(s))window.tenantContactsBridge?.openEntity?.('contact',contact.id);}
+  function openContact(s,contact){
+    if(current(s))void window.tenantContactsDirectory?.openNative(contact.id,{push:false,isCurrent:s.actionCurrent});
+  }
   function openTask(s,task){if(current(s))window.tenantContactsBridge?.openEntity?.('task',task.id);}
   function openConversation(s,dialog){
     if(!current(s))return;
@@ -162,7 +164,7 @@
     toolbar.className='operator-dialog-crm-actions';
     results.className='operator-dialog-crm-results';
     status.setAttribute('role','status');
-    const s={host,toolbar,results,route,member,api,isCurrent,onOpenConversation,actions:[],
+    const s={host,toolbar,results,route,member,api,isCurrent,actionCurrent,onOpenConversation,actions:[],
       disposed:false,data:null,loaded:false,loading:false};active=s;
     for(const action of actions){
       const group=action.section?node('div'):toolbar,feedback=action.section?node('p'):status;
@@ -190,9 +192,14 @@
     toolbar.append(status);
     syncActions(s);
     host.replaceChildren(toolbar,results);
-    return {load:()=>load(s),dispose:()=>{s.disposed=true;if(active===s)active=null;}};
+    return {load:()=>load(s),dispose:()=>{if(active===s)clear();}};
   }
-  function clear(){if(active)active.disposed=true;active=null;}
+  function clear(){
+    if(!active)return;
+    active.disposed=true;
+    window.tenantContactsDirectory?.closeInline?.(active.actionCurrent);
+    active=null;
+  }
   document.addEventListener('tenant-profile',()=>{if(active&&current(active))syncActions(active);});
   function companyChanged(binding){
     const s=active;if(!s||!current(s)||!s.loaded||!s.data?.contact_binding)return;
@@ -216,9 +223,11 @@
     .operator-dialog-crm-actions button{min-height:36px;max-width:100%;white-space:normal}
     .operator-dialog-crm-actions [role=status]{flex-basis:100%;margin:0}
     .operator-dialog-crm-actions [role=status]:empty{display:none}
-    body:has(#operatorCompanyPanel[open]) #nativeTaskModal{z-index:150}
-    .operator-dialog-crm h3{margin:4px 0;font-size:14px}
-    .operator-dialog-crm section{display:grid;gap:7px}
+    body:has(#operatorCompanyPanel[open]) :is(#nativeTaskModal,#nativeContactModal,#nativeEntityCard[data-type=contact]){z-index:150}
+    .operator-dialog-crm-results>section{display:grid;gap:8px;min-width:0}
+    .operator-dialog-crm-results h3{margin:0 0 2px;font-size:14px}
+    .operator-dialog-crm-results p{margin:0}
+    [data-crm-contact-actions]:not(:empty){display:grid;gap:8px}
     .operator-dialog-crm-card{display:grid;gap:4px;box-sizing:border-box;width:100%;min-width:0;text-align:start;padding:9px;border:1px solid var(--line);border-radius:8px;background:var(--card);color:var(--ink);font:inherit;overflow-wrap:anywhere}
     .operator-dialog-crm-card-head{display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap}
     .operator-dialog-crm-card small{color:var(--muted);font-size:12px;line-height:1.4}

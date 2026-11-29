@@ -146,6 +146,16 @@ def _chat_scope(cur, profile, ticket):
     return tenant,actor,policy,scope
 
 
+def require_draft_chat(cur, profile, ticket, chat_id):
+    tenant,_,policy,scope=_chat_scope(cur,profile,ticket)
+    chat=active_chat(cur,tenant,ticket)
+    if not chat or chat['id']!=chat_id:
+        raise TenantLinearError('support_developer_chat_closed',409)
+    send_policy=_send_policy(cur,profile,tenant,ticket,scope)
+    if not send_policy or not _can_send_to(cur,tenant,policy,scope,send_policy,chat):
+        raise TenantLinearError('Нет доступа к отправке разработчику.',403)
+
+
 def _lock_ticket(cur, tenant, ticket):
     cur.execute("""SELECT status FROM saas_support_tickets WHERE tenant_id=%s::uuid AND id=%s::uuid
       AND deleted_at IS NULL FOR UPDATE""",(tenant,ticket))
@@ -279,10 +289,15 @@ def select_recipient(profile, ticket, key):
 def _read_history(cur, profile, tenant, actor, policy, scope, ticket, boundary, page_size, chat_id=None):
     send_policy=_send_policy(cur,profile,tenant,ticket,scope)
     cur.execute("""SELECT h.id::text,h.channel_id::text,h.conversation_id,h.opened_at,h.closed_at,
-        c.lead_id,initial.consultation_id
+        c.lead_id,initial.consultation_id,ch.name AS channel_name,c.phone AS recipient_phone,
+        COALESCE(NULLIF(c.manual_display_name,''),NULLIF(c.display_name,''),c.contact_name) AS recipient_name,
+        opener.display_name AS opener_name,closer.display_name AS closer_name
       FROM saas_support_developer_chats h
       LEFT JOIN saas_connect_conversations c ON c.tenant_id=h.tenant_id AND c.connect_channel_id=h.channel_id
         AND c.conversation_id=h.conversation_id
+      LEFT JOIN saas_connect_channels ch ON ch.tenant_id=h.tenant_id AND ch.connect_channel_id=h.channel_id
+      LEFT JOIN saas_tenant_members opener ON opener.tenant_id=h.tenant_id AND opener.telegram_id=h.opened_by
+      LEFT JOIN saas_tenant_members closer ON closer.tenant_id=h.tenant_id AND closer.telegram_id=h.closed_by
       LEFT JOIN LATERAL (
         SELECT d.consultation_id::text FROM saas_consultation_group_deliveries d
         JOIN saas_internal_consultations i ON i.tenant_id=d.tenant_id AND i.id=d.consultation_id
@@ -303,22 +318,35 @@ def _read_history(cur, profile, tenant, actor, policy, scope, ticket, boundary, 
              d.media_metadata->>'type' AS media_type,
              CASE WHEN d.media_metadata<>'{}'::jsonb AND d.state='sent' AND d.connect_message_id<>''
                THEN 'connect:'||d.connect_message_id END AS external_id,
-             d.media_metadata->>'name' AS attachment_name
+             d.media_metadata->>'name' AS attachment_name,
+             NULLIF(d.provider_message_id,'') AS provider_message_id,
+             c.evidence->>'case_quote_provider_id' AS quoted_provider_message_id,
+             CASE WHEN message.raw->>'status' IN ('delivered','read','failed') THEN message.raw->>'status'
+               WHEN d.media_metadata->>'delivery_state' IN ('delivered','read','failed') THEN d.media_metadata->>'delivery_state'
+               WHEN d.state IN ('sent','pending','unknown') THEN d.state
+               WHEN d.state='blocked' THEN 'failed' ELSE 'pending' END AS delivery_state
       FROM saas_consultation_group_deliveries d
       JOIN saas_internal_consultations c ON c.tenant_id=d.tenant_id AND c.id=d.consultation_id AND c.case_id=d.case_id
       LEFT JOIN saas_support_developer_chats h ON h.tenant_id=d.tenant_id AND h.ticket_id=d.case_id
         AND h.id::text=c.evidence->>'case_chat_id' AND h.channel_id=d.channel_id AND h.conversation_id=d.conversation_id
       LEFT JOIN saas_tenant_members m ON m.tenant_id=d.tenant_id AND m.telegram_id=d.created_by
+      LEFT JOIN saas_crm_messages message ON message.tenant_id=d.tenant_id AND d.connect_message_id<>''
+        AND message.external_id='connect:'||d.connect_message_id AND message.direction='outgoing'
+        AND message.channel='connect:'||d.channel_id::text
       WHERE d.tenant_id=%s::uuid AND d.case_id=%s::uuid AND c.evidence->>'case_manual_v1'='true'
         AND (h.id IS NOT NULL OR NOT (c.evidence ? 'case_chat_id'))
         AND (%s::uuid IS NULL OR h.id=%s::uuid)
       UNION ALL
       SELECT r.id::text,r.body,'received',r.happened_at,r.channel_id::text,r.conversation_id,r.author,'incoming',
-             h.id::text,h.opened_at,r.message_type,r.source_external_id,NULL
+             h.id::text,h.opened_at,r.message_type,r.source_external_id,NULL,
+             source_message.raw->>'externalMessageId',source_message.raw->>'quotedExternalMessageId',NULL
       FROM saas_internal_consultations c
       JOIN saas_dialog_consultation_replies r ON r.tenant_id=c.tenant_id AND r.consultation_id=c.id
       JOIN saas_support_developer_chats h ON h.tenant_id=c.tenant_id AND h.ticket_id=c.case_id
         AND h.id::text=c.evidence->>'case_chat_id' AND h.channel_id=r.channel_id AND h.conversation_id=r.conversation_id
+      LEFT JOIN saas_crm_messages source_message ON source_message.tenant_id=r.tenant_id
+        AND source_message.external_id=r.source_external_id AND source_message.channel='connect:'||r.channel_id::text
+        AND source_message.direction='incoming'
       WHERE c.tenant_id=%s::uuid AND c.case_id=%s::uuid AND r.source_kind='provider'
         AND (h.closed_at IS NULL OR (r.happened_at<=h.closed_at AND r.created_at<=h.closed_at))
         AND (%s::uuid IS NULL OR h.id=%s::uuid))
@@ -341,8 +369,10 @@ def _read_history(cur, profile, tenant, actor, policy, scope, ticket, boundary, 
     # A cursor comes from visible data; it cannot disclose another target's timestamp.
     first=visible[0] if visible and len(deliveries)>page_size else None
     before=f"{first['created_at'].isoformat()}|{first['message_id']}" if first else None
+    session_fields=('id','opened_at','closed_at','lead_id','channel_id','conversation_id','channel_name',
+                    'recipient_name','recipient_phone','opener_name','closer_name')
     return {'can_start':send_policy is not None,'active_chat':active or _public_chat(current,False),'starting_chat':starting,
-            'sessions':[{k:row[k] for k in ('id','opened_at','closed_at','lead_id','channel_id','conversation_id')} for row in sessions],
+            'sessions':[{k:row[k] for k in session_fields} for row in sessions],
             'deliveries':visible,'next_before':before}
 
 
@@ -391,8 +421,13 @@ def _session_revision(cur,tenant,actor,policy,ticket,chat_id=None):
       WHERE tenant_id=%s::uuid AND case_id=%s::uuid AND evidence->>'case_chat_id'=%s
     )
     SELECT md5(concat_ws('|',
-      (SELECT concat_ws(':',max(d.updated_at),count(*)) FROM session c
-        JOIN saas_consultation_group_deliveries d ON d.tenant_id=c.tenant_id AND d.consultation_id=c.id AND d.case_id=c.case_id),
+      (SELECT concat_ws(':',max(d.updated_at),count(*),
+          string_agg(message.raw->>'status',',' ORDER BY d.request_id))
+        FROM session c JOIN saas_consultation_group_deliveries d
+          ON d.tenant_id=c.tenant_id AND d.consultation_id=c.id AND d.case_id=c.case_id
+        LEFT JOIN saas_crm_messages message ON message.tenant_id=d.tenant_id AND d.connect_message_id<>''
+          AND message.external_id='connect:'||d.connect_message_id AND message.direction='outgoing'
+          AND message.channel='connect:'||d.channel_id::text),
       (SELECT concat_ws(':',max(r.created_at),count(*)) FROM session c
         JOIN saas_dialog_consultation_replies r ON r.tenant_id=c.tenant_id AND r.consultation_id=c.id
           AND r.source_kind='provider')
@@ -491,13 +526,38 @@ def read_directory(profile, ticket):
         return directory_snapshot(cur,tenant,policy)
 
 
+def _quote_provider_id(cur, tenant, ticket, chat_id, channel, conversation, quote_id):
+    cur.execute('''WITH session_consultations AS (
+        SELECT id FROM saas_internal_consultations WHERE tenant_id=%(tenant)s::uuid
+          AND case_id=%(ticket)s::uuid AND evidence->>'case_chat_id'=%(chat)s
+      )
+      SELECT d.provider_message_id FROM session_consultations c
+      JOIN saas_consultation_group_deliveries d ON d.tenant_id=%(tenant)s::uuid AND d.consultation_id=c.id
+        AND d.channel_id=%(channel)s::uuid AND d.conversation_id=%(conversation)s
+        AND d.request_id=%(quote)s::uuid AND d.state='sent'
+      UNION ALL
+      SELECT m.raw->>'externalMessageId' FROM session_consultations c
+      JOIN saas_dialog_consultation_replies r ON r.tenant_id=%(tenant)s::uuid AND r.consultation_id=c.id
+        AND r.channel_id=%(channel)s::uuid AND r.conversation_id=%(conversation)s
+        AND r.id=%(quote)s::uuid AND r.source_kind='provider'
+      JOIN saas_crm_messages m ON m.tenant_id=r.tenant_id AND m.external_id=r.source_external_id
+        AND m.channel='connect:'||r.channel_id::text AND m.direction='incoming' ''',
+      {'tenant':tenant,'ticket':ticket,'chat':chat_id,'channel':channel,'conversation':conversation,'quote':quote_id})
+    rows=cur.fetchall()
+    provider_id=rows[0]['provider_message_id'] if len(rows)==1 else None
+    if not isinstance(provider_id,str) or re.fullmatch(r'[A-Za-z0-9_-]{5,200}',provider_id) is None:
+        raise TenantLinearError('support_developer_quote_unavailable',409)
+    return provider_id
+
+
 def send(profile, ticket, payload):
     required={'request_id','channel_id','conversation_id','text'}
-    if set(payload) not in (required,required|{'chat_id'}):
+    if set(payload) not in (required,required|{'chat_id'},required|{'chat_id','quote_id'}):
         raise TenantLinearError('Некорректное сообщение.', 400)
     ticket, request, destination=map(identifier,(ticket,payload['request_id'],payload['channel_id']))
     initial='chat_id' not in payload
     chat_id=request if initial else identifier(payload['chat_id'])
+    quote_id=identifier(payload['quote_id']) if 'quote_id' in payload else None
     receiver, text = payload['conversation_id'],payload['text']
     if not isinstance(text,str) or not text.strip() or len(text)>4000:
         raise TenantLinearError('Введите сообщение до 4000 символов.', 400)
@@ -526,6 +586,7 @@ def send(profile, ticket, payload):
         if previous:
             if ((previous.get('evidence') or {}).get('case_manual_v1') is not True
                     or previous['evidence'].get('case_chat_id')!=chat_id
+                    or previous['evidence'].get('case_quote_id')!=quote_id
                     or (previous['evidence'].get('case_chat_initial_v2') is True)!=initial
                     or str(previous['case_id'])!=ticket or previous['created_by']!=actor
                     or str(previous['channel_id'])!=destination or previous['conversation_id']!=receiver
@@ -538,6 +599,12 @@ def send(profile, ticket, payload):
             key = None
         assert_chat_send(cur,tenant,ticket,chat_id,destination,receiver,initial=initial)
         if key is None:
+            evidence={'case_manual_v1':True,'case_chat_id':chat_id}
+            if initial:
+                evidence['case_chat_initial_v2']=True
+            if quote_id:
+                evidence['case_quote_id']=quote_id
+                evidence['case_quote_provider_id']=_quote_provider_id(cur,tenant,ticket,chat_id,destination,receiver,quote_id)
             cur.execute('''SELECT 1 FROM saas_consultation_group_deliveries
               WHERE tenant_id=%s::uuid AND case_id=%s::uuid AND channel_id=%s::uuid AND conversation_id=%s
                 AND state IN ('ready','sending','pending','unknown') LIMIT 1''',(tenant,ticket,destination,receiver))
@@ -557,7 +624,7 @@ def send(profile, ticket, payload):
             cur.execute('''INSERT INTO saas_internal_consultations(tenant_id,id,case_id,channel_id,conversation_id,request_key,reason,evidence,status,created_by)
               VALUES(%s::uuid,%s::uuid,%s::uuid,%s::uuid,%s,%s,%s,%s::jsonb,'waiting_specialist',%s)''',
               (tenant,key,ticket,scope['channel_id'],scope['conversation_id'],'support-card:'+request,body,
-               json.dumps({'case_manual_v1':True,'case_chat_id':chat_id,**({'case_chat_initial_v2':True} if initial else {})}),actor))
+               json.dumps(evidence),actor))
             cur.execute('''INSERT INTO saas_consultation_group_deliveries
               (tenant_id,consultation_id,request_id,case_id,channel_id,conversation_id,body,body_hash,state,created_by,is_chat_followup)
               VALUES(%s::uuid,%s::uuid,%s::uuid,%s::uuid,%s::uuid,%s,%s,%s,'ready',%s,TRUE)''',
