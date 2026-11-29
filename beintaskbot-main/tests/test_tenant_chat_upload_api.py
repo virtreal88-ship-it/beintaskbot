@@ -75,3 +75,16 @@ class ApiTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(response['data']['state'],'accepted')
         self.assertEqual(self.run.call_args.args[1]['file']['size'],VIDEO_MAX_BYTES)
         cap.assert_awaited_once_with(self.session,7)
+
+    async def test_video_limit_checks_the_exact_case_consultation(self):
+        consultation_id = str(uuid.uuid4())
+        raw = json.dumps({**self.data, 'consultation_id': consultation_id}).encode()
+        self.file = Part('file', [b'\x00\x00\x00\x18ftypmp42isom'], 'clip.mp4', 'video/mp4')
+        self.reader.next.side_effect = [Part('command', [raw]), self.file, None]
+        cap = AsyncMock(return_value=MAX_BYTES)
+        handle = self.mod.handler(lambda _: self.session, 'https://crm.pro.az',
+                                  Mock(), Mock(), Mock(), video_limit=cap)
+        result = await handle(self.request)
+        self.assertEqual(result['data']['state'], 'accepted')
+        cap.assert_awaited_once_with(self.session, 7, consultation_id=consultation_id)
+        self.assertEqual(self.run.call_args.args[1]['consultation_id'], consultation_id)

@@ -886,6 +886,11 @@ def delete(profile, ticket_id):
             if not row:
                 raise TenantLinearError('Обращение недоступно.', 404)
             if row['deleted_at'] is None:
+                from tenant_support_case_developer import _starting_chat
+                if _starting_chat(cur,tenant,ticket_id):
+                    raise TenantLinearError('support_developer_chat_open',409)
+                cur.execute("""UPDATE saas_support_developer_chats SET closed_at=clock_timestamp(),closed_by=%s
+                  WHERE tenant_id=%s::uuid AND ticket_id=%s::uuid AND closed_at IS NULL""",(actor,tenant,ticket_id))
                 # Keep the row and original conversation for audit/history.
                 # Release the existing unique open-case slot without changing its index.
                 cur.execute("""UPDATE saas_support_tickets SET deleted_at=now(),status='resolved'

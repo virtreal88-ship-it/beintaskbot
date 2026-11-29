@@ -5,6 +5,7 @@ import hashlib
 import hmac
 import json
 import os
+import re
 import uuid
 
 from tenant_linear_policy import TenantLinearError, identifier
@@ -12,6 +13,11 @@ from tenant_support_access import require
 from tenant_support_case_context import all_messages, card_history_projection, load_scope
 from tenant_platform_core import _fernet
 import tenant_dialog_consultations as flow
+
+
+# Cross-source identity is the full WhatsApp address. A source-local alias
+# still works when marked on that exact source.
+_SHARED_WHATSAPP_ADDRESS=r'^(?:[1-9][0-9]{5,22}@s\.whatsapp\.net|[0-9]{5,30}(?:-[0-9]{5,20})?@g\.us)$'
 
 
 def _scope(cur, profile, ticket):
@@ -25,24 +31,82 @@ def _scope(cur, profile, ticket):
 
 
 def _target(cur, tenant, policy, scope, channel, conversation):
-    target = flow.developer_target(cur, tenant, policy, channel, conversation)
     if (channel, conversation) == (scope['channel_id'], scope['conversation_id']):
         raise TenantLinearError('Выберите отдельный чат разработчика.', 400)
+    return delivery_target(cur,tenant,policy,channel,conversation)
+
+
+def delivery_target(cur,tenant,policy,channel,conversation):
+    if not re.fullmatch(_SHARED_WHATSAPP_ADDRESS,conversation):
+        return flow.developer_target(cur,tenant,policy,channel,conversation)
+    from tenant_operator_dialogs import projection
+    from tenant_ai_agent_runtime_flags import enabled
+    target=flow.route(cur,tenant,policy,channel,conversation)
+    sql,params=projection(cur,policy)
+    cur.execute(sql+'''SELECT 1 FROM visible marked JOIN saas_dialog_developer_markers m
+      ON m.tenant_id=%s::uuid AND m.channel_id::text=marked.channel_id
+        AND m.conversation_id=marked.conversation_id AND m.enabled
+      WHERE marked.provider='connect' AND marked.channel_active AND marked.conversation_id=%s
+      ORDER BY (marked.channel_id=%s) DESC,marked.channel_id LIMIT 1 FOR SHARE OF m''',
+      (tenant,tenant,*params,enabled('AI_AGENTS_ENABLED'),tenant,conversation,channel))
+    if not cur.fetchone():
+        raise TenantLinearError('Получатель больше не отмечен Developer. Обновите список.',409)
     return target
 
 
-def _eligible_targets(cur, tenant, policy, scope):
+def _whatsapp_available(cur, tenant, source):
+    from tenant_platform_core import TenantPlatformError
+    from tenant_whatsapp_native_transport import bind
+    try:
+        route=bind(cur,{'tenant_id':tenant,'channel_id':source['channel_id'],'api_key':''})
+    except TenantPlatformError:
+        return False
+    return bool(route.get('native') or
+                source['connected'] and source['status'] not in ('disabled','error','disconnected'))
+
+
+def require_whatsapp(cur, tenant, channel):
+    cur.execute("""SELECT ch.connect_channel_id::text AS channel_id,ch.status,EXISTS(
+        SELECT 1 FROM saas_tenant_integrations i WHERE i.tenant_id=ch.tenant_id
+          AND i.provider='connect' AND i.status='connected' FOR SHARE) AS connected
+      FROM saas_connect_channels ch
+      WHERE ch.tenant_id=%s::uuid AND ch.connect_channel_id=%s::uuid AND ch.active FOR SHARE OF ch""",
+      (tenant,channel))
+    source=cur.fetchone()
+    if not source or not _whatsapp_available(cur,tenant,source):
+        raise TenantLinearError('Источник WhatsApp недоступен.',409)
+
+
+def _eligible_targets(cur, tenant, policy, scope, send_policy):
     from tenant_operator_dialogs import projection
     from tenant_ai_agent_runtime_flags import enabled
+    from tenant_dialog_access import sql_filter
+    if send_policy is None:return []
     sql, params = projection(cur, policy)
     cur.execute(sql + '''
-      SELECT v.channel_id,v.conversation_id,v.customer_name,v.channel_name
-      FROM visible v JOIN saas_dialog_developer_markers m ON m.tenant_id=%s::uuid
-        AND m.channel_id::text=v.channel_id AND m.conversation_id=v.conversation_id AND m.enabled
+      SELECT v.channel_id,v.conversation_id,v.customer_name,v.channel_name,
+         CASE WHEN v.conversation_id ~ %s THEN v.conversation_id
+              ELSE v.channel_id||':'||v.conversation_id END AS recipient_key,
+         ch.status,EXISTS(SELECT 1 FROM saas_tenant_integrations i WHERE i.tenant_id=ch.tenant_id
+           AND i.provider='connect' AND i.status='connected') AS connected
+      FROM visible v JOIN saas_connect_channels ch ON ch.tenant_id=%s::uuid AND ch.connect_channel_id::text=v.channel_id
       WHERE v.provider='connect' AND v.channel_active AND (v.channel_id,v.conversation_id)<>(%s,%s)
-      ORDER BY v.customer_name,v.channel_id,v.conversation_id LIMIT 200''',
-      (tenant,tenant,*params,enabled('AI_AGENTS_ENABLED'),tenant,scope['channel_id'],scope['conversation_id']))
-    return [dict(row) for row in cur.fetchall()]
+        AND EXISTS(SELECT 1 FROM visible marked JOIN saas_dialog_developer_markers m ON m.tenant_id=ch.tenant_id
+          AND m.channel_id::text=marked.channel_id AND m.conversation_id=marked.conversation_id AND m.enabled
+          WHERE marked.provider='connect' AND marked.channel_active AND marked.conversation_id=v.conversation_id
+            AND (marked.channel_id=v.channel_id OR v.conversation_id ~ %s))
+        AND ch.active AND '''+
+      sql_filter(send_policy,'v.provider','v.channel_id','update')+
+      ' ORDER BY v.customer_name,v.channel_id,v.conversation_id LIMIT 200',
+      (tenant,tenant,*params,enabled('AI_AGENTS_ENABLED'),_SHARED_WHATSAPP_ADDRESS,tenant,
+       scope['channel_id'],scope['conversation_id'],_SHARED_WHATSAPP_ADDRESS))
+    result,available=[],{}
+    for row in cur.fetchall():
+        channel=row['channel_id']
+        if channel not in available:available[channel]=_whatsapp_available(cur,tenant,row)
+        if available[channel]:result.append({key:row[key] for key in
+            ('channel_id','conversation_id','customer_name','channel_name','recipient_key')})
+    return result
 
 
 def active_chat(cur, tenant, ticket):
@@ -54,13 +118,23 @@ def active_chat(cur, tenant, ticket):
 def may_resolve(cur, tenant, ticket):
     cur.execute("""SELECT 1 FROM saas_support_tickets WHERE tenant_id=%s::uuid AND id=%s::uuid
       AND deleted_at IS NULL FOR UPDATE""",(tenant,ticket))
-    return bool(cur.fetchone()) and not active_chat(cur,tenant,ticket)
+    return bool(cur.fetchone()) and not active_chat(cur,tenant,ticket) and not _starting_chat(cur,tenant,ticket)
 
 
 def ensure_no_open_chat(cur, tenant, ticket):
     # Callers hold the support ticket row for update, also used by start/end.
-    if active_chat(cur,tenant,ticket):
+    if active_chat(cur,tenant,ticket) or _starting_chat(cur,tenant,ticket):
         raise TenantLinearError('support_developer_chat_open',409)
+
+
+def _starting_chat(cur, tenant, ticket, *, exclude=None):
+    cur.execute("""SELECT 1 FROM saas_consultation_group_deliveries d
+      JOIN saas_internal_consultations c ON c.tenant_id=d.tenant_id AND c.id=d.consultation_id
+      WHERE d.tenant_id=%s::uuid AND d.case_id=%s::uuid AND c.evidence->>'case_chat_initial_v2'='true'
+        AND c.evidence->>'case_chat_id'=d.request_id::text
+        AND d.state IN ('ready','sending','pending','unknown')
+        AND (%s::uuid IS NULL OR d.request_id<>%s::uuid) LIMIT 1""", (tenant,ticket,exclude,exclude))
+    return bool(cur.fetchone())
 
 
 def _chat_scope(cur, profile, ticket):
@@ -79,40 +153,21 @@ def _lock_ticket(cur, tenant, ticket):
 
 def chat_action(profile, ticket, payload):
     ticket=identifier(ticket)
-    action=payload.get('action')
-    if (action=='start' and set(payload)!={'action','channel_id','conversation_id'}
-            or action=='end' and set(payload)!={'action','chat_id'} or action not in ('start','end')):
+    if payload.get('action')!='end' or set(payload)!={'action','chat_id'}:
         raise TenantLinearError('Некорректный запрос.',400)
     with flow._connect() as conn, conn.cursor() as cur:
         flow.require_schema(conn)
-        tenant,actor,policy,scope=_chat_scope(cur,profile,ticket)
-        row=_lock_ticket(cur,tenant,ticket)
+        tenant,actor,_,_=_chat_scope(cur,profile,ticket)
+        _lock_ticket(cur,tenant,ticket)
         require(cur,profile,ticket,'update',lock=True)
         current=active_chat(cur,tenant,ticket)
-        if action=='end':
-            chat_id=identifier(payload['chat_id'])
-            cur.execute("""UPDATE saas_support_developer_chats SET closed_by=%s,closed_at=now()
+        chat_id=identifier(payload['chat_id'])
+        if current and current['id']==chat_id:
+            cur.execute("""UPDATE saas_support_developer_chats SET closed_by=%s,closed_at=clock_timestamp()
               WHERE tenant_id=%s::uuid AND ticket_id=%s::uuid AND id=%s::uuid AND closed_at IS NULL""",
               (actor,tenant,ticket,chat_id))
-            return {'active_chat':active_chat(cur,tenant,ticket)}
-        if row['status']=='resolved':raise TenantLinearError('Обращение уже закрыто.',409)
-        channel=identifier(payload['channel_id'])
-        destination=_target(cur,tenant,policy,scope,channel,payload['conversation_id'])
-        conversation=destination['conversation_id']
-        from tenant_operator_access import access
-        from tenant_dialog_access import require_source
-        _,_,send_policy=access(cur,profile,'dialogs','update')
-        require_source(cur,tenant,send_policy,'connect',scope['channel_id'],'update')
-        require_source(cur,tenant,send_policy,'connect',channel,'update')
-        if current:
-            if (current['channel_id'],current['conversation_id'])!=(channel,conversation):
-                raise TenantLinearError('support_developer_chat_open',409)
-            return {'active_chat':current}
-        cur.execute("""INSERT INTO saas_support_developer_chats(tenant_id,ticket_id,id,channel_id,conversation_id,opened_by)
-          VALUES(%s::uuid,%s::uuid,%s::uuid,%s::uuid,%s,%s)
-          RETURNING id::text,channel_id::text,conversation_id,opened_at""",
-          (tenant,ticket,str(uuid.uuid4()),channel,conversation,actor))
-        return {'active_chat':cur.fetchone()}
+            return {'active_chat':None}
+        return {'active_chat':_public_chat(current,False)}
 
 
 def _public_chat(current, allowed):
@@ -135,12 +190,42 @@ def read(profile, ticket, before=None):
     with flow._connect() as conn, conn.cursor() as cur:
         flow.require_schema(conn)
         tenant, actor, policy, scope = _scope(cur, profile, ticket)
-        targets = _eligible_targets(cur, tenant, policy, scope)
+        from tenant_operator_access import access
         from tenant_dialog_access import require_source
         from tenant_dialog_lifecycle import require_access
+        send_policy = None
+        try:
+            require(cur,profile,ticket,'update')
+            _,_,send_policy=access(cur,profile,'dialogs','update')
+            require_source(cur,tenant,send_policy,'connect',scope['channel_id'],'update')
+        except TenantLinearError:
+            send_policy=None
+        targets = _eligible_targets(cur, tenant, policy, scope, send_policy)
+        cur.execute("""SELECT h.id::text,h.channel_id::text,h.conversation_id,h.opened_at,h.closed_at,
+            c.lead_id,initial.consultation_id
+          FROM saas_support_developer_chats h
+          LEFT JOIN saas_connect_conversations c ON c.tenant_id=h.tenant_id AND c.connect_channel_id=h.channel_id
+            AND c.conversation_id=h.conversation_id
+          LEFT JOIN LATERAL (
+            SELECT d.consultation_id::text FROM saas_consultation_group_deliveries d
+            JOIN saas_internal_consultations i ON i.tenant_id=d.tenant_id AND i.id=d.consultation_id
+            WHERE d.tenant_id=h.tenant_id AND d.case_id=h.ticket_id AND d.channel_id=h.channel_id
+              AND d.conversation_id=h.conversation_id AND d.state='sent' AND d.media_metadata='{}'::jsonb
+              AND i.evidence->>'case_chat_id'=h.id::text
+            ORDER BY d.created_at,d.request_id LIMIT 1
+          ) initial ON TRUE
+          WHERE h.tenant_id=%s::uuid AND h.ticket_id=%s::uuid
+            AND (%s::timestamptz IS NULL OR h.closed_at IS NULL OR h.opened_at<=%s::timestamptz)
+          ORDER BY h.opened_at DESC,h.id DESC LIMIT 100""",(tenant,ticket,boundary[0],boundary[0]))
+        sessions=cur.fetchall()
+        starting=_starting_chat(cur,tenant,ticket)
         cur.execute('''WITH history AS (
           SELECT d.request_id::text AS message_id,d.body,d.state,d.created_at,d.channel_id::text,d.conversation_id,
-                 m.display_name AS author_name,'outgoing' AS direction,h.id::text AS chat_id,h.opened_at AS chat_opened_at
+                 m.display_name AS author_name,'outgoing' AS direction,h.id::text AS chat_id,h.opened_at AS chat_opened_at,
+                 d.media_metadata->>'type' AS media_type,
+                 CASE WHEN d.media_metadata<>'{}'::jsonb AND d.state='sent' AND d.connect_message_id<>''
+                   THEN 'connect:'||d.connect_message_id END AS external_id,
+                 d.media_metadata->>'name' AS attachment_name
           FROM saas_consultation_group_deliveries d
           JOIN saas_internal_consultations c ON c.tenant_id=d.tenant_id AND c.id=d.consultation_id AND c.case_id=d.case_id
           LEFT JOIN saas_support_developer_chats h ON h.tenant_id=d.tenant_id AND h.ticket_id=d.case_id
@@ -150,18 +235,19 @@ def read(profile, ticket, before=None):
             AND (h.id IS NOT NULL OR NOT (c.evidence ? 'case_chat_id'))
           UNION ALL
           SELECT r.id::text,r.body,'received',r.happened_at,r.channel_id::text,r.conversation_id,r.author,'incoming',
-                 h.id::text,h.opened_at
+                 h.id::text,h.opened_at,r.message_type,r.source_external_id,NULL
           FROM saas_internal_consultations c
           JOIN saas_dialog_consultation_replies r ON r.tenant_id=c.tenant_id AND r.consultation_id=c.id
           JOIN saas_support_developer_chats h ON h.tenant_id=c.tenant_id AND h.ticket_id=c.case_id
             AND h.id::text=c.evidence->>'case_chat_id' AND h.channel_id=r.channel_id AND h.conversation_id=r.conversation_id
-          WHERE c.tenant_id=%s::uuid AND c.case_id=%s::uuid AND r.source_kind='provider')
+          WHERE c.tenant_id=%s::uuid AND c.case_id=%s::uuid AND r.source_kind='provider'
+            AND (h.closed_at IS NULL OR (r.happened_at<=h.closed_at AND r.created_at<=h.closed_at)))
           SELECT * FROM history WHERE (%s::timestamptz IS NULL OR (created_at,message_id)<(%s::timestamptz,%s))
           ORDER BY created_at DESC,message_id DESC LIMIT 101''',(tenant,ticket,tenant,ticket,boundary[0],*boundary))
         deliveries=cur.fetchall()
         current=active_chat(cur,tenant,ticket)
         authorised = {}
-        for row in deliveries:
+        for row in [*deliveries,*sessions]:
             key = (row['channel_id'], row['conversation_id'])
             if key not in authorised:
                 try:
@@ -171,20 +257,28 @@ def read(profile, ticket, before=None):
                     authorised[key] = True
                 except TenantLinearError:
                     authorised[key] = False
-        current_visible=bool(current and any((target['channel_id'],target['conversation_id'])==
-            (current['channel_id'],current['conversation_id']) for target in targets))
+        sessions=[row for row in sessions if authorised[(row['channel_id'],row['conversation_id'])]]
+        active=next((row for row in sessions if current and row['id']==current['id']),None)
+        if active:
+            active['can_send']=any((target['channel_id'],target['conversation_id'])==
+              (active['channel_id'],active['conversation_id']) for target in targets)
+            active['lead_id']=str(active['lead_id'] or '')
         visible=[row for row in reversed(deliveries[:100]) if authorised[(row['channel_id'],row['conversation_id'])]]
         # A cursor comes from visible data; it cannot disclose another target's timestamp.
         first=visible[0] if visible and len(deliveries)>100 else None
         before=f"{first['created_at'].isoformat()}|{first['message_id']}" if first else None
-        return {'destinations':targets,'active_chat':_public_chat(current,current_visible),
+        return {'destinations':targets,'active_chat':active or _public_chat(current,False),'starting_chat':starting,
+                'sessions':[{k:row[k] for k in ('id','opened_at','closed_at','lead_id','channel_id','conversation_id')} for row in sessions],
                 'deliveries':visible,'next_before':before}
 
 
 def send(profile, ticket, payload):
-    if set(payload) != {'request_id','channel_id','conversation_id','chat_id','text'}:
+    required={'request_id','channel_id','conversation_id','text'}
+    if set(payload) not in (required,required|{'chat_id'}):
         raise TenantLinearError('Некорректное сообщение.', 400)
-    ticket, request, destination, chat_id=map(identifier,(ticket,payload['request_id'],payload['channel_id'],payload['chat_id']))
+    ticket, request, destination=map(identifier,(ticket,payload['request_id'],payload['channel_id']))
+    initial='chat_id' not in payload
+    chat_id=request if initial else identifier(payload['chat_id'])
     receiver, text = payload['conversation_id'],payload['text']
     if not isinstance(text,str) or not text.strip() or len(text)>4000:
         raise TenantLinearError('Введите сообщение до 4000 символов.', 400)
@@ -199,6 +293,7 @@ def send(profile, ticket, payload):
         _lock_ticket(cur,tenant,ticket)
         require(cur,profile,ticket,'update',lock=True)
         _target(cur,tenant,policy,scope,destination,receiver)
+        require_whatsapp(cur,tenant,destination)
         from tenant_dialog_access import require_source
         from tenant_operator_access import access
         _,_,send_policy=access(cur,profile,'dialogs','update')
@@ -212,6 +307,7 @@ def send(profile, ticket, payload):
         if previous:
             if ((previous.get('evidence') or {}).get('case_manual_v1') is not True
                     or previous['evidence'].get('case_chat_id')!=chat_id
+                    or (previous['evidence'].get('case_chat_initial_v2') is True)!=initial
                     or str(previous['case_id'])!=ticket or previous['created_by']!=actor
                     or str(previous['channel_id'])!=destination or previous['conversation_id']!=receiver
                     or previous['body']!=body):
@@ -221,7 +317,7 @@ def send(profile, ticket, payload):
             key = str(previous['consultation_id'])
         else:
             key = None
-        assert_chat_send(cur,tenant,ticket,chat_id,destination,receiver)
+        assert_chat_send(cur,tenant,ticket,chat_id,destination,receiver,initial=initial)
         if key is None:
             cur.execute('''SELECT 1 FROM saas_consultation_group_deliveries
               WHERE tenant_id=%s::uuid AND case_id=%s::uuid AND channel_id=%s::uuid AND conversation_id=%s
@@ -242,7 +338,7 @@ def send(profile, ticket, payload):
             cur.execute('''INSERT INTO saas_internal_consultations(tenant_id,id,case_id,channel_id,conversation_id,request_key,reason,evidence,status,created_by)
               VALUES(%s::uuid,%s::uuid,%s::uuid,%s::uuid,%s,%s,%s,%s::jsonb,'waiting_specialist',%s)''',
               (tenant,key,ticket,scope['channel_id'],scope['conversation_id'],'support-card:'+request,body,
-               json.dumps({'case_manual_v1':True,'case_chat_id':chat_id}),actor))
+               json.dumps({'case_manual_v1':True,'case_chat_id':chat_id,**({'case_chat_initial_v2':True} if initial else {})}),actor))
             cur.execute('''INSERT INTO saas_consultation_group_deliveries
               (tenant_id,consultation_id,request_id,case_id,channel_id,conversation_id,body,body_hash,state,created_by,is_chat_followup)
               VALUES(%s::uuid,%s::uuid,%s::uuid,%s::uuid,%s::uuid,%s,%s,%s,'ready',%s,TRUE)''',
@@ -251,12 +347,24 @@ def send(profile, ticket, payload):
     return {**flow.dispatch(profile,key,request),'request_id':request}
 
 
-def assert_chat_send(cur, tenant, ticket, chat_id, destination, receiver):
+def assert_chat_send(cur, tenant, ticket, chat_id, destination, receiver, *, initial=False):
     row=_lock_ticket(cur,tenant,ticket)
     current=active_chat(cur,tenant,ticket)
+    if initial and row['status']!='resolved':
+        if current:raise TenantLinearError('support_developer_chat_open',409)
+        if _starting_chat(cur,tenant,ticket,exclude=chat_id):
+            raise TenantLinearError('Дождитесь проверки предыдущей отправки.',409)
+        return
     if row['status']=='resolved' or not current or (
             current['id'],current['channel_id'],current['conversation_id'])!=(chat_id,destination,receiver):
         raise TenantLinearError('support_developer_chat_closed',409)
+
+
+def open_on_receipt(cur, tenant, ticket, request, channel, receiver, actor):
+    cur.execute("""INSERT INTO saas_support_developer_chats
+      (tenant_id,ticket_id,id,channel_id,conversation_id,opened_by,opened_at)
+      VALUES(%s::uuid,%s::uuid,%s::uuid,%s::uuid,%s,%s,clock_timestamp())
+      ON CONFLICT(tenant_id,ticket_id,id) DO NOTHING""",(tenant,ticket,request,channel,receiver,actor))
 
 
 def _token(tenant, share):

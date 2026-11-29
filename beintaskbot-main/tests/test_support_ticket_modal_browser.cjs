@@ -4,9 +4,9 @@ const fs=require('node:fs');
 const path=require('node:path');
 const {chromium}=require(process.env.SUPPORT_CASES_PLAYWRIGHT||'../.support-test-deps/node_modules/playwright');
 const {docs,assets,appHtml,installNotificationCaseFixture}=require('./notification_case_targets_fixture.cjs');
-const staticAssets=new Set([...assets,'tenant-chat-attachments.js','tenant-dialog-company.js','tenant-dialogue-crm-panel.js']);
+const staticAssets=new Set([...assets,'tenant-chat-attachments.js','tenant-dialog-company.js','tenant-dialogue-crm-panel.js','tenant-customer-voice-store.js','tenant-case-chat-media.js']);
 const executable=process.env.CHROMIUM_EXECUTABLE_PATH||process.env.CHROMIUM_PATH||(fs.existsSync('/usr/bin/chromium')?'/usr/bin/chromium':undefined);
-const app=appHtml().replace('</body>','<script src="/assets/tenant-chat-attachments.js"></script><script src="/assets/tenant-dialogue-crm-panel.js"></script><script src="/assets/tenant-dialog-company.js"></script></body>');
+const app=appHtml().replace('</body>','<script src="/assets/tenant-chat-attachments.js"></script><script src="/assets/tenant-dialogue-crm-panel.js"></script><script src="/assets/tenant-dialog-company.js"></script><script src="/assets/tenant-customer-voice-store.js"></script><script src="/assets/tenant-case-chat-media.js"></script></body>');
 const photo=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a1ZkAAAAASUVORK5CYII=','base64');
 const audio=fs.readFileSync(path.join(__dirname,'fixtures/connect-voice-tone.ogg'));
 const video=Buffer.from('GkXfo59ChoEBQveBAULygQRC84EIQoKEd2VibUKHgQJChYECGFOAZwEAAAAAAAIlEU2bdLpNu4tTq4QVSalmU6yBoU27i1OrhBZUrmtTrIHWTbuMU6uEElTDZ1OsggEyTbuMU6uEHFO7a1OsggIP7AEAAAAAAABZAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAVSalmsCrXsYMPQkBNgIxMYXZmNjMuMS4xMDFXQYxMYXZmNjMuMS4xMDFEiYhAf0AAAAAAABZUrmvXrgEAAAAAAABO14EBc8WI5hv6Of/0PD6cgQAitZyDdW5kiIEAhoVWX1ZQOIOBASPjg4QO5rKA4JCwgRi6gRiagQJVsIRVuYEBVe6BAOwBAAAAAAAAAgAAElTDZ/pzc59jwIBnyJlFo4dFTkNPREVSRIeMTGF2ZjYzLjEuMTAxc3PVY8CLY8WI5hv6Of/0PD5nyKBFo4dFTkNPREVSRIeTTGF2YzYzLjEuMTAxIGxpYnZweGfIoUWjiERVUkFUSU9ORIeTMDA6MDA6MDAuNTAwMDAwMDAwAB9DtnXZ54EAo72BAACA0AIAnQEqGAAYAABHCIWFiIWEiAICAnWqA/gCCCEIPQD+/00S//xYV/FhX8WFf/FhX/z8zu3F/OYAo5WBAPoAsQEABRCsABgAGFgv9AAIcAAcU7trkbuPs4EAt4r3gQHxggGx8IED','base64'); // 24 × 24 synthetic WebM, two solid-color frames.
@@ -23,12 +23,16 @@ function installCardFixture(){
   Object.assign(groupTicket,{conversation_id:groupRoute.conversation_id,contact_name:groupRoute.customer_name});
   // Only the parallel deal chat API is stubbed. The host deal modal and deal lookup are real.
   window.tenantDealChat={read:()=>Promise.resolve(null)};
-  fixture.deliveries={[caseA]:[],[caseB]:[]};fixture.chats={};fixture.linkPosts=[];fixture.readOnly=false;
+  const restored=JSON.parse(sessionStorage.getItem('card-fixture-developer')||'null');
+  fixture.deliveries=restored?.deliveries||{[caseA]:[],[caseB]:[]};fixture.chats={};
+  fixture.sessions=restored?.sessions||{[caseA]:[],[caseB]:[]};fixture.developerReads=[];fixture.files=[];fixture.linkPosts=[];fixture.readOnly=false;
   fixture.formatPosts=[];
   profile.capabilities.dialog_company_binding=true;
   profile.capabilities.support_case_ai=true;
   const source='/api/platform/ai/support-tickets/';
   const developer={customer_name:'Synthetic developer',channel_name:'Testing',channel_id:channel,conversation_id:'120363411822115409@g.us'};
+  const otherSource={...developer,channel_id:'10000000-0000-4000-8000-000000000299',channel_name:'Testing two'};
+  fixture.otherSource=otherSource.channel_id;
   for(const ticket of fixture.tickets){
     Object.assign(ticket,{creator_name:'Original author',original_description:'Original description',priority:'normal',
       assigned_developer_channel_id:channel,assigned_developer_conversation_id:developer.conversation_id});
@@ -49,6 +53,20 @@ function installCardFixture(){
     if(url.pathname==='/api/platform/crm/chat/attachment'){
       fixture.media.push(Object.fromEntries(url.searchParams));
       return native(input,options);
+    }
+    if(url.pathname.endsWith('/media-capability')||url.pathname.endsWith('/voice-capability'))
+      return new Response(JSON.stringify({success:true,enabled:url.pathname.endsWith('/media-capability')}),
+        {headers:{'Content-Type':'application/json'}});
+    if(url.pathname.endsWith('/send-media')){
+      const data=options.body;
+      const command=JSON.parse(data.get('command'));
+      const active=Object.values(fixture.chats).find(chat=>chat.consultation_id===command.consultation_id);
+      assert(active&&Number(active.lead_id)===command.lead_id);
+      const id=Object.keys(fixture.chats).find(value=>fixture.chats[value]===active);
+      fixture.files.push({id,lead_id:command.lead_id,name:data.get('file').name});
+      fixture.deliveries[id].push({message_id:crypto.randomUUID(),state:'sent',direction:'outgoing',body:data.get('file').name,
+        chat_id:active.id,created_at:new Date().toISOString(),media_type:'file',external_id:'connect:document'});
+      return new Response(JSON.stringify({success:true,provider_accepted:true,state:'accepted',delivery_state:'sent',message_id:'document'}),{headers:{'Content-Type':'application/json'}});
     }
     if(url.pathname.endsWith('/dialogs/crm-relations')){
       const scope=Object.fromEntries(url.searchParams);fixture.crmReads.push(scope);
@@ -92,23 +110,27 @@ function installCardFixture(){
       }
       if(part==='developer'){
         if(method==='POST'){
-          const body=JSON.parse(options.body);
-          if(body.action){
-            if(body.action==='start'){
-              const old=fixture.deliveries[id][0];
-              if(old)fixture.deliveries[id].push({state:'received',direction:'incoming',body:'Late verified answer',
-                chat_id:old.chat_id,chat_opened_at:old.chat_opened_at,author_name:'Synthetic developer',created_at:'2026-11-02T13:00:00Z'});
-              fixture.chats[id]={...developer,id:crypto.randomUUID(),opened_at:'2026-11-02T11:00:00Z'};
-            }
-            else if(body.chat_id===fixture.chats[id]?.id)delete fixture.chats[id];
+          const body=JSON.parse(options.body),active=fixture.chats[id];
+          if(body.action==='end'){
+            if(body.chat_id===active?.id){active.closed_at=new Date().toISOString();delete fixture.chats[id];}
             return reply({active_chat:fixture.chats[id]||null});
           }
-          if(body.chat_id!==fixture.chats[id]?.id)return reply('support_developer_chat_closed',409);
+          if(body.chat_id!==active?.id)return reply('support_developer_chat_closed',409);
           fixture.developerPosts.push({id,body});
-          fixture.deliveries[id].push({state:'sent',direction:'outgoing',body:body.text,chat_id:body.chat_id,chat_opened_at:fixture.chats[id].opened_at,author_name:'Synthetic owner',created_at:'2026-11-02T12:00:00Z'});
+          const selected=[developer,otherSource].find(item=>item.channel_id===body.channel_id&&item.conversation_id===body.conversation_id);
+          if(!selected)return reply('Invalid source',403);
+          if(!active){
+            fixture.chats[id]={...selected,id:body.request_id,lead_id:99,can_send:true,consultation_id:crypto.randomUUID(),opened_at:new Date().toISOString()};
+            fixture.sessions[id].unshift(fixture.chats[id]);
+          }
+          const chat=fixture.chats[id];
+          fixture.deliveries[id].push({message_id:crypto.randomUUID(),state:'sent',direction:'outgoing',body:body.text,
+            chat_id:chat.id,chat_opened_at:chat.opened_at,author_name:'Synthetic owner',created_at:new Date().toISOString()});
           return reply({state:'sent',request_id:body.request_id});
         }
-        return reply({destinations:[developer],active_chat:fixture.chats[id]||null,deliveries:fixture.deliveries[id]});
+        fixture.developerReads.push(id);
+        return reply({destinations:fixture.readOnly?[]:id===caseA?[developer,otherSource]:[developer],
+          active_chat:fixture.chats[id]||null,sessions:fixture.sessions[id],deliveries:fixture.deliveries[id]});
       }
       if(method==='PATCH'){
         const {expected_tenant_id,expected_user_id,...fields}=JSON.parse(options.body);
@@ -171,7 +193,7 @@ function installCardFixture(){
    const rows=page.locator('[data-support-id]');
    await rows.first().click();
    await page.locator('#supportTicketTitle').waitFor();
-   assert.equal(await page.locator('#supportTab-activity').getAttribute('aria-selected'),'true');
+   assert.equal(await page.locator('#supportTab-history').getAttribute('aria-selected'),'true');
    const formatAction=page.locator('#supportOpenDialogue + #supportFormatDescription');
    await formatAction.waitFor({state:'visible'});
    assert.equal(await formatAction.evaluate(button=>{
@@ -179,8 +201,9 @@ function installCardFixture(){
      return ai.left>=dialog.right&&ai.top<dialog.bottom&&ai.bottom>dialog.top;
    }),true,'the AI and dialogue actions share one row');
    const statusField=page.locator('#supportCaseData #supportCaseStatus');
-   const resolve=page.locator('.support-card-header #supportResolve');
-   await resolve.waitFor();
+   const headerMenu=page.locator('#supportHeaderMenu > summary');
+   assert.deepEqual(await page.locator('.support-header-actions > *').evaluateAll(nodes=>nodes.map(node=>node.id)),
+     ['supportHeaderMenu','supportSave','supportClose']);
    assert.equal(await page.locator('.support-card-header').evaluate(header=>{
      const card=header.closest('#supportDetailContent').getBoundingClientRect();
      const bounds=header.getBoundingClientRect();
@@ -191,21 +214,20 @@ function installCardFixture(){
    await statusField.waitFor();
    assert.equal(await page.locator('#supportTab-dialog,#supportEditStatus').count(),0);
    assert.equal(await page.locator('#supportCaseData').getByRole('heading',{name:'Контакт',exact:true}).count(),0);
-   assert.deepEqual(avatarReads,[],'hidden history does not fetch the conversation avatar');
-   assert.deepEqual(await page.evaluate(()=>notificationCaseFixture.media),[],'hidden case history makes no attachment requests');
+   const historyHeader=page.locator('#supportCaseClient');
+   await historyHeader.getByRole('heading',{name:'Synthetic customer group',exact:true}).waitFor();
+   await historyHeader.locator('.operator-header-avatar img[src]').waitFor();
+   assert.equal(await historyHeader.getByText('Synthetic WhatsApp',{exact:true}).count(),0);
+   assert.equal(await page.locator('#supportCaseData').getByText('Synthetic WhatsApp',{exact:true}).count(),1);
+   assert.equal(await historyHeader.locator('[data-header-phone]').count(),0);
+   assert.equal(await page.evaluate(()=>!!notificationCaseFixture.fullHistory),false,'opening the case does not load the full dialogue');
+   assert.equal(avatarReads[0].conversation_id,await page.evaluate(()=>notificationCaseFixture.groupRoute.conversation_id));
+   assert.equal(await page.evaluate(()=>notificationCaseFixture.developerReads.length),0);
    await page.locator('#supportTab-history').click();
    await page.locator('#supportHistory').getByText('Within-case message').waitFor();
-   const historyHeader=page.locator('#supportHistoryHeader');
-   await historyHeader.getByRole('heading',{name:'Synthetic customer group',exact:true}).waitFor();
-   await historyHeader.getByText('Synthetic WhatsApp',{exact:true}).waitFor();
-   await historyHeader.locator('.operator-header-avatar img[src]').waitFor();
-   assert.equal(await historyHeader.locator('[data-header-phone]').count(),0);
-   assert.equal(await page.locator('#supportOpenDialogue').isVisible(),false);
-   assert.equal(await formatAction.isVisible(),false);
-   assert.equal(await page.evaluate(()=>!!notificationCaseFixture.fullHistory),false,'viewing the header does not load the full dialogue');
-   assert.equal(avatarReads[0].conversation_id,await page.evaluate(()=>notificationCaseFixture.groupRoute.conversation_id));
-   assert.equal(await historyHeader.evaluate(header=>header.getBoundingClientRect().bottom<=document.querySelector('#supportHistoryScroll').getBoundingClientRect().top),true);
-   if(width>=900)await historyHeader.getByText('Bound company',{exact:true}).waitFor();
+   assert.equal(await page.locator('#supportOpenDialogue').isVisible(),true);
+   assert.equal(await formatAction.isVisible(),true);
+   assert.equal(await page.locator('#supportHistory + #supportCaseActivity #supportOriginalDescription').textContent(),'Original description');
    if(width<900){
      const videoCard=page.locator('#supportHistory [data-chat-attachment="connect:video"]');
      await videoCard.getByRole('status').getByText('Temporary video failure',{exact:true}).waitFor();
@@ -301,20 +323,17 @@ function installCardFixture(){
    await page.waitForFunction(()=>notificationCaseFixture.patches.length===1&&!document.querySelector('#supportSave').disabled);
    assert.deepEqual(await page.evaluate(()=>notificationCaseFixture.patches[0]),{priority:'urgent'});
    await page.locator('#supportEditAssignee').selectOption('33');
-   await page.locator('#supportTab-activity').click();
+   await page.locator('#supportTab-history').click();
    assert.equal(await page.locator('#supportOriginalDescription').textContent(),'Original description');
-   await page.locator('#supportDescription').fill('   ');
-   await page.locator('#supportSave').click();
-   assert.equal(await page.evaluate(()=>notificationCaseFixture.patches.length),1);
-   await page.locator('#supportDescription').fill('New employee description');
-   const format=page.getByRole('button',{name:'Обработать с ИИ'});
+   const format=page.getByRole('button',{name:'Обработка ИИ'});
    assert.equal(await page.evaluate(()=>notificationCaseFixture.formatPosts.length),0);
    await page.evaluate(()=>notificationCaseFixture.failFormatting=true);
    await format.click();
    await page.locator('#supportFormatStatus').getByText('AI unavailable').waitFor();
-   assert.equal(await page.locator('#supportDescription').inputValue(),'New employee description');
+   await page.locator('#supportDescription').fill('New employee description');
    assert.equal(await page.locator('#supportNextSteps').inputValue(),'Employee next step');
    await page.locator('#supportNextSteps').fill('');
+   await page.locator('#supportDescriptionReview form button').click();
    await page.evaluate(()=>notificationCaseFixture.failFormatting=false);
    await format.click();
    await page.locator('#supportFormatStatus').getByText(/Проверьте результат/).waitFor();
@@ -325,48 +344,63 @@ function installCardFixture(){
      return id===f.caseA&&body.description==='New employee description'&&
        body.expected_tenant_id===f.tenant&&String(body.expected_user_id)==='11'&&f.patches.length===1;
    }),true);
-   await page.locator('#supportSave').click();
+   await page.locator('#supportSaveReview').click();
    await page.waitForFunction(()=>notificationCaseFixture.patches.length===2);
    await page.waitForFunction(()=>!document.querySelector('#supportSave').disabled);
    assert.equal(await page.locator('#supportOriginalDescription').textContent(),'Original description');
    assert.equal(await page.locator('#supportCreatedAt').textContent(),created);
    await page.locator('#supportTab-developer').click();
-   const input=page.locator('#supportDeveloperText');
-   await page.locator('#supportDeveloperTarget:enabled').waitFor();
+   const input=page.locator('#supportDeveloperText'),add=page.locator('#supportDeveloperNew'),
+     target=page.locator('#supportDeveloperTarget'),source=page.locator('#supportDeveloperSource'),
+     send=page.locator('#supportDeveloperSend'),end=page.locator('#supportDeveloperEnd');
+   await add.waitFor();
    assert.equal(await input.isVisible(),false);
-   await page.locator('#supportDeveloperTarget').selectOption('0');
-   await page.locator('#supportDeveloperStart').click();
-   await input.waitFor();
+   await add.click();
+   await target.selectOption('120363411822115409@g.us');
+   assert.equal(await source.inputValue(),'');
+   assert.equal(await source.locator('option').count(),3);
+   await source.selectOption({label:'Testing two'});
+   await input.fill('First exact message');
+   const reads=await page.evaluate(()=>notificationCaseFixture.developerReads.length);
+   await page.locator('#supportTab-history').click();
+   await page.locator('#supportTab-developer').click();
+   assert.equal(await input.inputValue(),'First exact message');
+   assert.equal(await source.locator('option:checked').textContent(),'Testing two');
+   assert.equal(await page.evaluate(()=>notificationCaseFixture.developerReads.length),reads);
+   await send.evaluate(button=>{button.click();button.click();});
+   await page.locator('#supportDeveloperCurrentHistory').getByText('First exact message',{exact:true}).waitFor();
+   assert.deepEqual(await page.evaluate(()=>notificationCaseFixture.developerPosts.map(({body})=>[body.text,body.channel_id,body.chat_id??null])),
+     [['First exact message',await page.evaluate(()=>notificationCaseFixture.otherSource),null]]);
+   const media=page.locator('#supportDeveloperMedia');
+   await media.locator('button:enabled').filter({hasText:'Прикрепить файл'}).waitFor();
+   await media.locator('input[type=file]').setInputFiles({name:'synthetic.pdf',mimeType:'application/pdf',buffer:Buffer.from('%PDF-1.7 test')});
+   await media.getByRole('button',{name:'Отправить вложение'}).click();
+   await page.locator('#supportDeveloperCurrentHistory').getByText('synthetic.pdf',{exact:true}).first().waitFor();
+   assert.equal(await page.evaluate(()=>notificationCaseFixture.files.length),1);
    if(width<900)await page.locator('#supportTab-details').click();
    const originalStatus=await statusField.getAttribute('data-status');
-   await resolve.click();
+   await statusField.selectOption('resolved');
    await page.getByText('Сначала завершите диалог с разработчиком',{exact:true}).waitFor();
-   assert.equal(await statusField.getAttribute('data-status'),originalStatus);
+   assert.equal(await statusField.inputValue(),originalStatus);
    await page.locator('#supportResolveWarning button').click();
    if(width<900)await page.locator('#supportTab-developer').click();
-   assert.equal(await input.inputValue(),'');
-   assert.equal(await page.evaluate(()=>notificationCaseFixture.developerPosts.length),0);
-   await input.fill('First exact message');
-   await page.locator('#supportDeveloperSend').evaluate(button=>{button.click();button.click();});
-   await page.locator('#supportDeveloperHistory').getByText('First exact message',{exact:true}).waitFor();
-   assert.deepEqual(await page.evaluate(()=>notificationCaseFixture.developerPosts.map(post=>post.body.text)),['First exact message']);
-   await page.locator('#supportDeveloperEnd').click();
-   await page.locator('#supportDeveloperStart').click();
-   await page.locator('#supportDeveloperEnd').waitFor();
-   const activeHistory=page.locator('#supportDeveloperCurrentHistory');
-   await activeHistory.getByText('Переписка ещё не началась.').waitFor();
-   assert.equal(await activeHistory.getByText('Late verified answer').count(),0);
-   await page.locator('#supportDeveloperPastHistory summary').click();
-   await page.locator('#supportDeveloperPastHistory').getByText('First exact message').waitFor();
-   await page.locator('#supportDeveloperPastHistory').getByText('Late verified answer').waitFor();
-   await page.locator('#supportDeveloperEnd').click();
-   await page.locator('#supportDeveloperEnd').waitFor({state:'hidden'});
+   await end.click();
+   await add.click();
+   await target.selectOption('120363411822115409@g.us');
+   await source.selectOption({label:'Testing'});
+   await input.fill('New session');
+   await send.click();
+   await page.locator('#supportDeveloperCurrentHistory').getByText('New session',{exact:true}).waitFor();
+   assert.equal(await page.locator('#supportDeveloperCurrentHistory').getByText('First exact message').count(),0);
+   await page.locator('#supportDeveloperPastHistory > details > summary').click();
+   await page.locator('#supportDeveloperPastHistory').getByText('First exact message',{exact:true}).waitFor();
+   await page.locator('#supportDeveloperPastHistory').getByText(/Диалог завершён/).waitFor();
+   await end.click();
+   await end.waitFor({state:'hidden'});
    if(width<900)await page.locator('#supportTab-details').click();
-   await resolve.click();
+   await statusField.selectOption('resolved');
    await page.locator('#supportCaseStatus[data-status=resolved]').waitFor();
-   await resolve.waitFor({state:'hidden'});
-   await page.locator('#supportTab-activity').click();
-   await page.locator('#supportDescription').fill('Unsaved note');
+   await page.locator('#supportTab-history').click();
    const companyReadsBeforeChat=await page.evaluate(()=>notificationCaseFixture.companyReads.length);
    await page.locator('#supportOpenDialogue').click();
    await page.locator('#supportLinkedDialog').getByText('Older outside-case message').waitFor();
@@ -417,8 +451,9 @@ function installCardFixture(){
    await clientCard.waitFor({state:'hidden'});
    assert(await groupAvatar.evaluate(node=>node===document.activeElement));
    await page.locator('#supportCustomerClose').click();
-   assert.equal(await page.locator('#supportTab-activity').getAttribute('aria-selected'),'true');
-   assert.equal(await page.locator('#supportDescription').inputValue(),'Unsaved note');
+   assert.equal(await page.locator('#supportTab-history').getAttribute('aria-selected'),'true');
+   assert.equal(await page.locator('#supportOriginalDescription').textContent(),'Original description');
+   assert.equal(await page.locator('#supportOpenDialogue').evaluate(node=>node===document.activeElement),true);
    if(width<900)await page.locator('#supportTab-company').click();
    await page.locator('#supportCompanyHost').getByText('Bound company',{exact:true}).first().waitFor({state:'attached'});
    await page.locator('#supportClose').click();
@@ -451,6 +486,16 @@ function installCardFixture(){
    await link.waitFor();
    assert.equal(await link.getAttribute('href'),linkUrl);
    assert.equal(await page.evaluate(()=>notificationCaseFixture.linkPosts.length),1);
+   await page.locator('#supportTab-developer').click();
+   await add.click();
+   await target.selectOption('120363411822115409@g.us');
+   assert.equal(await source.locator('option:checked').textContent(),'Testing');
+   await input.fill('Only for case B');
+   await send.click();
+   await page.locator('#supportDeveloperCurrentHistory').getByText('Only for case B',{exact:true}).waitFor();
+   assert.equal(await page.locator('#supportDeveloperHistory').getByText('First exact message').count(),0);
+   await end.click();
+   await end.waitFor({state:'hidden'});
    await page.evaluate(()=>{notificationCaseFixture.tickets.find(ticket=>ticket.id===notificationCaseFixture.caseB).link=null;});
    await page.locator('#supportClose').click();
    await page.locator('#supportDetail').waitFor({state:'hidden'});
@@ -470,6 +515,7 @@ function installCardFixture(){
    assert.equal(await page.locator('#supportDeveloperText').isVisible(),false);
    assert.equal(await page.locator('#supportDeveloperSend').isDisabled(),true);
    assert.equal(await page.locator('#supportDeveloperHistory').getByText('First exact message').count(),0);
+   await page.locator('#supportTab-history').click();
    await page.locator('#supportOpenDialogue').click();
    await page.locator('#supportLinkedDialog #chatText').waitFor();
    assert.equal(await page.locator('#supportLinkedDialog #chatText').isDisabled(),true);
@@ -487,28 +533,31 @@ function installCardFixture(){
    assert.equal(await linkedCompany.getByText('Permitted CRM contact').count(),0);
    if(width<900)await linkedCompany.locator('#operatorCompanyPanelClose').click();
    await page.locator('#supportCustomerClose').click();
-   await page.locator('#supportTab-history').click();
+   if(width<900)await page.locator('#supportTab-details').click();
    await historyHeader.getByRole('heading',{name:'Synthetic customer B',exact:true}).waitFor();
    await historyHeader.locator('[data-header-phone]').getByText('+994500000042',{exact:true}).waitFor();
-   const historyMenu=historyHeader.locator('summary');
-   await historyMenu.click();
-   await page.keyboard.press('Escape');
-   assert.equal(await page.locator('#supportDetail').isVisible(),true);
-   assert.equal(await page.locator('#supportHistoryOpenDialogue').isVisible(),false);
-   await historyMenu.click();
-   await historyHeader.getByRole('button',{name:'Диалог',exact:true}).click();
-   await page.locator('#supportLinkedDialog #chatText').waitFor();
-   assert.equal(await page.locator('#supportLinkedDialog #chatText').isDisabled(),true);
-   await page.locator('#supportCustomerClose').click();
-   assert.equal(await historyMenu.evaluate(node=>node===document.activeElement),true);
-   assert.equal(await page.locator('#supportTab-history').getAttribute('aria-selected'),'true');
-   for(const [locale,labels] of [['az',['Lent','Müraciətlər','Tərtibatçı','Dialoq']],['en',['Activity','Tickets','Developer','Dialogue']],['ru',['Лента','Обращения','Разработчик','Диалог']]]){
+   await page.locator('#supportTab-history').click();
+   for(const [locale,labels] of [['az',['Müraciət','Tərtibatçı','Dialoq']],['en',['Case','Developer','Dialogue']],['ru',['Обращение','Разработчик','Диалог']]]){
      await page.evaluate(value=>tenantI18n.setLanguage(value),locale);
-     await page.waitForFunction(label=>document.querySelector('#supportTab-developer')?.textContent===label,labels[2]);
-     const actual=await page.locator('#supportTab-history,#supportOpenDialogue,#supportTab-activity,#supportTab-developer').allTextContents();
-     assert.deepEqual(actual,labels);
+     await page.waitForFunction(label=>document.querySelector('#supportTab-developer')?.textContent===label,labels[1]);
+     const tabs=await page.locator('#supportTab-history,#supportTab-developer').allTextContents();
+     assert.deepEqual([...tabs,await page.locator('#supportOpenDialogue').textContent()],labels);
      assert.equal(await page.locator('#supportDetailContent').evaluate(node=>node.scrollWidth<=node.clientWidth+1),true);
    }
+   const caseA=await page.evaluate(()=>{
+     const {sessions,deliveries,caseA}=notificationCaseFixture;
+     sessionStorage.setItem('card-fixture-developer',JSON.stringify({sessions,deliveries}));
+     return caseA;
+   });
+   await page.goto('https://example.test/app?view=support&lang=ru&support_ticket_tab=developer&support_ticket_id='+caseA);
+   const sessions=page.locator('#supportDeveloperPastHistory > details');
+   await page.waitForFunction(()=>document.querySelectorAll('#supportDeveloperPastHistory > details').length===2);
+   await sessions.nth(0).locator(':scope > summary').click();
+   await sessions.nth(1).locator(':scope > summary').click();
+   assert.equal(await page.locator('#supportDeveloperPastHistory').getByText(/Диалог завершён/).count(),2);
+   await page.locator('#supportDeveloperPastHistory').getByText('First exact message',{exact:true}).waitFor();
+   await page.locator('#supportDeveloperPastHistory').getByText('New session',{exact:true}).waitFor();
+   assert.equal(await page.locator('#supportDeveloperHistory').getByText('Only for case B').count(),0);
    assert.deepEqual(problems,[]);
    await context.close();
   }
