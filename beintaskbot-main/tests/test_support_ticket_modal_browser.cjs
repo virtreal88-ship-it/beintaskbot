@@ -85,9 +85,12 @@ function installCardFixture(){
     }
     if(url.pathname.endsWith('/dialogs/history')){
       fixture.fullHistory=Object.fromEntries(url.searchParams);
+      if(fixture.dialogueDenied)return reply('Dialogue access denied',403);
       const dialog=url.searchParams.get('conversation_id')===groupRoute.conversation_id?groupRoute:{...route,phone:'+994500000042'};
+      const history=[message('outside-case','text','Older outside-case message')];
+      if(fixture.newDialogueMessage)history.push(message('new-case-dialogue','text','Latest dialogue message'));
       return reply({dialog:{...dialog,can_send:!fixture.readOnly,controls_allowed:!fixture.readOnly},
-        messages:[message('outside-case','text','Older outside-case message')],next_before:null});
+        messages:history,next_before:null});
     }
     if(url.pathname.endsWith('/dialogs/group-participants')){
       fixture.groupRosterReads.push({method,scope:Object.fromEntries(url.searchParams)});
@@ -196,12 +199,11 @@ function installCardFixture(){
    await rows.first().click();
    await page.locator('#supportTicketTitle').waitFor();
    assert.equal(await page.locator('#supportTab-history').getAttribute('aria-selected'),'true');
-   const formatAction=page.locator('#supportOpenDialogue + #supportFormatDescription');
+   const formatAction=page.locator('#supportFormatDescription');
    await formatAction.waitFor({state:'visible'});
-   assert.equal(await formatAction.evaluate(button=>{
-     const ai=button.getBoundingClientRect(),dialog=button.previousElementSibling.getBoundingClientRect();
-     return ai.left>=dialog.right&&ai.top<dialog.bottom&&ai.bottom>dialog.top;
-   }),true,'the AI and dialogue actions share one row');
+   const liveTab=page.getByRole('tab',{name:'Диалог',exact:true});
+   await liveTab.waitFor();
+   assert.equal(await page.locator('#supportOpenDialogue,#supportCustomerOverlay').count(),0);
    const statusField=page.locator('#supportCaseData #supportCaseStatus');
    const resolve=page.locator('#supportCaseActions #supportResolve');
    const headerMenu=page.locator('#supportHeaderMenu > summary');
@@ -215,7 +217,7 @@ function installCardFixture(){
    }),true);
    if(width<900)await page.locator('#supportTab-details').click();
    await statusField.waitFor();
-   assert.equal(await page.locator('#supportTab-dialog,#supportEditStatus').count(),0);
+   assert.equal(await page.locator('#supportEditStatus').count(),0);
    assert.equal(await page.locator('#supportCaseData').getByRole('heading',{name:'Контакт',exact:true}).count(),0);
    const historyHeader=page.locator('#supportCaseClient');
    await historyHeader.getByRole('heading',{name:'Synthetic customer group',exact:true}).waitFor();
@@ -228,7 +230,6 @@ function installCardFixture(){
    assert.equal(await page.evaluate(()=>notificationCaseFixture.developerReads.length),0);
    await page.locator('#supportTab-history').click();
    await page.locator('#supportHistory').getByText('Within-case message').waitFor();
-   assert.equal(await page.locator('#supportOpenDialogue').isVisible(),true);
    assert.equal(await formatAction.isVisible(),true);
    assert.equal(await page.locator('#supportHistory + #supportCaseActivity #supportOriginalDescription').textContent(),'Original description');
    if(width<900){
@@ -411,8 +412,15 @@ function installCardFixture(){
    await page.locator('#supportCaseStatus[data-status=resolved]').waitFor();
    await page.locator('#supportTab-history').click();
    const companyReadsBeforeChat=await page.evaluate(()=>notificationCaseFixture.companyReads.length);
-   await page.locator('#supportOpenDialogue').click();
+   await liveTab.click();
    await page.locator('#supportLinkedDialog').getByText('Older outside-case message').waitFor();
+   await page.getByRole('tabpanel',{name:'Диалог',exact:true}).getByText('Older outside-case message').waitFor();
+   assert.equal(await liveTab.getAttribute('aria-selected'),'true');
+   assert.equal(await page.locator('#supportOriginalDescription').isVisible(),false);
+   assert.equal(await page.evaluate(()=>{
+     const {fullHistory,channel,groupRoute}=notificationCaseFixture;
+     return fullHistory.channel_id===channel&&fullHistory.conversation_id===groupRoute.conversation_id&&fullHistory.lead_id==='41';
+   }),true,'loads the confirmed conversation route from the case');
    assert.equal(await page.locator('[data-operator-create-ticket]').count(),0);
    const linkedCompany=page.locator('#supportLinkedDialog #operatorCompanyPanel');
    const companyTrigger=page.locator('#supportLinkedDialog #operatorCompanyPanelOpen');
@@ -459,10 +467,15 @@ function installCardFixture(){
    await page.keyboard.press('Escape');
    await clientCard.waitFor({state:'hidden'});
    assert(await groupAvatar.evaluate(node=>node===document.activeElement));
-   await page.locator('#supportCustomerClose').click();
+   await page.locator('#supportTab-history').click();
    assert.equal(await page.locator('#supportTab-history').getAttribute('aria-selected'),'true');
    assert.equal(await page.locator('#supportOriginalDescription').textContent(),'Original description');
-   assert.equal(await page.locator('#supportOpenDialogue').evaluate(node=>node===document.activeElement),true);
+   assert.equal(await page.locator('#supportTab-history').evaluate(node=>node===document.activeElement),true);
+   assert.equal(await page.locator('#supportLinkedDialog #operatorConversationPane').count(),0);
+   await page.evaluate(()=>notificationCaseFixture.newDialogueMessage=true);
+   await liveTab.click();
+   await page.locator('#supportLinkedDialog').getByText('Latest dialogue message',{exact:true}).waitFor();
+   await page.locator('#supportTab-history').click();
    if(width<900)await page.locator('#supportTab-company').click();
    await page.locator('#supportCompanyHost').getByText('Bound company',{exact:true}).first().waitFor({state:'attached'});
    await page.locator('#supportClose').click();
@@ -527,7 +540,7 @@ function installCardFixture(){
    assert.equal(await page.locator('#supportDeveloperSend').isDisabled(),true);
    assert.equal(await page.locator('#supportDeveloperHistory').getByText('First exact message').count(),0);
    await page.locator('#supportTab-history').click();
-   await page.locator('#supportOpenDialogue').click();
+   await liveTab.click();
    await page.locator('#supportLinkedDialog #chatText').waitFor();
    assert.equal(await page.locator('#supportLinkedDialog #chatText').isDisabled(),true);
    assert.equal(await page.locator('#supportLinkedDialog #operatorBrowserCallHost button:enabled').count(),0);
@@ -543,7 +556,7 @@ function installCardFixture(){
    await linkedCompany.getByText('Не удалось загрузить связанные записи.').waitFor();
    assert.equal(await linkedCompany.getByText('Permitted CRM contact').count(),0);
    if(width<900)await linkedCompany.locator('#operatorCompanyPanelClose').click();
-   await page.locator('#supportCustomerClose').click();
+   await page.locator('#supportTab-history').click();
    if(width<900)await page.locator('#supportTab-details').click();
    await historyHeader.getByRole('heading',{name:'Synthetic customer B',exact:true}).waitFor();
    await historyHeader.locator('[data-header-phone]').getByText('+994500000042',{exact:true}).waitFor();
@@ -552,9 +565,14 @@ function installCardFixture(){
      await page.evaluate(value=>tenantI18n.setLanguage(value),locale);
      await page.waitForFunction(label=>document.querySelector('#supportTab-developer')?.textContent===label,labels[1]);
      const tabs=await page.locator('#supportTab-history,#supportTab-developer').allTextContents();
-     assert.deepEqual([...tabs,await page.locator('#supportOpenDialogue').textContent()],labels);
+     assert.deepEqual([...tabs,await page.locator('#supportTab-dialog').textContent()],labels);
      assert.equal(await page.locator('#supportDetailContent').evaluate(node=>node.scrollWidth<=node.clientWidth+1),true);
    }
+   await page.evaluate(()=>notificationCaseFixture.dialogueDenied=true);
+   await liveTab.click();
+   await page.locator('#supportLinkedNotice').getByText('Связанный диалог недоступен.').waitFor();
+   assert.equal(await page.locator('#supportLinkedDialog #operatorConversationPane').count(),0);
+   await page.locator('#supportTab-history').click();
    const caseA=await page.evaluate(()=>{
      const {sessions,deliveries,caseA}=notificationCaseFixture;
      sessionStorage.setItem('card-fixture-developer',JSON.stringify({sessions,deliveries}));

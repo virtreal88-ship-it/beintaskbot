@@ -80,10 +80,8 @@
       #supportDetail .support-case-navigation-actions{display:flex;align-items:center;justify-content:flex-end;gap:6px;margin-inline-start:auto;flex-wrap:wrap}
       #supportDetail .support-case-navigation-actions:not(:has(>button:not([hidden]))){display:none}
       #supportDetail .support-case-navigation-actions button{min-height:38px;white-space:nowrap}
-      #supportCustomerOverlay{position:absolute;inset:0;z-index:9;display:grid;grid-template-rows:auto auto minmax(0,1fr);background:var(--card);padding:10px;min-height:0}
-      #supportCustomerOverlay[hidden]{display:none}
-      #supportCustomerOverlay>header{display:flex;justify-content:space-between;align-items:center;gap:8px}
-      #supportLinkedDialog,#supportLinkedDialog #operatorConversationPane{height:100%;min-height:0}
+      #supportDetail .support-card-live-dialog .support-case-main{grid-column:2/-1;grid-row:1}
+      #supportDetail .support-card-live-dialog .support-company-divider{display:none}
       #supportResolveWarning{background:var(--card);color:var(--ink);border:1px solid var(--line);border-radius:12px;padding:20px;max-width:min(400px,90vw)}
       #supportResolveWarning::backdrop{background:#0008}
       body:has(#supportDetail:not([hidden])) :is(#dealModal,#nativeEntityCard[data-type=deal]).show{z-index:10001}
@@ -274,7 +272,7 @@
     az:{button:'AI ilə hazırla',working:'AI təsviri hazırlayır…',review:'Nəticəni yoxlayın və «Yadda saxla» düyməsini basın.',changed:'Emal zamanı mətn dəyişdi. AI-ni yenidən başladın.'},
     en:{button:'Format with AI',working:'AI is formatting the description…',review:'Review the result and select Save.',changed:'The text changed during formatting. Run AI again.'}
   }[i18n.language]||{})[key]||'';
-  const casePanes=['history','developer','details','company'];
+  const casePanes=['history','dialog','developer','details','company'];
   const editDescriptionText=()=>({ru:'Редактировать описание',az:'Təsviri redaktə et',en:'Edit description'}[i18n.language]||'Edit description');
   const chatCopy=key=>({
     ru:{started:'Диалог начат',ended:'Диалог завершён',source:'Источник WhatsApp',message:'Сообщение',start:'Начать диалог',end:'Завершить диалог',openFirst:'Сначала завершите диалог с разработчиком',closed:'Начните диалог с разработчиком.',received:'Получено',latest:'К последним',previous:'Завершённый разговор',legacy:'Предыдущие сообщения',quote:'Здесь появятся ответы разработчика с цитатой сообщения из этого обращения.',empty:'Переписка ещё не началась.'},
@@ -294,7 +292,7 @@
     if(state?.companyHost?.querySelector('[data-operator-dialog-company]'))window.tenantDialogueCompany?.clear();
   }
   function mountCaseCompany(state){
-    if(companyAuthPending||!activeTicket(state)||$('supportCustomerOverlay')?.hidden===false||
+    if(companyAuthPending||!activeTicket(state)||state.activeTab==='dialog'||
        (!desktopCase()&&state.activeTab!=='company'))return;
     const host=$('supportCompanyHost');
     if(!host||host.querySelector('[data-operator-dialog-company]'))return;
@@ -338,39 +336,32 @@
     };
   }
   function releaseCaseDialog(state=detailData){
-    if(!state?.dialogSession)return;
-    const session=state.dialogSession;
-    state.dialogSession=null;
-    session.release();
+    const visit=state?.dialogVisit;
+    if(!visit)return;
+    state.dialogVisit=null;
+    visit.session?.release();
   }
-  function closeCaseDialog(state=detailData){
-    const overlay=$('supportCustomerOverlay');
-    if(!overlay||overlay.hidden)return;
-    releaseCaseDialog(state);
-    overlay.hidden=true;$('supportCaseBody').inert=false;
-    mountCaseCompany(state);
-    state?.dialogTrigger?.focus({preventScroll:true});
-  }
-  async function showCaseDialog(trigger){
-    const state=detailData,host=$('supportLinkedDialog'),message=$('supportLinkedNotice'),overlay=$('supportCustomerOverlay');
-    if(!state||!overlay?.hidden||!canOpenCaseDialog(state.ticket))return;
-    state.dialogTrigger=trigger;
-    overlay.hidden=false;$('supportCaseBody').inert=true;$('supportCustomerClose').focus();
-    const current=()=>activeTicket(state)&&!overlay.hidden;
+  async function showCaseDialog(state){
+    const host=$('supportLinkedDialog'),message=$('supportLinkedNotice');
+    if(!activeTicket(state)||state.activeTab!=='dialog'||state.dialogVisit)return;
+    if(!canOpenCaseDialog(state.ticket)){message.textContent=tabText('noDialog');return;}
+    const visit={session:null};
+    state.dialogVisit=visit;
+    const current=()=>activeTicket(state)&&state.activeTab==='dialog'&&state.dialogVisit===visit&&host.isConnected;
+    const unavailable=()=>{
+      if(!current())return;
+      releaseCaseDialog(state);
+      message.textContent=tabText('noDialog');
+    };
     message.textContent=t('loading');
     try{
       const operator=await ensureManualCaseUI();
       if(!current())return;
       releaseCaseCompany(state);
-      const session=operator.mountConversation?.(host,caseRoute(state.ticket),{
-        supportCase:true,
-        onAccessLost:()=>{if(current()){releaseCaseDialog(state);message.textContent=tabText('noDialog');}}
-      });
-      if(!session){message.textContent=tabText('noDialog');return;}
-      state.dialogSession=session;
-      if(await session.open()&&current())message.textContent='';
-      else if(current()){releaseCaseDialog(state);message.textContent=tabText('noDialog');}
-    }catch{if(current()){releaseCaseDialog(state);message.textContent=tabText('noDialog');}}
+      visit.session=operator.mountConversation?.(host,caseRoute(state.ticket),{supportCase:true,onAccessLost:unavailable});
+      if(!visit.session||!await visit.session.open()){unavailable();return;}
+      if(current())message.textContent='';
+    }catch{unavailable();}
   }
   function syncCasePanels(){
     if(!detailData||!modalOpen)return;
@@ -382,12 +373,12 @@
     const navigation=tabs.parentElement,tabHost=desktop?host.querySelector('.support-case-main'):$('supportCaseBody');
     if(navigation.parentNode!==tabHost){if(desktop)tabHost.prepend(navigation);else host.querySelector('.support-card-header').after(navigation);}
     host.querySelector('.support-case-main').hidden=['details','company'].includes(active);
-    $('supportOpenDialogue').hidden=active!=='history'||!canOpenCaseDialog(detailData.ticket);
+    host.querySelector('.support-card-columns').classList.toggle('support-card-live-dialog',desktop&&active==='dialog');
     const format=$('supportFormatDescription');
     if(format)format.hidden=active!=='history';
     for(const name of casePanes){
       const panel=$('supportPanel-'+name),tab=$('supportTab-'+name),dataRegion=desktop&&['details','company'].includes(name);
-      panel.hidden=!dataRegion&&name!==active;
+      panel.hidden=(!dataRegion&&name!==active)||(name==='company'&&active==='dialog');
       panel.setAttribute('role',dataRegion?'region':'tabpanel');
       panel.setAttribute('aria-labelledby',dataRegion?(name==='company'?'supportCompanyHeading':'supportDataHeading'):tab.id);
       tab.hidden=dataRegion;tab.setAttribute('aria-selected',String(name===active));tab.tabIndex=name===active?0:-1;
@@ -402,6 +393,7 @@
     const previous=detailData.activeTab;
     if(previous)detailData.tabScroll[previous]=scrollPanel(previous)?.scrollTop||0;
     detailData.activeTab=name;
+    if(previous==='dialog'&&name!=='dialog')releaseCaseDialog(detailData);
     syncCasePanels();
     if(focus)$('supportTab-'+name)?.focus({preventScroll:true});
     const activePanel=scrollPanel(name);
@@ -411,7 +403,7 @@
     if(name==='developer'){
       if(detailData.refreshDeveloper)detailData.refreshDeveloper('visit');
       else void loadDeveloperPanel(detailData);
-    }
+    }else if(name==='dialog')void showCaseDialog(detailData);
   }
   function renderCaseClient(ticket){
     const host=$('supportCaseClient'),operator=window.tenantOperator;
@@ -440,15 +432,13 @@
     divider.tabIndex=0;divider.setAttribute('role','separator');divider.setAttribute('aria-orientation','vertical');
     divider.setAttribute('aria-label',cardText('resize'));divider.setAttribute('aria-valuemin','16');divider.setAttribute('aria-valuemax','40');divider.setAttribute('aria-valuenow','20');
     columns.append(panels.details,main,divider,panels.company);$('supportCaseActions').before(columns);installCompanyDivider(columns,divider);
-    const navigation=document.createElement('div'),actions=document.createElement('div'),open=document.createElement('button');
+    const navigation=document.createElement('div'),actions=document.createElement('div');
     navigation.className='support-case-navigation';
     actions.className='support-case-navigation-actions';
-    open.type='button';open.className='outline';open.id='supportOpenDialogue';open.textContent=tabText('dialog');
-    open.hidden=!canOpenCaseDialog(ticket);open.onclick=()=>void showCaseDialog(open);
-    actions.append(open);
     if(format)actions.append(format);
     navigation.append(tabs,actions);
-    main.append(navigation,panels.history,panels.developer);
+    main.append(navigation,panels.history,panels.dialog,panels.developer);
+    panels.dialog.innerHTML='<p id="supportLinkedNotice" role="status" aria-live="polite"></p><div id="supportLinkedDialog" class="support-linked-dialog"></div>';
     panels.history.innerHTML=`<div id="supportHistoryScroll" class="support-case-scroll" data-support-dialog-history data-support-ticket-id="${esc(ticket.id)}" data-lead-id="${esc(ticket.lead_id)}"><p id="supportDialogueNotice" role="status" aria-live="polite"></p></div>`;
     renderCaseClient(ticket);
     const scroller=$('supportHistoryScroll');scroller.append(earlier,history,$('supportCaseActivity'));
@@ -643,14 +633,9 @@
       <button type="button" class="outline" id="supportTake" hidden>${t('take')}</button>
       <button type="button" class="outline" id="supportResolve" hidden>${t('resolve')}</button>
     </footer></div>
-    <section id="supportCustomerOverlay" role="dialog" aria-label="${esc(tabText('dialog'))}" aria-modal="true" hidden>
-      <header><strong>${tabText('dialog')}</strong><button type="button" class="outline" id="supportCustomerClose">${t('close')}</button></header>
-      <p id="supportLinkedNotice" role="status"></p><div id="supportLinkedDialog" class="support-linked-dialog"></div>
-    </section>
     <dialog id="supportResolveWarning"><p>${chatCopy('openFirst')}</p><form method="dialog"><button class="primary">${t('close')}</button></form></dialog>`;
     installCaseTabs(ticket);appendMaterialMessages();
     if(result.history_context?.boundary_status==='boundary_unknown')$('supportDialogueNotice').textContent=tabText('noAcceptedHistory');
-    $('supportCustomerClose').onclick=()=>closeCaseDialog();
     $('supportClose').onclick=()=>closeTicketModal();
     $('supportDescription').oninput=event=>event.target.setCustomValidity('');
     $('supportEditDescription').onclick=()=>$('supportDescriptionReview').showModal();
@@ -943,7 +928,7 @@ const developerPath=(state,suffix='/developer')=>ticketPath(state.ticket,suffix)
       void perform(attempt,true);
     };
     state.developerTimer=setInterval(()=>{
-      if(current()&&state.activeTab==='developer'&&(chat||starting)&&!before&&!busy&&!document.hidden&&$('supportCustomerOverlay')?.hidden)
+      if(current()&&state.activeTab==='developer'&&(chat||starting)&&!before&&!busy&&!document.hidden)
         void refresh().catch(failed);
     },5000);
     try{
@@ -1073,7 +1058,13 @@ const developerPath=(state,suffix='/developer')=>ticketPath(state.ticket,suffix)
   function trapTicketFocus(event){
     if(!modalOpen)return;
     if($('supportDescriptionReview')?.open||$('supportResolveWarning')?.open||document.querySelector('#dealModal.show,#nativeEntityCard[data-type="deal"].show'))return;
-    if(event.key==='Escape'){event.preventDefault();if(!$('supportCustomerOverlay')?.hidden&&$('supportCustomerOverlay'))closeCaseDialog();else closeTicketModal();return;}
+    if(event.key==='Escape'){
+      if(event.defaultPrevented)return;
+      event.preventDefault();
+      if(detailData?.activeTab==='dialog')selectCaseTab('history',{focus:true});
+      else closeTicketModal();
+      return;
+    }
     if(event.key!=='Tab')return;
     const container=$('supportDetailContent'),nodes=[...container.querySelectorAll('button,a[href],input,select,textarea,summary,[tabindex]')].filter(node=>{
       if(node.tabIndex<0||node.matches(':disabled')||node.closest('[hidden],[inert]'))return false;
@@ -1238,7 +1229,7 @@ const developerPath=(state,suffix='/developer')=>ticketPath(state.ticket,suffix)
     // affect the card's authority. An unrelated dialogue must not remount it.
     if(ticket&&route&&String(ticket.lead_id)===String(route.lead_id)&&
        ticket.channel_id===route.channel_id&&ticket.conversation_id===route.conversation_id&&
-       $('supportCustomerOverlay')?.hidden)void open(ticket.id);
+       detailData.activeTab!=='dialog')void open(ticket.id);
   });
   document.addEventListener('tenant-operator-error',event=>notice(event.detail.message));
   document.addEventListener('tenant-language',()=>{if(!$('supportInbox'))return;const status=$('supportStatus').value,assignee=$('supportAssignee').value,channel=$('supportChannel').value,search=$('supportSearch').value,id=selected,opener=returnFocus;saveDraft(id);disposeDetail();modalOpen=false;document.body.style.overflow=bodyOverflow;$('supportInbox')?.removeAttribute('inert');$('supportDetail')?.remove();$('supportInbox').remove();install();$('supportStatus').value=status;$('supportAssignee').value=assignee;$('supportChannel').value=channel;$('supportSearch').value=search;load();if(id){const notificationId=new URLSearchParams(location.search).get('notification_id')?.toLowerCase();open(id,'',true,false,notificationId?{keepError:true,notificationId}:{});}if(opener?.isConnected)returnFocus=opener;});
