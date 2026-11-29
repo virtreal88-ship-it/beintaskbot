@@ -17,7 +17,7 @@ import tenant_dialog_consultations as consultations
 DEVELOPER='synthetic-request-schema-developer'
 
 def manual_case_request(request_id):
-    return {'request_id':request_id,'lead_id':41,'description':'Synthetic case description','assigned_developer_channel_id':CA,
+    return {'request_id':request_id,'lead_id':41,'employee_request':'Check the reported issue','description':'Synthetic case description','assigned_developer_channel_id':CA,
       'assigned_developer_conversation_id':DEVELOPER,'developer_confirmed':True}
 
 def mark_synthetic_developer(db):
@@ -142,9 +142,10 @@ def test_parallel_repeated_case_create_dialog_reads_and_ingest_schema(db,monkeyp
         return ('ingest_schema',)
     with ThreadPoolExecutor(max_workers=10) as executor:
         outcomes=list(executor.map(operation,range(10)))
-    assert len({result[1] for result in outcomes if result[0]=='case'})==1
+    assert len({result[1] for result in outcomes[:4]})==1
+    assert len({result[1] for result in outcomes if result[0]=='case'})==3
     with factory() as conn:
-        assert conn.execute('SELECT count(*) AS count FROM saas_support_tickets WHERE tenant_id=%s::uuid',(A,)).fetchone()['count']==1
+        assert conn.execute('SELECT count(*) AS count FROM saas_support_tickets WHERE tenant_id=%s::uuid',(A,)).fetchone()['count']==3
         assert conn.execute('SELECT count(*) AS count FROM saas_support_events WHERE tenant_id=%s::uuid AND event_key=%s',(A,'manual:'+same_request)).fetchone()['count']==1
 
 
@@ -210,3 +211,29 @@ def test_indexes_from_a_hidden_schema_cannot_mark_the_selected_table_ready(db):
         with conn.cursor() as cur:assert ready(cur,spend._SCHEMA_COLUMNS,spend._SCHEMA_INDEXES)
         assert conn.execute("SELECT count(*) AS count FROM pg_index WHERE indrelid='shadow_schema_check.saas_ai_spend_reservations'::regclass").fetchone()['count']==2
         conn.rollback()
+
+
+def test_index_upgrade_preserves_legacy_cases_and_automatic_deduplication(db,monkeypatch):
+    import tenant_ai_agents_schema as schema
+    import tenant_support_inbox_store as store
+    from unittest.mock import Mock
+
+    with db.cursor() as cur:
+        original=store.create_in_transaction(cur,A,CA,'client','Legacy handoff','handoff:original')['id']
+    db.execute('DROP INDEX saas_support_dedup_route_idx')
+    db.execute('DROP INDEX saas_support_dialog_lookup_idx')
+    db.execute('ALTER TABLE saas_support_tickets DROP COLUMN manual_input_hash, DROP COLUMN employee_request')
+    db.execute("""CREATE UNIQUE INDEX saas_support_open_route_idx ON saas_support_tickets(tenant_id,channel_id,conversation_id)
+        WHERE status<>'resolved' AND completion_outcome<>'test_stopped'""")
+    db.commit()
+    monkeypatch.setattr(schema,'_ensure_platform_schema',Mock(side_effect=AssertionError('Full bootstrap is unnecessary')))
+    schema.ensure_schema(db)
+    assert store.detail(PROFILE,original)['ticket']['employee_request']==''
+    manual=store.create(PROFILE,{'request_id':str(uuid.uuid4()),'lead_id':41,'description':'Separate issue',
+                                  'employee_request':'Check the report'})['ticket']['id']
+    with db.cursor() as cur:
+        same=store.create_in_transaction(cur,A,CA,'client','Next handoff','handoff:next')
+    db.commit()
+    assert manual!=original
+    assert same=={'id':original,'created':False}
+    assert len(store.list_dialog_cases(PROFILE,CA,'client',41)['tickets'])==2

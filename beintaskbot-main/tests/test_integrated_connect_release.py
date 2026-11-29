@@ -6,7 +6,7 @@ from unittest.mock import Mock, patch, AsyncMock
 import pytest
 from test_tenant_support_inbox import (
     database, db, PGliteStartupConnection, A, B, CA, CB, AGENT, PROFILE, seed_job, config_company,
-    manual, store, summary, agents, actions, connect_ai,
+    automatic_case, store, summary, agents, actions, connect_ai,
 )
 import tenant_ai_agent_run_store as runs
 import tenant_ai_agent_worker as worker
@@ -417,7 +417,7 @@ def test_summary_budget_counts_all_reserved_voice_calls(db,run_state):
     seed_job(db);cipher=config_company(db,limit=2)
     db.execute("INSERT INTO saas_ai_agent_runs(tenant_id,id,agent_id,event_fingerprint,revision,model,state,reserved_calls) VALUES(%s::uuid,%s::uuid,%s::uuid,'evt',1,'test-model',%s,2)",(A,str(uuid.uuid4()),AGENT,run_state));db.commit()
     with patch.object(summary,'_fernet',return_value=cipher),patch.object(summary,'generate') as generate:
-        result=manual()
+        result=automatic_case(db)
     generate.assert_not_called()
     assert result['ticket']['summary_state']=='unavailable'
 
