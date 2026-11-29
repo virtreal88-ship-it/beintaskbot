@@ -207,6 +207,10 @@ function installCardFixture(){
    await historyHeader.getByRole('heading',{name:'Synthetic customer group',exact:true}).waitFor();
    await historyHeader.locator('.operator-header-avatar img[src]').waitFor();
    assert.equal(await historyHeader.locator('[data-header-phone]').count(),0);
+   assert(await statusField.evaluate(select=>{
+     const field=select.getBoundingClientRect(),person=document.querySelector('#supportCaseCustomer').getBoundingClientRect();
+     return person.right<=field.left&&person.top<field.bottom&&field.top<person.bottom;
+   }),'compact status is beside the customer');
    await page.locator('#supportTab-history').click();
    await page.locator('#supportHistory').getByText('Within-case message').waitFor();
    assert.equal(await page.locator('#supportOpenDialogue').isVisible(),true);
