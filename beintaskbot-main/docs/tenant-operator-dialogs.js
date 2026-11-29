@@ -4606,7 +4606,7 @@
         if(same()){sessionStorage.removeItem(contextKey('scroll',route));await openDialog(route);}
       }
     });else $('operatorSendReason').textContent=route.owner_overview_read_only?(({ru:'Только просмотр',az:'Yalnız baxış',en:'Read only'})[i18n.language]||'Read only'):route.send_block_reason==='group_offline'?groupWorkText('offline'):route.send_block_reason==='dialog_accept_required'?'':t(route.send_block_reason||'sendUnavailable');
-    window.tenantChatSend?.reconcilePreview(chatRowsHost,page.messages||[]);
+    window.tenantChatSend?.reconcilePreview?.(chatRowsHost,page.messages||[]);
     const replyDiagnostics=$('operatorReplyDiagnostics');
     if(replyDiagnostics){replyDiagnostics.replaceChildren();window.tenantChatSend?.renderDiagnostics?.(replyDiagnostics);}
     renderHistoryMergeReadPicker();renderComposerSourcePicker();
