@@ -192,7 +192,18 @@
     .operator-message .operator-media-card>button[data-photo-preview]{position:relative;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:5px;box-sizing:border-box;width:min(260px,100%);min-width:0;min-height:150px;overflow:hidden;padding:12px;background:var(--paper);color:var(--muted);white-space:normal}.operator-media-card [data-photo-preview] [data-media-thumbnail]{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;filter:blur(7px);opacity:.55;transform:scale(1.1);pointer-events:none}.operator-media-card [data-photo-preview]>span,.operator-media-card [data-photo-preview]>small{position:relative;z-index:1;background:var(--card);padding:3px 5px;border-radius:4px;max-width:100%;overflow-wrap:anywhere}.operator-media-card [data-photo-preview] [data-photo-placeholder]{width:48px;height:48px}.operator-media-card[data-media-kind=image]>[data-media-preview=image]{display:block;max-width:100%;height:auto;max-height:320px;object-fit:contain}
     .operator-copy-control{display:inline-flex;align-items:center;gap:3px;max-width:100%;vertical-align:middle}.operator-copy-message{display:inline-grid;place-items:center;min-width:32px;min-height:32px;margin:0 0 0 3px;padding:0;border:0;background:transparent;color:var(--muted);cursor:pointer;vertical-align:middle}.operator-copy-message:focus-visible{outline:2px solid var(--brand);outline-offset:1px}.operator-copy-control [data-copy-status]{font-size:11px;color:var(--muted);overflow-wrap:anywhere}.operator-copy-control [data-copy-status]:empty{display:none}@media(max-width:900px){.operator-copy-message{min-width:44px;min-height:44px}}
     .operator-message .operator-message-meta{display:flex;flex-wrap:wrap;align-items:flex-end;gap:4px;margin-top:4px;min-width:0}.operator-message-origin{display:flex;flex:1 1 130px;flex-wrap:wrap;align-items:center;gap:4px;min-width:0;overflow-wrap:anywhere}.operator-message-sources{flex:1 0 100%;display:grid;min-width:0;gap:2px}.operator-message-source-line{min-width:0;overflow-wrap:anywhere}.operator-message-actions{display:inline-flex;align-items:center;justify-content:flex-end;gap:2px;flex:0 1 auto;max-width:100%;margin-left:auto}.operator-copy-control{min-width:0}.operator-copy-control [data-copy-status]{max-width:150px}.operator-delivery-ticks{display:inline-flex;flex:none;align-items:center;color:#64746f}.operator-delivery-ticks[data-delivery-state=read]{color:#096db3}.operator-delivery-note{font-size:11px;max-width:170px;overflow-wrap:anywhere;color:var(--muted)}.operator-delivery-note[data-delivery-state=failed]{color:var(--danger)}html[data-app-theme=dark] .operator-delivery-ticks{color:#aab8b2}html[data-app-theme=dark] .operator-delivery-ticks[data-delivery-state=read]{color:#73c7ff}.operator-reply-context-menu [role=status]:empty{display:none}@media(max-width:900px){.operator-message:has(.operator-reply-action:focus-visible) .operator-message-actions{margin-right:48px}}
-    .operator-reaction-row{display:flex;flex-wrap:wrap;gap:4px;margin-top:4px}.operator-reaction-row[hidden]{display:none}
+    .operator-message-day{align-self:center;text-align:center;width:fit-content;max-width:100%;margin:8px auto 4px;padding:4px 12px;border:1px solid var(--line);border-radius:16px;color:var(--muted);font-size:12px}
+    .operator-message-meta time{white-space:nowrap}.operator-message .operator-message-origin{flex:1 1 auto;font-weight:400}
+    .operator-message .operator-message-details>summary{list-style:none;display:grid;place-items:center;min-width:32px;min-height:32px;cursor:pointer;font-size:18px;line-height:1}
+    .operator-message-details>summary::-webkit-details-marker{display:none}.operator-message-details>summary:focus-visible{outline:2px solid var(--brand)}
+    .operator-message-meta:has(.operator-message-details[open])>.operator-message-actions{flex-wrap:wrap}
+    .operator-message-details[open]{flex:1 0 100%;max-width:100%}
+    .operator-message-details[open]>summary{width:32px;margin-inline-start:auto}
+    .operator-message-detail-panel{display:grid;gap:4px;max-width:100%;padding:8px 10px;border:1px solid var(--line);border-radius:8px;background:var(--card);font-size:12px;overflow-wrap:anywhere;text-align:start}
+    .operator-message .operator-quote{display:grid;gap:2px;min-width:0}
+    .operator-quote-author{color:var(--brand)}.operator-quote-preview{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:100%}
+    @media(max-width:900px){.operator-message .operator-message-details>summary{min-width:44px;min-height:44px}}
+    .operator-reaction-row{display:flex;justify-content:flex-end;flex-wrap:wrap;gap:4px;margin-top:4px}.operator-reaction-row[hidden]{display:none}
     [data-whatsapp-reaction]:not([hidden]),.operator-peer-reaction{display:inline-flex;align-items:center;gap:4px;padding:2px 7px;border:1px solid var(--line);border-radius:14px;background:var(--card)}
     .operator-reaction-picker{display:grid;grid-template-columns:repeat(3,1fr);gap:2px;border-top:1px solid var(--line)}
     .operator-reaction-picker>span{grid-column:1/-1;padding:5px 10px;font-size:12px;color:var(--muted)}
@@ -2304,7 +2315,7 @@
     const events=[...page.operator_events,...(page.caseCreatedTimeline||[]),...(page.sharedReminderTimeline||[]),...comments].sort(operatorEventOrder);
     const omissions=[page.operator_events_omitted_at,page.sharedReminderOmission].map(timelineStamp).filter(Number.isFinite);
     const omission=omissions.length?Math.max(...omissions):NaN;
-    if(!events.length&&!Number.isFinite(omission)&&!chat.querySelector('[data-operator-timeline-event]'))return false;
+    if(!events.length&&!Number.isFinite(omission)&&!chat.querySelector('[data-operator-timeline-event]')){syncMessageDays(chat);return false;}
     const messageTimes=new Map((page.messages||[]).map(m=>[String(m.id),timelineStamp(m.happened_at||m.created_at)]));
     const labels={
       ru:{accept:'Диалог принят',start:'Диалог начат',transfer:'Диалог передан',takeover:'Диалог взят в работу',
@@ -2342,8 +2353,8 @@
       }else node.firstElementChild.textContent=event.kind==='shared_reminder'?reminderLabel+': '+event.note:
         statusLabel?(statusLabel[i18n.language]||statusLabel.en):
         event.kind.endsWith('_group')?[groupWorkText(event.kind),name].filter(Boolean).join(' · '):
-        name?text[event.kind]+': '+name:text[event.kind+'Unknown'];
-      node.lastElementChild.dateTime=event.at;node.lastElementChild.textContent=i18n.date(event.at);existing.set(event.id,node);
+        name?[name,text[event.kind]].join(' · '):text[event.kind+'Unknown'];
+      node.lastElementChild.dateTime=event.at;node.lastElementChild.title=i18n.date(event.at);node.lastElementChild.textContent=messageClock(event.at);existing.set(event.id,node);
       const next=messages.find(message=>messageTimes.get(message.dataset.messageId)>at);
       if(next||pending)(next||pending).before(node);else chat.append(node);
     }
@@ -2355,6 +2366,7 @@
       const next=nextEvent&&(!nextMessage||timelineStamp(nextEvent.at)<messageTimes.get(nextMessage.dataset.messageId))?existing.get(nextEvent.id):nextMessage;
       if(next)next.before(omitted);else chat.append(omitted);
     }
+    syncMessageDays(chat);
     return true;
   }
 
@@ -2725,11 +2737,64 @@
     const lines=line('outgoing')+line('incoming');
     return lines?`<span class="operator-message-sources">${lines}</span>`:'';
   }
-  function messageMarkup(items,route=currentDialog,{readOnly=false,offerPhoneLookup=false}={}){readOnly=readOnly||route?.owner_overview_read_only===true||route?.search_overview_read_only===true;return items.map((m,index)=>{
+  const messageLocale=()=>({ru:'ru-RU',az:'az-AZ',en:'en-GB'})[i18n.language]||'en-GB';
+  const messageClockFormatters=new Map(), messageDayFormatters=new Map();
+  function formatMessageStamp(value,options,cache){
+    if(!value||!Number.isFinite(Date.parse(value)))return '';
+    const locale=messageLocale();
+    if(!cache.has(locale))cache.set(locale,new Intl.DateTimeFormat(locale,options));
+    return cache.get(locale).format(new Date(value));
+  }
+  const messageClock=value=>formatMessageStamp(value,{hour:'2-digit',minute:'2-digit',hourCycle:'h23'},messageClockFormatters);
+  const messageDay=value=>formatMessageStamp(value,{day:'numeric',month:'long',year:'numeric'},messageDayFormatters);
+  function syncMessageDays(chat){
+    let previous='';
+    const now=new Date(),yesterday=new Date(now.getFullYear(),now.getMonth(),now.getDate()-1);
+    const [todayLabel,yesterdayLabel]=({ru:['Сегодня','Вчера'],az:['Bu gün','Dünən'],en:['Today','Yesterday']})[i18n.language]||['Today','Yesterday'];
+    const today=messageDay(now),priorDay=messageDay(yesterday);
+    for(const row of [...chat.children]){
+      if(row.hasAttribute('data-message-day'))continue;
+      const stamp=row.dataset.messageAt||row.querySelector('.operator-message-meta time[datetime],:scope > time[datetime]')?.dateTime;
+      const day=messageDay(stamp);
+      const prior=row.previousElementSibling;
+      const divider=prior?.hasAttribute('data-message-day')?prior:null;
+      if(day&&previous!==day){
+        const node=divider||document.createElement('div');
+        if(!divider){node.className='operator-message-day';node.dataset.messageDay='';node.setAttribute('role','separator');row.before(node);}
+        const label=day===today?todayLabel:day===priorDay?yesterdayLabel:day;
+        if(node.textContent!==label||node.title!==day){node.textContent=label;node.title=day;node.setAttribute('aria-label',day);}
+      }else divider?.remove();
+      if(day)previous=day;
+    }
+    // No orphan divider after a removed last message.
+    while(chat.lastElementChild?.hasAttribute('data-message-day'))chat.lastElementChild.remove();
+  }
+  const compactMessageAuthor=m=>m.sending_number?m.author_name||t('operator'):messageAuthor(m);
+  function groupCustomerPhone(m,route){
+    if((m.author_type!=='participant'&&m.author_type!=='customer')||m.direction!=='incoming')return '';
+    if(route?.customer_kind!=='group'&&route?.conversation_kind!=='group'&&!/@g[.]us$/i.test(route?.conversation_id||''))return '';
+    // Only a phone-addressed participant is proof; never treat a privacy LID
+    // or one of the company's sender/receiver routes as the customer's number.
+    const digits=/^([0-9]{8,15})@s[.]whatsapp[.]net$/i.exec(String(m.participant_jid||''))?.[1];
+    if(!digits)return '';
+    const name=String(m.author_name||'').trim();
+    return /^\+?[0-9 ().-]+$/.test(name)&&name.replace(/\D/g,'')===digits?'':'+'+digits;
+  }
+  function messageFooter(m,route,author,actions=''){
+    const stamp=m.happened_at||m.created_at, clock=messageClock(stamp);
+    const phone=groupCustomerPhone(m,route);
+    const copy=({ru:{details:'Детали сообщения',date:'Дата и время',sender:'Номер отправки'},
+      az:{details:'Mesajın detalları',date:'Tarix və vaxt',sender:'Göndərən nömrə'},
+      en:{details:'Message details',date:'Date and time',sender:'Sending number'}})[i18n.language]||{details:'Message details',date:'Date and time',sender:'Sending number'};
+    const sources=groupSourceAttribution(m.sources);
+    const details=clock||sources||m.sending_number?`<details class="operator-message-details"><summary aria-label="${esc(copy.details)}" title="${esc(copy.details)}">⋯</summary><div class="operator-message-detail-panel"><strong>${esc(copy.details)}</strong>${clock?`<span>${esc(copy.date)}: ${esc(i18n.date(stamp))}</span>`:''}${m.sending_number?`<span>${esc(copy.sender)}: ${esc(m.sending_number)}</span>`:''}${sources}</div></details>`:'';
+    return `<footer class="operator-message-meta"><div class="operator-message-origin">${author}${phone?`<span class="operator-message-participant-phone" data-user-content>· ${esc(phone)}</span>`:''}</div><div class="operator-message-actions">${clock?`<time datetime="${esc(new Date(stamp).toISOString())}">${esc(clock)}</time>`:''}<span class="operator-message-actions" data-message-footer-actions>${actions}</span>${details}</div></footer>`;
+  }
+  function messageMarkup(items,route=currentDialog,{readOnly=false,offerPhoneLookup=false,quoteItems=null}={}){readOnly=readOnly||route?.owner_overview_read_only===true||route?.search_overview_read_only===true;return items.map((m,index)=>{
     if(m.message_type==='call_recording'&&m.call_recording){
       const recording=m.call_recording,query=new URLSearchParams({expected_tenant_id:String(member?.tenant_id||''),expected_user_id:String(member?.telegram_id||'')}),expired=Date.parse(recording.expires_at)<=Date.now();
       const copy=callRecordingCopy(),title=['inbound','outbound'].includes(recording.direction)?copy[recording.direction]:copy.unknown;
-      const calledAt=m.happened_at||m.created_at,callTime=Number.isFinite(Date.parse(calledAt))?`<footer class="operator-message-meta"><time datetime="${esc(new Date(calledAt).toISOString())}">${esc(i18n.date(calledAt))}</time></footer>`:'';
+      const callTime=messageFooter(m,route,'');
       return `<article class="operator-message operator-message-system" data-message-id="${esc(m.id)}"><strong>${esc(title)}</strong>${expired?`<p>${esc(copy.expired)}</p>`:`<audio data-test-call-audio style="display:block;max-width:100%;margin-top:8px" controls preload="none" src="/api/platform/test-call-recordings/${encodeURIComponent(recording.id)}?${esc(query)}"></audio>${recording.complete?'':`<p>${esc(copy.gaps)}</p>`}`}${recording.archived_owner_binding?`<small>${esc(copy.archived)}${recording.account_number?` · ${esc(copy.source)} +${esc(recording.account_number)}`:''}</small>`:''}${callTime}</article>`;
     }
     const rejected=m.message_type==='call_rejected',invalidated=m.message_type==='call_invalidated',observed=m.message_type==='call_observed';
@@ -2739,7 +2804,7 @@
     const media=!deleted&&!shared&&m.source==='connect'&&!missed&&m.message_type!=='text'&&m.external_id;
     const transcript=!deleted&&m.has_transcription&&(m.audio_transcript||m.body)?`<details data-audio-transcript><summary>${t('showTranscript')}</summary><div data-user-content>${esc(m.audio_transcript||m.body)}</div></details>`:'';
     const participantMenu=!readOnly&&!deleted&&m.author_type==='participant'&&m.participant_jid;
-    const author=participantMenu?`<span class="operator-participant-name" data-participant-menu="${esc(m.id)}" data-participant-jid="${esc(m.participant_jid)}" role="button" tabindex="0" aria-label="${esc(t('editParticipantName'))}" data-user-content>${esc(messageAuthor(m))}</span>`:`<span data-user-content${isDirectConnectDialog(route)&&m.source==='connect'&&m.direction==='incoming'&&m.author_type==='customer'?' data-direct-message-author':''}>${esc(messageAuthor(m))}</span>`;const reply=!deleted&&!missed&&!readOnly&&route?.provider==='connect'&&!route.wecall&&m.id&&['incoming','outgoing'].includes(m.direction)?`<button type="button" class="operator-reply-action" data-reply-message="${esc(m.id)}" aria-label="${esc(replyText('action'))}" title="${esc(m.provider_message_id?replyText('action'):replyText('unavailable'))}"><span aria-hidden="true">${m.direction==='outgoing'?'→':'←'}</span></button>`:'';
+    const author=participantMenu?`<span class="operator-participant-name" data-participant-menu="${esc(m.id)}" data-participant-jid="${esc(m.participant_jid)}" role="button" tabindex="0" aria-label="${esc(t('editParticipantName'))}" data-user-content>${esc(compactMessageAuthor(m))}</span>`:`<span data-user-content${isDirectConnectDialog(route)&&m.source==='connect'&&m.direction==='incoming'&&m.author_type==='customer'?' data-direct-message-author':''}>${esc(compactMessageAuthor(m))}</span>`;const reply=!deleted&&!missed&&!readOnly&&route?.provider==='connect'&&!route.wecall&&m.id&&['incoming','outgoing'].includes(m.direction)?`<button type="button" class="operator-reply-action" data-reply-message="${esc(m.id)}" aria-label="${esc(replyText('action'))}" title="${esc(m.provider_message_id?replyText('action'):replyText('unavailable'))}"><span aria-hidden="true">${m.direction==='outgoing'?'→':'←'}</span></button>`:'';
     const directAudio=media&&['audio','voice','voice_message','ptt'].includes(String(m.message_type||'').toLowerCase());
     const video=media&&m.message_type==='video';
     const fileActuators=media&&!video?`${readOnly?'':`<button type="button" data-media-menu-load>${esc(t('loadAttachment'))}</button>`}<button type="button" data-media-download="${esc(attachmentUrl(m,route,true))}">${esc(t('downloadAttachment'))}</button>`:'';
@@ -2750,7 +2815,9 @@
     const widgetAttachment=route?.provider==='operator_widget'&&m.widget_attachment===true;
     const caption=widgetAttachment?[m.body,({ru:'Вложение',az:'Qoşma',en:'Attachment'})[i18n.language]].filter(Boolean).join(' · '):media?attachmentCaption(m):m.body;
     const label=media?attachmentLabel(m):'';
-    const original=!deleted&&m.quoted_provider_message_id?(readOnly?items:currentPage?.messages||items).find(item=>item.provider_message_id===m.quoted_provider_message_id&&String(item.source_channel_id||route.channel_id)===String(m.source_channel_id||route.channel_id)):null;const quote=!deleted&&m.quoted_provider_message_id?`<button type="button" class="operator-quote" data-quote-jump="${esc(m.quoted_provider_message_id)}">${esc(original?(messageAuthor(original)+' · '+String(quotedMessagePreview(original)).slice(0,160)):({ru:'Исходное сообщение не загружено',az:'Orijinal mesaj yüklənməyib',en:'Original message is not loaded'}[i18n.language]||'Original message is not loaded'))}</button>`:'';
+    const original=!deleted&&m.quoted_provider_message_id?(quoteItems||(readOnly?items:currentPage?.messages||items)).find(item=>item.provider_message_id===m.quoted_provider_message_id&&String(item.source_channel_id||route?.channel_id)===String(m.source_channel_id||route?.channel_id)):null;
+    const citedPhone=original?groupCustomerPhone(original,route):'';
+    const quote=!deleted&&m.quoted_provider_message_id?`<button type="button" class="operator-quote" data-quote-jump="${esc(m.quoted_provider_message_id)}">${original?`<span class="operator-quote-author" data-user-content>${esc(compactMessageAuthor(original))}${citedPhone?' · '+esc(citedPhone):''}</span><span class="operator-quote-preview" data-user-content>${esc(String(quotedMessagePreview(original)).slice(0,160))}</span>`:esc(({ru:'Исходное сообщение не загружено',az:'Orijinal mesaj yüklənməyib',en:'Original message is not loaded'}[i18n.language]||'Original message is not loaded'))}</button>`:'';
     const deletedLabel=deleted&&(globalThis.window?.tenantWhatsAppMessageActions?.t('messageDeleted')||({ru:'Сообщение удалено',az:'Mesaj silinib',en:'Message deleted'}[i18n.language]||'Message deleted'));
     const content=deleted?`<div class="operator-message-deleted" data-message-deleted>${esc(deletedLabel)}</div>`:missed?`<div ${observed?'data-observed-call':invalidated?'data-invalidated-call':rejected?'data-rejected-call':'data-missed-call'}>${esc(observed?observedCallLabel(m.call_is_video===true):invalidated?invalidatedCallLabel(m.call_is_video===true):rejected?rejectedCallLabel(m.call_is_video===true):missedCallLabel(m.call_is_video===true))}</div>`:shared?sharedMessageMarkup(m):media?`${caption&&!m.has_transcription?`<div class="operator-message-caption" data-user-content>${esc(caption)}</div>`:''}<div class="operator-media-card" ${directAudio?'data-native-audio="true" data-chat-attachment="'+esc(m.external_id)+'" data-connect-media="true" data-attachment-lead-id="'+esc(m.source_lead_id||'')+'" data-channel-id="'+esc(m.source_channel_id||route.channel_id)+'" data-conversation-id="'+esc(m.source_conversation_id||route.conversation_id)+'" data-media-kind="'+esc(m.message_type)+'"':'data-chat-attachment="'+esc(m.external_id)+'" data-connect-media="true" data-attachment-lead-id="'+esc(m.source_lead_id||'')+'" data-channel-id="'+esc(m.source_channel_id||route.channel_id)+'" data-conversation-id="'+esc(m.source_conversation_id||route.conversation_id)+'" data-media-kind="'+esc(m.message_type)+'"'} data-message-row-id="${esc(m.id||'')}" data-media-filename="${esc(m.media_filename||m.file_name||'')}" data-media-version="${esc(m.media_version||'')}" data-media-duration="${esc(m.duration_seconds||'')}">${directAudio?`<div class="operator-audio-heading"><span data-media-title>${esc(label)}${Number.isFinite(Number(m.duration_seconds))&&Number(m.duration_seconds)>0?` <span class="operator-audio-duration">· ${esc(duration(m.duration_seconds))}</span>`:``}</span><span class="operator-media-file-meta" data-media-meta>${esc(mediaMeta)}</span></div><div class="operator-audio-controls" aria-disabled="true" inert><audio class="operator-native-audio" controls preload="none" tabindex="-1" aria-label="${esc(label)}"></audio></div><button type="button" data-media-open hidden>${esc(t('loadAttachment'))}</button>${audioActions}`:`<span data-media-title>${esc(label)}</span><button type="button" class="outline" data-media-open ${video?'hidden':m.message_type==='image'?`data-photo-preview aria-label="${esc(photoLoadLabel())}"`:``}>${m.message_type==='image'?photoPreviewMarkup(m):esc(mediaAction(m))}</button>${mediaActions}`}<span data-media-load-status role="status" aria-live="polite"></span>${directAudio||m.message_type==='image'?`<details class="${directAudio?'operator-audio-analysis':'operator-photo-analysis'}"><summary>${esc(({ru:'AI-анализ',az:'AI təhlili',en:'AI analysis'})[i18n.language]||'AI analysis')}</summary><span class="operator-media-analysis sub">${esc(mediaAnalysisLabel(m))}</span></details>`:`<span class="operator-media-analysis sub">${esc(mediaAnalysisLabel(m))}</span>`}${directAudio?'':`<span class="operator-media-file-meta" data-media-meta>${esc(mediaMeta)}</span>`}</div>`:`<div data-user-content>${esc(m.body||t('attachment'))}</div>`;
     const actionLabels=globalThis.window?.tenantWhatsAppMessageActions;
@@ -2762,7 +2829,7 @@
       &&number.length<=80&&/^\+?[0-9 ()-]+$/.test(number)&&number.replace(/\D/g,'').length>=9;
     const lookupLabel=({ru:'Найти WhatsApp',az:'WhatsApp söhbətini tap',en:'Find WhatsApp chat'})[i18n.language];
     const phoneAction=phoneLookup?`<button type="button" class="outline" data-deal-phone-message="${esc(m.id)}">${esc(lookupLabel)}</button>`:'';
-    return `<article class="operator-message" ${readOnly?'':'tabindex="0" aria-haspopup="menu"'} data-direction="${esc(m.direction)}" data-message-index="${index}" data-message-id="${esc(m.id||m.external_id||'')}" data-provider-message-id="${esc(m.provider_message_id||'')}" ${m.customer_voice_status===true?`data-customer-voice-status="true" data-customer-voice-lead="${esc(m.source_lead_id||route?.lead_id||'')}"`:''}>${quote}${content}${phoneAction}${transcript}${reactionMarkup(m)}<footer class="operator-message-meta"><span class="operator-message-origin">${author}<span>·</span><time>${esc(i18n.date(m.happened_at||m.created_at))}</time>${groupSourceAttribution(m.sources)}</span><span class="operator-message-actions" data-message-footer-actions>${actionStatus}${deliveryMarkup(m)}${copyControlMarkup(m)}</span></footer>${reply}</article>`;
+    return `<article class="operator-message" ${readOnly?'':'tabindex="0" aria-haspopup="menu"'} data-direction="${esc(m.direction)}" data-message-index="${index}" data-message-id="${esc(m.id||m.external_id||'')}" data-provider-message-id="${esc(m.provider_message_id||'')}" ${m.customer_voice_status===true?`data-customer-voice-status="true" data-customer-voice-lead="${esc(m.source_lead_id||route?.lead_id||'')}"`:''}>${quote}${content}${phoneAction}${transcript}${reactionMarkup(m)}${messageFooter(m,route,author,actionStatus+deliveryMarkup(m)+copyControlMarkup(m))}${reply}</article>`;
   }).join('');}
 
   // The case history uses the same presentation without activating a composer or dialogue side effects.
@@ -2830,11 +2897,11 @@
     const chat=$('chatRows'),older=$('operatorColleagueEarlier');
     const markup=items=>(items||[]).map(item=>{
       const attachment=item.source==='connect'&&['image','video','audio','voice','ptt','voice_message','document'].includes(String(item.message_type||'').toLowerCase());
-      if(!attachment)return messageMarkup([item],route,{readOnly:true});
+      if(!attachment)return messageMarkup([item],route,{readOnly:true,quoteItems:page.messages});
       const caption=attachmentCaption(item);
-      return `<article class="operator-message" data-direction="${esc(item.direction)}" data-message-id="${esc(item.id||'')}">${caption?`<div data-user-content>${esc(caption)}</div>`:''}${colleagueMediaMarkup(item,route)}<footer class="operator-message-meta"><span data-user-content>${esc(messageAuthor(item))}</span><time>${esc(i18n.date(item.happened_at||item.created_at))}</time></footer></article>`;
+      return `<article class="operator-message" data-direction="${esc(item.direction)}" data-message-id="${esc(item.id||'')}">${caption?`<div data-user-content>${esc(caption)}</div>`:''}${colleagueMediaMarkup(item,route)}${reactionMarkup(item)}${messageFooter(item,route,`<span data-user-content>${esc(compactMessageAuthor(item))}</span>`)}</article>`;
     }).join('');
-    chat.innerHTML=markup(page.messages)||esc(t('emptyHistory'));chat.scrollTop=chat.scrollHeight;
+    chat.innerHTML=markup(page.messages)||esc(t('emptyHistory'));syncMessageDays(chat);chat.scrollTop=chat.scrollHeight;
     bindHistoryMessages(chat,page.messages,current);
     older.onclick=async()=>{
       if(!current()||!page.next_before)return;
@@ -2845,8 +2912,8 @@
         if(!current())return;
         if(!sameDialog(previous.dialog,route)||previous.dialog.colleague_read_only!==true)throw Error(t('error'));
         const fresh=(previous.messages||[]).filter(item=>!page.messages.some(m=>m.id===item.id));
-        const height=chat.scrollHeight;chat.insertAdjacentHTML('afterbegin',markup(fresh));
-        page.messages.unshift(...fresh);chat.scrollTop+=chat.scrollHeight-height;
+        const height=chat.scrollHeight;page.messages.unshift(...fresh);
+        chat.insertAdjacentHTML('afterbegin',markup(fresh));syncMessageDays(chat);chat.scrollTop+=chat.scrollHeight-height;
         page.next_before=previous.next_before;older.hidden=!page.next_before;
       }catch(error){if(current()){closeDialog(false,true);notice(error.message||t('error'));}}
       finally{if(current())older.disabled=false;}
