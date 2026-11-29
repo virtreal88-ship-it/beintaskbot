@@ -226,7 +226,11 @@ def test_list_uses_the_panel_choice_and_batches_the_page(fixture):
     companies(f, 'first', action='select_company', company_id=available['Zooplaza'])
     assert labels(VIEWER)[first] == 'Zooplaza'
     assert labels()[related] == 'Zooplaza'
-    companies(f, 'new', VIEWER, action='select_company', company_id=available['Akul'])
+    with pytest.raises(operator.OperatorError) as forbidden:
+        companies(f, 'new', VIEWER, action='select_company', company_id=available['Akul'])
+    assert forbidden.value.status == 403
+    assert labels()[first] == labels(VIEWER)[first] == labels()[related] == 'Zooplaza'
+    companies(f, 'new', EMPLOYEE, action='select_company', company_id=available['Akul'])
     assert labels()[first] == labels(VIEWER)[first] == labels()[related] == 'Akul'
 
     chooser.chooser(actor(f), **overlay, term='glamourcosmetics', choice=True, company_set=True)

@@ -457,13 +457,13 @@ def snapshot(cur, tenant, actor, policy, route, *, write=False):
 def endpoint(profile, *, provider, lead_id, channel_id, conversation_id, action='list',
              company_id=None, revision=None, search=None):
     route = dialogue._key(provider, lead_id, channel_id, conversation_id)
-    changing = action in {'remove_company', 'add_crm_company'}
-    writing = changing or action == 'select_company'
+    writing = action in {'remove_company', 'add_crm_company', 'select_company'}
+    requires_editor = writing or action == 'search_companies'
     try:
         with dialogue._connect() as conn, conn.cursor() as cur:
             budget(cur)
-            tenant, actor, policy = _access(cur, profile, route, write=changing or action == 'search_companies')
-            if changing or action == 'search_companies':
+            tenant, actor, policy = _access(cur, profile, route, write=requires_editor)
+            if requires_editor:
                 _can_edit(cur, tenant, actor, policy, route, write=True)
             if action == 'search_companies':
                 return {'companies': dialogue._company_choices(cur, tenant, search)}
