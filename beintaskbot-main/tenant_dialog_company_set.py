@@ -21,6 +21,7 @@ from tenant_operator_access import access
 
 _LINKS = 'saas_dialog_company_memberships'
 _CHOICES = 'saas_dialog_company_choices'
+_ACTIVE = 'saas_dialog_company_active'
 _OPERATOR_ID_NAMESPACE = uuid.UUID('0a64ab7e-fe0e-402f-84e0-76ea97dda797')
 
 
@@ -48,8 +49,17 @@ def migrate(cur):
       PRIMARY KEY(tenant_id,actor_id,route),
       FOREIGN KEY(tenant_id,actor_id) REFERENCES saas_tenant_members(tenant_id,telegram_id) ON DELETE CASCADE
     )""")
+    cur.execute(f"""CREATE TABLE IF NOT EXISTS {_ACTIVE} (
+      tenant_id UUID NOT NULL REFERENCES saas_tenants(id) ON DELETE CASCADE,
+      subject TEXT NOT NULL,
+      company_id UUID,
+      selected_at TIMESTAMPTZ NOT NULL,
+      PRIMARY KEY(tenant_id,subject)
+    )""")
     cur.execute(f"""CREATE INDEX IF NOT EXISTS saas_dialog_company_choices_company_idx
       ON {_CHOICES}(tenant_id,company_id,route)""")
+    cur.execute(f"""CREATE INDEX IF NOT EXISTS saas_dialog_company_choices_route_idx
+      ON {_CHOICES}(tenant_id,route,company_id)""")
     cur.execute(f"""CREATE INDEX IF NOT EXISTS saas_dialog_company_removed_idx
       ON {_LINKS}(tenant_id,company_id,subject) WHERE NOT linked""")
 
@@ -224,6 +234,28 @@ def _row_route(row):
     return tuple(row[key] for key in ('provider', 'lead_id', 'channel_id', 'conversation_id'))
 
 
+def _stored_choices(cur, tenant, keys):
+    # Keep timestamped selections on exact routes when phone proof appears
+    # later. The newest selection wins among the currently proven routes.
+    cur.execute(f"""SELECT subject AS key,company_id::text,selected_at
+      FROM {_ACTIVE} WHERE tenant_id=%s::uuid AND subject=ANY(%s::text[])
+      UNION ALL
+      SELECT DISTINCT route,company_id::text,NULL::timestamptz
+      FROM {_CHOICES} WHERE tenant_id=%s::uuid AND route=ANY(%s::text[])""",
+                (tenant, keys, tenant, keys))
+    by_key = defaultdict(list)
+    for row in cur.fetchall():
+        by_key[row['key']].append(row)
+    return by_key
+
+
+def _save_choice(cur, tenant, subject, company_id):
+    cur.execute(f"""INSERT INTO {_ACTIVE}(tenant_id,subject,company_id,selected_at)
+      VALUES(%s::uuid,%s,%s::uuid,clock_timestamp()) ON CONFLICT(tenant_id,subject)
+      DO UPDATE SET company_id=EXCLUDED.company_id,selected_at=EXCLUDED.selected_at""",
+                (tenant, subject, company_id))
+
+
 def _resolve_set(tenant, chooser, subject, origin, routes, route_keys, old, changes, names, mapped, saved):
     def describe(ident, row):
         if row['account']:
@@ -264,8 +296,7 @@ def _resolve_set(tenant, chooser, subject, origin, routes, route_keys, old, chan
         if company.id in overlays[key] or row['original_id'] in overlays[key]:
             continue
         include(company, key + ':' + row['original_id'] + ':' + row['updated_at'].isoformat(), key)
-        if key == origin:
-            direct['operator' if row['account'] else 'crm'].add(company.id)
+        direct['operator' if row['account'] else 'crm'].add(company.id)
 
     for key in sorted(set(route_keys.values()) - {subject}):
         for row, company in overlays[key].values():
@@ -278,32 +309,42 @@ def _resolve_set(tenant, chooser, subject, origin, routes, route_keys, old, chan
         elif company:
             members[ident] = Membership(company, {row['revision']}, {row['origin']})
 
-    choice = next(iter(members)) if len(members) == 1 else saved
-    if choice not in members:
-        prior = (direct['operator'] & members.keys()) or (direct['crm'] & members.keys())
-        if not prior:
-            prior = {ident for ident, entry in members.items() if origin in entry.origins}
-        choice = next(iter(prior)) if len(prior) == 1 else None
+    if len(members) == 1:
+        choice = next(iter(members))
+    else:
+        shared = [row for row in saved if row['selected_at'] is not None]
+        if shared:
+            latest = max(shared, key=lambda row: (row['selected_at'], row['key'] == subject, row['key']))
+            choice = latest['company_id']
+        else:
+            # The old per-employee table has no timestamps. Keep a choice
+            # only if the remaining saved preferences agree.
+            historical = {row['company_id'] for row in saved if row['company_id'] in members}
+            choice = next(iter(historical)) if len(historical) == 1 else None
+            if len(historical) > 1:
+                return CompanySet(subject, origin, routes, members, None, legacy)
+        if choice not in members:
+            prior = (direct['operator'] & members.keys()) or (direct['crm'] & members.keys())
+            if not prior and subject == origin:
+                prior = {ident for ident, entry in members.items() if origin in entry.origins}
+            choice = next(iter(prior)) if len(prior) == 1 else None
     return CompanySet(subject, origin, routes, members, members.get(choice), legacy)
 
 
-def read_set(cur, tenant, actor, route, *, write=False, selecting=False):
+def read_set(cur, tenant, route, *, write=False):
     subject, origin, routes = _subjects(cur, tenant, route, write=write)
     route_keys = {item: route_subject(item) for item in routes}
     keys = sorted(set(route_keys.values()) | {subject})
-    if not write:
-        _lock(cur, tenant, f'choice:{actor}:{origin}', write=selecting)
     chooser = dialogue_chooser_enabled(tenant)
     old = _legacy_rows(cur, tenant, routes, chooser)
     changes = _membership_changes(cur, tenant, keys)
     names, mapped = _company_catalogue(cur, tenant, chooser, old, changes)
-    cur.execute(f"""SELECT company_id::text FROM {_CHOICES}
-      WHERE tenant_id=%s::uuid AND actor_id=%s AND route=%s""", (tenant, actor, origin))
-    saved = (cur.fetchone() or {}).get('company_id')
+    stored = _stored_choices(cur, tenant, keys)
+    saved = [row for rows in stored.values() for row in rows]
     return _resolve_set(tenant, chooser, subject, origin, routes, route_keys, old, changes, names, mapped, saved)
 
 
-def active_list_companies(cur, tenant, actor, routes, *, chooser):
+def active_list_companies(cur, tenant, routes, *, chooser):
     """Read only the active company of each already-authorized card route."""
     if not routes:
         return {}
@@ -318,12 +359,10 @@ def active_list_companies(cur, tenant, actor, routes, *, chooser):
     subjects = {route: phone_subject(phones[route]) if route in phones else route_keys[route]
                 for route in related}
     old = _legacy_rows(cur, tenant, sorted(route_keys), chooser)
-    changes = _membership_changes(cur, tenant, sorted(set(route_keys.values()) | set(subjects.values())))
+    scope_keys = sorted(set(route_keys.values()) | set(subjects.values()))
+    changes = _membership_changes(cur, tenant, scope_keys)
     names, mapped = _company_catalogue(cur, tenant, chooser, old, changes)
-    cur.execute(f"""SELECT route,company_id::text FROM {_CHOICES}
-      WHERE tenant_id=%s::uuid AND actor_id=%s AND route=ANY(%s::text[])""",
-                (tenant, actor, [route_keys[route] for route in related]))
-    choices = {row['route']: row['company_id'] for row in cur.fetchall()}
+    choices = _stored_choices(cur, tenant, scope_keys)
     old_by_route, changes_by_subject = defaultdict(list), defaultdict(list)
     for row in old:
         old_by_route[_row_route(row)].append(row)
@@ -334,10 +373,11 @@ def active_list_companies(cur, tenant, actor, routes, *, chooser):
     for route, group in related.items():
         subject, origin = subjects[route], route_keys[route]
         keys = {item: route_keys[item] for item in group}
+        set_keys = set(keys.values()) | {subject}
         current = _resolve_set(tenant, chooser, subject, origin, group, keys,
             [row for item in group for row in old_by_route[item]],
-            [row for key in set(keys.values()) | {subject} for row in changes_by_subject[key]],
-            names, mapped, choices.get(origin))
+            [row for key in set_keys for row in changes_by_subject[key]], names, mapped,
+            [row for key in set_keys for row in choices[key]])
         if current.active:
             company = current.active.company
             active[route] = company.id, company.name
@@ -396,10 +436,12 @@ def _remove(cur, tenant, actor, current, entry):
               subjects=sorted(set(routes) | {current.subject}))
     cur.execute(f"""DELETE FROM {_CHOICES} WHERE tenant_id=%s::uuid
       AND route=ANY(%s::text[]) AND company_id=%s::uuid""", (tenant, routes, company.id))
+    if current.active and current.active.company.id == company.id:
+        _save_choice(cur, tenant, current.subject, None)
 
 
 def add_verified_account(cur, tenant, actor, route, account, credentials):
-    current = read_set(cur, tenant, actor, route, write=True)
+    current = read_set(cur, tenant, route, write=True)
     company = operator_company(tenant, account, credentials['generation'], credentials['connection_instance_id'])
     previous = current.companies.get(company.id)
     if previous and previous.company == company:
@@ -409,13 +451,14 @@ def add_verified_account(cur, tenant, actor, route, account, credentials):
 
 
 def snapshot(cur, tenant, actor, policy, route, *, write=False):
-    return _projection(cur, tenant, actor, policy, route, read_set(cur, tenant, actor, route, write=write))
+    return _projection(cur, tenant, actor, policy, route, read_set(cur, tenant, route, write=write))
 
 
 def endpoint(profile, *, provider, lead_id, channel_id, conversation_id, action='list',
              company_id=None, revision=None, search=None):
     route = dialogue._key(provider, lead_id, channel_id, conversation_id)
     changing = action in {'remove_company', 'add_crm_company'}
+    writing = changing or action == 'select_company'
     try:
         with dialogue._connect() as conn, conn.cursor() as cur:
             budget(cur)
@@ -424,7 +467,7 @@ def endpoint(profile, *, provider, lead_id, channel_id, conversation_id, action=
                 _can_edit(cur, tenant, actor, policy, route, write=True)
             if action == 'search_companies':
                 return {'companies': dialogue._company_choices(cur, tenant, search)}
-            current = read_set(cur, tenant, actor, route, write=changing, selecting=action == 'select_company')
+            current = read_set(cur, tenant, route, write=writing)
             if action != 'list':
                 ident = dialogue.normalize_company_id(company_id)
                 selected = current.companies.get(ident)
@@ -448,10 +491,8 @@ def endpoint(profile, *, provider, lead_id, channel_id, conversation_id, action=
                             raise operator.OperatorError('Компания недоступна для отвязки.', 403)
                     _remove(cur, tenant, actor, current, selected)
                 elif action == 'select_company':
-                    cur.execute(f"""INSERT INTO {_CHOICES}(tenant_id,actor_id,route,company_id)
-                      VALUES(%s::uuid,%s,%s,%s::uuid) ON CONFLICT(tenant_id,actor_id,route)
-                      DO UPDATE SET company_id=EXCLUDED.company_id""", (tenant, actor, current.origin, ident))
-                current = read_set(cur, tenant, actor, route, write=changing, selecting=action == 'select_company')
+                    _save_choice(cur, tenant, current.subject, ident)
+                current = read_set(cur, tenant, route, write=writing)
             return {'company_set': _projection(cur, tenant, actor, policy, route, current)}
     except (TenantLinearError, CRMAccessError) as error:
         raise operator.OperatorError(str(error), error.status) from error
@@ -460,7 +501,7 @@ def endpoint(profile, *, provider, lead_id, channel_id, conversation_id, action=
 def active_operator_scope(cur, tenant, actor, policy, route, expected, integration):
     from tenant_beinsystems_operator_access import operator_api_allowed
     from tenant_dialog_company_public_link import _linked_account
-    current = read_set(cur, tenant, actor, route)
+    current = read_set(cur, tenant, route)
     active = current.active
     if not active or active.company.id != expected:
         raise operator.OperatorError('Активная компания изменилась. Обновите панель.', 409)

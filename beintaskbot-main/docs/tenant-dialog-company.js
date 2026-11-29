@@ -916,7 +916,7 @@
   }
 
   function chooseCompany(s,company,afterSave){
-    if(!company||company===s.binding?.company_id||s.confirmActionSwitch?.()===false)return;
+    if(!company||s.confirmActionSwitch?.()===false)return;
     return changeCompanySet(s,{action:'select_company',company_id:company},{afterSave});
   }
 
@@ -1279,6 +1279,7 @@
   document.addEventListener('tenant-dialog-reauthorized',()=>{if(!state?.deal&&state?.snapshot===undefined)refresh();});
   document.addEventListener('tenant-support-changed',()=>void refreshCases());
   window.tenantDialogueCompany={mount,attachDeal,clear,refresh,closePicker(){state?.reset?.();state?.sync?.();},
+    refreshActiveCompany(){if(state?.multi)refresh(state);},
     refreshPublicLink(force=false){void refreshCases();if(state?.bindingEnabled){if(state.multi){refresh(state);return;}syncPublicLink(state,force);syncProfile(state);}},
     hidePublicLink(){
       if(!state?.bindingEnabled)return;
