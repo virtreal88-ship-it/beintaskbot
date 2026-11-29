@@ -301,9 +301,40 @@ function installCardFixture(){
    assert.equal(await statusField.inputValue(),'resolved');
    await page.locator('#supportTab-activity').click();
    await page.locator('#supportDescription').fill('Unsaved note');
+   const companyReadsBeforeChat=await page.evaluate(()=>notificationCaseFixture.companyReads.length);
    await page.locator('#supportOpenDialogue').click();
    await page.locator('#supportLinkedDialog').getByText('Older outside-case message').waitFor();
    assert.equal(await page.locator('[data-operator-create-ticket]').count(),0);
+   const linkedCompany=page.locator('#supportLinkedDialog #operatorCompanyPanel');
+   const companyTrigger=page.locator('#supportLinkedDialog #operatorCompanyPanelOpen');
+   if(width<900){
+     assert.equal(await linkedCompany.isVisible(),false);
+     await companyTrigger.click();
+   }
+   await linkedCompany.getByText('+994000000000',{exact:true}).waitFor();
+   assert.equal(await linkedCompany.getByRole('searchbox').inputValue(),'Bound company');
+   assert.equal(await page.locator('#supportDetail [data-operator-dialog-company]').count(),1);
+   assert.equal(await page.evaluate(from=>{
+     const f=notificationCaseFixture;
+     return f.companyReads.slice(from).some(({query})=>query.lead_id==='41'&&query.channel_id===f.channel&&
+       query.conversation_id===f.groupRoute.conversation_id&&query.expected_tenant_id===f.tenant&&query.expected_user_id==='11');
+   },companyReadsBeforeChat),true);
+   if(width>=900){
+     const header=await page.locator('#supportLinkedDialog #operatorConversationHeader').boundingBox();
+     const panel=await linkedCompany.boundingBox();
+     assert(header&&panel&&header.x+header.width<=panel.x,'the company panel is to the right of the chat');
+   }
+   await page.evaluate(()=>document.dispatchEvent(new CustomEvent('tenant-auth-pending')));
+   assert.equal(await linkedCompany.locator('[data-operator-dialog-company]').count(),0);
+   await page.evaluate(()=>document.dispatchEvent(new CustomEvent('tenant-profile',{detail:notificationCaseFixture.profile})));
+   if(width<900)await companyTrigger.click();
+   await linkedCompany.getByText('+994000000000',{exact:true}).waitFor();
+   await linkedCompany.locator('#operatorCompanyTab-crm').click();
+   await linkedCompany.getByText('Permitted CRM contact',{exact:true}).waitFor();
+   if(width<900){
+     await linkedCompany.locator('#operatorCompanyPanelClose').click();
+     await linkedCompany.waitFor({state:'hidden'});
+   }
    const groupHeader=page.locator('#supportLinkedDialog #operatorConversationHeader');
    const groupAvatar=groupHeader.locator('#operatorClientCardOpen');
    await groupHeader.getByRole('button',{name:'Synthetic customer group',exact:true}).waitFor();
@@ -380,6 +411,13 @@ function installCardFixture(){
    await clientCard.locator('[data-panel-phone]').getByText('+994500000042',{exact:true}).waitFor();
    assert.equal(await page.evaluate(()=>notificationCaseFixture.groupRosterReads.length),1);
    await page.keyboard.press('Escape');
+   if(width<900)await companyTrigger.click();
+   await linkedCompany.getByText('Недоступна',{exact:true}).waitFor({state:'attached'});
+   assert.equal(await linkedCompany.getByText('Bound company',{exact:true}).count(),0);
+   await linkedCompany.locator('#operatorCompanyTab-crm').click();
+   await linkedCompany.getByText('Не удалось загрузить связанные записи.').waitFor();
+   assert.equal(await linkedCompany.getByText('Permitted CRM contact').count(),0);
+   if(width<900)await linkedCompany.locator('#operatorCompanyPanelClose').click();
    await page.locator('#supportCustomerClose').click();
    for(const [locale,labels] of [['az',['Lent','Müraciətlər','Tərtibatçı','Dialoq']],['en',['Activity','Tickets','Developer','Dialogue']],['ru',['Лента','Обращения','Разработчик','Диалог']]]){
      await page.evaluate(value=>tenantI18n.setLanguage(value),locale);
@@ -391,6 +429,6 @@ function installCardFixture(){
    assert.deepEqual(problems,[]);
    await context.close();
   }
-  console.log('PASS support card on desktop and mobile, linked dialogue header and avatar, period media, developer send, priority, expiry and read-only dialogue');
+  console.log('PASS support card on desktop and mobile, linked dialogue header and company, period media, developer send, priority, expiry and read-only dialogue');
  }finally{await browser.close();}
 })().catch(error=>{console.error(error);process.exitCode=1;});
