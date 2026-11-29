@@ -2,12 +2,14 @@
 import asyncio
 import json
 import os
+import re
 from aiohttp import web
 from worker_crm_capacity import session_io
 from tenant_customer_voice import MAX_RECORDING_BYTES
 from tenant_customer_voice_service import can_send, check, check_visible, prepare, record_manual_confirmation, run
 from tenant_linear_policy import TenantLinearError
 from tenant_read_session import require_read_session
+from tenant_whatsapp_native_projection import GROUP
 
 SLOTS = asyncio.Semaphore(2)
 
@@ -133,20 +135,43 @@ def manual_confirmation_handler(member_from_request, origin, logger):
     return handle
 
 
+def _log_capability_failure(logger, query, session, stage, error):
+    # The client's group hint is for diagnostics only. The lead and the
+    # authenticated session still determine all access checks.
+    group = (query.get('expected_conversation_id') or '') if session else ''
+    lead = query.get('lead_id') or ''
+    code = getattr(error, 'error_code', '') or ''
+    sqlstate = getattr(error, 'sqlstate', '') or ''
+    logger.warning(
+        'Customer voice capability unavailable requested_group=%s lead_id=%s stage=%s reason=%s code=%s sqlstate=%s',
+        group if GROUP.fullmatch(group) else '-',
+        lead if session and re.fullmatch(r'[0-9]{1,19}', lead) else '-',
+        stage, type(error).__name__,
+        code if isinstance(code,str) and re.fullmatch(r'[a-z0-9_]{1,64}', code) else '-',
+        sqlstate if isinstance(sqlstate,str) and re.fullmatch(r'[0-9A-Z]{5}', sqlstate) else '-',
+    )
+
+
 def capability_handler(member_from_request, logger):
     async def handle(request):
         headers = {'Cache-Control': 'no-store'}
+        session = None
+        stage = 'session'
         try:
             session = await session_io.run(read_session, request, member_from_request)
+            stage = 'read_scope'
             from tenant_consultation_chat_media import validate_read
             await asyncio.to_thread(validate_read,session,request.query.get('lead_id'),request.query.get('consultation_id'))
+            stage = 'send_capability'
             allowed = await asyncio.to_thread(can_send, session, request.query.get('lead_id'))
             return web.json_response({'success': True, 'enabled': bool(enabled() and allowed),
                                       'recovery_enabled': bool(allowed)}, headers=headers)
         except TenantLinearError as error:
+            if error.status == 503:
+                _log_capability_failure(logger, request.query, session, stage, error)
             return web.json_response(error_data(error,True), status=error.status, headers=headers)
-        except Exception:
-            logger.warning('Customer voice capability unavailable')
+        except Exception as error:
+            _log_capability_failure(logger, request.query, session, stage, error)
             return web.json_response({'success': False, 'error': 'Səs göndərilməsi əlçatan deyil.'}, status=503, headers=headers)
     return handle
 
