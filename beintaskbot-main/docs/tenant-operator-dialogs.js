@@ -3148,6 +3148,7 @@
       owner===identity(member)&&host?.isConnected&&sameDialog(route,currentDialog);
     let crmMount=null;
     window.tenantDialogueCompany?.mount({host,nameHost:$('operatorDialogCompanyName'),partnerHost:$('operatorDialogPartnerName'),reminderHost:$('operatorClientSharedReminderHost'),route:useSnapshot?route:{...route,company_binding:undefined},member,isCurrent:current,crmEnabled,bindingEnabled,
+      multiCompany:capabilities.dialog_company_set===true,
       onCrmOpen:crmHost=>{
         if(!crmEnabled||!crmHost?.isConnected||!current())return;
         const crmApi=async(path,method='GET',data)=>{
@@ -3166,6 +3167,10 @@
         crmMount?.load();
       },
       onCrmClear:()=>{crmMount?.dispose?.();crmMount=null;window.tenantDialogCrm?.clear?.();},
+      onMembershipChanged:async()=>{
+        if(listFlight)await listFlight.promise;
+        if(current())await refresh(false,false);
+      },
       onChanged:async binding=>{
         if(current()){currentDialog.company_binding=binding;if(displayedPage?.dialog)displayedPage.dialog.company_binding=binding;}
         if(current())window.tenantDialogCrm?.companyChanged?.(binding);

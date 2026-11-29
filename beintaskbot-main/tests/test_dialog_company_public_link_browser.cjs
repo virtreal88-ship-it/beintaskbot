@@ -31,16 +31,20 @@ const {chromium}=require(process.env.PLAYWRIGHT_MODULE||'../.support-test-deps/n
   });
   const row=page.locator('[data-company-public-link]'),icon=row.getByRole('button',{name:'Linki kopyala'});
   assert.equal(await row.locator('span').textContent(),'Müştəri linki');
-  assert.equal(calls.length,0,'opening does not look up the link');
+  const expected={provider:'connect',lead_id:'42',channel_id:'source',conversation_id:'peer',
+    expected_company_id:'company',expected_tenant_id:'tenant',expected_user_id:'33'};
+  await row.getByRole('link',{name:url}).waitFor();
+  assert.deepEqual(calls,[{method:'POST',body:expected}],'opening only looks up the existing link');
   await icon.click();
   await row.getByText('Link kopyalandı',{exact:true}).waitFor();
-  assert.deepEqual(calls,[{method:'POST',body:{provider:'connect',lead_id:'42',channel_id:'source',
-    conversation_id:'peer',expected_company_id:'company',expected_tenant_id:'tenant',expected_user_id:'33'}}]);
+  assert.deepEqual(calls[1],{method:'POST',body:{...expected,action:'copy_customer_link'}});
   assert.equal(await page.evaluate(()=>navigator.clipboard.readText()),url);
-  assert(!((await row.innerHTML()).includes(url)));
-  await icon.click();await row.getByText('Link kopyalandı',{exact:true}).waitFor();
+  assert.equal(await row.getByRole('link',{name:url}).getAttribute('href'),url);
+  await icon.click();
+  await row.getByText('Link kopyalandı',{exact:true}).waitFor();
   assert.equal(await page.evaluate(()=>navigator.clipboard.readText()),url);
-  assert.equal(calls.length,2,'second click verifies the existing link again');
+  assert.equal(calls.length,3,'second click verifies the existing link again');
+  assert.deepEqual(calls[2],calls[1]);
   console.log('PASS: Chromium 360px one-click clipboard with revalidation');
  }finally{await browser.close();}
 })().catch(error=>{console.error(error);process.exitCode=1;});

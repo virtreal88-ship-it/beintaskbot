@@ -80,8 +80,7 @@ def _linked_account(cur, tenant, company, generation, instance):
     if len(rows) > 100 or len(accounts) != 1 or not any(row['current'] for row in rows):
         return None
     account = accounts.pop()
-    if (type(account) is str and 0 < len(account) <= 240 and account.strip() == account
-            and all(ord(c) >= 32 and ord(c) != 127 for c in account)):
+    if _valid_account(account):
         cur.execute("""SELECT EXISTS (
                 SELECT 1 FROM saas_beinsystems_operator_company_imports
                 WHERE tenant_id=%s::uuid AND lower(external_account)=lower(%s)
@@ -97,6 +96,42 @@ def _linked_account(cur, tenant, company, generation, instance):
     return None
 
 
+def linked_accounts(cur, tenant, companies, generation, instance):
+    """Resolve the same Operator evidence for a batch of legacy company links."""
+    cur.execute("""WITH mappings(company,account,current) AS (
+        SELECT company_id,external_account,
+          last_seen_generation=%s AND last_seen_connection_instance_id=%s::uuid
+        FROM saas_beinsystems_operator_company_imports
+        WHERE tenant_id=%s::uuid AND company_id=ANY(%s::uuid[])
+        UNION ALL
+        SELECT local_entity_id,external_id,
+          connection_generation=%s AND connection_instance_id=%s::uuid
+        FROM saas_beinsystems_operator_links WHERE tenant_id=%s::uuid
+          AND local_entity_type='company' AND external_entity_type='account'
+          AND external_scope_id='' AND revoked_at IS NULL AND local_entity_id=ANY(%s::uuid[])
+    ), confirmed AS (
+        SELECT company,min(account) AS account FROM mappings GROUP BY company
+        HAVING count(*)<=100 AND count(DISTINCT account)=1 AND bool_or(current)
+    )
+    SELECT c.company::text AS id,c.account FROM confirmed c WHERE NOT EXISTS (
+        SELECT 1 FROM saas_beinsystems_operator_company_imports m WHERE m.tenant_id=%s::uuid
+          AND lower(m.external_account)=lower(c.account) AND m.company_id<>c.company
+    ) AND NOT EXISTS (
+        SELECT 1 FROM saas_beinsystems_operator_links m WHERE m.tenant_id=%s::uuid
+          AND m.local_entity_type='company' AND m.external_entity_type='account'
+          AND m.external_scope_id='' AND m.revoked_at IS NULL
+          AND lower(m.external_id)=lower(c.account) AND m.local_entity_id<>c.company
+    )""", (generation, instance, tenant, sorted(companies), generation, instance,
+            tenant, sorted(companies), tenant, tenant))
+    return {row['id']: row['account'] for row in cur.fetchall()
+            if _valid_account(row['account'])}
+
+
+def _valid_account(account):
+    return (type(account) is str and 0 < len(account) <= 240 and account.strip() == account
+            and all(ord(c) >= 32 and ord(c) != 127 for c in account))
+
+
 def _snapshot(profile, route, expected_company, **read_mode):
     """Recheck route, current grants, exact binding and link generation."""
     with dialogue._connect() as conn:
@@ -104,7 +139,13 @@ def _snapshot(profile, route, expected_company, **read_mode):
             return _locked_snapshot(cur,profile,route,expected_company,**read_mode)
 
 
-def _locked_snapshot(cur,profile,route,expected_company,*,owner_read=False):
+def _locked_snapshot(cur,profile,route,expected_company,*,owner_read=False,company_set=False):
+    if company_set:
+        from tenant_dialog_company_set import active_operator_scope, budget
+        budget(cur)
+        # Keep the integration fence before the customer and employee-choice
+        # locks, as in the verified Operator account writer.
+        integration = operator._operator_row(cur, operator._tenant(profile))
     tenant, actor, policy = access(cur, profile, 'dialogs', 'view')
     if (policy.profile.get('tenant_status') != 'active'
             or not policy.allows_action('operator_data', 'view')):
@@ -116,7 +157,10 @@ def _locked_snapshot(cur,profile,route,expected_company,*,owner_read=False):
         access(cur, profile, 'dialogs', 'update')
         require_source(cur, tenant, policy, route[0], route[2], 'update')
         dialogue._prove(cur, tenant, policy, route)
+    if company_set:
+        return active_operator_scope(cur, tenant, actor, policy, route, expected_company, integration)
     from tenant_beinsystems_operator_access import dialogue_chooser_enabled
+    from tenant_dialog_company_set import legacy_member_removed, operator_company
     if dialogue_chooser_enabled(tenant):
         from tenant_dialog_operator_account import ready, row
         if not ready(cur):
@@ -124,6 +168,9 @@ def _locked_snapshot(cur,profile,route,expected_company,*,owner_read=False):
         direct=row(cur,tenant,route,lock=True)
         if not direct or not direct['account'] or direct['id']!=expected_company:
             raise operator.OperatorError('Компания диалога изменилась или недоступна.',409)
+        original = operator_company(tenant, direct['account'], direct['generation'], direct['instance_id'])
+        if legacy_member_removed(cur, tenant, route, original.id):
+            raise operator.OperatorError('Связь с компанией снята.', 409)
         integration=operator._operator_row(cur,tenant)
         generation,instance=operator._link_connection_scope(integration)
         if not generation or not instance or integration.get('status')!='connected':
@@ -141,6 +188,8 @@ def _locked_snapshot(cur,profile,route,expected_company,*,owner_read=False):
         binding = dialogue._read(cur,tenant,actor,route,False)
     if binding['company_id'] != expected_company:
         raise operator.OperatorError('Компания диалога изменилась или недоступна.', 409)
+    if legacy_member_removed(cur, tenant, route, expected_company):
+        raise operator.OperatorError('Связь с компанией снята.', 409)
     integration = operator._operator_row(cur, tenant)
     generation, instance = operator._link_connection_scope(integration)
     if not generation or not instance or integration.get('status') != 'connected':
@@ -156,18 +205,20 @@ def _action_binding_token(actor, route, company, scope):
 
 
 def _read_bound_route(profile, *, provider, lead_id, channel_id, conversation_id,
-                      expected_company_id, endpoint, lookup, finish=None):
+                      expected_company_id, endpoint, lookup, finish=None, company_set=False):
     operator._tenant(profile)
     route = dialogue._key(provider, lead_id, channel_id, conversation_id)
     company = dialogue.normalize_company_id(expected_company_id)
     if company is None:
         raise operator.OperatorError('Компания диалога не указана.')
     read_mode = {'owner_read':True} if profile.get('role')=='owner' else {}
+    if company_set:
+        read_mode['company_set'] = True
     try:
         before = _snapshot(profile, route, company, **read_mode)
         if isinstance(before, str):
             return {'state': before}
-        tenant, account, generation, instance = before
+        tenant, account, generation, instance = before[:4]
         credentials = operator._credentials(tenant)
         if (credentials['generation'], credentials['connection_instance_id']) != (generation, instance):
             raise operator.OperatorError('Подключение Operator изменилось.', 409)
@@ -225,16 +276,17 @@ def _issue(account,credentials):
 _KEY = 'tenant_id=%s::uuid AND instance_id=%s::uuid AND generation=%s AND account=%s'
 
 
-def copy_link(profile, *, provider, lead_id, channel_id, conversation_id, expected_company_id):
+def copy_link(profile, *, provider, lead_id, channel_id, conversation_id, expected_company_id, company_set=False):
     route=dialogue._key(provider,lead_id,channel_id,conversation_id)
     company=dialogue.normalize_company_id(expected_company_id)
     if not company:
         raise operator.OperatorError('Missing company.')
+    mode = {'company_set': True} if company_set else {}
     try:
-        scope=_snapshot(profile,route,company)
+        scope=_snapshot(profile,route,company,**mode)
         if isinstance(scope,str):
             return {'state':scope}
-        tenant,account,generation,instance=scope
+        tenant,account,generation,instance=scope[:4]
         key=(tenant,instance,generation,account)
         credentials=operator._credentials(tenant)
         if (credentials['generation'],credentials['connection_instance_id'])!=(generation,instance):
@@ -242,7 +294,7 @@ def copy_link(profile, *, provider, lead_id, channel_id, conversation_id, expect
         cipher=operator._fernet()
         operator._record_operator_read(profile,_ENDPOINT,{'account':account})
         with dialogue._connect() as conn,conn.cursor() as cur:
-            if _locked_snapshot(cur,profile,route,company)!=scope:
+            if _locked_snapshot(cur,profile,route,company,**mode)!=scope:
                 raise operator.OperatorError('Binding changed.',409)
             cur.execute("""INSERT INTO saas_operator_customer_links(tenant_id,instance_id,generation,account)
                 VALUES(%s::uuid,%s::uuid,%s,%s) ON CONFLICT DO NOTHING RETURNING account""",key)
@@ -259,10 +311,13 @@ def copy_link(profile, *, provider, lead_id, channel_id, conversation_id, expect
             conn.commit()
         # A committed reservation prevents a second POST after timeout or worker restart.
         with dialogue._connect() as conn,conn.cursor() as cur:
-            if _locked_snapshot(cur,profile,route,company)!=scope:
+            try:
+                if _locked_snapshot(cur,profile,route,company,**mode)!=scope:
+                    raise operator.OperatorError('Binding changed.',409)
+            except (operator.OperatorError, TenantLinearError):
                 cur.execute('DELETE FROM saas_operator_customer_links WHERE '+_KEY+' AND encrypted_url IS NULL',key)
                 conn.commit()
-                raise operator.OperatorError('Binding changed.',409)
+                raise
             try:
                 url=_issue(account,credentials)
             except operator.OperatorError as error:
@@ -276,7 +331,7 @@ def copy_link(profile, *, provider, lead_id, channel_id, conversation_id, expect
             cur.execute('UPDATE saas_operator_customer_links SET encrypted_url=%s WHERE '+_KEY,
                         (cipher.encrypt(url.encode()),*key))
             conn.commit()
-        if _snapshot(profile,route,company)!=scope:
+        if _snapshot(profile,route,company,**mode)!=scope:
             raise operator.OperatorError('Binding changed.',409)
         return {'state':'available','url':url}
     except TenantLinearError as error:
@@ -365,7 +420,7 @@ def profile_fields(account, **transport):
 def lookup_profile(profile, **query):
     def with_actions(cur, route, company, scope, fields):
         from tenant_dialog_company_actions import PRIORITIES, PROJECTS, capabilities
-        tenant, account, _, _ = scope
+        tenant, account, _, _ = scope[:4]
         actor = int(profile['telegram_id'])
         actions = capabilities(operator._current_profile(cur,tenant,actor))
         result = {**fields,'actions':actions}

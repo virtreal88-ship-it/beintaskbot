@@ -1,0 +1,426 @@
+"""The companies of an exact dialogue and its verified personal phone.
+
+The original bindings are evidence, not a replace-all snapshot. Explicit
+membership changes override that evidence and leave a durable removal marker.
+"""
+from dataclasses import dataclass, field
+from hashlib import sha256
+import json
+import uuid
+
+import tenant_beinsystems_operator as operator
+import tenant_dialog_company_binding as dialogue
+from tenant_beinsystems_operator_access import dialogue_chooser_enabled
+from tenant_crm_native_access import CRMAccessError, current_access, locked_resource
+from tenant_dialog_company_identity import (phone_subject, proven_phones, route_arrays,
+                                            route_subject, same_phone_routes)
+from tenant_linear_policy import TenantLinearError
+from tenant_operator_access import access
+
+
+_LINKS = 'saas_dialog_company_memberships'
+_CHOICES = 'saas_dialog_company_choices'
+_OPERATOR_ID_NAMESPACE = uuid.UUID('0a64ab7e-fe0e-402f-84e0-76ea97dda797')
+
+
+def migrate(cur):
+    cur.execute(f"""CREATE TABLE IF NOT EXISTS {_LINKS} (
+      tenant_id UUID NOT NULL REFERENCES saas_tenants(id) ON DELETE CASCADE,
+      subject TEXT NOT NULL,
+      company_id UUID NOT NULL,
+      origin TEXT NOT NULL,
+      account TEXT CHECK(length(account) BETWEEN 2 AND 120),
+      generation TEXT,
+      instance_id UUID,
+      linked BOOLEAN NOT NULL,
+      revision UUID NOT NULL,
+      updated_by BIGINT NOT NULL,
+      PRIMARY KEY(tenant_id,subject,company_id),
+      CHECK((account IS NULL AND generation IS NULL AND instance_id IS NULL) OR
+            (account IS NOT NULL AND generation IS NOT NULL AND instance_id IS NOT NULL))
+    )""")
+    cur.execute(f"""CREATE TABLE IF NOT EXISTS {_CHOICES} (
+      tenant_id UUID NOT NULL,
+      actor_id BIGINT NOT NULL,
+      route TEXT NOT NULL,
+      company_id UUID NOT NULL,
+      PRIMARY KEY(tenant_id,actor_id,route),
+      FOREIGN KEY(tenant_id,actor_id) REFERENCES saas_tenant_members(tenant_id,telegram_id) ON DELETE CASCADE
+    )""")
+    cur.execute(f"""CREATE INDEX IF NOT EXISTS saas_dialog_company_choices_company_idx
+      ON {_CHOICES}(tenant_id,company_id,route)""")
+    cur.execute(f"""CREATE INDEX IF NOT EXISTS saas_dialog_company_removed_idx
+      ON {_LINKS}(tenant_id,company_id,subject) WHERE NOT linked""")
+
+
+def budget(cur):
+    cur.execute("SET LOCAL lock_timeout='750ms'")
+    cur.execute("SET LOCAL statement_timeout='4000ms'")
+
+
+def _id(tenant, account, instance):
+    # An exact, verified account in one connection instance is a single company.
+    # A credential-generation change still fences Operator reads and writes.
+    return str(uuid.uuid5(_OPERATOR_ID_NAMESPACE,
+                         json.dumps([str(tenant), instance, account], separators=(',', ':'))))
+
+
+def operator_company(tenant, account, generation, instance):
+    return Company(_id(tenant, account, instance), account, account, generation, instance)
+
+
+@dataclass(frozen=True)
+class Company:
+    id: str
+    name: str
+    account: str | None = None
+    generation: str | None = None
+    instance: str | None = None
+
+
+@dataclass
+class Membership:
+    company: Company
+    proofs: set[str] = field(default_factory=set)
+    origins: set[str] = field(default_factory=set)
+
+    @property
+    def revision(self):
+        return sha256(json.dumps(sorted(self.proofs)).encode()).hexdigest()
+
+
+@dataclass
+class CompanySet:
+    subject: str
+    origin: str
+    routes: list
+    companies: dict
+    active: Membership | None
+    legacy: dict
+
+
+def _lock(cur, tenant, key, *, write=False):
+    clause = 'pg_advisory_xact_lock' if write else 'pg_advisory_xact_lock_shared'
+    cur.execute(f'SELECT {clause}(hashtextextended(%s,0))',
+                (f'dialog-companies:{tenant}:{key}',))
+
+
+def _subjects(cur, tenant, route, *, write=False):
+    origin = route_subject(route)
+    phone = proven_phones(cur, tenant, [route]).get(route)
+    subject = phone_subject(phone) if phone else origin
+    _lock(cur, tenant, subject, write=write)
+    if subject != origin:
+        _lock(cur, tenant, origin, write=write)
+    routes = same_phone_routes(cur, tenant, route, phone)
+    if route not in routes or (not phone and proven_phones(cur, tenant, [route]).get(route)):
+        raise operator.OperatorError('Подтверждённый номер изменился. Обновите диалог.', 409)
+    return subject, origin, routes
+
+
+def legacy_member_removed(cur, tenant, route, company_id):
+    # An older surface can still have an exact row after a resync. Fence its
+    # Operator reads and actions without joining the company set on chat load.
+    cur.execute(f"""SELECT subject FROM {_LINKS}
+      WHERE tenant_id=%s::uuid AND company_id=%s::uuid AND NOT linked""", (tenant, company_id))
+    removed = {row['subject'] for row in cur.fetchall()}
+    if route_subject(route) in removed:
+        return True
+    if any(key.startswith('phone:') for key in removed):
+        phone = proven_phones(cur, tenant, [route]).get(route)
+        return bool(phone and phone_subject(phone) in removed)
+    return False
+
+
+def _access(cur, profile, route, *, write=False):
+    tenant, actor, policy = access(cur, profile, 'dialogs', 'view')
+    if not dialogue.feature_for(policy.profile):
+        raise operator.OperatorError('Компании диалога недоступны.', 404)
+    chooser = dialogue_chooser_enabled(tenant)
+    if chooser and not policy.allows_action('operator_data', 'view'):
+        raise operator.OperatorError('Нет доступа к аккаунтам Operator.', 403)
+    dialogue._prove(cur, tenant, policy, route, owner_overview=not write)
+    return tenant, actor, policy
+
+
+def _can_edit(cur, tenant, actor, policy, route, *, write=False):
+    if dialogue_chooser_enabled(tenant):
+        allowed = dialogue._operator_choice_allowed(cur, tenant, policy, route, enforce=write)
+    else:
+        allowed = dialogue._manage(cur, tenant, actor, policy, route, write=write)
+    if write and not allowed:
+        raise operator.OperatorError('Нет доступа к привязкам этого диалога.', 403)
+    return bool(allowed)
+
+
+def _legacy_rows(cur, tenant, routes, chooser):
+    selects = []
+    if chooser:
+        selects.append("""SELECT r.*,a.id::text AS original_id,a.account,a.generation,
+                 a.instance_id::text AS instance_id,a.updated_at
+          FROM routes r JOIN saas_operator_dialog_accounts a
+            USING(provider,lead_id,channel_id,conversation_id)
+          WHERE a.tenant_id=%s::uuid AND a.account IS NOT NULL""")
+    for provider, table, match in (
+        ('connect', dialogue.CONNECT, "b.channel_id=CASE WHEN r.provider='connect' THEN r.channel_id::uuid END"),
+        ('kommo', dialogue.KOMMO, 'b.lead_id=r.lead_id AND b.channel_id=r.channel_id'),
+    ):
+        if any(r[0] == provider for r in routes) and dialogue._ready(cur, table):
+            selects.append(f"""SELECT r.*,b.company_id::text,NULL,NULL,NULL,b.updated_at
+              FROM routes r JOIN {table} b ON {match} AND b.conversation_id=r.conversation_id
+              WHERE b.tenant_id=%s::uuid AND r.provider='{provider}'""")
+    if not selects:
+        return []
+    cur.execute("""WITH routes(provider,lead_id,channel_id,conversation_id) AS (
+      SELECT * FROM unnest(%s::text[],%s::bigint[],%s::text[],%s::text[])
+    ), inherited(provider,lead_id,channel_id,conversation_id,original_id,account,generation,instance_id,updated_at)
+      AS (""" + ' UNION ALL '.join(selects) + """)
+      SELECT * FROM inherited ORDER BY updated_at, original_id""",
+                (*route_arrays(routes), *([tenant] * len(selects))))
+    return cur.fetchall()
+
+
+def _names(cur, tenant, ids):
+    if not ids:
+        return {}
+    cur.execute("""SELECT id::text,name FROM saas_crm_native_companies
+      WHERE tenant_id=%s::uuid AND id=ANY(%s::uuid[]) AND archived_at IS NULL""", (tenant, sorted(ids)))
+    return {r['id']: r['name'] for r in cur.fetchall()}
+
+
+def _operator_catalogue(cur, tenant, ids, chooser):
+    """Bridge legacy CRM bindings using the existing verified identity, never names."""
+    if not ids or not chooser:
+        return {}
+    from tenant_dialog_company_public_link import linked_accounts
+    # An ordinary snapshot must not wait for an integration write while
+    # holding a membership lock. Operations separately fence credentials.
+    cur.execute("""SELECT status,metadata FROM saas_tenant_integrations
+      WHERE tenant_id=%s::uuid AND provider=%s""", (tenant, operator.PROVIDER))
+    integration = cur.fetchone() or {}
+    generation, instance = operator._link_connection_scope(integration)
+    if not generation or integration.get('status') != 'connected':
+        return {}
+    return {ident: operator_company(tenant, account, generation, instance)
+            for ident, account in linked_accounts(cur, tenant, ids, generation, instance).items()
+            if 2 <= len(account) <= 120}
+
+
+def read_set(cur, tenant, actor, route, *, write=False, selecting=False):
+    subject, origin, routes = _subjects(cur, tenant, route, write=write)
+    route_keys = {item: route_subject(item) for item in routes}
+    keys = sorted(set(route_keys.values()) | {subject})
+    if not write:
+        _lock(cur, tenant, f'choice:{actor}:{origin}', write=selecting)
+    chooser = dialogue_chooser_enabled(tenant)
+    old = _legacy_rows(cur, tenant, routes, chooser)
+    cur.execute(f"""SELECT subject,company_id::text,origin,account,generation,
+        instance_id::text,linked,revision::text
+      FROM {_LINKS} WHERE tenant_id=%s::uuid AND subject=ANY(%s::text[])""", (tenant, keys))
+    changes = cur.fetchall()
+    names = _names(cur, tenant, {r['original_id'] for r in old if not r['account']}
+                   | {r['company_id'] for r in changes if not r['account']})
+    mapped = _operator_catalogue(cur, tenant, set(names), chooser)
+
+    def describe(ident, row):
+        if row['account']:
+            if not chooser:
+                return None
+            return operator_company(tenant, row['account'], row['generation'], row['instance_id'])
+        if ident in names:
+            return mapped.get(ident) or Company(ident, names[ident])
+        return None
+
+    overlays = {key: {} for key in keys}
+    # Keep the old raw UUID as a tombstone key even when the native
+    # identity obtains a newly verified Operator mapping later.
+    for row in changes:
+        company = describe(row['company_id'], row)
+        key = company.id if company else row['company_id']
+        existing = overlays[row['subject']].get(key)
+        if not existing or row['company_id'] == key:
+            overlays[row['subject']][key] = (row, company)
+
+    members = {}
+    direct = {'operator': set(), 'crm': set()}
+    legacy = {}
+
+    def include(company, proof, source):
+        entry = members.setdefault(company.id, Membership(company))
+        entry.company = company
+        entry.proofs.add(proof)
+        entry.origins.add(source)
+
+    for row in old:
+        source_route = tuple(row[key] for key in ('provider', 'lead_id', 'channel_id', 'conversation_id'))
+        key = route_keys[source_route]
+        company = describe(row['original_id'], row)
+        if company is None:
+            continue
+        legacy.setdefault(company.id, []).append((source_route, row['original_id'], bool(row['account'])))
+        if company.id in overlays[key] or row['original_id'] in overlays[key]:
+            continue
+        include(company, key + ':' + row['original_id'] + ':' + row['updated_at'].isoformat(), key)
+        if key == origin:
+            direct['operator' if row['account'] else 'crm'].add(company.id)
+
+    for key in sorted(set(route_keys.values()) - {subject}):
+        for row, company in overlays[key].values():
+            if row['linked'] and company:
+                include(company, row['revision'], row['origin'])
+
+    for ident, (row, company) in overlays[subject].items():
+        if not row['linked']:
+            members.pop(ident, None)
+        elif company:
+            members[ident] = Membership(company, {row['revision']}, {row['origin']})
+
+    cur.execute(f"""SELECT company_id::text FROM {_CHOICES}
+      WHERE tenant_id=%s::uuid AND actor_id=%s AND route=%s""", (tenant, actor, origin))
+    saved = cur.fetchone()
+    choice = next(iter(members)) if len(members) == 1 else (saved or {}).get('company_id')
+    if choice not in members:
+        prior = (direct['operator'] & members.keys()) or (direct['crm'] & members.keys())
+        if not prior:
+            prior = {ident for ident, entry in members.items() if origin in entry.origins}
+        choice = next(iter(prior)) if len(prior) == 1 else None
+    return CompanySet(subject, origin, routes, members, members.get(choice), legacy)
+
+
+def _projection(cur, tenant, actor, policy, route, current):
+    editable = _can_edit(cur, tenant, actor, policy, route)
+    companies = [{'id': m.company.id, 'name': m.company.name, 'revision': m.revision}
+                 for m in sorted(current.companies.values(),
+                                 key=lambda m: (m.company.name.casefold(), m.company.id))]
+    active = current.active.company if current.active else None
+    return {'companies': companies, 'active_company_id': active.id if active else None,
+            'can_manage': editable, 'can_search_operator': editable and dialogue_chooser_enabled(tenant)}
+
+
+def _save(cur, tenant, actor, current, company, *, linked, subjects=None):
+    cur.execute(f"""INSERT INTO {_LINKS}
+      (tenant_id,subject,company_id,origin,account,generation,instance_id,linked,revision,updated_by)
+      SELECT %s::uuid,s,%s::uuid,%s,%s,%s,%s::uuid,%s,%s::uuid,%s FROM unnest(%s::text[]) AS s
+      ON CONFLICT(tenant_id,subject,company_id) DO UPDATE SET
+        origin=EXCLUDED.origin,account=EXCLUDED.account,generation=EXCLUDED.generation,
+        instance_id=EXCLUDED.instance_id,linked=EXCLUDED.linked,
+        revision=EXCLUDED.revision,updated_by=EXCLUDED.updated_by""",
+                (tenant, company.id, current.origin, company.account, company.generation,
+                 company.instance, linked, str(uuid.uuid4()), actor, subjects or [current.subject]))
+
+
+def _remove(cur, tenant, actor, current, entry):
+    company = entry.company
+    by_kind = {'operator': [], 'connect': [], 'kommo': []}
+    for route, ident, external in current.legacy.get(company.id, ()):
+        by_kind['operator' if external else route[0]].append((*route, ident))
+    # Clear the original exact labels in existing conversation views. The
+    # tombstones also fence future reads of any older or resynchronized row.
+    for kind, rows in by_kind.items():
+        if not rows:
+            continue
+        routes, identifiers = zip(*[(row[:4], row[4]) for row in rows])
+        table = {'operator': 'saas_operator_dialog_accounts',
+                 'connect': dialogue.CONNECT, 'kommo': dialogue.KOMMO}[kind]
+        match = {'operator': 'b.provider=r.provider AND b.lead_id=r.lead_id AND b.channel_id=r.channel_id AND b.id=r.id',
+                 'connect': 'b.channel_id::text=r.channel_id AND b.company_id=r.id',
+                 'kommo': 'b.lead_id=r.lead_id AND b.channel_id=r.channel_id AND b.company_id=r.id'}[kind]
+        cur.execute(f"""DELETE FROM {table} b USING
+          unnest(%s::text[],%s::bigint[],%s::text[],%s::text[],%s::uuid[])
+          AS r(provider,lead_id,channel_id,conversation_id,id)
+          WHERE b.tenant_id=%s::uuid AND {match} AND b.conversation_id=r.conversation_id""",
+                    (*route_arrays(routes), list(identifiers), tenant))
+    routes = sorted({route_subject(route) for route in current.routes})
+    _save(cur, tenant, actor, current, company, linked=False, subjects=sorted(set(routes) | {current.subject}))
+    old_ids = {ident for _, ident, external in current.legacy.get(company.id, ())
+               if not external and ident != company.id}
+    for ident in sorted(old_ids):
+        _save(cur, tenant, actor, current, Company(ident, ''), linked=False,
+              subjects=sorted(set(routes) | {current.subject}))
+    cur.execute(f"""DELETE FROM {_CHOICES} WHERE tenant_id=%s::uuid
+      AND route=ANY(%s::text[]) AND company_id=%s::uuid""", (tenant, routes, company.id))
+
+
+def add_verified_account(cur, tenant, actor, route, account, credentials):
+    current = read_set(cur, tenant, actor, route, write=True)
+    company = operator_company(tenant, account, credentials['generation'], credentials['connection_instance_id'])
+    previous = current.companies.get(company.id)
+    if previous and previous.company == company:
+        return False
+    _save(cur, tenant, actor, current, company, linked=True)
+    return True
+
+
+def snapshot(cur, tenant, actor, policy, route, *, write=False):
+    return _projection(cur, tenant, actor, policy, route, read_set(cur, tenant, actor, route, write=write))
+
+
+def endpoint(profile, *, provider, lead_id, channel_id, conversation_id, action='list',
+             company_id=None, revision=None, search=None):
+    route = dialogue._key(provider, lead_id, channel_id, conversation_id)
+    changing = action in {'remove_company', 'add_crm_company'}
+    try:
+        with dialogue._connect() as conn, conn.cursor() as cur:
+            budget(cur)
+            tenant, actor, policy = _access(cur, profile, route, write=changing or action == 'search_companies')
+            if changing or action == 'search_companies':
+                _can_edit(cur, tenant, actor, policy, route, write=True)
+            if action == 'search_companies':
+                return {'companies': dialogue._company_choices(cur, tenant, search)}
+            current = read_set(cur, tenant, actor, route, write=changing, selecting=action == 'select_company')
+            if action != 'list':
+                ident = dialogue.normalize_company_id(company_id)
+                selected = current.companies.get(ident)
+                if action == 'add_crm_company':
+                    if not ident or dialogue_chooser_enabled(tenant):
+                        raise operator.OperatorError('Выберите аккаунт Operator в поиске диалога.')
+                    view = current_access(cur, tenant, actor, 'companies', 'view')
+                    company = locked_resource(cur, view, 'companies', 'view', dialogue.COMPANIES, tenant, ident)
+                    if not company:
+                        raise operator.OperatorError('Компания недоступна для привязки.', 403)
+                    if not selected:
+                        _save(cur, tenant, actor, current, Company(ident, company['name']), linked=True)
+                elif not selected:
+                    raise operator.OperatorError('Компания диалога изменилась. Обновите список.', 409)
+                elif action == 'remove_company':
+                    if selected.revision != revision:
+                        raise operator.OperatorError('Компания диалога изменилась. Обновите список.', 409)
+                    if not selected.company.account:
+                        view = current_access(cur, tenant, actor, 'companies', 'view')
+                        if not locked_resource(cur, view, 'companies', 'view', dialogue.COMPANIES, tenant, ident):
+                            raise operator.OperatorError('Компания недоступна для отвязки.', 403)
+                    _remove(cur, tenant, actor, current, selected)
+                elif action == 'select_company':
+                    cur.execute(f"""INSERT INTO {_CHOICES}(tenant_id,actor_id,route,company_id)
+                      VALUES(%s::uuid,%s,%s,%s::uuid) ON CONFLICT(tenant_id,actor_id,route)
+                      DO UPDATE SET company_id=EXCLUDED.company_id""", (tenant, actor, current.origin, ident))
+                current = read_set(cur, tenant, actor, route, write=changing, selecting=action == 'select_company')
+            return {'company_set': _projection(cur, tenant, actor, policy, route, current)}
+    except (TenantLinearError, CRMAccessError) as error:
+        raise operator.OperatorError(str(error), error.status) from error
+
+
+def active_operator_scope(cur, tenant, actor, policy, route, expected, integration):
+    from tenant_beinsystems_operator_access import operator_api_allowed
+    from tenant_dialog_company_public_link import _linked_account
+    current = read_set(cur, tenant, actor, route)
+    active = current.active
+    if not active or active.company.id != expected:
+        raise operator.OperatorError('Активная компания изменилась. Обновите панель.', 409)
+    company = active.company
+    generation, instance = operator._link_connection_scope(integration)
+    if not generation or not instance or integration.get('status') != 'connected':
+        return 'not_connected'
+    if company.account:
+        account = company.account if (company.generation, company.instance) == (generation, instance) else None
+    else:
+        if not operator_api_allowed(policy.profile):
+            try:
+                view = current_access(cur, tenant, actor, 'companies', 'view')
+                allowed = locked_resource(cur, view, 'companies', 'view', dialogue.COMPANIES, tenant, expected)
+            except CRMAccessError as error:
+                raise operator.OperatorError('Компания недоступна.', error.status) from error
+            if not allowed:
+                raise operator.OperatorError('Компания недоступна.', 403)
+        account = _linked_account(cur, tenant, expected, generation, instance)
+    return (tenant, account, generation, instance, current.subject, active.revision) if account else 'not_linked'

@@ -1,0 +1,270 @@
+/* Real Chromium with synthetic same-origin responses; no production or Operator traffic. */
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const {chromium} = require(process.env.PLAYWRIGHT_MODULE || '../.support-test-deps/node_modules/playwright');
+
+const docs = path.resolve(__dirname, '../docs');
+const html = fs.readFileSync(path.join(docs, 'tenant-app.html'), 'utf8')
+  .replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, '');
+const origin = 'https://dialog-companies.test';
+const api = '/api/platform/operator/dialog-company';
+const tenant = 'e14ff432-8490-4b12-85cc-5abfa785ce1e';
+const akul = {id:'3dc35b94-b98f-47ec-9a88-47807d69a481',name:'Akul',revision:'1'.repeat(64)};
+const zoo = {id:'77728e7c-33c8-4034-b8d5-c27385932cbe',name:'Zooplaza',revision:'2'.repeat(64)};
+const extra = {id:'6da1fca8-5725-4efc-9bf9-bd6888ed2eb5',name:'Pet Market',revision:'3'.repeat(64)};
+const dialogues = ['Primary','Reserve','New'].map((name,i)=>({
+  provider:'connect',channel_id:'source-'+i,conversation_id:i===1?'223456789@lid':'12025550123@s.whatsapp.net',
+  lead_id:41+i,channel_name:name,customer_name:name+' chat',customer_kind:'contact',can_send:false
+}));
+
+async function openApp(browser, width) {
+  const context = await browser.newContext({viewport:{width,height:800},hasTouch:width<=900});
+  await context.grantPermissions(['clipboard-read','clipboard-write'],{origin});
+  const state = {companies:[akul,zoo],choices:new Map(),calls:[],writes:[],held:[],holdAkul:true};
+  const companyResult = (route, actor) => {
+    const legacy = [akul.id,zoo.id][route.lead_id-41];
+    const preference = state.choices.get(actor+':'+route.channel_id);
+    const find = id=>state.companies.some(c=>c.id===id);
+    const id = state.companies.length===1 ? state.companies[0].id
+      : find(preference) ? preference : find(legacy) ? legacy : null;
+    return {companies:state.companies,active_company_id:id,can_manage:true,can_search_operator:true};
+  };
+  async function openPage(user) {
+    const page = await context.newPage();
+    await page.route('**/*',async route=>{
+      const request = route.request(), url = new URL(request.url());
+      if(url.origin!==origin)return route.abort();
+      if(request.isNavigationRequest())return route.fulfill({contentType:'text/html',body:html});
+      const ok = json=>route.fulfill({json:{success:true,...json}});
+      const result = json=>ok({result:json});
+      const stale = ()=>route.fulfill({status:409,json:{success:false}});
+      if(url.pathname==='/api/platform/me')return route.fulfill({json:{
+        member:{tenant_id:tenant,telegram_id:user,role:'owner',active:true},
+        capabilities:{modules:{dialogs:true},dialog_company_binding:true,dialog_company_set:true}
+      }});
+      if(url.pathname.endsWith('/dialogs/history')){
+        const dialog = dialogues.find(d=>d.channel_id===url.searchParams.get('channel_id'));
+        return result({dialog,messages:[],next_before:null});
+      }
+      if(url.pathname.endsWith('/dialogs'))return result({dialogs:dialogues,channels:[],agents:[],next_offset:null});
+      if(!url.pathname.startsWith(api))return result({});
+      const post = request.method()==='POST';
+      const data = post?request.postDataJSON():Object.fromEntries(url.searchParams);
+      const dialog = dialogues.find(d=>d.channel_id===data.channel_id);
+      state.calls.push({path:url.pathname,post,data});
+      assert(dialog && String(dialog.lead_id)===String(data.lead_id) && dialog.conversation_id===data.conversation_id);
+      assert.equal(data.expected_tenant_id,tenant);
+      assert.equal(data.expected_user_id,String(user));
+      assert.equal(data.company_set,post?true:'1');
+      if(!post)return ok({company_set:companyResult(dialog,user)});
+      if(data.action==='select_company'){
+        if(!state.companies.some(c=>c.id===data.company_id))return stale();
+        state.choices.set(user+':'+dialog.channel_id,data.company_id);
+        return ok({company_set:companyResult(dialog,user)});
+      }
+      if(data.action==='remove_company'){
+        const selected=state.companies.find(c=>c.id===data.company_id);
+        if(!selected||selected.revision!==data.revision)return stale();
+        state.companies=state.companies.filter(c=>c.id!==selected.id);
+        for(const [key,id] of state.choices)if(id===selected.id)state.choices.delete(key);
+        return ok({company_set:companyResult(dialog,user)});
+      }
+      if(data.operator_search==='Pet')return ok({accounts:[{id:extra.id,account:extra.name}]});
+      if(data.operator_account===extra.name && data.selection_search==='Pet'){
+        state.companies.push(extra);
+        return ok({company_set:companyResult(dialog,user)});
+      }
+      const selected = state.companies.find(c=>c.id===data.expected_company_id);
+      if(!selected||companyResult(dialog,user).active_company_id!==selected.id)return stale();
+      if(url.pathname===api+'/public-link'){
+        return ok({public_link:{state:'available',url:selected===akul?'https://1000.az/Akul01':'https://1000.az/Zoo002'}});
+      }
+      if(url.pathname===api+'/action'){
+        assert.equal(data.expected_binding,selected.revision);
+        assert.equal(Object.hasOwn(data,'account'),false);
+        assert.equal(Object.hasOwn(data.fields,'account'),false);
+        state.writes.push({kind:data.kind,id: data.expected_company_id});
+        return ok({state:'done'});
+      }
+      if(data.action==='company_profile'){
+        if(selected===akul&&state.holdAkul){
+          await new Promise(release=>state.held.push(release));
+          // The switch may already have cancelled this request.
+          if(page.isClosed())return;
+        }
+        return ok({company_profile:{state:'available',registration_phone:selected===akul?'+12025550111':'+12025550222',
+          balance:selected===akul?11:22,actions:{credit:true,task:true},action_binding:selected.revision,
+          task_options:{account:selected.name,projects:['Umumi'],priorities:[2,3,4]}}}).catch(()=>{
+            assert(selected===akul && !state.holdAkul, 'only the intentionally late profile may be aborted');
+          });
+      }
+      const rows = {
+        company_tasks:[['TEST-1',selected.name+' task','Open']],
+        company_modules:[[selected.name+' module']],
+        company_history:[['2026-11-28',selected.name+' payment','credit']]
+      };
+      assert(Object.hasOwn(rows,data.action),'unexpected company request: '+JSON.stringify(data));
+      return ok({company_section:{state:'available',rows:rows[data.action]}});
+    });
+
+    async function load() {
+      await page.goto(origin+'/app?view=dialogs');
+      await page.evaluate(()=>document.querySelectorAll('.view').forEach(
+        element=>element.classList.toggle('active',element.id==='view-dialogs')));
+      for(const file of ['tenant-operator-i18n.js','tenant-dialog-company.js','tenant-operator-dialogs.js'])
+        await page.addScriptTag({path:path.join(docs,file)});
+      await page.evaluate(()=>{
+        window.tenantI18n.setLanguage('en');
+        return window.tenantOperator.refresh();
+      });
+    }
+    await load();
+    return {page,load};
+  }
+  return {openPage,state,context};
+}
+
+async function showChat(page, index, {open = true} = {}) {
+  const row = page.locator('.operator-row').filter({hasText:dialogues[index].customer_name});
+  const back = page.locator('#operatorConversationHeader [data-operator-back]');
+  if(!(await row.isVisible()) && await back.isVisible())await back.click();
+  await row.click();
+  await page.locator('#operatorDialogTitleSlot').getByText(dialogues[index].customer_name).waitFor();
+  const panel = page.locator('#operatorCompanyPanel');
+  if(open&&!(await panel.isVisible()))await page.locator('#operatorCompanyPanelOpen').click();
+  if(open)await panel.waitFor();
+  return panel;
+}
+
+async function check(browser,width) {
+  const {openPage,state,context} = await openApp(browser,width);
+  try{
+    const {page,load} = await openPage(11);
+    assert.equal(state.calls.length,0,'list makes no requests for company sets or details');
+    const panel = await showChat(page,0,{open:false});
+    if(width<=900){
+      assert.equal(state.calls.length,0,'chat with the panel closed makes no company requests');
+      await page.locator('#operatorCompanyPanelOpen').click();
+    }
+    const selected = panel.getByLabel('Active company',{exact:true});
+    const chips = panel.locator('.operator-company-set-chip > span');
+    await panel.getByRole('button',{name:'Unlink company Zooplaza'}).waitFor();
+    assert.deepEqual(await chips.allTextContents(),['Akul','Zooplaza']);
+    assert.equal(await selected.inputValue(),akul.id);
+    assert.equal(state.calls.filter(c=>!c.post).length,1);
+    assert(await panel.locator('[data-company-set-picker]').evaluate(el=>el.scrollWidth<=el.clientWidth+1));
+    const lateProfile = page.waitForRequest(req=>req.url().endsWith(api)&&req.postDataJSON()?.action==='company_profile'
+      &&req.postDataJSON()?.expected_company_id===zoo.id);
+    await selected.selectOption(zoo.id);
+    await lateProfile;
+    await panel.getByText('+12025550222',{exact:true}).waitFor();
+    await panel.getByRole('link',{name:'https://1000.az/Zoo002'}).waitFor();
+    await panel.getByRole('button',{name:'Copy link',exact:true}).click();
+    await panel.getByText('Link copied',{exact:true}).waitFor();
+    assert.equal(await page.evaluate(()=>navigator.clipboard.readText()),'https://1000.az/Zoo002');
+    assert(state.calls.some(c=>c.data.action==='copy_customer_link'&&c.data.expected_company_id===zoo.id));
+    state.holdAkul=false;
+    state.held.splice(0).forEach(release=>release());
+    assert.match(await panel.locator('[data-company-profile]').textContent(),/22[.,]00/);
+    assert.equal(await panel.getByText('+12025550111',{exact:true}).count(),0);
+    await panel.getByRole('tab',{name:'Modules'}).click();
+    await panel.getByText('Zooplaza module',{exact:true}).waitFor();
+    await panel.getByRole('tab',{name:'Payments'}).click();
+    await panel.getByText('Zooplaza payment',{exact:true}).waitFor();
+    await panel.getByRole('button',{name:'Add credit',exact:true}).click();
+    const credit = page.locator('[data-company-action-modal=credit]');
+    const switchInForm = credit.getByLabel('Active company',{exact:true});
+    await credit.getByText('Zooplaza',{exact:true}).first().waitFor();
+    await credit.getByLabel('Amount (AZN)').fill('1.50');
+    page.once('dialog',dialog=>{
+      assert.match(dialog.message(),/unsaved/);
+      return dialog.dismiss();
+    });
+    await switchInForm.selectOption(akul.id);
+    assert.equal(await credit.getByLabel('Amount (AZN)').inputValue(),'1.50');
+    assert.equal(await switchInForm.inputValue(),zoo.id);
+    page.once('dialog',dialog=>dialog.accept());
+    await switchInForm.selectOption(akul.id);
+    await credit.waitFor({state:'detached'});
+    await panel.getByText('Akul payment',{exact:true}).waitFor();
+    assert.equal(await selected.inputValue(),akul.id);
+
+    await selected.selectOption(zoo.id);
+    await panel.getByText('Zooplaza payment',{exact:true}).waitFor();
+    await panel.getByRole('button',{name:'Add credit',exact:true}).click();
+    await credit.getByLabel('Amount (AZN)').fill('2.50');
+    await credit.getByLabel('Reason').fill('Synthetic');
+    page.once('dialog',dialog=>dialog.accept());
+    await credit.getByRole('button',{name:'Confirm',exact:true}).click();
+    await credit.getByText('Completed',{exact:true}).waitFor();
+    await credit.getByRole('button',{name:'Cancel',exact:true}).click();
+    await panel.getByRole('tab',{name:'Tasks'}).click();
+    await panel.getByText('Zooplaza task',{exact:true}).waitFor();
+    await panel.getByRole('button',{name:'Create task',exact:true}).click();
+    const task = page.locator('[data-company-action-modal=task]');
+    await task.locator('.operator-company-action-context').getByText('Zooplaza',{exact:true}).waitFor();
+    await task.getByLabel('Title').fill('Synthetic task');
+    await task.getByLabel('Project').selectOption('Umumi');
+    await task.getByLabel('Description').fill('Only test data');
+    await task.getByRole('button',{name:'Save',exact:true}).click();
+    await task.getByText('Completed',{exact:true}).waitFor();
+    await task.getByRole('button',{name:'Cancel',exact:true}).click();
+    assert.deepEqual(state.writes,[{kind:'credit',id:zoo.id},{kind:'task',id:zoo.id}]);
+
+    if(width<=900)await panel.locator('#operatorCompanyPanelClose').click();
+    await showChat(page,2);
+    await panel.getByRole('button',{name:'Unlink company Zooplaza'}).waitFor();
+    assert.equal(await selected.inputValue(),'');
+    await panel.getByRole('tab',{name:'Tasks'}).click();
+    await panel.getByText('Select the active company',{exact:true}).last().waitFor();
+    assert.equal(await panel.getByRole('button',{name:'Create task',exact:true}).count(),0);
+    assert.equal(state.calls.filter(c=>c.post&&c.data.channel_id===dialogues[2].channel_id).length,0);
+
+    const colleague = (await openPage(22)).page;
+    const colleaguePanel = await showChat(colleague,0);
+    const colleagueSelect = colleaguePanel.getByLabel('Active company',{exact:true});
+    await colleaguePanel.getByText('+12025550111',{exact:true}).waitFor();
+    assert.equal(await colleagueSelect.inputValue(),akul.id);
+    await load();
+    await showChat(page,0);
+    await panel.getByText('+12025550222',{exact:true}).waitFor();
+    assert.equal(await selected.inputValue(),zoo.id,'the first employee choice survives a page reload');
+
+    await panel.getByRole('button',{name:'Add company',exact:true}).click();
+    await panel.getByRole('searchbox',{name:'Search companies'}).fill('Pet');
+    await panel.getByRole('button',{name:'Pet Market',exact:true}).click();
+    await panel.getByRole('button',{name:'Unlink company Pet Market'}).waitFor();
+    if(width<=900)await panel.locator('#operatorCompanyPanelClose').click();
+    await showChat(page,1);
+    await panel.getByRole('button',{name:'Unlink company Pet Market'}).waitFor();
+    assert.deepEqual(await chips.allTextContents(),['Akul','Zooplaza','Pet Market']);
+    await panel.getByRole('button',{name:'Unlink company Pet Market'}).click();
+    await panel.getByRole('button',{name:'Unlink company Pet Market'}).waitFor({state:'detached'});
+
+    await panel.getByRole('tab',{name:'Payments'}).click();
+    await panel.getByRole('button',{name:'Add credit',exact:true}).click();
+    await credit.getByLabel('Amount (AZN)').fill('3.00');
+    await credit.getByLabel('Reason').fill('Test removal during entry');
+    await colleaguePanel.getByRole('button',{name:'Unlink company Zooplaza'}).click();
+    await colleaguePanel.getByRole('button',{name:'Unlink company Zooplaza'}).waitFor({state:'detached'});
+    page.once('dialog',dialog=>dialog.accept());
+    await credit.getByRole('button',{name:'Confirm',exact:true}).click();
+    await credit.waitFor({state:'detached'});
+    await panel.getByText('The company or connection changed. Reopen the panel.',{exact:true}).waitFor();
+    await panel.getByText('Akul payment',{exact:true}).waitFor();
+    assert.equal(await selected.inputValue(),akul.id);
+    assert.deepEqual(await chips.allTextContents(),['Akul']);
+    assert.equal(state.writes.length,2,'a removed company receives no write');
+    console.log('PASS '+width+'px: lazy panel, shared chips, independent selection, late reads, exact credit/task and revocation');
+  }finally{
+    state.holdAkul=false;state.held.splice(0).forEach(release=>release());
+    await context.close();
+  }
+}
+
+(async()=>{
+  const browser = await chromium.launch({headless:true,executablePath:process.env.CHROMIUM_PATH||undefined});
+  try{for(const width of [360,1440])await check(browser,width);}
+  finally{await browser.close();}
+})().catch(error=>{console.error(error);process.exitCode=1;});
