@@ -9,7 +9,7 @@ const scope={document, i18n:{language:'ru',date:stamp=>new Date(stamp).toLocaleS
   deliveryMarkup:()=>'<i data-delivery>✓</i>',copyControlMarkup:()=>'<button data-copy-message>Copy</button>',
   currentPage:null};
 vm.createContext(scope);
-vm.runInContext(source.slice(source.indexOf('  function missedCallLabel('),source.indexOf('\n  // The case history')),scope);
+vm.runInContext(source.slice(source.indexOf('  function missedCallLabel('),source.indexOf('\n  function rememberDialogHistory')),scope);
 const group={provider:'connect',channel_id:'channel-a',conversation_id:'123@g.us',customer_kind:'group'};
 const direct={...group,conversation_id:'12025550100@s.whatsapp.net',customer_kind:'contact'};
 const row={id:'client',direction:'incoming',source:'connect',message_type:'text',participant_jid:'12025550101@s.whatsapp.net',
@@ -39,6 +39,24 @@ assert(!render([row,reply],direct).includes('+12025550101'),'personal routes do 
 assert(!render([{...row,participant_jid:'12025550101@lid'}]).includes('+12025550101'),'privacy alias is not a phone');
 assert(!render([{...row,author_type:'employee'}]).includes('+12025550101'),'employee is not a customer');
 assert(!render([{...row,source_channel_id:'other'},reply]).includes('operator-quote-author'),'do not resolve a same-ID quote on another channel');
+const jumpHost=document.createElement('section');
+const wrongChannel={...row,id:'wrong-channel',source_channel_id:'channel-b',body:'Wrong channel'};
+const wrongConversation={...row,id:'wrong-conversation',source_conversation_id:'other@g.us',body:'Wrong group'};
+const jumped=[];
+const clickQuote=(items,exclude)=>{
+  jumpHost.innerHTML=render(items);
+  if(exclude)jumpHost.querySelector(`[data-message-id="${exclude}"]`).remove();
+  for(const node of jumpHost.querySelectorAll('[data-message-id]'))node.scrollIntoView=()=>jumped.push(node.dataset.messageId);
+  scope.bindHistoryMessages(jumpHost,items,()=>true);
+  jumpHost.querySelector('[data-quote-jump]').click();
+};
+clickQuote([wrongChannel,wrongConversation,row,reply]);
+assert.deepEqual(jumped,['client'],'jump must go to the same source/conversation as the preview, not first provider ID');
+clickQuote([wrongChannel,wrongConversation,row,reply],'client');
+clickQuote([wrongChannel,wrongConversation,reply]);
+assert.match(jumpHost.querySelector('[data-quote-jump]').textContent,/не загружено/);
+clickQuote([{...row,id:'duplicate'},row,reply]);
+assert.deepEqual(jumped,['client'],'an unloaded original or ambiguous ID must not jump to a different row');
 scope.chat=chat;
 const days=()=>{vm.runInContext('syncMessageDays(chat)',scope);return [...chat.querySelectorAll('[data-message-day]')];};
 assert.equal(days().length,1);
