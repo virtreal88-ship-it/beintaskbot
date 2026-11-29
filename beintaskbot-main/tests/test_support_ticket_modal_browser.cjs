@@ -210,6 +210,17 @@ function installCardFixture(){
    const headerMenu=page.locator('#supportHeaderMenu > summary');
    assert.deepEqual(await page.locator('.support-header-actions > *').evaluateAll(nodes=>nodes.map(node=>node.id)),
      ['supportHeaderMenu','supportSave','supportClose']);
+   const actions=await page.locator('#supportHeaderMenu > summary, #supportSave, #supportClose').evaluateAll(nodes=>
+     nodes.map(node=>{const {top,left,right,height}=node.getBoundingClientRect();return {top,left,right,height};}));
+   assert.deepEqual(actions.map(action=>action.height),[44,44,44],'header actions share a 44px height at '+width+'px');
+   assert(actions.every(action=>action.top===actions[0].top),'header actions align on one row');
+   assert.equal(actions[1].left-actions[0].right,actions[2].left-actions[1].right,'header action gaps are equal');
+   await page.locator('#supportSave').focus();
+   await page.keyboard.press('Tab');
+   assert.equal(await page.locator('#supportClose').evaluate(button=>{
+     const {outlineWidth,outlineOffset}=getComputedStyle(button);
+     return button.matches(':focus-visible')&&parseFloat(outlineWidth)>0&&parseFloat(outlineOffset)+parseFloat(outlineWidth)<=0;
+   }),true,'keyboard focus stays visible inside the button');
    assert.equal(await page.locator('.support-card-header').evaluate(header=>{
      const card=header.closest('#supportDetailContent').getBoundingClientRect();
      const bounds=header.getBoundingClientRect();

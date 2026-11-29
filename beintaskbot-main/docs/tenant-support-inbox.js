@@ -64,12 +64,14 @@
       #supportDetail{padding:0}
       #supportDetail .support-card-header h2{font-size:19px;font-weight:650}
       #supportDetail .support-heading{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:8px;margin:0}
-      #supportDetail .support-header-actions{display:flex;flex-wrap:wrap;justify-content:flex-end;align-items:center;gap:6px;max-width:100%;margin-inline-start:auto}
-      #supportDetail .support-header-actions button,#supportDetail .support-header-actions summary{min-height:38px;padding:6px 10px}
+      #supportDetail .support-header-actions{display:flex;flex-wrap:wrap;justify-content:flex-end;align-items:center;gap:8px;max-width:100%;margin-inline-start:auto}
+      #supportDetail .support-header-actions>button,#supportDetail .support-header-menu>summary{box-sizing:border-box;min-height:44px;padding:0 12px;border-radius:10px;line-height:1.25;white-space:nowrap}
+      #supportDetail .support-header-actions>button:focus-visible,#supportDetail .support-header-menu>summary:focus-visible{outline:2px solid var(--brand);outline-offset:-2px}
       #supportDetail .support-header-menu{position:relative}
-      #supportDetail .support-header-menu summary{display:grid;place-items:center;cursor:pointer;list-style:none;box-sizing:border-box}
+      #supportDetail .support-header-menu>summary{display:grid;place-items:center;cursor:pointer;list-style:none;width:44px;padding:0}
       #supportDetail .support-header-menu summary::-webkit-details-marker{display:none}
       #supportDetail .support-header-menu-items{position:absolute;z-index:3;inset-inline-end:0;top:100%;display:grid;gap:4px;padding:6px;white-space:nowrap;background:var(--card);border:1px solid var(--line);border-radius:8px}
+      #supportDetail .support-header-menu-items>button{min-height:38px;padding:6px 10px}
       #supportDetail #supportDelete{color:var(--danger)}
       #supportCaseActions{display:flex;flex:none;flex-wrap:wrap;justify-content:flex-start;gap:8px;padding:8px 12px max(8px,env(safe-area-inset-bottom));border-top:1px solid var(--line);background:var(--card)}
       #supportCaseActions[hidden]{display:none}
