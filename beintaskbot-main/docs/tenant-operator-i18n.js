@@ -16,7 +16,7 @@
     widget_socket_auth_denied:['Operator отклонил авторизацию чата.','Operator çat avtorizasiyasını qəbul etmədi.','Operator rejected chat authentication.'],
     widget_company_unlinked:['У аккаунта Operator нет подтверждённой привязки к компании CRM.','Operator hesabının təsdiqlənmiş CRM şirkəti əlaqəsi yoxdur.','The Operator account has no verified CRM company link.'],
     widget_company_denied:['Компания привязана. Её данные недоступны по вашим правам или компания в архиве.','Şirkət bağlıdır. Məlumatlara giriş yoxdur və ya şirkət arxivdədir.','The linked company is archived or you lack access to its details.'],
-    widget_company_phone:['Телефон','Telefon','Phone'],
+    widget_company_phone:['Регистрационный номер','Qeydiyyat nömrəsi','Registration number'],
     widget_company_email:['Эл. почта','E-poçt','Email'],
     widget_company_description:['Описание','Təsvir','Description'],
     searchShort:['Поиск','Axtarış','Search'],
