@@ -24,7 +24,8 @@ def fresh(event: str, row: dict | None, payload: dict) -> bool:
 
 def _current_connection(cur, item, row):
     # Native and Connect incoming are independent of the Kommo connection.
-    if item['event'] == 'incoming_message' and str((row or {}).get('channel') or '').startswith('connect:'):
+    if (item['channel'] == 'push' and item['event'] == 'incoming_message'
+            and str((row or {}).get('channel') or '').startswith('connect:')):
         return True
     return item['payload'].get('connection') == connection_id(cur, str(item['tenant_id']))
 
@@ -110,12 +111,19 @@ def dispatch_guarded(item, callback):
     """
     if item.get('event') != 'incoming_message':
         return callback()
+    from tenant_dialog_lifecycle import enabled as lifecycle_enabled
+    from tenant_scoped_access import scoped_access_enabled
     from tenant_scoped_access_store import read_access_profile
     tenant, actor = str(item['tenant_id']), int(item['recipient_id'])
     with _connect() as conn:
         with conn.cursor() as cur:
             from tenant_dialog_rollout import guard as rollout_guard
             rollout_guard(cur, tenant)
+            # Preserve the legacy non-Push delivery under its tenant rollout barrier.
+            # Push still rechecks the current subscription even in legacy mode.
+            if (item.get('channel') != 'push'
+                    and not scoped_access_enabled() and not lifecycle_enabled(cur, tenant)):
+                return callback()
             current = read_access_profile(cur, tenant, actor, lock=True)
             member = next((m for m in profiles(cur, tenant) if m['telegram_id'] == actor), None) if current else None
             row = resource(cur, tenant, item['kind'], item['source_key'])

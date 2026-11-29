@@ -205,7 +205,7 @@ class OutboxTests(unittest.TestCase):
         ident = '00000000-0000-0000-0000-000000000112'
         route = {'provider':'connect','lead_id':41,'channel_id':'00000000-0000-0000-0000-000000000201',
                  'conversation_id':'client@g.us'}
-        item = {**self.item,'event':'incoming_message','kind':'message','source_key':'connect:msg-1',
+        item = {**self.item,'channel':'push','event':'incoming_message','kind':'message','source_key':'connect:msg-1',
                 'payload':{'connection':'','connect_dialog':route},'subscription':b'private',
                 'event_created_at':datetime.now(timezone.utc)}
         row = {'id':ident,'tenant_id':'company-a','kommo_lead_id':41,'external_id':'connect:msg-1',
