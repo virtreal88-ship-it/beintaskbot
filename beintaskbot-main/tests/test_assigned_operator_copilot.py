@@ -661,7 +661,7 @@ def test_case_developer_ai_only_polishes_draft_for_the_open_session(ready, monke
 
     db,_,generated,data=ready
     monkeypatch.setattr('tenant_dialog_consultations._connect',lambda:db)
-    ticket=create(PROFILE,{'request_id':data['request_id'],'lead_id':41,'description':'Original case'})['ticket']['id']
+    ticket=create(PROFILE,{'request_id':data['request_id'],'lead_id':41,'description':'Original case','employee_request':'Check the report'})['ticket']['id']
     developer='994500000111@s.whatsapp.net'
     chat_id=str(uuid.uuid4())
     db.execute("INSERT INTO saas_tenant_integrations(tenant_id,provider,status) VALUES(%s,'connect','connected')",(A,))

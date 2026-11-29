@@ -47,7 +47,7 @@ def test_unquoted_reply_routes_only_to_one_open_case_at_signed_ingress(case_read
     monkeypatch.setattr(flow,'_connect',lambda:psycopg.connect(local.dsn,row_factory=dict_row))
     monkeypatch.setattr(transport,'_connect',flow._connect)
     monkeypatch.setattr(transport,'_fernet',lambda:cipher)
-    second=create(PROFILE,{'request_id':str(uuid.uuid4()),'lead_id':81,'description':'Another case'})['ticket']['id']
+    second=create(PROFILE,{'request_id':str(uuid.uuid4()),'lead_id':81,'description':'Another case','employee_request':'Check the second report'})['ticket']['id']
 
     def start(ticket, label):
         request=str(uuid.uuid4())
