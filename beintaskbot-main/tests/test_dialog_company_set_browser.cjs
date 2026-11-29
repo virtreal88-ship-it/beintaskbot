@@ -30,7 +30,7 @@ async function openApp(browser, width) {
     return {companies:state.companies,active_company_id:id,can_manage:user!==33,can_search_operator:user!==33};
   };
   state.keepPrimaryCompanySnapshot = () => { state.primaryCompanySnapshot=companyResult(); };
-  async function openPage(user) {
+  async function openPage(user,language='en') {
     const page = await context.newPage();
     await page.route('**/*',async route=>{
       const request = route.request(), url = new URL(request.url());
@@ -66,6 +66,8 @@ async function openApp(browser, width) {
         assert.equal(query.lead_id,String(dialog.lead_id));
         assert.equal(query.conversation_id,dialog.conversation_id);
         state.caseReads.push(query);
+        if(state.caseGate)await state.caseGate;
+        if(state.caseError)return route.fulfill({status:state.caseError,json:{success:false}});
         return result({tickets:dialog===dialogues[0]&&state.caseActive?[testCase]:[]});
       }
       if(!url.pathname.startsWith(api))return result({});
@@ -138,10 +140,10 @@ async function openApp(browser, width) {
         element=>element.classList.toggle('active',element.id==='view-dialogs')));
       for(const file of ['tenant-operator-i18n.js','tenant-dialog-company.js','tenant-operator-dialogs.js'])
         await page.addScriptTag({path:path.join(docs,file)});
-      await page.evaluate(()=>{
-        window.tenantI18n.setLanguage('en');
+      await page.evaluate(language=>{
+        window.tenantI18n.setLanguage(language);
         return window.tenantOperator.refresh();
-      });
+      },language);
     }
     await load();
     return {page,load};
@@ -212,11 +214,42 @@ async function check(browser,width) {
     await caseLink.waitFor();
     assert.equal(await caseLink.getAttribute('href'),'/app?view=support&support_ticket_id='+testCase.id);
     await mainCases.getByText(/Synthetic employee/).waitFor();
+    const retainedLink=await caseLink.elementHandle();
+    let releaseCase;
+    state.caseGate=new Promise(resolve=>{releaseCase=resolve;});
+    const isCaseRead=req=>req.url().includes('dialog_cases=1');
+    const returning=page.waitForRequest(isCaseRead),beforeReturn=state.caseReads.length;
+    await page.evaluate(()=>{
+      document.dispatchEvent(new CustomEvent('tenant-dialog-reauthorized'));
+      document.dispatchEvent(new CustomEvent('tenant-dialog-reauthorized'));
+    });
+    await returning;
+    assert.equal(await caseLink.isVisible(),true,'foreground refresh keeps the existing case visible');
+    assert.equal(await mainCases.getByText('Loading…',{exact:true}).count(),0);
+    const confirmed=page.waitForResponse(response=>isCaseRead(response.request()));
+    releaseCase();state.caseGate=null;await confirmed;
+    await page.evaluate(()=>new Promise(requestAnimationFrame));
+    assert.equal(state.caseReads.length,beforeReturn+1,'foreground refresh shares a pending read');
+    assert.equal(await caseLink.evaluate((current,previous)=>current===previous,retainedLink),true,
+      'an unchanged response leaves the same case row in the DOM');
+    state.caseError=503;
+    const unavailable=page.waitForResponse(response=>isCaseRead(response.request())&&response.status()===503);
+    await page.evaluate(()=>document.dispatchEvent(new CustomEvent('tenant-support-changed')));
+    await unavailable;
+    assert.equal(await caseLink.evaluate((current,previous)=>current===previous,retainedLink),true,'temporary failure keeps the last case list');
+    state.caseError=403;
+    await page.evaluate(()=>document.dispatchEvent(new CustomEvent('tenant-support-changed')));
+    await mainCases.getByText('You do not have access to cases in this dialogue.').waitFor();
+    assert.equal(await caseLink.count(),0,'revoked access discards previously visible case data');
+    state.caseError=null;
+    await page.evaluate(()=>document.dispatchEvent(new CustomEvent('tenant-support-changed')));
+    await caseLink.waitFor();
     await panel.getByRole('tab',{name:'Modules',exact:true}).click();
     await mainCases.waitFor({state:'hidden'});
     const readsBeforeReturn=state.caseReads.length;
     state.caseActive=false;
     await page.evaluate(()=>document.dispatchEvent(new CustomEvent('tenant-support-changed')));
+    assert.equal(state.caseReads.length,readsBeforeReturn,'an inactive panel tab does not perform a case read');
     await panel.getByRole('tab',{name:'Main',exact:true}).click();
     await mainCases.getByText('No active cases.').waitFor();
     assert.equal(state.caseReads.length,readsBeforeReturn+1,'case changes refresh only when Main is visible again');
@@ -390,6 +423,17 @@ async function check(browser,width) {
     assert.equal(await selected.textContent(),akul.name);
     assert.deepEqual(await chips.allTextContents(),['Akul']);
     assert.equal(state.writes.length,2,'a removed company receives no write');
+
+    if(width===390){
+      for(const [language,label] of [['en','Registration number'],['az','Qeydiyyat nömrəsi'],['ru','Регистрационный номер']]){
+        const {page:localizedPage}=await openPage(11,language);
+        const localizedPanel=await showChat(localizedPage,0);
+        const registrationNumber=localizedPanel.locator('[data-company-profile]').getByText('+12025550111',{exact:true});
+        await registrationNumber.waitFor();
+        assert.equal(await registrationNumber.evaluate(value=>value.previousElementSibling.textContent),label);
+        await localizedPage.close();
+      }
+    }
 
     if(width===1440){
       state.paged=true;

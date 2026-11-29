@@ -19,9 +19,9 @@
     en:{label:'Customer link',copy:'Copy link',copied:'Link copied',error:'Could not retrieve the link. Try again.',copyError:'The browser could not copy the link. Try again.',unsupported:'Copying is unavailable in this browser.',notFound:'The link has not been created yet.'}
   };
   const profileLabels={
-    ru:{partner:'Партнёр',phone:'Телефон',balance:'Баланс компании',unavailable:'Данные Operator недоступны',empty:'Нет данных',denied:'Нет доступа к данным компании',error:'Ошибка запроса к Operator'},
-    az:{partner:'Tərəfdaş',phone:'Telefon',balance:'Şirkət balansı',unavailable:'Operator məlumatları əlçatan deyil',empty:'Məlumat yoxdur',denied:'Şirkət məlumatlarına giriş icazəsi yoxdur',error:'Operator sorğusu uğursuz oldu'},
-    en:{partner:'Partner',phone:'Phone',balance:'Company balance',unavailable:'Operator details are unavailable',empty:'No data',denied:'Access to company details denied',error:'Operator request failed'}
+    ru:{partner:'Партнёр',phone:'Регистрационный номер',balance:'Баланс компании',unavailable:'Данные Operator недоступны',empty:'Нет данных',denied:'Нет доступа к данным компании',error:'Ошибка запроса к Operator'},
+    az:{partner:'Tərəfdaş',phone:'Qeydiyyat nömrəsi',balance:'Şirkət balansı',unavailable:'Operator məlumatları əlçatan deyil',empty:'Məlumat yoxdur',denied:'Şirkət məlumatlarına giriş icazəsi yoxdur',error:'Operator sorğusu uğursuz oldu'},
+    en:{partner:'Partner',phone:'Registration number',balance:'Company balance',unavailable:'Operator details are unavailable',empty:'No data',denied:'Access to company details denied',error:'Operator request failed'}
   };
   const profileText=key=>(profileLabels[window.tenantI18n?.language]||profileLabels.az)[key];
   const linkProblems={
@@ -163,7 +163,7 @@
       });
       if(s.cases){
         s.cases.heading.textContent=caseText('heading');
-        s.cases.refreshLocale?.();
+        if(s.cases.started)paintCases(s.cases);
       }
       for(const trigger of s.section.querySelectorAll('[data-company-action]')){
         trigger.textContent=(actionLabels[lang]||actionLabels.az)[trigger.dataset.companyAction==='task'?0:1];
@@ -199,55 +199,76 @@
     heading.id='operatorActiveCasesHeading';
     section.setAttribute('aria-labelledby',heading.id);
     section.append(heading,body);s.main.append(section);
-    s.cases={heading,body,read:null,loaded:false};
+    s.cases={heading,body,read:null,dirty:true,started:false,tickets:null,message:null,signature:null};
     void refreshCases(s);
   }
   function cancelCaseRead(item){
     if(!item?.read)return;
     item.read.abort();
     item.read=null;
+    item.dirty=true;
     item.body.removeAttribute('aria-busy');
   }
+  function paintCases(item){
+    const signature=JSON.stringify([window.tenantI18n?.language,item.message,item.tickets]);
+    if(item.signature===signature)return;
+    item.signature=signature;
+    if(!item.tickets?.length){
+      const message=item.message==='loading'?t('loading'):caseText(item.message||'empty');
+      item.body.replaceChildren(node('p',message));
+      return;
+    }
+    const list=node('ul');list.className='operator-company-section-list';
+    for(const ticket of item.tickets){
+      const row=node('li'),info=node('div'),ref='#'+ticket.id.slice(0,8).toUpperCase();
+      const title=ticket.description?.trim();
+      const link=node('a',title||ref);
+      link.href='/app?'+new URLSearchParams({view:'support',support_ticket_id:ticket.id});
+      const meta=[title?ref:'',ticket.responsible_name].filter(Boolean).join(' \u00b7 ');
+      info.append(link);if(meta)info.append(node('small',meta));
+      const status=node('span',window.tenantI18n.t(ticket.status));
+      status.className='operator-company-badge';status.dataset.tone=statusTone(status.textContent);
+      row.append(info,status);list.append(row);
+    }
+    item.body.replaceChildren(list);
+  }
+  const canRefreshCases=s=>current(s)&&s.section.isConnected&&panelOpen(s)&&s.activeTab==='main'&&!document.hidden;
   async function refreshCases(s=state,force=false){
     const item=s?.cases;
-    if(!item)return;
-    if(force){item.loaded=false;cancelCaseRead(item);}
-    if(item.loaded||item.read||s.activeTab!=='main'||!current(s)||!panelOpen(s))return;
-    const body=item.body;
-    const read=new AbortController();item.read=read;
-    const active=()=>item.read===read&&current(s)&&panelOpen(s)&&s.activeTab==='main';
-    item.refreshLocale=null;body.textContent=t('loading');body.setAttribute('aria-busy','true');
+    if(!item||item.read||(!force&&!item.dirty)||!canRefreshCases(s))return;
+    const read=new AbortController();item.read=read;item.dirty=false;
+    const active=()=>item.read===read&&canRefreshCases(s);
+    if(!item.started){
+      item.started=true;
+      item.message='loading';
+      item.body.setAttribute('aria-busy','true');
+      paintCases(item);
+    }
     const {channel_id,conversation_id,lead_id}=s.route;
     const supportPath=(window.TENANT_AI_AGENTS_CONFIG?.endpoint||'/api/platform/ai/')+'support-tickets';
     try{
       const {result}=await request(supportPath,s.member,{dialog_cases:1,channel_id,conversation_id,lead_id},false,read.signal);
-      if(!active())return;
+      if(!active()||item.dirty)return;
       if(!Array.isArray(result?.tickets))throw Error();
-      item.loaded=true;
-      item.refreshLocale=()=>{
-        const list=node('ul');list.className='operator-company-section-list';
-        for(const ticket of result.tickets){
-          if(!/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(ticket.id))continue;
-          const row=node('li'),info=node('div'),ref='#'+ticket.id.slice(0,8).toUpperCase();
-          const title=ticket.description?.trim();
-          const link=node('a',title||ref);
-          link.href='/app?'+new URLSearchParams({view:'support',support_ticket_id:ticket.id});
-          const meta=[title?ref:'',ticket.responsible_name].filter(Boolean).join(' · ');
-          info.append(link);if(meta)info.append(node('small',meta));
-          const status=node('span',window.tenantI18n.t(ticket.status));
-          status.className='operator-company-badge';status.dataset.tone=statusTone(status.textContent);
-          row.append(info,status);list.append(row);
-        }
-        body.replaceChildren(list.childElementCount?list:node('p',caseText('empty')));
-      };
-      item.refreshLocale();
+      item.tickets=result.tickets.filter(ticket=>/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(ticket?.id||''))
+        .map(({id,description,status,responsible_name})=>({id,description,status,responsible_name}));
+      item.message=null;
+      paintCases(item);
     }catch(error){
       if(active()){
-        item.refreshLocale=()=>{body.textContent=caseText([401,403,404].includes(error.status)?'denied':'error');};
-        item.refreshLocale();
+        if([401,403,404,409].includes(error.status)){
+          item.tickets=null;item.message='denied';item.dirty=false;
+          paintCases(item);
+        }else if(!item.tickets){
+          item.message='error';paintCases(item);
+        }
+      }
+    }finally{
+      if(item.read===read){
+        item.read=null;item.body.removeAttribute('aria-busy');
+        if(item.dirty)void refreshCases(s);
       }
     }
-    finally{if(item.read===read){item.read=null;body.removeAttribute('aria-busy');}}
   }
   function statusTone(status){
     const key=status.trim().toLowerCase().replace(/[-_]+/g,' ');
@@ -1288,12 +1309,12 @@
     .operator-company-set-options[hidden]{display:none!important}
     .operator-company-set-chip{display:inline-flex;align-items:center;max-width:100%;border:1px solid var(--line);border-radius:8px;color:var(--muted);background:var(--card)}
     .operator-company-set-chip[data-active]{border-color:var(--brand);color:var(--ink);background:color-mix(in srgb,var(--brand) 24%,var(--card))}
-    #operatorCompanyPanel .operator-company-set-chip button{min-height:32px;padding:2px 7px;border:0;box-shadow:none;background:transparent;color:inherit}
-    #operatorCompanyPanel .operator-company-set-chip button[aria-pressed=true]{font-weight:650}
-    #operatorCompanyPanel .operator-company-set-name{min-width:0;overflow-wrap:anywhere;text-align:start}
-    #operatorCompanyPanel .operator-company-set-chip button:not(.operator-company-set-name){flex:none;min-width:30px}
-    #operatorCompanyPanel .operator-company-set-field textarea[role=searchbox]{flex:1 1 120px;width:0;min-width:0;min-height:32px;height:32px;margin:0;padding:0 3px;border:0;outline:0;box-shadow:none;background:transparent;resize:none;white-space:nowrap;overflow:hidden;font:inherit;line-height:32px}
-    @media(max-width:900px){#operatorCompanyPanel .operator-company-set-chip button,#operatorCompanyPanel .operator-company-set-field textarea[role=searchbox]{min-height:40px;height:40px;line-height:40px}}
+    :is(#operatorCompanyPanel,#supportCompanyHost) .operator-company-set-chip button{min-height:32px;padding:2px 7px;border:0;box-shadow:none;background:transparent;color:inherit}
+    :is(#operatorCompanyPanel,#supportCompanyHost) .operator-company-set-chip button[aria-pressed=true]{font-weight:650}
+    :is(#operatorCompanyPanel,#supportCompanyHost) .operator-company-set-name{min-width:0;overflow-wrap:anywhere;text-align:start}
+    :is(#operatorCompanyPanel,#supportCompanyHost) .operator-company-set-chip button:not(.operator-company-set-name){flex:none;min-width:30px}
+    :is(#operatorCompanyPanel,#supportCompanyHost) .operator-company-set-field textarea[role=searchbox]{flex:1 1 120px;width:0;min-width:0;min-height:32px;height:32px;margin:0;padding:0 3px;border:0;outline:0;box-shadow:none;background:transparent;resize:none;white-space:nowrap;overflow:hidden;font:inherit;line-height:32px}
+    @media(max-width:900px){:is(#operatorCompanyPanel,#supportCompanyHost) .operator-company-set-chip button,:is(#operatorCompanyPanel,#supportCompanyHost) .operator-company-set-field textarea[role=searchbox]{min-height:40px;height:40px;line-height:40px}}
     .operator-company-set-options{padding:6px}
     .operator-company-set-options:has(>div:empty){background:transparent;border:0;padding:0 3px}
     .operator-company-set-options>p{margin:0;color:var(--muted);font-size:.8rem}
@@ -1351,7 +1372,16 @@
     void refreshCases(state,true);
     if(!state?.deal&&state?.snapshot===undefined)refresh();
   });
-  document.addEventListener('tenant-support-changed',()=>void refreshCases(state,true));
+  document.addEventListener('visibilitychange',()=>{
+    if(document.hidden)cancelCaseRead(state?.cases);
+    else if(!window.tenantRequestCoordinator)void refreshCases(state,true);
+  });
+  window.addEventListener('focus',()=>{if(!window.tenantRequestCoordinator)void refreshCases(state,true);});
+  document.addEventListener('tenant-support-changed',()=>{
+    if(!state?.cases)return;
+    state.cases.dirty=true;
+    void refreshCases();
+  });
   function refreshActiveCompany(s,force=false){
     if(!s?.multi||!current(s)||!panelOpen(s))return;
     if(s.writing)return false;
@@ -1362,7 +1392,7 @@
     refreshActiveCompany(force=false){return refreshActiveCompany(state,force);},
     refreshPublicLink(force=false){void refreshCases();if(state?.bindingEnabled){if(state.multi){refresh(state);return;}syncPublicLink(state,force);syncProfile(state);}},
     hidePublicLink(){
-      if(state?.cases){state.cases.loaded=false;cancelCaseRead(state.cases);}
+      if(state?.cases){state.cases.dirty=true;cancelCaseRead(state.cases);}
       if(!state?.bindingEnabled)return;
       clearPublicLink(state);
       if(state.multi){

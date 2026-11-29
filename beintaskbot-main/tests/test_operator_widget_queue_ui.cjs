@@ -66,6 +66,12 @@ const wait = async predicate => {
   await tick();await tick();await w.tenantOperator.openDialog(site);
   const selected=()=>d.querySelector('.dialog-source-tabs [aria-pressed=true]');
   assert.deepEqual([...d.querySelectorAll('.dialog-source-tabs button')].map(b=>b.textContent),['Чат','WhatsApp','Комментарий']);
+  const tabBar=w.getComputedStyle(d.querySelector('.dialog-source-tabs'));
+  const tabButton=w.getComputedStyle(d.querySelector('.dialog-source-tabs button'));
+  assert.equal(tabBar.borderTopWidth,'0px','no horizontal line above the composer tabs');
+  assert.equal(tabBar.gap,'8px');
+  assert.equal(tabButton.paddingBlockStart||tabButton.paddingTop,'3px');
+  assert.equal(tabButton.borderBottomWidth,'2px','keep the tab indicator');
   assert.equal(selected().textContent,'Чат');
   const closeControl=()=>d.querySelector('[data-operator-lifecycle=close]');
   assert(!closeControl(),'waiting dialogue cannot be completed');
@@ -77,9 +83,12 @@ const wait = async predicate => {
   await w.tenantOperator.openDialog(site);
   assert.match(d.getElementById('operatorClientCompanyHost').textContent,/недоступны по вашим правам/);
   Object.assign(site,{company_status:'linked',crm_company_id:'confirmed-company',dialog_company_name:'Verified Company',
-    company_details:{email:'synthetic@example.invalid'}});
+    company_details:{phone:'+12025550123',email:'synthetic@example.invalid'}});
   await w.tenantOperator.openDialog(site);
-  assert.match(d.getElementById('operatorClientCompanyHost').textContent,/Verified Company.*synthetic@example.invalid/);
+  const companyDetails=d.getElementById('operatorClientCompanyHost');
+  assert.match(companyDetails.textContent,/Verified Company.*synthetic@example.invalid/);
+  assert.equal([...companyDetails.querySelectorAll('span')].find(value=>value.textContent==='+12025550123')
+    .previousElementSibling.textContent,'Регистрационный номер');
   Object.assign(site,{company_status:'unlinked',crm_company_id:null,dialog_company_name:'test',company_details:undefined});
   await w.tenantOperator.openDialog(site);
   d.querySelector('[data-operator-lifecycle=accept]').click();

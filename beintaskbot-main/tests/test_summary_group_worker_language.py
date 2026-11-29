@@ -86,7 +86,7 @@ def group_worker(language_db, monkeypatch):
     local.execute("INSERT INTO saas_tenant_integrations(tenant_id,provider,status,secrets) VALUES(%s::uuid,'connect','connected',%s)", (A, secret))
     local.commit()
     _policy(mode='fixed', fixed='en')
-    page, ids = _case(f, [AZ], expected='en')
+    page, ids = _case(f, [AZ], expected='en', legacy_open_case=True)
     f['case_id'] = page['ticket']['id']
     f['source_id'] = ids[-1]
     # Model an already-persisted attestation from the previous application
