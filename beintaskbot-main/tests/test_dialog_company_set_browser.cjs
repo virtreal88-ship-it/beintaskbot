@@ -15,6 +15,7 @@ const zoo = {id:'77728e7c-33c8-4034-b8d5-c27385932cbe',name:'Zooplaza',revision:
 const extra = {id:'6da1fca8-5725-4efc-9bf9-bd6888ed2eb5',name:'Pet Market',revision:'3'.repeat(64)};
 const testCase = {id:'f313f81f-5a96-4306-b16f-d61223435690',description:'Active case from this dialogue',
   status:'in_progress',responsible_name:'Synthetic employee'};
+const secondCase={...testCase,id:'a485b167-4c20-4dee-9ccd-b0cf26d334c0',description:'Second independent case'};
 const dialogues = ['Primary','Reserve','New'].map((name,i)=>({
   provider:'connect',channel_id:'source-'+i,conversation_id:i===1?'223456789@lid':'12025550123@s.whatsapp.net',
   lead_id:41+i,channel_name:name,customer_name:name+' chat',customer_kind:'contact',can_send:false
@@ -23,7 +24,7 @@ const dialogues = ['Primary','Reserve','New'].map((name,i)=>({
 async function openApp(browser, width) {
   const context = await browser.newContext({viewport:{width,height:800},hasTouch:width<=900});
   await context.grantPermissions(['clipboard-read','clipboard-write'],{origin});
-  const state = {companies:[akul,zoo],activeCompany:akul.id,calls:[],writes:[],held:[],holdAkul:true,caseReads:[],caseActive:false,paged:false,listOffsets:[]};
+  const state = {companies:[akul,zoo],activeCompany:akul.id,calls:[],writes:[],held:[],holdAkul:true,caseReads:[],progressReads:[],caseActive:false,paged:false,listOffsets:[]};
   const companyResult = user => {
     const id = state.companies.length===1 ? state.companies[0].id
       : state.companies.some(company=>company.id===state.activeCompany) ? state.activeCompany : null;
@@ -68,7 +69,22 @@ async function openApp(browser, width) {
         state.caseReads.push(query);
         if(state.caseGate)await state.caseGate;
         if(state.caseError)return route.fulfill({status:state.caseError,json:{success:false}});
-        return result({tickets:dialog===dialogues[0]&&state.caseActive?[testCase]:[]});
+        return result({tickets:dialog===dialogues[0]&&state.caseActive?[testCase,secondCase]:[]});
+      }
+      if(url.searchParams.get('dialog_progress')==='1'){
+        const id=url.pathname.split('/').at(-1);
+        assert.equal(request.method(),'GET');
+        assert.equal(url.searchParams.get('expected_tenant_id'),tenant);
+        assert.equal(url.searchParams.get('expected_user_id'),String(user));
+        for(const key of ['lead_id','conversation_id','channel_id'])
+          assert.equal(url.searchParams.get(key),String(dialogues[0][key]));
+        state.progressReads.push(id);
+        if(id===testCase.id&&state.developerReplied)return result({status:'working',events:[
+          {kind:'developer_replied',at:'2026-11-28T11:30:00Z'}]});
+        return result(id===testCase.id?{status:'waiting_developer',events:[
+          {kind:'taken',actor:'Synthetic employee',at:'2026-11-28T11:12:00Z'},
+          {kind:'developer_sent',at:'2026-11-28T11:25:00Z'}]}:{status:'new',events:[
+          {kind:'created',at:'2026-11-28T11:00:00Z'}]});
       }
       if(!url.pathname.startsWith(api))return result({});
       const post = request.method()==='POST';
@@ -211,14 +227,13 @@ async function check(browser,width) {
     const mainCases=panel.locator('#operatorCompanyView-main > [data-dialog-active-cases]:last-child');
     await mainCases.getByRole('heading',{name:'Active cases',exact:true}).waitFor();
     assert.equal(await panel.getByRole('tab',{name:'Cases',exact:true}).count(),0);
-    const caseLink=mainCases.getByRole('link',{name:testCase.description});
+    const caseLink=mainCases.getByRole('button',{name:testCase.description});
     await mainCases.getByText('No active cases.').waitFor();
     assert.equal(state.caseReads.length,1,'opening Main requests active cases once');
     state.caseActive=true;
     await page.evaluate(()=>document.dispatchEvent(new CustomEvent('tenant-support-changed')));
     await caseLink.waitFor();
-    assert.equal(await caseLink.getAttribute('href'),'/app?view=support&support_ticket_id='+testCase.id);
-    await mainCases.getByText(/Synthetic employee/).waitFor();
+    await caseLink.locator('..').getByText(/Synthetic employee/).waitFor();
     const retainedLink=await caseLink.elementHandle();
     let releaseCase;
     state.caseGate=new Promise(resolve=>{releaseCase=resolve;});
@@ -249,6 +264,24 @@ async function check(browser,width) {
     state.caseError=null;
     await page.evaluate(()=>document.dispatchEvent(new CustomEvent('tenant-support-changed')));
     await caseLink.waitFor();
+    assert.equal(state.progressReads.length,0);
+    const originalUrl=page.url();
+    await caseLink.click();
+    const progress=mainCases.locator('[data-case-progress]');
+    await progress.getByText('Now: Waiting for the developer',{exact:true}).waitFor();
+    assert.equal(await progress.getByText(/Took the case/).count(),1);
+    const originalProgress=await progress.elementHandle();
+    state.developerReplied=true;
+    await page.evaluate(()=>document.dispatchEvent(new CustomEvent('tenant-dialog-reauthorized')));
+    await progress.getByText(/Developer replied/).waitFor();
+    assert.equal(await progress.evaluate((current,previous)=>current===previous,originalProgress),true,
+      'the current case refreshes on revisit without collapsing');
+    await mainCases.getByRole('button',{name:secondCase.description}).click();
+    await progress.getByText('Now: Waiting for an operator',{exact:true}).waitFor();
+    assert.equal(await progress.getByText(/Took the case/).count(),0);
+    assert.deepEqual(state.progressReads,[testCase.id,testCase.id,secondCase.id]);
+    assert.equal(page.url(),originalUrl,'dialogue remains open; no full case card is opened');
+    await caseLink.locator('..').getByText(/Synthetic employee/).waitFor();
     await panel.getByRole('tab',{name:'Modules',exact:true}).click();
     await mainCases.waitFor({state:'hidden'});
     const readsBeforeReturn=state.caseReads.length;

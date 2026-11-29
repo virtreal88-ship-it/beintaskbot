@@ -994,7 +994,8 @@ def update(profile, ticket_id, data):
                     raise
                 raise TenantLinearError('В этом диалоге уже есть открытое обращение.',409) from None
             if not cur.fetchone(): raise TenantLinearError('Обращение не найдено.',404)
-            _audit(cur,tenant,actor,'support_update','support_ticket',ticket_id,data)
+            audit_data={**data,'case_progress_take':True} if take and current['status']!='in_progress' else data
+            _audit(cur,tenant,actor,'support_update','support_ticket',ticket_id,audit_data)
         conn.commit()
     return mutation_result(profile,ticket_id)
 

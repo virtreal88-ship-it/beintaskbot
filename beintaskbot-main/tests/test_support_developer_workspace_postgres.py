@@ -197,6 +197,22 @@ async def test_two_sources_first_receipt_and_attachment_without_accepting_dialog
         assert resumed['active_chat']['id']==chat['id']
         assert 'destinations' not in resumed
     assert watch(PROFILE,ticket,chat['id'])['revision']==resumed['revision']
+    from tenant_support_dialog_progress import read_progress
+    import tenant_support_inbox_store as support_store
+    monkeypatch.setattr(support_store,'_connect',connection)
+    with connection() as conn:
+        source=conn.execute("""SELECT t.channel_id::text,t.conversation_id,c.lead_id
+          FROM saas_support_tickets t JOIN saas_connect_conversations c ON c.tenant_id=t.tenant_id
+            AND c.connect_channel_id=t.channel_id AND c.conversation_id=t.conversation_id
+          WHERE t.id=%s""",(ticket,)).fetchone()
+        delayed=conn.execute("""UPDATE saas_consultation_group_deliveries
+          SET created_at=updated_at-INTERVAL '5 minutes'
+          WHERE tenant_id=%s AND request_id=%s RETURNING created_at,updated_at""",(A,payload['request_id'])).fetchone()
+    scoped_progress=read_progress(PROFILE,ticket,source['channel_id'],source['conversation_id'],source['lead_id'])
+    confirmed=next(event for event in scoped_progress['events'] if event['kind']=='developer_sent')
+    assert confirmed['at']==delayed['updated_at'].isoformat()
+    assert confirmed['at']!=delayed['created_at'].isoformat()
+    assert 'Test first message' not in repr(scoped_progress)
     selected=[]
     def attachment(credentials,*args):
         selected.append((credentials['channel_id'],credentials['conversation_id']))

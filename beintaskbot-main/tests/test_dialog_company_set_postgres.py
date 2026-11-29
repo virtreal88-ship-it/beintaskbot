@@ -673,3 +673,37 @@ def test_http_profile_sections_and_writes_stay_with_exact_active_company(fixture
             await write('credit', credit, status=409)
             assert [(name, payload['account']) for name, payload in f['calls'] if name in {'task', 'credit'}] == writes
     asyncio.run(scenario())
+
+
+def test_dialog_case_progress_is_exact_and_read_only(fixture, monkeypatch):
+    from tenant_support_dialog_progress import read_progress
+    from tenant_support_inbox_store import ensure_schema
+    import tenant_support_inbox_store as store
+    from tenant_linear_policy import TenantLinearError
+
+    f=fixture
+    monkeypatch.setattr(store,'_connect',f['connect'])
+    route=f['routes']['first']
+    ticket,other=new_id(),new_id()
+    with f['connect']() as conn, conn.cursor() as cur:
+        ensure_schema(conn)
+        for case_id,status in ((ticket,'in_progress'),(other,'resolved')):
+            cur.execute("""INSERT INTO saas_support_tickets
+              (tenant_id,id,channel_id,conversation_id,status,source,reason,description)
+              VALUES(%s,%s,%s,%s,%s,'manual','fixture','Never included in progress')""",
+              (f['tenant'],case_id,route['channel_id'],route['conversation_id'],status))
+        store._audit(cur,f['tenant'],OWNER,'support_update','support_ticket',ticket,
+                     {'status':'in_progress','case_progress_take':True,'description':'Private audit data'})
+    def progress(case_id,key='first',user=OWNER):
+        row=f['routes'][key]
+        return read_progress(actor(f,user),case_id,row['channel_id'],row['conversation_id'],row['lead_id'])
+    result=progress(ticket)
+    assert result['status']=='in_progress'
+    assert [event['kind'] for event in result['events']]==['created','taken']
+    assert result['events'][1]['actor']=='Owner'
+    assert 'Private' not in repr(result) and 'Never included' not in repr(result)
+    assert [event['kind'] for event in progress(other)['events']]==['created']
+    with pytest.raises(TenantLinearError):
+        progress(ticket,'new')
+    with pytest.raises(TenantLinearError):
+        progress(ticket,user=VIEWER)

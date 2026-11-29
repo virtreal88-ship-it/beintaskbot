@@ -24,6 +24,11 @@ def handler(member_from_request, origin, logger, resource, *, message_updates=No
                     _expected(request.query,profile)
                     result=await record_read_io.run(list_dialog_cases,profile,request.query.get('channel_id'),
                         request.query.get('conversation_id'),request.query.get('lead_id'))
+                elif resource=='ticket' and request.query.get('dialog_progress')=='1':
+                    from tenant_support_dialog_progress import read_progress
+                    _expected(request.query,profile)
+                    result=await record_read_io.run(read_progress,profile,request.match_info['ticket_id'],
+                        request.query.get('channel_id'),request.query.get('conversation_id'),request.query.get('lead_id'))
                 elif resource=='tickets':
                     result = await record_read_io.run(listing,profile,request.query.get('status','unresolved'),request.query.get('assignee',''),request.query.get('offset',0),request.query.get('search',''),request.query.get('channel_id',''))
                 elif resource=='consultation':
