@@ -82,9 +82,10 @@ def read_progress(profile, ticket_id, channel, conversation, lead):
                 if latest is None or marker > latest:
                     latest = marker
         status = ticket['status']
-        if status=='resolved' and ticket['resolved_at']:
-            events.append({'kind':'resolved','at':ticket['resolved_at']})
-        elif status=='in_progress' and latest:
+        if status=='resolved':
+            if ticket['resolved_at']:
+                events.append({'kind':'resolved','at':ticket['resolved_at']})
+        elif latest:
             status = 'developer_replied' if latest[2]=='developer_replied' else 'waiting_developer'
         return {'status':status,'events':[
             {**event,'at':event['at'].isoformat()} for event in sorted(
