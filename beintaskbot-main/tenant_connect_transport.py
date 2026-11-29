@@ -1417,7 +1417,8 @@ def _ingest_once(raw: bytes, signature: str, event: dict, *, _native_reference=N
                         str(metadata.get('participant_name') or _phone_from_jid(metadata.get('participant_jid')) or metadata.get('display_name') or metadata.get('participant_jid') or conversation),
                         event.get('occurred_at'),message_type=str(data.get('type') or 'text'),
                         source_external_id='connect:'+str(data.get('id') or event_id),
-                        source_actor=employee if coordinated and employee is not None else None)
+                        source_actor=employee if coordinated and employee is not None else None,
+                        fresh_case_message=bool(message_inserted))
                     if linked and data.get('quotedExternalMessageId'):
                         case_followup_intent=(tenant,linked,'connect:'+str(data.get('id') or event_id),str(data['quotedExternalMessageId']))
                     independent_consultation_reply=known_reply(cur,tenant,channel_id,conversation,str(data.get('id') or event_id))
@@ -1704,17 +1705,27 @@ def send_group_with_receipt(route: dict, text: str, request_id: str, *, media: d
     return {'message_id':str(result['id']),'external_message_id':external,**({'receipt':facts} if facts else {})}
 
 
-def send_consultation_with_receipt(route, text, request_id):
+def send_consultation_with_receipt(route, text, request_id, *, quoted_message_id=None):
     """Accept Connect's durable queue receipt without claiming provider delivery."""
     from tenant_ai_group_coordination import group_jid
     key=str(uuid.UUID(str(request_id)))
     if route.get('native'):
         from tenant_whatsapp_native_transport import text as native_text
-        result=native_text(route,text,key)
+        result=native_text(route,text,key,**({'quoted_message_id':quoted_message_id} if quoted_message_id else {}))
         return {'state':'sent','message_id':result['message_id'],'external_message_id':result['external_message_id']}
+    if quoted_message_id is not None and group_jid(route.get('conversation_id')):
+        return {'state':'sent',**send_group_with_receipt(route,text,key,quoted_message_id=quoted_message_id)}
     endpoint='/group-messages' if group_jid(route.get('conversation_id')) else '/messages'
-    result=_request(route['api_key'],'POST','/v1/channels/'+route['channel_id']+endpoint,
-        {'conversationId':route['conversation_id'],'type':'text','text':text,'clientMessageId':key})
+    payload={'conversationId':route['conversation_id'],'type':'text','text':text,'clientMessageId':key}
+    if quoted_message_id is not None:
+        if not isinstance(quoted_message_id,str) or re.fullmatch(r'[A-Za-z0-9_-]{5,200}',quoted_message_id) is None:
+            raise TenantPlatformError('Invalid quote reference.')
+        payload['quotedExternalMessageId']=quoted_message_id
+        if quoted_once_scope(route.get('tenant_id'),route['channel_id']):
+            endpoint='/quoted-once'
+    result=_request(route['api_key'],'POST','/v1/channels/'+route['channel_id']+endpoint,payload)
+    if endpoint=='/quoted-once':
+        _validate_quoted_once(result,route,key,quoted_message_id)
     message_id=result.get('id') if isinstance(result,dict) else None
     external=result.get('externalMessageId') if isinstance(result,dict) else None
     if not isinstance(message_id,str) or not re.fullmatch(r'[A-Za-z0-9_-]{1,200}',message_id):
