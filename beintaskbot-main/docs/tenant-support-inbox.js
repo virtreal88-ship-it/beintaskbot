@@ -113,13 +113,14 @@
       #supportDetail #supportCompanyHost .operator-company-tabs button{height:auto;min-height:32px}
       #supportDetail .support-case-company h3,#supportDetail .support-activity h3{font-size:15px;margin:0 0 10px}
       #supportCompanyHost [data-company-public-link]>span{display:none}
-      #supportPublicLink{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:6px 8px;border-block:1px solid var(--line);padding-block:8px}
+      #supportPublicLink{display:flex;flex-wrap:wrap;align-items:center;gap:6px 8px;border-block:1px solid var(--line);padding-block:8px}
       #supportPublicLink a{color:var(--ink);text-decoration:none}
       #supportPublicLink a:hover{text-decoration:underline}
-      #supportLinkStatus{grid-column:1/-1;margin:0;color:var(--muted);font-size:13px}
+      #supportLinkStatus{flex-basis:100%;margin:0;color:var(--muted);font-size:13px}
       #supportLinkStatus:empty{display:none}
-      #supportDetail #supportLinkCopy{display:grid;place-items:center;width:44px;height:44px;padding:0}
-      #supportDetail #supportLinkCreate{justify-self:start}
+      #supportDetail #supportLinkCopy{display:grid;place-items:center;width:44px;height:44px;padding:0;margin-left:auto}
+      #supportDetail #supportLinkCreate{padding:0;border:0;background:none;color:var(--brand);font:inherit;cursor:pointer}
+      #supportDetail #supportLinkCreate:hover{text-decoration:underline}
       #supportDetail .support-activity p,#supportDetail .developer-chat-outgoing p{white-space:pre-wrap;overflow-wrap:anywhere}
       #supportDetail .support-developer-form{display:grid;gap:8px;margin:0 0 12px}
       #supportDetail textarea.support-case-text{display:block;width:100%;min-height:88px;box-sizing:border-box;font:inherit;resize:vertical}
@@ -1016,11 +1017,11 @@ const developerPath=(state,suffix='/developer')=>ticketPath(state.ticket,suffix)
       const url=link&&/^\/public\/case\/[A-Za-z0-9_-]{32,100}$/.test(link.path)&&until>Date.now()?new URL(link.path,location.origin):null;
       host.innerHTML=`
         ${url?`<a target="_blank" rel="noopener noreferrer" href="${esc(url.href)}">${esc(label)}</a>`:`<span>${esc(label)}</span>`}
+        ${manageable&&!url&&!message?`<button type="button" id="supportLinkCreate">${cardText('createLink')}</button>`:''}
         <button type="button" class="outline" id="supportLinkCopy" aria-label="${esc(cardText('copy'))}" title="${esc(cardText('copy'))}" ${url?'':'disabled'}>
           <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="8" y="8" width="12" height="12" rx="3"/><path d="M16 8V7a3 3 0 0 0-3-3H7a3 3 0 0 0-3 3v6a3 3 0 0 0 3 3h1"/></svg>
         </button>
-        <p role="status" id="supportLinkStatus">${esc(message||(url?'':cardText(link?'expired':'noLink')))}</p>
-        ${manageable&&!url&&!message?`<button type="button" class="outline" id="supportLinkCreate">${cardText('createLink')}</button>`:''}`;
+        <p role="status" id="supportLinkStatus">${esc(message||(!url&&link?cardText('expired'):''))}</p>`;
       if(url){
         $('supportLinkCopy').onclick=async()=>{
           if(!current()||Date.now()>=until){paint(link);return;}
