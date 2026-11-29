@@ -87,6 +87,14 @@ scope.Date=class extends RealDate{constructor(...args){super(...(args.length?arg
 scope.i18n.language='az';
 assert.deepEqual(days().map(d=>d.textContent),['12.10.2026','Dünən','Bu gün']);
 assert.equal(days()[2].title,'14.10.2026');
+vm.runInContext(source.slice(source.indexOf('  function formatDialogListTime('),source.indexOf('  function isSelectedMergeCard(')),scope);
+for(const [language,today,yesterday] of [['ru','Сегодня','Вчера'],['az','Bu gün','Dünən'],['en','Today','Yesterday']]){
+  scope.i18n.language=language;
+  assert.equal(scope.formatDialogListTime('2026-10-13T20:00:00Z'),today);
+  assert.equal(scope.formatDialogListTime('2026-10-13T19:59:59Z'),yesterday);
+  assert.equal(scope.formatDialogListTime('2026-10-12T19:59:59Z'),'12.10.2026');
+  assert.equal(scope.formatDialogListTime('invalid'),'');
+}
 delete scope.Date;
 scope.i18n.language='ru';
 const details=get('reply','.operator-message-details');details.open=true;

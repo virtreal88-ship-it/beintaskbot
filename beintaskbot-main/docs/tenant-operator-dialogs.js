@@ -2156,14 +2156,8 @@
     const route=['waiting','accepted','closed','dismissed'].map(state=>sources.find(source=>source.lifecycle_enabled&&source.lifecycle?.state===state&&!(state==='waiting'&&source.lifecycle.has_inbound===false))).find(Boolean);
     return lifecycleBadge(route);
   }
-  function formatDialogListTime(value){
-    if(!value)return '';
-    const date=new Date(value);
-    if(!Number.isFinite(date.getTime()))return '';
-    const two=n=>String(n).padStart(2,'0');
-    const day=[two(date.getDate()),two(date.getMonth()+1),String(date.getFullYear()).padStart(4,'0')].join('.');
-    const time=[date.getHours(),date.getMinutes(),date.getSeconds()].map(two).join(':');
-    return day+' '+time;
+  function formatDialogListTime(value,context=messageDayContext()){
+    return messageDayLabel(messageDay(value),context);
   }
   function isSelectedMergeCard(row){
     if(!row?.history_merge_id||!currentDialog?.history_merge_id)return false;
@@ -2200,6 +2194,7 @@
     }else if(name)body.querySelector('.operator-row-meta')?.insertAdjacentHTML('afterend',companyLabelMarkup(name));
   }
   function renderRows(groupsPending=false){
+    const dayContext=messageDayContext();
     $('operatorRows').innerHTML=rows.map((row,index)=>{
       const companyName=row.provider==='operator_widget'?widgetCompany(row):
         (member?.role==='owner'||capabilities.dialog_company_binding===true)?row.dialog_company_name:'';
@@ -2208,7 +2203,7 @@
         ||(row.group_sources||[row]).some(source=>sameDialog(currentDialog,source))
         ||(selectedDialogOwner===identity(member)&&sameDialog(selectedDialog,row));
       const unread=Math.max(0,Number(row.unread_count)||0);
-      const identityText=dialogRowSubtitle(row),timeText=formatDialogListTime(row.last_message_at);
+      const identityText=dialogRowSubtitle(row),timeText=formatDialogListTime(row.last_message_at,dayContext);
       const pendingMissedCall=String(row.last_message_type||'').toLowerCase()==='call_missed'&&(
         row.provider==='connect'&&row.lifecycle_enabled
           ?row.lifecycle?.state!=='accepted'&&row.missed_call_pending===true
@@ -2834,11 +2829,15 @@
     const pad=number=>String(number).padStart(2,'0');
     return [pad(date.getDate()),pad(date.getMonth()+1),String(date.getFullYear()).padStart(4,'0')].join('.');
   }
+  function messageDayContext(now=new Date()){
+    const yesterday=new Date(now.getFullYear(),now.getMonth(),now.getDate()-1);
+    const [todayLabel,yesterdayLabel]=({ru:['Сегодня','Вчера'],az:['Bu gün','Dünən'],en:['Today','Yesterday']})[i18n.language]||['Today','Yesterday'];
+    return {today:messageDay(now),priorDay:messageDay(yesterday),todayLabel,yesterdayLabel};
+  }
+  const messageDayLabel=(day,context)=>!day?'':day===context.today?context.todayLabel:day===context.priorDay?context.yesterdayLabel:day;
   function syncMessageDays(chat){
     let previous='';
-    const now=new Date(),yesterday=new Date(now.getFullYear(),now.getMonth(),now.getDate()-1);
-    const [todayLabel,yesterdayLabel]=({ru:['Сегодня','Вчера'],az:['Bu gün','Dünən'],en:['Today','Yesterday']})[i18n.language]||['Today','Yesterday'];
-    const today=messageDay(now),priorDay=messageDay(yesterday);
+    const context=messageDayContext();
     for(const row of [...chat.children]){
       if(row.hasAttribute('data-message-day'))continue;
       const stamp=row.dataset.messageAt||row.querySelector('.operator-message-meta time[datetime],:scope > time[datetime]')?.dateTime;
@@ -2848,7 +2847,7 @@
       if(day&&previous!==day){
         const node=divider||document.createElement('div');
         if(!divider){node.className='operator-message-day';node.dataset.messageDay='';node.setAttribute('role','separator');row.before(node);}
-        const label=day===today?todayLabel:day===priorDay?yesterdayLabel:day;
+        const label=messageDayLabel(day,context);
         if(node.textContent!==label||node.title!==day){node.textContent=label;node.title=day;node.setAttribute('aria-label',day);}
       }else divider?.remove();
       if(day)previous=day;
