@@ -1590,7 +1590,8 @@ def public_media(token,message_id,client='',connection_factory=None):
         with conn.cursor() as cur:
             cur.execute("SELECT column_name FROM information_schema.columns WHERE table_name='saas_public_case_shares' AND column_name='consultation_id'")
             if not cur.fetchone():return None
-            cur.execute('SELECT * FROM saas_public_case_shares WHERE token_hash=%s AND consultation_id IS NOT NULL',(digest,));share=cur.fetchone()
+            cur.execute("""SELECT * FROM saas_public_case_shares WHERE token_hash=%s
+              AND (consultation_id IS NOT NULL OR revision_key LIKE 'support-card:v2:%%')""",(digest,));share=cur.fetchone()
             if not share:return None
             cur.execute('SELECT 1 FROM saas_public_case_shares WHERE id=%s::uuid AND revoked_at IS NULL AND expires_at>now()',(share['id'],))
             if not cur.fetchone() or message_id not in share['selected_message_ids'] or message_id not in share['selected_media_ids']:

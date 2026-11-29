@@ -386,13 +386,29 @@ def read(token,client=''):
     digest=hashlib.sha256(token.encode()).hexdigest();_rate_limit(hashlib.sha256(str(client or 'unknown').encode()).hexdigest())
     with _connect() as conn:
         with conn.cursor() as cur:
-            cur.execute('''SELECT id::text,public_messages,selected_media_ids,public_identity,updated_at,revision_key,snapshot_revision,is_partial FROM saas_public_case_shares
+            cur.execute('''SELECT id::text,tenant_id,ticket_id,channel_id,conversation_id,
+              public_messages,selected_media_ids,public_identity,updated_at,revision_key,snapshot_revision,is_partial
+              FROM saas_public_case_shares
               WHERE token_hash=%s AND revoked_at IS NULL AND expires_at>now()''',(digest,))
             row=cur.fetchone()
-    if not row:raise TenantLinearError('Страница недоступна.',404)
-    result=dict(row)
-    result['snapshot_at']=result.pop('updated_at').isoformat()
-    result.pop('revision_key',None)
+            if not row:raise TenantLinearError('Страница недоступна.',404)
+            result={key:row[key] for key in ('id','public_messages','selected_media_ids',
+                'public_identity','snapshot_revision','is_partial')}
+            result['snapshot_at']=row['updated_at'].isoformat()
+            key=row['revision_key'] or ''
+            if key.startswith('support-card:') and not key.startswith('support-card:v2:'):
+                # Restrict a previously distributed token without adding newly
+                # disclosed identity or messages to that frozen snapshot.
+                from tenant_support_case_context import card_history_projection, load_scope, predicate
+                scope=card_history_projection(cur,load_scope(cur,row['tenant_id'],row['ticket_id'],
+                    row['channel_id'],row['conversation_id']))
+                where,args=predicate(scope)
+                cur.execute('SELECT m.id::text AS id FROM saas_crm_messages m WHERE '+where+
+                    ' AND m.id=ANY(%s::uuid[])',(*args,[item['id'] for item in result['public_messages']]))
+                admitted={item['id'] for item in cur.fetchall()}
+                result['public_messages']=[item for item in result['public_messages'] if item['id'] in admitted]
+                result['selected_media_ids']=[]
+                result['case_history_unavailable']=not scope['history_context']['accepted_at']
     return result
 
 

@@ -5,12 +5,11 @@ import hashlib
 import hmac
 import json
 import os
-import re
 import uuid
 
 from tenant_linear_policy import TenantLinearError, identifier
 from tenant_support_access import require
-from tenant_support_case_context import card_history_projection, load_scope, messages
+from tenant_support_case_context import all_messages, card_history_projection, load_scope
 from tenant_platform_core import _fernet
 import tenant_dialog_consultations as flow
 
@@ -268,30 +267,48 @@ def _token(tenant, share):
 
 
 def _active_link(cur, tenant, ticket):
-    cur.execute("""SELECT s.id::text,s.token_hash,s.expires_at,s.revision_key,d.body
-      FROM saas_public_case_shares s
-      LEFT JOIN saas_internal_consultations c ON c.tenant_id=s.tenant_id AND c.id=s.consultation_id
-      LEFT JOIN saas_consultation_group_deliveries d ON d.tenant_id=s.tenant_id AND d.consultation_id=c.id
-        AND d.case_id=c.case_id AND d.channel_id=s.group_channel_id AND d.conversation_id=s.group_conversation_id
-        AND NOT d.is_chat_followup
-      WHERE s.tenant_id=%s::uuid AND s.revoked_at IS NULL AND s.expires_at>now()
-        AND ((s.ticket_id=%s::uuid AND s.revision_key LIKE 'support-card:%%')
-          OR (c.case_id=%s::uuid AND d.body IS NOT NULL))
-      ORDER BY s.created_at DESC,s.id DESC LIMIT 10""", (tenant,ticket,ticket))
+    cur.execute("""SELECT id::text,token_hash,expires_at FROM saas_public_case_shares
+      WHERE tenant_id=%s::uuid AND ticket_id=%s::uuid AND revoked_at IS NULL AND expires_at>now()
+        AND revision_key LIKE 'support-card:v2:%%'
+      ORDER BY created_at DESC,id DESC LIMIT 10""", (tenant,ticket))
     for row in cur.fetchall():
-        # Older seven-day links were generated once and retained only in their case delivery.
-        if (row['revision_key'] or '').startswith('support-card:'):
-            tokens = [_token(tenant,row['id'])]
-        else:
-            tokens = re.findall(r'/public/case/([A-Za-z0-9_-]{43})(?![A-Za-z0-9_-])',row['body'])
-        for token in tokens:
-            if hmac.compare_digest(row['token_hash'],hashlib.sha256(token.encode()).hexdigest()):
-                return {'path':'/public/case/'+token,'expires_at':row['expires_at']}
+        token = _token(tenant,row['id'])
+        if hmac.compare_digest(row['token_hash'],hashlib.sha256(token.encode()).hexdigest()):
+            return {'path':'/public/case/'+token,'expires_at':row['expires_at']}
     return None
 
 
-def link(profile, ticket, payload=None):
+def _case_share_identity(cur, tenant, ticket, scope):
     from tenant_public_case import _public_text
+    cur.execute('''SELECT t.created_by,t.status,t.priority,t.description,t.original_description,t.next_steps,
+        c.conversation_id,c.conversation_kind,c.contact_name,c.display_name,c.manual_display_name,
+        ch.name AS source_name,m.display_name AS assignee_name
+      FROM saas_support_tickets t JOIN saas_connect_conversations c
+        ON c.tenant_id=t.tenant_id AND c.connect_channel_id=t.channel_id AND c.conversation_id=t.conversation_id
+      JOIN saas_connect_channels ch ON ch.tenant_id=t.tenant_id AND ch.connect_channel_id=t.channel_id
+      LEFT JOIN saas_tenant_members m ON m.tenant_id=t.tenant_id AND m.telegram_id=t.assigned_to
+      WHERE t.tenant_id=%s::uuid AND t.id=%s::uuid''', (tenant,ticket))
+    source = cur.fetchone()
+    identity, _ = flow._public_header(cur,tenant,source['created_by'],scope['channel_id'],source)
+    identity['customer_name'] = _public_text(identity['customer_name'] or flow._human_preview_name(
+        source['manual_display_name'] or source['contact_name'] or source['display_name'],source['conversation_id']))
+    context = scope['history_context']
+    identity.update(dialog_version=1,case={
+        'number': ticket[:8].upper(),
+        'source_name': _public_text(source['source_name']),
+        'assignee_name': _public_text(flow._human_preview_name(source['assignee_name'])),
+        'created_at': context['created_at'],
+        'accepted_at': context['accepted_at'],
+        'status': source['status'],
+        'priority': source['priority'],
+        'description': _public_text(source['description']),
+        'original_description': _public_text(source['original_description']),
+        'next_steps': _public_text(source['next_steps']),
+    })
+    return identity
+
+
+def link(profile, ticket, payload=None):
     ticket=identifier(ticket)
     with flow._connect() as conn, conn.cursor() as cur:
         flow.require_schema(conn)
@@ -311,19 +328,25 @@ def link(profile, ticket, payload=None):
         if not cur.fetchone():raise TenantLinearError('Обращение недоступно.',404)
         existing=_active_link(cur,tenant,ticket)
         if existing:return {'link':existing}
-        rows=messages(cur,card_history_projection(cur,scope),limit=50)
-        public=[{'id':row['id'],'speaker':'Müştəri' if row['direction']=='incoming' else 'Əməkdaş',
-                 'text':_public_text(row['body']),'type':'text','at':row['happened_at'].isoformat()}
-                for row in rows if row['message_type']=='text' and _public_text(row['body'])]
-        if not public:raise TenantLinearError('В периоде обращения нет текста для ссылки.',409)
+        display_scope=card_history_projection(cur,scope)
+        rows=all_messages(cur,display_scope)
+        identity=_case_share_identity(cur,tenant,ticket,display_scope)
+        # The public media reader verifies the exact route and frozen source version.
+        media=[row['id'] for row in rows if row['kommo_lead_id']==scope['lead_id']
+               and flow.public_preview_fields(row)['media_shareable']]
+        allowed=set(media)
+        public=[flow.public_dialog_message(row,scope,identity,allowed) for row in rows]
         share=str(uuid.uuid4())
         token=_token(tenant,share)
         cur.execute('''INSERT INTO saas_public_case_shares(id,tenant_id,ticket_id,channel_id,conversation_id,
-          token_hash,selected_message_ids,public_messages,created_by,expires_at,revision_key)
-          VALUES(%s::uuid,%s::uuid,%s::uuid,%s::uuid,%s,%s,%s::jsonb,%s::jsonb,%s,now()+interval '7 days',%s)
+          token_hash,selected_message_ids,selected_media_ids,public_messages,created_by,expires_at,revision_key,
+          source_versions,is_partial,public_identity)
+          VALUES(%s::uuid,%s::uuid,%s::uuid,%s::uuid,%s,%s,%s::jsonb,%s::jsonb,%s::jsonb,%s,now()+interval '7 days',%s,
+            %s::jsonb,%s,%s::jsonb)
           RETURNING expires_at''',(share,tenant,ticket,scope['channel_id'],scope['conversation_id'],
-          hashlib.sha256(token.encode()).hexdigest(),json.dumps([row['id'] for row in public]),json.dumps(public),
-          actor,'support-card:'+share))
+          hashlib.sha256(token.encode()).hexdigest(),json.dumps([row['id'] for row in rows]),json.dumps(media),json.dumps(public),
+          actor,'support-card:v2:'+share,json.dumps({row['id']:flow.version(row) for row in rows if row['id'] in allowed}),
+          any(row['message_type'] in flow._MEDIA_TYPES and row['id'] not in allowed for row in rows),json.dumps(identity)))
         expires=cur.fetchone()['expires_at']
         from tenant_ai_agents_store import _audit
         _audit(cur,tenant,actor,'public_case_share_create','support_ticket',ticket,{'share_id':share,'expires_in_days':7})

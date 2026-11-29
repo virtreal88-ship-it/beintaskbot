@@ -40,6 +40,7 @@ def test_create_freezes_all_episode_members_and_preserves_accepted_state(episode
     assert detail['scope']['message_count']==255
     assert detail['scope']['initial_limit'] is None
     assert detail['history_context']['episode_id']==accepted['id']
+    assert store.detail(PROFILE,ticket['id'],card_history=True)['scope']['message_count']==255
     all_rows=list(detail['messages'])
     while detail['next_before']:
         detail=store.detail(PROFILE,ticket['id'],before=detail['next_before'])
@@ -48,6 +49,7 @@ def test_create_freezes_all_episode_members_and_preserves_accepted_state(episode
     # Later members of the still-open cycle never expand this saved request.
     late=seed_members(episodes,accepted['id'],1)
     assert store.detail(PROFILE,ticket['id'])['scope']['message_count']==255
+    assert store.detail(PROFILE,ticket['id'],card_history=True)['scope']['message_count']==255
     assert store.create(PROFILE,request)['ticket']['id']==ticket['id']
     command('close',1)
     assert store.create(PROFILE,request)['ticket']['id']==ticket['id']

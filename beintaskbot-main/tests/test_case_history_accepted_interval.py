@@ -1,4 +1,6 @@
 """Synthetic case UI/share interval and recipient fanout, no live sends."""
+import hashlib
+import json
 import uuid
 import pytest
 from test_dialog_consultations import database, db, ready, A, B, CA, CB, PROFILE, flow, TARGET
@@ -60,7 +62,78 @@ def test_missing_acceptance_is_explicit_and_never_adds_future_messages(ready):
     assert [m['id'] for m in detail['messages']]==keys[3:53]
     earlier=store.detail(PROFILE,case,before=detail['next_before'])
     assert [m['id'] for m in earlier['messages']]==keys[:3]
+    card=store.detail(PROFILE,case,card_history=True)
+    assert card['history_context']['boundary_status']=='boundary_unknown'
+    assert card['messages']==[] and card['next_before'] is None
     with pytest.raises(TenantLinearError):store.detail({'tenant_id':B,'telegram_id':22},case)
+    assert not sender.called
+
+
+def test_card_and_public_link_freeze_the_same_full_interval(ready,monkeypatch):
+    from cryptography.fernet import Fernet
+    from tenant_public_case import media, read
+    from tenant_support_case_developer import link
+    local,_,sender=ready
+    case,keys=seed_interval(ready,total=75)
+    monkeypatch.setenv('TENANT_ENCRYPTION_KEY',Fernet.generate_key().decode())
+    local.execute("""UPDATE saas_support_tickets SET created_at='2026-11-01T12:01:08Z',history_scope='snapshot',
+      description='Synthetic issue',next_steps='Check the cable',created_by=11,assigned_to=33 WHERE id=%s""",(case,))
+    local.execute("""DELETE FROM saas_support_ticket_messages WHERE tenant_id=%s AND ticket_id=%s
+      AND message_id=ANY(%s::uuid[])""",(A,case,keys[:25]))
+    local.execute("""UPDATE saas_connect_conversations SET contact_name='Synthetic Customer'
+      WHERE tenant_id=%s AND connect_channel_id=%s AND conversation_id='client'""",(A,CA))
+    local.execute("""CREATE TABLE IF NOT EXISTS saas_connect_direct_identities(
+      tenant_id UUID,connect_channel_id UUID,identity_key TEXT,canonical_conversation_id TEXT,verified_at TIMESTAMPTZ DEFAULT now())""")
+    local.execute("""INSERT INTO saas_connect_direct_identities(tenant_id,connect_channel_id,identity_key,canonical_conversation_id)
+      VALUES(%s::uuid,%s::uuid,'15551234567@s.whatsapp.net','client')""",(A,CA))
+    external=str(uuid.uuid4())
+    local.execute("""UPDATE saas_crm_messages SET message_type='image',external_id=%s WHERE id=%s""",('connect:'+external,keys[9]))
+    local.execute("""UPDATE saas_crm_messages SET message_type='document',body='password: private' WHERE id=%s""",(keys[10],))
+    local.execute("""UPDATE saas_crm_messages SET created_at='2026-11-02' WHERE id=%s""",(keys[20],))
+    old_token='a'*43
+    old_rows=[{'id':key,'text':text} for key,text in zip((keys[0],keys[4],keys[-1]),('Before','Allowed','After'))]
+    local.execute("""INSERT INTO saas_public_case_shares(id,tenant_id,ticket_id,channel_id,conversation_id,
+      token_hash,selected_message_ids,public_messages,expires_at,revision_key)
+      VALUES(%s,%s,%s,%s,'client',%s,%s::jsonb,%s::jsonb,now()+interval '1 day','support-card:legacy')""",
+      (uuid.uuid4(),A,case,CA,hashlib.sha256(old_token.encode()).hexdigest(),
+       json.dumps([row['id'] for row in old_rows]),json.dumps(old_rows)))
+    local.commit()
+    old=read(old_token,'old-card')
+    assert old['public_messages']==[old_rows[1]] and old['public_identity']=={}
+    assert link(PROFILE,case)['link'] is None
+    expected=keys[3:20]+keys[21:69]
+    recent=store.detail(PROFILE,case,card_history=True)
+    earlier=store.detail(PROFILE,case,before=recent['next_before'],card_history=True)
+    assert [row['id'] for row in earlier['messages']+recent['messages']]==expected
+    url=link(PROFILE,case,{})['link']
+    token=url['path'].rsplit('/',1)[-1]
+    shared=read(token,'new-card')
+    assert [row['id'] for row in shared['public_messages']]==expected
+    assert shared['selected_media_ids']==[keys[9]] and shared['is_partial']
+    assert 'password: private' not in json.dumps(shared)
+    assert not {'tenant_id','ticket_id','channel_id','conversation_id'} & shared.keys()
+    identity=shared['public_identity']
+    assert (identity['customer_name'],identity['verified_phone'],identity['operator_name'])==(
+        'Synthetic Customer','+15551234567','Owner')
+    assert identity['case']['number']==case[:8].upper()
+    assert identity['case']['source_name']
+    assert identity['case']['assignee_name']=='Employee'
+    assert identity['case']['description']=='Synthetic issue'
+    assert identity['case']['next_steps']=='Check the cable'
+    assert identity['case']['accepted_at']==recent['history_context']['accepted_at']
+    assert identity['case']['created_at']==recent['history_context']['created_at']
+    store.update(PROFILE,case,{'status':'resolved'})
+    assert store.detail(PROFILE,case,card_history=True)['messages']==recent['messages']
+    assert link(PROFILE,case,{})['link']==url and read(token,'new-card')==shared
+
+    async def download(ref,**_):
+        assert ref['message_id']==external and ref['route']['conversation_id']=='client'
+        return b'synthetic', 'image/png'
+    monkeypatch.setattr('tenant_connect_media.download_media',download)
+    assert media(token,keys[9],'new-card-media')['mimeType']=='image/png'
+    for key in (keys[10],keys[-1]):
+        with pytest.raises(TenantLinearError):
+            media(token,key,'new-card-media')
     assert not sender.called
 
 
@@ -132,6 +205,7 @@ def test_historical_selected_membership_cannot_expand_from_acceptance(ready):
     detail=store.detail(PROFILE,case)
     assert detail['history_context']['boundary_status']=='accepted_interval'
     assert [m['id'] for m in detail['messages']]==[keys[8]]
+    assert [m['id'] for m in store.detail(PROFILE,case,card_history=True)['messages']]==[keys[8]]
     assert [m['id'] for m in flow.preview(PROFILE,{'channel_id':CA,'conversation_id':'client','case_id':case})['messages']]==[keys[8]]
     assert not sender.called
 
