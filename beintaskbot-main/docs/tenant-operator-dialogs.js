@@ -1546,7 +1546,7 @@
     mobileStyle.textContent+=`.operator-create-ticket-compact{display:inline-flex;align-items:center;justify-content:center;gap:4px;min-height:32px;padding:4px 8px;white-space:nowrap}.operator-create-ticket-compact>span:first-child{font-size:18px;font-weight:700;line-height:1}`;
     mobileStyle.textContent+=`@media(max-width:900px){body:has(#view-dialogs.active #operatorDialogs:not([data-conversation-open=true])) main{padding-left:0!important;padding-right:0!important}body:has(#view-dialogs.active #operatorDialogs:not([data-conversation-open=true])) .operator-list-pane{padding-left:max(6px,env(safe-area-inset-left));padding-right:max(6px,env(safe-area-inset-right))}}`;
     // Keep the mobile conversation header to one toolbar row; details stay in the existing menu/card.
-    mobileStyle.textContent+=`@media(max-width:900px){#operatorConversationHeader{padding:4px;gap:2px;min-height:56px}#operatorConversationHeader .operator-back-to-list{width:32px;min-width:32px;min-height:44px;justify-content:center;padding:0}#operatorConversationHeader .operator-conversation-head-copy{flex-direction:row;align-items:center;gap:4px}#operatorConversationHeader .operator-dialog-head-row{width:auto;flex:1;min-width:0}#operatorConversationHeader .operator-dialog-head-main{min-width:0;gap:0 4px}#operatorConversationHeader .operator-dialog-title{max-width:100%;min-width:0;min-height:0;font-size:14px;line-height:20px}#operatorConversationHeader .operator-dialog-title-text{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}#operatorConversationHeader #operatorClientCardOpen{width:44px;min-width:44px;height:44px;min-height:44px;margin:0 4px 0 0}#operatorConversationHeader #operatorClientCardOpen .operator-header-avatar{width:30px;height:30px}#operatorConversationHeader .operator-client-phone,#operatorConversationHeader .operator-channel-label{font-size:10px;line-height:12px;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}#operatorConversationHeader .operator-dialog-head-secondary{position:static;display:flex;flex:none;align-items:center;gap:2px;min-height:44px}#operatorConversationHeader #operatorCreateTicketHost button{width:auto;min-width:44px;height:44px;min-height:44px;padding:0 5px}#operatorConversationHeader .operator-more-actions{position:relative}#operatorConversationHeader .operator-action-menu{max-width:calc(100vw - 16px)}}`;
+    mobileStyle.textContent+=`@media(max-width:900px){#operatorConversationHeader{padding:4px;gap:2px;min-height:56px}#operatorConversationHeader .operator-back-to-list{width:32px;min-width:32px;min-height:44px;justify-content:center;padding:0}#operatorConversationHeader .operator-conversation-head-copy{flex-direction:row;align-items:center;gap:4px}#operatorConversationHeader .operator-dialog-head-row{width:auto;flex:1;min-width:0}.operator-conversation-header .operator-dialog-head-main{min-width:0;gap:0 4px}#operatorConversationHeader .operator-dialog-title{max-width:100%;min-width:0;min-height:0;font-size:14px;line-height:20px}#operatorConversationHeader .operator-dialog-title-text{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}#operatorConversationHeader #operatorClientCardOpen{width:44px;min-width:44px;height:44px;min-height:44px;margin:0 4px 0 0}#operatorConversationHeader .operator-conversation-header .operator-header-avatar{width:30px;height:30px}.operator-conversation-header .operator-client-phone,#operatorConversationHeader .operator-channel-label{font-size:10px;line-height:12px;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}#operatorConversationHeader .operator-dialog-head-secondary{position:static;display:flex;flex:none;align-items:center;gap:2px;min-height:44px}#operatorConversationHeader #operatorCreateTicketHost button{width:auto;min-width:44px;height:44px;min-height:44px;padding:0 5px}#operatorConversationHeader .operator-more-actions{position:relative}#operatorConversationHeader .operator-action-menu{max-width:calc(100vw - 16px)}}`;
     document.head.appendChild(mobileStyle);
     const compactCompanyCloseStyle=document.createElement('style');compactCompanyCloseStyle.textContent=`
     `;document.head.append(compactCompanyCloseStyle);
@@ -2021,7 +2021,7 @@
   const dialogRowSubtitle=row=>{const identity=mergeDisplayPhone(row)||dialogIdentity(row);return !isDialogGroup(row)&&identity===visualDialogTitle(row)?'':identity;};
   const avatarUrl=row=>'/api/platform/ai/dialogs/avatar?'+new URLSearchParams({provider:row.provider||'connect',lead_id:String(row.lead_id||''),channel_id:String(row.channel_id||''),conversation_id:String(row.conversation_id||'')});
   const avatarAttempts=new Set(),avatarReady=new Set(),avatarQueue=[];let avatarActive=0,avatarObserver;
-  const avatarMarkup=(row,header=false)=>{
+  const avatarMarkup=row=>{
     if(row.archive_read_only||row.provider!=='connect'||!['','available'].includes(row.avatar_status||''))return '';
     const url=avatarUrl(row),key=identity(member)+':'+url;
     return `<img class="operator-row-avatar-image" ${row.avatar_status==='available'||avatarReady.has(key)?`src="${esc(url)}"`:`data-avatar-src="${esc(url)}"`} alt="" loading="lazy" decoding="async" referrerpolicy="no-referrer" onerror="this.remove()">`;
@@ -2033,6 +2033,29 @@
     if(!('IntersectionObserver' in window)){images.slice(0,8).forEach(enqueue);return;}
     avatarObserver=new IntersectionObserver(entries=>{for(const entry of entries)if(entry.isIntersecting){avatarObserver.unobserve(entry.target);const image=entry.target.querySelector('[data-avatar-src]');if(image)enqueue(image);}}, {rootMargin:'40px'});
     images.forEach(image=>avatarObserver.observe(image.parentElement));
+  }
+
+  function dialogueHeaderIdentity(route,{name=visualDialogTitle(route),phone=visualDialogPhone(route),interactive=false,showAvatar=false}={}){
+    const group=isDialogGroup(route),channel=route.channel_name||'';
+    const avatar=`<span class="operator-row-avatar operator-header-avatar" aria-hidden="true">${group?'◉':esc(name.slice(0,1).toLocaleUpperCase())}${showAvatar?avatarMarkup(route):''}</span>`;
+    const label=esc(clientCardText('title'));
+    const avatarControl=interactive?`<button type="button" id="operatorClientCardOpen" title="${label}" aria-label="${label}" aria-controls="operatorClientCard" aria-expanded="false">${avatar}</button>`:avatar;
+    const title=interactive?`<button type="button" id="operatorDialogTitleText" class="operator-dialog-title-text" aria-controls="operatorClientCard" aria-expanded="false" data-user-content>${esc(name)}</button>`:`<span class="operator-dialog-title-text" data-user-content>${esc(name)}</span>`;
+    return `<div class="operator-dialog-head-row"><div class="operator-dialog-head-main">
+      ${avatarControl}<div class="operator-dialog-head-identity">
+        <div ${interactive?'id="operatorDialogTitleSlot"':''} class="operator-dialog-title operator-dialog-title-slot" role="heading" aria-level="2">${title}</div>
+        <div class="operator-header-meta" data-header-meta>
+          ${!group&&(phone||interactive)?`<span class="operator-client-phone" data-header-phone data-user-content>${esc(phone)}</span>`:''}
+          ${!group&&channel&&(phone||interactive)?'<span aria-hidden="true">·</span>':''}
+          ${channel?`<span class="operator-client-source" title="${esc(channel)}" data-user-content>${esc(channel)}</span>`:''}
+          <span ${interactive?'id="operatorDialogCompanyName"':''} class="operator-dialog-company-name" data-header-company data-user-content hidden></span>
+        </div>
+      </div>
+    </div></div>`;
+  }
+  function renderHistoryHeader(host,route,identityOptions){
+    host.innerHTML=`<div class="operator-conversation-head-copy">${dialogueHeaderIdentity(route,identityOptions)}</div>`;
+    hydrateAvatars();
   }
 
   const sharedMessageCopy=()=>({
@@ -3025,21 +3048,21 @@
     #operatorCompanyPanelResize:hover::before,#operatorCompanyPanelResize:focus-visible::before,#operatorCompanyPanelResize[data-dragging="true"]::before{background:var(--brand)}
     #operatorCompanyPanelResize:focus-visible{outline:0}
     #operatorConversationLayout:has(> #operatorCompanyPanel[open])>#operatorCompanyPanelResize{display:block}
-    #operatorConversationHeader .operator-dialog-head-main{display:flex;align-items:center;flex-wrap:nowrap;min-width:0;gap:8px}
-    #operatorConversationHeader .operator-dialog-head-identity{display:flex;flex-direction:column;justify-content:center;gap:2px;flex:1;min-width:0}
-    #operatorConversationHeader #operatorDialogTitleSlot{min-width:0;max-width:none;min-height:22px}
-    #operatorConversationHeader .operator-header-meta{display:flex;align-items:center;gap:4px;min-width:0;min-height:14px;color:var(--muted);font-size:12px;line-height:14px}
-    #operatorConversationHeader .operator-header-meta:empty{display:none}
-    #operatorConversationHeader .operator-client-phone,#operatorConversationHeader .operator-client-source{display:block;min-width:0;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-    #operatorConversationHeader .operator-client-source{flex:0 1 auto}
-    #operatorDialogCompanyName{display:block;align-self:center;flex:0 1 auto;width:max-content;min-width:0;max-width:min(180px,38%);box-sizing:border-box;padding-inline:5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;border-radius:5px;font-size:10px;font-weight:600;line-height:11px;color:#1d4ed8;background:#e8f1ff}
-    #operatorDialogCompanyName[hidden]{display:none!important}
-    [data-theme="dark"] #operatorDialogCompanyName{color:#bfdbfe;background:#1e3a5f}
+    .operator-conversation-header .operator-dialog-head-main{display:flex;align-items:center;flex-wrap:nowrap;min-width:0;gap:8px}
+    .operator-conversation-header .operator-dialog-head-identity{display:flex;flex-direction:column;justify-content:center;gap:2px;flex:1;min-width:0}
+    .operator-conversation-header .operator-dialog-title-slot{min-width:0;max-width:none;min-height:22px}
+    .operator-conversation-header .operator-header-meta{display:flex;align-items:center;gap:4px;min-width:0;min-height:14px;color:var(--muted);font-size:12px;line-height:14px}
+    .operator-conversation-header .operator-header-meta:empty{display:none}
+    .operator-conversation-header .operator-client-phone,.operator-conversation-header .operator-client-source{display:block;min-width:0;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+    .operator-conversation-header .operator-client-source{flex:0 1 auto}
+    .operator-dialog-company-name{display:block;align-self:center;flex:0 1 auto;width:max-content;min-width:0;max-width:min(180px,38%);box-sizing:border-box;padding-inline:5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;border-radius:5px;font-size:10px;font-weight:600;line-height:11px;color:#1d4ed8;background:#e8f1ff}
+    .operator-dialog-company-name[hidden]{display:none!important}
+    [data-theme="dark"] .operator-dialog-company-name{color:#bfdbfe;background:#1e3a5f}
     #operatorDialogPartnerName{min-width:0;max-width:min(180px,18vw);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
     #operatorDialogPartnerName[hidden],#operatorConversationHeader .operator-dialog-head-secondary:has(> #operatorDialogPartnerName:not([hidden]))>.operator-agent-label{display:none}
     #operatorClientCardOpen,#operatorDialogTitleText{box-sizing:border-box;border:0;background:transparent;color:inherit;cursor:pointer;padding:0}
     #operatorClientCardOpen{display:grid;place-items:center;flex:none;width:44px;min-width:44px;height:44px;min-height:44px;margin:0;border-radius:8px}
-    #operatorClientCardOpen .operator-header-avatar{margin:0;width:40px;height:40px;font-size:17px}
+    .operator-conversation-header .operator-header-avatar{margin:0;width:40px;height:40px;font-size:17px}
     #operatorClientCardOpen:focus-visible,#operatorDialogTitleText:focus-visible{outline:2px solid var(--brand);outline-offset:-2px}
     #operatorDialogTitleText{font:inherit;text-align:start;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;border-radius:5px;margin:0}
     .operator-history-tools{display:flex;align-items:center;gap:4px;flex:none;padding-inline-end:12px}
@@ -3104,7 +3127,7 @@
       #operatorCompanyPanel .operator-client-panel-content{scrollbar-gutter:auto}
       #operatorConversationHeader .operator-conversation-head-copy{flex-direction:row;align-items:center;min-width:0}
       #operatorConversationHeader .operator-dialog-head-row{flex:1;min-width:0}
-      #operatorConversationHeader .operator-dialog-head-main{flex:1;min-width:0}
+      .operator-conversation-header .operator-dialog-head-main{flex:1;min-width:0}
       #operatorConversationHeader .operator-dialog-head-secondary{position:static;flex:none;gap:3px}
       #operatorDialogPartnerName{display:none}
     }
@@ -3329,15 +3352,10 @@
     const developerNodes=sameCard?[...($('operatorClientDeveloperHost')?.childNodes||[])]:[],developerStatus=sameCard?[...($('operatorClientDeveloperStatus')?.childNodes||[])]:[];
     clientCardDispose(Boolean(companySnapshot));
     oldCard?.remove();oldCompany?.remove();
-    head.className='operator-conversation-header';head.innerHTML=`<button type="button" class="operator-back-to-list" data-operator-back aria-label="${esc(t('backToList'))}" title="${esc(t('backToList'))}">‹</button><div class="operator-conversation-head-copy"><div class="operator-dialog-head-row"><div class="operator-dialog-head-main"><button type="button" id="operatorClientCardOpen" title="${esc(clientCardText('title'))}" aria-label="${esc(clientCardText('title'))}" aria-controls="operatorClientCard" aria-expanded="false"></button><div class="operator-dialog-head-identity"><div id="operatorDialogTitleSlot" class="operator-dialog-title" role="heading" aria-level="2"><button type="button" id="operatorDialogTitleText" class="operator-dialog-title-text" aria-controls="operatorClientCard" aria-expanded="false" data-user-content>${esc(name)}</button></div><div class="operator-header-meta" data-header-meta>${group?'':`<span class="operator-client-phone" data-header-phone data-user-content>${esc(phone||phoneUnavailable())}</span>`}${!group&&channel?'<span aria-hidden="true">·</span>':''}${channel?`<span class="operator-client-source" title="${esc(channel)}" data-user-content>${esc(channel)}</span>`:''}<span id="operatorDialogCompanyName" data-user-content hidden></span></div></div></div></div><div class="operator-dialog-head-secondary">${!editable?`<span class="operator-agent-label" data-user-content>${esc(assignmentLabel(route))}</span>`:''}<span id="operatorCreateTicketHost"></span><span id="operatorBrowserCallHost"></span><span id="operatorDialogPartnerName" data-user-content hidden></span><details id="operatorMoreActions" class="operator-more-actions"><summary class="operator-icon-button" aria-label="${esc(t('moreActions'))}" title="${esc(t('moreActions'))}">⋯</summary><div class="operator-action-menu" role="menu">${!editable?`<div class="operator-menu-agent"><small>${esc(t('agent'))}</small><span data-user-content>${esc(assignmentLabel(route))}</span></div>`:''}<div id="operatorPrimaryAction" class="operator-primary-action"></div><div id="operatorMenuExtra"></div></div></details></div></div><p id="operatorActionReason" class="operator-status-explanation" role="status" hidden></p>`;
+    head.className='operator-conversation-header';head.innerHTML=`<button type="button" class="operator-back-to-list" data-operator-back aria-label="${esc(t('backToList'))}" title="${esc(t('backToList'))}">‹</button><div class="operator-conversation-head-copy">${dialogueHeaderIdentity(route,{name,phone:phone||phoneUnavailable(),interactive:true,showAvatar:true})}<div class="operator-dialog-head-secondary">${!editable?`<span class="operator-agent-label" data-user-content>${esc(assignmentLabel(route))}</span>`:''}<span id="operatorCreateTicketHost"></span><span id="operatorBrowserCallHost"></span><span id="operatorDialogPartnerName" data-user-content hidden></span><details id="operatorMoreActions" class="operator-more-actions"><summary class="operator-icon-button" aria-label="${esc(t('moreActions'))}" title="${esc(t('moreActions'))}">⋯</summary><div class="operator-action-menu" role="menu">${!editable?`<div class="operator-menu-agent"><small>${esc(t('agent'))}</small><span data-user-content>${esc(assignmentLabel(route))}</span></div>`:''}<div id="operatorPrimaryAction" class="operator-primary-action"></div><div id="operatorMenuExtra"></div></div></details></div></div><p id="operatorActionReason" class="operator-status-explanation" role="status" hidden></p>`;
     if(menuWasOpen)$('operatorMoreActions').open=true;
     head.parentElement.querySelector('[data-identity-warning]')?.remove();if(route.identity_conflict){const warning=document.createElement('p');warning.dataset.identityWarning='true';warning.className='operator-ai-context';warning.setAttribute('role','status');warning.textContent=({ru:'История WhatsApp разделена между JID/LID. AI остановлен до проверки связи диалогов.',az:'WhatsApp tarixçəsi JID/LID arasında bölünüb. Əlaqə yoxlanana qədər AI dayandırılıb.',en:'WhatsApp history is split between JID/LID. AI is blocked pending identity review.'})[i18n.language];head.after(warning);}
     const trigger=$('operatorClientCardOpen'),title=$('operatorDialogTitleText');
-    const avatar=document.createElement('span');
-    avatar.className='operator-row-avatar operator-header-avatar';
-    avatar.setAttribute('aria-hidden','true');
-    avatar.textContent=group?'◉':name.slice(0,1).toLocaleUpperCase();
-    avatar.insertAdjacentHTML('beforeend',avatarMarkup(route,true));trigger.append(avatar);
     hydrateAvatars();
     const card=document.createElement('dialog');
     card.id='operatorClientCard';card.dataset.scope=scope;card.setAttribute('aria-labelledby','operatorClientCardTitle');
@@ -4762,7 +4780,7 @@ if(changed){colleagueChoicesFlight=null;if($('operatorColleague')){$('operatorCo
     const article=[...document.querySelectorAll('#chatRows [data-message-id]')].find(node=>node.dataset.messageId===String(id));
     const footer=article?.querySelector('[data-message-footer-actions]');if(footer)footer.innerHTML=deliveryMarkup(message)+copyControlMarkup(message);
   }
-  window.tenantOperator={messageMarkup,attachmentLabel,bindHistoryMessages,openDialog,openManualCaseCreate,showReplyContext,openCaseLink,openLearningReviewLink,openLocationCaseLink,closeDialog,changeState,refresh,refreshSentAttachment:refreshSentMessage,hasRight,updateCustomerVoiceDelivery,mountConversation,parkConversation,inDialogsView,get resolvingCaseLink(){return caseLinkPending},get dialogRevision(){return openRevision},get member(){return member},get currentDialog(){return currentDialog?{...currentDialog}:null}};
+  window.tenantOperator={messageMarkup,attachmentLabel,bindHistoryMessages,renderHistoryHeader,openDialog,openManualCaseCreate,showReplyContext,openCaseLink,openLearningReviewLink,openLocationCaseLink,closeDialog,changeState,refresh,refreshSentAttachment:refreshSentMessage,hasRight,updateCustomerVoiceDelivery,mountConversation,parkConversation,inDialogsView,get resolvingCaseLink(){return caseLinkPending},get dialogRevision(){return openRevision},get member(){return member},get currentDialog(){return currentDialog?{...currentDialog}:null}};
   if(window.tenantProfileSnapshot){profileChanged(window.tenantProfileSnapshot);scheduleMessageUpdates();}else fetch(window.TENANT_AI_AGENTS_CONFIG?.profileUrl||'/api/platform/me',{credentials:'same-origin',cache:'no-store'}).then(r=>r.ok?r.json():null).then(data=>{if(!member&&data?.member){profileChanged(data);scheduleMessageUpdates();}}).catch(()=>{});
 })();
 

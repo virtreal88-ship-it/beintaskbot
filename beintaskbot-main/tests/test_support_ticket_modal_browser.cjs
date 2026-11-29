@@ -34,7 +34,7 @@ function installCardFixture(){
       assigned_developer_channel_id:channel,assigned_developer_conversation_id:developer.conversation_id});
   }
   const legacy=fixture.tickets.find(ticket=>ticket.id===caseB);
-  Object.assign(legacy,{description:'',priority:'low',response_due_at:'2026-11-05T10:00:00Z'});
+  Object.assign(legacy,{description:'',priority:'low',response_due_at:'2026-11-05T10:00:00Z',customer_verified_phone:'+994500000042'});
   const message=(id,type,body)=>({id,external_id:'connect:'+id,direction:'incoming',source:'connect',message_type:type,author_name:'Customer',
     author_type:'customer',body,happened_at:'2026-11-02T12:00:00Z',media_version:'a'.repeat(64)});
   const reply=(result,status=200)=>new Response(JSON.stringify(status>=400?{success:false,error:result}:{success:true,result}),
@@ -137,7 +137,7 @@ function installCardFixture(){
  try{
   for(const width of [1280,390]){
    const context=await browser.newContext({viewport:{width,height:844}}),page=await context.newPage();
-   const problems=[];
+   const problems=[],avatarReads=[];
    let failNextVideo=width<900;
    page.setDefaultTimeout(12000);
    page.on('pageerror',error=>problems.push(error.message));
@@ -150,6 +150,10 @@ function installCardFixture(){
      const name=path.basename(url.pathname);
      if(url.pathname.startsWith('/assets/')&&staticAssets.has(name))
        return route.fulfill({contentType:'text/javascript',body:fs.readFileSync(path.join(docs,name),'utf8')});
+     if(url.pathname==='/api/platform/ai/dialogs/avatar'){
+       avatarReads.push(Object.fromEntries(url.searchParams));
+       return route.fulfill({contentType:'image/png',body:photo});
+     }
      if(url.pathname==='/api/platform/crm/chat/attachment'){
        const id=url.searchParams.get('message_id');
        if(url.searchParams.get('cache_only')==='1')return route.fulfill({status:204});
@@ -168,6 +172,12 @@ function installCardFixture(){
    await rows.first().click();
    await page.locator('#supportTicketTitle').waitFor();
    assert.equal(await page.locator('#supportTab-activity').getAttribute('aria-selected'),'true');
+   const formatAction=page.locator('#supportOpenDialogue + #supportFormatDescription');
+   await formatAction.waitFor({state:'visible'});
+   assert.equal(await formatAction.evaluate(button=>{
+     const ai=button.getBoundingClientRect(),dialog=button.previousElementSibling.getBoundingClientRect();
+     return ai.left>=dialog.right&&ai.top<dialog.bottom&&ai.bottom>dialog.top;
+   }),true,'the AI and dialogue actions share one row');
    const statusField=page.locator('#supportCaseData #supportEditStatus');
    assert.equal(await page.locator('.support-card-header #supportEditStatus').count(),0);
    assert.equal(await page.locator('.support-card-header').evaluate(header=>{
@@ -179,9 +189,22 @@ function installCardFixture(){
    if(width<900)await page.locator('#supportTab-details').click();
    await statusField.waitFor();
    assert.equal(await page.locator('#supportTab-dialog,#supportTake,#supportResolve').count(),0);
+   assert.equal(await page.locator('#supportCaseData').getByRole('heading',{name:'Контакт',exact:true}).count(),0);
+   assert.deepEqual(avatarReads,[],'hidden history does not fetch the conversation avatar');
    assert.deepEqual(await page.evaluate(()=>notificationCaseFixture.media),[],'hidden case history makes no attachment requests');
    await page.locator('#supportTab-history').click();
    await page.locator('#supportHistory').getByText('Within-case message').waitFor();
+   const historyHeader=page.locator('#supportHistoryHeader');
+   await historyHeader.getByRole('heading',{name:'Synthetic customer group',exact:true}).waitFor();
+   await historyHeader.getByText('Synthetic WhatsApp',{exact:true}).waitFor();
+   await historyHeader.locator('.operator-header-avatar img[src]').waitFor();
+   assert.equal(await historyHeader.locator('[data-header-phone]').count(),0);
+   assert.equal(await page.locator('#supportOpenDialogue').isVisible(),false);
+   assert.equal(await formatAction.isVisible(),false);
+   assert.equal(await page.evaluate(()=>!!notificationCaseFixture.fullHistory),false,'viewing the header does not load the full dialogue');
+   assert.equal(avatarReads[0].conversation_id,await page.evaluate(()=>notificationCaseFixture.groupRoute.conversation_id));
+   assert.equal(await historyHeader.evaluate(header=>header.getBoundingClientRect().bottom<=document.querySelector('#supportHistoryScroll').getBoundingClientRect().top),true);
+   if(width>=900)await historyHeader.getByText('Bound company',{exact:true}).waitFor();
    if(width<900){
      const videoCard=page.locator('#supportHistory [data-chat-attachment="connect:video"]');
      await videoCard.getByRole('status').getByText('Temporary video failure',{exact:true}).waitFor();
@@ -463,6 +486,21 @@ function installCardFixture(){
    assert.equal(await linkedCompany.getByText('Permitted CRM contact').count(),0);
    if(width<900)await linkedCompany.locator('#operatorCompanyPanelClose').click();
    await page.locator('#supportCustomerClose').click();
+   await page.locator('#supportTab-history').click();
+   await historyHeader.getByRole('heading',{name:'Synthetic customer B',exact:true}).waitFor();
+   await historyHeader.locator('[data-header-phone]').getByText('+994500000042',{exact:true}).waitFor();
+   const historyMenu=historyHeader.locator('summary');
+   await historyMenu.click();
+   await page.keyboard.press('Escape');
+   assert.equal(await page.locator('#supportDetail').isVisible(),true);
+   assert.equal(await page.locator('#supportHistoryOpenDialogue').isVisible(),false);
+   await historyMenu.click();
+   await historyHeader.getByRole('button',{name:'Диалог',exact:true}).click();
+   await page.locator('#supportLinkedDialog #chatText').waitFor();
+   assert.equal(await page.locator('#supportLinkedDialog #chatText').isDisabled(),true);
+   await page.locator('#supportCustomerClose').click();
+   assert.equal(await historyMenu.evaluate(node=>node===document.activeElement),true);
+   assert.equal(await page.locator('#supportTab-history').getAttribute('aria-selected'),'true');
    for(const [locale,labels] of [['az',['Lent','Müraciətlər','Tərtibatçı','Dialoq']],['en',['Activity','Tickets','Developer','Dialogue']],['ru',['Лента','Обращения','Разработчик','Диалог']]]){
      await page.evaluate(value=>tenantI18n.setLanguage(value),locale);
      await page.waitForFunction(label=>document.querySelector('#supportTab-developer')?.textContent===label,labels[2]);

@@ -72,7 +72,9 @@
       #supportCaseBody{display:flex;flex:1 1 auto;flex-direction:column;min-width:0;min-height:0;width:100%}
       #supportDetail .support-case-navigation{display:flex;gap:6px;align-items:center;border-bottom:1px solid var(--line);padding-inline:8px}
       #supportDetail .support-case-tabs{flex:1;min-width:0;border-bottom:0}
-      #supportOpenDialogue{margin-inline-start:auto;min-height:38px}
+      #supportDetail .support-case-navigation-actions{display:flex;align-items:center;justify-content:flex-end;gap:6px;margin-inline-start:auto;flex-wrap:wrap}
+      #supportDetail .support-case-navigation-actions:not(:has(>button:not([hidden]))){display:none}
+      #supportDetail .support-case-navigation-actions button{min-height:38px;white-space:nowrap}
       #supportCustomerOverlay{position:absolute;inset:0;z-index:9;display:grid;grid-template-rows:auto auto minmax(0,1fr);background:var(--card);padding:10px;min-height:0}
       #supportCustomerOverlay[hidden]{display:none}
       #supportCustomerOverlay>header{display:flex;justify-content:space-between;align-items:center;gap:8px}
@@ -130,6 +132,13 @@
       #supportDetail #supportCaseEdit .support-edit{margin-top:8px}
       #supportDetail .support-case-main,#supportDetail .support-case-main>[data-support-panel]{display:flex;flex-direction:column;flex:1;min-width:0;min-height:0;overflow:hidden;padding:0}
       #supportDetail #supportPanel-developer,#supportDetail #supportPanel-activity{overflow:auto;padding:12px 16px}
+      #supportHistoryHeader:empty{display:none}
+      #supportHistoryHeader .operator-dialog-head-main{width:100%}
+      #supportHistoryHeader .operator-dialog-title{max-width:100%;font-weight:600}
+      #supportHistoryHeader .operator-dialog-title-text{display:block}
+      #supportHistoryHeader .operator-header-avatar{flex:none}
+      #supportHistoryHeader:has(details[open]){position:relative;z-index:2}
+      #supportHistoryHeader .operator-action-menu{position:absolute;top:calc(100% + 4px);right:0}
       #supportDetail .support-case-scroll{flex:1;min-height:0;padding:10px 16px;overflow:auto;overscroll-behavior:contain;background:var(--app-raised,var(--paper))}
       #supportDetail .support-case-scroll .support-visually-hidden{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
       #supportDetail .support-case-compose{flex:none;padding:8px 12px max(8px,env(safe-area-inset-bottom));border-top:1px solid var(--line)}
@@ -214,9 +223,9 @@
     document.dispatchEvent(new CustomEvent('tenant-chat-attachments-ready'));
   }
   const tabText=key=>({
-    ru:{history:'Обращения',details:'Данные',activity:'Лента',developer:'Разработчик',dialog:'Диалог',company:'Компания',tabs:'Обращение',contact:'Контакт',name:'Имя',phone:'Телефон',noAcceptedHistory:'Не удалось подтвердить время принятия. История обращения недоступна.',noDialog:'Связанный диалог недоступен.'},
-    az:{history:'Müraciətlər',details:'Məlumat',activity:'Lent',developer:'Tərtibatçı',dialog:'Dialoq',company:'Şirkət',tabs:'Müraciət',contact:'Əlaqə',name:'Ad',phone:'Telefon',noAcceptedHistory:'Qəbul vaxtı təsdiqlənməyib. Müraciətin yazışması əlçatan deyil.',noDialog:'Əlaqəli dialoq əlçatan deyil.'},
-    en:{history:'Tickets',details:'Data',activity:'Activity',developer:'Developer',dialog:'Dialogue',company:'Company',tabs:'Case',contact:'Contact',name:'Name',phone:'Phone',noAcceptedHistory:'The acceptance time could not be verified. The case history is unavailable.',noDialog:'The linked conversation is unavailable.'}
+    ru:{history:'Обращения',details:'Данные',activity:'Лента',developer:'Разработчик',dialog:'Диалог',company:'Компания',tabs:'Обращение',noAcceptedHistory:'Не удалось подтвердить время принятия. История обращения недоступна.',noDialog:'Связанный диалог недоступен.'},
+    az:{history:'Müraciətlər',details:'Məlumat',activity:'Lent',developer:'Tərtibatçı',dialog:'Dialoq',company:'Şirkət',tabs:'Müraciət',noAcceptedHistory:'Qəbul vaxtı təsdiqlənməyib. Müraciətin yazışması əlçatan deyil.',noDialog:'Əlaqəli dialoq əlçatan deyil.'},
+    en:{history:'Tickets',details:'Data',activity:'Activity',developer:'Developer',dialog:'Dialogue',company:'Company',tabs:'Case',noAcceptedHistory:'The acceptance time could not be verified. The case history is unavailable.',noDialog:'The linked conversation is unavailable.'}
   }[i18n.language]||{})[key]||key;
   const cardText=key=>({
     ru:{creator:'Создал',createdAt:'Дата создания',original:'Исходное описание',problem:'Краткое описание проблемы',unknown:'Не указано',missingDescription:'Введите описание обращения.',publicLink:'Публичная ссылка для разработчика',copy:'Копировать ссылку',copied:'Ссылка скопирована.',createLink:'Создать ссылку',noLink:'Активной ссылки нет.',expired:'Срок ссылки истёк.',linkConfirm:'Создать на 7 дней публичную ссылку с данными обращения и перепиской от принятия диалога до создания обращения? По ссылке будут видны имя клиента и подтверждённый номер.',noCompany:'Компания недоступна или не привязана.',resize:'Изменить ширину панели компании',write:'Сообщение разработчику',choose:'Выберите разработчика',notSent:'Не отправлено',sent:'Отправлено',waiting:'Отправка проверяется',noTargets:'Нет доступных чатов разработчиков.',check:'Проверить отправку',noOutgoing:'Отправленных сообщений пока нет.',closed:'Обращение завершено.',readOnly:'Отправка недоступна.',priority:'Приоритет',urgent:'Срочный',high:'Высокий',normal:'Обычный',low:'Низкий'},
@@ -265,7 +274,8 @@
     const route=caseRoute(state.ticket),current=()=>activeTicket(state)&&host.isConnected;
     const crmApi=(path,method,data)=>apiAt(endpoint.replace(/support-tickets$/,''),path,method,data);
     let crmMount=null;
-    window.tenantDialogueCompany.mount({host,route,member,embedded:true,bindingEnabled,crmEnabled,isCurrent:current,
+    const nameHost=$('supportHistoryHeader')?.querySelector('[data-header-company]');
+    window.tenantDialogueCompany.mount({host,nameHost,route,member,embedded:true,bindingEnabled,crmEnabled,isCurrent:current,
       onCrmOpen:crmHost=>{
         if(!crmEnabled||!current()||!crmHost?.isConnected)return;
         crmMount??=window.tenantDialogCrm.mount({host:crmHost,route,member,api:crmApi,
@@ -307,11 +317,12 @@
     releaseCaseDialog(state);
     overlay.hidden=true;$('supportCaseBody').inert=false;
     mountCaseCompany(state);
-    $('supportOpenDialogue')?.focus({preventScroll:true});
+    state?.dialogTrigger?.focus({preventScroll:true});
   }
-  async function showCaseDialog(){
+  async function showCaseDialog(trigger){
     const state=detailData,host=$('supportLinkedDialog'),message=$('supportLinkedNotice'),overlay=$('supportCustomerOverlay');
     if(!state||!overlay?.hidden||!canOpenCaseDialog(state.ticket))return;
+    state.dialogTrigger=trigger;
     overlay.hidden=false;$('supportCaseBody').inert=true;$('supportCustomerClose').focus();
     const current=()=>activeTicket(state)&&!overlay.hidden;
     message.textContent=t('loading');
@@ -339,6 +350,9 @@
     const navigation=tabs.parentElement,tabHost=desktop?host.querySelector('.support-case-main'):$('supportCaseBody');
     if(navigation.parentNode!==tabHost){if(desktop)tabHost.prepend(navigation);else host.querySelector('.support-card-header').after(navigation);}
     host.querySelector('.support-case-main').hidden=['details','company'].includes(active);
+    $('supportOpenDialogue').hidden=!canOpenCaseDialog(detailData.ticket)||(active==='history'&&!!$('supportHistoryOpenDialogue'));
+    const format=$('supportFormatDescription');
+    if(format)format.hidden=active!=='activity';
     for(const name of casePanes){
       const panel=$('supportPanel-'+name),tab=$('supportTab-'+name),dataRegion=desktop&&['details','company'].includes(name);
       panel.hidden=!dataRegion&&name!==active;
@@ -366,6 +380,27 @@
       else void loadDeveloperPanel(detailData);
     }
   }
+  function renderCaseHistoryHeader(ticket){
+    const host=$('supportHistoryHeader'),operator=window.tenantOperator;
+    if(!operator?.renderHistoryHeader)return;
+    const canOpen=canOpenCaseDialog(ticket);
+    const route={...caseRoute(ticket),channel_name:ticket.channel_name,
+      customer_kind:/@g\.us$/i.test(ticket.conversation_id||'')?'group':'contact'};
+    operator.renderHistoryHeader(host,route,{name:displayName(ticket),phone:verifiedCasePhone(ticket),showAvatar:canOpen});
+    if(!canOpen)return;
+    const menu=document.createElement('details');
+    const label=esc(t('moreActions'));
+    menu.className='operator-more-actions';
+    menu.innerHTML=`<summary class="operator-icon-button" aria-label="${label}" title="${label}">⋯</summary>
+      <div class="operator-action-menu"><button type="button" id="supportHistoryOpenDialogue">${esc(tabText('dialog'))}</button></div>`;
+    host.append(menu);
+    const summary=menu.querySelector('summary');
+    $('supportHistoryOpenDialogue').onclick=()=>{menu.open=false;void showCaseDialog(summary);};
+    menu.onkeydown=event=>{
+      if(event.key!=='Escape'||!menu.open)return;
+      event.preventDefault();event.stopPropagation();menu.open=false;summary.focus();
+    };
+  }
   function installCaseTabs(ticket){
     const host=$('supportCaseBody'),tabs=document.createElement('div');tabs.className='support-case-tabs';tabs.setAttribute('role','tablist');tabs.setAttribute('aria-label',tabText('tabs'));
     const panels={};
@@ -373,9 +408,9 @@
       const tab=document.createElement('button'),panel=document.createElement('section');
       tab.type='button';tab.id='supportTab-'+name;tab.dataset.supportTab=name;tab.setAttribute('role','tab');tab.setAttribute('aria-controls','supportPanel-'+name);
       tab.textContent=tabText(name);tab.onclick=()=>selectCaseTab(name,{clearReply:true});tabs.append(tab);
-      panel.id='supportPanel-'+name;panel.dataset.supportPanel=name;panel.tabIndex=0;panels[name]=panel;
+      panel.id='supportPanel-'+name;panel.dataset.supportPanel=name;panel.tabIndex=0;panel.hidden=name==='history';panels[name]=panel;
     }
-    const earlier=$('supportEarlier'),history=$('supportHistory');
+    const earlier=$('supportEarlier'),history=$('supportHistory'),format=$('supportFormatDescription');
     panels.details.className='support-case-data';panels.details.append($('supportCaseData'));
     panels.company.className='support-case-company';
     panels.company.innerHTML=`<h3 id="supportCompanyHeading">${esc(tabText('company'))}</h3><div id="supportCompanyHost"></div>`;
@@ -386,13 +421,18 @@
     divider.tabIndex=0;divider.setAttribute('role','separator');divider.setAttribute('aria-orientation','vertical');
     divider.setAttribute('aria-label',cardText('resize'));divider.setAttribute('aria-valuemin','16');divider.setAttribute('aria-valuemax','40');divider.setAttribute('aria-valuenow','20');
     columns.append(panels.details,main,divider,panels.company);host.append(columns);installCompanyDivider(columns,divider);
-    const navigation=document.createElement('div'),open=document.createElement('button');
+    const navigation=document.createElement('div'),actions=document.createElement('div'),open=document.createElement('button');
     navigation.className='support-case-navigation';
+    actions.className='support-case-navigation-actions';
     open.type='button';open.className='outline';open.id='supportOpenDialogue';open.textContent=tabText('dialog');
-    open.hidden=!canOpenCaseDialog(ticket);open.onclick=()=>void showCaseDialog();
-    navigation.append(tabs,open);
+    open.hidden=!canOpenCaseDialog(ticket);open.onclick=()=>void showCaseDialog(open);
+    actions.append(open);
+    if(format)actions.append(format);
+    navigation.append(tabs,actions);
     main.append(navigation,panels.activity,panels.history,panels.developer);
-    panels.history.innerHTML=`<div id="supportHistoryScroll" class="support-case-scroll" data-support-dialog-history data-support-ticket-id="${esc(ticket.id)}" data-lead-id="${esc(ticket.lead_id)}"><p id="supportDialogueNotice" role="status" aria-live="polite"></p></div>`;
+    panels.history.innerHTML=`<header id="supportHistoryHeader" class="operator-conversation-header"></header>
+      <div id="supportHistoryScroll" class="support-case-scroll" data-support-dialog-history data-support-ticket-id="${esc(ticket.id)}" data-lead-id="${esc(ticket.lead_id)}"><p id="supportDialogueNotice" role="status" aria-live="polite"></p></div>`;
+    renderCaseHistoryHeader(ticket);
     const scroller=$('supportHistoryScroll');scroller.append(earlier,history);
     scroller.addEventListener('scroll',()=>{if(scroller.scrollTop<24&&nextBefore&&detailData?.activeTab==='history')void loadEarlierCaseHistory();},{passive:true});
     tabs.onkeydown=event=>{
@@ -489,7 +529,7 @@
     disposeDetail();selected=ticket.id;nextBefore=result.next_before;
     detailData={ticket,messages:new Map(),attachedMedia:[...(result.attached_media||[])],scope:result.scope,tabScroll:{},activeTab:null};
     rememberMessages(result.messages);
-    const state=detailData,host=$('supportDetailContent'),phone=verifiedCasePhone(ticket);
+    const state=detailData,host=$('supportDetailContent');
     const currentPriority=ticket.priority||'normal';
     const priorityChoices=['urgent','high','normal'];
     const canFormat=result.capabilities?.update!==false&&accessCapabilities.support_case_ai===true
@@ -511,10 +551,6 @@
           ${statuses.map(key=>`<option value="${key}" ${key===ticket.status?'selected':''}>${t(key)}</option>`).join('')}
         </select>
       </div>
-      <section class="support-data-block"><h3>${tabText('contact')}</h3><dl>
-        <div><dt>${tabText('name')}</dt><dd data-user-content>${esc(displayName(ticket))}</dd></div>
-        ${phone?`<div><dt>${tabText('phone')}</dt><dd id="supportVerifiedPhone" data-user-content>${esc(phone)}</dd></div>`:''}
-      </dl></section>
       <section class="support-data-block"><h3>${workspaceText('case')}</h3><dl>
         ${ticket.channel_name?`<div><dt>${t('channel')}</dt><dd data-user-content>${esc(ticket.channel_name)}</dd></div>`:''}
         <div><dt>${t('assignee')}</dt><dd><select id="supportEditAssignee" aria-label="${esc(t('assignee'))}">${assigneeOptions(ticket.assigned_to)}</select></dd></div>
