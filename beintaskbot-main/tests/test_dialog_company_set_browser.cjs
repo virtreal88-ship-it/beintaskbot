@@ -239,6 +239,26 @@ async function check(browser,width) {
     const search=picker.locator('.operator-company-set-field').getByRole('searchbox',{name:'Search companies'});
     assert.equal(await picker.getByRole('searchbox').count(),1);
     assert.equal(await picker.locator('#operatorCompanySetSearch input').count(),0);
+    assert.equal(await search.evaluate(node=>node.tagName),'TEXTAREA','not a native password-manager candidate');
+    await search.focus();
+    const hint=picker.getByText('Enter at least two characters.',{exact:true});
+    await hint.waitFor();
+    const hintStyle=await hint.evaluate(node=>{const css=getComputedStyle(node.parentElement);return [css.backgroundColor,css.borderTopWidth];});
+    assert.deepEqual(hintStyle,['rgba(0, 0, 0, 0)','0px'],'empty-search hint has no field styling');
+    await search.evaluate(node=>{
+      node.value='SYNTHETIC_REPLACEMENT';
+      node.dispatchEvent(new InputEvent('input',{bubbles:true,inputType:'insertReplacementText'}));
+    });
+    assert.equal(await search.inputValue(),'');
+    await search.evaluate(node=>{node.blur();node.value='SYNTHETIC_STORED_LOGIN';});
+    await search.focus();
+    assert.equal(await search.inputValue(),'');
+    await page.waitForTimeout(350);
+    await search.evaluate(node=>{node.value='SYNTHETIC_FOCUSED_LOGIN';});
+    await search.pressSequentially('Pe');
+    assert.equal(await search.inputValue(),'Pe');
+    await page.waitForTimeout(350);
+    assert(!state.calls.some(call=>JSON.stringify(call).includes('SYNTHETIC_')),'neither replacement nor silent refocus submits a saved value');
     await search.fill('Pet');
     const result=panel.getByRole('button',{name:'Pet Market',exact:true});
     await result.waitFor();

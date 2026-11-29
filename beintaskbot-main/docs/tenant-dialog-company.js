@@ -873,22 +873,30 @@
 
   function mountCompanySet(s){
     const panel=node('div'),label=node('span'),field=node('div'),chips=node('div');
-    const list=node('div'),search=node('input'),results=node('div'),notice=node('p');
+    const list=node('div'),search=node('textarea'),results=node('div'),notice=node('p');
     panel.dataset.companySetPicker='';panel.className='operator-company-set-picker';
     field.className='operator-company-set-field';chips.className='operator-company-set-chips';
     label.id='operatorCompanySetLabel';panel.setAttribute('aria-labelledby',label.id);panel.setAttribute('role','group');
     list.id='operatorCompanySetSearch';search.setAttribute('aria-controls',list.id);
-    field.append(chips,search);search.type='search';search.autocomplete='off';search.maxLength=120;
+    field.append(chips,search);
+    // Chrome treats the username-like input as a credential target even with
+    // autocomplete=off. This is a one-line search textarea, not a login field.
+    search.setAttribute('role','searchbox');search.setAttribute('aria-multiline','false');
+    search.rows=1;search.wrap='off';search.autocomplete='off';search.maxLength=120;search.spellcheck=false;
+    search.setAttribute('inputmode','search');search.setAttribute('enterkeyhint','search');
+    search.setAttribute('autocapitalize','none');search.setAttribute('autocorrect','off');
+    search.setAttribute('data-bwignore','true');
     search.setAttribute('data-lpignore','true');search.setAttribute('data-1p-ignore','true');
     search.setAttribute('data-form-type','other');notice.setAttribute('role','status');
     list.className='operator-company-set-options';list.append(results,notice);
     panel.append(label,field,list);s.section.insertBefore(panel,s.main);panel.after(s.status);
 
-    let timer=null,searchRequest=null;
+    let timer=null,searchRequest=null,typedValue='';
+    const restoreTypedValue=()=>{if(search.value!==typedValue)search.value=typedValue;};
     const valid=()=>current(s)&&panelOpen(s);
     s.cancelSearch=()=>{clearTimeout(timer);timer=null;searchRequest?.abort();searchRequest=null;};
     function closeSearch(){
-      list.hidden=true;s.cancelSearch();search.value='';results.replaceChildren();notice.textContent='';
+      list.hidden=true;s.cancelSearch();typedValue=search.value='';results.replaceChildren();notice.textContent='';
     }
     panel.addEventListener('keydown',event=>{
       if(event.key==='Escape'&&!list.hidden){event.stopPropagation();event.preventDefault();search.focus();closeSearch();}
@@ -955,17 +963,28 @@
     }
     function schedule(){
       s.cancelSearch();results.replaceChildren();notice.textContent='';
-      const term=search.value.trim();
+      const term=typedValue.trim();
       if(!valid()||s.writing||!s.companySet?.can_manage)return;
       list.hidden=false;
       if([...term].length<2){notice.textContent=companyPickerText('hint');return;}
       notice.textContent=t('loading');timer=setTimeout(()=>void find(term),300);
     }
-    search.addEventListener('focus',schedule);
-    search.addEventListener('input',event=>{
-      if(!event.isComposing&&event.inputType!=='insertReplacementText'&&document.activeElement===search)schedule();
+    search.addEventListener('focus',()=>{restoreTypedValue();schedule();});
+    search.addEventListener('blur',restoreTypedValue);
+    search.addEventListener('beforeinput',event=>{
+      if(['insertReplacementText','insertLineBreak','insertParagraph'].includes(event.inputType)){event.preventDefault();restoreTypedValue();return;}
+      if(!event.isComposing)restoreTypedValue();
     });
-    search.addEventListener('compositionend',schedule);
+    search.addEventListener('compositionstart',restoreTypedValue);
+    const acceptSearch=event=>{
+      if(event.isComposing)return;
+      if(!event.isTrusted||event.inputType==='insertReplacementText'||document.activeElement!==search||!valid()){
+        restoreTypedValue();return;
+      }
+      typedValue=search.value.replace(/[\r\n]+/g,' ').slice(0,120);restoreTypedValue();schedule();
+    };
+    search.addEventListener('input',acceptSearch);
+    search.addEventListener('compositionend',acceptSearch);
     closeSearch();s.labelPicker();
   }
 
@@ -1162,9 +1181,11 @@
     #operatorCompanyPanel .operator-company-set-chip button[aria-pressed=true]{font-weight:650}
     #operatorCompanyPanel .operator-company-set-name{min-width:0;overflow-wrap:anywhere;text-align:start}
     #operatorCompanyPanel .operator-company-set-chip button:not(.operator-company-set-name){flex:none;min-width:30px}
-    #operatorCompanyPanel .operator-company-set-field input[type=search]{flex:1 1 120px;width:0;min-width:0;min-height:32px;margin:0;padding:3px;border:0;outline:0;box-shadow:none;background:transparent}
-    @media(max-width:900px){#operatorCompanyPanel .operator-company-set-chip button,#operatorCompanyPanel .operator-company-set-field input[type=search]{min-height:40px}}
+    #operatorCompanyPanel .operator-company-set-field textarea[role=searchbox]{flex:1 1 120px;width:0;min-width:0;min-height:32px;height:32px;margin:0;padding:0 3px;border:0;outline:0;box-shadow:none;background:transparent;resize:none;white-space:nowrap;overflow:hidden;font:inherit;line-height:32px}
+    @media(max-width:900px){#operatorCompanyPanel .operator-company-set-chip button,#operatorCompanyPanel .operator-company-set-field textarea[role=searchbox]{min-height:40px;height:40px;line-height:40px}}
     .operator-company-set-options{padding:6px}
+    .operator-company-set-options:has(>div:empty){background:transparent;border:0;padding:0 3px}
+    .operator-company-set-options>p{margin:0;color:var(--muted);font-size:.8rem}
     .operator-company-set-options>div:not(:empty){display:grid;gap:4px;max-height:190px;overflow:auto}
     .operator-company-set-options>p:empty{display:none!important}
     .operator-company-set-options button{text-align:start}
