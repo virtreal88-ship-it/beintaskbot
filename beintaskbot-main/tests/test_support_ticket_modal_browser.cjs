@@ -203,6 +203,7 @@ function installCardFixture(){
      return ai.left>=dialog.right&&ai.top<dialog.bottom&&ai.bottom>dialog.top;
    }),true,'the AI and dialogue actions share one row');
    const statusField=page.locator('#supportCaseData #supportCaseStatus');
+   const resolve=page.locator('#supportCaseActions #supportResolve');
    const headerMenu=page.locator('#supportHeaderMenu > summary');
    assert.deepEqual(await page.locator('.support-header-actions > *').evaluateAll(nodes=>nodes.map(node=>node.id)),
      ['supportHeaderMenu','supportSave','supportClose']);
@@ -381,9 +382,9 @@ function installCardFixture(){
    assert.equal(await page.evaluate(()=>notificationCaseFixture.files.length),1);
    if(width<900)await page.locator('#supportTab-details').click();
    const originalStatus=await statusField.getAttribute('data-status');
-   await statusField.selectOption('resolved');
+   await resolve.click();
    await page.getByText('Сначала завершите диалог с разработчиком',{exact:true}).waitFor();
-   assert.equal(await statusField.inputValue(),originalStatus);
+   assert.equal(await statusField.getAttribute('data-status'),originalStatus);
    await page.locator('#supportResolveWarning button').click();
    if(width<900)await page.locator('#supportTab-developer').click();
    await end.click();
@@ -400,7 +401,7 @@ function installCardFixture(){
    await end.click();
    await end.waitFor({state:'hidden'});
    if(width<900)await page.locator('#supportTab-details').click();
-   await statusField.selectOption('resolved');
+   await resolve.click();
    await page.locator('#supportCaseStatus[data-status=resolved]').waitFor();
    await page.locator('#supportTab-history').click();
    const companyReadsBeforeChat=await page.evaluate(()=>notificationCaseFixture.companyReads.length);
@@ -477,6 +478,7 @@ function installCardFixture(){
    await page.locator('#supportLinkCreate').click();
    const link=page.locator('#supportPublicLink a');
    await link.waitFor();
+   assert.equal(await page.getByRole('heading',{name:'Публичная ссылка для разработчика',exact:true}).count(),0);
    const linkUrl=await link.getAttribute('href');
    assert.equal(await page.evaluate(()=>notificationCaseFixture.linkPosts.length),1);
    assert.equal(await page.evaluate(()=>notificationCaseFixture.linkPosts.some(({body})=>body.channel_id||body.conversation_id)),false);

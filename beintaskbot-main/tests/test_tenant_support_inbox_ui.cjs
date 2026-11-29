@@ -50,7 +50,7 @@ function setup(fetch,url='https://crm.test/app',rights=true,realOperator=false){
  assert.equal(doc.querySelector('#supportOpenChat'),null);
  const status=doc.querySelector('#supportCaseData #supportCaseStatus');
  assert.equal(status.dataset.status,'waiting');assert.equal(doc.querySelector('#supportEditStatus'),null);
- doc.querySelector('.support-card-header #supportTake').click();await settle();
+ doc.querySelector('#supportCaseActions #supportTake').click();await settle();
  const take=calls.find(x=>x.init.method==='PATCH');const data=JSON.parse(take.init.body);
  assert.equal(data.action,'take');assert.equal(data.expected_tenant_id,'company-a');
  assert.equal(status.dataset.status,'in_progress');assert.equal(doc.querySelector('#supportTake').hidden,true);
