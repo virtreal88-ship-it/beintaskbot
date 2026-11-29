@@ -35,31 +35,28 @@ jobs:
         with:
           python-version: '3.11'
       - name: Install Python test dependencies
-        run: python -m pip install -r requirements.txt pytest imageio-ffmpeg==0.6.0
-      - name: Install test FFmpeg and FFprobe without system package mirrors
-        run: |
-          mkdir -p "$RUNNER_TEMP/media-test-bin"
-          python -c 'import imageio_ffmpeg,os; os.symlink(imageio_ffmpeg.get_ffmpeg_exe(), os.path.join(os.environ["RUNNER_TEMP"],"media-test-bin","ffmpeg"))'
-          probe_archive="$(npm pack --silent --ignore-scripts --pack-destination "$RUNNER_TEMP" @ffprobe-installer/linux-x64@5.2.0)"
-          tar -xzf "$RUNNER_TEMP/$probe_archive" -C "$RUNNER_TEMP/media-test-bin" --strip-components=1 package/ffprobe
-          chmod +x "$RUNNER_TEMP/media-test-bin/ffprobe"
-          echo "$RUNNER_TEMP/media-test-bin" >> "$GITHUB_PATH"
-          "$RUNNER_TEMP/media-test-bin/ffmpeg" -version | head -n 1
-          "$RUNNER_TEMP/media-test-bin/ffprobe" -version | head -n 1
+        run: python -m pip install -r requirements.txt pytest imageio-ffmpeg
       - name: Install PDF renderer
         run: |
-          if ! command -v pdftoppm >/dev/null; then
-            . /etc/os-release
-            test "$ID" = ubuntu
-            test -r /usr/share/keyrings/ubuntu-archive-keyring.gpg
-            printf 'deb [signed-by=/usr/share/keyrings/ubuntu-archive-keyring.gpg] https://archive.ubuntu.com/ubuntu %s main restricted universe multiverse\n' "$VERSION_CODENAME" > "$RUNNER_TEMP/ci-ubuntu.list"
-            printf 'deb [signed-by=/usr/share/keyrings/ubuntu-archive-keyring.gpg] https://archive.ubuntu.com/ubuntu %s-updates main restricted universe multiverse\n' "$VERSION_CODENAME" >> "$RUNNER_TEMP/ci-ubuntu.list"
-            printf 'deb [signed-by=/usr/share/keyrings/ubuntu-archive-keyring.gpg] https://security.ubuntu.com/ubuntu %s-security main restricted universe multiverse\n' "$VERSION_CODENAME" >> "$RUNNER_TEMP/ci-ubuntu.list"
-            apt_options=(-o "Dir::Etc::sourcelist=$RUNNER_TEMP/ci-ubuntu.list" -o 'Dir::Etc::sourceparts=-' -o Acquire::Languages=none -o Acquire::Retries=2 -o Acquire::https::Timeout=20)
-            sudo timeout 180s apt-get "${apt_options[@]}" update
-            sudo timeout 300s env DEBIAN_FRONTEND=noninteractive apt-get \
-              "${apt_options[@]}" \
-              install --yes --no-install-recommends poppler-utils
+          packages=()
+          command -v pdftoppm >/dev/null || packages+=(poppler-utils)
+          command -v ffmpeg >/dev/null || packages+=(ffmpeg)
+          if ((${#packages[@]})); then
+            if ! { sudo timeout 90s apt-get -o Acquire::Retries=1 update -qq &&
+                   sudo timeout 150s env DEBIAN_FRONTEND=noninteractive apt-get -o Acquire::Retries=1 \
+                     install --yes --no-install-recommends "${packages[@]}"; }; then
+              . /etc/os-release
+              test "$ID" = ubuntu
+              test -r /usr/share/keyrings/ubuntu-archive-keyring.gpg
+              printf 'deb [signed-by=/usr/share/keyrings/ubuntu-archive-keyring.gpg] https://archive.ubuntu.com/ubuntu %s main restricted universe multiverse\n' "$VERSION_CODENAME" > "$RUNNER_TEMP/ci-ubuntu.list"
+              printf 'deb [signed-by=/usr/share/keyrings/ubuntu-archive-keyring.gpg] https://archive.ubuntu.com/ubuntu %s-updates main restricted universe multiverse\n' "$VERSION_CODENAME" >> "$RUNNER_TEMP/ci-ubuntu.list"
+              printf 'deb [signed-by=/usr/share/keyrings/ubuntu-archive-keyring.gpg] https://security.ubuntu.com/ubuntu %s-security main restricted universe multiverse\n' "$VERSION_CODENAME" >> "$RUNNER_TEMP/ci-ubuntu.list"
+              apt_options=(-o "Dir::Etc::sourcelist=$RUNNER_TEMP/ci-ubuntu.list" -o 'Dir::Etc::sourceparts=-' -o Acquire::Languages=none -o Acquire::Retries=2 -o Acquire::https::Timeout=20)
+              sudo timeout 180s apt-get "${apt_options[@]}" update
+              sudo timeout 300s env DEBIAN_FRONTEND=noninteractive apt-get \
+                "${apt_options[@]}" \
+                install --yes --no-install-recommends "${packages[@]}"
+            fi
           fi
           pdftoppm -v
           ffmpeg -version | head -n 1

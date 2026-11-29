@@ -68,9 +68,19 @@ def _route(cur, profile, data, *, action='view'):
         except (ValueError, TypeError, OverflowError):
             raise TenantLinearError('Диалог не найден.', 404) from None
     tenant, actor, policy = access(cur, profile, 'dialogs', action)
-    visible = assert_route(cur, tenant, policy, provider, conversation, channel, lead, action=action)
+    owner_overview = False
+    try:
+        visible = assert_route(cur, tenant, policy, provider, conversation, channel, lead, action=action)
+    except TenantLinearError as error:
+        if (error.status != 404 or provider != 'connect' or action != 'view'
+                or data.get('lookup_phone') or policy.profile.get('role') != 'owner'):
+            raise
+        # Use the same exact, read-only owner overview as dialogue history.
+        visible = assert_route(cur, tenant, policy, provider, conversation, channel, lead,
+                               action='view', owner_overview=True)
+        owner_overview = True
     return tenant, actor, policy, {**visible, 'provider': provider, 'lead_id': lead,
-        'channel_id': channel, 'conversation_id': conversation}
+        'channel_id': channel, 'conversation_id': conversation, 'owner_overview_read_only': owner_overview}
 
 
 def _saved_dialog_contact(cur, tenant, route):
@@ -563,7 +573,7 @@ def read(profile, data):
         if saved:
             contacts=[row for row in contacts if row['id']!=saved['id']]
             contacts.insert(0,{**saved,'source':'Beintaskbot','selected':True})
-        contact_can_edit=bool(policy.allows_action('dialogs','update') and not contact_error
+        contact_can_edit=bool(not route['owner_overview_read_only'] and policy.allows_action('dialogs','update') and not contact_error
                               and (not saved_record or saved or saved_conflict))
         if not saved and canonical:
             exact=[row for row in contacts if _phone_digits(row.get('phone'))[0]==canonical]

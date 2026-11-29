@@ -199,6 +199,43 @@ def test_postgres_exact_verified_phone_links_unbound_whatsapp_and_deal_both_ways
             for row in related] == [(route['conversation_id'], number, 'contact')]
 
 
+def test_postgres_owner_can_read_deals_in_another_operators_accepted_dialog(crm_db):
+    from tenant_dialog_rollout import transition
+
+    f = crm_db
+    operator = 810012
+    employee = 810013
+    number = '+12025550133'
+    route = _dialog(f, '12025550133@s.whatsapp.net', 9091,
+                    phone=number[1:], identity='12025550133@s.whatsapp.net')
+    deal = _deal(f, 'Deal in the accepted dialogue', phone=number)
+    with f['db'].cursor() as cur:
+        cur.execute("""INSERT INTO saas_tenant_members
+            (tenant_id,telegram_id,role,display_name,permissions)
+            VALUES(%s::uuid,%s,'manager','Operator','["dialogs","deals"]'::jsonb),
+                  (%s::uuid,%s,'manager','Other employee','["dialogs","deals"]'::jsonb)""",
+            (f['tenant'], operator, f['tenant'], employee))
+        transition(cur, f['tenant'], mode='active', admission_enabled=True, expected_generation=0)
+        cur.execute("""INSERT INTO saas_dialog_workflows
+            (tenant_id,channel_id,conversation_id,id,state,operator_id,revision)
+            VALUES(%s::uuid,%s::uuid,%s,%s::uuid,'accepted',%s,1)""",
+            (f['tenant'], f['channel'], route['conversation_id'], _id(), operator))
+    f['db'].commit()
+
+    result = f['crm'].read(f['profile'], route)
+    assert [row['id'] for row in result['deals']] == [deal]
+    assert result['contact_can_edit'] is False
+    with pytest.raises(TenantLinearError):
+        f['crm'].read(f['profile'], {**route, 'lead_id': 9092})
+    with pytest.raises(TenantLinearError):
+        f['crm'].read(f['profile'], {**route, 'lookup_phone': number})
+    with pytest.raises(TenantLinearError) as denied:
+        f['crm'].save_contact(f['profile'], {**route, 'phone': number, 'name': 'Unchanged contact'})
+    assert denied.value.status == 404
+    with pytest.raises(TenantLinearError):
+        f['crm'].read({'tenant_id': f['tenant'], 'telegram_id': employee}, route)
+
+
 def test_postgres_explicit_company_choice_persists_contact_company_link(crm_db):
     f = crm_db
     number = "+12025550128"
