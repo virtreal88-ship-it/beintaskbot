@@ -269,7 +269,7 @@ def _company_set_mode(data):
     return {"company_set": True}
 
 
-def dialog_company_handler(member: Callable, origin: str, logger):
+def dialog_company_handler(member: Callable, origin: str, logger, *, message_updates=None):
     @with_capacity_response
     async def endpoint(request: web.Request):
         profile = await session_io.run(_profile, member, request)
@@ -318,7 +318,10 @@ def dialog_company_handler(member: Callable, origin: str, logger):
             if mode and isinstance(action, str) and action in company_fields:
                 if set(data) != exact | {"action"} | company_fields[action]:
                     raise operator.OperatorError("Поля привязки компании некорректны.")
-                return _json_response(await asyncio.to_thread(company_set_endpoint, profile, **data))
+                result = await asyncio.to_thread(company_set_endpoint, profile, **data)
+                if message_updates and action != 'search_companies':
+                    message_updates.publish(profile, '')
+                return _json_response(result)
             if set(data) == exact | {"action", "expected_company_id"} and action in (
                     "company_tasks", "company_modules", "company_history"):
                 from tenant_dialog_company_public_link import lookup_section
@@ -343,6 +346,8 @@ def dialog_company_handler(member: Callable, origin: str, logger):
                 expected = {"expected_company_id": data["expected_company_id"]} if "expected_company_id" in data else {}
                 result = await asyncio.to_thread(chooser, profile, **{key: data[key] for key in exact},
                     term=term, choice=choice, selection_search=data.get("selection_search"), **expected, **mode)
+                if message_updates and mode and choice:
+                    message_updates.publish(profile, '')
                 return _json_response(result)
             if not mode and set(data) == exact | {"company_id", "expected_company_id"} and data["company_id"] is None:
                 found = await asyncio.to_thread(exact_binding, profile, **data)

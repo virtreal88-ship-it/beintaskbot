@@ -77,7 +77,6 @@ from tenant_beinsystems_operator_api import (
     links_handler as tenant_operator_links_handler,
     revoke_handler as tenant_operator_revoke_handler,
     dialog_context_handler as tenant_operator_dialog_context_handler,
-    dialog_company_handler as tenant_operator_dialog_company_handler,
     deal_company_handler,
     dialog_company_action_handler,
     dialog_company_public_link_handler as tenant_operator_dialog_company_public_link_handler,
@@ -18949,10 +18948,6 @@ def _register_tenant_web_routes(app_web: web.Application) -> None:
         dialog_company_action_handler(_tenant_member_from_request, CANONICAL_WEB_ORIGIN, logger))
     app_web.router.add_post("/api/platform/operator/dialog-company/public-link",
         tenant_operator_dialog_company_public_link_handler(_tenant_member_from_request, CANONICAL_WEB_ORIGIN, logger))
-    app_web.router.add_get("/api/platform/operator/dialog-company",
-        tenant_operator_dialog_company_handler(_tenant_member_from_request, CANONICAL_WEB_ORIGIN, logger))
-    app_web.router.add_post("/api/platform/operator/dialog-company",
-        tenant_operator_dialog_company_handler(_tenant_member_from_request, CANONICAL_WEB_ORIGIN, logger))
     deal_company = deal_company_handler(_tenant_member_from_request, CANONICAL_WEB_ORIGIN, logger)
     app_web.router.add_get("/api/platform/operator/deal-company", deal_company)
     app_web.router.add_post("/api/platform/operator/deal-company", deal_company)
