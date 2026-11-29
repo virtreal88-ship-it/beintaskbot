@@ -27,7 +27,7 @@
   let filterPopoverCleanup=()=>{},filterPreferencesLoaded=false,filterPreferencesFlight=null,filterSaveQueue=Promise.resolve();
   let companyPanelPreference=null;
   const isMobileCompanyPanelViewport=()=>window.matchMedia?.('(max-width: 900px)').matches===true;
-  const shouldRestoreCompanyPanel=()=>!embeddedConversation&&!isMobileCompanyPanelViewport();
+  const shouldRestoreCompanyPanel=()=>(!embeddedConversation||embeddedConversation.supportCase)&&!isMobileCompanyPanelViewport();
   function panelPreference(){
     const key=identity(member);
     if(companyPanelPreference?.key!==key)companyPanelPreference={key,open:false,changed:false,load:null,save:Promise.resolve()};
@@ -2864,14 +2864,14 @@
   function parkConversation(){
     if(currentDialog||pendingDialogRoute||$('operatorTransferConfirmation'))closeDialog(false,true);
   }
-  function mountConversation(host,route,{snapshot=null,onAccessLost=()=>{},onPhoneLookup=null,separateCompany=false,expandGroupParticipants=false}={}){
+  function mountConversation(host,route,{snapshot=null,onAccessLost=()=>{},onPhoneLookup=null,supportCase=false}={}){
     if(embeddedConversation||!hasRight('dialogs'))return null;
     install();
     const pane=$('operatorConversationPane'),origin=pane?.parentElement;
     if(!origin)return null;
     const previousSelection=selectedDialog,previousOwner=selectedDialogOwner;
     parkConversation();
-    const session={host,controller:new AbortController(),snapshot,onAccessLost,onPhoneLookup,separateCompany,expandGroupParticipants,refreshing:null};
+    const session={host,controller:new AbortController(),snapshot,onAccessLost,onPhoneLookup,supportCase,refreshing:null};
     embeddedConversation=session;
     host.append(pane);
     return {
@@ -3104,7 +3104,7 @@
   const canCreateDialogTask=route=>canCreateFromDialog(route)&&window.tenantTaskBridge?.canCreate?.()===true
     &&typeof window.tenantTaskFlow?.createFromDialog==='function';
   const hasDialogCrm=route=>['connect','kommo'].includes(route.provider)
-    &&!embeddedConversation&&!route.archive_read_only&&!route.owner_overview_read_only&&!route.search_overview_read_only
+    &&(!embeddedConversation||embeddedConversation.supportCase)&&!route.archive_read_only&&!route.owner_overview_read_only&&!route.search_overview_read_only
     &&(capabilities.dialog_company_binding===true||hasRight('customers')||hasRight('deals')||hasRight('tasks')
       ||canCreateDialogDeal(route)||canCreateDialogTask(route));
   function openDialogDealCreate(route){
@@ -3112,7 +3112,6 @@
     return window.tenantDealCreate.open({title:visualDialogTitle(route),dialogPhone:phone});
   }
   function mountDialogCompany(route,useSnapshot=true){
-    if(embeddedConversation?.separateCompany)return;
     if(route.provider==='operator_widget'){
       window.tenantDialogueCompany?.clear();
       paintArchiveCompany(route);
@@ -3179,7 +3178,8 @@
       }});
   }
   function restoreDialogCompany(){
-    if(currentDialog&&sameDialog(displayedPage?.dialog,currentDialog)&&$('view-dialogs')?.classList.contains('active')){
+    if(currentDialog&&sameDialog(displayedPage?.dialog,currentDialog)&&
+       ($('view-dialogs')?.classList.contains('active')||embeddedConversation?.supportCase&&inDialogsView())){
       if(currentDialog.provider==='operator_widget'){
         $('operatorClientCompanyHost')?.replaceChildren();
         paintArchiveCompany(null);
@@ -3257,7 +3257,7 @@
   function configureDialogHead(route,saveDisplayName){
     const head=$('operatorConversationHeader'),layout=$('operatorConversationLayout');
     if(!head||!layout)return;
-    const hasCompany=()=>!embeddedConversation?.separateCompany&&(route.provider==='operator_widget'||capabilities.dialog_company_binding===true&&(member?.role==='owner'||(!route.archive_read_only&&!route.owner_overview_read_only)));
+    const hasCompany=()=>route.provider==='operator_widget'||capabilities.dialog_company_binding===true&&(member?.role==='owner'||(!route.archive_read_only&&!route.owner_overview_read_only));
     const hasGroupOperators=()=>Boolean(currentDialog?.group_active_operators?.some(Boolean));
     const hasCrm=()=>hasDialogCrm(route);
     const hasReminder=dialog=>(capabilities.shared_dialog_reminder_creation===true||capabilities.shared_dialog_reminders===true)&&dialog?.shared_reminder?.can_schedule===true;
@@ -3306,8 +3306,9 @@
     const widgetCompanyRow=route.provider==='operator_widget'?'<div id="operatorWidgetCompanyRow" class="operator-client-panel-row" hidden><small></small><span data-user-content></span></div>':'';
     card.innerHTML=`<header class="operator-client-panel-header"><h2 id="operatorClientCardTitle">${esc(clientCardText('title'))}</h2><button type="button" id="operatorCancelConversationName" aria-label="${esc(clientCardText('close'))}" autofocus>×</button></header><div class="operator-client-panel-content"><div class="operator-client-panel-block">${display}${nameForm}${phoneRow}${widgetCompanyRow}</div>${conversation}<div data-client-support-case hidden></div>${roster}</div>`;
     layout.append(card);
-    const historyToolbar=$('operatorConversationContent')?.querySelector('.operator-history-tools');
-    if(hasCompany()||hasTransfer||canScheduleReminder||canCreateDeal()||hasGroupOperators()||hasCrm())historyToolbar?.insertAdjacentHTML('beforeend',`<button type="button" class="operator-icon-button" id="operatorCompanyPanelOpen" aria-controls="operatorCompanyPanel" aria-expanded="false" aria-label="${esc(panelTitle)}" title="${esc(panelTitle)}"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><rect x="3.5" y="4.5" width="17" height="15" rx="2"/><path d="M14.5 4.5v15m2.5-10.5h1m-1 3h1"/></svg></button>`);
+    const supportCase=embeddedConversation?.supportCase;
+    const companyAction=supportCase?$('operatorMoreActions'):$('operatorConversationContent')?.querySelector('.operator-history-tools');
+    if(hasCompany()||hasTransfer||canScheduleReminder||canCreateDeal()||hasGroupOperators()||hasCrm())companyAction?.insertAdjacentHTML(supportCase?'beforebegin':'beforeend',`<button type="button" class="operator-icon-button" id="operatorCompanyPanelOpen" aria-controls="operatorCompanyPanel" aria-expanded="false" aria-label="${esc(panelTitle)}" title="${esc(panelTitle)}"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><rect x="3.5" y="4.5" width="17" height="15" rx="2"/><path d="M14.5 4.5v15m2.5-10.5h1m-1 3h1"/></svg></button>`);
     const companyTrigger=$('operatorCompanyPanelOpen');
     if(companyTrigger&&hasCrm()&&!hasCompany())companyTrigger.classList.add('operator-crm-panel-trigger');
     const companyPanel=companyTrigger?document.createElement('dialog'):null;
@@ -3485,7 +3486,7 @@
       resizePanel();
       void refreshCase(true);
       if(!route.archive_read_only){
-        if(groupBlock&&embeddedConversation?.expandGroupParticipants&&!restore)groupBlock.open=true;
+        if(groupBlock&&embeddedConversation?.supportCase&&!restore)groupBlock.open=true;
         else loadRoster();
         void showClientTransfer(route,card,current);
       }
@@ -3496,7 +3497,7 @@
     card.addEventListener('cancel',event=>{event.preventDefault();close();});
     const hasLegacyCompanyPanel=()=>hasCompany()||canSidebarTransfer(currentDialog)||hasReminder(currentDialog)||canCreateDeal()||hasGroupOperators();
     const companyAllowed=()=>current()&&(hasLegacyCompanyPanel()||hasCrm());
-    const shouldAutoRestoreCompanyPanel=()=>shouldRestoreCompanyPanel()&&(!hasCrm()||hasLegacyCompanyPanel());
+    const shouldAutoRestoreCompanyPanel=()=>shouldRestoreCompanyPanel()&&(supportCase?(hasCompany()||hasCrm()):(!hasCrm()||hasLegacyCompanyPanel()));
     const openCompany=(restore=false)=>{
       if(!companyAllowed()||!companyPanel||companyPanel.open)return;
       companyPanel.setAttribute('open','');companyTrigger?.setAttribute('aria-expanded','true');resizePanel();
@@ -3514,12 +3515,13 @@
       companyPanelViewport.addEventListener('change',onCompanyPanelViewportChange);
       listeners.push(()=>companyPanelViewport.removeEventListener('change',onCompanyPanelViewportChange));
     }
-    const dismissCompany=()=>{if(companyAllowed()&&isMobileCompanyPanelViewport()){savePanelPreference(false);closeCompany();}};
+    const dismissCompany=()=>{if(companyAllowed()&&isMobileCompanyPanelViewport()){if(!supportCase)savePanelPreference(false);closeCompany();}};
     if(companyPanel){
       companyTrigger.onclick=()=>{
         if(!companyAllowed())return;
         if(companyPanel.open){dismissCompany();return;}
-        savePanelPreference(true);openCompany();
+        if(!supportCase)savePanelPreference(true);
+        openCompany();
       };
       $('operatorCompanyPanelClose').onclick=dismissCompany;
       if(shouldAutoRestoreCompanyPanel())openCompany(true);
@@ -4066,7 +4068,7 @@
       appendMenu(comment);
     }
     if(route.lifecycle_enabled)renderLifecycleActions(route,primaryHost);
-    if(route.provider==='connect'&&canCreateSupport()&&canCreateManualCase(route)){if(!embeddedConversation?.separateCompany){const create=document.createElement('button');create.type='button';create.className='outline operator-create-ticket-compact';create.setAttribute('aria-label',t('createTicket'));create.title=t('createTicket');const plus=document.createElement('span');plus.textContent='+';plus.setAttribute('aria-hidden','true');const caption=document.createElement('span');caption.textContent=({ru:'Обращение',az:'sorğu',en:'Ticket'}[i18n.language]||t('createTicketCompact'));create.append(plus,caption);create.onclick=()=>openManualCaseCreate(route,create,same);create.dataset.operatorCreateTicket='true';$('operatorCreateTicketHost')?.append(create);}if(!route.lifecycle_enabled){const complete=document.createElement('button');complete.type='button';complete.className='outline';complete.textContent=completionText('complete');complete.dataset.operatorComplete='true';complete.onclick=()=>openCompletion(route);primaryHost.append(complete);}}
+    if(route.provider==='connect'&&canCreateSupport()&&canCreateManualCase(route)){if(!embeddedConversation?.supportCase){const create=document.createElement('button');create.type='button';create.className='outline operator-create-ticket-compact';create.setAttribute('aria-label',t('createTicket'));create.title=t('createTicket');const plus=document.createElement('span');plus.textContent='+';plus.setAttribute('aria-hidden','true');const caption=document.createElement('span');caption.textContent=({ru:'Обращение',az:'sorğu',en:'Ticket'}[i18n.language]||t('createTicketCompact'));create.append(plus,caption);create.onclick=()=>openManualCaseCreate(route,create,same);create.dataset.operatorCreateTicket='true';$('operatorCreateTicketHost')?.append(create);}if(!route.lifecycle_enabled){const complete=document.createElement('button');complete.type='button';complete.className='outline';complete.textContent=completionText('complete');complete.dataset.operatorComplete='true';complete.onclick=()=>openCompletion(route);primaryHost.append(complete);}}
     if(!route.archive_read_only){const diagnostics=document.createElement('button');diagnostics.type='button';diagnostics.textContent=t('diagnostics');diagnostics.dataset.operatorDiagnostics='true';diagnostics.onclick=()=>{menu.open=false;openDialogDiagnostics(route);};appendMenu(diagnostics);}
     if(route.can_remove_dialog===true&&!embeddedConversation&&!route.case_attachment&&!route.owner_overview_read_only&&!route.search_overview_read_only&&!route.colleague_read_only)
       appendMenu(removalButton(route,menu,same));
