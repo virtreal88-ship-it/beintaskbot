@@ -95,7 +95,7 @@ const read=p=>fs.readFileSync(p,'utf8'),tick=()=>new Promise(r=>setTimeout(r,0))
  assert.equal(calls.find(c=>c.body?.action==='start').body.expected_revision,7);
  const renderedStart=()=>d.querySelectorAll('#chatRows [data-operator-timeline-event="started-event"]');
  assert.equal(renderedStart().length,1,'the start receipt renders the system event before history refresh returns');
- assert.equal(renderedStart()[0].firstElementChild.textContent,'Dialoq başladıldı: Alina');
+ assert.equal(renderedStart()[0].firstElementChild.textContent,'Alina · Dialoq başladıldı');
  assert(d.querySelector('#sendChat').disabled,'archive remains read-only while fresh permissions are loading');
  startHistoryPause=null;resumeStartHistory();await tick();await tick();
  assert.equal(renderedStart().length,1,'history refresh reconciles the same start audit ID');
@@ -172,7 +172,7 @@ async function verifyOwnerOverview(){
  assert.equal(takeoverRequest.expected_revision,1);
  const renderedTakeover=()=>d.querySelectorAll('#chatRows [data-operator-timeline-event="takeover-event"]');
  assert.equal(renderedTakeover().length,1,'the receipt renders the takeover before history returns');
- assert.equal(renderedTakeover()[0].firstElementChild.textContent,'Диалог взят в работу: Алина');
+ assert.equal(renderedTakeover()[0].firstElementChild.textContent,'Алина · Диалог взят в работу');
  assert(d.querySelector('#sendChat').disabled,'the overview stays read-only until fresh access is loaded');
  takeoverHistoryPause=null;resumeTakeoverHistory();await tick();await tick();
  assert.equal(renderedTakeover().length,1,'history reconciles the same takeover audit event');
@@ -354,7 +354,7 @@ async function verifySidebarTransfer(){
  assert.equal(requests[1].online_only,true);assert.equal(requests[1].target_employee_id,44);assert.equal(requests[1].expected_revision,3);
  assert.equal(requests[1].channel_id,'exact-source');assert(!d.querySelector('#operatorLifecycleModal'));
  const confirmation=d.querySelector('#chatRows [data-operator-timeline-event="confirmed-transfer"]');
- assert.equal(confirmation?.firstElementChild.textContent,'Dialog transferred: Online operator');
+ assert.equal(confirmation?.firstElementChild.textContent,'Online operator · Dialog transferred');
  assert(!d.querySelector('#chatRows [data-message-id]'),'the outgoing history is no longer visible');
  assert(!d.querySelector('#sendChat'),'the transferred chat no longer has a composer');
  d.querySelector('#operatorConversationHeader [data-operator-back]').click();
