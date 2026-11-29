@@ -619,7 +619,7 @@
     s.sync();syncPublicLink(s);syncProfile(s);
   }
   function refresh(s=state,keepStatus=false){
-    if(!s||!current(s)||s.read||s.writing)return;
+    if(!s?.bindingEnabled||!current(s)||s.read||s.writing)return;
     if(s.multi){if(panelOpen(s))refreshCompanySet(s,keepStatus);return;}
     const read=new AbortController();s.read=read;
     void request(s.endpoint,s.member,s.route,false,read.signal)
