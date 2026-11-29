@@ -562,6 +562,8 @@ function installCardFixture(){
    await input.fill('New session');
    await send.click();
    await page.locator('#supportDeveloperCurrentHistory').getByText('New session',{exact:true}).waitFor();
+   assert.equal(await page.locator('#supportDeveloperComposer').evaluate(form=>!!(form.compareDocumentPosition(document.querySelector('#supportDeveloperPastHistory'))&Node.DOCUMENT_POSITION_FOLLOWING)),true);
+   assert.match(await page.locator('#supportDeveloperPastHistory > details > summary').first().innerText(),/Synthetic developer/);
    assert.equal(await page.locator('#supportDeveloperCurrentHistory').getByText('First exact message').count(),0);
    await page.locator('#supportDeveloperPastHistory > details > summary').click();
    await page.locator('#supportDeveloperPastHistory .operator-message > [data-user-content]').getByText('First exact message',{exact:true}).waitFor();
