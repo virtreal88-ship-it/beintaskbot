@@ -265,7 +265,7 @@ _SCHEMA_INDEXES = [
 ]
 
 
-def _schema_current(conn, *, include_support_sla=True, include_support_episode=True):
+def _schema_current(conn, *, include_support_sla=True, include_support_episode=True, include_case_customer_identity=True):
     """Certify the selected schema without DDL, locks on business rows or commits."""
     from tenant_schema_preflight import ready
     from tenant_ai_spend_budget import _SCHEMA_COLUMNS as spend_columns, _SCHEMA_INDEXES as spend_indexes
@@ -274,6 +274,8 @@ def _schema_current(conn, *, include_support_sla=True, include_support_episode=T
     import json
     columns = {**_SCHEMA_COLUMNS, **spend_columns, **connect_columns}
     indexes = [*_SCHEMA_INDEXES, *spend_indexes, *connect_indexes]
+    if include_case_customer_identity:
+        columns['saas_support_tickets'] = [*columns['saas_support_tickets'], 'customer_display_name', 'customer_phone']
     if not include_support_episode:
         columns['saas_support_tickets']=[name for name in columns['saas_support_tickets']
             if name not in {'dialog_episode_id','history_started_at','history_frozen_at','original_description'}]
@@ -381,6 +383,19 @@ def _ensure_platform_schema(conn):
 def ensure_schema(conn):
     global _ready
     if _schema_current(conn):
+        return
+    if _schema_current(conn, include_case_customer_identity=False):
+        with _lock:
+            from tenant_schema_preflight import lock_schema
+            with conn.cursor() as cur:
+                lock_schema(cur)
+            if _schema_current(conn):
+                return
+            from tenant_support_inbox_schema import create_customer_identity_schema
+            create_customer_identity_schema(conn)
+            if not _schema_current(conn):
+                raise RuntimeError('Case card schema upgrade did not certify the expected schema.')
+            conn.commit()
         return
     if _schema_current(conn, include_support_episode=False):
         with _lock:

@@ -67,6 +67,7 @@ def install_bootstrap(monkeypatch, dsn, migrate):
     modules = {
         'tenant_platform_core': SimpleNamespace(_connect=connect, _fernet=lambda: None),
         'tenant_ai_agents_schema': SimpleNamespace(ensure_schema=migrate),
+        'tenant_support_customer_identity': SimpleNamespace(backfill=lambda cur: None),
         'tenant_connect_health': SimpleNamespace(prepare_database=lambda conn: None),
         'tenant_dialog_consultations': SimpleNamespace(schema=lambda conn: None, require_schema=verify),
     }
