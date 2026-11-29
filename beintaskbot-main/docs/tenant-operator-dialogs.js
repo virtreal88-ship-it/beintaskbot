@@ -361,9 +361,12 @@
         if(companyChanged){listFlight=null;lastListAt=0;}
         else await listFlight?.promise;
         if(!current())return;
-        const panel=companyChanged?window.tenantDialogueCompany?.refreshActiveCompany?.(true):null;
-        const list=refresh(false,false,{messageChangeOnly:true,liveHistory,keepPages:companyChanged,
-          listOnly:companyChanged&&!messagesChanged});
+        const companyOnly=companyChanged&&!messagesChanged;
+        const list=refresh(false,false,{messageChangeOnly:true,liveHistory,keepPages:companyChanged,listOnly:companyOnly});
+        const panel=companyChanged?window.tenantDialogueCompany?.refreshActiveCompany?.(true)?.then(updated=>{
+          if(companyOnly&&updated&&current()&&listFlight?.promise===list)updateOpenCompanyLabel(updated);
+          return updated;
+        }):null;
         const [loaded,panelReady]=await Promise.all([list,panel]);
         if(loaded&&!loaded.groups_pending&&current()){
           messageRevision=result.revision;
@@ -2173,6 +2176,29 @@
     if(route?.provider!=='operator_widget'||!route.operator_account)return '';
     return route.crm_company_id ? route.dialog_company_name : clientCardText('company')+' (Operator) · '+route.operator_account;
   }
+  function companyLabelMarkup(name){
+    return name?`<span class="operator-row-context"><span class="operator-state operator-row-company" title="${esc(name)}" data-user-content>${esc(name)}</span></span>`:'';
+  }
+  function updateOpenCompanyLabel({route,name}){
+    if(!sameDialog(route,currentDialog)||pendingDialogRoute||searchValue($('operatorSearch')).trim())return;
+    const owner=member?.role==='owner';
+    if(!owner&&capabilities.dialog_company_binding!==true)return;
+    const index=rows.findIndex(row=>{
+      const sources=row.group_sources||[row];
+      // The full list resolves multi-source cards and read-only rows on the server.
+      return sources.length===1&&sameDialog(route,sources[0])&&!row.colleague_read_only&&
+        (owner||[row,sources[0]].every(source=>!source.archive_read_only&&!source.owner_overview_read_only&&!source.search_overview_read_only));
+    });
+    if(index<0)return;
+    const body=$('operatorRows').querySelector(`[data-open-operator="${index}"] .operator-row-body`);
+    if(!body)return;
+    rows[index].dialog_company_name=name;
+    const existing=body.querySelector('.operator-row-company');
+    if(existing){
+      if(name){existing.textContent=name;existing.title=name;}
+      else existing.parentElement.remove();
+    }else if(name)body.querySelector('.operator-row-meta')?.insertAdjacentHTML('afterend',companyLabelMarkup(name));
+  }
   function renderRows(groupsPending=false){
     $('operatorRows').innerHTML=rows.map((row,index)=>{
       const companyName=row.provider==='operator_widget'?widgetCompany(row):
@@ -2193,7 +2219,7 @@
         <span class="operator-row-body">
           <span class="operator-row-copy"><span class="operator-row-title" data-user-content>${esc(name)}</span><span class="operator-row-sub" data-user-content>${esc(identityText)}</span></span>
           <span class="operator-row-meta"><span class="operator-row-indicators">${lifecycle}${unread?`<span class="operator-unread-count" aria-label="${unread} ${esc(({ru:'непрочитанных',az:'oxunmamış',en:'unread'})[i18n.language]||'unread')}" title="${unread}">${unread>99?'99+':unread}</span>`:''}</span>${timeText?`<time class="operator-row-time">${esc(timeText)}</time>`:''}</span>
-          ${companyName?`<span class="operator-row-context"><span class="operator-state operator-row-company" title="${esc(companyName)}" data-user-content>${esc(companyName)}</span></span>`:''}
+          ${companyLabelMarkup(companyName)}
           ${row.provider==='operator_widget'?`<span class="operator-row-preview">${esc(row.channel_name)}</span>`:''}
           ${previewMarkup}
           ${capabilities.dialog_company_binding===true?'':`<span class="operator-state operator-row-status" data-state="${esc(row.agent_status||row.display_state)}">${esc(agentModeLabel(row))}</span>`}
