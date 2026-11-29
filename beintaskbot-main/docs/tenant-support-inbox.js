@@ -113,7 +113,6 @@
       #supportDetail .support-developer-form{display:grid;gap:8px;margin:0 0 12px}
       #supportDetail .support-developer-form textarea{max-width:100%;min-width:0;min-height:80px;resize:vertical}
       #supportDetail .support-developer-form button{justify-self:start}
-      #supportDetail .support-linked-dialog :is(#operatorCreateTicketHost,#operatorDialogCompanyName){display:none!important}
       #supportDetail #supportHistory [data-user-content]{overflow-wrap:anywhere}
       #supportDetail .support-case-data{padding:16px;overflow:auto;overscroll-behavior:contain}
       #supportDetail .support-case-data h3{margin:0 0 10px;font-size:16px}
@@ -143,8 +142,11 @@
       #supportDetail .support-linked-tools{display:flex;justify-content:flex-end;gap:8px;padding:8px 12px;border-bottom:1px solid var(--line)}
       #supportDetail .support-linked-tools:not(:has(button:not([hidden]))),#supportDialogueNotice:empty,#supportLinkedNotice:empty{display:none}
       #supportDetail .support-linked-dialog{display:flex;flex:1;min-height:0;min-width:0;overflow:hidden}
-      #supportDetail .support-linked-dialog #operatorConversationPane{display:flex;flex:1;min-height:0;min-width:0;border:0;border-radius:0}
+      #supportDetail .support-linked-dialog #operatorConversationPane{flex:1;min-height:0;min-width:0;border:0;border-radius:0}
       #supportDetail .support-linked-dialog [data-operator-back]{display:none!important}
+      #supportLinkedDialog #operatorCompanyPanelOpen{display:grid;place-items:center;flex:none;width:44px;min-width:44px;height:44px;min-height:44px;padding:0}
+      #supportLinkedDialog #operatorCompanyPanelOpen[hidden]{display:none}
+      @media(min-width:901px){#supportLinkedDialog #operatorCompanyPanelOpen{display:none}}
       #supportHistory,#supportCaseReplies{display:flex;flex-direction:column;gap:8px;padding:12px 0}
       #supportCaseReplies{padding-top:0}
       #supportDetail .support-case-scroll .support-message{align-self:flex-start;max-width:min(90%,580px);min-width:0;box-sizing:border-box;margin:0;border:1px solid var(--line);border-radius:11px;background:var(--app-raised,var(--paper));overflow-wrap:anywhere;padding:9px 12px}
@@ -245,7 +247,8 @@
     if(state?.companyHost?.querySelector('[data-operator-dialog-company]'))window.tenantDialogueCompany?.clear();
   }
   function mountCaseCompany(state){
-    if(companyAuthPending||!activeTicket(state)||(!desktopCase()&&state.activeTab!=='company'))return;
+    if(companyAuthPending||!activeTicket(state)||$('supportCustomerOverlay')?.hidden===false||
+       (!desktopCase()&&state.activeTab!=='company'))return;
     const host=$('supportCompanyHost');
     if(!host||host.querySelector('[data-operator-dialog-company]'))return;
     state.companyHost=host;
@@ -298,6 +301,7 @@
     if(!overlay||overlay.hidden)return;
     releaseCaseDialog(state);
     overlay.hidden=true;$('supportCaseBody').inert=false;
+    mountCaseCompany(state);
     $('supportOpenDialogue')?.focus({preventScroll:true});
   }
   async function showCaseDialog(){
@@ -309,9 +313,9 @@
     try{
       const operator=await ensureManualCaseUI();
       if(!current())return;
+      releaseCaseCompany(state);
       const session=operator.mountConversation?.(host,caseRoute(state.ticket),{
-        separateCompany:true,
-        expandGroupParticipants:true,
+        supportCase:true,
         onAccessLost:()=>{if(current()){releaseCaseDialog(state);message.textContent=tabText('noDialog');}}
       });
       if(!session){message.textContent=tabText('noDialog');return;}
