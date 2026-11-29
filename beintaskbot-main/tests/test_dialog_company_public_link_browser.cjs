@@ -13,6 +13,8 @@ const {chromium}=require(process.env.PLAYWRIGHT_MODULE||'../.support-test-deps/n
    if(address.origin!==origin)return route.abort();
    if(request.isNavigationRequest())return route.fulfill({contentType:'text/html',
     body:'<dialog><div id="host"></div></dialog><span id="name"></span>'});
+   if(address.pathname==='/api/platform/operator/dialog-company'&&request.method()==='POST'
+      &&request.postDataJSON()?.action==='company_tasks')return route.fulfill({json:{success:true,company_section:{state:'available',rows:[]}}});
    if(address.pathname!=='/api/platform/operator/dialog-company/public-link')return route.abort();
    calls.push({method:request.method(),body:request.postDataJSON()});
    await new Promise(resolve=>setTimeout(resolve,150));
@@ -33,7 +35,9 @@ const {chromium}=require(process.env.PLAYWRIGHT_MODULE||'../.support-test-deps/n
   assert.equal(await row.locator('span').textContent(),'Müştəri linki');
   const expected={provider:'connect',lead_id:'42',channel_id:'source',conversation_id:'peer',
     expected_company_id:'company',expected_tenant_id:'tenant',expected_user_id:'33'};
-  await row.getByRole('link',{name:url}).waitFor();
+  assert.equal(await row.isVisible(),false,'Main must not show the customer link');
+  await page.locator('#operatorCompanyTab-tasks').click();
+  await page.locator('#operatorCompanyView-tasks').getByRole('link',{name:url}).waitFor();
   assert.deepEqual(calls,[{method:'POST',body:expected}],'opening only looks up the existing link');
   await icon.click();
   await row.getByText('Link kopyalandı',{exact:true}).waitFor();
