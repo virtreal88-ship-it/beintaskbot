@@ -912,7 +912,7 @@
     const live=()=>current(s)&&panelOpen(s)&&s.panelEpoch===panelEpoch;
     s.read?.abort();s.read=null;s.writing=true;s.cancelSearch();
     clearPublicLink(s);clearProfile(s);s.sync();s.status.textContent=t('loading');
-    let recheck=false;
+    let recheck=false,completed=false;
     try{
       const {company_set:data}=await request(s.endpoint,s.member,{...s.route,company_set:true,...fields},true);
       if(!Array.isArray(data?.companies))throw Error(t('error'));
@@ -921,6 +921,7 @@
       if(!live())return;
       s.writing=false;s.status.textContent='';s.reset();paintCompanySet(s,data);
       afterSave?.();
+      completed=true;
     }catch(error){
       if(live()){
         setError(s,error);
@@ -930,6 +931,13 @@
       s.writing=false;
       if(current(s)){
         s.sync();
+        const queued=s.queuedCompanyChoice;
+        s.queuedCompanyChoice=null;
+        if(completed&&live()&&queued&&s.companySet?.can_manage===true&&
+          s.companySet.companies.some(company=>company.id===queued.company)){
+          void chooseCompany(s,queued.company,queued.afterSave);
+          return;
+        }
         if(recheck||!live())refresh(s,recheck);
         else if(s.binding?.company_id&&!s.profileCompany){
           syncProfile(s);syncPublicLink(s);
@@ -942,6 +950,7 @@
 
   function chooseCompany(s,company,afterSave){
     if(!company||s.companySet?.can_manage!==true||s.confirmActionSwitch?.()===false)return;
+    if(s.writing){s.queuedCompanyChoice={company,afterSave};return;}
     return changeCompanySet(s,{action:'select_company',company_id:company},{afterSave});
   }
 
@@ -998,7 +1007,7 @@
           void chooseCompany(s,company.id,()=>chips.querySelector('[aria-pressed=true]')?.focus());
         });
         chip.toggleAttribute('data-active',active);name.setAttribute('aria-pressed',String(active));
-        name.className='operator-company-set-name';name.disabled=!editing;
+        name.className='operator-company-set-name';name.disabled=s.companySet?.can_manage!==true;
         name.dataset.companyChoice=company.id;
         if(company.id===focusedCompany&&!name.disabled)focusAfterSync=name;
         chip.className='operator-company-set-chip';chip.append(name);
