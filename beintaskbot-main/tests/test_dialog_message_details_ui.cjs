@@ -77,6 +77,18 @@ assert.equal(days()[0].nextElementSibling.dataset.messageId,'same');
 chat.insertAdjacentHTML('afterbegin',render([{...row,id:'older',happened_at:'2026-10-12T19:59:59Z'}]));
 chat.insertAdjacentHTML('beforeend',render([{...row,id:'newer',happened_at:'2026-10-13T20:00:00Z'}]));
 assert.deepEqual(days().map(d=>d.nextElementSibling.dataset.messageId),['older','same','newer']);
+for(const language of ['ru','az','en']){
+  scope.i18n.language=language;
+  assert.deepEqual(days().map(d=>d.textContent),['12.10.2026','13.10.2026','14.10.2026']);
+  assert.equal(days()[1].getAttribute('aria-label'),'13.10.2026');
+}
+const RealDate=Date;const asOf=new RealDate('2026-10-14T01:00:00+04:00');
+scope.Date=class extends RealDate{constructor(...args){super(...(args.length?args:[asOf.getTime()]));}};
+scope.i18n.language='az';
+assert.deepEqual(days().map(d=>d.textContent),['12.10.2026','Dünən','Bu gün']);
+assert.equal(days()[2].title,'14.10.2026');
+delete scope.Date;
+scope.i18n.language='ru';
 const details=get('reply','.operator-message-details');details.open=true;
 assert.equal(days().length,3);assert.equal(get('reply','.operator-message-details'),details,'date update preserves open details');
 assert.match(source,/\.operator-reaction-row\{display:flex;justify-content:flex-end/);

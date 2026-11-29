@@ -2819,7 +2819,7 @@
     return lines?`<span class="operator-message-sources">${lines}</span>`:'';
   }
   const messageLocale=()=>({ru:'ru-RU',az:'az-AZ',en:'en-GB'})[i18n.language]||'en-GB';
-  const messageClockFormatters=new Map(), messageDayFormatters=new Map();
+  const messageClockFormatters=new Map();
   function formatMessageStamp(value,options,cache){
     if(!value||!Number.isFinite(Date.parse(value)))return '';
     const locale=messageLocale();
@@ -2827,7 +2827,13 @@
     return cache.get(locale).format(new Date(value));
   }
   const messageClock=value=>formatMessageStamp(value,{hour:'2-digit',minute:'2-digit',hourCycle:'h23'},messageClockFormatters);
-  const messageDay=value=>formatMessageStamp(value,{day:'numeric',month:'long',year:'numeric'},messageDayFormatters);
+  function messageDay(value){
+    if(!value)return '';
+    const date=value instanceof Date?value:new Date(value);
+    if(!Number.isFinite(date.getTime()))return '';
+    const pad=number=>String(number).padStart(2,'0');
+    return [pad(date.getDate()),pad(date.getMonth()+1),String(date.getFullYear()).padStart(4,'0')].join('.');
+  }
   function syncMessageDays(chat){
     let previous='';
     const now=new Date(),yesterday=new Date(now.getFullYear(),now.getMonth(),now.getDate()-1);
