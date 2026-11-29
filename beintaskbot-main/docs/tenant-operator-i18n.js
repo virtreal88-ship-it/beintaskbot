@@ -1,5 +1,6 @@
 /* RU/AZ/EN for the operator and AI settings; honours the existing site language preference. */
 (()=>{
+  const registrationNumber=['Регистрационный номер','Qeydiyyat nömrəsi','Registration number'];
   const copy={
     dialogGroupsPending:['Часть групп ещё загружается.','Bəzi qruplar hələ yüklənir.','Some groups are still loading.'],
     groupInWorkBy:['В работе у','Hazırda işləyənlər','Handled by'],
@@ -16,7 +17,9 @@
     widget_socket_auth_denied:['Operator отклонил авторизацию чата.','Operator çat avtorizasiyasını qəbul etmədi.','Operator rejected chat authentication.'],
     widget_company_unlinked:['У аккаунта Operator нет подтверждённой привязки к компании CRM.','Operator hesabının təsdiqlənmiş CRM şirkəti əlaqəsi yoxdur.','The Operator account has no verified CRM company link.'],
     widget_company_denied:['Компания привязана. Её данные недоступны по вашим правам или компания в архиве.','Şirkət bağlıdır. Məlumatlara giriş yoxdur və ya şirkət arxivdədir.','The linked company is archived or you lack access to its details.'],
-    widget_company_phone:['Регистрационный номер','Qeydiyyat nömrəsi','Registration number'],
+    companyRegistrationNumber:registrationNumber,
+    companySearch:['Поиск по компании, регистрационному номеру или email','Şirkət, qeydiyyat nömrəsi və ya email üzrə axtarın','Search by company, registration number or email'],
+    widget_company_phone:registrationNumber,
     widget_company_email:['Эл. почта','E-poçt','Email'],
     widget_company_description:['Описание','Təsvir','Description'],
     searchShort:['Поиск','Axtarış','Search'],
