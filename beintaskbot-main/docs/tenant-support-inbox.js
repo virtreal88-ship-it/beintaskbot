@@ -86,7 +86,7 @@
       #supportDetail .support-card-live-dialog .support-company-divider{display:none}
       #supportResolveWarning{background:var(--card);color:var(--ink);border:1px solid var(--line);border-radius:12px;padding:20px;max-width:min(400px,90vw)}
       #supportResolveWarning::backdrop{background:#0008}
-      body:has(#supportDetail:not([hidden])) :is(#dealModal,#nativeDealModal,#nativeTaskModal,#nativeEntityCard[data-type=deal]).show{z-index:10001}
+      body:has(#supportDetail:not([hidden])) :is(#dealModal,#nativeDealModal,#nativeTaskModal,#nativeContactModal,#nativeEntityCard:is([data-type=deal],[data-type=contact])).show{z-index:10001}
       @media(max-width:600px){
         #supportDetail .support-card-header>.support-heading{grid-template-columns:minmax(0,1fr)}
         #supportDetail .support-case-navigation{flex-wrap:wrap}
@@ -150,6 +150,18 @@
       #supportDeveloperPastHistory summary{cursor:pointer}
       #supportDeveloperRoute{display:grid;gap:8px;grid-template-columns:repeat(auto-fit,minmax(min(180px,100%),1fr))}
       #supportDeveloperComposer{flex:none;max-height:55%;overflow:auto}
+      #supportDeveloperComposer.operator-composer{position:relative;overflow:visible;margin:0;padding:10px 12px}
+      #supportDeveloperComposer.operator-composer textarea.support-case-text{padding:7px;min-height:54px;border:0;background:transparent}
+      #supportDeveloperComposer .support-developer-actions{position:relative}
+      #supportDeveloperChatRoute{margin:0;color:var(--brand);font-size:13px;overflow-wrap:anywhere}
+      #supportDeveloperEnd[hidden],#supportDeveloperChatRoute[hidden],#supportDeveloperAI[hidden],#supportDeveloperEmoji[hidden]{display:none!important}
+      #supportDeveloperReply[hidden]{display:none}
+      #supportDeveloperReply{display:flex;gap:8px;align-items:center;padding:5px 8px;border-inline-start:2px solid var(--brand)}
+      #supportDeveloperReply span{min-width:0;flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+      #supportDeveloperHistory .support-chat-marker{max-width:none;margin:8px 0}
+      #supportDeveloperHistory .support-chat-marker time{margin-inline-start:6px}
+      #supportDeveloperHistory .operator-reply-action{position:static;width:36px;min-width:36px;height:36px;min-height:36px;padding:0;opacity:1;clip-path:none;overflow:visible;pointer-events:auto}
+      #supportDeveloperHistory .operator-message:has(.operator-reply-action:focus-visible) .operator-message-actions{margin-inline-end:0}
       #supportDeveloperComposer[hidden],#supportDeveloperRoute[hidden]{display:none}
       .support-chat-marker{font-size:12px;text-align:center;color:var(--muted)}
       #supportDeveloperStatus,#supportDeveloperQuoteHint{margin:0}
@@ -291,12 +303,21 @@
   const casePanes=['history','dialog','developer','details','company'];
   const editDescriptionText=()=>({ru:'Редактировать описание',az:'Təsviri redaktə et',en:'Edit description'}[i18n.language]||'Edit description');
   const chatCopy=key=>({
-    ru:{started:'Диалог начат',ended:'Диалог завершён',source:'Источник WhatsApp',message:'Сообщение',start:'Начать диалог',end:'Завершить диалог',openFirst:'Сначала завершите диалог с разработчиком',closed:'Начните диалог с разработчиком.',received:'Получено',latest:'К последним',previous:'Завершённый разговор',legacy:'Предыдущие сообщения',quote:'Здесь появятся ответы разработчика с цитатой сообщения из этого обращения.',empty:'Переписка ещё не началась.'},
-    az:{started:'Dialoq başlayıb',ended:'Dialoq tamamlanıb',source:'WhatsApp mənbəyi',message:'Mesaj',start:'Dialoqa başla',end:'Dialoqu tamamla',openFirst:'Əvvəlcə tərtibatçı ilə dialoqu tamamlayın',closed:'Tərtibatçı ilə dialoqa başlayın.',received:'Alındı',latest:'Son mesajlar',previous:'Tamamlanmış dialoq',legacy:'Əvvəlki mesajlar',quote:'Bu müraciətdən göndərilən mesaja sitatla cavablar burada görünəcək.',empty:'Yazışma hələ başlamayıb.'},
-    en:{started:'Conversation started',ended:'Conversation ended',source:'WhatsApp source',message:'Message',start:'Start dialogue',end:'End dialogue',openFirst:'End the conversation with the developer first',closed:'Start a conversation with the developer.',received:'Received',latest:'Latest messages',previous:'Ended conversation',legacy:'Previous messages',quote:'Developer replies that quote a message from this case will appear here.',empty:'No messages yet.'}
+    ru:{started:'Диалог начат',ended:'Диалог завершён',source:'Источник WhatsApp',message:'Сообщение',start:'Начать диалог',end:'Завершить диалог',openFirst:'Сначала завершите диалог с разработчиком',closed:'Начните диалог с разработчиком.',received:'Получено',latest:'К последним',previous:'Завершённый разговор',legacy:'Предыдущие сообщения',quote:'Ответы без цитаты добавляются, когда у этого разработчика на выбранном источнике открыт один разговор.',empty:'Переписка ещё не началась.'},
+    az:{started:'Dialoq başlayıb',ended:'Dialoq tamamlanıb',source:'WhatsApp mənbəyi',message:'Mesaj',start:'Dialoqa başla',end:'Dialoqu tamamla',openFirst:'Əvvəlcə tərtibatçı ilə dialoqu tamamlayın',closed:'Tərtibatçı ilə dialoqa başlayın.',received:'Alındı',latest:'Son mesajlar',previous:'Tamamlanmış dialoq',legacy:'Əvvəlki mesajlar',quote:'Seçilmiş mənbədə tərtibatçı ilə bir açıq dialoq varsa, sitatsız cavablar da görünür.',empty:'Yazışma hələ başlamayıb.'},
+    en:{started:'Conversation started',ended:'Conversation ended',source:'WhatsApp source',message:'Message',start:'Start dialogue',end:'End dialogue',openFirst:'End the conversation with the developer first',closed:'Start a conversation with the developer.',received:'Received',latest:'Latest messages',previous:'Ended conversation',legacy:'Previous messages',quote:'Replies without a quote appear when there is one open conversation with this developer on the selected source.',empty:'No messages yet.'}
+  }[i18n.language]||{})[key]||key;
+  const developerAiCopy=key=>({
+    ru:{title:'Улучшить черновик с ИИ',working:'ИИ обрабатывает черновик…',ready:'Проверьте черновик перед отправкой.'},
+    az:{title:'Qaralamanı AI ilə yaxşılaşdır',working:'AI qaralamanı hazırlayır…',ready:'Göndərməzdən əvvəl qaralamanı yoxlayın.'},
+    en:{title:'Polish draft with AI',working:'AI is polishing the draft…',ready:'Review the draft before sending.'}
   }[i18n.language]||{})[key]||key;
   const chatError=error=>error.message==='support_developer_chat_open'?chatCopy('openFirst'):
-    error.message==='support_developer_chat_closed'?chatCopy('closed'):error.message;
+    error.message==='support_developer_chat_closed'?chatCopy('closed'):
+    error.message==='support_developer_quote_unavailable'?({
+      ru:'Сообщение для цитаты недоступно. Ваш черновик сохранён.',az:'Sitat üçün mesaj əlçatan deyil. Qaralama saxlanıldı.',
+      en:'The quoted message is unavailable. Your draft was kept.'
+    })[i18n.language]||t('error'):error.message;
   const desktopCase=()=>window.matchMedia?.('(min-width: 900px)').matches??window.innerWidth>=900;
   const scrollPanel=name=>name==='history'?$('supportHistoryScroll'):$('supportPanel-'+name);
   const caseRoute=ticket=>({provider:'connect',lead_id:ticket.lead_id,channel_id:ticket.channel_id,conversation_id:ticket.conversation_id});
@@ -761,7 +782,8 @@ const developerPath=(state,suffix='/developer')=>ticketPath(state.ticket,suffix)
     '<option value="'+esc(value(item))+'">'+esc(label(item))+'</option>').join('');
   const developerPayload=target=>({channel_id:target.channel_id,conversation_id:target.conversation_id});
   const developerRecipient=target=>target?.recipient_key||target?.conversation_id||'';
-  function renderDeveloperHistory(host,deliveries,sessions,chat,isCurrent){
+  function renderDeveloperHistory(host,deliveries,sessions,chat,isCurrent,onReply){
+    const scrollTop=host.scrollTop,pinned=host.scrollHeight-host.clientHeight-scrollTop<70;
     const opened=new Set([...host.querySelectorAll('details[open]')].map(section=>section.dataset.chatSession));
     const grouped=new Map(sessions.map(session=>[session.id,[]]));
     const routes=new Map(sessions.map(session=>[session.id,{...session,provider:'connect'}]));
@@ -771,38 +793,42 @@ const developerPath=(state,suffix='/developer')=>ticketPath(state.ticket,suffix)
       grouped.get(key).push(item);
     }
     const sessionMap=new Map(sessions.map(session=>[session.id,session]));
-    const marker=(label,date)=>date?'<p class="support-chat-marker">'+esc(chatCopy(label))+' · '+esc(i18n.date(date))+'</p>':'';
+    const marker=(label,date,actor)=>date?'<div class="operator-message support-chat-marker" data-direction="system"><strong>'
+      +esc(chatCopy(label))+'</strong>'+(actor?' · '+esc(actor):'')+'<time datetime="'+esc(date)+'">'+esc(i18n.date(date))+'</time></div>':'';
     const messages=[],attachments=new Map();
-    const render=(key,items)=>items.map(item=>{
+    const render=(key,items)=>{
       const route=routes.get(key);
       const mediaTypes={picture:'image',file:'document',image:'image',audio:'audio',video:'video',document:'document'};
-      const message={
+      const rows=items.map(item=>({
         id:item.message_id,body:item.body,direction:item.direction,author_name:item.author_name,
+        author_type:item.direction==='outgoing'?'employee':'participant',
+        recipient_name:item.direction==='outgoing'?[route?.recipient_name,route?.recipient_phone].filter(Boolean).join(' · '):route?.channel_name,
         created_at:item.created_at,message_type:'text',
-        external_id:item.external_id,source:'connect',media_filename:item.attachment_name
-      };
-      messages.push(message);
-      const attachmentType=mediaTypes[item.media_type];
-      let download='';
-      if(route?.lead_id&&item.external_id&&attachmentType){
+        external_id:item.external_id,source:'connect',media_filename:item.attachment_name,
+        provider_message_id:item.provider_message_id,quoted_provider_message_id:item.quoted_provider_message_id,
+        delivery_state:item.delivery_state
+      }));
+      messages.push(...rows);
+      return rows.map((message,index)=>{
+        const item=items[index],attachmentType=mediaTypes[item.media_type];
+        const markup=window.tenantOperator?.messageMarkup?.([message],route||null,{readOnly:true,quoteItems:rows,
+          canReply:row=>Boolean(onReply&&chat?.id===key&&row.provider_message_id)})||'';
+        if(!route?.lead_id||!item.external_id||!attachmentType)return markup;
         attachments.set(String(item.message_id),{route,id:item.external_id});
-        download='<p class="support-chat-marker"><button class="outline" type="button" data-developer-attachment="'+esc(item.message_id)+'">'+
+        return markup+'<p class="support-chat-marker"><button class="outline" type="button" data-developer-attachment="'+esc(item.message_id)+'">'+
           esc(item.attachment_name||mediaTitle(attachmentType))+'</button><span role="status"></span></p>';
-      }
-      const markup=window.tenantOperator?.messageMarkup?.([message],route||null,{readOnly:true});
-      if(markup)return markup+download+(item.direction==='outgoing'&&item.state!=='sent'?
-        '<p class="support-chat-marker">'+esc(cardText(item.state==='blocked'?'notSent':'waiting'))+'</p>':'');
-      return '<article class="operator-message support-message" data-direction="'+esc(item.direction)+'" data-delivery-state="'+esc(item.state)+'">'
-        +'<small>'+esc(item.author_name||'')+' · '+esc(i18n.date(item.created_at))+'</small><p data-user-content>'+esc(item.body)+'</p></article>'+download;
-    }).join('');
+      }).join('');
+    };
     const past=[...grouped].filter(([id])=>id!==chat?.id).map(([id,items])=>{
       const session=sessionMap.get(id),title=id==='legacy'?chatCopy('legacy'):chatCopy('previous');
       const openedAt=session?.opened_at||items[0]?.chat_opened_at;
       return '<details data-chat-session="'+esc(id)+'" '+(opened.has(id)?'open':'')+'><summary>'+esc(title+(openedAt?' · '+i18n.date(openedAt):''))
-        +'</summary>'+marker('started',openedAt)+render(id,items)+marker('ended',session?.closed_at)+'</details>';
+        +'</summary>'+marker('started',openedAt,session?.opener_name)+render(id,items)+marker('ended',session?.closed_at,session?.closer_name)+'</details>';
     }).join('');
-    const active=chat&&!chat.restricted?marker('started',chat.opened_at)+render(chat.id,grouped.get(chat.id)||[]):'';
+    const active=chat&&!chat.restricted?marker('started',chat.opened_at,chat.opener_name)+render(chat.id,grouped.get(chat.id)||[]):'';
     host.innerHTML='<div id="supportDeveloperPastHistory">'+past+'</div><div id="supportDeveloperCurrentHistory">'+active+'</div>';
+    for(const section of host.querySelectorAll('[data-chat-session],#supportDeveloperCurrentHistory'))
+      window.tenantOperator?.syncMessageDays?.(section);
     const current=()=>isCurrent()&&host.isConnected&&!host.closest('[hidden]');
     window.tenantOperator?.bindHistoryMessages?.(host,messages,current);
     for(const button of host.querySelectorAll('[data-developer-attachment]'))button.onclick=()=>{
@@ -812,16 +838,24 @@ const developerPath=(state,suffix='/developer')=>ticketPath(state.ticket,suffix)
       query.set('conversation_id',route.conversation_id);query.set('message_id',id);
       void window.tenantDownloadAttachment?.(button,'/api/platform/crm/chat/attachment?'+query,button.nextElementSibling);
     };
+
+    if(onReply){
+      for(const button of host.querySelectorAll('#supportDeveloperCurrentHistory [data-reply-message]'))
+        button.onclick=()=>{
+          if(!current())return;
+          const message=messages.find(item=>item.id===button.dataset.replyMessage);
+          if(message)onReply(message);
+        };
+    }
+    host.scrollTop=pinned?host.scrollHeight:scrollTop;
   }
   function mountDeveloperPanel(state,workspace){
     if(!activeTicket(state))return;
     const host=$('supportPanel-developer');
     host.innerHTML=`
       <div class="support-history-actions">
-        <button id="supportDeveloperNew" type="button" class="outline" aria-expanded="false" aria-controls="supportDeveloperComposer" aria-label="${esc(cardText('choose'))}" hidden>+</button>
         <button id="supportDeveloperLatest" type="button" class="outline" hidden>${chatCopy('latest')}</button>
         <button id="supportDeveloperEarlier" type="button" class="outline" hidden>${t('earlier')}</button>
-        <button id="supportDeveloperEnd" type="button" class="outline" hidden>${chatCopy('end')}</button>
       </div>
       <div id="supportDeveloperHistory" class="developer-chat-history" hidden></div>
       <form id="supportDeveloperComposer" class="support-developer-form" hidden>
@@ -829,26 +863,33 @@ const developerPath=(state,suffix='/developer')=>ticketPath(state.ticket,suffix)
           <label>${tabText('developer')}<select id="supportDeveloperTarget"></select></label>
           <label>${chatCopy('source')}<select id="supportDeveloperSource"></select></label>
         </div>
-        <label>${chatCopy('message')}<textarea class="support-case-text" id="supportDeveloperText" maxlength="4000" rows="3"></textarea></label>
+        <p id="supportDeveloperChatRoute" hidden></p>
+        <div id="supportDeveloperReply" hidden><span></span><button type="button" class="outline" aria-label="${t('cancel')}">×</button></div>
+        <label><span id="supportDeveloperMessageLabel">${chatCopy('message')}</span><textarea class="support-case-text" id="supportDeveloperText" aria-label="${chatCopy('message')}" maxlength="4000" rows="3"></textarea></label>
         <div class="support-developer-actions">
           <div id="supportDeveloperMedia"></div>
+          <button id="supportDeveloperAI" type="button" class="outline" aria-label="${developerAiCopy('title')}" title="${developerAiCopy('title')}" hidden>AI</button>
+          <button id="supportDeveloperEnd" type="button" class="outline" hidden>${chatCopy('end')}</button>
           <button id="supportDeveloperSend" type="submit" class="primary" disabled>${t('send')}</button>
         </div>
       </form>
       <small id="supportDeveloperQuoteHint" hidden>${chatCopy('quote')}</small>
       <p id="supportDeveloperStatus" role="status">${esc(t('loading'))}</p>`;
     const input=$('supportDeveloperText'),select=$('supportDeveloperTarget'),source=$('supportDeveloperSource'),
-      send=$('supportDeveloperSend'),add=$('supportDeveloperNew'),end=$('supportDeveloperEnd'),
+      send=$('supportDeveloperSend'),end=$('supportDeveloperEnd'),ai=$('supportDeveloperAI'),
       composer=$('supportDeveloperComposer'),routeForm=$('supportDeveloperRoute'),status=$('supportDeveloperStatus'),
       history=$('supportDeveloperHistory'),earlier=$('supportDeveloperEarlier'),latest=$('supportDeveloperLatest'),
-      hint=$('supportDeveloperQuoteHint'),mediaHost=$('supportDeveloperMedia');
+      hint=$('supportDeveloperQuoteHint'),mediaHost=$('supportDeveloperMedia'),
+      chatRoute=$('supportDeveloperChatRoute'),messageLabel=$('supportDeveloperMessageLabel'),actions=send.parentElement,
+      reply=$('supportDeveloperReply'),clearReply=reply.querySelector('button');
+    const emoji=window.tenantDialogComposer?.mountEmoji(input,actions,'supportDeveloperEmoji',send);
     const current=()=>activeTicket(state)&&host.isConnected;
     const canChange=()=>state.ticket.support_update_allowed&&canOpenCaseDialog(state.ticket);
     const canWrite=()=>canChange()&&state.ticket.status!=='resolved';
     const originalDraft=String(state.ticket.original_description||'').slice(0,4000);
     const requestKey=chatId=>'tenant-support-developer:'+JSON.stringify([identity(member),state.ticket.id,chatId||'first']);
-    let targets=[],chat=null,attempt=null,starting=false,showForm=false,media=null,mediaKey='',mediaBusy=false;
-    let busy=false,reading=false,loaded=workspace?.available===true,canStart=false,hasHistory=false;
+    let targets=[],chat=null,attempt=null,quote=null,starting=false,media=null,mediaKey='',mediaBusy=false;
+    let busy=false,formatting=false,reading=false,loaded=workspace?.available===true,canStart=false,hasHistory=false;
     let renderedHistory='',readRevision=0,before='',nextBefore='',targetRevision=0,targetLoading=false;
     let sessions=[],deliveries=[],updatedWhileBrowsing=false;
     let revision=workspace?.revision,companyRevision=workspace?.company_revision,directoryRevision=developerDirectory?.revision;
@@ -862,7 +903,7 @@ const developerPath=(state,suffix='/developer')=>ticketPath(state.ticket,suffix)
       try{
         const saved=JSON.parse(sessionStorage.getItem(requestKey(chatId))||'null');
         if(saved?.request_id&&(saved.chat_id||null)===(chatId||null)){
-          attempt=saved;input.value=saved.text;
+          attempt=saved;input.value=saved.text;quote=saved.quote_id?{id:saved.quote_id}:null;
         }else input.value=developerDrafts.get(draftKey(chatId))??(chatId?'':originalDraft);
       }catch{}
     }
@@ -901,17 +942,18 @@ const developerPath=(state,suffix='/developer')=>ticketPath(state.ticket,suffix)
     }
     function useChat(active){
       if(chat?.id!==active?.id){
+        if(formatting)status.textContent='';
         if(attempt&&!attempt.chat_id&&attempt.request_id===active?.id)forgetAttempt();
-        attempt=null;input.value='';showForm=false;
+        attempt=null;quote=null;input.value='';
         restoreAttempt(active?.id||null);
       }
       chat=active;
     }
-    state.disposeDeveloper=()=>{clearTimeout(watchTimer);watchRequest?.abort();media?.dispose();media=null;};
+    state.disposeDeveloper=()=>{clearTimeout(watchTimer);watchRequest?.abort();media?.dispose();media=null;emoji?.dispose();};
     function repaint(){
       if(!current())return;
       const canSend=canWrite()&&canStart&&!!chat&&!chat.restricted&&chat.can_send!==false;
-      const first=canWrite()&&canStart&&!chat&&showForm;
+      const first=canWrite()&&canStart&&!chat;
       const key=canSend&&chat.consultation_id&&chat.lead_id?chat.id:'';
       if(key!==mediaKey){
         mediaKey=key;media?.dispose();media=null;mediaBusy=false;
@@ -927,16 +969,32 @@ const developerPath=(state,suffix='/developer')=>ticketPath(state.ticket,suffix)
       hint.hidden=!canSend;
       earlier.hidden=!nextBefore;latest.hidden=!before&&!updatedWhileBrowsing;
       earlier.disabled=latest.disabled=busy||reading;
-      add.hidden=!canWrite()||!canStart||!!chat;
-      add.disabled=!loaded||busy||starting||!!attempt;
-      add.setAttribute('aria-expanded',String(first));
       end.hidden=!chat||!canChange()||!canStart;
       end.disabled=busy||!loaded;
-      composer.hidden=!first&&!canSend;
+      composer.hidden=!first&&!canSend&&end.hidden;
+      composer.classList.toggle('operator-composer',Boolean(chat));
+      actions.classList.toggle('operator-composer-actions',Boolean(chat));
+      chatRoute.hidden=!chat||chat.restricted;
+      chatRoute.textContent=chatRoute.hidden?'':[
+        chat.channel_name||'WhatsApp',chat.recipient_name,chat.recipient_phone
+      ].filter(Boolean).join(' · ');
+      reply.hidden=!canSend||!quote;
+      reply.querySelector('span').textContent=quote?[quote.author_name,quote.body].filter(Boolean).join(' · ')||chatCopy('message'):'';
+      clearReply.disabled=busy||Boolean(attempt);
+      messageLabel.hidden=Boolean(chat);
+      input.hidden=Boolean(chat)&&!canSend;
+      input.placeholder=chat?chatCopy('message'):'';
       routeForm.hidden=!!chat;
+      send.hidden=Boolean(chat)&&!canSend;
       send.disabled=composer.hidden||busy||!loaded||mediaBusy||(!attempt&&(!input.value.trim()||(!chat&&(!selection()||starting))));
       send.textContent=attempt?cardText('check'):t('send');
       input.readOnly=busy||mediaBusy||!!attempt;
+      ai.hidden=!canSend||accessCapabilities.support_case_ai!==true;
+      ai.disabled=ai.hidden||formatting||input.readOnly||!input.value.trim();
+      if(emoji){
+        emoji.setDisabled(!canSend||input.readOnly);
+        actions.querySelector('#supportDeveloperEmoji').hidden=!canSend;
+      }
       select.disabled=!loaded||busy||!!attempt||select.options.length<=1;
       source.disabled=select.disabled||targetLoading||!targets.length;
     }
@@ -958,8 +1016,15 @@ const developerPath=(state,suffix='/developer')=>ticketPath(state.ticket,suffix)
         String(a.created_at).localeCompare(String(b.created_at))||String(a.message_id).localeCompare(String(b.message_id))):(data.deliveries||[]);
       before=cursor;if(!merge){nextBefore=data.next_before||'';updatedWhileBrowsing=false;}
       hasHistory=!!(sessions.length||deliveries.length);
-      const signature=JSON.stringify([chat?.id,sessions,deliveries]);
-      if(renderedHistory!==signature){renderDeveloperHistory(history,deliveries,sessions,chat,current);renderedHistory=signature;}
+      const replyAllowed=canWrite()&&canStart&&chat&&!chat.restricted&&chat.can_send!==false;
+      const signature=JSON.stringify([chat?.id,replyAllowed,sessions,deliveries]);
+      if(renderedHistory!==signature){
+        renderDeveloperHistory(history,deliveries,sessions,chat,current,replyAllowed?message=>{
+          if(!current()||input.readOnly||send.hidden)return;
+          quote=message;repaint();input.focus({preventScroll:true});
+        }:null);
+        renderedHistory=signature;
+      }
       loaded=true;repaint();
     }
     async function refresh(force=false,cursor=before,sessionId=''){
@@ -998,7 +1063,7 @@ const developerPath=(state,suffix='/developer')=>ticketPath(state.ticket,suffix)
           if(lostActive||historyRefreshRequired||(accessChanged&&hasHistory)){
             historyRefreshRequired=true;
             if(lostActive){
-              targets=[];input.value='';attempt=null;
+              targets=[];input.value='';attempt=null;quote=null;
               developerDrafts.delete(draftKey(chat?.id));
             }
             sessions=[];deliveries=[];before='';nextBefore='';
@@ -1053,7 +1118,7 @@ const developerPath=(state,suffix='/developer')=>ticketPath(state.ticket,suffix)
         if(delivery){
           if(result.request_id!==payload.request_id)throw Error(t('error'));
           if(result.state==='sent'||result.state==='blocked'){
-            if(result.state==='sent'){developerDrafts.delete(draftKey(chat?.id));input.value='';}
+            if(result.state==='sent'){developerDrafts.delete(draftKey(chat?.id));input.value='';quote=null;}
             forgetAttempt();
           }
           status.textContent=result.state==='sent'?cardText('sent'):
@@ -1062,7 +1127,8 @@ const developerPath=(state,suffix='/developer')=>ticketPath(state.ticket,suffix)
         await refresh(true,delivery?'':before);
       }catch(error){
         if(!current())return;
-        if(delivery&&([400,403,404].includes(error.status)||error.message==='support_developer_chat_closed'))forgetAttempt();
+        if(delivery&&([400,403,404].includes(error.status)||['support_developer_chat_closed','support_developer_quote_unavailable'].includes(error.message)))forgetAttempt();
+        if(error.message==='support_developer_quote_unavailable')quote=null;
         failed(error);
       }finally{busy=false;repaint();}
     }
@@ -1073,8 +1139,32 @@ const developerPath=(state,suffix='/developer')=>ticketPath(state.ticket,suffix)
       developerDrafts.set(key,input.value);
       repaint();
     };
+    input.onkeydown=event=>{
+      if(chat&&!send.disabled&&event.key==='Enter'&&!event.shiftKey&&!event.altKey&&!event.ctrlKey
+          &&!event.metaKey&&!event.isComposing&&event.keyCode!==229){
+        event.preventDefault();composer.requestSubmit(send);
+      }
+    };
+    ai.onclick=async()=>{
+      if(!current()||ai.disabled||!chat)return;
+      const chatId=chat.id,draft=input.value;
+      formatting=true;repaint();status.textContent=developerAiCopy('working');
+      try{
+        const result=await api(ticketPath(state.ticket,'/description'),'POST',{
+          request_id:crypto.randomUUID(),chat_id:chatId,description:draft.trim()
+        });
+        if(!current()||chat?.id!==chatId)return;
+        if(input.value!==draft||input.readOnly){status.textContent=formatCopy('changed');return;}
+        if(!result?.text?.trim())throw Error(t('error'));
+        input.value=result.text;
+        developerDrafts.set(draftKey(chatId),input.value);
+        status.textContent=developerAiCopy('ready');
+        if(state.activeTab==='developer')input.focus({preventScroll:true});
+      }catch(error){if(current()&&chat?.id===chatId)failed(error);}
+      finally{formatting=false;repaint();}
+    };
+    clearReply.onclick=()=>{quote=null;repaint();input.focus({preventScroll:true});};
     select.onchange=()=>void resolveRecipient();source.onchange=repaint;
-    add.onclick=()=>{showForm=!showForm;repaint();if(showForm)select.focus();};
     end.onclick=()=>{if(chat&&!end.disabled)void perform({action:'end',chat_id:chat.id});};
     composer.onsubmit=event=>{
       event.preventDefault();
@@ -1082,7 +1172,7 @@ const developerPath=(state,suffix='/developer')=>ticketPath(state.ticket,suffix)
       if(!attempt){
         const target=chat||selection();
         if(!target)return;
-        attempt={...developerPayload(target),...(chat?{chat_id:chat.id}:{}),text:input.value.trim(),request_id:crypto.randomUUID()};
+        attempt={...developerPayload(target),...(chat?{chat_id:chat.id,...(quote?{quote_id:quote.id}:{})}:{}),text:input.value.trim(),request_id:crypto.randomUUID()};
         try{sessionStorage.setItem(requestKey(attempt.chat_id),JSON.stringify(attempt));}
         catch{attempt=null;status.textContent=t('error');return;}
       }
@@ -1221,7 +1311,7 @@ const developerPath=(state,suffix='/developer')=>ticketPath(state.ticket,suffix)
     }else{routeChange=true;const url=ticketUrl();history.replaceState({...history.state,supportTicketModal:false,supportTicketId:null},'',url.pathname+url.search+url.hash);}}const fallback=[...document.querySelectorAll('[data-support-id]')].find(node=>node.dataset.supportId===closedId);if(returnFocus?.isConnected&&returnFocus!==document.body){const target=returnFocus.closest?.('.app-user-menu[hidden]')?document.querySelector('.app-avatar-button'):returnFocus;target?.focus();}else fallback?.focus();returnFocus=null;}
   function trapTicketFocus(event){
     if(!modalOpen)return;
-    if($('supportResolveWarning')?.open||document.querySelector('#dealModal.show,#nativeDealModal.show,#nativeTaskModal.show,#nativeEntityCard[data-type="deal"].show'))return;
+    if($('supportResolveWarning')?.open||document.querySelector('#dealModal.show,#nativeDealModal.show,#nativeTaskModal.show,#nativeContactModal.show,#nativeEntityCard:is([data-type="deal"],[data-type="contact"]).show'))return;
     if(event.key==='Escape'){
       if(event.defaultPrevented)return;
       event.preventDefault();
