@@ -3197,6 +3197,8 @@
     &&(!embeddedConversation||embeddedConversation.supportCase)&&!route.archive_read_only&&!route.owner_overview_read_only&&!route.search_overview_read_only
     &&(capabilities.dialog_company_binding===true||hasRight('customers')||hasRight('deals')||hasRight('tasks')
       ||canCreateDialogDeal(route)||canCreateDialogTask(route));
+  const hasDialogCases=route=>route?.provider==='connect'&&!embeddedConversation&&!route.case_attachment
+    &&!route.colleague_read_only&&(capabilities.support?.view??capabilities.modules?.support)===true;
   function openDialogDealCreate(route){
     const phone=isDialogGroup(route)?'':verifiedDialogPhone({phone:visualDialogPhone(route)});
     return window.tenantDealCreate.open({title:visualDialogTitle(route),dialogPhone:phone});
@@ -3224,20 +3226,23 @@
       if(route.operator_account)row('Operator',route.operator_account);
       return;
     }
-    if((route.archive_read_only||route.owner_overview_read_only||route.search_overview_read_only)&&member?.role!=='owner'){
+    const casesEnabled=hasDialogCases(route);
+    const companyRestricted=(route.archive_read_only||route.owner_overview_read_only||route.search_overview_read_only)
+      &&member?.role!=='owner';
+    if(companyRestricted&&!casesEnabled){
       window.tenantDialogueCompany?.clear();
       paintArchiveCompany(route);
       return;
     }
     const host=$('operatorClientCompanyHost'),owner=identity(member);
-    const bindingEnabled=capabilities.dialog_company_binding===true;
+    const bindingEnabled=!companyRestricted&&capabilities.dialog_company_binding===true;
     const crmEnabled=hasDialogCrm(route);
-    if(!bindingEnabled&&!crmEnabled){window.tenantDialogueCompany?.clear();return;}
+    if(!bindingEnabled&&!crmEnabled&&!casesEnabled){window.tenantDialogueCompany?.clear();return;}
     const current=()=>inDialogsView()&&
       owner===identity(member)&&host?.isConnected&&sameDialog(route,currentDialog);
     let crmMount=null;
-    window.tenantDialogueCompany?.mount({host,nameHost:$('operatorDialogCompanyName'),partnerHost:$('operatorDialogPartnerName'),route:useSnapshot?route:{...route,company_binding:undefined},member,isCurrent:current,crmEnabled,bindingEnabled,
-      multiCompany:capabilities.dialog_company_set===true,
+    window.tenantDialogueCompany?.mount({host,nameHost:companyRestricted?null:$('operatorDialogCompanyName'),partnerHost:companyRestricted?null:$('operatorDialogPartnerName'),route:useSnapshot?route:{...route,company_binding:undefined},member,isCurrent:current,crmEnabled,bindingEnabled,
+      casesEnabled,multiCompany:capabilities.dialog_company_set===true,
       onCrmOpen:crmHost=>{
         if(!crmEnabled||!crmHost?.isConnected||!current())return;
         const crmApi=async(path,method='GET',data)=>{
@@ -3266,6 +3271,7 @@
         if(listFlight)await listFlight.promise;
         if(current())await refresh(false,false,{revalidateSelected:true,suppressRead:true});
       }});
+    if(companyRestricted)paintArchiveCompany(route);
   }
   function restoreDialogCompany(){
     if(currentDialog&&sameDialog(displayedPage?.dialog,currentDialog)&&
@@ -3390,7 +3396,7 @@
     layout.append(card);
     const supportCase=embeddedConversation?.supportCase;
     const companyAction=supportCase?$('operatorMoreActions'):$('operatorConversationContent')?.querySelector('.operator-history-tools');
-    if(hasCompany()||hasTransfer||canCreateDeal()||hasGroupOperators()||hasCrm())companyAction?.insertAdjacentHTML(supportCase?'beforebegin':'beforeend',`<button type="button" class="operator-icon-button" id="operatorCompanyPanelOpen" aria-controls="operatorCompanyPanel" aria-expanded="false" aria-label="${esc(panelTitle)}" title="${esc(panelTitle)}"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><rect x="3.5" y="4.5" width="17" height="15" rx="2"/><path d="M14.5 4.5v15m2.5-10.5h1m-1 3h1"/></svg></button>`);
+    if(hasCompany()||hasTransfer||canCreateDeal()||hasGroupOperators()||hasCrm()||hasDialogCases(route))companyAction?.insertAdjacentHTML(supportCase?'beforebegin':'beforeend',`<button type="button" class="operator-icon-button" id="operatorCompanyPanelOpen" aria-controls="operatorCompanyPanel" aria-expanded="false" aria-label="${esc(panelTitle)}" title="${esc(panelTitle)}"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><rect x="3.5" y="4.5" width="17" height="15" rx="2"/><path d="M14.5 4.5v15m2.5-10.5h1m-1 3h1"/></svg></button>`);
     const companyTrigger=$('operatorCompanyPanelOpen');
     if(companyTrigger&&hasCrm()&&!hasCompany())companyTrigger.classList.add('operator-crm-panel-trigger');
     const companyPanel=companyTrigger?document.createElement('dialog'):null;
@@ -3578,7 +3584,7 @@
     $('operatorCancelConversationName').onclick=()=>close();
     card.addEventListener('cancel',event=>{event.preventDefault();close();});
     const hasLegacyCompanyPanel=()=>hasCompany()||canSidebarTransfer(currentDialog)||canCreateDeal()||hasGroupOperators();
-    const companyAllowed=()=>current()&&(hasLegacyCompanyPanel()||hasCrm());
+    const companyAllowed=()=>current()&&(hasLegacyCompanyPanel()||hasCrm()||hasDialogCases(currentDialog));
     const shouldAutoRestoreCompanyPanel=()=>shouldRestoreCompanyPanel()&&(supportCase?(hasCompany()||hasCrm()):(!hasCrm()||hasLegacyCompanyPanel()));
     const openCompany=(restore=false)=>{
       if(!companyAllowed()||!companyPanel||companyPanel.open)return;

@@ -5,7 +5,7 @@ from aiohttp import web
 from worker_crm_capacity import CapacityUnavailable, WorkPool, record_read_io, session_io
 from tenant_ai_agents_api import _origin, _expected, _json_dumps
 from tenant_linear_policy import TenantLinearError
-from tenant_support_inbox_store import listing, detail, create, update, delete, complete, attach_case_media, available_case_media, attach_case_messages, available_case_messages
+from tenant_support_inbox_store import listing, list_dialog_cases, detail, create, update, delete, complete, attach_case_media, available_case_media, attach_case_messages, available_case_messages
 from tenant_support_inbox_summary import regenerate
 
 
@@ -20,7 +20,11 @@ def handler(member_from_request, origin, logger, resource):
             profile = await session_io.run(member_from_request, request)
             if not profile: raise TenantLinearError('Нет доступа.',403)
             if request.method=='GET':
-                if resource=='tickets':
+                if resource=='tickets' and request.query.get('dialog_cases')=='1':
+                    _expected(request.query,profile)
+                    result=await record_read_io.run(list_dialog_cases,profile,request.query.get('channel_id'),
+                        request.query.get('conversation_id'),request.query.get('lead_id'))
+                elif resource=='tickets':
                     result = await record_read_io.run(listing,profile,request.query.get('status','unresolved'),request.query.get('assignee',''),request.query.get('offset',0),request.query.get('search',''),request.query.get('channel_id',''))
                 elif resource=='consultation':
                     from tenant_internal_consultations import listing as consultation_listing

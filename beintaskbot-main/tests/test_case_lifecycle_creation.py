@@ -187,6 +187,10 @@ def test_joined_group_operator_can_create_visible_case_on_the_exact_source(episo
     assert ticket['created_by'] == 33
     assert result['case_created_event']['id'] == 'support-case:'+ticket['id']
     assert [item['id'] for item in store.listing(staff)['tickets']] == [ticket['id']]
+    sidebar_cases = store.list_dialog_cases(staff, participant_channel, group, request['lead_id'])['tickets']
+    assert [item['id'] for item in sidebar_cases] == [ticket['id']]
+    wrong_lead = 102 if wrong_channel == CB else 101
+    assert store.list_dialog_cases(PROFILE, wrong_channel, group, wrong_lead)['tickets'] == []
     assert [msg['id'] for msg in store.detail(staff, ticket['id'], card_history=True)['messages']] == [messages[participant_channel]]
     assert store.create(staff, request)['ticket']['id'] == ticket['id']
 
