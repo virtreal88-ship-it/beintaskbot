@@ -72,6 +72,9 @@ def prepare_database() -> None:
         ensure_observations_schema(conn)
         ensure_apply_schema(conn)
         prepare_connect_health(conn)
+        from tenant_support_customer_identity import backfill as backfill_case_customers
+        with conn.cursor() as cur:
+            backfill_case_customers(cur)
         conn.commit()
         from tenant_dialog_consultations import require_schema
         require_schema(conn)

@@ -415,16 +415,36 @@ def test_auto_dispatch_owner_binding_survives_edit_disable_and_rejects_forgery(d
 
 
 def test_support_cards_expose_verified_direct_phone_but_never_group_address(db):
-    db.execute('''CREATE TABLE IF NOT EXISTS saas_connect_direct_identities(
-      tenant_id UUID,connect_channel_id UUID,identity_key TEXT,canonical_conversation_id TEXT,verified_at TIMESTAMPTZ DEFAULT now())''')
+    from tenant_support_customer_identity import backfill
     db.execute("INSERT INTO saas_connect_direct_identities(tenant_id,connect_channel_id,identity_key,canonical_conversation_id) VALUES(%s::uuid,%s::uuid,'15550001111@s.whatsapp.net','client')",(A,CA))
+    db.execute("UPDATE saas_connect_conversations SET manual_display_name='Preferred customer' WHERE tenant_id=%s::uuid AND lead_id=41",(A,))
     direct=manual()['ticket']['id']
-    db.execute("INSERT INTO saas_connect_conversations(tenant_id,connect_channel_id,conversation_id,lead_id,contact_name,last_message_at) VALUES(%s::uuid,%s::uuid,'synthetic-team@g.us',99,'Synthetic Team',now())",(A,CA))
-    group=manual(lead_id=99)['ticket']['id'];db.commit()
+    db.execute("INSERT INTO saas_connect_conversations(tenant_id,connect_channel_id,conversation_id,lead_id,contact_name,phone) VALUES(%s::uuid,%s::uuid,'synthetic-team@g.us',99,'Synthetic Team','+15559999999')",(A,CA))
+    group=manual(lead_id=99)['ticket']['id']
+    db.execute("UPDATE saas_support_tickets SET customer_display_name='' WHERE id=%s::uuid",(group,))
+    db.execute("UPDATE saas_connect_conversations SET manual_display_name='New name' WHERE tenant_id=%s::uuid AND lead_id=41",(A,))
+    db.execute("UPDATE saas_connect_conversations SET phone='+15557777777' WHERE tenant_id=%s::uuid AND lead_id=42",(B,))
+    db.commit()
     by_id={row['id']:row for row in store.listing(PROFILE)['tickets']}
     assert by_id[direct]['customer_verified_phone']=='+15550001111'
+    assert by_id[direct]['contact_name']=='Preferred customer'
+    assert by_id[group]['contact_name']==''
     assert by_id[group]['customer_verified_phone']==''
-    assert 'synthetic-team@g.us' not in str(by_id[group].get('phone') or '')
+    assert not by_id[group].get('phone')
+    details=store.detail(PROFILE,direct)['ticket']
+    assert (details['contact_name'],details['customer_verified_phone'])==('Preferred customer','+15550001111')
+    assert store.detail(PROFILE,group)['ticket']['contact_name']=='', 'opening a legacy case cannot backfill it'
+    with db.cursor() as cur:backfill(cur)
+    db.commit()
+    assert store.detail(PROFILE,group)['ticket']['contact_name']=='Synthetic Team'
+    assert store.detail(PROFILE,direct)['ticket']['contact_name']=='Preferred customer'
+    db.execute("UPDATE saas_support_tickets SET customer_display_name='' WHERE id=%s::uuid",(group,))
+    db.commit()
+    with db.cursor() as cur:backfill(cur)
+    db.commit()
+    assert store.detail(PROFILE,group)['ticket']['contact_name']=='', 'the migration is one-shot'
+    other=store.create({'tenant_id':B,'telegram_id':22},{'request_id':str(uuid.uuid4()),'lead_id':42,'description':'Other tenant'})['ticket']
+    assert other['customer_verified_phone']=='', 'same conversation ID in another tenant/channel is not evidence'
 
 
 def test_automatic_case_dispatch_intents_are_created_only_for_new_opted_in_cases(db):

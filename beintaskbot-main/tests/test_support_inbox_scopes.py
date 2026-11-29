@@ -26,7 +26,7 @@ def seeded(db,monkeypatch):
     for n,responsible in enumerate((31,32,33,None)):
         conversation='case-'+str(n);lead=100+n
         db.execute('''INSERT INTO saas_connect_conversations(tenant_id,connect_channel_id,conversation_id,lead_id,contact_name)
-          VALUES(%s,%s,%s,%s,%s)''',(A,CA,conversation,lead,conversation))
+          VALUES(%s,%s,%s,%s,%s)''',(A,CA,conversation,lead,"Customer "+conversation))
         with db.cursor() as cur:
             receipt=store.create_in_transaction(cur,A,CA,conversation,'private reason','fixture-'+str(n))
         db.execute('UPDATE saas_support_tickets SET access_responsible_id=%s WHERE tenant_id=%s AND id=%s',(responsible,A,receipt['id']))

@@ -191,6 +191,8 @@ function installCardFixture(){
    });
    await page.goto('https://example.test/app?view=support&lang=ru');
    const rows=page.locator('[data-support-id]');
+   assert.equal(await rows.first().locator('..').locator('.support-customer-phone').count(),0);
+   await rows.nth(1).locator('..').getByText('+994500000042',{exact:true}).waitFor();
    await rows.first().click();
    await page.locator('#supportTicketTitle').waitFor();
    assert.equal(await page.locator('#supportTab-history').getAttribute('aria-selected'),'true');
