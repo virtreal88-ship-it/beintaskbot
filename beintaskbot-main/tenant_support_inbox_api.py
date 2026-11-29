@@ -2,7 +2,7 @@
 import asyncio
 import json
 from aiohttp import web
-from worker_crm_capacity import CapacityUnavailable, WorkPool, record_read_io, session_io
+from worker_crm_capacity import CapacityUnavailable, WorkPool, dialog_revision_io, record_read_io, session_io
 from tenant_ai_agents_api import _origin, _expected, _json_dumps
 from tenant_linear_policy import TenantLinearError
 from tenant_support_inbox_store import listing, list_dialog_cases, detail, create, update, delete, complete, attach_case_media, available_case_media, attach_case_messages, available_case_messages
@@ -12,7 +12,7 @@ from tenant_support_inbox_summary import regenerate
 description_io=WorkPool('support-description',2,4,25,6000)
 
 
-def handler(member_from_request, origin, logger, resource):
+def handler(member_from_request, origin, logger, resource, *, message_updates=None):
     async def handle(request):
         headers = {'Cache-Control':'no-store'}
         scope_verified = False
@@ -40,13 +40,33 @@ def handler(member_from_request, origin, logger, resource):
                 elif resource=='ticket_messages':
                     result=await record_read_io.run(available_case_messages,profile,request.match_info['ticket_id'],request.query.get('before'))
                 elif resource in {'ticket_developer','ticket_developer_link'}:
-                    from tenant_support_case_developer import read, link
-                    _expected(request.query,profile)
+                    from tenant_support_case_developer import read, link, select_recipient, watch, read_directory
+                    query=request.query
+                    _expected(query,profile)
                     key=request.match_info['ticket_id']
-                    if resource=='ticket_developer':
-                        result=await record_read_io.run(read,profile,key,request.query.get('before'))
-                    else:
+                    if resource=='ticket_developer_link':
                         result=await record_read_io.run(link,profile,key)
+                    elif query.get('watch')=='1':
+                        chat=query.get('chat_id')
+                        revision_fields=('revision','directory_revision','company_revision','history_access_revision')
+                        known=tuple(query.get(field) or None for field in revision_fields)
+                        if any(value and len(value)>100 for value in known):
+                            raise TenantLinearError('Некорректный запрос.',400)
+                        initial=True
+                        async def revision():
+                            nonlocal initial
+                            active=profile if initial else await session_io.run(member_from_request,request)
+                            initial=False
+                            if not active:raise TenantLinearError('Нет доступа.',403)
+                            _expected(query,active)
+                            return await dialog_revision_io.run(watch,active,key,chat)
+                        result=await message_updates.read(profile,'',known,revision,revision_fields=revision_fields) if message_updates else await revision()
+                    elif 'recipient_key' in query:
+                        result=await record_read_io.run(select_recipient,profile,key,query['recipient_key'])
+                    elif query.get('directory')=='1':
+                        result=await record_read_io.run(read_directory,profile,key)
+                    else:
+                        result=await record_read_io.run(read,profile,key,query.get('before'),chat_id=query.get('chat_id'))
                 elif resource=='ticket_recommendations':
                     from tenant_support_copilot import recommendations
                     result=await record_read_io.run(recommendations,profile,request.match_info['ticket_id'])
@@ -96,6 +116,8 @@ def handler(member_from_request, origin, logger, resource):
                     from tenant_support_case_developer import chat_action, send, link
                     action=link if resource=='ticket_developer_link' else chat_action if 'action' in payload else send
                     result=await asyncio.to_thread(action,profile,request.match_info['ticket_id'],payload)
+                    if message_updates and resource=='ticket_developer':
+                        message_updates.publish(profile,'')
                 elif resource=='ticket' and request.method=='PATCH':
                     result = await asyncio.to_thread(update,profile,request.match_info['ticket_id'],payload)
                 elif resource=='ticket' and request.method=='DELETE' and not payload:

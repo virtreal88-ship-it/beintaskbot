@@ -7,7 +7,7 @@ from tenant_linear_policy import TenantLinearError
 import tenant_dialog_consultations as flow
 
 
-def handler(member,origin,logger,resource):
+def handler(member,origin,logger,resource,*,message_updates=None):
     async def handle(request):
         headers={'Cache-Control':'no-store'}
         try:
@@ -33,7 +33,10 @@ def handler(member,origin,logger,resource):
                 _expected(data,profile)
                 payload={k:v for k,v in data.items() if k not in {'expected_tenant_id','expected_user_id'}}
                 key=request.match_info.get('id')
-                if resource=='developer_marker':result=await asyncio.to_thread(flow.developer_marker,profile,payload)
+                if resource=='developer_marker':
+                    result=await asyncio.to_thread(flow.developer_marker,profile,payload)
+                    if message_updates and 'enabled' in payload:
+                        message_updates.publish(profile,'')
                 elif resource=='question_draft':
                     from tenant_developer_question_draft import question
                     result=await asyncio.to_thread(question,profile,payload)
