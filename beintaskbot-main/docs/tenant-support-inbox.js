@@ -188,7 +188,18 @@
   const identity=person=>person?String(person.tenant_id)+':'+String(person.telegram_id):'';
   let accessCapabilities={};
   let companyAuthPending=false;
-  const allowed=()=>window.tenantOperator?.hasRight('support')??(!!member&&member.active!==false&&accessCapabilities.modules?.support===true);
+  let supportAuthPending=false,listSnapshot=null,listFlight=null,listDirty=false,lastListMarkup='';
+  const visible=()=>$('view-support')?.classList.contains('active')===true;
+  const allowed=()=>!supportAuthPending&&!!member&&member.active!==false&&
+    (window.tenantOperator?.hasRight('support')??(accessCapabilities.modules?.support===true));
+  const listFreshFor=30000;
+  const stableScope=value=>Array.isArray(value)?value.map(stableScope):value&&typeof value==='object'?
+    Object.fromEntries(Object.keys(value).sort().map(key=>[key,stableScope(value[key])])):value;
+  const supportScope=data=>JSON.stringify(stableScope([identity(data?.member),data?.member?.role,data?.member?.active,
+    data?.member?.department_id,data?.member?.workflow,[...(data?.member?.permissions||[])].sort(),
+    Object.fromEntries(Object.entries(data?.capabilities||{}).filter(([key])=>!['deal_board','notification_events'].includes(key))),
+    data?.role_permissions]));
+  let lastSupportScope='';
   let manualCaseUILoad=null;
   function ensureManualCaseUI(){
     if(window.tenantOperator?.openManualCaseCreate)return Promise.resolve(window.tenantOperator);
@@ -362,7 +373,7 @@
     caseTabs.set(identity(member)+':'+selected,name);
     if(persist&&new URLSearchParams(location.search).get('support_ticket_id')===selected){const url=new URL(location.href);url.searchParams.set('support_ticket_tab',name);if(clearReply)url.searchParams.delete('consultation_reply_id');history.replaceState(history.state,'',url.pathname+url.search+url.hash);}
     if(name==='developer'){
-      if(detailData.refreshDeveloper)detailData.refreshDeveloper(true);
+      if(detailData.refreshDeveloper)detailData.refreshDeveloper('visit');
       else void loadDeveloperPanel(detailData);
     }
   }
@@ -474,15 +485,38 @@
     const host=$('supportSlaSettings');if(!host)return;const permitted=policy&&typeof policy==='object'&&!Array.isArray(policy);host.hidden=!permitted;if(!permitted)return;
     for(const level of ['urgent','high','normal','low']){const input=host.querySelector(`[data-sla-hours="${level}"]`);if(input&&document.activeElement!==input)input.value=Number.isInteger(policy[level])?String(policy[level]):'';}
   }
-  async function load(append=false){
-    if(!member||!allowed())return;install();const revision=++listRevision,version=epoch;
-    try{const result=await api('?'+new URLSearchParams({status:$('supportStatus').value,assignee:$('supportAssignee').value,search:$('supportSearch').value,channel_id:$('supportChannel').value,offset:append?nextOffset||0:0}));if(revision!==listRevision)return;
+  function load(append=false,{visit=false}={}){
+    if(!allowed()||(visit&&!visible()))return;
+    install();
+    const params=new URLSearchParams({status:$('supportStatus').value,assignee:$('supportAssignee').value,search:$('supportSearch').value,channel_id:$('supportChannel').value});
+    const key=params.toString();
+    if(append&&(!listSnapshot||listSnapshot.key!==key||nextOffset==null))return;
+    if(!append&&visit&&!listDirty&&listSnapshot?.key===key&&
+       (listSnapshot.paged||Date.now()-listSnapshot.at<listFreshFor))return;
+    params.set('offset',String(append?nextOffset:0));
+    const requestKey=params.toString();
+    if(listFlight?.key===requestKey)return listFlight.promise;
+    const revision=++listRevision,version=epoch;
+    const flight={key:requestKey};
+    listFlight=flight;
+    const current=()=>version===epoch&&revision===listRevision&&allowed();
+    flight.promise=(async()=>{try{const result=await api('?'+params);if(!current())return;
+      listSnapshot={key,at:Date.now(),paged:append};listDirty=false;
       members=result.members;channels=result.channels||[];rows=append?rows.concat(result.tickets):result.tickets;nextOffset=result.next_offset;activeAttentionCount=Number(result.attention_count)||0;badge(result.unresolved_count||0);updateAttentionButton();renderSlaSettings(result.sla_policy);filterOptions();
       const focusedTicket=$('supportRows').contains(document.activeElement)?document.activeElement.closest('[data-support-id]')?.dataset.supportId:null;
       $('supportCount').textContent=workspaceText('shown')+': '+rows.length+(nextOffset!==null?'+':'');
-      $('supportRows').innerHTML=rows.map(ticket=>`<article class="support-row"><div class="support-case-cell"><button type="button" class="support-case-link" data-support-id="${esc(ticket.id)}" title="#${esc(ticket.id.slice(0,8).toUpperCase())}" aria-label="${esc(t('open')+': '+displayName(ticket))}" data-user-content>${esc(displayName(ticket))}</button><p class="support-excerpt" data-user-content>${esc(ticket.description)}</p><small class="support-source" data-user-content>${esc(ticket.channel_name||ticket.channel_id)}${ticket.source==='ai_handoff'?' · '+t('human'):''}</small></div><div class="support-state-cell"><span class="support-status" data-status="${esc(statuses.includes(ticket.status)?ticket.status:'new')}">${ticketStatus(ticket)}</span>${['high','urgent'].includes(ticket.priority)?`<small class="support-priority" data-priority="${esc(ticket.priority)}">${priorityText(ticket.priority)}</small>`:''}${ticket.response_due_at_effective?`<small class="support-due">${t('responseDue')}: ${esc(i18n.date(ticket.response_due_at_effective))}</small>`:''}</div><div class="support-owner-cell"><span class="support-cell-label">${t('assignee')}</span><span data-user-content>${esc(ticket.assignee_name||t('unassigned'))}</span></div><div class="support-date-cell"><span class="support-cell-label">${t('lastMessage')}</span><span>${esc(i18n.date(ticket.last_message_at))}</span></div></article>`).join('')||`<div class="support-empty">${workspaceText('empty')}</div>`;
+      const markup=rows.map(ticket=>`<article class="support-row"><div class="support-case-cell"><button type="button" class="support-case-link" data-support-id="${esc(ticket.id)}" title="#${esc(ticket.id.slice(0,8).toUpperCase())}" aria-label="${esc(t('open')+': '+displayName(ticket))}" data-user-content>${esc(displayName(ticket))}</button><p class="support-excerpt" data-user-content>${esc(ticket.description)}</p><small class="support-source" data-user-content>${esc(ticket.channel_name||ticket.channel_id)}${ticket.source==='ai_handoff'?' · '+t('human'):''}</small></div><div class="support-state-cell"><span class="support-status" data-status="${esc(statuses.includes(ticket.status)?ticket.status:'new')}">${ticketStatus(ticket)}</span>${['high','urgent'].includes(ticket.priority)?`<small class="support-priority" data-priority="${esc(ticket.priority)}">${priorityText(ticket.priority)}</small>`:''}${ticket.response_due_at_effective?`<small class="support-due">${t('responseDue')}: ${esc(i18n.date(ticket.response_due_at_effective))}</small>`:''}</div><div class="support-owner-cell"><span class="support-cell-label">${t('assignee')}</span><span data-user-content>${esc(ticket.assignee_name||t('unassigned'))}</span></div><div class="support-date-cell"><span class="support-cell-label">${t('lastMessage')}</span><span>${esc(i18n.date(ticket.last_message_at))}</span></div></article>`).join('')||`<div class="support-empty">${workspaceText('empty')}</div>`;
+      if(markup===lastListMarkup&&$('supportRows').childElementCount){$('supportMore').hidden=nextOffset===null;if(!modalOpen)notice('');return;}
+      lastListMarkup=markup;$('supportRows').innerHTML=markup;
       $('supportMore').hidden=nextOffset===null;$('supportRows').querySelectorAll('[data-support-id]').forEach(button=>button.onclick=()=>open(button.dataset.supportId,'',false,true));$('supportRows').querySelectorAll('.support-row').forEach(row=>row.onclick=event=>{if(event.target.closest('button,a,input,select')||window.getSelection?.()?.toString())return;row.querySelector('[data-support-id]')?.click();});if(focusedTicket&&!modalOpen)[...$('supportRows').querySelectorAll('[data-support-id]')].find(button=>button.dataset.supportId===focusedTicket)?.focus({preventScroll:true});if(!modalOpen)notice('');
-    }catch(error){if(version===epoch&&revision===listRevision)notice(error.message);}
+    }catch(error){if(current()){
+      if([401,403,409].includes(error.status)){
+        listSnapshot=null;lastListMarkup='';listDirty=true;rows=[];members=[];channels=[];nextOffset=null;
+        $('supportRows').replaceChildren();$('supportCount').textContent='';$('supportMore').hidden=true;badge(0);filterOptions();
+      }
+      notice(error.message);
+    }}finally{if(listFlight===flight)listFlight=null;}})();
+    return flight.promise;
   }
   function renderDetail(result){
     const ticket=result.ticket;ticket.support_update_allowed=result.capabilities?.update!==false;
@@ -664,7 +698,7 @@
     const canChange=()=>state.ticket.support_update_allowed&&canOpenCaseDialog(state.ticket);
     const canSend=()=>canChange()&&state.ticket.status!=='resolved'&&chat&&!chat.restricted;
     const requestKey=chatId=>'tenant-support-developer:'+JSON.stringify([identity(member),state.ticket.id,chatId]);
-    let attempt=null,targets=[],chat=null,hasHistory=false,busy=false,reading=false,loaded=false,renderedHistory='',readRevision=0,before='',nextBefore='';
+    let attempt=null,targets=[],chat=null,hasHistory=false,busy=false,reading=false,loaded=false,lastRead=0,renderedHistory='',readRevision=0,before='',nextBefore='';
     function forgetAttempt(){
       if(attempt)try{sessionStorage.removeItem(requestKey(attempt.chat_id));}catch{}
       attempt=null;
@@ -715,12 +749,18 @@
         hasHistory=!!data.deliveries?.length;
         const signature=JSON.stringify([chat?.id,data.deliveries||[]]);
         if(renderedHistory!==signature){renderDeveloperHistory(history,data.deliveries||[],chat);renderedHistory=signature;}
-        before=cursor;nextBefore=data.next_before||'';loaded=true;
+        before=cursor;nextBefore=data.next_before||'';loaded=true;lastRead=Date.now();
+      }catch(error){
+        if(current()&&revision===readRevision&&[401,403,404,409].includes(error.status)){
+          loaded=false;lastRead=0;targets=[];useChat(null);input.value='';history.replaceChildren();select.replaceChildren();
+          before='';nextBefore='';hasHistory=false;renderedHistory='';
+        }
+        throw error;
       }finally{if(revision===readRevision){reading=false;repaint();}}
     }
     state.refreshDeveloper=(reload=false)=>{
       repaint();
-      if(reload)void refresh().catch(error=>{if(current())status.textContent=chatError(error);});
+      if(reload==='visit'&&(!loaded||!before&&Date.now()-lastRead>=listFreshFor))void refresh().catch(error=>{if(current())status.textContent=chatError(error);});
     };
     async function perform(payload,delivery=false){
       if(busy||!current())return;
@@ -903,6 +943,7 @@
     else if(!event.shiftKey&&(document.activeElement===last||document.activeElement===container)){event.preventDefault();first.focus();}
   }
   async function open(id,focus='',fromHistory=false,pushRoute=false,options={}){
+    if(!allowed())return false;
     if(selected)saveDraft(selected);disposeDetail();const revision=++detailRevision,version=epoch;selected=id;showTicketModal();
     if(pushRoute){writeTicketRoute(id,focus);directTicketKey=epoch+':'+id+':'+focus;}
     const title=$('supportDetailContent');title.innerHTML=`<div class="support-heading"><h2>${esc(t('loading'))}</h2><button type="button" class="outline" id="supportClose">${t('close')}</button></div>`;$('supportClose').onclick=()=>closeTicketModal();
@@ -1004,19 +1045,46 @@
     button.onclick=async()=>{if(button.disabled)return;button.disabled=true;try{const operator=await ensureManualCaseUI();if(version!==epoch||!button.isConnected)return;if(!operator.hasRight('support')||!operator.hasRight('dialogs'))throw Error(t('noAccess'));button.disabled=false;await operator.openManualCaseCreate({provider:'connect',lead_id:lead,...(event.detail.channel_id?{channel_id:event.detail.channel_id}:{}),...(event.detail.conversation_id?{conversation_id:event.detail.conversation_id}:{})},button,()=>version===epoch&&button.isConnected);}catch(error){if(version===epoch&&button.isConnected){button.disabled=false;notice(error.message);}}};
 
   });
-  function profileChanged(data){const rightsChanged=JSON.stringify(accessCapabilities)!==JSON.stringify(data.capabilities||{});accessCapabilities=data.capabilities||{};const person=data.member;if(rightsChanged||!allowed()||identity(person)!==identity(member)||JSON.stringify(person?.permissions)!==JSON.stringify(member?.permissions)||person?.active!==member?.active){epoch++;listRevision++;detailRevision++;directTicketKey='';selected=null;disposeDetail();detailData=null;drafts.clear();rows=[];members=[];channels=[];nextOffset=null;nextBefore=null;if($('supportRows'))$('supportRows').replaceChildren();if($('supportCount'))$('supportCount').textContent='';if($('supportDetail')){$('supportDetail').hidden=true;$('supportDetailContent')?.replaceChildren();modalOpen=false;document.body.style.overflow=bodyOverflow;$('supportInbox')?.removeAttribute('inert');returnFocus=null;}badge(0);notice('');}member=person;if(allowed()){load();openDirectTicket();}}
+  function clearSupport(){epoch++;listRevision++;detailRevision++;listSnapshot=null;listFlight=null;listDirty=false;lastListMarkup='';directTicketKey='';selected=null;disposeDetail();detailData=null;drafts.clear();caseTabs.clear();rows=[];members=[];channels=[];nextOffset=null;nextBefore=null;
+    if($('supportRows')){
+      $('supportRows').replaceChildren();$('supportCount').textContent='';$('supportMore').hidden=true;
+      activeAttentionCount=0;$('supportStatus').value='unresolved';$('supportSearch').value='';
+      $('supportAssignee').value='';$('supportChannel').value='';filterOptions();updateAttentionButton();renderSlaSettings(null);
+    }
+    if($('supportDetail')){$('supportDetail').hidden=true;$('supportDetailContent')?.replaceChildren();if(modalOpen)document.body.style.overflow=bodyOverflow;modalOpen=false;$('supportInbox')?.removeAttribute('inert');returnFocus=null;}badge(0);notice('');
+  }
+  function curtain(on){
+    supportAuthPending=on;
+    for(const node of [$('view-support'),$('supportDetail')].filter(Boolean)){node.style.visibility=on?'hidden':'';node.toggleAttribute('inert',on);}
+  }
+  function profileChanged(data){
+    const next=supportScope(data),changed=next!==lastSupportScope;
+    accessCapabilities=data?.capabilities||{};member=data?.member||null;
+    if(changed||member?.active===false)clearSupport();
+    lastSupportScope=next;curtain(false);
+    if(allowed()){void load(false,{visit:!changed});if(visible()||changed)openDirectTicket();}
+  }
   const syncSupportViewport=()=>{const host=$('supportDetail');if(!host)return;host.style.setProperty('--support-visual-top',(window.visualViewport?.offsetTop||0)+'px');host.style.setProperty('--support-visual-height',(window.visualViewport?.height||window.innerHeight)+'px');syncCasePanels();};window.addEventListener('resize',syncSupportViewport);window.visualViewport?.addEventListener('resize',syncSupportViewport);window.visualViewport?.addEventListener('scroll',syncSupportViewport);
   document.addEventListener('keydown',trapTicketFocus);
   window.addEventListener('popstate',()=>{const query=new URLSearchParams(location.search),id=query.get('support_ticket_id');if(id===selected&&modalOpen&&document.querySelector('.operator-photo-viewer'))return;if(id&&query.get('view')==='support'){directTicketKey='';openDirectTicket();}else if(modalOpen)closeTicketModal(true);});
-  for(const event of ['tenant-auth-pending','tenant-auth-invalid'])document.addEventListener(event,()=>{companyAuthPending=true;});
+  document.addEventListener('tenant-auth-pending',()=>{companyAuthPending=true;listRevision++;listFlight=null;curtain(true);});
+  document.addEventListener('tenant-auth-invalid',()=>{companyAuthPending=true;lastSupportScope='';member=null;accessCapabilities={};clearSupport();curtain(true);});
   document.addEventListener('tenant-profile',event=>{
     profileChanged(event.detail);
     companyAuthPending=false;
     mountCaseCompany(detailData);
   });
-  document.addEventListener('tenant-view',event=>{if(event.detail.view==='support'){load();openDirectTicket();}else if(modalOpen){closeTicketModal(true);if(new URLSearchParams(location.search).has('support_ticket_id'))writeTicketRoute('','',true);}});
-  document.addEventListener('tenant-support-changed',()=>load());
-  document.addEventListener('tenant-dialog-state',()=>{load();if(selected&&$('supportCustomerOverlay')?.hidden)open(selected);});
+  document.addEventListener('tenant-view',event=>{if(event.detail.view==='support'){void load(false,{visit:true});openDirectTicket();}else if(modalOpen){closeTicketModal(true);if(new URLSearchParams(location.search).has('support_ticket_id'))writeTicketRoute('','',true);}});
+  function markQueueChanged(){
+    listDirty=true;listRevision++;listFlight=null;
+    if(visible())void load();
+  }
+  document.addEventListener('tenant-support-changed',markQueueChanged);
+  document.addEventListener('tenant-dialog-state',()=>{
+    markQueueChanged();
+    // Dialogue presence/assignment may affect the queue, but does not replace an
+    // open case, its selected tab, or any draft. The separate dialogue enforces its own access.
+  });
   document.addEventListener('tenant-operator-error',event=>notice(event.detail.message));
   document.addEventListener('tenant-language',()=>{if(!$('supportInbox'))return;const status=$('supportStatus').value,assignee=$('supportAssignee').value,channel=$('supportChannel').value,search=$('supportSearch').value,id=selected,opener=returnFocus;saveDraft(id);disposeDetail();modalOpen=false;document.body.style.overflow=bodyOverflow;$('supportInbox')?.removeAttribute('inert');$('supportDetail')?.remove();$('supportInbox').remove();install();$('supportStatus').value=status;$('supportAssignee').value=assignee;$('supportChannel').value=channel;$('supportSearch').value=search;load();if(id){const notificationId=new URLSearchParams(location.search).get('notification_id')?.toLowerCase();open(id,'',true,false,notificationId?{keepError:true,notificationId}:{});}if(opener?.isConnected)returnFocus=opener;});
   if(window.tenantProfileSnapshot)profileChanged(window.tenantProfileSnapshot);else fetch(window.TENANT_AI_AGENTS_CONFIG?.profileUrl||'/api/platform/me',{credentials:'same-origin',cache:'no-store'}).then(r=>r.ok?r.json():null).then(data=>{if(!member&&data?.member)profileChanged(data);}).catch(()=>{});

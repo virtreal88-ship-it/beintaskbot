@@ -3,7 +3,7 @@
   const $=id=>document.getElementById(id), view=$('view-hot_orders');
   const nav=document.querySelector('[data-view="hot_orders"]');
   const esc=value=>String(value ?? '').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-  let profile, capabilities={}, scope='', epoch=0, offset=0, total=0, loading=false, busy=false, rows=[], pending=null;
+  let profile, capabilities={}, scope='', epoch=0, offset=0, total=0, loading=false, busy=false, rows=[], pending=null, lastRead=0;
   const PAGE=50, labels={open:'Açıq',claimed:'Qəbul edilib',cancelled:'Ləğv edilib',submitted:'Təsdiq gözləyir',completed:'Tamamlanıb'};
   const deletionCopy=()=>({
     ru:{label:'Удалить',confirm:'Удалить заказ из списка? История заказа и начисления сохранятся.',error:'Не удалось подтвердить удаление заказа.'},
@@ -47,10 +47,13 @@
     try {
       const result=await api(`/api/platform/hot-orders?limit=${PAGE}&offset=${target}`);
       if(version!==epoch) return;
-      rows=result.orders || [];total=result.total || 0;offset=target;
+      rows=result.orders || [];total=result.total || 0;offset=target;lastRead=Date.now();
       if(offset>0 && rows.length===0) {loading=false;await load(Math.max(0,Math.floor(Math.max(0,total-1)/PAGE)*PAGE));return;}
       render();
-    } catch(error) {if(version===epoch) notice('hotOrderNotice',error.message);}
+    } catch(error) {if(version===epoch){
+      if([401,403,409].includes(error.status)){rows=[];total=offset=lastRead=0;render();}
+      notice('hotOrderNotice',error.message);
+    }}
     finally {if(version===epoch) {loading=false;$('hotOrderRefresh').disabled=false;$('hotOrderRefresh').classList.remove('loading');pages();}}
   }
   function close() {if(!busy) modal.classList.remove('show');}
@@ -101,7 +104,7 @@
   function apply(data) {
     const nextScope=JSON.stringify([data.member.tenant_id,data.member.telegram_id,data.member.role,data.member.active,data.member.permissions,data.capabilities?.modules?.hot_orders,data.capabilities?.hot_orders]);
     if(nextScope!==scope) {
-      scope=nextScope;epoch++;rows=[];offset=total=0;loading=busy=false;pending=null;modal.classList.remove('show');
+      scope=nextScope;epoch++;rows=[];offset=total=lastRead=0;loading=busy=false;pending=null;modal.classList.remove('show');
       $('hotOrderForm').reset();$('hotService').innerHTML='';lock(false);notice('hotCreateNotice','');
       $('hotOrderList').innerHTML='';$('hotOrderRefresh').disabled=false;$('hotOrderRefresh').classList.remove('loading');notice('hotOrderNotice','');
     }
@@ -109,14 +112,17 @@
     $('hotOrderCreate').hidden=!capabilities.modules?.hot_orders || !capabilities.hot_orders?.can_create;
     $('hotOrderCreate').style.display=$('hotOrderCreate').hidden ? 'none' : '';pages();
     if(!linkOpened && capabilities.modules?.hot_orders && new URLSearchParams(window.location?.search || '').get('view')==='hot_orders') {linkOpened=true;nav.click();}
-    if(view.classList.contains('active') && capabilities.modules?.hot_orders) load(0);
+    if(view.classList.contains('active'))revisit();
   }
   $('hotOrderCreate').onclick=open;$('hotOrderClose').onclick=close;$('hotCancel').onclick=close;$('hotDescription').oninput=resize;
   // Backdrop clicks never discard a draft. Close only through explicit buttons.
   $('hotOrderRefresh').onclick=()=>load(0);$('hotOrderPrev').onclick=()=>load(Math.max(0,offset-PAGE));$('hotOrderNext').onclick=()=>load(offset+PAGE);
-  nav.addEventListener('click',()=>load(0));
+  const revisit=()=>{if(!lastRead||Date.now()-lastRead>=30000)return load(offset);};
+  nav.addEventListener('click',revisit);
+  document.addEventListener('tenant-view',event=>{if(event.detail?.view==='hot_orders')revisit();});
+  for(const event of ['tenant-auth-pending','tenant-auth-invalid'])document.addEventListener(event,()=>apply({member:{},capabilities:{}}));
   document.addEventListener('tenant-profile',event=>apply(event.detail));
-  document.addEventListener('tenant-hot-order-changed',()=>load(offset));
+  document.addEventListener('tenant-hot-order-changed',()=>{lastRead=0;if(view.classList.contains('active'))void load(offset);});
   document.addEventListener('tenant-language',()=>{if(rows.length)render();});
   const initialEpoch=epoch;api('/api/platform/me').then(data=>{if(epoch===initialEpoch) apply(data);}).catch(()=>{});
 })();

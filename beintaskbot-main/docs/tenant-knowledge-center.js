@@ -7,12 +7,12 @@
  let currentMember=window.tenantProfileSnapshot?.member||null;
  const profile=()=>currentMember||window.tenantProfileSnapshot?.member||null;
  let items=[],instructionOffset=0,candidateBefore='',hasMoreInstructions=false,hasMoreCases=false,loaded=false,activeTab='knowledge_source';
- let epoch=0,identity='',paused=false,enabled=false;const flights=new Map(),loads=new Map(),loadedTabs=new Set();
+ let epoch=0,identity='',paused=false,enabled=false;const flights=new Map(),loads=new Map(),loadedTabs=new Map();
  const expected=()=>{const m=profile();return m?{expected_tenant_id:m.tenant_id,expected_user_id:m.telegram_id}:{};};
  async function get(url){if(flights.has(url))return flights.get(url);const current=epoch;const work=(async()=>{const response=await fetch(url,{credentials:'same-origin',cache:'no-store'}),body=await response.json();if(current!==epoch||paused)throw Error('Session changed');if(!response.ok||!body.success){if([401,403].includes(response.status)){invalidate();enabled=false;paused=true;root.replaceChildren();shell();showError(body.error||t('error'));}throw Error(body.error||response.status);}return body.result;})();flights.set(url,work);try{return await work;}finally{if(flights.get(url)===work)flights.delete(url);}}
  function translate(){const label=document.querySelector('[data-knowledge-center-label]');if(label)label.textContent=t('title');const link=document.querySelector('[data-knowledge-center-link]');if(link)link.textContent=t('title');if(loaded)render();}
  function shell(){root.innerHTML=`<div class="top"><div><div class="eyebrow">${esc(t('title'))}</div><h1>${esc(t('title'))}</h1><p>${esc(t('subtitle'))}</p></div><button class="refresh" id="kcRefresh" type="button">${esc(t('refresh'))}</button></div><div class="kc-tabs" role="tablist" aria-label="${esc(t('title'))}">${[['knowledge_source','source'],['instruction','instruction'],['support_case','case']].map(([value,label])=>`<button type="button" role="tab" data-kc-tab="${value}" aria-selected="${String(activeTab===value)}">${esc(t(label))}</button>`).join('')}</div><div class="kc-toolbar"><input class="search" id="kcSearch" type="search" placeholder="${esc(t('search'))}" aria-label="${esc(t('search'))}"><select id="kcStatus" aria-label="${esc(t('status'))}"><option value="">${esc(t('any'))}</option>${['draft','pending_review','needs_clarification','approved','published','rejected','active','inactive','trash'].map(v=>`<option value="${v}">${esc(t(v))}</option>`).join('')}</select></div><div id="kcNotice" class="notice" role="status"></div><div id="kcList" class="kc-list"></div><div class="kc-footer"><span id="kcCount"></span><button class="outline" id="kcMore" type="button" hidden>${esc(t('more'))}</button></div>`;
-  $('#kcRefresh').onclick=()=>load(true);$('#kcSearch').oninput=render;$('#kcStatus').onchange=render;root.querySelectorAll('[data-kc-tab]').forEach(button=>button.onclick=()=>{activeTab=button.dataset.kcTab;loaded=loadedTabs.has(activeTab);shell();render();load();});$('#kcMore').onclick=()=>loadMore();
+  $('#kcRefresh').onclick=()=>load(true);$('#kcSearch').oninput=render;$('#kcStatus').onchange=render;root.querySelectorAll('[data-kc-tab]').forEach(button=>button.onclick=()=>{if(activeTab===button.dataset.kcTab)return;const search=$('#kcSearch').value,status=$('#kcStatus').value;activeTab=button.dataset.kcTab;loaded=loadedTabs.has(activeTab);shell();$('#kcSearch').value=search;$('#kcStatus').value=status;render();load();});$('#kcMore').onclick=()=>loadMore();
  }
  function esc(v){return String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));}
  function date(v){if(!v)return '';const d=new Date(v);return Number.isNaN(d.getTime())?'':d.toLocaleDateString(language()==='en'?'en-GB':language()==='ru'?'ru-RU':'az-AZ');}
@@ -41,9 +41,9 @@
  function replaceKind(kind,rows,append=false){const prior=append?items.filter(item=>item.kind===kind):[];const merged=new Map([...prior,...rows.map(row=>({...row,kind}))].map(row=>[String(row.id),row]));items=[...items.filter(item=>item.kind!==kind),...merged.values()];}
  async function load(reset=false){
   if(!profile()||paused||!enabled)return;
-  if(reset){epoch++;flights.clear();loads.clear();}
-  const tab=activeTab;if(loads.has(tab))return loads.get(tab);
-  const current=epoch;keepShell();showError(t('loading'));
+  if(reset){epoch++;flights.clear();loads.clear();loadedTabs.clear();}
+  const tab=activeTab;if(loads.has(tab))return loads.get(tab);if(!reset&&loadedTabs.has(tab)&&Date.now()-loadedTabs.get(tab)<30000)return;
+  const current=epoch;keepShell();if(!loaded)showError(t('loading'));
   const work=(async()=>{try{
     // Sources are independently usable: an unrelated cases/instructions failure
     // must never prevent their successful response from being displayed.
@@ -57,7 +57,7 @@
     const [,extra]=await Promise.all(requests);if(current!==epoch||paused)return;
     if(tab==='instruction'){replaceKind('instruction',extra.items||[]);instructionOffset=extra.items?.length||0;hasMoreInstructions=extra.next_offset!=null;}
     if(tab==='support_case'){replaceKind('candidate',extra.candidates||[]);candidateBefore=extra.next_before||'';hasMoreCases=!!candidateBefore;}
-    loadedTabs.add(tab);if(activeTab===tab){loaded=true;$('#kcNotice').classList.remove('show');render();}
+    loadedTabs.set(tab,Date.now());if(activeTab===tab){loaded=true;$('#kcNotice').classList.remove('show');render();}
   }catch(error){if(current===epoch&&activeTab===tab&&!paused)showError(error.message||t('error'));}
   finally{if(loads.get(tab)===work)loads.delete(tab);}})();
   loads.set(tab,work);return work;
@@ -82,7 +82,7 @@
   if(enabled&&visible())load();
  }
  document.addEventListener('tenant-profile',event=>applyProfile(event.detail));
- document.addEventListener('tenant-auth-pending',()=>{paused=true;epoch++;flights.clear();loads.clear();root.style.visibility='hidden';});
+ document.addEventListener('tenant-auth-pending',()=>{paused=true;epoch++;flights.clear();loads.clear();loadedTabs.clear();root.style.visibility='hidden';});
  document.addEventListener('tenant-auth-invalid',()=>{invalidate();currentMember=null;enabled=false;paused=true;root.replaceChildren();showNavigation(false);});
  document.addEventListener('tenant-language',()=>{const search=$('#kcSearch')?.value||'',status=$('#kcStatus')?.value||'';shell();$('#kcSearch').value=search;$('#kcStatus').value=status;translate();});
  document.addEventListener('tenant-view',event=>{if(event.detail?.view==='knowledge_center'){translate();load();}});
