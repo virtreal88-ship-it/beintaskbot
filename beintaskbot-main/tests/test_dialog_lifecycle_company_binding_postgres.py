@@ -160,7 +160,7 @@ def test_group_binding_targets_only_the_selected_source(local):
     assert store.binding(PROFILE,**_route('connect',52,right,group))['company_id'] is None
     assert [(r['channel_id'],r['conversation_id']) for r in bindings(database)]==[(left,group)]
     combined = dialogs.listing(PROFILE, lifecycle='all')['dialogs']
-    assert 'dialog_company_name' not in next(row for row in combined if row['conversation_id'] == group)
+    assert next(row for row in combined if row['conversation_id'] == group)['dialog_company_name'] == 'Synthetic company'
     one_source = dialogs.listing(PROFILE, channel='connect:'+left, lifecycle='all')['dialogs']
     assert next(row for row in one_source if row['conversation_id'] == group)['dialog_company_name'] == 'Synthetic company'
 

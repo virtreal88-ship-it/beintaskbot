@@ -1,4 +1,4 @@
-"""The companies of an exact dialogue and its verified personal phone.
+"""Companies of an exact dialogue, verified phone or visible WhatsApp group.
 
 The original bindings are evidence, not a replace-all snapshot. Explicit
 membership changes override that evidence and leave a durable removal marker.
@@ -12,6 +12,7 @@ import uuid
 import tenant_beinsystems_operator as operator
 import tenant_dialog_company_binding as dialogue
 from tenant_beinsystems_operator_access import dialogue_chooser_enabled
+from tenant_ai_group_coordination import group_jid
 from tenant_crm_native_access import CRMAccessError, current_access, locked_resource
 from tenant_dialog_company_identity import (phone_subject, proven_phones, route_arrays,
                                             route_subject, routes_by_phone, same_phone_routes)
@@ -148,6 +149,36 @@ def _subjects(cur, tenant, route, *, write=False):
     if route not in routes or (not phone and proven_phones(cur, tenant, [route]).get(route)):
         raise operator.OperatorError('Подтверждённый номер изменился. Обновите диалог.', 409)
     return subject, origin, routes
+
+
+def _group_subject(jid):
+    return 'group:' + sha256(jid.encode('ascii')).hexdigest()
+
+
+def _group_id(route):
+    return group_jid(route[3]) if route[0] == 'connect' else None
+
+
+def _visible_group_routes(cur, tenant, policy, jids):
+    from tenant_dialog_access import sql_filter
+    from tenant_dialog_lifecycle import visibility_sql
+    from tenant_operator_dialog_removal import CONNECT_VISIBLE_SQL
+
+    provider, channel, conversation = "'connect'", 'c.connect_channel_id::text', 'c.conversation_id'
+    source_right = sql_filter(policy, provider, channel)
+    owner = policy.profile.get('role') == 'owner'
+    dialogue_right = visibility_sql(cur, policy, provider, channel, conversation,
+                                    owner_overview=owner, allow_closed_archive=owner)
+    cur.execute(f"""SELECT {provider} AS provider,c.lead_id,{channel} AS channel_id,c.conversation_id
+      FROM saas_connect_conversations c JOIN saas_connect_channels ch
+        ON ch.tenant_id=c.tenant_id AND ch.connect_channel_id=c.connect_channel_id
+      WHERE c.tenant_id=%s::uuid AND c.conversation_id=ANY(%s::text[])
+        AND ({source_right}) AND ({dialogue_right}) AND ({CONNECT_VISIBLE_SQL})
+      ORDER BY c.connect_channel_id,c.lead_id""", (tenant, sorted(jids)))
+    groups = defaultdict(list)
+    for row in cur.fetchall():
+        groups[row['conversation_id']].append(_row_route(row))
+    return groups
 
 
 def legacy_member_removed(cur, tenant, route, company_id):
@@ -333,7 +364,8 @@ def _resolve_set(tenant, chooser, subject, origin, routes, route_keys, old, chan
     if len(members) == 1:
         choice = next(iter(members))
     else:
-        shared = [row for row in saved if row['selected_at'] is not None]
+        shared = [row for row in saved if row['selected_at'] is not None
+                  and (not subject.startswith('group:') or row['company_id'] in members)]
         if shared:
             latest = max(shared, key=lambda row: (row['selected_at'], row['key'] == subject, row['key']))
             choice = latest['company_id']
@@ -352,8 +384,21 @@ def _resolve_set(tenant, chooser, subject, origin, routes, route_keys, old, chan
     return CompanySet(subject, origin, routes, members, members.get(choice), legacy)
 
 
-def read_set(cur, tenant, route, *, write=False):
-    subject, origin, routes = _subjects(cur, tenant, route, write=write)
+def read_set(cur, tenant, route, *, write=False, policy=None):
+    jid = _group_id(route)
+    if jid:
+        origin = route_subject(route)
+        group = _group_subject(jid)
+        _lock(cur, tenant, group, write=write)
+        _lock(cur, tenant, origin, write=write)
+        # Group reads combine source records. Writes remain attributable to
+        # the exact source so a restricted reader never inherits a binding.
+        subject, routes = origin, [route]
+        if policy is not None:
+            subject = group
+            routes = sorted({route, *_visible_group_routes(cur, tenant, policy, {jid})[jid]})
+    else:
+        subject, origin, routes = _subjects(cur, tenant, route, write=write)
     route_keys = {item: route_subject(item) for item in routes}
     keys = sorted(set(route_keys.values()) | {subject})
     chooser = dialogue_chooser_enabled(tenant)
@@ -365,7 +410,7 @@ def read_set(cur, tenant, route, *, write=False):
     return _resolve_set(tenant, chooser, subject, origin, routes, route_keys, old, changes, names, mapped, saved)
 
 
-def active_list_companies(cur, tenant, routes, *, chooser):
+def active_list_companies(cur, tenant, routes, *, chooser, policy=None):
     """Read only the active company of each already-authorized card route."""
     if not routes:
         return {}
@@ -376,9 +421,16 @@ def active_list_companies(cur, tenant, routes, *, chooser):
     related = {route: group for route, group in related.items() if route in group}
     if not related:
         return {}
+    group_ids = {route: jid for route in related if (jid := _group_id(route))}
+    if policy is not None and group_ids:
+        groups = _visible_group_routes(cur, tenant, policy, set(group_ids.values()))
+        for route, jid in group_ids.items():
+            related[route] = sorted({route, *groups[jid]})
     route_keys = {route: route_subject(route) for route in set().union(*related.values())}
     subjects = {route: phone_subject(phones[route]) if route in phones else route_keys[route]
                 for route in related}
+    if policy is not None:
+        subjects.update({route: _group_subject(jid) for route, jid in group_ids.items()})
     old = _legacy_rows(cur, tenant, sorted(route_keys), chooser)
     scope_keys = sorted(set(route_keys.values()) | set(subjects.values()))
     changes = _membership_changes(cur, tenant, scope_keys)
@@ -410,15 +462,19 @@ def _projection(cur, tenant, actor, policy, route, current):
     companies = [{'id': m.company.id, 'name': m.company.name, 'revision': m.revision}
                  for m in sorted(current.companies.values(),
                                  key=lambda m: (m.company.name.casefold(), m.company.id))]
+    if _group_id(route):
+        for entry in companies:
+            entry['linked_on_source'] = current.origin in current.companies[entry['id']].origins
     active = current.active.company if current.active else None
     return {'companies': companies, 'active_company_id': active.id if active else None,
             'can_manage': editable, 'can_search_operator': editable and dialogue_chooser_enabled(tenant)}
 
 
 def _save(cur, tenant, actor, current, company, *, linked, subjects=None):
+    subject = current.origin if current.subject.startswith('group:') else current.subject
     if linked and (current.active or not current.companies):
         active_id = current.active.company.id if current.active else company.id
-        _save_choice(cur, tenant, current.subject, active_id)
+        _save_choice(cur, tenant, subject, active_id)
     cur.execute(f"""INSERT INTO {_LINKS}
       (tenant_id,subject,company_id,origin,account,generation,instance_id,linked,revision,updated_by)
       SELECT %s::uuid,s,%s::uuid,%s,%s,%s,%s::uuid,%s,%s::uuid,%s FROM unnest(%s::text[]) AS s
@@ -427,7 +483,7 @@ def _save(cur, tenant, actor, current, company, *, linked, subjects=None):
         instance_id=EXCLUDED.instance_id,linked=EXCLUDED.linked,
         revision=EXCLUDED.revision,updated_by=EXCLUDED.updated_by""",
                 (tenant, company.id, current.origin, company.account, company.generation,
-                 company.instance, linked, str(uuid.uuid4()), actor, subjects or [current.subject]))
+                   company.instance, linked, str(uuid.uuid4()), actor, subjects or [subject]))
 
 
 def _remove(cur, tenant, actor, current, entry):
@@ -464,8 +520,8 @@ def _remove(cur, tenant, actor, current, entry):
         _save_choice(cur, tenant, current.subject, None)
 
 
-def add_verified_account(cur, tenant, actor, route, account, credentials):
-    current = read_set(cur, tenant, route, write=True)
+def add_verified_account(cur, tenant, actor, policy, route, account, credentials):
+    current = read_set(cur, tenant, route, write=True, policy=policy)
     company = operator_company(tenant, account, credentials['generation'], credentials['connection_instance_id'])
     previous = current.companies.get(company.id)
     if previous and previous.company == company:
@@ -475,7 +531,8 @@ def add_verified_account(cur, tenant, actor, route, account, credentials):
 
 
 def snapshot(cur, tenant, actor, policy, route, *, write=False):
-    return _projection(cur, tenant, actor, policy, route, read_set(cur, tenant, route, write=write))
+    current = read_set(cur, tenant, route, write=write, policy=policy)
+    return _projection(cur, tenant, actor, policy, route, current)
 
 
 def endpoint(profile, *, provider, lead_id, channel_id, conversation_id, action='list',
@@ -491,7 +548,9 @@ def endpoint(profile, *, provider, lead_id, channel_id, conversation_id, action=
                 _can_edit(cur, tenant, actor, policy, route, write=True)
             if action == 'search_companies':
                 return {'companies': dialogue._company_choices(cur, tenant, search)}
-            current = read_set(cur, tenant, route, write=writing)
+            if action == 'list':
+                return {'company_set': snapshot(cur, tenant, actor, policy, route)}
+            current = read_set(cur, tenant, route, write=writing, policy=policy)
             if action != 'list':
                 ident = dialogue.normalize_company_id(company_id)
                 selected = current.companies.get(ident)
@@ -509,15 +568,21 @@ def endpoint(profile, *, provider, lead_id, channel_id, conversation_id, action=
                 elif action == 'remove_company':
                     if selected.revision != revision:
                         raise operator.OperatorError('Компания диалога изменилась. Обновите список.', 409)
+                    if _group_id(route):
+                        local = read_set(cur, tenant, route, write=True)
+                        selected = local.companies.get(ident)
+                        if not selected:
+                            raise operator.OperatorError('Отвязать компанию можно только через её источник.', 403)
+                        current = local
                     if not selected.company.account:
                         view = current_access(cur, tenant, actor, 'companies', 'view')
                         if not locked_resource(cur, view, 'companies', 'view', dialogue.COMPANIES, tenant, ident):
                             raise operator.OperatorError('Компания недоступна для отвязки.', 403)
                     _remove(cur, tenant, actor, current, selected)
                 elif action == 'select_company':
-                    _save_choice(cur, tenant, current.subject, ident)
-                current = read_set(cur, tenant, route, write=writing)
-            result = {'company_set': _projection(cur, tenant, actor, policy, route, current)}
+                    subject = current.origin if _group_id(route) else current.subject
+                    _save_choice(cur, tenant, subject, ident)
+            result = {'company_set': snapshot(cur, tenant, actor, policy, route, write=writing)}
             if writing:
                 mark_changed(cur, tenant)
             return result
@@ -525,13 +590,16 @@ def endpoint(profile, *, provider, lead_id, channel_id, conversation_id, action=
         raise operator.OperatorError(str(error), error.status) from error
 
 
-def active_operator_scope(cur, tenant, actor, policy, route, expected, integration):
+def active_operator_scope(cur, tenant, actor, policy, route, expected, integration, *, for_write=False):
     from tenant_beinsystems_operator_access import operator_api_allowed
     from tenant_dialog_company_public_link import _linked_account
-    current = read_set(cur, tenant, route)
+    current = read_set(cur, tenant, route, policy=policy)
     active = current.active
     if not active or active.company.id != expected:
         raise operator.OperatorError('Активная компания изменилась. Обновите панель.', 409)
+    local_binding = not _group_id(route) or current.origin in active.origins
+    if for_write and not local_binding:
+        raise operator.OperatorError('Это действие доступно через источник привязки компании.', 403)
     company = active.company
     generation, instance = operator._link_connection_scope(integration)
     if not generation or not instance or integration.get('status') != 'connected':
@@ -548,4 +616,4 @@ def active_operator_scope(cur, tenant, actor, policy, route, expected, integrati
             if not allowed:
                 raise operator.OperatorError('Компания недоступна.', 403)
         account = _linked_account(cur, tenant, expected, generation, instance)
-    return (tenant, account, generation, instance, current.subject, active.revision) if account else 'not_linked'
+    return (tenant, account, generation, instance, current.subject, active.revision, local_binding) if account else 'not_linked'

@@ -267,7 +267,7 @@ def matching_list_company_routes(cur, tenant, policy, rows, query, *, show_archi
             if query in name.casefold()}
 
 
-def attach_list_company_names(cur, tenant, cards, *, policy, show_archive_labels=False):
+def attach_list_company_names(cur, tenant, cards, *, policy, show_archive_labels=False, company_matches=()):
     """Read only active company names for already authorized dialogue routes."""
     if not cards or not is_operator_workspace(tenant):
         return
@@ -286,10 +286,11 @@ def attach_list_company_names(cur, tenant, cards, *, policy, show_archive_labels
 
     keys_by_card = [[visible_key(row) for row in card.get('group_sources', [card])] for card in cards]
     keys = {key for routes in keys_by_card for key in routes if key is not None}
-    companies = active_list_companies(cur, tenant, keys, chooser=chooser)
+    matched_keys = keys.intersection(company_matches)
+    companies = active_list_companies(cur, tenant, keys - matched_keys, chooser=chooser, policy=policy)
+    # A company search points to the source whose own binding matched.
+    companies.update(active_list_companies(cur, tenant, matched_keys, chooser=chooser))
     for card, routes in zip(cards, keys_by_card):
-        # A folded group only has one label when all its visible sources
-        # independently resolve to that active company.
         linked = {companies.get(key) for key in routes}
         if len(linked) == 1 and None not in linked:
             card['dialog_company_name'] = linked.pop()[1]
