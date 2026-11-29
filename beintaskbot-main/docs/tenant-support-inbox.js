@@ -300,19 +300,14 @@
   const ticketPath=(ticket,suffix='')=>'/'+encodeURIComponent(ticket.id)+suffix;
   const scopedParams=()=>new URLSearchParams({expected_tenant_id:String(member?.tenant_id||''),expected_user_id:String(member?.telegram_id||'')});
   const activeTicket=state=>Boolean(state)&&state===detailData&&modalOpen&&selected===state.ticket.id&&allowed();
-  function releaseCaseCompany(state=detailData){
-    if(state?.companyHost?.querySelector('[data-operator-dialog-company]'))window.tenantDialogueCompany?.clear();
-  }
   function mountCaseCompany(state){
-    if(companyAuthPending||!activeTicket(state)||state.activeTab==='dialog'||
-       (!desktopCase()&&state.activeTab!=='company'))return;
+    if(companyAuthPending||!activeTicket(state))return;
+    const visible=state.activeTab!=='dialog'&&(desktopCase()||state.activeTab==='company');
+    if(state.companyPanel){state.companyPanel.setVisible(visible);return;}
+    if(!desktopCase()&&!visible)return;
     const host=$('supportCompanyHost');
     if(!host)return;
-    if(host.querySelector('[data-operator-dialog-company]')){
-      if(state.companyNeedsRefresh){state.companyNeedsRefresh=false;void window.tenantDialogueCompany?.refreshActiveCompany?.(true);}
-      return;
-    }
-    state.companyNeedsRefresh=false;state.companyHost=host;
+    state.companyHost=host;
     const bindingEnabled=accessCapabilities.dialog_company_binding===true;
     const crmEnabled=Boolean(window.tenantDialogCrm)&&(bindingEnabled||['customers','deals','tasks'].some(right=>window.tenantOperator?.hasRight(right)));
     if(!canOpenCaseDialog(state.ticket)){host.textContent=tabText('noDialog');return;}
@@ -322,7 +317,8 @@
     const route=caseRoute(state.ticket),current=()=>activeTicket(state)&&host.isConnected;
     const crmApi=(path,method,data)=>apiAt(endpoint.replace(/support-tickets$/,''),path,method,data);
     let crmMount=null;
-    window.tenantDialogueCompany.mount({host,route,member,embedded:true,bindingEnabled,crmEnabled,
+    state.companyPanel=window.tenantDialogueCompany.mount({host,route,member,embedded:true,visible,bindingEnabled,crmEnabled,
+      onClear:()=>{state.companyPanel=null;},
       multiCompany:accessCapabilities.dialog_company_set===true,isCurrent:current,
       onCrmOpen:crmHost=>{
         if(!crmEnabled||!current()||!crmHost?.isConnected)return;
@@ -386,7 +382,6 @@
     try{
       const operator=await ensureManualCaseUI();
       if(!current())return;
-      releaseCaseCompany(state);
       visit.session=operator.mountConversation?.(host,caseRoute(state.ticket),{supportCase:true,onAccessLost:unavailable});
       if(!visit.session||!await visit.session.open()){unavailable();return;}
       if(current())message.textContent='';
@@ -750,7 +745,7 @@
     if(!detailData)return;
     clearTimeout(detailData.linkTimer);
     detailData.disposeDeveloper?.();
-    releaseCaseDialog();releaseCaseCompany();
+    releaseCaseDialog();detailData.companyPanel?.clear();
   }
 
 const developerPath=(state,suffix='/developer')=>ticketPath(state.ticket,suffix);
@@ -1007,16 +1002,14 @@ const developerPath=(state,suffix='/developer')=>ticketPath(state.ticket,suffix)
           targetRevision++;targets=[];targetLoading=false;select.value='';paintRecipients();repaint();
         }
         if(data.company_revision!==companyRevision){
-          if(state.activeTab!=='dialog'&&(desktopCase()||state.activeTab==='company')){
-            const refreshed=await window.tenantDialogueCompany?.refreshActiveCompany?.(true);
-            if(refreshed===false)return;
-          }else state.companyNeedsRefresh=true;
+          const refreshed=await state.companyPanel?.refreshActiveCompany();
+          if(refreshed===false)return;
           companyRevision=data.company_revision;
         }
       }catch(error){
         if(current()&&!request.signal.aborted){
           if([401,403,404].includes(error.status)){
-            revoke();releaseCaseCompany(state);
+            revoke();state.companyPanel?.clear();
             if(state.companyHost)state.companyHost.textContent=error.message||t('noAccess');
             revision=null;
           }else delay=10000;

@@ -577,7 +577,18 @@ function installCardFixture(){
    await page.evaluate(()=>notificationCaseFixture.newDialogueMessage=true);
    await liveTab.click();
    await page.locator('#supportLinkedDialog').getByText('Latest dialogue message',{exact:true}).waitFor();
-   await page.locator('#supportTab-history').click();
+   if(width>=900)await linkedCompany.getByText('+994000000000',{exact:true}).waitFor();
+   const readsBeforeDeveloper=await page.evaluate(()=>{
+     const f=notificationCaseFixture;
+     return [f.companyReads.length,f.developerReads.length];
+   });
+   await page.locator('#supportTab-developer').click();
+   await page.locator('#supportDeveloperPastHistory').getByText('First exact message',{exact:true}).waitFor({state:'attached'});
+   if(width>=900)await company.getByText('+994000000000',{exact:true}).waitFor();
+   assert.deepEqual(await page.evaluate(()=>{
+     const f=notificationCaseFixture;
+     return [f.companyReads.length,f.developerReads.length];
+   }),readsBeforeDeveloper,'leaving the linked dialogue for Developer reuses the mounted case company and conversation');
    if(width<900)await page.locator('#supportTab-company').click();
    await page.locator('#supportCompanyHost').getByText('Bound company',{exact:true}).first().waitFor({state:'attached'});
    await page.locator('#supportClose').click();
