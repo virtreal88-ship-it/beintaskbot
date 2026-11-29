@@ -28,7 +28,7 @@ assert.equal(get('client','.operator-message-actions time').textContent,'00:24')
 assert.equal(get('client','.operator-message-details').open,false);
 assert.match(get('client','.operator-message-details').textContent,/13\.10\.2026, 00:24:51/);
 assert.equal(get('client','.operator-message-details [data-group-source=incoming]').textContent,'Получено в: Texniki Dəstək, Nizami Qasımov');
-assert.equal(get('client','[data-whatsapp-reactions]').textContent,'👍 2');
+assert.equal(get('client','footer > .operator-message-actions > [data-whatsapp-reactions]').textContent,'👍 2');
 assert.equal(get('reply','.operator-quote-author').textContent,'Test <Client> · +12025550101');
 assert.equal(get('reply','.operator-quote-preview').textContent,'Original');
 assert.equal(get('reply','.operator-message-origin').textContent,'Nuranə');
@@ -37,6 +37,15 @@ assert(get('reply','[data-message-footer-actions] [data-delivery]'));
 assert(get('reply','[data-message-footer-actions] [data-copy-message]'));
 assert(!render([row,reply],direct).includes('+12025550101'),'personal routes do not repeat client phone');
 assert(!render([{...row,participant_jid:'12025550101@lid'}]).includes('+12025550101'),'privacy alias is not a phone');
+const altRow={...row,participant_jid:'12345678901@lid',participant_alt:'12025550101@s.whatsapp.net'};
+chat.innerHTML=render([altRow,reply]);
+assert.equal(get('client','.operator-message-participant-phone').textContent,'· +12025550101');
+assert.equal(get('reply','.operator-quote-author').textContent,'Test <Client> · +12025550101');
+assert(!render([altRow,reply],direct).includes('+12025550101'),'never show the alternate phone in a direct chat');
+assert(!render([{...altRow,author_type:'employee'}]).includes('+12025550101'),'never show the alternate phone of an employee');
+assert(!render([{...row,participant_alt:'12025550199@c.us'}]).includes('+12025550101'),'conflicting phone addresses are not proof');
+assert(render([{...row,participant_jid:'12025550101:7@c.us'}]).includes('+12025550101'));
+
 assert(!render([{...row,author_type:'employee'}]).includes('+12025550101'),'employee is not a customer');
 assert(!render([{...row,source_channel_id:'other'},reply]).includes('operator-quote-author'),'do not resolve a same-ID quote on another channel');
 const jumpHost=document.createElement('section');
