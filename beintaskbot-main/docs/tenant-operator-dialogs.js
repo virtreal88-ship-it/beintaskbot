@@ -3167,6 +3167,7 @@
     #operatorDialogTitleText{font:inherit;text-align:start;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;border-radius:5px;margin:0}
     .operator-history-tools{display:flex;align-items:center;gap:4px;flex:none;padding-inline-end:12px}
     .operator-history-tools button[hidden]{display:none}
+    .operator-history-tools #operatorEarlier{margin:1px 8px;padding:2px 5px;min-height:32px}
     .operator-history-tools #operatorCompanyPanelOpen{display:grid;flex:none;place-items:center;margin:4px 0 4px auto;width:34px;height:34px;min-height:34px;padding:0;color:var(--muted)}
     .operator-history-tools #operatorCompanyPanelOpen[hidden]{display:none!important}
     .operator-history-tools #operatorCompanyPanelOpen:hover,.operator-history-tools #operatorCompanyPanelOpen[aria-expanded="true"]{color:var(--brand);background:var(--paper)}@media(min-width:901px){.operator-history-tools #operatorCompanyPanelOpen{display:none!important}.operator-history-tools #operatorCompanyPanelOpen.operator-crm-panel-trigger{display:grid!important}}
