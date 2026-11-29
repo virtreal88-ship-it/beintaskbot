@@ -71,6 +71,9 @@
       #supportDetail .support-header-menu summary::-webkit-details-marker{display:none}
       #supportDetail .support-header-menu-items{position:absolute;z-index:3;inset-inline-end:0;top:100%;display:grid;gap:4px;padding:6px;white-space:nowrap;background:var(--card);border:1px solid var(--line);border-radius:8px}
       #supportDetail #supportDelete{color:var(--danger)}
+      #supportCaseActions{display:flex;flex:none;flex-wrap:wrap;justify-content:flex-start;gap:8px;padding:8px 12px max(8px,env(safe-area-inset-bottom));border-top:1px solid var(--line);background:var(--card)}
+      #supportCaseActions[hidden]{display:none}
+      #supportCaseActions button{min-height:44px}
       #supportCaseBody{display:flex;flex:1 1 auto;flex-direction:column;min-width:0;min-height:0;width:100%}
       #supportDetail .support-case-navigation{display:flex;gap:6px;align-items:center;border-bottom:1px solid var(--line);padding-inline:8px}
       #supportDetail .support-case-tabs{flex:1;min-width:0;border-bottom:0}
@@ -120,7 +123,7 @@
       #supportDetail #supportHistory [data-user-content]{overflow-wrap:anywhere}
       #supportDetail .support-case-data{padding:16px;overflow:auto;overscroll-behavior:contain}
       #supportDetail .support-case-data h3{margin:0 0 10px;font-size:16px}
-      #supportDetail #supportCaseStatus{grid-row:1;grid-column:2;min-width:0;max-width:100%;width:auto;margin:0;padding:2px 4px;font-size:12px;font-weight:600}
+      #supportDetail #supportCaseStatus{font-weight:600}
       #supportDetail #supportCaseStatus[data-status=waiting]{color:var(--app-warning-ink,color-mix(in srgb,#b68021 65%,var(--ink)))}
       #supportDetail #supportCaseStatus[data-status=in_progress]{color:var(--brand)}
       #supportDetail #supportCaseStatus[data-status=resolved]{color:var(--app-success-ink,color-mix(in srgb,#248455 65%,var(--ink)))}
@@ -144,11 +147,15 @@
       .support-chat-marker{font-size:12px;text-align:center;color:var(--muted)}
       #supportDeveloperStatus,#supportDeveloperQuoteHint{margin:0}
       #supportCaseClient{margin-bottom:16px}
-      #supportCaseClient .operator-dialog-head-identity{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:4px 6px;width:100%}
+      #supportCaseClient .operator-dialog-head-identity{display:grid;grid-template-columns:minmax(0,1fr);gap:4px;width:100%}
       #supportCaseClient .operator-header-meta{grid-column:1/-1}
       #supportCaseClient .operator-dialog-title{min-width:0}
       #supportCaseClient .operator-dialog-title-text{display:block;white-space:normal;overflow-wrap:anywhere}
       #supportCaseActivity{margin-top:16px;padding:14px;border:1px solid var(--line);border-radius:10px;background:var(--card)}
+      #supportCaseActivity .support-description-heading{display:flex;align-items:center;gap:8px;margin-bottom:8px}
+      #supportCaseActivity .support-description-heading h3{margin:0}
+      #supportEditDescription{display:grid;place-items:center;width:44px;min-height:44px;padding:0}
+      #supportEditDescription[hidden]{display:none}
       #supportDescriptionReview{color:var(--ink);background:var(--card);border:1px solid var(--line);border-radius:12px;width:min(520px,calc(100% - 40px))}
       #supportDescriptionReview::backdrop{background:#0008}
       #supportDescriptionReview textarea{display:block;width:100%;box-sizing:border-box}
@@ -253,9 +260,9 @@
     en:{history:'Case',details:'Data',activity:'Activity',developer:'Developer',dialog:'Dialogue',company:'Company',tabs:'Case',noAcceptedHistory:'The acceptance time could not be verified. The case history is unavailable.',noDialog:'The linked conversation is unavailable.'}
   }[i18n.language]||{})[key]||key;
   const cardText=key=>({
-    ru:{creator:'Создал',createdAt:'Дата создания',original:'Исходное описание',problem:'Краткое описание проблемы',unknown:'Не указано',missingDescription:'Введите описание обращения.',publicLink:'Публичная ссылка для разработчика',copy:'Копировать ссылку',copied:'Ссылка скопирована.',createLink:'Создать ссылку',noLink:'Активной ссылки нет.',expired:'Срок ссылки истёк.',linkConfirm:'Создать на 7 дней публичную ссылку с данными обращения и перепиской от принятия диалога до создания обращения? По ссылке будут видны имя клиента и подтверждённый номер.',noCompany:'Компания недоступна или не привязана.',resize:'Изменить ширину панели компании',write:'Сообщение разработчику',choose:'Выберите разработчика',notSent:'Не отправлено',sent:'Отправлено',waiting:'Отправка проверяется',noTargets:'Нет доступных чатов разработчиков.',check:'Проверить отправку',noOutgoing:'Отправленных сообщений пока нет.',closed:'Обращение завершено.',readOnly:'Отправка недоступна.',priority:'Приоритет',urgent:'Срочный',high:'Высокий',normal:'Обычный',low:'Низкий'},
-    az:{creator:'Yaradan',createdAt:'Yaradılma tarixi',original:'İlkin təsvir',problem:'Problemin qısa təsviri',unknown:'Göstərilməyib',missingDescription:'Müraciətin təsvirini yazın.',publicLink:'Tərtibatçı üçün açıq keçid',copy:'Keçidi kopyala',copied:'Keçid kopyalandı.',createLink:'Keçid yarat',noLink:'Aktiv keçid yoxdur.',expired:'Keçidin müddəti bitib.',linkConfirm:'Müraciətin məlumatları və dialoqun qəbulundan müraciətin yaradılmasına qədərki yazışma üçün 7 günlük açıq keçid yaradılsın? Keçiddə müştərinin adı və təsdiqlənmiş nömrəsi görünəcək.',noCompany:'Şirkət əlçatan deyil və ya bağlanmayıb.',resize:'Şirkət panelinin enini dəyiş',write:'Tərtibatçıya mesaj',choose:'Tərtibatçı seçin',notSent:'Göndərilmədi',sent:'Göndərildi',waiting:'Göndəriş yoxlanılır',noTargets:'Əlçatan tərtibatçı söhbəti yoxdur.',check:'Göndərişi yoxla',noOutgoing:'Göndərilən mesaj yoxdur.',closed:'Müraciət tamamlanıb.',readOnly:'Göndərmək mümkün deyil.',priority:'Prioritet',urgent:'Təcili',high:'Yüksək',normal:'Adi',low:'Aşağı'},
-    en:{creator:'Created by',createdAt:'Created at',original:'Original description',problem:'Problem summary',unknown:'Unspecified',missingDescription:'Enter a case description.',publicLink:'Public link for the developer',copy:'Copy link',copied:'Link copied.',createLink:'Create link',noLink:'No active link.',expired:'The link has expired.',linkConfirm:'Create a 7-day public link with case details and messages between accepting the dialogue and creating the case? The link will show the customer name and verified phone.',noCompany:'The company is unavailable or unlinked.',resize:'Resize the company panel',write:'Message to the developer',choose:'Choose a developer',notSent:'Not sent',sent:'Sent',waiting:'Checking delivery',noTargets:'No developer chats are available.',check:'Check delivery',noOutgoing:'No outgoing messages yet.',closed:'The case is closed.',readOnly:'Sending is unavailable.',priority:'Priority',urgent:'Urgent',high:'High',normal:'Normal',low:'Low'}
+    ru:{creator:'Создал',createdAt:'Дата создания',original:'Исходное описание',problem:'Краткое описание проблемы',unknown:'Не указано',missingDescription:'Введите описание обращения.',copy:'Копировать ссылку',copied:'Ссылка скопирована.',createLink:'Создать ссылку',noLink:'Активной ссылки нет.',expired:'Срок ссылки истёк.',linkConfirm:'Создать на 7 дней публичную ссылку с данными обращения и перепиской от принятия диалога до создания обращения? По ссылке будут видны имя клиента и подтверждённый номер.',noCompany:'Компания недоступна или не привязана.',resize:'Изменить ширину панели компании',write:'Сообщение разработчику',choose:'Выберите разработчика',notSent:'Не отправлено',sent:'Отправлено',waiting:'Отправка проверяется',noTargets:'Нет доступных чатов разработчиков.',check:'Проверить отправку',noOutgoing:'Отправленных сообщений пока нет.',closed:'Обращение завершено.',readOnly:'Отправка недоступна.',priority:'Приоритет',urgent:'Срочный',high:'Высокий',normal:'Обычный',low:'Низкий'},
+    az:{creator:'Yaradan',createdAt:'Yaradılma tarixi',original:'İlkin təsvir',problem:'Problemin qısa təsviri',unknown:'Göstərilməyib',missingDescription:'Müraciətin təsvirini yazın.',copy:'Keçidi kopyala',copied:'Keçid kopyalandı.',createLink:'Keçid yarat',noLink:'Aktiv keçid yoxdur.',expired:'Keçidin müddəti bitib.',linkConfirm:'Müraciətin məlumatları və dialoqun qəbulundan müraciətin yaradılmasına qədərki yazışma üçün 7 günlük açıq keçid yaradılsın? Keçiddə müştərinin adı və təsdiqlənmiş nömrəsi görünəcək.',noCompany:'Şirkət əlçatan deyil və ya bağlanmayıb.',resize:'Şirkət panelinin enini dəyiş',write:'Tərtibatçıya mesaj',choose:'Tərtibatçı seçin',notSent:'Göndərilmədi',sent:'Göndərildi',waiting:'Göndəriş yoxlanılır',noTargets:'Əlçatan tərtibatçı söhbəti yoxdur.',check:'Göndərişi yoxla',noOutgoing:'Göndərilən mesaj yoxdur.',closed:'Müraciət tamamlanıb.',readOnly:'Göndərmək mümkün deyil.',priority:'Prioritet',urgent:'Təcili',high:'Yüksək',normal:'Adi',low:'Aşağı'},
+    en:{creator:'Created by',createdAt:'Created at',original:'Original description',problem:'Problem summary',unknown:'Unspecified',missingDescription:'Enter a case description.',copy:'Copy link',copied:'Link copied.',createLink:'Create link',noLink:'No active link.',expired:'The link has expired.',linkConfirm:'Create a 7-day public link with case details and messages between accepting the dialogue and creating the case? The link will show the customer name and verified phone.',noCompany:'The company is unavailable or unlinked.',resize:'Resize the company panel',write:'Message to the developer',choose:'Choose a developer',notSent:'Not sent',sent:'Sent',waiting:'Checking delivery',noTargets:'No developer chats are available.',check:'Check delivery',noOutgoing:'No outgoing messages yet.',closed:'The case is closed.',readOnly:'Sending is unavailable.',priority:'Priority',urgent:'Urgent',high:'High',normal:'Normal',low:'Low'}
   }[i18n.language]||{})[key]||key;
   const deleteCopy=key=>({
     ru:{button:'Удалить',confirm:'Удалить это обращение? Переписка WhatsApp сохранится, а ссылки на обращение станут недоступны.',done:'Обращение удалено.'},
@@ -407,13 +414,12 @@
     }
   }
   function renderCaseClient(ticket){
-    const host=$('supportCaseClient'),operator=window.tenantOperator,status=$('supportCaseStatus');
+    const host=$('supportCaseClient'),operator=window.tenantOperator;
     const route={...caseRoute(ticket),customer_kind:/@g\.us$/i.test(ticket.conversation_id||'')?'group':'contact'};
     const name=displayName(ticket),phone=verifiedCasePhone(ticket);
     if(operator?.renderHistoryHeader)
       operator.renderHistoryHeader(host,route,{name,phone,showAvatar:canOpenCaseDialog(ticket)});
     else host.innerHTML='<div class="operator-dialog-head-identity"><strong data-user-content>'+esc(name)+'</strong><span class="operator-header-meta" data-user-content>'+esc(phone)+'</span></div>';
-    host.querySelector('.operator-dialog-head-identity').append(status);
   }
   function installCaseTabs(ticket){
     const host=$('supportCaseBody'),tabs=document.createElement('div');tabs.className='support-case-tabs';tabs.setAttribute('role','tablist');tabs.setAttribute('aria-label',tabText('tabs'));
@@ -433,7 +439,7 @@
     columns.className='support-card-columns';main.className='support-case-main';divider.className='support-company-divider';
     divider.tabIndex=0;divider.setAttribute('role','separator');divider.setAttribute('aria-orientation','vertical');
     divider.setAttribute('aria-label',cardText('resize'));divider.setAttribute('aria-valuemin','16');divider.setAttribute('aria-valuemax','40');divider.setAttribute('aria-valuenow','20');
-    columns.append(panels.details,main,divider,panels.company);host.append(columns);installCompanyDivider(columns,divider);
+    columns.append(panels.details,main,divider,panels.company);$('supportCaseActions').before(columns);installCompanyDivider(columns,divider);
     const navigation=document.createElement('div'),actions=document.createElement('div'),open=document.createElement('button');
     navigation.className='support-case-navigation';
     actions.className='support-case-navigation-actions';
@@ -561,17 +567,17 @@
   }
   function renderCaseStatus(ticket){
     const resolved=ticket.status==='resolved',assigned=ticket.assigned_to!=null;
-    const status=$('supportCaseStatus');
-    status.value=ticket.status;
-    status.dataset.status=ticket.status;
-    status.disabled=!ticket.support_update_allowed||!!detailData?.saving;
-    $('supportTake').hidden=!ticket.support_update_allowed||resolved||assigned;
-    $('supportResolve').hidden=!ticket.support_update_allowed||resolved;
+    const status=resolved?'resolved':assigned?'in_progress':'waiting';
+    const label=$('supportCaseStatus'),take=$('supportTake'),resolve=$('supportResolve');
+    label.dataset.status=status;
+    label.textContent=caseStatusText(status);
+    take.hidden=!ticket.support_update_allowed||resolved||assigned;
+    resolve.hidden=!ticket.support_update_allowed||resolved;
+    $('supportCaseActions').hidden=take.hidden&&resolve.hidden;
     $('supportEditDescription').hidden=!ticket.support_update_allowed;
-    $('supportHeaderMenu').hidden=['supportEditDescription','supportTake','supportResolve','supportDelete'].every(id=>!$(id)||$(id).hidden);
   }
   const caseStatusText=key=>i18n.language==='ru'
-    ?({new:'Новое',waiting:'Ждёт сотрудника',in_progress:'Взято в работу',resolved:'Решено'})[key]:t(key);
+    ?({waiting:'Ждёт сотрудника',in_progress:'Взято в работу',resolved:'Решено'})[key]:t(key);
   function renderDetail(result){
     const ticket=result.ticket;ticket.support_update_allowed=result.capabilities?.update!==false;
     disposeDetail();selected=ticket.id;nextBefore=result.next_before;
@@ -586,15 +592,12 @@
     host.innerHTML=`<div id="supportCaseBody"><div class="support-heading">
       <h2 id="supportTicketTitle" title="${esc(ticket.id)}">${workspaceText('case')} #${esc(ticket.id.slice(0,8).toUpperCase())}</h2>
       <div class="support-header-actions">
-        <details class="support-header-menu" id="supportHeaderMenu">
+        ${result.capabilities?.delete===true?`<details class="support-header-menu" id="supportHeaderMenu">
           <summary aria-label="${esc(t('moreActions'))}">⋯</summary>
           <div class="support-header-menu-items">
-            <button type="button" class="outline" id="supportEditDescription">${esc(editDescriptionText())}</button>
-            <button type="button" class="outline" id="supportTake" hidden>${t('take')}</button>
-            <button type="button" class="outline" id="supportResolve" hidden>${t('resolve')}</button>
-            ${result.capabilities?.delete===true?'<button type="button" class="outline" id="supportDelete">'+deleteCopy('button')+'</button>':''}
+            <button type="button" class="outline" id="supportDelete">${deleteCopy('button')}</button>
           </div>
-        </details>
+        </details>`:''}
         <button type="button" class="primary" id="supportSave">${t('save')}</button>
         <button type="button" class="outline" id="supportClose">${t('close')}</button>
       </div>
@@ -602,22 +605,25 @@
     <p id="supportDetailNotice" role="alert" aria-live="polite"></p>
     <div id="supportCaseData">
       <h3 id="supportDataHeading">${tabText('details')}</h3>
-      <section id="supportCaseClient">
-        <select id="supportCaseStatus" aria-label="${esc(t('status'))}">
-          ${statuses.map(key=>'<option value="'+key+'">'+esc(caseStatusText(key))+'</option>').join('')}
-        </select>
-      </section>
+      <section id="supportCaseClient"></section>
       <section class="support-data-block"><h3>${workspaceText('case')}</h3><dl>
+        <div><dt>${t('status')}</dt><dd id="supportCaseStatus" role="status"></dd></div>
         ${ticket.channel_name?`<div><dt>${t('channel')}</dt><dd data-user-content>${esc(ticket.channel_name)}</dd></div>`:''}
         <div><dt>${t('assignee')}</dt><dd><select id="supportEditAssignee" aria-label="${esc(t('assignee'))}">${assigneeOptions(ticket.assigned_to)}</select></dd></div>
         <div><dt>${cardText('creator')}</dt><dd id="supportCreator" data-user-content>${esc(ticket.creator_name||cardText('unknown'))}</dd></div>
         <div><dt>${cardText('createdAt')}</dt><dd id="supportCreatedAt">${esc(i18n.date(ticket.created_at))}</dd></div>
         <div><dt><label for="supportPriority">${cardText('priority')}</label></dt><dd><select id="supportPriority">${priorityChoices.map(key=>`<option value="${key}" ${key===currentPriority?'selected':''}>${cardText(key)}</option>`).join('')}</select></dd></div>
       </dl></section>
-      <section class="support-data-block"><h3>${cardText('publicLink')}</h3><div id="supportPublicLink"></div></section>
+      <div class="support-data-block" id="supportPublicLink"></div>
     </div>
     <section id="supportCaseActivity" class="support-activity">
-      <h3>${cardText('original')}</h3><p id="supportOriginalDescription" data-user-content>${esc(ticket.original_description||cardText('unknown'))}</p>
+      <div class="support-description-heading">
+        <h3>${cardText('original')}</h3>
+        <button type="button" class="outline" id="supportEditDescription" title="${esc(editDescriptionText())}" aria-label="${esc(editDescriptionText())}" hidden>
+          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m16 3 5 5M4 15l12-12a2.1 2.1 0 0 1 3 0l2 2a2.1 2.1 0 0 1 0 3L9 20l-6 1 1-6Z"/></svg>
+        </button>
+      </div>
+      <p id="supportOriginalDescription" data-user-content>${esc(ticket.original_description||cardText('unknown'))}</p>
     </section>
     ${canFormat?'<button type="button" class="outline" id="supportFormatDescription">'+formatCopy('button')+'</button>':''}
     <dialog id="supportDescriptionReview" aria-label="${esc(editDescriptionText())}">
@@ -632,7 +638,11 @@
       </div>
     </dialog>
     <button type="button" class="outline" id="supportEarlier" ${nextBefore?'':'hidden'}>${t('earlier')}</button>
-    <div id="supportHistory"></div></div>
+    <div id="supportHistory"></div>
+    <footer id="supportCaseActions" hidden>
+      <button type="button" class="outline" id="supportTake" hidden>${t('take')}</button>
+      <button type="button" class="outline" id="supportResolve" hidden>${t('resolve')}</button>
+    </footer></div>
     <section id="supportCustomerOverlay" role="dialog" aria-label="${esc(tabText('dialog'))}" aria-modal="true" hidden>
       <header><strong>${tabText('dialog')}</strong><button type="button" class="outline" id="supportCustomerClose">${t('close')}</button></header>
       <p id="supportLinkedNotice" role="status"></p><div id="supportLinkedDialog" class="support-linked-dialog"></div>
@@ -643,9 +653,8 @@
     $('supportCustomerClose').onclick=()=>closeCaseDialog();
     $('supportClose').onclick=()=>closeTicketModal();
     $('supportDescription').oninput=event=>event.target.setCustomValidity('');
-    $('supportEditDescription').onclick=()=>{$('supportHeaderMenu').open=false;$('supportDescriptionReview').showModal();};
+    $('supportEditDescription').onclick=()=>$('supportDescriptionReview').showModal();
     $('supportSaveReview').onclick=()=> $('supportSave').click();
-    $('supportCaseStatus').onchange=event=>void mutate(ticket.id,{status:event.target.value});
     const format=$('supportFormatDescription');
     if(format)format.onclick=()=>formatCaseDescription(state,format);
     $('supportSave').onclick=()=>{
@@ -660,12 +669,12 @@
       if(Object.keys(data).length)return mutate(ticket.id,data,true);
       $('supportDescriptionReview').close();
     };
-    $('supportTake').onclick=()=>{$('supportHeaderMenu').open=false;void mutate(ticket.id,{action:'take'});};
-    $('supportResolve').onclick=()=>{$('supportHeaderMenu').open=false;void mutate(ticket.id,{status:'resolved'});};
+    $('supportTake').onclick=()=>void mutate(ticket.id,{action:'take'});
+    $('supportResolve').onclick=()=>void mutate(ticket.id,{status:'resolved'});
     $('supportPriority').onchange=event=>void mutate(ticket.id,{priority:event.target.value});
     renderCaseStatus(ticket);
     const remove=$('supportDelete');if(remove)remove.onclick=()=>removeTicket(ticket.id,remove);
-    $('supportHeaderMenu').onkeydown=event=>{
+    const menu=$('supportHeaderMenu');if(menu)menu.onkeydown=event=>{
       if(event.key!=='Escape'||!event.currentTarget.open)return;
       event.stopPropagation();event.preventDefault();
       event.currentTarget.open=false;event.currentTarget.querySelector('summary').focus();
@@ -1134,7 +1143,7 @@ const developerPath=(state,suffix='/developer')=>ticketPath(state.ticket,suffix)
   async function mutate(id,data,save=false){
     if(!detailData||selected!==id||detailData.saving||!detailData.ticket.support_update_allowed)return;
     const state=detailData;state.saving=true;notice('');
-    const controls=['supportSave','supportSaveReview','supportCaseStatus','supportTake','supportResolve','supportPriority'].map($);
+    const controls=['supportSave','supportSaveReview','supportTake','supportResolve','supportPriority'].map($);
     controls.forEach(button=>button.disabled=true);
     try{
       const result=await api('/'+encodeURIComponent(id),'PATCH',data);
@@ -1153,7 +1162,6 @@ const developerPath=(state,suffix='/developer')=>ticketPath(state.ticket,suffix)
     }catch(error){
       if(activeTicket(state)){
         $('supportPriority').value=state.ticket.priority||'normal';
-        $('supportCaseStatus').value=state.ticket.status;
         if(error.message==='support_developer_chat_open')$('supportResolveWarning').showModal();
         else notice(chatError(error));
       }

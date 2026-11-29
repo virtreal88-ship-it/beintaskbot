@@ -17,7 +17,7 @@ const {mount,settle,edit}=require('./employee_card_fixture.cjs');
  for(const file of ['tenant-operator-i18n.js','tenant-support-inbox.js'])w.eval(fs.readFileSync(path.join(__dirname,'../docs',file),'utf8'));
  await settle();w.document.querySelector('[data-support-id]').click();await settle();
  for(const id of ['supportSave','supportDescription','supportPriority'])assert.equal(w.document.getElementById(id).disabled,true,id);
- for(const id of ['supportTake','supportResolve'])assert.equal(w.document.getElementById(id).hidden,true,id);
+ for(const id of ['supportTake','supportResolve','supportCaseActions','supportEditDescription'])assert.equal(w.document.getElementById(id).hidden,true,id);
  assert.equal(w.document.getElementById('supportCaseStatus').dataset.status,'waiting');
  w.document.getElementById('supportOpenDialogue').click();
  assert.equal(w.document.getElementById('supportOpenChat'),null);assert.equal(w.document.getElementById('supportOpenDialogue').hidden,true);
