@@ -676,7 +676,13 @@ def test_support_card_public_link_expires_and_does_not_send(case_ready,monkeypat
     local,data,sender=case_ready
     key=data['case_id']
     monkeypatch.setenv('TENANT_ENCRYPTION_KEY',Fernet.generate_key().decode())
-    local.execute("UPDATE saas_support_tickets SET created_at=now()-interval '1 hour' WHERE id=%s",(key,))
+    from tenant_dialog_lifecycle import migrate
+    with local.cursor() as cur:
+        migrate(cur)
+        cur.execute("""INSERT INTO saas_dialog_episodes(tenant_id,id,channel_id,conversation_id,lead_id,accepted_by,operator_id,accepted_at)
+          SELECT %s,%s,%s,'client',41,11,11,min(COALESCE(happened_at,created_at))-interval '1 second'
+          FROM saas_crm_messages WHERE tenant_id=%s AND channel=%s AND kommo_lead_id=41""",
+          (A,uuid.uuid4(),CA,A,'connect:'+CA))
     local.commit()
     assert link(PROFILE,key)['link'] is None
     created=link(PROFILE,key,{})['link']

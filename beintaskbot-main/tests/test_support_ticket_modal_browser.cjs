@@ -370,6 +370,7 @@ function installCardFixture(){
    assert.equal('priority' in preserved.patch||'response_due_at' in preserved.patch,false);
    assert.equal(preserved.ticket.response_due_at,'2026-11-05T10:00:00Z');
    assert.equal('description' in preserved.patch,false,'blank legacy description does not block unrelated saves');
+   page.once('dialog',dialog=>dialog.accept());
    await page.locator('#supportLinkCreate').click();
    const link=page.locator('#supportPublicLink a');
    await link.waitFor();

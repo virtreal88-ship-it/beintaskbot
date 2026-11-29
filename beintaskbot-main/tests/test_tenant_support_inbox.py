@@ -2050,14 +2050,21 @@ def test_support_card_period_priority_and_original_description(db,monkeypatch):
         db.execute('''INSERT INTO saas_crm_messages (id,tenant_id,kommo_lead_id,external_id,channel,direction,body,message_type,created_at,happened_at)
           VALUES(%s,%s,41,%s,%s,'incoming',%s,'text',%s::timestamptz+make_interval(secs=>%s),%s::timestamptz+make_interval(secs=>%s))''',
           (uuid.uuid4(),A,text,'connect:'+CA,text,initial['created_at'],seconds,initial['created_at'],seconds))
-    # Leave enough time on either side of the fixture's closed interval.
-    db.execute("UPDATE saas_support_tickets SET created_at=created_at-interval '1 hour' WHERE id=%s",(key,))
+    from tenant_dialog_lifecycle import migrate
+    with db.cursor() as cur:
+        migrate(cur)
+        cur.execute("""INSERT INTO saas_dialog_episodes(tenant_id,id,channel_id,conversation_id,lead_id,accepted_by,operator_id,accepted_at)
+          VALUES(%s,%s,%s,'client',41,11,11,%s::timestamptz-interval '1 hour')""",
+          (A,uuid.uuid4(),CA,initial['created_at']))
+    db.execute("UPDATE saas_support_tickets SET history_scope='conversation' WHERE id=%s",(key,))
     for text,seconds in [('before',-3700),('during',-1800),('after',1800)]:
         message(text,seconds)
     db.commit()
     with pytest.raises(TenantLinearError):store.update(PROFILE,key,{'description':'   '})
     store.update(PROFILE,key,{'priority':'urgent','assigned_to':11,'description':'Edited description'})
     active=store.detail(PROFILE,key,card_history=True)
+    active_bodies={row['body'] for row in active['messages']}
+    assert 'during' in active_bodies and not active_bodies.intersection({'before','after'})
     assert active['ticket']['priority']=='urgent'
     assert active['ticket']['original_description']==payload['description']
     assert active['ticket']['creator_name']=='Owner'

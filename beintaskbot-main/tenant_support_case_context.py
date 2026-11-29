@@ -23,7 +23,7 @@ def load_scope(cur, tenant, ticket_id, channel_id=None, conversation_id=None):
       FROM saas_support_tickets t JOIN saas_connect_conversations c
         ON c.tenant_id=t.tenant_id AND c.connect_channel_id=t.channel_id
           AND c.conversation_id=t.conversation_id
-      WHERE t.tenant_id=%s::uuid AND t.id=%s::uuid''', (tenant, ticket_id))
+      WHERE t.tenant_id=%s::uuid AND t.id=%s::uuid AND t.deleted_at IS NULL''', (tenant, ticket_id))
     row = cur.fetchone()
     if not row or (channel_id is not None and str(row['channel_id']) != str(channel_id)) or (
             conversation_id is not None and row['conversation_id'] != conversation_id):
@@ -82,20 +82,14 @@ def history_projection(cur, scope):
 
 
 def card_history_projection(cur, scope):
-    # This is the employee's live case interval. AI and previously shared
-    # evidence continue to use the original, frozen material scope.
-    cur.execute('''SELECT created_at,resolved_at,status,now() AS viewed_at
-      FROM saas_support_tickets WHERE tenant_id=%s::uuid AND id=%s::uuid AND deleted_at IS NULL''',
-      (scope['tenant_id'], scope['ticket_id']))
-    row = cur.fetchone()
-    if not row:
-        raise TenantLinearError('Обращение недоступно.', 404)
-    start = scope.get('history_started_at') or row['created_at']
-    end = (row['resolved_at'] or row['created_at']) if row['status'] == 'resolved' else row['viewed_at']
-    return {**scope, 'kind':'conversation', 'dialog_episode_id':None, 'history_start':start, 'history_end':end,
-            'history_context':{'boundary_status':'case_interval','started_at':start.isoformat(),
-                               'ended_at':end.isoformat(),'resolved':row['status']=='resolved'}}
-
+    """One acceptance-to-creation interval for the card and its public link."""
+    projected = history_projection(cur, scope)
+    start = scope.get('history_started_at') if scope.get('dialog_episode_id') else projected['history_start']
+    # Legacy automatic snapshots could stop at 50 rows. A single proven
+    # acceptance lets the card read the full period on that exact route.
+    kind = 'conversation' if start and not scope.get('dialog_episode_id') and scope['kind'] == 'snapshot' else projected['kind']
+    return {**projected, 'kind': kind, 'history_start': start, 'strict_interval': True,
+            'history_context': {**projected['history_context'], 'fallback': None}}
 
 
 def require_card_message(profile, ticket_id, channel_id, conversation_id, lead_id, message_id):
@@ -117,6 +111,9 @@ def require_card_message(profile, ticket_id, channel_id, conversation_id, lead_i
 
 
 def predicate(scope):
+    strict = scope.get('strict_interval', False)
+    if strict and not scope.get('history_start'):
+        return 'FALSE', []
     if scope.get('dialog_episode_id'):
         sql = '''m.tenant_id=%s::uuid AND m.channel=%s AND m.direction IN ('incoming','outgoing')'''
         args = [scope['tenant_id'], 'connect:' + scope['channel_id']]
@@ -131,14 +128,14 @@ def predicate(scope):
     if scope.get('history_end'):
         # Provider clocks can be ahead of ours. Without a proven acceptance
         # interval, local admission (not the provider timestamp) freezes history.
-        if not scope.get('dialog_episode_id') and scope.get('history_start'):
+        if scope.get('history_start') and (strict or not scope.get('dialog_episode_id')):
             interval.append('COALESCE(m.happened_at,m.created_at)<=%s::timestamptz')
             interval_args.append(scope['history_end'])
         interval.append('m.created_at<=%s::timestamptz')
         interval_args.append(scope['history_end'])
     if interval:
         bounded = ' AND '.join(interval)
-        if not scope.get('dialog_episode_id') and scope['kind'] != 'conversation':
+        if not strict and not scope.get('dialog_episode_id') and scope['kind'] != 'conversation':
             # Preserve explicit, authorized legacy material additions. They do
             # not redefine the initial episode or admit other later messages.
             # New lifecycle snapshots never use this compatibility exception.
@@ -195,7 +192,7 @@ def messages(cur, scope, limit=80, before=None):
 def all_messages(cur, scope):
     """Full bounded case evidence for an immutable share; no message-count cap."""
     where, args = predicate(scope)
-    cur.execute('''SELECT m.id::text AS id,m.external_id,m.direction,m.author_name,m.body,m.message_type,
+    cur.execute('''SELECT m.id::text AS id,m.external_id,m.direction,m.author_name,m.body,m.message_type,m.kommo_lead_id,
         COALESCE(m.happened_at,m.created_at) AS happened_at,m.created_at,m.channel,m.raw,m.media_url
       FROM saas_crm_messages m WHERE ''' + where + '''
       ORDER BY COALESCE(m.happened_at,m.created_at),m.id''', tuple(args))
