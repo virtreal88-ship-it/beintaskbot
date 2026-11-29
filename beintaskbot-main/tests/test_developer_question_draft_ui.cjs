@@ -32,7 +32,7 @@ async function setup(kind,{language='en',versions=true,agent=true,targets=true}=
  if(kind==='case')controller=w.tenantCaseConsultations.mount({host:d.querySelector('#host'),ticket,member,getMessages:()=>state.preview,isCurrent:()=>state.current});
  await settle();
  const ctx={kind,dom,w,d,calls,state,route,ticket,controller,
-  async open(){d.querySelector(kind==='dialog'?'#dialogDeveloperAsk':'#consultCreate').click();await settle();return d.querySelector(kind==='dialog'?'.dialog-consultation-form[role=dialog]':'#caseDeveloperForm');},
+  async open(){if(kind==='dialog'){const type=d.querySelector('#dialogHelperType');type.value='Developer';type.dispatchEvent(new w.Event('change'));}d.querySelector(kind==='dialog'?'#dialogConsultationStart':'#consultCreate').click();await settle();return d.querySelector(kind==='dialog'?'.dialog-consultation-form[role=dialog]':'#caseDeveloperForm');},
   closeForm(){const form=d.querySelector(kind==='dialog'?'.dialog-consultation-form[role=dialog]':'#caseDeveloperForm');[...form.querySelectorAll('button')].find(node=>['Close','Закрыть','Bağla'].includes(node.textContent)).click();},
   close(){controller?.dispose();dom.window.close();}
  };

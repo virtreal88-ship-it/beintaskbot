@@ -47,7 +47,7 @@ async function metrics(){
   // Release each dependency wave so baseline and current execute their real graph.
   for(let i=0;i<12;i++){const pending=f.holds.splice(0);for(const h of pending)h.resolve(f.reply(h.u,h.opt));await tick();}
   const repeat=f.calls.length;console.log(JSON.stringify({view,firstGET:first,repeatGET:repeat,warmRowsBeforeResponse:immediate.includes(view==='support_cases'?'Case A':'Source A')}));
-  if(!baseline){assert.equal(first,view==='support_cases'?6:1);assert.equal(repeat,view==='support_cases'?3:1);assert.match(immediate,view==='support_cases'?/Case A/:/Source A/);}
+  if(!baseline){assert.equal(first,view==='support_cases'?6:1);assert.equal(repeat,view==='support_cases'?2:0);assert.match(immediate,view==='support_cases'?/Case A/:/Source A/);}
   f.close();
  }
 }
@@ -66,7 +66,7 @@ async function knowledgeTests(){
 }
 async function caseTests(){
  const f=fixture('support_cases',{campaign:false});f.start();await settle();f.calls=[];
- f.hold=u=>u.pathname===base;f.emit('tenant-view',{view:'support_cases'});f.emit('tenant-view',{view:'support_cases'});await tick();assert.equal(f.calls.length,1,'coalesce repeated entry');assert.match(f.d.querySelector('#casesList').textContent,/Case A/);f.holds.shift().resolve(f.response({candidates:f.rows,next_before:'page2'}));await settle();
+ f.hold=u=>u.pathname===base;f.emit('tenant-view',{view:'support_cases'});f.emit('tenant-view',{view:'support_cases'});await tick();assert.equal(f.calls.length,0,'warm repeat does not reload the case list');f.d.querySelector('#casesLoad').click();await tick();assert.equal(f.calls.length,1,'manual refresh still requests the list');assert.match(f.d.querySelector('#casesList').textContent,/Case A/);f.holds.shift().resolve(f.response({candidates:f.rows,next_before:'page2'}));await settle();
  f.d.querySelector('#casesMore').click();await tick();assert.equal(f.holds[0].u.searchParams.get('before'),'page2');f.holds.shift().resolve(f.response({candidates:[candidate('case-b','Case B')],next_before:null}));await settle();assert.equal(f.d.querySelectorAll('[data-case-open]').length,2);
  f.d.querySelector('#casesStatus').value='approved';f.d.querySelector('#casesLoad').click();await tick();assert.equal(f.d.querySelectorAll('[data-case-open]').length,0,'filter changes clear incompatible rows');const approved=f.holds.shift();f.d.querySelector('#casesReset').click();await tick();const reset=f.holds.shift();reset.resolve(f.response({candidates:f.rows,next_before:null}));await settle();approved.resolve(f.response({candidates:[candidate('wrong','Wrong filter')],next_before:null}));await settle();assert.doesNotMatch(f.d.querySelector('#casesList').textContent,/Wrong filter/);
  f.hold=null;f.rows.push(candidate('case-b','Case B'));f.hold=u=>u.pathname===base+'/case-a'||u.pathname===base+'/case-b';
@@ -83,9 +83,9 @@ async function caseTests(){
 async function tabRaces(){
  const f=fixture('knowledge_center');f.start();await settle();
  f.hold=u=>u.pathname==='/api/platform/instructions';f.d.querySelector('[data-kc-tab="instruction"]').click();await settle();const slow=f.holds.shift();
- f.sources=[{id:'fresh',title:'Fresh source',active:true,origin_type:'knowledge_source'}];f.d.querySelector('[data-kc-tab="knowledge_source"]').click();await settle();assert.match(f.d.querySelector('#kcList').textContent,/Fresh source/);
+ f.sources=[{id:'fresh',title:'Fresh source',active:true,origin_type:'knowledge_source'}];const now=f.w.Date.now();f.w.Date.now=()=>now+31000;f.d.querySelector('[data-kc-tab="knowledge_source"]').click();await settle();assert.match(f.d.querySelector('#kcList').textContent,/Fresh source/);
  slow.resolve(f.response({items:[{id:'lesson-1',title:'Lesson one',state:'published'}],next_offset:1}));await settle();f.d.querySelector('#kcSearch').dispatchEvent(new f.w.Event('input'));assert.match(f.d.querySelector('#kcList').textContent,/Fresh source/,'slow unrelated tab cannot overwrite newer source rows');
- f.d.querySelector('[data-kc-tab="instruction"]').click();await tick();f.holds.shift().resolve(f.response({items:[{id:'lesson-1',title:'Lesson one',state:'published'}],next_offset:1}));await settle();f.d.querySelector('#kcMore').click();await tick();assert.equal(f.holds[0].u.searchParams.get('offset'),'1');
+ f.d.querySelector('[data-kc-tab="instruction"]').click();await tick();assert.equal(f.holds.length,0,'warm instructions reuse the cursor and rows');f.d.querySelector('#kcMore').click();await tick();assert.equal(f.holds[0].u.searchParams.get('offset'),'1');
  f.holds.shift().resolve(f.response({items:[{id:'lesson-1',title:'Lesson one updated',state:'published'},{id:'lesson-2',title:'Lesson two',state:'published'}],next_offset:null}));await settle();assert.equal(f.d.querySelectorAll('.kc-card').length,2,'paging deduplicates IDs');
  f.d.querySelector('#kcRefresh').click();await tick();assert.equal(f.holds[0].u.searchParams.get('offset'),'0','Refresh restarts the active tab page');f.holds.shift().resolve(f.response({items:[],next_offset:null}));await settle();assert.equal(f.d.querySelectorAll('.kc-card').length,0);f.close();
  console.log('PASS Knowledge: cross-tab resource ordering, page cursor, deduplication and refresh reset');
@@ -123,7 +123,7 @@ async function firstListAndDetailTests(){
 async function authorizationFailureTests(){
  for(const view of ['knowledge_center','support_cases']){
   const f=fixture(view,{campaign:false});f.start();await settle();if(view==='support_cases')await f.w.tenantKnowledgeCases.openCard('case-a');
-  f.failStatus=403;f.fail.add(view==='support_cases'?base:knowledge);f.emit('tenant-view',{view});await settle();
+  f.failStatus=403;f.fail.add(view==='support_cases'?base:knowledge);const now=f.w.Date.now();f.w.Date.now=()=>now+31000;f.emit('tenant-view',{view});await settle();
   assert.doesNotMatch(f.d.querySelector(view==='support_cases'?'#supportCases':'#knowledgeCenter').textContent,/Case A|Source A/,'denied refresh discards retained data');assert.equal(f.d.querySelector('#supportCaseModal'),null);f.close();
  }
  console.log('PASS denied refresh: cached list and modal discarded on authorization failure');

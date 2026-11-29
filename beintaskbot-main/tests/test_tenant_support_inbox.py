@@ -594,13 +594,19 @@ def test_assignment_and_status_filters(db):
     db.execute("INSERT INTO saas_tenant_members(tenant_id,telegram_id,role,display_name) VALUES(%s::uuid,33,'admin','Support')",(A,))
     db.execute("INSERT INTO saas_tenant_workflow_policies(tenant_id,policy_key,value) VALUES(%s::uuid,'members','{\"33\":{\"ai_agents_manage\":true}}'::jsonb)",(A,));db.commit()
     ticket=manual()['ticket']['id']
-    store.update(PROFILE,ticket,{'status':'in_progress','assigned_to':33})
+    claimant={**PROFILE,'telegram_id':33}
+    claimed=store.update(claimant,ticket,{'action':'take'})['ticket']
+    assert claimed['assigned_to']==33 and claimed['status']=='in_progress'
+    with pytest.raises(TenantLinearError,match='уже взял другой сотрудник'):
+        store.update(PROFILE,ticket,{'action':'take'})
     assert store.listing(PROFILE,'in_progress','33')['tickets'][0]['id']==ticket
     assert store.listing(PROFILE,assignee='unassigned')['tickets']==[]
     with pytest.raises(TenantLinearError):store.update(PROFILE,ticket,{'assigned_to':22})
     store.update(PROFILE,ticket,{'status':'resolved'})
     assert store.listing(PROFILE)['tickets']==[]
     assert store.detail(PROFILE,ticket)['ticket']['resolved_at']
+    with pytest.raises(TenantLinearError,match='уже решено'):
+        store.update(claimant,ticket,{'action':'take'})
 
 
 @pytest.mark.parametrize('case',['archived','suspended','inactive','worker','admin_without_grant'])

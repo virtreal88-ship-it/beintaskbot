@@ -15,6 +15,7 @@ const html=fs.readFileSync(path.join(docs,'tenant-app.html'),'utf8').replace(/<s
    window.tenantProfileSnapshot={member,capabilities:{modules:{dialogs:true,support:true},dialog_company_binding:true}};
    const source=(name,id)=>({provider:'connect',channel_id:id,channel_name:name,lead_id:id==='a'?41:42,conversation_id:'120363432608782851@g.us',customer_name:'Synthetic group',customer_kind:'group',can_send:false,lifecycle_enabled:true,lifecycle:{state:'waiting',revision:0,can_accept:true}});
    const sources=[source('Synthetic source A','a'),source('Synthetic source B','b')];window.historyReads=[];window.companyReads=[];window.accountCalls=[];window.listSearches=[];
+   window.blockGroup=true;window.groupListWaiters=[];
    sources[1].lifecycle={...sources[1].lifecycle,id:'episode',revision:2};
    window.fetch=async (target,opt={})=>{const url=String(target);let result={};
     if(url.includes('/api/platform/me'))return{ok:true,json:async()=>window.tenantProfileSnapshot};
@@ -44,7 +45,17 @@ const html=fs.readFileSync(path.join(docs,'tenant-app.html'),'utf8').replace(/<s
       result={transfer:channel==='b'?{from_name:'Synthetic sender',to_name:'Synthetic recipient',at:'2026-11-16T09:11:22Z'}:null};
     }
     else if(url.includes('/dialogs/group-participants'))result={status:'available',phones:[],total:0};
-    else if(url.includes('/dialogs?')){window.listSearches.push(new URL(url,'https://example.test').searchParams.get('search')||'');result={dialogs:[{...sources[0],group_sources:sources,unread_count:4,last_message_at:'2026-11-16T09:11:22Z'},...['waiting','accepted','closed'].map((state,i)=>({...source('Single','single'+i),customer_kind:'contact',customer_name:state,conversation_id:'single'+i,lifecycle:{state},dialog_company_name:i===0?'Long <b>stored</b> company name '.repeat(10):undefined,unread_count:7,last_message_preview:'Latest message',last_message_at:'2026-11-16T09:11:22Z'}))],channels:[],agents:[],total_count:4,next_offset:null};}
+    else if(url.includes('/dialogs?')){
+      const query=new URL(url,'https://example.test').searchParams;
+      window.listSearches.push(query.get('search')||'');
+      window.deferBusyGroups=query.get('defer_busy_groups');
+      const direct=['waiting','accepted','closed'].map((state,i)=>({...source('Single','single'+i),customer_kind:'contact',customer_name:state,conversation_id:'single'+i,lifecycle:{state},dialog_company_name:i===0?'Long <b>stored</b> company name '.repeat(10):undefined,unread_count:7,last_message_preview:'Latest message',last_message_at:'2026-11-16T09:11:22Z'}));
+      if(window.blockGroup&&window.listSearches.length===1)result={dialogs:direct,channels:[],agents:[],total_count:3,next_offset:null,groups_pending:true};
+      else{
+        if(window.blockGroup)await new Promise(resolve=>window.groupListWaiters.push(resolve));
+        result={dialogs:[{...sources[0],group_sources:sources,unread_count:4,last_message_at:'2026-11-16T09:11:22Z'},...direct],channels:[],agents:[],total_count:4,next_offset:null};
+      }
+    }
     else if(!url.includes('/dialogs/read'))throw Error('Unexpected request '+url);
     return{ok:true,status:200,json:async()=>({success:true,result})};};
   });
@@ -52,8 +63,17 @@ const html=fs.readFileSync(path.join(docs,'tenant-app.html'),'utf8').replace(/<s
   await page.addScriptTag({path:path.join(docs,'tenant-operator-i18n.js')});
   await page.addScriptTag({path:path.join(docs,'tenant-dialog-company.js')});
   await page.addScriptTag({path:path.join(docs,'tenant-operator-dialogs.js')});
-  await page.evaluate(()=>window.tenantOperator.refresh());
   await page.locator('.operator-row').first().waitFor();
+  const groupTitle=page.locator('.operator-row').getByText('Synthetic group',{exact:true});
+  const notice=page.locator('#operatorNotice');
+  assert.equal(await page.locator('.operator-row').count(),3,'available chats load while the group is busy');
+  assert.equal(await groupTitle.count(),0,'the deferred group has no visible metadata');
+  assert.equal(await notice.textContent(),await page.evaluate(()=>window.tenantI18n.t('dialogGroupsPending')));
+  assert.equal(await page.evaluate(()=>window.deferBusyGroups),'1');
+  await page.waitForFunction(()=>window.groupListWaiters.length===1);
+  await page.evaluate(()=>{window.blockGroup=false;window.groupListWaiters.splice(0).forEach(release=>release());});
+  await groupTitle.waitFor();
+  assert.equal(await notice.textContent(),'','the busy-state notice clears without user interaction');
   const listSearch=page.locator('#operatorSearch');
   await listSearch.click();await listSearch.fill('Synthetic');
   await page.waitForFunction(()=>window.listSearches.includes('Synthetic'));
@@ -219,6 +239,6 @@ const html=fs.readFileSync(path.join(docs,'tenant-app.html'),'utf8').replace(/<s
   }
   await page.close();
  }
- console.log('PASS Chromium group routes, Operator dropdown geometry and explicit account binding at 360/1440px');
+ console.log('PASS Chromium deferred-group recovery, group routes and Operator binding at 360/1440px');
  }finally{await browser.close();}
 })().catch(e=>{console.error(e);process.exitCode=1;});

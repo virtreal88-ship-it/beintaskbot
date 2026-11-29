@@ -1,6 +1,7 @@
 /* RU/AZ/EN for the operator and AI settings; honours the existing site language preference. */
 (()=>{
   const copy={
+    dialogGroupsPending:['Часть групп ещё загружается.','Bəzi qruplar hələ yüklənir.','Some groups are still loading.'],
     groupInWorkBy:['В работе у','Hazırda işləyənlər','Handled by'],
     dialog_accept_required:['Чтобы ответить, сначала примите диалог в работу.','Cavab vermək üçün əvvəlcə dialoqu işə qəbul edin.','Accept the conversation before replying.'],
     widget_session_closed:['Сессия закрыта в Operator. Продолжить её из CRM нельзя. Дождитесь нового сообщения клиента.','Sessiya Operator-da bağlanıb. CRM-dən davam etmək mümkün deyil. Müştərinin yeni mesajını gözləyin.','Operator closed this session. Wait for a new customer message to continue.'],

@@ -286,9 +286,17 @@ def dialog_company_handler(member: Callable, origin: str, logger):
                 _context(query, profile)
                 fields = set(query) - {"expected_tenant_id", "expected_user_id"}
                 if fields == exact | {"company_set"} and query["company_set"] == "1":
-                    result = await asyncio.to_thread(company_set_endpoint, profile,
-                        **{key: query[key] for key in exact})
-                    return _json_response(result)
+                    route = {key: query[key] for key in exact}
+                    # The timed-out transaction is closed. Retry this read with fresh
+                    # authorization once the competing dialogue transaction can finish.
+                    for retry_delay in (0.1, 0.25, None):
+                        try:
+                            result = await asyncio.to_thread(company_set_endpoint, profile, **route)
+                            return _json_response(result)
+                        except LockNotAvailable:
+                            if retry_delay is None:
+                                raise
+                            await asyncio.sleep(retry_delay)
                 if fields == exact:
                     found = await asyncio.to_thread(exact_binding, profile,
                         **{key: query[key] for key in exact})

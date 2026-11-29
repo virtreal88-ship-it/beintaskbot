@@ -6,8 +6,7 @@ const {JSDOM}=require('jsdom');
   const dom=new JSDOM(`<body><header><button class="app-avatar-button" type="button"></button><button data-app-language>Language</button></header><div id="view-dialogs">
       <div id="operatorWorkspace"><div class="operator-list-pane"><div class="operator-filters"></div></div></div>
       <div id="operatorRows"><button data-open-operator="0"><span class="operator-row-indicators"></span></button></div>
-      <dialog id="operatorCompanyPanel" open><div id="operatorClientSharedReminderHost" hidden></div></dialog>
-      <details id="operatorMoreActions"><div class="operator-action-menu"></div></details>
+      <details id="operatorMoreActions"><summary>Menu</summary><div class="operator-action-menu" id="operatorMenuExtra"></div></details>
     </div></body>`,{runScripts:'outside-only',pretendToBeVisual:true,url:'https://crm.test/app'});
   const w=dom.window,d=w.document,$=x=>d.querySelector(x);
   try{
@@ -59,7 +58,7 @@ const {JSDOM}=require('jsdom');
     assert.equal(bell.nextElementSibling?.classList.contains('app-avatar-button'),true,'bell stays in the app header beside the avatar');
     w.tenantSharedReminders.markRows([[actual]]);
     assert.equal($('#operatorSharedRemindersOpen'),null,'no duplicate dialogue toolbar');
-    assert.equal($('#operatorClientSharedReminderHost').hidden,true,'cannot schedule on another page');
+    assert.equal($('#operatorSharedReminderCreate'),null,'cannot schedule on another page');
     assert.equal(badge().textContent,'2','due reminders are visible on another page');
     assert.equal($('#dialogConsultationBell .notification-unread-badge:not(.notification-reminder-badge)').textContent,'3');
     assert.match(bell.getAttribute('aria-label'),/Unread notifications 3; Shared reminders \(2\)/);
@@ -83,11 +82,13 @@ const {JSDOM}=require('jsdom');
     const create=$('#operatorSharedReminderCreate');
     assert.equal(create.hidden,false);
     assert.equal(create.textContent,'Create reminder');
-    assert.equal(create.firstElementChild?.matches('svg[aria-hidden="true"][focusable="false"]'),true);
-    assert.equal(create.lastElementChild?.textContent,'Create reminder','the decorative plus precedes the localized action label');
-    assert.equal($('#operatorMoreActions #operatorSharedReminderCreate'),null,'creation is not in the ellipsis');
-    create.click();assert($('#sharedDialogReminderModal form'),'company control opens the existing schedule form');
+    assert.equal(create.getAttribute('role'),'menuitem');
+    assert.equal($('#operatorMoreActions #operatorSharedReminderCreate'),create,'creation is in the ellipsis');
+    $('#operatorMoreActions').open=true;
+    create.click();assert($('#sharedDialogReminderModal form'),'menu item opens the existing schedule form');
+    assert.equal($('#operatorMoreActions').open,false);
     $('#sharedDialogReminderModal header button').click();
+    assert.equal(d.activeElement,$('#operatorMoreActions > summary'));
     await w.tenantSharedReminders.dialogOpened(actual);
     assert.equal(posts[1].id,'own');
     assert.equal($('#operatorRows [data-shared-reminder]'),null);
@@ -201,21 +202,10 @@ async function checkRealCompanyPlacement(width,role='operator'){
       assert($('#operatorClientCard').open);
       assert(!$('#operatorClientCard '+selector),'avatar modal has no scheduling control');
       $('#operatorCancelConversationName').click();
-      const sidebar=$('#operatorCompanyPanel'),toggle=$('#operatorCompanyPanelOpen');
-      if(!sidebar.open)toggle.click();
-      assert(sidebar.open);assert(!toggle.closest('[inert]'));
-      const main=$('#operatorCompanyView-main'),create=$(selector);
+      const create=$('#operatorMoreActions '+selector);
       assert(create&&!create.hidden&&!create.closest('[hidden]'));
-      if(role==='owner'&&width<900){
-        for(let node=create;node;node=node.parentElement)assert(!node.inert,'mobile reminder button must not inherit an inert ancestor');
-      }
       assert.equal(d.querySelectorAll(selector).length,1);
-      assert.equal(main.lastElementChild,create.parentElement,'last row of the actual Company Main tab');
-      for(const tab of ['tasks','modules','history']){
-        $('#operatorCompanyTab-'+tab).click();
-        assert.equal(create.closest('[hidden]'),main,'no scheduling action in '+tab);
-      }
-      $('#operatorCompanyTab-main').click();assert(!create.closest('[hidden]'));
+      assert(!$('#operatorCompanyPanel '+selector),'company panel has no duplicate action');
       create.click();assert($('#sharedDialogReminderModal form'));assert.equal(reminderPosts.length,0);
       if(route===bound)$('#sharedDialogReminderModal header button').click();
     }
@@ -230,8 +220,7 @@ async function checkRealCompanyPlacement(width,role='operator'){
     d.dispatchEvent(new w.CustomEvent('tenant-profile',{detail:reminderOnly}));
     const priorCalls=companyCalls.length;
     assert(await w.tenantOperator.openDialog(unbound));await tick();
-    if(!$('#operatorCompanyPanel').open)$('#operatorCompanyPanelOpen').click();
-    assert($('#operatorCompanyPanel [data-company-reminder-fallback] '+selector),'eligible route without Company permission keeps scheduling');
+    assert($('#operatorMoreActions '+selector),'eligible route without Company permission keeps scheduling');
     assert(!$('#operatorCompanyTab-main'),'no Company privilege added for reminder-only users');
     assert.equal(companyCalls.length,priorCalls,'no Company request added without permission');
     if(role==='owner'){

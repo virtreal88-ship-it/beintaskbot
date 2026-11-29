@@ -140,15 +140,26 @@ def create_in_transaction(cur, tenant, channel, conversation, reason, event_key,
         return {'id': str(previous['ticket_id']), 'created': False}
     episode=None
     if lifecycle:
+        from tenant_dialog_group_work import accepted_route, participant, snapshot
         from tenant_dialog_lifecycle import _row
         workflow=_row(cur,tenant,channel,conversation)
-        if (not workflow or workflow['state']!='accepted' or workflow.get('operator_id')!=actor
+        if (not workflow or workflow['state']!='accepted'
                 or str(workflow['id'])!=episode_id or int(workflow['revision'])!=expected_revision):
             raise TenantLinearError('Диалог уже изменился. Обновите его.',409)
+        group = snapshot(cur, tenant, conversation)
+        shared = accepted_route(group, workflow)
+        if shared:
+            if not participant(group, actor, channel):
+                raise TenantLinearError('Подключитесь к группе через выбранный источник.', 409)
+        elif workflow.get('operator_id') != actor:
+            raise TenantLinearError('Диалог уже изменился. Обновите его.', 409)
+        # A shared episode retains its leader even when a second employee
+        # joins the same number. The case keeps the participant's exact route.
         cur.execute('''SELECT id::text,accepted_at,clock_timestamp() AS frozen_at FROM saas_dialog_episodes e
-          WHERE tenant_id=%s::uuid AND id=%s::uuid AND COALESCE(to_jsonb(e)->>'group_leader_channel_id',e.channel_id::text)=%s
-            AND conversation_id=%s
-            AND operator_id=%s AND closed_at IS NULL FOR UPDATE''',(tenant,episode_id,channel,conversation,actor))
+          WHERE tenant_id=%s::uuid AND id=%s::uuid AND conversation_id=%s AND closed_at IS NULL
+            AND CASE WHEN to_jsonb(e)->>'group_leader_channel_id' IS NULL
+              THEN e.channel_id=%s::uuid AND e.operator_id=%s ELSE %s END
+          FOR UPDATE''', (tenant,episode_id,conversation,channel,actor,shared))
         episode=cur.fetchone()
         if not episode:raise TenantLinearError('Текущий цикл диалога не подтверждён.',409)
         cur.execute('''SELECT id FROM saas_support_tickets WHERE tenant_id=%s::uuid AND channel_id=%s::uuid
@@ -889,7 +900,8 @@ def delete(profile, ticket_id):
 
 
 def update(profile, ticket_id, data):
-    if set(data)-{'status','assigned_to','description','next_steps','suggestions','risk_assessment','priority','response_due_at','assigned_developer_channel_id','assigned_developer_conversation_id'}:
+    take = set(data) == {'action'} and data['action'] == 'take'
+    if not take and set(data)-{'status','assigned_to','description','next_steps','suggestions','risk_assessment','priority','response_due_at','assigned_developer_channel_id','assigned_developer_conversation_id'}:
         raise TenantLinearError('Некорректные поля обращения.')
     if 'status' in data and data['status'] not in STATUSES:
         raise TenantLinearError('Некорректный статус.')
@@ -906,9 +918,15 @@ def update(profile, ticket_id, data):
             source_case=cur.fetchone()
             if not source_case:raise TenantLinearError('Обращение не найдено.',404)
             lock_dialog(cur,tenant,'connect',source_case['channel_id'],source_case['conversation_id'])
-            cur.execute('SELECT id FROM saas_support_tickets WHERE tenant_id=%s::uuid AND id=%s::uuid FOR UPDATE',(tenant,ticket_id))
-            cur.fetchone()
+            cur.execute('SELECT status,assigned_to FROM saas_support_tickets WHERE tenant_id=%s::uuid AND id=%s::uuid FOR UPDATE',(tenant,ticket_id))
+            current=cur.fetchone()
             require(cur,profile,ticket_id,'update',lock=True)
+            if take:
+                if current['status']=='resolved':
+                    raise TenantLinearError('Обращение уже решено.',409)
+                if current['assigned_to'] not in (None,actor):
+                    raise TenantLinearError('Обращение уже взял другой сотрудник.',409)
+                data={'status':'in_progress','assigned_to':actor}
             if data.get('status')=='resolved':
                 from tenant_support_case_developer import ensure_no_open_chat
                 ensure_no_open_chat(cur,tenant,ticket_id)

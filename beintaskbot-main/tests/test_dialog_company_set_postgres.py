@@ -11,6 +11,7 @@ import pytest
 from aiohttp import web
 from aiohttp.test_utils import TestClient, TestServer
 from cryptography.fernet import Fernet
+from psycopg.errors import LockNotAvailable
 from psycopg.rows import dict_row
 
 import tenant_beinsystems_operator as operator
@@ -18,8 +19,10 @@ import tenant_dialog_company_actions as actions
 import tenant_dialog_company_binding as binding
 import tenant_dialog_company_operator as chooser
 import tenant_dialog_company_public_link as links
+import tenant_dialog_company_set as company_sets
 from tenant_beinsystems_operator_api import (dialog_company_action_handler, dialog_company_handler,
                                           dialog_company_public_link_handler)
+from tenant_dialog_company_identity import route_subject
 from tenant_dialog_company_set import endpoint, operator_company
 from tenant_dialog_operator_account import row, save
 from test_connect_channel_multiprocess import database
@@ -324,6 +327,50 @@ def test_native_company_path_uses_the_saved_uuid_and_tombstone(fixture, monkeypa
                                        f['routes']['first']['conversation_id'], ident, OWNER, OWNER))
     assert companies(f, 'first')['companies'] == []
     assert companies(f, 'second')['companies'] == []
+
+
+@pytest.mark.parametrize('release_on_timeout', [True, False], ids=['transient_lock', 'held_lock'])
+def test_http_company_list_retries_lock_with_a_limit(fixture, monkeypatch, release_on_timeout):
+    f = fixture
+    route = f['routes']['group']
+    chooser.chooser(actor(f), **route, term='Group only', choice=True, company_set=True)
+    selected = ids(companies(f, 'group'))['Group only']
+    companies(f, 'group', action='select_company', company_id=selected)
+    attempts = []
+    params = {**route, 'expected_tenant_id': f['tenant'], 'expected_user_id': str(OWNER), 'company_set': '1'}
+
+    async def scenario():
+        app = web.Application()
+        app.router.add_get(PATH, dialog_company_handler(lambda _: actor(f), ORIGIN, logging.getLogger(__name__)))
+        with f['connect']() as blocker:
+            async with TestClient(TestServer(app)) as client:
+                def read(*args, **kwargs):
+                    try:
+                        result = endpoint(*args, **kwargs)
+                    except LockNotAvailable:
+                        attempts.append('locked')
+                        if release_on_timeout:
+                            blocker.rollback()
+                        raise
+                    attempts.append('read')
+                    return result
+
+                monkeypatch.setattr(company_sets, 'endpoint', read)
+                with blocker.cursor() as cur:
+                    company_sets._lock(cur, f['tenant'], route_subject(route_key(route)), write=True)
+                response = await client.get(PATH, params=params)
+                result = await response.json()
+                if not release_on_timeout:
+                    assert response.status == 409, result
+                    assert attempts == ['locked'] * 3
+                    assert 'company_set' not in result
+                    return
+                assert response.status == 200, result
+                assert attempts == ['locked', 'read']
+                assert result['company_set']['active_company_id'] == selected
+                assert set(ids(result['company_set'])) == {'Group', 'Group only'}
+
+    asyncio.run(scenario())
 
 
 def test_http_profile_sections_and_writes_stay_with_exact_active_company(fixture):

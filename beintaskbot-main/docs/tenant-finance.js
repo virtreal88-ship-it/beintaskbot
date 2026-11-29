@@ -2,7 +2,7 @@
 (() => {
   const $=id=>document.getElementById(id),nav=document.querySelector('[data-view="finance"]');
   const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-  let profile,capabilities={},financeCaps=null,scope='',epoch=0,loading=false,memberLoading=false,busy=false,offset=0,total=0,rows=[],members=[],member=0,active=true,pending=null,action='credit',source=null;
+  let profile,capabilities={},financeCaps=null,scope='',epoch=0,loading=false,memberLoading=false,busy=false,offset=0,total=0,rows=[],members=[],member=0,active=true,pending=null,action='credit',source=null,lastRead=null;
   const modal=document.createElement('div');modal.id='financeModal';modal.className='modal';
   modal.innerHTML='<form class="modal-card" id="financeForm"><div class="modal-head"><h2 id="financeTitle"></h2><button class="close" type="button" id="financeClose">×</button></div><p id="financeTarget"></p><label id="financeAmountLabel">Məbləğ (AZN)<input id="financeAmount" inputmode="decimal" placeholder="100.00" maxlength="32"></label><label>Səbəb<textarea id="financeNote" maxlength="2000" required></textarea></label><p class="sub">Yalnız proqramdakı balans dəyişir. Bank köçürməsi edilmir.</p><div id="financeFormNotice" class="notice" role="status"></div><div class="finance-footer"><button type="submit" class="primary" id="financeSubmit">Təsdiq et</button><button type="button" class="outline" id="financeCancel">Bağla</button></div></form>';
   document.body.append(modal);
@@ -39,11 +39,12 @@
   }
   async function load(target=0){
     if(!readable()||!member||loading||busy)return;const version=epoch,selected=member;loading=true;buttons();notice('financeNotice','');
-    rows=[];total=0;$('financeEntries').innerHTML='';$('financeBalance').textContent='Balans: —';
+    const same=lastRead?.member===selected&&lastRead.target===target;
+    if(!same){lastRead=null;rows=[];total=0;$('financeEntries').innerHTML='';$('financeBalance').textContent='Balans: —';}
     try{const body=await api(`/api/platform/finance?member_id=${encodeURIComponent(selected)}&limit=50&offset=${target}`);if(version!==epoch||selected!==member)return;
-      acceptCaps(body);rows=body.entries||[];total=body.total||0;offset=target;active=body.active;$('financeBalance').textContent=`${body.display_name}: ${body.balance} ${body.currency}`;render();
+      acceptCaps(body);rows=body.entries||[];total=body.total||0;offset=target;active=body.active;lastRead={member:selected,target,at:Date.now()};$('financeBalance').textContent=`${body.display_name}: ${body.balance} ${body.currency}`;render();
       if(selectable()&&!members.length)await loadMembers();
-    }catch(error){if(version===epoch){financeCaps={...financeCaps,can_write:false};rows=[];total=0;if(error.status===403||error.status===404){members=[];memberOptions();if(error.status===403)financeCaps.can_select_members=false;else await loadMembers();}render();notice('financeNotice',error.message);}}
+    }catch(error){if(version===epoch){financeCaps={...financeCaps,can_write:false};if(!same||[401,403,404,409].includes(error.status)){lastRead=null;rows=[];total=0;$('financeBalance').textContent='Balans: —';}if(error.status===403||error.status===404){members=[];memberOptions();if(error.status===403)financeCaps.can_select_members=false;else await loadMembers();}render();notice('financeNotice',error.message);}}
     finally{if(version===epoch){loading=false;buttons();}}
   }
   function lock(on){$('financeAmount').disabled=on;$('financeNote').disabled=on;$('financeSubmit').disabled=busy;}
@@ -69,17 +70,20 @@
     }catch(error){if(version!==epoch)return;if(error.status===403)financeCaps={...financeCaps,can_write:false};notice('financeFormNotice',error.message);if(error.status&&error.status<500){sessionStorage.removeItem(savedKey);pending=null;lock(false);}}
     finally{if(version===epoch){busy=false;lock(!!pending);$('financeSubmit').textContent=pending?'Eyni sorğunu yoxla':'Təsdiq et';buttons();}}
   };
-  async function apply(data){const next=JSON.stringify([data.member,data.capabilities]);if(next===scope)return;scope=next;epoch++;const version=epoch;
-    profile=data.member;capabilities=data.capabilities||{};financeCaps=capabilities.finance||null;busy=loading=memberLoading=false;rows=[];members=[];member=profile.telegram_id;total=offset=0;pending=null;active=true;modal.classList.remove('show');
+  async function apply(data){const next=JSON.stringify([data.member?.tenant_id,data.member?.telegram_id,data.member?.role,data.member?.active,data.member?.department_id,data.member?.permissions,data.capabilities?.finance,data.capabilities?.pages?.finance,data.capabilities?.modules?.finance,data.role_permissions]);if(next===scope)return;scope=next;epoch++;const version=epoch;
+    profile=data.member;capabilities=data.capabilities||{};financeCaps=capabilities.finance||null;busy=loading=memberLoading=false;rows=[];members=[];member=profile?.telegram_id;total=offset=0;lastRead=null;pending=null;active=true;modal.classList.remove('show');
     $('financeEntries').innerHTML='';$('financeMember').innerHTML='';$('financeBalance').textContent='Balans: —';$('financeNote').value='';$('financeAmount').value='';$('financeTarget').textContent='';notice('financeNotice','');notice('financeFormNotice','');buttons();
     $('financeMember').hidden=!selectable();if(!readable())return;
     if(selectable()){await loadMembers();if(version!==epoch)return;
       if(privileged()){try{const saved=JSON.parse(sessionStorage.getItem(key())||'null');if(saved&&String(saved.expected_tenant_id)===String(profile.tenant_id)&&String(saved.expected_user_id)===String(profile.telegram_id)&&['credit','debit','reverse'].includes(saved.action))open();}catch{}}
     }
-    if(version===epoch&&$('view-finance').classList.contains('active'))load();
+    if(version===epoch&&$('view-finance').classList.contains('active'))revisit();
   }
   $('financeCredit').onclick=()=>open('credit');$('financeDebit').onclick=()=>open('debit');$('financeRefresh').onclick=()=>load();$('financePrev').onclick=()=>load(Math.max(0,offset-50));$('financeNext').onclick=()=>load(offset+50);
   $('financeMember').onchange=async()=>{if(loading||busy||memberLoading)return;if($('financeMember').value==='__more__'){await loadMembers(true);return;}member=Number($('financeMember').value);await load();};$('financeEntries').onclick=event=>{const button=event.target.closest('[data-finance-reverse]');if(button)open('reverse',rows.find(row=>row.id===button.dataset.financeReverse));};
-  $('financeClose').onclick=close;$('financeCancel').onclick=close;$('financeNote').oninput=resize;nav.addEventListener('click',()=>load());
+  $('financeClose').onclick=close;$('financeCancel').onclick=close;$('financeNote').oninput=resize;const revisit=()=>{if(lastRead?.member!==member||!lastRead||Date.now()-lastRead.at>=30000)return load(offset);};
+  nav.addEventListener('click',revisit);
+  document.addEventListener('tenant-view',event=>{if(event.detail?.view==='finance')revisit();});
+  for(const event of ['tenant-auth-pending','tenant-auth-invalid'])document.addEventListener(event,()=>{void apply({member:null,capabilities:{}});});
   document.addEventListener('tenant-profile',event=>apply(event.detail));const initial=epoch;api('/api/platform/me').then(data=>{if(initial===epoch)apply(data);}).catch(()=>{});
 })();

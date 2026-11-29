@@ -10,7 +10,8 @@ const html = appHtml().replace('</body>', () => scripts.map(name =>
 
 function server({view, source}) {
   const f = window.taskFlowFixture, base = window.fetch;
-  const state = window.returnTest = {hold:true, pending:[], status:200, generation:0};
+  const state = window.returnTest = {hold:true, pending:[], status:200, generation:0, timeShift:0};
+  const now=Date.now.bind(Date);Date.now=()=>now()+state.timeShift;
   f.profile.capabilities.modules.customers = true;
   f.profile.capabilities.actions = {customers:{view:true}};
   for (const src of ['native','kommo']) {
@@ -79,7 +80,7 @@ async function scenario(browser, view, source, layout) {
     // Navigate via the application's real menu handlers without auto-scrolling to the menu.
     const nav=section=>page.evaluate(s=>document.querySelector('.nav [data-view="'+s+'"]').click(),section);
     await nav('profile');
-    await page.evaluate(()=>{returnTest.hold=true;returnTest.generation++;});
+    await page.evaluate(()=>{returnTest.hold=true;returnTest.generation++;returnTest.timeShift+=31000;});
     await nav(view);
     await page.waitForFunction(()=>returnTest.pending.length>0);
     assert(await target.isVisible(), JSON.stringify(await page.evaluate(()=>({path:location.search,summary:customerCount.textContent,search:customerSearch.value,view:document.querySelector('.view.active')?.id}))));
@@ -89,7 +90,7 @@ async function scenario(browser, view, source, layout) {
     await release();
     await list.getByText('Sample updated',{exact:true}).first().waitFor();
     await nav('profile');
-    await page.evaluate(()=>{returnTest.status=503;});
+    await page.evaluate(()=>{returnTest.status=503;returnTest.timeShift+=31000;});
     await nav(view);
     const notice=page.locator(isTask?(source==='native'?'#nativeTasksNotice':'#tasksNotice'):'#customersNotice');
     await page.waitForFunction(sel=>/не удалось/i.test(document.querySelector(sel).textContent),

@@ -194,7 +194,7 @@ const server = http.createServer((req, res) => {
         assert.ok(title.width > 60, 'customer title retains useful space');
         await page.locator('#operatorMoreActions summary').click();
         assert.ok(await page.locator('.operator-action-menu').isVisible(), 'overflow actions still open');
-        assert.ok(await page.locator('#dialogDeveloperAsk').isVisible(), 'real consultation entry is present');
+        assert.equal(await page.locator('#dialogDeveloperAsk').count(),0, 'the developer menu shortcut is absent');
         await page.locator('#operatorMoreActions summary').click();
 
         if (process.env.SCREENSHOT_DIR) await page.screenshot({ path: path.join(process.env.SCREENSHOT_DIR, 'dialog-open-chat-' + width + '.png'), fullPage: false });

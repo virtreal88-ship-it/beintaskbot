@@ -121,7 +121,7 @@
     :host?.dataset.connectMedia!=='true'||[...active].filter(controller=>controller.connectMedia&&!controller.video).length<2);
   const busyText=()=>text('mediaBusy','Other attachments are loading. Try again when they finish.');
   function paintVideoRetry(host,button){
-    if(host?.dataset.mediaKind!=='video'||!host.closest('#chatRows')||!button)return;
+    if(host?.dataset.mediaKind!=='video'||!host.closest('#chatRows,[data-support-dialog-history]')||!button)return;
     const passive=!!host.closest('[data-owner-overview-read-only]');
     const loaded=!!host.querySelector('[data-media-preview]');
     const busy=button.getAttribute('aria-busy')==='true';
@@ -132,7 +132,23 @@
     const openVideo={ru:'Открыть видео',az:'Videonu aç',en:'Open video'}[window.tenantI18n?.language]||'Open video';
     button.textContent=failed?text('retryAttachment','Retry loading'):openVideo;
   }
-  function updateMediaMenu(host){const load=host?.querySelector('[data-media-menu-load]'),primary=host?.querySelector('[data-media-open]'),download=host?.querySelector('[data-media-download]');if(load){const loaded=!!host.querySelector('[data-media-preview]'),state=host.dataset.mediaPreviewState,blocked=['unavailable','forbidden','too_large','invalid','terminal'].includes(state)&&!(state==='unavailable'&&host.dataset.photoAutoFailed==='true');load.hidden=loaded;load.disabled=blocked;load.textContent=['retryable','rate_limited'].includes(state)||state==='unavailable'&&host.dataset.photoAutoFailed==='true'?text('retryAttachment','Retry loading'):text('loadAttachment','Load file');if(primary)primary.disabled=blocked;if(download)download.disabled=blocked;}paintNativeAudioCard(host,primary,load);paintVideoRetry(host,primary);}
+  function updateMediaMenu(host){
+    if(!host)return;
+    const load=host.querySelector('[data-media-menu-load]'),primary=host.querySelector('[data-media-open]'),download=host.querySelector('[data-media-download]');
+    const state=host.dataset.mediaPreviewState,busy=primary?.getAttribute('aria-busy')==='true';
+    const autoUnavailable=state==='unavailable'&&host.dataset.photoAutoFailed==='true';
+    const blocked=['unavailable','forbidden','too_large','invalid','terminal'].includes(state)&&!autoUnavailable;
+    // Read-only history has preview and download buttons without a load menu.
+    if(primary)primary.disabled=busy||blocked;
+    if(download)download.disabled=download.getAttribute('aria-busy')==='true'||blocked;
+    if(load){
+      load.hidden=!!host.querySelector('[data-media-preview]');
+      load.disabled=busy||blocked;
+      load.textContent=['retryable','rate_limited'].includes(state)||autoUnavailable?text('retryAttachment','Retry loading'):text('loadAttachment','Load file');
+    }
+    paintNativeAudioCard(host,primary,load);
+    paintVideoRetry(host,primary);
+  }
   function paintNativeAudioCard(host,primary,menuLoad){
     if(host?.dataset.nativeAudio!=='true')return;
     const audio=host.querySelector('.operator-native-audio'),busy=primary?.getAttribute('aria-busy')==='true';

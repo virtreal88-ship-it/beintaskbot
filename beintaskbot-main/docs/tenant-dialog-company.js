@@ -60,23 +60,11 @@
     s.partnerRow.hidden=!name;
     paintHeader(s);
   }
-  // Keep the route-owned scheduling control available if Company data is absent.
-  function releaseReminder(s){
-    const reminder=s.reminder;
-    if(reminder?.home?.isConnected&&s.main.contains(reminder.host))reminder.home.append(reminder.host);
-    s.reminder=null;
-  }
-  function placeReminder(s,host){
-    if(s.reminder?.host===host)return;
-    releaseReminder(s);
-    const home=host?.closest('[data-company-reminder-fallback]');
-    if(home){s.reminder={host,home};if(s.bindingEnabled)s.main.append(host);}
-  }
   function clear(){
     const old=state;state=null;
     if(!old)return;
     old.panels.find(item=>item.id==='cases')?.read?.abort();
-    releaseReminder(old);paintHeader(old);old.tabs.remove();clearPublicLink(old);clearProfile(old);old.read?.abort();old.cancelSearch?.();old.onCrmClear?.();old.section.remove();old.onClear?.();
+    paintHeader(old);old.tabs.remove();clearPublicLink(old);clearProfile(old);old.read?.abort();old.cancelSearch?.();old.onCrmClear?.();old.section.remove();old.onClear?.();
   }
   async function request(path,member,fields,post=false,signal){
     const data={...fields,expected_tenant_id:String(member.tenant_id),expected_user_id:String(member.telegram_id)};
@@ -135,9 +123,9 @@
     en:['Main','Tasks','Modules','Payments','CRM']
   };
   const caseLabels={
-    ru:{tab:'Обращения',empty:'Активных обращений нет.',error:'Не удалось загрузить обращения.'},
-    az:{tab:'Müraciətlər',empty:'Aktiv müraciət yoxdur.',error:'Müraciətləri yükləmək mümkün olmadı.'},
-    en:{tab:'Cases',empty:'No active cases.',error:'Could not load cases.'}
+    ru:{tab:'Обращения',empty:'Активных обращений нет.',error:'Не удалось загрузить обращения.',denied:'Нет доступа к обращениям этого диалога.'},
+    az:{tab:'Müraciətlər',empty:'Aktiv müraciət yoxdur.',error:'Müraciətləri yükləmək mümkün olmadı.',denied:'Bu dialoqun müraciətlərinə giriş icazəsi yoxdur.'},
+    en:{tab:'Cases',empty:'No active cases.',error:'Could not load cases.',denied:'You do not have access to cases in this dialogue.'}
   };
   const caseText=key=>(caseLabels[window.tenantI18n?.language]||caseLabels.az)[key];
   function attachTabs(s){
@@ -227,7 +215,12 @@
         body.replaceChildren(list.childElementCount?list:node('p',caseText('empty')));
       };
       item.refreshLocale();
-    }catch(error){if(active())body.textContent=error.status===403?profileText('denied'):caseText('error');}
+    }catch(error){
+      if(active()){
+        item.refreshLocale=()=>{body.textContent=caseText([401,403,404].includes(error.status)?'denied':'error');};
+        item.refreshLocale();
+      }
+    }
     finally{if(item.read===read){item.read=null;body.removeAttribute('aria-busy');}}
   }
   function statusTone(status){
@@ -920,72 +913,80 @@
     }
   }
 
-  function chooseCompany(s,company){
+  function chooseCompany(s,company,afterSave){
     if(!company||company===s.binding?.company_id||s.confirmActionSwitch?.()===false)return;
-    return changeCompanySet(s,{action:'select_company',company_id:company});
+    return changeCompanySet(s,{action:'select_company',company_id:company},{afterSave});
   }
 
   function mountCompanySet(s){
     const panel=node('div'),label=node('span'),field=node('div'),chips=node('div');
-    const disclosure=button('',()=>setOpen(list.hidden)),caption=node('span'),arrow=node('span');
-    const list=node('div'),search=node('input'),results=node('div'),notice=node('p');
-    const choice=node('label'),choiceLabel=node('span'),select=node('select');
+    const list=node('div'),search=node('textarea'),results=node('div'),notice=node('p');
     panel.dataset.companySetPicker='';panel.className='operator-company-set-picker';
     field.className='operator-company-set-field';chips.className='operator-company-set-chips';
-    arrow.className='operator-company-set-chevron';arrow.setAttribute('aria-hidden','true');
     label.id='operatorCompanySetLabel';panel.setAttribute('aria-labelledby',label.id);panel.setAttribute('role','group');
-    list.id='operatorCompanySetSearch';disclosure.setAttribute('aria-controls',list.id);
-    disclosure.className='operator-company-set-disclosure';disclosure.append(caption,arrow);
-    field.append(chips,disclosure);search.type='search';search.autocomplete='off';search.maxLength=120;
+    list.id='operatorCompanySetSearch';search.setAttribute('aria-controls',list.id);
+    field.append(chips,search);
+    // Chrome treats the username-like input as a credential target even with
+    // autocomplete=off. This is a one-line search textarea, not a login field.
+    search.setAttribute('role','searchbox');search.setAttribute('aria-multiline','false');
+    search.rows=1;search.wrap='off';search.autocomplete='off';search.maxLength=120;search.spellcheck=false;
+    search.setAttribute('inputmode','search');search.setAttribute('enterkeyhint','search');
+    search.setAttribute('autocapitalize','none');search.setAttribute('autocorrect','off');
+    search.setAttribute('data-bwignore','true');
     search.setAttribute('data-lpignore','true');search.setAttribute('data-1p-ignore','true');
     search.setAttribute('data-form-type','other');notice.setAttribute('role','status');
-    list.className='operator-company-set-options';list.append(search,results,notice);
-    select.dataset.activeCompanySelect='';choice.append(choiceLabel,select);
-    choiceLabel.id='operatorActiveCompanyLabel';select.setAttribute('aria-labelledby',choiceLabel.id);
-    panel.append(label,field,list,choice);s.section.insertBefore(panel,s.main);panel.after(s.status);
-    select.onchange=()=>{const id=select.value;select.value=s.binding?.company_id||'';void chooseCompany(s,id);};
+    list.className='operator-company-set-options';list.append(results,notice);
+    panel.append(label,field,list);s.section.insertBefore(panel,s.main);panel.after(s.status);
 
-    let timer=null,searchRequest=null;
+    let timer=null,searchRequest=null,typedValue='';
+    const restoreTypedValue=()=>{if(search.value!==typedValue)search.value=typedValue;};
     const valid=()=>current(s)&&panelOpen(s);
     s.cancelSearch=()=>{clearTimeout(timer);timer=null;searchRequest?.abort();searchRequest=null;};
-    function setOpen(open){
-      list.hidden=!open;disclosure.setAttribute('aria-expanded',String(open));
-      if(open){search.focus();schedule();}
-      else{s.cancelSearch();search.value='';results.replaceChildren();notice.textContent='';}
+    function closeSearch(){
+      list.hidden=true;s.cancelSearch();typedValue=search.value='';results.replaceChildren();notice.textContent='';
     }
     panel.addEventListener('keydown',event=>{
-      if(event.key==='Escape'&&!list.hidden){event.stopPropagation();event.preventDefault();setOpen(false);disclosure.focus();}
+      if(event.key==='Escape'&&!list.hidden){event.stopPropagation();event.preventDefault();search.focus();closeSearch();}
       if(event.target===search&&event.key==='Enter')event.preventDefault();
+      if(event.target===search&&event.key==='ArrowDown'&&results.firstElementChild){event.preventDefault();results.firstElementChild.focus();}
     });
     panel.addEventListener('focusout',event=>{
-      if(event.relatedTarget&&!panel.contains(event.relatedTarget))setOpen(false);
+      if(event.relatedTarget&&!panel.contains(event.relatedTarget))closeSearch();
     });
-    s.reset=()=>setOpen(false);
+    s.reset=closeSearch;
     s.labelPicker=()=>{
-      label.textContent=companyPickerText('companies');caption.textContent=companyPickerText('add');
-      search.placeholder=companyPickerText('search');search.setAttribute('aria-label',search.placeholder);
-      choiceLabel.textContent=companyPickerText('active');s.sync();
+      label.textContent=companyPickerText('companies');search.placeholder=companyPickerText('add');
+      search.setAttribute('aria-label',companyPickerText('search'));s.sync();
     };
     s.sync=()=>{
       const editing=s.companySet?.can_manage===true&&!s.writing;
-      disclosure.disabled=!editing;search.disabled=!editing;
-      if(!editing&&!list.hidden&&!s.writing)setOpen(false);
-      fillActiveSelect(select,s);
+      search.disabled=!editing;
+      if(!editing&&!list.hidden&&!s.writing)closeSearch();
+      const focusedCompany=document.activeElement?.dataset.companyChoice;
+      let focusAfterSync;
       chips.replaceChildren();
       for(const company of s.companySet?.companies||[]){
-        const chip=node('span'),name=node('span',company.name);
+        const active=company.id===s.companySet.active_company_id;
+        const chip=node('span'),name=button(company.name,()=>{
+          void chooseCompany(s,company.id,()=>chips.querySelector('[aria-pressed=true]')?.focus());
+        });
+        chip.toggleAttribute('data-active',active);name.setAttribute('aria-pressed',String(active));
+        name.className='operator-company-set-name';name.disabled=s.writing;
+        name.dataset.companyChoice=company.id;
+        if(company.id===focusedCompany&&!name.disabled)focusAfterSync=name;
         chip.className='operator-company-set-chip';chip.append(name);
         if(s.companySet.can_manage){
           const remove=button('×',()=>{
             if(company.id===s.binding?.company_id&&s.confirmActionSwitch?.()===false)return;
             void changeCompanySet(s,{action:'remove_company',company_id:company.id,revision:company.revision},
-              {membership:true,afterSave:()=>disclosure.focus()});
+              {membership:true,afterSave:()=>search.focus()});
           });
           remove.disabled=!editing;remove.setAttribute('aria-label',companyPickerText('remove')+' '+company.name);
           chip.append(remove);
         }
         chips.append(chip);
       }
+      focusAfterSync?.focus({preventScroll:true});
     };
     async function find(term){
       const read=new AbortController();searchRequest=read;
@@ -1001,7 +1002,7 @@
           name:row.name,fields:{action:'add_crm_company',company_id:row.id}
         }));
         for(const match of matches)results.append(button(match.name,()=>{
-          void changeCompanySet(s,match.fields,{membership:true,afterSave:()=>disclosure.focus()});
+          void changeCompanySet(s,match.fields,{membership:true,afterSave:()=>search.focus()});
         }));
         notice.textContent=matches.length?'':companyPickerText('empty');
       }catch(error){if(searchIsCurrent())notice.textContent=error.message||t('error');}
@@ -1009,19 +1010,32 @@
     }
     function schedule(){
       s.cancelSearch();results.replaceChildren();notice.textContent='';
-      const term=search.value.trim();
+      const term=typedValue.trim();
       if(!valid()||s.writing||!s.companySet?.can_manage)return;
+      list.hidden=false;
       if([...term].length<2){notice.textContent=companyPickerText('hint');return;}
       notice.textContent=t('loading');timer=setTimeout(()=>void find(term),300);
     }
-    search.addEventListener('input',event=>{
-      if(!event.isComposing&&event.inputType!=='insertReplacementText'&&document.activeElement===search)schedule();
+    search.addEventListener('focus',()=>{restoreTypedValue();schedule();});
+    search.addEventListener('blur',restoreTypedValue);
+    search.addEventListener('beforeinput',event=>{
+      if(['insertReplacementText','insertLineBreak','insertParagraph'].includes(event.inputType)){event.preventDefault();restoreTypedValue();return;}
+      if(!event.isComposing)restoreTypedValue();
     });
-    search.addEventListener('compositionend',schedule);
-    setOpen(false);s.labelPicker();
+    search.addEventListener('compositionstart',restoreTypedValue);
+    const acceptSearch=event=>{
+      if(event.isComposing)return;
+      if(!event.isTrusted||event.inputType==='insertReplacementText'||document.activeElement!==search||!valid()){
+        restoreTypedValue();return;
+      }
+      typedValue=search.value.replace(/[\r\n]+/g,' ').slice(0,120);restoreTypedValue();schedule();
+    };
+    search.addEventListener('input',acceptSearch);
+    search.addEventListener('compositionend',acceptSearch);
+    closeSearch();s.labelPicker();
   }
 
-  function mount({host,nameHost,partnerHost,reminderHost,route,member,isCurrent,onChanged,deal=false,onClear,
+  function mount({host,nameHost,partnerHost,route,member,isCurrent,onChanged,deal=false,onClear,
       embedded=false,crmEnabled=false,casesEnabled=false,bindingEnabled=true,multiCompany=false,onCrmOpen,onCrmClear,onMembershipChanged}){
     const validRoute=deal?['native','kommo'].includes(route?.source)&&route.deal_id
       :route?.provider&&route.lead_id&&typeof route.conversation_id==='string'&&typeof route.channel_id==='string'
@@ -1039,7 +1053,7 @@
       s.isCurrent=isCurrent;s.onChanged=onChanged;s.onMembershipChanged=onMembershipChanged;s.onCrmOpen=onCrmOpen;s.onCrmClear=onCrmClear;s.member=member;
       if(s.section.parentElement!==host)host.append(s.section);
       headerHosts.set(s.section,{nameHost,partnerHost});
-      placeReminder(s,reminderHost);attachTabs(s);if(s.bindingEnabled){labelPublicLink(s);s.labelProfile();}s.labelTabs();
+      attachTabs(s);if(s.bindingEnabled){labelPublicLink(s);s.labelProfile();}s.labelTabs();
       if(s.lifecycle!==lifecycle){s.lifecycle=lifecycle;clearProfile(s);if(s.multi)refresh(s);}
       if(snapshot!==undefined&&snapshot!==s.snapshot&&!s.writing){
         s.snapshot=snapshot;s.read?.abort();s.read=null;paint(s,snapshot);
@@ -1058,7 +1072,7 @@
       route:exact,key,snapshot,lifecycle,initialCompanyName,read:null,panelEpoch:0};
     host.append(section);state=s;mountOperatorTabs(s);s.main.append(value,status);
     if(bindingEnabled){if(multi)mountCompanySet(s);else mountEditor(s);mountProfile(s);mountPublicLink(s);}
-    placeReminder(s,reminderHost);paintHeader(s);
+    paintHeader(s);
     if(bindingEnabled){if(snapshot!==undefined)paint(s,snapshot);else refresh(s);}
   }
   function attachDeal({host,source,id,member,isCurrent}){
@@ -1115,7 +1129,7 @@
     .operator-deal-company-body{padding:12px 14px;min-width:0;overflow-wrap:anywhere}
     [data-operator-dialog-company]{min-width:0;color:var(--ink)}
     #operatorCompanyView-main:not([hidden]){display:grid;gap:7px;min-width:0}
-    :is(#operatorCompanyPanel,.operator-deal-company-panel,#supportCompanyHost) [data-company-reminder-fallback]:empty{display:none}
+
     :is(#operatorCompanyPanel,.operator-deal-company-panel,#supportCompanyHost) [role=tabpanel][hidden]{display:none!important}
     dialog:is(#operatorCompanyPanel,.operator-deal-company-panel) > .operator-client-panel-header{min-width:0;gap:6px;padding-block:4px}
     :is(#operatorCompanyPanel,.operator-deal-company-panel,#supportCompanyHost) .operator-company-tabs{display:flex;align-items:center;flex:1 1 0;gap:2px;min-width:0;overflow-x:auto;scrollbar-width:none;overscroll-behavior-inline:contain}
@@ -1204,17 +1218,21 @@
     .operator-company-set-picker,.operator-company-set-options{display:grid;gap:6px;min-width:0}
     .operator-company-set-picker{margin-block:0 8px}
     .operator-company-set-field,.operator-company-set-options{box-sizing:border-box;border:1px solid var(--line);border-radius:12px;background:var(--paper,var(--card))}
-    .operator-company-set-field:focus-within{border-color:var(--brand)}
-    .operator-company-set-chips{display:flex;flex-wrap:wrap;gap:6px;padding:7px 8px 0}
-    .operator-company-set-chips:empty,.operator-company-set-options[hidden]{display:none!important}
-    .operator-company-set-chip{display:inline-flex;align-items:center;gap:4px;min-width:0;max-width:100%;padding:1px 4px 1px 7px;border:1px solid var(--line);border-radius:8px;color:var(--brand-deep,var(--brand));background:color-mix(in srgb,var(--brand) 11%,var(--card))}
-    .operator-company-set-chip span{overflow-wrap:anywhere}
-    #operatorCompanyPanel .operator-company-set-chip button,#operatorCompanyPanel .operator-company-set-disclosure{border:0;box-shadow:none;background:transparent}
-    #operatorCompanyPanel .operator-company-set-chip button{flex:none;padding:2px 5px;min-width:30px;min-height:30px;color:var(--muted)}
-    #operatorCompanyPanel .operator-company-set-disclosure{display:flex;align-items:center;justify-content:space-between;width:100%;text-align:start;color:var(--muted)}
-    .operator-company-set-chevron{width:7px;height:7px;border:solid currentColor;border-width:0 2px 2px 0;transform:rotate(45deg);margin:0 4px 3px}
-    .operator-company-set-disclosure[aria-expanded=true] .operator-company-set-chevron{transform:rotate(225deg)}
+    .operator-company-set-field{display:flex;align-items:center;flex-wrap:wrap;gap:6px;padding:6px 8px}
+    .operator-company-set-field:focus-within{border-color:var(--brand);outline:1px solid var(--brand)}
+    .operator-company-set-chips{display:contents}
+    .operator-company-set-options[hidden]{display:none!important}
+    .operator-company-set-chip{display:inline-flex;align-items:center;max-width:100%;border:1px solid var(--line);border-radius:8px;color:var(--muted);background:var(--card)}
+    .operator-company-set-chip[data-active]{border-color:var(--brand);color:var(--ink);background:color-mix(in srgb,var(--brand) 24%,var(--card))}
+    #operatorCompanyPanel .operator-company-set-chip button{min-height:32px;padding:2px 7px;border:0;box-shadow:none;background:transparent;color:inherit}
+    #operatorCompanyPanel .operator-company-set-chip button[aria-pressed=true]{font-weight:650}
+    #operatorCompanyPanel .operator-company-set-name{min-width:0;overflow-wrap:anywhere;text-align:start}
+    #operatorCompanyPanel .operator-company-set-chip button:not(.operator-company-set-name){flex:none;min-width:30px}
+    #operatorCompanyPanel .operator-company-set-field textarea[role=searchbox]{flex:1 1 120px;width:0;min-width:0;min-height:32px;height:32px;margin:0;padding:0 3px;border:0;outline:0;box-shadow:none;background:transparent;resize:none;white-space:nowrap;overflow:hidden;font:inherit;line-height:32px}
+    @media(max-width:900px){#operatorCompanyPanel .operator-company-set-chip button,#operatorCompanyPanel .operator-company-set-field textarea[role=searchbox]{min-height:40px;height:40px;line-height:40px}}
     .operator-company-set-options{padding:6px}
+    .operator-company-set-options:has(>div:empty){background:transparent;border:0;padding:0 3px}
+    .operator-company-set-options>p{margin:0;color:var(--muted);font-size:.8rem}
     .operator-company-set-options>div:not(:empty){display:grid;gap:4px;max-height:190px;overflow:auto}
     .operator-company-set-options>p:empty{display:none!important}
     .operator-company-set-options button{text-align:start}
@@ -1247,7 +1265,9 @@
   document.addEventListener('tenant-profile',event=>{
     if(!state)return;
     const next=event.detail?.member;
-    if((state.bindingEnabled&&event.detail?.capabilities?.[state.deal?'deal_operator_company':'dialog_company_binding']!==true)||!next?.active||
+    const caps=event.detail?.capabilities;
+    if((state.bindingEnabled&&caps?.[state.deal?'deal_operator_company':'dialog_company_binding']!==true)||
+        (state.casesEnabled&&(caps?.support?.view??caps?.modules?.support)!==true)||!next?.active||
         String(next.tenant_id)!==String(state.member.tenant_id)||String(next.telegram_id)!==String(state.member.telegram_id))clear();
   });
   document.addEventListener('tenant-view',event=>{

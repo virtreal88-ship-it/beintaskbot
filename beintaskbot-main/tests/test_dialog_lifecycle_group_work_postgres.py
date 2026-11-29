@@ -117,6 +117,49 @@ def card(actor, **options):
                  if r['conversation_id']==GROUP),None)
 
 
+def test_busy_group_does_not_block_dialog_list_or_bypass_source_access(collaboration, monkeypatch):
+    from aiohttp import web
+    from aiohttp.test_utils import TestClient, TestServer
+    from tenant_ai_dialog_scope import lock_dialog
+    from tenant_operator_api import handler
+
+    db, _, _ = collaboration
+    other_group = '120363000000701000@g.us'
+    db.execute("""INSERT INTO saas_connect_conversations
+      (tenant_id,connect_channel_id,conversation_id,conversation_kind,lead_id)
+      VALUES(%s,%s,%s,'group',1003)""", (A, CA, other_group))
+    db.commit()
+    monkeypatch.setattr(dialogs, '_connect', lambda: psycopg.connect(
+        db.dsn, row_factory=dict_row, options='-c lock_timeout=150ms'))
+
+    async def verify():
+        app = web.Application()
+        app.router.add_get('/dialogs', handler(lambda _: profile(33), 'https://fixture.invalid',
+                                               logging.getLogger(__name__), 'dialogs'))
+        query = {'lifecycle': 'all'}
+        async with TestClient(TestServer(app)) as client:
+            with psycopg.connect(db.dsn, row_factory=dict_row) as writer, writer.cursor() as cur:
+                lock_dialog(cur, A, 'connect', CA, GROUP)
+                blocked = await client.get('/dialogs', params=query)
+                assert blocked.status == 503
+                response = await client.get('/dialogs', params={**query, 'defer_busy_groups': '1'})
+                assert response.status == 200
+                partial = (await response.json())['result']
+                assert partial['groups_pending'] is True and partial['next_offset'] is None
+                assert GROUP not in json.dumps(partial)
+                assert {'client', other_group} <= {row['conversation_id'] for row in partial['dialogs']}
+                assert all(source['id'] != 'connect:'+CB for source in partial['channels'])
+            response = await client.get('/dialogs', params={**query, 'defer_busy_groups': '1'})
+            assert response.status == 200
+            complete = (await response.json())['result']
+            assert 'groups_pending' not in complete
+            group = next(row for row in complete['dialogs'] if row['conversation_id'] == GROUP)
+            assert group['channel_id'] == CA
+            assert all(row['channel_id'] == CA for row in group.get('group_sources', []))
+
+    asyncio.run(verify())
+
+
 def incoming(connection, actor, provider, *, sender='994500000199@s.whatsapp.net', happened=None):
     channel,lead,_=SOURCES[actor]
     mid=str(uuid.uuid4())
@@ -490,21 +533,37 @@ def test_two_sources_share_episode_and_only_leader_can_transfer_or_close(collabo
     with pytest.raises(TenantLinearError,match='только последний участник'):
         action(44,'close',row(database,44)['revision'],expected_group_episode_id=episode)
     database.commit()
-    action(44,'leave_group',row(database,44)['revision'],expected_group_episode_id=episode)
+    left=action(44,'leave_group',row(database,44)['revision'],expected_group_episode_id=episode)
     database.commit()
     assert dialogs.history(profile(11),'connect',SOURCES[33][1],CA,GROUP)['dialog'][
         'group_active_operators']==['Operator A']
     assert card(33)['lifecycle']['can_close']
     departed=card(44,lifecycle='completed')
     assert departed['lifecycle']['state']=='closed' and departed['lifecycle']['group_work']['can_join']
-    action(44,'join_group',row(database,44)['revision'],expected_group_episode_id=episode)
+    assert left['controls']['lifecycle']['group_work']['left']
+    assert left['controls']['lifecycle']['group_work']['can_join']
+    assert not left['controls']['can_send']
+    assert left['operator_event']['kind']=='leave_group'
+    join_revision=row(database,44)['revision']
+    join_request=str(uuid.uuid4())
+    rejoined=action(44,'join_group',join_revision,expected_group_episode_id=episode,request_id=join_request)
+    assert action(44,'join_group',join_revision,expected_group_episode_id=episode,request_id=join_request)==rejoined
     database.commit()
+    assert database.execute("""SELECT result ? 'controls' AS has_controls
+      FROM saas_dialog_lifecycle_receipts WHERE request_id=%s""",(join_request,))==[{'has_controls':False}]
+    assert rejoined['controls']['lifecycle']['group_work']['role']=='participant'
+    assert rejoined['controls']['can_send']
+    assert rejoined['operator_event']['kind']=='join_group'
+    for receipt in (left,rejoined):
+        assert receipt['operator_event']['employee_name']=='Operator B'
     action(33,'transfer_group',row(database,33)['revision'],expected_group_episode_id=episode,target_employee_id=44)
     database.commit()
     assert card(44)['lifecycle']['group_work']['role']=='leader'
     assert card(33)['lifecycle']['group_work']['role']=='participant'
     events=history(44,include_operator_events=True)['operator_events']
     assert {'accept','join_group','leave_group','transfer_group'} <= {event['kind'] for event in events}
+    for receipt in (left,rejoined):
+        assert events.count(receipt['operator_event'])==1
     action(33,'leave_group',row(database,33)['revision'],expected_group_episode_id=episode)
     database.commit()
     action(44,'close',row(database,44)['revision'],expected_group_episode_id=episode)

@@ -136,6 +136,53 @@ def test_no_assignment_blocks_generation_and_reservation(ready):
     assert db.execute('SELECT count(*) AS n FROM saas_chat_ai_runs')[0]['n'] == 0
 
 
+def test_format_saved_case_requires_edit_and_keeps_original_text(ready, monkeypatch):
+    from tenant_support_inbox_store import create
+
+    db, _, generated, data = ready
+    monkeypatch.setenv('TENANT_SCOPED_ACCESS_ENABLED', 'true')
+    employee = {'tenant_id': A, 'telegram_id': 33}
+    db.execute("""INSERT INTO saas_tenant_members(tenant_id,telegram_id,role,display_name,permissions)
+       VALUES(%s::uuid,33,'operator','Support employee','["support","dialogs"]')""", (A,))
+    settings = {'33': {'ai_enabled': True, 'access_scopes': {
+        'support': {'view': 'all', 'create': 'none', 'update': 'none'},
+        'deals': {'view': 'none'}, 'dialogs': {'view': 'self'},
+    }}}
+    db.execute("""INSERT INTO saas_tenant_workflow_policies(tenant_id,policy_key,value)
+        VALUES(%s::uuid,'members',%s::jsonb)""", (A, json.dumps(settings)))
+    db.execute("""INSERT INTO saas_dialog_source_members(tenant_id,source_id,employee_id,updated_by)
+       VALUES(%s::uuid,%s::uuid,33,11)""", (A, CA))
+    db.commit()
+    original = 'Printer stopped printing. Check it.'
+    create_payload = {key: data[key] for key in ('request_id', 'channel_id', 'conversation_id', 'lead_id')}
+    ticket_id = create(PROFILE, {**create_payload, 'description': original,
+                                 'original_description': original})['ticket']['id']
+    payload = {'request_id': str(uuid.uuid4()), 'description': original}
+    result = {'description': 'Printer stopped printing.', 'next_steps': 'Check the printer.'}
+
+    def respond(*args, **kwargs):
+        kwargs['before_dispatch'](None)
+        assert args[3:] == ([], original)
+        return json.dumps(result), {}
+
+    generated.side_effect = respond
+    with pytest.raises(TenantLinearError) as denied:
+        copilot.format_saved_case_description(employee, ticket_id, payload)
+    assert denied.value.status == 403
+    generated.assert_not_called()
+    settings['33']['access_scopes']['support']['update'] = 'all'
+    db.execute("""UPDATE saas_tenant_workflow_policies SET value=%s::jsonb
+        WHERE tenant_id=%s::uuid AND policy_key='members'""", (json.dumps(settings), A))
+    db.commit()
+    with pytest.raises(TenantLinearError) as wrong_company:
+        copilot.format_saved_case_description({'tenant_id': B, 'telegram_id': 22}, ticket_id, payload)
+    assert wrong_company.value.status == 404
+    assert copilot.format_saved_case_description(employee, ticket_id, payload) == result
+    generated.assert_called_once()
+    saved = db.execute('SELECT description, original_description, next_steps FROM saas_support_tickets')[0]
+    assert saved == {'description': original, 'original_description': original, 'next_steps': ''}
+
+
 @pytest.mark.parametrize('change',['assignment','instructions'])
 def test_inflight_assignment_or_instruction_changes_hide_stale_draft(ready,change):
     db,other,generated,data = ready

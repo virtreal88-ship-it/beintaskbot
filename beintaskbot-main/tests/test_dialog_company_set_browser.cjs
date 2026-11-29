@@ -23,7 +23,7 @@ const dialogues = ['Primary','Reserve','New'].map((name,i)=>({
 async function openApp(browser, width) {
   const context = await browser.newContext({viewport:{width,height:800},hasTouch:width<=900});
   await context.grantPermissions(['clipboard-read','clipboard-write'],{origin});
-  const state = {companies:[akul,zoo],choices:new Map(),calls:[],writes:[],held:[],holdAkul:true,caseReads:[],caseActive:true};
+  const state = {companies:[akul,zoo],choices:new Map(),calls:[],writes:[],held:[],holdAkul:true,caseReads:[],caseActive:false};
   const companyResult = (route, actor) => {
     const legacy = [akul.id,zoo.id][route.lead_id-41];
     const preference = state.choices.get(actor+':'+route.channel_id);
@@ -159,15 +159,23 @@ async function check(browser,width) {
       assert.equal(state.calls.length,0,'chat with the panel closed makes no company requests');
       await page.locator('#operatorCompanyPanelOpen').click();
     }
-    const selected = panel.getByLabel('Active company',{exact:true});
-    const chips = panel.locator('.operator-company-set-chip > span');
+    const picker = panel.locator('[data-company-set-picker]');
+    const chips = picker.locator('.operator-company-set-name');
+    const selected = picker.locator('button[aria-pressed=true]');
+    const choose = name => picker.getByRole('button',{name,exact:true}).click();
     await panel.getByRole('button',{name:'Unlink company Zooplaza'}).waitFor();
     assert.deepEqual(await chips.allTextContents(),['Akul','Zooplaza']);
-    assert.equal(await selected.inputValue(),akul.id);
+    assert.equal(await selected.textContent(),akul.name);
+    assert.equal(await picker.getByLabel('Active company',{exact:true}).count(),0);
+    const backgrounds=await chips.evaluateAll(buttons=>buttons.map(b=>getComputedStyle(b.parentElement).backgroundColor));
+    assert.notEqual(backgrounds[0],backgrounds[1]);
     assert.equal(state.calls.filter(c=>!c.post).length,1);
     assert.equal(state.caseReads.length,0,'case data loads only when its tab opens');
     await panel.getByRole('tab',{name:'Cases'}).click();
     const caseLink=panel.getByRole('link',{name:testCase.description});
+    await panel.getByText('No active cases.').waitFor();
+    state.caseActive=true;
+    await page.evaluate(()=>document.dispatchEvent(new CustomEvent('tenant-support-changed')));
     await caseLink.waitFor();
     assert.equal(await caseLink.getAttribute('href'),'/app?view=support&support_ticket_id='+testCase.id);
     await panel.getByText(/Synthetic employee/).waitFor();
@@ -179,7 +187,7 @@ async function check(browser,width) {
     assert(await panel.locator('[data-company-set-picker]').evaluate(el=>el.scrollWidth<=el.clientWidth+1));
     const lateProfile = page.waitForRequest(req=>req.url().endsWith(api)&&req.postDataJSON()?.action==='company_profile'
       &&req.postDataJSON()?.expected_company_id===zoo.id);
-    await selected.selectOption(zoo.id);
+    await choose(zoo.name);
     await lateProfile;
     await panel.getByText('+12025550222',{exact:true}).waitFor();
     await panel.getByRole('link',{name:'https://1000.az/Zoo002'}).waitFor();
@@ -211,9 +219,9 @@ async function check(browser,width) {
     await switchInForm.selectOption(akul.id);
     await credit.waitFor({state:'detached'});
     await panel.getByText('Akul payment',{exact:true}).waitFor();
-    assert.equal(await selected.inputValue(),akul.id);
+    assert.equal(await selected.textContent(),akul.name);
 
-    await selected.selectOption(zoo.id);
+    await choose(zoo.name);
     await panel.getByText('Zooplaza payment',{exact:true}).waitFor();
     await panel.getByRole('button',{name:'Add credit',exact:true}).click();
     await credit.getByLabel('Amount (AZN)').fill('2.50');
@@ -238,7 +246,7 @@ async function check(browser,width) {
     if(width<=900)await panel.locator('#operatorCompanyPanelClose').click();
     await showChat(page,2);
     await panel.getByRole('button',{name:'Unlink company Zooplaza'}).waitFor();
-    assert.equal(await selected.inputValue(),'');
+    assert.equal(await selected.count(),0);
     await panel.getByRole('tab',{name:'Tasks'}).click();
     await panel.getByText('Select the active company',{exact:true}).last().waitFor();
     assert.equal(await panel.getByRole('button',{name:'Create task',exact:true}).count(),0);
@@ -246,17 +254,54 @@ async function check(browser,width) {
 
     const colleague = (await openPage(22)).page;
     const colleaguePanel = await showChat(colleague,0);
-    const colleagueSelect = colleaguePanel.getByLabel('Active company',{exact:true});
+    const colleagueSelect = colleaguePanel.locator('[data-company-set-picker] button[aria-pressed=true]');
     await colleaguePanel.getByText('+12025550111',{exact:true}).waitFor();
-    assert.equal(await colleagueSelect.inputValue(),akul.id);
+    assert.equal(await colleagueSelect.textContent(),akul.name);
     await load();
+    const reloadResponse = page.waitForResponse(response => {
+      const url = new URL(response.url());
+      return url.pathname === api && response.request().method() === 'GET' &&
+        url.searchParams.get('company_set') === '1' && url.searchParams.get('channel_id') === dialogues[0].channel_id;
+    });
     await showChat(page,0);
     await panel.getByText('+12025550222',{exact:true}).waitFor();
-    assert.equal(await selected.inputValue(),zoo.id,'the first employee choice survives a page reload');
+    assert.equal((await reloadResponse).status(),200);
+    assert.equal(await selected.textContent(),zoo.name,'the first employee choice survives a page reload');
+    assert.equal(await panel.getByRole('button',{name:'Retry',exact:true}).count(),0);
 
-    await panel.getByRole('button',{name:'Add company',exact:true}).click();
-    await panel.getByRole('searchbox',{name:'Search companies'}).fill('Pet');
-    await panel.getByRole('button',{name:'Pet Market',exact:true}).click();
+    const search=picker.locator('.operator-company-set-field').getByRole('searchbox',{name:'Search companies'});
+    assert.equal(await picker.getByRole('searchbox').count(),1);
+    assert.equal(await picker.locator('#operatorCompanySetSearch input').count(),0);
+    assert.equal(await search.evaluate(node=>node.tagName),'TEXTAREA','not a native password-manager candidate');
+    await search.focus();
+    const hint=picker.getByText('Enter at least two characters.',{exact:true});
+    await hint.waitFor();
+    const hintStyle=await hint.evaluate(node=>{const css=getComputedStyle(node.parentElement);return [css.backgroundColor,css.borderTopWidth];});
+    assert.deepEqual(hintStyle,['rgba(0, 0, 0, 0)','0px'],'empty-search hint has no field styling');
+    await search.evaluate(node=>{
+      node.value='SYNTHETIC_REPLACEMENT';
+      node.dispatchEvent(new InputEvent('input',{bubbles:true,inputType:'insertReplacementText'}));
+    });
+    assert.equal(await search.inputValue(),'');
+    await search.evaluate(node=>{node.blur();node.value='SYNTHETIC_STORED_LOGIN';});
+    await search.focus();
+    assert.equal(await search.inputValue(),'');
+    await page.waitForTimeout(350);
+    await search.evaluate(node=>{node.value='SYNTHETIC_FOCUSED_LOGIN';});
+    await search.pressSequentially('Pe');
+    assert.equal(await search.inputValue(),'Pe');
+    await page.waitForTimeout(350);
+    assert(!state.calls.some(call=>JSON.stringify(call).includes('SYNTHETIC_')),'neither replacement nor silent refocus submits a saved value');
+    await search.fill('Pet');
+    const result=panel.getByRole('button',{name:'Pet Market',exact:true});
+    await result.waitFor();
+    await search.press('ArrowDown');
+    assert(await result.evaluate(node=>node===document.activeElement));
+    await result.press('Escape');
+    assert.equal(await result.isVisible(),false);
+    assert(await search.evaluate(node=>node===document.activeElement));
+    await search.fill('Pet');
+    await result.click();
     await panel.getByRole('button',{name:'Unlink company Pet Market'}).waitFor();
     if(width<=900)await panel.locator('#operatorCompanyPanelClose').click();
     await showChat(page,1);
@@ -276,10 +321,10 @@ async function check(browser,width) {
     await credit.waitFor({state:'detached'});
     await panel.getByText('The company or connection changed. Reopen the panel.',{exact:true}).waitFor();
     await panel.getByText('Akul payment',{exact:true}).waitFor();
-    assert.equal(await selected.inputValue(),akul.id);
+    assert.equal(await selected.textContent(),akul.name);
     assert.deepEqual(await chips.allTextContents(),['Akul']);
     assert.equal(state.writes.length,2,'a removed company receives no write');
-    console.log('PASS '+width+'px: lazy panel, shared chips, independent selection, late reads, exact credit/task and revocation');
+    console.log('PASS '+width+'px: saved company after reload without Retry, shared chips, exact credit/task and revocation');
   }finally{
     state.holdAkul=false;state.held.splice(0).forEach(release=>release());
     await context.close();
@@ -288,6 +333,6 @@ async function check(browser,width) {
 
 (async()=>{
   const browser = await chromium.launch({headless:true,executablePath:process.env.CHROMIUM_PATH||undefined});
-  try{for(const width of [360,1440])await check(browser,width);}
+  try{for(const width of [360,390,1440])await check(browser,width);}
   finally{await browser.close();}
 })().catch(error=>{console.error(error);process.exitCode=1;});

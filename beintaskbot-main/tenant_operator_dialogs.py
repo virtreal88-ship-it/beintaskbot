@@ -1200,7 +1200,7 @@ def _colleague_listing(cur,tenant,policy,target,search,channel,lifecycle,offset)
 
 def listing(profile,search='',channel='',agent='',state='',offset=0,*,all_rows=False,completion_preview=False,lifecycle="active",include_read_cursors=False,combine_history=False,
             owner_overview=False,search_overview=False,allow_mixed_history_card=False,observed_operator_id=None,
-            include_message_revision=False):
+            include_message_revision=False,defer_busy_groups=False):
     if lifecycle not in {'active','all','completed'}: raise TenantLinearError('Некорректный режим диалогов.',400)
     if state not in {'','automatic','manual','needs_assignment','attention','no_agent'}: raise TenantLinearError('Некорректный статус.')
     offset=max(0,min(int(offset),1000000))
@@ -1297,7 +1297,22 @@ def listing(profile,search='',channel='',agent='',state='',offset=0,*,all_rows=F
             from tenant_dialog_access import apply_capabilities
             from tenant_dialog_lifecycle import decorate as lifecycle_decorate, is_owner_observer, is_shared_archive
             from tenant_operator_list_access import ListAccess
-            list_access=ListAccess(cur,tenant,policy,rows,rollout) if rollout.enforced or policy.has_scoped_access('dialogs') else None
+            list_access=None
+            if rollout.enforced or policy.has_scoped_access('dialogs'):
+                list_access=ListAccess(cur,tenant,policy,rows,rollout,
+                                       defer_busy_groups=defer_busy_groups and interactive)
+            pending_groups=list_access.pending_groups if list_access else set()
+            if pending_groups:
+                # Defer the whole group, including its aggregate metadata, until
+                # every candidate source can pass the final ownership check.
+                rows=[r for r in rows if r['provider']!='connect' or r['conversation_id'] not in pending_groups]
+                sources={r['provider']+':'+str(r['channel_id']):r['channel_name'] for r in rows}
+                available_agents={str(r['agent_id']):r['agent_name'] for r in rows if r.get('agent_id')}
+                channels=[{'id':key,'name':name} for key,name in sorted(sources.items(),key=lambda item:item[1] or '')]
+                agents=[{'id':key,'name':name} for key,name in available_agents.items()]
+                count=len({('group',r['conversation_id']) if r['provider']=='connect' and group_jid(r['conversation_id'])
+                           else (r['provider'],r['channel_id'],r['lead_id']) for r in rows
+                           if r['display_state'] in {'human','paused','blocked','error'}})
             inbound=_completion_inbound_snapshot(cur,tenant,rows,presence_only=not completion_preview) if rollout.enforced else {}
             workflows={}
             marked_inbound={}
@@ -1539,10 +1554,11 @@ def listing(profile,search='',channel='',agent='',state='',offset=0,*,all_rows=F
                 attach_list_company_names(cur,tenant,company_cards,policy=policy)
     return {**({'completion_preview':True} if completion_preview else {}),
             **({'message_revision':message_revision} if message_revision is not None else {}),
+            **({'groups_pending':True} if pending_groups else {}),
             'dialogs':rows if all_rows else rows[:50],'channels':channels,'agents':agents,
             'ai_management_restricted':restricted_ai,
             'attention_count':count,'unread_count':unread_total,'total_count':total_count,
-            'next_offset':None if all_rows else offset+50 if len(rows)>50 else None}
+            'next_offset':None if all_rows or pending_groups else offset+50 if len(rows)>50 else None}
 
 
 def mark_read(profile,payload):
