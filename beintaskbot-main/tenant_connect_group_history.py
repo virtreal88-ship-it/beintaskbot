@@ -1,4 +1,6 @@
 """Read-only union of exact WhatsApp group routes. Never grants send authority."""
+import re
+
 from tenant_ai_group_coordination import group_jid
 
 
@@ -39,7 +41,89 @@ _EVENT_IDENTITIES = ''', base AS (
     )'''
 
 
-def page(cur, tenant, conversation, *, before=None, limit=51, through=None, channel_ids=None, selected_row_id=None, transcript_only=False):
+_PHONE_JID = re.compile(r'([1-9][0-9]{7,14})(?::[0-9]+)?@(?:s[.]whatsapp[.]net|c[.]us)', re.I)
+_LID = re.compile(r'[0-9]{5,22}@lid', re.I)
+
+
+def _address(value):
+    if not isinstance(value, str):
+        return ''
+    phone = _PHONE_JID.fullmatch(value)
+    if phone:
+        return '+' + phone[1]
+    return value.lower() if _LID.fullmatch(value) else ''
+
+
+def _participant_evidence(raw):
+    primary = _address(raw.get('participantJid'))
+    legacy = _address(raw.get('participantAlt') or raw.get('senderJid')) if not raw.get('participantJid') else ''
+    addresses = {primary, legacy, _address(raw.get('participantAlt'))} - {''}
+    conflict = raw.get('participantIdentityConflict') is True or raw.get('conversationIdentityConflict') is True
+    pair = raw.get('participantIdentity')
+    if isinstance(pair, dict):
+        lid, phone = _address(pair.get('lid')), _address(pair.get('jid'))
+        if lid.endswith('@lid') and phone.startswith('+'):
+            if primary in {lid, phone}:
+                addresses.update((lid, phone))
+            elif primary:
+                conflict = True
+    return addresses, conflict
+
+
+def participant_phone(raw, *, channel, conversation, event_identity=None, copies=()):
+    """Project one incoming author's phone from saved, visible event evidence."""
+    if (not isinstance(raw, dict) or (raw.get('fromMe') is not None and raw.get('fromMe') is not False)
+            or (channel and raw.get('channelId') not in (None, '', channel))
+            or (conversation and raw.get('conversationId') not in (None, '', conversation))):
+        return ''
+    addresses, conflict = _participant_evidence(raw)
+    if not addresses or conflict:
+        return ''
+
+    evidence = [(copy['event_identity'], *_participant_evidence(copy)) for copy in copies]
+    confirmed = set(addresses)
+    for event, copy_addresses, _ in evidence:
+        if event == event_identity and not addresses.isdisjoint(copy_addresses):
+            confirmed.update(copy_addresses)
+
+    # A contradiction can split the deduplication partitions. Use related
+    # evidence from those rows only to veto a number.
+    consistent = set(confirmed)
+    for _, copy_addresses, conflict in evidence:
+        if not confirmed.isdisjoint(copy_addresses):
+            if conflict:
+                return ''
+            consistent.update(copy_addresses)
+    phones = {address for address in consistent if address.startswith('+')}
+    lids = consistent - phones
+    if len(phones) == 1 and len(lids) <= 1:
+        return next(iter(phones & confirmed), '')
+    return ''
+
+
+# Read identity evidence for the current page from the already authorized routes.
+_PAGE_PARTICIPANT_EVIDENCE = ''', page_events AS (
+      SELECT DISTINCT provider_event,message_type FROM page_rows
+      WHERE direction='incoming' AND provider_event IS NOT NULL
+    ), evidence AS (
+      SELECT s.provider_event,s.message_type,jsonb_agg(jsonb_build_object(
+        'event_identity',s.event_identity,'participantJid',s.raw->'participantJid',
+        'participantAlt',s.raw->'participantAlt','participantIdentity',s.raw->'participantIdentity',
+        'participantIdentityConflict',s.raw->'participantIdentityConflict',
+        'conversationIdentityConflict',s.raw->'conversationIdentityConflict')) AS participant_copies
+      FROM scoped s JOIN page_events e USING (provider_event,message_type)
+      WHERE s.direction='incoming' AND jsonb_typeof(s.raw->'externalMessageId')='string'
+        AND (s.raw->>'fromMe' IS NULL OR s.raw->'fromMe'='false'::jsonb)
+      GROUP BY s.provider_event,s.message_type
+    )
+    SELECT p.*,e.participant_copies FROM page_rows p LEFT JOIN evidence e
+      ON (e.provider_event,e.message_type)=(p.provider_event,p.message_type)
+        AND jsonb_typeof(p.raw->'externalMessageId')='string'
+    ORDER BY p.sort_at DESC,p.id DESC'''
+
+
+def page(cur, tenant, conversation, *, before=None, limit=51, through=None, channel_ids=None, selected_row_id=None,
+         transcript_only=False, include_participant_phones=False):
     if not group_jid(conversation):
         return []
     # Only signed, route-consistent provider IDs AND exact participant identities
@@ -85,16 +169,25 @@ def page(cur, tenant, conversation, *, before=None, limit=51, through=None, chan
           OVER(PARTITION BY event_identity ORDER BY created_at,id
             ROWS BETWEEN UNBOUNDED PRECEDING AND UNBOUNDED FOLLOWING) AS sources
       FROM scoped
-    ), canonical AS (SELECT * FROM ranked WHERE copy_rank=1)
+    ), canonical AS (SELECT * FROM ranked WHERE copy_rank=1), page_rows AS (
     SELECT * FROM canonical WHERE '''+selected_clause+'''(%s::uuid IS NULL OR (sort_at,id)<(
       SELECT x.sort_at,x.id FROM canonical x JOIN scoped anchor ON anchor.event_identity=x.event_identity
       WHERE anchor.id=%s::uuid))
-    ORDER BY sort_at DESC,id DESC LIMIT %s''',
+    ORDER BY sort_at DESC,id DESC LIMIT %s)'''+(_PAGE_PARTICIPANT_EVIDENCE if include_participant_phones else
+        ' SELECT * FROM page_rows ORDER BY sort_at DESC,id DESC'),
     (*((tenant,) if has_native_history else ()),tenant,conversation,channel_ids,channel_ids,through,through,
      transcript_only,*((selected_row_id,) if selected_row_id else ()),before,before,min(max(int(limit),1),81)))
     fields={'id','external_id','direction','channel','author_name','body','message_type','media_url',
             'happened_at','created_at','raw','source_channel_id','source_channel_name','source_lead_id','sources'}
-    return [{key:value for key,value in dict(row).items() if key in fields} for row in cur.fetchall()]
+    messages = []
+    for row in cur.fetchall():
+        message = {key:value for key,value in dict(row).items() if key in fields}
+        if include_participant_phones and row['direction'] == 'incoming':
+            message['_participant_phone'] = participant_phone(
+                row['raw'], channel=row['source_channel_id'], conversation=conversation,
+                event_identity=row['event_identity'], copies=row['participant_copies'] or ())
+        messages.append(message)
+    return messages
 
 
 def unread_counts(cur, tenant, actor, rows):
