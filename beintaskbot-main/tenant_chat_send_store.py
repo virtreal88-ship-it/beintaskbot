@@ -25,7 +25,12 @@ def _guard_support_reply(cur, session, command, connection):
         access(cur, session, 'dialogs', 'update')
 
 
-def authority(cur, session, lead_id, *, lifecycle_receipt=None, lifecycle_status=None):
+def separate_case_delivery(binding):
+    # Authorize these deliveries against the case's own conversation boundary.
+    return bool(binding and binding.get('case_chat'))
+
+
+def authority(cur, session, lead_id, *, lifecycle_receipt=None, lifecycle_status=None, case_binding=None):
     tenant, actor = str(uuid.UUID(str(session['tenant_id']))), int(session['telegram_id'])
     from tenant_dialog_rollout import guard
     guard(cur, tenant)
@@ -55,6 +60,13 @@ def authority(cur, session, lead_id, *, lifecycle_receipt=None, lifecycle_status
         raise
     if connect:
         require_source(cur,tenant,policy,'connect',connect['channel_id'],'update')
+        if case_binding and (connect['channel_id'],connect['conversation_id'])!=(
+                case_binding['channel_id'],case_binding['conversation_id']):
+            raise TenantLinearError('Получатель обращения изменился.',409)
+        if separate_case_delivery(case_binding):
+            if GROUP.fullmatch(connect['conversation_id']) and connect.get('native'):
+                connect={**connect,'verify_group_membership':True}
+            return profile, ['connect', connect['channel_id'], connect['conversation_id']], {'provider':'connect','route':connect}
         from tenant_dialog_lifecycle import require_access, enabled as lifecycle_enabled
         if lifecycle_status is not None and lifecycle_enabled(cur, tenant):
             # Read-only delivery status/reconciliation of this actor's durable
@@ -90,6 +102,8 @@ def authority(cur, session, lead_id, *, lifecycle_receipt=None, lifecycle_status
                 if group:
                     connect={**connect,**group,'verify_group_membership':True}
         return profile, ['connect', connect['channel_id'], connect['conversation_id']], {'provider': 'connect', 'route': connect}
+    if case_binding:
+        raise TenantLinearError('Источник обращения недоступен.',409)
     cur.execute('SELECT 1 FROM saas_connect_conversations WHERE tenant_id=%s::uuid AND lead_id=%s',(tenant,lead_id))
     if cur.fetchone():
         raise TenantLinearError('Исходный Connect-канал недоступен; отправка через другой канал запрещена.',409)
@@ -146,7 +160,7 @@ def reserve(session, command, *, validate_route=None):
         with conn.cursor() as cur:
             from tenant_consultation_chat_media import authorize as case_authorize, reserve as case_reserve
             case_binding=case_authorize(cur,session,command)
-            profile, connection, integration = authority(cur, session, command['lead_id'])
+            profile, connection, integration = authority(cur, session, command['lead_id'],case_binding=case_binding)
             _guard_support_reply(cur, session, command, connection)
             quote=quote_target(cur,profile['tenant_id'],command,connection)
             key = (profile['tenant_id'], int(profile['telegram_id']), command['request_id'])
@@ -208,8 +222,9 @@ def mark_sending(item, route):
         if is_group:conn.commit()
         with conn.cursor() as cur:
             from tenant_consultation_chat_media import authorize as case_authorize, guard as case_guard, state as case_state
-            case_authorize(cur,{'tenant_id':item['key'][0],'telegram_id':item['key'][1]},item['command'])
-            profile, connection, integration = authority(cur, {'tenant_id': item['key'][0], 'telegram_id': item['key'][1]}, item['command']['lead_id'])
+            session={'tenant_id':item['key'][0],'telegram_id':item['key'][1]}
+            case_binding=case_authorize(cur,session,item['command'])
+            profile, connection, integration = authority(cur,session,item['command']['lead_id'],case_binding=case_binding)
             _guard_support_reply(cur, profile, item['command'], connection)
             from tenant_dialog_rollout import guard
             rollout = guard(cur, profile['tenant_id'])
@@ -241,7 +256,7 @@ def mark_sending(item, route):
                     route['group_account_jid'] = account
                 from tenant_dialog_lifecycle import ai_blocked, enabled as lifecycle_enabled
                 managed=lifecycle_enabled(cur, profile['tenant_id']) and ai_blocked(cur,profile['tenant_id'],'connect',credentials['channel_id'],credentials['conversation_id'])
-                if is_group and not managed:
+                if is_group and not managed and not separate_case_delivery(case_binding):
                     stop_group(cur,profile['tenant_id'],credentials['conversation_id'],reason='verified_employee_reply',actor=profile['telegram_id'])
             else:
                 tokens = _kommo_send_tokens(integration, profile['tenant_id'])
@@ -251,7 +266,7 @@ def mark_sending(item, route):
                 route={**route,'quote_protocol':True,'quote_message_id':item['command']['quote_message_id'],'quote_channel_id':connection[1],
                     'quote_conversation_id':connection[2],'quoted_external_message_id':item['quote']}
             from tenant_dialog_lifecycle import enabled as lifecycle_enabled, _row as lifecycle_row
-            if connection[0]=='connect' and lifecycle_enabled(cur, profile['tenant_id']):
+            if connection[0]=='connect' and not separate_case_delivery(case_binding) and lifecycle_enabled(cur, profile['tenant_id']):
                 episode=lifecycle_row(cur,profile['tenant_id'],connection[1],connection[2])
                 episode_id = str(episode['id'])
                 if ('group_voice_episode' in (prepared.get('route') or {})
@@ -445,7 +460,8 @@ def dispatch_guarded(item, expected_credentials, callback, *args, group_voice=Fa
     with _connect() as conn:
         with conn.cursor() as cur:
             from tenant_consultation_chat_media import authorize as case_authorize, guard as case_guard
-            case_authorize(cur,{'tenant_id':item['key'][0],'telegram_id':item['key'][1]},item.get('command',{}))
+            session={'tenant_id':item['key'][0],'telegram_id':item['key'][1]}
+            case_binding=case_authorize(cur,session,item.get('command',{}))
             if item.get('command',{}).get('consultation_id'):
                 cur.execute('SELECT route FROM saas_chat_send_receipts WHERE tenant_id=%s::uuid AND actor_id=%s AND request_id=%s::uuid',item['key'])
                 case_guard(cur,item,(cur.fetchone() or {}).get('route') or {})
@@ -453,13 +469,12 @@ def dispatch_guarded(item, expected_credentials, callback, *args, group_voice=Fa
             rollout=guard(cur,item['key'][0])
             # Preserve the original unscoped legacy final-dispatch behavior,
             # but never outside the shared activation barrier.
-            if not group_voice and not item.get('command',{}).get('support_ticket_id') and not rollout.enforced and not scoped_access_enabled() and item.get('connection',[None])[0]=='connect':
+            if not case_binding and not group_voice and not item.get('command',{}).get('support_ticket_id') and not rollout.enforced and not scoped_access_enabled() and item.get('connection',[None])[0]=='connect':
                 from tenant_whatsapp_native_transport import guard_dispatch
                 guard_dispatch(cur,item['key'][0],expected_credentials)
                 dispatch_credentials={**expected_credentials,'_native_cursor':cur,'native_actor_id':item['key'][1]} if expected_credentials.get('native') else expected_credentials
                 return callback(dispatch_credentials,*args,**kwargs)
-            profile,connection,integration=authority(cur,
-              {'tenant_id':item['key'][0],'telegram_id':item['key'][1]},item['command']['lead_id'])
+            profile,connection,integration=authority(cur,session,item['command']['lead_id'],case_binding=case_binding)
             _guard_support_reply(cur, profile, item['command'], connection)
             from tenant_dialog_rollout import guard
             rollout = guard(cur, profile['tenant_id'])
@@ -478,7 +493,7 @@ def dispatch_guarded(item, expected_credentials, callback, *args, group_voice=Fa
                 if ((saved.get('route') or {}).get('group_participant_id') != current.get('group_participant_id')
                         or current.get('group_participant_id') != expected_credentials.get('group_participant_id')):
                     raise TenantLinearError('Участие в группе изменилось. Подготовьте новую отправку.',409)
-            if connection[0]=='connect' and lifecycle_enabled(cur, profile['tenant_id']):
+            if connection[0]=='connect' and not separate_case_delivery(case_binding) and lifecycle_enabled(cur, profile['tenant_id']):
                 from tenant_dialog_lifecycle import _row as lifecycle_row
                 current_episode=lifecycle_row(cur,profile['tenant_id'],connection[1],connection[2])
                 cur.execute('SELECT route FROM saas_chat_send_receipts WHERE tenant_id=%s::uuid AND actor_id=%s AND request_id=%s::uuid',item['key'])
@@ -487,7 +502,7 @@ def dispatch_guarded(item, expected_credentials, callback, *args, group_voice=Fa
                     raise TenantLinearError('Обращение изменилось. Подготовьте новую отправку.',409)
             dispatch_credentials={**expected_credentials,'_native_cursor':cur,'native_actor_id':item['key'][1]} if expected_credentials.get('native') else expected_credentials
             result=callback(dispatch_credentials,*args,**kwargs)
-            if connection[0]=='connect':
+            if connection[0]=='connect' and not separate_case_delivery(case_binding):
                 from tenant_dialog_lifecycle import record_dispatch
                 record_dispatch(cur,profile['tenant_id'],connection[1],connection[2],item['command']['request_id'],result)
                 if (current.get('group_participant_id') and isinstance(result,dict)

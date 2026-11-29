@@ -599,75 +599,98 @@ def test_support_card_messages_are_explicit_and_separate_by_case(case_ready):
     from tenant_support_case_developer import chat_action, read, send
     local,data,sender=case_ready
     first=data['case_id']
+    local.execute("INSERT INTO saas_tenant_integrations(tenant_id,provider,status) VALUES(%s,'connect','connected')",(A,))
     local.execute("INSERT INTO saas_connect_conversations(tenant_id,connect_channel_id,conversation_id,lead_id) VALUES(%s,%s,'other-client',81)",(A,CA))
     local.commit()
     second=inbox_store.create(PROFILE,{'request_id':str(uuid.uuid4()),'lead_id':81,
                                       'description':'Another client'})['ticket']['id']
     target={'channel_id':CA,'conversation_id':TARGET}
-    start={'action':'start',**target}
     one={'request_id':str(uuid.uuid4()),**target,'text':'First case message'}
     assert read(PROFILE,first)['deliveries']==[]
     assert read(PROFILE,first)['active_chat'] is None
-    with pytest.raises(TenantLinearError):
+    with pytest.raises(TenantLinearError,match='support_developer_chat_closed'):
         send(PROFILE,first,{**one,'chat_id':str(uuid.uuid4())})
-    chat=chat_action(PROFILE,first,start)['active_chat']
-    assert chat_action(PROFILE,first,start)['active_chat']==chat
-    other=chat_action(PROFILE,second,start)['active_chat']
-    assert other['id']!=chat['id']
     assert not sender.called
-    one['chat_id']=chat['id']
-    second_payload={**one,'request_id':str(uuid.uuid4()),'chat_id':other['id'],'text':'Second case message'}
+    assert send(PROFILE,first,one)['state']=='sent'
+    assert send(PROFILE,first,one)['state']=='sent'
+    chat=read(PROFILE,first)['active_chat']
+    assert chat['id']==one['request_id'] and chat['opened_at']
+    with pytest.raises(TenantLinearError):
+        send(PROFILE,second,one)
     with pytest.raises(TenantLinearError,match='support_developer_chat_open'):
         inbox_store.update(PROFILE,first,{'status':'resolved'})
     inbox_store.update(PROFILE,first,{'priority':'high'})
-    assert send(PROFILE,first,one)['state']=='sent'
-    assert send(PROFILE,first,one)['state']=='sent'
-    with pytest.raises(TenantLinearError):
-        send(PROFILE,second,one)
-    assert send(PROFILE,second,second_payload)['state']=='sent'
-    assert [call.args[1] for call in sender.call_args_list]==[one['text'],second_payload['text']]
-    local.execute("UPDATE saas_consultation_group_deliveries SET provider_message_id='case-first-quote' WHERE request_id=%s::uuid",
-                  (one['request_id'],))
-    local.execute("""INSERT INTO saas_crm_messages(id,tenant_id,kommo_lead_id,external_id,direction,channel,body,message_type,raw)
-      VALUES(%s::uuid,%s::uuid,99,'connect:test-developer-reply','incoming',%s,'Verified quote','text',%s::jsonb)""",
-      (uuid.uuid4(),A,'connect:'+CA,json.dumps({'quotedExternalMessageId':'case-first-quote'})))
-    local.commit()
+
+    def incoming(mid,text,quote):
+        local.execute("""INSERT INTO saas_crm_messages(id,tenant_id,kommo_lead_id,external_id,direction,channel,body,message_type,raw)
+          VALUES(%s::uuid,%s::uuid,99,%s,'incoming',%s,%s,'text',%s::jsonb)""",
+          (uuid.uuid4(),A,'connect:'+mid,'connect:'+CA,text,json.dumps({'quotedExternalMessageId':quote})))
+        with local.cursor() as cur:
+            value=flow.record_reply(cur,A,CA,TARGET,mid,text,quoted=quote,author='Developer')
+        local.commit()
+        return value
+
+    assert incoming('case-reply','Verified quote','PROVIDER_123')
     with local.cursor() as cur:
-        reply=flow.record_reply(cur,A,CA,TARGET,'test-developer-reply','Verified quote',quoted='case-first-quote',author='Developer')
-        assert reply
-        assert flow.record_reply(cur,A,CA,TARGET,'test-developer-reply','Verified quote',quoted='case-first-quote') is None
+        assert flow.record_reply(cur,A,CA,TARGET,'case-reply','Verified quote',quoted='PROVIDER_123') is None
         assert flow.record_reply(cur,A,CA,TARGET,'unrelated','Unrelated text') is None
     local.commit()
-    assert {row['body'] for row in read(PROFILE,first)['deliveries']}=={one['text'],'Verified quote'}
-    assert [row['body'] for row in read(PROFILE,second)['deliveries']]==[second_payload['text']]
-    with pytest.raises(TenantLinearError):
-        read({'tenant_id':B,'telegram_id':22},first)
-    assert chat_action(PROFILE,first,{'action':'end','chat_id':other['id']})['active_chat']['id']==chat['id']
     assert chat_action(PROFILE,first,{'action':'end','chat_id':chat['id']})['active_chat'] is None
     with pytest.raises(TenantLinearError,match='support_developer_chat_closed'):
-        send(PROFILE,first,{**one,'request_id':str(uuid.uuid4())})
-    new_chat=chat_action(PROFILE,first,start)['active_chat']
-    assert new_chat['id']!=chat['id']
-    local.execute("""INSERT INTO saas_crm_messages(id,tenant_id,kommo_lead_id,external_id,direction,channel,body,message_type,raw)
-      VALUES(%s::uuid,%s::uuid,99,'connect:late-developer-reply','incoming',%s,'Late verified quote','text',%s::jsonb)""",
-      (uuid.uuid4(),A,'connect:'+CA,json.dumps({'quotedExternalMessageId':'case-first-quote'})))
-    local.commit()
-    with local.cursor() as cur:
-        assert flow.record_reply(cur,A,CA,TARGET,'late-developer-reply','Late verified quote',quoted='case-first-quote',author='Developer')
-    local.commit()
+        send(PROFILE,first,{**one,'chat_id':chat['id'],'request_id':str(uuid.uuid4())})
+    two={**one,'request_id':str(uuid.uuid4()),'text':'Second case message'}
+    sender.return_value={'message_id':'connect-second','external_message_id':'SECOND_PROVIDER'}
+    assert send(PROFILE,second,two)['state']=='sent'
+    assert incoming('late-reply','Late verified quote','PROVIDER_123') is None
+    assert incoming('second-reply','Reply for second case','SECOND_PROVIDER')
+    assert [row['body'] for row in read(PROFILE,first)['deliveries']]==[one['text'],'Verified quote']
+    assert [row['body'] for row in read(PROFILE,second)['deliveries']]==[two['text'],'Reply for second case']
+    reopened={**one,'request_id':str(uuid.uuid4()),'text':'First case, new session'}
+    sender.return_value={'message_id':'connect-third','external_message_id':'THIRD_PROVIDER'}
+    assert send(PROFILE,first,reopened)['state']=='sent'
+    assert incoming('another-late','Another late quote','PROVIDER_123') is None
     history=read(PROFILE,first)
-    assert history['active_chat']['id']==new_chat['id']
-    assert {row['body'] for row in history['deliveries']}=={one['text'],'Verified quote','Late verified quote'}
-    assert {row['chat_id'] for row in history['deliveries']}=={chat['id']}
-    assert {row['chat_id'] for row in read(PROFILE,second)['deliveries']}=={other['id']}
+    assert history['active_chat']['id']==reopened['request_id']
+    assert [(row['id'],bool(row['closed_at'])) for row in history['sessions']]==[(reopened['request_id'],False),(chat['id'],True)]
+    assert [row['body'] for row in history['deliveries']]==[one['text'],'Verified quote',reopened['text']]
     last=history['deliveries'][-1]
     earlier=read(PROFILE,first,last['created_at'].isoformat()+'|'+last['message_id'])
     assert len(earlier['deliveries'])==2 and last['message_id'] not in {row['message_id'] for row in earlier['deliveries']}
-    chat_action(PROFILE,first,{'action':'end','chat_id':new_chat['id']})
+    with pytest.raises(TenantLinearError):
+        read({'tenant_id':B,'telegram_id':22},first)
+    chat_action(PROFILE,first,{'action':'end','chat_id':reopened['request_id']})
     assert inbox_store.update(PROFILE,first,{'status':'resolved'})['ticket']['status']=='resolved'
-    assert read(PROFILE,second)['active_chat']['id']==other['id']
+    assert read(PROFILE,second)['active_chat']['id']==two['request_id']
+    assert sender.call_count==3
     assert not local.execute('SELECT 1 FROM saas_public_case_shares')
-    assert local.execute('SELECT draft_state FROM saas_dialog_consultation_replies')[0]['draft_state']=='not_requested'
+    assert {r['draft_state'] for r in local.execute('SELECT draft_state FROM saas_dialog_consultation_replies')}=={'not_requested'}
+
+
+def test_first_developer_message_waits_for_exact_signed_receipt(case_ready):
+    from tenant_support_case_developer import read, send
+    local,data,sender=case_ready
+    local.execute("INSERT INTO saas_tenant_integrations(tenant_id,provider,status) VALUES(%s,'connect','connected')",(A,))
+    local.commit()
+    case=data['case_id']
+    payload={'request_id':str(uuid.uuid4()),'channel_id':CA,'conversation_id':TARGET,'text':'Pending case conversation'}
+    sender.return_value={'state':'pending','message_id':'queued-developer'}
+    assert send(PROFILE,case,payload)['state']=='pending'
+    assert send(PROFILE,case,payload)['state']=='pending'
+    assert sender.call_count==1
+    waiting=read(PROFILE,case)
+    assert waiting['active_chat'] is None and waiting['starting_chat'] and waiting['deliveries']==[]
+    with pytest.raises(TenantLinearError):
+        send(PROFILE,case,{**payload,'request_id':str(uuid.uuid4())})
+    receipt={'_crm_signed_outbound_receipt':True,'id':'queued-developer','externalMessageId':'PROVIDER_QUEUED',
+             'originClientMessageId':payload['request_id']}
+    with local.cursor() as cur:
+        assert not flow.observe_outbound_receipt(cur,A,CB,TARGET,receipt)
+        assert flow.observe_outbound_receipt(cur,A,CA,TARGET,receipt)
+        assert flow.observe_outbound_receipt(cur,A,CA,TARGET,receipt)
+    local.commit()
+    result=read(PROFILE,case)
+    assert not result['starting_chat'] and result['active_chat']['id']==payload['request_id']
+    assert len(result['sessions'])==1 and result['deliveries'][0]['state']=='sent'
 
 
 def test_support_card_public_link_expires_and_does_not_send(case_ready,monkeypatch):

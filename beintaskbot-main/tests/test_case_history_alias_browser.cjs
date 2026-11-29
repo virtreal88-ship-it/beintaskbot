@@ -30,8 +30,9 @@ function installAliasFixture(mode){
   const context=await browser.newContext({viewport:{width:390,height:900}}),page=await context.newPage(),errors=[];
   await context.addInitScript(installNotificationCaseFixture);await context.addInitScript(installAliasFixture,mode);page.on('pageerror',error=>errors.push(error.message));
   await page.route('**/*',route=>new URL(route.request().url()).origin===origin?route.continue():route.abort());
-  await page.goto(origin+'/app?view=support&lang=ru');await page.locator('[data-support-id]').first().click();
-  await page.locator('#supportTab-history').click();
+  const query=new URLSearchParams({view:'support',lang:'ru',support_ticket_id:'a0000000-0000-4000-8000-00000000b301',support_ticket_tab:'activity'});
+  await page.goto(origin+'/app?'+query);
+  await page.locator('#supportTab-history[aria-selected=true]').waitFor();
   if(mode==='unknown')await page.locator('#supportDialogueNotice').filter({hasText:'Не удалось подтвердить время принятия.'}).waitFor();
   else await page.locator('#supportHistory [data-message-id=case-message]').waitFor();
   return {context,page,errors};
@@ -51,7 +52,7 @@ function installAliasFixture(mode){
    if(mode==='rejected'){await page.locator('#supportDialogueNotice').filter({hasText:'Case history access revoked'}).waitFor();assert.equal(await page.locator('#supportHistory [data-message-id]').count(),50,'denied pagination does not append or erase the accepted page');}
    else{await page.locator('#supportHistory [data-message-id=older-case-message]').waitFor();assert.equal(await page.locator('#supportHistory [data-message-id]').count(),70,'entire accepted cycle exceeding 50 is retained without truncation');assert.equal(await page.locator('#supportEarlier').isVisible(),false);}
    if(mode==='accepted'){
-     await page.locator('#supportTab-activity').click();
+     await page.locator('#supportTab-developer').click();
      await page.locator('#supportTab-history').click();
      assert.equal(await page.locator('#supportHistory [data-message-id]').count(),70);
    }

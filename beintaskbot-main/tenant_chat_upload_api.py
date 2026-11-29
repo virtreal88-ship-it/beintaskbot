@@ -49,7 +49,7 @@ def handler(member_from_request, origin, provider, wait_slot, logger, *, runner=
                     mime = part.headers.get('Content-Type','').split(';')[0]
                     limit = MAX_BYTES
                     if mime == 'video/mp4' and video_limit is not None:
-                        limit = await video_limit(session, data.get('lead_id'))
+                        limit = await video_limit(session, data)
                         if limit > MAX_BYTES:
                             if LARGE_VIDEO_SLOTS.locked():
                                 raise TenantLinearError('Başqa video göndərilir. Bir az sonra yoxlayın.', 429)
