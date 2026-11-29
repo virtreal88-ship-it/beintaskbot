@@ -328,8 +328,8 @@ function installCardFixture(){
    const activeCompany=company.locator('[aria-pressed=true].operator-company-set-name');
    const secondCompany=company.getByRole('button',{name:'Second company',exact:true});
    await secondCompany.click();
-   await page.waitForFunction(()=>notificationCaseFixture.companyWrites.length===1);
-   assert.equal(await activeCompany.textContent(),'Second company');
+   await activeCompany.filter({hasText:/^Second company$/}).waitFor();
+   assert.equal(await page.evaluate(()=>notificationCaseFixture.companyWrites.length),1);
    assert.equal(await page.evaluate(()=>notificationCaseFixture.companyWrites[0].company_set),true);
    await tasks.click();
    await page.waitForFunction(()=>notificationCaseFixture.companyReads.some(row=>row.body.action==='company_tasks'&&row.body.expected_company_id==='second-company'));
