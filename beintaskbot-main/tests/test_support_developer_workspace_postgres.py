@@ -97,6 +97,17 @@ async def test_two_sources_first_receipt_and_attachment_without_accepting_dialog
             competing.result(timeout=6)
     chat=read(PROFILE,ticket)['active_chat']
     assert chat['channel_id']==alternate and chat['lead_id']=='111' and sender.call_count==1
+    from tenant_support_dialog_progress import read_progress
+    import tenant_support_inbox_store as support_store
+    monkeypatch.setattr(support_store,'_connect',connection)
+    with connection() as conn:
+        source=conn.execute("""SELECT t.channel_id::text,t.conversation_id,c.lead_id
+          FROM saas_support_tickets t JOIN saas_connect_conversations c ON c.tenant_id=t.tenant_id
+            AND c.connect_channel_id=t.channel_id AND c.conversation_id=t.conversation_id
+          WHERE t.id=%s""",(ticket,)).fetchone()
+    scoped_progress=read_progress(PROFILE,ticket,source['channel_id'],source['conversation_id'],source['lead_id'])
+    assert 'developer_sent' in {event['kind'] for event in scoped_progress['events']}
+    assert 'Test first message' not in repr(scoped_progress)
     selected=[]
     def attachment(credentials,*args):
         selected.append((credentials['channel_id'],credentials['conversation_id']))

@@ -63,7 +63,7 @@
   function clear(){
     const old=state;state=null;
     if(!old)return;
-    cancelCaseRead(old.cases);
+    closeCaseProgress(old);cancelCaseRead(old.cases);
     paintHeader(old);old.tabs.remove();clearPublicLink(old);clearProfile(old);old.read?.abort();old.cancelSearch?.();old.onCrmClear?.();old.section.remove();old.onClear?.();
   }
   async function request(path,member,fields,post=false,signal){
@@ -128,6 +128,52 @@
     en:{heading:'Active cases',empty:'No active cases.',error:'Could not load cases.',denied:'You do not have access to cases in this dialogue.'}
   };
   const caseText=key=>(caseLabels[window.tenantI18n?.language]||caseLabels.az)[key];
+  const progressLabels={
+    ru:{heading:'Что сделано',now:'Сейчас',empty:'Подтверждённых действий пока нет.',created:'Обращение создано',taken:'Взял(а) в работу',in_progress:'Переведено в работу',new:'Ожидает сотрудника',waiting:'Ожидает сотрудника',working:'В работе',resolved:'Решено',developer_sent:'Отправлено разработчику',waiting_developer:'Ждём ответа разработчика',developer_replied:'Разработчик ответил'},
+    az:{heading:'Nə edilib',now:'İndi',empty:'Hələ təsdiqlənmiş addım yoxdur.',created:'Müraciət yaradıldı',taken:'İcraya götürdü',in_progress:'İcraya keçirildi',new:'Əməkdaş gözlənilir',waiting:'Əməkdaş gözlənilir',working:'İcradadır',resolved:'Həll edilib',developer_sent:'Proqramçıya göndərildi',waiting_developer:'Proqramçının cavabı gözlənilir',developer_replied:'Proqramçı cavab verdi'},
+    en:{heading:'What’s been done',now:'Now',empty:'No confirmed activity yet.',created:'Case created',taken:'Took the case',in_progress:'Moved to in progress',new:'Waiting for an operator',waiting:'Waiting for an operator',working:'In progress',resolved:'Resolved',developer_sent:'Sent to developer',waiting_developer:'Waiting for the developer',developer_replied:'Developer replied'}
+  };
+  function closeCaseProgress(s){
+    const item=s?.cases;
+    if(!item?.progress)return;
+    const {read,button,region}=item.progress;item.progress=null;
+    read.abort();button.setAttribute('aria-expanded','false');region.remove();
+  }
+  async function openCaseProgress(s,button,row,id){
+    const item=s.cases,wasOpen=item.progress?.button===button;
+    closeCaseProgress(s);
+    if(wasOpen||!current(s)||!panelOpen(s)||s.activeTab!=='main')return;
+    const copy=progressLabels[window.tenantI18n?.language]||progressLabels.az;
+    const region=node('section'),heading=node('strong',copy.heading),body=node('div',t('loading'));
+    region.dataset.caseProgress='';region.setAttribute('aria-label',copy.heading);body.setAttribute('role','status');
+    region.append(heading,body);row.append(region);
+    button.setAttribute('aria-expanded','true');const read=new AbortController();
+    const active=()=>current(s)&&panelOpen(s)&&s.activeTab==='main'&&item.progress?.read===read&&region.isConnected;
+    item.progress={read,button,region};
+    const {channel_id,conversation_id,lead_id}=s.route;
+    const base=(window.TENANT_AI_AGENTS_CONFIG?.endpoint||'/api/platform/ai/')+'support-tickets/';
+    try{
+      const {result}=await request(base+encodeURIComponent(id),s.member,{dialog_progress:1,channel_id,conversation_id,lead_id},false,read.signal);
+      if(!active())return;
+      if(!Array.isArray(result?.events))throw Error();
+      const list=node('ol');
+      for(const event of result.events){
+        if(!Object.hasOwn(copy,event.kind)||!event.at)continue;
+        const date=new Date(event.at);
+        if(!Number.isFinite(date.getTime()))continue;
+        const lang={ru:'ru-RU',az:'az-AZ',en:'en-GB'}[window.tenantI18n?.language]||'az-AZ';
+        const time=node('time',new Intl.DateTimeFormat(lang,{hour:'2-digit',minute:'2-digit'}).format(date));
+        time.dateTime=event.at;time.title=window.tenantI18n.date?.(event.at)||date.toLocaleString(lang);
+        const entry=node('li');
+        entry.append(time,document.createTextNode(' · '+[event.actor,copy[event.kind]].filter(Boolean).join(' · ')));list.append(entry);
+      }
+      const status=result.status==='in_progress'?'working':result.status;
+      body.replaceChildren(list.childElementCount?list:node('p',copy.empty));
+      if(Object.hasOwn(copy,status))body.append(node('strong',copy.now+': '+copy[status]));
+    }catch(error){
+      if(active())body.textContent=caseText([401,403,404].includes(error.status)?'denied':'error');
+    }
+  }
   function attachTabs(s){
     const header=s.section.closest('dialog')?.querySelector('.operator-client-panel-header');
     const host=header||(s.embedded?s.section:null);
@@ -185,7 +231,7 @@
       item.panel.hidden=!selected;
       if(!selected&&item.read){item.read.abort();item.read=null;}
     }
-    if(id!=='main')cancelCaseRead(s.cases);
+    if(id!=='main'){closeCaseProgress(s);cancelCaseRead(s.cases);}
     if(changed&&id==='crm')s.onCrmOpen?.(s.panels.find(item=>item.id==='crm')?.body);
     else if(changed&&id==='main')void refreshCases(s);
     else if(changed)void loadTab(s,s.panels.find(item=>item.id===id));
@@ -208,7 +254,7 @@
   async function refreshCases(s=state,force=false){
     const item=s?.cases;
     if(!item)return;
-    if(force){item.loaded=false;cancelCaseRead(item);}
+    if(force){closeCaseProgress(s);item.loaded=false;cancelCaseRead(item);}
     if(item.loaded||item.read||s.activeTab!=='main'||!current(s)||!panelOpen(s))return;
     const body=item.body;
     const read=new AbortController();item.read=read;
@@ -222,13 +268,14 @@
       if(!Array.isArray(result?.tickets))throw Error();
       item.loaded=true;
       item.refreshLocale=()=>{
+        closeCaseProgress(s);
         const list=node('ul');list.className='operator-company-section-list';
         for(const ticket of result.tickets){
           if(!/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(ticket.id))continue;
           const row=node('li'),info=node('div'),ref='#'+ticket.id.slice(0,8).toUpperCase();
           const title=ticket.description?.trim();
-          const link=node('a',title||ref);
-          link.href='/app?'+new URLSearchParams({view:'support',support_ticket_id:ticket.id});
+          const link=button(title||ref,()=>void openCaseProgress(s,link,row,ticket.id));
+          link.className='operator-case-progress-toggle';link.setAttribute('aria-expanded','false');
           const meta=[title?ref:'',ticket.responsible_name].filter(Boolean).join(' · ');
           info.append(link);if(meta)info.append(node('small',meta));
           const status=node('span',window.tenantI18n.t(ticket.status));
@@ -1293,6 +1340,11 @@
     [data-company-profile] small,[data-company-profile]>p{color:var(--muted);font-size:12px;line-height:1.35}
     [data-company-profile]>p{margin:0}
     [data-company-profile][hidden],[data-company-profile]>p:empty,[data-company-actions]:empty{display:none!important}
+    .operator-case-progress-toggle{width:fit-content;min-width:0;max-width:100%;padding:0;border:0;background:none;color:var(--brand);text-align:start;overflow-wrap:anywhere;white-space:normal}
+    [data-case-progress]{grid-column:1/-1;border-block-start:1px solid var(--line);padding-block-start:6px}
+    [data-case-progress] ol{list-style:none;margin:5px 0;padding:0}
+    [data-case-progress] ol>li{display:block!important;padding:2px 0!important;border:0!important;background:none!important}
+    [data-case-progress] time{color:var(--muted)}
     [data-company-public-link]{display:grid;grid-template-columns:minmax(0,1fr) 36px;align-items:center;gap:4px 8px;border-block-start:1px solid var(--line);padding-block-start:8px}
     [data-company-public-link][hidden],[data-company-public-link] button[hidden],
     [data-company-public-link] p:empty{display:none!important}
@@ -1329,7 +1381,7 @@
     },
     refreshPublicLink(force=false){void refreshCases();if(state?.bindingEnabled){if(state.multi){refresh(state);return;}syncPublicLink(state,force);syncProfile(state);}},
     hidePublicLink(){
-      if(state?.cases){state.cases.loaded=false;cancelCaseRead(state.cases);}
+      if(state?.cases){closeCaseProgress(state);state.cases.loaded=false;cancelCaseRead(state.cases);}
       if(!state?.bindingEnabled)return;
       clearPublicLink(state);
       if(state.multi){
