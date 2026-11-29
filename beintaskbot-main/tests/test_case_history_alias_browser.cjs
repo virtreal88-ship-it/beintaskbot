@@ -41,7 +41,9 @@ function installAliasFixture(mode){
   for(const mode of ['accepted','unknown','rejected']){const {context,page,errors}=await mount(mode);try{
    assert.equal(await page.locator('#supportHistory [data-message-id=case-message]').count(),mode==='unknown'?0:1);
    assert.equal(await page.locator('#supportDialogueHistory,#supportDialogueRefresh').count(),0,'retired full-dialogue history controls are absent');
-   assert.equal(await page.locator('#supportPanel-history textarea').count(),0);
+   assert.equal(await page.locator('#supportPanel-history textarea:not(#supportDescription,#supportNextSteps)').count(),0,'case history has no reply composer');
+   assert.equal(await page.locator('#supportDescription').isEditable(),false);
+   assert.equal(await page.locator('#supportNextSteps').isVisible(),false);
    if(mode==='unknown'){
      assert.equal(await page.locator('#supportEarlier').isVisible(),false);
      assert.equal(await page.evaluate(()=>notificationCaseFixture.casePages.length),1);
