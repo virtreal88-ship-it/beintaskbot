@@ -414,6 +414,29 @@ def _can_view_target(cur,tenant,actor,policy,row):
         return False
 
 
+def _history_access_revision(cur, tenant, policy, ticket):
+    # Newly visible messages do not invalidate an already authorized history page.
+    from tenant_dialog_access import sql_filter
+    from tenant_dialog_lifecycle import visibility_sql
+    source = 'targets.channel_id'
+    source_allowed = sql_filter(policy, "'connect'", source)
+    visible = visibility_sql(cur, policy, "'connect'", source, 'targets.conversation_id',
+                             allow_closed_archive=True)
+    cur.execute(f'''
+      WITH targets AS (
+        SELECT channel_id::text, conversation_id FROM saas_support_developer_chats
+         WHERE tenant_id=%s::uuid AND ticket_id=%s::uuid
+        UNION
+        SELECT d.channel_id::text, d.conversation_id FROM saas_consultation_group_deliveries d
+         JOIN saas_internal_consultations c ON c.tenant_id=d.tenant_id AND c.id=d.consultation_id AND c.case_id=d.case_id
+         WHERE d.tenant_id=%s::uuid AND d.case_id=%s::uuid
+           AND c.evidence->>'case_manual_v1'='true' AND NOT (c.evidence ? 'case_chat_id')
+      )
+      SELECT coalesce(md5(string_agg(channel_id||':'||conversation_id, ',' ORDER BY channel_id,conversation_id)), '0') AS revision
+      FROM targets WHERE NOT (({source_allowed}) AND ({visible}))''', (tenant,ticket,tenant,ticket))
+    return cur.fetchone()['revision']
+
+
 def card_workspace(cur, profile, ticket):
     if not _workspace_ready(cur):
         return None
@@ -434,6 +457,7 @@ def card_workspace(cur, profile, ticket):
         has_history=True
     result={'available':True,'revision':revision,
         'directory_revision':directory_revision(cur,tenant,policy),
+        'history_access_revision':_history_access_revision(cur,tenant,policy,ticket) if has_history else '0',
         'company_revision':revision_for_viewer(cur,tenant,policy)}
     if has_history:
         result.update(_read_history(cur,profile,tenant,actor,policy,scope,ticket,(None,None),30))
@@ -455,6 +479,7 @@ def watch(profile, ticket, chat_id=None):
         return {'revision':revision,'active_id':active_id,'starting_chat':starting,
                 'can_start':_send_policy(cur,profile,tenant,ticket,scope) is not None,
                 'directory_revision':directory_revision(cur,tenant,policy),
+                'history_access_revision':_history_access_revision(cur,tenant,policy,ticket),
                 'company_revision':revision_for_viewer(cur,tenant,policy)}
 
 

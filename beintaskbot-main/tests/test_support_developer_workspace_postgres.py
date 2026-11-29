@@ -134,6 +134,14 @@ async def test_two_sources_first_receipt_and_attachment_without_accepting_dialog
         await media.run(PROFILE,{**command,'request_id':str(uuid.uuid4())},content,logging.getLogger(__name__))
     assert selected==[(alternate,direct)]
 
+
+    closed_history_revision=watch(restricted,ticket)['history_access_revision']
+    local.execute("""UPDATE saas_tenant_workflow_policies SET value=jsonb_set(value,'{33,access_scopes,dialogs,view}',%s::jsonb)
+      WHERE tenant_id=%s AND policy_key='members'""",(json.dumps('self'),A))
+    local.commit()
+    assert watch(restricted,ticket)['history_access_revision']!=closed_history_revision
+    assert not read(restricted,ticket)['deliveries']
+
     # A current native source still works when the legacy Connect integration is off.
     from tenant_whatsapp_native_rollout import migrate as migrate_native
     with local.cursor() as cur:migrate_native(cur)

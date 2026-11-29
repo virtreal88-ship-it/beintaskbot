@@ -844,7 +844,7 @@ const developerPath=(state,suffix='/developer')=>ticketPath(state.ticket,suffix)
     let renderedHistory='',readRevision=0,before='',nextBefore='',targetRevision=0,targetLoading=false;
     let sessions=[],deliveries=[],updatedWhileBrowsing=false;
     let revision=workspace?.revision,companyRevision=workspace?.company_revision,directoryRevision=developerDirectory?.revision;
-    let watchTimer,watchRequest;
+    let historyAccessRevision=workspace?.history_access_revision,historyRefreshRequired=false,watchTimer,watchRequest;
     const draftKey=chatId=>requestKey(chatId)+':draft';
     function forgetAttempt(){
       if(attempt)try{sessionStorage.removeItem(requestKey(attempt.chat_id));}catch{}
@@ -978,21 +978,29 @@ const developerPath=(state,suffix='/developer')=>ticketPath(state.ticket,suffix)
         const query=scopedParams();query.set('watch','1');query.set('revision',revision);
         if(directoryRevision)query.set('directory_revision',directoryRevision);
         if(companyRevision)query.set('company_revision',companyRevision);
+        if(historyAccessRevision)query.set('history_access_revision',historyAccessRevision);
         if(chat?.id)query.set('chat_id',chat.id);
         const data=await apiAt(endpoint,developerPath(state)+'?'+query,'GET',undefined,request.signal);
         if(!current()||request.signal.aborted)return;
         if(typeof data.can_start==='boolean'){canStart=data.can_start;repaint();}
-        if(data.revision!==revision&&!busy){
+        const accessChanged=data.history_access_revision!==historyAccessRevision;
+        if(!busy&&(data.revision!==revision||accessChanged)){
           const sessionId=data.active_id||chat?.id;
-          if(data.revision==='restricted'){
-            targets=[];input.value='';attempt=null;
+          const lostActive=data.revision==='restricted';
+          if(lostActive||historyRefreshRequired||(accessChanged&&hasHistory)){
+            historyRefreshRequired=true;
+            if(lostActive){
+              targets=[];input.value='';attempt=null;
+              developerDrafts.delete(draftKey(chat?.id));
+            }
             sessions=[];deliveries=[];before='';nextBefore='';
             history.replaceChildren();renderedHistory='';hasHistory=false;
             await refresh(true,'');
+            historyRefreshRequired=false;
           }else if(sessionId)await refresh(true,'',sessionId);
           else if(starting)await refresh(true,'');
           else{starting=data.starting_chat===true;repaint();}
-          revision=data.revision;
+          revision=data.revision;historyAccessRevision=data.history_access_revision;
         }
         if(data.directory_revision!==directoryRevision){
           const query=scopedParams();query.set('directory','1');

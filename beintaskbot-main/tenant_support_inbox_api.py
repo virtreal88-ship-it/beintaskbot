@@ -48,7 +48,7 @@ def handler(member_from_request, origin, logger, resource, *, message_updates=No
                         result=await record_read_io.run(link,profile,key)
                     elif query.get('watch')=='1':
                         chat=query.get('chat_id')
-                        revision_fields=('revision','directory_revision','company_revision')
+                        revision_fields=('revision','directory_revision','company_revision','history_access_revision')
                         known=tuple(query.get(field) or None for field in revision_fields)
                         if any(value and len(value)>100 for value in known):
                             raise TenantLinearError('Некорректный запрос.',400)
