@@ -131,6 +131,7 @@ function installCardFixture(){
   for(const width of [1280,390]){
    const context=await browser.newContext({viewport:{width,height:844}}),page=await context.newPage();
    const problems=[];
+   let failNextVideo=width<900;
    page.setDefaultTimeout(12000);
    page.on('pageerror',error=>problems.push(error.message));
    await page.addInitScript({content:'window.caseNativeFetch=window.fetch.bind(window);('+installCardFixture.toString()
@@ -144,6 +145,11 @@ function installCardFixture(){
        return route.fulfill({contentType:'text/javascript',body:fs.readFileSync(path.join(docs,name),'utf8')});
      if(url.pathname==='/api/platform/crm/chat/attachment'){
        const id=url.searchParams.get('message_id');
+       if(url.searchParams.get('cache_only')==='1')return route.fulfill({status:204});
+       if(id==='connect:video'&&url.searchParams.get('auto_preview')==='1'&&failNextVideo){
+         failNextVideo=false;
+         return route.fulfill({status:503,json:{error:'Temporary video failure'}});
+       }
        const attachments={voice:['audio/ogg',audio],video:['video/webm',video],document:['application/pdf',Buffer.from('%PDF-1.4\n%%EOF\n')]};
        const [contentType,body]=attachments[id.split(':').at(-1)]||['image/png',photo];
        return route.fulfill({contentType,body,...(id==='connect:document'?{headers:{'Content-Disposition':'attachment; filename=sample.pdf'}}:{})});
@@ -166,8 +172,15 @@ function installCardFixture(){
    if(width<900)await page.locator('#supportTab-details').click();
    await statusField.waitFor();
    assert.equal(await page.locator('#supportTab-dialog,#supportTake,#supportResolve').count(),0);
+   assert.deepEqual(await page.evaluate(()=>notificationCaseFixture.media),[],'hidden case history makes no attachment requests');
    await page.locator('#supportTab-history').click();
    await page.locator('#supportHistory').getByText('Within-case message').waitFor();
+   if(width<900){
+     const videoCard=page.locator('#supportHistory [data-chat-attachment="connect:video"]');
+     await videoCard.getByRole('status').getByText('Temporary video failure',{exact:true}).waitFor();
+     await videoCard.locator('[data-media-open]').click();
+     await videoCard.locator('video[src^="blob:"]').waitFor();
+   }
    assert.equal(await page.locator('#supportPanel-history textarea, #supportOpenChat, #supportCreateTask').count(),0);
    assert.equal(await page.locator('#supportPanel-history [data-reply-message]').count(),0);
    assert.equal(await page.locator('#supportClose').textContent(),'Закрыть');
@@ -243,7 +256,11 @@ function installCardFixture(){
    await page.locator('#supportHistory').getByText('Earlier within-case message').waitFor();
    const file=page.locator('#supportHistory [data-chat-attachment="connect:document"]');await file.scrollIntoViewIfNeeded();
    await file.locator('a[data-media-preview="file"][download="sample.pdf"]').waitFor();
-   assert.equal(await page.evaluate(()=>notificationCaseFixture.media.some(row=>row.message_id==='connect:document'&&row.support_ticket_id===notificationCaseFixture.caseA&&row.channel_id===notificationCaseFixture.channel)),true);
+   const documentReads=await page.evaluate(()=>notificationCaseFixture.media.filter(row=>row.message_id==='connect:document'));
+   assert.deepEqual(documentReads.map(row=>[row.cache_only,row.auto_preview]),[['1',undefined],[undefined,'1']],
+     'a cache miss starts one automatic document download');
+   const caseScope=await page.evaluate(()=>[notificationCaseFixture.caseA,notificationCaseFixture.channel,notificationCaseFixture.groupRoute.conversation_id]);
+   for(const row of documentReads)assert.deepEqual([row.support_ticket_id,row.channel_id,row.conversation_id],caseScope);
    if(width<900)await page.locator('#supportTab-details').click();
    assert.equal(await page.locator('#supportCreator').textContent(),'Original author');
    const created=await page.locator('#supportCreatedAt').textContent();
