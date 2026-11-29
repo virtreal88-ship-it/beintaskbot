@@ -12,6 +12,7 @@
       busy:'Микрофон уже используется в другой вкладке или голосовом режиме.',storage:'Не удалось сохранить запись на устройстве. Отправка недоступна.',limit:'Превышен размер записи. Запишите более короткое сообщение.',error:'Не удалось записать или проверить голосовое сообщение.',
       conflict:'В этом диалоге уже есть другая сохранённая запись. Откройте её перед продолжением.',disabled:'Отправка голосовых временно отключена.',
       groupAccess:'Права на отправку в этой группе изменились. Запись сохранена.',
+      group_participation_required:'Подключитесь к группе через выбранный номер WhatsApp.',
       native_group_session_unavailable:'Выбранный номер WhatsApp отключён. Запись сохранена.',
       native_group_membership_unconfirmed:'Не удалось подтвердить участие выбранного номера в группе. Запись сохранена.',
       native_group_check_unavailable:'Проверка членства сейчас недоступна. Запись сохранена.',
@@ -26,6 +27,7 @@
       busy:'Mikrofon başqa vərəqdə və ya səs rejimində istifadə olunur.',storage:'Yazını cihazda saxlamaq mümkün olmadı. Göndərmə əlçatan deyil.',limit:'Yazının ölçüsü böyükdür. Daha qısa səs yazın.',error:'Səsi yazmaq və ya vəziyyətini yoxlamaq mümkün olmadı.',
       conflict:'Bu dialoq üçün başqa saxlanmış yazı var. Davam etməzdən əvvəl onu açın.',disabled:'Səs göndərilməsi müvəqqəti bağlıdır.',
       groupAccess:'Bu qrupa göndərmə icazəsi dəyişib. Yazı saxlanılıb.',
+      group_participation_required:'Seçilmiş WhatsApp nömrəsi ilə qrupa qoşulun.',
       native_group_session_unavailable:'Seçilmiş WhatsApp nömrəsi bağlı deyil. Yazı saxlanılıb.',
       native_group_membership_unconfirmed:'Seçilmiş nömrənin qrupda iştirakı təsdiqlənmədi. Yazı saxlanılıb.',
       native_group_check_unavailable:'Qrup üzvlüyünü hazırda yoxlamaq olmur. Yazı saxlanılıb.',
@@ -40,6 +42,7 @@
       busy:'The microphone is already in use in another tab or voice mode.',storage:'The recording could not be saved on this device. Sending is unavailable.',limit:'The recording is too large. Record a shorter message.',error:'Could not record or check the voice message.',
       conflict:'Another recording is saved for this dialog. Open it before continuing.',disabled:'Voice sending is temporarily unavailable.',
       groupAccess:'Your permission to send to this group has changed. The recording is saved.',
+      group_participation_required:'Join the group using the selected WhatsApp number.',
       native_group_session_unavailable:'The selected WhatsApp number is disconnected. The recording is saved.',
       native_group_membership_unconfirmed:'Membership of the selected number in this group could not be verified. The recording is saved.',
       native_group_check_unavailable:'Group membership cannot be checked right now. The recording is saved.',
@@ -51,8 +54,10 @@
   // Successful delivery states are represented by the message's existing checkmarks.
   const acceptedNotice=state=>state==='failed'?text('failed'):'';
   const operator=()=>window.tenantOperator;
+  const groupMustJoin=(response,result)=>response.status===409&&result.error_code==='group_participation_required';
   function groupRefusal(response,result){
     if(response.status===403)return text('groupAccess');
+    if(groupMustJoin(response,result))return text(result.error_code);
     if(['native_group_session_unavailable','native_group_membership_unconfirmed','native_group_check_unavailable'].includes(result.error_code))return text(result.error_code);
     return '';
   }
@@ -60,12 +65,15 @@
     const member=operator()?.member, route=operator()?.currentDialog;
     if(!member || !member.tenant_id || !member.telegram_id || !route || route.provider!=='connect' || !route.lead_id || !route.channel_id || !route.conversation_id) return null;
     const key=JSON.stringify([String(member.tenant_id),String(member.telegram_id),String(route.lead_id),String(route.channel_id),String(route.conversation_id)]);
-    const policy=JSON.stringify([member.role,member.active,member.permissions,window.tenantProfileSnapshot?.capabilities]);
     const conversation=String(route.conversation_id), channel=String(route.channel_id);
+    const group=conversation.endsWith('@g.us'),work=route.lifecycle?.group_work;
+    // A confirmed return changes the voice scope before history is refreshed.
+    const participation=group&&work?.role?work.id:null;
+    const policy=JSON.stringify([member.role,member.active,member.permissions,window.tenantProfileSnapshot?.capabilities,participation]);
     return {key,policy,tenant:String(member.tenant_id),user:String(member.telegram_id),lead:String(route.lead_id),
-      group:conversation.endsWith('@g.us'),channel,conversation};
+      group,channel,conversation};
   }
-  let current=null, revision=0, activeStatusChecks=0, lastUser=null;
+  let current=null, pendingAttachment=null, revision=0, activeStatusChecks=0, lastUser=null;
   const statusChecks=new Map();
   function same(session){const active=scope();return current===session && active?.key===session.scope.key && active?.policy===session.scope.policy && session.host?.isConnected;}
   function release(session){if(session.release){session.release();session.release=null;}}
@@ -105,7 +113,7 @@
     session.meter.dataset.recording=String(snap.state==='recording');
     session.meter.setAttribute('aria-label',text(snap.state==='paused'?'paused':'recording'));
     session.duration.textContent=duration(snap.durationMs);
-    session.status.textContent=session.message || (session.sendWhenStored||entry?.state==='sending'?text('sending'):
+    session.status.textContent=session.capabilityMessage || session.message || (session.sendWhenStored||entry?.state==='sending'?text('sending'):
       session.saving?text('saving'):snap.state==='requesting'?text('requesting'):
       entry?.state==='draft'&&!session.maySend?text('disabled'):recovering&&receipt.manualConfirmation?.outcome?text('manualValue_'+receipt.manualConfirmation.outcome):recovering?text('unknown'):
       receipt?.state==='accepted'?acceptedNotice(receipt.deliveryState):'');
@@ -209,21 +217,42 @@
       if(Date.now()-(session.capabilityCheckedAt||0)>interval)void refreshCapability(session);},1000);
     return session;
   }
+  async function requestCapability(route,isCurrent){
+    const query=new URLSearchParams({lead_id:route.lead,expected_tenant_id:route.tenant,expected_user_id:route.user});
+    if(route.group)query.set('expected_conversation_id',route.conversation);
+    const attempt=async()=>{
+      const controller=new AbortController(),timeout=setTimeout(()=>controller.abort(),8000);
+      try{
+        const response=await fetch('/api/platform/crm/chat/voice-capability?'+query,
+          {credentials:'same-origin',cache:'no-store',signal:controller.signal});
+        return {response,result:await readJson(response)};
+      }finally{clearTimeout(timeout);}
+    };
+    if(!isCurrent())return null;
+    let check=await attempt();
+    if(check.response.status===503&&isCurrent()){
+      await new Promise(resolve=>setTimeout(resolve,400));
+      if(!isCurrent())return null;
+      check=await attempt();
+    }
+    return isCurrent()?check:null;
+  }
   async function refreshCapability(session){
     if(session.capabilityPromise)return session.capabilityPromise;
     session.capabilityPromise=(async()=>{
-      const query=new URLSearchParams({lead_id:session.scope.lead,expected_tenant_id:session.scope.tenant,expected_user_id:session.scope.user});
-      const controller=new AbortController(),timeout=setTimeout(()=>controller.abort(),8000);
       let refusal='';
       try{
-        const response=await fetch('/api/platform/crm/chat/voice-capability?'+query,{credentials:'same-origin',cache:'no-store',signal:controller.signal}),result=await readJson(response);
-        if(!same(session))return false;
+        const check=await requestCapability(session.scope,()=>same(session));
+        if(!check)return false;
+        const {response,result}=check;
         if(response.status===401||(response.status===409&&result.error_code==='voice_identity_changed')){await forgetUser();return false;}
         if(response.status===403&&!session.scope.group){stopCurrent(true);return false;}
         if(session.scope.group)refusal=groupRefusal(response,result);
-        session.maySend=!!(response.ok&&result.enabled===true);session.capabilityCheckedAt=Date.now();
-      }catch{if(!same(session))return false;session.maySend=false;session.capabilityCheckedAt=Date.now();}finally{clearTimeout(timeout);}
-      if(!session.maySend){const state=session.recorder.snapshot().state;if(isCapturing(state))session.recorder.stop();else if(state==='requesting')session.recorder.cancel();session.message=refusal||text('disabled');}
+        session.maySend=!!(response.ok&&result.enabled===true);
+      }catch{if(!same(session))return false;session.maySend=false;}
+      session.capabilityCheckedAt=Date.now();
+      session.capabilityMessage=session.maySend?'':refusal||text('disabled');
+      if(!session.maySend){const state=session.recorder.snapshot().state;if(isCapturing(state))session.recorder.stop();else if(state==='requesting')session.recorder.cancel();}
       draw(session);return session.maySend;
     })();
     try{return await session.capabilityPromise;}finally{session.capabilityPromise=null;}
@@ -292,6 +321,11 @@
       if(!response.ok&&result.keep_request===false&&(session.scope.group||response.status<500)){
         await store.releaseDraft(session.scope.key,entry.request_id,crypto.randomUUID());
         session.entry=await store.get(session.scope.key)||null;
+        if(session.scope.group&&groupMustJoin(response,result)){
+          session.maySend=false;
+          session.capabilityMessage=text(result.error_code);
+          return;
+        }
         if(response.status===403)session.maySend=false;
         session.message=(session.scope.group?groupRefusal(response,result):'')||result.error||text('error');
         return;
@@ -356,7 +390,7 @@
   }
   async function attach(){
     const route=scope(),actions=document.querySelector('.operator-composer-actions'),composer=document.querySelector('.operator-composer'),sendButton=document.getElementById('sendChat');
-    if(!route||!actions||!composer||!sendButton||sendButton.disabled){if(current){const old=current;current=null;closeSession(old);}return;}
+    if(!route||!actions||!composer||!sendButton||sendButton.disabled){if(current||pendingAttachment)stopCurrent();return;}
     lastUser={tenant:route.tenant,user:route.user};
     const mount=session=>{
       actions.insertBefore(session.mic,sendButton);
@@ -365,22 +399,31 @@
       draw(session);buttonsChanged();
     };
     if(current?.scope.key===route.key&&current.scope.policy===route.policy){mount(current);scanStatuses(current);if(Date.now()-(current.capabilityCheckedAt||0)>30000)void refreshCapability(current);return;}
+    if(pendingAttachment?.key===route.key&&pendingAttachment.policy===route.policy)return;
     const token=++revision;if(current){const old=current;current=null;closeSession(old);}
-    const query=new URLSearchParams({lead_id:route.lead,expected_tenant_id:route.tenant,expected_user_id:route.user});
+    pendingAttachment=route;
+    const stillOpening=()=>token===revision&&scope()?.key===route.key&&scope()?.policy===route.policy;
     try{
       const ownerVersion=await store.ownerVersion();
-      const response=await fetch('/api/platform/crm/chat/voice-capability?'+query,{credentials:'same-origin',cache:'no-store'}),result=await readJson(response);
-      if(token!==revision||scope()?.key!==route.key||scope()?.policy!==route.policy||!response.ok)return;
-      if(!result.enabled&&(!result.recovery_enabled||(!await store.get(route.key)&&!(await store.latestReceipt(route.key)))))return;
-      if(!await store.activate(route.tenant,route.user,ownerVersion)||token!==revision)return;
-      const session=create(route,result.enabled===true);session.saving=true;current=session;
+      const check=await requestCapability(route,stillOpening);
+      if(!check)return;
+      const {response,result}=check;
+      const refusal=route.group
+        ?(groupMustJoin(response,result)?text(result.error_code):response.status===503?text('disabled'):''):'';
+      if(!response.ok&&!refusal)return;
+      if(!result.enabled&&!refusal&&(!result.recovery_enabled||(!await store.get(route.key)&&!(await store.latestReceipt(route.key)))))return;
+      if(!await store.activate(route.tenant,route.user,ownerVersion)||!stillOpening())return;
+      const session=create(route,response.ok&&result.enabled===true);session.saving=true;current=session;
+      session.capabilityCheckedAt=Date.now();
+      session.capabilityMessage=refusal;
       mount(session);
       try{voiceBroadcast?.postMessage({active:true,tenant:route.tenant,user:route.user});session.entry=await store.get(route.key)||null;session.receipt=await store.latestReceipt(route.key);}
       catch{session.message=text('storage');}
       finally{session.saving=false;if(same(session)){draw(session);scanStatuses(session);}}
     }catch{/* Unavailable capability remains hidden. */}
+    finally{if(pendingAttachment===route)pendingAttachment=null;}
   }
-  const stopCurrent=(discard=false)=>{revision++;if(current){const old=current;current=null;closeSession(old,discard);}};
+  const stopCurrent=(discard=false)=>{revision++;pendingAttachment=null;if(current){const old=current;current=null;closeSession(old,discard);}};
   const voiceBroadcast=typeof BroadcastChannel==='function'?new BroadcastChannel('beintaskbot-customer-voice-logout'):null;
   if(voiceBroadcast)voiceBroadcast.onmessage=event=>{if(!lastUser)return;const sameUser=event.data?.tenant===lastUser.tenant&&event.data?.user===lastUser.user;if(event.data?.active?!sameUser:sameUser){lastUser=null;stopCurrent(true);}};
   const forgetUser=async()=>{const member=operator()?.member;const old=lastUser||(member?.tenant_id&&member?.telegram_id?{tenant:String(member.tenant_id),user:String(member.telegram_id)}:null);lastUser=null;stopCurrent(true);if(old){voiceBroadcast?.postMessage(old);await store.purgeUser(old.tenant,old.user);}};

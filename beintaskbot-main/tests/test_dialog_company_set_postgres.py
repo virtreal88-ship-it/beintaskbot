@@ -215,7 +215,7 @@ def test_list_uses_the_panel_choice_and_batches_the_page(fixture):
     related = f['routes']['new']['lead_id']
     other = fanu['lead_id']
     group = f['routes']['group']['lead_id']
-    assert labels()[first] == 'Akul'
+    assert labels()[first] is None
     assert labels()[related] is None
     assert labels()[other] == 'fanu'
     group_labels = labels()
@@ -224,10 +224,10 @@ def test_list_uses_the_panel_choice_and_batches_the_page(fixture):
 
     available = ids(companies(f, 'first'))
     companies(f, 'first', action='select_company', company_id=available['Zooplaza'])
-    companies(f, 'first', VIEWER, action='select_company', company_id=available['Akul'])
-    assert labels()[first] == 'Zooplaza'
-    assert labels(VIEWER)[first] == 'Akul'
-    assert labels()[first] == 'Zooplaza'
+    assert labels(VIEWER)[first] == 'Zooplaza'
+    assert labels()[related] == 'Zooplaza'
+    companies(f, 'new', VIEWER, action='select_company', company_id=available['Akul'])
+    assert labels()[first] == labels(VIEWER)[first] == labels()[related] == 'Akul'
 
     chooser.chooser(actor(f), **overlay, term='glamourcosmetics', choice=True, company_set=True)
     assert labels()[overlay['lead_id']] == 'glamourcosmetics'
@@ -244,10 +244,10 @@ def test_list_uses_the_panel_choice_and_batches_the_page(fixture):
 
         cursor = CountingCursor()
         routes = {route_key(f['routes'][key]) for key in ('first', 'second', 'new', 'other', 'overlay', 'group')}
-        company_sets.active_list_companies(cursor, f['tenant'], OWNER, {route_key(overlay)}, chooser=True)
+        company_sets.active_list_companies(cursor, f['tenant'], {route_key(overlay)}, chooser=True)
         single = cursor.count
         cursor.count = 0
-        company_sets.active_list_companies(cursor, f['tenant'], OWNER, routes, chooser=True)
+        company_sets.active_list_companies(cursor, f['tenant'], routes, chooser=True)
         assert cursor.count == single
 
     api_calls = list(f['calls'])
@@ -257,23 +257,23 @@ def test_list_uses_the_panel_choice_and_batches_the_page(fixture):
     assert f['calls'] == api_calls
 
 
-def test_exact_phone_union_is_lazy_and_choice_is_per_employee_and_dialog(fixture, monkeypatch):
+def test_exact_phone_union_is_lazy_and_choice_is_shared(fixture, monkeypatch):
     f = fixture
     first, second, third = (companies(f, name) for name in ('first', 'second', 'new'))
     available = ids(first)
     assert available.keys() == {'Akul', 'Zooplaza'}
     assert ids(second) == ids(third) == available
     assert [first['active_company_id'], second['active_company_id'], third['active_company_id']] == [
-        available['Akul'], available['Zooplaza'], None]
+        None, None, None]
     assert f['calls'] == []
 
     assert companies(f, 'first', action='select_company', company_id=available['Zooplaza'])[
         'active_company_id'] == available['Zooplaza']
-    assert companies(f, 'first', EMPLOYEE)['active_company_id'] == available['Akul']
+    assert companies(f, 'first', EMPLOYEE)['active_company_id'] == available['Zooplaza']
     companies(f, 'new', EMPLOYEE, action='select_company', company_id=available['Akul'])
-    assert companies(f, 'first')['active_company_id'] == available['Zooplaza']
+    assert companies(f, 'first')['active_company_id'] == available['Akul']
     assert companies(f, 'new', EMPLOYEE)['active_company_id'] == available['Akul']
-    assert companies(f, 'new')['active_company_id'] is None
+    assert companies(f, 'new')['active_company_id'] == available['Akul']
     viewer = companies(f, 'first', VIEWER)
     assert ids(viewer) == available and not viewer['can_manage']
     with pytest.raises(operator.OperatorError) as denied:
@@ -296,11 +296,15 @@ def test_exact_phone_union_is_lazy_and_choice_is_per_employee_and_dialog(fixture
     assert set(ids(companies(f, 'unknown'))) == {'Local', 'Before confirmation'}
     assert set(ids(companies(f, 'group'))) == {'Group', 'Group only'}
     assert set(ids(companies(f, 'first'))) == {'Akul', 'Zooplaza'}
+    # The exact route's latest choice only takes over once its phone is proved.
+    selected = ids(companies(f, 'unknown'))['Before confirmation']
+    companies(f, 'unknown', action='select_company', company_id=selected)
+    assert companies(f, 'first')['active_company_id'] == available['Akul']
     with f['connect']() as conn, conn.cursor() as cur:
         confirm_phone(cur, f['tenant'], f['routes']['unknown'])
     newly_proved = companies(f, 'unknown')
     assert set(ids(newly_proved)) == {'Akul', 'Zooplaza', 'Local', 'Before confirmation'}
-    assert newly_proved['active_company_id'] == ids(newly_proved)['Local']
+    assert newly_proved['active_company_id'] == companies(f, 'first')['active_company_id'] == selected
     assert set(ids(remove(f, 'group', 'Group only'))) == {'Group'}
     assert ids(companies(f, 'first')) == ids(newly_proved)
     with f['connect']() as conn, conn.cursor() as cur:
@@ -311,6 +315,26 @@ def test_exact_phone_union_is_lazy_and_choice_is_per_employee_and_dialog(fixture
     assert ids(companies(f, 'first')).keys() == {'Akul', 'Local', 'Before confirmation', 'Kommo company'}
     assert ids(companies(f, 'kommo')) == ids(companies(f, 'first'))
     assert ids(companies(f, 'second')).keys() == {'Zooplaza'}
+
+
+def test_legacy_choices_without_timestamps_require_agreement(fixture):
+    f = fixture
+    known = ids(companies(f, 'first'))
+    key = route_subject(route_key(f['routes']['first']))
+    with f['connect']() as conn, conn.cursor() as cur:
+        cur.execute("""INSERT INTO saas_dialog_company_choices(tenant_id, actor_id, route, company_id)
+          VALUES(%s,%s,%s,%s)""", (f['tenant'], OWNER, key, known['Akul']))
+    assert companies(f, 'second', EMPLOYEE)['active_company_id'] == known['Akul']
+    with f['connect']() as conn, conn.cursor() as cur:
+        cur.execute("""INSERT INTO saas_dialog_company_choices(tenant_id, actor_id, route, company_id)
+          VALUES(%s,%s,%s,%s)""", (f['tenant'], EMPLOYEE, key, known['Zooplaza']))
+    assert companies(f, 'first')['active_company_id'] is None
+    assert companies(f, 'second', EMPLOYEE)['active_company_id'] is None
+    companies(f, 'first', EMPLOYEE, action='select_company', company_id=known['Zooplaza'])
+    assert companies(f, 'second')['active_company_id'] == known['Zooplaza']
+    assert remove(f, 'first', 'Zooplaza')['active_company_id'] == known['Akul']
+    assert remove(f, 'second', 'Akul')['active_company_id'] is None
+
 
 
 def test_concurrent_add_and_remove_preserve_other_actor_changes(fixture):
@@ -466,9 +490,10 @@ def test_http_profile_sections_and_writes_stay_with_exact_active_company(fixture
             assert akul == operator_company(f['tenant'], 'Akul', GENERATION, f['instance']).id
             credit = {'amount': '1.20', 'info': 'Test amount'}
             task = {'title': 'Test task', 'description': 'Synthetic only', 'project': 'Akul Admin', 'priority': 3}
+            await post({'action': 'select_company', 'company_id': akul})
             initial = (await post({'action': 'company_profile', 'expected_company_id': akul}))['company_profile']
             assert initial['balance'] == 11
-            await post({'action': 'select_company', 'company_id': zoo})
+            await post({'action': 'select_company', 'company_id': zoo}, user=EMPLOYEE)
             result = (await post({'action': 'company_profile', 'expected_company_id': zoo}))['company_profile']
             assert result['balance'] == 22 and result['task_options']['account'] == 'Zooplaza'
             for key in ('tasks', 'history', 'modules'):

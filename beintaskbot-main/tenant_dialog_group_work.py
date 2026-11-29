@@ -14,6 +14,12 @@ from tenant_linear_policy import TenantLinearError
 MEMBER_ACTIONS = {'join_group', 'leave_group', 'transfer_group', 'switch_group_source'}
 
 
+def participation_required(message):
+    error = TenantLinearError(message, 409)
+    error.error_code = 'group_participation_required'
+    return error
+
+
 def migrate(cur):
     cur.execute("""ALTER TABLE saas_dialog_episodes
       ADD COLUMN IF NOT EXISTS group_leader_channel_id UUID
@@ -378,7 +384,7 @@ def send_context(cur, tenant, actor, policy, route):
     require_permissions(cur,tenant,policy,channel)
     own = participant(group,actor,channel)
     if not own:
-        raise TenantLinearError('Подключитесь к группе со своего номера.',409)
+        raise participation_required('Подключитесь к группе со своего номера.')
     check_binding(own,route)
     ensure_online(cur,tenant,actor,policy,channel)
     return {'group_participant_id':own['id'],'group_channel_id':channel}

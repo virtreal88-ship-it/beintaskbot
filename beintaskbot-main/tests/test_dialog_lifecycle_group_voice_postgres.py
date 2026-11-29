@@ -175,6 +175,24 @@ async def test_group_voice_keeps_employee_attribution_on_a_shared_number(voice_g
             if m['message_type']=='audio'}=={
         ('Operator A','+994500000111'),('Operator 55','+994500000111')}
 
+    # Leaving the shared number keeps its workflow accepted for the colleague.
+    workflow=row(database,55)
+    database.commit()
+    episode=str(workflow['id'])
+    action(55,'leave_group',workflow['revision'],expected_group_episode_id=episode)
+    params={key:str(value) for key,value in command(55).items()
+            if key in ('lead_id','expected_tenant_id','expected_user_id','expected_conversation_id')}
+    async with app_client(55) as client:
+        denied=await client.get('/capability',params=params)
+        assert denied.status==409
+        assert (await denied.json())['error_code']=='group_participation_required'
+        workflow=row(database,55)
+        database.commit()
+        action(55,'join_group',workflow['revision'],expected_group_episode_id=episode)
+        capability=await client.get('/capability',params=params)
+        assert capability.status==200 and (await capability.json())['enabled'] is True
+    assert len(gateway['attempts'])==2
+
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize('failure', ['removed', 'proof', 'disabled', 'permission', 'source'])

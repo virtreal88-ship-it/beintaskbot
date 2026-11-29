@@ -278,12 +278,12 @@ def require_access(cur, tenant, actor, provider, channel, conversation, action='
                     and is_shared_archive(row, actor))
     from tenant_ai_group_coordination import group_jid
     if row and row['state']=='accepted' and group_jid(conversation):
-        from tenant_dialog_group_work import accepted_route, participant, snapshot
+        from tenant_dialog_group_work import accepted_route, participant, participation_required, snapshot
         group = snapshot(cur,tenant,conversation)
         if accepted_route(group,row):
             if action=='view' or participant(group,actor,channel):
                 return True
-            raise TenantLinearError('Подключитесь к группе через доступный WhatsApp-номер.',409)
+            raise participation_required('Подключитесь к группе через доступный WhatsApp-номер.')
     if (row and row['state'] != 'waiting' and int(row['operator_id']) != int(actor)
             and not (archive_read or overview_read or search_read)):
         raise TenantLinearError('Диалог недоступен: его принял другой сотрудник.', 404)

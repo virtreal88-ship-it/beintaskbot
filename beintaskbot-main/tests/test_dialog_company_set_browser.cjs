@@ -23,13 +23,10 @@ const dialogues = ['Primary','Reserve','New'].map((name,i)=>({
 async function openApp(browser, width) {
   const context = await browser.newContext({viewport:{width,height:800},hasTouch:width<=900});
   await context.grantPermissions(['clipboard-read','clipboard-write'],{origin});
-  const state = {companies:[akul,zoo],choices:new Map(),calls:[],writes:[],held:[],holdAkul:true,caseReads:[],caseActive:false,paged:false,listOffsets:[]};
-  const companyResult = (route, actor) => {
-    const legacy = [akul.id,zoo.id][route.lead_id-41];
-    const preference = state.choices.get(actor+':'+route.channel_id);
-    const find = id=>state.companies.some(c=>c.id===id);
+  const state = {companies:[akul,zoo],activeCompany:akul.id,calls:[],writes:[],held:[],holdAkul:true,caseReads:[],caseActive:false,paged:false,listOffsets:[]};
+  const companyResult = () => {
     const id = state.companies.length===1 ? state.companies[0].id
-      : find(preference) ? preference : find(legacy) ? legacy : null;
+      : state.companies.some(company=>company.id===state.activeCompany) ? state.activeCompany : null;
     return {companies:state.companies,active_company_id:id,can_manage:true,can_search_operator:true};
   };
   async function openPage(user) {
@@ -54,7 +51,7 @@ async function openApp(browser, width) {
         state.listOffsets.push(offset);
         const records=state.paged?(offset===0?dialogues.slice(0,2):dialogues.slice(2)):dialogues;
         const cards=records.map(dialog=>{
-          const company=state.companies.find(item=>item.id===companyResult(dialog,user).active_company_id);
+          const company=state.companies.find(item=>item.id===companyResult().active_company_id);
           return {...dialog,...(company?{dialog_company_name:company.name}:{})};
         });
         return result({dialogs:cards,channels:[],agents:[],total_count:dialogues.length,
@@ -79,26 +76,26 @@ async function openApp(browser, width) {
       assert.equal(data.expected_tenant_id,tenant);
       assert.equal(data.expected_user_id,String(user));
       assert.equal(data.company_set,post?true:'1');
-      if(!post)return ok({company_set:companyResult(dialog,user)});
+      if(!post)return ok({company_set:companyResult()});
       if(data.action==='select_company'){
         if(!state.companies.some(c=>c.id===data.company_id))return stale();
-        state.choices.set(user+':'+dialog.channel_id,data.company_id);
-        return ok({company_set:companyResult(dialog,user)});
+        state.activeCompany=data.company_id;
+        return ok({company_set:companyResult()});
       }
       if(data.action==='remove_company'){
         const selected=state.companies.find(c=>c.id===data.company_id);
         if(!selected||selected.revision!==data.revision)return stale();
         state.companies=state.companies.filter(c=>c.id!==selected.id);
-        for(const [key,id] of state.choices)if(id===selected.id)state.choices.delete(key);
-        return ok({company_set:companyResult(dialog,user)});
+        if(state.activeCompany===selected.id)state.activeCompany=null;
+        return ok({company_set:companyResult()});
       }
       if(data.operator_search==='Pet')return ok({accounts:[{id:extra.id,account:extra.name}]});
       if(data.operator_account===extra.name && data.selection_search==='Pet'){
         state.companies.push(extra);
-        return ok({company_set:companyResult(dialog,user)});
+        return ok({company_set:companyResult()});
       }
       const selected = state.companies.find(c=>c.id===data.expected_company_id);
-      if(!selected||companyResult(dialog,user).active_company_id!==selected.id)return stale();
+      if(!selected||companyResult().active_company_id!==selected.id)return stale();
       if(url.pathname===api+'/public-link'){
         return ok({public_link:{state:'available',url:selected===akul?'https://1000.az/Akul01':'https://1000.az/Zoo002'}});
       }
@@ -166,8 +163,8 @@ async function check(browser,width) {
     const label=(index,tab=page)=>tab.locator('#operatorRows [data-open-operator]')
       .filter({hasText:dialogues[index].customer_name}).locator('.operator-row-company');
     assert.equal(await label(0).textContent(),akul.name);
-    assert.equal(await label(1).textContent(),zoo.name);
-    assert.equal(await label(2).count(),0);
+    assert.equal(await label(1).textContent(),akul.name);
+    assert.equal(await label(2).textContent(),akul.name);
     assert.equal(state.calls.length,0,'list makes no requests for company sets or details');
     const panel = await showChat(page,0,{open:false});
     if(width<=900){
@@ -262,29 +259,32 @@ async function check(browser,width) {
     if(width<=900)await panel.locator('#operatorCompanyPanelClose').click();
     await showChat(page,2);
     await panel.getByRole('button',{name:'Unlink company Zooplaza'}).waitFor();
-    assert.equal(await selected.count(),0);
-    await panel.getByRole('tab',{name:'Tasks'}).click();
-    await panel.getByText('Select the active company',{exact:true}).last().waitFor();
-    assert.equal(await panel.getByRole('button',{name:'Create task',exact:true}).count(),0);
-    assert.equal(state.calls.filter(c=>c.post&&c.data.channel_id===dialogues[2].channel_id).length,0);
+    assert.equal(await selected.textContent(),zoo.name);
+    assert.equal(await label(2).textContent(),zoo.name);
+    assert.equal(state.calls.filter(c=>c.post&&['select_company','remove_company'].includes(c.data.action)
+      &&c.data.channel_id===dialogues[2].channel_id).length,0);
 
     const colleague = (await openPage(22)).page;
-    assert.equal(await label(0,colleague).textContent(),akul.name);
+    assert.equal(await label(0,colleague).textContent(),zoo.name);
     const colleaguePanel = await showChat(colleague,0);
     const colleagueSelect = colleaguePanel.locator('[data-company-set-picker] button[aria-pressed=true]');
+    await colleaguePanel.getByText('+12025550222',{exact:true}).waitFor();
+    assert.equal(await colleagueSelect.textContent(),zoo.name);
+    await colleaguePanel.getByRole('button',{name:akul.name,exact:true}).click();
     await colleaguePanel.getByText('+12025550111',{exact:true}).waitFor();
-    assert.equal(await colleagueSelect.textContent(),akul.name);
     await load();
-    assert.equal(await label(0).textContent(),zoo.name);
+    assert.equal(await label(0).textContent(),akul.name);
     const reloadResponse = page.waitForResponse(response => {
       const url = new URL(response.url());
       return url.pathname === api && response.request().method() === 'GET' &&
         url.searchParams.get('company_set') === '1' && url.searchParams.get('channel_id') === dialogues[0].channel_id;
     });
     await showChat(page,0);
-    await panel.getByText('+12025550222',{exact:true}).waitFor();
+    await panel.getByText('+12025550111',{exact:true}).waitFor();
     assert.equal((await reloadResponse).status(),200);
-    assert.equal(await selected.textContent(),zoo.name,'the first employee choice survives a page reload');
+    assert.equal(await selected.textContent(),akul.name,'the latest employee choice survives a page reload');
+    await choose(zoo.name);
+    await panel.getByText('+12025550222',{exact:true}).waitFor();
     assert.equal(await panel.getByRole('button',{name:'Retry',exact:true}).count(),0);
 
     const search=picker.locator('.operator-company-set-field').getByRole('searchbox',{name:'Search companies'});

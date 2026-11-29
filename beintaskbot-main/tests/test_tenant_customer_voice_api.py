@@ -5,6 +5,7 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock, patch
 from test_tenant_hot_orders import load
 from tenant_customer_voice import MAX_RECORDING_BYTES
+from tenant_linear_policy import TenantLinearError
 
 
 class Part:
@@ -74,6 +75,28 @@ class ApiTests(unittest.IsolatedAsyncioTestCase):
         scope['expected_tenant_id']='other'
         mismatch=await self.mod.receipt_handler(lambda _:self.session,Mock())(request)
         self.assertEqual(mismatch['status'],409);self.assertEqual(mismatch['data']['error_code'],'voice_identity_changed')
+
+    async def test_capability_unavailable_logs_group_and_failure_without_exception_text(self):
+        group='120363000000700000@g.us'
+        request=SimpleNamespace(query={'lead_id':'7','expected_tenant_id':'company-a',
+                                      'expected_user_id':'20','expected_conversation_id':group})
+        database_error=RuntimeError('private database error details')
+        database_error.sqlstate='08006'
+        refused=TenantLinearError('Service unavailable.',503)
+        refused.error_code='capacity_unavailable'
+        for error,reason,code,sqlstate in (
+            (database_error,'RuntimeError','-','08006'),
+            (refused,'TenantLinearError','capacity_unavailable','-'),
+        ):
+            with self.subTest(reason=reason):
+                self.can.side_effect=error
+                logger=Mock()
+                result=await self.mod.capability_handler(lambda _:self.session,logger)(request)
+                self.assertEqual(result['status'],503)
+                logger.warning.assert_called_once()
+                template,*fields=logger.warning.call_args.args
+                self.assertEqual(fields,[group,'7','send_capability',reason,code,sqlstate])
+                self.assertNotIn('private database error details',template % tuple(fields))
 
     async def test_expired_session_uses_401_for_all_voice_endpoints(self):
         request=SimpleNamespace(query={'expected_tenant_id':'company-a','expected_user_id':'20','lead_id':'7'})

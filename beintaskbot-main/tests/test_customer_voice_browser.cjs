@@ -8,7 +8,7 @@ const { chromium, firefox, webkit } = require('playwright');
 const docs = path.resolve(__dirname, '../docs');
 const scripts = ['tenant-voice-recorder.js','tenant-microphone-lease.js','tenant-customer-voice-store.js','tenant-customer-voice-ui.js'];
 const composerScript = 'tenant-dialog-composer.js';
-const scriptVersions = [2,1,2,4,3];
+const scriptVersions = [2,1,2,5,3];
 const appShell = fs.readFileSync(path.join(docs, 'tenant-app.html'), 'utf8');
 const appScripts = ['/assets/tenant-operator-dialogs.js', ...[...scripts,composerScript].map((s,i)=>`/assets/${s}?v=${scriptVersions[i]}`)]
   .map(src=>appShell.indexOf(`<script src="${src}"></script>`));
@@ -42,12 +42,19 @@ async function main(){
   let posts=0,textPosts=0,checks=0,capabilityCalls=0,accepted=false,enabled=true,capabilityDenied=false,capabilityStalled=false,holdSend=false,holdReceipt=false,directDelivery=null,releaseSend,releaseReceipt;
   const group='120363000000700000@g.us',firstChannel='9644b2f2-786c-43f4-b58e-2b9b5f69d554',secondChannel='ed4b1adb-22f4-4f64-ab37-0f0a7267aa35';
   let groupRefusal=null;
+  const groupCapabilities=new Map();
   const groupCommands=[];
   const context=await browser.newContext();
   await context.route('**/api/platform/crm/chat/**',async route=>{
     const url=new URL(route.request().url());
     if(url.pathname.endsWith('/voice-capability')){
       capabilityCalls++;
+      const scoped=groupCapabilities.get(url.searchParams.get('lead_id'));
+      if(scoped){
+        scoped.checks.push(url.searchParams.get('expected_conversation_id'));
+        const response=scoped.responses.shift();
+        if(response)return route.fulfill(response);
+      }
       if(capabilityStalled){await new Promise(resolve=>setTimeout(resolve,10000));try{await route.abort('failed');}catch{}return;}
       return capabilityDenied?route.fulfill({status:403,json:{success:false}}):route.fulfill({json:{success:true,enabled,recovery_enabled:true}});
     }
@@ -243,6 +250,35 @@ async function main(){
       assert.equal(await primary.getAttribute('data-action'),'send');
       await conversation.close();
     }
+
+    const voiceAccess={checks:[],responses:[
+      {status:409,json:{success:false,error_code:'group_participation_required'}},
+      {status:503,json:{success:false}},
+    ]};
+    groupCapabilities.set('45',voiceAccess);
+    const returning=await context.newPage();
+    await returning.goto(origin+'/?'+new URLSearchParams({lead:'45',channel:firstChannel,group}));
+    const joinHint=returning.getByText('Подключитесь к группе через выбранный номер WhatsApp.',{exact:true});
+    const returnMic=returning.locator('.operator-voice-mic');
+    await joinHint.waitFor({state:'visible'});
+    assert.equal(await returnMic.isVisible(),false);
+    assert.deepEqual(voiceAccess.checks,[group],'a group refusal is not retried');
+    await returning.evaluate(()=>{
+      window.fixtureRoute={...window.fixtureRoute,lifecycle:{group_work:{id:'current-episode',role:'participant'}}};
+      document.dispatchEvent(new CustomEvent('tenant-chat-attachments-ready'));
+    });
+    await returnMic.waitFor({state:'visible',timeout:3500});
+    assert.equal(await joinHint.isVisible(),false);
+    assert.deepEqual(voiceAccess.checks,[group,group,group],'return checks immediately and retries a single 503');
+    voiceAccess.responses.push({status:503,json:{success:false}},{status:503,json:{success:false}});
+    await returning.evaluate(()=>document.dispatchEvent(new Event('visibilitychange')));
+    const temporaryError=returning.getByText('Отправка голосовых временно отключена.',{exact:true});
+    await temporaryError.waitFor({state:'visible',timeout:3500});
+    assert.equal(voiceAccess.checks.length,5,'persistent 503 is retried only once per check');
+    await returning.evaluate(()=>document.dispatchEvent(new Event('visibilitychange')));
+    await returnMic.waitFor({state:'visible',timeout:3500});
+    assert.equal(await temporaryError.isVisible(),false,'a successful check clears the failure hint');
+    await returning.close();
 
     await page.evaluate(()=>{window.denyMicrophone=true;});await page.locator('.operator-voice-mic').click();
     await page.getByText('Доступ к микрофону запрещён. Разрешите микрофон в настройках сайта браузера и попробуйте снова.').waitFor({state:'visible'});
