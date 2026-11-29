@@ -704,6 +704,16 @@ def _transition_controls(cur, tenant, actor, channel, conversation, lead, curren
             **({'group_dialog':group_dialog} if group_dialog else {})}
 
 
+def _participation_controls(cur, tenant, actor, channel, conversation, lead, current, rollout, policy):
+    from tenant_dialog_group_work import active, snapshot, source_selection
+    from tenant_whatsapp_native_rollout import modes
+    source_modes = modes(cur, tenant, conversation=conversation)
+    group = snapshot(cur, tenant, conversation, actor=actor, **source_selection(source_modes))
+    if not active(group):
+        return None
+    return _transition_controls(cur, tenant, actor, channel, conversation, lead, current, rollout, policy,
+                                None, group=group, participation_modes=source_modes)
+
 
 def mutate(profile, payload):
     """Retry only a proven rolled-back completion transaction, never ambiguity.
@@ -844,7 +854,14 @@ def _mutate_once(profile, payload):
             if receipt:
                 if receipt['actor_id']!=actor or receipt['input_hash']!=digest: raise TenantLinearError('Запрос уже использован.',409)
                 require_access(cur,tenant,actor,'connect',channel,conversation,'view',owner=policy.profile.get('role')=='owner')
-                return receipt['result']
+                result=receipt['result']
+                if action in {'join_group','leave_group'} and result.get('operator_event'):
+                    current=_row(cur,tenant,channel,conversation)
+                    if current and current['revision']==result['lifecycle']['revision']:
+                        # Choices and active operators depend on live source grants.
+                        result['controls']=_participation_controls(cur,tenant,actor,channel,conversation,
+                            route['lead_id'],current,rollout,policy)
+                return result
             individual_close=action=='close' and payload.get('company_choice')=='unchanged'
             # An audited alias may resolve an identical historical receipt.
             # New single-dialogue actions must still target the exact shown address.
@@ -996,12 +1013,8 @@ def _mutate_once(profile, payload):
                     result['controls']=_transition_controls(cur,tenant,actor,channel,conversation,route['lead_id'],
                         current,rollout,policy,None,group=group_work.snapshot(cur,tenant,conversation,**selection))
                 if action in {'join_group','leave_group'}:
-                    from tenant_whatsapp_native_rollout import modes
-                    source_modes=modes(cur,tenant,conversation=conversation)
-                    updated_group=group_work.snapshot(cur,tenant,conversation,actor=actor,
-                        **group_work.source_selection(source_modes))
-                    result['controls']=_transition_controls(cur,tenant,actor,channel,conversation,route['lead_id'],
-                        current,rollout,policy,None,group=updated_group,participation_modes=source_modes)
+                    result['controls']=_participation_controls(cur,tenant,actor,channel,conversation,
+                        route['lead_id'],current,rollout,policy)
             elif (action=='accept' and exact_route) or individual_close:
                 result['controls']=_transition_controls(cur,tenant,actor,channel,conversation,route['lead_id'],
                                                         current,rollout,policy,closed_episode)
@@ -1052,8 +1065,10 @@ def _mutate_once(profile, payload):
                   VALUES(%s::uuid,%s::uuid,%s,'dialog_transfer_group','dialog_episode',%s,%s::jsonb)''',
                   (str(uuid.uuid4()),tenant,actor,str(audit_episode),
                    json.dumps({**audit_payload,'operator_id':promoted['actor_id']})))
+            stored_result = ({key:value for key,value in result.items() if key!='controls'}
+                             if action in {'join_group','leave_group'} else result)
             cur.execute('''INSERT INTO saas_dialog_lifecycle_receipts(tenant_id,request_id,actor_id,input_hash,result)
-              VALUES(%s::uuid,%s::uuid,%s,%s,%s::jsonb)''',(tenant,request_id,actor,digest,json.dumps(result)))
+              VALUES(%s::uuid,%s::uuid,%s,%s,%s::jsonb)''',(tenant,request_id,actor,digest,json.dumps(stored_result)))
         conn.commit()
     return result
 

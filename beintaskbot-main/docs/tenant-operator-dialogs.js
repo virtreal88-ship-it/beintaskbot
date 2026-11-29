@@ -859,7 +859,7 @@
       if(view!==openRevision||!sameDialog(route,currentDialog))return;
       closeLifecycleModal();dialogPageCache.delete(pageCacheKey(route));
       if(result.group_changed){
-        if(participation&&result.controls){
+        if(participation&&result.operator_event){
           applyGroupParticipationReceipt(route,action,result);
           void openDialog(currentDialog,true,'',{suppressRead:true});
           listFlight=null;lastListAt=0;void refresh(false,false,{suppressRead:true});return;

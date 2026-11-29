@@ -506,6 +506,8 @@ def test_two_sources_share_episode_and_only_leader_can_transfer_or_close(collabo
     rejoined=action(44,'join_group',join_revision,expected_group_episode_id=episode,request_id=join_request)
     assert action(44,'join_group',join_revision,expected_group_episode_id=episode,request_id=join_request)==rejoined
     database.commit()
+    assert database.execute("""SELECT result ? 'controls' AS has_controls
+      FROM saas_dialog_lifecycle_receipts WHERE request_id=%s""",(join_request,))==[{'has_controls':False}]
     assert rejoined['controls']['lifecycle']['group_work']['role']=='participant'
     assert rejoined['controls']['can_send']
     assert rejoined['operator_event']['kind']=='join_group'
