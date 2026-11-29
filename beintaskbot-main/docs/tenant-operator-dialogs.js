@@ -197,7 +197,7 @@
     .operator-message .operator-message-details>summary{list-style:none;display:grid;place-items:center;min-width:32px;min-height:32px;cursor:pointer;font-size:18px;line-height:1}
     .operator-message-details>summary::-webkit-details-marker{display:none}.operator-message-details>summary:focus-visible{outline:2px solid var(--brand)}
     .operator-message-meta:has(.operator-message-details[open])>.operator-message-actions{flex-wrap:wrap}
-    .operator-message-details[open]{flex:1 0 100%;max-width:100%}
+    .operator-message-details[open]{order:1;flex:1 0 100%;max-width:100%}
     .operator-message-details[open]>summary{width:32px;margin-inline-start:auto}
     .operator-message-detail-panel{display:grid;gap:4px;max-width:100%;padding:8px 10px;border:1px solid var(--line);border-radius:8px;background:var(--card);font-size:12px;overflow-wrap:anywhere;text-align:start}
     .operator-message .operator-quote{display:grid;gap:2px;min-width:0}
@@ -2788,7 +2788,7 @@
       en:{details:'Message details',date:'Date and time',sender:'Sending number'}})[i18n.language]||{details:'Message details',date:'Date and time',sender:'Sending number'};
     const sources=groupSourceAttribution(m.sources);
     const details=clock||sources||m.sending_number?`<details class="operator-message-details"><summary aria-label="${esc(copy.details)}" title="${esc(copy.details)}">⋯</summary><div class="operator-message-detail-panel"><strong>${esc(copy.details)}</strong>${clock?`<span>${esc(copy.date)}: ${esc(i18n.date(stamp))}</span>`:''}${m.sending_number?`<span>${esc(copy.sender)}: ${esc(m.sending_number)}</span>`:''}${sources}</div></details>`:'';
-    return `<footer class="operator-message-meta"><div class="operator-message-origin">${author}${phone?`<span class="operator-message-participant-phone" data-user-content>· ${esc(phone)}</span>`:''}</div><div class="operator-message-actions">${clock?`<time datetime="${esc(new Date(stamp).toISOString())}">${esc(clock)}</time>`:''}<span class="operator-message-actions" data-message-footer-actions>${actions}</span>${details}</div></footer>`;
+    return `<footer class="operator-message-meta"><div class="operator-message-origin">${author}${phone?`<span class="operator-message-participant-phone" data-user-content>· ${esc(phone)}</span>`:''}</div><div class="operator-message-actions">${clock?`<time datetime="${esc(new Date(stamp).toISOString())}">${esc(clock)}</time>`:''}${details}<span class="operator-message-actions" data-message-footer-actions>${actions}</span></div></footer>`;
   }
   const quoteChannel=(m,route)=>String(m.source_channel_id||route?.channel_id||'');
   const quoteConversation=(m,route)=>String(m.source_conversation_id||route?.conversation_id||'');
