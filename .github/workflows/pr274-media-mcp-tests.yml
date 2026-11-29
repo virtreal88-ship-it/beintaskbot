@@ -36,12 +36,16 @@ jobs:
           python-version: '3.11'
       - name: Install Python test dependencies
         run: python -m pip install -r requirements.txt pytest imageio-ffmpeg==0.6.0
-      - name: Install test FFmpeg without system package mirrors
+      - name: Install test FFmpeg and FFprobe without system package mirrors
         run: |
           mkdir -p "$RUNNER_TEMP/media-test-bin"
           python -c 'import imageio_ffmpeg,os; os.symlink(imageio_ffmpeg.get_ffmpeg_exe(), os.path.join(os.environ["RUNNER_TEMP"],"media-test-bin","ffmpeg"))'
+          probe_archive="$(npm pack --silent --ignore-scripts --pack-destination "$RUNNER_TEMP" @ffprobe-installer/linux-x64@5.2.0)"
+          tar -xzf "$RUNNER_TEMP/$probe_archive" -C "$RUNNER_TEMP/media-test-bin" --strip-components=1 package/ffprobe
+          chmod +x "$RUNNER_TEMP/media-test-bin/ffprobe"
           echo "$RUNNER_TEMP/media-test-bin" >> "$GITHUB_PATH"
           "$RUNNER_TEMP/media-test-bin/ffmpeg" -version | head -n 1
+          "$RUNNER_TEMP/media-test-bin/ffprobe" -version | head -n 1
       - name: Install PDF renderer
         run: |
           if ! command -v pdftoppm >/dev/null; then
