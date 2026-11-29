@@ -35,7 +35,7 @@ const fs=require('node:fs'),assert=require('node:assert/strict');
    await page.evaluate(role=>{window.tenantOperator.member.role=role;document.dispatchEvent(new CustomEvent('tenant-profile',{detail:{member:window.tenantOperator.member}}));},role);
    await page.locator('#dialogDeveloperBadge').waitFor();
    assert.equal(await page.locator('#dialogDeveloperMarker').count(),0);
-   assert.equal(await page.locator('#dialogDeveloperAsk').isVisible(),true);
+   assert.equal(await page.locator('#dialogDeveloperAsk').count(),0);
   }
   await page.evaluate(()=>{window.tenantOperator.member.role='owner';document.dispatchEvent(new CustomEvent('tenant-profile',{detail:{member:window.tenantOperator.member}}));});
   await page.waitForFunction(()=>document.getElementById('dialogDeveloperMarker')?.disabled===false);
