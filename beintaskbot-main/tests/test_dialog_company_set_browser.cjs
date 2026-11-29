@@ -232,9 +232,16 @@ async function check(browser,width) {
     await colleaguePanel.getByText('+12025550111',{exact:true}).waitFor();
     assert.equal(await colleagueSelect.textContent(),akul.name);
     await load();
+    const reloadResponse = page.waitForResponse(response => {
+      const url = new URL(response.url());
+      return url.pathname === api && response.request().method() === 'GET' &&
+        url.searchParams.get('company_set') === '1' && url.searchParams.get('channel_id') === dialogues[0].channel_id;
+    });
     await showChat(page,0);
     await panel.getByText('+12025550222',{exact:true}).waitFor();
+    assert.equal((await reloadResponse).status(),200);
     assert.equal(await selected.textContent(),zoo.name,'the first employee choice survives a page reload');
+    assert.equal(await panel.getByRole('button',{name:'Retry',exact:true}).count(),0);
 
     const search=picker.locator('.operator-company-set-field').getByRole('searchbox',{name:'Search companies'});
     assert.equal(await picker.getByRole('searchbox').count(),1);
@@ -291,7 +298,7 @@ async function check(browser,width) {
     assert.equal(await selected.textContent(),akul.name);
     assert.deepEqual(await chips.allTextContents(),['Akul']);
     assert.equal(state.writes.length,2,'a removed company receives no write');
-    console.log('PASS '+width+'px: lazy panel, shared chips, independent selection, late reads, exact credit/task and revocation');
+    console.log('PASS '+width+'px: saved company after reload without Retry, shared chips, exact credit/task and revocation');
   }finally{
     state.holdAkul=false;state.held.splice(0).forEach(release=>release());
     await context.close();
@@ -300,6 +307,6 @@ async function check(browser,width) {
 
 (async()=>{
   const browser = await chromium.launch({headless:true,executablePath:process.env.CHROMIUM_PATH||undefined});
-  try{for(const width of [360,1440])await check(browser,width);}
+  try{for(const width of [360,390,1440])await check(browser,width);}
   finally{await browser.close();}
 })().catch(error=>{console.error(error);process.exitCode=1;});
