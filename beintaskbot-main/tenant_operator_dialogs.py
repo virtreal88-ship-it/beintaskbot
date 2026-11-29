@@ -1621,25 +1621,31 @@ def mark_all_read(profile, payload=None):
             'unread_before':int(snapshot.get('unread_count') or 0)}
 
 
-def _linked_support_case(cur, tenant, policy, channel, conversation_ids):
-    """Minimal support projection for an already-authorized exact dialogue."""
+def linked_support_rows(cur, tenant, policy, channel, conversation_ids, *, active_only=False):
+    """Support projection for an already-authorized exact dialogue."""
     from tenant_support_access import predicate
     scope, params = predicate(policy)
     if scope == 'FALSE' or not conversation_ids:
-        return None
+        return []
     # The support inbox predicate authorizes both active and resolved cases.
     # Never match a chat assignee, another source, or an unverified identity.
-    cur.execute("""SELECT t.status, m.display_name AS responsible_name
+    active_filter = " AND t.status IN ('new','waiting','in_progress')" if active_only else ''
+    limit = '' if active_only else ' LIMIT 1'
+    cur.execute("""SELECT t.id::text,t.description,t.status,m.display_name AS responsible_name
       FROM saas_support_tickets t
       LEFT JOIN saas_tenant_members m ON m.tenant_id=t.tenant_id AND m.telegram_id=t.assigned_to
       WHERE t.tenant_id=%s::uuid AND t.channel_id=%s::uuid AND t.conversation_id=ANY(%s::text[])
-        AND t.completion_outcome<>'test_stopped' AND """+scope+"""
+        AND t.completion_outcome<>'test_stopped' AND """+scope+active_filter+"""
       ORDER BY (t.status<>'resolved') DESC,
         CASE WHEN t.status='resolved' THEN COALESCE(t.resolved_at,t.updated_at,t.created_at)
-             ELSE t.created_at END DESC,t.id DESC LIMIT 1""",
+             ELSE t.created_at END DESC,t.id DESC"""+limit,
       (tenant,channel,list(conversation_ids),*params))
-    row=cur.fetchone()
-    return dict(row) if row else None
+    return cur.fetchall()
+
+
+def _linked_support_case(cur, tenant, policy, channel, conversation_ids):
+    rows = linked_support_rows(cur,tenant,policy,channel,conversation_ids)
+    return {key:rows[0][key] for key in ('status','responsible_name')} if rows else None
 
 
 def history(profile,provider,lead_id,channel='',conversation='',before=None,anchor=None,

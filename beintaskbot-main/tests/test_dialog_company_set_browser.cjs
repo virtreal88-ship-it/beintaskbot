@@ -13,6 +13,8 @@ const tenant = 'e14ff432-8490-4b12-85cc-5abfa785ce1e';
 const akul = {id:'3dc35b94-b98f-47ec-9a88-47807d69a481',name:'Akul',revision:'1'.repeat(64)};
 const zoo = {id:'77728e7c-33c8-4034-b8d5-c27385932cbe',name:'Zooplaza',revision:'2'.repeat(64)};
 const extra = {id:'6da1fca8-5725-4efc-9bf9-bd6888ed2eb5',name:'Pet Market',revision:'3'.repeat(64)};
+const testCase = {id:'f313f81f-5a96-4306-b16f-d61223435690',description:'Active case from this dialogue',
+  status:'in_progress',responsible_name:'Synthetic employee'};
 const dialogues = ['Primary','Reserve','New'].map((name,i)=>({
   provider:'connect',channel_id:'source-'+i,conversation_id:i===1?'223456789@lid':'12025550123@s.whatsapp.net',
   lead_id:41+i,channel_name:name,customer_name:name+' chat',customer_kind:'contact',can_send:false
@@ -21,7 +23,7 @@ const dialogues = ['Primary','Reserve','New'].map((name,i)=>({
 async function openApp(browser, width) {
   const context = await browser.newContext({viewport:{width,height:800},hasTouch:width<=900});
   await context.grantPermissions(['clipboard-read','clipboard-write'],{origin});
-  const state = {companies:[akul,zoo],choices:new Map(),calls:[],writes:[],held:[],holdAkul:true};
+  const state = {companies:[akul,zoo],choices:new Map(),calls:[],writes:[],held:[],holdAkul:true,caseReads:[],caseActive:true};
   const companyResult = (route, actor) => {
     const legacy = [akul.id,zoo.id][route.lead_id-41];
     const preference = state.choices.get(actor+':'+route.channel_id);
@@ -48,6 +50,16 @@ async function openApp(browser, width) {
         return result({dialog,messages:[],next_before:null});
       }
       if(url.pathname.endsWith('/dialogs'))return result({dialogs:dialogues,channels:[],agents:[],next_offset:null});
+      if(url.pathname.endsWith('/support-tickets')&&url.searchParams.get('dialog_cases')==='1'){
+        const query=Object.fromEntries(url.searchParams),dialog=dialogues.find(d=>d.channel_id===query.channel_id);
+        assert.equal(request.method(),'GET');
+        assert.equal(query.expected_tenant_id,tenant);
+        assert.equal(query.expected_user_id,String(user));
+        assert.equal(query.lead_id,String(dialog.lead_id));
+        assert.equal(query.conversation_id,dialog.conversation_id);
+        state.caseReads.push(query);
+        return result({tickets:dialog===dialogues[0]&&state.caseActive?[testCase]:[]});
+      }
       if(!url.pathname.startsWith(api))return result({});
       const post = request.method()==='POST';
       const data = post?request.postDataJSON():Object.fromEntries(url.searchParams);
@@ -153,6 +165,17 @@ async function check(browser,width) {
     assert.deepEqual(await chips.allTextContents(),['Akul','Zooplaza']);
     assert.equal(await selected.inputValue(),akul.id);
     assert.equal(state.calls.filter(c=>!c.post).length,1);
+    assert.equal(state.caseReads.length,0,'case data loads only when its tab opens');
+    await panel.getByRole('tab',{name:'Cases'}).click();
+    const caseLink=panel.getByRole('link',{name:testCase.description});
+    await caseLink.waitFor();
+    assert.equal(await caseLink.getAttribute('href'),'/app?view=support&support_ticket_id='+testCase.id);
+    await panel.getByText(/Synthetic employee/).waitFor();
+    state.caseActive=false;
+    await page.evaluate(()=>document.dispatchEvent(new CustomEvent('tenant-support-changed')));
+    await panel.getByText('No active cases.').waitFor();
+    assert.equal(await caseLink.count(),0);
+    await panel.getByRole('tab',{name:'Main',exact:true}).click();
     assert(await panel.locator('[data-company-set-picker]').evaluate(el=>el.scrollWidth<=el.clientWidth+1));
     const lateProfile = page.waitForRequest(req=>req.url().endsWith(api)&&req.postDataJSON()?.action==='company_profile'
       &&req.postDataJSON()?.expected_company_id===zoo.id);

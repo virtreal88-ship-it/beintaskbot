@@ -495,6 +495,27 @@ def listing(profile, status='unresolved', assignee='', offset=0, search='', chan
     return result
 
 
+def list_dialog_cases(profile, channel, conversation, lead_id):
+    from tenant_connect_dialog_equivalence import members
+    from tenant_operator_access import access, assert_route
+    from tenant_operator_dialogs import linked_support_rows
+
+    channel = identifier(channel)
+    try:
+        lead_id = int(lead_id)
+    except (TypeError, ValueError):
+        raise TenantLinearError('Выберите диалог.',400) from None
+    if not lead_id or not isinstance(conversation,str) or not 1<=len(conversation)<=160 or conversation.strip()!=conversation:
+        raise TenantLinearError('Выберите диалог.',400)
+    with _connect() as conn, conn.cursor() as cur:
+        tenant, _, support_policy = policy_access(cur,profile)
+        _, _, dialog_policy = access(cur,profile,'dialogs','view')
+        route = assert_route(cur,tenant,dialog_policy,'connect',conversation,channel,lead_id,
+                             allow_closed_archive=True,owner_overview=dialog_policy.profile.get('role')=='owner')
+        identities = members(cur,tenant,channel,route['conversation_id'])
+        return {'tickets':linked_support_rows(cur,tenant,support_policy,channel,identities,active_only=True)}
+
+
 def detail(profile, ticket_id, before=None, message_id=None, *, notification_id=None, card_history=False):
     ticket_id=identifier(ticket_id)
     with _connect() as conn:
