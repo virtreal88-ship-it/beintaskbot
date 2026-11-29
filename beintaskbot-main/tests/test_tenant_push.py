@@ -2,7 +2,7 @@ import base64
 from datetime import datetime, timezone
 from types import SimpleNamespace
 import unittest
-from unittest.mock import MagicMock, Mock, AsyncMock
+from unittest.mock import MagicMock, Mock, AsyncMock, patch
 
 from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
@@ -34,7 +34,6 @@ class PushStorageTests(unittest.TestCase):
         self.profile=person();self.sub=subscription()
 
     def test_verified_reviewer_logout_does_not_touch_foreign_push_device(self):
-        from unittest.mock import patch
         import moderation_demo
         current = moderation_demo.DemoConfig('00000000-0000-0000-0000-000000000123', 'review', 'unused', 9999999999)
         profile = {**self.profile, 'tenant_id': current.tenant_id, 'telegram_id': current.user_id}
@@ -141,7 +140,8 @@ class PushApiTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
         self.profile=person();self.register=Mock(return_value={'device_id':'hash'});self.disable=Mock();self.list=Mock(return_value=[])
         self.log=Mock()
-        push_api.web=SimpleNamespace(Request=object,Response=object,json_response=ApiResponse)
+        self.enterContext(patch.object(push_api, 'web', SimpleNamespace(
+            Request=object, Response=object, json_response=ApiResponse)))
         self.api=push_api.handler(push_api.PushApiContext(
             member=lambda request:self.profile,list_devices=self.list,register_device=self.register,
             disable_device=self.disable,origin='https://crm.pro.az',max_devices=5,
