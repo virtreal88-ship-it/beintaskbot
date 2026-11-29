@@ -172,6 +172,12 @@ function installCardFixture(){
    await rows.first().click();
    await page.locator('#supportTicketTitle').waitFor();
    assert.equal(await page.locator('#supportTab-activity').getAttribute('aria-selected'),'true');
+   const formatAction=page.locator('#supportOpenDialogue + #supportFormatDescription');
+   await formatAction.waitFor({state:'visible'});
+   assert.equal(await formatAction.evaluate(button=>{
+     const ai=button.getBoundingClientRect(),dialog=button.previousElementSibling.getBoundingClientRect();
+     return ai.left>=dialog.right&&ai.top<dialog.bottom&&ai.bottom>dialog.top;
+   }),true,'the AI and dialogue actions share one row');
    const statusField=page.locator('#supportCaseData #supportEditStatus');
    assert.equal(await page.locator('.support-card-header #supportEditStatus').count(),0);
    assert.equal(await page.locator('.support-card-header').evaluate(header=>{
@@ -194,6 +200,7 @@ function installCardFixture(){
    await historyHeader.locator('.operator-header-avatar img[src]').waitFor();
    assert.equal(await historyHeader.locator('[data-header-phone]').count(),0);
    assert.equal(await page.locator('#supportOpenDialogue').isVisible(),false);
+   assert.equal(await formatAction.isVisible(),false);
    assert.equal(await page.evaluate(()=>!!notificationCaseFixture.fullHistory),false,'viewing the header does not load the full dialogue');
    assert.equal(avatarReads[0].conversation_id,await page.evaluate(()=>notificationCaseFixture.groupRoute.conversation_id));
    assert.equal(await historyHeader.evaluate(header=>header.getBoundingClientRect().bottom<=document.querySelector('#supportHistoryScroll').getBoundingClientRect().top),true);

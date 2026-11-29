@@ -72,7 +72,9 @@
       #supportCaseBody{display:flex;flex:1 1 auto;flex-direction:column;min-width:0;min-height:0;width:100%}
       #supportDetail .support-case-navigation{display:flex;gap:6px;align-items:center;border-bottom:1px solid var(--line);padding-inline:8px}
       #supportDetail .support-case-tabs{flex:1;min-width:0;border-bottom:0}
-      #supportOpenDialogue{margin-inline-start:auto;min-height:38px}
+      #supportDetail .support-case-navigation-actions{display:flex;align-items:center;justify-content:flex-end;gap:6px;margin-inline-start:auto;flex-wrap:wrap}
+      #supportDetail .support-case-navigation-actions:not(:has(>button:not([hidden]))){display:none}
+      #supportDetail .support-case-navigation-actions button{min-height:38px;white-space:nowrap}
       #supportCustomerOverlay{position:absolute;inset:0;z-index:9;display:grid;grid-template-rows:auto auto minmax(0,1fr);background:var(--card);padding:10px;min-height:0}
       #supportCustomerOverlay[hidden]{display:none}
       #supportCustomerOverlay>header{display:flex;justify-content:space-between;align-items:center;gap:8px}
@@ -349,6 +351,8 @@
     if(navigation.parentNode!==tabHost){if(desktop)tabHost.prepend(navigation);else host.querySelector('.support-card-header').after(navigation);}
     host.querySelector('.support-case-main').hidden=['details','company'].includes(active);
     $('supportOpenDialogue').hidden=!canOpenCaseDialog(detailData.ticket)||(active==='history'&&!!$('supportHistoryOpenDialogue'));
+    const format=$('supportFormatDescription');
+    if(format)format.hidden=active!=='activity';
     for(const name of casePanes){
       const panel=$('supportPanel-'+name),tab=$('supportTab-'+name),dataRegion=desktop&&['details','company'].includes(name);
       panel.hidden=!dataRegion&&name!==active;
@@ -406,7 +410,7 @@
       tab.textContent=tabText(name);tab.onclick=()=>selectCaseTab(name,{clearReply:true});tabs.append(tab);
       panel.id='supportPanel-'+name;panel.dataset.supportPanel=name;panel.tabIndex=0;panel.hidden=name==='history';panels[name]=panel;
     }
-    const earlier=$('supportEarlier'),history=$('supportHistory');
+    const earlier=$('supportEarlier'),history=$('supportHistory'),format=$('supportFormatDescription');
     panels.details.className='support-case-data';panels.details.append($('supportCaseData'));
     panels.company.className='support-case-company';
     panels.company.innerHTML=`<h3 id="supportCompanyHeading">${esc(tabText('company'))}</h3><div id="supportCompanyHost"></div>`;
@@ -417,11 +421,14 @@
     divider.tabIndex=0;divider.setAttribute('role','separator');divider.setAttribute('aria-orientation','vertical');
     divider.setAttribute('aria-label',cardText('resize'));divider.setAttribute('aria-valuemin','16');divider.setAttribute('aria-valuemax','40');divider.setAttribute('aria-valuenow','20');
     columns.append(panels.details,main,divider,panels.company);host.append(columns);installCompanyDivider(columns,divider);
-    const navigation=document.createElement('div'),open=document.createElement('button');
+    const navigation=document.createElement('div'),actions=document.createElement('div'),open=document.createElement('button');
     navigation.className='support-case-navigation';
+    actions.className='support-case-navigation-actions';
     open.type='button';open.className='outline';open.id='supportOpenDialogue';open.textContent=tabText('dialog');
     open.hidden=!canOpenCaseDialog(ticket);open.onclick=()=>void showCaseDialog(open);
-    navigation.append(tabs,open);
+    actions.append(open);
+    if(format)actions.append(format);
+    navigation.append(tabs,actions);
     main.append(navigation,panels.activity,panels.history,panels.developer);
     panels.history.innerHTML=`<header id="supportHistoryHeader" class="operator-conversation-header"></header>
       <div id="supportHistoryScroll" class="support-case-scroll" data-support-dialog-history data-support-ticket-id="${esc(ticket.id)}" data-lead-id="${esc(ticket.lead_id)}"><p id="supportDialogueNotice" role="status" aria-live="polite"></p></div>`;
