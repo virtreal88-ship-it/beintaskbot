@@ -1030,7 +1030,11 @@ const developerPath=(state,suffix='/developer')=>ticketPath(state.ticket,suffix)
       }
     }
     state.refreshDeveloper=()=>{
-      directoryRevision=developerDirectory?.revision||directoryRevision;
+      const latest=developerDirectory?.revision;
+      if(latest!==directoryRevision){
+        directoryRevision=latest;
+        select.value='';
+      }
       paintRecipients();repaint();
       if(!watchRequest&&revision!=null){clearTimeout(watchTimer);watchTimer=setTimeout(watchUpdates,1000);}
     };
