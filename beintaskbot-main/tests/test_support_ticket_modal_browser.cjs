@@ -57,7 +57,7 @@ function installCardFixture(){
       const general=url.pathname==='/api/platform/operator/dialog-company';
       const profile=body.action==='company_profile',section=body.action==='company_tasks';
       const extra=profile?{company_profile:{state:'available',actions:[],registration_phone:'+994000000000',balance:25}}:section?{company_section:{state:'available',rows:[]}}:{};
-      return new Response(JSON.stringify(general?{success:true,...extra,binding:fixture.noCompany?null:{company_id:'internal-company',company_name:'Bound company',can_manage:false}}:{success:true,public_link:{state:'not_found'}}),{headers:{'Content-Type':'application/json'}});
+      return new Response(JSON.stringify(general?{success:true,...extra,binding:fixture.noCompany?null:{company_id:'internal-company',company_name:'Bound company',can_manage:false}}:{success:true,public_link:{state:'rejected'}}),{headers:{'Content-Type':'application/json'}});
     }
     if(url.pathname.endsWith('/dialogs/history')){
       fixture.fullHistory=Object.fromEntries(url.searchParams);
@@ -146,6 +146,16 @@ function installCardFixture(){
    await rows.first().click();
    await page.locator('#supportTicketTitle').waitFor();
    assert.equal(await page.locator('#supportTab-activity').getAttribute('aria-selected'),'true');
+   const statusField=page.locator('#supportCaseData #supportEditStatus');
+   assert.equal(await page.locator('.support-card-header #supportEditStatus').count(),0);
+   assert.equal(await page.locator('.support-card-header').evaluate(header=>{
+     const card=header.closest('#supportDetailContent').getBoundingClientRect();
+     const bounds=header.getBoundingClientRect();
+     return bounds.top>=card.top&&[...header.querySelectorAll('h2,#supportClose,#supportSave,.support-header-menu summary')]
+       .every(element=>element.getBoundingClientRect().top>=card.top+8);
+   }),true);
+   if(width<900)await page.locator('#supportTab-details').click();
+   await statusField.waitFor();
    assert.equal(await page.locator('#supportTab-dialog,#supportTake,#supportResolve').count(),0);
    await page.locator('#supportTab-history').click();
    await page.locator('#supportHistory').getByText('Within-case message').waitFor();
@@ -170,6 +180,10 @@ function installCardFixture(){
    await page.locator('#supportCompanyHost').getByText('Bound company',{exact:true}).first().waitFor({state:'attached'});
    const company=page.locator('#supportCompanyHost');
    await company.getByText('+994000000000',{exact:true}).waitFor();
+   const customerLink=company.locator('[data-company-public-link]');
+   await customerLink.getByRole('button',{name:'Скопировать ссылку'}).waitFor();
+   await customerLink.getByRole('status').getByText('Operator отклонил запрос ссылки.').waitFor();
+   assert.equal(await customerLink.getByText('Ссылка для клиента',{exact:true}).isVisible(),false);
    await page.evaluate(()=>document.dispatchEvent(new CustomEvent('tenant-auth-pending')));
    assert.equal(await company.locator('[data-operator-dialog-company]').count(),0);
    await page.evaluate(()=>document.dispatchEvent(new CustomEvent('tenant-profile',{detail:notificationCaseFixture.profile})));
@@ -248,11 +262,13 @@ function installCardFixture(){
    await page.locator('#supportDeveloperTarget').selectOption('0');
    await page.locator('#supportDeveloperStart').click();
    await input.waitFor();
-   const originalStatus=await page.locator('#supportEditStatus').inputValue();
-   await page.locator('#supportEditStatus').selectOption('resolved');
+   if(width<900)await page.locator('#supportTab-details').click();
+   const originalStatus=await statusField.inputValue();
+   await statusField.selectOption('resolved');
    await page.getByText('Сначала завершите диалог с разработчиком',{exact:true}).waitFor();
-   assert.equal(await page.locator('#supportEditStatus').inputValue(),originalStatus);
+   assert.equal(await statusField.inputValue(),originalStatus);
    await page.locator('#supportResolveWarning button').click();
+   if(width<900)await page.locator('#supportTab-developer').click();
    assert.equal(await input.inputValue(),'');
    assert.equal(await page.evaluate(()=>notificationCaseFixture.developerPosts.length),0);
    await input.fill('First exact message');
@@ -270,9 +286,10 @@ function installCardFixture(){
    await page.locator('#supportDeveloperPastHistory').getByText('Late verified answer').waitFor();
    await page.locator('#supportDeveloperEnd').click();
    await page.locator('#supportDeveloperEnd').waitFor({state:'hidden'});
-   await page.locator('#supportEditStatus').selectOption('resolved');
+   if(width<900)await page.locator('#supportTab-details').click();
+   await statusField.selectOption('resolved');
    await page.waitForFunction(()=>!document.querySelector('#supportEditStatus').disabled);
-   assert.equal(await page.locator('#supportEditStatus').inputValue(),'resolved');
+   assert.equal(await statusField.inputValue(),'resolved');
    await page.locator('#supportTab-activity').click();
    await page.locator('#supportDescription').fill('Unsaved note');
    await page.locator('#supportOpenDialogue').click();

@@ -69,7 +69,6 @@
       #supportDetail .support-header-menu summary{display:grid;place-items:center;cursor:pointer;list-style:none;box-sizing:border-box}
       #supportDetail .support-header-menu summary::-webkit-details-marker{display:none}
       #supportDetail .support-header-menu button{position:absolute;z-index:3;inset-inline-end:0;top:100%;white-space:nowrap;background:var(--card);color:var(--danger)}
-      #supportDetail #supportEditStatus{width:auto;max-width:100%;min-height:38px}
       #supportCaseBody{display:flex;flex:1 1 auto;flex-direction:column;min-width:0;min-height:0;width:100%}
       #supportDetail .support-case-navigation{display:flex;gap:6px;align-items:center;border-bottom:1px solid var(--line);padding-inline:8px}
       #supportDetail .support-case-tabs{flex:1;min-width:0;border-bottom:0}
@@ -83,15 +82,14 @@
       body:has(#supportDetail:not([hidden])) :is(#dealModal,#nativeEntityCard[data-type=deal]).show{z-index:10001}
       @media(max-width:600px){
         #supportDetail .support-card-header>.support-heading{grid-template-columns:minmax(0,1fr)}
-        #supportDetail .support-header-actions{display:grid;grid-template-columns:minmax(0,1fr) auto auto auto;width:100%}
-        #supportDetail #supportEditStatus{width:100%;min-width:0}
+        #supportDetail .support-header-actions{justify-content:flex-end;flex-wrap:wrap}
         #supportDetail .support-case-navigation{flex-wrap:wrap}
         #supportDetail .support-case-tabs{display:flex;flex-wrap:wrap}
       }
       #supportDetail .support-edit label{font-size:13px;color:var(--muted)}
       #supportDetail .support-edit textarea{color:var(--ink);font:inherit;font-size:14px;line-height:1.5;resize:vertical}
       #supportDetail .support-modal-card{width:100%;height:100dvh;max-height:100dvh;box-sizing:border-box;padding:0;border-radius:0;box-shadow:none;display:flex;flex-direction:column;overflow:hidden}
-      #supportDetail .support-card-header{position:relative;z-index:4;flex:none;padding:10px 18px;background:var(--card);border-bottom:1px solid var(--line)}
+      #supportDetail .support-card-header{position:relative;top:0;z-index:4;flex:none;padding:max(12px,env(safe-area-inset-top)) 18px 10px;background:var(--card);border-bottom:1px solid var(--line)}
       #supportDetail .support-heading{flex-wrap:nowrap}
       #supportDetail .support-case-tabs{display:flex;position:static;flex:none;min-width:0;gap:4px;padding:0 18px;border-bottom:1px solid var(--line)}
       #supportDetail .support-case-tabs button{min-height:42px;padding:4px 12px;border:0;border-radius:0;font:inherit}
@@ -107,6 +105,7 @@
       #supportDetail #supportCompanyHost .operator-company-tabs{height:auto;flex-wrap:wrap;align-items:center;margin-block-end:8px}
       #supportDetail #supportCompanyHost .operator-company-tabs button{height:auto;min-height:32px}
       #supportDetail .support-case-company h3,#supportDetail .support-activity h3{font-size:15px;margin:0 0 10px}
+      #supportCompanyHost [data-company-public-link]>span{display:none}
       #supportDetail .support-link-actions{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
       #supportDetail .support-link-actions a{overflow-wrap:anywhere}
       #supportDetail #supportLinkCopy{min-width:36px;font-size:18px}
@@ -120,7 +119,7 @@
       #supportDetail .support-case-data{padding:16px;overflow:auto;overscroll-behavior:contain}
       #supportDetail .support-case-data h3{margin:0 0 10px;font-size:16px}
       #supportDetail .support-case-stage{margin:0 0 18px}
-      #supportDetail .support-case-stage select{min-height:48px;background-color:color-mix(in srgb,var(--brand) 38%,var(--card));color:var(--ink);font:inherit}
+      #supportDetail #supportEditStatus{min-height:54px;padding:12px 14px;border-color:transparent;background-color:#99ccff;color:#172b40;font:inherit}
       #supportDetail .support-case-stage option{background:var(--card);color:var(--ink)}
       #supportDetail .support-data-block{margin:0 0 18px}
       #supportDetail .support-data-block dl{margin:0;padding:4px 12px;border:1px solid var(--line);border-radius:10px;background:var(--app-raised,var(--paper))}
@@ -159,7 +158,7 @@
       @media(max-width:899px){
         #supportDetail{top:var(--support-visual-top,0px);bottom:auto;height:var(--support-visual-height,100dvh);padding:0}
         #supportDetail .support-modal-card{height:100%;max-height:100%;border-radius:0}
-        #supportDetail .support-card-header{padding:6px 12px}
+        #supportDetail .support-card-header{padding:max(8px,env(safe-area-inset-top)) 12px 8px}
         #supportDetail .support-card-columns{display:flex;flex-direction:column;gap:0;padding:0}
         #supportDetail :is(.support-case-data,.support-case-main,.support-case-company){flex:1;border:0;border-radius:0;margin:0}
         #supportDetail .support-company-divider{display:none}
@@ -496,9 +495,6 @@
     host.innerHTML=`<div id="supportCaseBody"><div class="support-heading">
       <h2 id="supportTicketTitle" title="${esc(ticket.id)}">${workspaceText('case')} #${esc(ticket.id.slice(0,8).toUpperCase())}</h2>
       <div class="support-header-actions">
-        <select id="supportEditStatus" aria-label="${esc(t('status'))}">
-          ${statuses.map(key=>`<option value="${key}" ${key===ticket.status?'selected':''}>${t(key)}</option>`).join('')}
-        </select>
         <button type="button" class="outline" id="supportClose">${t('close')}</button>
         <button type="button" class="primary" id="supportSave">${t('save')}</button>
         ${result.capabilities?.delete===true?`<details class="support-header-menu"><summary aria-label="${esc(t('moreActions'))}">⋯</summary><button type="button" class="outline" id="supportDelete">${deleteCopy('button')}</button></details>`:''}
@@ -507,6 +503,11 @@
     <p id="supportDetailNotice" role="alert" aria-live="polite"></p>
     <div id="supportCaseData">
       <h3 id="supportDataHeading">${tabText('details')}</h3>
+      <div class="support-case-stage">
+        <select id="supportEditStatus" aria-label="${esc(t('status'))}">
+          ${statuses.map(key=>`<option value="${key}" ${key===ticket.status?'selected':''}>${t(key)}</option>`).join('')}
+        </select>
+      </div>
       <section class="support-data-block"><h3>${tabText('contact')}</h3><dl>
         <div><dt>${tabText('name')}</dt><dd data-user-content>${esc(displayName(ticket))}</dd></div>
         ${phone?`<div><dt>${tabText('phone')}</dt><dd id="supportVerifiedPhone" data-user-content>${esc(phone)}</dd></div>`:''}
