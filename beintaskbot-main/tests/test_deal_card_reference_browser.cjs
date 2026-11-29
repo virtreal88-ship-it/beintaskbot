@@ -286,7 +286,8 @@ async function checkCreateDealFromDialog(browser,{width,limited=false}){
     await create.waitFor();
     await createTask.waitFor();
     const crm=panel.locator('#operatorCompanyView-crm');
-    assert.equal(await crm.locator('#operatorCreateDeal,#operatorCreateTask').count(),2);
+    assert.equal(await crm.locator('section > h3:text-is("Сделки") + div #operatorCreateDeal').count(),1);
+    assert.equal(await crm.locator('section > h3:text-is("Задачи") + div #operatorCreateTask').count(),1);
     const refreshCompany=()=>page.evaluate(()=>window.tenantDialogueCompany.refreshPublicLink(true));
     const assertCrmSelected=async()=>{
       assert.equal(await panel.getByRole('tab',{name:'CRM',exact:true}).getAttribute('aria-selected'),'true');

@@ -17,12 +17,12 @@
     ['🚗','Поездки и предметы','Səyahət və əşyalar','Travel and objects','🚗 🚕 🚌 🚎 🚓 🚑 🚒 🚚 🚲 🛴 🚆 🚇 🚀 ✈️ 🚁 🚢 🏖️ 🗻 🏠 🏢 🗺️ 🧳 ⏰ ⌚ 📱 💻 📷 💡 🔑 🔒 📚 📝 📎 💸 💳 🔔 📦'],
     ['❤️','Символы','Simvollar','Symbols','❤️ 🩷 🧡 💛 💚 💙 🩵 💜 🤎 🖤 🤍 💔 ❤️‍🔥 ❤️‍🩹 💖 💗 💓 💞 💕 💟 💯 ✅ ❌ ⚠️ ❗ ❓ ➕ ➖ ♻️ 🔁 🔝 🆗 🆕 ☮️ ✨ 💬 💤'],
   ];
-  function createEmojiPicker(input,onOpen){
+  function createEmojiPicker(input,onOpen,prefix="operatorComposerEmoji"){
     const trigger=document.createElement('button');
-    trigger.type='button';trigger.id='operatorComposerEmoji';trigger.className='outline operator-icon-action';
+    trigger.type='button';trigger.id=prefix;trigger.className='outline operator-icon-action';
     trigger.innerHTML=icons.emoji;trigger.title=copy('emoji');trigger.setAttribute('aria-label',copy('emoji'));
-    trigger.setAttribute('aria-expanded','false');trigger.setAttribute('aria-controls','operatorComposerEmojiPanel');
-    const panel=document.createElement('div');panel.id='operatorComposerEmojiPanel';panel.hidden=true;
+    trigger.setAttribute('aria-expanded','false');trigger.setAttribute('aria-controls',prefix+'Panel');
+    const panel=document.createElement('div');panel.id=prefix+'Panel';panel.hidden=true;
     panel.className='operator-emoji-panel';panel.setAttribute('role','group');panel.setAttribute('aria-label',copy('emoji'));
     const grid=document.createElement('div');grid.className='operator-emoji-grid';
     const categories=document.createElement('div');categories.className='operator-emoji-categories';
@@ -69,7 +69,7 @@
   const close=focus=>{if(!active)return;active.menu.hidden=true;active.ai.setAttribute('aria-expanded','false');if(focus)active.ai.focus();};
   function clear(){close(false);active?.emoji.close(false);active?.observer.disconnect();active?.composer?.removeAttribute('data-voice-editor-open');active=null;}
   function attach(){
-    const actions=document.querySelector('.operator-composer-actions'),input=document.getElementById('chatText'),send=document.getElementById('sendChat');
+    const send=document.getElementById('sendChat'),input=document.getElementById('chatText'),actions=send?.closest('.operator-composer-actions');
     if(!actions||!input||!send||actions.closest('[data-widget-reply="true"]')){clear();return;}
     if(active?.actions===actions){active.refresh();return;}
     clear();
@@ -188,5 +188,20 @@
       event.preventDefault();event.stopImmediatePropagation();close(true);
     }
   },true);
+  window.tenantDialogComposer={mountEmoji(input,actions,prefix,before){
+    const picker=createEmojiPicker(input,()=>{},prefix);
+    actions.insertBefore(picker.trigger,before||null);actions.append(picker.panel);
+    const outside=event=>{if(!picker.panel.contains(event.target)&&!picker.trigger.contains(event.target))picker.close(false);};
+    const escape=event=>{
+      if(event.key==='Escape'&&!picker.panel.hidden){
+        event.preventDefault();event.stopImmediatePropagation();picker.close(true);
+      }
+    };
+    document.addEventListener('pointerdown',outside);
+    document.addEventListener('keydown',escape,true);
+    return {setDisabled(disabled){picker.trigger.disabled=disabled;if(disabled)picker.close(false);},
+      dispose(){document.removeEventListener('pointerdown',outside);document.removeEventListener('keydown',escape,true);
+        picker.trigger.remove();picker.panel.remove();}};
+  }};
   attach();
 })();
