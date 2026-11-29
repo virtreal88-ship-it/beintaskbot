@@ -307,10 +307,6 @@ function installCardFixture(){
    await page.locator('#supportCompanyHost').getByText('Bound company',{exact:true}).first().waitFor({state:'attached'});
    const company=page.locator('#supportCompanyHost');
    await company.getByText('+994000000000',{exact:true}).waitFor();
-   const customerLink=company.locator('[data-company-public-link]');
-   await customerLink.getByRole('button',{name:'Скопировать ссылку'}).waitFor();
-   await customerLink.getByRole('status').getByText('Operator отклонил запрос ссылки.').waitFor();
-   assert.equal(await customerLink.getByText('Ссылка для клиента',{exact:true}).isVisible(),false);
    await page.evaluate(()=>document.dispatchEvent(new CustomEvent('tenant-auth-pending')));
    assert.equal(await company.locator('[data-operator-dialog-company]').count(),0);
    await page.evaluate(()=>document.dispatchEvent(new CustomEvent('tenant-profile',{detail:notificationCaseFixture.profile})));
@@ -322,6 +318,10 @@ function installCardFixture(){
    assert.equal(await page.evaluate(()=>notificationCaseFixture.companyReads.some(row=>row.path==='/api/platform/operator/dialog-company'&&row.query.channel_id===notificationCaseFixture.channel)),true);
    assert.equal(await page.evaluate(()=>notificationCaseFixture.companyReads.some(row=>['company_tasks','company_modules','company_history'].includes(row.body.action))),false);
    const tasks=page.locator('#operatorCompanyTab-tasks');await tasks.click();
+   const customerLink=company.locator('[data-company-public-link]');
+   await customerLink.getByRole('button',{name:'Скопировать ссылку'}).waitFor();
+   await customerLink.getByRole('status').getByText('Operator отклонил запрос ссылки.').waitFor();
+   assert.equal(await customerLink.getByText('Ссылка для клиента',{exact:true}).isVisible(),false);
    await page.waitForFunction(()=>notificationCaseFixture.companyReads.some(row=>row.body.action==='company_tasks'&&row.body.expected_company_id==='internal-company'));
    await page.locator('#operatorCompanyTab-main').click();
    await page.evaluate(()=>{const f=notificationCaseFixture;f.multipleCompanies=true;f.companyVersion+='!';});
