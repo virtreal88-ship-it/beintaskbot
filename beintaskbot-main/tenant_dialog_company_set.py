@@ -416,6 +416,9 @@ def _projection(cur, tenant, actor, policy, route, current):
 
 
 def _save(cur, tenant, actor, current, company, *, linked, subjects=None):
+    if linked and (current.active or not current.companies):
+        active_id = current.active.company.id if current.active else company.id
+        _save_choice(cur, tenant, current.subject, active_id)
     cur.execute(f"""INSERT INTO {_LINKS}
       (tenant_id,subject,company_id,origin,account,generation,instance_id,linked,revision,updated_by)
       SELECT %s::uuid,s,%s::uuid,%s,%s,%s,%s::uuid,%s,%s::uuid,%s FROM unnest(%s::text[]) AS s
