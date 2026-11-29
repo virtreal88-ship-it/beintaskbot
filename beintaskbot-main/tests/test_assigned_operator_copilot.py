@@ -69,6 +69,64 @@ def test_private_employee_command_returns_text_without_sending_or_learning(ready
     assert db.execute('SELECT count(*) AS n FROM saas_knowledge_candidates')[0]['n'] == 0
 
 
+@pytest.mark.parametrize('denied', [None, 'ai', 'create', 'source'])
+def test_support_case_formatting_uses_its_own_permission_and_no_dialog_history(ready, monkeypatch, denied):
+    from tenant_support_inbox_store import create
+
+    db, _, generated, data = ready
+    monkeypatch.setenv('TENANT_SCOPED_ACCESS_ENABLED', 'true')
+    employee = {'tenant_id': A, 'telegram_id': 33}
+    db.execute("""INSERT INTO saas_tenant_members(tenant_id,telegram_id,role,display_name,permissions)
+       VALUES(%s::uuid,33,'operator','Support employee','["support","dialogs","deals"]')""", (A,))
+    settings = {'33': {'ai_enabled': denied != 'ai', 'access_scopes': {
+        'support': {'view': 'self', 'create': 'none' if denied == 'create' else 'self'},
+        'deals': {'view': 'none'}, 'dialogs': {'view': 'self'},
+    }}}
+    db.execute("""INSERT INTO saas_tenant_workflow_policies(tenant_id,policy_key,value)
+        VALUES(%s::uuid,'members',%s::jsonb)""", (A, json.dumps(settings)))
+    if denied != 'source':
+        db.execute("""INSERT INTO saas_dialog_source_members(tenant_id,source_id,employee_id,updated_by)
+           VALUES(%s::uuid,%s::uuid,33,11)""", (A, CA))
+    db.commit()
+    payload = {key: data[key] for key in ('request_id', 'channel_id', 'conversation_id', 'lead_id')}
+    payload['description'] = 'Printer stopped printing. Check it.'
+    formatted = {'description': 'Printer stopped printing.', 'next_steps': 'Check the printer.'}
+
+    def respond(*args, **kwargs):
+        kwargs['before_dispatch'](object())
+        assert args[3:] == ([], payload['description'])
+        assert kwargs['extra_context'] is None
+        assert kwargs['images'] == []
+        return json.dumps(formatted), {}
+
+    generated.side_effect = respond
+    if denied:
+        with pytest.raises(TenantLinearError) as error:
+            copilot.format_case_description(employee, payload)
+        assert error.value.status == 403
+        generated.assert_not_called()
+        return
+    with db.cursor() as cur:
+        from tenant_operator_access import access
+        _, _, policy = access(cur, employee)
+        capabilities = policy.public_capabilities()
+        assert capabilities['support_case_ai'] is True
+        assert capabilities['chat_ai'] is False
+    db.commit()
+    with pytest.raises(TenantLinearError) as denied_reply:
+        copilot.run(employee, data)
+    assert denied_reply.value.status == 403
+    assert copilot.format_case_description(employee, payload) == formatted
+    generated.assert_called_once()
+    assert db.execute('SELECT count(*) AS n FROM saas_support_tickets')[0]['n'] == 0
+    submission = {**payload, **formatted, 'request_id': str(uuid.uuid4()),
+                  'original_description': payload['description']}
+    case = create(employee, submission)
+    assert create(employee, submission)['ticket']['id'] == case['ticket']['id']
+    assert db.execute('SELECT count(*) AS n FROM saas_support_tickets')[0]['n'] == 1
+    assert db.execute('SELECT count(*) AS n FROM saas_chat_send_receipts')[0]['n'] == 0
+
+
 def test_no_assignment_blocks_generation_and_reservation(ready):
     db,other,generated,data = ready
     db.execute("UPDATE saas_ai_conversation_state SET agent_id=NULL WHERE tenant_id=%s::uuid",(A,));db.commit()

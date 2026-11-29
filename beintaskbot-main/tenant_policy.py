@@ -348,6 +348,7 @@ class TenantPolicy:
                 'deal_board': self.deal_board(),
                 'kommo_deals': self.kommo_access() and pages['deals'],
                 'chat_ai': self.can_use_chat_ai(),
+                'support_case_ai': self.can_format_support_case_with_ai(),
                 'hot_orders': HotOrderPolicy(self).capabilities(),
                 'notification_events': notification_catalog(),
                 'pipeline_scope': self.pipeline_scope(), 'kommo_pipeline_scope': self.kommo_pipeline_scope(), 'task_scope': self.task_scope(),
@@ -391,7 +392,11 @@ class TenantPolicy:
         return result
 
     def can_use_chat_ai(self) -> bool:
-        return (self.profile.get('active') is not False and self.can_read_legacy_crm()
+        return self.can_format_support_case_with_ai() and self.can_read_legacy_crm()
+
+    def can_format_support_case_with_ai(self) -> bool:
+        """Text-only formatting also requires case creation and dialog access."""
+        return (self.profile.get('active') is not False
                 and (self.profile.get('role') == 'owner' or self.member_settings.get('ai_enabled') is True))
 
 

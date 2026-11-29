@@ -175,7 +175,7 @@ def test_case_description_formats_only_the_employee_text_under_existing_policy(m
                               None,{'used':0},{'used':0},{'used':0}]
     monkeypatch.setattr(copilot,'_connect',lambda:conn)
     monkeypatch.setattr(copilot,'ensure_schema',Mock())
-    monkeypatch.setattr(copilot,'access',Mock(return_value=(tenant,22,SimpleNamespace(can_use_chat_ai=lambda:True))))
+    monkeypatch.setattr(copilot,'access',Mock(return_value=(tenant,22,SimpleNamespace(can_format_support_case_with_ai=lambda:True))))
     monkeypatch.setattr(copilot,'assert_route',Mock(return_value={'lead_id':payload['lead_id']}))
     monkeypatch.setattr(copilot,'_assigned_context',Mock(return_value={'agent_id':tenant,'model':'assigned-model','version':1}))
     monkeypatch.setattr(copilot,'_fernet',lambda:SimpleNamespace(decrypt=lambda _:json.dumps({'tenant_id':tenant,'provider':'chat_ai','api_key':'test-key'}).encode()))

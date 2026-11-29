@@ -990,6 +990,43 @@ def test_http_origin_identity_and_tenant_scope(db):
     asyncio.run(scenario())
 
 
+def test_case_action_denial_identifies_verified_session(monkeypatch):
+    import asyncio
+    import logging
+    from aiohttp import web
+    from aiohttp.test_utils import TestClient, TestServer
+    import tenant_operator_copilot as copilot
+    import tenant_support_inbox_api as api
+
+    def deny(_profile, _payload):
+        raise TenantLinearError('Action not permitted.', 403)
+
+    monkeypatch.setattr(copilot, 'format_case_description', deny)
+    monkeypatch.setattr(api, 'create', deny)
+
+    async def scenario():
+        app = web.Application()
+        origin = 'https://crm.test'
+        member = lambda request: PROFILE if request.headers.get('X-Test-Session') else None
+        app.router.add_post('/tickets', api.handler(member, origin, logging.getLogger(__name__), 'tickets'))
+        app.router.add_post('/tickets/description',
+                            api.handler(member, origin, logging.getLogger(__name__), 'ticket_description'))
+        data = {'expected_tenant_id': PROFILE['tenant_id'], 'expected_user_id': PROFILE['telegram_id']}
+        async with TestClient(TestServer(app)) as client:
+            for path in ('/tickets/description', '/tickets'):
+                headers = {'Origin': origin, 'X-Test-Session': 'active'}
+                response = await client.post(path, headers=headers, json=data)
+                assert response.status == 403 and (await response.json())['scope_verified'] is True
+                response = await client.post(path, headers={'Origin': origin}, json=data)
+                assert response.status == 403 and 'scope_verified' not in await response.json()
+                response = await client.post(path, headers=headers, json={**data, 'expected_user_id': 999})
+                assert response.status == 409 and 'scope_verified' not in await response.json()
+                response = await client.post(path, headers={**headers, 'Origin': 'https://other.test'}, json=data)
+                assert response.status == 403 and 'scope_verified' not in await response.json()
+
+    asyncio.run(scenario())
+
+
 def test_handoff_trigger_still_records_ticket_if_operator_won_state_race(db):
     job=seed_job(db)
     db.execute("UPDATE saas_ai_conversation_state SET state='human',reason='manager_replied'");db.commit()
