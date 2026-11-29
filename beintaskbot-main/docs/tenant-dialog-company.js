@@ -897,7 +897,7 @@
       if(!live())return;
       if(!keepStatus)s.status.textContent='';
       paintCompanySet(s,data);
-      return true;
+      return {route:s.route,name:companyName(s.binding)};
     }catch(error){
       if(!live())return;
       if([401,403,404].includes(error.status))paintCompanySet(s,{companies:[],can_manage:false});

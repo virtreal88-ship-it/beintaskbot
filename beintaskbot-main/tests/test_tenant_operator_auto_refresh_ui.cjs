@@ -85,9 +85,17 @@ let readThrough=new Map(),unreadValue=1,soundCalls=0;const latest=()=>({success:
  const d=w.document,title=d.getElementById('operatorDialogTitleText'),oldAuthor=chat.querySelector('[data-message-id="message-3"] [data-direct-message-author]');
  const beforeCompany=calls.length;
  let panelRefreshed=false;
- w.tenantDialogueCompany={refreshActiveCompany(force){panelRefreshed=force;return Promise.resolve(true);}};
+ w.tenantDialogueCompany={async refreshActiveCompany(force){panelRefreshed=force;return{route,name:companyName};}};
  companyName='Selected by a colleague';companyRevision='company-revision-1';
- await tickMessageWatch();await settle();
+ const originalRow=d.querySelector('[data-open-operator]');
+ let releaseCompanyList;
+ holdList=new Promise(resolve=>{releaseCompanyList=resolve;});
+ const companyUpdate=tickMessageWatch();
+ await settle();
+ assert.equal(d.querySelector('.operator-row-company').textContent,companyName,'the open row uses the panel result before the full list returns');
+ assert.equal(d.querySelector('[data-open-operator]'),originalRow,'patching the label preserves the row');
+ holdList=null;releaseCompanyList();
+ await companyUpdate;await settle();
  assert.equal(d.querySelector('.operator-row-company').textContent,companyName);
  assert.equal(panelRefreshed,true,'the same notification refreshes the open panel');
  assert.equal(calls.slice(beforeCompany).filter(url=>url.includes('/dialogs?')).length,1);
@@ -96,6 +104,16 @@ let readThrough=new Map(),unreadValue=1,soundCalls=0;const latest=()=>({success:
  const afterCompany=calls.length;
  await tickMessageWatch();await settle();
  assert.ok(!calls.slice(afterCompany).some(url=>url.includes('/dialogs?')),'the handled company revision does not refresh again');
+
+ let releaseCompanyPanel;
+ w.tenantDialogueCompany.refreshActiveCompany=()=>new Promise(resolve=>{releaseCompanyPanel=resolve;});
+ companyName='Newer list choice';companyRevision='company-revision-2';
+ const racingCompanyUpdate=tickMessageWatch();
+ await settle();
+ assert.equal(d.querySelector('.operator-row-company').textContent,companyName);
+ releaseCompanyPanel({route,name:'Older panel choice'});
+ await racingCompanyUpdate;await settle();
+ assert.equal(d.querySelector('.operator-row-company').textContent,companyName,'a late panel result cannot overwrite the list response');
  delete w.tenantDialogueCompany;
  const warning=()=>d.getElementById('operatorHistoryRefreshError');
  const existingRows=[...chat.children];
