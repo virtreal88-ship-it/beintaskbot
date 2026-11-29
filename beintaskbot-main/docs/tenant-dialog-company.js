@@ -129,9 +129,9 @@
   };
   const caseText=key=>(caseLabels[window.tenantI18n?.language]||caseLabels.az)[key];
   const progressLabels={
-    ru:{heading:'Что сделано',now:'Сейчас',empty:'Подтверждённых действий пока нет.',created:'Обращение создано',taken:'Взял(а) в работу',in_progress:'Переведено в работу',new:'Ожидает сотрудника',waiting:'Ожидает сотрудника',working:'В работе',resolved:'Решено',developer_sent:'Отправлено разработчику',waiting_developer:'Ждём ответа разработчика',developer_replied:'Разработчик ответил'},
-    az:{heading:'Nə edilib',now:'İndi',empty:'Hələ təsdiqlənmiş addım yoxdur.',created:'Müraciət yaradıldı',taken:'İcraya götürdü',in_progress:'İcraya keçirildi',new:'Əməkdaş gözlənilir',waiting:'Əməkdaş gözlənilir',working:'İcradadır',resolved:'Həll edilib',developer_sent:'Proqramçıya göndərildi',waiting_developer:'Proqramçının cavabı gözlənilir',developer_replied:'Proqramçı cavab verdi'},
-    en:{heading:'What’s been done',now:'Now',empty:'No confirmed activity yet.',created:'Case created',taken:'Took the case',in_progress:'Moved to in progress',new:'Waiting for an operator',waiting:'Waiting for an operator',working:'In progress',resolved:'Resolved',developer_sent:'Sent to developer',waiting_developer:'Waiting for the developer',developer_replied:'Developer replied'}
+    ru:{heading:'Что сделано',now:'Сейчас',empty:'Подтверждённых действий пока нет.',created:'Обращение создано',taken:'Взял(а) в работу',in_progress:'Переведено в работу',new:'Ожидает сотрудника',waiting:'Ожидает сотрудника',working:'В работе',resolved:'Решено',developer_sent:'Отправка разработчику подтверждена',waiting_developer:'Ждём ответа разработчика',developer_replied:'Разработчик ответил'},
+    az:{heading:'Nə edilib',now:'İndi',empty:'Hələ təsdiqlənmiş addım yoxdur.',created:'Müraciət yaradıldı',taken:'İcraya götürdü',in_progress:'İcraya keçirildi',new:'Əməkdaş gözlənilir',waiting:'Əməkdaş gözlənilir',working:'İcradadır',resolved:'Həll edilib',developer_sent:'Proqramçıya göndəriş təsdiqləndi',waiting_developer:'Proqramçının cavabı gözlənilir',developer_replied:'Proqramçı cavab verdi'},
+    en:{heading:'What’s been done',now:'Now',empty:'No confirmed activity yet.',created:'Case created',taken:'Took the case',in_progress:'Moved to in progress',new:'Waiting for an operator',waiting:'Waiting for an operator',working:'In progress',resolved:'Resolved',developer_sent:'Developer send confirmed',waiting_developer:'Waiting for the developer',developer_replied:'Developer replied'}
   };
   function closeCaseProgress(s){
     const item=s?.cases;

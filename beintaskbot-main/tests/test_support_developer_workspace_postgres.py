@@ -105,8 +105,13 @@ async def test_two_sources_first_receipt_and_attachment_without_accepting_dialog
           FROM saas_support_tickets t JOIN saas_connect_conversations c ON c.tenant_id=t.tenant_id
             AND c.connect_channel_id=t.channel_id AND c.conversation_id=t.conversation_id
           WHERE t.id=%s""",(ticket,)).fetchone()
+        delayed=conn.execute("""UPDATE saas_consultation_group_deliveries
+          SET created_at=updated_at-INTERVAL '5 minutes'
+          WHERE tenant_id=%s AND request_id=%s RETURNING created_at,updated_at""",(A,payload['request_id'])).fetchone()
     scoped_progress=read_progress(PROFILE,ticket,source['channel_id'],source['conversation_id'],source['lead_id'])
-    assert 'developer_sent' in {event['kind'] for event in scoped_progress['events']}
+    confirmed=next(event for event in scoped_progress['events'] if event['kind']=='developer_sent')
+    assert confirmed['at']==delayed['updated_at'].isoformat()
+    assert confirmed['at']!=delayed['created_at'].isoformat()
     assert 'Test first message' not in repr(scoped_progress)
     selected=[]
     def attachment(credentials,*args):

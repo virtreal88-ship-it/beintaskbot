@@ -43,7 +43,7 @@ def read_progress(profile, ticket_id, channel, conversation, lead):
         if entry := cur.fetchone():
             events.append(dict(entry))
         cur.execute("""WITH milestones AS (
-          SELECT d.created_at AS at,h.id AS session_id,h.closed_at,h.channel_id::text AS channel_id,
+          SELECT d.updated_at AS at,h.id AS session_id,h.closed_at,h.channel_id::text AS channel_id,
                  h.conversation_id,'developer_sent' AS kind
           FROM saas_support_developer_chats h
           JOIN saas_internal_consultations c ON c.tenant_id=h.tenant_id AND c.case_id=h.ticket_id
@@ -51,7 +51,7 @@ def read_progress(profile, ticket_id, channel, conversation, lead):
           JOIN saas_consultation_group_deliveries d ON d.tenant_id=c.tenant_id AND d.consultation_id=c.id
             AND d.case_id=h.ticket_id AND d.channel_id=h.channel_id AND d.conversation_id=h.conversation_id
           WHERE h.tenant_id=%s::uuid AND h.ticket_id=%s::uuid AND d.state='sent'
-            AND (h.closed_at IS NULL OR d.created_at<=h.closed_at)
+            AND (h.closed_at IS NULL OR d.updated_at<=h.closed_at)
           UNION ALL
           SELECT r.happened_at,h.id,h.closed_at,h.channel_id::text,h.conversation_id,'developer_replied'
           FROM saas_support_developer_chats h
