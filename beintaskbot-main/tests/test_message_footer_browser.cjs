@@ -22,6 +22,11 @@ const {fixture,server,message,launch,deferred}=require('./visible_media_fixture.
     if(['sent','delivered','read'].includes(state)){
      assert.equal(await indicator.locator('svg path').count(),{sent:1,delivered:2,read:2}[state]);assert.equal(await indicator.locator('svg').getAttribute('height'),'14');assert.equal(await indicator.locator('svg').getAttribute('width'),String({sent:14,delivered:19,read:19}[state]));assert.equal((await indicator.innerText()).trim(),'');assert.ok(await indicator.getAttribute('aria-label'));assert.equal(await indicator.getAttribute('title'),await indicator.getAttribute('aria-label'));colors[state]=await indicator.evaluate(n=>getComputedStyle(n).color);
     }else{assert.equal(await indicator.locator('svg').count(),0);assert.ok((await indicator.innerText()).trim());}
+    if(state==='failed'){
+     const note=article.locator('footer [data-delivery-state=failed][role=status]');
+     assert.equal(await note.innerText(),{ru:'Ошибка доставки',az:'Çatdırılma xətası'}[language]);
+     assert.ok((await note.boundingBox()).y>=rect.body.bottom-1,'the error sits below the failed message');
+    }
    }
    assert.equal(colors.sent,colors.delivered);assert.notEqual(colors.read,colors.delivered,'only explicit read is blue');
    if(width===320&&language==='ru'){await f.page.locator('article[data-message-id=status-read]').scrollIntoViewIfNeeded();await f.page.screenshot({path:'/tmp/message-footer-320-ru.png'});}
@@ -39,9 +44,41 @@ const {fixture,server,message,launch,deferred}=require('./visible_media_fixture.
    assert.equal(await f.page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);assert.equal(s.paidOrSend,0);assert.deepEqual(f.errors,[]);assert.equal(f.state.navigations,1);console.log('PASS footer '+width+' '+language+': copy bottom-right/keyboard, all receipts, blue onlyread, incoming/no inference, player/popup no success label');
   }finally{await f.context.close();}
  }
+ for(const width of [390,1280]){
+  const s=server(),incoming={...message('quoted-message','text'),provider_message_id:'quoted-provider-id',body:'Client question'};
+  const f=await fixture(browser,s,{width,messages:[incoming]});try{
+   let posts=0,alerts=0;
+   f.page.on('dialog',async dialog=>{alerts++;await dialog.dismiss();});
+   await f.page.route('**/api/platform/crm/chat/send',async route=>{
+    posts++;
+    const command=route.request().postDataJSON();
+    assert.equal(route.request().method(),'POST');
+    assert.equal(command.quote_message_id,incoming.id);
+    assert.equal(command.quote_channel_id,incoming.source_channel_id);
+    assert.equal(command.quote_conversation_id,incoming.source_conversation_id);
+    f.state.messages.push({...incoming,id:'quoted-answer',external_id:'connect:answer',body:command.text,
+     direction:'outgoing',author_type:'operator',delivery_state:'sent',provider_message_id:'answer-provider-id'});
+    return route.fulfill({json:{success:true,result:{state:'accepted',message_id:'answer',quote_protocol:true,provider_accepted:true,delivery_state:'sent',delivered:false}}});
+   });
+   await f.open(()=>selectAppLanguage(f.page,'ru'));
+   await f.page.locator('[data-reply-message=quoted-message]').focus();
+   await f.page.keyboard.press('Enter');
+   await f.page.locator('#operatorReplyQuote').waitFor();
+   await f.page.locator('#chatText').fill('Synthetic answer');
+   await f.page.locator('#chatText').press('Enter');
+   const answer=f.page.locator('article[data-message-id=quoted-answer]');
+   await answer.locator('footer [data-delivery-state=sent] svg').waitFor();
+   assert.equal(await f.page.locator('#tenantChatSendStatus').count(),0);
+   assert.equal(await f.page.locator('[data-pending-text-send]').count(),0);
+   assert.equal(await answer.count(),1);
+   assert.equal(posts,1);assert.equal(alerts,0);assert.deepEqual(f.errors,[]);
+   console.log('PASS quoted send '+width+': one message, one tick and no composer notice');
+  }finally{await f.context.close();}
+ }
  // Exercise the real list -> appendNewMessages/history path, never openDialog.
  for(const width of [390,1280]){
-  const s=server(),out={...message('incremental','text'),direction:'outgoing',author_type:'operator',body:'Preserve this text selection',delivery_state:'sent'},f=await fixture(browser,s,{width,messages:[out,message('voice-a')]});try{
+  const s=server(),out={...message('incremental','text'),direction:'outgoing',author_type:'operator',body:'Preserve this text selection',delivery_state:'sent'};
+  const lateFailure={...out,id:'late-failure',external_id:'late-failure',body:'This delivery will fail'},f=await fixture(browser,s,{width,messages:[out,lateFailure,message('voice-a')]});try{
    // A valid snapshot without a read cursor isolates status refresh from the
    // separate mark-read/list-refresh lifecycle. No extra poll is introduced.
    f.state.readThroughId=null;await f.open();await f.loaded('voice-a');await f.page.evaluate(async()=>{
@@ -49,11 +86,16 @@ const {fixture,server,message,launch,deferred}=require('./visible_media_fixture.
     const range=document.createRange();range.selectNodeContents(body);getSelection().removeAllRanges();getSelection().addRange(range);copy.focus({preventScroll:true});audio.currentTime=.5;
     window.keptIncremental={article,body,copy,audio,selection:getSelection().toString()};await audio.play();
    });
+   lateFailure.delivery_state='failed';
    for(const [index,state] of ['delivered','read','pending','failed','unknown'].entries()){
     f.state.messages[0].delivery_state=state;const id='receipt-update-'+index;f.state.messages.push({...message(id,'text'),body:'New cached incoming message'});f.state.lastMessageId=id;
     const expected=index===0?'delivered':'read';await f.page.evaluate(()=>window.tenantOperator.refresh());await f.page.locator('article[data-message-id='+id+']').waitFor();await f.page.waitForFunction(state=>document.querySelector('article[data-message-id=incremental] [data-delivery-state]')?.dataset.deliveryState===state,expected);
     assert.equal(await f.page.evaluate(()=>{const k=window.keptIncremental;return document.querySelector('article[data-message-id=incremental]')===k.article&&k.article.querySelector('[data-user-content]')===k.body&&k.article.querySelector('[data-copy-message]')===k.copy&&document.activeElement===k.copy&&getSelection().toString()===k.selection&&document.querySelector('audio')===k.audio&&k.audio.currentTime>=.5&&!k.audio.paused;}),true,'incremental receipt changes only the indicator, preserving text/focus/playing player');
     const indicator=f.page.locator('article[data-message-id=incremental] [data-delivery-state]');assert.equal(await indicator.locator('svg').count(),['delivered','read'].includes(expected)?1:0);
+    const failed=f.page.locator('article[data-message-id=late-failure] footer [data-delivery-state=failed]');
+    assert.equal(await failed.innerText(),'Çatdırılma xətası');
+    assert.equal(await f.page.locator('article[data-message-id=late-failure]').count(),1);
+    assert.equal(await f.page.locator('#tenantChatSendStatus').count(),0);
    }
    const originalChannel=f.state.messages[0].source_channel_id;f.state.messages[0].source_channel_id='00000000-0000-0000-0000-000000000299';f.state.messages[0].delivery_state='pending';f.state.messages.push({...message('wrong-source-update','text'),body:'New message'});f.state.lastMessageId='wrong-source-update';await f.page.evaluate(()=>window.tenantOperator.refresh());await f.page.locator('article[data-message-id=wrong-source-update]').waitFor();assert.equal(await f.page.locator('article[data-message-id=incremental] [data-delivery-state]').getAttribute('data-delivery-state'),'read','foreign source cannot replace existing receipt evidence');
    f.state.messages[0].source_channel_id=originalChannel;delete f.state.messages[0].delivery_state;f.state.messages.push({...message('missing-receipt-update','text'),body:'New message'});f.state.lastMessageId='missing-receipt-update';await f.page.evaluate(()=>window.tenantOperator.refresh());await f.page.locator('article[data-message-id=missing-receipt-update]').waitFor();assert.equal(await f.page.locator('article[data-message-id=incremental] [data-delivery-state]').getAttribute('data-delivery-state'),'read','missing receipt cannot erase already confirmed read evidence');

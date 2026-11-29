@@ -1,7 +1,7 @@
 /* Chat composer outside the page shell; durable UUIDs and stale-view guards. */
 (()=>{
   const copy=(key,fallback)=>window.tenantI18n?.t(key)||fallback;
-  const quoteCopy=state=>({ru:{pending:'Принято в очередь. Доставка ещё не подтверждена.',retrying:'Подготовка отправки. Доставка ещё не подтверждена.',unknown:'Результат требует проверки. Повторная отправка отключена.',failed:'Отправка не подтверждена. Проверьте статус перед новым действием.',sent:'Провайдер принял сообщение. Доставка клиенту ещё не подтверждена.',delivered:'Доставка подтверждена.',read:'Сообщение прочитано.'},az:{pending:'Növbəyə qəbul edildi. Çatdırılma təsdiqlənməyib.',retrying:'Göndərmə hazırlanır. Çatdırılma təsdiqlənməyib.',unknown:'Nəticə yoxlanmalıdır. Təkrar göndərmə söndürülüb.',failed:'Göndərmə təsdiqlənməyib. Yeni əməliyyatdan əvvəl vəziyyəti yoxlayın.',sent:'Provayder qəbul etdi. Müştəriyə çatdırılma təsdiqlənməyib.',delivered:'Çatdırılma təsdiqləndi.',read:'Mesaj oxunub.'},en:{pending:'Queued. Delivery is not confirmed.',retrying:'Preparing send. Delivery is not confirmed.',unknown:'Outcome needs checking. Resend disabled.',failed:'Send not confirmed. Check status before another action.',sent:'Provider accepted. Customer delivery is not confirmed.',delivered:'Delivery confirmed.',read:'Message read.'}}[window.tenantI18n?.language]||{})[state]||'Delivery is not confirmed.';
+  const quoteCopy=state=>({ru:{pending:'Принято в очередь. Доставка ещё не подтверждена.',retrying:'Подготовка отправки. Доставка ещё не подтверждена.',unknown:'Результат требует проверки. Повторная отправка отключена.',failed:'Отправка не подтверждена. Проверьте статус перед новым действием.',sent:'Отправлено',delivered:'Доставлено',read:'Прочитано'},az:{pending:'Növbəyə qəbul edildi. Çatdırılma təsdiqlənməyib.',retrying:'Göndərmə hazırlanır. Çatdırılma təsdiqlənməyib.',unknown:'Nəticə yoxlanmalıdır. Təkrar göndərmə söndürülüb.',failed:'Göndərmə təsdiqlənməyib. Yeni əməliyyatdan əvvəl vəziyyəti yoxlayın.',sent:'Göndərilib',delivered:'Çatdırılıb',read:'Oxunub'},en:{pending:'Queued. Delivery is not confirmed.',retrying:'Preparing send. Delivery is not confirmed.',unknown:'Outcome needs checking. Resend disabled.',failed:'Send not confirmed. Check status before another action.',sent:'Sent',delivered:'Delivered',read:'Read'}}[window.tenantI18n?.language]||{})[state]||'Delivery is not confirmed.';
   const language=()=>['ru','az','en'].includes(window.tenantI18n?.language)?window.tenantI18n.language:'az';
   function groupSendCopy(phase, code){
     const messages={
@@ -32,9 +32,9 @@
   let activeReceiptDiagnostics=()=>{},activePrimaryObserver=null,activeSend=null;
   const activeTextSends=new Set();
   const previewCopy={
-    ru:{sending:'Отправляется',unknown:'Статус уточняется',accepted:'Принято к отправке'},
-    az:{sending:'Göndərilir',unknown:'Vəziyyəti yoxlanılır',accepted:'Göndərilməyə qəbul edildi'},
-    en:{sending:'Sending',unknown:'Status unconfirmed',accepted:'Accepted for sending'}
+    ru:{sending:'Отправляется',unknown:'Статус уточняется',accepted:'Принято к отправке',failed:'Ошибка доставки'},
+    az:{sending:'Göndərilir',unknown:'Vəziyyəti yoxlanılır',accepted:'Göndərilməyə qəbul edildi',failed:'Çatdırılma xətası'},
+    en:{sending:'Sending',unknown:'Status unconfirmed',accepted:'Accepted for sending',failed:'Delivery failed'}
   };
   function paintPreview(timeline,pending,state,emptyText,receipt){
     if(!timeline?.isConnected)return;
@@ -60,7 +60,9 @@
       row.dataset.pendingMessageId=receipt.id;
       row.dataset.pendingMessageKey=receipt.key;
     }
-    row.lastElementChild.textContent=previewCopy[language()][state];
+    const status=row.lastElementChild;
+    status.textContent=previewCopy[language()][state];
+    status.dataset.deliveryState=state;
     if(scroll)timeline.scrollTop=timeline.scrollHeight;
   }
   function reconcilePreview(timeline,messages){
@@ -90,6 +92,10 @@
       if(!status){status=document.createElement('p');status.id='tenantChatSendStatus';status.className='sub';status.setAttribute('role','status');status.setAttribute('aria-live','polite');input.before(status);}
       status.textContent=text;
     };
+    const clearSendStatus=()=>{
+      const status=controls?.status||document.getElementById('tenantChatSendStatus');
+      if(status&&isCurrent()&&input.isConnected)status.textContent='';
+    };
     const key='tenant-chat-send:'+identity+':'+leadId;
     const scope=JSON.stringify([key,provider,String(channelId),draftKey]);
     const sendKey=pending=>scope+':'+pending.request_id;
@@ -110,9 +116,10 @@
     const preview=(pending,state,receipt)=>{
       if(isCurrent())paintPreview(timeline,pending,state,emptyText,receipt);
     };
-    const updatePreview=(pending,state)=>{
-      if(activeSend?.scope===scope&&activeSend.current())activeSend.preview(pending,state);
+    const updatePreview=(pending,state,receipt)=>{
+      if(activeSend?.scope===scope&&activeSend.current())activeSend.preview(pending,state,receipt);
     };
+    const messageReceipt=messageId=>provider==='connect'&&messageId?{key:'external_id',id:'connect:'+messageId}:null;
     const scoped=provider==='connect'&&String(me.tenant_id)==='e09a5c24-093f-4141-992d-532052e00c90'&&String(channelId)==='96863d75-d272-4c93-a25e-ffb2b16ecae3';
     const readStatus=(path,requestId)=>api('/api/platform/crm/chat/'+path+'?'+new URLSearchParams({
       lead_id:String(leadId),expected_tenant_id:String(me.tenant_id),expected_user_id:String(me.telegram_id),
@@ -138,7 +145,9 @@
       let saved;
       try{saved=JSON.parse(sessionStorage.getItem(key)||'null');}catch{}
       if(saved?.request_id!==pending.request_id)return;
-      updatePreview(saved,activeTextSends.has(sendKey(saved))?'sending':'unknown');
+      const failure=messageReceipt(saved.failed_message_id);
+      const state=activeTextSends.has(sendKey(saved))?'sending':'unknown';
+      updatePreview(saved,failure?'failed':state,failure);
       if(!saved.quote_message_id)return;
       onPending(saved,()=>{
         try{
@@ -206,13 +215,9 @@
         }
         button.textContent=copy('send','Göndər');
         if(sent.manual_review)showAccepted('Administrator əvvəlki mesajı təsdiqləyib; təkrar göndərilmədi.');
-        else if(pending.quote_message_id&&sent.quote_protocol===true)showAccepted(quoteCopy(sent.delivered===true?(sent.delivery_state==='read'?'read':'delivered'):'sent'));
-        else {
-          const status=controls?.status||document.getElementById('tenantChatSendStatus');
-          if(status&&isCurrent()&&input.isConnected)status.textContent='';
-        }
-        const receipt=provider==='connect'&&sent.message_id?{key:'external_id',id:'connect:'+sent.message_id}:null;
-        preview(pending,'accepted',receipt);
+        else clearSendStatus();
+        const receipt=messageReceipt(sent.message_id);
+        preview(pending,sent.delivery_state==='failed'?'failed':'accepted',receipt);
         try{
           if(await reload(sent)||!receipt)preview(pending,null);
         }catch(error){
@@ -240,12 +245,13 @@
       if(!pending){pending={...commandContext,lead_id:leadId,text,request_id:crypto.randomUUID(),expected_tenant_id:me.tenant_id,expected_user_id:me.telegram_id,...(quote||{}),...(timeline?{cleared_draft:input.value}:{})};try{sessionStorage.setItem(key,JSON.stringify(pending));}catch(e){alert('Göndərmə yaddaşı əlçatan deyil.');return;}}
       button.disabled=true;button.classList.add('loading');
       if(!checking){
+        clearSendStatus();
         activeTextSends.add(sendKey(pending));
         presentPending(pending,true);
         if(pending.cleared_draft)replaceInput(input,'');
       }
       try{
-        const {cleared_draft,...command}=pending;
+        const {cleared_draft,failed_message_id,...command}=pending;
         const sent=checking?await checkPending(pending):await api('/api/platform/crm/chat/send',{method:'POST',body:JSON.stringify(command)});
         activeTextSends.delete(sendKey(pending));
         if(checking&&sent.state==='blocked'&&sent.quote_protocol!==true){
@@ -262,12 +268,23 @@
         }
         if(sent.quote_protocol===true)showDiagnostic({...sent,request_id:sent.request_id||pending.request_id});
         if(pending.quote_message_id&&sent.quote_protocol===true&&sent.provider_accepted!==true&&sent.manual_review!==true){
+          const failure=sent.delivery_state==='failed'&&sent.provider_message_id&&messageReceipt(sent.message_id);
+          if(failure){
+            const saved=JSON.parse(sessionStorage.getItem(key)||'null');
+            if(saved?.request_id===pending.request_id){
+              sessionStorage.setItem(key,JSON.stringify({...saved,failed_message_id:sent.message_id}));
+            }
+          }
           if(sent.delivery_state==='failed'&&sent.retry_safe===true&&!sent.provider_message_id){updatePreview(pending,null);if(forgetPending(pending.request_id)){restoreDraft(pending);if(isCurrent()){onDiscard();button.textContent=copy('send','Göndər');}}}
           else {
             restoreDraft(pending,true);
             if(isCurrent()){presentPending(pending);button.textContent=copy('checkSend','Vəziyyəti yoxla');}
           }
-          if(isCurrent()){alert(diagnostic(sent));await reload();}return;
+          if(isCurrent()){
+            if(!failure&&!pending.failed_message_id)alert(diagnostic(sent));
+            await reload(failure?sent:undefined);
+          }
+          return;
         }
         if(!forgetPending(pending.request_id))return;
         // A refresh can replace the composer while this request is in flight.
