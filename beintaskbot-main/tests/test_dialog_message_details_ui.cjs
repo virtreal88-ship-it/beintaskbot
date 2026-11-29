@@ -13,6 +13,7 @@ vm.runInContext(source.slice(source.indexOf('  function missedCallLabel('),sourc
 const group={provider:'connect',channel_id:'channel-a',conversation_id:'123@g.us',customer_kind:'group'};
 const direct={...group,conversation_id:'12025550100@s.whatsapp.net',customer_kind:'contact'};
 const row={id:'client',direction:'incoming',source:'connect',message_type:'text',participant_jid:'12025550101@s.whatsapp.net',
+  participant_phone:'+12025550101',
   author_type:'participant',author_name:'Test <Client>',body:'Original',provider_message_id:'client-local',
   happened_at:'2026-10-12T20:24:51Z',sources:[{direction:'incoming',channel_name:'Texniki Dəstək'},{direction:'incoming',channel_name:'Nizami Qasımov'}],
   wa_peer_reactions:[{emoji:'👍',count:2}]};
@@ -36,15 +37,16 @@ assert.match(get('reply','.operator-message-details').textContent,/\+12025550102
 assert(get('reply','[data-message-footer-actions] [data-delivery]'));
 assert(get('reply','[data-message-footer-actions] [data-copy-message]'));
 assert(!render([row,reply],direct).includes('+12025550101'),'personal routes do not repeat client phone');
-assert(!render([{...row,participant_jid:'12025550101@lid'}]).includes('+12025550101'),'privacy alias is not a phone');
+const {participant_phone,...unconfirmed}=row;
+assert(!render([{...unconfirmed,participant_jid:'12025550101@lid'}]).includes(participant_phone),'privacy alias is not a phone');
 const altRow={...row,participant_jid:'12345678901@lid',participant_alt:'12025550101@s.whatsapp.net'};
 chat.innerHTML=render([altRow,reply]);
 assert.equal(get('client','.operator-message-participant-phone').textContent,'· +12025550101');
 assert.equal(get('reply','.operator-quote-author').textContent,'Test <Client> · +12025550101');
 assert(!render([altRow,reply],direct).includes('+12025550101'),'never show the alternate phone in a direct chat');
-assert(!render([{...altRow,author_type:'employee'}]).includes('+12025550101'),'never show the alternate phone of an employee');
-assert(!render([{...row,participant_alt:'12025550199@c.us'}]).includes('+12025550101'),'conflicting phone addresses are not proof');
-assert(render([{...row,participant_jid:'12025550101:7@c.us'}]).includes('+12025550101'));
+assert(!render([{...altRow,participant_phone:undefined}]).includes(participant_phone),'the browser does not use an alternate JID as phone evidence');
+assert(!render([{...unconfirmed,participant_alt:'12025550199@c.us'}]).includes(participant_phone),'conflicting phone addresses are not proof');
+assert(render([{...row,participant_jid:'12345678901@lid'}]).includes(participant_phone),'the confirmed phone can accompany a bare LID');
 
 assert(!render([{...row,author_type:'employee'}]).includes('+12025550101'),'employee is not a customer');
 assert(!render([{...row,source_channel_id:'other'},reply]).includes('operator-quote-author'),'do not resolve a same-ID quote on another channel');
