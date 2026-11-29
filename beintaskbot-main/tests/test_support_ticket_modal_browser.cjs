@@ -318,6 +318,16 @@ function installCardFixture(){
    const binding=company.getByRole('searchbox');
    assert(await binding.isVisible());
    assert.equal(await company.locator('[aria-pressed=true].operator-company-set-name').textContent(),'Bound company');
+   const pickerAppearance=await company.evaluate(host=>{
+     const properties=['minHeight','height','paddingTop','paddingRight','paddingBottom','paddingLeft',
+       'borderTopWidth','backgroundColor','fontWeight','resize','lineHeight'];
+     return ['.operator-company-set-name[aria-pressed=true]',
+       '.operator-company-set-chip button:not(.operator-company-set-name)',
+       '.operator-company-set-field textarea[role=searchbox]'].map(selector=>{
+       const style=getComputedStyle(host.querySelector(selector));
+       return Object.fromEntries(properties.map(property=>[property,style[property]]));
+     });
+   });
    await company.getByText(/25.*AZN/).waitFor();
    assert.equal(await page.evaluate(()=>notificationCaseFixture.companyReads.some(row=>row.path==='/api/platform/operator/dialog-company'&&row.query.channel_id===notificationCaseFixture.channel)),true);
    assert.equal(await page.evaluate(()=>notificationCaseFixture.companyReads.some(row=>['company_tasks','company_modules','company_history'].includes(row.body.action))),false);
@@ -532,6 +542,17 @@ function installCardFixture(){
    }
    await linkedCompany.getByText('+994000000000',{exact:true}).waitFor();
    assert.equal(await linkedCompany.locator('[aria-pressed=true].operator-company-set-name').textContent(),'Bound company');
+   const dialoguePickerAppearance=await linkedCompany.evaluate(host=>{
+     const properties=['minHeight','height','paddingTop','paddingRight','paddingBottom','paddingLeft',
+       'borderTopWidth','backgroundColor','fontWeight','resize','lineHeight'];
+     return ['.operator-company-set-name[aria-pressed=true]',
+       '.operator-company-set-chip button:not(.operator-company-set-name)',
+       '.operator-company-set-field textarea[role=searchbox]'].map(selector=>{
+       const style=getComputedStyle(host.querySelector(selector));
+       return Object.fromEntries(properties.map(property=>[property,style[property]]));
+     });
+   });
+   assert.deepEqual(pickerAppearance,dialoguePickerAppearance,'case and dialogue company pickers share the same visual styles');
    assert.equal(await page.locator('#supportDetail [data-operator-dialog-company]').count(),1);
    assert.equal(await page.evaluate(from=>{
      const f=notificationCaseFixture;

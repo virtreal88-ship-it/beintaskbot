@@ -1288,12 +1288,12 @@
     .operator-company-set-options[hidden]{display:none!important}
     .operator-company-set-chip{display:inline-flex;align-items:center;max-width:100%;border:1px solid var(--line);border-radius:8px;color:var(--muted);background:var(--card)}
     .operator-company-set-chip[data-active]{border-color:var(--brand);color:var(--ink);background:color-mix(in srgb,var(--brand) 24%,var(--card))}
-    #operatorCompanyPanel .operator-company-set-chip button{min-height:32px;padding:2px 7px;border:0;box-shadow:none;background:transparent;color:inherit}
-    #operatorCompanyPanel .operator-company-set-chip button[aria-pressed=true]{font-weight:650}
-    #operatorCompanyPanel .operator-company-set-name{min-width:0;overflow-wrap:anywhere;text-align:start}
-    #operatorCompanyPanel .operator-company-set-chip button:not(.operator-company-set-name){flex:none;min-width:30px}
-    #operatorCompanyPanel .operator-company-set-field textarea[role=searchbox]{flex:1 1 120px;width:0;min-width:0;min-height:32px;height:32px;margin:0;padding:0 3px;border:0;outline:0;box-shadow:none;background:transparent;resize:none;white-space:nowrap;overflow:hidden;font:inherit;line-height:32px}
-    @media(max-width:900px){#operatorCompanyPanel .operator-company-set-chip button,#operatorCompanyPanel .operator-company-set-field textarea[role=searchbox]{min-height:40px;height:40px;line-height:40px}}
+    :is(#operatorCompanyPanel,#supportCompanyHost) .operator-company-set-chip button{min-height:32px;padding:2px 7px;border:0;box-shadow:none;background:transparent;color:inherit}
+    :is(#operatorCompanyPanel,#supportCompanyHost) .operator-company-set-chip button[aria-pressed=true]{font-weight:650}
+    :is(#operatorCompanyPanel,#supportCompanyHost) .operator-company-set-name{min-width:0;overflow-wrap:anywhere;text-align:start}
+    :is(#operatorCompanyPanel,#supportCompanyHost) .operator-company-set-chip button:not(.operator-company-set-name){flex:none;min-width:30px}
+    :is(#operatorCompanyPanel,#supportCompanyHost) .operator-company-set-field textarea[role=searchbox]{flex:1 1 120px;width:0;min-width:0;min-height:32px;height:32px;margin:0;padding:0 3px;border:0;outline:0;box-shadow:none;background:transparent;resize:none;white-space:nowrap;overflow:hidden;font:inherit;line-height:32px}
+    @media(max-width:900px){:is(#operatorCompanyPanel,#supportCompanyHost) .operator-company-set-chip button,:is(#operatorCompanyPanel,#supportCompanyHost) .operator-company-set-field textarea[role=searchbox]{min-height:40px;height:40px;line-height:40px}}
     .operator-company-set-options{padding:6px}
     .operator-company-set-options:has(>div:empty){background:transparent;border:0;padding:0 3px}
     .operator-company-set-options>p{margin:0;color:var(--muted);font-size:.8rem}
