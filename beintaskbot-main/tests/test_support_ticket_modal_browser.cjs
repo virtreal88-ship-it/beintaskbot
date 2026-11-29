@@ -589,7 +589,7 @@ function installCardFixture(){
    await page.locator('#supportTicketTitle').waitFor();
    assert.equal(await page.locator('#supportFormatDescription').count(),0);
    if(width<900&&!await page.locator('#supportPanel-details').isVisible())await page.locator('#supportTab-details').click();
-   await page.locator('#supportPublicLink').getByText('Активной ссылки нет.').waitFor();
+   assert.equal(await page.locator('#supportPublicLink').getByText('Активной ссылки нет.').count(),0);
    assert.equal(await page.locator('#supportLinkCopy').isDisabled(),true);
    if(width<900)await page.locator('#supportTab-company').click();
    await page.locator('#supportCompanyHost [data-company-value]').getByText('Недоступна',{exact:true}).waitFor();
