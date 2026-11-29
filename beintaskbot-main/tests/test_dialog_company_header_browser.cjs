@@ -77,15 +77,12 @@ async function assertArchivedHeader(browser){
       b:{company_id:'beta',company_name:beta,can_manage:false}};
    window.mode={a:'delayed',b:'masked'};window.releases={};window.bindingGets=[];
    window.cases={a:{status:'resolved',responsible_name:'Actual & <em>case</em> worker'},b:null};
-   window.caseGets=[];window.caseWaiters=[];window.profilePosts=[];window.reminderWrites=0;window.transferReads=0;window.savedOpen=false;
+   window.caseGets=[];window.caseWaiters=[];window.profilePosts=[];window.transferReads=0;window.savedOpen=false;
    window.fetch=async(target,opt={})=>{
     const u=new URL(target,'https://example.test'),api=u.pathname,q=u.searchParams;
     const ok=result=>({ok:true,json:async()=>({success:true,result})});
     if(api==='/api/platform/me')return {ok:true,json:async()=>profile};
-    if(api.endsWith('/dialogs/shared-reminders')){
-      if(opt.method==='POST')window.reminderWrites++;
-      return ok({reminders:[]});
-    }
+    if(api.endsWith('/dialogs/shared-reminders'))return ok({reminders:[]});
     if(api.endsWith('/dialogs/company-panel/preferences')){
       if(opt.method==='POST')window.savedOpen=JSON.parse(opt.body).open;
       return ok({open:window.savedOpen});
@@ -257,16 +254,8 @@ async function assertArchivedHeader(browser){
   assert.equal(await panel.locator('#operatorConversationNameInput,[data-client-case-field],[data-panel-agent-status]').count(),0);
   assert.deepEqual(await page.evaluate(()=>window.profilePosts),['a']);
   assert.equal(await panel.locator('#operatorCompanyView-main [data-company-action]').count(),0);
-  const reminder=panel.getByRole('button',{name:'Create reminder',exact:true});
-  await reminder.waitFor();
-  assert(await reminder.evaluate(button=>button.parentElement===document.querySelector('#operatorCompanyView-main').lastElementChild),
-    'rendered Company Main ends with the existing reminder control');
-  await reminder.click();
-  const schedule=page.getByRole('dialog',{name:'Create reminder',exact:true});
-  await schedule.getByRole('button',{name:'Close',exact:true}).click();
-  assert.equal(await page.evaluate(()=>window.reminderWrites),0,'opening the reminder form does not schedule');
+  assert.equal(await panel.locator('#operatorSharedReminderCreate').count(),0,'the company panel has no reminder action');
   await companyHeader.getByRole('tab',{name:'Tasks',exact:true}).click();
-  assert(!await panel.locator('#operatorSharedReminderCreate').isVisible());
   await panel.getByRole('button',{name:'Create task',exact:true}).click();
   const taskModal=page.getByRole('dialog',{name:'New task',exact:true});
   await taskModal.waitFor();

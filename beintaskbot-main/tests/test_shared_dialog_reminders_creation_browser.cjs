@@ -39,34 +39,27 @@ const html=fs.readFileSync(path.join(docs,'tenant-app.html'),'utf8').replace(/<s
           await page.addScriptTag({path:path.join(docs,file)});
         await page.evaluate(async locale=>{window.tenantI18n.setLanguage(locale);await window.tenantOperator.refresh();
           if(!await window.tenantOperator.openDialog(window.testDialog))throw Error('Synthetic dialog did not open');},locale);
-        const panel=page.locator('#operatorCompanyPanel'),create=panel.locator('#operatorSharedReminderCreate');
-        if(!await panel.isVisible()){
-          const toggle=page.locator('#operatorCompanyPanelOpen');
-          if(mobile)await toggle.tap();else await toggle.click();
-        }
+        const menu=page.locator('#operatorMoreActions'),create=menu.locator('#operatorSharedReminderCreate');
+        assert.equal(await create.isVisible(),false);
+        const menuToggle=menu.locator(':scope > summary');
+        if(mobile)await menuToggle.tap();else await menuToggle.click();
         await create.waitFor({state:'visible',timeout:10000});
         for(const theme of ['light','dark']){
           await page.evaluate(theme=>{document.documentElement.dataset.appTheme=theme;},theme);
-          const text=create.locator('svg[aria-hidden=true][focusable=false] + span');
-          assert.equal(await text.textContent(),label);
-          const actual=await create.evaluate(button=>{
-            const icon=button.querySelector('svg'),label=button.querySelector('span');
-            const br=button.getBoundingClientRect(), ir=icon.getBoundingClientRect();
-            const range=document.createRange();range.selectNodeContents(label);
-            const rects=[...range.getClientRects()], tr=range.getBoundingClientRect();
-            return {gap:tr.left-ir.right,centerGap:Math.abs((tr.top+tr.bottom-ir.top-ir.bottom)/2),
-              lines:rects.length,size:ir.width,minHeight:br.height,contained:ir.left>=br.left&&tr.right<=br.right};
-          });
-          assert(actual.gap>=4&&actual.gap<=12&&actual.centerGap<=2&&actual.lines===1&&actual.size>=12
-            &&actual.minHeight>=36&&actual.contained, `icon and text must share one row at ${width}/${theme}/${locale}: ${JSON.stringify(actual)}`);
+          assert.equal(await create.textContent(),label);
+          assert(await create.evaluate(button=>{
+            const rect=button.getBoundingClientRect();
+            return rect.width>0&&rect.left>=0&&rect.right<=innerWidth&&button.scrollWidth<=button.clientWidth+1;
+          }));
         }
-        assert(await create.evaluate(button=>button.parentElement===document.querySelector('#operatorCompanyView-main').lastElementChild));
-        assert.equal(await page.locator('#operatorClientCard #operatorSharedReminderCreate').count(),0);
+        assert.equal(await create.getAttribute('role'),'menuitem');
+        assert.equal(await page.locator('#operatorCompanyPanel #operatorSharedReminderCreate,#operatorClientCard #operatorSharedReminderCreate').count(),0);
         assert.deepEqual(await page.evaluate(()=>window.reminderRequests),[],'creation-only does not call the bell feed');
         if(locale!=='en')continue;
         if(mobile)await create.tap();else await create.click();
         const modal=page.getByRole('dialog',{name:'Create reminder',exact:true});
         await modal.waitFor({state:'visible'});
+        assert.equal(await menu.getAttribute('open'),null);
         assert.deepEqual(await page.evaluate(()=>window.reminderRequests),[],'opening does not submit');
         if(mobile){
           assert(await modal.getByLabel('Date and time').isEditable());
@@ -89,5 +82,5 @@ const html=fs.readFileSync(path.join(docs,'tenant-app.html'),'utf8').replace(/<s
       }finally{await page.close();}
     }
   }finally{await browser.close();}
-  console.log('PASS owner closed-archive Company reminder at 360/1440, inline icon in RU/AZ/EN and light/dark, no bell, synthetic schedule');
+  console.log('PASS owner closed-archive reminder menu at 360/1440, RU/AZ/EN and light/dark, no bell, synthetic schedule');
 })().catch(error=>{console.error(error);process.exitCode=1;});

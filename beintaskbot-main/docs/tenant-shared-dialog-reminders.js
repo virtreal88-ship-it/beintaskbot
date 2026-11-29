@@ -96,8 +96,7 @@
     }
     if(createControl?.isConnected){
       createControl.hidden=!canSchedule();
-      createControl.lastElementChild.textContent=t('schedule');
-      const host=createControl.closest('#operatorClientSharedReminderHost');if(host)host.hidden=createControl.hidden;
+      createControl.textContent=t('schedule');
     }
     markRows(rows);
     if(modal?.type==='list'&&!modal.busy)renderList(modal);
@@ -207,19 +206,17 @@
     };
   }
   function attach(){
-    const host=$('operatorClientSharedReminderHost');
-    if(canSchedule()&&host&&
+    const menu=$('operatorMoreActions'),host=$('operatorMenuExtra');
+    if(canSchedule()&&menu&&host&&
         (!createControl?.isConnected||!host.contains(createControl))){
-      createControl=button(null,()=>schedule(createControl));
+      createControl=button(t('schedule'),()=>{
+        if(!canSchedule())return;
+        menu.open=false;
+        schedule(menu.querySelector('summary'));
+      });
       createControl.id='operatorSharedReminderCreate';createControl.setAttribute('aria-haspopup','dialog');
-      const icon=document.createElementNS('http://www.w3.org/2000/svg','svg');
-      for(const [key,value] of Object.entries({'aria-hidden':'true',focusable:'false',width:'14',height:'14',viewBox:'0 0 24 24'}))icon.setAttribute(key,value);
-      const line=document.createElementNS(icon.namespaceURI,'path');
-      for(const [key,value] of Object.entries({d:'M12 5v14M5 12h14',fill:'none',stroke:'currentColor','stroke-width':'2','stroke-linecap':'round'}))line.setAttribute(key,value);
-      icon.append(line);createControl.append(icon,node('span',t('schedule')));
-      host.replaceChildren(createControl);host.hidden=false;
+      createControl.setAttribute('role','menuitem');host.append(createControl);
     }
-    if(host&&!(createControl?.isConnected&&host.contains(createControl)))host.hidden=true;
     if(modal?.route&&modal.route!==routeKey(current()))close();
     paint();
   }
@@ -229,11 +226,7 @@
   function wake(){attach();void refresh();}
   const style=node('style');
   style.textContent=`
-    #operatorClientSharedReminderHost[hidden],#operatorSharedReminderCreate[hidden]{display:none!important}
-    #operatorClientSharedReminderHost{margin-top:4px}
-    #operatorCompanyPanel #operatorSharedReminderCreate{display:flex;flex-flow:row nowrap;align-items:center;justify-content:flex-start;gap:6px;width:100%;min-height:36px;text-align:start}
-    #operatorSharedReminderCreate>svg{display:block;flex:none}
-    #operatorSharedReminderCreate>span{white-space:nowrap}
+    #operatorSharedReminderCreate[hidden]{display:none!important}
     .operator-shared-reminder-badge{border-radius:9px;padding-inline:5px;background:var(--paper);color:var(--app-warning-ink,#9b5f08);font-weight:700}
     #sharedDialogReminderModal{box-sizing:border-box;width:min(440px,calc(100% - 24px));max-height:calc(100dvh - 24px);padding:16px;border:1px solid var(--line);border-radius:12px;background:var(--card);color:var(--ink);overflow:auto}
     #sharedDialogReminderModal::backdrop{background:#071d1688}

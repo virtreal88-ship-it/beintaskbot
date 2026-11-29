@@ -365,8 +365,8 @@ async function verifySidebarTransfer(){
 
 async function verifyInternalComment(){
  const dom=new JSDOM(read('docs/tenant-app.html'),{url:'https://example.test/app?view=dialogs',runScripts:'outside-only'}),w=dom.window,d=w.document;
- const profile={member:{tenant_id:'tenant',telegram_id:33,role:'owner',active:true},capabilities:{modules:{dialogs:true}}};
- let route={provider:'connect',lead_id:41,channel_id:'a',conversation_id:'test',can_send:true,lifecycle_enabled:true,
+ const profile={member:{tenant_id:'tenant',telegram_id:33,role:'owner',active:true},capabilities:{modules:{dialogs:true},operator_widget:true}};
+ let route={provider:'connect',lead_id:41,channel_id:'a',conversation_id:'994500000000@s.whatsapp.net',can_send:true,lifecycle_enabled:true,
   can_add_internal_comment:true,lifecycle:{id:'episode',state:'accepted',operator_id:33,revision:1,can_close:true}};
  const receipts=[],posts=[];let fail=true;
  w.tenantProfileSnapshot=profile;w.matchMedia=()=>({matches:false,addListener(){},removeListener(){}});
@@ -391,12 +391,12 @@ async function verifyInternalComment(){
  w.eval(read('docs/tenant-operator-i18n.js'));w.eval(read('docs/tenant-dialog-source-tabs.js'));w.eval(read('docs/tenant-operator-dialogs.js'));
  d.dispatchEvent(new w.CustomEvent('tenant-profile',{detail:profile}));await tick();
  await w.tenantOperator.openDialog(route);
- const action=d.querySelector('[data-operator-internal-comment]');assert(action);
- action.click();
- const modal=d.querySelector('#operatorInternalComment');
+ assert.equal(d.querySelector('#operatorMenuExtra [data-operator-internal-comment]'),null);
+ d.querySelector('.dialog-source-tabs button:last-child').click();
+ const modal=d.querySelector('.dialog-note-form');
  const note='<script>staff only</script>';
  const field=modal.querySelector('textarea');field.value=note;field.dispatchEvent(new w.Event('input'));
- const submit=()=>modal.querySelector('button[type=submit]').click();
+ const submit=()=>modal.dispatchEvent(new w.Event('submit',{bubbles:true,cancelable:true}));
  submit();await tick();assert.match(modal.querySelector('[role=status]').textContent,/interrupted/);
  fail=false;submit();await tick();await tick();
  const events=()=>d.querySelectorAll('#chatRows .operator-internal-comment');
