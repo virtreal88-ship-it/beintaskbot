@@ -38,7 +38,7 @@ function installCardFixture(){
       assigned_developer_channel_id:channel,assigned_developer_conversation_id:developer.conversation_id});
   }
   const legacy=fixture.tickets.find(ticket=>ticket.id===caseB);
-  Object.assign(legacy,{description:'',priority:'low',response_due_at:'2026-11-05T10:00:00Z',customer_verified_phone:'+994500000042'});
+  Object.assign(legacy,{description:'',original_description:'',priority:'low',response_due_at:'2026-11-05T10:00:00Z',customer_verified_phone:'+994500000042'});
   const message=(id,type,body)=>({id,external_id:'connect:'+id,direction:'incoming',source:'connect',message_type:type,author_name:'Customer',
     author_type:'customer',body,happened_at:'2026-11-02T12:00:00Z',media_version:'a'.repeat(64)});
   const reply=(result,status=200)=>new Response(JSON.stringify(status>=400?{success:false,error:result}:{success:true,result}),
@@ -353,12 +353,14 @@ function installCardFixture(){
    assert.equal(await page.locator('#supportOriginalDescription').textContent(),'Original description');
    assert.equal(await page.locator('#supportCreatedAt').textContent(),created);
    await page.locator('#supportTab-developer').click();
-   const input=page.locator('#supportDeveloperText'),add=page.locator('#supportDeveloperNew'),
+   const input=page.locator('#supportDeveloperText'),
      target=page.locator('#supportDeveloperTarget'),source=page.locator('#supportDeveloperSource'),
      send=page.locator('#supportDeveloperSend'),end=page.locator('#supportDeveloperEnd');
-   await add.waitFor();
-   assert.equal(await input.isVisible(),false);
-   await add.click();
+   await input.waitFor();
+   assert.equal(await page.locator('#supportDeveloperNew').count(),0);
+   assert.equal(await input.inputValue(),'Original description');
+   assert.equal(await send.isDisabled(),true);
+   assert.equal(await page.evaluate(()=>notificationCaseFixture.developerPosts.length),0);
    await target.selectOption('120363411822115409@g.us');
    assert.equal(await source.inputValue(),'');
    assert.equal(await source.locator('option').count(),3);
@@ -372,6 +374,8 @@ function installCardFixture(){
    assert.equal(await page.evaluate(()=>notificationCaseFixture.developerReads.length),reads);
    await send.evaluate(button=>{button.click();button.click();});
    await page.locator('#supportDeveloperCurrentHistory').getByText('First exact message',{exact:true}).waitFor();
+   assert.equal(await input.inputValue(),'');
+   assert.equal(await target.isVisible(),false);
    assert.deepEqual(await page.evaluate(()=>notificationCaseFixture.developerPosts.map(({body})=>[body.text,body.channel_id,body.chat_id??null])),
      [['First exact message',await page.evaluate(()=>notificationCaseFixture.otherSource),null]]);
    const media=page.locator('#supportDeveloperMedia');
@@ -388,7 +392,9 @@ function installCardFixture(){
    await page.locator('#supportResolveWarning button').click();
    if(width<900)await page.locator('#supportTab-developer').click();
    await end.click();
-   await add.click();
+   await end.waitFor({state:'hidden'});
+   await target.waitFor();
+   assert.equal(await input.inputValue(),'Original description');
    await target.selectOption('120363411822115409@g.us');
    await source.selectOption({label:'Testing'});
    await input.fill('New session');
@@ -491,7 +497,8 @@ function installCardFixture(){
    assert.equal(await link.getAttribute('href'),linkUrl);
    assert.equal(await page.evaluate(()=>notificationCaseFixture.linkPosts.length),1);
    await page.locator('#supportTab-developer').click();
-   await add.click();
+   await input.waitFor();
+   assert.equal(await input.inputValue(),'');
    await target.selectOption('120363411822115409@g.us');
    assert.equal(await source.locator('option:checked').textContent(),'Testing');
    await input.fill('Only for case B');

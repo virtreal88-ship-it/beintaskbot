@@ -260,9 +260,9 @@
     en:{history:'Case',details:'Data',activity:'Activity',developer:'Developer',dialog:'Dialogue',company:'Company',tabs:'Case',noAcceptedHistory:'The acceptance time could not be verified. The case history is unavailable.',noDialog:'The linked conversation is unavailable.'}
   }[i18n.language]||{})[key]||key;
   const cardText=key=>({
-    ru:{creator:'Создал',createdAt:'Дата создания',original:'Исходное описание',problem:'Краткое описание проблемы',unknown:'Не указано',missingDescription:'Введите описание обращения.',copy:'Копировать ссылку',copied:'Ссылка скопирована.',createLink:'Создать ссылку',noLink:'Активной ссылки нет.',expired:'Срок ссылки истёк.',linkConfirm:'Создать на 7 дней публичную ссылку с данными обращения и перепиской от принятия диалога до создания обращения? По ссылке будут видны имя клиента и подтверждённый номер.',noCompany:'Компания недоступна или не привязана.',resize:'Изменить ширину панели компании',write:'Сообщение разработчику',choose:'Выберите разработчика',notSent:'Не отправлено',sent:'Отправлено',waiting:'Отправка проверяется',noTargets:'Нет доступных чатов разработчиков.',check:'Проверить отправку',noOutgoing:'Отправленных сообщений пока нет.',closed:'Обращение завершено.',readOnly:'Отправка недоступна.',priority:'Приоритет',urgent:'Срочный',high:'Высокий',normal:'Обычный',low:'Низкий'},
-    az:{creator:'Yaradan',createdAt:'Yaradılma tarixi',original:'İlkin təsvir',problem:'Problemin qısa təsviri',unknown:'Göstərilməyib',missingDescription:'Müraciətin təsvirini yazın.',copy:'Keçidi kopyala',copied:'Keçid kopyalandı.',createLink:'Keçid yarat',noLink:'Aktiv keçid yoxdur.',expired:'Keçidin müddəti bitib.',linkConfirm:'Müraciətin məlumatları və dialoqun qəbulundan müraciətin yaradılmasına qədərki yazışma üçün 7 günlük açıq keçid yaradılsın? Keçiddə müştərinin adı və təsdiqlənmiş nömrəsi görünəcək.',noCompany:'Şirkət əlçatan deyil və ya bağlanmayıb.',resize:'Şirkət panelinin enini dəyiş',write:'Tərtibatçıya mesaj',choose:'Tərtibatçı seçin',notSent:'Göndərilmədi',sent:'Göndərildi',waiting:'Göndəriş yoxlanılır',noTargets:'Əlçatan tərtibatçı söhbəti yoxdur.',check:'Göndərişi yoxla',noOutgoing:'Göndərilən mesaj yoxdur.',closed:'Müraciət tamamlanıb.',readOnly:'Göndərmək mümkün deyil.',priority:'Prioritet',urgent:'Təcili',high:'Yüksək',normal:'Adi',low:'Aşağı'},
-    en:{creator:'Created by',createdAt:'Created at',original:'Original description',problem:'Problem summary',unknown:'Unspecified',missingDescription:'Enter a case description.',copy:'Copy link',copied:'Link copied.',createLink:'Create link',noLink:'No active link.',expired:'The link has expired.',linkConfirm:'Create a 7-day public link with case details and messages between accepting the dialogue and creating the case? The link will show the customer name and verified phone.',noCompany:'The company is unavailable or unlinked.',resize:'Resize the company panel',write:'Message to the developer',choose:'Choose a developer',notSent:'Not sent',sent:'Sent',waiting:'Checking delivery',noTargets:'No developer chats are available.',check:'Check delivery',noOutgoing:'No outgoing messages yet.',closed:'The case is closed.',readOnly:'Sending is unavailable.',priority:'Priority',urgent:'Urgent',high:'High',normal:'Normal',low:'Low'}
+    ru:{creator:'Создал',createdAt:'Дата создания',original:'Исходное описание',problem:'Краткое описание проблемы',unknown:'Не указано',missingDescription:'Введите описание обращения.',copy:'Копировать ссылку',copied:'Ссылка скопирована.',createLink:'Создать ссылку',noLink:'Активной ссылки нет.',expired:'Срок ссылки истёк.',linkConfirm:'Создать на 7 дней публичную ссылку с данными обращения и перепиской от принятия диалога до создания обращения? По ссылке будут видны имя клиента и подтверждённый номер.',noCompany:'Компания недоступна или не привязана.',resize:'Изменить ширину панели компании',choose:'Выберите разработчика',notSent:'Не отправлено',sent:'Отправлено',waiting:'Отправка проверяется',noTargets:'Нет доступных чатов разработчиков.',check:'Проверить отправку',noOutgoing:'Отправленных сообщений пока нет.',closed:'Обращение завершено.',readOnly:'Отправка недоступна.',priority:'Приоритет',urgent:'Срочный',high:'Высокий',normal:'Обычный',low:'Низкий'},
+    az:{creator:'Yaradan',createdAt:'Yaradılma tarixi',original:'İlkin təsvir',problem:'Problemin qısa təsviri',unknown:'Göstərilməyib',missingDescription:'Müraciətin təsvirini yazın.',copy:'Keçidi kopyala',copied:'Keçid kopyalandı.',createLink:'Keçid yarat',noLink:'Aktiv keçid yoxdur.',expired:'Keçidin müddəti bitib.',linkConfirm:'Müraciətin məlumatları və dialoqun qəbulundan müraciətin yaradılmasına qədərki yazışma üçün 7 günlük açıq keçid yaradılsın? Keçiddə müştərinin adı və təsdiqlənmiş nömrəsi görünəcək.',noCompany:'Şirkət əlçatan deyil və ya bağlanmayıb.',resize:'Şirkət panelinin enini dəyiş',choose:'Tərtibatçı seçin',notSent:'Göndərilmədi',sent:'Göndərildi',waiting:'Göndəriş yoxlanılır',noTargets:'Əlçatan tərtibatçı söhbəti yoxdur.',check:'Göndərişi yoxla',noOutgoing:'Göndərilən mesaj yoxdur.',closed:'Müraciət tamamlanıb.',readOnly:'Göndərmək mümkün deyil.',priority:'Prioritet',urgent:'Təcili',high:'Yüksək',normal:'Adi',low:'Aşağı'},
+    en:{creator:'Created by',createdAt:'Created at',original:'Original description',problem:'Problem summary',unknown:'Unspecified',missingDescription:'Enter a case description.',copy:'Copy link',copied:'Link copied.',createLink:'Create link',noLink:'No active link.',expired:'The link has expired.',linkConfirm:'Create a 7-day public link with case details and messages between accepting the dialogue and creating the case? The link will show the customer name and verified phone.',noCompany:'The company is unavailable or unlinked.',resize:'Resize the company panel',choose:'Choose a developer',notSent:'Not sent',sent:'Sent',waiting:'Checking delivery',noTargets:'No developer chats are available.',check:'Check delivery',noOutgoing:'No outgoing messages yet.',closed:'The case is closed.',readOnly:'Sending is unavailable.',priority:'Priority',urgent:'Urgent',high:'High',normal:'Normal',low:'Low'}
   }[i18n.language]||{})[key]||key;
   const deleteCopy=key=>({
     ru:{button:'Удалить',confirm:'Удалить это обращение? Переписка WhatsApp сохранится, а ссылки на обращение станут недоступны.',done:'Обращение удалено.'},
@@ -773,7 +773,6 @@ const developerPath=(state,suffix='/developer')=>ticketPath(state.ticket,suffix)
     const host=$('supportPanel-developer');
     host.innerHTML=`
       <div class="support-history-actions">
-        <button id="supportDeveloperNew" type="button" class="outline" aria-expanded="false" aria-controls="supportDeveloperComposer" aria-label="${esc(cardText('write'))}" hidden>+</button>
         <button id="supportDeveloperLatest" type="button" class="outline" hidden>${chatCopy('latest')}</button>
         <button id="supportDeveloperEarlier" type="button" class="outline" hidden>${t('earlier')}</button>
         <button id="supportDeveloperEnd" type="button" class="outline" hidden>${chatCopy('end')}</button>
@@ -791,15 +790,16 @@ const developerPath=(state,suffix='/developer')=>ticketPath(state.ticket,suffix)
       <small id="supportDeveloperQuoteHint" hidden>${chatCopy('quote')}</small>
       <p id="supportDeveloperStatus" role="status">${esc(t('loading'))}</p>`;
     const input=$('supportDeveloperText'),select=$('supportDeveloperTarget'),source=$('supportDeveloperSource'),
-      send=$('supportDeveloperSend'),add=$('supportDeveloperNew'),end=$('supportDeveloperEnd'),
+      send=$('supportDeveloperSend'),end=$('supportDeveloperEnd'),
       composer=$('supportDeveloperComposer'),routeForm=$('supportDeveloperRoute'),status=$('supportDeveloperStatus'),
       history=$('supportDeveloperHistory'),earlier=$('supportDeveloperEarlier'),latest=$('supportDeveloperLatest'),
       hint=$('supportDeveloperQuoteHint'),mediaHost=$('supportDeveloperMedia');
     const current=()=>activeTicket(state)&&host.isConnected;
     const canChange=()=>state.ticket.support_update_allowed&&canOpenCaseDialog(state.ticket);
     const canWrite=()=>canChange()&&state.ticket.status!=='resolved';
+    const originalDraft=state.ticket.original_description||'';
     const requestKey=chatId=>'tenant-support-developer:'+JSON.stringify([identity(member),state.ticket.id,chatId||'first']);
-    let targets=[],chat=null,attempt=null,starting=false,showForm=false,media=null,mediaKey='',mediaBusy=false;
+    let targets=[],chat=null,attempt=null,starting=false,media=null,mediaKey='',mediaBusy=false;
     let busy=false,reading=false,loaded=false,lastRead=0,hasHistory=false,renderedHistory='',readRevision=0,before='',nextBefore='';
     function forgetAttempt(){
       if(attempt)try{sessionStorage.removeItem(requestKey(attempt.chat_id));}catch{}
@@ -814,7 +814,6 @@ const developerPath=(state,suffix='/developer')=>ticketPath(state.ticket,suffix)
       }catch{}
     }
     restoreAttempt(null);
-    showForm=!!attempt;
     const selection=()=>targets.find(item=>item.channel_id===source.value&&developerRecipient(item)===select.value);
     function pickSources(preferred){
       const choices=targets.filter(item=>developerRecipient(item)===select.value);
@@ -832,7 +831,7 @@ const developerPath=(state,suffix='/developer')=>ticketPath(state.ticket,suffix)
     function useChat(active){
       if(chat?.id!==active?.id){
         if(attempt&&!attempt.chat_id&&attempt.request_id===active?.id)forgetAttempt();
-        attempt=null;input.value='';showForm=false;
+        attempt=null;input.value=active?'':originalDraft;
         if(active)restoreAttempt(active.id);
       }
       chat=active;
@@ -840,8 +839,9 @@ const developerPath=(state,suffix='/developer')=>ticketPath(state.ticket,suffix)
     state.disposeDeveloper=()=>{media?.dispose();media=null;};
     function repaint(){
       if(!current())return;
-      const canSend=canWrite()&&!!chat&&!chat.restricted&&chat.can_send!==false;
-      const first=canWrite()&&!chat&&showForm;
+      const writable=canWrite();
+      const canSend=writable&&!!chat&&!chat.restricted&&chat.can_send!==false;
+      const first=writable&&loaded&&!chat;
       const key=canSend&&chat.consultation_id&&chat.lead_id?chat.id:'';
       if(key!==mediaKey){
         mediaKey=key;media?.dispose();media=null;mediaBusy=false;
@@ -857,14 +857,11 @@ const developerPath=(state,suffix='/developer')=>ticketPath(state.ticket,suffix)
       hint.hidden=!canSend;
       earlier.hidden=!nextBefore;latest.hidden=!before;
       earlier.disabled=latest.disabled=busy||reading;
-      add.hidden=!canWrite()||!!chat||!targets.length;
-      add.disabled=!loaded||busy||starting||!!attempt;
-      add.setAttribute('aria-expanded',String(first));
       end.hidden=!chat||!canChange();
       end.disabled=busy||!loaded;
       composer.hidden=!first&&!canSend;
       routeForm.hidden=!!chat;
-      send.disabled=busy||!loaded||mediaBusy||(!attempt&&(!input.value.trim()||(!chat&&(!selection()||starting))));
+      send.disabled=composer.hidden||busy||!loaded||mediaBusy||(!attempt&&(!input.value.trim()||(!chat&&(!selection()||starting))));
       send.textContent=attempt?cardText('check'):t('send');
       input.readOnly=busy||mediaBusy||!!attempt;
       select.disabled=!loaded||busy||!!attempt||!targets.length;
@@ -881,6 +878,7 @@ const developerPath=(state,suffix='/developer')=>ticketPath(state.ticket,suffix)
         if(!current()||revision!==readRevision)return;
         const previous=attempt||{...selection(),recipient_key:select.value};
         useChat(data.active_chat||null);
+        if(!loaded&&!chat&&!attempt)input.value=originalDraft;
         starting=data.starting_chat===true;
         targets=data.destinations||[];
         paintRoutes(previous);
@@ -931,7 +929,6 @@ const developerPath=(state,suffix='/developer')=>ticketPath(state.ticket,suffix)
     latest.onclick=()=>void refresh(false,'').catch(failed);
     input.oninput=repaint;
     select.onchange=()=>{pickSources();repaint();};source.onchange=repaint;
-    add.onclick=()=>{showForm=!showForm;repaint();if(showForm)select.focus();};
     end.onclick=()=>{if(chat&&!end.disabled)void perform({action:'end',chat_id:chat.id});};
     composer.onsubmit=event=>{
       event.preventDefault();
