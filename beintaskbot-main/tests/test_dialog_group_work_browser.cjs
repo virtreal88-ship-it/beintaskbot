@@ -125,7 +125,13 @@ async function verify(page) {
   await page.waitForFunction(()=>window.tenantOperator.currentDialog?.channel_id==='c');
   await join.click();
   await page.waitForFunction(()=>document.querySelector('#chatText')?.disabled===false);
-  assert.match(await page.locator('#chatRows').innerText(),/Operator A · \+994500000111/);
+  const replyRow=page.locator('#chatRows .operator-message').filter({hasText:'Fixture reply'});
+  assert.equal((await replyRow.locator('.operator-message-origin').innerText()).trim(),'Operator A');
+  assert.doesNotMatch(await replyRow.innerText(),/\+994500000111/);
+  assert.match(await replyRow.locator('.operator-message-meta time').innerText(),/^\d{2}:\d{2}$/);
+  await replyRow.locator('.operator-message-details summary').click();
+  assert.match(await replyRow.locator('.operator-message-detail-panel').innerText(),/Номер отправки: \+994500000111/);
+  await replyRow.locator('.operator-message-details summary').click();
   assert.equal(await page.locator('#operatorComposerSourceSelect').count(),0);
   assert.equal(await page.locator('[data-group-sending-number]').count(),0);
   const leave=page.locator('[data-operator-lifecycle="leave_group"]');
