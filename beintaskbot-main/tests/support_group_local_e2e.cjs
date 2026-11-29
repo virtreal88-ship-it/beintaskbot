@@ -25,7 +25,8 @@ const {chromium}=require('../.support-test-deps/node_modules/playwright');
   }
   await page.goto(origin+'/app');await page.locator('[data-support-id="'+ticket+'"]').click();
   await openLegacyConsultation();
-  await page.locator('#supportDeveloperNew').click();
+  await page.locator('#supportDeveloperText').waitFor({state:'visible'});
+  assert.equal(await page.locator('#supportDeveloperNew').count(),0,'the developer form opens without an extra button');
   assert.equal(await page.locator('#supportDeveloperText').inputValue(),'Internet is down','the original case description is an unsent draft');
   assert.equal(writes.length,0,'opening the case and the legacy controller does not send');
   await page.locator('[data-consult-id="'+oldConsult+'"]').waitFor();

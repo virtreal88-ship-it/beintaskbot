@@ -46,7 +46,8 @@ const response=(result,status=200)=>({status,ok:status===200,json:async()=>statu
   row.click();await wait();
   const tab=name=>d.querySelector('#supportTab-'+name).click();
   tab('developer');await wait();assert.equal(counts.developer,0);
-  d.querySelector('#supportDeveloperNew').click();
+  assert.equal(d.querySelector('#supportDeveloperNew'),null);
+  assert.equal(d.querySelector('#supportDeveloperComposer').hidden,false);
   const choice=d.querySelector('#supportDeveloperTarget');
   assert.equal(choice.options[1].textContent,'Developer');
   assert.equal(counts.developer,0,'opening the recipient picker uses workspace data');
