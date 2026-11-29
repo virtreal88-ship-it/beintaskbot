@@ -4,11 +4,15 @@ assert.match(source,/function audioPlayer/, 'voice notes must use the compact la
 assert.match(source,/preload='metadata'/, 'video metadata must not be eagerly downloaded');
 assert.match(source,/data-media-preview/, 'decoded previews must be removable when tenant or dialog changes');
 assert.match(source,/expected_tenant_id:member\.tenant_id/, 'each media request must stay tenant scoped');
+function control(properties){
+  const attributes=new Map();
+  return {...properties,setAttribute(name,value){attributes.set(name,String(value));},getAttribute(name){return attributes.get(name)??null;}};
+}
 function fixture(){
   const events={},calls=[],revoked=[],hosts=[];let response,downloadClicks=0;
   const makeHost=id=>{
-    const button={disabled:false,hidden:false,dataset:{},isConnected:true,setAttribute(){},click(){this.onclick?.();},closest(){return host;}};
-    const menuLoad={dataset:{},disabled:false,hidden:false,textContent:'Load file',closest:()=>({removeAttribute(){}})};const downloadButton={disabled:false,dataset:{mediaDownload:'/api/platform/crm/chat/attachment?download=1'},isConnected:true,setAttribute(){},closest:()=>host};
+    const button=control({disabled:false,hidden:false,dataset:{},isConnected:true,click(){this.onclick?.();},closest(){return host;}});
+    const menuLoad={dataset:{},disabled:false,hidden:false,textContent:'Load file',closest:()=>({removeAttribute(){}})};const downloadButton=control({disabled:false,dataset:{mediaDownload:'/api/platform/crm/chat/attachment?download=1'},isConnected:true,closest:()=>host});
     const status={textContent:''};
     const host={dataset:{chatAttachment:id,connectMedia:'true',attachmentLeadId:'1002',channelId:'channel',conversationId:'conversation'},isConnected:true,children:[],
       querySelector:selector=>selector==='button' || selector==='button[data-media-open]' || selector==='[data-media-open]'?button:selector==='[role="status"]'?status:selector==='[data-media-menu-load]'?menuLoad:selector==='[data-media-download]'?downloadButton:selector==='[data-media-preview]'?null:selector==='.operator-native-audio'?null:null,
@@ -37,7 +41,7 @@ const flush=()=>new Promise(resolve=>setImmediate(resolve));
   let f=fixture();f.host.dataset.attachmentLeadId='1002';assert.equal(f.calls.length,0);await f.button.onclick();
   assert.equal(f.calls.length,1);assert.equal(f.calls[0].options.credentials,'same-origin');assert.equal(f.calls[0].options.cache,'no-store');assert.ok(f.calls[0].url.includes('message_id=message-id'));assert.ok(f.calls[0].url.includes('lead_id=1002'));
   assert.ok(!f.calls[0].url.includes('drive-'));assert.equal(f.host.children[0].tagName,'IMG');
-  assert.equal(f.button.hidden,true);assert.equal(f.status.textContent,'');
+  assert.equal(f.button.hidden,true);assert.equal(f.button.getAttribute('aria-busy'),'false');assert.equal(f.status.textContent,'');
   f.events['close:click']();assert.deepEqual(f.revoked,['blob:local']);
   f=fixture();
   const passiveHost=selector=>selector==='[data-owner-overview-read-only]'?{}:null;
@@ -54,7 +58,9 @@ const flush=()=>new Promise(resolve=>setImmediate(resolve));
   f=fixture();f.setResponse(async()=>({ok:false,status:503,headers:{get:()=>null},json:async()=>({error:'Fayl yüklənmədi.'})}));
   await f.button.onclick();assert.ok(f.status.textContent.includes('Fayl yüklənmədi'));assert.equal(f.button.disabled,false);
   f=fixture();let resolve;f.setResponse(()=>new Promise(r=>resolve=r));
-  const pending=f.button.onclick();await flush();f.events['tenant-chat-loaded']({detail:{}});await f.button.onclick();assert.equal(f.calls.length,1,'rebinding an in-flight card must preserve singleflight');
+  const pending=f.button.onclick();await flush();f.events['tenant-chat-loaded']({detail:{}});
+  assert.equal(f.button.getAttribute('aria-busy'),'true');assert.equal(f.button.disabled,true);assert.equal(f.menuLoad.disabled,true);
+  await f.button.onclick();assert.equal(f.calls.length,1,'rebinding an in-flight card must preserve singleflight');
   f.events['tenant-chat-open']({detail:{lead_id:8}});resolve(f.good());await pending;
   assert.equal(f.host.children.length,0);assert.equal(f.calls[0].options.signal.aborted,true);
   f=fixture();f.setResponse(()=>new Promise(r=>resolve=r));const switched=f.button.onclick();await flush();
