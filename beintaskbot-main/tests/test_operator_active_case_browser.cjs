@@ -9,7 +9,8 @@ const {installOperatorCaseFixture}=require('./operator_case_ui_fixture.cjs'),{in
  await page.goto(origin+'/app?view=dialogs');await page.evaluate(installOperatorCaseFixture,{});await page.evaluate(installActiveCaseFixture);
  await page.evaluate(mode=>{
    tenantProfileSnapshot.member.role='manager';
-   tenantProfileSnapshot.capabilities.chat_ai=mode!=='disabled';
+   tenantProfileSnapshot.capabilities.chat_ai=false;
+   tenantProfileSnapshot.capabilities.support_case_ai=mode!=='disabled';
    caseUI.formatUnavailable=mode==='unavailable';
    caseUI.formatForbidden=mode==='forbidden';
  },ai);

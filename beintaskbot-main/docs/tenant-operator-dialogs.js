@@ -474,7 +474,7 @@
       }
       const actions=document.createElement('div'),submit=document.createElement('button'),cancel=document.createElement('button'),original=document.createElement('button');
       actions.className='operator-complete-actions';
-      const canFormatWithAi=capabilities.chat_ai!==false;
+      const canFormatWithAi=(capabilities.support_case_ai??capabilities.chat_ai)!==false;
       const submitLabel=canFormatWithAi?caseCreationText('prepare'):t('createTicket');
       submit.type='submit';submit.className='primary';submit.textContent=submitLabel;
       original.type='button';original.className='outline';original.id='operatorCreateCaseOriginal';original.textContent=caseCreationText('original');original.hidden=true;

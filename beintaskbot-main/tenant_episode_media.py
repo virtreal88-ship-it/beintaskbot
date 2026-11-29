@@ -434,21 +434,26 @@ class ManualExecution(Execution):
 
     def check(self):
         from tenant_operator_access import access,assert_route
-        from tenant_operator_copilot import _assigned_context,_agent_binding
+        from tenant_operator_copilot import _assigned_context,_agent_binding,_require_case_description_ai
         with _connect() as conn:
             with conn.cursor() as cur:
-                tenant,actor,policy=access(cur,{'tenant_id':self.tenant,'telegram_id':self.actor},'dialogs')
+                profile={'tenant_id':self.tenant,'telegram_id':self.actor}
+                tenant,_,policy=access(cur,profile,'dialogs')
                 assert_route(cur,tenant,policy,'connect',self.conversation,self.channel,self.lead)
-                if not policy.can_use_chat_ai() or _agent_binding(_assigned_context(cur,tenant,self.command))!=self.command['_agent_binding']:
+                case_description=self.command.get('_case_description')
+                if case_description:
+                    _require_case_description_ai(cur,profile,policy)
+                if ((not case_description and not policy.can_use_chat_ai())
+                    or _agent_binding(_assigned_context(cur,tenant,self.command))!=self.command['_agent_binding']):
                     raise TenantLinearError('Agent assignment or access changed.',409)
                 cur.execute("SELECT metadata,updated_at FROM saas_tenant_integrations WHERE tenant_id=%s::uuid AND provider='chat_ai'",(self.tenant,))
                 current=cur.fetchone() or {};metadata=current.get('metadata') or {}
                 if (str(current.get('updated_at'))!=self.version or metadata.get('enabled') is not True
                     or metadata.get('consent') is not True or metadata.get('copilot_enabled',True) is not True):
                     raise TenantLinearError('AI settings changed.',409)
-                if self.command.get('_case_description'):
-                    from tenant_support_access import require_create
-                    require_create(cur,{'tenant_id':tenant,'telegram_id':actor})
+                if case_description:
+                    # The request contains only employee text and has no history cursor.
+                    return
                 if self.command.get('_developer_question'):
                     from tenant_developer_question_draft import validate
                     validate(cur,{'tenant_id':self.tenant,'telegram_id':self.actor},self.command)
