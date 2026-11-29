@@ -23,7 +23,7 @@ const dialogues = ['Primary','Reserve','New'].map((name,i)=>({
 async function openApp(browser, width) {
   const context = await browser.newContext({viewport:{width,height:800},hasTouch:width<=900});
   await context.grantPermissions(['clipboard-read','clipboard-write'],{origin});
-  const state = {companies:[akul,zoo],choices:new Map(),calls:[],writes:[],held:[],holdAkul:true,caseReads:[],caseActive:false};
+  const state = {companies:[akul,zoo],choices:new Map(),calls:[],writes:[],held:[],holdAkul:true,caseReads:[],caseActive:false,paged:false,listOffsets:[]};
   const companyResult = (route, actor) => {
     const legacy = [akul.id,zoo.id][route.lead_id-41];
     const preference = state.choices.get(actor+':'+route.channel_id);
@@ -49,7 +49,17 @@ async function openApp(browser, width) {
         const dialog = dialogues.find(d=>d.channel_id===url.searchParams.get('channel_id'));
         return result({dialog,messages:[],next_before:null});
       }
-      if(url.pathname.endsWith('/dialogs'))return result({dialogs:dialogues,channels:[],agents:[],next_offset:null});
+      if(url.pathname.endsWith('/dialogs')){
+        const offset=Number(url.searchParams.get('offset')||0);
+        state.listOffsets.push(offset);
+        const records=state.paged?(offset===0?dialogues.slice(0,2):dialogues.slice(2)):dialogues;
+        const cards=records.map(dialog=>{
+          const company=state.companies.find(item=>item.id===companyResult(dialog,user).active_company_id);
+          return {...dialog,...(company?{dialog_company_name:company.name}:{})};
+        });
+        return result({dialogs:cards,channels:[],agents:[],total_count:dialogues.length,
+          next_offset:state.paged&&offset===0?2:null});
+      }
       if(url.pathname.endsWith('/support-tickets')&&url.searchParams.get('dialog_cases')==='1'){
         const query=Object.fromEntries(url.searchParams),dialog=dialogues.find(d=>d.channel_id===query.channel_id);
         assert.equal(request.method(),'GET');
@@ -153,6 +163,11 @@ async function check(browser,width) {
   const {openPage,state,context} = await openApp(browser,width);
   try{
     const {page,load} = await openPage(11);
+    const label=(index,tab=page)=>tab.locator('#operatorRows [data-open-operator]')
+      .filter({hasText:dialogues[index].customer_name}).locator('.operator-row-company');
+    assert.equal(await label(0).textContent(),akul.name);
+    assert.equal(await label(1).textContent(),zoo.name);
+    assert.equal(await label(2).count(),0);
     assert.equal(state.calls.length,0,'list makes no requests for company sets or details');
     const panel = await showChat(page,0,{open:false});
     if(width<=900){
@@ -190,6 +205,7 @@ async function check(browser,width) {
     await choose(zoo.name);
     await lateProfile;
     await panel.getByText('+12025550222',{exact:true}).waitFor();
+    assert.equal(await label(0).textContent(),zoo.name);
     await panel.getByRole('link',{name:'https://1000.az/Zoo002'}).waitFor();
     await panel.getByRole('button',{name:'Copy link',exact:true}).click();
     await panel.getByText('Link copied',{exact:true}).waitFor();
@@ -253,11 +269,13 @@ async function check(browser,width) {
     assert.equal(state.calls.filter(c=>c.post&&c.data.channel_id===dialogues[2].channel_id).length,0);
 
     const colleague = (await openPage(22)).page;
+    assert.equal(await label(0,colleague).textContent(),akul.name);
     const colleaguePanel = await showChat(colleague,0);
     const colleagueSelect = colleaguePanel.locator('[data-company-set-picker] button[aria-pressed=true]');
     await colleaguePanel.getByText('+12025550111',{exact:true}).waitFor();
     assert.equal(await colleagueSelect.textContent(),akul.name);
     await load();
+    assert.equal(await label(0).textContent(),zoo.name);
     const reloadResponse = page.waitForResponse(response => {
       const url = new URL(response.url());
       return url.pathname === api && response.request().method() === 'GET' &&
@@ -324,6 +342,21 @@ async function check(browser,width) {
     assert.equal(await selected.textContent(),akul.name);
     assert.deepEqual(await chips.allTextContents(),['Akul']);
     assert.equal(state.writes.length,2,'a removed company receives no write');
+
+    if(width===1440){
+      state.paged=true;
+      await load();
+      await page.locator('#operatorMore').click();
+      assert.equal(await label(2).textContent(),akul.name);
+      await showChat(page,1);
+      const before=state.listOffsets.length;
+      await panel.getByRole('button',{name:'Unlink company Akul'}).click();
+      await panel.getByRole('button',{name:'Unlink company Akul'}).waitFor({state:'detached'});
+      await label(2).waitFor({state:'detached'});
+      assert.equal(await page.locator('#operatorRows [data-open-operator]').count(),3);
+      assert.deepEqual(state.listOffsets.slice(before),[0,2]);
+      assert.equal(await label(0).count()+await label(1).count()+await label(2).count(),0);
+    }
     console.log('PASS '+width+'px: saved company after reload without Retry, shared chips, exact credit/task and revocation');
   }finally{
     state.holdAkul=false;state.held.splice(0).forEach(release=>release());

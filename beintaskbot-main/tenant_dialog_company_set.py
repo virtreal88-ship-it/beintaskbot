@@ -3,6 +3,7 @@
 The original bindings are evidence, not a replace-all snapshot. Explicit
 membership changes override that evidence and leave a durable removal marker.
 """
+from collections import defaultdict
 from dataclasses import dataclass, field
 from hashlib import sha256
 import json
@@ -13,7 +14,7 @@ import tenant_dialog_company_binding as dialogue
 from tenant_beinsystems_operator_access import dialogue_chooser_enabled
 from tenant_crm_native_access import CRMAccessError, current_access, locked_resource
 from tenant_dialog_company_identity import (phone_subject, proven_phones, route_arrays,
-                                            route_subject, same_phone_routes)
+                                            route_subject, routes_by_phone, same_phone_routes)
 from tenant_linear_policy import TenantLinearError
 from tenant_operator_access import access
 
@@ -206,22 +207,24 @@ def _operator_catalogue(cur, tenant, ids, chooser):
             if 2 <= len(account) <= 120}
 
 
-def read_set(cur, tenant, actor, route, *, write=False, selecting=False):
-    subject, origin, routes = _subjects(cur, tenant, route, write=write)
-    route_keys = {item: route_subject(item) for item in routes}
-    keys = sorted(set(route_keys.values()) | {subject})
-    if not write:
-        _lock(cur, tenant, f'choice:{actor}:{origin}', write=selecting)
-    chooser = dialogue_chooser_enabled(tenant)
-    old = _legacy_rows(cur, tenant, routes, chooser)
+def _membership_changes(cur, tenant, keys):
     cur.execute(f"""SELECT subject,company_id::text,origin,account,generation,
         instance_id::text,linked,revision::text
       FROM {_LINKS} WHERE tenant_id=%s::uuid AND subject=ANY(%s::text[])""", (tenant, keys))
-    changes = cur.fetchall()
+    return cur.fetchall()
+
+
+def _company_catalogue(cur, tenant, chooser, old, changes):
     names = _names(cur, tenant, {r['original_id'] for r in old if not r['account']}
                    | {r['company_id'] for r in changes if not r['account']})
-    mapped = _operator_catalogue(cur, tenant, set(names), chooser)
+    return names, _operator_catalogue(cur, tenant, set(names), chooser)
 
+
+def _row_route(row):
+    return tuple(row[key] for key in ('provider', 'lead_id', 'channel_id', 'conversation_id'))
+
+
+def _resolve_set(tenant, chooser, subject, origin, routes, route_keys, old, changes, names, mapped, saved):
     def describe(ident, row):
         if row['account']:
             if not chooser:
@@ -231,7 +234,7 @@ def read_set(cur, tenant, actor, route, *, write=False, selecting=False):
             return mapped.get(ident) or Company(ident, names[ident])
         return None
 
-    overlays = {key: {} for key in keys}
+    overlays = {key: {} for key in set(route_keys.values()) | {subject}}
     # Keep the old raw UUID as a tombstone key even when the native
     # identity obtains a newly verified Operator mapping later.
     for row in changes:
@@ -252,7 +255,7 @@ def read_set(cur, tenant, actor, route, *, write=False, selecting=False):
         entry.origins.add(source)
 
     for row in old:
-        source_route = tuple(row[key] for key in ('provider', 'lead_id', 'channel_id', 'conversation_id'))
+        source_route = _row_route(row)
         key = route_keys[source_route]
         company = describe(row['original_id'], row)
         if company is None:
@@ -275,16 +278,70 @@ def read_set(cur, tenant, actor, route, *, write=False, selecting=False):
         elif company:
             members[ident] = Membership(company, {row['revision']}, {row['origin']})
 
-    cur.execute(f"""SELECT company_id::text FROM {_CHOICES}
-      WHERE tenant_id=%s::uuid AND actor_id=%s AND route=%s""", (tenant, actor, origin))
-    saved = cur.fetchone()
-    choice = next(iter(members)) if len(members) == 1 else (saved or {}).get('company_id')
+    choice = next(iter(members)) if len(members) == 1 else saved
     if choice not in members:
         prior = (direct['operator'] & members.keys()) or (direct['crm'] & members.keys())
         if not prior:
             prior = {ident for ident, entry in members.items() if origin in entry.origins}
         choice = next(iter(prior)) if len(prior) == 1 else None
     return CompanySet(subject, origin, routes, members, members.get(choice), legacy)
+
+
+def read_set(cur, tenant, actor, route, *, write=False, selecting=False):
+    subject, origin, routes = _subjects(cur, tenant, route, write=write)
+    route_keys = {item: route_subject(item) for item in routes}
+    keys = sorted(set(route_keys.values()) | {subject})
+    if not write:
+        _lock(cur, tenant, f'choice:{actor}:{origin}', write=selecting)
+    chooser = dialogue_chooser_enabled(tenant)
+    old = _legacy_rows(cur, tenant, routes, chooser)
+    changes = _membership_changes(cur, tenant, keys)
+    names, mapped = _company_catalogue(cur, tenant, chooser, old, changes)
+    cur.execute(f"""SELECT company_id::text FROM {_CHOICES}
+      WHERE tenant_id=%s::uuid AND actor_id=%s AND route=%s""", (tenant, actor, origin))
+    saved = (cur.fetchone() or {}).get('company_id')
+    return _resolve_set(tenant, chooser, subject, origin, routes, route_keys, old, changes, names, mapped, saved)
+
+
+def active_list_companies(cur, tenant, actor, routes, *, chooser):
+    """Read only the active company of each already-authorized card route."""
+    if not routes:
+        return {}
+    phones = proven_phones(cur, tenant, sorted(routes))
+    related = routes_by_phone(cur, tenant, phones)
+    related.update({route: [route] for route in routes - phones.keys()})
+    # A conflicting proof observed during lookup must not admit another route.
+    related = {route: group for route, group in related.items() if route in group}
+    if not related:
+        return {}
+    route_keys = {route: route_subject(route) for route in set().union(*related.values())}
+    subjects = {route: phone_subject(phones[route]) if route in phones else route_keys[route]
+                for route in related}
+    old = _legacy_rows(cur, tenant, sorted(route_keys), chooser)
+    changes = _membership_changes(cur, tenant, sorted(set(route_keys.values()) | set(subjects.values())))
+    names, mapped = _company_catalogue(cur, tenant, chooser, old, changes)
+    cur.execute(f"""SELECT route,company_id::text FROM {_CHOICES}
+      WHERE tenant_id=%s::uuid AND actor_id=%s AND route=ANY(%s::text[])""",
+                (tenant, actor, [route_keys[route] for route in related]))
+    choices = {row['route']: row['company_id'] for row in cur.fetchall()}
+    old_by_route, changes_by_subject = defaultdict(list), defaultdict(list)
+    for row in old:
+        old_by_route[_row_route(row)].append(row)
+    for row in changes:
+        changes_by_subject[row['subject']].append(row)
+
+    active = {}
+    for route, group in related.items():
+        subject, origin = subjects[route], route_keys[route]
+        keys = {item: route_keys[item] for item in group}
+        current = _resolve_set(tenant, chooser, subject, origin, group, keys,
+            [row for item in group for row in old_by_route[item]],
+            [row for key in set(keys.values()) | {subject} for row in changes_by_subject[key]],
+            names, mapped, choices.get(origin))
+        if current.active:
+            company = current.active.company
+            active[route] = company.id, company.name
+    return active
 
 
 def _projection(cur, tenant, actor, policy, route, current):

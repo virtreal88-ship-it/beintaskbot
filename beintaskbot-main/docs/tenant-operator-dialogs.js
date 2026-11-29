@@ -273,6 +273,7 @@
   const identity=m=>m?String(m.tenant_id)+':'+String(m.telegram_id):'';
   const dialogKey=row=>[row?.provider||'connect',row?.channel_id||'',row?.conversation_id||'',row?.lead_id||''].join(':');
   const sameDialog=(a,b)=>!!a&&!!b&&dialogKey(a)===dialogKey(b);
+  const dialogListKey=row=>row.group_sources?.length?'connect-group:'+row.conversation_id:dialogKey(row);
   let groupWorkTimer=null,groupWorkRequest=null;
   const groupWorkVisible=()=>!document.hidden&&inDialogsView();
   function stopGroupWorkRefresh(){
@@ -1644,6 +1645,7 @@
     if(listFlight?.key===key)return listFlight.promise;
     if(reuse&&!append&&key===lastListKey&&Date.now()-lastListAt<5000){renderRows();return Promise.resolve();}
     const revision=++listRevision,version=epoch;
+    const loadedCount=options.keepPages&&!append?Math.max(rows.length,nextOffset||0):0;
     let retryBusyGroups=false;
     $('operatorRows').setAttribute('aria-busy','true');if(!rows.length)notice(t('loading'));
     const promise=(async()=>{try{
@@ -1652,7 +1654,16 @@
       if(version!==epoch||revision!==listRevision)return;
       const groupsPending=result.groups_pending===true;
       retryBusyGroups=groupsPending&&!options.busyGroupsRetried;
-      if(groupsPending&&append){notice(t('dialogGroupsPending'));return result;}
+      if(groupsPending&&(append||loadedCount>50)){notice(t('dialogGroupsPending'));return result;}
+      while(result.next_offset!=null&&result.next_offset<loadedCount){
+        const offset=result.next_offset;
+        const page=await api(key.replace(/([?&]offset=)0(?=&|$)/,(_,prefix)=>prefix+offset));
+        if(version!==epoch||revision!==listRevision)return;
+        if(page.groups_pending){retryBusyGroups=!options.busyGroupsRetried;notice(t('dialogGroupsPending'));return page;}
+        const combined=result.dialogs.concat(page.dialogs);
+        result.dialogs=[...new Map(combined.map(row=>[dialogListKey(row),row])).values()];
+        result.next_offset=page.next_offset>offset?page.next_offset:null;
+      }
       if(needsRevision&&typeof result.message_revision==='string'){
         messageRevision=result.message_revision;
         scheduleMessageUpdates();
@@ -1666,9 +1677,10 @@
           await openColleagueDialog(currentDialog,true);
         return result;
       }
-      const selectedChanged=observeLatestMessages(result.dialogs);rows=append?[...new Map(rows.concat(result.dialogs).map(row=>[row.group_sources?.length?'connect-group:'+row.conversation_id:dialogKey(row),row])).values()]:result.dialogs;nextOffset=result.next_offset;
+      const selectedChanged=observeLatestMessages(result.dialogs);rows=append?[...new Map(rows.concat(result.dialogs).map(row=>[dialogListKey(row),row])).values()]:result.dialogs;nextOffset=result.next_offset;
       reconcileLifecycleRows();lastListKey=key;lastListAt=Date.now();
       $('operatorResultsCount').textContent=t('dialogResultCount').replace('{count}',String(result.total_count||0));badge(result.unread_count);setOptions('operatorChannel',result.channels,'allChannels');setOptions('operatorAgent',result.agents,'allAgents');renderRows(groupsPending);notice(groupsPending&&rows.length?t('dialogGroupsPending'):'');
+      if(options.listOnly)return result;
       const liveHistory=options.liveHistory;
       const historyUpdated=liveHistory&&sameDialog(liveHistory.route,currentDialog)&&await liveHistory.promise;
       if(version!==epoch||revision!==listRevision)return;
@@ -1693,7 +1705,7 @@
         listFlight=null;$('operatorRows').setAttribute('aria-busy','false');
         if(retryBusyGroups)setTimeout(()=>{
           if(version===epoch&&revision===listRevision&&inDialogsView()&&!document.hidden)
-            void refresh(append,false,{suppressRead:true,messageChangeOnly:true,busyGroupsRetried:true});
+            void refresh(append,false,{...options,suppressRead:true,messageChangeOnly:true,busyGroupsRetried:true});
         },1500);
       }
     }})();
@@ -3261,9 +3273,19 @@
         crmMount?.load();
       },
       onCrmClear:()=>{crmMount?.dispose?.();crmMount=null;window.tenantDialogCrm?.clear?.();},
-      onMembershipChanged:async()=>{
-        if(listFlight)await listFlight.promise;
-        if(current())await refresh(false,false);
+      onCompanySetChanged:name=>{
+        if(owner!==identity(member)||embeddedConversation||!inDialogsView()||colleagueId())return;
+        let changed=false;
+        for(const row of rows){
+          const sources=row.group_sources||[row];
+          if(sources.length===1&&sameDialog(sources[0],route)){
+            row.dialog_company_name=name;
+            changed=true;
+          }
+        }
+        if(changed)renderRows();
+        listFlight=null;lastListAt=0;
+        void refresh(false,false,{keepPages:true,listOnly:true,suppressRead:true});
       },
       onChanged:async binding=>{
         if(current()){currentDialog.company_binding=binding;if(displayedPage?.dialog)displayedPage.dialog.company_binding=binding;}

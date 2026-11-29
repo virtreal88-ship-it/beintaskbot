@@ -1551,7 +1551,8 @@ def listing(profile,search='',channel='',agent='',state='',offset=0,*,all_rows=F
                 company_cards = cards if owner else [r for r in cards
                     if not r.get('search_overview_read_only')
                     and (not r.get('archive_read_only') or show_archive_labels)]
-                attach_list_company_names(cur,tenant,company_cards,policy=policy)
+                attach_list_company_names(cur,tenant,company_cards,policy=policy,actor=actor,
+                                          show_archive_labels=show_archive_labels)
     return {**({'completion_preview':True} if completion_preview else {}),
             **({'message_revision':message_revision} if message_revision is not None else {}),
             **({'groups_pending':True} if pending_groups else {}),

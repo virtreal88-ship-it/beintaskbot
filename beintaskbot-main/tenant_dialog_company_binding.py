@@ -267,18 +267,46 @@ def matching_list_company_routes(cur, tenant, policy, rows, query, *, show_archi
             if query in name.casefold()}
 
 
-def attach_list_company_names(cur, tenant, cards, *, policy=None):
+def attach_list_company_names(cur, tenant, cards, *, policy=None, actor=None, show_archive_labels=False):
     """Read only linked company names for the already authorized dialogue page."""
     if not cards or not is_operator_workspace(tenant):
         return
-    if dialogue_chooser_enabled(tenant) and (not policy or not policy.allows_action('operator_data','view')):
+    chooser = dialogue_chooser_enabled(tenant)
+    if chooser and (not policy or not policy.allows_action('operator_data','view')):
         return
 
-    keys_by_card = [[list_route_key(row) for row in card.get('group_sources', [card])] for card in cards]
-    keys = {key for routes in keys_by_card for key in routes if key is not None}
-    companies = _listed_companies(cur, tenant, keys)
+    if actor is None:
+        # The shared archive history still uses its read-only exact binding.
+        keys_by_card = [[list_route_key(row) for row in card.get('group_sources', [card])] for card in cards]
+        companies = _listed_companies(cur, tenant, {key for routes in keys_by_card for key in routes if key})
+    else:
+        from tenant_dialog_company_set import active_list_companies
+        owner = policy.profile.get('role') == 'owner'
+        active_keys, legacy_keys = set(), set()
+        keys_by_card = []
+        for card in cards:
+            keys = []
+            for row in card.get('group_sources', [card]):
+                key = list_route_key(row)
+                if key and not owner:
+                    if row.get('search_overview_read_only') or row.get('owner_overview_read_only'):
+                        key = None
+                    elif row.get('archive_read_only'):
+                        if show_archive_labels:
+                            legacy_keys.add(key)
+                            keys.append(key)
+                            continue
+                        key = None
+                if key:
+                    active_keys.add(key)
+                keys.append(key)
+            keys_by_card.append(keys)
+        companies = active_list_companies(cur, tenant, actor, active_keys, chooser=chooser)
+        companies.update(_listed_companies(cur, tenant, legacy_keys - active_keys))
+
     for card, routes in zip(cards, keys_by_card):
-        # A folded group shows a name only when its visible routes agree on one company.
+        # A folded group only has one label when all its visible sources
+        # independently resolve to that active company.
         linked = {companies.get(key) for key in routes}
         if len(linked) == 1 and None not in linked:
             card['dialog_company_name'] = linked.pop()[1]
