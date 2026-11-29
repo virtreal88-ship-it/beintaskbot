@@ -12,7 +12,7 @@ from tenant_scoped_access import ACTIVE_TENANT_STATUSES, canonical_module
 
 def read_access_profile(cur, tenant_id, actor_id, lock=False):
     suffix = ' FOR SHARE' if lock else ''
-    cur.execute('SELECT id,modules,status,owner_telegram_id,onboarding FROM saas_tenants WHERE id=%s::uuid' + suffix,
+    cur.execute('SELECT id,modules,status,owner_telegram_id,onboarding,notification_rules FROM saas_tenants WHERE id=%s::uuid' + suffix,
                 (str(tenant_id),))
     company = cur.fetchone()
     if not company or company.get('status') not in ACTIVE_TENANT_STATUSES:
@@ -31,6 +31,7 @@ def read_access_profile(cur, tenant_id, actor_id, lock=False):
     return {**dict(row), 'modules': company.get('modules') or {},
             'tenant_status': company['status'], 'company_owner_id': company['owner_telegram_id'],
             'onboarding': company.get('onboarding') or {},
+            'notification_rules': company.get('notification_rules') or {},
             'workflow': _read_tenant_workflow(cur, str(tenant_id))}
 
 

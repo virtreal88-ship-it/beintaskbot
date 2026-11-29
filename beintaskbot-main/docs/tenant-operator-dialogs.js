@@ -235,12 +235,15 @@
   function updateSoundButton(){const button=$('operatorSoundToggle');if(!button)return;const copy=soundCopy();button.textContent=soundEnabled?(soundUnlocked?copy.on:copy.unlock):copy.off;button.setAttribute('aria-pressed',String(soundEnabled));button.title=button.textContent;}
   const browserNoticeCopy=()=>({ru:{enable:'Подключить браузерные уведомления',enabled:'Push подключён на этом устройстве',denied:'Уведомления запрещены в настройках браузера',unsupported:'Браузер не поддерживает Push',connecting:'Подключаем Push…',checking:'Проверяем подключение Push…',verify:'Не удалось проверить Push. Нажмите, чтобы проверить снова.',connected:'Устройство подключено. Для входящих сообщений уведомление должно быть разрешено в настройках сотрудника.',profile:'Настройка Push недоступна. Откройте профиль → Push-уведомления.'},az:{enable:'Brauzer bildirişlərini qoş',enabled:'Push bu cihazda qoşulub',denied:'Brauzer ayarlarında bildirişlər bloklanıb',unsupported:'Brauzer Push dəstəkləmir',connecting:'Push qoşulur…',checking:'Push bağlantısı yoxlanılır…',verify:'Push yoxlanmadı. Yenidən yoxlamaq üçün klikləyin.',connected:'Cihaz qoşuldu. Daxil olan mesaj bildirişləri əməkdaş ayarlarında aktiv olmalıdır.',profile:'Push ayarı əlçatan deyil. Profil → Push bildirişlərini açın.'},en:{enable:'Connect browser notifications',enabled:'Push connected on this device',denied:'Notifications are blocked in browser settings',unsupported:'This browser does not support Push',connecting:'Connecting Push…',checking:'Checking Push connection…',verify:'Could not verify Push. Click to check again.',connected:'Device connected. Incoming-message notifications must be enabled in employee settings.',profile:'Push setup is unavailable. Open Profile → Push notifications.'}}[i18n.language]||{enable:'Connect browser notifications',enabled:'Push connected on this device',denied:'Notifications are blocked in browser settings',unsupported:'This browser does not support Push',connecting:'Connecting Push…',checking:'Checking Push connection…',verify:'Could not verify Push. Click to check again.',connected:'Device connected. Incoming-message notifications must be enabled in employee settings.',profile:'Push setup is unavailable. Open Profile → Push notifications.'});
   let pushDeviceConnected=window.tenantPushConnected===true;
-  const notificationReceipts=new Set();
-  const notificationReceiptKey=()=>`tenant.operator.browser-notice-receipts.${identity(member)}`;
   function updateBrowserNoticeButton(){const button=$('operatorNotificationToggle'),status=$('operatorNotificationStatus');if(!button)return;if(typeof window.tenantPushConnected==='boolean')pushDeviceConnected=window.tenantPushConnected;const copy=browserNoticeCopy(),supported=!!window.Notification,permission=supported?Notification.permission:'unsupported',state=window.tenantPushConnectionState;button.textContent=state==='loading'?copy.checking:state==='error'?copy.verify:permission==='granted'&&pushDeviceConnected?copy.enabled:permission==='denied'?copy.denied:permission==='unsupported'?copy.unsupported:copy.enable;button.disabled=permission==='denied'||permission==='unsupported'||state==='loading';button.setAttribute('aria-pressed',String(permission==='granted'&&pushDeviceConnected&&state!=='loading'&&state!=='error'));button.title=button.textContent;if(status&&permission==='default')status.textContent='';}
   window.tenantOperatorUpdateBrowserNotice=updateBrowserNoticeButton;
   async function requestBrowserNoticePermission(){const button=$('operatorNotificationToggle'),status=$('operatorNotificationStatus'),copy=browserNoticeCopy();if(!window.Notification){if(status)status.textContent=copy.unsupported;updateBrowserNoticeButton();return;}if(Notification.permission==='denied'){if(status)status.textContent=copy.denied;updateBrowserNoticeButton();return;}if(button)button.disabled=true;if(status)status.textContent=copy.connecting;try{if(typeof window.tenantPushEnable!=='function'){if(status)status.textContent=copy.profile;return;}const result=await window.tenantPushEnable();pushDeviceConnected=typeof result==='boolean'?result:result?.connected===true;window.tenantPushConnected=pushDeviceConnected;if(status)status.textContent=pushDeviceConnected?copy.connected:(typeof result==='object'&&result?.message)||copy.profile;}catch{if(status)status.textContent=copy.profile;}finally{updateBrowserNoticeButton();if(button&&Notification.permission!=='denied'&&Notification.permission!=='unsupported')button.disabled=false;}}
-  function notifyIncomingOnce(row,messageId){const activelyViewing=sameDialog(row,currentDialog)&&!document.hidden&&$('view-dialogs')?.classList.contains('active');if(pushDeviceConnected||window.tenantPushConnected===true||!window.Notification||Notification.permission!=='granted'||!messageId||activelyViewing)return;const owner=identity(member),receipt=String(messageId),key=notificationReceiptKey();if(notificationReceipts.has(receipt))return;notificationReceipts.add(receipt);try{const recent=JSON.parse(localStorage.getItem(key)||'[]');if(recent.includes(receipt))return;localStorage.setItem(key,JSON.stringify([...recent.slice(-99),receipt]));}catch{}if(owner!==identity(member)||!hasRight('dialogs')||activelyViewing)return;const body=String(row.last_message_text||row.last_message_preview||'New customer message').replace(/\s+/g,' ').trim().slice(0,180);try{const notification=new Notification(dialogTitle(row),{body:body||'New customer message',tag:'chat-'+String(row.lead_id||''),renotify:false,silent:true,icon:'/icon-192.png'});notification.onclick=()=>{notification.close?.();try{window.focus();}catch{}window.tenantAppNavigate?.('dialogs',false);if(!sameDialog(row,currentDialog))setTimeout(()=>{if(owner===identity(member)&&hasRight('dialogs'))void openDialog(row,true);},0);};}catch{}}
+  function checkIncomingNotice(row,messageId){
+    const activelyViewing=sameDialog(row,currentDialog)&&!document.hidden&&$('view-dialogs')?.classList.contains('active');
+    if(!activelyViewing&&hasRight('dialogs')&&window.Notification?.permission==='granted'){
+      window.tenantPushCheckIncoming?.(messageId,member);
+    }
+  }
   async function unlockMessageSound(){if(!soundEnabled)return;try{const Audio=window.AudioContext||window.webkitAudioContext;if(!Audio)return;soundContext=soundContext||new Audio();await soundContext.resume();soundUnlocked=soundContext.state==='running';updateSoundButton();}catch{soundUnlocked=false;updateSoundButton();}}
   let messageSoundUntil=0;
   function playMessageSound(){
@@ -317,7 +320,7 @@
     }
   }
   function stopAutoRefresh(){clearTimeout(autoRefreshTimer);autoRefreshTimer=null;}
-  function scheduleAutoRefresh(delay=AUTO_REFRESH_MS){stopAutoRefresh();const backgroundNoticePolling=document.hidden&&window.Notification?.permission==='granted'&&!pushDeviceConnected;if((document.hidden&&!backgroundNoticePolling)||!hasRight('dialogs'))return;autoRefreshTimer=setTimeout(async()=>{if(autoRefreshBusy){scheduleAutoRefresh();return;}autoRefreshBusy=true;void refreshClientSupportCase();try{await refresh();if(!document.hidden)window.tenantDialogueCompany?.refreshActiveCompany?.();}finally{autoRefreshBusy=false;scheduleAutoRefresh();}},delay);}
+  function scheduleAutoRefresh(delay=AUTO_REFRESH_MS){stopAutoRefresh();const backgroundNoticePolling=document.hidden&&window.Notification?.permission==='granted';if((document.hidden&&!backgroundNoticePolling)||!hasRight('dialogs'))return;autoRefreshTimer=setTimeout(async()=>{if(autoRefreshBusy){scheduleAutoRefresh();return;}autoRefreshBusy=true;void refreshClientSupportCase();try{await refresh();if(!document.hidden)window.tenantDialogueCompany?.refreshActiveCompany?.();}finally{autoRefreshBusy=false;scheduleAutoRefresh();}},delay);}
   let messageRevision='',companyRevision='',messageUpdateTimer=null,messageUpdateRequest=null;
   const canWatchMessages=()=>!document.hidden&&inDialogsView()&&!embeddedConversation&&
     member?.active===true&&hasRight('dialogs')&&!colleagueId();
@@ -1681,7 +1684,7 @@
     const snapshotTime=Date.now();let selectedChanged=false;
     for(const row of nextRows||[]){const key=dialogKey(row),latest=String(row.last_message_id||''),previous=latestMessageIds.get(key),at=Date.parse(row.last_message_at||'');
       const isNew=hasInitialDialogSnapshot&&(previous?!!latest&&latest!==previous:Number.isFinite(at)&&at>lastDialogSnapshotAt);
-      if(isNew&&row.last_message_direction==='incoming'){soundOnce(row,latest);notifyIncomingOnce(row,latest);if(sameDialog(row,currentDialog))selectedChanged=true;}
+      if(isNew&&row.last_message_direction==='incoming'){soundOnce(row,latest);checkIncomingNotice(row,latest);if(sameDialog(row,currentDialog))selectedChanged=true;}
       if(latest)latestMessageIds.set(key,latest);
     }
     const selected=(nextRows||[]).flatMap(row=>row.group_sources||[row]).find(row=>sameDialog(row,currentDialog));
@@ -4809,11 +4812,13 @@
   function notificationDialogRoute(){
     try{
       const query=new URLSearchParams(window.location.search);
-      if(query.get('view')!=='dialogs'||query.get('open_dialog')!=='1'||query.get('provider')!=='connect')return null;
+      if(query.get('view')!=='dialogs'||query.get('open_dialog')!=='1')return null;
+      const provider=query.get('provider')||'';
       const lead=query.get('lead_id')||'',channel=query.get('channel_id')||'',conversation=query.get('conversation_id')||'';
-      if(!/^\d{1,20}$/.test(lead)||!/^[0-9a-f-]{36}$/i.test(channel)||!conversation||conversation.length>220||/[\u0000-\u001f\u007f]/.test(conversation))return null;
+      if(!/^\d{1,20}$/.test(lead)||!['connect','kommo'].includes(provider)||!channel||channel.length>160||conversation.length>220||/[\u0000-\u001f\u007f]/.test(channel+conversation))return null;
+      if(provider==='connect'&&(!/^[0-9a-f-]{36}$/i.test(channel)||!conversation))return null;
       const anchor=query.get('source_message_id')||'';if(anchor&&!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(anchor))return null;
-      return {provider:'connect',lead_id:Number(lead),channel_id:channel,conversation_id:conversation,...(anchor?{source_message_id:anchor}:{})};
+      return {provider,lead_id:Number(lead),channel_id:channel,conversation_id:conversation,...(anchor?{source_message_id:anchor}:{})};
     }catch{return null;}
   }
   function clearNotificationDialogRoute(){

@@ -66,6 +66,38 @@ def connect_dialog_route(row: dict) -> dict | None:
     return {'provider':'connect','lead_id':lead_id,'channel_id':channel,'conversation_id':conversation}
 
 
+def _can_handle_incoming(cur, member, row):
+    from tenant_connect_dialog_equivalence import canonical
+    from tenant_dialog_access import require_source
+    from tenant_dialog_lifecycle import _row, enabled, require_access
+    from tenant_linear_policy import TenantLinearError
+    from tenant_policy import TenantPolicy
+
+    tenant, actor = str(member['tenant_id']), int(member['telegram_id'])
+    policy = TenantPolicy(member)
+    if not policy.allows_action('dialogs', 'update'):
+        return False
+    route = connect_dialog_route(row)
+    try:
+        if str(row.get('channel') or '').startswith('connect:'):
+            if not route:
+                return False
+            channel = route['channel_id']
+            require_source(cur, tenant, policy, 'connect', channel, 'update')
+            if enabled(cur, tenant):
+                conversation = canonical(cur, tenant, channel, route['conversation_id'])
+                state = (_row(cur, tenant, channel, conversation) or {}).get('state', 'waiting')
+                if state == 'accepted':
+                    require_access(cur, tenant, actor, 'connect', channel, conversation, action='update')
+                elif state != 'waiting':
+                    return False
+        else:
+            require_source(cur, tenant, policy, 'kommo', str(row.get('channel') or ''), 'update')
+    except TenantLinearError:
+        return False
+    return True
+
+
 def plan(cur, tenant: str, kind: str, key: str, row: dict, event: str, version: str, members: list[dict], connection: str, *, channels=('telegram','push')) -> None:
     from tenant_dialog_rollout import guard as rollout_guard
     rollout_guard(cur, tenant)
@@ -165,7 +197,11 @@ def observe() -> int:
                     if kind != 'lead': row['deal'] = leads.get(row.get('kommo_lead_id'))
                     state, events = transitions(kind, row, previous.get(key), scan['baseline'], datetime.now(timezone.utc))
                     for event, stamp in events:
-                        plan(cur, tenant, kind, key, row, event, stamp, members, connection)
+                        if event == 'incoming_message' and str(row.get('channel') or '').startswith('connect:'):
+                            channels = ('telegram',)
+                        else:
+                            channels = ('telegram', 'push')
+                        plan(cur, tenant, kind, key, row, event, stamp, members, connection, channels=channels)
                     if kind == 'task':
                         raw = row.get('raw') or {}
                         source_version = str(raw.get('updated_at') or row.get('synced_at') or row.get('due_at') or '')
@@ -200,7 +236,7 @@ def _dialog_notice_visible(cur,member,event,row):
     return True
 
 
-def source_eligible(cur,member,event,row,channel):
+def _source_visible(cur,member,event,row,channel):
     """Exact source check at both enqueue and current-recipient claim."""
     from tenant_policy import TenantPolicy
     from tenant_dialog_access import scope,require_source
@@ -222,3 +258,48 @@ def source_eligible(cur,member,event,row,channel):
           'connect' if source.startswith('connect:') else 'kommo',source.removeprefix('connect:'))
     except TenantLinearError:return False
     return eligible(member,event,row,channel,source_allowed=True) and _dialog_notice_visible(cur,member,event,row)
+
+
+def source_eligible(cur, member, event, row, channel):
+    """Authorize the same live operator at enqueue, dispatch and browser display."""
+    if not _source_visible(cur, member, event, row, channel):
+        return False
+    return event != 'incoming_message' or channel != 'push' or _can_handle_incoming(cur, member, row)
+
+
+def incoming_route(cur, row):
+    """Resolve the current exact route without looking up notification content."""
+    tenant = str(row['tenant_id'])
+    if str(row.get('channel') or '').startswith('connect:'):
+        route = connect_dialog_route(row)
+        if not route:
+            return None
+        cur.execute("""SELECT 1 FROM saas_connect_conversations c
+          JOIN saas_connect_channels ch ON ch.tenant_id=c.tenant_id AND ch.connect_channel_id=c.connect_channel_id AND ch.active
+          WHERE c.tenant_id=%s::uuid AND c.connect_channel_id=%s::uuid
+            AND c.conversation_id=%s AND c.lead_id=%s""",
+          (tenant, route['channel_id'], route['conversation_id'], route['lead_id']))
+        if not cur.fetchone():
+            return None
+        from tenant_whatsapp_native_rollout import modes
+        native = modes(cur, tenant).get(route['channel_id'])
+        if native is not None:
+            return route if native['enabled'] and not native['paused'] else None
+        cur.execute("""SELECT 1 FROM saas_tenant_integrations
+          WHERE tenant_id=%s::uuid AND provider='connect' AND status='connected'""", (tenant,))
+        return route if cur.fetchone() else None
+
+    deal = row.get('deal') or {}
+    lead = deal.get('kommo_lead_id')
+    channel = str(row.get('channel') or '')
+    if not lead or deal.get('deleted_at') or not connection_id(cur, tenant):
+        return None
+    cur.execute("""SELECT channel_id,conversation_id FROM saas_ai_agent_jobs
+      WHERE tenant_id=%s::uuid AND provider='kommo' AND lead_id=%s
+      ORDER BY updated_at DESC LIMIT 1""", (tenant, lead))
+    job = cur.fetchone() or {}
+    # A different job channel cannot stand in for the actual message source.
+    if job.get('channel_id') and str(job['channel_id']) != channel:
+        return None
+    return {'provider':'kommo','lead_id':lead,'channel_id':channel,
+            'conversation_id':str(job.get('conversation_id') or '')}

@@ -118,7 +118,7 @@ class ConnectPushOutboxTests(unittest.TestCase):
         cur=MagicMock();cur.fetchone.return_value={'id':'event'}
         with patch('tenant_crm_notice_store.profiles',return_value=[member('worker')]), \
              patch('tenant_crm_notice_store.connection_id',return_value=''), \
-             patch('tenant_crm_notice_store.eligible',return_value=True):
+             patch('tenant_crm_notice_store.source_eligible',return_value=True):
             enqueue(cur,'company-a',channel,row['conversationId'],41,'connect:message-1',row)
         inserts=[call for call in cur.execute.call_args_list if 'INSERT INTO saas_crm_notice_deliveries' in call.args[0]]
         self.assertEqual(len(inserts),1)
@@ -136,7 +136,7 @@ class ConnectPushOutboxTests(unittest.TestCase):
         cur=MagicMock();cur.fetchone.return_value=None
         with patch('tenant_crm_notice_store.profiles',return_value=[member('worker')]), \
              patch('tenant_crm_notice_store.connection_id',return_value=''), \
-             patch('tenant_crm_notice_store.eligible',return_value=True):
+             patch('tenant_crm_notice_store.source_eligible',return_value=True):
             enqueue(cur,'company-a',channel,row['conversationId'],41,'connect:message-1',row)
         self.assertFalse(any('INSERT INTO saas_crm_notice_deliveries' in call.args[0] for call in cur.execute.call_args_list))
 
@@ -153,9 +153,9 @@ class ConnectPushOutboxTests(unittest.TestCase):
     def test_connect_push_target_is_bounded_and_visible_copy_stays_neutral(self):
         target='/app?view=dialogs&open_dialog=1&provider=connect&lead_id=41&channel_id=00000000-0000-0000-0000-000000000201&conversation_id=client%40s.whatsapp.net'
         payload=payload_for('incoming_message',target)
-        self.assertEqual(payload['url'],target)
+        self.assertEqual(payload['url'],'/app?view=dialogs')
         self.assertEqual(payload['body'],'Yeni mesaj var. Kabinetdə yoxlayın.')
-        self.assertEqual(payload_for('incoming_message','https://evil.test/collect')['url'],'/app?view=customers')
+        self.assertNotIn('whatsapp.net',str(payload))
 
 
 class OutboxTests(unittest.TestCase):
@@ -169,7 +169,8 @@ class OutboxTests(unittest.TestCase):
         self.p=member();self.row=task()
         self.box=load('tenant_crm_notice_outbox',{'_connect':self.connect,'ensure_schema':Mock(),
             'profiles':Mock(return_value=[self.p]),'resource':Mock(return_value=self.row),'connection_id':Mock(return_value='connection'),
-            'connect_dialog_route':connect_dialog_route,'source_eligible':lambda cur,*args:eligible(*args)},
+            'connect_dialog_route':connect_dialog_route,'source_eligible':lambda cur,*args:eligible(*args),
+            'incoming_route':Mock()},
             {'tenant_platform','tenant_crm_notice_schema','tenant_crm_notice_store'})
         self.item={'tenant_id':'company-a','event_id':'event','recipient_id':20,'channel':'telegram','endpoint_hash':'',
                    'event':'task_assigned','kind':'task','source_key':'9','payload':{'connection':'connection','route':task_route(self.row)},
@@ -189,9 +190,10 @@ class OutboxTests(unittest.TestCase):
         self.cur.fetchone.return_value={**self.item,'channel':'push','subscription':{'endpoint':'x'},'owner_telegram_id':21}
         self.assertFalse(self.box.claim('push')['send'])
 
-    def test_expired_device_disabled_only_in_this_company(self):
+    def test_expired_device_disables_only_the_known_subscription_of_its_owner(self):
         self.box.finish({**self.item,'channel':'push','endpoint_hash':'hash'},'expired')
-        self.assertEqual(self.cur.execute.call_args.args[1],('company-a',20,'hash'))
+        self.assertEqual(self.cur.execute.call_args.args[1],('hash',20,{}))
+        self.assertIn('p.subscription=%s', self.cur.execute.call_args.args[0])
         with self.assertRaises(ValueError):self.box.finish(self.item,'pending')
 
     def test_unknown_result_is_never_replayed(self):
@@ -199,26 +201,27 @@ class OutboxTests(unittest.TestCase):
         self.assertIn("status='sending'",self.cur.execute.call_args.args[0])
         self.assertEqual(self.cur.execute.call_args.args[1][0],'unknown')
 
-    def test_connect_push_revalidates_exact_current_route_and_builds_app_deep_link(self):
-        route={'provider':'connect','lead_id':41,'channel_id':'00000000-0000-0000-0000-000000000201','conversation_id':'client@g.us'}
-        item={**self.item,'channel':'push','event':'incoming_message','kind':'message','source_key':'connect:msg-1',
-              'payload':{'connection':'','connect_dialog':route},'subscription':{'endpoint':'private'},
-              'device_active':True,'owner_telegram_id':20}
-        row={'tenant_id':'company-a','kommo_lead_id':41,'external_id':'connect:msg-1',
-             'channel':'connect:'+route['channel_id'],'direction':'incoming',
-             'raw':{'channelId':route['channel_id'],'conversationId':route['conversation_id']}}
-        self.box.profiles.return_value=[member('worker')];self.box.resource.return_value=row
-        self.box.connection_id.return_value='';self.box.eligible.return_value=True
-        self.cur.fetchone.side_effect=[copy.deepcopy(item),{'conversation_kind':'group','display_name':'Support','manual_display_name':'','contact_name':'','phone':''},{'author_name':'Leyla','body':'Latest inbound','message_type':'text'}]
-        result=self.box.claim('push')
+    def test_connect_push_uses_exact_saved_message_id_without_preview(self):
+        ident = '00000000-0000-0000-0000-000000000112'
+        route = {'provider':'connect','lead_id':41,'channel_id':'00000000-0000-0000-0000-000000000201',
+                 'conversation_id':'client@g.us'}
+        item = {**self.item,'event':'incoming_message','kind':'message','source_key':'connect:msg-1',
+                'payload':{'connection':'','connect_dialog':route},'subscription':b'private',
+                'event_created_at':datetime.now(timezone.utc)}
+        row = {'id':ident,'tenant_id':'company-a','kommo_lead_id':41,'external_id':'connect:msg-1',
+               'channel':'connect:'+route['channel_id'],'direction':'incoming',
+               'raw':{'channelId':route['channel_id'],'conversationId':route['conversation_id']},
+               'body':'private-body'}
+        self.box.profiles.return_value = [member('worker')]
+        self.box.resource.return_value = row
+        self.box.incoming_route.return_value = route
+        self.cur.fetchone.return_value = item
+        result = self.box.claim('push')
         self.assertTrue(result['send'])
-        self.assertEqual(result['target_url'],'/app?view=dialogs&open_dialog=1&provider=connect&lead_id=41&channel_id=00000000-0000-0000-0000-000000000201&conversation_id=client%40g.us')
-        self.assertEqual(result['notification_context'],{'conversation_kind':'group','display_name':'Support','phone':'','author':'Leyla','text':'Latest inbound','message_type':'text'})
-        route_sql=next(call for call in self.cur.execute.call_args_list if 'JOIN saas_connect_channels' in call.args[0])
-        self.assertIn('c.tenant_id=%s::uuid',route_sql.args[0])
-        self.assertEqual(route_sql.args[1],('company-a',route['channel_id'],route['conversation_id'],41))
-        latest_sql=next(call for call in self.cur.execute.call_args_list if 'ORDER BY happened_at DESC NULLS LAST' in call.args[0])
-        self.assertIn("direction='incoming'",latest_sql.args[0]);self.assertIn("raw->>'conversationId'=%s",latest_sql.args[0])
+        self.assertEqual(result['notification_id'], ident)
+        self.assertNotIn('notification_context', result)
+        self.assertNotIn('target_url', result)
+        self.box.incoming_route.assert_called_once_with(self.cur, row)
 
     def test_connect_push_is_skipped_when_stored_route_or_channel_is_ambiguous(self):
         route={'provider':'connect','lead_id':41,'channel_id':'00000000-0000-0000-0000-000000000201','conversation_id':'client@g.us'}
@@ -226,14 +229,14 @@ class OutboxTests(unittest.TestCase):
         item={**self.item,'channel':'push','event':'incoming_message','kind':'message','source_key':'connect:msg-1',
               'payload':{'connection':'','connect_dialog':bad_route},'subscription':{'endpoint':'private'},
               'device_active':True,'owner_telegram_id':20}
-        row={'tenant_id':'company-a','kommo_lead_id':41,'channel':'connect:'+route['channel_id'],'direction':'incoming',
+        row={'id':'00000000-0000-0000-0000-000000000112','tenant_id':'company-a','kommo_lead_id':41,'channel':'connect:'+route['channel_id'],'direction':'incoming',
              'raw':{'channelId':route['channel_id'],'conversationId':route['conversation_id']}}
         self.box.profiles.return_value=[member('worker')];self.box.resource.return_value=row
-        self.box.connection_id.return_value='';self.box.eligible.return_value=True
-        self.cur.fetchone.return_value=copy.deepcopy(item)
+        self.cur.fetchone.return_value={**item, 'event_created_at':datetime.now(timezone.utc)}
         result=self.box.claim('push')
-        self.assertFalse(result['send']);self.assertEqual(result['target_url'],'')
-        self.assertFalse(any('JOIN saas_connect_channels' in call.args[0] for call in self.cur.execute.call_args_list))
+        self.assertFalse(result['send'])
+        self.assertNotIn('notification_id', result)
+        self.box.incoming_route.assert_not_called()
 
 
 class NoticeWorkerTests(unittest.IsolatedAsyncioTestCase):

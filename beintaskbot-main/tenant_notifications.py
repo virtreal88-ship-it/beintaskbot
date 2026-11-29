@@ -47,7 +47,7 @@ def available_notification_events(policy) -> list[str]:
             if policy.profile.get('role') in event['roles'] and policy.allows(event['module'])]
 
 
-def notification_channels(policy, *, event: str, tenant_id: str) -> list[str]:
+def notification_channels(policy, *, event: str, tenant_id: str, dialog_push_verified=False) -> list[str]:
     """Fail closed. Callers must ALSO authorize the event's task/deal/service.
 
     This determines preferences, not resource ownership or device ownership.
@@ -56,7 +56,13 @@ def notification_channels(policy, *, event: str, tenant_id: str) -> list[str]:
     profile = policy.profile
     if not tenant_id or str(profile.get('tenant_id')) != str(tenant_id):
         return []
-    if event not in available_notification_events(policy):
+    available = event in available_notification_events(policy)
+    # Coarse module access intentionally denies scoped members. For a verified
+    # inbound source, honor their existing explicit Push preference.
+    scoped_push = (dialog_push_verified and event == 'incoming_message'
+                   and profile.get('role') in EVENTS[event]['roles']
+                   and policy.allows_action('dialogs', 'view'))
+    if not available and not scoped_push:
         return []
     company = {**(profile.get('notification_rules') or {}), **(policy.policies.get('notifications') or {})}
     if company.get(event, True) is not True:
@@ -65,4 +71,4 @@ def notification_channels(policy, *, event: str, tenant_id: str) -> list[str]:
     channels = preferences.get(event) or {}
     allowed = EVENTS[event].get('channels', CHANNELS)
     return [channel for channel in allowed
-            if channels.get(channel) is True and company.get(channel, True) is True]
+            if (available or channel == 'push') and channels.get(channel) is True and company.get(channel, True) is True]

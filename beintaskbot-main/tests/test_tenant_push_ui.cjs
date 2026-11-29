@@ -24,7 +24,7 @@ function setup(deferDigest=false,profileFailures=0){
    }
    return{ok:true,json:async()=>({success:true,devices:state.devices,public_key:Buffer.alloc(65).toString('base64url'),delivery_enabled:true,tenant_id:profile.tenant_id,user_id:String(profile.telegram_id)})};
  };
- const notification={requestPermission:async()=>{state.requests++;return state.permission;}};
+ const notification={get permission(){return state.permission;},requestPermission:async()=>{state.requests++;return state.permission;}};
  vm.runInNewContext(source,{window,navigator,document,fetch,Notification:notification,Uint8Array,URL,TextEncoder,atob:value=>Buffer.from(value,'base64').toString('binary'),setTimeout,clearTimeout});
  return{grid,listeners,calls,state,profile,window,reg,navigator,digestResolvers};
 }
@@ -39,8 +39,8 @@ function setup(deferDigest=false,profileFailures=0){
  assert.equal(app.calls.find(call=>call[0]==='register')[2].scope,'/app/');
  assert(panel.querySelector('.push-status').textContent.includes('Cihaz qoşuldu'));
  assert.equal(panel.querySelector('.push-devices').children.length,1);
- await app.window.tenantPushLogout();assert.equal(app.state.unsubscribed,1);
- app.reg.scope='https://crm.pro.az/';await app.window.tenantPushLogout();assert.equal(app.state.unsubscribed,1,'Legacy worker must remain untouched');
+ const priorUnsubscribed=app.state.unsubscribed;await app.window.tenantPushLogout();assert.equal(app.state.unsubscribed,priorUnsubscribed+1);
+ app.reg.scope='https://crm.pro.az/';await app.window.tenantPushLogout();assert.equal(app.state.unsubscribed,priorUnsubscribed+1,'Legacy worker must remain untouched');
  const denied=setup();await tick();denied.state.permission='denied';await denied.grid.children[0].querySelector('.push-connect').onclick();
  assert(!denied.calls.some(([,opt])=>opt?.method==='POST'));
  assert(denied.grid.children[0].querySelector('.push-status').textContent.includes('icazəsi'));
@@ -48,11 +48,11 @@ function setup(deferDigest=false,profileFailures=0){
  // A new profile invalidates callbacks and prevents sending old identity.
  changed.listeners['tenant-profile']({detail:{member:{tenant_id:'company-b',telegram_id:99,role:'owner'}}});
  await tick();assert(changed.grid.children[0].querySelector('.push-status').textContent.includes('Kabinet dəyişib'));
- const stale=setup();stale.state.devices=[{device_id:'aa'.repeat(32),label:'Current device'}];await tick();await tick();assert.equal(stale.window.tenantPushConnected,true,'a matching current browser device is recognized');stale.state.deferDigest=true;const setupPending=stale.window.tenantPushEnable();for(let i=0;i<10&&stale.digestResolvers.length===0;i++)await tick();assert.equal(stale.digestResolvers.length,1,'a subscription refresh can be pending after its list response');const remove=stale.grid.children[0].querySelector('.push-devices').children[0].children[1];const removePending=remove.onclick();for(let i=0;i<10&&stale.digestResolvers.length<2;i++)await tick();assert.equal(stale.digestResolvers.length,2,'unsubscribe starts a newer device-state refresh');const noticesBefore=stale.state.noticeUpdates;stale.digestResolvers[0](new Uint8Array(32).fill(0xaa).buffer);await tick();assert.equal(stale.state.noticeUpdates,noticesBefore,'the late pre-unsubscribe response is ignored');stale.digestResolvers[1](new Uint8Array(32).fill(0xaa).buffer);await Promise.all([setupPending,removePending]);assert.equal(stale.window.tenantPushConnected,false,'unsubscribe refresh wins and clears this browser device state');
+ const stale=setup();stale.state.devices=[{device_id:'aa'.repeat(32),label:'Current device'}];await tick();await tick();assert.equal(stale.window.tenantPushConnected,true,'a matching current browser device is recognized');const savedRemove=stale.grid.children[0].querySelector('.push-devices').children[0].children[1];stale.state.deferDigest=true;stale.listeners['tenant-profile']({detail:{member:stale.profile}});for(let i=0;i<10&&stale.digestResolvers.length===0;i++)await tick();assert.equal(stale.digestResolvers.length,1,'a subscription refresh can be pending after its list response');const remove=savedRemove;const removePending=remove.onclick();for(let i=0;i<10&&stale.digestResolvers.length<2;i++)await tick();assert.equal(stale.digestResolvers.length,2,'unsubscribe starts a newer device-state refresh');const noticesBefore=stale.state.noticeUpdates;stale.digestResolvers[0](new Uint8Array(32).fill(0xaa).buffer);await tick();assert.equal(stale.state.noticeUpdates,noticesBefore,'the late pre-unsubscribe response is ignored');stale.digestResolvers[1](new Uint8Array(32).fill(0xaa).buffer);await removePending;assert.equal(stale.window.tenantPushConnected,false,'unsubscribe refresh wins and clears this browser device state');
  const staleProfile=setup(true);staleProfile.state.devices=[{device_id:'aa'.repeat(32),label:'Current device'}];for(let i=0;i<10&&staleProfile.digestResolvers.length===0;i++)await tick();assert.equal(staleProfile.digestResolvers.length,1,'device matching can remain pending after its tenant list response');staleProfile.listeners['tenant-profile']({detail:{member:{tenant_id:'company-b',telegram_id:99,role:'owner'}}});await tick();staleProfile.digestResolvers[0](new Uint8Array(32).fill(0xaa).buffer);await tick();assert.equal(staleProfile.window.tenantPushConnected,false,'a late device match from the previous tenant cannot restore connected status');
  const sw=fs.readFileSync(path.join(__dirname,'../docs/tenant-push-sw.js'),'utf8'),events={},notifications=[],opened=[];
- vm.runInNewContext(sw,{self:{addEventListener:(name,fn)=>events[name]=fn,registration:{showNotification:async(title,data)=>notifications.push([title,data])},clients:{openWindow:async(url)=>opened.push(url)}}});
- let work;events.push({data:{json:()=>({body:'PRIVATE TASK',url:'https://evil.test'})},waitUntil:promise=>work=promise});await work;
+ vm.runInNewContext(sw,{fetch:async()=>({ok:true,json:async()=>({notice:{scope:'synthetic:20'}})}),self:{addEventListener:(name,fn)=>events[name]=fn,registration:{showNotification:async(title,data)=>notifications.push([title,data])},clients:{openWindow:async(url)=>opened.push(url)}}});
+ let work;events.push({data:{json:()=>({audience:'a'.repeat(64),body:'PRIVATE TASK',url:'https://evil.test'})},waitUntil:promise=>work=promise});await work;
  assert(!JSON.stringify(notifications).includes('PRIVATE'));assert.equal(notifications[0][1].data.url,'/app');
  events.notificationclick({notification:{close:()=>{}},waitUntil:promise=>work=promise});await work;assert.deepEqual(opened,['/app']);
  console.log('PASS: opt-in push UI, denied permission, tenant mismatch, protected logout, generic SW and safe notification URL.');

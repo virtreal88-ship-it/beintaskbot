@@ -151,9 +151,64 @@ def _lock_source_session(cur, actor_id: int, source: dict) -> None:
         raise TenantPlatformError('Sessiya etibarlı deyil. Yenidən daxil olun.')
 
 
+def lock_browser_session(cur, source: dict | None, tenant_id: str, actor_id: int,
+                         *, for_update: bool = False) -> bool:
+    """Recheck a signed browser session in the transaction that changes its state."""
+    if not source or (source['tenant_id'], source['actor_id']) != (str(tenant_id), int(actor_id)):
+        return False
+    sid = source['session_id']
+    if not sid:
+        return False
+    cur.execute("""SELECT id FROM saas_tenant_browser_sessions
+        WHERE id=%s::uuid AND tenant_id=%s::uuid AND actor_id=%s
+          AND revoked_at IS NULL AND expires_at>clock_timestamp()
+        """ + (' FOR UPDATE' if for_update else ' FOR SHARE'), (sid, tenant_id, actor_id))
+    return cur.fetchone() is not None
+
+
+def _detach_browser_push(cur, actor_id: int, device_id: object) -> None:
+    if not isinstance(device_id, str) or not re.fullmatch(r'[a-f0-9]{64}', device_id):
+        return
+    cur.execute("""UPDATE saas_member_push_devices AS b SET active=FALSE,updated_at=now()
+        FROM saas_push_devices AS d
+        WHERE b.endpoint_hash=d.endpoint_hash AND b.endpoint_hash=%s
+          AND b.telegram_id=%s AND d.owner_telegram_id=b.telegram_id AND b.active""",
+        (device_id, actor_id))
+
+
+def logout_browser(*, source_session: dict | None, device_id: object, push_binding: dict | None = None) -> None:
+    """Commit the status, device detach and revocation together on browser logout."""
+    from tenant_dialog_presence import auth_status
+    with _connect() as conn:
+        _ensure_schema(conn)
+        with conn.cursor() as cur:
+            if not source_session:
+                if push_binding:
+                    _detach_browser_push(cur, push_binding['actor_id'], push_binding['device_id'])
+                return
+            tenant_id, actor_id = source_session['tenant_id'], source_session['actor_id']
+            sid = source_session['session_id']
+            if sid and not lock_browser_session(cur, source_session, tenant_id, actor_id, for_update=True):
+                if push_binding and push_binding['actor_id'] == actor_id:
+                    _detach_browser_push(cur, actor_id, push_binding['device_id'])
+                return
+            if not sid:
+                _lock_source_session(cur, actor_id, source_session)
+            auth_status(cur, tenant_id, actor_id, 'offline')
+            _detach_browser_push(cur, actor_id, device_id)
+            if sid:
+                cur.execute("UPDATE saas_tenant_browser_sessions SET revoked_at=now() WHERE id=%s::uuid", (sid,))
+            cur.execute("""INSERT INTO saas_tenant_audit_events
+                (id,tenant_id,actor_telegram_id,action,entity_type,payload)
+                VALUES(gen_random_uuid(),%s::uuid,%s,'account.sessions.revoked','session',%s::jsonb)""",
+                (tenant_id, actor_id, _json({'count': int(bool(sid)), 'all': False})))
+        conn.commit()
+
+
 def create_session(*, session_id: str, tenant_id: str, actor_id: int, expires_at: int,
                    credential_fingerprint: str | None = None, source_session: dict | None = None,
-                   revoke_source: bool = False) -> None:
+                   revoke_source: bool = False, previous_browser: dict | None = None,
+                   previous_device: dict | None = None, work_login: bool = False) -> None:
     if int(actor_id) <= 0: return  # signed demo identities remain non-persistent and tenant-limited
     with _connect() as conn:
         _ensure_schema(conn)
@@ -169,6 +224,15 @@ def create_session(*, session_id: str, tenant_id: str, actor_id: int, expires_at
                 # lock as password reset. Reset either revokes an already-created
                 # session or wins first and makes this stale login fail closed.
                 _lock_verified_credential(cur, actor_id, credential_fingerprint)
+            if previous_browser:
+                old_tenant, old_actor = previous_browser['tenant_id'], previous_browser['actor_id']
+                if lock_browser_session(cur, previous_browser, old_tenant, old_actor, for_update=True):
+                    if old_actor != int(actor_id):
+                        _detach_browser_push(cur, old_actor, previous_browser.get('device_id'))
+                    cur.execute("UPDATE saas_tenant_browser_sessions SET revoked_at=now() WHERE id=%s::uuid",
+                                (previous_browser['session_id'],))
+            if previous_device and previous_device['actor_id'] != int(actor_id):
+                _detach_browser_push(cur, previous_device['actor_id'], previous_device['device_id'])
             cur.execute('''INSERT INTO saas_tenant_browser_sessions(id,tenant_id,actor_id,expires_at)
                            SELECT %s,%s::uuid,%s,to_timestamp(%s)
                            WHERE EXISTS (SELECT 1 FROM saas_tenant_members WHERE tenant_id=%s::uuid AND telegram_id=%s AND active=TRUE)''',
@@ -178,6 +242,9 @@ def create_session(*, session_id: str, tenant_id: str, actor_id: int, expires_at
                 cur.execute('''UPDATE saas_tenant_browser_sessions SET revoked_at=now()
                       WHERE id=%s AND actor_id=%s''',
                     (uuid.UUID(source_session['session_id']), int(actor_id)))
+            if work_login:
+                from tenant_dialog_presence import auth_status
+                auth_status(cur, tenant_id, actor_id, 'online')
         conn.commit()
 
 

@@ -12,7 +12,7 @@ _SCOPE = {"expected_tenant_id", "expected_user_id"}
 _HEADERS = {"Cache-Control": "no-store", "Vary": "Cookie"}
 
 
-def handler(member_from_request, origin, logger):
+def handler(member_from_request, origin, logger, *, signed_session=None):
     async def handle(request):
         try:
             profile = await session_io.run(member_from_request, request)
@@ -38,7 +38,9 @@ def handler(member_from_request, origin, logger):
                 if not isinstance(data, dict) or set(data) != _SCOPE | {"status"}:
                     raise TenantLinearError("Некорректный запрос.")
                 _expected(data, profile)
-                result = await asyncio.to_thread(set_status, profile, {"status": data["status"]}, profile_only=True)
+                options = {"browser_session": signed_session(request)} if signed_session else {}
+                result = await session_io.run(set_status, profile, {"status": data["status"]},
+                                              profile_only=True, **options)
             return web.json_response({"success": True, "result": result}, headers=_HEADERS)
         except TenantLinearError as error:
             return web.json_response({"success": False, "error": str(error)}, status=error.status, headers=_HEADERS)

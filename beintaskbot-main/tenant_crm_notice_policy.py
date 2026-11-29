@@ -70,7 +70,8 @@ def eligible(profile: dict, event: str, row: dict, channel: str, *, source_allow
         allowed = allowed and row.get('direction') == 'incoming'
         if not is_connect_message:
             allowed = allowed and positive_id((row.get('deal') or {}).get('status_id')) != 142
-    return bool(allowed and channel in notification_channels(policy, event=event, tenant_id=str(row['tenant_id'])))
+    return bool(allowed and channel in notification_channels(policy, event=event, tenant_id=str(row['tenant_id']),
+        dialog_push_verified=(event == 'incoming_message' and channel == 'push' and source_allowed is True)))
 
 
 def transitions(kind: str, row: dict, previous: dict | None, baseline: object, now: object) -> tuple[dict, list[tuple[str, str]]]:

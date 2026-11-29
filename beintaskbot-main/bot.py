@@ -66,7 +66,7 @@ from tenant_workflow_api import WorkflowApiContext, handlers as tenant_workflow_
 from tenant_chat_api import ChatApiContext, handlers as tenant_chat_handlers
 from tenant_chat_import_api import handler as tenant_chat_import_handler
 from tenant_hot_order_api import HotOrderApiContext, handler as tenant_hot_order_handler
-from tenant_push_api import PushApiContext, handler as tenant_push_handler
+from tenant_push_api import PushApiContext, browser_notice_handler, handler as tenant_push_handler
 from kommo_phone_duplicates_api import tenant_handler as tenant_duplicate_handler
 from tenant_kommo import KommoContext, TenantKommo, wait_slot as tenant_kommo_wait_slot
 from tenant_kommo_api import handlers as tenant_kommo_handlers
@@ -287,7 +287,7 @@ from tenant_account_store import (
     session_is_active as tenant_browser_session_is_active,
     legacy_session_is_allowed as tenant_legacy_session_is_allowed,
     list_sessions as list_tenant_browser_sessions,
-    revoke_session as revoke_tenant_browser_session,
+    revoke_session as revoke_tenant_browser_session, logout_browser as logout_tenant_browser,
     notification_preferences as tenant_notification_preferences,
     record_login as record_tenant_login,
 )
@@ -17917,9 +17917,11 @@ _tenant_browser_session = TenantBrowserSession(
 
 
 def _make_tenant_session(tenant_id: str, chat_id: int, *, credential_fingerprint: str | None = None,
-                         source_session: dict | None = None, revoke_source: bool = False) -> str:
+                         source_session: dict | None = None, revoke_source: bool = False,
+                         previous_browser: dict | None = None, work_login: bool = False) -> str:
     return _tenant_browser_session.issue(tenant_id, chat_id, credential_fingerprint=credential_fingerprint,
-                                         source_session=source_session, revoke_source=revoke_source)
+                                         source_session=source_session, revoke_source=revoke_source,
+                                         previous_browser=previous_browser, work_login=work_login)
 
 
 def _tenant_session_id(request: web.Request) -> str | None:
@@ -18630,7 +18632,8 @@ def _register_tenant_web_routes(app_web: web.Application) -> None:
     register_feature_routes(app_web, TenantWebContext(
         member=_tenant_member_from_request, origin=CANONICAL_WEB_ORIGIN, logger=logger,
         crm_request=_tenant_kommo_request, wait_slot=_wait_for_tenant_kommo_slot,
-        bot=lambda: _bot_app.bot if _bot_app else None))
+        bot=lambda: _bot_app.bot if _bot_app else None,
+        signed_session=_tenant_browser_session.signed_source))
     register_assets(app_web)
     auth_api = tenant_auth_handlers(AuthApiContext(
         member=_tenant_member_from_request, telegram_identity=_telegram_login_user_id,
@@ -18652,6 +18655,8 @@ def _register_tenant_web_routes(app_web: web.Application) -> None:
         revoke_session=revoke_tenant_browser_session,
         session_id=_tenant_session_id,
         source_session=_tenant_browser_session.source,
+        signed_session=_tenant_browser_session.signed_source, logout_browser=logout_tenant_browser,
+        push_binding=_tenant_browser_session.push_binding,
         record_login=record_tenant_login,
         accept_email_invite=accept_tenant_email_invite,
         # The retired legacy WebApp identity resolver is no longer present in
@@ -18775,11 +18780,17 @@ def _register_tenant_web_routes(app_web: web.Application) -> None:
         private_key=VAPID_PRIVATE_KEY,
         platform_error=TenantPlatformError,
         logger=logger,
+        signed_session=_tenant_browser_session.signed_source,
+        issue_binding=_tenant_browser_session.issue_push_binding,
     ))
     duplicate_api = tenant_duplicate_handler(
         _tenant_member_from_request, _tenant_kommo_request, logger)
     app_web.router.add_get('/api/platform/push/devices', push_api)
     app_web.router.add_post('/api/platform/push/devices', push_api)
+    app_web.router.add_post('/api/platform/push/notice',
+        browser_notice_handler(_tenant_member_from_request, CANONICAL_WEB_ORIGIN, logger,
+                               signed_session=_tenant_browser_session.signed_source,
+                               push_binding=_tenant_browser_session.push_binding))
     from tenant_member_password_assign import assign_member_password
     from tenant_member_email_assign import assign_member_email
     from tenant_member_profile_assign import assign_member_profile

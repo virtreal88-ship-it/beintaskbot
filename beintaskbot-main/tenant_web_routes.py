@@ -75,6 +75,7 @@ class TenantWebContext:
     crm_request: CrmRequest
     wait_slot: Callable[[str], None]
     bot: Callable[[], TelegramBot | None]
+    signed_session: Callable[..., dict | None] | None = None
 
 
 def feature_routes(context: TenantWebContext) -> list[tuple[str, str, Handler]]:
@@ -192,8 +193,8 @@ def ai_agent_routes(context: TenantWebContext, prefix: str = '/api/platform/ai/'
         ('dialogs/new', dialog_compose_handler(member, origin, context.crm_request, context.wait_slot, logger), ('GET','POST')),
         ('dialogs/company-panel/preferences', operator_handler(member, origin, logger, 'company_panel_preferences'), ('GET','POST')),
         ('dialogs/preferences', operator_handler(member, origin, logger, 'view_preferences'), ('GET','POST')),
-        ('dialogs/presence', operator_handler(member, origin, logger, 'presence'), ('GET','POST')),
-        ('profile/availability', employee_work_status_handler(member, origin, logger), ('GET','POST')),
+        ('dialogs/presence', operator_handler(member, origin, logger, 'presence', signed_session=context.signed_session), ('GET','POST')),
+        ('profile/availability', employee_work_status_handler(member, origin, logger, signed_session=context.signed_session), ('GET','POST')),
         ('dialogs/sources', operator_handler(member, origin, logger, 'sources'), ('GET','POST')),
         ('dialogs/group-participants', operator_handler(member, origin, logger, 'group_participants'), ('GET',)),
         ('dialogs/transfer-candidates', operator_handler(member, origin, logger, 'transfer_candidates'), ('GET',)),

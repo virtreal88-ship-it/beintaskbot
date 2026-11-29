@@ -31,22 +31,26 @@
     if(result.tenant_id && (String(result.tenant_id)!==String(expected?.tenant_id)||String(result.user_id)!==String(expected?.telegram_id)))throw Error(text('changed'));
     return result;
   }
+  async function matchingDevice(sub,devices){
+    if(!sub?.endpoint||!window.crypto?.subtle)return false;
+    const endpoint=new URL(sub.endpoint);
+    const digest=await window.crypto.subtle.digest('SHA-256',new TextEncoder().encode(endpoint.origin+endpoint.pathname));
+    const id=[...new Uint8Array(digest)].map(value=>value.toString(16).padStart(2,'0')).join('');
+    return (devices||[]).some(device=>device.device_id===id);
+  }
   async function browserDeviceIsConnected(devices) {
     try {
-      if(!supported()||!window.crypto?.subtle)return false;
+      if(!supported()||Notification.permission!=='granted')return false;
       const reg=await navigator.serviceWorker.getRegistration('/app/');
-      if(!reg||new URL(reg.scope).pathname!=='/app/')return false;
-      const sub=await reg.pushManager.getSubscription();if(!sub?.endpoint)return false;
-      const digest=await window.crypto.subtle.digest('SHA-256',new TextEncoder().encode(sub.endpoint));
-      const id=[...new Uint8Array(digest)].map(value=>value.toString(16).padStart(2,'0')).join('');
-      return (devices||[]).some(device=>device.device_id===id);
+      if(!reg?.active||new URL(reg.scope).pathname!=='/app/')return false;
+      return await matchingDevice(await reg.pushManager.getSubscription(),devices);
     } catch { return false; }
   }
   async function refresh() {
     const person=profile,version=generation;if(!person||busy)return;const read=++readVersion;
     try {
       const result=await api();if(!current(person,version)||read!==readVersion)return;
-      const connected=await browserDeviceIsConnected(result.devices);if(!current(person,version)||read!==readVersion)return;
+      const connected=result.delivery_enabled===true&&await browserDeviceIsConnected(result.devices);if(!current(person,version)||read!==readVersion)return;
       window.tenantPushConnected=connected;window.tenantPushConnectionState=connected?'connected':'disconnected';window.tenantOperatorUpdateBrowserNotice?.();
       list.replaceChildren();
       for(const device of result.devices||[]) {
@@ -58,7 +62,7 @@
       }
       if(!result.delivery_enabled)status.textContent=text('server');
       else if(!supported())status.textContent=text('unsupported');
-    }catch(error){if(current(person,version)&&read===readVersion){window.tenantPushConnectionState='error';window.tenantOperatorUpdateBrowserNotice?.();status.textContent=error.message;}}
+    }catch(error){if(current(person,version)&&read===readVersion){window.tenantPushConnected=false;window.tenantPushConnectionState='error';window.tenantOperatorUpdateBrowserNotice?.();status.textContent=error.message;}}
   }
   async function activeRegistration() {
     const reg=await navigator.serviceWorker.register('/app/push-sw.js',{scope:'/app/'});
@@ -83,7 +87,16 @@
       const reg=await activeRegistration();if(!current(person,version))return;
       const padded=config.public_key.replace(/-/g,'+').replace(/_/g,'/')+'='.repeat((4-config.public_key.length%4)%4);
       const key=Uint8Array.from(atob(padded),char=>char.charCodeAt(0));
-      const sub=await reg.pushManager.getSubscription()||await reg.pushManager.subscribe({userVisibleOnly:true,applicationServerKey:key});
+      let sub=await reg.pushManager.getSubscription();
+      if(sub&&!await matchingDevice(sub,config.devices)){
+        // A disconnected or previously opted-in account can leave a browser
+        // subscription behind. Register a fresh endpoint for this account.
+        if(!current(person,version))return;
+        await sub.unsubscribe();
+        sub=null;
+      }
+      if(!current(person,version))return;
+      sub=sub||await reg.pushManager.subscribe({userVisibleOnly:true,applicationServerKey:key});
       if(!current(person,version))return;
       await api({action:'subscribe',subscription:sub.toJSON(),label:String(navigator.platform||'Brauzer').slice(0,60)},person);
       if(current(person,version))status.textContent=text('connected');
@@ -92,12 +105,30 @@
   };
   window.tenantPushEnable=async()=>{await button.onclick();return {connected:window.tenantPushConnected===true,message:status.textContent};};
   document.addEventListener('tenant-language',()=>{button.textContent=text('connect');const title=panel.querySelector('h2'),help=panel.querySelector('p');if(title)title.textContent=text('title');if(help)help.textContent=text('help');});
+  let fallbackRegistration;
+  window.tenantPushCheckIncoming=(messageId,person)=>{
+    if(!supported()||Notification.permission!=='granted'||!messageId||!person?.tenant_id||!person?.telegram_id)return;
+    const version=generation;
+    if(!fallbackRegistration){
+      fallbackRegistration=activeRegistration().catch(()=>null).finally(()=>{fallbackRegistration=null;});
+    }
+    void fallbackRegistration.then(reg=>{
+      if(reg&&current(person,version)&&Notification.permission==='granted'){
+        reg.active?.postMessage({type:'crm-incoming-check',message_id:String(messageId),scope:identity(person)});
+      }
+    });
+  };
   window.tenantPushLogout=async()=>{
-    if(busy)throw Error(text('wait'));
+    generation++;profile=null;window.tenantPushConnected=false;
     if(!('serviceWorker' in navigator))return;
-    const reg=await navigator.serviceWorker.getRegistration('/app/');
-    if(!reg||new URL(reg.scope).pathname!=='/app/')return;
-    const sub=await reg.pushManager.getSubscription();if(sub)await sub.unsubscribe();
+    const cleanup=async()=>{
+      const reg=await navigator.serviceWorker.getRegistration('/app/');
+      if(!reg||new URL(reg.scope).pathname!=='/app/')return;
+      reg.active?.postMessage?.({type:'crm-push-signout'});
+      const sub=await reg.pushManager.getSubscription();
+      if(sub)await sub.unsubscribe();
+    };
+    await Promise.race([cleanup().catch(()=>{}),new Promise(resolve=>setTimeout(resolve,900))]);
   };
   let received=false,profileReadVersion=0;
   function apply(data){profile=data.member;generation++;window.tenantPushConnected=false;window.tenantPushConnectionState='loading';window.tenantOperatorUpdateBrowserNotice?.();list.replaceChildren();status.textContent='';button.textContent=text('connect');button.disabled=busy||!supported();refresh();}

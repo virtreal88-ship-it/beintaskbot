@@ -44,6 +44,16 @@
       const response = await fetch(url, {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(data)});
       const result = await response.json().catch(() => ({}));
       if (!response.ok || !result.success) throw Error(result.error || 'Операция не выполнена');
+      if (response.headers?.get?.('X-CRM-Push-Reset') === '1' && navigator.serviceWorker) {
+        const cleanup = async () => {
+          const reg = await navigator.serviceWorker.getRegistration('/app/');
+          if (!reg || new URL(reg.scope).pathname !== '/app/') return;
+          reg.active?.postMessage({type:'crm-push-signout'});
+          const subscription = await reg.pushManager.getSubscription();
+          if (subscription) await subscription.unsubscribe();
+        };
+        await Promise.race([cleanup().catch(() => {}), new Promise(resolve => setTimeout(resolve, 900))]);
+      }
       return result;
     };
     const setBusy = (button, busy, waitingText) => {
