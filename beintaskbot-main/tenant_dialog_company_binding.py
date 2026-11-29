@@ -286,10 +286,8 @@ def attach_list_company_names(cur, tenant, cards, *, policy, show_archive_labels
 
     keys_by_card = [[visible_key(row) for row in card.get('group_sources', [card])] for card in cards]
     keys = {key for routes in keys_by_card for key in routes if key is not None}
-    companies = active_list_companies(cur, tenant, keys, chooser=chooser)
+    companies = active_list_companies(cur, tenant, keys, chooser=chooser, policy=policy)
     for card, routes in zip(cards, keys_by_card):
-        # A folded group only has one label when all its visible sources
-        # independently resolve to that active company.
         linked = {companies.get(key) for key in routes}
         if len(linked) == 1 and None not in linked:
             card['dialog_company_name'] = linked.pop()[1]

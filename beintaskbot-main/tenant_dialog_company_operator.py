@@ -204,7 +204,7 @@ def chooser(profile, *, provider, lead_id, channel_id, conversation_id, term, ch
                 return {'accounts': rows}
             if company_set:
                 from tenant_dialog_company_set import add_verified_account, mark_changed, snapshot as set_snapshot
-                changed = add_verified_account(cur, tenant, actor, route, term, credentials)
+                changed = add_verified_account(cur, tenant, actor, policy, route, term, credentials)
             else:
                 current=accounts.row(cur,tenant,route,lock=True)
                 actual=current['id'] if current and current['account'] else None

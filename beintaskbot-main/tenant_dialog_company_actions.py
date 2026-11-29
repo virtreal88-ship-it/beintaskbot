@@ -93,7 +93,7 @@ def perform(profile, *, provider, lead_id, channel_id, conversation_id, expected
     except ValueError:
         raise operator.OperatorError("Invalid operation identity",400) from None
     credentials = operator._credentials(tenant)
-    mode = {"company_set": True} if company_set else {}
+    mode = {"company_set": True, "for_write": True} if company_set else {}
     with links.dialogue._connect() as db, db.cursor() as cur:
         scope = links._locked_snapshot(cur,profile,route,company,**mode)
         if isinstance(scope,str):

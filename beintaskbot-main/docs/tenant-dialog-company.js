@@ -95,6 +95,7 @@
     if(force||s.linkCompany!==company||!company||!linkCurrent(s,company))clearPublicLink(s);
     if(!company||!linkCurrent(s,company))return;
     s.linkCompany=company;s.linkBox.hidden=false;
+    s.linkCopy.hidden=s.binding?.linked_on_source===false;
     if(s.deal)s.linkCopy.disabled=!s.linkUrl;
     if(s.linkLoadedCompany!==company&&!s.linkLookupRequest)void loadExistingPublicLink(s,company);
   }
@@ -870,7 +871,8 @@
     const changed=s.binding===undefined||s.binding?.company_id!==picked?.id||s.binding?.revision!==picked?.revision;
     const changedWithForm=changed&&s.closeAction;
     s.companySet=data;
-    s.binding=picked?{company_id:picked.id,company_name:picked.name,revision:picked.revision}:null;
+    s.binding=picked?{company_id:picked.id,company_name:picked.name,revision:picked.revision,
+      linked_on_source:picked.linked_on_source}:null;
     if(changed){
       clearPublicLink(s);clearProfile(s);
       if(changedWithForm)s.status.textContent=companyPickerText('changed');
@@ -1011,7 +1013,7 @@
         name.dataset.companyChoice=company.id;
         if(company.id===focusedCompany&&!name.disabled)focusAfterSync=name;
         chip.className='operator-company-set-chip';chip.append(name);
-        if(s.companySet.can_manage){
+        if(s.companySet.can_manage&&company.linked_on_source!==false){
           const remove=button('×',()=>{
             if(company.id===s.binding?.company_id&&s.confirmActionSwitch?.()===false)return;
             void changeCompanySet(s,{action:'remove_company',company_id:company.id,revision:company.revision},
