@@ -80,6 +80,7 @@ async function openApp(browser, width) {
       if(!post)return ok({company_set:(user===11&&state.primaryCompanySnapshot)||companyResult(user)});
       if(data.action==='select_company'){
         if(!state.companies.some(c=>c.id===data.company_id))return stale();
+        if(state.holdSelection){await new Promise(resolve=>state.releaseSelection=resolve);state.holdSelection=false;}
         state.activeCompany=data.company_id;
         return ok({company_set:companyResult()});
       }
@@ -334,6 +335,15 @@ async function check(browser,width) {
     assert.equal(await search.inputValue(),'Pe');
     await page.waitForTimeout(350);
     assert(!state.calls.some(call=>JSON.stringify(call).includes('SYNTHETIC_')),'neither replacement nor silent refocus submits a saved value');
+    state.holdSelection=true;
+    await picker.getByRole('button',{name:'Zooplaza',exact:true}).click();
+    await picker.getByRole('button',{name:'Akul',exact:true}).click();
+    assert.equal(typeof state.releaseSelection,'function');
+    state.releaseSelection();
+    await page.waitForFunction(id=>document.querySelector('[data-company-choice="'+id+'"]')?.getAttribute('aria-pressed')==='true',akul.id);
+    assert.equal(state.activeCompany,akul.id,'a click during a pending save is applied after it');
+    await picker.getByRole('button',{name:'Zooplaza',exact:true}).click();
+    await page.waitForFunction(id=>document.querySelector('[data-company-choice="'+id+'"]')?.getAttribute('aria-pressed')==='true',zoo.id);
     await search.fill('Pet');
     const result=panel.getByRole('button',{name:'Pet Market',exact:true});
     await result.waitFor();

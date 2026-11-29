@@ -206,7 +206,7 @@ function installCardFixture(){
    await liveTab.waitFor();
    assert.equal(await page.locator('#supportOpenDialogue,#supportCustomerOverlay').count(),0);
    const statusField=page.locator('#supportCaseData #supportCaseStatus');
-   const resolve=page.locator('#supportCaseActions #supportResolve');
+   const resolve=page.locator('#supportCaseData #supportCaseActions #supportResolve');
    const headerMenu=page.locator('#supportHeaderMenu > summary');
    assert.deepEqual(await page.locator('.support-header-actions > *').evaluateAll(nodes=>nodes.map(node=>node.id)),
      ['supportHeaderMenu','supportSave','supportClose']);
@@ -229,6 +229,7 @@ function installCardFixture(){
    }),true);
    if(width<900)await page.locator('#supportTab-details').click();
    await statusField.waitFor();
+   await resolve.waitFor();
    assert.equal(await page.locator('#supportEditStatus').count(),0);
    assert.equal(await page.locator('#supportCaseData').getByRole('heading',{name:'Контакт',exact:true}).count(),0);
    const historyHeader=page.locator('#supportCaseClient');
@@ -260,11 +261,13 @@ function installCardFixture(){
      'the description has a borderless pencil on the right and no stretch below short content');
    if(width<900){
      const videoCard=page.locator('#supportHistory [data-chat-attachment="connect:video"]');
+     await videoCard.scrollIntoViewIfNeeded();
      await videoCard.getByRole('status').getByText('Temporary video failure',{exact:true}).waitFor();
      await videoCard.locator('[data-media-open]').click();
      await videoCard.locator('video[src^="blob:"]').waitFor();
    }
-   assert.equal(await page.locator('#supportPanel-history textarea, #supportOpenChat, #supportCreateTask').count(),0);
+   assert.equal(await page.locator('#supportPanel-history textarea:not(.support-case-text), #supportOpenChat, #supportCreateTask').count(),0);
+   assert.equal(await page.locator('#supportDescription').getAttribute('readonly'),'');
    assert.equal(await page.locator('#supportPanel-history [data-reply-message]').count(),0);
    assert.equal(await page.locator('#supportClose').textContent(),'Закрыть');
    if(width>900){
@@ -349,12 +352,16 @@ function installCardFixture(){
    ]);
    await page.locator('#operatorCompanyTab-main').click();
    await page.locator('#supportTab-history').click();
-   await page.locator('#supportHistory [data-chat-attachment="connect:photo"] img[data-media-preview]').waitFor();
+   const photoCard=page.locator('#supportHistory [data-chat-attachment="connect:photo"]');
+   await photoCard.scrollIntoViewIfNeeded();
+   await photoCard.locator('img[data-media-preview]').waitFor();
+   await page.locator('#supportHistory [data-chat-attachment="connect:voice"]').scrollIntoViewIfNeeded();
    await page.locator('#supportHistory audio[src^="blob:"]').waitFor();
    const voice=page.locator('#supportHistory audio[src^="blob:"]');
    await voice.evaluate(async node=>{node.muted=true;await node.play();});
    await page.waitForFunction(()=>document.querySelector('#supportHistory audio')?.currentTime>0);
    const player=page.locator('#supportHistory video[src^="blob:"]');
+   await page.locator('#supportHistory [data-chat-attachment="connect:video"]').scrollIntoViewIfNeeded();
    await player.waitFor();await player.evaluate(async node=>{node.muted=true;await node.play();});
    await page.waitForFunction(()=>document.querySelector('#supportHistory video')?.currentTime>0);
    if(process.env.SUPPORT_CARD_SCREENSHOTS){const folder=process.env.SUPPORT_CARD_SCREENSHOTS;fs.mkdirSync(folder,{recursive:true});await page.screenshot({path:path.join(folder,'support-ticket-'+width+'.png')});}
@@ -373,7 +380,8 @@ function installCardFixture(){
    if(width<900)await page.locator('#supportTab-details').click();
    assert.equal(await page.locator('#supportCreator').textContent(),'Original author');
    const created=await page.locator('#supportCreatedAt').textContent();
-   await page.locator('#supportLinkCopy').waitFor();
+   await page.locator('#supportLinkCopy:enabled').waitFor();
+   assert.equal(await page.locator('#supportPublicLink a').innerText(),'Ссылка для разработчика');
    assert.deepEqual(await page.locator('#supportPriority option').evaluateAll(nodes=>nodes.map(n=>n.value)),['urgent','high','normal']);
    await page.locator('#supportPriority').selectOption('urgent');
    await page.waitForFunction(()=>notificationCaseFixture.patches.length===1&&!document.querySelector('#supportSave').disabled);
@@ -389,7 +397,7 @@ function installCardFixture(){
    await page.locator('#supportDescription').fill('New employee description');
    assert.equal(await page.locator('#supportNextSteps').inputValue(),'Employee next step');
    await page.locator('#supportNextSteps').fill('');
-   await page.locator('#supportDescriptionReview form button').click();
+   await page.locator('#supportCloseDescription').click();
    await page.evaluate(()=>notificationCaseFixture.failFormatting=false);
    await format.click();
    await page.locator('#supportFormatStatus').getByText(/Проверьте результат/).waitFor();
@@ -406,7 +414,7 @@ function installCardFixture(){
    assert.equal(await page.locator('#supportOriginalDescription').textContent(),'Original description');
    assert.equal(await page.locator('#supportCreatedAt').textContent(),created);
    await page.locator('#supportTab-developer').click();
-   const input=page.locator('#supportDeveloperText'),
+   const input=page.locator('#supportDeveloperText.support-case-text'),
      target=page.locator('#supportDeveloperTarget'),source=page.locator('#supportDeveloperSource'),
      send=page.locator('#supportDeveloperSend'),end=page.locator('#supportDeveloperEnd');
    await input.waitFor();
@@ -581,7 +589,7 @@ function installCardFixture(){
    assert.equal(await page.locator('#supportFormatDescription').count(),0);
    if(width<900&&!await page.locator('#supportPanel-details').isVisible())await page.locator('#supportTab-details').click();
    await page.locator('#supportPublicLink').getByText('Активной ссылки нет.').waitFor();
-   assert.equal(await page.locator('#supportLinkCopy').count(),0);
+   assert.equal(await page.locator('#supportLinkCopy').isDisabled(),true);
    if(width<900)await page.locator('#supportTab-company').click();
    await page.locator('#supportCompanyHost [data-company-value]').getByText('Недоступна',{exact:true}).waitFor();
    await page.locator('#operatorCompanyTab-crm').click();

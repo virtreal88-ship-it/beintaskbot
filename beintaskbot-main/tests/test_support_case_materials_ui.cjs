@@ -39,7 +39,11 @@ const video={id:'10000000-0000-4000-8000-000000000004',external_id:'connect:vide
  assert.equal(d.querySelector('#supportCaseMaterials'),null);assert.equal(d.querySelector('#supportOperatorContext'),null);
  const historyIds=()=>Array.from(d.querySelectorAll('#supportHistory [data-message-id]'),node=>node.dataset.messageId);
  assert.deepEqual(historyIds(),[text.id]);
- assert.equal(d.querySelector('#supportPanel-history textarea'),null);
+ assert.equal(d.querySelector('#supportPanel-history textarea:not(#supportDescription,#supportNextSteps)'),null,'case history has no reply composer');
+ assert.equal(d.querySelector('#supportDescription').readOnly,true);
+ assert.equal(d.querySelector('#supportNextStepsField').hidden,true);
+ d.querySelector('#supportEditDescription').click();
+ assert.equal(d.querySelector('#supportDescription').readOnly,false);
  d.querySelector('#supportDescription').value='Keep my draft';d.querySelector('#supportDescription').dispatchEvent(new w.Event('input',{bubbles:true}));
  failEarlier=true;d.querySelector('#supportEarlier').click();await settle();
  assert.equal(d.querySelector('#supportDialogueNotice').textContent,'Earlier messages unavailable');
