@@ -17,7 +17,7 @@ import tenant_dialog_consultations as consultations
 DEVELOPER='synthetic-request-schema-developer'
 
 def manual_case_request(request_id):
-    return {'request_id':request_id,'lead_id':41,'description':'Synthetic case description','assigned_developer_channel_id':CA,
+    return {'request_id':request_id,'lead_id':41,'employee_request':'Check the reported issue','description':'Synthetic case description','assigned_developer_channel_id':CA,
       'assigned_developer_conversation_id':DEVELOPER,'developer_confirmed':True}
 
 def mark_synthetic_developer(db):
@@ -142,9 +142,10 @@ def test_parallel_repeated_case_create_dialog_reads_and_ingest_schema(db,monkeyp
         return ('ingest_schema',)
     with ThreadPoolExecutor(max_workers=10) as executor:
         outcomes=list(executor.map(operation,range(10)))
-    assert len({result[1] for result in outcomes if result[0]=='case'})==1
+    assert len({result[1] for result in outcomes[:4]})==1
+    assert len({result[1] for result in outcomes if result[0]=='case'})==3
     with factory() as conn:
-        assert conn.execute('SELECT count(*) AS count FROM saas_support_tickets WHERE tenant_id=%s::uuid',(A,)).fetchone()['count']==1
+        assert conn.execute('SELECT count(*) AS count FROM saas_support_tickets WHERE tenant_id=%s::uuid',(A,)).fetchone()['count']==3
         assert conn.execute('SELECT count(*) AS count FROM saas_support_events WHERE tenant_id=%s::uuid AND event_key=%s',(A,'manual:'+same_request)).fetchone()['count']==1
 
 

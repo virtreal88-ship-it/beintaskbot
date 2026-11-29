@@ -34,7 +34,7 @@ function installCardFixture(){
   const otherSource={...developer,channel_id:'10000000-0000-4000-8000-000000000299',channel_name:'Testing two'};
   fixture.otherSource=otherSource.channel_id;
   for(const ticket of fixture.tickets){
-    Object.assign(ticket,{creator_name:'Original author',original_description:'Original description',priority:'normal',
+    Object.assign(ticket,{creator_name:'Original author',original_description:'Original description',priority:'normal',employee_request:'Check the source connection',
       assigned_developer_channel_id:channel,assigned_developer_conversation_id:developer.conversation_id});
   }
   const legacy=fixture.tickets.find(ticket=>ticket.id===caseB);
@@ -244,6 +244,8 @@ function installCardFixture(){
    assert.equal(await formatAction.isVisible(),true);
    assert.equal(await page.locator('#supportHistory + #supportCaseActivity #supportOriginalDescription').textContent(),'Original description');
    await page.locator('#supportCaseActivity').getByRole('heading',{name:'Описание обращения',exact:true}).waitFor();
+   assert.equal(await page.locator('#supportEmployeeRequest h4').textContent(),'Что требуется сотруднику');
+   assert.equal(await page.locator('#supportEmployeeRequest p').textContent(),'Check the source connection');
    const descriptionLayout=await page.locator('#supportCaseActivity').evaluate(card=>{
      const heading=card.querySelector('.support-description-heading');
      const edit=card.querySelector('#supportEditDescription'),scroller=card.parentElement;
@@ -286,10 +288,6 @@ function installCardFixture(){
    await page.locator('#supportCompanyHost').getByText('Bound company',{exact:true}).first().waitFor({state:'attached'});
    const company=page.locator('#supportCompanyHost');
    await company.getByText('+994000000000',{exact:true}).waitFor();
-   const customerLink=company.locator('[data-company-public-link]');
-   await customerLink.getByRole('button',{name:'Скопировать ссылку'}).waitFor();
-   await customerLink.getByRole('status').getByText('Operator отклонил запрос ссылки.').waitFor();
-   assert.equal(await customerLink.getByText('Ссылка для клиента',{exact:true}).isVisible(),false);
    await page.evaluate(()=>document.dispatchEvent(new CustomEvent('tenant-auth-pending')));
    assert.equal(await company.locator('[data-operator-dialog-company]').count(),0);
    await page.evaluate(()=>document.dispatchEvent(new CustomEvent('tenant-profile',{detail:notificationCaseFixture.profile})));
@@ -301,6 +299,10 @@ function installCardFixture(){
    assert.equal(await page.evaluate(()=>notificationCaseFixture.companyReads.some(row=>row.path==='/api/platform/operator/dialog-company'&&row.query.channel_id===notificationCaseFixture.channel)),true);
    assert.equal(await page.evaluate(()=>notificationCaseFixture.companyReads.some(row=>['company_tasks','company_modules','company_history'].includes(row.body.action))),false);
    const tasks=page.locator('#operatorCompanyTab-tasks');await tasks.click();
+   const customerLink=company.locator('[data-company-public-link]');
+   await customerLink.getByRole('button',{name:'Скопировать ссылку'}).waitFor();
+   await customerLink.getByRole('status').getByText('Operator отклонил запрос ссылки.').waitFor();
+   assert.equal(await customerLink.getByText('Ссылка для клиента',{exact:true}).isVisible(),false);
    await page.waitForFunction(()=>notificationCaseFixture.companyReads.some(row=>row.body.action==='company_tasks'&&row.body.expected_company_id==='internal-company'));
    await page.locator('#operatorCompanyTab-main').click();
    assert.equal(await page.evaluate(()=>notificationCaseFixture.crmReads.length),0);

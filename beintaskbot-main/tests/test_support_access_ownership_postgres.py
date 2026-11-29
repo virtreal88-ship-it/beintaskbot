@@ -45,7 +45,7 @@ def test_manual_support_creator_is_responsible_not_executor_and_hidden(db, monke
     monkeypatch.setattr(store, 'summarize_created', lambda *_: None)
     db.execute("INSERT INTO saas_tenant_members(tenant_id,telegram_id,role,permissions) VALUES(%s,33,'operator','[\"support\"]')", (A,))
     db.commit()
-    request = {'request_id': str(uuid.uuid4()), 'description': 'Synthetic case description', 'lead_id': 41}
+    request = {'request_id': str(uuid.uuid4()), 'employee_request':'Check the reported issue','description': 'Synthetic case description', 'lead_id': 41}
     result = store.create(PROFILE, request)
     key = result['ticket']['id']
     assert 'access_responsible_id' not in result['ticket']
@@ -57,10 +57,12 @@ def test_manual_support_creator_is_responsible_not_executor_and_hidden(db, monke
     assert changed['ticket']['assigned_to'] == 33
     assert 'access_responsible_id' not in changed['ticket']
     with db.cursor() as cur:
-        # A new event on the existing case must not transfer responsibility.
-        again = store.create_in_transaction(cur, A, CA, 'client', 'Same case', 'other-actor-event', actor=33, source='manual')
+        # Automatic handoffs still share the existing route slot with one another.
+        automatic = store.create_in_transaction(cur, A, CA, 'client', 'Agent handoff', 'handoff-first')
+        again = store.create_in_transaction(cur, A, CA, 'client', 'Repeat handoff', 'handoff-next')
     db.commit()
-    assert again == {'id': key, 'created': False}
+    assert automatic['id']!=key and automatic['created'] is True
+    assert again == {'id': automatic['id'], 'created': False}
     assert db.execute('SELECT created_by,access_responsible_id FROM saas_support_tickets WHERE tenant_id=%s AND id=%s', (A, key))[0] == {'created_by': 11, 'access_responsible_id': 11}
     db.commit()
     assert all('access_responsible_id' not in r for r in store.listing(PROFILE)['tickets'])

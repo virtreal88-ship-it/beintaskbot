@@ -66,6 +66,8 @@ async function openApp(browser, width) {
         assert.equal(query.lead_id,String(dialog.lead_id));
         assert.equal(query.conversation_id,dialog.conversation_id);
         state.caseReads.push(query);
+        if(state.caseGate)await state.caseGate;
+        if(state.caseError)return route.fulfill({status:state.caseError,json:{success:false}});
         return result({tickets:dialog===dialogues[0]&&state.caseActive?[testCase]:[]});
       }
       if(!url.pathname.startsWith(api))return result({});
@@ -212,11 +214,42 @@ async function check(browser,width) {
     await caseLink.waitFor();
     assert.equal(await caseLink.getAttribute('href'),'/app?view=support&support_ticket_id='+testCase.id);
     await mainCases.getByText(/Synthetic employee/).waitFor();
+    const retainedLink=await caseLink.elementHandle();
+    let releaseCase;
+    state.caseGate=new Promise(resolve=>{releaseCase=resolve;});
+    const isCaseRead=req=>req.url().includes('dialog_cases=1');
+    const returning=page.waitForRequest(isCaseRead),beforeReturn=state.caseReads.length;
+    await page.evaluate(()=>{
+      document.dispatchEvent(new CustomEvent('tenant-dialog-reauthorized'));
+      document.dispatchEvent(new CustomEvent('tenant-dialog-reauthorized'));
+    });
+    await returning;
+    assert.equal(await caseLink.isVisible(),true,'foreground refresh keeps the existing case visible');
+    assert.equal(await mainCases.getByText('Loading…',{exact:true}).count(),0);
+    const confirmed=page.waitForResponse(response=>isCaseRead(response.request()));
+    releaseCase();state.caseGate=null;await confirmed;
+    await page.evaluate(()=>new Promise(requestAnimationFrame));
+    assert.equal(state.caseReads.length,beforeReturn+1,'foreground refresh shares a pending read');
+    assert.equal(await caseLink.evaluate((current,previous)=>current===previous,retainedLink),true,
+      'an unchanged response leaves the same case row in the DOM');
+    state.caseError=503;
+    const unavailable=page.waitForResponse(response=>isCaseRead(response.request())&&response.status()===503);
+    await page.evaluate(()=>document.dispatchEvent(new CustomEvent('tenant-support-changed')));
+    await unavailable;
+    assert.equal(await caseLink.evaluate((current,previous)=>current===previous,retainedLink),true,'temporary failure keeps the last case list');
+    state.caseError=403;
+    await page.evaluate(()=>document.dispatchEvent(new CustomEvent('tenant-support-changed')));
+    await mainCases.getByText('You do not have access to cases in this dialogue.').waitFor();
+    assert.equal(await caseLink.count(),0,'revoked access discards previously visible case data');
+    state.caseError=null;
+    await page.evaluate(()=>document.dispatchEvent(new CustomEvent('tenant-support-changed')));
+    await caseLink.waitFor();
     await panel.getByRole('tab',{name:'Modules',exact:true}).click();
     await mainCases.waitFor({state:'hidden'});
     const readsBeforeReturn=state.caseReads.length;
     state.caseActive=false;
     await page.evaluate(()=>document.dispatchEvent(new CustomEvent('tenant-support-changed')));
+    assert.equal(state.caseReads.length,readsBeforeReturn,'an inactive panel tab does not perform a case read');
     await panel.getByRole('tab',{name:'Main',exact:true}).click();
     await mainCases.getByText('No active cases.').waitFor();
     assert.equal(state.caseReads.length,readsBeforeReturn+1,'case changes refresh only when Main is visible again');

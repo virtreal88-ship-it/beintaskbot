@@ -467,24 +467,36 @@
   function notice(text){if($('operatorNotice'))$('operatorNotice').textContent=text||'';}
   const manualCaseCopy=key=>({ru:{intro:'Создать обращение по этому диалогу? Разработчика можно спросить отдельно.',pending:'Предыдущий запрос ещё не подтверждён. Можно проверить тот же запрос.',check:'Проверить сохранённый запрос',mismatch:'Сервер не подтвердил точное обращение. Создание приостановлено; проверьте обращение в CRM.',storage:'Не удалось сохранить запрос в этом браузере. Обращение не создавалось.',cancel:'Закрыть'},az:{intro:'Bu dialoq üzrə müraciət yaradılsın? Tərtibatçı ilə ayrıca məsləhətləşmək olar.',pending:'Əvvəlki sorğu hələ təsdiqlənməyib. Eyni sorğunu yoxlamaq olar.',check:'Saxlanmış sorğunu yoxla',mismatch:'Server dəqiq müraciəti təsdiqləmədi. Yaratma dayandırılıb; CRM-də müraciəti yoxlayın.',storage:'Sorğunu bu brauzerdə saxlamaq olmadı. Müraciət yaradılmadı.',cancel:'Bağla'},en:{intro:'Create a case for this conversation? You can consult a developer separately.',pending:'The previous request is unconfirmed. Check the same request.',check:'Check saved request',mismatch:'The server did not confirm the exact case. Creation is on hold; check the case in CRM.',storage:'Could not save this request in the browser. No case was created.',cancel:'Close'}}[i18n.language]||{})[key]||key;
   const caseCreationText=key=>({
-    ru:{description:'В чём проблема и что нужно решить?',priority:'Приоритет',normal:'Обычный',high:'Высокий',urgent:'Срочный'},
-    az:{description:'Problem nədir və nəyi həll etmək lazımdır?',priority:'Prioritet',normal:'Adi',high:'Yüksək',urgent:'Təcili'},
-    en:{description:'What is the problem and what needs to be resolved?',priority:'Priority',normal:'Normal',high:'High',urgent:'Urgent'}
+    ru:{description:'Описание обращения',employeeRequest:'Что требуется сотруднику',savedWithoutAccess:'Обращение создано. У вас нет права просмотра.',priority:'Приоритет',normal:'Обычный',high:'Высокий',urgent:'Срочный'},
+    az:{description:'Müraciətin təsviri',employeeRequest:'Əməkdaşdan nə tələb olunur',savedWithoutAccess:'Müraciət yaradıldı. Baxış icazəniz yoxdur.',priority:'Prioritet',normal:'Adi',high:'Yüksək',urgent:'Təcili'},
+    en:{description:'Case description',employeeRequest:'What the employee needs to do',savedWithoutAccess:'Case created. You do not have permission to view it.',priority:'Priority',normal:'Normal',high:'High',urgent:'Urgent'}
   }[i18n.language]||{})[key]||key;
   const manualCaseFlights=new Set();
   const canCreateManualCase=route=>!route?.lifecycle_enabled||(route.can_send===true&&route.lifecycle?.state==='accepted'&&String(route.lifecycle.operator_id)===String(member?.telegram_id)&&typeof route.lifecycle.id==='string'&&!!route.lifecycle.id&&Number.isSafeInteger(route.lifecycle.revision)&&route.lifecycle.revision>=0);
+  function manualCaseKey(route){
+    const key='tenant.operator.manual-case.'+identity(member)+'.'+String(route.lead_id);
+    if(route.lifecycle?.id){
+      const previous=key+'.'+JSON.stringify([route.channel_id,route.conversation_id,route.lifecycle.id]);
+      try{if(sessionStorage.getItem(key)===null&&sessionStorage.getItem(previous)!==null)return previous;}catch{}
+    }
+    return key;
+  }
+  function hasPendingManualCase(route){
+    try{return sessionStorage.getItem(manualCaseKey(route))!==null;}catch{return false;}
+  }
+  const canOpenManualCase=route=>canCreateManualCase(route)||hasPendingManualCase(route);
   async function openManualCaseCreate(source,button,isCurrent){
-    if(button.disabled||$('operatorCreateCaseModal')||!canCreateSupport()||!hasRight('dialogs')||!canCreateManualCase(source))return;
+    if(button.disabled||$('operatorCreateCaseModal')||!canCreateSupport()||!hasRight('dialogs')||!canOpenManualCase(source))return;
     button.disabled=true;
-    const owner=identity(member),key='tenant.operator.manual-case.'+owner+'.'+String(source.lead_id)+(source.lifecycle_enabled?'.'+JSON.stringify([source.channel_id,source.conversation_id,source.lifecycle.id]):'');
-    const same=()=>owner===identity(member)&&canCreateSupport()&&hasRight('dialogs')&&canCreateManualCase(source)&&isCurrent();
+    const owner=identity(member),key=manualCaseKey(source);
+    const same=()=>owner===identity(member)&&canCreateSupport()&&hasRight('dialogs')&&isCurrent();
     try{
       let saved;try{saved=JSON.parse(sessionStorage.getItem(key)||'null');}catch{throw Error(manualCaseCopy('mismatch'));}
       let route={...source};
       if(!route.channel_id||!route.conversation_id){const history=await api('dialogs/history?'+new URLSearchParams({provider:'connect',lead_id:source.lead_id}));route=history.dialog||{};}
       if(!same())return;
       if(route.provider&&route.provider!=='connect'||!route.channel_id||!route.conversation_id||String(route.lead_id)!==String(source.lead_id))throw Error(manualCaseCopy('mismatch'));
-      if(saved&&(!saved.payload||String(saved.payload.expected_tenant_id)!==String(member.tenant_id)||String(saved.payload.expected_user_id)!==String(member.telegram_id)||String(saved.payload.lead_id)!==String(route.lead_id)||saved.payload.channel_id!==route.channel_id||saved.payload.conversation_id!==route.conversation_id||(route.lifecycle_enabled&&saved.payload.episode_id!==route.lifecycle.id)))throw Error(manualCaseCopy('mismatch'));
+      if(saved&&(!saved.payload||String(saved.payload.expected_tenant_id)!==String(member.tenant_id)||String(saved.payload.expected_user_id)!==String(member.telegram_id)||String(saved.payload.lead_id)!==String(route.lead_id)||saved.payload.channel_id!==route.channel_id||saved.payload.conversation_id!==route.conversation_id))throw Error(manualCaseCopy('mismatch'));
       const modal=document.createElement('div');modal.id='operatorCreateCaseModal';modal.className='operator-complete-modal';
       const card=document.createElement('section');card.className='operator-complete-card';card.setAttribute('role','dialog');card.setAttribute('aria-modal','true');card.setAttribute('aria-labelledby','operatorCreateCaseTitle');
       const title=document.createElement('h2');title.id='operatorCreateCaseTitle';title.textContent=t('createTicket');
@@ -492,7 +504,11 @@
       const status=document.createElement('p');status.setAttribute('role','status');status.setAttribute('aria-live','polite');
       const descriptionLabel=document.createElement('label'),description=document.createElement('textarea');
       descriptionLabel.textContent=caseCreationText('description');description.required=true;description.maxLength=1000;description.rows=3;
-      descriptionLabel.append(description);
+      description.name='description';descriptionLabel.append(description);
+      const requestLabel=document.createElement('label'),employeeRequest=document.createElement('textarea');
+      requestLabel.textContent=caseCreationText('employeeRequest');
+      employeeRequest.name='employee_request';employeeRequest.required=true;employeeRequest.maxLength=1000;employeeRequest.rows=3;
+      requestLabel.append(employeeRequest);
       const priorityLabel=document.createElement('label'),priority=document.createElement('select');
       priorityLabel.textContent=caseCreationText('priority');priority.id='operatorCreateCasePriority';
       for(const value of ['normal','high','urgent']){
@@ -503,28 +519,33 @@
       actions.className='operator-complete-actions';
       submit.type='submit';submit.className='primary';submit.textContent=t('createTicket');
       cancel.type='button';cancel.className='outline';cancel.textContent=manualCaseCopy('cancel');
-      actions.append(submit,cancel);form.append(intro,descriptionLabel,priorityLabel,status,actions);
+      actions.append(submit,cancel);form.append(intro,descriptionLabel,requestLabel,priorityLabel,status,actions);
       card.append(title,form);modal.append(card);document.body.append(modal);
       const paintSaved=()=>{
         if(!saved)return;
         if(saved.payload.description){
-          description.value=saved.payload.original_description||saved.payload.description;description.disabled=true;
+          description.value=saved.payload.description;description.disabled=true;
+          employeeRequest.value=saved.payload.employee_request||saved.payload.next_steps||'';employeeRequest.disabled=true;
           priority.value=saved.payload.priority||'normal';priority.disabled=true;
         }
-        submit.textContent=manualCaseCopy('check');submit.disabled=!!saved.hold||manualCaseFlights.has(key);
-        status.textContent=manualCaseCopy(saved.hold?'mismatch':'pending');
+        submit.textContent=manualCaseCopy('check');submit.disabled=manualCaseFlights.has(key);
+        status.textContent=manualCaseCopy('pending');
       };paintSaved();
       let posting=false;
-      description.oninput=()=>{description.setCustomValidity('');status.textContent='';};
+      for(const field of [description,employeeRequest]){
+        field.oninput=()=>{field.setCustomValidity('');status.textContent='';};
+      }
       const dispose=()=>{modal.remove();document.removeEventListener('keydown',onKey,true);for(const type of ['tenant-profile','tenant-auth-invalid','tenant-chat-close','tenant-view'])document.removeEventListener(type,onScope);};const onScope=()=>{if(!same())dispose();};
       const close=()=>{if(posting)return;dispose();if(same()){button.disabled=false;button.focus();}};cancel.onclick=close;modal.onclick=event=>{if(event.target===modal)close();};
       const onKey=event=>{if(!modal.isConnected)return;if(event.key==='Escape'){event.preventDefault();event.stopPropagation();close();}else if(event.key==='Tab'){const controls=[...card.querySelectorAll('button,input,select,textarea')].filter(node=>!node.disabled&&!node.hidden);if(!controls.length)return;const first=controls[0],last=controls.at(-1);if(event.shiftKey&&document.activeElement===first){event.preventDefault();last.focus();}else if(!event.shiftKey&&document.activeElement===last){event.preventDefault();first.focus();}else if(!card.contains(document.activeElement)){event.preventDefault();first.focus();}}};document.addEventListener('keydown',onKey,true);for(const type of ['tenant-profile','tenant-auth-invalid','tenant-chat-close','tenant-view'])document.addEventListener(type,onScope);
       form.onsubmit=async event=>{
-        event.preventDefault();if(posting||manualCaseFlights.has(key)||saved?.hold||!same())return;
+        event.preventDefault();if(posting||manualCaseFlights.has(key)||!same())return;
         if(!saved?.payload.description){
-          const text=description.value.trim();
-          if(!text){description.setCustomValidity(caseCreationText('description'));description.reportValidity();return;}
-          const content={description:text,next_steps:'',original_description:text,priority:priority.value};
+          if(!canCreateManualCase(route))return;
+          for(const [field,label] of [[description,'description'],[employeeRequest,'employeeRequest']]){
+            if(!field.value.trim()){field.setCustomValidity(caseCreationText(label));field.reportValidity();return;}
+          }
+          const content={description:description.value.trim(),employee_request:employeeRequest.value.trim(),priority:priority.value};
           const base=saved?.payload||{request_id:crypto.randomUUID(),lead_id:route.lead_id,channel_id:route.channel_id,conversation_id:route.conversation_id,
             expected_tenant_id:member.tenant_id,expected_user_id:member.telegram_id,...(route.lifecycle_enabled?{episode_id:route.lifecycle.id,expected_revision:route.lifecycle.revision}:{})};
           const proposed={...saved,payload:{...base,...content}};
@@ -532,17 +553,40 @@
         }
         paintSaved();posting=true;manualCaseFlights.add(key);submit.disabled=true;cancel.disabled=true;
         try{
-          const created=await api('support-tickets','POST',saved.payload),ticket=created.ticket,payload=saved.payload;
-          const writeOnly=created.readable===false&&ticket?.id&&ticket.create_request_id===payload.request_id&&created.create_receipt?.request_id===payload.request_id&&String(created.create_receipt.tenant_id)===String(payload.expected_tenant_id)&&String(created.create_receipt.actor_id)===String(payload.expected_user_id);
-          if(!writeOnly&&(!ticket?.id||String(ticket.tenant_id)!==String(payload.expected_tenant_id)||ticket.create_request_id!==payload.request_id||String(ticket.lead_id)!==String(payload.lead_id)||ticket.channel_id!==payload.channel_id||ticket.conversation_id!==payload.conversation_id||(payload.developer_confirmed===true&&(ticket.assigned_developer_channel_id!==payload.assigned_developer_channel_id||ticket.assigned_developer_conversation_id!==payload.assigned_developer_conversation_id)))){saved.hold=true;sessionStorage.setItem(key,JSON.stringify(saved));throw Error(manualCaseCopy('mismatch'));}
-          sessionStorage.removeItem(key);dispose();if(same()){
-            button.textContent=t('ticketSaved');button.setAttribute('aria-label',t('ticketSaved'));button.title=t('ticketSaved');
+          const payload=saved.payload;
+          const {result:created}=await rawApi(endpoint+'support-tickets',{method:'POST',body:JSON.stringify(payload),
+            signal:window.AbortSignal?.timeout?.(20000)});
+          const ticket=created?.ticket,receipt=created?.create_receipt;
+          const writeOnly=created?.readable===false&&receipt?.request_id===payload.request_id
+            &&String(receipt.tenant_id)===String(payload.expected_tenant_id)&&String(receipt.actor_id)===String(payload.expected_user_id);
+          const readable=created?.readable!==false&&/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(ticket?.id||'')
+            &&String(ticket.tenant_id)===String(payload.expected_tenant_id)&&ticket.create_request_id===payload.request_id
+            &&String(ticket.lead_id)===String(payload.lead_id)&&ticket.channel_id===payload.channel_id&&ticket.conversation_id===payload.conversation_id;
+          if(!writeOnly&&!readable)throw Error(manualCaseCopy('mismatch'));
+          sessionStorage.removeItem(key);dispose();
+          const shown=owner===identity(member)&&hasRight('dialogs')&&sameDialog(route,currentDialog)&&(same()||inDialogsView());
+          if(same()||shown){
+            if(shown&&!canCreateManualCase(currentDialog))button.remove();
+            else if(button.isConnected){button.disabled=false;button.focus({preventScroll:true});}
+            const feedback=shown?$('operatorChatError'):$('supportNotice');
+            if(feedback)feedback.textContent=writeOnly?caseCreationText('savedWithoutAccess'):t('ticketSaved');
             const event=created.case_created_event;
-            if(event?.id==='support-case:'+ticket.id&&sameDialog(route,currentDialog))showLifecycleTimelineEvent(event,'case_created');
-            document.dispatchEvent(new CustomEvent('tenant-support-changed'));
+            if(readable&&shown&&event?.id==='support-case:'+ticket.id)showLifecycleTimelineEvent(event,'case_created');
           }
-        }catch(error){if(route.lifecycle_enabled&&error.status===409&&same()){dispose();await openDialog(route,true);if(owner===identity(member)&&currentDialog?.lead_id===route.lead_id&&currentDialog?.channel_id===route.channel_id&&currentDialog?.conversation_id===route.conversation_id){const errorBox=$('operatorChatError');if(errorBox)errorBox.textContent=error.message;}return;}if(modal.isConnected){status.textContent=error.message+' '+manualCaseCopy(saved.hold?'mismatch':'pending');}}
-        finally{posting=false;manualCaseFlights.delete(key);if(modal.isConnected){submit.disabled=!!saved?.hold;cancel.disabled=false;if(!card.contains(document.activeElement))cancel.focus();}}
+          if(owner===identity(member))document.dispatchEvent(new CustomEvent('tenant-support-changed'));
+        }catch(error){
+          const rejected=[400,409,413,415].includes(error.status);
+          if(rejected){sessionStorage.removeItem(key);saved=null;}
+          if(route.lifecycle_enabled&&error.status===409&&same()){
+            dispose();button.disabled=false;await openDialog(currentDialog||route,true);
+            if(owner===identity(member)&&sameDialog(route,currentDialog)&&$('operatorChatError'))$('operatorChatError').textContent=error.message;
+            return;
+          }
+          if(modal.isConnected){
+            if(rejected){description.disabled=false;employeeRequest.disabled=false;priority.disabled=false;submit.textContent=t('createTicket');}
+            status.textContent=rejected?error.message:error.message+' '+manualCaseCopy('pending');
+          }
+        }finally{posting=false;manualCaseFlights.delete(key);if(modal.isConnected){submit.disabled=false;cancel.disabled=false;if(!card.contains(document.activeElement))cancel.focus();}}
       };
       (saved?cancel:description).focus();
     }catch(error){if(same()){const status=$('operatorChatError')||$('supportNotice');if(status)status.textContent=error.message;button.disabled=false;}}
@@ -2422,7 +2466,7 @@
         if(!body){body=document.createElement('p');body.dataset.internalCommentBody='';node.insertBefore(body,node.lastElementChild);}
         body.textContent=event.note;
       }else node.firstElementChild.textContent=event.kind==='shared_reminder'?reminderLabel+': '+event.note:
-        statusLabel?(statusLabel[i18n.language]||statusLabel.en):
+        statusLabel?(statusLabel[i18n.language]||statusLabel.en)+(event.kind==='case_created'&&/^support-case:[0-9a-f-]{36}$/i.test(event.id)?' #'+event.id.slice(13,21).toUpperCase():''):
         event.kind.endsWith('_group')?[groupWorkText(event.kind),name].filter(Boolean).join(' · '):
         name?[name,text[event.kind]].join(' · '):text[event.kind+'Unknown'];
       node.lastElementChild.dateTime=event.at;node.lastElementChild.title=i18n.date(event.at);node.lastElementChild.textContent=messageClock(event.at);existing.set(event.id,node);
@@ -4241,7 +4285,7 @@
       });
     }
     if(route.lifecycle_enabled)renderLifecycleActions(route,primaryHost);
-    if(route.provider==='connect'&&canCreateSupport()&&canCreateManualCase(route)){if(!embeddedConversation?.supportCase){const create=document.createElement('button');create.type='button';create.className='outline operator-create-ticket-compact';create.setAttribute('aria-label',t('createTicket'));create.title=t('createTicket');const plus=document.createElement('span');plus.textContent='+';plus.setAttribute('aria-hidden','true');const caption=document.createElement('span');caption.textContent=({ru:'Обращение',az:'sorğu',en:'Ticket'}[i18n.language]||t('createTicketCompact'));create.append(plus,caption);create.onclick=()=>openManualCaseCreate(route,create,same);create.dataset.operatorCreateTicket='true';$('operatorCreateTicketHost')?.append(create);}if(!route.lifecycle_enabled){const complete=document.createElement('button');complete.type='button';complete.className='outline';complete.textContent=completionText('complete');complete.dataset.operatorComplete='true';complete.onclick=()=>openCompletion(route);primaryHost.append(complete);}}
+    if(route.provider==='connect'&&canCreateSupport()&&canOpenManualCase(route)){if(!embeddedConversation?.supportCase){const create=document.createElement('button');create.type='button';create.className='outline operator-create-ticket-compact';create.setAttribute('aria-label',t('createTicket'));create.title=t('createTicket');const plus=document.createElement('span');plus.textContent='+';plus.setAttribute('aria-hidden','true');const caption=document.createElement('span');caption.textContent=({ru:'Обращение',az:'sorğu',en:'Ticket'}[i18n.language]||t('createTicketCompact'));create.append(plus,caption);create.onclick=()=>openManualCaseCreate(route,create,same);create.dataset.operatorCreateTicket='true';$('operatorCreateTicketHost')?.append(create);}if(!route.lifecycle_enabled){const complete=document.createElement('button');complete.type='button';complete.className='outline';complete.textContent=completionText('complete');complete.dataset.operatorComplete='true';complete.onclick=()=>openCompletion(route);primaryHost.append(complete);}}
     if(!route.archive_read_only){const diagnostics=document.createElement('button');diagnostics.type='button';diagnostics.textContent=t('diagnostics');diagnostics.dataset.operatorDiagnostics='true';diagnostics.onclick=()=>{menu.open=false;openDialogDiagnostics(route);};appendMenu(diagnostics);}
     if(route.can_remove_dialog===true&&!embeddedConversation&&!route.case_attachment&&!route.owner_overview_read_only&&!route.search_overview_read_only&&!route.colleague_read_only)
       appendMenu(removalButton(route,menu,same));
