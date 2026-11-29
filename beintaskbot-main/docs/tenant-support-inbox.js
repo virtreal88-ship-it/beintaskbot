@@ -184,6 +184,7 @@
       #supportDetail .support-linked-dialog{display:flex;flex:1;min-height:0;min-width:0;overflow:hidden}
       #supportDetail .support-linked-dialog #operatorConversationPane{flex:1;min-height:0;min-width:0;border:0;border-radius:0}
       #supportDetail .support-linked-dialog [data-operator-back]{display:none!important}
+      #supportDetail #supportLinkedDialog .operator-composer #chatText{background:transparent!important}
       #supportLinkedDialog #operatorCompanyPanelOpen{display:grid;place-items:center;flex:none;width:44px;min-width:44px;height:44px;min-height:44px;padding:0}
       #supportLinkedDialog #operatorCompanyPanelOpen[hidden]{display:none}
       @media(min-width:901px){#supportLinkedDialog #operatorCompanyPanelOpen{display:none}}

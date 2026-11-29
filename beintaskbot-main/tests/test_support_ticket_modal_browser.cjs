@@ -690,6 +690,13 @@ function installCardFixture(){
    await liveTab.click();
    await page.locator('#supportLinkedDialog #chatText').waitFor();
    assert.equal(await page.locator('#supportLinkedDialog #chatText').isDisabled(),true);
+   assert.deepEqual(await page.locator('#supportLinkedDialog #chatText').evaluate(field=>{
+     const root=document.documentElement,saved=root.getAttribute('data-app-theme');
+     try{return ['light','dark'].map(theme=>{
+       root.setAttribute('data-app-theme',theme);
+       return getComputedStyle(field).backgroundColor;
+     });}finally{if(saved===null)root.removeAttribute('data-app-theme');else root.setAttribute('data-app-theme',saved);}
+   }),['rgba(0, 0, 0, 0)','rgba(0, 0, 0, 0)'],'the embedded reply input inherits the composer background');
    assert.equal(await page.locator('#supportLinkedDialog #operatorBrowserCallHost button:enabled').count(),0);
    await page.locator('#supportLinkedDialog [data-header-phone]').getByText('+994500000042',{exact:true}).waitFor();
    await page.locator('#supportLinkedDialog #operatorClientCardOpen').click();
