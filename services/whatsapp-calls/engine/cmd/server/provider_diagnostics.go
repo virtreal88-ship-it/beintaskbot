@@ -52,9 +52,10 @@ func (d *labDiagnostics) snapshot() map[string]uint64 {
 }
 
 type labProviderLogger struct {
-	diagnostics *labDiagnostics
-	receive     bool
-	send        bool
+	diagnostics    *labDiagnostics
+	messageJournal *unified.Journal
+	receive        bool
+	send           bool
 }
 
 // NewClient snapshots its child loggers. Install this before construction so
@@ -73,6 +74,9 @@ func (l labProviderLogger) record(level, format string, args []any) {
 			switch node.Tag {
 			case "message", "appdata", "receipt", "call", "notification", "success", "failure", "iq", "ib", "ack", "stream:error", "xmlstreamend":
 				code = "provider_frame_" + node.Tag
+			}
+			if node.Tag == "message" && l.messageJournal != nil {
+				l.messageJournal.ObserveGroupSenderFrame(node)
 			}
 			if node.Tag == "call" {
 				kind := "other"
@@ -165,7 +169,7 @@ func (l labProviderLogger) Warnf(f string, a ...any)  { l.record("warning", f, a
 func (l labProviderLogger) Infof(f string, a ...any)  { l.record("info", f, a) }
 func (l labProviderLogger) Debugf(f string, a ...any) { l.record("debug", f, a) }
 func (l labProviderLogger) Sub(module string) waLog.Logger {
-	return labProviderLogger{diagnostics: l.diagnostics, receive: module == "Recv", send: module == "Send"}
+	return labProviderLogger{diagnostics: l.diagnostics, messageJournal: l.messageJournal, receive: module == "Recv", send: module == "Send"}
 }
 
 // Structural counters only: never retain or format the node or any identifier.

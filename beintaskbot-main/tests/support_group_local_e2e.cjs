@@ -24,11 +24,9 @@ const {chromium}=require('../.support-test-deps/node_modules/playwright');
    },ticket);
   }
   await page.goto(origin+'/app');await page.locator('[data-support-id="'+ticket+'"]').click();
-  const caseDeveloper=page.waitForResponse(response=>new URL(response.url()).pathname.endsWith('/'+ticket+'/developer'));
   await openLegacyConsultation();
-  const caseDeveloperResponse=await caseDeveloper;
-  assert.equal(caseDeveloperResponse.status(),200,await caseDeveloperResponse.text());
-  assert.equal(await page.locator('#supportDeveloperText').inputValue(),'');
+  await page.locator('#supportDeveloperNew').click();
+  assert.equal(await page.locator('#supportDeveloperText').inputValue(),'Internet is down','the original case description is an unsent draft');
   assert.equal(writes.length,0,'opening the case and the legacy controller does not send');
   await page.locator('[data-consult-id="'+oldConsult+'"]').waitFor();
   async function sendImage(id,summary){

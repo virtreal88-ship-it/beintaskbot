@@ -226,7 +226,7 @@ func (m *SessionManager) disconnectAll() {
 // NewClient snapshots sub-loggers, so instrumentation must precede construction.
 func (m *SessionManager) providerLogger() waLog.Logger {
 	if m.nativeGateway != nil && m.nativeGateway.messages != nil {
-		return labProviderLogger{diagnostics: &m.nativeGateway.providerDiagnostics}
+		return labProviderLogger{diagnostics: &m.nativeGateway.providerDiagnostics, messageJournal: m.nativeGateway.messages}
 	}
 	return m.messageLab.providerLogger(m.waLogger)
 }
