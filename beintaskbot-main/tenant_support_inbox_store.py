@@ -140,15 +140,26 @@ def create_in_transaction(cur, tenant, channel, conversation, reason, event_key,
         return {'id': str(previous['ticket_id']), 'created': False}
     episode=None
     if lifecycle:
+        from tenant_dialog_group_work import accepted_route, participant, snapshot
         from tenant_dialog_lifecycle import _row
         workflow=_row(cur,tenant,channel,conversation)
-        if (not workflow or workflow['state']!='accepted' or workflow.get('operator_id')!=actor
+        if (not workflow or workflow['state']!='accepted'
                 or str(workflow['id'])!=episode_id or int(workflow['revision'])!=expected_revision):
             raise TenantLinearError('Диалог уже изменился. Обновите его.',409)
+        group = snapshot(cur, tenant, conversation)
+        shared = accepted_route(group, workflow)
+        if shared:
+            if not participant(group, actor, channel):
+                raise TenantLinearError('Подключитесь к группе через выбранный источник.', 409)
+        elif workflow.get('operator_id') != actor:
+            raise TenantLinearError('Диалог уже изменился. Обновите его.', 409)
+        # A shared episode retains its leader even when a second employee
+        # joins the same number. The case keeps the participant's exact route.
         cur.execute('''SELECT id::text,accepted_at,clock_timestamp() AS frozen_at FROM saas_dialog_episodes e
-          WHERE tenant_id=%s::uuid AND id=%s::uuid AND COALESCE(to_jsonb(e)->>'group_leader_channel_id',e.channel_id::text)=%s
-            AND conversation_id=%s
-            AND operator_id=%s AND closed_at IS NULL FOR UPDATE''',(tenant,episode_id,channel,conversation,actor))
+          WHERE tenant_id=%s::uuid AND id=%s::uuid AND conversation_id=%s AND closed_at IS NULL
+            AND CASE WHEN to_jsonb(e)->>'group_leader_channel_id' IS NULL
+              THEN e.channel_id=%s::uuid AND e.operator_id=%s ELSE %s END
+          FOR UPDATE''', (tenant,episode_id,conversation,channel,actor,shared))
         episode=cur.fetchone()
         if not episode:raise TenantLinearError('Текущий цикл диалога не подтверждён.',409)
         cur.execute('''SELECT id FROM saas_support_tickets WHERE tenant_id=%s::uuid AND channel_id=%s::uuid

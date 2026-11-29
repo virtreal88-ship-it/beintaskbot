@@ -1,4 +1,5 @@
 """Explicit support creation in an accepted episode; synthetic DB only."""
+import json
 import uuid
 from unittest.mock import Mock
 import pytest
@@ -117,3 +118,82 @@ def test_legacy_material_addition_cannot_expand_frozen_lifecycle_snapshot(episod
     detail=store.detail(PROFILE,ticket)
     assert {row['id'] for row in detail['messages']}==set(ids)
     assert detail['scope']['message_count']==2
+
+
+@pytest.mark.parametrize('participant_channel', [CA, CB], ids=['same-number', 'different-number'])
+def test_joined_group_operator_can_create_visible_case_on_the_exact_source(episodes, monkeypatch, participant_channel):
+    from tenant_dialog_group_work import enroll
+
+    db = episodes
+    monkeypatch.setenv('TENANT_SCOPED_ACCESS_ENABLED', 'true')
+    group = '120363000000700000@g.us'
+    shared_episode = str(uuid.uuid4())
+    db.execute("INSERT INTO saas_connect_channels(tenant_id,connect_channel_id,name) VALUES(%s,%s,'Other source')", (A, CB))
+    for channel, lead in ((CA, 101), (CB, 102)):
+        db.execute("""INSERT INTO saas_connect_conversations(tenant_id,connect_channel_id,conversation_id,lead_id,conversation_kind)
+            VALUES(%s,%s,%s,%s,'group')""", (A, channel, group, lead))
+        db.execute("""INSERT INTO saas_dialog_workflows(tenant_id,channel_id,conversation_id,id,state,operator_id,revision)
+            VALUES(%s,%s,%s,%s,'accepted',%s,4)""",
+            (A, channel, group, shared_episode, 33 if channel == CB == participant_channel else 11))
+    db.execute("""INSERT INTO saas_dialog_episodes(tenant_id,id,channel_id,conversation_id,lead_id,accepted_by,operator_id,group_leader_channel_id)
+        VALUES(%s,%s,%s,%s,101,11,11,%s)""", (A, shared_episode, CA, group, CA))
+    settings = {'33': {'access_scopes': {'dialogs': {'view': 'self', 'update': 'self'},
+                                       'support': {'view': 'self', 'create': 'self', 'update': 'self'}}}}
+    db.execute("""INSERT INTO saas_tenant_workflow_policies(tenant_id,policy_key,value)
+        VALUES(%s,'members',%s::jsonb)""", (A, json.dumps(settings)))
+    # Both source grants are present, so the chosen source still needs its own
+    # active participation. Source access alone cannot authorize the write.
+    for channel in (CA, CB):
+        db.execute("""INSERT INTO saas_dialog_source_members(tenant_id,source_id,employee_id,updated_by)
+            VALUES(%s,%s,33,11)""", (A, channel))
+    messages = {}
+    for channel, lead in ((CA, 101), (CB, 102)):
+        msg_id = str(uuid.uuid4())
+        messages[channel] = msg_id
+        db.execute("""INSERT INTO saas_crm_messages(id,tenant_id,kommo_lead_id,external_id,channel,direction,body,created_at,happened_at)
+            VALUES(%s,%s,%s,%s,%s,'incoming','Synthetic group message',clock_timestamp(),clock_timestamp())""",
+            (msg_id, A, lead, msg_id, 'connect:'+channel))
+        db.execute("""INSERT INTO saas_dialog_episode_messages(tenant_id,episode_id,message_id)
+            VALUES(%s,%s,%s)""", (A, shared_episode, msg_id))
+    db.commit()
+
+    staff = {'tenant_id': A, 'telegram_id': 33}
+    request = {**create_data(shared_episode, 4), 'conversation_id': group,
+               'channel_id': participant_channel, 'lead_id': 101 if participant_channel == CA else 102}
+    with pytest.raises(TenantLinearError):
+        store.create(staff, request)
+
+    with db.cursor() as cur:
+        for actor, channel in ((11, CA), (33, participant_channel)):
+            account = '994500000111' if channel == CA else '994500000112'
+            enroll(cur, A, shared_episode, actor, channel, group, {
+                'scope': {'account': account+'@s.whatsapp.net', 'generation': 'fixture'},
+                'account_lid': '', 'gateway_id': str(uuid.uuid4()),
+            })
+    db.commit()
+
+    wrong_channel = CB if participant_channel == CA else CA
+    with pytest.raises(TenantLinearError):
+        store.create(staff, {**request, 'channel_id': wrong_channel,
+                             'lead_id': 102 if wrong_channel == CB else 101})
+    with pytest.raises(TenantLinearError):
+        store.create(staff, {**request, 'expected_revision': 3})
+    assert not store.listing(staff)['tickets']
+
+    result = store.create(staff, request)
+    ticket = result['ticket']
+    assert ticket['dialog_episode_id'] == shared_episode
+    assert ticket['channel_id'] == participant_channel
+    assert ticket['created_by'] == 33
+    assert result['case_created_event']['id'] == 'support-case:'+ticket['id']
+    assert [item['id'] for item in store.listing(staff)['tickets']] == [ticket['id']]
+    assert [msg['id'] for msg in store.detail(staff, ticket['id'], card_history=True)['messages']] == [messages[participant_channel]]
+    assert store.create(staff, request)['ticket']['id'] == ticket['id']
+
+    db.execute("""UPDATE saas_dialog_group_participants SET left_at=clock_timestamp()
+        WHERE tenant_id=%s AND episode_id=%s AND actor_id=33""", (A, shared_episode))
+    db.commit()
+    with pytest.raises(TenantLinearError):
+        store.create(staff, {**request, 'request_id': str(uuid.uuid4())})
+    assert db.execute('SELECT count(*) AS n FROM saas_support_tickets')[0]['n'] == 1
+    assert db.execute('SELECT operator_id FROM saas_dialog_episodes')[0]['operator_id'] == 11
