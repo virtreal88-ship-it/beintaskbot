@@ -400,11 +400,19 @@ def handlers(context: AuthApiContext) -> dict[str, Callable]:
         except Exception:
             context.logger.exception("Platform session lookup failed")
             return web.json_response({"success": False, "error": "Platforma məlumatı yüklənmədi."}, status=500)
+        developer_directory = None
+        if capabilities.get('modules', {}).get('support') or capabilities.get('pages', {}).get('support'):
+            from tenant_support_case_developer import workspace_directory
+            try:
+                developer_directory = await session_io.run(workspace_directory, profile)
+            except Exception as error:
+                context.logger.warning("Developer directory lookup failed (%s)", type(error).__name__)
         safe_profile = {key: value for key, value in profile.items() if key != "workflow"}
         return web.json_response({
             "success": True, "member": safe_profile, "capabilities": capabilities,
             "role_permissions": context.role_permissions, "integrations": integrations,
             "companies": companies, "members": members, "account": account,
+            **({"developer_directory": developer_directory} if developer_directory is not None else {}),
         })
 
     async def login(request: web.Request) -> web.Response:

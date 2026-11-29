@@ -877,6 +877,7 @@
       if(changedWithForm)s.status.textContent=companyPickerText('changed');
     }
     const name=companyName(s.binding);
+    s.value.hidden=false;
     s.value.textContent=name||companyPickerText(data.companies.length?'choose':'unknown');
     paintHeader(s);s.sync();syncProfile(s);syncPublicLink(s);
     const item=s.panels.find(panel=>panel.id===s.activeTab);
@@ -901,7 +902,10 @@
       return {route:s.route,name:companyName(s.binding)};
     }catch(error){
       if(!live())return;
-      if([401,403,404].includes(error.status))paintCompanySet(s,{companies:[],can_manage:false});
+      if([401,403,404].includes(error.status)){
+        paintCompanySet(s,{companies:[],can_manage:false});
+        s.value.hidden=true;
+      }else if(!s.companySet)s.value.hidden=true;
       setError(s,error);
       return false;
     }finally{if(s.read===read)s.read=null;}
@@ -1081,7 +1085,7 @@
         ||!member?.tenant_id||member?.telegram_id==null||!isCurrent()){clear();return;}
     const exact=deal?{source:route.source,deal_id:String(route.deal_id)}:{provider:String(route.provider),lead_id:String(route.lead_id),
       channel_id:route.channel_id,conversation_id:route.conversation_id};
-    const multi=multiCompany&&bindingEnabled&&!deal&&!embedded;
+    const multi=multiCompany&&bindingEnabled&&!deal;
     const key=JSON.stringify([String(member.tenant_id),String(member.telegram_id),exact,embedded,crmEnabled,casesEnabled,bindingEnabled,multi]);
     const snapshot=bindingEnabled&&!multi?route.company_binding:undefined;
     const lifecycle=JSON.stringify([route.lifecycle?.state,route.lifecycle?.operator_id]);

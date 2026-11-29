@@ -240,7 +240,8 @@
     data?.member?.department_id,data?.member?.workflow,[...(data?.member?.permissions||[])].sort(),
     Object.fromEntries(Object.entries(data?.capabilities||{}).filter(([key])=>!['deal_board','notification_events'].includes(key))),
     data?.role_permissions]));
-  let lastSupportScope='';
+  let lastSupportScope='',developerDirectory=null;
+  const developerDrafts=new Map();
   let manualCaseUILoad=null;
   function ensureManualCaseUI(){
     if(window.tenantOperator?.openManualCaseCreate)return Promise.resolve(window.tenantOperator);
@@ -308,17 +309,23 @@
     if(companyAuthPending||!activeTicket(state)||$('supportCustomerOverlay')?.hidden===false||
        (!desktopCase()&&state.activeTab!=='company'))return;
     const host=$('supportCompanyHost');
-    if(!host||host.querySelector('[data-operator-dialog-company]'))return;
-    state.companyHost=host;
+    if(!host)return;
+    if(host.querySelector('[data-operator-dialog-company]')){
+      if(state.companyNeedsRefresh){state.companyNeedsRefresh=false;void window.tenantDialogueCompany?.refreshActiveCompany?.(true);}
+      return;
+    }
+    state.companyNeedsRefresh=false;state.companyHost=host;
     const bindingEnabled=accessCapabilities.dialog_company_binding===true;
     const crmEnabled=Boolean(window.tenantDialogCrm)&&(bindingEnabled||['customers','deals','tasks'].some(right=>window.tenantOperator?.hasRight(right)));
-    if(!canOpenCaseDialog(state.ticket)||(!bindingEnabled&&!crmEnabled)||!window.tenantDialogueCompany){
+    if(!canOpenCaseDialog(state.ticket)){host.textContent=tabText('noDialog');return;}
+    if((!bindingEnabled&&!crmEnabled)||!window.tenantDialogueCompany){
       host.textContent=cardText('noCompany');return;
     }
     const route=caseRoute(state.ticket),current=()=>activeTicket(state)&&host.isConnected;
     const crmApi=(path,method,data)=>apiAt(endpoint.replace(/support-tickets$/,''),path,method,data);
     let crmMount=null;
-    window.tenantDialogueCompany.mount({host,route,member,embedded:true,bindingEnabled,crmEnabled,isCurrent:current,
+    window.tenantDialogueCompany.mount({host,route,member,embedded:true,bindingEnabled,crmEnabled,
+      multiCompany:accessCapabilities.dialog_company_set===true,isCurrent:current,
       onCrmOpen:crmHost=>{
         if(!crmEnabled||!current()||!crmHost?.isConnected)return;
         crmMount??=window.tenantDialogCrm.mount({host:crmHost,route,member,api:crmApi,
@@ -419,10 +426,6 @@
     if(activePanel)activePanel.scrollTop=detailData.tabScroll[name]??(name==='history'?activePanel.scrollHeight:0);
     caseTabs.set(identity(member)+':'+selected,name);
     if(persist&&new URLSearchParams(location.search).get('support_ticket_id')===selected){const url=new URL(location.href);url.searchParams.set('support_ticket_tab',name);if(clearReply)url.searchParams.delete('consultation_reply_id');history.replaceState(history.state,'',url.pathname+url.search+url.hash);}
-    if(name==='developer'){
-      if(detailData.refreshDeveloper)detailData.refreshDeveloper('visit');
-      else void loadDeveloperPanel(detailData);
-    }
   }
   function renderCaseClient(ticket){
     const host=$('supportCaseClient'),operator=window.tenantOperator;
@@ -486,9 +489,9 @@
     }catch(error){if(current())status.textContent=error.message||t('error');}
     finally{state.historyLoading=false;if(current())button.disabled=false;}
   }
-  async function apiAt(base,path='',method='GET',data){
+  async function apiAt(base,path='',method='GET',data,signal){
     const current=member,version=epoch;
-    const response=await fetch(base+path,{method,credentials:'same-origin',cache:'no-store',headers:data?{'Content-Type':'application/json'}:{},...(data?{body:JSON.stringify({...data,expected_tenant_id:current?.tenant_id,expected_user_id:current?.telegram_id})}:{})});
+    const response=await fetch(base+path,{method,signal,credentials:'same-origin',cache:'no-store',headers:data?{'Content-Type':'application/json'}:{},...(data?{body:JSON.stringify({...data,expected_tenant_id:current?.tenant_id,expected_user_id:current?.telegram_id})}:{})});
     const payload=await response.json();
     if(!document?.body||version!==epoch||identity(current)!==identity(member))throw new Error(t('companyChanged'));
     if(!response.ok||!payload.success){const error=new Error(payload.error||t('error'));error.status=response.status;throw error;}
@@ -674,6 +677,7 @@
     <dialog id="supportResolveWarning"><p>${chatCopy('openFirst')}</p><form method="dialog"><button class="primary">${t('close')}</button></form></dialog>`;
     installCaseTabs(ticket);appendMaterialMessages();
     updateOriginalDescription(ticket);
+    mountDeveloperPanel(state,result.developer_workspace);
     if(result.history_context?.boundary_status==='boundary_unknown')$('supportDialogueNotice').textContent=tabText('noAcceptedHistory');
     $('supportCustomerClose').onclick=()=>closeCaseDialog();
     $('supportClose').onclick=()=>closeTicketModal();
@@ -748,7 +752,6 @@
   function disposeDetail(){
     if(!detailData)return;
     clearTimeout(detailData.linkTimer);
-    clearInterval(detailData.developerTimer);
     detailData.disposeDeveloper?.();
     releaseCaseDialog();releaseCaseCompany();
   }
@@ -758,7 +761,7 @@ const developerPath=(state,suffix='/developer')=>ticketPath(state.ticket,suffix)
     '<option value="'+esc(value(item))+'">'+esc(label(item))+'</option>').join('');
   const developerPayload=target=>({channel_id:target.channel_id,conversation_id:target.conversation_id});
   const developerRecipient=target=>target?.recipient_key||target?.conversation_id||'';
-  function renderDeveloperHistory(host,deliveries,sessions,chat){
+  function renderDeveloperHistory(host,deliveries,sessions,chat,isCurrent){
     const opened=new Set([...host.querySelectorAll('details[open]')].map(section=>section.dataset.chatSession));
     const grouped=new Map(sessions.map(session=>[session.id,[]]));
     const routes=new Map(sessions.map(session=>[session.id,{...session,provider:'connect'}]));
@@ -769,21 +772,28 @@ const developerPath=(state,suffix='/developer')=>ticketPath(state.ticket,suffix)
     }
     const sessionMap=new Map(sessions.map(session=>[session.id,session]));
     const marker=(label,date)=>date?'<p class="support-chat-marker">'+esc(chatCopy(label))+' · '+esc(i18n.date(date))+'</p>':'';
-    const messages=[];
+    const messages=[],attachments=new Map();
     const render=(key,items)=>items.map(item=>{
       const route=routes.get(key);
       const mediaTypes={picture:'image',file:'document',image:'image',audio:'audio',video:'video',document:'document'};
       const message={
         id:item.message_id,body:item.body,direction:item.direction,author_name:item.author_name,
-        created_at:item.created_at,message_type:route?.lead_id&&mediaTypes[item.media_type]&&item.external_id?mediaTypes[item.media_type]:'text',
+        created_at:item.created_at,message_type:'text',
         external_id:item.external_id,source:'connect',media_filename:item.attachment_name
       };
       messages.push(message);
+      const attachmentType=mediaTypes[item.media_type];
+      let download='';
+      if(route?.lead_id&&item.external_id&&attachmentType){
+        attachments.set(String(item.message_id),{route,id:item.external_id});
+        download='<p class="support-chat-marker"><button class="outline" type="button" data-developer-attachment="'+esc(item.message_id)+'">'+
+          esc(item.attachment_name||mediaTitle(attachmentType))+'</button><span role="status"></span></p>';
+      }
       const markup=window.tenantOperator?.messageMarkup?.([message],route||null,{readOnly:true});
-      if(markup)return markup+(item.direction==='outgoing'&&item.state!=='sent'?
+      if(markup)return markup+download+(item.direction==='outgoing'&&item.state!=='sent'?
         '<p class="support-chat-marker">'+esc(cardText(item.state==='blocked'?'notSent':'waiting'))+'</p>':'');
       return '<article class="operator-message support-message" data-direction="'+esc(item.direction)+'" data-delivery-state="'+esc(item.state)+'">'
-        +'<small>'+esc(item.author_name||'')+' · '+esc(i18n.date(item.created_at))+'</small><p data-user-content>'+esc(item.body)+'</p></article>';
+        +'<small>'+esc(item.author_name||'')+' · '+esc(i18n.date(item.created_at))+'</small><p data-user-content>'+esc(item.body)+'</p></article>'+download;
     }).join('');
     const past=[...grouped].filter(([id])=>id!==chat?.id).map(([id,items])=>{
       const session=sessionMap.get(id),title=id==='legacy'?chatCopy('legacy'):chatCopy('previous');
@@ -793,12 +803,18 @@ const developerPath=(state,suffix='/developer')=>ticketPath(state.ticket,suffix)
     }).join('');
     const active=chat&&!chat.restricted?marker('started',chat.opened_at)+render(chat.id,grouped.get(chat.id)||[]):'';
     host.innerHTML='<div id="supportDeveloperPastHistory">'+past+'</div><div id="supportDeveloperCurrentHistory">'+active+'</div>';
-    window.tenantOperator?.bindHistoryMessages?.(host,messages,()=>host.isConnected&&!host.closest('[hidden]'));
-    document.dispatchEvent(new CustomEvent('tenant-chat-attachments-ready'));
+    const current=()=>isCurrent()&&host.isConnected&&!host.closest('[hidden]');
+    window.tenantOperator?.bindHistoryMessages?.(host,messages,current);
+    for(const button of host.querySelectorAll('[data-developer-attachment]'))button.onclick=()=>{
+      if(!current())return;
+      const {route,id}=attachments.get(button.dataset.developerAttachment);
+      const query=scopedParams();query.set('lead_id',route.lead_id);query.set('channel_id',route.channel_id);
+      query.set('conversation_id',route.conversation_id);query.set('message_id',id);
+      void window.tenantDownloadAttachment?.(button,'/api/platform/crm/chat/attachment?'+query,button.nextElementSibling);
+    };
   }
-  async function loadDeveloperPanel(state){
-    if(!activeTicket(state)||state.developerStarted)return;
-    state.developerStarted=true;
+  function mountDeveloperPanel(state,workspace){
+    if(!activeTicket(state))return;
     const host=$('supportPanel-developer');
     host.innerHTML=`
       <div class="support-history-actions">
@@ -831,7 +847,12 @@ const developerPath=(state,suffix='/developer')=>ticketPath(state.ticket,suffix)
     const canWrite=()=>canChange()&&state.ticket.status!=='resolved';
     const requestKey=chatId=>'tenant-support-developer:'+JSON.stringify([identity(member),state.ticket.id,chatId||'first']);
     let targets=[],chat=null,attempt=null,starting=false,showForm=false,media=null,mediaKey='',mediaBusy=false;
-    let busy=false,reading=false,loaded=false,lastRead=0,hasHistory=false,renderedHistory='',readRevision=0,before='',nextBefore='';
+    let busy=false,reading=false,loaded=workspace?.available===true,canStart=false,hasHistory=false;
+    let renderedHistory='',readRevision=0,before='',nextBefore='',targetRevision=0,targetLoading=false;
+    let sessions=[],deliveries=[],updatedWhileBrowsing=false;
+    let revision=workspace?.revision,companyRevision=workspace?.company_revision,directoryRevision=developerDirectory?.revision;
+    let watchTimer,watchRequest;
+    const draftKey=chatId=>requestKey(chatId)+':draft';
     function forgetAttempt(){
       if(attempt)try{sessionStorage.removeItem(requestKey(attempt.chat_id));}catch{}
       attempt=null;
@@ -841,7 +862,7 @@ const developerPath=(state,suffix='/developer')=>ticketPath(state.ticket,suffix)
         const saved=JSON.parse(sessionStorage.getItem(requestKey(chatId))||'null');
         if(saved?.request_id&&(saved.chat_id||null)===(chatId||null)){
           attempt=saved;input.value=saved.text;
-        }
+        }else input.value=developerDrafts.get(draftKey(chatId))||'';
       }catch{}
     }
     restoreAttempt(null);
@@ -852,27 +873,45 @@ const developerPath=(state,suffix='/developer')=>ticketPath(state.ticket,suffix)
       source.innerHTML=developerOptions(choices,chatCopy('source'),item=>item.channel_name||'WhatsApp',item=>item.channel_id);
       source.value=choices.some(item=>item.channel_id===preferred)?preferred:choices.length===1?choices[0].channel_id:'';
     }
-    function paintRoutes(previous){
-      const recipients=[...new Map(targets.map(item=>[developerRecipient(item),item])).values()];
-      select.innerHTML=developerOptions(recipients,cardText(targets.length?'choose':'noTargets'),
-        item=>item.customer_name||item.conversation_id,developerRecipient);
-      const previousRoute=targets.find(item=>item.channel_id===previous?.channel_id&&item.conversation_id===previous?.conversation_id);
-      select.value=developerRecipient(previousRoute)||previous?.recipient_key||'';
-      pickSources(previous?.channel_id);
+    function paintRecipients(){
+      const selectedKey=select.value;
+      const route=caseRoute(state.ticket),localKey=route.channel_id+':'+route.conversation_id;
+      const recipients=(developerDirectory?.recipients||[]).filter(item=>item.recipient_key!==localKey);
+      select.innerHTML=developerOptions(recipients,cardText(recipients.length?'choose':'noTargets'),
+        item=>item.customer_name,developerRecipient);
+      select.value=recipients.some(item=>item.recipient_key===selectedKey)?selectedKey:'';
+      if(!select.value){targets=[];targetRevision++;targetLoading=false;pickSources();}
+    }
+    async function resolveRecipient(){
+      const key=select.value,version=++targetRevision;
+      targets=[];pickSources();
+      targetLoading=!!key;
+      status.textContent=key?t('loading'):'';
+      repaint();
+      if(!key)return;
+      try{
+        const query=scopedParams();query.set('recipient_key',key);
+        const data=await api(developerPath(state)+'?'+query);
+        if(!current()||version!==targetRevision)return;
+        targets=(data.destinations||[]).filter(target=>developerRecipient(target)===key);
+        pickSources();
+        status.textContent=targets.length?'':cardText('noTargets');
+      }catch(error){if(version===targetRevision){if([401,403,404].includes(error.status))revoke();failed(error);}}
+      finally{if(version===targetRevision){targetLoading=false;repaint();}}
     }
     function useChat(active){
       if(chat?.id!==active?.id){
         if(attempt&&!attempt.chat_id&&attempt.request_id===active?.id)forgetAttempt();
         attempt=null;input.value='';showForm=false;
-        if(active)restoreAttempt(active.id);
+        restoreAttempt(active?.id||null);
       }
       chat=active;
     }
-    state.disposeDeveloper=()=>{media?.dispose();media=null;};
+    state.disposeDeveloper=()=>{clearTimeout(watchTimer);watchRequest?.abort();media?.dispose();media=null;};
     function repaint(){
       if(!current())return;
-      const canSend=canWrite()&&!!chat&&!chat.restricted&&chat.can_send!==false;
-      const first=canWrite()&&!chat&&showForm;
+      const canSend=canWrite()&&canStart&&!!chat&&!chat.restricted&&chat.can_send!==false;
+      const first=canWrite()&&canStart&&!chat&&showForm;
       const key=canSend&&chat.consultation_id&&chat.lead_id?chat.id:'';
       if(key!==mediaKey){
         mediaKey=key;media?.dispose();media=null;mediaBusy=false;
@@ -886,55 +925,114 @@ const developerPath=(state,suffix='/developer')=>ticketPath(state.ticket,suffix)
       }
       history.hidden=!hasHistory;
       hint.hidden=!canSend;
-      earlier.hidden=!nextBefore;latest.hidden=!before;
+      earlier.hidden=!nextBefore;latest.hidden=!before&&!updatedWhileBrowsing;
       earlier.disabled=latest.disabled=busy||reading;
-      add.hidden=!canWrite()||!!chat||!targets.length;
+      add.hidden=!canWrite()||!canStart||!!chat;
       add.disabled=!loaded||busy||starting||!!attempt;
       add.setAttribute('aria-expanded',String(first));
-      end.hidden=!chat||!canChange();
+      end.hidden=!chat||!canChange()||!canStart;
       end.disabled=busy||!loaded;
       composer.hidden=!first&&!canSend;
       routeForm.hidden=!!chat;
       send.disabled=busy||!loaded||mediaBusy||(!attempt&&(!input.value.trim()||(!chat&&(!selection()||starting))));
       send.textContent=attempt?cardText('check'):t('send');
       input.readOnly=busy||mediaBusy||!!attempt;
-      select.disabled=!loaded||busy||!!attempt||!targets.length;
-      source.disabled=select.disabled||!select.value;
+      select.disabled=!loaded||busy||!!attempt||select.options.length<=1;
+      source.disabled=select.disabled||targetLoading||!targets.length;
     }
     function failed(error){if(current())status.textContent=chatError(error);}
-    async function refresh(force=false,cursor=before){
+    function revoke(){
+      loaded=false;canStart=false;targets=[];targetRevision++;targetLoading=false;
+      developerDrafts.delete(draftKey(chat?.id));developerDrafts.delete(draftKey(null));
+      useChat(null);input.value='';attempt=null;history.replaceChildren();paintRecipients();
+      before='';nextBefore='';hasHistory=false;renderedHistory='';sessions=[];deliveries=[];
+      repaint();
+    }
+    function paintHistory(data,{cursor='',merge=false}={}){
+      useChat(data.active_chat||null);
+      starting=data.starting_chat===true;canStart=data.can_start===true;
+      if(merge&&before){updatedWhileBrowsing=true;repaint();return;}
+      const mergeRows=(previous,incoming,key)=>[...new Map([...previous,...incoming].map(item=>[item[key],item])).values()];
+      sessions=merge?mergeRows(sessions,data.sessions||[],'id'):(data.sessions||[]);
+      deliveries=merge?mergeRows(deliveries,data.deliveries||[],'message_id').sort((a,b)=>
+        String(a.created_at).localeCompare(String(b.created_at))||String(a.message_id).localeCompare(String(b.message_id))):(data.deliveries||[]);
+      before=cursor;if(!merge){nextBefore=data.next_before||'';updatedWhileBrowsing=false;}
+      hasHistory=!!(sessions.length||deliveries.length);
+      const signature=JSON.stringify([chat?.id,sessions,deliveries]);
+      if(renderedHistory!==signature){renderDeveloperHistory(history,deliveries,sessions,chat,current);renderedHistory=signature;}
+      loaded=true;repaint();
+    }
+    async function refresh(force=false,cursor=before,sessionId=''){
       if((reading&&!force)||!current())return;
-      const revision=++readRevision;
+      const version=++readRevision;
       reading=true;repaint();
       try{
-        const query=scopedParams();if(cursor)query.set('before',cursor);
+        const query=scopedParams();
+        if(cursor)query.set('before',cursor);
+        if(sessionId)query.set('chat_id',sessionId);
         const data=await api(developerPath(state)+'?'+query);
-        if(!current()||revision!==readRevision)return;
-        const previous=attempt||{...selection(),recipient_key:select.value};
-        useChat(data.active_chat||null);
-        starting=data.starting_chat===true;
-        targets=data.destinations||[];
-        paintRoutes(previous);
-        hasHistory=!!(data.sessions?.length||data.deliveries?.length);
-        const signature=JSON.stringify([chat?.id,data.sessions||[],data.deliveries||[]]);
-        if(renderedHistory!==signature){
-          renderDeveloperHistory(history,data.deliveries||[],data.sessions||[],chat);renderedHistory=signature;
-        }
-        before=cursor;nextBefore=data.next_before||'';loaded=true;lastRead=Date.now();
+        if(current()&&version===readRevision)paintHistory(data,{cursor,merge:!!sessionId});
       }catch(error){
-        if(current()&&revision===readRevision&&[401,403,404].includes(error.status)){
-          loaded=false;lastRead=0;targets=[];useChat(null);input.value='';history.replaceChildren();paintRoutes(null);
-          before='';nextBefore='';hasHistory=false;renderedHistory='';
-        }
+        if(current()&&version===readRevision&&[401,403,404].includes(error.status))revoke();
         throw error;
-      }finally{if(revision===readRevision){reading=false;repaint();}}
+      }finally{if(version===readRevision){reading=false;repaint();}}
     }
-    state.refreshDeveloper=(reason)=>{
-      if(reason==='profile'){
-        mediaKey='';media=null;mediaBusy=false;
+    async function watchUpdates(){
+      if(!current()||watchRequest)return;
+      if(document.hidden||busy){watchTimer=setTimeout(watchUpdates,3000);return;}
+      const request=new AbortController();watchRequest=request;
+      let delay=1000;
+      try{
+        const query=scopedParams();query.set('watch','1');query.set('revision',revision);
+        if(directoryRevision)query.set('directory_revision',directoryRevision);
+        if(companyRevision)query.set('company_revision',companyRevision);
+        if(chat?.id)query.set('chat_id',chat.id);
+        const data=await apiAt(endpoint,developerPath(state)+'?'+query,'GET',undefined,request.signal);
+        if(!current()||request.signal.aborted)return;
+        if(typeof data.can_start==='boolean'){canStart=data.can_start;repaint();}
+        if(data.revision!==revision&&!busy){
+          const sessionId=data.active_id||chat?.id;
+          if(data.revision==='restricted'){
+            targets=[];input.value='';attempt=null;
+            sessions=[];deliveries=[];before='';nextBefore='';
+            history.replaceChildren();renderedHistory='';hasHistory=false;
+            await refresh(true,'');
+          }else if(sessionId)await refresh(true,'',sessionId);
+          else if(starting)await refresh(true,'');
+          else{starting=data.starting_chat===true;repaint();}
+          revision=data.revision;
+        }
+        if(data.directory_revision!==directoryRevision){
+          const query=scopedParams();query.set('directory','1');
+          const currentDirectory=await apiAt(endpoint,developerPath(state)+'?'+query,'GET',undefined,request.signal);
+          if(!current()||request.signal.aborted)return;
+          developerDirectory=currentDirectory;directoryRevision=currentDirectory.revision;
+          targetRevision++;targets=[];targetLoading=false;select.value='';paintRecipients();repaint();
+        }
+        if(data.company_revision!==companyRevision){
+          if(desktopCase()||state.activeTab==='company'){
+            const refreshed=await window.tenantDialogueCompany?.refreshActiveCompany?.(true);
+            if(refreshed===false)return;
+          }else state.companyNeedsRefresh=true;
+          companyRevision=data.company_revision;
+        }
+      }catch(error){
+        if(current()&&!request.signal.aborted){
+          if([401,403,404].includes(error.status)){
+            revoke();releaseCaseCompany(state);
+            if(state.companyHost)state.companyHost.textContent=error.message||t('noAccess');
+            revision=null;
+          }else delay=10000;
+          failed(error);
+        }
+      }finally{
+        if(watchRequest===request){watchRequest=null;if(current()&&revision!=null)watchTimer=setTimeout(watchUpdates,delay);}
       }
-      repaint();
-      if(reason==='visit'&&(!loaded||!before&&Date.now()-lastRead>=listFreshFor))void refresh().catch(failed);
+    }
+    state.refreshDeveloper=()=>{
+      directoryRevision=developerDirectory?.revision||directoryRevision;
+      paintRecipients();repaint();
+      if(!watchRequest&&revision!=null){clearTimeout(watchTimer);watchTimer=setTimeout(watchUpdates,1000);}
     };
     async function perform(payload,delivery=false){
       if(busy||!current())return;
@@ -945,7 +1043,7 @@ const developerPath=(state,suffix='/developer')=>ticketPath(state.ticket,suffix)
         if(delivery){
           if(result.request_id!==payload.request_id)throw Error(t('error'));
           if(result.state==='sent'||result.state==='blocked'){
-            if(result.state==='sent')input.value='';
+            if(result.state==='sent'){developerDrafts.delete(draftKey(chat?.id));input.value='';}
             forgetAttempt();
           }
           status.textContent=result.state==='sent'?cardText('sent'):
@@ -960,8 +1058,12 @@ const developerPath=(state,suffix='/developer')=>ticketPath(state.ticket,suffix)
     }
     earlier.onclick=()=>void refresh(false,nextBefore).catch(failed);
     latest.onclick=()=>void refresh(false,'').catch(failed);
-    input.oninput=repaint;
-    select.onchange=()=>{pickSources();repaint();};source.onchange=repaint;
+    input.oninput=()=>{
+      const key=draftKey(chat?.id);
+      if(input.value)developerDrafts.set(key,input.value);else developerDrafts.delete(key);
+      repaint();
+    };
+    select.onchange=()=>void resolveRecipient();source.onchange=repaint;
     add.onclick=()=>{showForm=!showForm;repaint();if(showForm)select.focus();};
     end.onclick=()=>{if(chat&&!end.disabled)void perform({action:'end',chat_id:chat.id});};
     composer.onsubmit=event=>{
@@ -976,15 +1078,13 @@ const developerPath=(state,suffix='/developer')=>ticketPath(state.ticket,suffix)
       }
       void perform(attempt,true);
     };
-    state.developerTimer=setInterval(()=>{
-      if(current()&&state.activeTab==='developer'&&(chat||starting)&&!before&&!busy&&!document.hidden&&$('supportCustomerOverlay')?.hidden)
-        void refresh().catch(failed);
-    },5000);
-    try{
-      await refresh();
-      if(current())status.textContent=attempt||starting?cardText('waiting'):
-        state.ticket.status==='resolved'?cardText('closed'):targets.length||chat?'':cardText('noTargets');
-    }catch(error){failed(error);}
+    paintRecipients();
+    if(workspace?.available){paintHistory(workspace);status.textContent=attempt||starting?cardText('waiting'):'';
+      void watchUpdates();
+    }else{
+      status.textContent=cardText('readOnly');
+      repaint();
+    }
   }
 
 
@@ -1242,7 +1342,7 @@ const developerPath=(state,suffix='/developer')=>ticketPath(state.ticket,suffix)
     button.onclick=async()=>{if(button.disabled)return;button.disabled=true;try{const operator=await ensureManualCaseUI();if(version!==epoch||!button.isConnected)return;if(!operator.hasRight('support')||!operator.hasRight('dialogs'))throw Error(t('noAccess'));button.disabled=false;await operator.openManualCaseCreate({provider:'connect',lead_id:lead,...(event.detail.channel_id?{channel_id:event.detail.channel_id}:{}),...(event.detail.conversation_id?{conversation_id:event.detail.conversation_id}:{})},button,()=>version===epoch&&button.isConnected);}catch(error){if(version===epoch&&button.isConnected){button.disabled=false;notice(error.message);}}};
 
   });
-  function clearSupport(){epoch++;listRevision++;detailRevision++;listSnapshot=null;listFlight=null;listDirty=false;lastListMarkup='';directTicketKey='';selected=null;disposeDetail();detailData=null;drafts.clear();caseTabs.clear();rows=[];members=[];channels=[];nextOffset=null;nextBefore=null;
+  function clearSupport(){epoch++;listRevision++;detailRevision++;listSnapshot=null;listFlight=null;listDirty=false;lastListMarkup='';directTicketKey='';selected=null;disposeDetail();detailData=null;drafts.clear();developerDrafts.clear();developerDirectory=null;caseTabs.clear();rows=[];members=[];channels=[];nextOffset=null;nextBefore=null;
     if($('supportRows')){
       $('supportRows').replaceChildren();$('supportCount').textContent='';$('supportMore').hidden=true;
       activeAttentionCount=0;$('supportStatus').value='unresolved';$('supportSearch').value='';
@@ -1258,8 +1358,8 @@ const developerPath=(state,suffix='/developer')=>ticketPath(state.ticket,suffix)
     const next=supportScope(data),changed=next!==lastSupportScope;
     accessCapabilities=data?.capabilities||{};member=data?.member||null;
     if(changed||member?.active===false)clearSupport();
-    lastSupportScope=next;curtain(false);
-    if(!changed&&detailData)queueMicrotask(()=>detailData?.refreshDeveloper?.('profile'));
+    lastSupportScope=next;developerDirectory=data?.developer_directory||null;curtain(false);
+    if(!changed&&detailData)queueMicrotask(()=>detailData?.refreshDeveloper?.());
     if(allowed()){void load(false,{visit:!changed});if(visible()||changed)openDirectTicket();}
   }
   const syncSupportViewport=()=>{const host=$('supportDetail');if(!host)return;host.style.setProperty('--support-visual-top',(window.visualViewport?.offsetTop||0)+'px');host.style.setProperty('--support-visual-height',(window.visualViewport?.height||window.innerHeight)+'px');syncCasePanels();};window.addEventListener('resize',syncSupportViewport);window.visualViewport?.addEventListener('resize',syncSupportViewport);window.visualViewport?.addEventListener('scroll',syncSupportViewport);

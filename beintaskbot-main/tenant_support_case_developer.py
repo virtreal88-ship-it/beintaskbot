@@ -42,7 +42,7 @@ def delivery_target(cur,tenant,policy,channel,conversation):
     from tenant_operator_dialogs import projection
     from tenant_ai_agent_runtime_flags import enabled
     target=flow.route(cur,tenant,policy,channel,conversation)
-    sql,params=projection(cur,policy)
+    sql,params=projection(cur,policy,duplicate_metadata_only=True)
     cur.execute(sql+'''SELECT 1 FROM visible marked JOIN saas_dialog_developer_markers m
       ON m.tenant_id=%s::uuid AND m.channel_id::text=marked.channel_id
         AND m.conversation_id=marked.conversation_id AND m.enabled
@@ -77,12 +77,12 @@ def require_whatsapp(cur, tenant, channel):
         raise TenantLinearError('Источник WhatsApp недоступен.',409)
 
 
-def _eligible_targets(cur, tenant, policy, scope, send_policy):
+def _eligible_targets(cur, tenant, policy, scope, send_policy, recipient_key):
     from tenant_operator_dialogs import projection
     from tenant_ai_agent_runtime_flags import enabled
     from tenant_dialog_access import sql_filter
     if send_policy is None:return []
-    sql, params = projection(cur, policy)
+    sql, params = projection(cur, policy, duplicate_metadata_only=True)
     cur.execute(sql + '''
       SELECT v.channel_id,v.conversation_id,v.customer_name,v.channel_name,
          CASE WHEN v.conversation_id ~ %s THEN v.conversation_id
@@ -91,6 +91,8 @@ def _eligible_targets(cur, tenant, policy, scope, send_policy):
            AND i.provider='connect' AND i.status='connected') AS connected
       FROM visible v JOIN saas_connect_channels ch ON ch.tenant_id=%s::uuid AND ch.connect_channel_id::text=v.channel_id
       WHERE v.provider='connect' AND v.channel_active AND (v.channel_id,v.conversation_id)<>(%s,%s)
+        AND (CASE WHEN v.conversation_id ~ %s THEN v.conversation_id
+                  ELSE v.channel_id||':'||v.conversation_id END)=%s
         AND EXISTS(SELECT 1 FROM visible marked JOIN saas_dialog_developer_markers m ON m.tenant_id=ch.tenant_id
           AND m.channel_id::text=marked.channel_id AND m.conversation_id=marked.conversation_id AND m.enabled
           WHERE marked.provider='connect' AND marked.channel_active AND marked.conversation_id=v.conversation_id
@@ -99,7 +101,8 @@ def _eligible_targets(cur, tenant, policy, scope, send_policy):
       sql_filter(send_policy,'v.provider','v.channel_id','update')+
       ' ORDER BY v.customer_name,v.channel_id,v.conversation_id LIMIT 200',
       (tenant,tenant,*params,enabled('AI_AGENTS_ENABLED'),_SHARED_WHATSAPP_ADDRESS,tenant,
-       scope['channel_id'],scope['conversation_id'],_SHARED_WHATSAPP_ADDRESS))
+       scope['channel_id'],scope['conversation_id'],_SHARED_WHATSAPP_ADDRESS,
+       recipient_key,_SHARED_WHATSAPP_ADDRESS))
     result,available=[],{}
     for row in cur.fetchall():
         channel=row['channel_id']
@@ -176,100 +179,291 @@ def _public_chat(current, allowed):
     return {'id':current['id'],'restricted':True}
 
 
-def read(profile, ticket, before=None):
-    ticket = identifier(ticket)
-    boundary = (None, None)
-    if before:
+def _send_policy(cur, profile, tenant, ticket, scope):
+    from tenant_operator_access import access
+    from tenant_dialog_access import require_source
+    try:
+        require(cur,profile,ticket,'update')
+        _,_,policy=access(cur,profile,'dialogs','update')
+        require_source(cur,tenant,policy,'connect',scope['channel_id'],'update')
+        return policy
+    except TenantLinearError:
+        return None
+
+
+def _can_send_to(cur, tenant, policy, scope, send_policy, active):
+    from tenant_dialog_access import require_source
+    channel,conversation=active['channel_id'],active['conversation_id']
+    try:
+        require_source(cur,tenant,send_policy,'connect',channel,'update')
+        _target(cur,tenant,policy,scope,channel,conversation)
+        require_whatsapp(cur,tenant,channel)
+        return True
+    except TenantLinearError:
+        return False
+
+
+def recipient(channel, conversation):
+    return conversation if re.fullmatch(_SHARED_WHATSAPP_ADDRESS,conversation) else channel+':'+conversation
+
+
+def directory_revision(cur, tenant, policy):
+    from tenant_dialog_access import sql_filter
+    from tenant_dialog_lifecycle import visibility_sql
+    col='ch.connect_channel_id::text'
+    allowed=sql_filter(policy,"'connect'",col)
+    can_write=sql_filter(policy,"'connect'",col,'update')
+    visible=visibility_sql(cur,policy,"'connect'",col,'m.conversation_id')
+    cur.execute(f"""SELECT md5(concat(
+        (SELECT COALESCE(MAX(updated_at)::text,'0') FROM saas_dialog_developer_markers WHERE tenant_id=%s::uuid),
+        COALESCE(string_agg(concat_ws(':',ch.connect_channel_id,ch.active,ch.status,ch.name,({can_write})),
+                            ',' ORDER BY ch.connect_channel_id),''),
+        (SELECT COALESCE(MAX(i.updated_at)::text,'0') FROM saas_tenant_integrations i
+          WHERE i.tenant_id=%s::uuid AND i.provider='connect'),
+        (SELECT string_agg(m.channel_id::text||':'||m.conversation_id, ',' ORDER BY m.channel_id,m.conversation_id)
+          FROM saas_dialog_developer_markers m JOIN saas_connect_channels ch
+            ON ch.tenant_id=m.tenant_id AND ch.connect_channel_id=m.channel_id
+          WHERE m.tenant_id=%s::uuid AND m.enabled AND ch.active AND ({allowed}) AND ({visible}))
+      )) AS revision FROM saas_connect_channels ch WHERE ch.tenant_id=%s::uuid AND ({allowed})""",
+      (tenant,tenant,tenant,tenant))
+    return cur.fetchone()['revision']
+
+
+def directory_snapshot(cur, tenant, policy):
+    from tenant_operator_dialogs import projection
+    from tenant_ai_agent_runtime_flags import enabled
+    revision=directory_revision(cur,tenant,policy)
+    sql,params=projection(cur,policy,duplicate_metadata_only=True)
+    cur.execute(sql+"""SELECT v.channel_id,v.conversation_id,v.customer_name
+      FROM visible v JOIN saas_dialog_developer_markers m ON m.tenant_id=%s::uuid
+        AND m.channel_id::text=v.channel_id AND m.conversation_id=v.conversation_id AND m.enabled
+      WHERE v.provider='connect' AND v.channel_active
+      ORDER BY v.customer_name,v.channel_id,v.conversation_id LIMIT 200""",
+      (tenant,tenant,*params,enabled('AI_AGENTS_ENABLED'),tenant))
+    entries={}
+    for row in cur.fetchall():
+        key=recipient(row['channel_id'],row['conversation_id'])
+        entries.setdefault(key,{'recipient_key':key,'customer_name':row['customer_name'] or row['conversation_id']})
+    return {'revision':revision,'recipients':list(entries.values())}
+
+
+def workspace_directory(profile):
+    from tenant_operator_access import access
+    with flow._connect() as conn, conn.cursor() as cur:
         try:
-            stamp, message_id = before.split('|')
-            stamp = datetime.fromisoformat(stamp)
-            if stamp.tzinfo is None:raise ValueError()
-            boundary = stamp,identifier(message_id)
-        except (AttributeError,ValueError):
-            raise TenantLinearError('Страница переписки недоступна.',400) from None
+            access(cur,profile,'support','update')
+            tenant,_,policy=access(cur,profile,'dialogs','view')
+            access(cur,profile,'dialogs','update')
+        except TenantLinearError:
+            return None
+        cur.execute("SELECT to_regclass('saas_dialog_developer_markers') AS present")
+        if cur.fetchone()['present']:
+            return directory_snapshot(cur,tenant,policy)
+
+
+def select_recipient(profile, ticket, key):
+    if not isinstance(key,str) or not 1<=len(key)<=250:
+        raise TenantLinearError('Выберите разработчика.',400)
     with flow._connect() as conn, conn.cursor() as cur:
         flow.require_schema(conn)
-        tenant, actor, policy, scope = _scope(cur, profile, ticket)
-        from tenant_operator_access import access
-        from tenant_dialog_access import require_source
-        from tenant_dialog_lifecycle import require_access
-        send_policy = None
+        tenant,_,policy,scope=_scope(cur,profile,identifier(ticket))
+        send_policy=_send_policy(cur,profile,tenant,ticket,scope)
+        if send_policy is None:
+            raise TenantLinearError('Нет доступа к отправке разработчику.',403)
+        targets=_eligible_targets(cur,tenant,policy,scope,send_policy,key)
+        if not targets:
+            raise TenantLinearError('Получатель или источник WhatsApp больше недоступен.',409)
+        return {'destinations':targets}
+
+
+def _read_history(cur, profile, tenant, actor, policy, scope, ticket, boundary, page_size, chat_id=None):
+    send_policy=_send_policy(cur,profile,tenant,ticket,scope)
+    cur.execute("""SELECT h.id::text,h.channel_id::text,h.conversation_id,h.opened_at,h.closed_at,
+        c.lead_id,initial.consultation_id
+      FROM saas_support_developer_chats h
+      LEFT JOIN saas_connect_conversations c ON c.tenant_id=h.tenant_id AND c.connect_channel_id=h.channel_id
+        AND c.conversation_id=h.conversation_id
+      LEFT JOIN LATERAL (
+        SELECT d.consultation_id::text FROM saas_consultation_group_deliveries d
+        JOIN saas_internal_consultations i ON i.tenant_id=d.tenant_id AND i.id=d.consultation_id
+        WHERE d.tenant_id=h.tenant_id AND d.case_id=h.ticket_id AND d.channel_id=h.channel_id
+          AND d.conversation_id=h.conversation_id AND d.state='sent' AND d.media_metadata='{}'::jsonb
+          AND i.evidence->>'case_chat_id'=h.id::text
+        ORDER BY d.created_at,d.request_id LIMIT 1
+      ) initial ON TRUE
+      WHERE h.tenant_id=%s::uuid AND h.ticket_id=%s::uuid
+        AND (%s::uuid IS NULL OR h.id=%s::uuid)
+        AND (%s::timestamptz IS NULL OR h.closed_at IS NULL OR h.opened_at<=%s::timestamptz)
+      ORDER BY h.opened_at DESC,h.id DESC LIMIT %s""",(tenant,ticket,chat_id,chat_id,boundary[0],boundary[0],page_size + 1))
+    sessions=cur.fetchall()
+    starting=_starting_chat(cur,tenant,ticket)
+    cur.execute('''WITH history AS (
+      SELECT d.request_id::text AS message_id,d.body,d.state,d.created_at,d.channel_id::text,d.conversation_id,
+             m.display_name AS author_name,'outgoing' AS direction,h.id::text AS chat_id,h.opened_at AS chat_opened_at,
+             d.media_metadata->>'type' AS media_type,
+             CASE WHEN d.media_metadata<>'{}'::jsonb AND d.state='sent' AND d.connect_message_id<>''
+               THEN 'connect:'||d.connect_message_id END AS external_id,
+             d.media_metadata->>'name' AS attachment_name
+      FROM saas_consultation_group_deliveries d
+      JOIN saas_internal_consultations c ON c.tenant_id=d.tenant_id AND c.id=d.consultation_id AND c.case_id=d.case_id
+      LEFT JOIN saas_support_developer_chats h ON h.tenant_id=d.tenant_id AND h.ticket_id=d.case_id
+        AND h.id::text=c.evidence->>'case_chat_id' AND h.channel_id=d.channel_id AND h.conversation_id=d.conversation_id
+      LEFT JOIN saas_tenant_members m ON m.tenant_id=d.tenant_id AND m.telegram_id=d.created_by
+      WHERE d.tenant_id=%s::uuid AND d.case_id=%s::uuid AND c.evidence->>'case_manual_v1'='true'
+        AND (h.id IS NOT NULL OR NOT (c.evidence ? 'case_chat_id'))
+        AND (%s::uuid IS NULL OR h.id=%s::uuid)
+      UNION ALL
+      SELECT r.id::text,r.body,'received',r.happened_at,r.channel_id::text,r.conversation_id,r.author,'incoming',
+             h.id::text,h.opened_at,r.message_type,r.source_external_id,NULL
+      FROM saas_internal_consultations c
+      JOIN saas_dialog_consultation_replies r ON r.tenant_id=c.tenant_id AND r.consultation_id=c.id
+      JOIN saas_support_developer_chats h ON h.tenant_id=c.tenant_id AND h.ticket_id=c.case_id
+        AND h.id::text=c.evidence->>'case_chat_id' AND h.channel_id=r.channel_id AND h.conversation_id=r.conversation_id
+      WHERE c.tenant_id=%s::uuid AND c.case_id=%s::uuid AND r.source_kind='provider'
+        AND (h.closed_at IS NULL OR (r.happened_at<=h.closed_at AND r.created_at<=h.closed_at))
+        AND (%s::uuid IS NULL OR h.id=%s::uuid))
+      SELECT * FROM history WHERE (%s::timestamptz IS NULL OR (created_at,message_id)<(%s::timestamptz,%s))
+      ORDER BY created_at DESC,message_id DESC LIMIT %s''',
+      (tenant,ticket,chat_id,chat_id,tenant,ticket,chat_id,chat_id,boundary[0],*boundary,page_size + 1))
+    deliveries=cur.fetchall()
+    current=active_chat(cur,tenant,ticket)
+    authorised = {}
+    for row in [*deliveries,*sessions]:
+        key = (row['channel_id'], row['conversation_id'])
+        if key not in authorised:
+            authorised[key]=_can_view_target(cur,tenant,actor,policy,row)
+    sessions=[row for row in sessions if authorised[(row['channel_id'],row['conversation_id'])]]
+    active=next((row for row in sessions if current and row['id']==current['id']),None)
+    if active:
+        active['can_send']=bool(send_policy and _can_send_to(cur,tenant,policy,scope,send_policy,active))
+        active['lead_id']=str(active['lead_id'] or '')
+    visible=[row for row in reversed(deliveries[:page_size]) if authorised[(row['channel_id'],row['conversation_id'])]]
+    # A cursor comes from visible data; it cannot disclose another target's timestamp.
+    first=visible[0] if visible and len(deliveries)>page_size else None
+    before=f"{first['created_at'].isoformat()}|{first['message_id']}" if first else None
+    return {'can_start':send_policy is not None,'active_chat':active or _public_chat(current,False),'starting_chat':starting,
+            'sessions':[{k:row[k] for k in ('id','opened_at','closed_at','lead_id','channel_id','conversation_id')} for row in sessions],
+            'deliveries':visible,'next_before':before}
+
+
+def read(profile, ticket, before=None, *, chat_id=None):
+    ticket=identifier(ticket)
+    boundary=(None,None)
+    if before:
         try:
-            require(cur,profile,ticket,'update')
-            _,_,send_policy=access(cur,profile,'dialogs','update')
-            require_source(cur,tenant,send_policy,'connect',scope['channel_id'],'update')
-        except TenantLinearError:
-            send_policy=None
-        targets = _eligible_targets(cur, tenant, policy, scope, send_policy)
-        cur.execute("""SELECT h.id::text,h.channel_id::text,h.conversation_id,h.opened_at,h.closed_at,
-            c.lead_id,initial.consultation_id
-          FROM saas_support_developer_chats h
-          LEFT JOIN saas_connect_conversations c ON c.tenant_id=h.tenant_id AND c.connect_channel_id=h.channel_id
-            AND c.conversation_id=h.conversation_id
-          LEFT JOIN LATERAL (
-            SELECT d.consultation_id::text FROM saas_consultation_group_deliveries d
-            JOIN saas_internal_consultations i ON i.tenant_id=d.tenant_id AND i.id=d.consultation_id
-            WHERE d.tenant_id=h.tenant_id AND d.case_id=h.ticket_id AND d.channel_id=h.channel_id
-              AND d.conversation_id=h.conversation_id AND d.state='sent' AND d.media_metadata='{}'::jsonb
-              AND i.evidence->>'case_chat_id'=h.id::text
-            ORDER BY d.created_at,d.request_id LIMIT 1
-          ) initial ON TRUE
-          WHERE h.tenant_id=%s::uuid AND h.ticket_id=%s::uuid
-            AND (%s::timestamptz IS NULL OR h.closed_at IS NULL OR h.opened_at<=%s::timestamptz)
-          ORDER BY h.opened_at DESC,h.id DESC LIMIT 100""",(tenant,ticket,boundary[0],boundary[0]))
-        sessions=cur.fetchall()
-        starting=_starting_chat(cur,tenant,ticket)
-        cur.execute('''WITH history AS (
-          SELECT d.request_id::text AS message_id,d.body,d.state,d.created_at,d.channel_id::text,d.conversation_id,
-                 m.display_name AS author_name,'outgoing' AS direction,h.id::text AS chat_id,h.opened_at AS chat_opened_at,
-                 d.media_metadata->>'type' AS media_type,
-                 CASE WHEN d.media_metadata<>'{}'::jsonb AND d.state='sent' AND d.connect_message_id<>''
-                   THEN 'connect:'||d.connect_message_id END AS external_id,
-                 d.media_metadata->>'name' AS attachment_name
-          FROM saas_consultation_group_deliveries d
-          JOIN saas_internal_consultations c ON c.tenant_id=d.tenant_id AND c.id=d.consultation_id AND c.case_id=d.case_id
-          LEFT JOIN saas_support_developer_chats h ON h.tenant_id=d.tenant_id AND h.ticket_id=d.case_id
-            AND h.id::text=c.evidence->>'case_chat_id' AND h.channel_id=d.channel_id AND h.conversation_id=d.conversation_id
-          LEFT JOIN saas_tenant_members m ON m.tenant_id=d.tenant_id AND m.telegram_id=d.created_by
-          WHERE d.tenant_id=%s::uuid AND d.case_id=%s::uuid AND c.evidence->>'case_manual_v1'='true'
-            AND (h.id IS NOT NULL OR NOT (c.evidence ? 'case_chat_id'))
-          UNION ALL
-          SELECT r.id::text,r.body,'received',r.happened_at,r.channel_id::text,r.conversation_id,r.author,'incoming',
-                 h.id::text,h.opened_at,r.message_type,r.source_external_id,NULL
-          FROM saas_internal_consultations c
-          JOIN saas_dialog_consultation_replies r ON r.tenant_id=c.tenant_id AND r.consultation_id=c.id
-          JOIN saas_support_developer_chats h ON h.tenant_id=c.tenant_id AND h.ticket_id=c.case_id
-            AND h.id::text=c.evidence->>'case_chat_id' AND h.channel_id=r.channel_id AND h.conversation_id=r.conversation_id
-          WHERE c.tenant_id=%s::uuid AND c.case_id=%s::uuid AND r.source_kind='provider'
-            AND (h.closed_at IS NULL OR (r.happened_at<=h.closed_at AND r.created_at<=h.closed_at)))
-          SELECT * FROM history WHERE (%s::timestamptz IS NULL OR (created_at,message_id)<(%s::timestamptz,%s))
-          ORDER BY created_at DESC,message_id DESC LIMIT 101''',(tenant,ticket,tenant,ticket,boundary[0],*boundary))
-        deliveries=cur.fetchall()
-        current=active_chat(cur,tenant,ticket)
-        authorised = {}
-        for row in [*deliveries,*sessions]:
-            key = (row['channel_id'], row['conversation_id'])
-            if key not in authorised:
-                try:
-                    require_source(cur,tenant,policy,'connect',key[0],'view')
-                    require_access(cur,tenant,actor,'connect',*key,'view',allow_closed_archive=True,
-                                   owner=policy.profile.get('role')=='owner')
-                    authorised[key] = True
-                except TenantLinearError:
-                    authorised[key] = False
-        sessions=[row for row in sessions if authorised[(row['channel_id'],row['conversation_id'])]]
-        active=next((row for row in sessions if current and row['id']==current['id']),None)
-        if active:
-            active['can_send']=any((target['channel_id'],target['conversation_id'])==
-              (active['channel_id'],active['conversation_id']) for target in targets)
-            active['lead_id']=str(active['lead_id'] or '')
-        visible=[row for row in reversed(deliveries[:100]) if authorised[(row['channel_id'],row['conversation_id'])]]
-        # A cursor comes from visible data; it cannot disclose another target's timestamp.
-        first=visible[0] if visible and len(deliveries)>100 else None
-        before=f"{first['created_at'].isoformat()}|{first['message_id']}" if first else None
-        return {'destinations':targets,'active_chat':active or _public_chat(current,False),'starting_chat':starting,
-                'sessions':[{k:row[k] for k in ('id','opened_at','closed_at','lead_id','channel_id','conversation_id')} for row in sessions],
-                'deliveries':visible,'next_before':before}
+            stamp,message_id=before.split('|')
+            stamp=datetime.fromisoformat(stamp)
+            if stamp.tzinfo is None:
+                raise ValueError()
+            boundary=stamp,identifier(message_id)
+        except (AttributeError,ValueError):
+            raise TenantLinearError('Страница переписки недоступна.',400) from None
+    if chat_id:
+        chat_id=identifier(chat_id)
+    with flow._connect() as conn, conn.cursor() as cur:
+        flow.require_schema(conn)
+        tenant,actor,policy,scope=_scope(cur,profile,ticket)
+        return _read_history(cur,profile,tenant,actor,policy,scope,ticket,boundary,30,chat_id)
+
+
+def _workspace_ready(cur):
+    cur.execute("""SELECT to_regclass('saas_consultation_group_deliveries') IS NOT NULL
+        AND to_regclass('saas_dialog_developer_markers') IS NOT NULL AS ready""")
+    return cur.fetchone()['ready']
+
+
+def _session_revision(cur,tenant,actor,policy,ticket,chat_id=None):
+    current=active_chat(cur,tenant,ticket)
+    active_id=current['id'] if current else None
+    tracked=active_id or chat_id
+    starting=_starting_chat(cur,tenant,ticket)
+    if not tracked:
+        return ('pending' if starting else '0'),active_id,starting
+    if not current:
+        cur.execute("""SELECT channel_id::text,conversation_id FROM saas_support_developer_chats
+          WHERE tenant_id=%s::uuid AND ticket_id=%s::uuid AND id=%s::uuid""",(tenant,ticket,tracked))
+        current=cur.fetchone()
+    if not current or not _can_view_target(cur,tenant,actor,policy,current):
+        # Still notify the client to clear any previously visible history.
+        return 'restricted',None,starting
+    cur.execute("""WITH session AS MATERIALIZED (
+      SELECT id,tenant_id,case_id FROM saas_internal_consultations
+      WHERE tenant_id=%s::uuid AND case_id=%s::uuid AND evidence->>'case_chat_id'=%s
+    )
+    SELECT md5(concat_ws('|',
+      (SELECT concat_ws(':',max(d.updated_at),count(*)) FROM session c
+        JOIN saas_consultation_group_deliveries d ON d.tenant_id=c.tenant_id AND d.consultation_id=c.id AND d.case_id=c.case_id),
+      (SELECT concat_ws(':',max(r.created_at),count(*)) FROM session c
+        JOIN saas_dialog_consultation_replies r ON r.tenant_id=c.tenant_id AND r.consultation_id=c.id
+          AND r.source_kind='provider')
+    )) AS revision""",(tenant,ticket,tracked))
+    tag=cur.fetchone()['revision']
+    return f'{active_id or "-"}:{int(starting)}:{tag}',active_id,starting
+
+
+def _can_view_target(cur,tenant,actor,policy,row):
+    from tenant_dialog_access import require_source
+    from tenant_dialog_lifecycle import require_access
+    channel,conversation=row['channel_id'],row['conversation_id']
+    try:
+        require_source(cur,tenant,policy,'connect',channel,'view')
+        require_access(cur,tenant,actor,'connect',channel,conversation,'view',allow_closed_archive=True,
+                       owner=policy.profile.get('role')=='owner')
+        return True
+    except TenantLinearError:
+        return False
+
+
+def card_workspace(cur, profile, ticket):
+    if not _workspace_ready(cur):
+        return None
+    try:
+        tenant,actor,policy,scope=_scope(cur,profile,ticket)
+    except TenantLinearError:
+        return {'available':False}
+    from tenant_dialog_company_set import revision_for_viewer
+    revision,active_id,starting=_session_revision(cur,tenant,actor,policy,ticket)
+    if not (active_id or starting):
+        cur.execute("""SELECT EXISTS(SELECT 1 FROM saas_support_developer_chats
+            WHERE tenant_id=%s::uuid AND ticket_id=%s::uuid)
+          OR EXISTS(SELECT 1 FROM saas_internal_consultations
+            WHERE tenant_id=%s::uuid AND case_id=%s::uuid AND evidence->>'case_manual_v1'='true') AS has_history""",
+            (tenant,ticket,tenant,ticket))
+        has_history=cur.fetchone()['has_history']
+    else:
+        has_history=True
+    result={'available':True,'revision':revision,
+        'directory_revision':directory_revision(cur,tenant,policy),
+        'company_revision':revision_for_viewer(cur,tenant,policy)}
+    if has_history:
+        result.update(_read_history(cur,profile,tenant,actor,policy,scope,ticket,(None,None),30))
+    else:
+        result['can_start']=_send_policy(cur,profile,tenant,ticket,scope) is not None
+    return result
+
+
+def watch(profile, ticket, chat_id=None):
+    if chat_id:
+        chat_id=identifier(chat_id)
+    ticket=identifier(ticket)
+    from tenant_dialog_company_set import revision_for_viewer
+    with flow._connect() as conn, conn.cursor() as cur:
+        cur.execute("SET LOCAL statement_timeout = '3000ms'")
+        cur.execute("SET LOCAL lock_timeout = '500ms'")
+        tenant,actor,policy,scope=_scope(cur,profile,ticket)
+        revision,active_id,starting=_session_revision(cur,tenant,actor,policy,ticket,chat_id)
+        return {'revision':revision,'active_id':active_id,'starting_chat':starting,
+                'can_start':_send_policy(cur,profile,tenant,ticket,scope) is not None,
+                'directory_revision':directory_revision(cur,tenant,policy),
+                'company_revision':revision_for_viewer(cur,tenant,policy)}
+
+
+def read_directory(profile, ticket):
+    with flow._connect() as conn, conn.cursor() as cur:
+        tenant,_,policy,_=_scope(cur,profile,identifier(ticket))
+        if not policy.allows_action('support','update') or not policy.allows_action('dialogs','update'):
+            return {'revision':directory_revision(cur,tenant,policy),'recipients':[]}
+        return directory_snapshot(cur,tenant,policy)
 
 
 def send(profile, ticket, payload):

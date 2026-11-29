@@ -28,11 +28,18 @@ function installCardFixture(){
   fixture.sessions=restored?.sessions||{[caseA]:[],[caseB]:[]};fixture.developerReads=[];fixture.files=[];fixture.linkPosts=[];fixture.readOnly=false;
   fixture.formatPosts=[];
   profile.capabilities.dialog_company_binding=true;
+  profile.capabilities.dialog_company_set=true;
   profile.capabilities.support_case_ai=true;
   const source='/api/platform/ai/support-tickets/';
   const developer={customer_name:'Synthetic developer',channel_name:'Testing',channel_id:channel,conversation_id:'120363411822115409@g.us'};
   const otherSource={...developer,channel_id:'10000000-0000-4000-8000-000000000299',channel_name:'Testing two'};
   fixture.otherSource=otherSource.channel_id;
+  fixture.activeCompany='internal-company';fixture.companyVersion='company';
+  fixture.companyWrites=[];
+  profile.developer_directory={revision:'directory',recipients:[{recipient_key:developer.conversation_id,customer_name:developer.customer_name}]};
+  const developerState=id=>({available:true,revision:JSON.stringify([fixture.chats[id]?.id,fixture.deliveries[id].length]),
+    directory_revision:'directory',company_revision:fixture.companyVersion,can_start:!fixture.readOnly,
+    active_chat:fixture.chats[id]||null,sessions:fixture.sessions[id],deliveries:fixture.deliveries[id]});
   for(const ticket of fixture.tickets){
     Object.assign(ticket,{creator_name:'Original author',original_description:'Original description',priority:'normal',
       assigned_developer_channel_id:channel,assigned_developer_conversation_id:developer.conversation_id});
@@ -81,7 +88,16 @@ function installCardFixture(){
       const general=url.pathname==='/api/platform/operator/dialog-company';
       const profile=body.action==='company_profile',section=body.action==='company_tasks';
       const extra=profile?{company_profile:{state:'available',actions:[],registration_phone:'+994000000000',balance:25}}:section?{company_section:{state:'available',rows:[]}}:{};
-      return new Response(JSON.stringify(general?{success:true,...extra,binding:fixture.noCompany?null:{company_id:'internal-company',company_name:'Bound company',can_manage:false}}:{success:true,public_link:{state:'rejected'}}),{headers:{'Content-Type':'application/json'}});
+      if(fixture.companyDenied)return reply('Нет доступа к связанному диалогу.',403);
+      if(body.action==='select_company'){
+        if(fixture.readOnly)return reply('Нет прав на изменение.',403);
+        fixture.activeCompany=body.company_id;fixture.companyVersion+='!';fixture.companyWrites.push(body);
+      }
+      const companies=fixture.noCompany?[]:[{id:'internal-company',name:'Bound company',revision:'r1'},
+        ...(fixture.multipleCompanies?[{id:'second-company',name:'Second company',revision:'r2'}]:[])];
+      return new Response(JSON.stringify(general?{success:true,...extra,company_set:{companies,
+        active_company_id:fixture.noCompany?null:fixture.activeCompany,can_manage:!fixture.readOnly,can_search_operator:!fixture.readOnly}}:
+        {success:true,public_link:{state:'rejected'}}),{headers:{'Content-Type':'application/json'}});
     }
     if(url.pathname.endsWith('/dialogs/history')){
       fixture.fullHistory=Object.fromEntries(url.searchParams);
@@ -128,9 +144,14 @@ function installCardFixture(){
             chat_id:chat.id,chat_opened_at:chat.opened_at,author_name:'Synthetic owner',created_at:new Date().toISOString()});
           return reply({state:'sent',request_id:body.request_id});
         }
+        if(url.searchParams.get('watch')==='1'){
+          const state=developerState(id);
+          return reply({revision:state.revision,directory_revision:state.directory_revision,
+            company_revision:state.company_revision,active_id:state.active_chat?.id});
+        }
         fixture.developerReads.push(id);
-        return reply({destinations:fixture.readOnly?[]:id===caseA?[developer,otherSource]:[developer],
-          active_chat:fixture.chats[id]||null,sessions:fixture.sessions[id],deliveries:fixture.deliveries[id]});
+        if(url.searchParams.has('recipient_key'))return reply({destinations:fixture.readOnly?[]:id===caseA?[developer,otherSource]:[developer]});
+        return reply(developerState(id));
       }
       if(method==='PATCH'){
         const {expected_tenant_id,expected_user_id,...fields}=JSON.parse(options.body);
@@ -144,7 +165,7 @@ function installCardFixture(){
       const messages=before?[{...message('document','document',''),media_filename:'sample.pdf',happened_at:'2026-11-02T10:00:00Z'},message('earlier','text','Earlier within-case message')]:[
         message('within','text','Within-case message'),message('photo','image','Photo'),message('voice','audio',''),message('video','video',''),
       ];
-      return reply({ticket,messages,next_before:before?null:'before',capabilities:
+      return reply({ticket,messages,developer_workspace:developerState(id),next_before:before?null:'before',capabilities:
         {delete:profile.member.role==='owner',update:!fixture.readOnly}});
     }
     if(url.pathname==='/api/platform/ai/support-tickets')return reply({tickets:fixture.tickets,
@@ -296,13 +317,26 @@ function installCardFixture(){
    await company.getByText('+994000000000',{exact:true}).waitFor({timeout:4000});
    const binding=company.getByRole('searchbox');
    assert(await binding.isVisible());
-   assert.equal(await binding.inputValue(),'Bound company');
+   assert.equal(await company.locator('[aria-pressed=true].operator-company-set-name').textContent(),'Bound company');
    await company.getByText(/25.*AZN/).waitFor();
    assert.equal(await page.evaluate(()=>notificationCaseFixture.companyReads.some(row=>row.path==='/api/platform/operator/dialog-company'&&row.query.channel_id===notificationCaseFixture.channel)),true);
    assert.equal(await page.evaluate(()=>notificationCaseFixture.companyReads.some(row=>['company_tasks','company_modules','company_history'].includes(row.body.action))),false);
    const tasks=page.locator('#operatorCompanyTab-tasks');await tasks.click();
    await page.waitForFunction(()=>notificationCaseFixture.companyReads.some(row=>row.body.action==='company_tasks'&&row.body.expected_company_id==='internal-company'));
    await page.locator('#operatorCompanyTab-main').click();
+   await page.evaluate(()=>{const f=notificationCaseFixture;f.multipleCompanies=true;f.companyVersion+='!';});
+   const activeCompany=company.locator('[aria-pressed=true].operator-company-set-name');
+   const secondCompany=company.getByRole('button',{name:'Second company',exact:true});
+   await secondCompany.click();
+   await page.waitForFunction(()=>notificationCaseFixture.companyWrites.length===1);
+   assert.equal(await activeCompany.textContent(),'Second company');
+   assert.equal(await page.evaluate(()=>notificationCaseFixture.companyWrites[0].company_set),true);
+   await tasks.click();
+   await page.waitForFunction(()=>notificationCaseFixture.companyReads.some(row=>row.body.action==='company_tasks'&&row.body.expected_company_id==='second-company'));
+   await page.locator('#operatorCompanyTab-main').click();
+   await page.evaluate(()=>{const f=notificationCaseFixture;f.activeCompany='internal-company';f.companyVersion+='!';});
+   await activeCompany.filter({hasText:/^Bound company$/}).waitFor();
+   assert.equal(await page.evaluate(()=>notificationCaseFixture.companyWrites.length),1);
    assert.equal(await page.evaluate(()=>notificationCaseFixture.crmReads.length),0);
    await page.locator('#operatorCompanyTab-crm').click();
    await page.locator('#operatorCompanyView-crm').getByText('Permitted CRM contact').waitFor();
@@ -385,14 +419,19 @@ function installCardFixture(){
    await page.waitForFunction(()=>!document.querySelector('#supportSave').disabled);
    assert.equal(await page.locator('#supportOriginalDescription').textContent(),'Original description');
    assert.equal(await page.locator('#supportCreatedAt').textContent(),created);
+   const initialDeveloperReads=await page.evaluate(()=>notificationCaseFixture.developerReads.length);
    await page.locator('#supportTab-developer').click();
+   assert.equal(await page.evaluate(()=>notificationCaseFixture.developerReads.length),initialDeveloperReads);
    const input=page.locator('#supportDeveloperText.support-case-text'),add=page.locator('#supportDeveloperNew'),
      target=page.locator('#supportDeveloperTarget'),source=page.locator('#supportDeveloperSource'),
      send=page.locator('#supportDeveloperSend'),end=page.locator('#supportDeveloperEnd');
    await add.waitFor();
    assert.equal(await input.isVisible(),false);
    await add.click();
+   assert.equal(await page.evaluate(()=>notificationCaseFixture.developerReads.length),initialDeveloperReads);
    await target.selectOption('120363411822115409@g.us');
+   await page.waitForFunction(()=>document.querySelector('#supportDeveloperSource').options.length===3);
+   assert.equal(await page.evaluate(()=>notificationCaseFixture.developerReads.length),initialDeveloperReads+1);
    assert.equal(await source.inputValue(),'');
    assert.equal(await source.locator('option').count(),3);
    await source.selectOption({label:'Testing two'});
@@ -448,7 +487,7 @@ function installCardFixture(){
      await companyTrigger.click();
    }
    await linkedCompany.getByText('+994000000000',{exact:true}).waitFor();
-   assert.equal(await linkedCompany.getByRole('searchbox').inputValue(),'Bound company');
+   assert.equal(await linkedCompany.locator('[aria-pressed=true].operator-company-set-name').textContent(),'Bound company');
    assert.equal(await page.locator('#supportDetail [data-operator-dialog-company]').count(),1);
    assert.equal(await page.evaluate(from=>{
      const f=notificationCaseFixture;
@@ -526,6 +565,7 @@ function installCardFixture(){
    await page.locator('#supportTab-developer').click();
    await add.click();
    await target.selectOption('120363411822115409@g.us');
+   await page.waitForFunction(()=>document.querySelector('#supportDeveloperSource').selectedOptions[0]?.textContent==='Testing');
    assert.equal(await source.locator('option:checked').textContent(),'Testing');
    await input.fill('Only for case B');
    await send.click();
@@ -536,7 +576,7 @@ function installCardFixture(){
    await page.evaluate(()=>{notificationCaseFixture.tickets.find(ticket=>ticket.id===notificationCaseFixture.caseB).link=null;});
    await page.locator('#supportClose').click();
    await page.locator('#supportDetail').waitFor({state:'hidden'});
-   await page.evaluate(()=>{notificationCaseFixture.readOnly=true;notificationCaseFixture.noCompany=true;});
+   await page.evaluate(()=>{notificationCaseFixture.readOnly=true;});
    await rows.nth(1).click();
    await page.locator('#supportTicketTitle').waitFor();
    assert.equal(await page.locator('#supportFormatDescription').count(),0);
@@ -544,7 +584,17 @@ function installCardFixture(){
    await page.locator('#supportPublicLink').getByText('Активной ссылки нет.').waitFor();
    assert.equal(await page.locator('#supportLinkCopy').isDisabled(),true);
    if(width<900)await page.locator('#supportTab-company').click();
-   await page.locator('#supportCompanyHost [data-company-value]').getByText('Недоступна',{exact:true}).waitFor();
+   await company.getByRole('button',{name:'Bound company',exact:true}).waitFor();
+   assert.equal(await company.getByRole('button',{name:'Bound company',exact:true}).isDisabled(),true);
+   assert.equal(await company.getByRole('button',{name:'Second company',exact:true}).isDisabled(),true);
+   assert.equal(await activeCompany.textContent(),'Bound company');
+   assert.equal(await company.getByRole('button',{name:/Отвязать/}).count(),0);
+   await page.evaluate(()=>{const f=notificationCaseFixture;f.companyDenied=true;f.companyVersion+='!';});
+   await company.getByText('Нет доступа к связанному диалогу.',{exact:false}).waitFor();
+   assert.equal(await company.locator('[data-company-value]').isVisible(),false);
+   assert.equal(await activeCompany.count(),0);
+   await page.evaluate(()=>{const f=notificationCaseFixture;f.companyDenied=false;f.noCompany=true;f.companyVersion+='!';});
+   await company.locator('[data-company-value]').getByText('Компании ещё не привязаны.',{exact:true}).waitFor();
    await page.locator('#operatorCompanyTab-crm').click();
    await page.locator('#operatorCompanyView-crm').getByText('Не удалось загрузить связанные записи.').waitFor();
    assert.equal(await page.locator('#operatorCompanyView-crm').getByText('Permitted CRM contact').count(),0);
@@ -563,7 +613,7 @@ function installCardFixture(){
    assert.equal(await page.evaluate(()=>notificationCaseFixture.groupRosterReads.length),1);
    await page.keyboard.press('Escape');
    if(width<900)await companyTrigger.click();
-   await linkedCompany.getByText('Недоступна',{exact:true}).waitFor({state:'attached'});
+   await linkedCompany.getByText('Компании ещё не привязаны.',{exact:true}).waitFor({state:'attached'});
    assert.equal(await linkedCompany.getByText('Bound company',{exact:true}).count(),0);
    await linkedCompany.locator('#operatorCompanyTab-crm').click();
    await linkedCompany.getByText('Не удалось загрузить связанные записи.').waitFor();
