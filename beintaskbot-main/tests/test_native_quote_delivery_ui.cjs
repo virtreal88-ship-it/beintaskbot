@@ -19,10 +19,11 @@ const settle=async()=>{for(let i=0;i<12;i++)await new Promise(r=>setImmediate(r)
  for(let i=0;i<4;i++){button.click();await settle();assert.equal(accepted,0);assert.equal(input.value,'reply');assert.ok(w.sessionStorage.getItem('tenant-chat-send:tenant:33:41'));}
  assert.equal(commands.length,1,'status checks do not POST');assert.deepEqual(new Set(reads),new Set([commands[0].request_id]),'status checks preserve the original UUID');
  assert.match(alerts[0],/Принято в очередь/);assert.equal(alerts[1],'source scope changed');assert.match(alerts[2],/Повторная отправка отключена/);assert.equal(discarded,0);
- button.click();await settle();assert.equal(accepted,1);assert.equal(input.value,'');assert.equal(w.sessionStorage.getItem('tenant-chat-send:tenant:33:41'),null);assert.match(d.getElementById('tenantChatSendStatus').textContent,/Провайдер принял/);assert.notEqual(d.getElementById('tenantChatSendStatus').textContent,'Доставка подтверждена.');
+ const composerStatus=()=>d.getElementById('tenantChatSendStatus')?.textContent||'';
+ button.click();await settle();assert.equal(accepted,1);assert.equal(input.value,'');assert.equal(w.sessionStorage.getItem('tenant-chat-send:tenant:33:41'),null);assert.equal(composerStatus(),'','provider acceptance does not show a composer notice');
  input.value='retry explicitly';button.click();await settle();assert.equal(discarded,1);assert.equal(accepted,1);assert.equal(commands.length,2,'known failure does not auto-send a new request');assert.equal(w.sessionStorage.getItem('tenant-chat-send:tenant:33:41'),null);
- button.click();await settle();assert.equal(accepted,2);assert.equal(d.getElementById('tenantChatSendStatus').textContent,'Доставка подтверждена.');assert.notEqual(commands[1].request_id,commands[2].request_id,'new request requires a separate employee click after definite no-send');
- const alertCount=alerts.length;const ordinary={...config,getQuote:()=>null,api:async()=>({state:'accepted'})};w.tenantChatSend.bind(ordinary);input.value='ordinary';button.click();await settle();assert.equal(accepted,3,'ordinary acceptance behavior is preserved');assert.equal(alerts.length,alertCount,'success must not block the audio thread with an alert');assert.equal(d.getElementById('tenantChatSendStatus').textContent,'','ordinary acceptance clears the previous notice without adding a banner');
+ button.click();await settle();assert.equal(accepted,2);assert.equal(composerStatus(),'','delivery confirmation does not show a composer notice');assert.notEqual(commands[1].request_id,commands[2].request_id,'new request requires a separate employee click after definite no-send');
+ const alertCount=alerts.length;const ordinary={...config,getQuote:()=>null,api:async()=>({state:'accepted'})};w.tenantChatSend.bind(ordinary);input.value='ordinary';button.click();await settle();assert.equal(accepted,3,'ordinary acceptance behavior is preserved');assert.equal(alerts.length,alertCount,'success must not block the audio thread with an alert');assert.equal(composerStatus(),'','ordinary acceptance does not show a composer notice');
  const key='tenant-chat-send:tenant:33:41';
  for(const state of ['accepted','blocked','unknown','unavailable']){
   const requestId='00000000-0000-4000-8000-000000009999';
@@ -44,6 +45,42 @@ const settle=async()=>{for(let i=0;i<12;i++)await new Promise(r=>setImmediate(r)
   assert.deepEqual(calls,state==='unavailable'?['GET','POST']:['GET']);
   assert.equal(input.value,'A new draft');
   assert.equal(w.sessionStorage.getItem(key)===null,['accepted','blocked','unavailable'].includes(state));
+ }
+ w.sessionStorage.removeItem(key);
+ const timeline=d.createElement('section');d.body.prepend(timeline);
+ for(const [language,label] of [['ru','Ошибка доставки'],['az','Çatdırılma xətası'],['en','Delivery failed']]){
+  w.tenantI18n.language=language;
+  button.textContent='';
+  const requestMethods=[],notices=alerts.length;
+  const failed={
+   ...config,timeline,
+   api:async(url,options)=>{
+    requestMethods.push(options.method);
+    if(url.includes('/send-status?'))return {state:'unknown'};
+    if(options.method==='GET')return {state:'unknown',quote_protocol:true,provider_accepted:false,delivery_state:'unknown'};
+    return {state:'accepted',quote_protocol:true,provider_accepted:false,delivery_state:'failed',message_id:'failed-message',provider_message_id:'provider-message'};
+   },
+  };
+  w.tenantChatSend.bind(failed);
+  input.value='Failed quoted reply';button.click();await settle();
+  const assertInlineError=()=>{
+   assert.equal(timeline.querySelectorAll('article').length,1);
+   assert.equal(timeline.querySelector('article p').textContent,'Failed quoted reply');
+   assert.equal(timeline.querySelector('article footer[role=status][data-delivery-state=failed]').textContent,label);
+   assert.equal(alerts.length,notices,'confirmed delivery failure does not open an alert');
+   assert.equal(composerStatus(),'');
+  };
+  assertInlineError();
+  timeline.replaceChildren();w.tenantChatSend.bind(failed);
+  assertInlineError();
+  button.click();await settle();
+  assertInlineError();
+  assert.deepEqual(requestMethods,['POST','GET','GET'],'checking the failed delivery never resends');
+  w.tenantChatSend.reconcilePreview(timeline,[{direction:'outgoing',external_id:'connect:different'}]);
+  assertInlineError();
+  w.tenantChatSend.reconcilePreview(timeline,[{direction:'outgoing',external_id:'connect:failed-message'}]);
+  assert.equal(timeline.children.length,0,'the persisted message replaces the preview');
+  w.sessionStorage.removeItem(key);
  }
  dom.window.close();console.log('PASS: quoted queued/unknown/failed/sent/delivered states, same-UUID read checks and no automatic retry');
 })().catch(error=>{console.error(error);process.exitCode=1;});
