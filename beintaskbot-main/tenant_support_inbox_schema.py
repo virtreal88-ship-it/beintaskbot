@@ -108,6 +108,15 @@ def create_schema(conn):
         cur.execute('''CREATE INDEX IF NOT EXISTS saas_support_ticket_messages_order_idx
           ON saas_support_ticket_messages(tenant_id,ticket_id,created_at,message_id)''')
 
+    create_case_card_schema(conn)
+
+
+def create_case_card_schema(conn):
+    with conn.cursor() as cur:
+        cur.execute("ALTER TABLE saas_support_tickets ADD COLUMN IF NOT EXISTS customer_display_name TEXT NOT NULL DEFAULT ''")
+        cur.execute("ALTER TABLE saas_support_tickets ADD COLUMN IF NOT EXISTS customer_phone TEXT NOT NULL DEFAULT ''")
+        cur.execute('ALTER TABLE saas_support_developer_chats ADD COLUMN IF NOT EXISTS opening_request_id UUID')
+
 
 def create_sla_schema(conn):
     """Only the additive support SLA shape; no compatibility or business DML."""

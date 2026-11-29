@@ -30,7 +30,7 @@ const video={id:'10000000-0000-4000-8000-000000000004',external_id:'connect:vide
   }
   if(url==='/api/platform/ai/support-tickets/'+ticket.id+'/messages')return init.method==='POST'?ok({attached_message_ids:[video.id,laterText.id]}):ok({messages:[video,laterText],next_before:null});
   if(url.endsWith('/public-shares'))return ok([]);
-  return ok({tickets:[ticket],members:[{telegram_id:11,display_name:'Owner'}],next_offset:null});
+  return ok({tickets:[ticket],members:[{telegram_id:11,display_name:'Owner'},{telegram_id:26,display_name:'Another employee'}],next_offset:null});
  };
  w.tenantCaseConsultations={mount(){assert.fail('Legacy consultation form cannot mount inside the case card');}};
  w.eval(fs.readFileSync(path.join(__dirname,'../docs/tenant-operator-i18n.js'),'utf8'));w.eval(fs.readFileSync(path.join(__dirname,'../docs/tenant-support-inbox.js'),'utf8'));
@@ -40,13 +40,13 @@ const video={id:'10000000-0000-4000-8000-000000000004',external_id:'connect:vide
  const historyIds=()=>Array.from(d.querySelectorAll('#supportHistory [data-message-id]'),node=>node.dataset.messageId);
  assert.deepEqual(historyIds(),[text.id]);
  assert.equal(d.querySelector('#supportPanel-history textarea'),null);
- d.querySelector('#supportDescription').value='Keep my draft';d.querySelector('#supportDescription').dispatchEvent(new w.Event('input',{bubbles:true}));
+ d.querySelector('#supportEditAssignee').value='26';
  failEarlier=true;d.querySelector('#supportEarlier').click();await settle();
  assert.equal(d.querySelector('#supportDialogueNotice').textContent,'Earlier messages unavailable');
  assert.deepEqual(historyIds(),[text.id]);failEarlier=false;
  d.querySelector('#supportEarlier').click();await settle();
  assert.deepEqual(historyIds(),[audio.id,text.id],'period history deduplicates overlapping pages');
- assert.equal(d.querySelector('#supportDescription').value,'Keep my draft','pagination preserves staff edits');
+ assert.equal(d.querySelector('#supportEditAssignee').value,'26','pagination preserves staff edits');
  assert.equal(d.querySelector('#caseMediaLoad'),null,'manual material selection is removed');
  assert.equal(calls.some(call=>call.url.endsWith('/messages')),false,'no manual material picker API calls');
  assert.equal(calls.some(call=>call.url.includes('/crm/chat/attachment')),false,'material listing never downloads bytes');
@@ -54,7 +54,7 @@ const video={id:'10000000-0000-4000-8000-000000000004',external_id:'connect:vide
  const before=calls.length;
  d.dispatchEvent(new w.CustomEvent('tenant-dialog-state',{detail:{route:{lead_id:ticket.lead_id,channel_id:'other',conversation_id:ticket.conversation_id}}}));
  await settle();assert.equal(calls.length,before,'another route is not a case refresh');
- assert.equal(d.querySelector('#supportDescription').value,'Keep my draft');
+ assert.equal(d.querySelector('#supportEditAssignee').value,'26');
  Object.assign(ticket,{agent_id:'agent-a',summary_available:false,summary_state:'generating',summary_current:false,summary:''});
  changed();await settle();
  assert.equal(d.querySelector('#supportSummaryHistorical'),null,'a pending summary is not a historical result');

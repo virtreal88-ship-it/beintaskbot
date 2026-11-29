@@ -780,7 +780,7 @@ def dispatch(profile,key,request,*,auto_dispatch_id=None):
                     from tenant_support_case_developer import assert_chat_send
                     chat_id=item['evidence'].get('case_chat_id')
                     if chat_id:
-                        assert_chat_send(cur,tenant,str(item['case_id']),chat_id,str(delivery['channel_id']),delivery['conversation_id'])
+                        assert_chat_send(cur,tenant,str(item['case_id']),chat_id,str(delivery['channel_id']),delivery['conversation_id'],request=request)
                     from tenant_dialog_access import require_source
                     _,_,update_policy=access(cur,profile,'dialogs','update')
                     require_source(cur,tenant,update_policy,'connect',str(item['channel_id']),'update')
@@ -1035,7 +1035,7 @@ def record_reply(cur,tenant,channel,conversation,message_id,text,quoted=None,aut
     marker=next(iter(markers),'');quoted=quoted if isinstance(quoted,str) and quoted else None
     if not marker and not quoted:return None
     if quoted and saved_intent.get('quote_id')==quoted and saved_intent.get('source_body')==text:
-        cur.execute('''SELECT d.consultation_id::text AS id
+        cur.execute('''SELECT d.consultation_id::text AS id,h.id::text AS chat_id,h.ticket_id::text AS ticket_id
           FROM saas_consultation_group_deliveries d
           JOIN saas_internal_consultations c ON c.tenant_id=d.tenant_id AND c.id=d.consultation_id AND c.case_id=d.case_id
           JOIN saas_connect_conversations r ON r.tenant_id=d.tenant_id AND r.connect_channel_id=d.channel_id
@@ -1043,11 +1043,17 @@ def record_reply(cur,tenant,channel,conversation,message_id,text,quoted=None,aut
           JOIN saas_support_developer_chats h ON h.tenant_id=d.tenant_id AND h.ticket_id=d.case_id
             AND h.id::text=c.evidence->>'case_chat_id' AND h.channel_id=d.channel_id AND h.conversation_id=d.conversation_id
           WHERE d.tenant_id=%s::uuid AND d.channel_id=%s::uuid AND d.conversation_id=%s
-            AND d.state='sent' AND d.provider_message_id=%s AND c.evidence ? 'case_chat_id' LIMIT 2''',
+            AND d.state='sent' AND d.provider_message_id=%s AND c.evidence ? 'case_chat_id' LIMIT 2 FOR UPDATE OF c''',
           (saved_intent['kommo_lead_id'],tenant,channel,conversation,quoted))
         case_chat=cur.fetchall()
         if case_chat:
             if len(case_chat)!=1 or (marker and marker!=case_chat[0]['id']):return None
+            matched=case_chat[0]
+            cur.execute('''SELECT closed_at FROM saas_support_developer_chats
+              WHERE tenant_id=%s::uuid AND ticket_id=%s::uuid AND id=%s::uuid FOR SHARE''',
+              (tenant,matched['ticket_id'],matched['chat_id']))
+            session=cur.fetchone()
+            if not session or session['closed_at'] is not None:return None
             body=text.strip() or {'audio':'Аудио','video':'Видео','image':'Изображение','document':'Документ'}.get(kind,'Вложение')
             return _store_reply(cur,tenant,case_chat[0]['id'],channel,conversation,message_id,body,author,at,
                 source_actor=source_actor if type(source_actor) is int else None,message_type=kind,

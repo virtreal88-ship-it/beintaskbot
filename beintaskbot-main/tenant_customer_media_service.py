@@ -84,11 +84,11 @@ def own_receipt(session, lead_id, request_id):
             # Case/source locks precede target-dialog locks, matching dispatch.
             cur.execute('SELECT route FROM saas_chat_send_receipts WHERE tenant_id=%s::uuid AND actor_id=%s AND request_id=%s::uuid AND lead_id=%s',(session['tenant_id'],session['telegram_id'],request_id,lead_id))
             prior=(cur.fetchone() or {}).get('route') or {}
-            if prior.get('consultation_id'):
-                from tenant_consultation_chat_media import authorize as case_authorize
-                case_authorize(cur,session,{'consultation_id':prior['consultation_id'],'lead_id':lead_id},sending=False)
+            from tenant_consultation_chat_media import direct_case_binding
+            case_binding=direct_case_binding(cur,session,lead_id,prior.get('consultation_id'),sending=False)
             from tenant_dialog_lifecycle import enabled as lifecycle_enabled
-            options={'lifecycle_status':request_id} if lifecycle_enabled(cur, session['tenant_id']) else {}
+            options=({'case_binding':case_binding} if case_binding else
+                     {'lifecycle_status':request_id} if lifecycle_enabled(cur,session['tenant_id']) else {})
             profile, connection, integration = authority(cur, session, lead_id,**options)
             cur.execute('''SELECT state,message_id,route FROM saas_chat_send_receipts WHERE tenant_id=%s::uuid
               AND actor_id=%s AND lead_id=%s AND request_id=%s::uuid''',
@@ -127,7 +127,11 @@ def record_acceptance(session, item, receipt):
         conn.commit()
         with conn.cursor() as cur:
             from tenant_dialog_lifecycle import enabled as lifecycle_enabled
-            receipt_options={'lifecycle_status':request_id} if lifecycle_enabled(cur, session['tenant_id']) else {}
+            from tenant_consultation_chat_media import direct_case_binding
+            consultation_id=(item.get('command') or {}).get('consultation_id') or (item.get('metadata') or {}).get('consultation_id')
+            case_binding=direct_case_binding(cur,session,item['lead_id'],consultation_id,sending=False)
+            receipt_options=({'case_binding':case_binding} if case_binding else
+                             {'lifecycle_status':request_id} if lifecycle_enabled(cur,session['tenant_id']) else {})
             profile, connection, integration = authority(cur, session, item['lead_id'],**receipt_options)
             if connection != item['connection'] or connection[0] != 'connect':
                 raise TenantLinearError('Dialoqa giriş dəyişib.', 409)
@@ -136,7 +140,7 @@ def record_acceptance(session, item, receipt):
             if native:
                 from tenant_whatsapp_native_status import lock as status_lock
                 status_lock(cur,tenant,connection[1],receipt['provider_message_id'])
-            if lifecycle_enabled(cur, session['tenant_id']):
+            if not case_binding and lifecycle_enabled(cur, session['tenant_id']):
                 from tenant_dialog_lifecycle import record_reconciled_dispatch
                 record_reconciled_dispatch(cur,tenant,actor,item['lead_id'],request_id,connection[1],connection[2],receipt)
             cur.execute('''SELECT state,route,message_id FROM saas_chat_send_receipts WHERE tenant_id=%s::uuid AND actor_id=%s
@@ -193,12 +197,12 @@ def record_acceptance(session, item, receipt):
             if native:
                 from tenant_whatsapp_native_status import reconcile
                 reconcile(cur,tenant,connection[1],receipt['provider_message_id'])
-            if lifecycle_enabled(cur, session['tenant_id']):
+            if not case_binding and lifecycle_enabled(cur, session['tenant_id']):
                 from tenant_dialog_lifecycle import record_message
                 cur.execute('SELECT id FROM saas_crm_messages WHERE tenant_id=%s::uuid AND external_id=%s AND channel=%s AND kommo_lead_id=%s',(tenant,external,'connect:'+connection[1],item['lead_id']))
                 membership_row=cur.fetchone()
                 if membership_row:record_message(cur,tenant,connection[1],connection[2],str(membership_row['id']))
-            if not already:
+            if not already and not case_binding:
                 mark_operator_reply(tenant, item['lead_id'], connection[1], connection[2], connection=conn, actor=actor)
             if saved['state'] != 'accepted':
                 cur.execute('''INSERT INTO saas_tenant_audit_events(id,tenant_id,actor_telegram_id,action,entity_type,entity_id,payload)
@@ -314,20 +318,26 @@ def video_upload_limit(session, lead_id):
     return _native_video_limit(integration['route']) if connection[0]=='connect' else MAX_BYTES
 
 
-def capability(session, lead_id):
+def _capability_authority(cur,session,lead_id,consultation_id):
+    from tenant_consultation_chat_media import direct_case_binding
+    binding=direct_case_binding(cur,session,lead_id,consultation_id,sending=True)
+    return authority(cur,session,lead_id,**({'case_binding':binding} if binding else {}))
+
+
+def capability(session, lead_id, consultation_id=None):
     try:
         lead_id=int(lead_id)
         if not 0<lead_id<2**63:raise ValueError()
     except (TypeError,ValueError):raise TenantLinearError('Sorğu düzgün deyil.',400) from None
     with _connect() as conn:
         with conn.cursor() as cur:
-            _,connection,integration=authority(cur,session,lead_id)
+            _,connection,integration=_capability_authority(cur,session,lead_id,consultation_id)
     if connection[0]!='connect':return {'enabled':False}
     route=integration['route']
     result={'enabled':True} if route.get('native') else _request(route['api_key'],'GET','/v1/channels/'+route['channel_id']+'/customer-media/capability')
     with _connect() as conn:
         with conn.cursor() as cur:
-            _,fresh,_=authority(cur,session,lead_id)
+            _,fresh,_=_capability_authority(cur,session,lead_id,consultation_id)
     if fresh!=connection:raise TenantLinearError('Dialoqa giriş dəyişib.',409)
     return {'enabled':result.get('enabled') is True,'max_bytes':MAX_BYTES,
             'video_max_bytes':_native_video_limit(route),

@@ -177,8 +177,10 @@ def create_in_transaction(cur, tenant, channel, conversation, reason, event_key,
     ticket_id = str(uuid.uuid4())
     initial_description = str(description or reason or 'Требуется помощь сотрудника')[:1000]
     scope_kind = 'selected' if bounded_episode or message_ids is not None else 'snapshot'
-    cur.execute('''INSERT INTO saas_support_tickets(tenant_id,id,channel_id,conversation_id,source,reason,description,original_description,priority,next_steps,status,created_by,history_scope,access_responsible_id,dialog_episode_id,history_started_at,history_frozen_at,created_at)
-      VALUES(%s::uuid,%s::uuid,%s::uuid,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s::uuid,%s::timestamptz,%s::timestamptz,COALESCE(%s::timestamptz,now()))
+    from tenant_support_customer_identity import snapshot
+    customer_name, customer_phone = snapshot(cur, tenant, channel, conversation)
+    cur.execute('''INSERT INTO saas_support_tickets(tenant_id,id,channel_id,conversation_id,source,reason,description,original_description,priority,next_steps,status,created_by,history_scope,access_responsible_id,dialog_episode_id,history_started_at,history_frozen_at,created_at,customer_display_name,customer_phone)
+      VALUES(%s::uuid,%s::uuid,%s::uuid,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s::uuid,%s::timestamptz,%s::timestamptz,COALESCE(%s::timestamptz,now()),%s,%s)
       ON CONFLICT(tenant_id,channel_id,conversation_id)
       WHERE status<>'resolved' AND completion_outcome<>'test_stopped' DO UPDATE
         SET source=CASE WHEN EXCLUDED.source='ai_handoff' THEN 'ai_handoff' ELSE saas_support_tickets.source END,
@@ -186,7 +188,7 @@ def create_in_transaction(cur, tenant, channel, conversation, reason, event_key,
         status=CASE WHEN EXCLUDED.source='ai_handoff' AND saas_support_tickets.status='new' THEN 'waiting' ELSE saas_support_tickets.status END
       RETURNING id''', (tenant,ticket_id,channel,conversation,source,str(reason or 'Требуется помощь сотрудника')[:1000],
         initial_description, original_description or initial_description, priority, next_steps, 'waiting' if source=='ai_handoff' else 'new',actor,scope_kind,actor,episode_id if episode else None,episode['accepted_at'] if episode else None,
-        episode['frozen_at'] if episode else None,episode['frozen_at'] if episode else None))
+        episode['frozen_at'] if episode else None,episode['frozen_at'] if episode else None,customer_name,customer_phone))
     result_id = str(cur.fetchone()['id'])
     if scoped_actor and result_id != ticket_id:
         require(cur,scoped_actor,result_id,'update',lock=True)
@@ -376,7 +378,7 @@ def summarize_created(tenant, receipt):
             logging.getLogger(__name__).warning('Support summary unavailable; ticket preserved')
 
 
-_SELECT = '''SELECT t.*,c.contact_name,c.phone,c.lead_id,COALESCE(lm.last_message_at,c.last_message_at) AS last_message_at,ch.name AS channel_name,m.display_name AS assignee_name,creator.display_name AS creator_name,
+_SELECT = '''SELECT t.*,t.customer_display_name AS contact_name,t.customer_phone AS phone,t.customer_phone AS customer_verified_phone,c.lead_id,COALESCE(lm.last_message_at,c.last_message_at) AS last_message_at,ch.name AS channel_name,m.display_name AS assignee_name,creator.display_name AS creator_name,
  (SELECT substring(e.event_key from 8) FROM saas_support_events e WHERE e.tenant_id=t.tenant_id
    AND e.ticket_id=t.id AND e.event_key LIKE 'manual:%%' ORDER BY e.event_key LIMIT 1) AS create_request_id,
  cs.state AS ai_state,cs.reason AS ai_reason,a.name AS agent_name,cs.agent_id AS agent_id,
@@ -407,18 +409,6 @@ _SELECT = '''SELECT t.*,c.contact_name,c.phone,c.lead_id,COALESCE(lm.last_messag
  LEFT JOIN LATERAL (SELECT COALESCE(happened_at,created_at) AS last_message_at FROM saas_crm_messages
    WHERE tenant_id=t.tenant_id AND kommo_lead_id=c.lead_id AND channel='connect:'||t.channel_id::text
    ORDER BY COALESCE(happened_at,created_at) DESC,id DESC LIMIT 1) lm ON TRUE'''
-
-
-def _attach_verified_contact_identity(cur,tenant,row):
-    """Expose only provider-verified direct identity; groups never become phone numbers."""
-    item=dict(row)
-    cur.execute("SELECT to_regclass('saas_connect_direct_identities') AS ready")
-    if not (cur.fetchone() or {}).get('ready'):
-        item['customer_verified_phone']='';return item
-    from tenant_connect_direct_identity import verified_phone_jid
-    jid=verified_phone_jid(cur,tenant,str(item.get('channel_id') or ''),str(item.get('conversation_id') or ''))
-    item['customer_verified_phone']='+'+jid.split('@',1)[0] if jid else ''
-    return item
 
 
 def eligible_members(cur, tenant):
@@ -454,7 +444,7 @@ def listing(profile, status='unresolved', assignee='', offset=0, search='', chan
             elif assignee:
                 where.append('t.assigned_to=%s'); args.append(actor if assignee=='me' else int(assignee))
             if search:
-                where.append("concat_ws(' ',c.contact_name,c.phone,t.description,t.id::text) ILIKE %s");args.append('%'+str(search)[:200]+'%')
+                where.append("concat_ws(' ',t.customer_display_name,t.customer_phone,t.description,t.id::text) ILIKE %s");args.append('%'+str(search)[:200]+'%')
             if channel_id:
                 where.append('t.channel_id=%s::uuid');args.append(identifier(channel_id))
             cur.execute(_SELECT + ' WHERE ' + ' AND '.join(where) + ''' ORDER BY
@@ -490,13 +480,12 @@ def listing(profile, status='unresolved', assignee='', offset=0, search='', chan
             else:
                 cur.execute('SELECT ch.connect_channel_id::text AS id,ch.name FROM saas_connect_channels ch WHERE ch.tenant_id=%s::uuid AND EXISTS(SELECT 1 FROM saas_support_tickets t WHERE t.tenant_id=ch.tenant_id AND t.channel_id=ch.connect_channel_id AND '+scope_sql+') ORDER BY ch.name',(tenant,*scope_args))
             channels=[dict(row) for row in cur.fetchall()]
-            safe_rows=[_attach_verified_contact_identity(cur,tenant,row) for row in rows[:50]]
             sla_policy=None
             if policy.profile.get('role')=='owner':
                 cur.execute('SELECT response_hours FROM saas_support_sla_policies WHERE tenant_id=%s::uuid',(tenant,))
                 configured=cur.fetchone() or {}
                 sla_policy=configured.get('response_hours') or {}
-    ticket_rows=[_ticket_public(row,policy) for row in safe_rows]
+    ticket_rows=[_ticket_public(row,policy) for row in rows[:50]]
     for row in ticket_rows:
         row.pop('reply_draft',None)
         row.pop('risk_assessment',None)
@@ -541,7 +530,7 @@ def detail(profile, ticket_id, before=None, message_id=None, *, notification_id=
             if notification_id is not None:
                 from tenant_notification_center import case_context
                 notification_context=case_context(cur,profile,notification_id,ticket_id)
-            ticket=_attach_verified_contact_identity(cur,tenant,ticket)
+            ticket=dict(ticket)
             from tenant_support_summary_history import versions as summary_versions, fingerprint as summary_fingerprint,applied_version,pending_request
             summary_history = summary_versions(cur,tenant,ticket_id)
             summary_pending_request=pending_request(cur,tenant,ticket_id,actor)

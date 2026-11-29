@@ -36,7 +36,9 @@ def read_handler(member,logger,*,receipt=False):
             await asyncio.to_thread(validate_read,session,request.query.get('lead_id'),request.query.get('consultation_id'),request.query.get('request_id') if receipt else None)
             if receipt: result=await check(session,request.query.get('lead_id'),request.query.get('request_id'))
             elif not enabled():result={'enabled':False}
-            else:result=await asyncio.to_thread(capability,session,request.query.get('lead_id'))
+            else:
+                lead=request.query.get('lead_id');consultation=request.query.get('consultation_id')
+                result=await asyncio.to_thread(capability,session,lead,*([consultation] if consultation else []))
             return web.json_response({'success':True,**result},headers=headers)
         except TenantLinearError as error:
             return web.json_response({'success':False,'error':str(error),'keep_request':True},status=error.status,headers=headers)

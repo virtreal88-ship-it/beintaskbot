@@ -604,27 +604,25 @@ def test_support_card_messages_are_explicit_and_separate_by_case(case_ready):
     second=inbox_store.create(PROFILE,{'request_id':str(uuid.uuid4()),'lead_id':81,
                                       'description':'Another client'})['ticket']['id']
     target={'channel_id':CA,'conversation_id':TARGET}
-    start={'action':'start',**target}
-    one={'request_id':str(uuid.uuid4()),**target,'text':'First case message'}
+    one={'request_id':str(uuid.uuid4()),**target,'text':'First case message','chat_id':None}
     assert read(PROFILE,first)['deliveries']==[]
     assert read(PROFILE,first)['active_chat'] is None
     with pytest.raises(TenantLinearError):
         send(PROFILE,first,{**one,'chat_id':str(uuid.uuid4())})
-    chat=chat_action(PROFILE,first,start)['active_chat']
-    assert chat_action(PROFILE,first,start)['active_chat']==chat
-    other=chat_action(PROFILE,second,start)['active_chat']
-    assert other['id']!=chat['id']
     assert not sender.called
-    one['chat_id']=chat['id']
-    second_payload={**one,'request_id':str(uuid.uuid4()),'chat_id':other['id'],'text':'Second case message'}
+    assert send(PROFILE,first,one)['state']=='sent'
+    chat=read(PROFILE,first)['active_chat']
+    assert chat and chat['opened_at']
+    assert send(PROFILE,first,one)['state']=='sent'
+    second_payload={**one,'request_id':str(uuid.uuid4()),'text':'Second case message'}
     with pytest.raises(TenantLinearError,match='support_developer_chat_open'):
         inbox_store.update(PROFILE,first,{'status':'resolved'})
     inbox_store.update(PROFILE,first,{'priority':'high'})
-    assert send(PROFILE,first,one)['state']=='sent'
-    assert send(PROFILE,first,one)['state']=='sent'
     with pytest.raises(TenantLinearError):
         send(PROFILE,second,one)
     assert send(PROFILE,second,second_payload)['state']=='sent'
+    other=read(PROFILE,second)['active_chat']
+    assert other['id']!=chat['id']
     assert [call.args[1] for call in sender.call_args_list]==[one['text'],second_payload['text']]
     local.execute("UPDATE saas_consultation_group_deliveries SET provider_message_id='case-first-quote' WHERE request_id=%s::uuid",
                   (one['request_id'],))
@@ -645,20 +643,23 @@ def test_support_card_messages_are_explicit_and_separate_by_case(case_ready):
     assert chat_action(PROFILE,first,{'action':'end','chat_id':other['id']})['active_chat']['id']==chat['id']
     assert chat_action(PROFILE,first,{'action':'end','chat_id':chat['id']})['active_chat'] is None
     with pytest.raises(TenantLinearError,match='support_developer_chat_closed'):
-        send(PROFILE,first,{**one,'request_id':str(uuid.uuid4())})
-    new_chat=chat_action(PROFILE,first,start)['active_chat']
+        send(PROFILE,first,{**one,'chat_id':chat['id'],'request_id':str(uuid.uuid4())})
+    new_payload={**one,'request_id':str(uuid.uuid4()),'text':'Third conversation'}
+    assert send(PROFILE,first,new_payload)['state']=='sent'
+    new_chat=read(PROFILE,first)['active_chat']
     assert new_chat['id']!=chat['id']
     local.execute("""INSERT INTO saas_crm_messages(id,tenant_id,kommo_lead_id,external_id,direction,channel,body,message_type,raw)
       VALUES(%s::uuid,%s::uuid,99,'connect:late-developer-reply','incoming',%s,'Late verified quote','text',%s::jsonb)""",
       (uuid.uuid4(),A,'connect:'+CA,json.dumps({'quotedExternalMessageId':'case-first-quote'})))
     local.commit()
     with local.cursor() as cur:
-        assert flow.record_reply(cur,A,CA,TARGET,'late-developer-reply','Late verified quote',quoted='case-first-quote',author='Developer')
+        assert not flow.record_reply(cur,A,CA,TARGET,'late-developer-reply','Late verified quote',quoted='case-first-quote',author='Developer')
     local.commit()
     history=read(PROFILE,first)
     assert history['active_chat']['id']==new_chat['id']
-    assert {row['body'] for row in history['deliveries']}=={one['text'],'Verified quote','Late verified quote'}
-    assert {row['chat_id'] for row in history['deliveries']}=={chat['id']}
+    assert {row['body'] for row in history['deliveries']}=={one['text'],'Verified quote',new_payload['text']}
+    assert {row['chat_id'] for row in history['deliveries']}=={chat['id'],new_chat['id']}
+    assert all(row['chat_closed_at'] for row in history['deliveries'] if row['chat_id']==chat['id'])
     assert {row['chat_id'] for row in read(PROFILE,second)['deliveries']}=={other['id']}
     last=history['deliveries'][-1]
     earlier=read(PROFILE,first,last['created_at'].isoformat()+'|'+last['message_id'])
@@ -668,6 +669,67 @@ def test_support_card_messages_are_explicit_and_separate_by_case(case_ready):
     assert read(PROFILE,second)['active_chat']['id']==other['id']
     assert not local.execute('SELECT 1 FROM saas_public_case_shares')
     assert local.execute('SELECT draft_state FROM saas_dialog_consultation_replies')[0]['draft_state']=='not_requested'
+
+
+def test_support_card_first_send_pending_then_confirmed(case_ready):
+    from tenant_support_case_developer import read, send
+    local,data,sender=case_ready
+    case=data['case_id']
+    sender.return_value={'state':'pending','message_id':'first-pending','external_message_id':None}
+    payload={'request_id':str(uuid.uuid4()),'chat_id':None,'channel_id':CA,'conversation_id':TARGET,'text':'First send'}
+    assert send(PROFILE,case,payload)['state']=='pending'
+    assert read(PROFILE,case)['active_chat'] is None
+    assert read(PROFILE,case)['deliveries']==[]
+    assert send(PROFILE,case,payload)['state']=='pending'
+    with pytest.raises(TenantLinearError,match='support_developer_chat_open'):
+        send(PROFILE,case,{**payload,'request_id':str(uuid.uuid4())})
+    assert sender.call_count==1
+    local.execute('''UPDATE saas_consultation_group_deliveries SET state='sent',provider_message_id='CONFIRMED'
+      WHERE request_id=%s::uuid''',(payload['request_id'],))
+    local.commit()
+    assert read(PROFILE,case)['active_chat']['opened_at']
+    assert [row['body'] for row in read(PROFILE,case)['deliveries']]==['First send']
+
+
+@pytest.mark.asyncio
+async def test_support_card_attachment_uses_bound_developer_without_accepting_regular_dialog(case_ready,monkeypatch):
+    from tenant_support_case_developer import chat_action, read, send
+    import tenant_chat_send_store as chat_store
+    import tenant_customer_media_service as media
+    from tenant_chat_upload_policy import prepare
+    local,data,sender=case_ready
+    case=data['case_id']
+    developer='15550000888@s.whatsapp.net'
+    local.execute("INSERT INTO saas_connect_conversations(tenant_id,connect_channel_id,conversation_id,lead_id,contact_name) VALUES(%s,%s,%s,100,'Direct developer')",(A,CA,developer))
+    local.commit()
+    flow.developer_marker(PROFILE,{'channel_id':CA,'conversation_id':developer,'enabled':True})
+    route={'channel_id':CA,'conversation_id':developer,'api_key':'synthetic'}
+    monkeypatch.setattr(transport,'connect_route',lambda cur,tenant,lead,**kw:route)
+    monkeypatch.setattr(chat_store,'connect_route',lambda cur,tenant,lead,**kw:route)
+    for module in (media,chat_store):monkeypatch.setattr(module,'_connect',lambda:local)
+    monkeypatch.setenv('CASE_CHAT_MEDIA_ENABLED','true')
+    first={'request_id':str(uuid.uuid4()),'chat_id':None,'channel_id':CA,'conversation_id':developer,'text':'Case-specific conversation'}
+    assert send(PROFILE,case,first)['state']=='sent'
+    active=read(PROFILE,case)['active_chat']
+    assert active['case_media_enabled'] and active['lead_id']==100
+    content=b'%PDF-1.7 synthetic case attachment'
+    command=prepare({'request_id':str(uuid.uuid4()),'lead_id':100,'text':'Logs','consultation_id':active['media_consultation_id']},'case.pdf','application/pdf',content)
+    sent_id=str(uuid.uuid4())
+    provider=Mock(return_value={'provider_accepted':True,'delivery_state':'sent','media_type':'document',
+        'message_id':sent_id,'provider_message_id':'PDF_PROVIDER_1','operation_id':str(uuid.uuid4())})
+    monkeypatch.setattr(media,'_submit',provider)
+    monkeypatch.setattr(media,'_connect_receipt',lambda *args:provider.return_value)
+    assert (await media.run(PROFILE,command,content,Mock()))['provider_accepted']
+    assert (await media.run(PROFILE,command,content,Mock()))['provider_accepted']
+    assert provider.call_count==1
+    rows=read(PROFILE,case)['deliveries']
+    assert [row['body'] for row in rows]==[first['text'],'Logs']
+    assert rows[1]['chat_id']==active['id'] and rows[1]['attachment_name']=='case.pdf'
+    assert 'lead_id=100' in rows[1]['attachment_url'] and sent_id in rows[1]['attachment_url']
+    chat_action(PROFILE,case,{'action':'end','chat_id':active['id']})
+    with pytest.raises(TenantLinearError,match='support_developer_chat_closed'):
+        await media.run(PROFILE,{**command,'request_id':str(uuid.uuid4())},content,Mock())
+    assert provider.call_count==1
 
 
 def test_support_card_public_link_expires_and_does_not_send(case_ready,monkeypatch):

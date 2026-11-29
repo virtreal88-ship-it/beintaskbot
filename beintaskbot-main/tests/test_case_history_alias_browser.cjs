@@ -51,7 +51,7 @@ function installAliasFixture(mode){
    if(mode==='rejected'){await page.locator('#supportDialogueNotice').filter({hasText:'Case history access revoked'}).waitFor();assert.equal(await page.locator('#supportHistory [data-message-id]').count(),50,'denied pagination does not append or erase the accepted page');}
    else{await page.locator('#supportHistory [data-message-id=older-case-message]').waitFor();assert.equal(await page.locator('#supportHistory [data-message-id]').count(),70,'entire accepted cycle exceeding 50 is retained without truncation');assert.equal(await page.locator('#supportEarlier').isVisible(),false);}
    if(mode==='accepted'){
-     await page.locator('#supportTab-activity').click();
+     await page.locator('#supportTab-developer').click();
      await page.locator('#supportTab-history').click();
      assert.equal(await page.locator('#supportHistory [data-message-id]').count(),70);
    }

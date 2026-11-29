@@ -22,6 +22,14 @@ def authorize(cur,session,command,*,sending=True):
     if sending:
         from tenant_consultation_chat_lock import lock_consultation
         lock_consultation(cur,session,key)
+    tenant=identifier(session.get('tenant_id'))
+    cur.execute("""
+      SELECT case_id::text,evidence->>'case_chat_id' AS chat_id FROM saas_internal_consultations
+      WHERE tenant_id=%s::uuid AND id=%s::uuid AND evidence->>'case_manual_v1'='true'
+    """,(tenant,identifier(key)))
+    manual=cur.fetchone()
+    if manual and manual['chat_id']:
+        return _case_card_binding(cur,session,command,manual,sending=sending)
     tenant,actor,policy,item,_=flow._consult(cur,session,identifier(key),sending=sending,validate_draft=False)
     if not item.get('case_id'):raise TenantLinearError('Вложения доступны только в обращении.',409)
     cur.execute('''SELECT channel_id::text,conversation_id,state FROM saas_consultation_group_deliveries
@@ -33,6 +41,44 @@ def authorize(cur,session,command,*,sending=True):
     if int(target['lead_id'])!=int(command['lead_id']):raise TenantLinearError('Получатель обращения изменился.',409)
     return {'consultation_id':str(item['id']),'case_id':str(item['case_id']),'channel_id':original['channel_id'],
             'conversation_id':original['conversation_id'],'tenant_id':tenant,'actor':actor,'lead_id':int(target['lead_id'])}
+
+
+def _case_card_binding(cur, session, command, manual, *, sending):
+    from tenant_support_case_developer import _chat_scope, _scope, _send_policy, _target, assert_chat_send
+    from tenant_dialog_access import require_source
+    from tenant_dialog_lifecycle import require_access
+    key=identifier(command['consultation_id'])
+    case=manual['case_id']
+    tenant,actor,policy,scope=(_chat_scope if sending else _scope)(cur,session,case)
+    cur.execute('''SELECT d.channel_id::text,d.conversation_id,r.lead_id
+      FROM saas_consultation_group_deliveries d
+      JOIN saas_support_developer_chats h ON h.tenant_id=d.tenant_id AND h.ticket_id=d.case_id
+        AND h.id=%s::uuid AND h.channel_id=d.channel_id AND h.conversation_id=d.conversation_id
+      JOIN saas_connect_conversations r ON r.tenant_id=d.tenant_id
+        AND r.connect_channel_id=d.channel_id AND r.conversation_id=d.conversation_id
+      WHERE d.tenant_id=%s::uuid AND d.case_id=%s::uuid AND d.consultation_id=%s::uuid
+        AND d.state='sent' AND d.media_metadata='{}'::jsonb
+      ORDER BY d.created_at,d.request_id LIMIT 1''',(manual['chat_id'],tenant,case,key))
+    anchor=cur.fetchone()
+    if not anchor or int(anchor['lead_id'])!=int(command['lead_id']):
+        raise TenantLinearError('Получатель обращения изменился.',409)
+    channel,conversation=anchor['channel_id'],anchor['conversation_id']
+    if sending:
+        assert_chat_send(cur,tenant,case,manual['chat_id'],channel,conversation)
+        require_source(cur,tenant,_send_policy(cur,session,tenant,scope),'connect',channel,'update')
+        _target(cur,tenant,policy,scope,channel,conversation)
+    else:
+        require_source(cur,tenant,policy,'connect',channel,'view')
+        require_access(cur,tenant,actor,'connect',channel,conversation,'view',allow_closed_archive=True,
+                       owner=policy.profile.get('role')=='owner')
+    return {'consultation_id':key,'case_id':case,'channel_id':channel,'conversation_id':conversation,
+            'tenant_id':tenant,'actor':actor,'lead_id':int(anchor['lead_id']),'case_card':not conversation.endswith('@g.us')}
+
+
+def direct_case_binding(cur, session, lead_id, consultation_id, *, sending):
+    if not consultation_id:return None
+    binding=authorize(cur,session,{'consultation_id':consultation_id,'lead_id':lead_id},sending=sending)
+    return binding if binding.get('case_card') else None
 
 
 def reserve(cur,session,command,connection,binding):
