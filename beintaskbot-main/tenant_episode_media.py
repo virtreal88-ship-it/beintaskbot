@@ -442,7 +442,7 @@ class ManualExecution(Execution):
                 assert_route(cur,tenant,policy,'connect',self.conversation,self.channel,self.lead)
                 case_description=self.command.get('_case_description')
                 if case_description:
-                    _require_case_description_ai(cur,profile,policy)
+                    _require_case_description_ai(cur,profile,policy,self.command)
                 if ((not case_description and not policy.can_use_chat_ai())
                     or _agent_binding(_assigned_context(cur,tenant,self.command))!=self.command['_agent_binding']):
                     raise TenantLinearError('Agent assignment or access changed.',409)

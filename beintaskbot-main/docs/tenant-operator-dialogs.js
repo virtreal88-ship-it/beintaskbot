@@ -441,9 +441,9 @@
   function notice(text){if($('operatorNotice'))$('operatorNotice').textContent=text||'';}
   const manualCaseCopy=key=>({ru:{intro:'Создать обращение по этому диалогу? Разработчика можно спросить отдельно.',pending:'Предыдущий запрос ещё не подтверждён. Можно проверить тот же запрос.',check:'Проверить сохранённый запрос',mismatch:'Сервер не подтвердил точное обращение. Создание приостановлено; проверьте обращение в CRM.',storage:'Не удалось сохранить запрос в этом браузере. Обращение не создавалось.',cancel:'Закрыть'},az:{intro:'Bu dialoq üzrə müraciət yaradılsın? Tərtibatçı ilə ayrıca məsləhətləşmək olar.',pending:'Əvvəlki sorğu hələ təsdiqlənməyib. Eyni sorğunu yoxlamaq olar.',check:'Saxlanmış sorğunu yoxla',mismatch:'Server dəqiq müraciəti təsdiqləmədi. Yaratma dayandırılıb; CRM-də müraciəti yoxlayın.',storage:'Sorğunu bu brauzerdə saxlamaq olmadı. Müraciət yaradılmadı.',cancel:'Bağla'},en:{intro:'Create a case for this conversation? You can consult a developer separately.',pending:'The previous request is unconfirmed. Check the same request.',check:'Check saved request',mismatch:'The server did not confirm the exact case. Creation is on hold; check the case in CRM.',storage:'Could not save this request in the browser. No case was created.',cancel:'Close'}}[i18n.language]||{})[key]||key;
   const caseCreationText=key=>({
-    ru:{description:'В чём проблема и что нужно решить?',priority:'Приоритет',normal:'Обычный',high:'Высокий',urgent:'Срочный',problem:'Проблема',steps:'Что нужно сделать',prepare:'Обработать с ИИ',preparing:'ИИ обрабатывает описание…',retry:'Повторить обработку',original:'Сохранить исходный текст',unavailable:'Не удалось обработать описание. Повторите обработку или сохраните исходный текст.'},
-    az:{description:'Problem nədir və nəyi həll etmək lazımdır?',priority:'Prioritet',normal:'Adi',high:'Yüksək',urgent:'Təcili',problem:'Problem',steps:'Nə etmək lazımdır',prepare:'AI ilə hazırla',preparing:'AI təsviri hazırlayır…',retry:'Yenidən yoxla',original:'İlkin mətni saxla',unavailable:'Təsviri hazırlamaq olmadı. Yenidən cəhd edin və ya ilkin mətni saxlayın.'},
-    en:{description:'What is the problem and what needs to be resolved?',priority:'Priority',normal:'Normal',high:'High',urgent:'Urgent',problem:'Problem',steps:'What needs to be done',prepare:'Format with AI',preparing:'AI is formatting the description…',retry:'Retry formatting',original:'Save original text',unavailable:'Could not format the description. Retry or save the original text.'}
+    ru:{description:'В чём проблема и что нужно решить?',priority:'Приоритет',normal:'Обычный',high:'Высокий',urgent:'Срочный'},
+    az:{description:'Problem nədir və nəyi həll etmək lazımdır?',priority:'Prioritet',normal:'Adi',high:'Yüksək',urgent:'Təcili'},
+    en:{description:'What is the problem and what needs to be resolved?',priority:'Priority',normal:'Normal',high:'High',urgent:'Urgent'}
   }[i18n.language]||{})[key]||key;
   const manualCaseFlights=new Set();
   const canCreateManualCase=route=>!route?.lifecycle_enabled||(route.can_send===true&&route.lifecycle?.state==='accepted'&&String(route.lifecycle.operator_id)===String(member?.telegram_id)&&typeof route.lifecycle.id==='string'&&!!route.lifecycle.id&&Number.isSafeInteger(route.lifecycle.revision)&&route.lifecycle.revision>=0);
@@ -473,19 +473,11 @@
         const option=document.createElement('option');option.value=value;option.textContent=caseCreationText(value);priority.append(option);
       }
       priorityLabel.append(priority);
-      const preview=document.createElement('div');preview.id='operatorCreateCasePreview';preview.hidden=true;
-      const problem=document.createElement('p'),steps=document.createElement('p');
-      for(const [label,field] of [['problem',problem],['steps',steps]]){
-        const heading=document.createElement('strong');heading.textContent=caseCreationText(label);preview.append(heading,field);
-      }
-      const actions=document.createElement('div'),submit=document.createElement('button'),cancel=document.createElement('button'),original=document.createElement('button');
+      const actions=document.createElement('div'),submit=document.createElement('button'),cancel=document.createElement('button');
       actions.className='operator-complete-actions';
-      const canFormatWithAi=(capabilities.support_case_ai??capabilities.chat_ai)!==false;
-      const submitLabel=canFormatWithAi?caseCreationText('prepare'):t('createTicket');
-      submit.type='submit';submit.className='primary';submit.textContent=submitLabel;
-      original.type='button';original.className='outline';original.id='operatorCreateCaseOriginal';original.textContent=caseCreationText('original');original.hidden=true;
+      submit.type='submit';submit.className='primary';submit.textContent=t('createTicket');
       cancel.type='button';cancel.className='outline';cancel.textContent=manualCaseCopy('cancel');
-      actions.append(submit,original,cancel);form.append(intro,descriptionLabel,priorityLabel,preview,status,actions);
+      actions.append(submit,cancel);form.append(intro,descriptionLabel,priorityLabel,status,actions);
       card.append(title,form);modal.append(card);document.body.append(modal);
       const paintSaved=()=>{
         if(!saved)return;
@@ -493,41 +485,20 @@
           description.value=saved.payload.original_description||saved.payload.description;description.disabled=true;
           priority.value=saved.payload.priority||'normal';priority.disabled=true;
         }
-        original.hidden=true;submit.textContent=manualCaseCopy('check');submit.disabled=!!saved.hold||manualCaseFlights.has(key);
+        submit.textContent=manualCaseCopy('check');submit.disabled=!!saved.hold||manualCaseFlights.has(key);
         status.textContent=manualCaseCopy(saved.hold?'mismatch':'pending');
       };paintSaved();
-      let posting=false,formatting=false,formatted=null,allowOriginal=false;
-      description.oninput=()=>{
-        description.setCustomValidity('');formatted=null;preview.hidden=true;original.hidden=true;
-        status.textContent='';submit.textContent=submitLabel;
-      };
-      original.onclick=()=>{allowOriginal=true;form.requestSubmit();allowOriginal=false;};
-      async function prepareDescription(text){
-        formatting=true;submit.disabled=true;original.hidden=true;description.readOnly=true;
-        status.textContent=caseCreationText('preparing');
-        try{
-          const result=await api('support-tickets/description','POST',{request_id:crypto.randomUUID(),
-            lead_id:route.lead_id,channel_id:route.channel_id,conversation_id:route.conversation_id,description:text});
-          if(!same()||!modal.isConnected)return;
-          if(typeof result.description!=='string'||typeof result.next_steps!=='string'||!result.description.trim()||!result.next_steps.trim())throw Error(caseCreationText('unavailable'));
-          formatted=result;problem.textContent=result.description;steps.textContent=result.next_steps;preview.hidden=false;
-          status.textContent='';submit.textContent=t('createTicket');original.hidden=false;
-        }catch(error){
-          if(same()&&modal.isConnected){status.textContent=error.status===403?error.message:caseCreationText('unavailable');submit.textContent=caseCreationText('retry');original.hidden=false;}
-        }finally{formatting=false;submit.disabled=false;description.readOnly=false;}
-      }
+      let posting=false;
+      description.oninput=()=>{description.setCustomValidity('');status.textContent='';};
       const dispose=()=>{modal.remove();document.removeEventListener('keydown',onKey,true);for(const type of ['tenant-profile','tenant-auth-invalid','tenant-chat-close','tenant-view'])document.removeEventListener(type,onScope);};const onScope=()=>{if(!same())dispose();};
       const close=()=>{if(posting)return;dispose();if(same()){button.disabled=false;button.focus();}};cancel.onclick=close;modal.onclick=event=>{if(event.target===modal)close();};
       const onKey=event=>{if(!modal.isConnected)return;if(event.key==='Escape'){event.preventDefault();event.stopPropagation();close();}else if(event.key==='Tab'){const controls=[...card.querySelectorAll('button,input,select,textarea')].filter(node=>!node.disabled&&!node.hidden);if(!controls.length)return;const first=controls[0],last=controls.at(-1);if(event.shiftKey&&document.activeElement===first){event.preventDefault();last.focus();}else if(!event.shiftKey&&document.activeElement===last){event.preventDefault();first.focus();}else if(!card.contains(document.activeElement)){event.preventDefault();first.focus();}}};document.addEventListener('keydown',onKey,true);for(const type of ['tenant-profile','tenant-auth-invalid','tenant-chat-close','tenant-view'])document.addEventListener(type,onScope);
       form.onsubmit=async event=>{
-        event.preventDefault();if(posting||formatting||manualCaseFlights.has(key)||saved?.hold||!same())return;
+        event.preventDefault();if(posting||manualCaseFlights.has(key)||saved?.hold||!same())return;
         if(!saved?.payload.description){
           const text=description.value.trim();
           if(!text){description.setCustomValidity(caseCreationText('description'));description.reportValidity();return;}
-          const useOriginal=!canFormatWithAi||allowOriginal;
-          if(!formatted&&!useOriginal){await prepareDescription(text);return;}
-          const content={description:useOriginal?text:formatted.description,next_steps:useOriginal?'':formatted.next_steps,
-            original_description:text,priority:priority.value};
+          const content={description:text,next_steps:'',original_description:text,priority:priority.value};
           const base=saved?.payload||{request_id:crypto.randomUUID(),lead_id:route.lead_id,channel_id:route.channel_id,conversation_id:route.conversation_id,
             expected_tenant_id:member.tenant_id,expected_user_id:member.telegram_id,...(route.lifecycle_enabled?{episode_id:route.lifecycle.id,expected_revision:route.lifecycle.revision}:{})};
           const proposed={...saved,payload:{...base,...content}};
