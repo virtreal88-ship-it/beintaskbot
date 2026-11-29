@@ -169,6 +169,7 @@ async function check(browser,width) {
     const panel = await showChat(page,0,{open:false});
     if(width<=900){
       assert.equal(state.calls.length,0,'chat with the panel closed makes no company requests');
+      assert.equal(state.caseReads.length,0,'chat with the panel closed makes no case requests');
       await page.locator('#operatorCompanyPanelOpen').click();
     }
     const picker = panel.locator('[data-company-set-picker]');
@@ -182,20 +183,26 @@ async function check(browser,width) {
     const backgrounds=await chips.evaluateAll(buttons=>buttons.map(b=>getComputedStyle(b.parentElement).backgroundColor));
     assert.notEqual(backgrounds[0],backgrounds[1]);
     assert.equal(state.calls.filter(c=>!c.post).length,1);
-    assert.equal(state.caseReads.length,0,'case data loads only when its tab opens');
-    await panel.getByRole('tab',{name:'Cases'}).click();
-    const caseLink=panel.getByRole('link',{name:testCase.description});
-    await panel.getByText('No active cases.').waitFor();
+    const mainCases=panel.locator('#operatorCompanyView-main > [data-dialog-active-cases]:last-child');
+    await mainCases.getByRole('heading',{name:'Active cases',exact:true}).waitFor();
+    assert.equal(await panel.getByRole('tab',{name:'Cases',exact:true}).count(),0);
+    const caseLink=mainCases.getByRole('link',{name:testCase.description});
+    await mainCases.getByText('No active cases.').waitFor();
+    assert.equal(state.caseReads.length,1,'opening Main requests active cases once');
     state.caseActive=true;
     await page.evaluate(()=>document.dispatchEvent(new CustomEvent('tenant-support-changed')));
     await caseLink.waitFor();
     assert.equal(await caseLink.getAttribute('href'),'/app?view=support&support_ticket_id='+testCase.id);
-    await panel.getByText(/Synthetic employee/).waitFor();
+    await mainCases.getByText(/Synthetic employee/).waitFor();
+    await panel.getByRole('tab',{name:'Modules',exact:true}).click();
+    await mainCases.waitFor({state:'hidden'});
+    const readsBeforeReturn=state.caseReads.length;
     state.caseActive=false;
     await page.evaluate(()=>document.dispatchEvent(new CustomEvent('tenant-support-changed')));
-    await panel.getByText('No active cases.').waitFor();
-    assert.equal(await caseLink.count(),0);
     await panel.getByRole('tab',{name:'Main',exact:true}).click();
+    await mainCases.getByText('No active cases.').waitFor();
+    assert.equal(state.caseReads.length,readsBeforeReturn+1,'case changes refresh only when Main is visible again');
+    assert.equal(await caseLink.count(),0);
     assert(await panel.locator('[data-company-set-picker]').evaluate(el=>el.scrollWidth<=el.clientWidth+1));
     const lateProfile = page.waitForRequest(req=>req.url().endsWith(api)&&req.postDataJSON()?.action==='company_profile'
       &&req.postDataJSON()?.expected_company_id===zoo.id);

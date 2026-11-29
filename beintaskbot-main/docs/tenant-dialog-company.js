@@ -63,7 +63,7 @@
   function clear(){
     const old=state;state=null;
     if(!old)return;
-    old.panels.find(item=>item.id==='cases')?.read?.abort();
+    cancelCaseRead(old.cases);
     paintHeader(old);old.tabs.remove();clearPublicLink(old);clearProfile(old);old.read?.abort();old.cancelSearch?.();old.onCrmClear?.();old.section.remove();old.onClear?.();
   }
   async function request(path,member,fields,post=false,signal){
@@ -123,9 +123,9 @@
     en:['Main','Tasks','Modules','Payments','CRM']
   };
   const caseLabels={
-    ru:{tab:'Обращения',empty:'Активных обращений нет.',error:'Не удалось загрузить обращения.',denied:'Нет доступа к обращениям этого диалога.'},
-    az:{tab:'Müraciətlər',empty:'Aktiv müraciət yoxdur.',error:'Müraciətləri yükləmək mümkün olmadı.',denied:'Bu dialoqun müraciətlərinə giriş icazəsi yoxdur.'},
-    en:{tab:'Cases',empty:'No active cases.',error:'Could not load cases.',denied:'You do not have access to cases in this dialogue.'}
+    ru:{heading:'Активные обращения',empty:'Активных обращений нет.',error:'Не удалось загрузить обращения.',denied:'Нет доступа к обращениям этого диалога.'},
+    az:{heading:'Aktiv müraciətlər',empty:'Aktiv müraciət yoxdur.',error:'Müraciətləri yükləmək mümkün olmadı.',denied:'Bu dialoqun müraciətlərinə giriş icazəsi yoxdur.'},
+    en:{heading:'Active cases',empty:'No active cases.',error:'Could not load cases.',denied:'You do not have access to cases in this dialogue.'}
   };
   const caseText=key=>(caseLabels[window.tenantI18n?.language]||caseLabels.az)[key];
   function attachTabs(s){
@@ -135,14 +135,14 @@
   }
   function mountOperatorTabs(s){
     const tabs=[['main',null],['tasks','company_tasks'],['modules','company_modules'],['history','company_history'],
-      ...(s.crmEnabled?[['crm',null]]:[]),...(s.casesEnabled?[['cases',null]]:[])];
+      ...(s.crmEnabled?[['crm',null]]:[])];
     s.tabs=node('div');s.tabs.className='operator-company-tabs';s.tabs.setAttribute('role','tablist');
     s.panels=tabs.map(([id,action])=>{
       const panel=node('div');panel.id='operatorCompanyView-'+id;panel.setAttribute('role','tabpanel');
       const tab=button('',()=>selectTab(s,id));tab.id='operatorCompanyTab-'+id;tab.setAttribute('role','tab');
       tab.setAttribute('aria-controls',panel.id);panel.setAttribute('aria-labelledby',tab.id);
       let body=null,toolbar=null;
-      if(action||id==='crm'||id==='cases'){
+      if(action||id==='crm'){
         panel.tabIndex=0;
         if(action&&(id==='tasks'||id==='history')){toolbar=node('div');toolbar.dataset.companyActions='';panel.append(toolbar);}
         body=node('div');body.dataset.companySectionBody='';panel.append(body);
@@ -155,9 +155,13 @@
       const lang=window.tenantI18n?.language||'az',names=[...(sectionNames[lang]||sectionNames.az)];
       s.tabs.setAttribute('aria-label',t('label'));
       s.panels.forEach((item,i)=>{
-        item.tab.textContent=item.id==='cases'?caseText('tab'):names[i];
+        item.tab.textContent=names[i];
         if(s.activeTab===item.id)item.refreshLocale?.();
       });
+      if(s.cases){
+        s.cases.heading.textContent=caseText('heading');
+        s.cases.refreshLocale?.();
+      }
       for(const trigger of s.section.querySelectorAll('[data-company-action]')){
         trigger.textContent=(actionLabels[lang]||actionLabels.az)[trigger.dataset.companyAction==='task'?0:1];
       }
@@ -181,16 +185,34 @@
       item.panel.hidden=!selected;
       if(!selected&&item.read){item.read.abort();item.read=null;}
     }
+    if(id!=='main')cancelCaseRead(s.cases);
     if(changed&&id==='crm')s.onCrmOpen?.(s.panels.find(item=>item.id==='crm')?.body);
-    else if(changed&&id==='cases')void refreshCases(s);
-    else if(changed&&id!=='main')void loadTab(s,s.panels.find(item=>item.id===id));
+    else if(changed&&id==='main')void refreshCases(s);
+    else if(changed)void loadTab(s,s.panels.find(item=>item.id===id));
   }
-  async function refreshCases(s=state){
-    if(!s||s.activeTab!=='cases'||!current(s)||!panelOpen(s))return;
-    const item=s.panels.find(panel=>panel.id==='cases'),body=item.body;
-    item.read?.abort();
+  function mountCases(s){
+    const section=node('section'),heading=node('h3',caseText('heading')),body=node('div');
+    section.dataset.dialogActiveCases='';
+    heading.id='operatorActiveCasesHeading';
+    section.setAttribute('aria-labelledby',heading.id);
+    section.append(heading,body);s.main.append(section);
+    s.cases={heading,body,read:null,loaded:false};
+    void refreshCases(s);
+  }
+  function cancelCaseRead(item){
+    if(!item?.read)return;
+    item.read.abort();
+    item.read=null;
+    item.body.removeAttribute('aria-busy');
+  }
+  async function refreshCases(s=state,force=false){
+    const item=s?.cases;
+    if(!item)return;
+    if(force){item.loaded=false;cancelCaseRead(item);}
+    if(item.loaded||item.read||s.activeTab!=='main'||!current(s)||!panelOpen(s))return;
+    const body=item.body;
     const read=new AbortController();item.read=read;
-    const active=()=>item.read===read&&current(s)&&panelOpen(s)&&s.activeTab==='cases';
+    const active=()=>item.read===read&&current(s)&&panelOpen(s)&&s.activeTab==='main';
     item.refreshLocale=null;body.textContent=t('loading');body.setAttribute('aria-busy','true');
     const {channel_id,conversation_id,lead_id}=s.route;
     const supportPath=(window.TENANT_AI_AGENTS_CONFIG?.endpoint||'/api/platform/ai/')+'support-tickets';
@@ -198,6 +220,7 @@
       const {result}=await request(supportPath,s.member,{dialog_cases:1,channel_id,conversation_id,lead_id},false,read.signal);
       if(!active())return;
       if(!Array.isArray(result?.tickets))throw Error();
+      item.loaded=true;
       item.refreshLocale=()=>{
         const list=node('ul');list.className='operator-company-section-list';
         for(const ticket of result.tickets){
@@ -1074,6 +1097,7 @@
       route:exact,key,snapshot,lifecycle,initialCompanyName,read:null,panelEpoch:0};
     host.append(section);state=s;mountOperatorTabs(s);s.main.append(value,status);
     if(bindingEnabled){if(multi)mountCompanySet(s);else mountEditor(s);mountProfile(s);mountPublicLink(s);}
+    if(casesEnabled)mountCases(s);
     paintHeader(s);
     if(bindingEnabled){if(snapshot!==undefined)paint(s,snapshot);else refresh(s);}
   }
@@ -1131,6 +1155,9 @@
     .operator-deal-company-body{padding:12px 14px;min-width:0;overflow-wrap:anywhere}
     [data-operator-dialog-company]{min-width:0;color:var(--ink)}
     #operatorCompanyView-main:not([hidden]){display:grid;gap:7px;min-width:0}
+    [data-dialog-active-cases]{min-width:0;border-top:1px solid var(--line);margin-top:6px;padding-top:10px}
+    [data-dialog-active-cases] h3{margin:0 0 8px;font-size:14px}
+    [data-dialog-active-cases] p{margin:0;color:var(--muted);font-size:13px}
 
     :is(#operatorCompanyPanel,.operator-deal-company-panel,#supportCompanyHost) [role=tabpanel][hidden]{display:none!important}
     dialog:is(#operatorCompanyPanel,.operator-deal-company-panel) > .operator-client-panel-header{min-width:0;gap:6px;padding-block:4px}
@@ -1276,12 +1303,16 @@
     if(state?.deal||event.detail?.view!==(state?.embedded?'support':'dialogs'))clear();
   });
   document.addEventListener('tenant-language',()=>{if(state){state.labelTabs();if(state.bindingEnabled){state.labelProfile();labelPublicLink(state);state.labelPicker?.();}}});
-  document.addEventListener('tenant-dialog-reauthorized',()=>{if(!state?.deal&&state?.snapshot===undefined)refresh();});
-  document.addEventListener('tenant-support-changed',()=>void refreshCases());
+  document.addEventListener('tenant-dialog-reauthorized',()=>{
+    void refreshCases(state,true);
+    if(!state?.deal&&state?.snapshot===undefined)refresh();
+  });
+  document.addEventListener('tenant-support-changed',()=>void refreshCases(state,true));
   window.tenantDialogueCompany={mount,attachDeal,clear,refresh,closePicker(){state?.reset?.();state?.sync?.();},
     refreshActiveCompany(){if(state?.multi)refresh(state);},
     refreshPublicLink(force=false){void refreshCases();if(state?.bindingEnabled){if(state.multi){refresh(state);return;}syncPublicLink(state,force);syncProfile(state);}},
     hidePublicLink(){
+      if(state?.cases){state.cases.loaded=false;cancelCaseRead(state.cases);}
       if(!state?.bindingEnabled)return;
       clearPublicLink(state);
       if(state.multi){
