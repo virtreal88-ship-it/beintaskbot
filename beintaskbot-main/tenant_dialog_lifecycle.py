@@ -649,7 +649,8 @@ def decorate(cur, tenant, actor, dialog, *, details=True, allow_closed_archive=F
     return dialog
 
 
-def _transition_controls(cur, tenant, actor, channel, conversation, lead, current, rollout, policy, closed_episode, *, group=None):
+def _transition_controls(cur, tenant, actor, channel, conversation, lead, current, rollout, policy, closed_episode,
+                         *, group=None, participation_modes=None):
     accepted = current['state']=='accepted'
     active, can_send = _transition_source(cur, tenant, channel, check_send=accepted)
     last = None
@@ -669,20 +670,49 @@ def _transition_controls(cur, tenant, actor, channel, conversation, lead, curren
     if accepted:
         controls['can_dismiss'] = bool(last and markers is not None and not markers and rollout.admission_enabled)
         name = str(policy.profile.get('display_name') or '').strip()
-        if name:
+        if name and participation_modes is None:
             controls['accepted_by_name'] = name
     else:
         controls['can_submit_case'] = bool(closed_episode and not closed_episode['case_id'])
+    group_dialog = {}
     if group:
-        from tenant_dialog_group_work import decorate as decorate_group
+        import tenant_dialog_group_work as group_work
+        from tenant_dialog_presence import is_online
         from tenant_whatsapp_native_rollout import modes
-        decorate_group(view,actor,group,current,source=modes(cur,tenant).get(channel,{}),
-            admission=rollout.admission_enabled,can_update=True,online=True)
+        source_modes = participation_modes if participation_modes is not None else modes(cur,tenant)
+        online = (participation_modes is None or policy.profile.get('role') == 'owner'
+                  or is_online(cur,tenant,actor,source_channel=channel))
+        group_work.decorate(view,actor,group,current,source=source_modes.get(channel,{}),
+            admission=rollout.admission_enabled,can_update=True,online=online)
+        if participation_modes is not None:
+            work = controls['group_work']
+            if rollout.admission_enabled and (not work['role'] or policy.profile.get('role') == 'owner'):
+                switching = bool(work['role'])
+                work['reply_sources' if switching else 'sources'] = group_work.join_options(
+                    cur,tenant,actor,policy,conversation,group,source_modes,switching=switching)
+            from tenant_operator_group_status import attach_active_operators
+            attach_active_operators(cur,tenant,policy,[view],source_modes=source_modes)
+            group_dialog = {key:view[key] for key in (
+                'group_active_operators','group_active_operator_details','group_reply_source',
+                'can_use_copilot','can_edit_display_name','controls_allowed','available_actions',
+                'resume_allowed','send_block_reason') if key in view}
+            group_dialog.setdefault('group_reply_source',None)
     group_revision = view.get('group_work_revision')
     return {'lifecycle':controls,'can_send':view['can_send'],
             **({'group_work_revision':group_revision} if group_revision else {}),
-            **({'closed_episode':closed_episode} if closed_episode else {})}
+            **({'closed_episode':closed_episode} if closed_episode else {}),
+            **({'group_dialog':group_dialog} if group_dialog else {})}
 
+
+def _participation_controls(cur, tenant, actor, channel, conversation, lead, current, rollout, policy):
+    from tenant_dialog_group_work import active, snapshot, source_selection
+    from tenant_whatsapp_native_rollout import modes
+    source_modes = modes(cur, tenant, conversation=conversation)
+    group = snapshot(cur, tenant, conversation, actor=actor, **source_selection(source_modes))
+    if not active(group):
+        return None
+    return _transition_controls(cur, tenant, actor, channel, conversation, lead, current, rollout, policy,
+                                None, group=group, participation_modes=source_modes)
 
 
 def mutate(profile, payload):
@@ -824,7 +854,14 @@ def _mutate_once(profile, payload):
             if receipt:
                 if receipt['actor_id']!=actor or receipt['input_hash']!=digest: raise TenantLinearError('Запрос уже использован.',409)
                 require_access(cur,tenant,actor,'connect',channel,conversation,'view',owner=policy.profile.get('role')=='owner')
-                return receipt['result']
+                result=receipt['result']
+                if action in {'join_group','leave_group'} and result.get('operator_event'):
+                    current=_row(cur,tenant,channel,conversation)
+                    if current and current['revision']==result['lifecycle']['revision']:
+                        # Choices and active operators depend on live source grants.
+                        result['controls']=_participation_controls(cur,tenant,actor,channel,conversation,
+                            route['lead_id'],current,rollout,policy)
+                return result
             individual_close=action=='close' and payload.get('company_choice')=='unchanged'
             # An audited alias may resolve an identical historical receipt.
             # New single-dialogue actions must still target the exact shown address.
@@ -975,6 +1012,9 @@ def _mutate_once(profile, payload):
                 if action in {'accept','start'}:
                     result['controls']=_transition_controls(cur,tenant,actor,channel,conversation,route['lead_id'],
                         current,rollout,policy,None,group=group_work.snapshot(cur,tenant,conversation,**selection))
+                if action in {'join_group','leave_group'}:
+                    result['controls']=_participation_controls(cur,tenant,actor,channel,conversation,
+                        route['lead_id'],current,rollout,policy)
             elif (action=='accept' and exact_route) or individual_close:
                 result['controls']=_transition_controls(cur,tenant,actor,channel,conversation,route['lead_id'],
                                                         current,rollout,policy,closed_episode)
@@ -1008,12 +1048,12 @@ def _mutate_once(profile, payload):
               (audit_id,tenant,actor,audit_action,str(audit_episode),json.dumps(audit_payload)))
             if action=='dismiss':
                 result['lifecycle']['no_reply_needed']=True
-            if action in ('accept','start','dismiss','close','transfer'):
+            if action in ('accept','start','dismiss','close','transfer','join_group','leave_group'):
                 event_kind='takeover' if takeover else action
                 result['operator_event']={
                     'id':audit_id,'kind':'no_reply' if action=='dismiss' else event_kind,
                     'at':cur.fetchone()['created_at'].isoformat()}
-                if takeover or action in ('accept','start'):
+                if takeover or action in ('accept','start','join_group','leave_group'):
                     result['operator_event']['employee_name']=str(policy.profile.get('display_name') or '').strip()[:120]
                 elif action=='transfer':
                     cur.execute('''SELECT display_name FROM saas_tenant_members
@@ -1025,8 +1065,10 @@ def _mutate_once(profile, payload):
                   VALUES(%s::uuid,%s::uuid,%s,'dialog_transfer_group','dialog_episode',%s,%s::jsonb)''',
                   (str(uuid.uuid4()),tenant,actor,str(audit_episode),
                    json.dumps({**audit_payload,'operator_id':promoted['actor_id']})))
+            stored_result = ({key:value for key,value in result.items() if key!='controls'}
+                             if action in {'join_group','leave_group'} else result)
             cur.execute('''INSERT INTO saas_dialog_lifecycle_receipts(tenant_id,request_id,actor_id,input_hash,result)
-              VALUES(%s::uuid,%s::uuid,%s,%s,%s::jsonb)''',(tenant,request_id,actor,digest,json.dumps(result)))
+              VALUES(%s::uuid,%s::uuid,%s,%s,%s::jsonb)''',(tenant,request_id,actor,digest,json.dumps(stored_result)))
         conn.commit()
     return result
 

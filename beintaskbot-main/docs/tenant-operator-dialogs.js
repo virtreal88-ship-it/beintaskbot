@@ -801,6 +801,20 @@
     renderDialog(currentPage,{suppressRead:true});
     if(accepted)window.tenantDialogueCompany?.refresh?.();
   }
+  function applyGroupParticipationReceipt(route,action,result){
+    const controls=result.controls,lifecycle=controls?.lifecycle;
+    showLifecycleTimelineEvent(result.operator_event,action);
+    if(!currentPage||!sameDialog(currentPage.dialog,route)||!lifecycle?.group_work||
+       !Number.isSafeInteger(lifecycle.revision)||lifecycle.revision<=Number(currentDialog.lifecycle?.revision??-1)||
+       currentDialog.archive_read_only||currentDialog.owner_overview_read_only||currentDialog.search_overview_read_only)return;
+    const canSend=action==='join_group'&&controls.can_send===true;
+    currentDialog={...currentDialog,...controls.group_dialog,lifecycle:{...currentDialog.lifecycle,...lifecycle},
+      group_work_revision:controls.group_work_revision,can_send:canSend,
+      send_block_reason:canSend?'':controls.group_dialog?.send_block_reason||'dialog_accept_required'};
+    selectedDialog=currentDialog;
+    currentPage={...currentPage,dialog:currentDialog,scroll_to_latest:false};
+    renderDialog(currentPage,{suppressRead:true});
+  }
   async function lifecycleAction(route,action,button,target,episodeId){
     if(button.disabled||!sameDialog(route,currentDialog))return;
     const groupId=route.lifecycle?.group_work?.id||route.lifecycle?.group_restart_episode_id;
@@ -809,19 +823,29 @@
     let payload=lifecycleRequests.get(key);
     if(!payload){payload={provider:route.provider,channel_id:route.channel_id,conversation_id:route.conversation_id,lead_id:route.lead_id,action,expected_revision:route.lifecycle?.revision,request_id:crypto.randomUUID(),...(target?{target_employee_id:Number(target)}:{}),...(action==='dismiss'?{message_id:route.lifecycle?.last_inbound_id,individual_no_reply:true}:{}),...(episodeId?{episode_id:episodeId}:{}),...(action==='close'?{company_choice:'unchanged'}:{}),...(groupId?{expected_group_episode_id:groupId}:{})};lifecycleRequests.set(key,payload);}
     lifecycleInFlight.add(key);button.disabled=true;
+    const participation=action==='join_group'||action==='leave_group';
     const confirmingGroup=route.lifecycle?.group_available&&['accept','start'].includes(action);
-    if(confirmingGroup){
+    const originalLabel=button.textContent;
+    const pendingLabel=confirmingGroup||participation
+      ?groupWorkText(({accept:'accepting',start:'starting',join_group:'joining',leave_group:'leaving'})[action]):null;
+    if(pendingLabel){
       button.setAttribute('aria-busy','true');
-      button.textContent=groupWorkText(action==='accept'?'accepting':'starting');
+      button.textContent=pendingLabel;
     }
     try{
       const result=await api('dialogs_lifecycle','POST',payload);
       lifecycleRequests.delete(key);
       if(version!==epoch)return;
-      if(['accept','takeover','start','close','dismiss','leave_group'].includes(action))updateLifecycleList(route,result.lifecycle||result.dialog?.lifecycle);
+      if(participation||['accept','takeover','start','close','dismiss'].includes(action))
+        updateLifecycleList(route,(participation&&result.controls?.lifecycle)||result.lifecycle||result.dialog?.lifecycle);
       if(view!==openRevision||!sameDialog(route,currentDialog))return;
       closeLifecycleModal();dialogPageCache.delete(pageCacheKey(route));
       if(result.group_changed){
+        if(participation&&result.operator_event){
+          applyGroupParticipationReceipt(route,action,result);
+          void openDialog(currentDialog,true,'',{suppressRead:true});
+          listFlight=null;lastListAt=0;void refresh(false,false,{suppressRead:true});return;
+        }
         if(result.controls&&['accept','start'].includes(action))applyLifecycleReceipt(route,action,result);
         if(['leave_group','close'].includes(action)){
           if($('sendChat'))$('sendChat').disabled=true;
@@ -885,16 +909,16 @@
       }
     }finally{
       lifecycleInFlight.delete(key);button.removeAttribute('aria-busy');
-      if(confirmingGroup&&version===epoch&&view===openRevision&&sameDialog(route,currentDialog)&&button.isConnected){
+      if(pendingLabel&&version===epoch&&view===openRevision&&sameDialog(route,currentDialog)&&button.isConnected){
         button.disabled=false;
-        if(button.textContent===groupWorkText(action==='accept'?'accepting':'starting'))button.textContent=lifecycleText(action);
+        if(button.textContent===pendingLabel)button.textContent=originalLabel;
       }
     }
   }
   const groupWorkText=key=>({
-    ru:{join:'Присоединиться',return:'Вернуться в диалог',leave:'Завершить своё участие',close:'Завершить общий диалог',transfer:'Передать ведение',accepting:'Принимаем…',starting:'Начинаем…',leader:'Ведущий',participant:'Участник',number:'Номер отправки',offline:'Установите статус «В сети», чтобы ответить.',join_group:'Подключился к диалогу',leave_group:'Завершил участие',transfer_group:'Ведение передано'},
-    az:{join:'Qoşul',return:'Dialoqa qayıt',leave:'İştirakımı tamamla',close:'Ümumi dialoqu tamamla',transfer:'Rəhbərliyi ötür',accepting:'Qəbul edilir…',starting:'Başladılır…',leader:'Aparıcı',participant:'İştirakçı',number:'Göndərən nömrə',offline:'Cavab vermək üçün «Onlayn» statusunu seçin.',join_group:'Dialoqa qoşuldu',leave_group:'İştirakı tamamladı',transfer_group:'Rəhbərlik ötürüldü'},
-    en:{join:'Join',return:'Return to dialogue',leave:'Complete my participation',close:'Complete the group conversation',transfer:'Transfer lead',accepting:'Accepting…',starting:'Starting…',leader:'Lead',participant:'Participant',number:'Sending number',offline:'Go online to reply.',join_group:'Joined the conversation',leave_group:'Completed their participation',transfer_group:'Lead transferred'}
+    ru:{join:'Присоединиться',return:'Вернуться в диалог',leave:'Завершить своё участие',close:'Завершить общий диалог',transfer:'Передать ведение',accepting:'Принимаем…',starting:'Начинаем…',joining:'Подключаем…',leaving:'Завершаем участие…',leader:'Ведущий',participant:'Участник',number:'Номер отправки',offline:'Установите статус «В сети», чтобы ответить.',join_group:'Подключился к диалогу',leave_group:'Завершил участие',transfer_group:'Ведение передано'},
+    az:{join:'Qoşul',return:'Dialoqa qayıt',leave:'İştirakımı tamamla',close:'Ümumi dialoqu tamamla',transfer:'Rəhbərliyi ötür',accepting:'Qəbul edilir…',starting:'Başladılır…',joining:'Qoşulur…',leaving:'İştirak tamamlanır…',leader:'Aparıcı',participant:'İştirakçı',number:'Göndərən nömrə',offline:'Cavab vermək üçün «Onlayn» statusunu seçin.',join_group:'Dialoqa qoşuldu',leave_group:'İştirakı tamamladı',transfer_group:'Rəhbərlik ötürüldü'},
+    en:{join:'Join',return:'Return to dialogue',leave:'Complete my participation',close:'Complete the group conversation',transfer:'Transfer lead',accepting:'Accepting…',starting:'Starting…',joining:'Joining…',leaving:'Completing participation…',leader:'Lead',participant:'Participant',number:'Sending number',offline:'Go online to reply.',join_group:'Joined the conversation',leave_group:'Completed their participation',transfer_group:'Lead transferred'}
   }[i18n.language]||{})[key];
   function openGroupWorkModal(route){
     closeLifecycleModal();

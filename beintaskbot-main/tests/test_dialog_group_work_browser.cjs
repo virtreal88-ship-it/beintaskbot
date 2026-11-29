@@ -26,6 +26,8 @@ async function setup(page, {emptySecondRoute=false, archiveFirstRoute=false, sha
     let active = archiveFirstRoute||sharedFirstRoute||adminReplySources;
     let alone = false;
     let holdHistory = false;
+    const waitingHistory = [];
+    const participationEvents = [];
     const acceptance = {id:'accepted',kind:'accept',employee_name:'Operator A',at:'2026-11-26T08:00:01Z'};
     const peers = [{employee_id:'33',name:'Operator A'}];
     const makeRoute = (id,lead,number) => ({provider:'connect',channel_active:true,channel_id:id,
@@ -66,11 +68,18 @@ async function setup(page, {emptySecondRoute=false, archiveFirstRoute=false, sha
         const view=dialog(routes.find(route=>route.channel_id===url.searchParams.get('channel_id')));
         if(url.searchParams.get('group_work_revision')==='1')result={revision:view.group_work_revision};
         else{
-          if(holdHistory)await new Promise(resolve=>{window.finishGroupHistory=()=>{holdHistory=false;resolve();};});
-          result={dialog:view,operator_events:active?[acceptance]:[],
+          result={dialog:view,operator_events:active?[acceptance,...participationEvents]:[],
             messages:joined?[{id:'first',external_id:'first',direction:'incoming',source:'connect',message_type:'text',
               body:'Fixture reply',author_type:'employee',author_name:'Operator A',sending_number:'+994500000111',
               created_at:'2026-11-26T08:00:00Z'}]:[],read_through_message_id:null,next_before:null};
+          if(holdHistory)await new Promise(resolve=>{
+            waitingHistory.push(resolve);
+            window.finishGroupHistory=()=>{
+              holdHistory=false;
+              delete window.finishGroupHistory;
+              waitingHistory.splice(0).forEach(finish=>finish());
+            };
+          });
         }
       }else if(url.pathname.endsWith('/dialogs_lifecycle')){
         const command=JSON.parse(options.body);
@@ -92,6 +101,14 @@ async function setup(page, {emptySecondRoute=false, archiveFirstRoute=false, sha
         if(command.action==='accept'){
           result.operator_event={...acceptance,employee_name:'Operator B'};
           result.controls={can_send:view.can_send,lifecycle:view.lifecycle,group_work_revision:view.group_work_revision};
+        }
+        if(['join_group','leave_group'].includes(command.action)){
+          const event={id:command.action+':'+revision,kind:command.action,employee_name:'Operator B',
+            at:new Date(Date.parse(acceptance.at)+revision*1000).toISOString()};
+          participationEvents.push(event);
+          result.operator_event=event;
+          result.controls={can_send:view.can_send,lifecycle:view.lifecycle,group_work_revision:view.group_work_revision};
+          if(window.holdGroupParticipationHistory)holdHistory=true;
         }
       }else if(url.pathname.endsWith('/dialogs')){
         const sources=joined?[dialog(routes.find(route=>route.channel_id===ownChannel))]:sharedFirstRoute?[dialog(routes[0])]:routes.map(dialog);
@@ -247,11 +264,24 @@ async function verifyJoinSharedNumber(page) {
   assert.equal(command.lead_id,42);
   assert.equal(await page.locator('#chatText').isDisabled(),false);
 
+  await page.evaluate(()=>{window.holdGroupParticipationHistory=true;});
   await page.locator('[data-operator-lifecycle="leave_group"]').click();
+  await page.waitForFunction(()=>typeof window.finishGroupHistory==='function');
   await page.waitForFunction(()=>window.tenantOperator.currentDialog?.lifecycle.group_work?.left);
+  const departure=page.locator('[data-operator-timeline-event="leave_group:2"]');
+  assert.match(await departure.innerText({timeout:1000}),/Завершил участие.*Operator B/);
   assert.equal(await page.locator('#chatText').isDisabled(),true);
+  assert.match(await join.innerText(),/^Вернуться в диалог$/);
+  // Rejoin during the still-pending history reload from the previous action.
   await join.click();
   await page.waitForFunction(()=>window.tenantOperator.currentDialog?.lifecycle.group_work?.role==='participant');
+  const rejoined=page.locator('[data-operator-timeline-event="join_group:3"]');
+  assert.match(await rejoined.innerText({timeout:1000}),/Подключился к диалогу.*Operator B/);
+  assert.equal(await page.locator('#chatText').isDisabled(),false);
+  await page.evaluate(()=>window.finishGroupHistory());
+  await page.locator('#operatorConversationContent[aria-busy="false"]').waitFor();
+  assert.equal(await departure.count(),1);
+  assert.equal(await rejoined.count(),1);
   assert.equal(await page.locator('#chatText').isDisabled(),false);
   const actions=await page.evaluate(()=>window.groupRequests.map(({action,channel_id})=>[action,channel_id]));
   assert.deepEqual(actions,[['join_group','b'],['leave_group','b'],['join_group','b']]);
