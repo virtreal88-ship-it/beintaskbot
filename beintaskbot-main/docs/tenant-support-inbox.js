@@ -146,6 +146,8 @@
       #supportDetail .support-case-main,#supportDetail .support-case-main>[data-support-panel]{display:flex;flex-direction:column;flex:1;min-width:0;min-height:0;overflow:hidden;padding:0}
       #supportDetail #supportPanel-developer{padding:12px 16px;gap:8px;overflow:auto}
       #supportDeveloperHistory{flex:1;min-height:0;overflow:auto;overscroll-behavior:contain;background:var(--app-raised,var(--paper));border-radius:10px;padding:8px}
+      #supportDeveloperPastHistory{flex:none;max-height:35%;overflow:auto;overscroll-behavior:contain;background:var(--app-raised,var(--paper));border-radius:10px}
+      #supportDeveloperPastHistory:empty{display:none}
       #supportDeveloperPastHistory details{border-bottom:1px solid var(--line);padding:8px}
       #supportDeveloperPastHistory summary{cursor:pointer}
       #supportDeveloperRoute{display:grid;gap:8px;grid-template-columns:repeat(auto-fit,minmax(min(180px,100%),1fr))}
@@ -754,8 +756,8 @@ const developerPath=(state,suffix='/developer')=>ticketPath(state.ticket,suffix)
     '<option value="'+esc(value(item))+'">'+esc(label(item))+'</option>').join('');
   const developerPayload=target=>({channel_id:target.channel_id,conversation_id:target.conversation_id});
   const developerRecipient=target=>target?.recipient_key||target?.conversation_id||'';
-  function renderDeveloperHistory(host,deliveries,sessions,chat,isCurrent){
-    const opened=new Set([...host.querySelectorAll('details[open]')].map(section=>section.dataset.chatSession));
+  function renderDeveloperHistory(host,pastHost,deliveries,sessions,chat,isCurrent){
+    const opened=new Set([...pastHost.querySelectorAll('details[open]')].map(section=>section.dataset.chatSession));
     const grouped=new Map(sessions.map(session=>[session.id,[]]));
     const routes=new Map(sessions.map(session=>[session.id,{...session,provider:'connect'}]));
     for(const item of deliveries){
@@ -791,14 +793,17 @@ const developerPath=(state,suffix='/developer')=>ticketPath(state.ticket,suffix)
     const past=[...grouped].filter(([id])=>id!==chat?.id).map(([id,items])=>{
       const session=sessionMap.get(id),title=id==='legacy'?chatCopy('legacy'):chatCopy('previous');
       const openedAt=session?.opened_at||items[0]?.chat_opened_at;
-      return '<details data-chat-session="'+esc(id)+'" '+(opened.has(id)?'open':'')+'><summary>'+esc(title+(openedAt?' · '+i18n.date(openedAt):''))
+      const developer=session?.developer_name||'';
+      return '<details data-chat-session="'+esc(id)+'" '+(opened.has(id)?'open':'')+'><summary>'+esc(title+(developer?' · '+developer:'')+(openedAt?' · '+i18n.date(openedAt):''))
         +'</summary>'+marker('started',openedAt)+render(id,items)+marker('ended',session?.closed_at)+'</details>';
     }).join('');
     const active=chat&&!chat.restricted?marker('started',chat.opened_at)+render(chat.id,grouped.get(chat.id)||[]):'';
-    host.innerHTML='<div id="supportDeveloperPastHistory">'+past+'</div><div id="supportDeveloperCurrentHistory">'+active+'</div>';
+    host.innerHTML='<div id="supportDeveloperCurrentHistory">'+active+'</div>';
+    pastHost.innerHTML=past;
     const current=()=>isCurrent()&&host.isConnected&&!host.closest('[hidden]');
     window.tenantOperator?.bindHistoryMessages?.(host,messages,current);
-    for(const button of host.querySelectorAll('[data-developer-attachment]'))button.onclick=()=>{
+    window.tenantOperator?.bindHistoryMessages?.(pastHost,messages,current);
+    for(const button of [...host.querySelectorAll('[data-developer-attachment]'),...pastHost.querySelectorAll('[data-developer-attachment]')])button.onclick=()=>{
       if(!current())return;
       const {route,id}=attachments.get(button.dataset.developerAttachment);
       const query=scopedParams();query.set('lead_id',route.lead_id);query.set('channel_id',route.channel_id);
@@ -828,12 +833,13 @@ const developerPath=(state,suffix='/developer')=>ticketPath(state.ticket,suffix)
           <button id="supportDeveloperSend" type="submit" class="primary" disabled>${t('send')}</button>
         </div>
       </form>
+      <div id="supportDeveloperPastHistory"></div>
       <small id="supportDeveloperQuoteHint" hidden>${chatCopy('quote')}</small>
       <p id="supportDeveloperStatus" role="status">${esc(t('loading'))}</p>`;
     const input=$('supportDeveloperText'),select=$('supportDeveloperTarget'),source=$('supportDeveloperSource'),
       send=$('supportDeveloperSend'),add=$('supportDeveloperNew'),end=$('supportDeveloperEnd'),
       composer=$('supportDeveloperComposer'),routeForm=$('supportDeveloperRoute'),status=$('supportDeveloperStatus'),
-      history=$('supportDeveloperHistory'),earlier=$('supportDeveloperEarlier'),latest=$('supportDeveloperLatest'),
+      history=$('supportDeveloperHistory'),pastHistory=$('supportDeveloperPastHistory'),earlier=$('supportDeveloperEarlier'),latest=$('supportDeveloperLatest'),
       hint=$('supportDeveloperQuoteHint'),mediaHost=$('supportDeveloperMedia');
     const current=()=>activeTicket(state)&&host.isConnected;
     const canChange=()=>state.ticket.support_update_allowed&&canOpenCaseDialog(state.ticket);
@@ -937,7 +943,7 @@ const developerPath=(state,suffix='/developer')=>ticketPath(state.ticket,suffix)
     function revoke(){
       loaded=false;canStart=false;targets=[];targetRevision++;targetLoading=false;
       developerDrafts.delete(draftKey(chat?.id));developerDrafts.delete(draftKey(null));
-      useChat(null);input.value='';attempt=null;history.replaceChildren();paintRecipients();
+      useChat(null);input.value='';attempt=null;history.replaceChildren();pastHistory.replaceChildren();paintRecipients();
       before='';nextBefore='';hasHistory=false;renderedHistory='';sessions=[];deliveries=[];
       repaint();
     }
@@ -952,7 +958,7 @@ const developerPath=(state,suffix='/developer')=>ticketPath(state.ticket,suffix)
       before=cursor;if(!merge){nextBefore=data.next_before||'';updatedWhileBrowsing=false;}
       hasHistory=!!(sessions.length||deliveries.length);
       const signature=JSON.stringify([chat?.id,sessions,deliveries]);
-      if(renderedHistory!==signature){renderDeveloperHistory(history,deliveries,sessions,chat,current);renderedHistory=signature;}
+      if(renderedHistory!==signature){renderDeveloperHistory(history,pastHistory,deliveries,sessions,chat,current);renderedHistory=signature;}
       loaded=true;repaint();
     }
     async function refresh(force=false,cursor=before,sessionId=''){
@@ -995,7 +1001,7 @@ const developerPath=(state,suffix='/developer')=>ticketPath(state.ticket,suffix)
               developerDrafts.delete(draftKey(chat?.id));
             }
             sessions=[];deliveries=[];before='';nextBefore='';
-            history.replaceChildren();renderedHistory='';hasHistory=false;
+            history.replaceChildren();pastHistory.replaceChildren();renderedHistory='';hasHistory=false;
             await refresh(true,'');
             historyRefreshRequired=false;
           }else if(sessionId)await refresh(true,'',sessionId);

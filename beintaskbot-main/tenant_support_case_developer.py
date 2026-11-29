@@ -279,7 +279,8 @@ def select_recipient(profile, ticket, key):
 def _read_history(cur, profile, tenant, actor, policy, scope, ticket, boundary, page_size, chat_id=None):
     send_policy=_send_policy(cur,profile,tenant,ticket,scope)
     cur.execute("""SELECT h.id::text,h.channel_id::text,h.conversation_id,h.opened_at,h.closed_at,
-        c.lead_id,initial.consultation_id
+        c.lead_id,initial.consultation_id,
+        COALESCE(NULLIF(c.manual_display_name,''),NULLIF(c.display_name,''),NULLIF(c.contact_name,'')) AS developer_name
       FROM saas_support_developer_chats h
       LEFT JOIN saas_connect_conversations c ON c.tenant_id=h.tenant_id AND c.connect_channel_id=h.channel_id
         AND c.conversation_id=h.conversation_id
@@ -342,7 +343,7 @@ def _read_history(cur, profile, tenant, actor, policy, scope, ticket, boundary, 
     first=visible[0] if visible and len(deliveries)>page_size else None
     before=f"{first['created_at'].isoformat()}|{first['message_id']}" if first else None
     return {'can_start':send_policy is not None,'active_chat':active or _public_chat(current,False),'starting_chat':starting,
-            'sessions':[{k:row[k] for k in ('id','opened_at','closed_at','lead_id','channel_id','conversation_id')} for row in sessions],
+            'sessions':[{k:row[k] for k in ('id','opened_at','closed_at','lead_id','channel_id','conversation_id','developer_name')} for row in sessions],
             'deliveries':visible,'next_before':before}
 
 

@@ -140,7 +140,7 @@ function installCardFixture(){
           const selected=[developer,otherSource].find(item=>item.channel_id===body.channel_id&&item.conversation_id===body.conversation_id);
           if(!selected)return reply('Invalid source',403);
           if(!active){
-            fixture.chats[id]={...selected,id:body.request_id,lead_id:99,can_send:true,consultation_id:crypto.randomUUID(),opened_at:new Date().toISOString()};
+            fixture.chats[id]={...selected,developer_name:selected.customer_name,id:body.request_id,lead_id:99,can_send:true,consultation_id:crypto.randomUUID(),opened_at:new Date().toISOString()};
             fixture.sessions[id].unshift(fixture.chats[id]);
           }
           const chat=fixture.chats[id];
@@ -504,6 +504,8 @@ function installCardFixture(){
    await send.click();
    await page.locator('#supportDeveloperCurrentHistory').getByText('New session',{exact:true}).waitFor();
    assert.equal(await page.locator('#supportDeveloperCurrentHistory').getByText('First exact message').count(),0);
+   assert.equal(await page.locator('#supportDeveloperComposer').evaluate(form=>!!(form.compareDocumentPosition(document.querySelector('#supportDeveloperPastHistory'))&Node.DOCUMENT_POSITION_FOLLOWING)),true);
+   assert.match(await page.locator('#supportDeveloperPastHistory > details > summary').first().innerText(),/Synthetic developer/);
    await page.locator('#supportDeveloperPastHistory > details > summary').click();
    await page.locator('#supportDeveloperPastHistory').getByText('First exact message',{exact:true}).waitFor();
    await page.locator('#supportDeveloperPastHistory').getByText(/Диалог завершён/).waitFor();
