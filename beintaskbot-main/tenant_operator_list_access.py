@@ -13,12 +13,23 @@ class ListAccessRevalidationError(TenantLinearError):
         super().__init__('Диалог недоступен: его принял другой сотрудник.', 404)
 
 
+def _busy_conversations(cur, locks):
+    if not locks:
+        return set()
+    cur.execute('''SELECT pg_try_advisory_xact_lock_shared(hashtextextended(key,0)) AS acquired
+      FROM unnest(%s::text[]) WITH ORDINALITY AS locks(key,n) ORDER BY n''',
+                ([key for key, _ in locks],))
+    return {conversation for (_, conversation), result in zip(locks, cur.fetchall(), strict=True)
+            if not result['acquired']}
+
+
 class ListAccess:
-    def __init__(self, cur, tenant, policy, rows, rollout):
+    def __init__(self, cur, tenant, policy, rows, rollout, *, defer_busy_groups=False):
         from tenant_dialog_access import require_source, sql_filter
         from tenant_dialog_lifecycle import visibility_sql
         self.update = {}
         self.groups = {}
+        self.pending_groups = set()
         if policy.has_scoped_access('dialogs'):
             for provider, channel in sorted({(r['provider'], str(r['channel_id'])) for r in rows}):
                 try:
@@ -63,15 +74,31 @@ class ListAccess:
                 return {route: str(links.get(route, route[1])) for route in routes}
             canonical = resolved()
             from tenant_ai_group_coordination import group_jid
-            keys = []
+            locks = []
             for channel, conversation in sorted(set((ch, canonical[(ch, jid)]) for ch, jid in routes), key=lambda r: (r[1], r[0])):
                 if group_jid(conversation):
-                    keys.append('ai-group:' + json.dumps([str(tenant), 'connect', conversation]))
-                keys.append('ai-dialog:' + json.dumps([str(tenant), 'connect', channel, conversation]))
-            # WITH ORDINALITY preserves the established group-before-route order.
-            cur.execute('''SELECT pg_advisory_xact_lock(hashtextextended(key,0))
-              FROM unnest(%s::text[]) WITH ORDINALITY AS locks(key,n) ORDER BY n''', (keys,))
-            cur.fetchall()
+                    locks.append(('ai-group:' + json.dumps([str(tenant), 'connect', conversation]), conversation))
+                locks.append(('ai-dialog:' + json.dumps([str(tenant), 'connect', channel, conversation]), conversation))
+            if defer_busy_groups:
+                group_locks = list(dict.fromkeys(item for item in locks if item[0].startswith('ai-group:')))
+                busy = _busy_conversations(cur, group_locks)
+                # A writer that holds the group lock must be able to take its
+                # route locks even while the list is reading the other groups.
+                busy.update(_busy_conversations(cur, [
+                    (key, conversation) for key, conversation in locks
+                    if key.startswith('ai-dialog:') and conversation not in busy]))
+                self.pending_groups = {route[1] for route, target in canonical.items() if target in busy}
+                routes = [route for route in routes if route[1] not in self.pending_groups]
+                canonical = {route: canonical[route] for route in routes}
+                if not routes:
+                    self.groups = {group: set() for group in groups}
+                    return
+            else:
+                # WITH ORDINALITY preserves the established group-before-route order.
+                cur.execute('''SELECT pg_advisory_xact_lock(hashtextextended(key,0))
+                  FROM unnest(%s::text[]) WITH ORDINALITY AS locks(key,n) ORDER BY n''',
+                            ([key for key, _ in locks],))
+                cur.fetchall()
             targets = sorted(set(canonical.values()))
             cur.execute('''SELECT revision FROM saas_ai_conversation_state WHERE tenant_id=%s::uuid
               AND provider='connect' AND channel_id='' AND conversation_id=ANY(%s::text[]) FOR SHARE''', (tenant, targets))

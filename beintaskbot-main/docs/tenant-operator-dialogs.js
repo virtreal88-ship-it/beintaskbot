@@ -1640,15 +1640,19 @@
     const observed=colleagueId();
     const key=observed?'dialogs?'+new URLSearchParams({search,channel:$('operatorChannel').value,lifecycle:queueMode(),
       offset:append?nextOffset||0:0,observed_operator_id:observed,expected_tenant_id:member.tenant_id,expected_user_id:member.telegram_id}):
-      'dialogs?'+new URLSearchParams({search,channel:$('operatorChannel').value,agent:$('operatorAgent').value,state:$('operatorState').value,lifecycle:queueMode(),offset:append?nextOffset||0:0,paired_history:'1',...(queueMode()==='all'?{mixed_history_card:'1'}:{}),...(ownerOverviewMode()?{owner_overview:'1'}:{}),...(search?{search_overview:'1'}:{}),...(overview?{expected_tenant_id:member.tenant_id,expected_user_id:member.telegram_id}:{})});
+      'dialogs?'+new URLSearchParams({search,channel:$('operatorChannel').value,agent:$('operatorAgent').value,state:$('operatorState').value,lifecycle:queueMode(),offset:append?nextOffset||0:0,paired_history:'1',defer_busy_groups:'1',...(queueMode()==='all'?{mixed_history_card:'1'}:{}),...(ownerOverviewMode()?{owner_overview:'1'}:{}),...(search?{search_overview:'1'}:{}),...(overview?{expected_tenant_id:member.tenant_id,expected_user_id:member.telegram_id}:{})});
     if(listFlight?.key===key)return listFlight.promise;
     if(reuse&&!append&&key===lastListKey&&Date.now()-lastListAt<5000){renderRows();return Promise.resolve();}
     const revision=++listRevision,version=epoch;
+    let retryBusyGroups=false;
     $('operatorRows').setAttribute('aria-busy','true');if(!rows.length)notice(t('loading'));
     const promise=(async()=>{try{
       const needsRevision=!observed&&!append&&!messageRevision;
       const result=await api(needsRevision?key+'&message_revision=1':key);
       if(version!==epoch||revision!==listRevision)return;
+      const groupsPending=result.groups_pending===true;
+      retryBusyGroups=groupsPending&&!options.busyGroupsRetried;
+      if(groupsPending&&append){notice(t('dialogGroupsPending'));return result;}
       if(needsRevision&&typeof result.message_revision==='string'){
         messageRevision=result.message_revision;
         scheduleMessageUpdates();
@@ -1664,7 +1668,7 @@
       }
       const selectedChanged=observeLatestMessages(result.dialogs);rows=append?[...new Map(rows.concat(result.dialogs).map(row=>[row.group_sources?.length?'connect-group:'+row.conversation_id:dialogKey(row),row])).values()]:result.dialogs;nextOffset=result.next_offset;
       reconcileLifecycleRows();lastListKey=key;lastListAt=Date.now();
-      $('operatorResultsCount').textContent=t('dialogResultCount').replace('{count}',String(result.total_count||0));badge(result.unread_count);setOptions('operatorChannel',result.channels,'allChannels');setOptions('operatorAgent',result.agents,'allAgents');renderRows();notice('');
+      $('operatorResultsCount').textContent=t('dialogResultCount').replace('{count}',String(result.total_count||0));badge(result.unread_count);setOptions('operatorChannel',result.channels,'allChannels');setOptions('operatorAgent',result.agents,'allAgents');renderRows(groupsPending);notice(groupsPending&&rows.length?t('dialogGroupsPending'):'');
       const liveHistory=options.liveHistory;
       const historyUpdated=liveHistory&&sameDialog(liveHistory.route,currentDialog)&&await liveHistory.promise;
       if(version!==epoch||revision!==listRevision)return;
@@ -1684,7 +1688,15 @@
       else if(currentDialog&&!options.suppressRead)void markDialogReadIfVisible(currentPage);
       return result;
     }catch(error){if(version===epoch&&revision===listRevision)notice(error.message);}
-    finally{if(version===epoch&&revision===listRevision){listFlight=null;$('operatorRows').setAttribute('aria-busy','false');}}})();
+    finally{
+      if(version===epoch&&revision===listRevision){
+        listFlight=null;$('operatorRows').setAttribute('aria-busy','false');
+        if(retryBusyGroups)setTimeout(()=>{
+          if(version===epoch&&revision===listRevision&&inDialogsView()&&!document.hidden)
+            void refresh(append,false,{suppressRead:true,messageChangeOnly:true,busyGroupsRetried:true});
+        },1500);
+      }
+    }})();
     listFlight={key,promise};return promise;
   }
   const audioEvidenceFields=['has_transcription','audio_transcript','analysis_state','analysis_diagnostic','analysis_receipt_diagnostic'];
@@ -2109,7 +2121,7 @@
     if(route?.provider!=='operator_widget'||!route.operator_account)return '';
     return route.crm_company_id ? route.dialog_company_name : clientCardText('company')+' (Operator) · '+route.operator_account;
   }
-  function renderRows(){
+  function renderRows(groupsPending=false){
     $('operatorRows').innerHTML=rows.map((row,index)=>{
       const companyName=row.provider==='operator_widget'?widgetCompany(row):
         (member?.role==='owner'||capabilities.dialog_company_binding===true)?row.dialog_company_name:'';
@@ -2135,7 +2147,7 @@
           ${capabilities.dialog_company_binding===true?'':`<span class="operator-state operator-row-status" data-state="${esc(row.agent_status||row.display_state)}">${esc(agentModeLabel(row))}</span>`}
         </span>
       </button>`;
-    }).join('')||`<p class="operator-conversation-placeholder">${t('empty')}</p>`;
+    }).join('')||`<p class="operator-conversation-placeholder">${t(groupsPending?'dialogGroupsPending':'empty')}</p>`;
     if(!colleagueId()){
       hydrateAvatars();
       hydrateRowContacts();

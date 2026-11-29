@@ -117,6 +117,49 @@ def card(actor, **options):
                  if r['conversation_id']==GROUP),None)
 
 
+def test_busy_group_does_not_block_dialog_list_or_bypass_source_access(collaboration, monkeypatch):
+    from aiohttp import web
+    from aiohttp.test_utils import TestClient, TestServer
+    from tenant_ai_dialog_scope import lock_dialog
+    from tenant_operator_api import handler
+
+    db, _, _ = collaboration
+    other_group = '120363000000701000@g.us'
+    db.execute("""INSERT INTO saas_connect_conversations
+      (tenant_id,connect_channel_id,conversation_id,conversation_kind,lead_id)
+      VALUES(%s,%s,%s,'group',1003)""", (A, CA, other_group))
+    db.commit()
+    monkeypatch.setattr(dialogs, '_connect', lambda: psycopg.connect(
+        db.dsn, row_factory=dict_row, options='-c lock_timeout=150ms'))
+
+    async def verify():
+        app = web.Application()
+        app.router.add_get('/dialogs', handler(lambda _: profile(33), 'https://fixture.invalid',
+                                               logging.getLogger(__name__), 'dialogs'))
+        query = {'lifecycle': 'all'}
+        async with TestClient(TestServer(app)) as client:
+            with psycopg.connect(db.dsn, row_factory=dict_row) as writer, writer.cursor() as cur:
+                lock_dialog(cur, A, 'connect', CA, GROUP)
+                blocked = await client.get('/dialogs', params=query)
+                assert blocked.status == 503
+                response = await client.get('/dialogs', params={**query, 'defer_busy_groups': '1'})
+                assert response.status == 200
+                partial = (await response.json())['result']
+                assert partial['groups_pending'] is True and partial['next_offset'] is None
+                assert GROUP not in json.dumps(partial)
+                assert {'client', other_group} <= {row['conversation_id'] for row in partial['dialogs']}
+                assert all(source['id'] != 'connect:'+CB for source in partial['channels'])
+            response = await client.get('/dialogs', params={**query, 'defer_busy_groups': '1'})
+            assert response.status == 200
+            complete = (await response.json())['result']
+            assert 'groups_pending' not in complete
+            group = next(row for row in complete['dialogs'] if row['conversation_id'] == GROUP)
+            assert group['channel_id'] == CA
+            assert all(row['channel_id'] == CA for row in group.get('group_sources', []))
+
+    asyncio.run(verify())
+
+
 def incoming(connection, actor, provider, *, sender='994500000199@s.whatsapp.net', happened=None):
     channel,lead,_=SOURCES[actor]
     mid=str(uuid.uuid4())
