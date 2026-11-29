@@ -33,7 +33,7 @@ def _handoff(f,case_id,message_ids):
 @pytest.mark.parametrize('code',['az','ru','en','tr'])
 def test_new_ai_consultation_reuses_exact_completed_case_summary_with_provenance(language_db,monkeypatch,code):
     f=language_db;_policy(mode='fixed',fixed=code)
-    page,ids=_case(f,[EN],expected=code)
+    page,ids=_case(f,[EN],expected=code,legacy_open_case=True)
     job=_handoff(f,page['ticket']['id'],ids)
     monkeypatch.setattr(internal,'_connect',f['factory'])
     receipt=internal.create_from_ai(job,recipient_id=33,reason='English technical reason code',

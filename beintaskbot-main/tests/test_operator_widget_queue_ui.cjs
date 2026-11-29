@@ -66,6 +66,12 @@ const wait = async predicate => {
   await tick();await tick();await w.tenantOperator.openDialog(site);
   const selected=()=>d.querySelector('.dialog-source-tabs [aria-pressed=true]');
   assert.deepEqual([...d.querySelectorAll('.dialog-source-tabs button')].map(b=>b.textContent),['Чат','WhatsApp','Комментарий']);
+  const tabBar=w.getComputedStyle(d.querySelector('.dialog-source-tabs'));
+  const tabButton=w.getComputedStyle(d.querySelector('.dialog-source-tabs button'));
+  assert.equal(tabBar.borderTopWidth,'0px','no horizontal line above the composer tabs');
+  assert.equal(tabBar.gap,'8px');
+  assert.equal(tabButton.paddingBlockStart||tabButton.paddingTop,'3px');
+  assert.equal(tabButton.borderBottomWidth,'2px','keep the tab indicator');
   assert.equal(selected().textContent,'Чат');
   const closeControl=()=>d.querySelector('[data-operator-lifecycle=close]');
   assert(!closeControl(),'waiting dialogue cannot be completed');

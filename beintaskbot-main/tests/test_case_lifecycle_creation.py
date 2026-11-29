@@ -13,7 +13,7 @@ from tenant_linear_policy import TenantLinearError
 
 def create_data(episode, revision=1, **extra):
     return {'request_id':str(uuid.uuid4()),'channel_id':CA,'conversation_id':'client','lead_id':41,
-            'episode_id':episode,'expected_revision':revision,'description':'Synthetic request',**extra}
+            'episode_id':episode,'expected_revision':revision,'description':'Synthetic request','employee_request':'Check the report',**extra}
 
 
 def seed_members(db,episode,total=255):
@@ -72,14 +72,29 @@ def test_creation_revalidates_episode_owner_scope_and_cas(episodes,wrong):
     episodes.commit()
 
 
-def test_old_open_case_is_not_reused_for_new_cycle(episodes):
+def test_manual_cases_are_independent_within_and_across_cycles(episodes):
     first=command()['lifecycle'];seed_members(episodes,first['id'],2)
-    case=store.create(PROFILE,create_data(first['id']))['ticket']['id']
+    request=create_data(first['id'])
+    case=store.create(PROFILE,request)['ticket']
+    another=store.create(PROFILE,create_data(first['id'],description='Separate issue',
+                                             employee_request='Review the second issue'))['ticket']
     command('close',1);second=command('start',2)['lifecycle']
-    with pytest.raises(TenantLinearError,match='другого цикла'):
-        store.create(PROFILE,create_data(second['id'],3))
-    assert store.detail(PROFILE,case)['ticket']['dialog_episode_id']==first['id']
+    third=store.create(PROFILE,create_data(second['id'],3))['ticket']
+    assert len({case['id'],another['id'],third['id']})==3
+    assert case['dialog_episode_id']==another['dialog_episode_id']==first['id']
+    assert third['dialog_episode_id']==second['id']
+    assert store.create(PROFILE,request)['ticket']['id']==case['id']
+    assert another['description']=='Separate issue'
+    assert another['employee_request']=='Review the second issue'
+    assert another['priority']=='normal'
+    assert len(store.list_dialog_cases(PROFILE,CA,'client',41)['tickets'])==3
+    store.update(PROFILE,case['id'],{'status':'resolved'})
+    assert {row['id'] for row in store.list_dialog_cases(PROFILE,CA,'client',41)['tickets']}=={another['id'],third['id']}
     assert state(episodes)['state']=='accepted'
+    for changed in ({'employee_request':'Changed input'},{'description':'Different issue'}):
+        with pytest.raises(TenantLinearError) as error:
+            store.create(PROFILE,{**request,**changed})
+        assert error.value.status==409
 
 
 def test_binding_schema_upgrade_is_additive_and_reads_fail_closed(db,monkeypatch):
@@ -193,11 +208,16 @@ def test_joined_group_operator_can_create_visible_case_on_the_exact_source(episo
     assert store.list_dialog_cases(PROFILE, wrong_channel, group, wrong_lead)['tickets'] == []
     assert [msg['id'] for msg in store.detail(staff, ticket['id'], card_history=True)['messages']] == [messages[participant_channel]]
     assert store.create(staff, request)['ticket']['id'] == ticket['id']
+    another=store.create(staff,{**request,'request_id':str(uuid.uuid4()),'description':'Separate group issue'})['ticket']
+    assert another['id']!=ticket['id'] and another['dialog_episode_id']==shared_episode
+    assert {row['id'] for row in store.list_dialog_cases(staff, participant_channel, group, request['lead_id'])['tickets']}=={
+        ticket['id'], another['id']}
+    assert store.list_dialog_cases(PROFILE, wrong_channel, group, wrong_lead)['tickets'] == []
 
     db.execute("""UPDATE saas_dialog_group_participants SET left_at=clock_timestamp()
         WHERE tenant_id=%s AND episode_id=%s AND actor_id=33""", (A, shared_episode))
     db.commit()
     with pytest.raises(TenantLinearError):
         store.create(staff, {**request, 'request_id': str(uuid.uuid4())})
-    assert db.execute('SELECT count(*) AS n FROM saas_support_tickets')[0]['n'] == 1
+    assert db.execute('SELECT count(*) AS n FROM saas_support_tickets')[0]['n'] == 2
     assert db.execute('SELECT operator_id FROM saas_dialog_episodes')[0]['operator_id'] == 11

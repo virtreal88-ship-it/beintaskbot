@@ -73,7 +73,7 @@ def frozen_case(isolated, monkeypatch):
         _persist_saved(local, row)
 
     created = cases.create(PROFILE, {'request_id': str(uuid.uuid4()), 'lead_id': 41,
-        'description': 'Synthetic support request',
+        'description': 'Synthetic support request', 'employee_request': 'Review selected media',
         'message_ids': selected, 'assigned_developer_channel_id': CA,
         'assigned_developer_conversation_id': DEVELOPER, 'developer_confirmed': True})
     case_id = created['ticket']['id']

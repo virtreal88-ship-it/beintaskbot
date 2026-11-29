@@ -7,8 +7,8 @@
   };
   const style = document.createElement('style');
   style.textContent = `
-    .dialog-source-tabs{display:flex;align-items:stretch;gap:clamp(8px,2vw,20px);padding:0 10px;flex:none;background:var(--card,#fff);border-top:1px solid var(--border,#ddd)}
-    .dialog-source-tabs button{appearance:none;border:0;border-bottom:2px solid transparent;border-radius:0;background:transparent;color:inherit;font:inherit;font-size:14px;padding:6px 2px;min-width:0}
+    .dialog-source-tabs{display:flex;align-items:stretch;gap:8px;padding:0 8px;flex:none;background:var(--card,#fff);border-top:0}
+    .dialog-source-tabs button{appearance:none;border:0;border-bottom:2px solid transparent;border-radius:0;background:transparent;color:inherit;font:inherit;font-size:14px;padding:3px 2px;min-width:0}
     .dialog-source-tabs button[aria-pressed=true]{color:var(--accent,#2676bb);border-bottom-color:currentColor;font-weight:600}
     .dialog-source-tabs button:disabled{opacity:.52;cursor:default}
     .dialog-channel-muted,.dialog-note-form[hidden]{display:none!important}

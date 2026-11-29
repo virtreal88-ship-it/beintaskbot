@@ -23,11 +23,15 @@ const {installOperatorCaseFixture}=require('./operator_case_ui_fixture.cjs'),{in
  assert.deepEqual(await page.evaluate(count=>caseUI.calls.slice(count).map(call=>call.path),beforeOpen),[],
    'a verified open dialogue needs no API request to display the form');
  assert.equal(await modal.locator('[role=dialog]').evaluate(n=>n.scrollWidth<=n.clientWidth+1),true);
- const question=modal.locator('textarea');
+ const question=modal.getByLabel('Case description'),employeeRequest=modal.getByLabel('What the employee needs to do');
  const priority=modal.locator('#operatorCreateCasePriority');
  assert.equal(await priority.inputValue(),'normal');
  await priority.selectOption('urgent');
  await question.fill('Synthetic case description');
+ await employeeRequest.fill('   ');
+ await modal.locator('[type=submit]').click();
+ assert.equal(await page.evaluate(()=>caseUI.calls.filter(c=>c.method==='POST'&&c.path.endsWith('/support-tickets')).length),0);
+ await employeeRequest.fill('Check the printer');
  assert.equal(await modal.locator('[type=submit]').textContent(),'Create ticket');
  assert.equal(await modal.getByRole('button').count(),2);
  await modal.locator('[type=submit]').click();
@@ -39,9 +43,16 @@ const {installOperatorCaseFixture}=require('./operator_case_ui_fixture.cjs'),{in
  assert.equal(payload.expected_revision,7);
  assert.equal(payload.priority,'urgent');
  assert.equal(payload.description,'Synthetic case description');
- assert.equal(payload.original_description,'Synthetic case description');
- assert.equal(payload.next_steps,'');
+ assert.equal(payload.employee_request,'Check the printer');
  assert.equal(state.lifecycle.state,'accepted');
+ await create.click();
+ await question.fill('Another issue');
+ await employeeRequest.fill('Check a second device');
+ await modal.locator('[type=submit]').click();
+ await modal.waitFor({state:'detached'});
+ const receipts=await page.evaluate(()=>caseUI.calls.filter(c=>c.method==='POST'&&c.path.endsWith('/support-tickets')).map(c=>c.body.request_id));
+ assert.equal(receipts.length,2);
+ assert.notEqual(receipts[0],receipts[1]);
  assert.equal(state.calls.some(c=>c.path.endsWith('/dialogs_lifecycle')||c.path.endsWith('/chat/send')||c.path.includes('dialog-consultations')),false);
  await page.evaluate(async()=>{caseUI.route={...caseUI.route,can_send:false,lifecycle:{...caseUI.route.lifecycle,state:'waiting'}};await tenantOperator.openDialog(caseUI.route);});assert.equal(await create.count(),0);
  }finally{await page.close();}}

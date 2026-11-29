@@ -215,7 +215,7 @@ def finish(item, result, usage):
             else:
                 cur.execute('UPDATE saas_chat_ai_runs SET status=%s,updated_at=now() WHERE tenant_id=%s::uuid AND request_id=%s::uuid', ('completed' if provider_completed else 'unknown',tenant,item['run_id']))
             if result:
-                cur.execute('''UPDATE saas_support_tickets SET description=CASE WHEN description=%s THEN %s ELSE description END,summary=%s,
+                cur.execute('''UPDATE saas_support_tickets SET description=CASE WHEN manual_input_hash IS NULL AND description=%s THEN %s ELSE description END,summary=%s,
                   suggestions=CASE WHEN suggestions=%s THEN %s ELSE suggestions END,
                   next_steps=CASE WHEN next_steps=%s THEN %s ELSE next_steps END,
                   risk_assessment=CASE WHEN risk_assessment=%s THEN %s ELSE risk_assessment END,

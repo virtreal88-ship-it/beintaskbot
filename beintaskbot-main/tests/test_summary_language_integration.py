@@ -147,17 +147,24 @@ def _messages(f, messages, *, tenant=A, channel=CA, lead=41):
 
 
 def _case(f, messages, *, ui='ru', expected='az', automatic=True, profile=None, lead=41,
-          tenant=A, channel=CA, developer=DEVELOPER):
+          tenant=A, channel=CA, developer=DEVELOPER, legacy_open_case=False):
     profile = profile or {**PROFILE, 'language': ui, 'locale': ui, 'ui_language': ui}
     if automatic and languages.read(profile)['source'] == 'legacy':
         _policy(profile)
     ids = _messages(f, messages, tenant=tenant, channel=channel, lead=lead)
     f['output_language'] = expected
     result = cases.create(profile, {'request_id': str(uuid.uuid4()), 'lead_id': lead, 'message_ids': ids,
-        'description': 'Synthetic support request',
+        'description': 'Synthetic support request', 'employee_request': 'Verify customer evidence',
         'assigned_developer_channel_id': channel, 'assigned_developer_conversation_id': developer,
         'developer_confirmed': True})
-    return result, ids
+    case_id = result['ticket']['id']
+    if legacy_open_case:
+        # Seed the shared route slot used by pre-existing cases and automated handoffs.
+        f['db'].execute('UPDATE saas_support_tickets SET manual_input_hash=NULL WHERE tenant_id=%s::uuid AND id=%s::uuid',
+                        (tenant,case_id))
+        f['db'].commit()
+    cases.summarize_created(tenant, {'id': case_id, 'created': True})
+    return cases.detail(profile, case_id), ids
 
 
 def _assert_language(f, result, language, *, method=None):
