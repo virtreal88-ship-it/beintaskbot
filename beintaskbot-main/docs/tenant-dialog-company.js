@@ -184,7 +184,8 @@
     document.addEventListener('pointerdown',event=>{
       if(!region.contains(event.target)&&!progress.button.contains(event.target))closeCaseProgress(s);
     },{capture:true,signal});
-    document.addEventListener('keydown',event=>{
+    // Handle Escape before the parent panel's document-level handler.
+    window.addEventListener('keydown',event=>{
       if(event.key!=='Escape'||event.defaultPrevented)return;
       event.preventDefault();event.stopPropagation();closeCaseProgress(s,true);
     },{capture:true,signal});
