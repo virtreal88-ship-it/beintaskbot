@@ -995,6 +995,9 @@ def update(profile, ticket_id, data):
                 if current['assigned_to'] not in (None,actor):
                     raise TenantLinearError('Обращение уже взял другой сотрудник.',409)
                 data={'status':'in_progress','assigned_to':actor}
+            if data.get('status')=='resolved':
+                from tenant_support_case_developer import ensure_no_open_chat
+                ensure_no_open_chat(cur,tenant,ticket_id)
             if ('assigned_developer_channel_id' in data) != ('assigned_developer_conversation_id' in data):
                 raise TenantLinearError('Выберите чат разработчика целиком.')
             if 'assigned_developer_channel_id' in data and data['assigned_developer_channel_id'] is not None:
@@ -1111,6 +1114,8 @@ def complete(profile, data):
                         actor=actor,description=note[:1000],source='manual',lead_id=lead_id)
                     ticket_id=str(receipt['id'])
                 require(cur,profile,ticket_id,'update',lock=True)
+                from tenant_support_case_developer import ensure_no_open_chat
+                ensure_no_open_chat(cur,tenant,ticket_id)
                 cur.execute('''UPDATE saas_support_tickets SET status='resolved',resolved_at=COALESCE(resolved_at,now()),
                   completion_outcome=%s,completion_note=%s,knowledge_candidate_requested=%s,updated_at=now()
                   WHERE tenant_id=%s::uuid AND id=%s::uuid''',(outcome,note,propose,tenant,ticket_id))

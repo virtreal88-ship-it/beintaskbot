@@ -324,9 +324,10 @@
   function mountCaseCompany(state){
     if(companyAuthPending||!activeTicket(state))return;
     const desktop=desktopCase(),visible=desktop?state.activeTab!=='dialog':state.activeTab==='company';
-    // On mobile the parent tab already hides the company panel; keep its mounted view state when switching tabs.
-    if(state.companyPanel){state.companyPanel.setVisible(desktop?visible:true);return;}
-    if(!desktop&&!visible)return;
+    // The parent tab hides the panel on mobile. Keep it mounted while hidden, then
+    // reconcile it through mount() when shown so a stale embedded handle is repaired.
+    if(!desktop&&!visible){state.companyPanel?.setVisible(true);return;}
+    if(desktop&&!visible){state.companyPanel?.setVisible(false);return;}
     const host=$('supportCompanyHost');
     if(!host)return;
     state.companyHost=host;
@@ -339,7 +340,7 @@
     const route=caseRoute(state.ticket),current=()=>activeTicket(state)&&host.isConnected;
     const crmApi=(path,method,data)=>apiAt(endpoint.replace(/support-tickets$/,''),path,method,data);
     let crmMount=null;
-    state.companyPanel=window.tenantDialogueCompany.mount({host,route,member,caseId:state.ticket.id,embedded:true,visible,bindingEnabled,crmEnabled,
+    state.companyPanel=window.tenantDialogueCompany.mount({host,route,member,caseId:state.ticket.id,embedded:true,visible:true,bindingEnabled,crmEnabled,
       onClear:()=>{state.companyPanel=null;},
       multiCompany:accessCapabilities.dialog_company_set===true,isCurrent:current,
       onCrmOpen:crmHost=>{
