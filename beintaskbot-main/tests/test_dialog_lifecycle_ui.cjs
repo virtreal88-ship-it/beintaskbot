@@ -2,7 +2,7 @@ const fs=require('node:fs'),assert=require('node:assert/strict');
 const {JSDOM}=require(process.env.SUPPORT_CASES_JSDOM||'jsdom');
 const read=p=>fs.readFileSync(p,'utf8'),tick=()=>new Promise(r=>setTimeout(r,0));
 (async()=>{
- await verifyInternalComment();await verifyInternalComment(false);await verifyImmediateListState(false);await verifyImmediateListState(true);await verifyCompanyCompletion();await verifyOwnerOverview();await verifySidebarTransfer();
+ await verifyInternalComment();await verifyInternalComment(false);await verifyImmediateListState(false);await verifyImmediateListState(true);await verifyCompanyCompletion();await verifyOwnerOverview();await verifySidebarTransfer();await verifySidebarTransfer('admin');
  const dom=new JSDOM(read('docs/tenant-app.html'),{url:'https://example.test/app?view=dialogs',runScripts:'outside-only'}),w=dom.window,d=w.document;
  const profile={member:{tenant_id:'tenant',telegram_id:33,role:'owner',active:true},capabilities:{modules:{dialogs:true,support:true}}};
  let route={provider:'connect',lead_id:41,channel_id:'channel',conversation_id:'client',agent_id:'agent',agent_name:'Agent',state:'human',can_send:false,send_block_reason:'dialog_accept_required',controls_allowed:true,available_actions:['resume'],lifecycle_enabled:true,lifecycle:{id:'episode',state:'waiting',revision:1,can_accept:true,last_inbound_id:'latest-inbound'}};
@@ -299,12 +299,13 @@ async function verifyCompanyCompletion(){
 }
 
 
-async function verifySidebarTransfer(){
+async function verifySidebarTransfer(role='operator'){
  const dom=new JSDOM(read('docs/tenant-app.html'),{url:'https://example.test/app?view=dialogs',runScripts:'outside-only'}),w=dom.window,d=w.document;
- const profile={member:{tenant_id:'tenant',telegram_id:33,role:'operator',active:true},capabilities:{modules:{dialogs:true}}};
+ const profile={member:{tenant_id:'tenant',telegram_id:33,role,active:true},capabilities:{modules:{dialogs:true}}};
  const own={provider:'connect',lead_id:41,channel_id:'exact-source',conversation_id:'client',can_send:true,lifecycle_enabled:true,
   lifecycle:{state:'accepted',operator_id:33,revision:3,can_transfer:true}};
  const passive={...own,channel_id:'passive',lead_id:42,archive_read_only:true};
+ const recipientName=role==='admin'?'Away employee':'Online operator';
  let mode='empty',failed=false,release;const requests=[];
  w.tenantProfileSnapshot=profile;w.matchMedia=()=>({matches:true,addListener(){},removeListener(){}});w.alert=()=>{};
  w.confirm=()=>{throw Error('transfer must not ask for a second confirmation');};
@@ -317,13 +318,13 @@ async function verifySidebarTransfer(){
      assert.equal(path.searchParams.get('channel_id'),'exact-source');assert.equal(path.searchParams.get('expected_revision'),'3');
      assert.equal(path.searchParams.get('expected_user_id'),'33');
      if(mode==='delay')await new Promise(r=>release=r);
-     return ok({targets:mode==='empty'?[]:[{employee_id:33,name:'Self'},{employee_id:44,name:'Online operator'}]});
+     return ok({allow_offline:role==='admin',targets:mode==='empty'?[]:[{employee_id:33,name:'Self'},{employee_id:44,name:recipientName}]});
    }
    if(path.pathname.endsWith('/dialogs_lifecycle')){
      requests.push(body);
      if(failed)return{ok:false,status:403,json:async()=>({success:false})};
      return ok({lifecycle:{...own.lifecycle,revision:4,operator_id:44},
-       operator_event:{id:'confirmed-transfer',kind:'transfer',at:'2026-01-02T12:00:00Z',employee_name:'Online operator'}});
+       operator_event:{id:'confirmed-transfer',kind:'transfer',at:'2026-01-02T12:00:00Z',employee_name:recipientName}});
    }
    if(path.pathname.endsWith('/dialogs/company-panel/preferences'))return ok({open:body?.open||false});
    if(path.pathname.endsWith('/dialogs'))return ok({dialogs:[],channels:[],agents:[]});
@@ -346,10 +347,10 @@ async function verifySidebarTransfer(){
  d.querySelector('#operatorCompanyPanelOpen').click();
  const menu=d.querySelector('#operatorSidebarTransfer details');menu.open=true;
  await tick();await tick();
- assert.match(menu.textContent,/No eligible employees online/);
+ assert.match(menu.textContent,role==='admin'?/No employees have access to this source/:/No eligible employees online/);
  const refresh=()=>{menu.open=false;return tick().then(()=>{menu.open=true;return tick();}).then(tick);};
  mode='online';await refresh();
- assert.deepEqual([...menu.querySelectorAll('[data-transfer-targets] button')].map(b=>b.textContent),['Online operator']);
+ assert.deepEqual([...menu.querySelectorAll('[data-transfer-targets] button')].map(b=>b.textContent),[recipientName]);
  assert(!d.querySelector('#operatorLifecycleModal'));
  failed=true;menu.querySelector('[data-transfer-targets] button').click();await tick();
  assert.match(menu.querySelector('[role=status]').textContent,/status changed/);
@@ -365,10 +366,12 @@ async function verifySidebarTransfer(){
  const next=d.querySelector('#operatorSidebarTransfer details');next.open=true;await tick();await tick();
  failed=false;const target=next.querySelector('[data-transfer-targets] button');target.click();target.click();await tick();await tick();
  assert.equal(requests.length,2,'one POST per confirmed choice, even with rapid repeated click');
- assert.equal(requests[1].online_only,true);assert.equal(requests[1].target_employee_id,44);assert.equal(requests[1].expected_revision,3);
+ assert.equal(requests[1].online_only,role==='admin'?undefined:true);
+ assert.equal(requests[1].allow_offline,role==='admin'?true:undefined);
+ assert.equal(requests[1].target_employee_id,44);assert.equal(requests[1].expected_revision,3);
  assert.equal(requests[1].channel_id,'exact-source');assert(!d.querySelector('#operatorLifecycleModal'));
  const confirmation=d.querySelector('#chatRows [data-operator-timeline-event="confirmed-transfer"]');
- assert.equal(confirmation?.firstElementChild.textContent,'Online operator · Dialog transferred');
+ assert.equal(confirmation?.firstElementChild.textContent,recipientName+' · Dialog transferred');
  assert(!d.querySelector('#chatRows [data-message-id]'),'the outgoing history is no longer visible');
  assert(!d.querySelector('#sendChat'),'the transferred chat no longer has a composer');
  d.querySelector('#operatorConversationHeader [data-operator-back]').click();
