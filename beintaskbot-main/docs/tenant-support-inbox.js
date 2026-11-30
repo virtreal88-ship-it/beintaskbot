@@ -364,16 +364,13 @@
   const activeTicket=state=>Boolean(state)&&state===detailData&&modalOpen&&selected===state.ticket.id&&allowed();
   function mountCaseCompany(state){
     if(companyAuthPending||!activeTicket(state))return;
-    const desktop=desktopCase(),visible=desktop||state.activeTab==='company';
+    const desktop=desktopCase(),visible=desktop?state.activeTab!=='dialog':state.activeTab==='company';
     // The parent tab hides the panel on mobile. Keep it mounted while hidden, then
     // reconcile it through mount() when shown so a stale embedded handle is repaired.
     if(!desktop&&!visible){state.companyPanel?.setVisible(true);return;}
+    if(desktop&&!visible){state.companyPanel?.setVisible(false);return;}
     const host=$('supportCompanyHost');
     if(!host)return;
-    if(desktop&&state.companyPanel&&state.companyHost===host){
-      state.companyPanel.setVisible(true);
-      return;
-    }
     state.companyHost=host;
     const bindingEnabled=accessCapabilities.dialog_company_binding===true;
     const crmEnabled=Boolean(window.tenantDialogCrm)&&(bindingEnabled||['customers','deals','tasks'].some(right=>window.tenantOperator?.hasRight(right)));
@@ -384,7 +381,7 @@
     const route=caseRoute(state.ticket),current=()=>activeTicket(state)&&host.isConnected;
     const crmApi=(path,method,data)=>apiAt(endpoint.replace(/support-tickets$/,''),path,method,data);
     let crmMount=null;
-    state.companyPanel=window.tenantDialogueCompany.mount({host,route,member,caseId:state.ticket.id,embedded:true,visible,bindingEnabled,crmEnabled,
+    state.companyPanel=window.tenantDialogueCompany.mount({host,route,member,caseId:state.ticket.id,embedded:true,visible:true,bindingEnabled,crmEnabled,
       onClear:()=>{state.companyPanel=null;},
       multiCompany:accessCapabilities.dialog_company_set===true,isCurrent:current,
       onCrmOpen:crmHost=>{
@@ -552,7 +549,7 @@
     if(format)format.hidden=active!=='overview';
     for(const name of casePanes){
       const panel=$('supportPanel-'+name),tab=$('supportTab-'+name),dataRegion=desktop&&['details','company'].includes(name);
-      panel.hidden=!dataRegion&&name!==active;
+      panel.hidden=(!dataRegion&&name!==active)||(name==='company'&&active==='dialog');
       panel.setAttribute('role',dataRegion?'region':'tabpanel');
       panel.setAttribute('aria-labelledby',dataRegion?(name==='company'?'supportCompanyHeading':'supportDataHeading'):tab.id);
       tab.hidden=dataRegion;tab.setAttribute('aria-selected',String(name===active));tab.tabIndex=name===active?0:-1;
