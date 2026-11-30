@@ -585,8 +585,12 @@ function installCardFixture(){
    assert.equal(await page.locator('#supportPriority').inputValue(),'low');
    assert.equal(await page.locator('#supportPriority option:checked').textContent(),'Низкий');
    await page.locator('#supportEditAssignee').selectOption('33');
+   const patchesBeforeAssigneeSave=await page.evaluate(()=>notificationCaseFixture.patches.length);
    await page.locator('#supportSave').click();
-   await page.waitForFunction(()=>notificationCaseFixture.patches.length===5&&!document.querySelector('#supportSave').disabled);
+   await page.waitForFunction(before=>{
+     const fixture=notificationCaseFixture,ticket=fixture.tickets.find(row=>row.id===fixture.caseB);
+     return fixture.patches.length===before+1&&String(ticket.assigned_to)==='33'&&!document.querySelector('#supportSave').disabled;
+   },patchesBeforeAssigneeSave);
    assert.equal(await page.locator('#supportPriority').inputValue(),'low');
    const preserved=await page.evaluate(()=>({patch:notificationCaseFixture.patches.at(-1),ticket:notificationCaseFixture.tickets.find(ticket=>ticket.id===notificationCaseFixture.caseB)}));
    assert.equal('priority' in preserved.patch||'response_due_at' in preserved.patch,false);
