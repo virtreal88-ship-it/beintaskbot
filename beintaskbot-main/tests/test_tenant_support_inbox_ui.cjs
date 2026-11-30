@@ -5,6 +5,7 @@ const {JSDOM}=require('../.support-test-deps/node_modules/jsdom');
 const source=fs.readFileSync(path.join(__dirname,'../docs/tenant-support-inbox.js'),'utf8');
 const ticket={id:'ticket-1',assigned_developer_channel_id:'old-channel',assigned_developer_conversation_id:'old-developer',assigned_developer_name:'Historical developer <img src=x>',contact_name:'<img src=x onerror=alert(1)>',channel_name:'Night WhatsApp',channel_id:'client-channel',conversation_id:'client',lead_id:41,description:'Нет связи',summary:'Проверить линию',summary_state:'completed',status:'waiting',source:'ai_handoff',reason:'Не помогла перезагрузка',created_at:'2026-10-16T00:00:00Z',last_message_at:'2026-10-16T01:00:00Z'};
 const profile={tenant_id:'company-a',telegram_id:11,role:'owner'};
+const cardQuery='?expected_tenant_id=company-a&expected_user_id=11&card_history=1&compact_card=1';
 const members=[{telegram_id:11,display_name:'Support'}];
 const response=value=>({ok:true,json:async()=>({success:true,result:value})});
 const settle=async()=>{for(let i=0;i<8;i++)await new Promise(resolve=>setImmediate(resolve));};
@@ -90,11 +91,11 @@ function setup(fetch,url='https://crm.test/app',rights=true,realOperator=false){
    deepCalls.push({url,init});
    if(url==='/api/platform/me')return{ok:true,json:async()=>({member:profile})};
    if(url.startsWith('/api/platform/ai/internal-consultations'))return response({consultations:[]});
-   if(url==='/api/platform/ai/support-tickets/'+id+'?card_history=1')return response({ticket:{...ticket,id},messages:[],expert_results:[],next_before:null});
+   if(url==='/api/platform/ai/support-tickets/'+id+cardQuery)return response({ticket:{...ticket,id},messages:[],expert_results:[],next_before:null});
    return response({tickets:[],members,next_offset:null});
  },'https://crm.test/app?view=support&support_ticket_id='+id);
  await settle();
- assert.equal(deepCalls.filter(x=>x.url==='/api/platform/ai/support-tickets/'+id+'?card_history=1').length,1);
+ assert.equal(deepCalls.filter(x=>x.url==='/api/platform/ai/support-tickets/'+id+cardQuery).length,1);
  assert.match(deep.window.document.querySelector('#supportDetail').textContent,/Нет связи/);
  assert.equal(deepCalls.filter(x=>x.init.method&&x.init.method!=='GET').length,0);
  deep.window.close();
@@ -103,7 +104,7 @@ function setup(fetch,url='https://crm.test/app',rights=true,realOperator=false){
    focusCalls.push({url,init});
    if(url==='/api/platform/me')return{ok:true,json:async()=>({member:profile})};
    if(url.startsWith('/api/platform/ai/internal-consultations'))return response({consultations:[]});
-   if(url==='/api/platform/ai/support-tickets/'+id+'?card_history=1&message_id='+messageId)
+   if(url==='/api/platform/ai/support-tickets/'+id+cardQuery+'&message_id='+messageId)
      return response({ticket:{...ticket,id,channel_id:'channel-a'},messages:[],expert_results:[],focus_message:{id:messageId,external_id:'connect:synthetic',message_type:'image',media_evidence_context:'<img src=x onerror=alert(1)>'},next_before:null});
    return response({tickets:[],members,next_offset:null});
  },'https://crm.test/app?view=support&support_ticket_id='+id+'&support_ticket_message_id='+messageId);
@@ -117,7 +118,7 @@ function setup(fetch,url='https://crm.test/app',rights=true,realOperator=false){
  const noDialogs=setup(async(url)=>{
    if(url==='/api/platform/me')return{ok:true,json:async()=>({member:profile})};
    if(url.startsWith('/api/platform/ai/internal-consultations'))return response({consultations:[]});
-   if(url.startsWith('/api/platform/ai/support-tickets/'+id+'?card_history=1&message_id='))return response({ticket:{...ticket,id,channel_id:'channel-a'},messages:[],expert_results:[],focus_message:{id:messageId,external_id:'connect:synthetic',message_type:'image'},next_before:null});
+   if(url.startsWith('/api/platform/ai/support-tickets/'+id+cardQuery+'&message_id='))return response({ticket:{...ticket,id,channel_id:'channel-a'},messages:[],expert_results:[],focus_message:{id:messageId,external_id:'connect:synthetic',message_type:'image'},next_before:null});
    return response({tickets:[],members,next_offset:null});
  },'https://crm.test/app?view=support&support_ticket_id='+id+'&support_ticket_message_id='+messageId,permission=>permission==='support');
  await settle();assert.equal(noDialogs.window.document.querySelector('[data-focused-attachment] button'),null);noDialogs.window.close();

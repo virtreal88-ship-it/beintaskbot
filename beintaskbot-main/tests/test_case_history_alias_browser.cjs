@@ -11,13 +11,22 @@ function installAliasFixture(mode){
   const response=await base(input,options);
   if(!url.pathname.startsWith('/api/platform/ai/support-tickets/')||!response.ok)return response;
   const data=await response.json();if(!data.result?.ticket)return new Response(JSON.stringify(data),{headers:{'Content-Type':'application/json'}});
-  const earlier=url.searchParams.has('before');f.casePages.push({path:url.pathname,before:url.searchParams.get('before'),period:url.searchParams.get('card_history')});
-  if(earlier&&mode==='rejected')return new Response(JSON.stringify({success:false,error:'Case history access revoked'}),{status:403,headers:{'Content-Type':'application/json'}});
-  data.result.messages=Array.from({length:earlier?20:50},(_,index)=>({id:index===0?(earlier?'older-case-message':'case-message'):(earlier?'older-':'current-')+index,direction:'incoming',author_name:'Customer',body:(earlier?'Earlier accepted-interval message ':'Pinned case message ')+index,message_type:'text',happened_at:'2026-11-02T10:00:00Z'}));
-  data.result.next_before=earlier?null:'case-cursor';data.result.history_context={boundary_status:'accepted_interval',accepted_at:'2026-11-02T09:00:00Z',created_at:'2026-11-02T12:00:00Z',fallback:null};
+  const before=url.searchParams.get('before');
+  f.casePages.push({path:url.pathname,before,period:url.searchParams.get('card_history'),compact:url.searchParams.get('compact_card')});
+  if(before&&mode==='rejected')return new Response(JSON.stringify({success:false,error:'Case history access revoked'}),{status:403,headers:{'Content-Type':'application/json'}});
+  const end=before?Number(before.slice(5)):70,start=Math.max(0,end-15);
+  data.result.messages=Array.from({length:end-start},(_,index)=>{
+    const i=start+index;
+    return {id:'case-'+i,direction:'incoming',author_name:'Customer',body:'Accepted-interval message '+i,
+      message_type:'text',happened_at:new Date(Date.UTC(2026,10,2,10,0,i)).toISOString()};
+  });
+  data.result.next_before=start?'case-'+start:null;
+  data.result.history_context={boundary_status:'accepted_interval',accepted_at:'2026-11-02T09:00:00Z',created_at:'2026-11-02T12:00:00Z',fallback:null};
   if(mode==='unknown'){
-    data.result.messages=[];data.result.next_before=null;
-    data.result.history_context.boundary_status='boundary_unknown';data.result.history_context.accepted_at=null;
+    data.result.messages=[];
+    data.result.next_before=null;
+    data.result.history_context.boundary_status='boundary_unknown';
+    data.result.history_context.accepted_at=null;
   }
   return new Response(JSON.stringify(data),{headers:{'Content-Type':'application/json'}});
  };
@@ -34,12 +43,12 @@ function installAliasFixture(mode){
   await page.goto(origin+'/app?'+query);
   await page.locator('#supportTab-history[aria-selected=true]').waitFor();
   if(mode==='unknown')await page.locator('#supportDialogueNotice').filter({hasText:'Не удалось подтвердить время принятия.'}).waitFor();
-  else await page.locator('#supportHistory [data-message-id=case-message]').waitFor();
+  else await page.locator('#supportHistory [data-message-id=case-69]').waitFor();
   return {context,page,errors};
  }
  try{
   for(const mode of ['accepted','unknown','rejected']){const {context,page,errors}=await mount(mode);try{
-   assert.equal(await page.locator('#supportHistory [data-message-id=case-message]').count(),mode==='unknown'?0:1);
+   assert.equal(await page.locator('#supportHistory [data-message-id=case-69]').count(),mode==='unknown'?0:1);
    assert.equal(await page.locator('#supportDialogueHistory,#supportDialogueRefresh').count(),0,'retired full-dialogue history controls are absent');
    assert.equal(await page.locator('#supportPanel-history textarea:not(#supportDescription,#supportNextSteps)').count(),0,'case history has no reply composer');
    assert.equal(await page.locator('#supportDescription').isEditable(),false);
@@ -50,18 +59,37 @@ function installAliasFixture(mode){
      assert.deepEqual(errors,[]);
      continue;
    }
-   const scroll=page.locator('#supportHistoryScroll');
+   const scroll=page.locator('#supportHistoryScroll'),messages=page.locator('#supportHistory [data-message-id]');
    const initial=await scroll.evaluate(node=>({top:node.scrollTop,max:node.scrollHeight-node.clientHeight}));
-   assert(initial.top>24&&Math.abs(initial.top-initial.max)<=1,'case opens at the latest messages');
-   await scroll.evaluate(node=>{node.scrollTop=0;});
-   if(mode==='rejected'){await page.locator('#supportDialogueNotice').filter({hasText:'Case history access revoked'}).waitFor();assert.equal(await page.locator('#supportHistory [data-message-id]').count(),50,'denied pagination does not append or erase the accepted page');}
-   else{await page.locator('#supportHistory [data-message-id=older-case-message]').waitFor();assert.equal(await page.locator('#supportHistory [data-message-id]').count(),70,'entire accepted cycle exceeding 50 is retained without truncation');assert.equal(await page.locator('#supportEarlier').isVisible(),false);}
-   if(mode==='accepted'){
+   assert(initial.top===0&&initial.max>24,'case opens at the latest messages');
+   assert.equal(await messages.count(),15);
+   const reachEarlier=()=>scroll.evaluate(node=>{
+     node.scrollTop=-(node.scrollHeight-node.clientHeight);
+     const top=node.getBoundingClientRect().top;
+     const anchor=[...node.querySelectorAll('[data-message-id]')].find(n=>n.getBoundingClientRect().bottom>top);
+     return {id:anchor.dataset.messageId,offset:anchor.getBoundingClientRect().top-top};
+   });
+   if(mode==='rejected'){
+     await reachEarlier();
+     await page.locator('#supportDialogueNotice').filter({hasText:'Case history access revoked'}).waitFor();
+     assert.equal(await messages.count(),15,'denied pagination keeps the existing page');
+   }else{
+     for(const count of [30,45,60,70]){
+       const anchor=await reachEarlier();
+       await page.waitForFunction(count=>document.querySelectorAll('#supportHistory [data-message-id]').length===count,count);
+       const offset=await scroll.evaluate((node,id)=>node.querySelector('[data-message-id="'+id+'"]').getBoundingClientRect().top-node.getBoundingClientRect().top,anchor.id);
+       assert(Math.abs(offset-anchor.offset)<=1,'prepending history keeps the reading position');
+     }
+     assert.deepEqual(await messages.evaluateAll(nodes=>nodes.map(node=>node.dataset.messageId)),
+       Array.from({length:70},(_,index)=>'case-'+index),'all accepted messages stay in order without duplicates');
+     assert.equal(await page.locator('#supportEarlier').isVisible(),false);
      await page.locator('#supportTab-developer').click();
      await page.locator('#supportTab-history').click();
-     assert.equal(await page.locator('#supportHistory [data-message-id]').count(),70);
+     assert.equal(await messages.count(),70);
    }
-   const pages=await page.evaluate(()=>notificationCaseFixture.casePages);assert.equal(pages.length,2);assert(pages.every(page=>page.period==='1'));assert.equal(pages[1].path,pages[0].path,'pagination remains bound to the exact case ID');assert.equal(pages[1].before,'case-cursor');
+   const pages=await page.evaluate(()=>notificationCaseFixture.casePages);
+   assert.deepEqual(pages.map(page=>page.before),mode==='rejected'?[null,'case-55']:[null,'case-55','case-40','case-25','case-10']);
+   assert(pages.every(page=>page.period==='1'&&page.compact==='1'&&page.path===pages[0].path),'every page stays on the same case');
    assert.equal(await page.evaluate(()=>notificationCaseFixture.historyCalls.length),0,'alias expansion cannot escape the case snapshot');assert.deepEqual(errors,[]);
   }finally{await context.close();}}
   console.log('PASS bounded case history: exact-case cursor, explicit unknown boundary, denied pagination, no live refresh');
