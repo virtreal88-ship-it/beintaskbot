@@ -364,13 +364,17 @@
   const activeTicket=state=>Boolean(state)&&state===detailData&&modalOpen&&selected===state.ticket.id&&allowed();
   function mountCaseCompany(state){
     if(companyAuthPending||!activeTicket(state))return;
-    const desktop=desktopCase(),visible=desktop?state.activeTab!=='dialog':state.activeTab==='company';
+    const desktop=desktopCase(),visible=desktop?(state.activeTab!=='dialog'||state.companyRecoveredAfterAuth===true):state.activeTab==='company';
     // The parent tab hides the panel on mobile. Keep it mounted while hidden, then
     // reconcile it through mount() when shown so a stale embedded handle is repaired.
     if(!desktop&&!visible){state.companyPanel?.setVisible(true);return;}
     if(desktop&&!visible){state.companyPanel?.setVisible(false);return;}
     const host=$('supportCompanyHost');
     if(!host)return;
+    if(desktop&&state.companyRecoveredAfterAuth===true&&state.companyPanel&&state.companyHost===host){
+      state.companyPanel.setVisible(true);
+      return;
+    }
     state.companyHost=host;
     const bindingEnabled=accessCapabilities.dialog_company_binding===true;
     const crmEnabled=Boolean(window.tenantDialogCrm)&&(bindingEnabled||['customers','deals','tasks'].some(right=>window.tenantOperator?.hasRight(right)));
@@ -549,7 +553,7 @@
     if(format)format.hidden=active!=='overview';
     for(const name of casePanes){
       const panel=$('supportPanel-'+name),tab=$('supportTab-'+name),dataRegion=desktop&&['details','company'].includes(name);
-      panel.hidden=(!dataRegion&&name!==active)||(name==='company'&&active==='dialog');
+      panel.hidden=(!dataRegion&&name!==active)||(name==='company'&&active==='dialog'&&state.companyRecoveredAfterAuth!==true);
       panel.setAttribute('role',dataRegion?'region':'tabpanel');
       panel.setAttribute('aria-labelledby',dataRegion?(name==='company'?'supportCompanyHeading':'supportDataHeading'):tab.id);
       tab.hidden=dataRegion;tab.setAttribute('aria-selected',String(name===active));tab.tabIndex=name===active?0:-1;
@@ -1316,12 +1320,14 @@
     else if(modalOpen)closeTicketModal(true);
   });
   document.addEventListener('tenant-auth-pending',()=>{
-    companyAuthPending=true;listRevision++;listFlight=null;curtain(true);
+    companyAuthPending=true;if(detailData)detailData.companyRecoveredAfterAuth=false;listRevision++;listFlight=null;curtain(true);
   });
   document.addEventListener('tenant-auth-invalid',()=>{companyAuthPending=true;lastSupportScope='';member=null;accessCapabilities={};clearSupport();curtain(true);});
   document.addEventListener('tenant-profile',event=>{
     profileChanged(event.detail);
+    if(companyAuthPending&&detailData)detailData.companyRecoveredAfterAuth=true;
     companyAuthPending=false;
+    syncCasePanels();
     mountCaseCompany(detailData);
   });
   document.addEventListener('tenant-view',event=>{if(event.detail.view==='support'){void load(false,{visit:true});openDirectTicket();}else if(modalOpen){closeTicketModal(true);if(new URLSearchParams(location.search).has('support_ticket_id'))writeTicketRoute('','',true);}});
