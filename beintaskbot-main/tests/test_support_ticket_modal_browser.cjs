@@ -608,6 +608,13 @@ function installCardFixture(){
    const companyReadsBeforeChat=await page.evaluate(()=>notificationCaseFixture.companyReads.length);
    await liveTab.click();
    await page.locator('#supportLinkedDialog').getByText('Older outside-case message').waitFor();
+   if(width>=900)await page.setViewportSize({width:965,height:700});
+   const composerBounds=await page.locator('#supportLinkedDialog #chatText').evaluate(node=>{
+     const field=node.getBoundingClientRect(),panel=document.querySelector('#supportPanel-dialog').getBoundingClientRect();
+     return {top:field.top,bottom:field.bottom,panelTop:panel.top,panelBottom:panel.bottom,viewport:window.innerHeight};
+   });
+   assert(composerBounds.top>=composerBounds.panelTop&&composerBounds.bottom<=Math.min(composerBounds.panelBottom,composerBounds.viewport)+1,'dialogue input remains visible inside the case panel');
+   if(width>=900)await page.setViewportSize({width,height:844});
    await page.getByRole('tabpanel',{name:'Диалог',exact:true}).getByText('Older outside-case message').waitFor();
    assert.equal(await liveTab.getAttribute('aria-selected'),'true');
    assert.equal(await page.locator('#supportOriginalDescription').isVisible(),false);

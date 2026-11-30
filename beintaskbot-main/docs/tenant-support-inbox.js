@@ -211,7 +211,7 @@
       #supportDetail .support-linked-dialog{display:flex;flex:1;min-height:0;min-width:0;overflow:hidden}
       #supportDetail .support-linked-dialog #operatorConversationPane{flex:1;min-height:0;min-width:0;border:0;border-radius:0}
       #supportDetail .support-linked-dialog [data-operator-back]{display:none!important}
-      .support-linked-layout{display:grid;grid-template-columns:minmax(270px,25fr) minmax(0,75fr);min-width:0;min-height:0;flex:1}
+      .support-linked-layout{display:grid;grid-template-columns:minmax(270px,25fr) minmax(0,75fr);grid-template-rows:minmax(0,1fr);min-width:0;min-height:0;flex:1}
       .support-linked-layout:has(.support-linked-sources[hidden]){grid-template-columns:minmax(0,1fr)}
       .support-linked-sources[hidden]{display:none}
       .support-linked-sources{display:flex;flex-direction:column;align-items:stretch;overflow:auto;background:var(--card);border-inline-end:1px solid var(--line)}
