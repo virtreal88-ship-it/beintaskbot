@@ -53,6 +53,27 @@ def test_exact_acceptance_to_creation_matches_preview_and_case_detail(ready):
     assert not sender.called
 
 
+def test_compact_card_pages_only_the_accepted_interval(ready):
+    case, keys = seed_interval(ready, total=58)
+    card = store.detail(PROFILE, case, card_history=True, compact_card=True)
+    assert [message['id'] for message in card['messages']] == keys[38:53]
+    assert card['next_before'] == keys[38]
+    assert card['ticket']['id'] == case
+    assert 'developer_workspace' not in card
+
+    page = card
+    history = []
+    while page['next_before']:
+        page = store.detail(PROFILE, case, before=page['next_before'], card_history=True, compact_card=True)
+        assert set(page) == {'messages', 'next_before'}
+        assert len(page['messages']) <= 15
+        history = [message['id'] for message in page['messages']] + history
+    assert history == keys[3:38]
+
+    with pytest.raises(TenantLinearError):
+        store.detail({'tenant_id': B, 'telegram_id': 22}, case, before=keys[38], card_history=True, compact_card=True)
+
+
 def test_missing_acceptance_is_explicit_and_never_adds_future_messages(ready):
     local,data,sender=ready;case,keys=seed_interval(ready,episode=False)
     detail=store.detail(PROFILE,case)

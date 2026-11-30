@@ -26,7 +26,7 @@ function installCardFixture(){
   window.tenantDealChat={read:()=>Promise.resolve(null)};
   const restored=JSON.parse(sessionStorage.getItem('card-fixture-developer')||'null');
   fixture.deliveries=restored?.deliveries||{[caseA]:[],[caseB]:[]};fixture.chats={};
-  fixture.sessions=restored?.sessions||{[caseA]:[],[caseB]:[]};fixture.developerReads=[];fixture.files=[];fixture.linkPosts=[];fixture.readOnly=false;
+  fixture.sessions=restored?.sessions||{[caseA]:[],[caseB]:[]};fixture.developerReads=[];fixture.workspaceReads=[];fixture.files=[];fixture.linkPosts=[];fixture.readOnly=false;
   fixture.formatPosts=[];
   profile.capabilities.dialog_company_binding=true;
   profile.capabilities.dialog_company_set=true;
@@ -165,6 +165,10 @@ function installCardFixture(){
           return reply({revision:state.revision,directory_revision:state.directory_revision,
             company_revision:state.company_revision,active_id:state.active_chat?.id});
         }
+        if(url.searchParams.get('workspace')==='1'){
+          fixture.workspaceReads.push(id);
+          return reply(developerState(id));
+        }
         fixture.developerReads.push(id);
         if(url.searchParams.has('recipient_key'))return reply({destinations:fixture.readOnly?[]:id===caseA?[developer,otherSource]:[developer]});
         return reply(developerState(id));
@@ -179,9 +183,11 @@ function installCardFixture(){
       if(method!=='GET'&&method!=='PATCH')throw Error('Unexpected ticket mutation '+method);
       const before=url.searchParams.has('before');
       const messages=before?[{...message('document','document',''),media_filename:'sample.pdf',happened_at:'2026-11-02T10:00:00Z'},message('earlier','text','Earlier within-case message')]:[
+        ...Array.from({length:11},(_,index)=>({...message('case-text-'+index,'text','Within-case context '+index),
+          happened_at:new Date(Date.UTC(2026,10,2,11,0,index)).toISOString()})),
         message('within','text','Within-case message'),message('photo','image','Photo'),message('voice','audio',''),message('video','video',''),
       ];
-      return reply({ticket,messages,developer_workspace:developerState(id),next_before:before?null:'before',capabilities:
+      return reply({ticket,messages,company_revision:fixture.companyVersion,next_before:before?null:'before',capabilities:
         {delete:profile.member.role==='owner',update:!fixture.readOnly}});
     }
     if(url.pathname==='/api/platform/ai/support-tickets')return reply({tickets:fixture.tickets,
@@ -274,6 +280,8 @@ function installCardFixture(){
    assert.equal(await page.evaluate(()=>!!notificationCaseFixture.fullHistory),false,'opening the case does not load the full dialogue');
    assert.equal(avatarReads[0].conversation_id,await page.evaluate(()=>notificationCaseFixture.groupRoute.conversation_id));
    assert.equal(await page.evaluate(()=>notificationCaseFixture.developerReads.length),0);
+   assert.equal(await page.evaluate(()=>notificationCaseFixture.workspaceReads.length),0);
+   assert.equal(await page.locator('#supportDeveloperComposer').count(),0);
    await page.locator('#supportTab-history').click();
    await page.locator('#supportHistory').getByText('Within-case message').waitFor();
    assert.equal(await formatAction.isVisible(),true);
@@ -283,7 +291,7 @@ function installCardFixture(){
    assert.equal(await page.locator('#supportEmployeeRequest p').textContent(),'Check the source connection');
    const descriptionLayout=await page.locator('#supportCaseActivity').evaluate(card=>{
      const heading=card.querySelector('.support-description-heading');
-     const edit=card.querySelector('#supportEditDescription'),scroller=card.parentElement;
+     const edit=card.querySelector('#supportEditDescription'),scroller=card.closest('#supportHistoryScroll');
      const pencil={offset:heading.getBoundingClientRect().right-edit.getBoundingClientRect().right,
        border:getComputedStyle(edit).borderTopWidth,height:edit.getBoundingClientRect().height};
      const history=scroller.querySelector('#supportHistory'),display=history.style.display;
@@ -438,7 +446,7 @@ function installCardFixture(){
    if(process.env.SUPPORT_CARD_SCREENSHOTS){const folder=process.env.SUPPORT_CARD_SCREENSHOTS;fs.mkdirSync(folder,{recursive:true});await page.screenshot({path:path.join(folder,'support-ticket-'+width+'.png')});}
    assert.equal(await page.evaluate(()=>notificationCaseFixture.media.every(row=>row.channel_id===notificationCaseFixture.channel&&row.lead_id==='41')),true);
    await page.locator('#supportHistoryScroll').evaluate(node=>{
-     node.scrollTop=0;node.dispatchEvent(new Event('scroll'));
+     node.scrollTop=-(node.scrollHeight-node.clientHeight);node.dispatchEvent(new Event('scroll'));
    });
    await page.locator('#supportHistory').getByText('Earlier within-case message').waitFor();
    const file=page.locator('#supportHistory [data-chat-attachment="connect:document"]');await file.scrollIntoViewIfNeeded();
@@ -486,6 +494,8 @@ function installCardFixture(){
    assert.equal(await page.locator('#supportCreatedAt').textContent(),created);
    const initialDeveloperReads=await page.evaluate(()=>notificationCaseFixture.developerReads.length);
    await page.locator('#supportTab-developer').click();
+   await page.locator('#supportDeveloperComposer').waitFor({state:'attached'});
+   assert.equal(await page.evaluate(()=>notificationCaseFixture.workspaceReads.length),1);
    assert.equal(await page.evaluate(()=>notificationCaseFixture.developerReads.length),initialDeveloperReads);
    const input=page.locator('#supportDeveloperText.support-case-text'),
      target=page.locator('#supportDeveloperTarget'),source=page.locator('#supportDeveloperSource'),

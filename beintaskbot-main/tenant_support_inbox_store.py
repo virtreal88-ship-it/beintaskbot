@@ -392,6 +392,14 @@ def summarize_created(tenant, receipt):
             logging.getLogger(__name__).warning('Support summary unavailable; ticket preserved')
 
 
+_CARD_SELECT = '''SELECT t.*,t.customer_display_name AS contact_name,t.customer_phone AS customer_verified_phone,
+ c.lead_id,ch.name AS channel_name,creator.display_name AS creator_name
+ FROM saas_support_tickets t
+ JOIN saas_connect_conversations c ON c.tenant_id=t.tenant_id AND c.connect_channel_id=t.channel_id AND c.conversation_id=t.conversation_id
+ JOIN saas_connect_channels ch ON ch.tenant_id=t.tenant_id AND ch.connect_channel_id=t.channel_id
+ LEFT JOIN saas_tenant_members creator ON creator.tenant_id=t.tenant_id AND creator.telegram_id=t.created_by'''
+
+
 _SELECT = '''SELECT t.*,t.customer_display_name AS contact_name,t.customer_phone AS phone,t.customer_phone AS customer_verified_phone,c.lead_id,COALESCE(lm.last_message_at,c.last_message_at) AS last_message_at,ch.name AS channel_name,m.display_name AS assignee_name,creator.display_name AS creator_name,
  (SELECT substring(e.event_key from 8) FROM saas_support_events e WHERE e.tenant_id=t.tenant_id
    AND e.ticket_id=t.id AND e.event_key LIKE 'manual:%%' ORDER BY e.event_key LIMIT 1) AS create_request_id,
@@ -530,13 +538,37 @@ def list_dialog_cases(profile, channel, conversation, lead_id):
         return {'tickets':linked_support_rows(cur,tenant,support_policy,channel,identities,active_only=True)}
 
 
-def detail(profile, ticket_id, before=None, message_id=None, *, notification_id=None, card_history=False):
+def _focused_case_attachment(cur, profile, tenant, ticket, material_scope, message_id):
+    # Attachment-derived observations require the same current
+    # dialog permission as opening the protected attachment bytes.
+    _authorize(cur,profile,'dialogs')
+    cur.execute('''SELECT id,external_id,message_type,channel,body,raw FROM saas_crm_messages
+      WHERE tenant_id=%s::uuid AND kommo_lead_id=%s AND channel=%s AND id=%s::uuid
+        AND message_type IN ('image','audio','voice','video','document')''',
+      (tenant,ticket['lead_id'],'connect:'+str(ticket['channel_id']),identifier(message_id)))
+    focus_message=cur.fetchone()
+    if focus_message and material_scope['kind'] != 'conversation':
+        cur.execute('SELECT 1 FROM saas_support_ticket_messages WHERE tenant_id=%s::uuid AND ticket_id=%s::uuid AND message_id=%s::uuid',(tenant,ticket['id'],identifier(message_id)))
+        if not cur.fetchone():focus_message=None
+    if not focus_message:raise TenantLinearError('Вложение недоступно в этом обращении.',404)
+    focus_message=dict(focus_message)
+    # Reuse only the existing exact-source receipt lookup. This is
+    # read-only; it neither downloads media nor invokes a model.
+    from tenant_media_evidence import annotate_rows
+    annotate_rows(cur,tenant,[focus_message])
+    focus_message.pop('raw',None);focus_message.pop('body',None);focus_message.pop('channel',None)
+    return public(focus_message)
+
+
+def detail(profile, ticket_id, before=None, message_id=None, *, notification_id=None, card_history=False, compact_card=False):
     ticket_id=identifier(ticket_id)
+    compact=card_history and compact_card
     with _connect() as conn:
         ensure_schema(conn)
         with conn.cursor() as cur:
             tenant, actor, policy = require(cur, profile, ticket_id)
-            cur.execute(_SELECT + ' WHERE t.tenant_id=%s::uuid AND t.id=%s::uuid AND t.deleted_at IS NULL', (tenant,ticket_id))
+            select = _CARD_SELECT if compact else _SELECT
+            cur.execute(select + ' WHERE t.tenant_id=%s::uuid AND t.id=%s::uuid AND t.deleted_at IS NULL', (tenant,ticket_id))
             ticket = cur.fetchone()
             if not ticket:
                 raise TenantLinearError('Обращение не найдено.', 404)
@@ -545,18 +577,14 @@ def detail(profile, ticket_id, before=None, message_id=None, *, notification_id=
                 from tenant_notification_center import case_context
                 notification_context=case_context(cur,profile,notification_id,ticket_id)
             ticket=dict(ticket)
-            from tenant_support_summary_history import versions as summary_versions, fingerprint as summary_fingerprint,applied_version,pending_request
-            summary_history = summary_versions(cur,tenant,ticket_id)
-            summary_pending_request=pending_request(cur,tenant,ticket_id,actor)
-            ticket['summary_hash'] = summary_fingerprint(ticket)
-            applied_summary = applied_version(cur,tenant,ticket_id,ticket['summary_hash'])
-            ticket['summary_language'] = applied_summary.get('language') if applied_summary else None
             from tenant_support_case_context import load_scope, messages, metadata, history_projection, card_history_projection
             material_scope = load_scope(cur, tenant, ticket_id)
             display_scope = (card_history_projection if card_history else history_projection)(cur, material_scope)
             history_context = display_scope['history_context']
-            scope_metadata = metadata(cur, display_scope)
-            rows = list(reversed(messages(cur, display_scope, limit=51, before=before)))
+            page_size = 15 if compact else 50
+            rows = messages(cur, display_scope, limit=page_size+1, before=before)
+            next_before = str(rows[-page_size]['id']) if len(rows)>page_size else None
+            rows = rows[-page_size:]
             # Keep internal raw/URLs out of the case browser projection.
             fields = ('id','external_id','direction','author_name','body','message_type','happened_at','created_at')
             if card_history:
@@ -571,10 +599,30 @@ def detail(profile, ticket_id, before=None, message_id=None, *, notification_id=
                     row.pop('participant_alt', None)
             else:
                 rows = [{key: row.get(key) for key in fields} for row in rows]
-            restricted_ai = _scoped_ai_documents(policy)
+            history = {'messages':[public(row) for row in rows], 'next_before':next_before}
+            if compact and before and not message_id and notification_id is None:
+                return history
+
             from tenant_scoped_access_store import owned_resource_metadata
             can_update=(policy.legacy_allows('support') if policy.action_scope('support','update') is None else
                 policy.allows_resource('support','update',owned_resource_metadata(cur,tenant,ticket,lock=True)))
+            result = {**history, 'history_context':history_context,
+                      'focus_message':_focused_case_attachment(cur,profile,tenant,ticket,material_scope,message_id) if message_id else None}
+            if compact or policy.has_scoped_access('support'):result['capabilities']={'update':can_update}
+            if policy.profile.get('role')=='owner':result.setdefault('capabilities',{})['delete']=True
+            if notification_id is not None:result['notification_context']=notification_context
+            if compact:
+                from tenant_dialog_company_set import revision_for_viewer
+                return {**result, 'ticket':_ticket_public(ticket,policy), 'company_revision':revision_for_viewer(cur,tenant,policy)}
+
+            scope_metadata = metadata(cur, display_scope)
+            from tenant_support_summary_history import versions as summary_versions, fingerprint as summary_fingerprint,applied_version,pending_request
+            summary_history = summary_versions(cur,tenant,ticket_id)
+            summary_pending_request=pending_request(cur,tenant,ticket_id,actor)
+            ticket['summary_hash'] = summary_fingerprint(ticket)
+            applied_summary = applied_version(cur,tenant,ticket_id,ticket['summary_hash'])
+            ticket['summary_language'] = applied_summary.get('language') if applied_summary else None
+            restricted_ai = _scoped_ai_documents(policy)
             if not restricted_ai:
                 try:
                     from tenant_dialog_ai_context import resolve, binding
@@ -628,26 +676,6 @@ def detail(profile, ticket_id, before=None, message_id=None, *, notification_id=
               ORDER BY cm.created_at DESC,m.id DESC LIMIT 30''',
               (tenant,ticket_id,ticket['lead_id'],'connect:'+str(ticket['channel_id'])))
             attached_media=[public(row) for row in cur.fetchall()]
-            focus_message = None
-            if message_id:
-                # Attachment-derived observations require the same current
-                # dialog permission as opening the protected attachment bytes.
-                _authorize(cur,profile,'dialogs')
-                cur.execute('''SELECT id,external_id,message_type,channel,body,raw FROM saas_crm_messages
-                  WHERE tenant_id=%s::uuid AND kommo_lead_id=%s AND channel=%s AND id=%s::uuid
-                    AND message_type IN ('image','audio','voice','video','document')''',
-                  (tenant,ticket['lead_id'],'connect:'+str(ticket['channel_id']),identifier(message_id)))
-                focus_message=cur.fetchone()
-                if focus_message and material_scope['kind'] != 'conversation':
-                    cur.execute('SELECT 1 FROM saas_support_ticket_messages WHERE tenant_id=%s::uuid AND ticket_id=%s::uuid AND message_id=%s::uuid',(tenant,ticket_id,identifier(message_id)))
-                    if not cur.fetchone():focus_message=None
-                if not focus_message:raise TenantLinearError('Вложение недоступно в этом обращении.',404)
-                focus_message=dict(focus_message)
-                # Reuse only the existing exact-source receipt lookup. This is
-                # read-only; it neither downloads media nor invokes a model.
-                from tenant_media_evidence import annotate_rows
-                annotate_rows(cur,tenant,[focus_message])
-                focus_message.pop('raw',None);focus_message.pop('body',None);focus_message.pop('channel',None)
             expert_results=[]
             if not restricted_ai:
                 cur.execute('''SELECT e.id,e.status,e.result,e.error_code,e.created_at,a.name AS expert_name,r.model
@@ -659,20 +687,12 @@ def detail(profile, ticket_id, before=None, message_id=None, *, notification_id=
             else:
                 summary_history=[{key:value for key,value in item.items()
                     if key not in {'run_id','agent_binding'}} for item in summary_history]
-            developer_workspace=None
             if card_history and not before:
                 from tenant_support_case_developer import card_workspace
                 developer_workspace=card_workspace(cur,profile,ticket_id)
-    result={'expert_results':expert_results,'ticket':_ticket_public(ticket,policy),'summary_history':summary_history,
-            'summary_pending_request':summary_pending_request,'messages':[public(row) for row in reversed(rows[:50])],
-            'attached_media':attached_media,'scope':scope_metadata,'history_context':history_context,
-            'focus_message':public(focus_message) if focus_message else None,
-            'next_before':str(rows[49]['id']) if len(rows)>50 else None}
-    if developer_workspace is not None:result['developer_workspace']=developer_workspace
-    if policy.has_scoped_access('support'):result['capabilities']={'update':can_update}
-    if policy.profile.get('role')=='owner':result.setdefault('capabilities',{})['delete']=True
-    if notification_id is not None:result['notification_context']=notification_context
-    return result
+                if developer_workspace is not None:result['developer_workspace']=developer_workspace
+    return {**result,'expert_results':expert_results,'ticket':_ticket_public(ticket,policy),'summary_history':summary_history,
+            'summary_pending_request':summary_pending_request,'attached_media':attached_media,'scope':scope_metadata}
 
 
 def available_case_media(profile,ticket_id,before=None):

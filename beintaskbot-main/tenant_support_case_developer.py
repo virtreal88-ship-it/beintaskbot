@@ -501,6 +501,11 @@ def card_workspace(cur, profile, ticket):
     return result
 
 
+def read_workspace(profile, ticket):
+    with flow._connect() as conn, conn.cursor() as cur:
+        return card_workspace(cur, profile, identifier(ticket)) or {'available': False}
+
+
 def watch(profile, ticket, chat_id=None):
     if chat_id:
         chat_id=identifier(chat_id)

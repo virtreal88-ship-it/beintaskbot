@@ -45,10 +45,10 @@
       #supportInbox .support-case-link:focus-visible{outline:2px solid var(--brand);outline-offset:4px;border-radius:3px}
       #supportInbox .support-excerpt{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;margin:5px 0;color:var(--muted);font-size:13px;line-height:1.45}
       #supportInbox .support-source{font-size:11px;line-height:1.4}
-      #supportInbox .support-status{display:inline-flex;align-items:center;max-width:100%;padding:4px 9px;border-radius:6px;background:var(--paper);font-size:12px;line-height:1.4;font-weight:600}
-      #supportInbox .support-status[data-status=waiting]{background:var(--app-warning-bg,#fff7e6);color:var(--app-warning-ink,#996300)}
-      #supportInbox .support-status[data-status=in_progress]{background:color-mix(in srgb,var(--brand) 10%,var(--card));color:var(--brand)}
-      #supportInbox .support-status[data-status=resolved]{background:#e8f5ee;color:#236641}
+      :is(#supportInbox,.support-opening) .support-status{display:inline-flex;align-items:center;max-width:100%;padding:4px 9px;border-radius:6px;background:var(--paper);font-size:12px;line-height:1.4;font-weight:600}
+      :is(#supportInbox,.support-opening) .support-status[data-status=waiting]{background:var(--app-warning-bg,#fff7e6);color:var(--app-warning-ink,#996300)}
+      :is(#supportInbox,.support-opening) .support-status[data-status=in_progress]{background:color-mix(in srgb,var(--brand) 10%,var(--card));color:var(--brand)}
+      :is(#supportInbox,.support-opening) .support-status[data-status=resolved]{background:#e8f5ee;color:#236641}
       #supportInbox .support-priority,#supportInbox .support-due{font-size:11px;margin-top:5px}
       #supportInbox .support-priority[data-priority=urgent]{color:var(--danger,#b42318);font-weight:650}
       #supportInbox .support-owner-cell,#supportInbox .support-date-cell{font-size:12px;line-height:1.5}
@@ -186,7 +186,11 @@
       #supportEmployeeRequest p{margin:4px 0 0}
       #supportCaseActivity #supportFormatStatus:empty{display:none}
       #supportCaseActivity #supportOriginalDescriptionBlock{margin-block-start:8px;color:var(--muted)}
-      #supportDetail .support-case-scroll{flex:0 1 auto;min-height:0;padding:10px 16px;overflow:auto;overscroll-behavior:contain;background:var(--app-raised,var(--paper))}
+      #supportInbox{contain-intrinsic-block-size:auto 640px}
+      #supportInbox[inert]{content-visibility:hidden}
+      #supportDetail .support-opening{padding:16px 18px}
+      #supportDetail .support-case-scroll{display:flex;flex-direction:column-reverse;flex:0 1 auto;min-height:0;padding:10px 16px;overflow:auto;overflow-anchor:none;overscroll-behavior:contain;background:var(--app-raised,var(--paper))}
+      #supportDetail .support-case-history-content{flex:none;min-width:0}
       #supportDetail .support-case-scroll .support-visually-hidden{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
       #supportDetail .support-case-compose{flex:none;padding:8px 12px max(8px,env(safe-area-inset-bottom));border-top:1px solid var(--line)}
       #supportDetail .support-case-compose .operator-composer{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px;align-items:end;margin:0;padding:0}
@@ -239,11 +243,13 @@
       }`;document.head.append(style);
   }
   const caseTabs=new Map();
+  const caseHistoryPageSize=15;
+  const workspaceRevisionFields=['revision','directory_revision','company_revision','history_access_revision'];
   const mediaTitle=kind=>t(({image:'photo',audio:'voiceMessage',voice:'voiceMessage',video:'video',document:'file',text:'caseTextMessage'})[kind]||'attachment');
   const endpoint=(window.TENANT_AI_AGENTS_CONFIG?.endpoint||'/api/platform/ai/')+'support-tickets';
-  let member=null,epoch=0,listRevision=0,detailRevision=0,members=[],channels=[],selected=null,nextOffset=null,nextBefore=null,rows=[],timer,directTicketKey='',returnFocus=null,modalOpen=false,routeChange=false,bodyOverflow='',drafts=new Map(),detailData=null;
+  let member=null,epoch=0,listRevision=0,detailRevision=0,members=[],channels=[],selected=null,nextOffset=null,rows=[],timer,directTicketKey='',returnFocus=null,modalOpen=false,returningToQueue=false,pendingQueueRoute=null,bodyOverflow='',drafts=new Map(),detailData=null;
   const identity=person=>person?String(person.tenant_id)+':'+String(person.telegram_id):'';
-  let accessCapabilities={};
+  let accessCapabilities={},detailRequest=null;
   let companyAuthPending=false;
   let supportAuthPending=false,listSnapshot=null,listFlight=null,listDirty=false,lastListMarkup='';
   const visible=()=>$('view-support')?.classList.contains('active')===true;
@@ -270,17 +276,22 @@
   function appendMaterialMessages(){
     const state=detailData,host=$('supportHistory');if(!host||!state)return;
     const items=materialMessages(),route={...caseRoute(state.ticket),customer_name:displayName(state.ticket)};
-    const template=document.createElement('template');
-    template.innerHTML=window.tenantOperator?.messageMarkup?.(items,route,{readOnly:true})||esc(t('emptyHistory'));
-    const existing=new Map([...host.querySelectorAll('[data-message-id]')].map(node=>[node.dataset.messageId,node]));
+    const markup=window.tenantOperator?.messageMarkup?.(items,route,{readOnly:true})||esc(t('emptyHistory'));
     const versions=new Map(items.map(item=>[String(item.id),JSON.stringify(item)]));
-    for(const node of template.content.querySelectorAll('[data-message-id]')){
-      const retained=existing.get(node.dataset.messageId);
-      if(retained&&state.renderedMessages?.get(node.dataset.messageId)===versions.get(node.dataset.messageId))node.replaceWith(retained);
-    }
-    host.replaceChildren(template.content);state.renderedMessages=versions;
+    if(state.renderedMessages){
+      const template=document.createElement('template');
+      template.innerHTML=markup;
+      const existing=new Map([...host.querySelectorAll('[data-message-id]')].map(node=>[node.dataset.messageId,node]));
+      for(const node of template.content.querySelectorAll('[data-message-id]')){
+        const id=node.dataset.messageId,retained=existing.get(id);
+        if(retained&&state.renderedMessages.get(id)===versions.get(id)&&
+           retained.querySelector('[data-quote-row]')?.dataset.quoteRow===node.querySelector('[data-quote-row]')?.dataset.quoteRow)
+          node.replaceWith(retained);
+      }
+      host.replaceChildren(template.content);
+    }else host.innerHTML=markup;
+    state.renderedMessages=versions;
     window.tenantOperator?.bindHistoryMessages?.(host,items,()=>activeTicket(state)&&state.activeTab==='history');
-    document.dispatchEvent(new CustomEvent('tenant-chat-attachments-ready'));
   }
   const tabText=key=>({
     ru:{history:'Обращение',details:'Данные',activity:'Лента',developer:'Разработчик',dialog:'Диалог',company:'Компания',tabs:'Обращение',noAcceptedHistory:'Не удалось подтвердить время принятия. История обращения недоступна.',noDialog:'Связанный диалог недоступен.'},
@@ -414,6 +425,10 @@
       if(current())message.textContent='';
     }catch{unavailable();}
   }
+  function afterCasePaint(task){
+    if(document.hidden||!window.requestAnimationFrame){setTimeout(task,0);return;}
+    window.requestAnimationFrame(()=>setTimeout(task,0));
+  }
   function syncCasePanels(){
     if(!detailData||!modalOpen)return;
     const desktop=desktopCase();
@@ -435,23 +450,37 @@
       tab.hidden=dataRegion;tab.setAttribute('aria-selected',String(name===active));tab.tabIndex=name===active?0:-1;
       if(panel.hidden)panel.querySelectorAll('audio,video').forEach(media=>media.pause?.());
     }
-    mountCaseCompany(detailData);
-    if(active==='history')document.dispatchEvent(new CustomEvent('tenant-chat-attachments-ready'));
+    const state=detailData;
+    if(state.panelEffectsPending)return;
+    state.panelEffectsPending=true;
+    afterCasePaint(()=>{
+      state.panelEffectsPending=false;
+      if(!activeTicket(state))return;
+      mountCaseCompany(state);
+      watchCaseWorkspace(state);
+      if(state.activeTab==='history')document.dispatchEvent(new CustomEvent('tenant-chat-attachments-ready'));
+      if(!state.publicLinkLoaded){
+        state.publicLinkLoaded=true;
+        void loadPublicLink(state);
+      }
+    });
   }
   function selectCaseTab(name,{focus=false,persist=true,clearReply=false}={}){
     if(name==='activity')name='history';
     if(!detailData||!casePanes.includes(name))return;
     const previous=detailData.activeTab;
-    if(previous)detailData.tabScroll[previous]=scrollPanel(previous)?.scrollTop||0;
+    if(previous&&previous!==name)detailData.tabScroll[previous]=scrollPanel(previous)?.scrollTop||0;
     detailData.activeTab=name;
     if(previous==='dialog'&&name!=='dialog')releaseCaseDialog(detailData);
     syncCasePanels();
     if(focus)$('supportTab-'+name)?.focus({preventScroll:true});
     const activePanel=scrollPanel(name);
-    if(activePanel)activePanel.scrollTop=detailData.tabScroll[name]??(name==='history'?activePanel.scrollHeight:0);
+    const savedTop=detailData.tabScroll[name];
+    if(activePanel&&previous!==name&&savedTop!==undefined)activePanel.scrollTop=savedTop;
     caseTabs.set(identity(member)+':'+selected,name);
     if(persist&&new URLSearchParams(location.search).get('support_ticket_id')===selected){const url=new URL(location.href);url.searchParams.set('support_ticket_tab',name);if(clearReply)url.searchParams.delete('consultation_reply_id');history.replaceState(history.state,'',url.pathname+url.search+url.hash);}
     if(name==='dialog')void showCaseDialog(detailData);
+    if(name==='developer')void showDeveloperPanel(detailData);
   }
   function renderCaseClient(ticket){
     const host=$('supportCaseClient'),operator=window.tenantOperator;
@@ -474,7 +503,6 @@
     panels.details.className='support-case-data';panels.details.append($('supportCaseData'));
     panels.company.className='support-case-company';
     panels.company.innerHTML=`<h3 id="supportCompanyHeading">${esc(tabText('company'))}</h3><div id="supportCompanyHost"></div>`;
-    const heading=document.createElement('header');heading.className='support-card-header';host.prepend(heading);heading.append(host.querySelector('.support-heading'));
     const columns=document.createElement('div'),main=document.createElement('div'),divider=document.createElement('div');
     columns.className='support-card-columns';main.className='support-case-main';divider.className='support-company-divider';
     divider.tabIndex=0;divider.setAttribute('role','separator');divider.setAttribute('aria-orientation','vertical');
@@ -486,11 +514,18 @@
     if(format)actions.append(format);
     navigation.append(tabs,actions);
     main.append(navigation,panels.history,panels.dialog,panels.developer);
+    panels.developer.innerHTML='<div id="supportDeveloperWorkspace" style="display:contents"></div>';
     panels.dialog.innerHTML='<p id="supportLinkedNotice" role="status" aria-live="polite"></p><div id="supportLinkedDialog" class="support-linked-dialog"></div>';
-    panels.history.innerHTML=`<div id="supportHistoryScroll" class="support-case-scroll" data-support-dialog-history data-support-ticket-id="${esc(ticket.id)}" data-lead-id="${esc(ticket.lead_id)}"><p id="supportDialogueNotice" role="status" aria-live="polite"></p></div>`;
+    panels.history.innerHTML=`<div id="supportHistoryScroll" class="support-case-scroll" data-support-dialog-history data-support-ticket-id="${esc(ticket.id)}" data-lead-id="${esc(ticket.lead_id)}"><div class="support-case-history-content"><p id="supportDialogueNotice" role="status" aria-live="polite"></p></div></div>`;
     renderCaseClient(ticket);
-    const scroller=$('supportHistoryScroll');scroller.append(earlier,history,$('supportCaseActivity'));
-    scroller.addEventListener('scroll',()=>{if(scroller.scrollTop<24&&nextBefore&&detailData?.activeTab==='history')void loadEarlierCaseHistory();},{passive:true});
+    const scroller=$('supportHistoryScroll'),content=scroller.firstElementChild;
+    content.append(earlier,history,$('supportCaseActivity'));
+    scroller.addEventListener('scroll',()=>{
+      // The history starts at the bottom. Negative offsets indicate movement toward earlier messages.
+      const top=scroller.scrollTop;
+      if(top<0&&scroller.isConnected&&detailData?.activeTab==='history'&&scroller.scrollHeight-scroller.clientHeight+top<24)
+        void loadEarlierCaseHistory();
+    },{passive:true});
     tabs.onkeydown=event=>{
       const names=desktopCase()?casePanes.filter(name=>!['details','company'].includes(name)):casePanes;
       const index=names.indexOf(event.target.dataset.supportTab);if(index<0)return;
@@ -498,20 +533,40 @@
       if(next!==undefined){event.preventDefault();selectCaseTab(names[next],{focus:true,clearReply:true});}
     };
   }
+  function addCaseHistory(state,result){
+    const messages=result.messages||[],page=messages.slice(-caseHistoryPageSize);
+    rememberMessages(page);
+    const cursor=messages.length>page.length?page[0].id:result.next_before;
+    state.nextBefore=cursor===state.nextBefore?null:cursor;
+  }
+  function caseHistoryQuery(){
+    const query=scopedParams();
+    query.set('card_history','1');
+    query.set('compact_card','1');
+    return query;
+  }
   async function loadEarlierCaseHistory(){
-    const state=detailData;if(!state||!modalOpen||state.historyLoading||!nextBefore)return;
-    const revision=detailRevision,version=epoch,owner=identity(member),ticket=state.ticket;
-    const current=()=>state===detailData&&revision===detailRevision&&version===epoch&&owner===identity(member)&&modalOpen&&selected===ticket.id&&allowed();
-    state.historyLoading=true;const button=$('supportEarlier'),status=$('supportDialogueNotice');button.disabled=true;
+    const state=detailData;
+    if(!activeTicket(state)||state.historyRequest||!state.nextBefore)return;
+    const request=new AbortController(),button=$('supportEarlier'),status=$('supportDialogueNotice');
+    state.historyRequest=request;
+    button.disabled=true;
     try{
-      const scroll=$('supportHistoryScroll'),height=scroll.scrollHeight,top=scroll.scrollTop;
-      const query=new URLSearchParams({card_history:'1',before:nextBefore});
-      const page=await api(ticketPath(ticket)+'?'+query);
-      if(!current())return;
-      rememberMessages(page.messages);appendMaterialMessages();nextBefore=page.next_before;state.scope=page.scope;button.hidden=!nextBefore;status.textContent='';
-      scroll.scrollTop=top+scroll.scrollHeight-height;
-    }catch(error){if(current())status.textContent=error.message||t('error');}
-    finally{state.historyLoading=false;if(current())button.disabled=false;}
+      const query=caseHistoryQuery();
+      query.set('before',state.nextBefore);
+      const page=await api(ticketPath(state.ticket)+'?'+query,'GET',undefined,request.signal);
+      if(!activeTicket(state)||request.signal.aborted)return;
+      addCaseHistory(state,page);
+      appendMaterialMessages();
+      button.hidden=!state.nextBefore;
+      status.textContent='';
+      if(state.activeTab==='history')document.dispatchEvent(new CustomEvent('tenant-chat-attachments-ready'));
+    }catch(error){
+      if(activeTicket(state)&&!request.signal.aborted)status.textContent=error.message||t('error');
+    }finally{
+      state.historyRequest=null;
+      if(state===detailData)button.disabled=false;
+    }
   }
   async function apiAt(base,path='',method='GET',data,signal){
     const current=member,version=epoch;
@@ -521,7 +576,7 @@
     if(!response.ok||!payload.success){const error=new Error(payload.error||t('error'));error.status=response.status;throw error;}
     return payload.result;
   }
-  const api=(path='',method='GET',data)=>apiAt(endpoint,path,method,data);
+  const api=(path='',method='GET',data,signal)=>apiAt(endpoint,path,method,data,signal);
   const slaEndpoint=endpoint.replace(/support-tickets$/,'support-sla-policy');
   function installSlaControls(panel){
     const actions=panel.querySelector('.support-actions'),status=$('supportStatus'),filters=$('supportRows');if(!actions||!status||!filters)return;
@@ -593,7 +648,7 @@
       const markup=rows.map(ticket=>`<article class="support-row"><div class="support-case-cell"><button type="button" class="support-case-link" data-support-id="${esc(ticket.id)}" title="#${esc(ticket.id.slice(0,8).toUpperCase())}" aria-label="${esc(t('open')+': '+displayName(ticket))}" data-user-content>${esc(displayName(ticket))}</button>${verifiedCasePhone(ticket)?`<small class="support-customer-phone" data-user-content>${esc(verifiedCasePhone(ticket))}</small>`:''}<p class="support-excerpt" data-user-content>${esc(ticket.description)}</p><small class="support-source" data-user-content>${esc(ticket.channel_name||ticket.channel_id)}${ticket.source==='ai_handoff'?' · '+t('human'):''}</small></div><div class="support-state-cell"><span class="support-status" data-status="${esc(statuses.includes(ticket.status)?ticket.status:'new')}">${ticketStatus(ticket)}</span>${['high','urgent'].includes(ticket.priority)?`<small class="support-priority" data-priority="${esc(ticket.priority)}">${priorityText(ticket.priority)}</small>`:''}${ticket.response_due_at_effective?`<small class="support-due">${t('responseDue')}: ${esc(i18n.date(ticket.response_due_at_effective))}</small>`:''}</div><div class="support-owner-cell"><span class="support-cell-label">${t('assignee')}</span><span data-user-content>${esc(ticket.assignee_name||t('unassigned'))}</span></div><div class="support-date-cell"><span class="support-cell-label">${t('lastMessage')}</span><span>${esc(i18n.date(ticket.last_message_at))}</span></div></article>`).join('')||`<div class="support-empty">${workspaceText('empty')}</div>`;
       if(markup===lastListMarkup&&$('supportRows').childElementCount){$('supportMore').hidden=nextOffset===null;if(!modalOpen)notice('');return;}
       lastListMarkup=markup;$('supportRows').innerHTML=markup;
-      $('supportMore').hidden=nextOffset===null;$('supportRows').querySelectorAll('[data-support-id]').forEach(button=>button.onclick=()=>open(button.dataset.supportId,'',false,true));$('supportRows').querySelectorAll('.support-row').forEach(row=>row.onclick=event=>{if(event.target.closest('button,a,input,select')||window.getSelection?.()?.toString())return;row.querySelector('[data-support-id]')?.click();});if(focusedTicket&&!modalOpen)[...$('supportRows').querySelectorAll('[data-support-id]')].find(button=>button.dataset.supportId===focusedTicket)?.focus({preventScroll:true});if(!modalOpen)notice('');
+      $('supportMore').hidden=nextOffset===null;$('supportRows').querySelectorAll('[data-support-id]').forEach(button=>button.onclick=()=>open(button.dataset.supportId,{pushRoute:true}));$('supportRows').querySelectorAll('.support-row').forEach(row=>row.onclick=event=>{if(event.target.closest('button,a,input,select')||window.getSelection?.()?.toString())return;row.querySelector('[data-support-id]')?.click();});if(focusedTicket&&!modalOpen)[...$('supportRows').querySelectorAll('[data-support-id]')].find(button=>button.dataset.supportId===focusedTicket)?.focus({preventScroll:true});if(!modalOpen)notice('');
     }catch(error){if(current()){
       if([401,403,409].includes(error.status)){
         listSnapshot=null;lastListMarkup='';listDirty=true;rows=[];members=[];channels=[];nextOffset=null;
@@ -633,20 +688,22 @@
     $('supportOriginalDescription').textContent=original;
     $('supportOriginalDescriptionBlock').hidden=!original||original===ticket.description;
   }
-  function renderDetail(result){
+  function renderDetail(result,initialTab){
     const ticket=result.ticket;ticket.support_update_allowed=result.capabilities?.update!==false;
-    disposeDetail();selected=ticket.id;nextBefore=result.next_before;
-    detailData={ticket,messages:new Map(),attachedMedia:[...(result.attached_media||[])],scope:result.scope,tabScroll:{},activeTab:null};
-    rememberMessages(result.messages);
-    const state=detailData,host=$('supportDetailContent');
+    detailData={
+      ticket,messages:new Map(),
+      developerWorkspace:result.developer_workspace,
+      workspaceRevisions:result.developer_workspace||{company_revision:result.company_revision},
+      tabScroll:{},activeTab:null
+    };
+    addCaseHistory(detailData,result);
+    const state=detailData,template=document.createElement('template');
     const currentPriority=ticket.priority||'normal';
     const priorityChoices=['urgent','high','normal'];
     const canFormat=result.capabilities?.update!==false&&accessCapabilities.support_case_ai===true
       &&ticket.lead_id&&ticket.channel_id&&ticket.conversation_id;
     if(currentPriority==='low')priorityChoices.push('low');
-    host.innerHTML=`<div id="supportCaseBody"><div class="support-heading">
-      <h2 id="supportTicketTitle" title="${esc(ticket.id)}">${workspaceText('case')} #${esc(ticket.id.slice(0,8).toUpperCase())}</h2>
-      <div class="support-header-actions">
+    template.innerHTML=`<div class="support-header-actions">
         ${result.capabilities?.delete===true?`<details class="support-header-menu" id="supportHeaderMenu">
           <summary aria-label="${esc(t('moreActions'))}">⋯</summary>
           <div class="support-header-menu-items">
@@ -656,7 +713,6 @@
         <button type="button" class="primary" id="supportSave">${t('save')}</button>
         <button type="button" class="outline" id="supportClose">${t('close')}</button>
       </div>
-    </div>
     <p id="supportDetailNotice" role="alert" aria-live="polite"></p>
     <div id="supportCaseData">
       <h3 id="supportDataHeading">${tabText('details')}</h3>
@@ -696,12 +752,18 @@
       <details id="supportOriginalDescriptionBlock" hidden><summary>${cardText('original')}</summary><p id="supportOriginalDescription" data-user-content></p></details>
     </section>
     ${canFormat?'<button type="button" class="outline" id="supportFormatDescription">'+formatCopy('button')+'</button>':''}
-    <button type="button" class="outline" id="supportEarlier" ${nextBefore?'':'hidden'}>${t('earlier')}</button>
-    <div id="supportHistory"></div></div>
+    <button type="button" class="outline" id="supportEarlier" ${state.nextBefore?'':'hidden'}>${t('earlier')}</button>
+    <div id="supportHistory"></div>
     <dialog id="supportResolveWarning"><p>${chatCopy('openFirst')}</p><form method="dialog"><button class="primary">${t('close')}</button></form></dialog>`;
+    const title=$('supportCaseBody').querySelector('.support-heading h2');
+    const label=workspaceText('case')+' #'+ticket.id.slice(0,8).toUpperCase();
+    if(title.textContent!==label)title.textContent=label;
+    title.id='supportTicketTitle';
+    title.title=ticket.id;
+    $('supportClose').replaceWith(template.content.querySelector('.support-header-actions'));
+    $('supportOpening').replaceWith(template.content);
     installCaseTabs(ticket);appendMaterialMessages();
     updateOriginalDescription(ticket);
-    mountDeveloperPanel(state,result.developer_workspace);
     if(result.history_context?.boundary_status==='boundary_unknown')$('supportDialogueNotice').textContent=tabText('noAcceptedHistory');
     $('supportClose').onclick=()=>closeTicketModal();
     $('supportDescription').oninput=event=>event.target.setCustomValidity('');
@@ -738,9 +800,8 @@
     $('supportEarlier').onclick=()=>void loadEarlierCaseHistory();
     if(result.capabilities?.update===false)
       for(const id of ['supportSave','supportDescription','supportNextSteps','supportEditAssignee','supportPriority'])$(id).disabled=true;
-    const requested=new URLSearchParams(location.search).get('support_ticket_tab')||caseTabs.get(identity(member)+':'+ticket.id)||'history';
+    const requested=initialTab||new URLSearchParams(location.search).get('support_ticket_tab')||caseTabs.get(identity(member)+':'+ticket.id)||'history';
     selectCaseTab(requested==='activity'||casePanes.includes(requested)?requested:'history');
-    void loadPublicLink(state);
   }
 
   async function formatCaseDescription(state,button){
@@ -773,13 +834,21 @@
   }
 
   function disposeDetail(){
-    if(!detailData)return;
-    clearTimeout(detailData.linkTimer);
-    detailData.disposeDeveloper?.();
-    releaseCaseDialog();detailData.companyPanel?.clear();
+    detailRequest?.abort();
+    detailRequest=null;
+    const state=detailData;
+    detailData=null;
+    if(!state)return;
+    state.historyRequest?.abort();
+    state.developerRequest?.abort();
+    state.stopWorkspaceWatch?.();
+    clearTimeout(state.linkTimer);
+    state.disposeDeveloper?.();
+    releaseCaseDialog(state);
+    state.companyPanel?.clear();
   }
 
-const developerPath=(state,suffix='/developer')=>ticketPath(state.ticket,suffix);
+  const developerPath=(state,suffix='/developer')=>ticketPath(state.ticket,suffix);
   const developerOptions=(items,prompt,label,value)=>'<option value="">'+esc(prompt)+'</option>'+items.map(item=>
     '<option value="'+esc(value(item))+'">'+esc(label(item))+'</option>').join('');
   const developerPayload=target=>({channel_id:target.channel_id,conversation_id:target.conversation_id});
@@ -854,9 +923,96 @@ const developerPath=(state,suffix='/developer')=>ticketPath(state.ticket,suffix)
     }
     host.scrollTop=pinned?host.scrollHeight:scrollTop;
   }
+  function watchCaseWorkspace(state){
+    if(!activeTicket(state)||state.stopWorkspaceWatch||(!state.companyPanel&&!state.developerView))return;
+    let timer,request;
+    const current=()=>activeTicket(state)&&state.stopWorkspaceWatch===stop;
+    function stop(){
+      clearTimeout(timer);
+      request?.abort();
+      state.stopWorkspaceWatch=null;
+    }
+    async function watch(){
+      if(!current())return;
+      const view=state.developerView;
+      if(document.hidden||state.developerRequest||view?.busy()){
+        timer=setTimeout(watch,3000);
+        return;
+      }
+      const controller=new AbortController();
+      request=controller;
+      const ready=()=>current()&&!controller.signal.aborted;
+      const known=state.workspaceRevisions;
+      let delay=1000;
+      try{
+        const query=scopedParams();
+        query.set('watch','1');
+        for(const key of workspaceRevisionFields)if(known[key]!=null)query.set(key,known[key]);
+        const chatId=view?.chatId();
+        if(chatId)query.set('chat_id',chatId);
+        const data=await api(developerPath(state)+'?'+query,'GET',undefined,controller.signal);
+        if(!ready())return;
+        if(view)await view.update(data,controller.signal);
+        if(!ready())return;
+        if(data.company_revision!==known.company_revision){
+          const refreshed=await state.companyPanel?.refreshActiveCompany();
+          if(refreshed===false)return;
+        }
+        if(!ready())return;
+        if(!view&&(data.revision!==known.revision||data.history_access_revision!==known.history_access_revision))
+          state.developerWorkspace=null;
+        state.workspaceRevisions=data;
+      }catch(error){
+        if(!ready())return;
+        const denied=[401,403,404].includes(error.status);
+        if(denied){
+          state.developerWorkspace=null;
+          state.companyPanel?.clear();
+          if(state.companyHost)state.companyHost.textContent=error.message||t('noAccess');
+          stop();
+        }else delay=10000;
+        view?.failed(error,denied);
+      }finally{
+        if(request===controller)request=null;
+        if(current())timer=setTimeout(watch,delay);
+      }
+    }
+    state.stopWorkspaceWatch=stop;
+    timer=setTimeout(watch,1000);
+  }
+
+  async function showDeveloperPanel(state){
+    if(!activeTicket(state)||state.disposeDeveloper||state.developerRequest)return;
+    const host=$('supportDeveloperWorkspace'),request=new AbortController();
+    const status=document.createElement('p');
+    status.setAttribute('role','status');
+    status.textContent=t('loading');
+    host.replaceChildren(status);
+    state.developerRequest=request;
+    state.stopWorkspaceWatch?.();
+    try{
+      const query=scopedParams();
+      query.set('workspace','1');
+      const workspace=state.developerWorkspace||await api(developerPath(state)+'?'+query,'GET',undefined,request.signal);
+      if(!activeTicket(state)||request.signal.aborted)return;
+      if(workspace?.available)state.workspaceRevisions=workspace;
+      mountDeveloperPanel(state,workspace);
+    }catch(error){
+      if(!activeTicket(state)||request.signal.aborted)return;
+      status.textContent=error.message||t('error');
+      const retry=document.createElement('button');
+      retry.type='button';retry.className='outline';retry.textContent=openCaseRetryText();
+      retry.onclick=()=>void showDeveloperPanel(state);
+      host.append(retry);
+    }finally{
+      state.developerRequest=null;
+      if(activeTicket(state))watchCaseWorkspace(state);
+    }
+  }
+
   function mountDeveloperPanel(state,workspace){
     if(!activeTicket(state))return;
-    const host=$('supportPanel-developer');
+    const host=$('supportDeveloperWorkspace');
     host.innerHTML=`
       <div class="support-history-actions">
         <button id="supportDeveloperLatest" type="button" class="outline" hidden>${chatCopy('latest')}</button>
@@ -898,8 +1054,8 @@ const developerPath=(state,suffix='/developer')=>ticketPath(state.ticket,suffix)
     let busy=false,formatting=false,reading=false,loaded=workspace?.available===true,canStart=false,hasHistory=false;
     let renderedHistory='',readRevision=0,before='',nextBefore='',targetRevision=0,targetLoading=false;
     let sessions=[],deliveries=[],updatedWhileBrowsing=false;
-    let revision=workspace?.revision,companyRevision=workspace?.company_revision,directoryRevision=developerDirectory?.revision;
-    let historyAccessRevision=workspace?.history_access_revision,historyRefreshRequired=false,watchTimer,watchRequest;
+    let revision=workspace?.revision,directoryRevision=developerDirectory?.revision;
+    let historyAccessRevision=workspace?.history_access_revision,historyRefreshRequired=false;
     const draftKey=chatId=>requestKey(chatId)+':draft';
     function forgetAttempt(){
       if(attempt)try{sessionStorage.removeItem(requestKey(attempt.chat_id));}catch{}
@@ -955,7 +1111,7 @@ const developerPath=(state,suffix='/developer')=>ticketPath(state.ticket,suffix)
       }
       chat=active;
     }
-    state.disposeDeveloper=()=>{clearTimeout(watchTimer);watchRequest?.abort();media?.dispose();media=null;emoji?.dispose();};
+    state.disposeDeveloper=()=>{media?.dispose();media=null;emoji?.dispose();};
     function repaint(){
       if(!current())return;
       const canSend=canWrite()&&canStart&&!!chat&&!chat.restricted&&chat.can_send!==false;
@@ -1048,19 +1204,11 @@ const developerPath=(state,suffix='/developer')=>ticketPath(state.ticket,suffix)
         throw error;
       }finally{if(version===readRevision){reading=false;repaint();}}
     }
-    async function watchUpdates(){
-      if(!current()||watchRequest)return;
-      if(document.hidden||busy){watchTimer=setTimeout(watchUpdates,3000);return;}
-      const request=new AbortController();watchRequest=request;
-      let delay=1000;
-      try{
-        const query=scopedParams();query.set('watch','1');query.set('revision',revision);
-        if(directoryRevision)query.set('directory_revision',directoryRevision);
-        if(companyRevision)query.set('company_revision',companyRevision);
-        if(historyAccessRevision)query.set('history_access_revision',historyAccessRevision);
-        if(chat?.id)query.set('chat_id',chat.id);
-        const data=await apiAt(endpoint,developerPath(state)+'?'+query,'GET',undefined,request.signal);
-        if(!current()||request.signal.aborted)return;
+    if(workspace?.available)state.developerView={
+      busy:()=>busy,
+      chatId:()=>chat?.id,
+      failed(error,denied){if(denied)revoke();failed(error);},
+      async update(data,signal){
         if(typeof data.can_start==='boolean'){canStart=data.can_start;repaint();}
         const accessChanged=data.history_access_revision!==historyAccessRevision;
         if(!busy&&(data.revision!==revision||accessChanged)){
@@ -1083,29 +1231,13 @@ const developerPath=(state,suffix='/developer')=>ticketPath(state.ticket,suffix)
         }
         if(data.directory_revision!==directoryRevision){
           const query=scopedParams();query.set('directory','1');
-          const currentDirectory=await apiAt(endpoint,developerPath(state)+'?'+query,'GET',undefined,request.signal);
-          if(!current()||request.signal.aborted)return;
+          const currentDirectory=await apiAt(endpoint,developerPath(state)+'?'+query,'GET',undefined,signal);
+          if(!current()||signal.aborted)return;
           developerDirectory=currentDirectory;directoryRevision=currentDirectory.revision;
           targetRevision++;targets=[];targetLoading=false;select.value='';paintRecipients();repaint();
         }
-        if(data.company_revision!==companyRevision){
-          const refreshed=await state.companyPanel?.refreshActiveCompany();
-          if(refreshed===false)return;
-          companyRevision=data.company_revision;
-        }
-      }catch(error){
-        if(current()&&!request.signal.aborted){
-          if([401,403,404].includes(error.status)){
-            revoke();state.companyPanel?.clear();
-            if(state.companyHost)state.companyHost.textContent=error.message||t('noAccess');
-            revision=null;
-          }else delay=10000;
-          failed(error);
-        }
-      }finally{
-        if(watchRequest===request){watchRequest=null;if(current()&&revision!=null)watchTimer=setTimeout(watchUpdates,delay);}
       }
-    }
+    };
     state.refreshDeveloper=()=>{
       const latest=developerDirectory?.revision;
       if(latest!==directoryRevision){
@@ -1113,7 +1245,6 @@ const developerPath=(state,suffix='/developer')=>ticketPath(state.ticket,suffix)
         select.value='';
       }
       paintRecipients();repaint();
-      if(!watchRequest&&revision!=null){clearTimeout(watchTimer);watchTimer=setTimeout(watchUpdates,1000);}
     };
     async function perform(payload,delivery=false){
       if(busy||!current())return;
@@ -1186,7 +1317,6 @@ const developerPath=(state,suffix='/developer')=>ticketPath(state.ticket,suffix)
     };
     paintRecipients();
     if(workspace?.available){paintHistory(workspace);status.textContent=attempt||starting?cardText('waiting'):'';
-      void watchUpdates();
     }else{
       status.textContent=cardText('readOnly');
       repaint();
@@ -1200,7 +1330,7 @@ const developerPath=(state,suffix='/developer')=>ticketPath(state.ticket,suffix)
     const consultationApi=(path,method,data)=>apiAt(endpoint.replace(/support-tickets$/,'dialog-consultations'),path,method,data);
     const data=await consultationApi('/replies?'+query);
     const reply=(data.replies||[]).find(item=>item.id===replyId);
-    if(!reply||!activeTicket(state))return false;
+    if(!reply||!activeTicket(state)||state.activeTab!=='developer')return false;
     const article=document.createElement('article');article.className='support-message';article.tabIndex=-1;
     article.dataset.consultationReply=replyId;
     const author=document.createElement('strong'),message=document.createElement('p');
@@ -1269,7 +1399,11 @@ const developerPath=(state,suffix='/developer')=>ticketPath(state.ticket,suffix)
         void window.tenantDownloadAttachment(button,'/api/platform/crm/chat/attachment?'+query,status);
       };section.append(button);
     }else status.textContent=t('error');
-    section.append(status);$('supportHistoryScroll').prepend(section);selectCaseTab('history');
+    section.append(status);
+    section.tabIndex=-1;
+    $('supportHistoryScroll').firstElementChild.prepend(section);
+    section.focus({preventScroll:true});
+    section.scrollIntoView?.({block:'nearest'});
   }
   const caseNotificationCopy={
     ru:{source:'Событие уведомления',ai_handoff:'Требуется ответ сотрудника',ai_consultation:'Требуется консультация разработчика',customer_requested_manager:'Клиент попросил сотрудника.',customer_dissatisfied:'Клиент выразил недовольство.',unsupported_evidence:'Для ответа недостаточно проверенных подтверждений. Сотруднику нужно проверить обращение.',unknown:'Не удалось завершить действие. Откройте обращение для проверки.',original:'Исходный текст',technical:'Технические подробности',unavailable:'Связанное обращение или событие недоступно. Возможно, ссылка устарела или доступ изменился.',forbidden:'Нет доступа к этому обращению. Проверьте текущие права.',changed:'Связь уведомления с обращением изменилась. Обновите уведомления и откройте его ещё раз.',failure:'Не удалось загрузить обращение и исходное событие. Попробуйте ещё раз.'},
@@ -1304,17 +1438,41 @@ const developerPath=(state,suffix='/developer')=>ticketPath(state.ticket,suffix)
   function restoreDraft(id){
     for(const [key,value] of Object.entries(drafts.get(id)||{})){const node=$(key);if(node)node.value=value;}
   }
-  function closeTicketModal(fromHistory=false){if(!modalOpen)return;const closedId=selected,returnBell=returnFocus?.id==='dialogConsultationBell'?returnFocus:null;saveDraft(closedId);disposeDetail();detailData=null;detailRevision++;selected=null;modalOpen=false;$('supportDialogueHistory')?.replaceChildren();document.dispatchEvent(new CustomEvent('tenant-chat-attachments-ready'));const modal=$('supportDetail');if(modal)modal.hidden=true;document.body.style.overflow=bodyOverflow;$('supportInbox')?.removeAttribute('inert');if(!fromHistory){if(history.state?.supportTicketModal){
-      if(returnBell){
-        const version=epoch,revision=detailRevision,frame=window.requestAnimationFrame||function(callback){setTimeout(callback,0)};
-        window.addEventListener('popstate',()=>frame(()=>frame(()=>{
-          // Mobile navigation reparents the top bar. Retry only when that move lost focus.
-          if(version!==epoch||revision!==detailRevision||modalOpen||document.activeElement!==document.body||!returnBell.isConnected||!returnBell.getClientRects().length)return;
-          returnBell.focus({preventScroll:true});
-        })),{once:true});
-      }
-      history.back();
-    }else{routeChange=true;const url=ticketUrl();history.replaceState({...history.state,supportTicketModal:false,supportTicketId:null},'',url.pathname+url.search+url.hash);}}const fallback=[...document.querySelectorAll('[data-support-id]')].find(node=>node.dataset.supportId===closedId);if(returnFocus?.isConnected&&returnFocus!==document.body){const target=returnFocus.closest?.('.app-user-menu[hidden]')?document.querySelector('.app-avatar-button'):returnFocus;target?.focus();}else fallback?.focus();returnFocus=null;}
+  function closeTicketModal(fromHistory=false){
+    if(!modalOpen)return;
+    const closedId=selected,returnBell=returnFocus?.id==='dialogConsultationBell'?returnFocus:null;
+    saveDraft(closedId);
+    disposeDetail();
+    detailRevision++;
+    selected=null;
+    modalOpen=false;
+    pendingQueueRoute=null;
+    document.dispatchEvent(new CustomEvent('tenant-chat-attachments-ready'));
+    const modal=$('supportDetail');
+    if(modal)modal.hidden=true;
+    document.body.style.overflow=bodyOverflow;
+    $('supportInbox')?.removeAttribute('inert');
+    if(!fromHistory&&!returningToQueue){
+      if(history.state?.supportTicketModal){
+        if(returnBell){
+          const version=epoch,revision=detailRevision,frame=window.requestAnimationFrame||function(callback){setTimeout(callback,0)};
+          window.addEventListener('popstate',()=>frame(()=>frame(()=>{
+            // Mobile navigation reparents the top bar. Retry only when that move lost focus.
+            if(version!==epoch||revision!==detailRevision||modalOpen||document.activeElement!==document.body||!returnBell.isConnected||!returnBell.getClientRects().length)return;
+            returnBell.focus({preventScroll:true});
+          })),{once:true});
+        }
+        returningToQueue=true;
+        history.back();
+      }else writeTicketRoute('','',true);
+    }
+    const fallback=[...document.querySelectorAll('[data-support-id]')].find(node=>node.dataset.supportId===closedId);
+    if(returnFocus?.isConnected&&returnFocus!==document.body){
+      const target=returnFocus.closest?.('.app-user-menu[hidden]')?document.querySelector('.app-avatar-button'):returnFocus;
+      target?.focus();
+    }else fallback?.focus();
+    returnFocus=null;
+  }
   function trapTicketFocus(event){
     if(!modalOpen)return;
     if($('supportResolveWarning')?.open||document.querySelector('#dealModal.show,#nativeDealModal.show,#nativeTaskModal.show,#nativeContactModal.show,#nativeEntityCard:is([data-type="deal"],[data-type="contact"]).show'))return;
@@ -1338,20 +1496,83 @@ const developerPath=(state,suffix='/developer')=>ticketPath(state.ticket,suffix)
     });
     if(!nodes.length){event.preventDefault();container.focus();return;}
     const first=nodes[0],last=nodes[nodes.length-1];
+    if(!container.contains(document.activeElement)){
+      event.preventDefault();
+      (event.shiftKey?last:first).focus();
+      return;
+    }
     if(event.shiftKey&&(document.activeElement===first||document.activeElement===container)){event.preventDefault();last.focus();}
     else if(!event.shiftKey&&(document.activeElement===last||document.activeElement===container)){event.preventDefault();first.focus();}
   }
-  async function open(id,focus='',fromHistory=false,pushRoute=false,options={}){
+  const openCaseRetryText=()=>({ru:'Повторить',az:'Yenidən cəhd et',en:'Retry'}[i18n.language]||'Retry');
+  function renderOpeningCard(preview,error='',retry=null){
+    const host=$('supportDetailContent');
+    host.innerHTML=`<div id="supportCaseBody"><header class="support-card-header"><div class="support-heading">
+      <h2>${preview?esc(workspaceText('case')+' #'+preview.id.slice(0,8).toUpperCase()):esc(workspaceText('case'))}</h2>
+      <button type="button" class="outline" id="supportClose">${esc(t('close'))}</button>
+    </div></header><section class="support-opening" id="supportOpening" aria-busy="${!error}">
+      ${preview?`<span class="support-status" data-status="${esc(preview.status)}">${esc(ticketStatus(preview))}</span>`: ''}
+      <p id="supportDetailNotice" role="${error?'alert':'status'}" tabindex="-1">${esc(error||t('loading'))}</p>
+      ${retry?`<button type="button" class="outline" id="supportRetry">${esc(openCaseRetryText())}</button>`:''}
+    </section></div>`;
+    $('supportClose').onclick=()=>closeTicketModal();
+    if(retry)$('supportRetry').onclick=retry;
+  }
+  async function open(id,{focus='',pushRoute=false,notificationId='',replyId=''}={}){
     if(!allowed())return false;
-    if(selected)saveDraft(selected);disposeDetail();const revision=++detailRevision,version=epoch;selected=id;showTicketModal();
-    if(pushRoute){writeTicketRoute(id,focus);directTicketKey=epoch+':'+id+':'+focus;}
-    const title=$('supportDetailContent');title.innerHTML=`<div class="support-heading"><h2>${esc(t('loading'))}</h2><button type="button" class="outline" id="supportClose">${t('close')}</button></div>`;$('supportClose').onclick=()=>closeTicketModal();
-    const query=new URLSearchParams({card_history:'1',...(focus?{message_id:focus}:{})});if(options.notificationId){query.set('notification_id',options.notificationId);query.set('expected_tenant_id',String(member?.tenant_id||''));query.set('expected_user_id',String(member?.telegram_id||''));}
-    try{const result=await api('/'+encodeURIComponent(id)+(query.size?'?'+query:''));if(revision!==detailRevision||selected!==id)return false;
+    if(selected)saveDraft(selected);
+    disposeDetail();
+    const request=new AbortController(),revision=++detailRevision,version=epoch;
+    detailRequest=request;
+    const switching=modalOpen;
+    selected=id;
+    const preview=rows.find(ticket=>ticket.id===id);
+    renderOpeningCard(preview);
+    showTicketModal();
+    if(pushRoute){
+      if(returningToQueue)pendingQueueRoute={id,focus};
+      else writeTicketRoute(id,focus,switching);
+      directTicketKey=epoch+':'+id+':'+focus;
+    }
+    const current=()=>version===epoch&&revision===detailRevision&&selected===id&&modalOpen&&!request.signal.aborted;
+    const query=caseHistoryQuery();
+    if(focus)query.set('message_id',focus);
+    if(notificationId)query.set('notification_id',notificationId);
+    try{
+      const result=await api('/'+encodeURIComponent(id)+'?'+query,'GET',undefined,request.signal);
+      if(!current())return false;
       if(String(result.ticket?.id).toLowerCase()!==String(id).toLowerCase())throw new Error(t('error'));
-      if(options.notificationId&&!validNotificationContext(result.notification_context,id,options.notificationId))throw new Error('notification_context_invalid');
-      renderDetail(result);renderFocusedAttachment(result);restoreDraft(id);if(result.focus_message)selectCaseTab('history');if(options.notificationId){selectCaseTab('history');detailData.notificationContext=result.notification_context;renderNotificationContext(result.notification_context);$('supportNotificationContext').focus({preventScroll:true});}else ($('supportClose')||$('supportDetailContent')).focus();return true;
-    }catch(error){if(version===epoch&&revision===detailRevision){if(options.keepError){const message=document.createElement('p');message.id='supportDetailNotice';message.setAttribute('role','alert');message.setAttribute('aria-live','polite');message.textContent=options.notificationId?caseNotificationError(error):error.message;title.append(message);if(options.notificationId){message.tabIndex=-1;message.focus({preventScroll:true});const details=document.createElement('details'),label=document.createElement('summary'),code=document.createElement('p');label.textContent=caseNotificationText('technical');code.textContent=error.message;details.append(label,code);title.append(details);}}else{notice(error.message);closeTicketModal();}}return false;}
+      if(notificationId&&!validNotificationContext(result.notification_context,id,notificationId))throw new Error('notification_context_invalid');
+      renderDetail(result,notificationId||result.focus_message?'history':replyId?'developer':undefined);
+      if(detailData.ticket.support_update_allowed)restoreDraft(id);
+      if(result.focus_message)renderFocusedAttachment(result);
+      else if(notificationId){
+        detailData.notificationContext=result.notification_context;
+        renderNotificationContext(result.notification_context).focus({preventScroll:true});
+      }else{
+        const state=detailData;
+        afterCasePaint(()=>{
+          if(activeTicket(state)&&document.activeElement===document.body)$('supportClose')?.focus({preventScroll:true});
+        });
+      }
+      return true;
+    }catch(error){
+      if(!current())return false;
+      disposeDetail();
+      const reason=notificationId?caseNotificationError(error):error.message||t('error');
+      const retry=()=>notificationId?openCaseNotification({ticketId:id,notificationId}):
+        replyId?openNotification({ticketId:id,replyId}):open(id,{focus});
+      renderOpeningCard([401,403,404].includes(error.status)?null:preview,reason,retry);
+      const message=$('supportDetailNotice');
+      message.focus({preventScroll:true});
+      if(notificationId){
+        const details=document.createElement('details'),label=document.createElement('summary'),code=document.createElement('p');
+        label.textContent=caseNotificationText('technical');code.textContent=error.message;details.append(label,code);message.after(details);
+      }
+      return false;
+    }finally{
+      if(detailRequest===request)detailRequest=null;
+    }
   }
   async function openNotification({ticketId,replyId}={}){
     if(!member||!allowed()||typeof ticketId!=='string'||!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(ticketId)||typeof replyId!=='string'||!replyId||replyId.length>200)return false;
@@ -1359,10 +1580,10 @@ const developerPath=(state,suffix='/developer')=>ticketPath(state.ticket,suffix)
     directTicketKey=epoch+':'+ticketId+':';writeTicketRoute(ticketId,'',new URLSearchParams(location.search).get('support_ticket_id')===ticketId);
     window.tenantAppNavigate?.('support',false);
     if(version!==epoch||owner!==identity(member)||!allowed())return false;
-    if(!await open(ticketId,'',true,false,{keepError:true}))return false;
-    selectCaseTab('developer');const replyUrl=new URL(location.href);replyUrl.searchParams.set('consultation_reply_id',replyId);history.replaceState(history.state,'',replyUrl.pathname+replyUrl.search+replyUrl.hash);
+    if(!await open(ticketId,{replyId}))return false;
+    const replyUrl=new URL(location.href);replyUrl.searchParams.set('consultation_reply_id',replyId);history.replaceState(history.state,'',replyUrl.pathname+replyUrl.search+replyUrl.hash);
     const revision=detailRevision;
-    const current=()=>version===epoch&&owner===identity(member)&&revision===detailRevision&&modalOpen&&selected===ticketId&&allowed();
+    const current=()=>version===epoch&&owner===identity(member)&&revision===detailRevision&&modalOpen&&selected===ticketId&&detailData?.activeTab==='developer'&&allowed();
     try{const shown=await showSavedDeveloperReply(detailData,replyId);if(!current())return false;if(shown)return true;
       if(!$('supportDetailNotice')?.textContent)notice(({ru:'Ответ разработчика недоступен в этом обращении.',az:'Tərtibatçı cavabı bu müraciətdə əlçatan deyil.',en:'The developer reply is unavailable in this case.'}[i18n.language]||'The developer reply is unavailable in this case.'));
     }catch(error){if(current())notice(error.message||t('error'));}return false;
@@ -1372,7 +1593,7 @@ const developerPath=(state,suffix='/developer')=>ticketPath(state.ticket,suffix)
     ticketId=ticketId.toLowerCase();notificationId=notificationId.toLowerCase();const version=epoch,owner=identity(member);install();if(!$('supportDetailContent'))return false;
     directTicketKey=epoch+':'+ticketId+':notification:'+notificationId;writeTicketRoute(ticketId,'',new URLSearchParams(location.search).get('support_ticket_id')===ticketId&&new URLSearchParams(location.search).get('notification_id')===notificationId,notificationId);
     window.tenantAppNavigate?.('support',false);if(version!==epoch||owner!==identity(member)||!allowed())return false;
-    if(!await open(ticketId,'',true,false,{keepError:true,notificationId}))return false;
+    if(!await open(ticketId,{notificationId}))return false;
     const revision=detailRevision,context=detailData?.notificationContext,card=$('supportNotificationContext');
     const current=()=>version===epoch&&owner===identity(member)&&revision===detailRevision&&modalOpen&&selected===ticketId&&allowed()&&$('view-support')?.classList.contains('active')&&new URLSearchParams(location.search).get('support_ticket_id')===ticketId&&new URLSearchParams(location.search).get('notification_id')===notificationId&&card?.isConnected&&card.dataset.notificationId===notificationId&&!$('supportDetail').hidden;
     if(!returnFocus?.isConnected||returnFocus===document.body||returnFocus?.closest?.('#dialogConsultationMenu'))returnFocus=$('dialogConsultationBell')||returnFocus;
@@ -1388,7 +1609,7 @@ const developerPath=(state,suffix='/developer')=>ticketPath(state.ticket,suffix)
     if(focus&&!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(focus))return;
     const key=notificationId?epoch+':'+id+':notification:'+notificationId:epoch+':'+id+':'+focus;if(directTicketKey===key)return;if(notificationId&&!notificationUuid(notificationId)){directTicketKey=key;install();notice(caseNotificationText('unavailable'));return;}
     install();if(!$('supportDetail'))return;
-    directTicketKey=key;const replyId=query.get('consultation_reply_id');if(replyId&&!notificationId){void openNotification({ticketId:id,replyId});return;}void open(id,focus,true,false,notificationId?{keepError:true,notificationId}:{});
+    directTicketKey=key;const replyId=query.get('consultation_reply_id');if(replyId&&!notificationId){void openNotification({ticketId:id,replyId});return;}void open(id,{focus,notificationId});
   }
   async function mutate(id,data,save=false){
     if(!detailData||selected!==id||detailData.saving||!detailData.ticket.support_update_allowed)return;
@@ -1449,7 +1670,7 @@ const developerPath=(state,suffix='/developer')=>ticketPath(state.ticket,suffix)
     button.onclick=async()=>{if(button.disabled)return;button.disabled=true;try{const operator=await ensureManualCaseUI();if(version!==epoch||!button.isConnected)return;if(!operator.hasRight('support')||!operator.hasRight('dialogs'))throw Error(t('noAccess'));button.disabled=false;await operator.openManualCaseCreate({provider:'connect',lead_id:lead,...(event.detail.channel_id?{channel_id:event.detail.channel_id}:{}),...(event.detail.conversation_id?{conversation_id:event.detail.conversation_id}:{})},button,()=>version===epoch&&button.isConnected);}catch(error){if(version===epoch&&button.isConnected){button.disabled=false;notice(error.message);}}};
 
   });
-  function clearSupport(){epoch++;listRevision++;detailRevision++;listSnapshot=null;listFlight=null;listDirty=false;lastListMarkup='';directTicketKey='';selected=null;disposeDetail();detailData=null;drafts.clear();developerDrafts.clear();developerDirectory=null;caseTabs.clear();rows=[];members=[];channels=[];nextOffset=null;nextBefore=null;
+  function clearSupport(){epoch++;listRevision++;detailRevision++;listSnapshot=null;listFlight=null;listDirty=false;lastListMarkup='';directTicketKey='';pendingQueueRoute=null;selected=null;disposeDetail();drafts.clear();developerDrafts.clear();developerDirectory=null;caseTabs.clear();rows=[];members=[];channels=[];nextOffset=null;
     if($('supportRows')){
       $('supportRows').replaceChildren();$('supportCount').textContent='';$('supportMore').hidden=true;
       activeAttentionCount=0;$('supportStatus').value='unresolved';$('supportSearch').value='';
@@ -1471,13 +1692,32 @@ const developerPath=(state,suffix='/developer')=>ticketPath(state.ticket,suffix)
   }
   const syncSupportViewport=()=>{const host=$('supportDetail');if(!host)return;host.style.setProperty('--support-visual-top',(window.visualViewport?.offsetTop||0)+'px');host.style.setProperty('--support-visual-height',(window.visualViewport?.height||window.innerHeight)+'px');syncCasePanels();};window.addEventListener('resize',syncSupportViewport);window.visualViewport?.addEventListener('resize',syncSupportViewport);window.visualViewport?.addEventListener('scroll',syncSupportViewport);
   document.addEventListener('keydown',trapTicketFocus);
-  window.addEventListener('popstate',()=>{const query=new URLSearchParams(location.search),id=query.get('support_ticket_id');if(id===selected&&modalOpen&&document.querySelector('.operator-photo-viewer'))return;if(id&&query.get('view')==='support'){directTicketKey='';openDirectTicket();}else if(modalOpen)closeTicketModal(true);});
-  document.addEventListener('tenant-auth-pending',()=>{companyAuthPending=true;listRevision++;listFlight=null;curtain(true);});
+  window.addEventListener('popstate',()=>{
+    if(returningToQueue){
+      returningToQueue=false;
+      const route=pendingQueueRoute;
+      pendingQueueRoute=null;
+      if(modalOpen&&route?.id===selected){
+        writeTicketRoute(route.id,route.focus,history.state?.supportTicketModal===true);
+        return;
+      }
+    }
+    const query=new URLSearchParams(location.search),id=query.get('support_ticket_id');
+    if(id===selected&&modalOpen&&document.querySelector('.operator-photo-viewer'))return;
+    if(id&&query.get('view')==='support'){directTicketKey='';openDirectTicket();}
+    else if(modalOpen)closeTicketModal(true);
+  });
+  document.addEventListener('tenant-auth-pending',()=>{
+    companyAuthPending=true;listRevision++;listFlight=null;curtain(true);
+    detailData?.stopWorkspaceWatch?.();
+  });
   document.addEventListener('tenant-auth-invalid',()=>{companyAuthPending=true;lastSupportScope='';member=null;accessCapabilities={};clearSupport();curtain(true);});
   document.addEventListener('tenant-profile',event=>{
     profileChanged(event.detail);
     companyAuthPending=false;
     mountCaseCompany(detailData);
+    if(detailData?.activeTab==='developer')void showDeveloperPanel(detailData);
+    watchCaseWorkspace(detailData);
   });
   document.addEventListener('tenant-view',event=>{if(event.detail.view==='support'){void load(false,{visit:true});openDirectTicket();}else if(modalOpen){closeTicketModal(true);if(new URLSearchParams(location.search).has('support_ticket_id'))writeTicketRoute('','',true);}});
   function markQueueChanged(){
@@ -1495,6 +1735,6 @@ const developerPath=(state,suffix='/developer')=>ticketPath(state.ticket,suffix)
        detailData.activeTab!=='dialog')void open(ticket.id);
   });
   document.addEventListener('tenant-operator-error',event=>notice(event.detail.message));
-  document.addEventListener('tenant-language',()=>{if(!$('supportInbox'))return;const status=$('supportStatus').value,assignee=$('supportAssignee').value,channel=$('supportChannel').value,search=$('supportSearch').value,id=selected,opener=returnFocus;saveDraft(id);disposeDetail();modalOpen=false;document.body.style.overflow=bodyOverflow;$('supportInbox')?.removeAttribute('inert');$('supportDetail')?.remove();$('supportInbox').remove();install();$('supportStatus').value=status;$('supportAssignee').value=assignee;$('supportChannel').value=channel;$('supportSearch').value=search;load();if(id){const notificationId=new URLSearchParams(location.search).get('notification_id')?.toLowerCase();open(id,'',true,false,notificationId?{keepError:true,notificationId}:{});}if(opener?.isConnected)returnFocus=opener;});
+  document.addEventListener('tenant-language',()=>{if(!$('supportInbox'))return;const status=$('supportStatus').value,assignee=$('supportAssignee').value,channel=$('supportChannel').value,search=$('supportSearch').value,id=selected,opener=returnFocus;saveDraft(id);disposeDetail();modalOpen=false;document.body.style.overflow=bodyOverflow;$('supportInbox')?.removeAttribute('inert');$('supportDetail')?.remove();$('supportInbox').remove();install();$('supportStatus').value=status;$('supportAssignee').value=assignee;$('supportChannel').value=channel;$('supportSearch').value=search;load();if(id){const notificationId=new URLSearchParams(location.search).get('notification_id')?.toLowerCase();open(id,{notificationId});}if(opener?.isConnected)returnFocus=opener;});
   if(window.tenantProfileSnapshot)profileChanged(window.tenantProfileSnapshot);else fetch(window.TENANT_AI_AGENTS_CONFIG?.profileUrl||'/api/platform/me',{credentials:'same-origin',cache:'no-store'}).then(r=>r.ok?r.json():null).then(data=>{if(!member&&data?.member)profileChanged(data);}).catch(()=>{});
 })();
