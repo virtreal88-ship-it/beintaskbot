@@ -691,42 +691,17 @@ def projection(cur, policy, *, include_read_cursors=False, include_contact_names
     return sql,params
 
 
-def _matches_dialog_search(row, query):
-    fields = ('customer_name', 'phone', 'conversation_id')
-    if row.get('provider') == 'operator_widget':
-        fields += ('operator_account', 'dialog_company_name')
-    return any(query in str(row.get(key) or '').casefold() for key in fields)
-
-
 def search_overview_matches(cur,tenant,policy,channel,conversation,lead_id,search):
-    """Prove a cross-owner read against the exact route and visible search data."""
+    """Prove a cross-owner read request against an exact route and user search."""
     query=str(search or '').strip()[:200].casefold()
     if not query:return False
-    sql,scopes=projection(cur,policy,allow_closed_archive=True,search_overview=True,hide_removed=True)
-    from tenant_ai_group_coordination import group_jid
-    from tenant_whatsapp_history_pairs import available_pairs
-    def visible(dialog_id, dialog_lead):
-        cur.execute(sql+"""SELECT provider,customer_name,phone,conversation_id,conversation_kind,manual_display_name,lead_id FROM visible
-          WHERE provider='connect' AND channel_id=%s AND conversation_id=%s AND lead_id=%s""",
-          (tenant,tenant,*scopes,runtime_flag('AI_AGENTS_ENABLED'),str(channel),str(dialog_id),int(dialog_lead)))
-        row=cur.fetchone()
-        if row and row.get('conversation_kind')=='group':
-            row={**row,'customer_name':_safe_group_name(row),'phone':''}
-        return row
-
-    row=visible(conversation,lead_id)
-    if not row:return False
-    if _matches_dialog_search(row,query):return True
-    if group_jid(conversation):return False
-    # The list can match a verified phone companion while keeping the LID
-    # route as the card. Repeat that proof under both exact visibility grants;
-    # this never makes the companion's message history available here.
-    for pair in available_pairs(cur,tenant,channel,conversation):
-        if int(pair['primary_lead'])!=int(lead_id):continue
-        companion=visible(pair['alternate_id'],pair['alternate_lead'])
-        if companion and _matches_dialog_search(companion,query):
-            return True
-    return False
+    sql,scopes=projection(cur,policy,allow_closed_archive=True,search_overview=True)
+    cur.execute(sql+'''SELECT customer_name,phone,conversation_id FROM visible
+      WHERE provider='connect' AND channel_id=%s AND conversation_id=%s AND lead_id=%s''',
+      (tenant,tenant,*scopes,runtime_flag('AI_AGENTS_ENABLED'),str(channel),str(conversation),int(lead_id)))
+    row=cur.fetchone()
+    return bool(row and any(query in str(row.get(key) or '').casefold()
+                             for key in ('customer_name','phone','conversation_id')))
 
 
 def _agent_scope_available(item):
@@ -1522,15 +1497,20 @@ def listing(profile,search='',channel='',agent='',state='',offset=0,*,all_rows=F
                     rows.extend(widget_rows)
             company_matches = set()
             if search:
-                query_text=str(search).strip()[:200].casefold()
+                query_text=str(search)[:200].casefold()
+                def matches(row):
+                    fields=('customer_name','phone','conversation_id')
+                    if row['provider']=='operator_widget':
+                        fields+=('operator_account','dialog_company_name')
+                    return any(query_text in str(row.get(key) or '').casefold() for key in fields)
 
                 # A card may keep the workflow under a private WhatsApp ID.
                 # Search its phone route only if both routes passed visibility.
                 def matches_text(r):
-                    if _matches_dialog_search(r,query_text):
+                    if matches(r):
                         return True
                     companion=history_companions.get((r['channel_id'],r['conversation_id'],int(r['lead_id'])))
-                    return bool(r['provider']=='connect' and companion and _matches_dialog_search(companion,query_text))
+                    return bool(r['provider']=='connect' and companion and matches(companion))
 
                 # Match the company on an authorized physical route before
                 # folding groups and paginating. Never borrow a different
