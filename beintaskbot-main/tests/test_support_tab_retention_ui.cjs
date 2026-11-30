@@ -8,9 +8,9 @@ const profile={member:{tenant_id:'company-a',telegram_id:11,role:'owner',active:
  developer_directory:{revision:'dir',recipients:[{recipient_key:'developer',customer_name:'Developer'}]}};
 const response=(result,status=200)=>({status,ok:status===200,json:async()=>status===200?{success:true,result}:{success:false,error:'Unavailable'}});
 (async()=>{
- const dom=new JSDOM('<section id="view-support" class="active"><div id="operatorSupport"></div></section>',{url:'https://fixture.test/app?view=support',runScripts:'outside-only'});
+  const dom=new JSDOM('<section id="view-support" class="active"><div id="operatorSupport"></div></section>',{url:'https://fixture.test/app?view=support',runScripts:'outside-only'});
  try{
-  const w=dom.window,d=w.document,counts={list:0,card:0,developer:0,writes:0},originalDate=w.Date.now;
+  const w=dom.window,d=w.document,counts={list:0,card:0,activity:0,developer:0,writes:0},originalDate=w.Date.now;
   let offset=0,hold=null;
   w.Date.now=()=>originalDate()+offset;
   w.tenantProfileSnapshot=profile;w.tenantOperator={hasRight:()=>true};
@@ -24,7 +24,8 @@ const response=(result,status=200)=>({status,ok:status===200,json:async()=>statu
      return response({destinations:[{recipient_key:'developer',channel_id:'channel',channel_name:'WhatsApp',conversation_id:'developer'}]});
    }
    if(url.pathname.endsWith('/public-link'))return response({});
-   if(url.pathname.endsWith('/'+ticket.id)){counts.card++;return response({ticket,messages:[],attached_media:[],next_before:null,
+    if(url.pathname.endsWith('/'+ticket.id)){if(url.searchParams.get('case_activity')==='1'){counts.activity++;return response({ticket,activity:{available:true,events:[],omitted:false},messages:[],attached_media:[],next_before:null,
+       developer_workspace:{available:true,revision:'0',directory_revision:'dir',can_start:true}});}counts.card++;return response({ticket,messages:[],attached_media:[],next_before:null,
        developer_workspace:{available:true,revision:'0',directory_revision:'dir',can_start:true}});}
    if(url.pathname.endsWith('/support-tickets')){
      counts.list++;
@@ -45,6 +46,7 @@ const response=(result,status=200)=>({status,ok:status===200,json:async()=>statu
   assert.equal(row,d.querySelector('[data-support-id]'),'retains the authorized queue node');
   row.click();await wait();
   const tab=name=>d.querySelector('#supportTab-'+name).click();
+  assert.equal(d.querySelector('#supportTab-history'),null,'the obsolete history tab is gone');
   tab('developer');await wait();assert.equal(counts.developer,0);
   assert.equal(d.querySelector('#supportDeveloperNew'),null);
   assert.equal(d.querySelector('#supportDeveloperComposer').hidden,false);
@@ -57,12 +59,12 @@ const response=(result,status=200)=>({status,ok:status===200,json:async()=>statu
   const developer=d.querySelector('#supportPanel-developer');
   const input=d.querySelector('#supportDeveloperText');
   input.value='Draft stays here';
-  tab('history');tab('details');tab('developer');tab('history');tab('developer');
+  tab('overview');tab('details');tab('developer');tab('overview');tab('developer');
   await wait();
-  assert.equal(counts.card,1);assert.equal(counts.developer,1,'switching tabs does not revalidate the recipient');
+  assert.equal(counts.card,1);assert.equal(counts.activity,2,'returning to the case refreshes only its action log');assert.equal(counts.developer,1,'switching tabs does not revalidate the recipient');
   assert.equal(input,d.querySelector('#supportDeveloperText'));assert.equal(input.value,'Draft stays here');
   assert.equal(developer,d.querySelector('#supportPanel-developer'));
-  offset+=31000;tab('history');tab('developer');await wait();assert.equal(counts.developer,1,'returning later does not trigger a request');
+  offset+=31000;tab('overview');tab('developer');await wait();assert.equal(counts.activity,3,'later return refreshes the case action log');assert.equal(counts.developer,1,'returning later does not revalidate the recipient');
   assert.equal(input,d.querySelector('#supportDeveloperText'));assert.equal(input.value,'Draft stays here');
   hold={};d.querySelector('#supportRefresh').click();await wait();
   assert.equal(row,d.querySelector('[data-support-id]'),'explicit slow refresh preserves the queue');
