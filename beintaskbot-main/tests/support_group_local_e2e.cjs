@@ -10,12 +10,13 @@ const {chromium}=require('../.support-test-deps/node_modules/playwright');
   await page.locator('#supportTicketTitle').waitFor();
   assert.equal(await page.locator('#supportTab-developer').count(),0,'the group case has no developer tab');
   assert.equal(await page.locator('[id^=supportDeveloper]').count(),0,'no developer composer or history is mounted');
-  assert.equal(await page.locator('#supportTab-history').count(),1);
+  assert.equal(await page.locator('#supportTab-overview').count(),1);
   assert.equal(await page.locator('#supportTab-dialog').count(),1);
   assert.equal(writes.length,0,'opening a group case performs no writes or sends');
-  await page.locator('#supportTab-history').click();
-  assert.equal(await page.locator('#supportHistory').count(),1,'the case history remains available');
+  await page.locator('#supportTab-overview').click();
+  assert.equal(await page.locator('#supportHistory').count(),0,'the overview does not render a WhatsApp transcript');
+  await page.locator('#supportActionLog').waitFor({state:'visible'});
   assert.equal(writes.length,0);
-  console.log('PASS local group case: case history remains available, developer tab is absent, and no writes are sent');
+  console.log('PASS local group case: action log is available, developer tab is absent, and no writes are sent');
  }finally{await browser.close();}
 })().catch(error=>{console.error(error);process.exitCode=1;});

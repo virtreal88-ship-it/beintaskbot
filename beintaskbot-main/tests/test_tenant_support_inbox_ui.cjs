@@ -5,7 +5,7 @@ const {JSDOM}=require('../.support-test-deps/node_modules/jsdom');
 const source=fs.readFileSync(path.join(__dirname,'../docs/tenant-support-inbox.js'),'utf8');
 const ticket={id:'ticket-1',assigned_developer_channel_id:'old-channel',assigned_developer_conversation_id:'old-developer',assigned_developer_name:'Historical developer <img src=x>',contact_name:'<img src=x onerror=alert(1)>',channel_name:'Night WhatsApp',channel_id:'client-channel',conversation_id:'client',lead_id:41,description:'Нет связи',summary:'Проверить линию',summary_state:'completed',status:'waiting',source:'ai_handoff',reason:'Не помогла перезагрузка',created_at:'2026-10-16T00:00:00Z',last_message_at:'2026-10-16T01:00:00Z'};
 const profile={tenant_id:'company-a',telegram_id:11,role:'owner'};
-const cardQuery='?expected_tenant_id=company-a&expected_user_id=11&card_history=1&compact_card=1';
+const cardQuery='?expected_tenant_id=company-a&expected_user_id=11&case_activity=1';
 const members=[{telegram_id:11,display_name:'Support'}];
 const response=value=>({ok:true,json:async()=>({success:true,result:value})});
 const settle=async()=>{for(let i=0;i<8;i++)await new Promise(resolve=>setImmediate(resolve));};
@@ -25,6 +25,11 @@ function setup(fetch,url='https://crm.test/app',rights=true,realOperator=false){
    if(url.startsWith('/api/platform/ai/dialogs?'))return response({dialogs:[],channels:[],agents:[],next_offset:null});
    if(url.startsWith('/api/platform/ai/support-tickets?'))return response({tickets:[ticket],members,attention_count:2,sla_policy:{urgent:1,high:4,normal:24,low:72},next_offset:null});
    if(url.endsWith('/recommendations'))return response({read_only:true,knowledge:[{title:'Network support <img src=x>',excerpt:'<script>alert(1)</script>',source_ref:{chunk_no:3}}],similar_cases:[],evidence_coverage:{complete:1,partial:0,unavailable:0,unprocessed:0}});
+   if(url.startsWith('/api/platform/ai/support-tickets/')&&url.includes('case_activity=1')){
+     const focused=url.includes('&message_id=');
+     return response({ticket,activity:{available:true,events:[{id:'synthetic-take',kind:'taken',at:'2026-10-16T01:00:00Z',actor_name:'Support'}],omitted:false},messages:[],next_before:null,
+       ...(focused?{focus_message:{id:'93f466f9-767b-4f02-8005-1842cbdbef27',external_id:'connect:synthetic',message_type:'image',media_evidence_context:'<img src=x onerror=alert(1)>'}}:{})});
+   }
    const body=init.body?JSON.parse(init.body):{};
    if(url==='/api/platform/ai/support-tickets/description')return response({description:body.description,next_steps:'Check'});if(url==='/api/platform/ai/support-tickets'&&init.method==='POST')return response({ticket:{id:body.request_id,tenant_id:body.expected_tenant_id,create_request_id:body.request_id,lead_id:body.lead_id,channel_id:body.channel_id,conversation_id:body.conversation_id,assigned_developer_channel_id:body.assigned_developer_channel_id,assigned_developer_conversation_id:body.assigned_developer_conversation_id}});
    if(init.method==='PATCH'){
@@ -40,7 +45,10 @@ function setup(fetch,url='https://crm.test/app',rights=true,realOperator=false){
  doc.querySelector('#supportAttention').click();await settle();assert.ok(calls.some(x=>x.url.includes('status=attention')),'owner attention filter uses the server queue');assert.equal(doc.querySelector('#supportAttention').getAttribute('aria-pressed'),'true');
  const slaForm=doc.querySelector('#supportSlaSettings form');for(const [level,value] of Object.entries({urgent:1,high:4,normal:24,low:72}))slaForm.querySelector(`[data-sla-hours="${level}"]`).value=String(value);slaForm.dispatchEvent(new dom.window.Event('submit',{bubbles:true,cancelable:true}));await settle();assert.ok(calls.some(x=>x.url==='/api/platform/ai/support-sla-policy'&&x.init.method==='PUT'),'owner can set response targets explicitly');
  doc.querySelector('[data-support-id]').click();await settle();
- assert.match(doc.querySelector('#supportHistory').textContent,/Не работает интернет/);
+ assert.equal(doc.querySelector('#supportHistory'),null,'the case overview no longer contains the acceptance-to-case dialogue');
+ assert.match(doc.querySelector('#supportPanel-overview').textContent,/Нет связи/);
+ assert.match(doc.querySelector('#supportPanel-overview').textContent,/Fəaliyyət tarixçəsi/);
+ assert.equal(doc.querySelector('#supportPanel-overview').textContent.includes('Не работает интернет'),false,'messages stay in the linked conversation only');
  assert.equal(doc.querySelector('#supportDeveloperAssignee'),null);assert.equal(doc.querySelector('[data-legacy-developer]'),null);assert(doc.querySelector('#supportEditAssignee'));delete ticket.assigned_developer_channel_id;delete ticket.assigned_developer_conversation_id;delete ticket.assigned_developer_name;
  const writes=calls.filter(x=>x.init.method&&x.init.method!=='GET');assert.equal(writes.length,1,'only the explicit SLA settings submission writes');assert.equal(writes[0].url,'/api/platform/ai/support-sla-policy');
  assert.equal(doc.querySelectorAll('#supportTab-developer').length,0,'the developer tab is removed');

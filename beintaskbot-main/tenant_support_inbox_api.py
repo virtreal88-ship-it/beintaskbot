@@ -66,7 +66,10 @@ def handler(member_from_request, origin, logger, resource):
                     result=await record_read_io.run(context,profile,request.match_info['ticket_id'])
                 else:
                     options={}
-                    if request.query.get('card_history')=='1':
+                    if request.query.get('case_activity')=='1':
+                        _expected(request.query,profile)
+                        options['case_activity']=True
+                    elif request.query.get('card_history')=='1':
                         options['card_history']=True
                         if request.query.get('compact_card')=='1':
                             _expected(request.query,profile)

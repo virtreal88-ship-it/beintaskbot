@@ -408,6 +408,43 @@ def insert_message(db, external, *, direction='incoming', created_at='2000-01-01
     return key
 
 
+def test_dialog_history_page_size_is_bounded_and_cursor_continues(episodes,monkeypatch):
+    import tenant_operator_dialogs as dialogs
+    monkeypatch.setattr(dialogs,'_connect',lambda:episodes)
+    command()
+    expected=[]
+    for index in range(18):
+        expected.append(insert_message(episodes,'page-'+str(index),
+            created_at=f'2099-01-01T00:00:{index:02d}Z'))
+    first=dialogs.history(PROFILE,'connect',41,CA,'client',message_limit=15)
+    assert len(first['messages'])==15
+    assert first['next_before']==first['messages'][0]['id']
+    older=dialogs.history(PROFILE,'connect',41,CA,'client',before=first['next_before'],message_limit=15)
+    assert older['next_before'] is None
+    combined={item['id'] for item in first['messages']+older['messages']}
+    assert set(expected).issubset(combined)
+    assert not ({item['id'] for item in first['messages']} & {item['id'] for item in older['messages']})
+
+
+def test_delivery_status_candidates_are_bound_to_visible_outgoing_route(episodes,monkeypatch):
+    import json
+    import tenant_operator_dialogs as dialogs
+    monkeypatch.setattr(dialogs,'_connect',lambda:episodes)
+    command()
+    message_id=insert_message(episodes,'pending-outgoing',direction='outgoing',created_at='2099-01-01T00:00:00Z')
+    episodes.execute("UPDATE saas_crm_messages SET external_id=%s,raw=%s::jsonb WHERE id=%s::uuid",
+        ('connect:'+message_id,json.dumps({'externalMessageId':'provider-message-12345'}),message_id))
+    episodes.commit()
+    payload={'provider':'connect','channel_id':CA,'conversation_id':'client','lead_id':41,
+        'messages':[{'id':message_id,'channel_id':CA,'conversation_id':'client','lead_id':41}]}
+    prepared=dialogs.delivery_status_candidates(PROFILE,payload)
+    assert len(prepared['messages'])==1
+    assert prepared['messages'][0]['id']==message_id
+    assert prepared['messages'][0]['provider_message_id']=='provider-message-12345'
+    inaccessible={**payload,'messages':[{'id':message_id,'channel_id':CB,'conversation_id':'client','lead_id':41}]}
+    assert dialogs.delivery_status_candidates(PROFILE,inaccessible)['messages']==[]
+
+
 def test_explicit_case_captures_durable_membership_not_timestamps(episodes):
     # The same historical timestamp can be observed before, during and after
     # the workflow. Membership is admission under the route lock, not clocks.

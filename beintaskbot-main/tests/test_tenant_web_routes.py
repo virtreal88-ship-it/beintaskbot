@@ -89,6 +89,7 @@ AI_API = tuple((method, '/api/platform/ai/' + path) for path, methods in [
     ('analytics/voice/preflight', ('POST',)), ('analytics/voice/ws', ('GET',)),
     ('dialogs/audio-transcription', ('GET', 'POST')),
     ('dialogs/read', ('POST',)),
+    ('dialogs/delivery-statuses', ('POST',)),
     ('dialogs/reply-templates', ('GET','POST')),
     ('dialogs/internal-comments', ('POST',)),
     ('dialogs/quick-replies', ('POST',)),

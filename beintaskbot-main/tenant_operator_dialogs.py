@@ -1672,6 +1672,71 @@ def mark_read(profile,payload):
     return {'read_through_message_id':str(message_id),'updated':True}
 
 
+def delivery_status_candidates(profile,payload):
+    """Recheck exact live Connect routes before a non-blocking receipt lookup."""
+    if not isinstance(payload,dict) or payload.get('provider')!='connect':
+        raise TenantLinearError('Некорректный запрос.')
+    try:
+        root_channel=str(uuid.UUID(str(payload.get('channel_id') or '')))
+        root_lead=int(payload.get('lead_id'))
+    except (ValueError,TypeError,AttributeError):
+        raise TenantLinearError('Диалог не найден.',404) from None
+    root_conversation=str(payload.get('conversation_id') or '')
+    items=payload.get('messages')
+    if not root_conversation or len(root_conversation)>200 or not isinstance(items,list) or len(items)>50:
+        raise TenantLinearError('Некорректный запрос.')
+    requests={}
+    for item in items:
+        if not isinstance(item,dict):
+            raise TenantLinearError('Некорректный запрос.')
+        try:
+            message_id=str(uuid.UUID(str(item.get('id') or '')))
+            channel_id=str(uuid.UUID(str(item.get('channel_id') or '')))
+            lead=int(item.get('lead_id'))
+        except (ValueError,TypeError,AttributeError):
+            raise TenantLinearError('Некорректный запрос.') from None
+        conversation=str(item.get('conversation_id') or '')
+        if (lead<1 or not conversation or len(conversation)>200
+                or conversation!=root_conversation):
+            raise TenantLinearError('Некорректный запрос.')
+        key=(channel_id,conversation,lead)
+        requests.setdefault(key,set()).add(message_id)
+    prepared=[]
+    with _connect() as conn:
+        ensure_schema(conn)
+        from tenant_connect_transport import _schema as ensure_connect_schema
+        ensure_connect_schema(conn)
+        with conn.cursor() as cur:
+            tenant,actor,policy=access(cur,profile,'dialogs')
+            root=assert_route(cur,tenant,policy,'connect',root_conversation,root_channel,root_lead,
+                allow_merged=True)
+            if (str(root['connect_channel_id']),str(root['conversation_id']),int(root['lead_id']))!=(root_channel,root_conversation,root_lead):
+                raise TenantLinearError('Диалог недоступен.',404)
+            for (channel_id,conversation,lead),message_ids in requests.items():
+                try:
+                    selected=assert_route(cur,tenant,policy,'connect',conversation,channel_id,lead,
+                        allow_merged=True)
+                except TenantLinearError as error:
+                    if error.status in {403,404}:
+                        continue
+                    raise
+                if (str(selected['connect_channel_id']),str(selected['conversation_id']),int(selected['lead_id']))!=(channel_id,conversation,lead):
+                    continue
+                cur.execute('''SELECT id::text,external_id,channel,raw,kommo_lead_id AS source_lead_id
+                  FROM saas_crm_messages WHERE tenant_id=%s::uuid AND channel=%s AND kommo_lead_id=%s
+                    AND id=ANY(%s::uuid[]) AND direction='outgoing' AND external_id LIKE 'connect:%%'
+                  ORDER BY created_at DESC,id DESC''',(tenant,'connect:'+channel_id,lead,list(message_ids)))
+                for row in cur.fetchall():
+                    message=dict(row);raw=message.pop('raw',None) or {}
+                    provider_id=raw.get('externalMessageId') if isinstance(raw,dict) else None
+                    if isinstance(provider_id,str) and re.fullmatch(r'[A-Za-z0-9_-]{5,200}',provider_id):
+                        message['provider_message_id']=provider_id
+                    prepared.append({**message,'source':'connect','source_channel_id':channel_id,
+                        'source_conversation_id':conversation,'source_lead_id':lead,'direction':'outgoing'})
+    return {'dialog':{'provider':'connect','channel_id':root_channel,
+        'conversation_id':root_conversation,'lead_id':root_lead},'messages':prepared}
+
+
 def mark_all_read(profile, payload=None):
     """Mark each currently accessible unread dialog through its captured latest message."""
     # The shared operator mutation handler always passes a payload after
@@ -1724,12 +1789,14 @@ def _linked_support_case(cur, tenant, policy, channel, conversation_ids):
 def history(profile,provider,lead_id,channel='',conversation='',before=None,anchor=None,
             *,support_case_only=False,include_operator_events=False,operator_events_revision=None,
             include_shared_reminder_events=False,include_internal_comments=False,combine_history=False,redirect_paired_history=False,
-            owner_overview=False,search_overview=False,search='',observed_operator_id=None):
+            owner_overview=False,search_overview=False,search='',observed_operator_id=None,message_limit=50):
     if provider == 'operator_widget':
         if observed_operator_id is not None or support_case_only or anchor:
             raise TenantLinearError('Диалог недоступен в этом режиме.',403)
         from tenant_operator_widget_queue import history as widget_history
         return widget_history(profile,dict(provider=provider,lead_id=lead_id,channel_id=channel,conversation_id=conversation),before)
+    if type(message_limit) is not int or not 1 <= message_limit <= 50:
+        raise TenantLinearError('Некорректный размер истории.')
     colleague=observed_operator_id is not None
     if colleague and (support_case_only or owner_overview or search_overview or combine_history
                       or redirect_paired_history or include_operator_events or include_shared_reminder_events
@@ -1925,7 +1992,8 @@ def history(profile,provider,lead_id,channel='',conversation='',before=None,anch
                 from tenant_dialog_access import allowed_channels
                 group_channels=[channel] if shared_archive else allowed_channels(cur,tenant,policy,conversation=conversation)
                 messages=group_history(cur,tenant,conversation,before=identifier(before) if before else None,through=anchor_at,
-                  channel_ids=group_channels,transcript_only=shared_archive,include_participant_phones=True)
+                  channel_ids=group_channels,transcript_only=shared_archive,include_participant_phones=True,
+                  limit=message_limit+1)
                 for message in messages:
                     message['source_conversation_id']=conversation
                 if group_dialog:
@@ -1937,7 +2005,7 @@ def history(profile,provider,lead_id,channel='',conversation='',before=None,anch
                 from tenant_dialog_history_merge_projection import page as merged_page
                 messages=merged_page(cur,tenant,channel,history_merge,before=identifier(before) if before else None,
                                      call_filter=_RECORDED_CALL_OBSERVATION_FILTER,
-                                     timeline_boundary=merge_timeline_boundary)
+                                     timeline_boundary=merge_timeline_boundary,limit=message_limit+1)
             else:
                 args=[tenant,message_leads,row['history_channel']];clause=''
                 if anchor_at:
@@ -1956,7 +2024,7 @@ def history(profile,provider,lead_id,channel='',conversation='',before=None,anch
                 call_filter=_RECORDED_CALL_OBSERVATION_FILTER if provider=='connect' else ''
                 cur.execute('''SELECT id,external_id,direction,channel,author_name,body,message_type,media_url,happened_at,created_at,raw,kommo_lead_id AS source_lead_id FROM saas_crm_messages m
                   WHERE tenant_id=%s::uuid AND kommo_lead_id=ANY(%s::bigint[]) AND channel=%s'''+clause+call_filter+'''
-                  ORDER BY COALESCE(happened_at,created_at) DESC,id DESC LIMIT 51''',tuple(args))
+                  ORDER BY COALESCE(happened_at,created_at) DESC,id DESC LIMIT %s''',tuple(args+[message_limit+1]))
                 messages=cur.fetchall()
                 if provider=='connect':
                     by_lead={v:k for k,v in history_members.items()}
@@ -1965,18 +2033,21 @@ def history(profile,provider,lead_id,channel='',conversation='',before=None,anch
                     for message in messages:
                         message['source_conversation_id']=by_lead[int(message['source_lead_id'])]
                         message['source_channel_id']=channel
+            has_more=len(messages)>message_limit
+            timeline_messages=messages
+            messages=messages[:message_limit]
             if provider=='connect' and not colleague:
-                _attach_saved_audio_transcripts(cur,tenant,messages[:50],conversation_id=conversation,view_channel=channel)
-                _attach_saved_visual_status(cur,tenant,messages[:50])
-                _attach_call_recording_directions(cur,tenant,messages[:50])
+                _attach_saved_audio_transcripts(cur,tenant,messages,conversation_id=conversation,view_channel=channel)
+                _attach_saved_visual_status(cur,tenant,messages)
+                _attach_call_recording_directions(cur,tenant,messages)
                 if not history_merge:
                     from tenant_whatsapp_native_reactions import attach as attach_reactions
-                    attach_reactions(cur,tenant,messages[:50])
+                    attach_reactions(cur,tenant,messages)
             captured_group=[]
             if provider=='connect' and group_jid(conversation):
                 # A displayed group event can be represented by another channel's
                 # copy. Resolve only captured copies belonging to this route.
-                external_ids={str(src.get('external_id')) for m in messages[:50] for src in m.get('sources',[])
+                external_ids={str(src.get('external_id')) for m in messages for src in m.get('sources',[])
                     if str(src.get('channel_id') or '')==str(channel)
                     and int(src.get('lead_id') or 0) in history_leads and src.get('external_id')}
                 if external_ids:
@@ -2041,7 +2112,7 @@ def history(profile,provider,lead_id,channel='',conversation='',before=None,anch
                             group_dialog,group_modes,switching=True)
             if provider=='connect' and not shared_archive and not colleague and dialog.get('wecall'):
                 from tenant_whatsapp_message_edit import attach_capabilities as attach_message_actions
-                attach_message_actions(messages[:50],dialog,actor)
+                attach_message_actions(messages,dialog,actor)
             if not (support_case_only or colleague):
                 from tenant_operator_dialog_removal import can_remove
                 dialog['can_remove_dialog'] = can_remove(policy, dialog)
@@ -2060,7 +2131,7 @@ def history(profile,provider,lead_id,channel='',conversation='',before=None,anch
             if history_merge and not shared_archive and dialog.get('can_send') is True:
                 # A companion is a read projection only, even when the actor
                 # can act on it by explicitly opening its own separate route.
-                exact_messages=[m for m in messages[:50] if (
+                exact_messages=[m for m in messages if (
                     m.get('source_channel_id'), m.get('source_conversation_id'), m.get('source_lead_id')
                 ) == (channel, conversation, lead_id)]
                 if exact_messages:
@@ -2107,7 +2178,7 @@ def history(profile,provider,lead_id,channel='',conversation='',before=None,anch
                     and requested_route==history_scope['canonical_route']
                     and (before or group_acceptance or str(lifecycle['revision'])!=str(operator_events_revision))):
                 from tenant_dialog_operator_timeline import page as operator_event_page
-                operator_timeline=operator_event_page(conn,cur,tenant,channel,conversation,messages=messages,
+                operator_timeline=operator_event_page(conn,cur,tenant,channel,conversation,messages=timeline_messages,
                     before=identifier(before) if before else None,history_leads=history_leads,
                     history_channel=row['history_channel'],group_channels=group_channels,
                     authorized_before_stamp=merge_timeline_boundary.get('before_stamp'),
@@ -2118,12 +2189,12 @@ def history(profile,provider,lead_id,channel='',conversation='',before=None,anch
                     and requested_route==history_scope['canonical_route']):
                 from tenant_shared_dialog_reminders import timeline_page
                 shared_reminder_timeline=timeline_page(conn,cur,tenant,channel,conversation,lead_id,
-                    messages=messages,before=identifier(before) if before else None,history_leads=history_leads,
+                    messages=timeline_messages,before=identifier(before) if before else None,history_leads=history_leads,
                     history_channel=row['history_channel'],group_channels=group_channels)
             if include_internal_comments and not anchor and requested_route==history_scope['canonical_route']:
                 from tenant_dialog_internal_comments import page as comments_page
                 internal_comment_timeline=comments_page(conn,cur,tenant,provider,channel,conversation,lead_id,
-                    messages=messages,before=identifier(before) if before else None,history_leads=history_leads,
+                    messages=timeline_messages,before=identifier(before) if before else None,history_leads=history_leads,
                     history_channel=row['history_channel'],group_channels=group_channels,
                     authorized_before_stamp=merge_timeline_boundary.get('before_stamp'))
                 dialog['can_add_internal_comment']=bool('internal_comments' in internal_comment_timeline
@@ -2134,19 +2205,19 @@ def history(profile,provider,lead_id,channel='',conversation='',before=None,anch
                 if provider=='connect' and not support_case_only:
                     from tenant_support_inbox_store import case_timeline as case_event_page
                     case_timeline=case_event_page(conn,cur,policy,tenant,channel,conversation,
-                        messages=messages,before=identifier(before) if before else None,history_leads=history_leads,
+                        messages=timeline_messages,before=identifier(before) if before else None,history_leads=history_leads,
                         history_channel=row['history_channel'],group_channels=group_channels,
                         authorized_before_stamp=merge_timeline_boundary.get('before_stamp'))
     # Unread cursors use insertion order, while the UI orders history by
     # provider time. Capture only records in this response and on this route;
     # a later arrival must never be consumed by this snapshot.
-    eligible=[m for m in messages[:50] if (m.get('direction') in ('incoming','outgoing')
+    eligible=[m for m in messages if (m.get('direction') in ('incoming','outgoing')
               or (provider=='connect' and m.get('direction')=='system' and m.get('message_type')=='call_missed'))
               and m.get('created_at') and str(m.get('channel') or '')==str(row['history_channel'])
               and int(m.get('source_lead_id') or 0) in history_leads]
     eligible.extend(captured_group)
     read_through=max(eligible,key=lambda m:(m['created_at'],m['id'])) if eligible and not (closed_archive or owner_observer or colleague) else None
-    anchor_target=next((str(m['id']) for m in messages[:50] if anchor_row and (str(m['id'])==str(anchor_row['id']) or any(s.get('external_id')==anchor_row['external_id'] for s in m.get('sources',[])))),None)
+    anchor_target=next((str(m['id']) for m in messages if anchor_row and (str(m['id'])==str(anchor_row['id']) or any(s.get('external_id')==anchor_row['external_id'] for s in m.get('sources',[])))),None)
     from tenant_call_recordings import offer_import
     dialog['test_recording_import_allowed']=not shared_archive and offer_import({**profile,'role':policy.profile.get('role')},dialog)
     from tenant_browser_calls import offer as offer_browser_call
@@ -2156,8 +2227,8 @@ def history(profile,provider,lead_id,channel='',conversation='',before=None,anch
             'dialog':dialog,'history_scope':history_scope,'anchor_message_id':anchor_target,'read_through_message_id':str(read_through['id']) if read_through else None,'messages':[_message(r, group=dialog.get('customer_kind') == 'group', participant_names=participant_names,employee_participants=employee_participants,
                                          contact_name=dialog.get('customer_name') if dialog.get('customer_kind') == 'contact' else '',
                                          contact_route=str(dialog.get('conversation_id') or ''))
-                                        for r in reversed(messages[:50])],
-            'next_before':str(messages[49]['id']) if len(messages)>50 else None}
+                                        for r in reversed(messages)],
+            'next_before':str(messages[-1]['id']) if has_more and messages else None}
 
 
 def save_display_name(profile, payload):

@@ -106,6 +106,46 @@ def test_history_http_response_is_successful_when_live_delivery_check_deadlocks(
     assert json.loads(response.text) == {'success': True, 'result': page}
 
 
+def test_compact_dialog_history_defers_optional_receipts(monkeypatch):
+    from aiohttp.test_utils import make_mocked_request
+    import tenant_operator_api as operator
+
+    page=result(message(delivery_state='delivered',body='Saved history'))
+    history=Mock(return_value=page)
+    enrichment=AsyncMock(side_effect=AssertionError('receipt lookup must not delay compact history'))
+    monkeypatch.setattr(operator,'history',history)
+    monkeypatch.setattr(operator,'_dialog_list_observer',Mock())
+    monkeypatch.setattr(module,'enrich_history',enrichment)
+    handle=operator.handler(lambda _: {'tenant_id':CHANNEL,'telegram_id':11,'role':'owner'},
+        'https://fixture.test',Mock(),'history')
+    response=asyncio.run(handle(make_mocked_request('GET','/history?provider=connect&lead_id=12'
+        '&compact_history=1&defer_delivery_status=1')))
+    assert response.status==200
+    assert history.call_args.kwargs['message_limit']==15
+    enrichment.assert_not_awaited()
+
+
+def test_delivery_receipt_endpoint_reuses_authorized_server_projection(monkeypatch):
+    from aiohttp.test_utils import make_mocked_request
+    import tenant_operator_api as operator
+
+    prepared=result(message(delivery_state='pending',body='Saved history'))
+    import tenant_operator_dialogs as dialogs
+    monkeypatch.setattr(dialogs,'delivery_status_candidates',Mock(return_value=prepared))
+    monkeypatch.setattr(module,'enrich_history',AsyncMock(return_value=result(message(delivery_state='read',body='Saved history'))))
+    monkeypatch.setattr(operator,'_dialog_list_observer',Mock())
+    profile={'tenant_id':CHANNEL,'telegram_id':11,'role':'owner'}
+    logger=Mock()
+    handle=operator.handler(lambda _:profile,'https://fixture.test',logger,'dialogs_delivery_statuses')
+    request=make_mocked_request('POST','/delivery-statuses',headers={
+        'Origin':'https://fixture.test','Content-Type':'application/json'},payload=None)
+    request._read_bytes=json.dumps({'expected_tenant_id':CHANNEL,'expected_user_id':11,'provider':'connect'}).encode()
+    response=asyncio.run(handle(request))
+    assert response.status==200,logger.exception.call_args
+    payload=json.loads(response.text)
+    assert payload['result']['statuses']['row']=='read'
+
+
 
 def test_search_observer_can_open_exact_history_without_live_receipt_grant(monkeypatch):
     from aiohttp.test_utils import make_mocked_request

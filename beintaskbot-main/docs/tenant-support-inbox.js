@@ -165,6 +165,18 @@
       #supportEmployeeRequest h4{margin:0;font-size:14px}
       #supportEmployeeRequest p{margin:4px 0 0}
       #supportCaseActivity #supportFormatStatus:empty{display:none}
+      #supportActionLog{margin:0;padding:4px 2px 8px}
+      #supportActionLog h3{margin:0 0 12px;font-size:16px}
+      #supportActionLog .support-action-timeline{position:relative;display:grid;gap:0;margin:0;padding:0;list-style:none}
+      #supportActionLog .support-action-timeline:before{position:absolute;inset-block:12px 16px;inset-inline-start:14px;width:2px;background:var(--line);content:""}
+      #supportActionLog .support-action-item{position:relative;display:grid;grid-template-columns:30px minmax(0,1fr);gap:10px;min-width:0;padding:0 0 16px}
+      #supportActionLog .support-action-icon{z-index:1;display:grid;place-items:center;width:28px;height:28px;border:1px solid var(--line);border-radius:50%;background:var(--card);color:var(--brand);font-size:13px;font-weight:700}
+      #supportActionLog .support-action-content{display:grid;gap:3px;min-width:0;padding-top:2px}
+      #supportActionLog .support-action-line{display:flex;align-items:baseline;justify-content:space-between;gap:10px;min-width:0;flex-wrap:wrap}
+      #supportActionLog .support-action-label{font-weight:600;overflow-wrap:anywhere}
+      #supportActionLog .support-action-time{flex:none;color:var(--muted);font-size:12px}
+      #supportActionLog .support-action-actor,#supportActionLog .support-action-detail{color:var(--muted);font-size:13px;overflow-wrap:anywhere}
+      #supportActionLog .support-action-empty{margin:0;padding:12px;border-radius:10px;background:var(--app-raised,var(--paper));color:var(--muted)}
       #supportCaseActivity #supportOriginalDescriptionBlock{margin-block-start:8px;color:var(--muted)}
       #supportInbox{contain-intrinsic-block-size:auto 640px}
       #supportInbox[inert]{content-visibility:hidden}
@@ -243,7 +255,6 @@
       }`;document.head.append(style);
   }
   const caseTabs=new Map();
-  const caseHistoryPageSize=15;
   const mediaTitle=kind=>t(({image:'photo',audio:'voiceMessage',voice:'voiceMessage',video:'video',document:'file',text:'caseTextMessage'})[kind]||'attachment');
   const endpoint=(window.TENANT_AI_AGENTS_CONFIG?.endpoint||'/api/platform/ai/')+'support-tickets';
   let member=null,epoch=0,listRevision=0,detailRevision=0,members=[],channels=[],selected=null,nextOffset=null,rows=[],timer,directTicketKey='',returnFocus=null,modalOpen=false,returningToQueue=false,pendingQueueRoute=null,bodyOverflow='',drafts=new Map(),detailData=null;
@@ -269,33 +280,62 @@
     manualCaseUILoad=new Promise((resolve,reject)=>{const script=document.createElement('script');script.src='/assets/tenant-operator-dialogs.js';script.async=true;script.dataset.supportManualCaseLoader='true';const fail=()=>{script.remove();manualCaseUILoad=null;reject(Error(t('error')));};script.onerror=fail;script.onload=()=>{if(window.tenantOperator?.openManualCaseCreate)resolve(window.tenantOperator);else fail();};document.head.appendChild(script);});return manualCaseUILoad;
   }
   function notice(text){const node=(modalOpen?$('supportDetailNotice'):null)||$('supportNotice');if(node)node.textContent=text||'';}
-  const materialMessages=()=>detailData?[...detailData.messages.values()].sort((a,b)=>{const left=String(a.happened_at||a.created_at||''),right=String(b.happened_at||b.created_at||'');return left&&right?left.localeCompare(right)||String(a.id).localeCompare(String(b.id)):0;}):[];
-  function rememberMessages(items){if(!detailData)return;for(const item of items||[])if(item.id)detailData.messages.set(String(item.id),{...detailData.messages.get(String(item.id)),...item});}
-  function appendMaterialMessages(){
-    const state=detailData,host=$('supportHistory');if(!host||!state)return;
-    const items=materialMessages(),route={...caseRoute(state.ticket),customer_name:displayName(state.ticket)};
-    const markup=window.tenantOperator?.messageMarkup?.(items,route,{readOnly:true})||esc(t('emptyHistory'));
-    const versions=new Map(items.map(item=>[String(item.id),JSON.stringify(item)]));
-    if(state.renderedMessages){
-      const template=document.createElement('template');
-      template.innerHTML=markup;
-      const existing=new Map([...host.querySelectorAll('[data-message-id]')].map(node=>[node.dataset.messageId,node]));
-      for(const node of template.content.querySelectorAll('[data-message-id]')){
-        const id=node.dataset.messageId,retained=existing.get(id);
-        if(retained&&state.renderedMessages.get(id)===versions.get(id)&&
-           retained.querySelector('[data-quote-row]')?.dataset.quoteRow===node.querySelector('[data-quote-row]')?.dataset.quoteRow)
-          node.replaceWith(retained);
-      }
-      host.replaceChildren(template.content);
-    }else host.innerHTML=markup;
-    for(const article of state.consultationReplyArticles?.values()||[])host.append(article);
-    state.renderedMessages=versions;
-    window.tenantOperator?.bindHistoryMessages?.(host,items,()=>activeTicket(state)&&state.activeTab==='history');
+  const actionLogText=key=>({
+    ru:{title:'История действий',empty:'Подтверждённых действий после взятия обращения пока нет.',unavailable:'Журнал действий временно недоступен.',omitted:'Показаны последние действия.',staff:'Сотрудник',taken:'Взял обращение в работу',message:'Написал клиенту',task:'Создал задачу',developerStarted:'Начал разговор с разработчиком',developerEnded:'Завершил разговор с разработчиком',resolved:'Отметил обращение решённым',updated:'Обновил обращение',status:'статус',assigned_to:'ответственного',priority:'приоритет',description:'описание проблемы',next_steps:'что требуется сотруднику',employee_request:'запрос сотрудника',status_new:'Новое',status_waiting:'Ждёт сотрудника',status_in_progress:'Взято в работу',status_resolved:'Решено',message_text:'Текстовое сообщение',message_voice:'Голосовое сообщение',message_photo:'Фото',message_video:'Видео',message_file:'Файл'},
+    az:{title:'Fəaliyyət tarixçəsi',empty:'Müraciət götürüldükdən sonra təsdiqlənmiş fəaliyyət qeydə alınmayıb.',unavailable:'Fəaliyyət jurnalı müvəqqəti əlçatan deyil.',omitted:'Son fəaliyyətlər göstərilir.',staff:'Əməkdaş',taken:'Müraciəti işə götürdü',message:'Müştəriyə yazdı',task:'Tapşırıq yaratdı',developerStarted:'Tərtibatçı ilə söhbətə başladı',developerEnded:'Tərtibatçı ilə söhbəti bitirdi',resolved:'Müraciəti həll edilmiş kimi qeyd etdi',updated:'Müraciəti yenilədi',status:'statusu',assigned_to:'məsul şəxsi',priority:'prioriteti',description:'problem təsvirini',next_steps:'əməkdaş üçün tapşırığı',employee_request:'əməkdaşın sorğusunu',status_new:'Yeni',status_waiting:'Əməkdaş gözləyir',status_in_progress:'İşlənir',status_resolved:'Həll olunub',message_text:'Mətn mesajı',message_voice:'Səsli mesaj',message_photo:'Foto',message_video:'Video',message_file:'Fayl'},
+    en:{title:'Activity history',empty:'No confirmed actions have been recorded since the case was taken.',unavailable:'The activity log is temporarily unavailable.',omitted:'Showing the latest actions.',staff:'Staff member',taken:'Took the case',message:'Messaged the customer',task:'Created a task',developerStarted:'Started a developer conversation',developerEnded:'Ended a developer conversation',resolved:'Marked the case resolved',updated:'Updated the case',status:'status',assigned_to:'assignee',priority:'priority',description:'problem description',next_steps:'required action',employee_request:'employee request',status_new:'New',status_waiting:'Waiting for staff',status_in_progress:'In progress',status_resolved:'Resolved',message_text:'Text message',message_voice:'Voice message',message_photo:'Photo',message_video:'Video',message_file:'File'}
+  }[i18n.language]||{})[key]||key;
+  function actionLabel(item){
+    if(item.kind==='taken')return actionLogText('taken');
+    if(item.kind==='message_sent')return actionLogText('message')+' · '+actionLogText('message_'+(item.message_kind||'text'));
+    if(item.kind==='task_created')return actionLogText('task');
+    if(item.kind==='developer_started')return actionLogText('developerStarted');
+    if(item.kind==='developer_ended')return actionLogText('developerEnded');
+    if(item.kind==='resolved')return actionLogText('resolved');
+    if(item.kind==='updated'){
+      const fields=(item.fields||[]).map(field=>field==='status'&&item.status
+        ?actionLogText('status')+' «'+actionLogText('status_'+item.status)+'»'
+        :actionLogText(field));
+      return actionLogText('updated')+(fields.length?' · '+fields.join(', '):'');
+    }
+    return actionLogText('updated');
+  }
+  function renderCaseActionLog(activity){
+    const host=$('supportActionLog');if(!host)return;
+    const title=document.createElement('h3');title.textContent=actionLogText('title');host.replaceChildren(title);
+    const empty=document.createElement('p');empty.className='support-action-empty';
+    if(!activity?.available){empty.textContent=actionLogText('unavailable');host.append(empty);return;}
+    const items=Array.isArray(activity.events)?activity.events:[];
+    if(!items.length){empty.textContent=actionLogText('empty');host.append(empty);return;}
+    if(activity.omitted){empty.textContent=actionLogText('omitted');host.append(empty);}
+    const list=document.createElement('ol');list.className='support-action-timeline';list.setAttribute('aria-label',actionLogText('title'));
+    for(const item of items){
+      const row=document.createElement('li');row.className='support-action-item';
+      const icon=document.createElement('span');icon.className='support-action-icon';icon.setAttribute('aria-hidden','true');
+      icon.textContent=item.kind==='taken'||item.kind==='resolved'||item.kind==='developer_ended'?'✓':item.kind==='message_sent'?'↗':item.kind==='task_created'?'▣':'•';
+      const content=document.createElement('div');content.className='support-action-content';
+      const line=document.createElement('div');line.className='support-action-line';
+      const label=document.createElement('span');label.className='support-action-label';label.textContent=actionLabel(item);
+      const time=document.createElement('time');time.className='support-action-time';time.dateTime=String(item.at||'');time.textContent=item.at?i18n.date(item.at):'';
+      line.append(label,time);content.append(line);
+      const actor=document.createElement('small');actor.className='support-action-actor';actor.textContent=item.actor_name||actionLogText('staff');content.append(actor);
+      row.append(icon,content);list.append(row);
+    }
+    host.append(list);
+  }
+  async function refreshCaseActivity(state){
+    if(!activeTicket(state))return;
+    if(state.activityFlight)return state.activityFlight;
+    const ticketId=state.ticket.id,query=scopedParams();query.set('case_activity','1');
+    const flight=api('/'+encodeURIComponent(ticketId)+'?'+query,'GET').then(result=>{
+      if(activeTicket(state)&&String(result.ticket?.id)===String(ticketId))renderCaseActionLog(result.activity);
+    }).catch(()=>{}).finally(()=>{if(state.activityFlight===flight)state.activityFlight=null;});
+    state.activityFlight=flight;return flight;
   }
   const tabText=key=>({
-    ru:{history:'Обращение',details:'Данные',activity:'Лента',dialog:'Диалог',company:'Компания',tabs:'Обращение',noAcceptedHistory:'Не удалось подтвердить время принятия. История обращения недоступна.',noDialog:'Связанный диалог недоступен.'},
-    az:{history:'Müraciət',details:'Məlumat',activity:'Lent',dialog:'Dialoq',company:'Şirkət',tabs:'Müraciət',noAcceptedHistory:'Qəbul vaxtı təsdiqlənməyib. Müraciətin yazışması əlçatan deyil.',noDialog:'Əlaqəli dialoq əlçatan deyil.'},
-    en:{history:'Case',details:'Data',activity:'Activity',dialog:'Dialogue',company:'Company',tabs:'Case',noAcceptedHistory:'The acceptance time could not be verified. The case history is unavailable.',noDialog:'The linked conversation is unavailable.'}
+    ru:{overview:'Обращение',history:'Обращение',details:'Данные',activity:'Лента',dialog:'Диалог',company:'Компания',tabs:'Обращение',noAcceptedHistory:'Не удалось подтвердить время принятия. История обращения недоступна.',noDialog:'Связанный диалог недоступен.'},
+    az:{overview:'Müraciət',history:'Müraciət',details:'Məlumat',activity:'Lent',dialog:'Dialoq',company:'Şirkət',tabs:'Müraciət',noAcceptedHistory:'Qəbul vaxtı təsdiqlənməyib. Müraciətin yazışması əlçatan deyil.',noDialog:'Əlaqəli dialoq əlçatan deyil.'},
+    en:{overview:'Case',history:'Case',details:'Data',activity:'Activity',dialog:'Dialogue',company:'Company',tabs:'Case',noAcceptedHistory:'The acceptance time could not be verified. The case history is unavailable.',noDialog:'The linked conversation is unavailable.'}
   }[i18n.language]||{})[key]||key;
   const cardText=key=>({
     ru:{creator:'Создал',createdAt:'Дата создания',description:'Описание обращения',employeeRequest:'Что требуется сотруднику',original:'Исходное описание',unknown:'Не указано',missingDescription:'Введите описание обращения.',copy:'Копировать ссылку',copied:'Ссылка скопирована.',createLink:'Создать ссылку',noLink:'Активной ссылки нет.',expired:'Срок ссылки истёк.',linkConfirm:'Создать на 7 дней публичную ссылку с данными обращения и перепиской от принятия диалога до создания обращения? По ссылке будут видны имя клиента и подтверждённый номер.',noCompany:'Компания недоступна или не привязана.',resize:'Изменить ширину панели компании',priority:'Приоритет',urgent:'Срочный',high:'Высокий',normal:'Обычный',low:'Низкий'},
@@ -312,10 +352,10 @@
     az:{button:'AI ilə hazırla',working:'AI təsviri hazırlayır…',review:'Nəticəni yoxlayın və «Yadda saxla» düyməsini basın.',changed:'Emal zamanı mətn dəyişdi. AI-ni yenidən başladın.'},
     en:{button:'Format with AI',working:'AI is formatting the description…',review:'Review the result and select Save.',changed:'The text changed during formatting. Run AI again.'}
   }[i18n.language]||{})[key]||'';
-  const casePanes=['history','dialog','details','company'];
+  const casePanes=['overview','dialog','details','company'];
   const editDescriptionText=()=>({ru:'Редактировать описание',az:'Təsviri redaktə et',en:'Edit description'}[i18n.language]||'Edit description');
   const desktopCase=()=>window.matchMedia?.('(min-width: 900px)').matches??window.innerWidth>=900;
-  const scrollPanel=name=>name==='history'?$('supportHistoryScroll'):$('supportPanel-'+name);
+  const scrollPanel=name=>$('supportPanel-'+(name==='history'||name==='activity'?'overview':name));
   const caseRoute=ticket=>({provider:'connect',lead_id:ticket.lead_id,channel_id:ticket.channel_id,conversation_id:ticket.conversation_id});
   const canOpenCaseDialog=ticket=>Boolean(ticket.lead_id&&ticket.channel_id&&ticket.conversation_id&&window.tenantOperator?.hasRight('dialogs'));
   const ticketPath=(ticket,suffix='')=>'/'+encodeURIComponent(ticket.id)+suffix;
@@ -496,7 +536,7 @@
   function syncCasePanels(){
     if(!detailData||!modalOpen)return;
     const desktop=desktopCase();
-    if(desktop&&['details','company'].includes(detailData.activeTab))detailData.activeTab='history';
+    if(desktop&&['details','company'].includes(detailData.activeTab))detailData.activeTab='overview';
     const active=detailData.activeTab;
     const host=$('supportDetailContent'),tabs=host.querySelector('.support-case-tabs');
     if(!tabs)return;
@@ -505,7 +545,7 @@
     host.querySelector('.support-case-main').hidden=['details','company'].includes(active);
     host.querySelector('.support-card-columns').classList.toggle('support-card-live-dialog',desktop&&active==='dialog');
     const format=$('supportFormatDescription');
-    if(format)format.hidden=active!=='history';
+    if(format)format.hidden=active!=='overview';
     for(const name of casePanes){
       const panel=$('supportPanel-'+name),tab=$('supportTab-'+name),dataRegion=desktop&&['details','company'].includes(name);
       panel.hidden=(!dataRegion&&name!==active)||(name==='company'&&active==='dialog');
@@ -521,7 +561,7 @@
       state.panelEffectsPending=false;
       if(!activeTicket(state))return;
       mountCaseCompany(state);
-      if(state.activeTab==='history')document.dispatchEvent(new CustomEvent('tenant-chat-attachments-ready'));
+      if(state.activeTab==='overview')document.dispatchEvent(new CustomEvent('tenant-chat-attachments-ready'));
       if(!state.publicLinkLoaded){
         state.publicLinkLoaded=true;
         void loadPublicLink(state);
@@ -529,7 +569,7 @@
     });
   }
   function selectCaseTab(name,{focus=false,persist=true,clearReply=false}={}){
-    if(name==='activity')name='history';
+    if(name==='history'||name==='activity')name='overview';
     if(!detailData||!casePanes.includes(name))return;
     const previous=detailData.activeTab;
     if(previous&&previous!==name)detailData.tabScroll[previous]=scrollPanel(previous)?.scrollTop||0;
@@ -543,6 +583,7 @@
     caseTabs.set(identity(member)+':'+selected,name);
     if(persist&&new URLSearchParams(location.search).get('support_ticket_id')===selected){const url=new URL(location.href);url.searchParams.set('support_ticket_tab',name);history.replaceState(history.state,'',url.pathname+url.search+url.hash);}
     if(name==='dialog')void showCaseDialog(detailData);
+    if(name==='overview'&&previous!==null)void refreshCaseActivity(detailData);
   }
   function renderCaseClient(ticket){
     const host=$('supportCaseClient'),operator=window.tenantOperator;
@@ -559,9 +600,9 @@
       const tab=document.createElement('button'),panel=document.createElement('section');
       tab.type='button';tab.id='supportTab-'+name;tab.dataset.supportTab=name;tab.setAttribute('role','tab');tab.setAttribute('aria-controls','supportPanel-'+name);
       tab.textContent=tabText(name);tab.onclick=()=>selectCaseTab(name,{clearReply:true});tabs.append(tab);
-      panel.id='supportPanel-'+name;panel.dataset.supportPanel=name;panel.tabIndex=0;panel.hidden=name==='history';panels[name]=panel;
+      panel.id='supportPanel-'+name;panel.dataset.supportPanel=name;panel.tabIndex=0;panel.hidden=name==='overview';panels[name]=panel;
     }
-    const earlier=$('supportEarlier'),history=$('supportHistory'),format=$('supportFormatDescription');
+    const summary=$('supportCaseActivity'),format=$('supportFormatDescription');
     panels.details.className='support-case-data';panels.details.append($('supportCaseData'));
     panels.company.className='support-case-company';
     panels.company.innerHTML=`<h3 id="supportCompanyHeading">${esc(tabText('company'))}</h3><div id="supportCompanyHost"></div>`;
@@ -575,18 +616,13 @@
     actions.className='support-case-navigation-actions';
     if(format)actions.append(format);
     navigation.append(tabs,actions);
-    main.append(navigation,panels.history,panels.dialog);
+    main.append(navigation,panels.overview,panels.dialog);
     panels.dialog.innerHTML='<p id="supportLinkedNotice" role="status" aria-live="polite"></p><div class="support-linked-layout"><aside id="supportLinkedSources" class="support-linked-sources" hidden></aside><div id="supportLinkedDialog" class="support-linked-dialog"></div></div>';
-    panels.history.innerHTML=`<div id="supportHistoryScroll" class="support-case-scroll" data-support-dialog-history data-support-ticket-id="${esc(ticket.id)}" data-lead-id="${esc(ticket.lead_id)}"><div class="support-case-history-content"><p id="supportDialogueNotice" role="status" aria-live="polite"></p></div></div>`;
+    panels.overview.className='support-case-overview';
+    const overviewTitle=document.createElement('h3');overviewTitle.id='supportCaseOverviewTitle';overviewTitle.className='support-case-overview-title';overviewTitle.hidden=true;
+    const focusedAttachment=document.createElement('div');focusedAttachment.id='supportCaseFocusedAttachment';
+    panels.overview.append(overviewTitle,summary,focusedAttachment,$('supportActionLog'));
     renderCaseClient(ticket);
-    const scroller=$('supportHistoryScroll'),content=scroller.firstElementChild;
-    content.append(earlier,history,$('supportCaseActivity'));
-    scroller.addEventListener('scroll',()=>{
-      // The history starts at the bottom. Negative offsets indicate movement toward earlier messages.
-      const top=scroller.scrollTop;
-      if(top<0&&scroller.isConnected&&detailData?.activeTab==='history'&&scroller.scrollHeight-scroller.clientHeight+top<24)
-        void loadEarlierCaseHistory();
-    },{passive:true});
     tabs.onkeydown=event=>{
       const names=desktopCase()?casePanes.filter(name=>!['details','company'].includes(name)):casePanes;
       const index=names.indexOf(event.target.dataset.supportTab);if(index<0)return;
@@ -594,40 +630,10 @@
       if(next!==undefined){event.preventDefault();selectCaseTab(names[next],{focus:true,clearReply:true});}
     };
   }
-  function addCaseHistory(state,result){
-    const messages=result.messages||[],page=messages.slice(-caseHistoryPageSize);
-    rememberMessages(page);
-    const cursor=messages.length>page.length?page[0].id:result.next_before;
-    state.nextBefore=cursor===state.nextBefore?null:cursor;
-  }
-  function caseHistoryQuery(){
+  function caseActivityQuery(){
     const query=scopedParams();
-    query.set('card_history','1');
-    query.set('compact_card','1');
+    query.set('case_activity','1');
     return query;
-  }
-  async function loadEarlierCaseHistory(){
-    const state=detailData;
-    if(!activeTicket(state)||state.historyRequest||!state.nextBefore)return;
-    const request=new AbortController(),button=$('supportEarlier'),status=$('supportDialogueNotice');
-    state.historyRequest=request;
-    button.disabled=true;
-    try{
-      const query=caseHistoryQuery();
-      query.set('before',state.nextBefore);
-      const page=await api(ticketPath(state.ticket)+'?'+query,'GET',undefined,request.signal);
-      if(!activeTicket(state)||request.signal.aborted)return;
-      addCaseHistory(state,page);
-      appendMaterialMessages();
-      button.hidden=!state.nextBefore;
-      status.textContent='';
-      if(state.activeTab==='history')document.dispatchEvent(new CustomEvent('tenant-chat-attachments-ready'));
-    }catch(error){
-      if(activeTicket(state)&&!request.signal.aborted)status.textContent=error.message||t('error');
-    }finally{
-      state.historyRequest=null;
-      if(state===detailData)button.disabled=false;
-    }
   }
   async function apiAt(base,path='',method='GET',data,signal){
     const current=member,version=epoch;
@@ -774,10 +780,9 @@
   function renderDetail(result,initialTab){
     const ticket=result.ticket;ticket.support_update_allowed=result.capabilities?.update!==false;
     detailData={
-      ticket,messages:new Map(),
+      ticket,
       tabScroll:{},activeTab:null
     };
-    addCaseHistory(detailData,result);
     const state=detailData,template=document.createElement('template');
     const currentPriority=ticket.priority||'normal';
     const priorityChoices=['urgent','high','normal'];
@@ -833,8 +838,7 @@
       <details id="supportOriginalDescriptionBlock" hidden><summary>${cardText('original')}</summary><p id="supportOriginalDescription" data-user-content></p></details>
     </section>
     ${canFormat?'<button type="button" class="outline" id="supportFormatDescription">'+formatCopy('button')+'</button>':''}
-    <button type="button" class="outline" id="supportEarlier" ${state.nextBefore?'':'hidden'}>${t('earlier')}</button>
-    <div id="supportHistory"></div>
+    <section id="supportActionLog" class="support-action-log"></section>
     `;
     const title=$('supportCaseBody').querySelector('.support-heading h2');
     const label=String(ticket.title||'').trim()||workspaceText('case')+' #'+ticket.id.slice(0,8).toUpperCase();
@@ -843,7 +847,9 @@
     title.title=ticket.id;
     $('supportClose').replaceWith(template.content.querySelector('.support-header-actions'));
     $('supportOpening').replaceWith(template.content);
-    installCaseTabs(ticket);appendMaterialMessages();
+    installCaseTabs(ticket);renderCaseActionLog(result.activity);
+    const overviewTitle=$('supportCaseOverviewTitle'),storedTitle=String(ticket.title||'').trim();
+    if(storedTitle){overviewTitle.textContent=storedTitle;overviewTitle.hidden=false;}
     updateOriginalDescription(ticket);
     if(result.history_context?.boundary_status==='boundary_unknown')$('supportDialogueNotice').textContent=tabText('noAcceptedHistory');
     $('supportClose').onclick=()=>closeTicketModal();
@@ -862,7 +868,7 @@
       if(assigned!==String(ticket.assigned_to??''))data.assigned_to=assigned||null;
       if(nextSteps!==(ticket.next_steps||''))data.next_steps=nextSteps;
       if(description!==String(ticket.description||'').trim()){
-        if(!description){selectCaseTab('history');setDescriptionEditing(state,true,{focus:true});field.setCustomValidity(cardText('missingDescription'));field.reportValidity();return;}
+        if(!description){selectCaseTab('overview');setDescriptionEditing(state,true,{focus:true});field.setCustomValidity(cardText('missingDescription'));field.reportValidity();return;}
         data.description=description;
       }
       if(Object.keys(data).length)return mutate(ticket.id,data,true);
@@ -878,11 +884,10 @@
       event.stopPropagation();event.preventDefault();
       event.currentTarget.open=false;event.currentTarget.querySelector('summary').focus();
     };
-    $('supportEarlier').onclick=()=>void loadEarlierCaseHistory();
     if(result.capabilities?.update===false)
       for(const id of ['supportSave','supportDescription','supportNextSteps','supportEditAssignee','supportPriority'])$(id).disabled=true;
-    const requested=initialTab||new URLSearchParams(location.search).get('support_ticket_tab')||caseTabs.get(identity(member)+':'+ticket.id)||'history';
-    selectCaseTab(requested==='activity'||casePanes.includes(requested)?requested:'history');
+    const requested=initialTab||new URLSearchParams(location.search).get('support_ticket_tab')||caseTabs.get(identity(member)+':'+ticket.id)||'overview';
+    selectCaseTab(requested==='history'||requested==='activity'||casePanes.includes(requested)?requested:'overview');
   }
 
   async function formatCaseDescription(state,button){
@@ -968,7 +973,7 @@
   }
 
   function renderFocusedAttachment(result){
-    const item=result.focus_message,ticket=result.ticket,host=$('supportPanel-details');if(!item||!host)return;
+    const item=result.focus_message,ticket=result.ticket,host=$('supportCaseFocusedAttachment');if(!item||!host)return;
     const section=document.createElement('section'),label=document.createElement('p');section.dataset.focusedAttachment='true';
     label.textContent=t('attachment')+' · '+String(item.message_type||'');section.append(label);
     const status=document.createElement('small');status.setAttribute('role','status');
@@ -982,7 +987,7 @@
     }else status.textContent=t('error');
     section.append(status);
     section.tabIndex=-1;
-    $('supportHistoryScroll').firstElementChild.prepend(section);
+    host.replaceChildren(section);
     section.focus({preventScroll:true});
     section.scrollIntoView?.({block:'nearest'});
   }
@@ -1000,7 +1005,8 @@
     const card=document.createElement('section');card.id='supportNotificationContext';card.tabIndex=-1;card.className='support-message';card.setAttribute('aria-label',caseNotificationText('source'));card.dataset.notificationId=context.notification_id;
     const heading=document.createElement('h3'),time=document.createElement('small'),reason=document.createElement('p');heading.textContent=caseNotificationText(context.event_kind);time.textContent=i18n.date(context.created_at);reason.textContent=caseNotificationReason(context.reason_code);card.append(heading,time,reason);if(context.event_kind==='ai_consultation'){const body=document.createElement('p');body.dataset.notificationBody='';body.setAttribute('data-user-content','');body.textContent=context.body;card.append(body)}
     const original=document.createElement('details'),originalLabel=document.createElement('summary');originalLabel.textContent=caseNotificationText('original');original.append(originalLabel);for(const value of [context.title,context.body]){const text=document.createElement('p');text.textContent=value;text.setAttribute('data-user-content','');original.append(text)}card.append(original);
-    const technical=document.createElement('details'),label=document.createElement('summary'),code=document.createElement('p');label.textContent=caseNotificationText('technical');code.textContent=context.reason_code;technical.append(label,code);card.append(technical);$('supportDetailNotice').after(card);return card;
+    const technical=document.createElement('details'),label=document.createElement('summary'),code=document.createElement('p');label.textContent=caseNotificationText('technical');code.textContent=context.reason_code;technical.append(label,code);card.append(technical);
+    const host=$('supportCaseFocusedAttachment');if(!host)return null;host.replaceChildren(card);return card;
   }
   function ticketUrl(id='',focus='',notificationId=''){const url=new URL(location.href);if(id){if(url.searchParams.get('support_ticket_id')!==id){url.searchParams.delete('support_ticket_tab');url.searchParams.delete('consultation_reply_id');}url.searchParams.set('view','support');url.searchParams.set('support_ticket_id',id);if(focus)url.searchParams.set('support_ticket_message_id',focus);else url.searchParams.delete('support_ticket_message_id');if(notificationId){url.searchParams.set('notification_id',notificationId);url.searchParams.delete('consultation_reply_id')}else url.searchParams.delete('notification_id');}else{url.searchParams.delete('support_ticket_id');url.searchParams.delete('support_ticket_tab');url.searchParams.delete('consultation_reply_id');url.searchParams.delete('support_ticket_message_id');url.searchParams.delete('notification_id');}return url;}
   function writeTicketRoute(id,focus='',replace=false,notificationId=''){const url=ticketUrl(id,focus,notificationId),state={...history.state,...(id?{view:'support'}:{}),supportTicketModal:!!id,supportTicketId:id||null,supportNotificationId:notificationId||null};history[replace?'replaceState':'pushState'](state,'',url.pathname+url.search+url.hash);}
@@ -1060,7 +1066,7 @@
     if(event.key==='Escape'){
       if(event.defaultPrevented)return;
       event.preventDefault();
-      if(detailData?.activeTab==='dialog')selectCaseTab('history',{focus:true});
+      if(detailData?.activeTab==='dialog')selectCaseTab('overview',{focus:true});
       else if($('supportDescription')?.readOnly===false&&$('supportCaseActivity')?.contains(document.activeElement))
         $('supportCloseDescription').click();
       else closeTicketModal();
@@ -1116,7 +1122,7 @@
       directTicketKey=epoch+':'+id+':'+focus;
     }
     const current=()=>version===epoch&&revision===detailRevision&&selected===id&&modalOpen&&!request.signal.aborted;
-    const query=caseHistoryQuery();
+    const query=caseActivityQuery();
     if(focus)query.set('message_id',focus);
     if(notificationId)query.set('notification_id',notificationId);
     try{
@@ -1160,7 +1166,7 @@
     const consultationApi=(path,method,data)=>apiAt(endpoint.replace(/support-tickets$/,'dialog-consultations'),path,method,data);
     const data=await consultationApi('/replies?'+query);
     const reply=(data.replies||[]).find(item=>item.id===replyId);
-    if(!reply||!activeTicket(state)||state.activeTab!=='history')return false;
+    if(!reply||!activeTicket(state)||state.activeTab!=='overview')return false;
     const article=document.createElement('article');article.className='support-message';article.tabIndex=-1;
     article.dataset.consultationReply=replyId;
     const author=document.createElement('strong'),message=document.createElement('p');
@@ -1169,11 +1175,12 @@
     article.append(author,message);
     const original=presentation?.original?.(reply);if(original)article.append(original);
     const control=state.ticket.support_update_allowed&&window.tenantCaseConsultations?.replyHandledControl?.(reply,consultationApi,{
-      current:()=>activeTicket(state)&&state.activeTab==='history',failed:error=>notice(error.message||t('error'))
+      current:()=>activeTicket(state)&&state.activeTab==='overview',failed:error=>notice(error.message||t('error'))
     });
     if(control)article.append(control);
     state.consultationReplyArticles||=new Map();state.consultationReplyArticles.set(replyId,article);
-    $('supportHistory').append(article);article.focus();article.scrollIntoView?.({block:'center'});return true;
+    const host=$('supportCaseFocusedAttachment');if(!host)return false;
+    host.replaceChildren(article);article.focus();article.scrollIntoView?.({block:'center'});return true;
   }
   async function openNotification({ticketId,replyId}={}){
     if(!member||!allowed()||typeof ticketId!=='string'||!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(ticketId)||typeof replyId!=='string'||!replyId||replyId.length>200)return false;
@@ -1181,10 +1188,10 @@
     directTicketKey=epoch+':'+ticketId+':';writeTicketRoute(ticketId,'',new URLSearchParams(location.search).get('support_ticket_id')===ticketId);
     window.tenantAppNavigate?.('support',false);
     if(version!==epoch||owner!==identity(member)||!allowed()||!await open(ticketId))return false;
-    selectCaseTab('history',{persist:false});
+    selectCaseTab('overview',{persist:false});
     const replyUrl=new URL(location.href);replyUrl.searchParams.set('consultation_reply_id',replyId);history.replaceState(history.state,'',replyUrl.pathname+replyUrl.search+replyUrl.hash);
     const revision=detailRevision;
-    const current=()=>version===epoch&&owner===identity(member)&&revision===detailRevision&&modalOpen&&selected===ticketId&&detailData?.activeTab==='history'&&allowed();
+    const current=()=>version===epoch&&owner===identity(member)&&revision===detailRevision&&modalOpen&&selected===ticketId&&detailData?.activeTab==='overview'&&allowed();
     try{
       const shown=await showSavedConsultationReply(detailData,replyId);if(!current())return false;if(shown)return true;
       if(!$('supportDetailNotice')?.textContent)notice(({ru:'Ответ недоступен в этом обращении.',az:'Cavab bu müraciətdə əlçatan deyil.',en:'The reply is unavailable in this case.'}[i18n.language]||'The reply is unavailable in this case.'));
@@ -1231,6 +1238,7 @@
       renderCaseStatus(state.ticket);
       if(save||!state.ticket.support_update_allowed)setDescriptionEditing(state,false);
       if(save){updateOriginalDescription(state.ticket);saveDraft(id);}
+      void refreshCaseActivity(state);
       void load();
     }catch(error){
       if(activeTicket(state)){
