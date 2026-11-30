@@ -1234,7 +1234,7 @@
     if(!document?.body||version!==epoch||who!==identity(member))throw new Error(t('companyChanged'));
     const unverifiedScope=payload.scope_verified!==true;
     if(!optionalScopedRead&&(response.status===401||(unverifiedScope&&(response.status===403||((options.method||'GET')==='GET'&&response.status===409))))){profileChanged({});if(response.status===409)void window.tenantRequestCoordinator?.revalidateProfile().catch(()=>{});}
-    if((options.method||'GET')!=='GET'&&!url.endsWith('/dialogs/delivery-statuses')){listFlight=null;lastListAt=0;}
+    if((options.method||'GET')!=='GET'&&!url.endsWith('/dialogs/delivery-statuses')){if(url.endsWith('/dialogs/read')&&listFlight)readRefreshAfterListFlight=true;listFlight=null;lastListAt=0;}
     if(!response.ok||!payload.success){
       const error=new Error(payload.error||t('error'));
       error.status=response.status;
@@ -1716,7 +1716,7 @@
     }catch(error){box.textContent=error.message;}finally{button.disabled=false;}
   }
   function setOptions(id,items,placeholder){const select=$(id),value=select.value,selected=select.selectedOptions[0]?.textContent;select.innerHTML=`<option value="">${t(placeholder)}</option>`+(id==='operatorAgent'?`<option value="unassigned">${t('noAgent')}</option>`:'')+items.map(item=>`<option value="${esc(item.id)}">${esc(item.name||item.id)}</option>`).join('');if(value&&![...select.options].some(option=>option.value===value))select.add(new Option(selected||value,value));select.value=value;}
-  let lastUnreadCount=null;
+  let lastUnreadCount=null,readRefreshAfterListFlight=false;
   function badge(count){const node=$('dialogsAttentionCount'),value=Number(count)||0;lastUnreadCount=value;if(node){node.textContent=value>99?'99+':String(value);node.hidden=value===0;node.setAttribute('aria-label',({ru:'Непрочитанные сообщения',az:'Oxunmamış mesajlar',en:'Unread messages'})[i18n.language]||'Unread messages')+': '+value;}}
   function observeLatestMessages(nextRows){
     const snapshotTime=Date.now();let selectedChanged=false;
@@ -2823,7 +2823,7 @@
         await api('dialogs/read','POST',target);
       }
       readMarkers.set(key,signature);
-      if(owner===identity(member)){try{localStorage.setItem(readSyncKey(),String(Date.now())+':'+crypto.randomUUID());}catch{}applyReadToDialogRows(targets);}
+      if(owner===identity(member)){const refreshForStaleList=readRefreshAfterListFlight;readRefreshAfterListFlight=false;try{localStorage.setItem(readSyncKey(),String(Date.now())+':'+crypto.randomUUID());}catch{}listRevision++;listFlight=null;lastListAt=0;applyReadToDialogRows(targets);if(refreshForStaleList&&$('view-dialogs')?.classList.contains('active'))void refresh();}
     }
     catch(error){const status=$('operatorChatError');if(status&&owner===identity(member)&&sameDialog(route,currentDialog))status.textContent=error.message;}
     finally{readInFlight.delete(key);if(readMarkers.get(key)===signature&&owner===identity(member)&&sameDialog(route,currentDialog)&&currentPage!==page)void markDialogReadIfVisible(currentPage);}

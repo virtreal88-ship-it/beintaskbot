@@ -14,7 +14,7 @@ assert.match(routes,/dialogs\/delivery-statuses/,'the protected receipt endpoint
 assert.match(ui,/operator-dialog-loading-preview/,'the authorized row preview is visible during history loading');
 assert.match(ui,/applyReadToDialogRows\(targets\)/,'marking a chat read updates the visible row locally');
 const readHandler=ui.slice(ui.indexOf('async function markDialogReadIfVisible'),ui.indexOf('function messageAuthor'));
-assert.doesNotMatch(readHandler,/void refresh\(\)/,'marking a chat read no longer starts a full list request');
+assert.match(readHandler,/if\(refreshForStaleList&&\$\('view-dialogs'\)\?\.classList\.contains\('active'\)\)void refresh\(\)/,'only a pre-read list request triggers a fresh list after marking read');
 assert.match(backend,/message_limit=50/,'non-UI consumers keep the existing history page size');
 assert.match(backend,/next_before':str\(messages\[-1\]\['id'\]\) if has_more/,'bounded pages retain a continuation cursor');
 

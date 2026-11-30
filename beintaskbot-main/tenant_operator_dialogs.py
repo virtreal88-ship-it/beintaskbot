@@ -2035,6 +2035,7 @@ def history(profile,provider,lead_id,channel='',conversation='',before=None,anch
                         message['source_conversation_id']=by_lead[int(message['source_lead_id'])]
                         message['source_channel_id']=channel
             has_more=len(messages)>message_limit
+            timeline_messages=messages
             messages=messages[:message_limit]
             if provider=='connect' and not colleague:
                 _attach_saved_audio_transcripts(cur,tenant,messages,conversation_id=conversation,view_channel=channel)
@@ -2178,7 +2179,7 @@ def history(profile,provider,lead_id,channel='',conversation='',before=None,anch
                     and requested_route==history_scope['canonical_route']
                     and (before or group_acceptance or str(lifecycle['revision'])!=str(operator_events_revision))):
                 from tenant_dialog_operator_timeline import page as operator_event_page
-                operator_timeline=operator_event_page(conn,cur,tenant,channel,conversation,messages=messages,
+                operator_timeline=operator_event_page(conn,cur,tenant,channel,conversation,messages=timeline_messages,
                     before=identifier(before) if before else None,history_leads=history_leads,
                     history_channel=row['history_channel'],group_channels=group_channels,
                     authorized_before_stamp=merge_timeline_boundary.get('before_stamp'),
@@ -2189,12 +2190,12 @@ def history(profile,provider,lead_id,channel='',conversation='',before=None,anch
                     and requested_route==history_scope['canonical_route']):
                 from tenant_shared_dialog_reminders import timeline_page
                 shared_reminder_timeline=timeline_page(conn,cur,tenant,channel,conversation,lead_id,
-                    messages=messages,before=identifier(before) if before else None,history_leads=history_leads,
+                    messages=timeline_messages,before=identifier(before) if before else None,history_leads=history_leads,
                     history_channel=row['history_channel'],group_channels=group_channels)
             if include_internal_comments and not anchor and requested_route==history_scope['canonical_route']:
                 from tenant_dialog_internal_comments import page as comments_page
                 internal_comment_timeline=comments_page(conn,cur,tenant,provider,channel,conversation,lead_id,
-                    messages=messages,before=identifier(before) if before else None,history_leads=history_leads,
+                    messages=timeline_messages,before=identifier(before) if before else None,history_leads=history_leads,
                     history_channel=row['history_channel'],group_channels=group_channels,
                     authorized_before_stamp=merge_timeline_boundary.get('before_stamp'))
                 dialog['can_add_internal_comment']=bool('internal_comments' in internal_comment_timeline
@@ -2205,7 +2206,7 @@ def history(profile,provider,lead_id,channel='',conversation='',before=None,anch
                 if provider=='connect' and not support_case_only:
                     from tenant_support_inbox_store import case_timeline as case_event_page
                     case_timeline=case_event_page(conn,cur,policy,tenant,channel,conversation,
-                        messages=messages,before=identifier(before) if before else None,history_leads=history_leads,
+                        messages=timeline_messages,before=identifier(before) if before else None,history_leads=history_leads,
                         history_channel=row['history_channel'],group_channels=group_channels,
                         authorized_before_stamp=merge_timeline_boundary.get('before_stamp'))
     # Unread cursors use insertion order, while the UI orders history by
