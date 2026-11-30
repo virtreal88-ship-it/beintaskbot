@@ -38,9 +38,12 @@
       #supportInbox .support-row{border-bottom:1px solid var(--line);cursor:pointer;transition:background .12s}
       #supportInbox .support-row:last-child{border-bottom:0}
       #supportInbox .support-row:hover{background:color-mix(in srgb,var(--brand) 3%,var(--card))}
+      #supportInbox .support-row[data-urgent]{background:color-mix(in srgb,var(--danger) 7%,var(--card));box-shadow:inset 3px 0 var(--danger)}
+      #supportInbox .support-row[data-urgent]:hover{background:color-mix(in srgb,var(--danger) 12%,var(--card))}
       #supportInbox .support-row>div{min-width:0}
       #supportInbox .support-case-link{display:block;max-width:100%;padding:0;border:0;background:none;color:var(--ink);font:inherit;font-weight:650;text-align:left;white-space:normal;overflow-wrap:anywhere}
-      #supportInbox .support-customer-phone{display:block;color:var(--muted);margin-top:2px}
+      #supportInbox .support-customer-phone,#supportInbox .support-company{display:block;color:var(--muted);margin-top:2px}
+      #supportInbox .support-company{overflow-wrap:anywhere}
       #supportInbox .support-case-link:hover{color:var(--brand)}
       #supportInbox .support-case-link:focus-visible{outline:2px solid var(--brand);outline-offset:4px;border-radius:3px}
       #supportInbox .support-excerpt{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;margin:5px 0;color:var(--muted);font-size:13px;line-height:1.45}
@@ -562,7 +565,10 @@
   const safeIdentityName=value=>{const name=String(value||'').trim();return /@(?:s\.whatsapp\.net|g\.us|lid)$/i.test(name)?'':name;};
   const verifiedCasePhone=ticket=>{const value=String(ticket.customer_verified_phone||'').trim();return /^\+?[0-9 ()-]+$/.test(value)&&value.replace(/\D/g,'').length>=7&&value.replace(/\D/g,'').length<=15?value:'';};
   function displayName(ticket){return safeIdentityName(ticket.contact_name)||t('customer');}
-  const ticketStatus=ticket=>ticket.completion_outcome==='test_stopped'?t('testStoppedUnresolved'):t(ticket.status);
+  const caseDisplayStatus=ticket=>{
+    if(ticket.status==='resolved')return 'resolved';
+    return ticket.assigned_to!=null?'in_progress':'waiting';
+  };
   const priorityText=value=>t(({low:'priorityLow',normal:'priorityNormal',high:'priorityHigh',urgent:'priorityUrgent'})[value]||'priorityNormal');
   let activeAttentionCount=0;
   function updateAttentionButton(){const button=$('supportAttention');if(button){button.textContent=workspaceText('attention')+(activeAttentionCount?` · ${activeAttentionCount}`:'');button.title=t('attentionQueue');button.setAttribute('aria-label',t('attentionQueue')+(activeAttentionCount?' · '+activeAttentionCount:''));button.setAttribute('aria-pressed',String($('supportStatus')?.value==='attention'));}}
@@ -590,7 +596,16 @@
       members=result.members;channels=result.channels||[];rows=append?rows.concat(result.tickets):result.tickets;nextOffset=result.next_offset;activeAttentionCount=Number(result.attention_count)||0;badge(result.unresolved_count||0);updateAttentionButton();renderSlaSettings(result.sla_policy);filterOptions();
       const focusedTicket=$('supportRows').contains(document.activeElement)?document.activeElement.closest('[data-support-id]')?.dataset.supportId:null;
       $('supportCount').textContent=workspaceText('shown')+': '+rows.length+(nextOffset!==null?'+':'');
-      const markup=rows.map(ticket=>`<article class="support-row"><div class="support-case-cell"><button type="button" class="support-case-link" data-support-id="${esc(ticket.id)}" title="#${esc(ticket.id.slice(0,8).toUpperCase())}" aria-label="${esc(t('open')+': '+displayName(ticket))}" data-user-content>${esc(displayName(ticket))}</button>${verifiedCasePhone(ticket)?`<small class="support-customer-phone" data-user-content>${esc(verifiedCasePhone(ticket))}</small>`:''}<p class="support-excerpt" data-user-content>${esc(ticket.description)}</p><small class="support-source" data-user-content>${esc(ticket.channel_name||ticket.channel_id)}${ticket.source==='ai_handoff'?' · '+t('human'):''}</small></div><div class="support-state-cell"><span class="support-status" data-status="${esc(statuses.includes(ticket.status)?ticket.status:'new')}">${ticketStatus(ticket)}</span>${['high','urgent'].includes(ticket.priority)?`<small class="support-priority" data-priority="${esc(ticket.priority)}">${priorityText(ticket.priority)}</small>`:''}${ticket.response_due_at_effective?`<small class="support-due">${t('responseDue')}: ${esc(i18n.date(ticket.response_due_at_effective))}</small>`:''}</div><div class="support-owner-cell"><span class="support-cell-label">${t('assignee')}</span><span data-user-content>${esc(ticket.assignee_name||t('unassigned'))}</span></div><div class="support-date-cell"><span class="support-cell-label">${t('lastMessage')}</span><span>${esc(i18n.date(ticket.last_message_at))}</span></div></article>`).join('')||`<div class="support-empty">${workspaceText('empty')}</div>`;
+      const markup=rows.map(ticket=>{
+        const status=caseDisplayStatus(ticket);
+        const label=ticket.completion_outcome==='test_stopped'?t('testStoppedUnresolved'):caseStatusText(status);
+        return `<article class="support-row"${ticket.priority==='urgent'?' data-urgent':''}>
+          <div class="support-case-cell"><button type="button" class="support-case-link" data-support-id="${esc(ticket.id)}" title="#${esc(ticket.id.slice(0,8).toUpperCase())}" aria-label="${esc(t('open')+': '+displayName(ticket))}" data-user-content>${esc(displayName(ticket))}</button>${verifiedCasePhone(ticket)?`<small class="support-customer-phone" data-user-content>${esc(verifiedCasePhone(ticket))}</small>`:''}${ticket.dialog_company_name?`<small class="support-company">${t('company')}: <span data-user-content>${esc(ticket.dialog_company_name)}</span></small>`:''}<p class="support-excerpt" data-user-content>${esc(ticket.description)}</p><small class="support-source" data-user-content>${esc(ticket.channel_name||ticket.channel_id)}${ticket.source==='ai_handoff'?' · '+t('human'):''}</small></div>
+          <div class="support-state-cell"><span class="support-status" data-status="${status}">${esc(label)}</span>${['high','urgent'].includes(ticket.priority)?`<small class="support-priority" data-priority="${esc(ticket.priority)}">${priorityText(ticket.priority)}</small>`:''}${ticket.response_due_at_effective?`<small class="support-due">${t('responseDue')}: ${esc(i18n.date(ticket.response_due_at_effective))}</small>`:''}</div>
+          <div class="support-owner-cell"><span class="support-cell-label">${t('assignee')}</span><span data-user-content>${esc(ticket.assignee_name||t('unassigned'))}</span></div>
+          <div class="support-date-cell"><span class="support-cell-label">${t('lastMessage')}</span><span>${esc(i18n.date(ticket.last_message_at))}</span></div>
+        </article>`;
+      }).join('')||`<div class="support-empty">${workspaceText('empty')}</div>`;
       if(markup===lastListMarkup&&$('supportRows').childElementCount){$('supportMore').hidden=nextOffset===null;if(!modalOpen)notice('');return;}
       lastListMarkup=markup;$('supportRows').innerHTML=markup;
       $('supportMore').hidden=nextOffset===null;$('supportRows').querySelectorAll('[data-support-id]').forEach(button=>button.onclick=()=>open(button.dataset.supportId,'',false,true));$('supportRows').querySelectorAll('.support-row').forEach(row=>row.onclick=event=>{if(event.target.closest('button,a,input,select')||window.getSelection?.()?.toString())return;row.querySelector('[data-support-id]')?.click();});if(focusedTicket&&!modalOpen)[...$('supportRows').querySelectorAll('[data-support-id]')].find(button=>button.dataset.supportId===focusedTicket)?.focus({preventScroll:true});if(!modalOpen)notice('');
@@ -605,7 +620,7 @@
   }
   function renderCaseStatus(ticket){
     const resolved=ticket.status==='resolved',assigned=ticket.assigned_to!=null;
-    const status=resolved?'resolved':assigned?'in_progress':'waiting';
+    const status=caseDisplayStatus(ticket);
     const label=$('supportCaseStatus'),take=$('supportTake'),resolve=$('supportResolve');
     label.dataset.status=status;
     label.textContent=caseStatusText(status);
