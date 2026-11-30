@@ -528,8 +528,11 @@ function installCardFixture(){
      });
    });
    assert.deepEqual(pickerAppearance,dialoguePickerAppearance,'case and dialogue company pickers share the same visual styles');
-    await page.waitForFunction(()=>document.querySelectorAll('#supportDetail [data-operator-dialog-company]').length===1);
-   assert.equal(await page.locator('#supportDetail [data-operator-dialog-company]').count(),1);
+    const companyMounts=await page.locator('#supportDetail [data-operator-dialog-company]').evaluateAll(nodes=>nodes.map(node=>({
+      host:node.closest('#supportCompanyHost,#operatorCompanyPanel,#supportLinkedDialog')?.id||'other',
+      hidden:!!node.closest('[hidden],dialog:not([open])'),text:node.textContent.trim().slice(0,100)
+    })));
+    assert.equal(companyMounts.length,1,JSON.stringify(companyMounts));
    assert.equal(await page.evaluate(from=>{
      const f=notificationCaseFixture;
      return f.companyReads.slice(from).some(({query})=>query.lead_id==='41'&&query.channel_id===f.channel&&
