@@ -76,11 +76,22 @@ const server = http.createServer((req, res) => {
       await newChat.waitFor();
       assert.equal(await newChat.textContent(), '+');
       assert.match(await newChat.getAttribute('aria-label'), /^(Yeni çat|Новый чат|New chat)$/);
-      const plusBox = await newChat.boundingBox(), searchBox = await search.boundingBox();
+      const plusBox = await newChat.boundingBox(), searchBox = await search.boundingBox(), filterBox = await page.locator('#operatorFiltersToggle').boundingBox();
+      assert.ok(Math.abs(filterBox.x - searchBox.x - searchBox.width - 7) <= 2, `search ends at the filter control at ${width}px`);
       assert.ok(plusBox.width >= 44 && plusBox.height >= 44);
       assert.ok(plusBox.x >= searchBox.x && Math.abs(plusBox.x + plusBox.width - searchBox.x - searchBox.width) <= 1);
       assert.ok(Math.abs(plusBox.y - searchBox.y) <= 1 && plusBox.y + plusBox.height <= searchBox.y + searchBox.height + 1);
       assert.ok(await search.evaluate(input => parseFloat(getComputedStyle(input).paddingInlineEnd)) >= plusBox.width);
+      await search.fill('Example');
+      const clear = page.locator('#operatorSearchClear');
+      await clear.waitFor({ state: 'visible' });
+      assert.equal(await clear.evaluate(button => button.parentElement.classList.contains('operator-search')), true, 'clear button is inside the search control');
+      const clearBox = await clear.boundingBox();
+      assert.ok(clearBox.x >= searchBox.x && clearBox.x + clearBox.width <= searchBox.x + searchBox.width + 1, 'clear button stays inside search');
+      assert.ok(clearBox.x + clearBox.width <= plusBox.x + 1, 'clear button does not overlap new-chat button');
+      await clear.click();
+      assert.equal(await search.inputValue(), '', 'clear button empties the search input');
+      await clear.waitFor({ state: 'hidden' });
       await search.fill('Example');
       await (width <= 430 ? newChat.tap() : newChat.press('Enter'));
       const newChatDialog = page.locator('.operator-new-chat-dialog');
@@ -93,7 +104,8 @@ const server = http.createServer((req, res) => {
       await newChatDialog.locator('[data-new-chat-cancel]').click();
       await newChatDialog.waitFor({ state: 'hidden' });
       assert.equal(await search.inputValue(), 'Example', 'opening new chat preserves the search');
-      await search.fill('');
+      await clear.click();
+      assert.equal(await search.inputValue(), '', 'clear also works after returning from the new-chat dialog');
 
       const listGeometry = await page.evaluate(() => {
         const view = document.querySelector('#view-dialogs');
