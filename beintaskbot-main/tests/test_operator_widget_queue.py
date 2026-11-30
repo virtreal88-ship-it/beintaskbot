@@ -153,9 +153,13 @@ def test_queue_lifecycle_replay_filter_and_delivery_boundary(db, monkeypatch):
         "target_employee_id": 33,
         "expected_revision": page()["dialog"]["lifecycle"]["revision"],
     }
-    receipt = lifecycle.mutate(PROFILE, transfer)
+    assert queue.transfer_candidates(PROFILE, transfer) == {
+        "targets": [{"employee_id": 33, "name": "Agent"}], "allow_offline": True,
+    }
+    admin_transfer = {**transfer, "allow_offline": True}
+    receipt = lifecycle.mutate(PROFILE, admin_transfer)
     assert receipt["lifecycle"]["operator_id"] == 33
-    assert lifecycle.mutate(PROFILE, transfer) == receipt
+    assert lifecycle.mutate(PROFILE, admin_transfer) == receipt
     # The retained #960 reader also respects a newly accepted employee's ownership.
     monkeypatch.setattr(
         widget, "_post", lambda path, body, creds: [CHAT] if path.endswith("getActiveChats") else []

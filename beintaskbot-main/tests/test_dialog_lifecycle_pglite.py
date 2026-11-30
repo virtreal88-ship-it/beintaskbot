@@ -825,13 +825,14 @@ def test_sidebar_transfer_only_current_online_employee_same_source(episodes, mon
     command()
     route = dict(provider='connect', channel_id=CA, conversation_id='client', lead_id='41', expected_revision='1')
     employee = {'tenant_id':A,'telegram_id':33}
-    assert lifecycle.transfer_candidates(PROFILE, route) == {'targets':[{'employee_id':33,'name':'Employee'}]}
+    owner_targets={'targets':[{'employee_id':33,'name':'Employee'}],'allow_offline':True}
+    assert lifecycle.transfer_candidates(PROFILE, route) == owner_targets
     for profile, changed in [(employee,route), (PROFILE,{**route,'channel_id':CB}),
                              (PROFILE,{**route,'expected_revision':'2'})]:
         with pytest.raises(TenantLinearError):
             lifecycle.transfer_candidates(profile,changed)
     presence.set_status(employee,{'status':'away'})
-    assert lifecycle.transfer_candidates(PROFILE,route)=={'targets':[]}
+    assert lifecycle.transfer_candidates(PROFILE,route)==owner_targets
     with pytest.raises(TenantLinearError) as error:
         command('transfer',1,target_employee_id=33,online_only=True)
     assert error.value.status==403
@@ -850,6 +851,28 @@ def test_sidebar_transfer_only_current_online_employee_same_source(episodes, mon
     assert episodes.execute('SELECT accepted_by FROM saas_dialog_episodes WHERE tenant_id=%s::uuid AND id=%s::uuid',(A,accepted_id))[0]['accepted_by']==11
     assert lifecycle.transfer_candidates(employee,{**route,'expected_revision':'2'})=={
         'targets':[{'employee_id':11,'name':'Owner'}]}
+
+
+@pytest.mark.parametrize('role', ['owner','admin'])
+def test_privileged_sidebar_transfer_allows_unavailable_staff_with_source_access(episodes, role):
+    from tenant_dialog_presence import set_status
+
+    episodes.execute("""UPDATE saas_tenant_members SET role=%s,permissions='["dialogs"]'::jsonb
+      WHERE tenant_id=%s::uuid AND telegram_id=11""",(role,A))
+    episodes.commit()
+    command()
+    set_status({'tenant_id':A,'telegram_id':33},{'status':'away'})
+    route=dict(provider='connect',channel_id=CA,conversation_id='client',lead_id='41',expected_revision='1')
+    assert lifecycle.transfer_candidates(PROFILE,route)=={
+        'targets':[{'employee_id':33,'name':'Employee'}],'allow_offline':True}
+    with pytest.raises(TenantLinearError) as foreign:
+        command('transfer',1,target_employee_id=22,allow_offline=True)
+    assert foreign.value.status==403
+    assert command('transfer',1,target_employee_id=33,allow_offline=True)['lifecycle']['operator_id']==33
+    with pytest.raises(TenantLinearError) as denied:
+        command('transfer',2,actor=33,target_employee_id=11,allow_offline=True)
+    assert denied.value.status==403
+    assert state(episodes)['operator_id']==33
 
 
 @pytest.mark.parametrize('online_only', [True, False])

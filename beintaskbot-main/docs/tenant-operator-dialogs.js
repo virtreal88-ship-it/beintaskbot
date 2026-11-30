@@ -1027,6 +1027,11 @@
     az:{empty:'Əlçatan onlayn əməkdaş yoxdur.',loading:'Onlayn əməkdaşlar yoxlanılır…',failed:'Dialoqu ötürmək olmadı. Siyahını yoxlayıb yenidən cəhd edin.',stale:'Dialoq və ya əməkdaşın statusu dəyişib. Siyahını yeniləyin.',sending:'Dialoq ötürülür…',retry:'Siyahını yenilə'},
     en:{empty:'No eligible employees online.',loading:'Checking who is online…',failed:'Could not transfer the conversation. Check the list and try again.',stale:'The conversation or employee status changed. Refresh the list.',sending:'Transferring conversation…',retry:'Refresh list'}
   }[i18n.language]||{})[key];
+  const transferStaffText=key=>({
+    ru:{loading:'Загружаем сотрудников…',empty:'Нет сотрудников с доступом к этому источнику.'},
+    az:{loading:'Əməkdaşlar yüklənir…',empty:'Bu mənbəyə giriş icazəsi olan əməkdaş yoxdur.'},
+    en:{loading:'Loading employees…',empty:'No employees have access to this source.'}
+  }[i18n.language]||{})[key];
   const canSidebarTransfer=route=>['connect','operator_widget'].includes(route?.provider)&&!route.archive_read_only&&!route.owner_overview_read_only&&route.lifecycle?.can_transfer===true;
   const sidebarTransferFlights=new Set();
   function mountSidebarTransfer(host,route,current){
@@ -1047,31 +1052,33 @@
       if(sidebarTransferFlights.has(flightKey)){status.textContent=transferSidebarText('sending');return;}
       const read=new AbortController();choiceRead=read;
       const live=()=>choiceRead===read&&menu.open&&routeCurrent();
-      status.textContent=transferSidebarText('loading');
+      status.textContent=['owner','admin'].includes(profile.role)?transferStaffText('loading'):transferSidebarText('loading');
       try{
         const query=new URLSearchParams({...exact,expected_tenant_id:String(profile.tenant_id),expected_user_id:String(profile.telegram_id)});
         const req=await fetch(endpoint+'dialogs/transfer-candidates?'+query,{cache:'no-store',credentials:'same-origin',signal:read.signal});
         const payload=await req.json();
         if(!live())return;
         if(!req.ok||payload?.success!==true||!Array.isArray(payload.result?.targets))throw Object.assign(Error(),{status:req.status});
+        const allowOffline=payload.result.allow_offline===true;
         const seen=new Set();
         for(const employee of payload.result.targets){
           if(!eligibleTarget(employee)||seen.has(employee.employee_id))continue;
           seen.add(employee.employee_id);
           const b=document.createElement('button');b.type='button';b.textContent=employee.name;
-          b.onclick=()=>void transfer(employee.employee_id);
+          b.onclick=()=>void transfer(employee.employee_id,allowOffline);
           results.append(b);
         }
-        status.textContent=seen.size?'':transferSidebarText('empty');
+        status.textContent=seen.size?'':allowOffline?transferStaffText('empty'):transferSidebarText('empty');
       }catch(error){if(live()){status.textContent=transferSidebarText([403,404,409].includes(error.status)?'stale':'failed');retry.hidden=false;}}
       finally{if(choiceRead===read)choiceRead=null;}
     }
-    async function transfer(target){
+    async function transfer(target,allowOffline){
       if(!menu.open||!routeCurrent()||sidebarTransferFlights.has(flightKey))return;
       const requestKey=flightKey+'.'+target;
       let request=lifecycleRequests.get(requestKey);
       if(!request){
-        request={...exact,action:'transfer',target_employee_id:target,online_only:true,request_id:crypto.randomUUID()};
+        request={...exact,action:'transfer',target_employee_id:target,
+          ...(allowOffline?{allow_offline:true}:{online_only:true}),request_id:crypto.randomUUID()};
         lifecycleRequests.set(requestKey,request);
       }
       sidebarTransferFlights.add(flightKey);cancel();retry.hidden=true;status.textContent=transferSidebarText('sending');

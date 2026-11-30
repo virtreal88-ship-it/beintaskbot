@@ -406,7 +406,7 @@ def read(profile, params):
         return {"success": True}
 
 
-def targets(cur, tenant, actor, instance, *, online_only=False):
+def targets(cur, tenant, actor, instance, *, online_only=False, allow_offline=False):
     from tenant_scoped_access_store import read_access_profile
     from tenant_dialog_presence import is_sidebar_transfer_online
 
@@ -421,21 +421,25 @@ def targets(cur, tenant, actor, instance, *, online_only=False):
         if not profile or not widget_allowed(profile, assigned=True) or not widget_allowed(profile, "update", assigned=True):
             continue
         check = is_sidebar_transfer_online if online_only else is_online
-        if check(cur, tenant, emp, source_channel=instance, lock=True):
+        if allow_offline or check(cur, tenant, emp, source_channel=instance, lock=True):
             result.append({"employee_id": emp, "name": profile.get("display_name") or str(emp)})
     return result
 
 
 def transfer_candidates(profile, params):
     with operator._connect() as db, db.cursor() as cur:
-        row, actor, _ = authorized(cur, profile, params, update=True)
+        row, actor, policy = authorized(cur, profile, params, update=True)
         if (
             row["state"] != "accepted"
             or row["operator_id"] != actor
             or int(params["expected_revision"]) != row["version"]
         ):
             raise TenantLinearError("Обновите диалог.", 409)
-        return {"targets": targets(cur, str(row["tenant_id"]), actor, str(row["instance"]), online_only=True)}
+        result = {"targets": targets(cur, str(row["tenant_id"]), actor, str(row["instance"]),
+                                     online_only=not policy.privileged, allow_offline=policy.privileged)}
+        if policy.privileged:
+            result["allow_offline"] = True
+        return result
 
 
 def event_key(key):
@@ -443,6 +447,8 @@ def event_key(key):
 
 
 def mutate(profile, params):
+    from tenant_dialog_lifecycle import allow_offline_transfer
+
     action = params["action"]
     if action not in {"accept", "start", "transfer", "close", "dismiss"}:
         raise TenantLinearError("Действие недоступно.", 400)
@@ -454,6 +460,7 @@ def mutate(profile, params):
             cur, profile, params, update=True, lock=True, replay=True, waiting=action == "accept",
             require_provider_write=action in {"transfer", "dismiss"},
         )
+        offline_allowed = allow_offline_transfer(policy, params)
         key = scope(row)
         cur.execute(
             "SELECT actor_id,input_hash,result FROM saas_dialog_lifecycle_receipts WHERE tenant_id=%s AND request_id=%s",
@@ -482,7 +489,8 @@ def mutate(profile, params):
         assignee = actor
         target_name = None
         if action == "transfer":
-            options = targets(cur, key[0], actor, key[1], online_only=bool(params.get("online_only")))
+            options = targets(cur, key[0], actor, key[1], online_only=bool(params.get("online_only")),
+                              allow_offline=offline_allowed)
             target = next((v for v in options if v["employee_id"] == params.get("target_employee_id")), None)
             if not target:
                 raise TenantLinearError("Сотрудник недоступен.", 403)

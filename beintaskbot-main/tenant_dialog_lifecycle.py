@@ -483,7 +483,7 @@ def transfer_details(profile, params):
 
 
 def transfer_candidates(profile, params):
-    """List the currently online eligible staff for one exact owned dialogue."""
+    """List eligible recipients for one exact owned dialogue."""
     from tenant_operator_access import access, assert_route
     from tenant_dialog_access import require_source
     from tenant_platform import _connect
@@ -506,7 +506,8 @@ def transfer_candidates(profile, params):
         require_source(cur, tenant, policy, 'connect', channel, 'update')
         # Resolve recipient membership/presence before locking the route,
         # matching the established history and transfer lock ordering.
-        targets = _targets(cur,tenant,policy,channel,actor,online_only=True,lock=False)
+        targets = _targets(cur,tenant,policy,channel,actor,
+                           filter_presence=not policy.privileged,online_only=not policy.privileged,lock=False)
         assert_route(cur, tenant, policy, 'connect', conversation, channel, lead, action='view')
         row = _row(cur, tenant, channel, conversation)
         if not row or row['operator_id'] != actor or row['state'] not in {'accepted','closed','dismissed'}:
@@ -514,7 +515,17 @@ def transfer_candidates(profile, params):
         if row['revision'] != revision:
             raise TenantLinearError('Обновите диалог.',409)
         # The mutation independently repeats all authorization under lock.
-        return {'targets':targets}
+        return {'targets':targets,'allow_offline':True} if policy.privileged else {'targets':targets}
+
+
+def allow_offline_transfer(policy, payload):
+    requested=payload.get('allow_offline',False)
+    if 'allow_offline' in payload and (payload.get('action')!='transfer' or type(requested) is not bool
+                                       or (requested and payload.get('online_only'))):
+        raise TenantLinearError('Некорректный запрос.',400)
+    if requested and not policy.privileged:
+        raise TenantLinearError('Недостаточно прав.',403)
+    return requested
 
 
 
@@ -776,10 +787,14 @@ def _mutate_once(profile, payload):
             if action in {'accept','start','dismiss','takeover','join_group','switch_group_source'} and not rollout.admission_enabled:
                 raise TenantLinearError('Приём новых диалогов приостановлен.',409)
             tenant,actor,policy=access(cur,profile,action='update')
+            offline_allowed=allow_offline_transfer(policy,payload)
+            sidebar_transfer=online_only or offline_allowed
+            if offline_allowed and 'episode_id' in payload:
+                raise TenantLinearError('Эпизод передачи определяется диалогом.',400)
             if payload.get('provider')!='connect': raise TenantLinearError('Выберите источник Connect.')
-            if online_only and not all(payload.get(key) for key in ('channel_id','conversation_id','lead_id')):
+            if sidebar_transfer and not all(payload.get(key) for key in ('channel_id','conversation_id','lead_id')):
                 raise TenantLinearError('Выберите источник Connect.',400)
-            route=_resolve_connect_route(cur,tenant,str(payload.get('conversation_id') or ''),str(payload.get('channel_id') or ''),int(payload['lead_id']),allow_merged=not online_only and action != "takeover")
+            route=_resolve_connect_route(cur,tenant,str(payload.get('conversation_id') or ''),str(payload.get('channel_id') or ''),int(payload['lead_id']),allow_merged=not sidebar_transfer and action != "takeover")
             channel,conversation=str(route['connect_channel_id']),route['conversation_id']
             from tenant_dialog_presence import is_online, is_transfer_online
             target = None
@@ -814,7 +829,7 @@ def _mutate_once(profile, payload):
                 # acquire them BEFORE the route lock to avoid lock inversion.
                 if type(target) is not int or target not in {m['employee_id'] for m in _targets(cur,tenant,policy,channel,actor,filter_presence=False)}:
                     raise TenantLinearError('Сотрудник не имеет доступа к этому источнику.',403)
-                eligible = is_transfer_online(cur,tenant,target,lock=True,online_only=online_only,source_channel=channel)
+                eligible = offline_allowed or is_transfer_online(cur,tenant,target,lock=True,online_only=online_only,source_channel=channel)
                 cur.execute('''SELECT 1 FROM saas_connect_channels WHERE tenant_id=%s::uuid
                     AND connect_channel_id=%s::uuid AND active FOR SHARE''',(tenant,channel))
                 transfer_source_active = bool(cur.fetchone())
@@ -851,7 +866,7 @@ def _mutate_once(profile, payload):
                     AND ch.active""",(tenant,channel))
                 start_source_ready = bool(cur.fetchone())
             lock_dialog(cur,tenant,'connect',channel,conversation)
-            fresh_route=_resolve_connect_route(cur,tenant,str(payload.get('conversation_id') or ''),str(payload.get('channel_id') or ''),int(payload['lead_id']),allow_merged=not online_only and action != "takeover")
+            fresh_route=_resolve_connect_route(cur,tenant,str(payload.get('conversation_id') or ''),str(payload.get('channel_id') or ''),int(payload['lead_id']),allow_merged=not sidebar_transfer and action != "takeover")
             if (str(fresh_route['connect_channel_id']),fresh_route['conversation_id'],int(fresh_route['lead_id'])) != (channel,conversation,int(route['lead_id'])):
                 raise TenantLinearError('Адрес диалога изменился. Обновите диалог.',409)
             cur.execute('SELECT * FROM saas_dialog_lifecycle_receipts WHERE tenant_id=%s::uuid AND request_id=%s::uuid',(tenant,request_id))
@@ -987,7 +1002,7 @@ def _mutate_once(profile, payload):
                 if action=='transfer':
                     if row['state'] not in {'accepted','closed','dismissed'}:
                         raise TenantLinearError('Диалог недоступен для передачи.',409)
-                    if (online_only or row['state']!='accepted') and not transfer_source_active:
+                    if (sidebar_transfer or row['state']!='accepted') and not transfer_source_active:
                         raise TenantLinearError('Источник недоступен.',403)
                     cur.execute('UPDATE saas_dialog_workflows SET operator_id=%s,revision=revision+1,updated_at=clock_timestamp() WHERE tenant_id=%s::uuid AND channel_id=%s::uuid AND conversation_id=%s',(target,tenant,channel,conversation))
                     # A handed-off completed dialogue keeps its original episode
@@ -1025,7 +1040,7 @@ def _mutate_once(profile, payload):
                                                         current,rollout,policy,closed_episode)
             audit_id = marker if action=='dismiss' else str(uuid.uuid4())
             audit_action = 'dialog_no_reply' if action=='dismiss' else 'dialog_'+action
-            audit_episode = current['id'] if online_only or action=='dismiss' else payload.get('episode_id') or current['id']
+            audit_episode = current['id'] if sidebar_transfer or action=='dismiss' else payload.get('episode_id') or current['id']
             audit_payload = {'channel_id':channel,'conversation_id':conversation,
                              'operator_id':current['operator_id'],'revision':current['revision']}
             if grouped or action in group_work.MEMBER_ACTIONS:
