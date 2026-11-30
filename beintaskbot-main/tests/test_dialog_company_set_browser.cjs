@@ -266,23 +266,45 @@ async function check(browser,width) {
     await caseLink.waitFor();
     assert.equal(state.progressReads.length,0);
     const originalUrl=page.url();
+    await caseLink.scrollIntoViewIfNeeded();
+    const beforeProgressHeight=await mainCases.evaluate(el=>el.offsetHeight);
     await caseLink.click();
-    const progress=mainCases.locator('[data-case-progress]');
+    const progress=panel.getByRole('dialog',{name:'What’s been done'});
     await progress.getByText('Now: Waiting for the developer',{exact:true}).waitFor();
     assert.equal(await progress.getByText(/Took the case/).count(),1);
+    assert.equal(await mainCases.locator('[data-case-progress]').count(),0,'the popup is outside the case list');
+    assert.equal(await mainCases.evaluate(el=>el.offsetHeight),beforeProgressHeight,'opening never grows the list');
+    const anchor=await caseLink.boundingBox(),popup=await progress.boundingBox(),viewport=page.viewportSize();
+    assert(popup.x>=0 && popup.y>=0 && popup.x+popup.width<=viewport.width+1 &&
+      popup.y+popup.height<=viewport.height+1,'popup stays inside the viewport');
+    const gap=Math.max(popup.x-anchor.x-anchor.width,anchor.x-popup.x-popup.width,
+      popup.y-anchor.y-anchor.height,anchor.y-popup.y-popup.height);
+    assert(gap<20,'popup opens near its trigger');
     const originalProgress=await progress.elementHandle();
     state.developerReplied=true;
     await page.evaluate(()=>document.dispatchEvent(new CustomEvent('tenant-dialog-reauthorized')));
     await progress.getByText(/Developer replied/).waitFor();
     assert.equal(await progress.evaluate((current,previous)=>current===previous,originalProgress),true,
       'the current case refreshes on revisit without collapsing');
+    await page.keyboard.press('Escape');
+    assert.equal(await progress.count(),0);
     await mainCases.getByRole('button',{name:secondCase.description}).click();
     await progress.getByText('Now: Waiting for an operator',{exact:true}).waitFor();
     assert.equal(await progress.getByText(/Took the case/).count(),0);
     assert.deepEqual(state.progressReads,[testCase.id,testCase.id,secondCase.id]);
     assert.equal(page.url(),originalUrl,'dialogue remains open; no full case card is opened');
-    await caseLink.locator('..').getByText(/Synthetic employee/).waitFor();
+    await page.keyboard.press('Escape');
+    assert.equal(await progress.count(),0,'Escape closes only the popup');
+    assert.equal(await panel.getByRole('button',{name:secondCase.description}).evaluate(el=>el===document.activeElement),true);
+    assert(await panel.isVisible(),'the underlying dialogue panel remains open');
+    await caseLink.click();
+    await progress.getByText(/Developer replied/).waitFor();
+    await progress.getByRole('button',{name:'Close',exact:true}).click();
+    assert.equal(await progress.count(),0,'the close button dismisses the popup');
+    await caseLink.click();
+    await progress.getByText(/Developer replied/).waitFor();
     await panel.getByRole('tab',{name:'Modules',exact:true}).click();
+    assert.equal(await progress.count(),0,'switching tabs closes the popup');
     await mainCases.waitFor({state:'hidden'});
     const readsBeforeReturn=state.caseReads.length;
     state.caseActive=false;

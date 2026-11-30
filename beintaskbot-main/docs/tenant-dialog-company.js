@@ -136,22 +136,59 @@
     az:{heading:'Nə edilib',now:'İndi',empty:'Hələ təsdiqlənmiş addım yoxdur.',created:'Müraciət yaradıldı',taken:'İcraya götürdü',in_progress:'İcraya keçirildi',new:'Əməkdaş gözlənilir',waiting:'Əməkdaş gözlənilir',working:'İcradadır',resolved:'Həll edilib',developer_sent:'Proqramçıya göndəriş təsdiqləndi',waiting_developer:'Proqramçının cavabı gözlənilir',developer_replied:'Proqramçı cavab verdi'},
     en:{heading:'What’s been done',now:'Now',empty:'No confirmed activity yet.',created:'Case created',taken:'Took the case',in_progress:'Moved to in progress',new:'Waiting for an operator',waiting:'Waiting for an operator',working:'In progress',resolved:'Resolved',developer_sent:'Developer send confirmed',waiting_developer:'Waiting for the developer',developer_replied:'Developer replied'}
   };
-  function closeCaseProgress(s){
+  function closeCaseProgress(s,restoreFocus=false){
     const item=s?.cases;
     if(!item?.progress)return;
-    const {read,button,region}=item.progress;item.progress=null;
-    read?.abort();button.setAttribute('aria-expanded','false');region.remove();
+    const {read,button,region,listeners}=item.progress;item.progress=null;
+    read?.abort();listeners.abort();button.setAttribute('aria-expanded','false');
+    if(region.matches('[popover]'))region.hidePopover();
+    region.remove();
+    if(restoreFocus&&button.isConnected)button.focus({preventScroll:true});
   }
-  async function openCaseProgress(s,button,row,id){
-    const item=s.cases,wasOpen=item.progress?.button===button;
+  function positionCaseProgress(progress){
+    const {button,region}=progress;
+    if(!button.isConnected||!region.isConnected)return;
+    const gap=8,anchor=button.getBoundingClientRect(),root=document.documentElement;
+    const w=root.clientWidth,h=root.clientHeight,popup=region.getBoundingClientRect();
+    const beside=anchor.left-gap-popup.width>=gap||anchor.right+gap+popup.width<=w-gap;
+    const rawX=beside?(anchor.left-gap-popup.width>=gap?anchor.left-gap-popup.width:anchor.right+gap):anchor.left;
+    const rawY=beside?anchor.top:(anchor.bottom+gap+popup.height<=h-gap||anchor.top-gap-popup.height<gap?
+      anchor.bottom+gap:anchor.top-gap-popup.height);
+    region.style.left=Math.max(gap,Math.min(rawX,w-popup.width-gap))+'px';
+    region.style.top=Math.max(gap,Math.min(rawY,h-popup.height-gap))+'px';
+  }
+  function openCaseProgress(s,anchor,id){
+    const item=s.cases,wasOpen=item.progress?.button===anchor;
     closeCaseProgress(s);
-    if(wasOpen||!current(s)||!panelOpen(s)||s.activeTab!=='main')return;
+    if(wasOpen||!canRefreshCases(s))return;
     const copy=progressLabels[window.tenantI18n?.language]||progressLabels.az;
-    const region=node('section'),heading=node('strong',copy.heading),body=node('div',t('loading'));
-    region.dataset.caseProgress='';region.setAttribute('aria-label',copy.heading);body.setAttribute('role','status');
-    region.append(heading,body);row.append(region);
-    button.setAttribute('aria-expanded','true');
-    item.progress={id,read:null,button,region,body,loaded:false};
+    const closeLabel={ru:'Закрыть',az:'Bağla',en:'Close'}[window.tenantI18n?.language]||'Bağla';
+    const region=node('section'),header=node('header'),heading=node('strong',copy.heading),body=node('div',t('loading'));
+    const dismiss=button('×',()=>closeCaseProgress(s,true));
+    const listeners=new AbortController(),{signal}=listeners;
+    region.dataset.caseProgress='';region.setAttribute('role','dialog');region.setAttribute('aria-label',copy.heading);
+    body.setAttribute('role','status');dismiss.setAttribute('aria-label',closeLabel);
+    header.append(heading,dismiss);region.append(header,body);
+    if(typeof region.showPopover==='function')region.setAttribute('popover','manual');
+    (s.section.closest('dialog')||s.section).append(region);
+    if(region.matches('[popover]'))region.showPopover();
+    anchor.setAttribute('aria-expanded','true');
+    const progress={id,read:null,button:anchor,region,body,loaded:false,listeners};
+    item.progress=progress;
+    const position=()=>positionCaseProgress(progress);
+    position();
+    dismiss.focus({preventScroll:true});
+    window.addEventListener('resize',position,{signal});
+    // Capture scrolls from the right panel and other scrolling ancestors without polling.
+    window.addEventListener('scroll',position,{capture:true,passive:true,signal});
+    document.addEventListener('pointerdown',event=>{
+      if(!region.contains(event.target)&&!progress.button.contains(event.target))closeCaseProgress(s);
+    },{capture:true,signal});
+    // Handle Escape before the parent panel's document-level handler.
+    window.addEventListener('keydown',event=>{
+      if(event.key!=='Escape'||event.defaultPrevented)return;
+      event.preventDefault();event.stopPropagation();closeCaseProgress(s,true);
+    },{capture:true,signal});
     void refreshCaseProgress(s);
   }
   async function refreshCaseProgress(s){
@@ -181,12 +218,12 @@
       const status=result.status==='in_progress'?'working':result.status;
       body.replaceChildren(list.childElementCount?list:node('p',copy.empty));
       if(Object.hasOwn(copy,status))body.append(node('strong',copy.now+': '+copy[status]));
-      progress.loaded=true;
+      progress.loaded=true;positionCaseProgress(progress);
     }catch(error){
       const denied=[401,403,404,409].includes(error.status);
       if(active()&&(denied||!progress.loaded)){
         body.textContent=caseText(denied?'denied':'error');
-        progress.loaded=false;
+        progress.loaded=false;positionCaseProgress(progress);
       }
     }finally{
       if(progress.read===read)progress.read=null;
@@ -285,8 +322,8 @@
     for(const ticket of item.tickets){
       const row=node('li'),info=node('div'),ref='#'+ticket.id.slice(0,8).toUpperCase();
       const title=ticket.description?.trim();
-      const link=button(title||ref,()=>void openCaseProgress(s,link,row,ticket.id));
-      link.className='operator-case-progress-toggle';link.setAttribute('aria-expanded','false');
+      const link=button(title||ref,()=>openCaseProgress(s,link,ticket.id));
+      link.className='operator-case-progress-toggle';link.setAttribute('aria-expanded','false');link.setAttribute('aria-haspopup','dialog');
       const meta=[title?ref:'',ticket.responsible_name].filter(Boolean).join(' \u00b7 ');
       info.append(link);if(meta)info.append(node('small',meta));
       const status=node('span',window.tenantI18n.t(ticket.status));
@@ -295,11 +332,11 @@
       if(item.progress?.id===ticket.id){
         item.progress.button=link;
         link.setAttribute('aria-expanded','true');
-        row.append(item.progress.region);
       }
       list.append(row);
     }
     item.body.replaceChildren(list);
+    if(item.progress)positionCaseProgress(item.progress);
   }
   const canRefreshCases=s=>current(s)&&s.section.isConnected&&panelOpen(s)&&s.activeTab==='main'&&!document.hidden;
   async function refreshCases(s=state,force=false){
@@ -1456,9 +1493,11 @@
     [data-company-profile]>p{margin:0}
     [data-company-profile][hidden],[data-company-profile]>p:empty,[data-company-actions]:empty{display:none!important}
     .operator-case-progress-toggle{width:fit-content;min-width:0;max-width:100%;padding:0;border:0;background:none;color:var(--brand);text-align:start;overflow-wrap:anywhere;white-space:normal}
-    [data-case-progress]{grid-column:1/-1;border-block-start:1px solid var(--line);padding-block-start:6px}
+    [data-case-progress]{box-sizing:border-box;position:fixed;inset:auto;z-index:40;margin:0;width:min(320px,calc(100vw - 16px));max-height:calc(100dvh - 16px);overflow:auto;overscroll-behavior:contain;padding:12px;border:1px solid var(--line);border-radius:12px;background:var(--card);color:var(--ink);box-shadow:0 8px 26px #0003;overflow-wrap:anywhere}
+    [data-case-progress]>header{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:5px}
+    [data-case-progress]>header>button{display:grid;place-items:center;width:28px;height:28px;padding:0;border:0;background:none;color:var(--muted);font-size:20px;line-height:1}
     [data-case-progress] ol{list-style:none;margin:5px 0;padding:0}
-    [data-case-progress] ol>li{display:block!important;padding:2px 0!important;border:0!important;background:none!important}
+    [data-case-progress] ol>li{padding:2px 0}
     [data-case-progress] time{color:var(--muted)}
     [data-company-public-link]{display:grid;grid-template-columns:minmax(0,1fr) 36px;align-items:center;gap:4px 8px;border-block-start:1px solid var(--line);padding-block-start:8px}
     [data-company-public-link][hidden],[data-company-public-link] button[hidden],
