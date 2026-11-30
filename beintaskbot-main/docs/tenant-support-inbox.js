@@ -347,6 +347,7 @@
     az:{button:'Sil',confirm:'Bu müraciət silinsin? WhatsApp yazışması saxlanacaq, müraciətin keçidləri isə əlçatan olmayacaq.',done:'Müraciət silindi.'},
     en:{button:'Delete',confirm:'Delete this request? WhatsApp history will be kept and request links will stop working.',done:'Request deleted.'}
   }[i18n.language]||{})[key]||'';
+  const caseDescriptionLabel=()=>({ru:'Описание проблемы',az:'Problem təsviri',en:'Problem description'}[i18n.language]||'Problem description');
   const formatCopy=key=>({
     ru:{button:'Обработка ИИ',working:'ИИ обрабатывает описание…',review:'Проверьте результат и нажмите «Сохранить».',changed:'Текст изменился во время обработки. Запустите ИИ ещё раз.'},
     az:{button:'AI ilə hazırla',working:'AI təsviri hazırlayır…',review:'Nəticəni yoxlayın və «Yadda saxla» düyməsini basın.',changed:'Emal zamanı mətn dəyişdi. AI-ni yenidən başladın.'},
@@ -819,7 +820,7 @@
     </div>
     <section id="supportCaseActivity" class="support-activity">
       <div class="support-description-heading">
-        <h3><label for="supportDescription">${overviewText('problem')}</label></h3>
+        <h3><label for="supportDescription">${caseDescriptionLabel()}</label></h3>
         <button type="button" id="supportEditDescription" title="${esc(editDescriptionText())}" aria-label="${esc(editDescriptionText())}" aria-pressed="false" hidden>
           <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m16 3 5 5M4 15l12-12a2.1 2.1 0 0 1 3 0l2 2a2.1 2.1 0 0 1 0 3L9 20l-6 1 1-6Z"/></svg>
         </button>
