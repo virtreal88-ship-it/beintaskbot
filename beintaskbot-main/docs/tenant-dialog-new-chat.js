@@ -23,6 +23,8 @@
     }
     #operatorDialogs #operatorNewChat[hidden] {display:none!important}
     #operatorDialogs .operator-filters:has(> #operatorNewChat:not([hidden])) #operatorSearch {padding-inline-end:48px}
+    #operatorDialogs .operator-filters:has(> #operatorNewChat:not([hidden])):has(#operatorSearchClear:not([hidden])) #operatorSearch {padding-inline-end:88px}
+    #operatorDialogs .operator-search:has(+ #operatorNewChat:not([hidden])) #operatorSearchClear:not([hidden]) {right:48px}
     #operatorDialogs #operatorNewChat:is(:hover,:focus-visible):enabled {background:var(--paper)}
     #operatorDialogs #operatorNewChat:focus-visible {outline:2px solid var(--brand);outline-offset:-3px}
     .operator-new-chat-dialog {
