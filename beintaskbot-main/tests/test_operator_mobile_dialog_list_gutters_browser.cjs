@@ -42,11 +42,13 @@ const server = http.createServer((req, res) => {
       await page.route('**/*', request => new URL(request.request().url()).origin === origin ? request.continue() : request.abort());
       await page.goto(`${origin}/app?view=dialogs`, { waitUntil: 'domcontentloaded' });
       await page.addScriptTag({ path: path.join(docs, 'tenant-operator-i18n.js') });
+      await page.addScriptTag({ path: path.join(docs, 'tenant-search-inputs.js') });
       await page.evaluate(({ route, messages, profile }) => {
         document.querySelectorAll('.view').forEach(node => node.classList.toggle('active', node.id === 'view-dialogs'));
         window.alert = () => {};
         window.tenantProfileSnapshot = profile;
         window.testRoute = route;
+        window.dialogSearchRequests = [];
         window.fetch = async (target, options = {}) => {
           const url = String(target);
           if (url.includes('/api/platform/me')) return { ok: true, status: 200, json: async () => profile };
@@ -57,7 +59,12 @@ const server = http.createServer((req, res) => {
             }) };
           }
           if (url.includes('/dialogs/history')) return { ok: true, status: 200, json: async () => ({ success: true, result: { dialog: route, messages, next_before: null } }) };
-          if (url.includes('/dialogs?')) return { ok: true, status: 200, json: async () => ({ success: true, result: { dialogs: [{ ...route, last_message_id: 'message-1', last_message_direction: 'incoming', last_message_text: messages[0].body, unread_count: 1 }], channels: [], agents: [], next_offset: null } }) };
+          if (url.includes('/dialogs?')) {
+            const search = new URL(url, location.href).searchParams.get('search') || '';
+            window.dialogSearchRequests.push(search);
+            if (search) await new Promise(resolve => setTimeout(resolve, 350));
+            return { ok: true, status: 200, json: async () => ({ success: true, result: { dialogs: [{ ...route, last_message_id: 'message-1', last_message_direction: 'incoming', last_message_text: messages[0].body, unread_count: 1 }], channels: [], agents: [], next_offset: null } }) };
+          }
           return { ok: true, status: 200, json: async () => ({ success: true, result: {} }) };
         };
       }, { route, messages, profile });
@@ -82,16 +89,23 @@ const server = http.createServer((req, res) => {
       assert.ok(plusBox.x >= searchBox.x && Math.abs(plusBox.x + plusBox.width - searchBox.x - searchBox.width) <= 1);
       assert.ok(Math.abs(plusBox.y - searchBox.y) <= 1 && plusBox.y + plusBox.height <= searchBox.y + searchBox.height + 1);
       assert.ok(await search.evaluate(input => parseFloat(getComputedStyle(input).paddingInlineEnd)) >= plusBox.width);
+      await search.click(); // The autofill guard releases readonly on genuine pointer/focus interaction.
       await search.fill('Example');
       const clear = page.locator('#operatorSearchClear');
       await clear.waitFor({ state: 'visible' });
+      const searchLoading = page.locator('#operatorSearchLoading');
+      await searchLoading.waitFor({ state: 'visible' });
+      await searchLoading.waitFor({ state: 'hidden' });
       assert.equal(await clear.evaluate(button => button.parentElement.classList.contains('operator-search')), true, 'clear button is inside the search control');
       const clearBox = await clear.boundingBox();
       assert.ok(clearBox.x >= searchBox.x && clearBox.x + clearBox.width <= searchBox.x + searchBox.width + 1, 'clear button stays inside search');
       assert.ok(clearBox.x + clearBox.width <= plusBox.x + 1, 'clear button does not overlap new-chat button');
       await clear.click();
       assert.equal(await search.inputValue(), '', 'clear button empties the search input');
+      assert.equal(await search.evaluate(input => window.tenantSearchInputs.read(input)), '', 'clear updates the protected search value as well as the visible input');
+      await page.waitForFunction(() => window.dialogSearchRequests.at(-1) === '', null, { timeout: 2000 });
       await clear.waitFor({ state: 'hidden' });
+      await search.click();
       await search.fill('Example');
       await (width <= 430 ? newChat.tap() : newChat.press('Enter'));
       const newChatDialog = page.locator('.operator-new-chat-dialog');
@@ -106,6 +120,7 @@ const server = http.createServer((req, res) => {
       assert.equal(await search.inputValue(), 'Example', 'opening new chat preserves the search');
       await clear.click();
       assert.equal(await search.inputValue(), '', 'clear also works after returning from the new-chat dialog');
+      assert.equal(await search.evaluate(input => window.tenantSearchInputs.read(input)), '', 'clear after returning from new chat updates the protected search value');
 
       const listGeometry = await page.evaluate(() => {
         const view = document.querySelector('#view-dialogs');
