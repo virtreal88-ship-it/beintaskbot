@@ -382,7 +382,7 @@ function installCardFixture(){
    await customerLink.getByRole('status').getByText('Operator отклонил запрос ссылки.').waitFor();
    assert.equal(await customerLink.getByText('Ссылка для клиента',{exact:true}).isVisible(),false);
    await page.locator('#operatorCompanyTab-main').click();
-   await page.evaluate(()=>{const f=notificationCaseFixture;f.multipleCompanies=true;f.companyVersion+='!';});
+   await page.evaluate(()=>{const f=notificationCaseFixture;f.multipleCompanies=true;f.companyVersion+='!';document.dispatchEvent(new CustomEvent('tenant-auth-pending'));document.dispatchEvent(new CustomEvent('tenant-profile',{detail:f.profile}));});
    const activeCompany=company.locator('[aria-pressed=true].operator-company-set-name');
    const secondCompany=company.getByRole('button',{name:'Second company',exact:true});
    await secondCompany.click();
@@ -392,7 +392,7 @@ function installCardFixture(){
    await tasks.click();
    await page.waitForFunction(()=>notificationCaseFixture.companyReads.some(row=>row.body.action==='company_tasks'&&row.body.expected_company_id==='second-company'));
    await page.locator('#operatorCompanyTab-main').click();
-   await page.evaluate(()=>{const f=notificationCaseFixture;f.activeCompany='internal-company';f.companyVersion+='!';});
+   await page.evaluate(()=>{const f=notificationCaseFixture;f.activeCompany='internal-company';f.companyVersion+='!';document.dispatchEvent(new CustomEvent('tenant-auth-pending'));document.dispatchEvent(new CustomEvent('tenant-profile',{detail:f.profile}));});
    await activeCompany.filter({hasText:/^Bound company$/}).waitFor();
    assert.equal(await page.evaluate(()=>notificationCaseFixture.companyWrites.length),1);
    assert.equal(await page.evaluate(()=>notificationCaseFixture.crmReads.length),0);
@@ -657,11 +657,11 @@ function installCardFixture(){
    assert.equal(await company.getByRole('button',{name:'Second company',exact:true}).isDisabled(),true);
    assert.equal(await activeCompany.textContent(),'Bound company');
    assert.equal(await company.getByRole('button',{name:/Отвязать/}).count(),0);
-   await page.evaluate(()=>{const f=notificationCaseFixture;f.companyDenied=true;f.companyVersion+='!';});
+   await page.evaluate(()=>{const f=notificationCaseFixture;f.companyDenied=true;f.companyVersion+='!';document.dispatchEvent(new CustomEvent('tenant-auth-pending'));document.dispatchEvent(new CustomEvent('tenant-profile',{detail:f.profile}));});
    await company.getByText('Нет доступа к связанному диалогу.',{exact:false}).waitFor();
    assert.equal(await company.locator('[data-company-value]').isVisible(),false);
    assert.equal(await activeCompany.count(),0);
-   await page.evaluate(()=>{const f=notificationCaseFixture;f.companyDenied=false;f.noCompany=true;f.companyVersion+='!';});
+   await page.evaluate(()=>{const f=notificationCaseFixture;f.companyDenied=false;f.noCompany=true;f.companyVersion+='!';document.dispatchEvent(new CustomEvent('tenant-auth-pending'));document.dispatchEvent(new CustomEvent('tenant-profile',{detail:f.profile}));});
    await company.locator('[data-company-value]').getByText('Компании ещё не привязаны.',{exact:true}).waitFor();
    await page.locator('#operatorCompanyTab-crm').click();
    await page.locator('#operatorCompanyView-crm').getByText('Не удалось загрузить связанные записи.').waitFor();
