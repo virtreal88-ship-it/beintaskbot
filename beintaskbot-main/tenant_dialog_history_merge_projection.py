@@ -253,10 +253,11 @@ def available_job(cur, tenant, policy, job):
     return bool(pair and pair['id'] == str(job.get('id')))
 
 
-def page(cur, tenant, channel, pair, *, before=None, call_filter='', timeline_boundary=None):
-    """Take at most 51 indexed keys per route, then interleave their timelines."""
+def page(cur, tenant, channel, pair, *, before=None, call_filter='', timeline_boundary=None,limit=51):
+    """Take a bounded indexed page per route, then interleave their timelines."""
     if not enabled() or not allows(tenant,channel) or str(pair.get('channel_id')) != str(channel):
         return []
+    limit=min(max(int(limit),1),81)
     leads=(pair['primary_lead'],pair['alternate_lead'])
     history_channel='connect:'+channel
     restricted=pair.get('transcript_only_leads') or []
@@ -277,16 +278,16 @@ def page(cur, tenant, channel, pair, *, before=None, call_filter='', timeline_bo
               WHERE tenant_id=%s::uuid AND kommo_lead_id=%s AND channel=%s"""
     cursor_clause=" AND (COALESCE(happened_at,created_at),external_id)<(%s,%s)" if cursor else ''
     branches=[branch+cursor_clause+(" AND m.direction IN ('incoming','outgoing')" if lead in restricted else '')
-              +call_filter+' ORDER BY merge_at DESC,external_id DESC LIMIT 51' for lead in leads]
+              +call_filter+' ORDER BY merge_at DESC,external_id DESC LIMIT '+str(limit) for lead in leads]
     args=tuple(x for lead in leads for x in (
         (tenant,lead,history_channel,cursor['at'],cursor['external_id']) if cursor else (tenant,lead,history_channel)))
     cur.execute("""WITH chosen AS (
           SELECT * FROM (("""+branches[0]+""") UNION ALL ("""+branches[1]+""")) keys
-          ORDER BY merge_at DESC,external_id DESC LIMIT 51
+          ORDER BY merge_at DESC,external_id DESC LIMIT %s
         ) SELECT m.id,m.external_id,m.direction,m.channel,m.author_name,m.body,m.message_type,m.media_url,
            m.happened_at,m.created_at,m.raw,m.kommo_lead_id AS source_lead_id
           FROM chosen JOIN saas_crm_messages m ON m.id=chosen.id AND m.tenant_id=%s::uuid
-          ORDER BY chosen.merge_at DESC,chosen.external_id DESC""",(*args,tenant))
+          ORDER BY chosen.merge_at DESC,chosen.external_id DESC""",(*args,limit,tenant))
     messages=cur.fetchall()
     origins=dict(zip(leads,(pair['primary_id'],pair['alternate_id'])))
     for message in messages:
