@@ -20,7 +20,6 @@ const ticket={id:ticketId,contact_name:'Synthetic client',channel_id:'channel-1'
    if(url.pathname==='/api/platform/me')return route.fulfill({status:200,json:{member:{tenant_id:'company-a',telegram_id:11,role:'owner'}}});
    if(url.pathname==='/api/platform/ai/support-tickets')result={tickets:[ticket],members:[{telegram_id:11,display_name:'Owner'}],next_offset:null};
    else if(url.pathname==='/api/platform/ai/support-tickets/'+ticketId)result={ticket,messages:[{id:messageId,message_type:'image',direction:'incoming',happened_at:'2026-10-16T00:00:00Z'}],expert_results:[],next_before:null};
-   else if(url.pathname==='/api/platform/ai/support-tickets/'+ticketId+'/developer')result={destinations:[],deliveries:[]};
    else if(url.pathname==='/api/platform/ai/dialog-consultations/replies')result={consultations,replies};
    else if(url.pathname==='/api/platform/ai/internal-consultations')result={consultations:internal,replies:[]};
    else if(url.pathname==='/api/platform/ai/internal-consultations/legacy-internal/reply'&&method==='POST'){internal[0].response=body.response;result={id:'legacy-internal'};}else return route.fulfill({status:400,json:{success:false,error:'Unexpected synthetic request: '+url.pathname}});
@@ -32,9 +31,9 @@ const ticket={id:ticketId,contact_name:'Synthetic client',channel_id:'channel-1'
   await page.addScriptTag({path:path.join(base,'docs/tenant-support-consultations.js')});
   await page.addScriptTag({path:path.join(base,'docs/tenant-support-inbox.js')});
   await page.locator('[data-support-id]').click();
-  await page.locator('#supportTab-developer').click();
-  assert.equal(await page.locator('#supportDeveloperText').inputValue(),'');
-  assert.equal(await page.locator('[data-consult-id]').count(),0,'the current case opens an empty manual composer, separate from legacy replies');
+  assert.equal(await page.locator('#supportTab-developer').count(),0,'the developer tab is removed from group cases');
+  assert.equal(await page.locator('[id^=supportDeveloper]').count(),0);
+  assert.equal(calls.some(call=>call.path==='/api/platform/ai/support-tickets/'+ticketId+'/developer'),false,'group case never requests the removed developer workspace');
   await page.locator('#supportClose').click();await page.locator('#supportDetail').waitFor({state:'hidden'});
   await page.evaluate(ticket=>{
    const host=document.createElement('div');host.id='legacyFixture';document.body.append(host);

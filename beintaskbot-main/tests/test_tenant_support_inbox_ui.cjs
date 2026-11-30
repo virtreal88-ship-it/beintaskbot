@@ -43,7 +43,7 @@ function setup(fetch,url='https://crm.test/app',rights=true,realOperator=false){
  assert.match(doc.querySelector('#supportHistory').textContent,/Не работает интернет/);
  assert.equal(doc.querySelector('#supportDeveloperAssignee'),null);assert.equal(doc.querySelector('[data-legacy-developer]'),null);assert(doc.querySelector('#supportEditAssignee'));delete ticket.assigned_developer_channel_id;delete ticket.assigned_developer_conversation_id;delete ticket.assigned_developer_name;
  const writes=calls.filter(x=>x.init.method&&x.init.method!=='GET');assert.equal(writes.length,1,'only the explicit SLA settings submission writes');assert.equal(writes[0].url,'/api/platform/ai/support-sla-policy');
- assert.equal(doc.querySelectorAll('#supportTab-developer').length,1,'one developer tab');
+ assert.equal(doc.querySelectorAll('#supportTab-developer').length,0,'the developer tab is removed');
  assert.equal(doc.querySelector('#consultRecipient'),null,'recipient selection opens only when requested');
  assert.equal(doc.querySelector('#publicCaseShare'),null,'no duplicate primary public-link form');
  assert.equal(doc.querySelector('[data-consult-answer]'),null,'manual developer answer is not an unexplained initial field');

@@ -49,8 +49,8 @@ def test_history_case_is_independent_from_group_assignee_and_exact_source(episod
     regular=dialogs.history(PROFILE,'connect',51,CA,group)
     assert regular['dialog']['assignee_name'] and regular['dialog']['assignee_name']!='Employee'
     assert 'support_case' not in regular['dialog']
-    assert summary(CA,51)['support_case']=={'status':'in_progress','responsible_name':'Employee'}
-    assert summary(second,52)['support_case']=={'status':'waiting','responsible_name':None}
+    assert summary(CA,51)['support_case']=={'status':'in_progress','title':'','description':''}
+    assert summary(second,52)['support_case']=={'status':'waiting','title':'','description':''}
     with pytest.raises(TenantLinearError):
         summary(second,51)
     for missing_channel, missing_conversation in (('',group),(CA,'')):
@@ -58,7 +58,7 @@ def test_history_case_is_independent_from_group_assignee_and_exact_source(episod
             dialogs.history(PROFILE,'connect',51,missing_channel,missing_conversation,support_case_only=True)
     db.execute("DELETE FROM saas_support_tickets WHERE tenant_id=%s::uuid AND id=%s::uuid",(A,active))
     db.commit()
-    assert summary(CA,51)['support_case']=={'status':'resolved','responsible_name':'Employee'}
+    assert summary(CA,51)['support_case']=={'status':'resolved','title':'','description':''}
     kommo=_deal(db)
     assert dialogs.history(PROFILE,kommo['provider'],kommo['lead_id'],
         kommo['channel_id'],kommo['conversation_id'],support_case_only=True)['dialog']['support_case'] is None

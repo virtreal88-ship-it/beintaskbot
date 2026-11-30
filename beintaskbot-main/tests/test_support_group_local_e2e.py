@@ -172,7 +172,6 @@ def test_chromium_real_local_backend_signed_reply_and_unsent_draft(db, monkeypat
             ('support-tickets', 'tickets', ('GET',)),
             ('support-tickets/{ticket_id}', 'ticket', ('GET',)),
             ('support-tickets/{ticket_id}/messages', 'ticket_messages', ('GET', 'POST')),
-            ('support-tickets/{ticket_id}/developer', 'ticket_developer', ('GET', 'POST')),
         ]:
             for method in methods:
                 app.router.add_route(method, '/api/platform/ai/'+suffix, handler(member, origin, logging.getLogger(__name__), resource))
@@ -189,30 +188,9 @@ def test_chromium_real_local_backend_signed_reply_and_unsent_draft(db, monkeypat
         env = {**os.environ, 'GROUP_E2E_ORIGIN': origin, 'GROUP_E2E_CASE': case, 'GROUP_E2E_OLD_CONSULT': old_consult, 'GROUP_E2E_IMAGE': image, 'GROUP_E2E_IMAGE2': image2}
         completed = subprocess.run(['node', str(ROOT/'tests/support_group_local_e2e.cjs')], cwd=ROOT, env=env, capture_output=True, text=True, timeout=60)
         assert completed.returncode == 0, completed.stdout+'\n'+completed.stderr
-        assert len(sends) == 2 and all(item['target'] == GROUP for item in sends)
-        assert len({item['request_id'] for item in sends}) == 2
-        with factory() as conn:
-            with conn.cursor() as cur:
-                cur.execute('SELECT state,provider_message_id FROM saas_consultation_group_deliveries WHERE tenant_id=%s::uuid ORDER BY created_at', (A,))
-                assert [(row['state'], row['provider_message_id']) for row in cur.fetchall()] == [('sent', 'PROVIDER_1'), ('sent', 'PROVIDER_2')]
-                cur.execute('SELECT selected_media_ids FROM saas_public_case_shares WHERE tenant_id=%s::uuid ORDER BY created_at,id', (A,))
-                assert [row['selected_media_ids'] for row in cur.fetchall()] == [[image]]
-        first = consultations.inbox(PROFILE, case_id=case)['replies'][-1]
-        assert first['draft'] == 'We are checking.' and first['body'].endswith('We are investigating')
-        assert draft_generation.call_count == 1
-        assert len(consultations.inbox(PROFILE, case_id=case)['replies']) == 2
-        # The first reply was explicitly drafted; the second fresh Manual
-        # reply remains in its private queue and has sent nothing to a client.
-        replies=consultations.inbox(PROFILE,case_id=case)['replies']
-        assert {item['id'] for item in worker.pending()}=={replies[0]['id']}
-        assert replies[0]['draft_state']=='pending' and replies[-1]['draft_state']=='completed'
+        assert sends == [], 'opening the case UI cannot dispatch a developer consultation'
+        assert draft_generation.call_count == 0, 'removing the developer tab also removes its AI draft action'
         assert not provider_http.called and not media_download.called and not unexpected
-        for item in sends[:1]:
-            token = re.search(r'/public/case/([A-Za-z0-9_-]+)', item['body']).group(1)
-            snapshot = public.read(token)
-            assert len(snapshot['selected_media_ids']) == 1
-            assert set(snapshot['selected_media_ids']) <= {message['id'] for message in snapshot['public_messages']}
-            assert image2 not in {message['id'] for message in snapshot['public_messages']}
     finally:
         asyncio.run_coroutine_threadsafe(state['runner'].cleanup(), loop).result(10)
         loop.call_soon_threadsafe(loop.stop); thread.join(timeout=10); loop.close()

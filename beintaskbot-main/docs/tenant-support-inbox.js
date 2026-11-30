@@ -288,6 +288,7 @@
       }
       host.replaceChildren(template.content);
     }else host.innerHTML=markup;
+    for(const article of state.consultationReplyArticles?.values()||[])host.append(article);
     state.renderedMessages=versions;
     window.tenantOperator?.bindHistoryMessages?.(host,items,()=>activeTicket(state)&&state.activeTab==='history');
   }
@@ -1152,13 +1153,40 @@
       if(detailRequest===request)detailRequest=null;
     }
   }
-  async function openNotification({ticketId}={}){
-    if(!member||!allowed()||typeof ticketId!=='string'||!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(ticketId))return false;
+  async function showSavedConsultationReply(state,replyId){
+    const query=new URLSearchParams({case_id:state.ticket.id});
+    const consultationApi=(path,method,data)=>apiAt(endpoint.replace(/support-tickets$/,'dialog-consultations'),path,method,data);
+    const data=await consultationApi('/replies?'+query);
+    const reply=(data.replies||[]).find(item=>item.id===replyId);
+    if(!reply||!activeTicket(state)||state.activeTab!=='history')return false;
+    const article=document.createElement('article');article.className='support-message';article.tabIndex=-1;
+    article.dataset.consultationReply=replyId;
+    const author=document.createElement('strong'),message=document.createElement('p');
+    const presentation=window.tenantConsultationPresentation;
+    author.textContent=reply.author||tabText('history');message.textContent=presentation?.body(reply)??reply.body??'';
+    article.append(author,message);
+    const original=presentation?.original?.(reply);if(original)article.append(original);
+    const control=state.ticket.support_update_allowed&&window.tenantCaseConsultations?.replyHandledControl?.(reply,consultationApi,{
+      current:()=>activeTicket(state)&&state.activeTab==='history',failed:error=>notice(error.message||t('error'))
+    });
+    if(control)article.append(control);
+    state.consultationReplyArticles||=new Map();state.consultationReplyArticles.set(replyId,article);
+    $('supportHistory').append(article);article.focus();article.scrollIntoView?.({block:'center'});return true;
+  }
+  async function openNotification({ticketId,replyId}={}){
+    if(!member||!allowed()||typeof ticketId!=='string'||!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(ticketId)||typeof replyId!=='string'||!replyId||replyId.length>200)return false;
     ticketId=ticketId.toLowerCase();const version=epoch,owner=identity(member);install();if(!$('supportDetailContent'))return false;
-    directTicketKey=epoch+':'+ticketId+':';writeTicketRoute(ticketId,'',new URLSearchParams(location.search).get('support_ticket_id')===ticketId);
+    directTicketKey=epoch+':'+ticketId+':reply:'+replyId;writeTicketRoute(ticketId,'',new URLSearchParams(location.search).get('support_ticket_id')===ticketId);
     window.tenantAppNavigate?.('support',false);
-    if(version!==epoch||owner!==identity(member)||!allowed())return false;
-    return open(ticketId);
+    if(version!==epoch||owner!==identity(member)||!allowed()||!await open(ticketId))return false;
+    selectCaseTab('history',{persist:false});
+    const replyUrl=new URL(location.href);replyUrl.searchParams.set('consultation_reply_id',replyId);history.replaceState(history.state,'',replyUrl.pathname+replyUrl.search+replyUrl.hash);
+    const revision=detailRevision;
+    const current=()=>version===epoch&&owner===identity(member)&&revision===detailRevision&&modalOpen&&selected===ticketId&&detailData?.activeTab==='history'&&allowed();
+    try{
+      const shown=await showSavedConsultationReply(detailData,replyId);if(!current())return false;if(shown)return true;
+      if(!$('supportDetailNotice')?.textContent)notice(({ru:'Ответ недоступен в этом обращении.',az:'Cavab bu müraciətdə əlçatan deyil.',en:'The reply is unavailable in this case.'}[i18n.language]||'The reply is unavailable in this case.'));
+    }catch(error){if(current())notice(error.message||t('error'));}return false;
   }
   async function openCaseNotification({ticketId,notificationId}={}){
     if(!member||!allowed()||typeof ticketId!=='string'||!notificationUuid(ticketId)||typeof notificationId!=='string'||!notificationUuid(notificationId))return false;

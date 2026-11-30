@@ -83,7 +83,7 @@ function installAliasFixture(mode){
      assert.deepEqual(await messages.evaluateAll(nodes=>nodes.map(node=>node.dataset.messageId)),
        Array.from({length:70},(_,index)=>'case-'+index),'all accepted messages stay in order without duplicates');
      assert.equal(await page.locator('#supportEarlier').isVisible(),false);
-     await page.locator('#supportTab-developer').click();
+     assert.equal(await page.locator('#supportTab-developer').count(),0,'the removed developer tab is not available from case history');
      await page.locator('#supportTab-history').click();
      assert.equal(await messages.count(),70);
    }
