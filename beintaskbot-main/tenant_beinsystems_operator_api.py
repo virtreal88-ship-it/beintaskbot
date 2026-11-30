@@ -285,6 +285,11 @@ def dialog_company_handler(member: Callable, origin: str, logger, *, message_upd
                 query = dict(request.query)
                 _context(query, profile)
                 fields = set(query) - {"expected_tenant_id", "expected_user_id"}
+                if fields == exact | {"company_set", "case_id"} and query["company_set"] == "1":
+                    from tenant_dialog_company_set import case_endpoint
+                    result = await asyncio.to_thread(case_endpoint, profile, case_id=query['case_id'],
+                        **{key: query[key] for key in exact})
+                    return _json_response(result)
                 if fields == exact | {"company_set"} and query["company_set"] == "1":
                     route = {key: query[key] for key in exact}
                     # The timed-out transaction is closed. Retry this read with fresh
@@ -309,6 +314,19 @@ def dialog_company_handler(member: Callable, origin: str, logger, *, message_upd
             data = await _body(request, profile, origin)
             mode = _company_set_mode(data)
             action = data.get("action")
+            if 'case_id' in data:
+                case_id = data.pop('case_id')
+                if not mode or set(data) != exact | {'action', 'expected_company_id'}:
+                    raise operator.OperatorError('Поля компании обращения некорректны.', 400)
+                from tenant_dialog_company_public_link import lookup_section, lookup_profile
+                query = {key: data[key] for key in exact | {'expected_company_id'}}
+                if action == 'company_profile':
+                    result = await asyncio.to_thread(lookup_profile, profile, case_id=case_id, **mode, **query)
+                    return _json_response({'company_profile': result})
+                if action in {'company_tasks', 'company_modules', 'company_history'}:
+                    result = await asyncio.to_thread(lookup_section, profile, section=action, case_id=case_id, **mode, **query)
+                    return _json_response({'company_section': result})
+                raise operator.OperatorError('Действие недоступно.', 403)
             company_fields = {
                 "select_company": {"company_id"},
                 "remove_company": {"company_id", "revision"},

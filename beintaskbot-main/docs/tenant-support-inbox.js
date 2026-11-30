@@ -381,7 +381,7 @@
     const route=caseRoute(state.ticket),current=()=>activeTicket(state)&&host.isConnected;
     const crmApi=(path,method,data)=>apiAt(endpoint.replace(/support-tickets$/,''),path,method,data);
     let crmMount=null;
-    state.companyPanel=window.tenantDialogueCompany.mount({host,route,member,embedded:true,visible,bindingEnabled,crmEnabled,
+    state.companyPanel=window.tenantDialogueCompany.mount({host,route,member,caseId:state.ticket.id,embedded:true,visible,bindingEnabled,crmEnabled,
       onClear:()=>{state.companyPanel=null;},
       multiCompany:accessCapabilities.dialog_company_set===true,isCurrent:current,
       onCrmOpen:crmHost=>{

@@ -40,7 +40,7 @@
   const current=s=>(s.embedded?s===embeddedState:s===state&&s.section.isConnected)&&s.isCurrent();
   const companyName=binding=>binding?.company_id&&typeof binding.company_name==='string'?binding.company_name:'';
   const panelOpen=s=>s.embedded||s.section.closest('dialog')?.open===true;
-  const companyContext=(s,company)=>({expected_company_id:company,...(s.multi?{company_set:true}:{})});
+  const companyContext=(s,company)=>({expected_company_id:company,...(s.multi?{company_set:true}:{}),...(s.caseRead?{case_id:s.caseId}:{})});
   function paintHeaderLabel(el,name){
     if(!el?.isConnected)return;
     el.textContent=name;el.hidden=!name;
@@ -93,6 +93,7 @@
   }
   function syncPublicLink(s,force=false){
     if(!s.bindingEnabled)return;
+    if(s.caseRead){clearPublicLink(s);return;}
     const company=s.binding?.company_id;
     if(force||s.linkCompany!==company||!company||!linkCurrent(s,company))clearPublicLink(s);
     if(!company||!linkCurrent(s,company))return;
@@ -1058,8 +1059,16 @@
     const live=()=>s.read===read&&current(s)&&panelOpen(s);
     if(!s.companySet)s.status.textContent=t('loading');
     try{
-      const {company_set:data}=await request(s.endpoint,s.member,{...s.route,company_set:1},false,read.signal);
+      let data, normalError;
+      try{({company_set:data}=await request(s.endpoint,s.member,{...s.route,company_set:1},false,read.signal));}
+      catch(error){normalError=error;if(!s.caseId||![403,404].includes(error.status))throw error;}
+      let caseRead=false;
+      if(s.caseId&&(!data||data.can_manage!==true)){
+        try{({company_set:data}=await request(s.endpoint,s.member,{...s.route,company_set:1,case_id:s.caseId},false,read.signal));caseRead=true;}
+        catch(error){if(!data)throw normalError||error;}
+      }
       if(!live())return;
+      s.caseRead=caseRead;
       if(!keepStatus)s.status.textContent='';
       paintCompanySet(s,data);
       return {route:s.route,name:companyName(s.binding)};
@@ -1117,7 +1126,8 @@
   }
 
   function chooseCompany(s,company,afterSave){
-    if(!company||s.companySet?.can_manage!==true||s.confirmActionSwitch?.()===false)return;
+    if(!company||(!s.caseRead&&s.companySet?.can_manage!==true)||s.confirmActionSwitch?.()===false)return;
+    if(s.caseRead){paintCompanySet(s,{...s.companySet,active_company_id:company});afterSave?.();return;}
     if(s.writing){s.queuedCompanyChoice={company,afterSave};return;}
     return changeCompanySet(s,{action:'select_company',company_id:company},{afterSave});
   }
@@ -1184,7 +1194,7 @@
           void chooseCompany(s,company.id,()=>chips.querySelector('[aria-pressed=true]')?.focus());
         });
         chip.toggleAttribute('data-active',active);name.setAttribute('aria-pressed',String(active));
-        name.className='operator-company-set-name';name.disabled=s.companySet?.can_manage!==true;
+        name.className='operator-company-set-name';name.disabled=s.companySet?.can_manage!==true&&!s.caseRead;
         name.dataset.companyChoice=company.id;
         if(company.id===focusedCompany&&!name.disabled)focusAfterSync=name;
         chip.className='operator-company-set-chip';chip.append(name);
@@ -1248,7 +1258,7 @@
     closeSearch();s.labelPicker();
   }
 
-  function mount({host,nameHost,partnerHost,route,member,isCurrent,onChanged,deal=false,onClear,
+  function mount({host,nameHost,partnerHost,route,member,isCurrent,onChanged,deal=false,onClear,caseId=null,
       embedded=false,visible=true,crmEnabled=false,casesEnabled=false,bindingEnabled=true,multiCompany=false,onCrmOpen,onCrmClear,onCompanySetChanged}){
     const existing=embedded?embeddedState:state;
     const validRoute=deal?['native','kommo'].includes(route?.source)&&route.deal_id
@@ -1259,7 +1269,7 @@
     const exact=deal?{source:route.source,deal_id:String(route.deal_id)}:{provider:String(route.provider),lead_id:String(route.lead_id),
       channel_id:route.channel_id,conversation_id:route.conversation_id};
     const multi=multiCompany&&bindingEnabled&&!deal;
-    const key=JSON.stringify([String(member.tenant_id),String(member.telegram_id),exact,embedded,crmEnabled,casesEnabled,bindingEnabled,multi]);
+    const key=JSON.stringify([String(member.tenant_id),String(member.telegram_id),exact,embedded,crmEnabled,casesEnabled,bindingEnabled,multi,caseId]);
     const snapshot=bindingEnabled&&!multi?route.company_binding:undefined;
     const lifecycle=JSON.stringify([route.lifecycle?.state,route.lifecycle?.operator_id]);
     if(existing?.key===key){
@@ -1283,7 +1293,7 @@
     const initialCompanyName=String(route.dialog_company_name||'').trim();
     const s={section,value,status,member,isCurrent,onChanged,onClear,deal,embedded,crmEnabled,casesEnabled,bindingEnabled,multi,
       onCrmOpen,onCrmClear,onCompanySetChanged,endpoint:deal?dealEndpoint:endpoint,
-      route:exact,key,snapshot,lifecycle,initialCompanyName,read:null,panelEpoch:0};
+      route:exact,key,snapshot,lifecycle,caseId,caseRead:false,initialCompanyName,read:null,panelEpoch:0};
     if(embedded){
       embeddedState=s;
       s.handle={
