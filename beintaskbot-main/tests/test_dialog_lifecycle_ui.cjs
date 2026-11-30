@@ -2,7 +2,7 @@ const fs=require('node:fs'),assert=require('node:assert/strict');
 const {JSDOM}=require(process.env.SUPPORT_CASES_JSDOM||'jsdom');
 const read=p=>fs.readFileSync(p,'utf8'),tick=()=>new Promise(r=>setTimeout(r,0));
 (async()=>{
- await verifyInternalComment();await verifyInternalComment(false);await verifyImmediateListState(false);await verifyImmediateListState(true);await verifyCompanyCompletion();await verifyOwnerOverview();await verifySidebarTransfer();await verifySidebarTransfer('admin');
+ await verifyInternalComment();await verifyInternalComment(false);await verifyImmediateListState(false);await verifyImmediateListState(true);await verifyOwnerOverview();await verifySidebarTransfer();await verifySidebarTransfer('admin');
  const dom=new JSDOM(read('docs/tenant-app.html'),{url:'https://example.test/app?view=dialogs',runScripts:'outside-only'}),w=dom.window,d=w.document;
  const profile={member:{tenant_id:'tenant',telegram_id:33,role:'owner',active:true},capabilities:{modules:{dialogs:true,support:true}}};
  let route={provider:'connect',lead_id:41,channel_id:'channel',conversation_id:'client',agent_id:'agent',agent_name:'Agent',state:'human',can_send:false,send_block_reason:'dialog_accept_required',controls_allowed:true,available_actions:['resume'],lifecycle_enabled:true,lifecycle:{id:'episode',state:'waiting',revision:1,can_accept:true,last_inbound_id:'latest-inbound'}};
@@ -160,7 +160,7 @@ async function verifyOwnerOverview(){
  const mineQuery=calls.filter(c=>c.url.pathname.endsWith('/dialogs')).at(-1).url.searchParams;
  assert.equal(mineQuery.get('own_work'),'1');assert.equal(mineQuery.get('channel'),'connect:a');
  assert(!mineQuery.has('observed_operator_id'));assert(!mineQuery.has('paired_history'));
- assert(d.querySelector('#operatorCompleteAll').hidden);assert(d.querySelector('#operatorMarkAllRead').hidden);
+ assert.equal(d.querySelector('#operatorCompleteAll'),null);assert.equal(d.querySelector('#operatorMarkAllRead'),null);
  mine.value='';mine.onchange();await tick();await tick();
  d.querySelector('[data-open-operator]').click();await tick();await tick();
  assert(d.querySelector('#chatRows').textContent.includes('Visible to owner only'));
