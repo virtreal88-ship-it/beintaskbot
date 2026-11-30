@@ -11,10 +11,11 @@ const read=file=>fs.readFileSync(path.join(__dirname,'..',file),'utf8');
   await page.addInitScript(installFixture,{manager:false});
   await page.addInitScript(()=>{
    taskFlowFixture.profile.capabilities.modules.support=true;taskFlowFixture.profile.capabilities.modules.dialogs=true;
-   const original=fetch;window.testSupport={calls:[],writes:[],allowed:true,readOnly:false};
+   const original=fetch;window.testSupport={calls:[],writes:[],allowed:true,readOnly:false,
+     held:new Set(),pending:new Map(),aborted:[],finished:[],failures:new Map()};
    window.tenantOperator={hasRight:()=>testSupport.allowed,messageMarkup:items=>items.map(m=>'<p>'+m.body+'</p>').join('')};
    const tickets=[
-    {id:'00000001-0000-4000-8000-000000000001',contact_name:'Учебная компания',description:'Касса не печатает чек после замены принтера. Проверить подключение и настройки.',status:'waiting',priority:'urgent',dialog_company_name:'Fixture & <Company>',channel_id:'channel-a',channel_name:'Техническая поддержка',conversation_id:'conversation-a',lead_id:41,assigned_to:null,assignee_name:'',source:'ai_handoff',last_message_at:'2026-11-17T08:15:00Z',ai_state:'human',summary_state:'unavailable',suggestions:'',next_steps:'Проверить кабель и тестовую печать',risk_assessment:''},
+    {id:'00000001-0000-4000-8000-000000000001',contact_name:'Учебная компания',description:'Касса не печатает чек после замены принтера. Проверить подключение и настройки.',status:'waiting',priority:'urgent',dialog_companies:[{name:'Fixture & <Company>',active:true},{name:'Fixture-Company-With-A-Very-Long-Unbroken-Registration-Name',active:false}],channel_id:'channel-a',channel_name:'Техническая поддержка',conversation_id:'conversation-a',lead_id:41,assigned_to:null,assignee_name:'',source:'ai_handoff',last_message_at:'2026-11-17T08:15:00Z',ai_state:'human',summary_state:'unavailable',suggestions:'',next_steps:'Проверить кабель и тестовую печать',risk_assessment:''},
     {id:'00000002-0000-4000-8000-000000000002',contact_name:'Учебный магазин',description:'Уточнить порядок продолжения инвентаризации на следующий день.',status:'in_progress',priority:'high',channel_id:'channel-a',channel_name:'Техническая поддержка',conversation_id:'conversation-b',lead_id:42,assigned_to:11,assignee_name:'Сотрудник поддержки',source:'manual',last_message_at:'2026-11-17T07:42:00Z',ai_state:'active',agent_id:'synthetic-agent',summary_state:'unavailable'},
     {id:'00000003-0000-4000-8000-000000000003',contact_name:'Учебный клиент',description:'Вопрос по настройке доступа нового кассира.',status:'new',priority:'normal',channel_id:'channel-a',channel_name:'Техническая поддержка',conversation_id:'conversation-c',lead_id:43,last_message_at:'2026-11-17T07:30:00Z',ai_state:'human',summary_state:'unavailable'}
    ];
@@ -25,9 +26,19 @@ const read=file=>fs.readFileSync(path.join(__dirname,'..',file),'utf8');
     testSupport.calls.push({path:u.pathname,query:u.search,method});
     if(method!=='GET')testSupport.writes.push({path:u.pathname,method,body:JSON.parse(options.body||'{}')});
     if(u.pathname==='/api/platform/ai/support-tickets')return ok({tickets:u.searchParams.get('search')==='absent'?[]:tickets,members:[{telegram_id:11,display_name:'Сотрудник поддержки'}],channels:[{id:'channel-a',name:'Техническая поддержка'}],next_offset:null,unresolved_count:3,attention_count:1,sla_policy:testSupport.readOnly?null:{urgent:1,high:4,normal:24,low:72}});
+    if(u.pathname.endsWith('/developer'))return ok({available:false});
     if(u.pathname.startsWith('/api/platform/ai/support-tickets/')){
      const ticket=tickets.find(t=>t.id===u.pathname.split('/').at(-1));
      if(!ticket)throw Error('Unexpected ticket route');
+     if(method==='GET'){
+      const failure=testSupport.failures.get(ticket.id);
+      if(failure)return new Response(JSON.stringify({success:false,error:failure.message}),{status:failure.status});
+      if(testSupport.held.has(ticket.id)){
+       options.signal?.addEventListener('abort',()=>testSupport.aborted.push(ticket.id),{once:true});
+       await new Promise(resolve=>testSupport.pending.set(ticket.id,resolve));
+       testSupport.finished.push(ticket.id);
+      }
+     }
      if(method==='PATCH'){
       const fields=JSON.parse(options.body);
       Object.assign(ticket,fields.action==='take'?{status:'in_progress',assigned_to:fields.expected_user_id}:fields);
@@ -66,8 +77,25 @@ const read=file=>fs.readFileSync(path.join(__dirname,'..',file),'utf8');
   assert.equal(rowStyles[1].shadow,'none','high priority remains visually distinct from urgent');
   assert.equal(rowStyles[1].background,rowStyles[2].background);
   assert(await listStatus.isVisible());
-  assert.equal(await urgent.locator('.support-company').innerText(),'Компания: Fixture & <Company>');
-  assert.equal(await list.locator('.support-company').count(),1);
+  const companyCell=urgent.locator('.support-company-cell'),chips=companyCell.locator('.support-company-chip');
+  assert.equal(await chips.count(),2);
+  assert.equal(await chips.first().locator('[data-user-content]').innerText(),'Fixture & <Company>');
+  assert.equal(await chips.first().getAttribute('data-active'),'');
+  assert.equal(await chips.last().getAttribute('data-active'),null);
+  assert.notEqual(await chips.first().evaluate(n=>getComputedStyle(n).backgroundColor),
+                  await chips.last().evaluate(n=>getComputedStyle(n).backgroundColor));
+  assert(await companyCell.evaluate(n=>n.scrollWidth<=n.clientWidth+1),'long company names wrap');
+  const companyBounds=await companyCell.boundingBox(),caseBounds=await urgent.locator('.support-case-cell').boundingBox();
+  const heading=page.locator('.support-table-head [data-i18n=supportCompanies]');
+  if(width>600){
+    assert.equal(await heading.innerText(),'Компании');
+    assert(companyBounds.x>=caseBounds.x+caseBounds.width,'companies occupy a separate desktop column');
+    assert(Math.abs(companyBounds.x-(await heading.boundingBox()).x)<2);
+  }else{
+    assert.equal(await companyCell.locator('.support-cell-label').innerText(),'Компании');
+    assert(companyBounds.y>=caseBounds.y+caseBounds.height,'mobile companies have a separate block');
+    assert.equal(await list.locator('.support-company-cell').nth(1).isVisible(),false);
+  }
   assert(await page.locator('#supportSearch').evaluate(n=>!!n.form&&!Array.from(n.form.elements).some(e=>e.type==='password')));
   const screenshot=label=>page.screenshot({path:path.join(artifacts,`${width}-${label}.png`)});
   await screenshot('queue');
@@ -82,12 +110,13 @@ const read=file=>fs.readFileSync(path.join(__dirname,'..',file),'utf8');
   await page.locator('#supportSearch').focus();await page.locator('#supportSearch').fill('absent');await page.locator('#supportSearch').press('Enter');await page.locator('.support-empty').waitFor();assert.equal(new URL(page.url()).searchParams.get('view'),'support');
   await page.locator('#supportSearch').focus();await page.locator('#supportSearch').fill('');await page.locator('[data-support-id]').first().waitFor();
   await page.locator('[data-support-id]').first().click();await page.locator('#supportTicketTitle').waitFor();
-  assert.equal(await page.locator('#supportHistory [data-message-id]').count(),20);
+  assert.equal(await page.locator('#supportHistory [data-message-id]').count(),15);
   await page.waitForFunction(()=>{
     const scroll=document.querySelector('#supportHistoryScroll'),bounds=scroll.getBoundingClientRect();
     const description=document.querySelector('#supportDescription'),field=description.getBoundingClientRect();
     const latest=scroll.querySelector('[data-message-id="message-2"]').getBoundingClientRect();
-    return scroll.scrollTop>0&&field.top>=bounds.top&&field.bottom<=bounds.bottom&&latest.bottom>bounds.top;
+    return scroll.scrollTop===0&&scroll.scrollHeight>scroll.clientHeight&&
+      field.top>=bounds.top&&field.bottom<=bounds.bottom&&latest.bottom>bounds.top;
   });
   await screenshot('history');assert.equal(await page.locator('#supportTakeover').count(),0);
   if(await page.locator('#supportTab-details').isVisible())await page.locator('#supportTab-details').click();
@@ -130,6 +159,50 @@ const read=file=>fs.readFileSync(path.join(__dirname,'..',file),'utf8');
   if(await page.locator('#supportTab-details').isVisible())await page.locator('#supportTab-details').click();
   assert.equal(await status.innerText(),'Решено');assert(await page.locator('#supportSave').isDisabled());
   assert.equal(await take.isVisible(),false);assert.equal(await resolve.isVisible(),false);
+  if(width===1440){
+    await page.locator('#supportClose').click();
+    const rows=page.locator('[data-support-id]');
+    const ids=await rows.evaluateAll(nodes=>nodes.map(node=>node.dataset.supportId));
+    await page.evaluate(ids=>{testSupport.held=new Set(ids)},ids);
+    await rows.nth(0).click();
+    await page.waitForFunction(id=>testSupport.pending.has(id),ids[0]);
+    for(let index=1;index<ids.length;index++){
+      await page.evaluate(index=>document.querySelectorAll('[data-support-id]')[index].click(),index);
+      await page.waitForFunction(id=>testSupport.pending.has(id),ids[index]);
+    }
+    assert.match(await page.locator('.support-card-header h2').textContent(),/#00000003/);
+    assert.equal(await page.locator('.support-opening .support-status').innerText(),'Ждёт сотрудника');
+    assert.equal(await page.locator('#supportDescription,#supportTake,#supportResolve,#supportSave').count(),0);
+    await page.evaluate(ids=>{testSupport.held.clear();testSupport.pending.get(ids[2])()},ids);
+    await page.locator('#supportTicketTitle').waitFor();
+    const description=await page.locator('#supportDescription').inputValue();
+    assert.match(description,/нового кассира/);
+    await page.evaluate(ids=>{for(const id of ids.slice(0,2))testSupport.pending.get(id)()},ids);
+    await page.waitForFunction(()=>testSupport.finished.length===3);
+    assert.deepEqual(await page.evaluate(()=>testSupport.aborted),ids.slice(0,2));
+    assert.equal(await page.locator('#supportDescription').inputValue(),description);
+    assert(await page.locator('#supportSave').isDisabled());
+    await page.locator('#supportClose').click();
+    await page.waitForFunction(()=>!new URL(location.href).searchParams.has('support_ticket_id'));
+
+    await page.evaluate(id=>testSupport.failures.set(id,{status:403,message:'Нет доступа к обращению.'}),ids[0]);
+    await rows.first().click();
+    await page.locator('#supportDetailNotice').filter({hasText:'Нет доступа к обращению.'}).waitFor();
+    assert.equal(await page.locator('#supportDescription,#supportTake,#supportResolve,#supportSave,.support-opening .support-status').count(),0);
+    await page.evaluate(id=>testSupport.failures.delete(id),ids[0]);
+    await page.locator('#supportRetry').click();
+    await page.locator('#supportTicketTitle').waitFor();
+    assert(await page.locator('#supportSave').isDisabled());
+
+    // The close button starts a history traversal. Selecting again while it
+    // is pending must keep the new case and its URL.
+    await page.evaluate(()=>{
+      document.querySelector('#supportClose').click();
+      document.querySelectorAll('[data-support-id]')[1].click();
+    });
+    await page.waitForFunction(id=>new URL(location.href).searchParams.get('support_ticket_id')===id&&
+      document.querySelector('#supportTicketTitle')?.title===id&&!document.querySelector('#supportDetail').hidden,ids[1]);
+  }
   // Permission loss removes list, modal, and previously shown counts.
   await page.evaluate(()=>{testSupport.allowed=false;document.dispatchEvent(new CustomEvent('tenant-profile',{detail:{...taskFlowFixture.profile,capabilities:{modules:{support:false}},member:{...taskFlowFixture.profile.member,active:false}}}));});
   assert.equal(await page.locator('.support-row').count(),0);assert.equal(await page.locator('#supportDetail').isVisible(),false);assert.equal(await page.locator('#supportCount').textContent(),'');

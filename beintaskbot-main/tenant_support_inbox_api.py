@@ -45,7 +45,7 @@ def handler(member_from_request, origin, logger, resource, *, message_updates=No
                 elif resource=='ticket_messages':
                     result=await record_read_io.run(available_case_messages,profile,request.match_info['ticket_id'],request.query.get('before'))
                 elif resource in {'ticket_developer','ticket_developer_link'}:
-                    from tenant_support_case_developer import read, link, select_recipient, watch, read_directory
+                    from tenant_support_case_developer import read, link, select_recipient, watch, read_directory, read_workspace
                     query=request.query
                     _expected(query,profile)
                     key=request.match_info['ticket_id']
@@ -70,6 +70,8 @@ def handler(member_from_request, origin, logger, resource, *, message_updates=No
                         result=await record_read_io.run(select_recipient,profile,key,query['recipient_key'])
                     elif query.get('directory')=='1':
                         result=await record_read_io.run(read_directory,profile,key)
+                    elif query.get('workspace')=='1':
+                        result=await record_read_io.run(read_workspace,profile,key)
                     else:
                         result=await record_read_io.run(read,profile,key,query.get('before'),chat_id=query.get('chat_id'))
                 elif resource=='ticket_recommendations':
@@ -78,6 +80,10 @@ def handler(member_from_request, origin, logger, resource, *, message_updates=No
                 elif resource=='sla_policy':
                     from tenant_support_copilot import read_sla_policy
                     result=await record_read_io.run(read_sla_policy,profile)
+                elif resource=='ticket' and request.query.get('linked_dialogues')=='1':
+                    from tenant_support_reply import linked_dialogues
+                    _expected(request.query,profile)
+                    result=await record_read_io.run(linked_dialogues,profile,request.match_info['ticket_id'])
                 elif resource=='ticket' and request.query.get('reply_context')=='1':
                     from tenant_support_reply import context
                     _expected(request.query,profile)
@@ -86,6 +92,9 @@ def handler(member_from_request, origin, logger, resource, *, message_updates=No
                     options={}
                     if request.query.get('card_history')=='1':
                         options['card_history']=True
+                        if request.query.get('compact_card')=='1':
+                            _expected(request.query,profile)
+                            options['compact_card']=True
                     if 'notification_id' in request.query:
                         fields=('notification_id','expected_tenant_id','expected_user_id')
                         if any(len(request.query.getall(key,[]))!=1 for key in fields):

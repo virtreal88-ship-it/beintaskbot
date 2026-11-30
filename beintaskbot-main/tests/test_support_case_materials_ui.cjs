@@ -64,7 +64,12 @@ const video={id:'10000000-0000-4000-8000-000000000004',external_id:'connect:vide
  assert.equal(d.querySelector('#supportSummaryHistorical'),null,'a pending summary is not a historical result');
  assert.equal(d.querySelector('#supportSummary'),null,'a generating summary cannot be retried');
  failDetail=true;changed();await settle();
- assert.equal(d.querySelector('#supportDetail').hidden,true);
- assert.equal(d.querySelector('#supportNotice').textContent,'Case history unavailable','detail loading errors survive closing the loading modal');
+ assert.equal(d.querySelector('#supportDetail').hidden,false);
+ assert.equal(d.querySelector('#supportDetailNotice').textContent,'Case history unavailable','detail loading errors remain in the selected card');
+ assert.equal(d.querySelector('#supportDescription'),null,'the failed response cannot show stale case content');
+ const failed=calls.at(-1);
+ failDetail=false;d.querySelector('#supportRetry').click();await settle();
+ assert(calls.slice(calls.indexOf(failed)+1).some(call=>call.url===failed.url),'retry keeps the same case and read scope');
+ assert.equal(d.querySelector('#supportDescription').value,'Keep my draft');
  dom.window.close();console.log('PASS: pinned case history, pagination, removed material/AI controls and modal errors');
 })().catch(error=>{console.error(error);process.exitCode=1;});

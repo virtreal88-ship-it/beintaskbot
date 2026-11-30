@@ -289,32 +289,65 @@ def test_support_list_labels_only_dialogues_visible_on_the_ticket_source(fixture
         cur.execute("""INSERT INTO saas_dialog_source_members(tenant_id,source_id,employee_id,updated_by)
           VALUES(%s,%s,%s,%s)""", (f['tenant'], primary['channel_id'], VIEWER, OWNER))
 
+        unlinked_route = connect_chat(cur, f['tenant'], '447700900111@s.whatsapp.net')
         stored = []
         for tenant, route in ((f['tenant'], primary), (f['tenant'], sibling),
-                              (f['tenant'], f['routes']['new']), (f['foreign'], f['routes']['foreign'])):
+                              (f['tenant'], unlinked_route), (f['foreign'], f['routes']['foreign'])):
             ticket = new_id()
             stored.append(ticket)
             cur.execute("""INSERT INTO saas_support_tickets(tenant_id,id,channel_id,conversation_id,source)
               VALUES(%s,%s,%s,%s,'manual')""", (tenant, ticket, route['channel_id'], route['conversation_id']))
 
     def labels(user=OWNER):
-        return {result['id']: result.get('dialog_company_name')
+        return {result['id']: (result.get('dialog_company_name'), result.get('dialog_companies', []))
                 for result in support.listing(actor(f, user))['tickets']}
 
     first, restricted, unlinked, _ = stored
-    assert labels() == {first: None, restricted: None, unlinked: None}
+    names = [{'name': 'Group', 'active': False}, {'name': 'Restricted company', 'active': False}]
+    assert labels() == {first: (None, names), restricted: (None, names), unlinked: (None, [])}
     f['routes']['sibling'] = sibling
     selected = ids(companies(f, 'sibling'))['Restricted company']
     companies(f, 'sibling', action='select_company', company_id=selected)
-    assert labels() == {first: 'Restricted company', restricted: 'Restricted company', unlinked: None}
-    assert labels(VIEWER) == {first: 'Group', restricted: None, unlinked: None}
+    names = [{'name': 'Restricted company', 'active': True}, {'name': 'Group', 'active': False}]
+    assert labels() == {first: ('Restricted company', names), restricted: ('Restricted company', names),
+                        unlinked: (None, [])}
+    assert labels(VIEWER) == {first: ('Group', [{'name': 'Group', 'active': True}]),
+                              restricted: (None, []), unlinked: (None, [])}
 
     with f['connect']() as conn, conn.cursor() as cur:
         cur.execute("""UPDATE saas_tenant_workflow_policies
           SET value=jsonb_set(value,ARRAY[%s,'access_scopes','dialogs','view'],'"none"')
           WHERE tenant_id=%s AND policy_key='members'""", (str(VIEWER), f['tenant']))
-    assert labels(VIEWER) == {first: None, restricted: None, unlinked: None}
+    assert labels(VIEWER) == {first: (None, []), restricted: (None, []), unlinked: (None, [])}
     assert not f['calls']
+
+
+def test_support_list_does_not_inherit_company_badges_from_hidden_phone_routes(fixture):
+    import tenant_support_inbox_store as support
+
+    f = fixture
+    first, second = (f['routes'][name] for name in ('first', 'second'))
+    with f['connect']() as conn, conn.cursor() as cur:
+        cur.execute("UPDATE saas_tenant_members SET permissions=permissions || '[\"support\"]'::jsonb "
+                    'WHERE tenant_id=%s AND telegram_id=%s', (f['tenant'], VIEWER))
+        grants = {'support': {'view': 'all', 'update': 'none'}, 'dialogs': {'view': 'self', 'update': 'none'}}
+        cur.execute('''UPDATE saas_tenant_workflow_policies
+          SET value=jsonb_set(value,ARRAY[%s,'access_scopes'],%s::jsonb)
+          WHERE tenant_id=%s AND policy_key='members' ''', (str(VIEWER), json.dumps(grants), f['tenant']))
+        cur.execute('''INSERT INTO saas_dialog_source_members(tenant_id,source_id,employee_id,updated_by)
+          VALUES(%s,%s,%s,%s)''', (f['tenant'], first['channel_id'], VIEWER, OWNER))
+        cur.execute('''INSERT INTO saas_support_tickets(tenant_id,id,channel_id,conversation_id,source)
+          VALUES(%s,%s,%s,%s,'manual')''', (f['tenant'], new_id(), first['channel_id'], first['conversation_id']))
+
+    chooser.chooser(actor(f), **second, term='Added on hidden source', choice=True, company_set=True)
+    calls_before_reads = list(f['calls'])
+    owner_ticket, = support.listing(actor(f))['tickets']
+    assert {company['name'] for company in owner_ticket['dialog_companies']} == {
+        'Akul', 'Zooplaza', 'Added on hidden source',
+    }
+    viewer_ticket, = support.listing(actor(f, VIEWER))['tickets']
+    assert viewer_ticket['dialog_companies'] == [{'name': 'Akul', 'active': True}]
+    assert f['calls'] == calls_before_reads
 
 
 def test_list_uses_the_panel_choice_and_batches_the_page(fixture):

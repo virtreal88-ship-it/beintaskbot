@@ -64,3 +64,53 @@ def context(session, ticket_id):
                 ORDER BY m.happened_at DESC NULLS LAST,m.id DESC LIMIT 50""",
                 (tenant, route['lead_id'], identifier(ticket_id), 'connect:'+route['channel_id']))
             return {'route': route, 'can_send': can_send, 'messages': [public(row) for row in reversed(cur.fetchall())]}
+
+
+def linked_dialogues(session, ticket_id):
+    """Return distinct authorized WhatsApp routes, without opening their history."""
+    import re
+    from tenant_connect_direct_identity import direct_identity, verified_phone_jid
+    from tenant_connect_identity import conflicted
+    from tenant_connect_transport import _schema as ensure_connect_schema
+    from tenant_operator_dialogs import projection, runtime_flag, search_overview_matches
+    from tenant_platform import _connect
+
+    with _connect() as conn:
+        ensure_connect_schema(conn)
+        with conn.cursor() as cur:
+            route = require_route(cur, session, ticket_id)
+            tenant, _, policy = access(cur, session, 'dialogs')
+            channel, jid, lead = route['channel_id'], route['conversation_id'], route['lead_id']
+            if not search_overview_matches(cur, tenant, policy, channel, jid, lead, jid):
+                raise TenantLinearError('Связанный диалог недоступен.', 404)
+            verified = ''
+            if direct_identity(jid) and not conflicted(cur, tenant, channel, jid):
+                verified = verified_phone_jid(cur, tenant, channel, jid)
+            digits = verified.split('@', 1)[0]
+            phone = '+' + digits if re.fullmatch(r'[1-9][0-9]{5,14}', digits) else ''
+            aliases = [verified, digits+'@c.us'] if phone else []
+            group = re.fullmatch(r'[1-9][0-9-]{4,48}@g[.]us', jid) is not None
+            sql, scopes = projection(cur, policy, allow_closed_archive=True, search_overview=True)
+            cur.execute(sql + """
+              SELECT v.provider, v.lead_id, v.channel_id, v.conversation_id, v.channel_name,
+                     v.customer_name, (v.channel_id=%s AND v.conversation_id=%s AND v.lead_id=%s) AS original
+              FROM visible v WHERE v.provider='connect' AND (
+                (v.channel_id=%s AND v.conversation_id=%s AND v.lead_id=%s)
+                OR (%s AND v.conversation_id=%s)
+                OR v.conversation_id=ANY(%s::text[])
+                OR EXISTS (SELECT 1 FROM saas_connect_direct_identities i
+                   WHERE i.tenant_id=%s::uuid AND i.connect_channel_id::text=v.channel_id
+                     AND i.canonical_conversation_id=v.conversation_id AND i.identity_key=ANY(%s::text[]))
+              ) ORDER BY original DESC, v.channel_name, v.channel_id, v.lead_id LIMIT 25
+            """, (tenant,tenant,*scopes,runtime_flag('AI_AGENTS_ENABLED'),
+                  channel,jid,lead,channel,jid,lead,group,jid,aliases,tenant,aliases))
+            dialogs = []
+            for row in cur.fetchall():
+                if not row['original'] and not group and (
+                    conflicted(cur, tenant, row['channel_id'], row['conversation_id'])
+                    or verified_phone_jid(cur, tenant, row['channel_id'], row['conversation_id']) != verified
+                ):
+                    continue
+                # IDs are serialized as strings to preserve exact browser comparisons.
+                dialogs.append({**row,'lead_id':str(row['lead_id'])})
+            return {'dialogs':dialogs,'verified_phone':phone}
