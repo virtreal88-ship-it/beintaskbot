@@ -1153,6 +1153,12 @@ def colleague_options(profile):
     from tenant_dialog_access import allowed_channels
     with _connect() as conn, conn.cursor() as cur:
         tenant,actor,policy=access(cur,profile,'dialogs')
+        if policy.profile.get('role')=='owner':
+            cur.execute("""SELECT telegram_id::text AS id,
+                COALESCE(NULLIF(BTRIM(display_name),''),telegram_id::text) AS name
+              FROM saas_tenant_members WHERE tenant_id=%s::uuid AND active AND telegram_id<>%s
+              ORDER BY LOWER(BTRIM(display_name)),telegram_id""",(tenant,actor))
+            return {'enabled':True,'operators':cur.fetchall()}
         if policy.profile.get('role')!='operator' or not is_operator_workspace(tenant) or not enabled(cur,tenant):
             return {'enabled':False,'operators':[]}
         own=allowed_channels(cur,tenant,policy)
@@ -1218,7 +1224,7 @@ def _colleague_listing(cur,tenant,policy,target,search,channel,lifecycle,offset)
 
 def listing(profile,search='',channel='',agent='',state='',offset=0,*,all_rows=False,completion_preview=False,lifecycle="active",include_read_cursors=False,combine_history=False,
             owner_overview=False,search_overview=False,allow_mixed_history_card=False,observed_operator_id=None,
-            include_message_revision=False,defer_busy_groups=False,own_work=False):
+            include_message_revision=False,defer_busy_groups=False,own_work=False,work_operator_id=None):
     if lifecycle not in {'active','all','completed'}: raise TenantLinearError('Некорректный режим диалогов.',400)
     if state not in {'','automatic','manual','needs_assignment','attention','no_agent'}: raise TenantLinearError('Некорректный статус.')
     offset=max(0,min(int(offset),1000000))
@@ -1233,6 +1239,14 @@ def listing(profile,search='',channel='',agent='',state='',offset=0,*,all_rows=F
             if own_work and (policy.profile.get('role')!='owner' or observed_operator_id is not None
                              or all_rows or completion_preview or include_read_cursors):
                 raise TenantLinearError('Недоступный режим фильтра.',403)
+            if work_operator_id is not None:
+                if (policy.profile.get('role')!='owner' or own_work or observed_operator_id is not None
+                        or all_rows or completion_preview or include_read_cursors):
+                    raise TenantLinearError('Недоступный режим фильтра.',403)
+                cur.execute("""SELECT 1 FROM saas_tenant_members
+                  WHERE tenant_id=%s::uuid AND telegram_id=%s AND active""",(tenant,work_operator_id))
+                if not cur.fetchone():
+                    raise TenantLinearError('Сотрудник не найден.',404)
             if observed_operator_id is not None:
                 if (all_rows or completion_preview or include_read_cursors or combine_history
                         or owner_overview or search_overview or agent or state):
@@ -1251,7 +1265,7 @@ def listing(profile,search='',channel='',agent='',state='',offset=0,*,all_rows=F
             interactive=not (all_rows or completion_preview or include_read_cursors)
             search_overview=bool(search_overview and str(search or '').strip() and interactive)
             owner_search_overview=bool(str(search or '').strip() and interactive and policy.profile.get('role')=='owner')
-            owner_overview=bool(((owner_overview and lifecycle=='all') or owner_search_overview)
+            owner_overview=bool(((owner_overview and lifecycle=='all') or owner_search_overview or work_operator_id is not None)
                                 and interactive and policy.profile.get('role')=='owner')
             # Employee All includes the same source-scoped archive as Completed.
             employee_all=lifecycle=='all' and policy.profile.get('role')!='owner'
@@ -1510,6 +1524,13 @@ def listing(profile,search='',channel='',agent='',state='',offset=0,*,all_rows=F
                         return group.get('role')=='leader'
                     return state.get('state')=='accepted' and str(state.get('operator_id'))==str(actor)
                 rows=[r for r in rows if handled_by_owner(r)]
+            if work_operator_id is not None:
+                def assigned_to_operator(route):
+                    group=group_work_snapshots.get(route['conversation_id']) if route['provider']=='connect' else None
+                    if group and group_work.active(group):
+                        return group['operator_id']==work_operator_id and group['leader_source']==str(route['channel_id'])
+                    return str((route.get('lifecycle') or {}).get('operator_id'))==str(work_operator_id)
+                rows=[r for r in rows if assigned_to_operator(r)]
             company_matches = set()
             if search:
                 query_text=str(search)[:200].casefold()

@@ -3,6 +3,7 @@ import asyncio
 import queue
 import threading
 import json
+import re
 from functools import partial
 from uuid import UUID
 from aiohttp import web
@@ -217,7 +218,7 @@ def handler(member_from_request,origin,logger,resource, *, group_work_updates=No
                     result=await timing.run(colleague_options,profile)
                 elif resource=='dialogs':
                     colleague=observed_operator(query,incompatible=('search_overview','owner_overview',
-                        'completion_preview','paired_history','mixed_history_card','own_work'))
+                        'completion_preview','paired_history','mixed_history_card','own_work','work_operator_id'))
                     if colleague is not None:
                         _expected(query,profile)
                     options={'combine_history':True} if query.get('paired_history')=='1' else {}
@@ -236,6 +237,12 @@ def handler(member_from_request,origin,logger,resource, *, group_work_updates=No
                     if query.get('own_work')=='1':
                         _expected(query,profile)
                         options['own_work']=True
+                    if 'work_operator_id' in query:
+                        _expected(query,profile)
+                        employee=query['work_operator_id']
+                        if not re.fullmatch(r'[1-9][0-9]{0,18}',employee) or int(employee)>=2**63:
+                            raise TenantLinearError('Некорректный сотрудник.',400)
+                        options['work_operator_id']=int(employee)
                     if colleague is not None:
                         options['observed_operator_id']=colleague
                     elif query.get('message_revision')=='1':

@@ -62,7 +62,7 @@
     });
   }
   let embeddedConversation=null;
-  const ownerWorkFilter=()=>!embeddedConversation&&member?.role==='owner'&&$('operatorColleague')?.value==='own-work';
+  const ownerWorkFilter=()=>!embeddedConversation&&member?.role==='owner'?$('operatorColleague')?.value||'':'';
   const colleagueId=()=>embeddedConversation||member?.role==='owner'?'':$('operatorColleague')?.value||'';
   const colleagueText=key=>({ru:{label:'Оператор',self:'Мои диалоги',read:'Только просмотр'},az:{label:'Operator',self:'Dialoqlarım',read:'Yalnız baxış'},en:{label:'Operator',self:'My chats',read:'Read only'}}[i18n.language]||{})[key]||'';
   const ownerWorkLabel=()=>({ru:'Все операторы',az:'Bütün operatorlar',en:'All operators'}[i18n.language]||'All operators');
@@ -88,9 +88,9 @@
         select.onchange=changeColleague;
         window.dispatchEvent(new Event('resize'));
       }
-      return;
     }
-    if(member?.role!=='operator'||colleagueChoicesFlight)return;
+    const owner=member?.role==='owner';
+    if((!owner&&member?.role!=='operator')||colleagueChoicesFlight)return;
     const version=epoch,params=new URLSearchParams({colleague_options:'1',expected_tenant_id:member.tenant_id,expected_user_id:member.telegram_id});
     const flight=api('dialogs?'+params).then(result=>{
       if(version!==epoch)return;
@@ -103,11 +103,12 @@
         $('operatorColleagueLabel').firstElementChild.textContent=colleagueText('label');
       }
       const chosen=select.value;
-      select.replaceChildren(new Option(colleagueText('self'),''));
+      select.replaceChildren(new Option(owner?ownerWorkLabel():colleagueText('self'),''));
+      if(owner)select.add(new Option(ownerWorkName(),'own-work'));
       if(available)for(const item of result.operators)select.add(new Option(item.name,item.id));
       select.value=[...select.options].some(option=>option.value===chosen)?chosen:'';
       if(chosen!==select.value)select.onchange();
-      if(!available)$('operatorColleagueLabel').remove();
+      if(!owner&&!available)$('operatorColleagueLabel').remove();
       if($('operatorAdvanced').dataset.open==='true')window.dispatchEvent(new Event('resize'));
     }).catch(()=>{}).finally(()=>{if(colleagueChoicesFlight===flight)colleagueChoicesFlight=null;});
     colleagueChoicesFlight=flight;
@@ -1712,12 +1713,13 @@
     }
     if(!hasRight('dialogs'))return Promise.resolve();install();
     if(!filterPreferencesLoaded){const version=epoch;return loadFilterPreferences().then(()=>{if(version===epoch&&hasRight('dialogs'))return refresh(append,reuse,options);});}
-    const mine=ownerWorkFilter();
-    const search=searchValue($('operatorSearch')).trim(),overview=ownerOverviewMode()||Boolean(search)||mine;
+    const work=ownerWorkFilter();
+    const workOptions=work==='own-work'?{own_work:'1'}:work?{work_operator_id:work}:{paired_history:'1'};
+    const search=searchValue($('operatorSearch')).trim(),overview=ownerOverviewMode()||Boolean(search)||Boolean(work);
     const observed=colleagueId();
     const key=observed?'dialogs?'+new URLSearchParams({search,channel:$('operatorChannel').value,lifecycle:queueMode(),
       offset:append?nextOffset||0:0,observed_operator_id:observed,expected_tenant_id:member.tenant_id,expected_user_id:member.telegram_id}):
-      'dialogs?'+new URLSearchParams({search,channel:$('operatorChannel').value,agent:$('operatorAgent').value,state:$('operatorState').value,lifecycle:queueMode(),offset:append?nextOffset||0:0,...(mine?{own_work:'1'}:{paired_history:'1'}),defer_busy_groups:'1',...(!mine&&queueMode()==='all'?{mixed_history_card:'1'}:{}),...(ownerOverviewMode()?{owner_overview:'1'}:{}),...(search?{search_overview:'1'}:{}),...(overview?{expected_tenant_id:member.tenant_id,expected_user_id:member.telegram_id}:{})});
+      'dialogs?'+new URLSearchParams({search,channel:$('operatorChannel').value,agent:$('operatorAgent').value,state:$('operatorState').value,lifecycle:queueMode(),offset:append?nextOffset||0:0,...workOptions,defer_busy_groups:'1',...(!work&&queueMode()==='all'?{mixed_history_card:'1'}:{}),...(ownerOverviewMode()?{owner_overview:'1'}:{}),...(search?{search_overview:'1'}:{}),...(overview?{expected_tenant_id:member.tenant_id,expected_user_id:member.telegram_id}:{})});
     if(listFlight?.key===key)return listFlight.promise;
     if(reuse&&!append&&key===lastListKey&&Date.now()-lastListAt<5000){renderRows();return Promise.resolve();}
     const revision=++listRevision,version=epoch;

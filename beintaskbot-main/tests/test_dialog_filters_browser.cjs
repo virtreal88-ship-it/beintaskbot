@@ -12,6 +12,7 @@ if(name==='/app')return route.fulfill({contentType:'text/html',body:fs.readFileS
 if(name.startsWith('/assets/')){const file=path.join(root,'docs',path.basename(name));return fs.existsSync(file)?route.fulfill({path:file}):route.fulfill({status:404,body:''});}
 if(name==='/api/platform/me')return route.fulfill({json:profile()});
 let result={};if(name.endsWith('/dialogs/preferences')){if(hangPreferences&&req.method()==='GET'){await new Promise(resolve=>setTimeout(resolve,9000));return route.fulfill({json:{success:true,result:{channel:'connect:c1',agent:'a1',state:'manual',lifecycle:'completed'}}}).catch(()=>{});}if(req.method()==='POST'){if(failSave)return route.fulfill({status:503,json:{success:false,error:'Synthetic save failure'}});const data=req.postDataJSON();assert.equal(data.expected_user_id,user);saved.set(user,Object.fromEntries(['channel','agent','state','lifecycle'].map(k=>[k,data[k]])));}result=saved.get(user)||{channel:'',agent:'',state:'',lifecycle:'all'};}
+else if(name.endsWith('/dialogs')&&url.searchParams.get('colleague_options')==='1')result={enabled:true,operators:[{id:'77',name:'Synthetic employee'},{id:'88',name:'Synthetic manager'}]};
 else if(name.endsWith('/dialogs'))result={dialogs:[],channels:url.searchParams.get('lifecycle')==='completed'?[]:[{id:'connect:c1',name:'Channel 1'},{id:'connect:c2',name:'Channel 2'}],agents:url.searchParams.get('lifecycle')==='completed'?[]:[{id:'a1',name:'Agent 1'}],total_count:0,next_offset:null};
 else if(name.endsWith('/developer-marker'))result={enabled:false};
 return route.fulfill({json:{success:true,result}});});
@@ -49,6 +50,14 @@ if(width===390&&theme==='light'){
   assert(!own.has('observed_operator_id'));assert(!own.has('paired_history'));
   assert.equal(await page.locator('#operatorCompleteAll').getAttribute('hidden'),'');
   assert.equal(await page.locator('#operatorMarkAllRead').getAttribute('hidden'),'');
+  await ownerFilter.locator('option[value="88"]').waitFor({state:'attached'});
+  const employeeRequest=page.waitForRequest(request=>new URL(request.url()).searchParams.get('work_operator_id')==='88');
+  await ownerFilter.selectOption('88');
+  const employee=new URL((await employeeRequest).url()).searchParams;
+  assert.equal(employee.get('expected_tenant_id'),tenant);
+  assert.equal(employee.get('expected_user_id'),String(user));
+  assert.equal(employee.get('channel'),'connect:c1');
+  assert(!employee.has('observed_operator_id'));
 }
 await page.close();
 }console.log('PASS filter popover: four selects, desktop/mobile, themes, server restore, ordered saves, failed save, user isolation');

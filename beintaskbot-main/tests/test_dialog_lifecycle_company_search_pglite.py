@@ -237,3 +237,28 @@ def test_owner_work_filter_is_exact_source_and_does_not_change_access(companies,
     assert denied.value.status == 403
     command('close',1)
     assert not dialogs.listing(PROFILE, lifecycle='all', own_work=True)['dialogs']
+
+
+def test_owner_can_filter_by_active_team_member(companies, monkeypatch):
+    db, *_ = companies
+    _connect_scope(db, monkeypatch)
+    db.execute("""INSERT INTO saas_tenant_members(tenant_id,telegram_id,role,display_name,active)
+      VALUES(%s::uuid,44,'manager','No assigned dialogs',TRUE),
+            (%s::uuid,55,'operator','Inactive employee',FALSE)""", (A,A))
+    db.commit()
+
+    assert dialogs.colleague_options(PROFILE)['operators'] == [
+        {'id':'33','name':'Employee'}, {'id':'44','name':'No assigned dialogs'},
+    ]
+    assert dialogs.listing(PROFILE, lifecycle='active', work_operator_id=44)['dialogs'] == []
+    command(actor=33)
+    card, = dialogs.listing(PROFILE, lifecycle='active', work_operator_id=33)['dialogs']
+    assert card['lead_id'] == 41
+    assert card['owner_overview_read_only'] and not card['can_send']
+    for actor in (22,55):
+        with pytest.raises(TenantLinearError) as missing:
+            dialogs.listing(PROFILE, work_operator_id=actor)
+        assert missing.value.status == 404
+    with pytest.raises(TenantLinearError) as denied:
+        dialogs.listing(STAFF, work_operator_id=33)
+    assert denied.value.status == 403
