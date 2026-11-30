@@ -211,12 +211,20 @@
       #supportDetail .support-linked-dialog{display:flex;flex:1;min-height:0;min-width:0;overflow:hidden}
       #supportDetail .support-linked-dialog #operatorConversationPane{flex:1;min-height:0;min-width:0;border:0;border-radius:0}
       #supportDetail .support-linked-dialog [data-operator-back]{display:none!important}
-      .support-linked-layout{display:grid;grid-template-columns:minmax(145px,24%) minmax(0,1fr);min-width:0;min-height:0;flex:1}
+      .support-linked-layout{display:grid;grid-template-columns:minmax(270px,25fr) minmax(0,75fr);min-width:0;min-height:0;flex:1}
       .support-linked-layout:has(.support-linked-sources[hidden]){grid-template-columns:minmax(0,1fr)}
       .support-linked-sources[hidden]{display:none}
-      .support-linked-sources{display:flex;flex-direction:column;align-items:stretch;gap:6px;padding:8px;overflow:auto;border-inline-end:1px solid var(--line)}
-      .support-linked-sources button{text-align:start;white-space:normal;overflow-wrap:anywhere}
-      .support-linked-source[aria-pressed=true]{color:var(--brand);background:var(--paper)}
+      .support-linked-sources{display:flex;flex-direction:column;align-items:stretch;overflow:auto;background:var(--card);border-inline-end:1px solid var(--line)}
+      .support-linked-sources-title{flex:none;margin:0;padding:10px 12px 7px;border-bottom:1px solid var(--line);font-size:14px;font-weight:650}
+      .support-linked-source{position:relative;display:grid;grid-template-columns:34px minmax(0,1fr);align-items:center;gap:9px;width:100%;padding:9px 10px;margin:0;border:0;border-bottom:1px solid var(--line);border-radius:0;background:transparent;color:var(--ink);text-align:start;cursor:pointer}
+      .support-linked-source:hover{background:var(--paper)}
+      .support-linked-source[aria-pressed=true]{background:color-mix(in srgb,var(--brand) 10%,var(--card));box-shadow:inset 3px 0 var(--brand)}
+      .support-linked-source-avatar{display:grid;place-items:center;width:32px;height:32px;border-radius:50%;background:color-mix(in srgb,var(--brand) 12%,var(--card));color:var(--brand);font-weight:700}
+      .support-linked-source-body{display:grid;gap:2px;min-width:0}
+      .support-linked-source-title,.support-linked-source-sub,.support-linked-source-preview{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+      .support-linked-source-title{font-size:13px;font-weight:650}
+      .support-linked-source-sub,.support-linked-source-preview{font-size:11px;color:var(--muted)}
+      .support-linked-new{margin:8px 10px;text-align:start}
       @media(max-width:900px){.support-linked-layout{display:flex;flex-direction:column}.support-linked-sources{flex:none;flex-direction:row;align-items:center;border-inline-end:0;border-bottom:1px solid var(--line)}.support-linked-sources button{flex:none;max-width:180px}}
       #supportDetail #supportLinkedDialog .operator-composer #chatText{background:transparent!important}
       #supportLinkedDialog #operatorCompanyPanelOpen{display:grid;place-items:center;flex:none;width:44px;min-width:44px;height:44px;min-height:44px;padding:0}
@@ -443,7 +451,7 @@
       if(!sidebar||!current())return;
       sidebar.replaceChildren();tabs.clear();sidebar.hidden=!visit.hasSourceList;
       if(!visit.hasSourceList)return;
-      const label=document.createElement('strong');label.textContent=caseSourcesText('sources');sidebar.append(label);
+      const label=document.createElement('h3');label.className='support-linked-sources-title';label.textContent=caseSourcesText('sources');sidebar.append(label);
       if(visit.phone&&visit.ownSources?.length===1&&
           !visit.rows.some(route=>String(route.channel_id)===String(visit.ownSources[0].channel_id))){
         const button=document.createElement('button');button.type='button';button.className='outline support-linked-new';
@@ -462,9 +470,13 @@
         sidebar.append(button);
       }
       for(const route of visit.rows){
-        const row=document.createElement('button');row.type='button';row.className='outline support-linked-source';
+        const row=document.createElement('button');row.type='button';row.className='support-linked-source';
         const key=linkedRouteKey(route);
-        row.textContent=(route.channel_name||'WhatsApp')+(route.original?' · '+caseSourcesText('original'):'');
+        const name=route.customer_name||state.ticket.contact_name||state.ticket.customer_display_name||visit.phone||route.conversation_id;
+        const source=route.channel_name||'WhatsApp';
+        const subtitle=[source,visit.phone].filter(Boolean).join(' · ');
+        row.setAttribute('aria-label',source);
+        row.innerHTML=`<span class="support-linked-source-avatar" aria-hidden="true">${esc(String(name).slice(0,1).toLocaleUpperCase())}</span><span class="support-linked-source-body"><span class="support-linked-source-title" data-user-content>${esc(name)}</span><span class="support-linked-source-sub" data-user-content>${esc(subtitle)}</span>${route.original?`<span class="support-linked-source-preview">${esc(caseSourcesText('original'))}</span>`:''}</span>`;
         row.setAttribute('aria-pressed',String(key===visit.selected));
         row.onclick=()=>void choose(route);tabs.set(key,row);sidebar.append(row);
       }

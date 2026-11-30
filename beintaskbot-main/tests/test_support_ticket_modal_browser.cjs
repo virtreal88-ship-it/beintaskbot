@@ -824,6 +824,11 @@ function installCardFixture(){
      await newChat.locator('[data-field=text]').fill('Synthetic case reply');
      await newChat.locator('[data-new-chat-send]').click();
      await page.locator('#supportLinkedSources').getByRole('button',{name:'Personal source',exact:true}).waitFor();
+    const selectedLinkedSource=page.locator('#supportLinkedSources .support-linked-source[aria-pressed=true]');
+    assert.equal(await selectedLinkedSource.count(),1);
+    assert.equal(await selectedLinkedSource.locator('.support-linked-source-avatar').count(),1);
+    assert.equal(await selectedLinkedSource.locator('.support-linked-source-title').textContent(),'Synthetic customer');
+    assert.match(await selectedLinkedSource.locator('.support-linked-source-sub').textContent(),/Personal source/);
      assert.equal(await startCaseChat.count(),0);
      assert.equal(await page.evaluate(()=>notificationCaseFixture.newCaseChatPosts),1);
      await page.locator('#supportTab-history').click();
