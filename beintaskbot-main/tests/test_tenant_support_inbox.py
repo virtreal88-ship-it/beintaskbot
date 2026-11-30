@@ -2162,3 +2162,36 @@ def test_take_honors_explicit_support_scope_without_legacy_grant(db, monkeypatch
         with pytest.raises(TenantLinearError):
             store.update(claimant,ticket,{'action':'take'})
         assert store.detail(PROFILE,ticket)['ticket']['assigned_to'] is None
+
+
+def test_case_linked_dialogues_only_use_verified_exact_visible_sources(db, monkeypatch):
+    import tenant_platform
+    from tenant_support_reply import linked_dialogues
+    monkeypatch.setattr(tenant_platform,'_connect',lambda:db)
+    monkeypatch.setenv('TENANT_SCOPED_ACCESS_ENABLED','true')
+    phone='15550001111@s.whatsapp.net'
+    second=str(uuid.uuid4())
+    db.execute("""INSERT INTO saas_connect_channels(tenant_id,connect_channel_id,name)
+      VALUES(%s::uuid,%s::uuid,'Personal source')""",(A,second))
+    for ch,lead,jid,phone_label in ((CA,53,phone,''),(second,54,phone,''),(second,55,'15550001112@s.whatsapp.net','+15550001111')):
+        db.execute("""INSERT INTO saas_connect_conversations
+          (tenant_id,connect_channel_id,conversation_id,lead_id,contact_name,phone,last_message_at)
+          VALUES(%s::uuid,%s::uuid,%s,%s,'Same name',%s,now())""",(A,ch,jid,lead,phone_label))
+    db.execute("""INSERT INTO saas_tenant_members(tenant_id,telegram_id,role,display_name,permissions)
+      VALUES(%s::uuid,33,'operator','Scoped employee','["support"]'::jsonb)""",(A,))
+    db.execute("""INSERT INTO saas_tenant_workflow_policies(tenant_id,policy_key,value)
+      VALUES(%s::uuid,'members','{"33":{"access_scopes":{"dialogs":{"view":"self"}}}}'::jsonb)
+      ON CONFLICT(tenant_id,policy_key) DO UPDATE SET value=EXCLUDED.value""",(A,))
+    db.execute("INSERT INTO saas_dialog_source_members(tenant_id,provider,source_id,employee_id,updated_by) VALUES(%s::uuid,'connect',%s::uuid,33,11)",(A,CA))
+    db.commit()
+    ticket=manual(lead_id=53)['ticket']['id']
+    assert linked_dialogues(PROFILE,ticket)['verified_phone']=='+15550001111'
+    assert [row['lead_id'] for row in linked_dialogues(PROFILE,ticket)['dialogs']]==['53','54']
+    staff={**PROFILE,'telegram_id':33}
+    assert [row['lead_id'] for row in linked_dialogues(staff,ticket)['dialogs']]==['53']
+    with pytest.raises(TenantLinearError):
+        linked_dialogues({'tenant_id':B,'telegram_id':22},ticket)
+    db.execute("DELETE FROM saas_dialog_source_members WHERE tenant_id=%s::uuid AND employee_id=33",(A,))
+    db.commit()
+    with pytest.raises(TenantLinearError):
+        linked_dialogues(staff,ticket)

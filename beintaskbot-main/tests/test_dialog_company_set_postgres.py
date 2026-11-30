@@ -272,6 +272,51 @@ def test_group_companies_share_the_visible_sources(fixture):
     assert ids(companies(f, 'group')).keys() == {'Group', 'Zooplaza'}
 
 
+def test_support_list_labels_only_dialogues_visible_on_the_ticket_source(fixture):
+    import tenant_support_inbox_store as support
+
+    f = fixture
+    primary = f['routes']['group']
+    with f['connect']() as conn, conn.cursor() as cur:
+        sibling = connect_chat(cur, f['tenant'], primary['conversation_id'], kind='group')
+        save(cur, f['tenant'], OWNER, route_key(sibling), None, 'Restricted company', GENERATION, f['instance'])
+        cur.execute("UPDATE saas_tenant_members SET permissions=permissions || '[\"support\"]'::jsonb "
+                    'WHERE tenant_id=%s AND telegram_id=%s', (f['tenant'], VIEWER))
+        grants = {'support': {'view': 'all', 'update': 'none'}, 'dialogs': {'view': 'self', 'update': 'none'}}
+        cur.execute("""UPDATE saas_tenant_workflow_policies
+          SET value=jsonb_set(value,ARRAY[%s,'access_scopes'],%s::jsonb)
+          WHERE tenant_id=%s AND policy_key='members'""", (str(VIEWER), json.dumps(grants), f['tenant']))
+        cur.execute("""INSERT INTO saas_dialog_source_members(tenant_id,source_id,employee_id,updated_by)
+          VALUES(%s,%s,%s,%s)""", (f['tenant'], primary['channel_id'], VIEWER, OWNER))
+
+        stored = []
+        for tenant, route in ((f['tenant'], primary), (f['tenant'], sibling),
+                              (f['tenant'], f['routes']['new']), (f['foreign'], f['routes']['foreign'])):
+            ticket = new_id()
+            stored.append(ticket)
+            cur.execute("""INSERT INTO saas_support_tickets(tenant_id,id,channel_id,conversation_id,source)
+              VALUES(%s,%s,%s,%s,'manual')""", (tenant, ticket, route['channel_id'], route['conversation_id']))
+
+    def labels(user=OWNER):
+        return {result['id']: result.get('dialog_company_name')
+                for result in support.listing(actor(f, user))['tickets']}
+
+    first, restricted, unlinked, _ = stored
+    assert labels() == {first: None, restricted: None, unlinked: None}
+    f['routes']['sibling'] = sibling
+    selected = ids(companies(f, 'sibling'))['Restricted company']
+    companies(f, 'sibling', action='select_company', company_id=selected)
+    assert labels() == {first: 'Restricted company', restricted: 'Restricted company', unlinked: None}
+    assert labels(VIEWER) == {first: 'Group', restricted: None, unlinked: None}
+
+    with f['connect']() as conn, conn.cursor() as cur:
+        cur.execute("""UPDATE saas_tenant_workflow_policies
+          SET value=jsonb_set(value,ARRAY[%s,'access_scopes','dialogs','view'],'"none"')
+          WHERE tenant_id=%s AND policy_key='members'""", (str(VIEWER), f['tenant']))
+    assert labels(VIEWER) == {first: None, restricted: None, unlinked: None}
+    assert not f['calls']
+
+
 def test_list_uses_the_panel_choice_and_batches_the_page(fixture):
     from tenant_operator_dialogs import listing
 

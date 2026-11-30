@@ -37,19 +37,23 @@ def _channel_options(profile):
     with _connect() as conn:
         _schema(conn)
         with conn.cursor() as cur:
-            tenant,_,policy=access(cur,profile,'dialogs',action='update')
-            cur.execute('''SELECT ch.connect_channel_id::text AS channel_id,ch.name
-              FROM saas_connect_channels ch JOIN saas_tenants t ON t.id=ch.tenant_id AND t.status='active'
+            tenant,actor,policy=access(cur,profile,'dialogs',action='update')
+            cur.execute("SELECT to_regclass('saas_dialog_source_members') AS source_members")
+            has_binding_table = bool((cur.fetchone() or {}).get('source_members'))
+            ownership = """EXISTS (SELECT 1 FROM saas_dialog_source_members m WHERE m.tenant_id=ch.tenant_id
+                AND m.provider='connect' AND m.source_id=ch.connect_channel_id AND m.employee_id=%s)""" if has_binding_table else 'FALSE'
+            cur.execute('''SELECT ch.connect_channel_id::text AS channel_id,ch.name,
+              ''' + ownership + ''' AS owned_by_me FROM saas_connect_channels ch JOIN saas_tenants t ON t.id=ch.tenant_id AND t.status='active'
               JOIN saas_tenant_integrations i ON i.tenant_id=t.id AND i.provider='connect' AND i.status='connected'
               WHERE ch.tenant_id=%s::uuid AND ch.active AND ch.status NOT IN ('disabled','error')
-              ORDER BY ch.name,ch.connect_channel_id''',(tenant,))
+              ORDER BY ch.name,ch.connect_channel_id''',((actor,tenant) if has_binding_table else (tenant,)))
             result=[]
             for row in cur.fetchall():
                 try:
                     require_source(cur,tenant,policy,'connect',row['channel_id'],'update')
                 except TenantLinearError:
                     continue
-                result.append({'channel_id':row['channel_id'],'name':row['name'] or 'WhatsApp'})
+                result.append({'channel_id':row['channel_id'],'name':row['name'] or 'WhatsApp','owned_by_me':bool(row['owned_by_me'])})
             return {'sources':result}
 
 
