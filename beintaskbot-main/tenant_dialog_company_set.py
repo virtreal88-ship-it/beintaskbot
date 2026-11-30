@@ -418,17 +418,67 @@ def read_set(cur, tenant, route, *, write=False, policy=None):
     return _resolve_set(tenant, chooser, subject, origin, routes, route_keys, old, changes, names, mapped, saved)
 
 
+def _visible_connect_company_routes(cur, tenant, policy, routes):
+    from tenant_dialog_access import sql_filter
+    from tenant_dialog_lifecycle import visibility_sql
+    from tenant_operator_dialog_removal import CONNECT_VISIBLE_SQL
+
+    connect = sorted(route[1:] for route in routes if route[0] == 'connect')
+    if not connect:
+        return set()
+    leads, channels, peers = map(list, zip(*connect))
+    provider, channel = "'connect'", "c.connect_channel_id::text"
+    source_filter = sql_filter(policy, provider, channel)
+    owner = policy.profile.get('role') == 'owner'
+    dialog_filter = visibility_sql(cur, policy, provider, channel, 'c.conversation_id',
+                                   owner_overview=owner, allow_closed_archive=owner)
+    cur.execute(f"""SELECT 'connect' AS provider,c.lead_id,{channel} AS channel_id,c.conversation_id
+      FROM unnest(%s::bigint[],%s::uuid[],%s::text[]) r(lead_id,channel_id,conversation_id)
+      JOIN saas_connect_conversations c ON c.tenant_id=%s::uuid AND c.lead_id=r.lead_id
+        AND c.connect_channel_id=r.channel_id AND c.conversation_id=r.conversation_id
+      WHERE ({source_filter}) AND ({dialog_filter}) AND ({CONNECT_VISIBLE_SQL})""",
+                (leads, channels, peers, tenant))
+    return {_row_route(row) for row in cur.fetchall()}
+
+
 def active_list_companies(cur, tenant, routes, *, chooser, policy=None):
     """Read only the active company of each already-authorized card route."""
-    if not routes:
+    return {route: (current.active.company.id, current.active.company.name)
+            for route, current in _listed_sets(cur, tenant, routes, chooser=chooser, policy=policy)
+            if current.active}
+
+
+def list_company_badges(cur, tenant, routes, *, policy):
+    """Project labels for visible WhatsApp routes without granting directory access."""
+    chooser = dialogue_chooser_enabled(tenant)
+    if chooser and not policy.allows_action('operator_data', 'view'):
         return {}
+    routes = _visible_connect_company_routes(cur, tenant, policy, routes)
+    result = {}
+    for route, current in _listed_sets(cur, tenant, routes, chooser=chooser, policy=policy,
+                                       restrict_sources=True):
+        active = current.active.company.id if current.active else None
+        companies = sorted((m.company for m in current.companies.values()),
+                           key=lambda company: (company.id != active, company.name.casefold(), company.id))
+        if companies:
+            result[route] = [{'name': company.name, 'active': company.id == active} for company in companies]
+    return result
+
+
+def _listed_sets(cur, tenant, routes, *, chooser, policy, restrict_sources=False):
+    if not routes:
+        return
     phones = proven_phones(cur, tenant, sorted(routes))
     related = routes_by_phone(cur, tenant, phones)
+    if restrict_sources and related:
+        visible = _visible_connect_company_routes(cur, tenant, policy, set().union(*related.values()) - routes)
+        for route, companions in related.items():
+            related[route] = [item for item in companions if item in routes or item in visible]
     related.update({route: [route] for route in routes - phones.keys()})
     # A conflicting proof observed during lookup must not admit another route.
     related = {route: group for route, group in related.items() if route in group}
     if not related:
-        return {}
+        return
     group_ids = {route: jid for route in related if (jid := _group_id(route))}
     if policy is not None and group_ids:
         groups = _visible_group_routes(cur, tenant, policy, set(group_ids.values()))
@@ -450,19 +500,17 @@ def active_list_companies(cur, tenant, routes, *, chooser, policy=None):
     for row in changes:
         changes_by_subject[row['subject']].append(row)
 
-    active = {}
     for route, group in related.items():
         subject, origin = subjects[route], route_keys[route]
         keys = {item: route_keys[item] for item in group}
-        set_keys = set(keys.values()) | {subject}
-        current = _resolve_set(tenant, chooser, subject, origin, group, keys,
-            [row for item in group for row in old_by_route[item]],
-            [row for key in set_keys for row in changes_by_subject[key]], names, mapped,
+        origins = set(keys.values())
+        set_keys = origins | {subject}
+        # A removal still applies if the employee cannot see its originating source.
+        changes = [row for key in set_keys for row in changes_by_subject[key]
+                   if not restrict_sources or not row['linked'] or row['origin'] in origins]
+        yield route, _resolve_set(tenant, chooser, subject, origin, group, keys,
+            [row for item in group for row in old_by_route[item]], changes, names, mapped,
             [row for key in set_keys for row in choices[key]])
-        if current.active:
-            company = current.active.company
-            active[route] = company.id, company.name
-    return active
 
 
 def _projection(cur, tenant, actor, policy, route, current):

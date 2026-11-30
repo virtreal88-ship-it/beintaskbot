@@ -4,9 +4,9 @@
   const esc=value=>String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
   const statuses=['new','waiting','in_progress','resolved'];
   const workspaceText=key=>({
-    ru:{additional:'Дополнительно',mine:'Мои',attention:'Внимание',case:'Обращение',shown:'Показано',search:'Поиск обращений',context:'Сведения и AI-анализ',more:'Ещё',work:'Работа с обращением',settings:'Настройки сроков',empty:'Обращений по этим условиям нет',info:'Инфо'},
-    az:{additional:'Əlavə',mine:'Mənim',attention:'Diqqət',case:'Müraciət',shown:'Göstərilir',search:'Müraciət axtar',context:'Məlumat və AI təhlili',more:'Digər',work:'Müraciətlə iş',settings:'Müddət ayarları',empty:'Bu şərtlərə uyğun müraciət yoxdur',info:'Məlumat'},
-    en:{additional:'Additional details',mine:'Mine',attention:'Attention',case:'Ticket',shown:'Showing',search:'Search tickets',context:'Details and AI analysis',more:'More',work:'Ticket actions',settings:'Response targets',empty:'No tickets match these filters',info:'Info'}
+    ru:{activeCompany:'Активная компания',additional:'Дополнительно',mine:'Мои',attention:'Внимание',case:'Обращение',shown:'Показано',search:'Поиск обращений',context:'Сведения и AI-анализ',more:'Ещё',work:'Работа с обращением',settings:'Настройки сроков',empty:'Обращений по этим условиям нет',info:'Инфо'},
+    az:{activeCompany:'Aktiv şirkət',additional:'Əlavə',mine:'Mənim',attention:'Diqqət',case:'Müraciət',shown:'Göstərilir',search:'Müraciət axtar',context:'Məlumat və AI təhlili',more:'Digər',work:'Müraciətlə iş',settings:'Müddət ayarları',empty:'Bu şərtlərə uyğun müraciət yoxdur',info:'Məlumat'},
+    en:{activeCompany:'Active company',additional:'Additional details',mine:'Mine',attention:'Attention',case:'Ticket',shown:'Showing',search:'Search tickets',context:'Details and AI analysis',more:'More',work:'Ticket actions',settings:'Response targets',empty:'No tickets match these filters',info:'Info'}
   }[i18n.language]||{})[key]||key;
   function syncQueueToolbar(){
     const button=$('supportFiltersToggle');if(!button)return;
@@ -32,7 +32,7 @@
       #supportInbox #supportAdvanced[data-open=true]{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;flex-basis:100%;padding:14px;border:1px solid var(--line);border-radius:10px;background:var(--card);box-sizing:border-box}
       #supportInbox #supportAdvanced label{font-size:12px;color:var(--muted)}
       #supportInbox #supportNotice:empty{display:none}
-      #supportInbox .support-table-head,#supportInbox .support-row{display:grid;grid-template-columns:minmax(220px,2.6fr) minmax(120px,1fr) minmax(130px,1fr) minmax(130px,1fr);gap:20px;padding:14px 18px;align-items:center}
+      #supportInbox .support-table-head,#supportInbox .support-row{display:grid;grid-template-columns:minmax(0,2.3fr) minmax(0,1.45fr) minmax(0,1.15fr) minmax(0,1.1fr) minmax(0,1fr);gap:16px;padding:14px 18px;align-items:center}
       #supportInbox .support-table-head{border:1px solid var(--line);border-radius:12px 12px 0 0;background:var(--paper);font-size:12px;font-weight:600;color:var(--muted)}
       #supportInbox #supportRows{border:1px solid var(--line);border-top:0;border-radius:0 0 12px 12px;background:var(--card);overflow:hidden}
       #supportInbox .support-row{border-bottom:1px solid var(--line);cursor:pointer;transition:background .12s}
@@ -42,8 +42,11 @@
       #supportInbox .support-row[data-urgent]:hover{background:color-mix(in srgb,var(--danger) 12%,var(--card))}
       #supportInbox .support-row>div{min-width:0}
       #supportInbox .support-case-link{display:block;max-width:100%;padding:0;border:0;background:none;color:var(--ink);font:inherit;font-weight:650;text-align:left;white-space:normal;overflow-wrap:anywhere}
-      #supportInbox .support-customer-phone,#supportInbox .support-company{display:block;color:var(--muted);margin-top:2px}
-      #supportInbox .support-company{overflow-wrap:anywhere}
+      #supportInbox .support-customer-phone{display:block;color:var(--muted);margin-top:2px}
+      #supportInbox .support-company-list{display:flex;flex-wrap:wrap;gap:4px;list-style:none;margin:0;padding:0}
+      #supportInbox .support-company-chip{min-width:0;max-width:100%;padding:3px 7px;border:1px solid var(--line);border-radius:6px;background:var(--paper);color:var(--ink);font-size:12px;line-height:1.35;overflow-wrap:anywhere}
+      #supportInbox .support-company-chip[data-active]{border-color:var(--brand);background:color-mix(in srgb,var(--brand) 15%,var(--card));font-weight:650}
+      #supportInbox .support-company-empty{color:var(--muted)}
       #supportInbox .support-case-link:hover{color:var(--brand)}
       #supportInbox .support-case-link:focus-visible{outline:2px solid var(--brand);outline-offset:4px;border-radius:3px}
       #supportInbox .support-excerpt{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;margin:5px 0;color:var(--muted);font-size:13px;line-height:1.45}
@@ -57,6 +60,7 @@
       #supportInbox .support-owner-cell,#supportInbox .support-date-cell{font-size:12px;line-height:1.5}
       #supportInbox .support-date-cell{color:var(--muted)}
       #supportInbox .support-cell-label{display:none}
+      #supportInbox .support-company-cell>.support-cell-label{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);display:block;white-space:nowrap}
       #supportInbox .support-empty{padding:40px 20px;text-align:center;color:var(--muted)}
       #supportInbox #supportMore{margin-top:14px}
       #supportInbox #supportSlaSettings{position:relative}
@@ -229,14 +233,18 @@
         #supportDetail .support-case-scroll{padding-inline:12px}
         #supportDetail .support-case-compose textarea{font-size:16px}
       }
-      @media(max-width:1000px){#supportInbox .support-table-head,#supportInbox .support-row{grid-template-columns:minmax(180px,2fr) minmax(105px,1fr) minmax(110px,1fr);gap:12px}#supportInbox .support-table-head>span:last-child{display:none}#supportInbox .support-date-cell{grid-column:1/-1;font-size:11px}#supportDetail .support-work-fields{grid-template-columns:repeat(2,minmax(0,1fr))}}
+      @media(max-width:1000px){#supportInbox .support-table-head,#supportInbox .support-row{grid-template-columns:minmax(0,2fr) minmax(0,1.4fr) minmax(0,1fr) minmax(0,1fr);gap:12px}#supportInbox .support-table-head>span:last-child{display:none}#supportInbox .support-date-cell{grid-column:1/-1;font-size:11px}#supportDetail .support-work-fields{grid-template-columns:repeat(2,minmax(0,1fr))}}
       @media(max-width:600px){
         #supportInbox .top{gap:8px}#supportInbox #supportRefresh{width:40px;min-height:40px;padding:0;font-size:0}#supportInbox #supportRefresh:before{content:'↻';font-size:22px}#supportInbox .support-count-line{font-size:12px;flex-wrap:wrap}
         #supportInbox .support-search{flex-basis:100%;max-width:none}#supportInbox .support-quick-filters{flex:1}#supportInbox .support-quick-filters button{padding:8px;font-size:12px}
         #supportInbox #supportAdvanced[data-open=true]{grid-template-columns:1fr}#supportInbox #supportSlaSettings .support-sla-form{position:fixed;left:16px;right:16px;top:144px;width:auto;z-index:30}
         #supportInbox .support-table-head{display:none}#supportInbox #supportRows{border-top:1px solid var(--line);border-radius:12px}
         #supportInbox .support-row{grid-template-columns:minmax(0,1fr) auto;gap:10px;padding:16px}
-        #supportInbox .support-case-cell{grid-column:1/-1}#supportInbox .support-state-cell{grid-row:2;grid-column:1}#supportInbox .support-owner-cell{grid-row:2;grid-column:2;text-align:right;max-width:145px}
+        #supportInbox .support-case-cell,#supportInbox .support-company-cell{grid-column:1/-1}
+        #supportInbox .support-company-cell:has(.support-company-empty){display:none}
+        #supportInbox .support-company-cell>.support-cell-label{position:static;width:auto;height:auto;clip-path:none;display:block;margin-bottom:5px;color:var(--muted);font-size:11px}
+        #supportInbox .support-date-cell{grid-row:auto}
+        #supportInbox .support-state-cell{grid-column:1}#supportInbox .support-owner-cell{grid-column:2;text-align:right;max-width:145px}
         #supportInbox .support-date-cell{grid-column:1/-1}#supportInbox .support-date-cell .support-cell-label{display:inline;margin-right:5px}
         #supportDetail .support-primary-actions{gap:6px}#supportDetail .support-primary-actions button{min-height:44px;padding:8px;font-size:12px}
       }`;document.head.append(style);
@@ -538,7 +546,7 @@
   function install(){
     const page=$('operatorSupport');if(!page||$('supportInbox'))return;
     const panel=document.createElement('article');panel.id='supportInbox';
-    panel.innerHTML=`<header class="top"><div><h1 data-i18n="support">${t('support')}</h1><div class="support-count-line"><span id="supportCount" class="crm-count-badge"></span><span id="supportQueueLabel"></span></div></div><div class="support-actions"><button type="button" class="outline" id="supportMine" aria-pressed="false">${t('mine')}</button><button type="button" class="refresh" id="supportRefresh">${t('refresh')}</button></div></header><section class="support-queue"><form id="supportSearchForm" autocomplete="off"></form><div class="support-filters"><label class="support-search"><span class="support-visually-hidden">${t('searchTickets')}</span><input type="search" id="supportSearch" form="supportSearchForm" name="support_query" autocomplete="off" placeholder="${workspaceText('search')}"></label><div id="supportQuickFilters" class="support-quick-filters"></div><button type="button" class="outline support-filter-toggle" id="supportFiltersToggle" aria-expanded="false" aria-controls="supportAdvanced">${t('filters')}</button><div class="support-advanced" id="supportAdvanced"><label><span>${t('status')}</span><select id="supportStatus"><option value="unresolved">${t('unresolved')}</option>${statuses.map(key=>`<option value="${key}">${t(key)}</option>`).join('')}<option value="all">${t('allTickets')}</option></select></label><label><span>${t('assignee')}</span><select id="supportAssignee"></select></label><label><span>${t('channel')}</span><select id="supportChannel"></select></label></div></div><p id="supportNotice" role="status" aria-live="polite"></p><div class="support-table-head" aria-hidden="true"><span>${workspaceText('case')}</span><span>${t('status')}</span><span>${t('assignee')}</span><span>${t('lastMessage')}</span></div><div id="supportRows"></div><button type="button" id="supportMore" class="outline" hidden>${t('more')}</button><div id="supportDetail" role="dialog" aria-modal="true" aria-labelledby="supportTicketTitle" hidden><div id="supportDetailContent" class="support-modal-card" tabindex="-1"></div></div></section>`;
+    panel.innerHTML=`<header class="top"><div><h1 data-i18n="support">${t('support')}</h1><div class="support-count-line"><span id="supportCount" class="crm-count-badge"></span><span id="supportQueueLabel"></span></div></div><div class="support-actions"><button type="button" class="outline" id="supportMine" aria-pressed="false">${t('mine')}</button><button type="button" class="refresh" id="supportRefresh">${t('refresh')}</button></div></header><section class="support-queue"><form id="supportSearchForm" autocomplete="off"></form><div class="support-filters"><label class="support-search"><span class="support-visually-hidden">${t('searchTickets')}</span><input type="search" id="supportSearch" form="supportSearchForm" name="support_query" autocomplete="off" placeholder="${workspaceText('search')}"></label><div id="supportQuickFilters" class="support-quick-filters"></div><button type="button" class="outline support-filter-toggle" id="supportFiltersToggle" aria-expanded="false" aria-controls="supportAdvanced">${t('filters')}</button><div class="support-advanced" id="supportAdvanced"><label><span>${t('status')}</span><select id="supportStatus"><option value="unresolved">${t('unresolved')}</option>${statuses.map(key=>`<option value="${key}">${t(key)}</option>`).join('')}<option value="all">${t('allTickets')}</option></select></label><label><span>${t('assignee')}</span><select id="supportAssignee"></select></label><label><span>${t('channel')}</span><select id="supportChannel"></select></label></div></div><p id="supportNotice" role="status" aria-live="polite"></p><div class="support-table-head" aria-hidden="true"><span>${workspaceText('case')}</span><span data-i18n="supportCompanies">${t('supportCompanies')}</span><span>${t('status')}</span><span>${t('assignee')}</span><span>${t('lastMessage')}</span></div><div id="supportRows"></div><button type="button" id="supportMore" class="outline" hidden>${t('more')}</button><div id="supportDetail" role="dialog" aria-modal="true" aria-labelledby="supportTicketTitle" hidden><div id="supportDetailContent" class="support-modal-card" tabindex="-1"></div></div></section>`;
     page.appendChild(panel);installSlaControls(panel);
     $('supportQuickFilters').append($('supportMine'),$('supportAttention'));$('supportMine').textContent=workspaceText('mine');$('supportMine').title=t('mine');$('supportMine').setAttribute('aria-label',t('mine'));$('supportRefresh').title=t('refresh');$('supportRefresh').setAttribute('aria-label',t('refresh'));
     const settings=$('supportSlaSettings'),settingsLabel=settings.querySelector('summary');settingsLabel.textContent='⚙';settingsLabel.title=workspaceText('settings');settingsLabel.setAttribute('aria-label',workspaceText('settings'));const settingsHelp=settings.querySelector('p');settingsHelp.className='support-sla-explanation';settings.querySelector('form').prepend(settingsHelp);panel.querySelector('.top .support-actions').prepend(settings);
@@ -599,8 +607,12 @@
       const markup=rows.map(ticket=>{
         const status=caseDisplayStatus(ticket);
         const label=ticket.completion_outcome==='test_stopped'?t('testStoppedUnresolved'):caseStatusText(status);
+        const companies=ticket.dialog_companies||(ticket.dialog_company_name?[{name:ticket.dialog_company_name,active:true}]:[]);
         return `<article class="support-row"${ticket.priority==='urgent'?' data-urgent':''}>
-          <div class="support-case-cell"><button type="button" class="support-case-link" data-support-id="${esc(ticket.id)}" title="#${esc(ticket.id.slice(0,8).toUpperCase())}" aria-label="${esc(t('open')+': '+displayName(ticket))}" data-user-content>${esc(displayName(ticket))}</button>${verifiedCasePhone(ticket)?`<small class="support-customer-phone" data-user-content>${esc(verifiedCasePhone(ticket))}</small>`:''}${ticket.dialog_company_name?`<small class="support-company">${t('company')}: <span data-user-content>${esc(ticket.dialog_company_name)}</span></small>`:''}<p class="support-excerpt" data-user-content>${esc(ticket.description)}</p><small class="support-source" data-user-content>${esc(ticket.channel_name||ticket.channel_id)}${ticket.source==='ai_handoff'?' · '+t('human'):''}</small></div>
+          <div class="support-case-cell"><button type="button" class="support-case-link" data-support-id="${esc(ticket.id)}" title="#${esc(ticket.id.slice(0,8).toUpperCase())}" aria-label="${esc(t('open')+': '+displayName(ticket))}" data-user-content>${esc(displayName(ticket))}</button>${verifiedCasePhone(ticket)?`<small class="support-customer-phone" data-user-content>${esc(verifiedCasePhone(ticket))}</small>`:''}<p class="support-excerpt" data-user-content>${esc(ticket.description)}</p><small class="support-source" data-user-content>${esc(ticket.channel_name||ticket.channel_id)}${ticket.source==='ai_handoff'?' · '+t('human'):''}</small></div>
+          <div class="support-company-cell"><span class="support-cell-label">${t('supportCompanies')}</span>
+            ${companies.length?`<ul class="support-company-list" role="list">${companies.map(company=>`<li class="support-company-chip"${company.active?' data-active':''}><span data-user-content>${esc(company.name)}</span>${company.active?`<span class="support-visually-hidden"> · ${workspaceText('activeCompany')}</span>`:''}</li>`).join('')}</ul>`:'<span class="support-company-empty">—</span>'}
+          </div>
           <div class="support-state-cell"><span class="support-status" data-status="${status}">${esc(label)}</span>${['high','urgent'].includes(ticket.priority)?`<small class="support-priority" data-priority="${esc(ticket.priority)}">${priorityText(ticket.priority)}</small>`:''}${ticket.response_due_at_effective?`<small class="support-due">${t('responseDue')}: ${esc(i18n.date(ticket.response_due_at_effective))}</small>`:''}</div>
           <div class="support-owner-cell"><span class="support-cell-label">${t('assignee')}</span><span data-user-content>${esc(ticket.assignee_name||t('unassigned'))}</span></div>
           <div class="support-date-cell"><span class="support-cell-label">${t('lastMessage')}</span><span>${esc(i18n.date(ticket.last_message_at))}</span></div>
