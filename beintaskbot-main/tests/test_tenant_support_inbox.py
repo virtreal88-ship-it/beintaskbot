@@ -2136,3 +2136,29 @@ def test_support_card_period_priority_and_original_description(db,monkeypatch):
                                       (CB,41,ids['during']),(CA,42,ids['during'])]:
         with pytest.raises(TenantLinearError):
             require_card_message(PROFILE,key,channel,'client',lead,message_id)
+
+
+@pytest.mark.parametrize('scope, allowed', [('all', True), ('self', False), ('department', False), ('none', False)])
+def test_take_honors_explicit_support_scope_without_legacy_grant(db, monkeypatch, scope, allowed):
+    monkeypatch.setenv('TENANT_SCOPED_ACCESS_ENABLED', 'true')
+    ticket = manual()['ticket']['id']
+    claimant = {**PROFILE, 'telegram_id': 33}
+    db.execute("""INSERT INTO saas_tenant_members(tenant_id,telegram_id,role,display_name,permissions)
+      VALUES(%s::uuid,33,'operator','Scoped support employee','[]'::jsonb)""", (A,))
+    db.execute("""INSERT INTO saas_tenant_workflow_policies(tenant_id,policy_key,value)
+      VALUES(%s::uuid,'members',%s::jsonb) ON CONFLICT(tenant_id,policy_key)
+      DO UPDATE SET value=EXCLUDED.value""", (A,json.dumps({'33':{'access_scopes':{'support':{'view':'all','update':scope}}}})))
+    db.commit()
+    assert store.detail(claimant,ticket)['ticket']['status']=='new'
+    if allowed:
+        # Explicitly assigning someone else still uses the existing roster.
+        with pytest.raises(TenantLinearError, match='не имеет доступа к очереди'):
+            store.update(PROFILE,ticket,{'assigned_to':33})
+        claimed = store.update(claimant,ticket,{'action':'take'})['ticket']
+        assert claimed['assigned_to']==33 and claimed['status']=='in_progress'
+        with pytest.raises(TenantLinearError, match='уже взял'):
+            store.update(PROFILE,ticket,{'action':'take'})
+    else:
+        with pytest.raises(TenantLinearError):
+            store.update(claimant,ticket,{'action':'take'})
+        assert store.detail(PROFILE,ticket)['ticket']['assigned_to'] is None

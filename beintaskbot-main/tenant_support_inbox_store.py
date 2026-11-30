@@ -959,7 +959,13 @@ def update(profile, ticket_id, data):
                 data={**data,'assigned_developer_channel_id':None,'assigned_developer_conversation_id':None}
             if 'assigned_to' in data and data['assigned_to'] is not None:
                 assigned = int(data['assigned_to'])
-                if assigned not in {int(m['telegram_id']) for m in eligible_members(cur,tenant)}:
+                # "Take" can only assign to the caller. The locked ticket already
+                # passed require(..., 'update'); honor an explicit scope for this
+                # self-claim instead of also requiring the retired grant.
+                scoped_self_claim = (take and assigned == actor
+                    and policy.action_scope('support','update') is not None
+                    and policy.profile.get('role') != 'master')
+                if not scoped_self_claim and assigned not in {int(m['telegram_id']) for m in eligible_members(cur,tenant)}:
                     raise TenantLinearError('Сотрудник не имеет доступа к очереди этой компании.',403)
                 # Keep membership stable until the update commits.
                 _authorize(cur,{'tenant_id':tenant,'telegram_id':assigned})
