@@ -14,7 +14,7 @@ const read=file=>fs.readFileSync(path.join(__dirname,'..',file),'utf8');
    const original=fetch;window.testSupport={calls:[],writes:[],allowed:true,readOnly:false};
    window.tenantOperator={hasRight:()=>testSupport.allowed,messageMarkup:items=>items.map(m=>'<p>'+m.body+'</p>').join('')};
    const tickets=[
-    {id:'00000001-0000-4000-8000-000000000001',contact_name:'Учебная компания',description:'Касса не печатает чек после замены принтера. Проверить подключение и настройки.',status:'waiting',priority:'urgent',channel_id:'channel-a',channel_name:'Техническая поддержка',conversation_id:'conversation-a',lead_id:41,assigned_to:null,assignee_name:'',source:'ai_handoff',last_message_at:'2026-11-17T08:15:00Z',ai_state:'human',summary_state:'unavailable',suggestions:'',next_steps:'Проверить кабель и тестовую печать',risk_assessment:''},
+    {id:'00000001-0000-4000-8000-000000000001',contact_name:'Учебная компания',description:'Касса не печатает чек после замены принтера. Проверить подключение и настройки.',status:'waiting',priority:'urgent',dialog_company_name:'Fixture & <Company>',channel_id:'channel-a',channel_name:'Техническая поддержка',conversation_id:'conversation-a',lead_id:41,assigned_to:null,assignee_name:'',source:'ai_handoff',last_message_at:'2026-11-17T08:15:00Z',ai_state:'human',summary_state:'unavailable',suggestions:'',next_steps:'Проверить кабель и тестовую печать',risk_assessment:''},
     {id:'00000002-0000-4000-8000-000000000002',contact_name:'Учебный магазин',description:'Уточнить порядок продолжения инвентаризации на следующий день.',status:'in_progress',priority:'high',channel_id:'channel-a',channel_name:'Техническая поддержка',conversation_id:'conversation-b',lead_id:42,assigned_to:11,assignee_name:'Сотрудник поддержки',source:'manual',last_message_at:'2026-11-17T07:42:00Z',ai_state:'active',agent_id:'synthetic-agent',summary_state:'unavailable'},
     {id:'00000003-0000-4000-8000-000000000003',contact_name:'Учебный клиент',description:'Вопрос по настройке доступа нового кассира.',status:'new',priority:'normal',channel_id:'channel-a',channel_name:'Техническая поддержка',conversation_id:'conversation-c',lead_id:43,last_message_at:'2026-11-17T07:30:00Z',ai_state:'human',summary_state:'unavailable'}
    ];
@@ -66,6 +66,8 @@ const read=file=>fs.readFileSync(path.join(__dirname,'..',file),'utf8');
   assert.equal(rowStyles[1].shadow,'none','high priority remains visually distinct from urgent');
   assert.equal(rowStyles[1].background,rowStyles[2].background);
   assert(await listStatus.isVisible());
+  assert.equal(await urgent.locator('.support-company').innerText(),'Компания: Fixture & <Company>');
+  assert.equal(await list.locator('.support-company').count(),1);
   assert(await page.locator('#supportSearch').evaluate(n=>!!n.form&&!Array.from(n.form.elements).some(e=>e.type==='password')));
   const screenshot=label=>page.screenshot({path:path.join(artifacts,`${width}-${label}.png`)});
   await screenshot('queue');

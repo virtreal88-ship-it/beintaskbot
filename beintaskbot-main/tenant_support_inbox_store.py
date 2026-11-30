@@ -433,6 +433,34 @@ def eligible_members(cur, tenant):
     return [dict(row) for row in cur.fetchall()]
 
 
+def _case_company_names(cur, tenant, policy, tickets):
+    from tenant_dialog_access import sql_filter
+    from tenant_dialog_company_binding import attach_list_company_names, feature_for
+    from tenant_dialog_lifecycle import visibility_sql
+    from tenant_operator_dialog_removal import CONNECT_VISIBLE_SQL
+
+    if not tickets or not feature_for(policy.profile):
+        return {}
+    route_keys = sorted({(row['lead_id'], str(row['channel_id']), row['conversation_id']) for row in tickets})
+    leads, channels, peers = map(list, zip(*route_keys))
+    provider, channel = "'connect'", "c.connect_channel_id::text"
+    source_filter = sql_filter(policy, provider, channel)
+    owner = policy.profile.get('role') == 'owner'
+    dialog_filter = visibility_sql(cur, policy, provider, channel, 'c.conversation_id',
+                                   owner_overview=owner, allow_closed_archive=owner)
+    # A ticket is not a grant to read the linked WhatsApp dialogue.
+    cur.execute(f"""SELECT 'connect' AS provider,c.lead_id,{channel} AS channel_id,c.conversation_id
+      FROM unnest(%s::bigint[],%s::uuid[],%s::text[]) r(lead_id,channel_id,conversation_id)
+      JOIN saas_connect_conversations c ON c.tenant_id=%s::uuid AND c.lead_id=r.lead_id
+        AND c.connect_channel_id=r.channel_id AND c.conversation_id=r.conversation_id
+      WHERE ({source_filter}) AND ({dialog_filter}) AND ({CONNECT_VISIBLE_SQL})""",
+                (leads, channels, peers, tenant))
+    cards = cur.fetchall()
+    attach_list_company_names(cur, tenant, cards, policy=policy)
+    return {(row['lead_id'], row['channel_id'], row['conversation_id']): row['dialog_company_name']
+            for row in cards if row.get('dialog_company_name')}
+
+
 def listing(profile, status='unresolved', assignee='', offset=0, search='', channel_id=''):
     if status not in STATUSES | {'unresolved','all','attention'}:
         raise TenantLinearError('Некорректный статус.')
@@ -467,6 +495,7 @@ def listing(profile, status='unresolved', assignee='', offset=0, search='', chan
                     WHEN sla.response_hours ? t.priority THEN t.created_at + make_interval(hours=>(sla.response_hours->>t.priority)::integer)
                     ELSE NULL END) ASC NULLS LAST,(t.source='ai_handoff') DESC,(t.status='waiting') DESC,t.created_at,t.id LIMIT 51 OFFSET %s''', (*args,offset))
             rows = cur.fetchall()
+            company_names = _case_company_names(cur, tenant, policy, rows[:50])
             # Assignee options are mutation context, not a support-read grant
             # to enumerate the company roster. Only expose them when this page
             # contains a currently editable document.
@@ -501,6 +530,9 @@ def listing(profile, status='unresolved', assignee='', offset=0, search='', chan
                 sla_policy=configured.get('response_hours') or {}
     ticket_rows=[_ticket_public(row,policy) for row in rows[:50]]
     for row in ticket_rows:
+        company_name = company_names.get((row['lead_id'], row['channel_id'], row['conversation_id']))
+        if company_name:
+            row['dialog_company_name'] = company_name
         row.pop('reply_draft',None)
         row.pop('risk_assessment',None)
     result={'tickets': ticket_rows, 'members': members, 'channels':channels, 'unresolved_count':unresolved_count,
