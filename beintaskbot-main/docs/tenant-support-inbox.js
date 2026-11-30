@@ -1176,7 +1176,7 @@
   async function openNotification({ticketId,replyId}={}){
     if(!member||!allowed()||typeof ticketId!=='string'||!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(ticketId)||typeof replyId!=='string'||!replyId||replyId.length>200)return false;
     ticketId=ticketId.toLowerCase();const version=epoch,owner=identity(member);install();if(!$('supportDetailContent'))return false;
-    directTicketKey=epoch+':'+ticketId+':reply:'+replyId;writeTicketRoute(ticketId,'',new URLSearchParams(location.search).get('support_ticket_id')===ticketId);
+    directTicketKey=epoch+':'+ticketId+':';writeTicketRoute(ticketId,'',new URLSearchParams(location.search).get('support_ticket_id')===ticketId);
     window.tenantAppNavigate?.('support',false);
     if(version!==epoch||owner!==identity(member)||!allowed()||!await open(ticketId))return false;
     selectCaseTab('history',{persist:false});
