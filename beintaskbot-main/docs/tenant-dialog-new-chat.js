@@ -46,9 +46,9 @@
     if(sourceOwner!==owner){sources=[];loadedAt=0;sourceLoad=null;sourceOwner=owner;}
     if(sourceLoad)return sourceLoad;
     if(!force&&Date.now()-loadedAt<30000)return sources;
-    loadedAt=Date.now();
     const request=api().then(result=>{
       if(sourceOwner!==owner||keyFor(identity())!==owner)return [];
+      loadedAt=Date.now();
       sources=Array.isArray(result.sources)?result.sources:[];
       return sources;
     });

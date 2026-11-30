@@ -130,7 +130,7 @@ function installCardFixture(){
       fixture.groupRosterReads.push({method,scope:Object.fromEntries(url.searchParams)});
       return reply({status:'available',phones:['+994500000041'],observed_at:'2026-11-02T10:00:00Z',total:1});
     }
-    if(url.pathname.endsWith('/dialogs/new')&&fixture.caseSourceList){
+    if(url.pathname.endsWith('/dialogs/new')){
       if(method==='GET')return reply({sources:[{channel_id:fixture.otherSource,name:'Personal source',owned_by_me:true},{channel_id:channel,name:'Shared source',owned_by_me:false}]});
       const outgoing=JSON.parse(options.body);fixture.newCaseChatPosts=(fixture.newCaseChatPosts||0)+1;
       if(outgoing.channel_id!==fixture.otherSource||outgoing.phone!=='+994500000042'||!outgoing.text)return reply('Wrong route',400);
