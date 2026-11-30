@@ -8,7 +8,7 @@ def create_schema(conn):
           tenant_id UUID NOT NULL REFERENCES saas_tenants(id) ON DELETE CASCADE,
           id UUID NOT NULL,channel_id UUID NOT NULL,conversation_id TEXT NOT NULL,
           source TEXT NOT NULL CHECK(source IN ('manual','ai_handoff')),
-          reason TEXT NOT NULL DEFAULT '',description TEXT NOT NULL DEFAULT '',
+          reason TEXT NOT NULL DEFAULT '',title TEXT NOT NULL DEFAULT '',description TEXT NOT NULL DEFAULT '',
           summary TEXT NOT NULL DEFAULT '',suggestions TEXT NOT NULL DEFAULT '',next_steps TEXT NOT NULL DEFAULT '',
           risk_assessment TEXT NOT NULL DEFAULT '',reply_draft TEXT NOT NULL DEFAULT '',
           priority TEXT NOT NULL DEFAULT 'normal',
@@ -31,6 +31,7 @@ def create_schema(conn):
         migrate_resource_ownership(cur, ('saas_support_tickets',))
         cur.execute('CREATE INDEX IF NOT EXISTS saas_support_queue_idx ON saas_support_tickets(tenant_id,status,assigned_to,created_at)')
         cur.execute('ALTER TABLE saas_support_tickets ADD COLUMN IF NOT EXISTS deleted_at TIMESTAMPTZ NULL')
+        cur.execute("ALTER TABLE saas_support_tickets ADD COLUMN IF NOT EXISTS title TEXT NOT NULL DEFAULT ''")
         cur.execute("ALTER TABLE saas_support_tickets ADD COLUMN IF NOT EXISTS completion_outcome TEXT NOT NULL DEFAULT ''")
         cur.execute("ALTER TABLE saas_support_tickets ADD COLUMN IF NOT EXISTS completion_note TEXT NOT NULL DEFAULT ''")
         cur.execute("ALTER TABLE saas_support_tickets ADD COLUMN IF NOT EXISTS knowledge_candidate_requested BOOLEAN NOT NULL DEFAULT FALSE")

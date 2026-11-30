@@ -483,11 +483,11 @@
   }
   const completionText=key=>({complete:{ru:'Завершить обращение',az:'Müraciəti tamamla',en:'Complete request'},heading:{ru:'Результат обращения',az:'Müraciətin nəticəsi',en:'Request outcome'},resolved:{ru:'Решено и подтверждено',az:'Həll edildi və təsdiqləndi',en:'Resolved and confirmed'},unknown:{ru:'Рекомендации даны, результат неизвестен',az:'Tövsiyə verildi, nəticə məlum deyil',en:'Advice given, result unknown'},unresolved:{ru:'Не решено',az:'Həll edilməyib',en:'Unresolved'},info:{ru:'Информационная консультация',az:'Məlumat məsləhəti',en:'Informational'},note:{ru:'Комментарий сотрудника (необязательно)',az:'Əməkdaşın qeydi (məcburi deyil)',en:'Employee note (optional)'},propose:{ru:'Предложить добавить опыт в базу знаний',az:'Təcrübəni bilik bazasına əlavə etməyi təklif et',en:'Propose adding this experience to Knowledge'},save:{ru:'Завершить обращение',az:'Müraciəti tamamla',en:'Complete request'},case:{ru:'Создать кейс с AI',az:'AI ilə hal yarat',en:'Create case with AI'},done:{ru:'Обращение завершено. Публикация знания не выполнялась.',az:'Müraciət tamamlandı. Bilik dərc edilmədi.',en:'Request completed. No knowledge was published.'},creating:{ru:'Подготовка кандидата кейса…',az:'Hal namizədi hazırlanır…',en:'Preparing a case candidate…'},caseReady:{ru:'Кандидат открыт в редакторе кейсов для проверки.',az:'Namizəd yoxlama üçün hallar redaktorunda açıldı.',en:'Candidate opened in the case editor for review.'},close:{ru:'Закрыть',az:'Bağla',en:'Close'}}[key]?.[i18n.language]||'');
   function notice(text){if($('operatorNotice'))$('operatorNotice').textContent=text||'';}
-  const manualCaseCopy=key=>({ru:{intro:'Создать обращение по этому диалогу? Разработчика можно спросить отдельно.',pending:'Предыдущий запрос ещё не подтверждён. Можно проверить тот же запрос.',check:'Проверить сохранённый запрос',mismatch:'Сервер не подтвердил точное обращение. Создание приостановлено; проверьте обращение в CRM.',storage:'Не удалось сохранить запрос в этом браузере. Обращение не создавалось.',cancel:'Закрыть'},az:{intro:'Bu dialoq üzrə müraciət yaradılsın? Tərtibatçı ilə ayrıca məsləhətləşmək olar.',pending:'Əvvəlki sorğu hələ təsdiqlənməyib. Eyni sorğunu yoxlamaq olar.',check:'Saxlanmış sorğunu yoxla',mismatch:'Server dəqiq müraciəti təsdiqləmədi. Yaratma dayandırılıb; CRM-də müraciəti yoxlayın.',storage:'Sorğunu bu brauzerdə saxlamaq olmadı. Müraciət yaradılmadı.',cancel:'Bağla'},en:{intro:'Create a case for this conversation? You can consult a developer separately.',pending:'The previous request is unconfirmed. Check the same request.',check:'Check saved request',mismatch:'The server did not confirm the exact case. Creation is on hold; check the case in CRM.',storage:'Could not save this request in the browser. No case was created.',cancel:'Close'}}[i18n.language]||{})[key]||key;
+  const manualCaseCopy=key=>({ru:{intro:'Создать обращение по этому диалогу?',pending:'Предыдущий запрос ещё не подтверждён. Можно проверить тот же запрос.',check:'Проверить сохранённый запрос',mismatch:'Сервер не подтвердил точное обращение. Создание приостановлено; проверьте обращение в CRM.',storage:'Не удалось сохранить запрос в этом браузере. Обращение не создавалось.',cancel:'Закрыть'},az:{intro:'Bu dialoq üzrə müraciət yaradılsın?',pending:'Əvvəlki sorğu hələ təsdiqlənməyib. Eyni sorğunu yoxlamaq olar.',check:'Saxlanmış sorğunu yoxla',mismatch:'Server dəqiq müraciəti təsdiqləmədi. Yaratma dayandırılıb; CRM-də müraciəti yoxlayın.',storage:'Sorğunu bu brauzerdə saxlamaq olmadı. Müraciət yaradılmadı.',cancel:'Bağla'},en:{intro:'Create a case for this conversation?',pending:'The previous request is unconfirmed. Check the same request.',check:'Check saved request',mismatch:'The server did not confirm the exact case. Creation is on hold; check the case in CRM.',storage:'Could not save this request in the browser. No case was created.',cancel:'Close'}}[i18n.language]||{})[key]||key;
   const caseCreationText=key=>({
-    ru:{description:'Описание обращения',employeeRequest:'Что требуется сотруднику',savedWithoutAccess:'Обращение создано. У вас нет права просмотра.',priority:'Приоритет',normal:'Обычный',high:'Высокий',urgent:'Срочный'},
-    az:{description:'Müraciətin təsviri',employeeRequest:'Əməkdaşdan nə tələb olunur',savedWithoutAccess:'Müraciət yaradıldı. Baxış icazəniz yoxdur.',priority:'Prioritet',normal:'Adi',high:'Yüksək',urgent:'Təcili'},
-    en:{description:'Case description',employeeRequest:'What the employee needs to do',savedWithoutAccess:'Case created. You do not have permission to view it.',priority:'Priority',normal:'Normal',high:'High',urgent:'Urgent'}
+    ru:{title:'Заголовок обращения',description:'Описание обращения',employeeRequest:'Что требуется сотруднику',savedWithoutAccess:'Обращение создано. У вас нет права просмотра.',priority:'Приоритет',normal:'Обычный',high:'Высокий',urgent:'Срочный'},
+    az:{title:'Müraciətin başlığı',description:'Müraciətin təsviri',employeeRequest:'Əməkdaşdan nə tələb olunur',savedWithoutAccess:'Müraciət yaradıldı. Baxış icazəniz yoxdur.',priority:'Prioritet',normal:'Adi',high:'Yüksək',urgent:'Təcili'},
+    en:{title:'Case title',description:'Case description',employeeRequest:'What the employee needs to do',savedWithoutAccess:'Case created. You do not have permission to view it.',priority:'Priority',normal:'Normal',high:'High',urgent:'Urgent'}
   }[i18n.language]||{})[key]||key;
   const manualCaseFlights=new Set();
   const canCreateManualCase=route=>!route?.lifecycle_enabled||(route.can_send===true&&route.lifecycle?.state==='accepted'&&String(route.lifecycle.operator_id)===String(member?.telegram_id)&&typeof route.lifecycle.id==='string'&&!!route.lifecycle.id&&Number.isSafeInteger(route.lifecycle.revision)&&route.lifecycle.revision>=0);
@@ -520,6 +520,9 @@
       const title=document.createElement('h2');title.id='operatorCreateCaseTitle';title.textContent=t('createTicket');
       const form=document.createElement('form'),intro=document.createElement('p');intro.textContent=manualCaseCopy('intro');
       const status=document.createElement('p');status.setAttribute('role','status');status.setAttribute('aria-live','polite');
+      const caseTitleLabel=document.createElement('label'),caseTitle=document.createElement('input');
+      caseTitleLabel.textContent=caseCreationText('title');caseTitle.name='title';caseTitle.required=true;caseTitle.maxLength=160;
+      caseTitleLabel.append(caseTitle);
       const descriptionLabel=document.createElement('label'),description=document.createElement('textarea');
       descriptionLabel.textContent=caseCreationText('description');description.required=true;description.maxLength=1000;description.rows=3;
       description.name='description';descriptionLabel.append(description);
@@ -537,11 +540,12 @@
       actions.className='operator-complete-actions';
       submit.type='submit';submit.className='primary';submit.textContent=t('createTicket');
       cancel.type='button';cancel.className='outline';cancel.textContent=manualCaseCopy('cancel');
-      actions.append(submit,cancel);form.append(intro,descriptionLabel,requestLabel,priorityLabel,status,actions);
+      actions.append(submit,cancel);form.append(intro,caseTitleLabel,descriptionLabel,requestLabel,priorityLabel,status,actions);
       card.append(title,form);modal.append(card);document.body.append(modal);
       const paintSaved=()=>{
         if(!saved)return;
         if(saved.payload.description){
+          caseTitle.value=saved.payload.title||saved.payload.description.slice(0,160);caseTitle.disabled=true;
           description.value=saved.payload.description;description.disabled=true;
           employeeRequest.value=saved.payload.employee_request||saved.payload.next_steps||'';employeeRequest.disabled=true;
           priority.value=saved.payload.priority||'normal';priority.disabled=true;
@@ -550,7 +554,7 @@
         status.textContent=manualCaseCopy('pending');
       };paintSaved();
       let posting=false;
-      for(const field of [description,employeeRequest]){
+      for(const field of [caseTitle,description,employeeRequest]){
         field.oninput=()=>{field.setCustomValidity('');status.textContent='';};
       }
       const dispose=()=>{modal.remove();document.removeEventListener('keydown',onKey,true);for(const type of ['tenant-profile','tenant-auth-invalid','tenant-chat-close','tenant-view'])document.removeEventListener(type,onScope);};const onScope=()=>{if(!same())dispose();};
@@ -560,10 +564,10 @@
         event.preventDefault();if(posting||manualCaseFlights.has(key)||!same())return;
         if(!saved?.payload.description){
           if(!canCreateManualCase(route))return;
-          for(const [field,label] of [[description,'description'],[employeeRequest,'employeeRequest']]){
+          for(const [field,label] of [[caseTitle,'title'],[description,'description'],[employeeRequest,'employeeRequest']]){
             if(!field.value.trim()){field.setCustomValidity(caseCreationText(label));field.reportValidity();return;}
           }
-          const content={description:description.value.trim(),employee_request:employeeRequest.value.trim(),priority:priority.value};
+          const content={title:caseTitle.value.trim(),description:description.value.trim(),employee_request:employeeRequest.value.trim(),priority:priority.value};
           const base=saved?.payload||{request_id:crypto.randomUUID(),lead_id:route.lead_id,channel_id:route.channel_id,conversation_id:route.conversation_id,
             expected_tenant_id:member.tenant_id,expected_user_id:member.telegram_id,...(route.lifecycle_enabled?{episode_id:route.lifecycle.id,expected_revision:route.lifecycle.revision}:{})};
           const proposed={...saved,payload:{...base,...content}};
@@ -601,12 +605,12 @@
             return;
           }
           if(modal.isConnected){
-            if(rejected){description.disabled=false;employeeRequest.disabled=false;priority.disabled=false;submit.textContent=t('createTicket');}
+            if(rejected){caseTitle.disabled=false;description.disabled=false;employeeRequest.disabled=false;priority.disabled=false;submit.textContent=t('createTicket');}
             status.textContent=rejected?error.message:error.message+' '+manualCaseCopy('pending');
           }
         }finally{posting=false;manualCaseFlights.delete(key);if(modal.isConnected){submit.disabled=false;cancel.disabled=false;if(!card.contains(document.activeElement))cancel.focus();}}
       };
-      (saved?cancel:description).focus();
+      (saved?cancel:caseTitle).focus();
     }catch(error){if(same()){const status=$('operatorChatError')||$('supportNotice');if(status)status.textContent=error.message;button.disabled=false;}}
     finally{if(!same()){$('operatorCreateCaseModal')?.remove();button.disabled=false;}}
   }
@@ -3472,15 +3476,15 @@
   function supportCaseBlock(route,block){
     const item=route.support_case;
     const labels={
-      ru:{title:'Обращение',status:'Статус',responsible:'Ответственный',new:'Новое',waiting:'Ожидает',in_progress:'В работе',resolved:'Решено'},
-      az:{title:'Müraciət',status:'Status',responsible:'Məsul şəxs',new:'Yeni',waiting:'Gözləyir',in_progress:'İcradadır',resolved:'Həll edilib'},
-      en:{title:'Support case',status:'Status',responsible:'Responsible',new:'New',waiting:'Waiting',in_progress:'In progress',resolved:'Resolved'},
+      ru:{title:'Обращение',heading:'Заголовок'},
+      az:{title:'Müraciət',heading:'Başlıq'},
+      en:{title:'Support case',heading:'Title'},
     };
     if(route.provider!=='connect'||!item||!['new','waiting','in_progress','resolved'].includes(item.status))return '';
     const copy=labels[i18n.language]||labels.en;
     const row=(label,value,field)=>`<div class="operator-client-panel-row" data-client-case-field="${field}"><small>${esc(label)}</small><span data-user-content>${esc(value)}</span></div>`;
-    const name=typeof item.responsible_name==='string'&&item.responsible_name.trim()?item.responsible_name:'';
-    return block(copy.title,row(copy.status,copy[item.status],'status')+(name?row(copy.responsible,name,'responsible'):''));
+    const title=String(item.title||item.description||'').replace(/\s+/g,' ').trim().slice(0,160);
+    return block(copy.title,title?row(copy.heading,title,'title'):'');
   }
   async function showClientTransfer(route,card,current){
     const host=card.querySelector('[data-client-transfer]');
