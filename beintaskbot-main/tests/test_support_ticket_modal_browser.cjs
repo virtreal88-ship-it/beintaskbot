@@ -92,6 +92,8 @@ function installCardFixture(){
     if(url.pathname.startsWith('/api/platform/operator/dialog-company')){
       const body=options.body?JSON.parse(options.body):{};
       fixture.companyReads.push({path:url.pathname,query:Object.fromEntries(url.searchParams),body});
+      // This fixture has no support-wide Operator grant for the case-only path.
+      if(url.searchParams.has('case_id')||body.case_id)return reply('Нет доступа к связанному диалогу.',403);
       const general=url.pathname==='/api/platform/operator/dialog-company';
       const profile=body.action==='company_profile',section=body.action==='company_tasks';
       const extra=profile?{company_profile:{state:'available',actions:[],registration_phone:'+994000000000',balance:25}}:section?{company_section:{state:'available',rows:[]}}:{};
