@@ -46,9 +46,9 @@
     if(sourceOwner!==owner){sources=[];loadedAt=0;sourceLoad=null;sourceOwner=owner;}
     if(sourceLoad)return sourceLoad;
     if(!force&&Date.now()-loadedAt<30000)return sources;
-    loadedAt=Date.now();
     const request=api().then(result=>{
       if(sourceOwner!==owner||keyFor(identity())!==owner)return [];
+      loadedAt=Date.now();
       sources=Array.isArray(result.sources)?result.sources:[];
       return sources;
     });
@@ -69,7 +69,7 @@
     dialog.addEventListener('input',event=>{
       if(!formState||formState.submitted)return;
       formState.requestId=crypto.randomUUID();
-      const member=identity();if(member)try{sessionStorage.setItem(keyFor(member),JSON.stringify({channel_id:dialog.querySelector('[data-field=source]').value,phone:dialog.querySelector('[data-field=phone]').value,text:dialog.querySelector('[data-field=text]').value,request_id:formState.requestId,submitted:formState.submitted===true}));}catch{}
+      const member=identity();if(member)try{sessionStorage.setItem(formState.key,JSON.stringify({channel_id:dialog.querySelector('[data-field=source]').value,phone:dialog.querySelector('[data-field=phone]').value,text:dialog.querySelector('[data-field=text]').value,request_id:formState.requestId,submitted:formState.submitted===true}));}catch{}
     });
     return dialog;
   }
@@ -83,18 +83,27 @@
     node.querySelector('[data-field=phone]').placeholder='+994501234567';node.querySelector('[data-field=text]').placeholder=c.textHint;
   }
 
-  async function open(){
+  async function open(context=null){
+    if(formState?.submitting||dialog?.open)return;
+    const owner=keyFor(identity());
     const c=language(),button=document.getElementById('operatorNewChat');if(button)button.disabled=true;
     try{
-      const available=await loadSources(true);if(!available.length)throw Error(c.noSource);
+      const permitted=await loadSources(true);
+      if(keyFor(identity())!==owner||context&&!context.isCurrent())return;
+      const available=context?permitted.filter(source=>source.owned_by_me===true&&source.channel_id===context.channelId):permitted;
+      if(!available.length)throw Error(c.noSource);
       const node=ensureDialog();localize(node);const select=node.querySelector('[data-field=source]');
       select.replaceChildren(...available.map(source=>{const option=document.createElement('option');option.value=source.channel_id;option.textContent=source.name||'WhatsApp';return option;}));
-      const member=identity();let saved=null;try{saved=JSON.parse(sessionStorage.getItem(keyFor(member))||'null')}catch{}
-      const eligible=saved&&saved.request_id&&available.some(source=>source.channel_id===saved.channel_id);
-      formState={owner:keyFor(member),requestId:eligible?saved.request_id:crypto.randomUUID(),submitted:eligible&&saved.submitted===true,submitting:false};
+      const key=context?owner+':case:'+context.ticketId+':'+context.phone:owner;
+      let saved=null;try{saved=JSON.parse(sessionStorage.getItem(key)||'null')}catch{}
+      const eligible=saved&&saved.request_id&&(!context||context.phone===saved.phone)&&available.some(source=>source.channel_id===saved.channel_id);
+      if(context&&saved?.submitted&&!eligible)throw Error(c.unknown);
+      formState={key,owner,context,requestId:eligible?saved.request_id:crypto.randomUUID(),submitted:eligible&&saved.submitted===true,submitting:false};
       node.querySelector('form').reset();
+      const phone=node.querySelector('[data-field=phone]');phone.readOnly=Boolean(context);
+      if(context){phone.value=context.phone;select.value=context.channelId;}
       if(eligible){select.value=saved.channel_id;node.querySelector('[data-field=phone]').value=saved.phone||'';node.querySelector('[data-field=text]').value=saved.text||'';}
-      for(const field of node.querySelectorAll('[data-field]'))field.disabled=formState.submitted===true;
+      for(const field of node.querySelectorAll('[data-field]'))field.disabled=formState.submitted===true||Boolean(context)&&field.dataset.field==='source';
       node.querySelector('[role=status]').textContent=formState.submitted?c.unknown:'';node.querySelector('[data-new-chat-send]').disabled=false;node.querySelector('[data-new-chat-send]').textContent=formState.submitted?c.check:c.send;
       if(typeof node.showModal==='function')node.showModal();else node.setAttribute('open','');
       node.querySelector('[data-field=phone]').focus();
@@ -103,39 +112,48 @@
   }
 
   async function submit(event){
-    event.preventDefault();if(!formState||formState.submitting||formState.owner!==keyFor(identity()))return;
+    event.preventDefault();if(!formState||formState.submitting||formState.owner!==keyFor(identity())
+      ||formState.context&&!formState.context.isCurrent())return;
     const node=dialog,c=language(),button=node.querySelector('[data-new-chat-send]'),status=node.querySelector('[role=status]'),member=identity();
+    const flow=formState,context=flow.context;
     const payload={channel_id:node.querySelector('[data-field=source]').value,phone:node.querySelector('[data-field=phone]').value.trim(),text:node.querySelector('[data-field=text]').value,request_id:formState.requestId};
-    if(!payload.channel_id||!/^\+[1-9]\d{5,14}$/.test(payload.phone)||!payload.text.trim()){status.textContent=c.error;return;}
+    if(!payload.channel_id||!/^\+[1-9]\d{5,14}$/.test(payload.phone)||!payload.text.trim()||context&&(payload.phone!==context.phone||payload.channel_id!==context.channelId)){status.textContent=c.error;return;}
     formState.submitting=true;formState.submitted=true;button.disabled=true;button.textContent=c.sending;status.textContent='';
     for(const field of node.querySelectorAll('[data-field]'))field.disabled=true;
     try{
-      sessionStorage.setItem(keyFor(member),JSON.stringify({...payload,submitted:true}));
+      sessionStorage.setItem(flow.key,JSON.stringify({...payload,submitted:true}));
       const result=await api('POST',payload);
+      if(formState!==flow||flow.owner!==keyFor(identity()))return;
       if(result.existing){
         status.textContent=c.openExisting;
-        try{sessionStorage.removeItem(keyFor(member));}catch{}
+        if(context)try{sessionStorage.setItem(flow.key,JSON.stringify({...payload,submitted:false}));}catch{}
+        else try{sessionStorage.removeItem(flow.key);}catch{}
         node.close?.();node.removeAttribute('open');formState=null;
-        await window.tenantOperator?.openDialog?.({...result.route,compose_draft:payload.text});
+        if(context){
+          if(context.isCurrent()&&await context.onOpened(result.route,payload.text))
+            try{sessionStorage.removeItem(flow.key);}catch{}
+        }else await window.tenantOperator?.openDialog?.({...result.route,compose_draft:payload.text});
         return;
       }
       if(result.state==='accepted'){
-        status.textContent=c.sent;try{sessionStorage.removeItem(keyFor(member));}catch{}
+        status.textContent=c.sent;try{sessionStorage.removeItem(flow.key);}catch{}
         const route=result.route;node.close?.();node.removeAttribute('open');formState=null;
-        await window.tenantOperator?.refresh?.();await window.tenantOperator?.openDialog?.(route);
+        if(context){if(context.isCurrent())await context.onOpened(route);}
+        else {await window.tenantOperator?.refresh?.();await window.tenantOperator?.openDialog?.(route);}
         return;
       }
       if(result.state==='unknown')status.textContent=c.unknown;else status.textContent=c.error;
-      if(member)try{sessionStorage.setItem(keyFor(member),JSON.stringify({...payload,submitted:true}));}catch{}
+      if(member)try{sessionStorage.setItem(flow.key,JSON.stringify({...payload,submitted:true}));}catch{}
     }catch(error){
+      if(formState!==flow||flow.owner!==keyFor(identity()))return;
       status.textContent=error.keep_request?c.unknown:(error.status===503?c.unknown:error.message||c.error);
       const uncertain=error.keep_request===true||!error.status||error.status>=500;
       if(uncertain)status.textContent=c.unknown;
       formState.submitted=uncertain;
-      if(!uncertain){formState.requestId=crypto.randomUUID();for(const field of node.querySelectorAll('[data-field]'))field.disabled=false;}
-      if(member)try{sessionStorage.setItem(keyFor(member),JSON.stringify({...payload,request_id:formState.requestId,submitted:uncertain}));}catch{}
+      if(!uncertain){formState.requestId=crypto.randomUUID();for(const field of node.querySelectorAll('[data-field]'))field.disabled=Boolean(context)&&field.dataset.field==='source';}
+      if(member)try{sessionStorage.setItem(flow.key,JSON.stringify({...payload,request_id:formState.requestId,submitted:uncertain}));}catch{}
     }finally{
-      if(dialog?.isConnected&&formState){formState.submitting=false;button.disabled=false;button.textContent=formState.submitted?c.check:c.send;}
+      if(dialog?.isConnected&&formState===flow){formState.submitting=false;button.disabled=false;button.textContent=formState.submitted?c.check:c.send;}
     }
   }
 
@@ -167,5 +185,14 @@
   observer.observe(root,{childList:true,subtree:true});
   document.addEventListener('tenant-profile',()=>{if(formState&&formState.owner!==keyFor(identity())){dialog?.close();formState=null;}void install();});
   document.addEventListener('tenant-language',()=>{const button=document.getElementById('operatorNewChat');if(button)localizeButton(button);if(dialog?.isConnected)localize(dialog);});
+  window.tenantDialogNewChat={
+    async sourcesForCase(){
+      return (await loadSources()).filter(source=>source.owned_by_me===true);
+    },
+    openForCase(context){
+      if(!context?.ticketId||!context.channelId||!/^\+[1-9]\d{5,14}$/.test(context.phone||'')||!context.isCurrent?.())return;
+      return open(context);
+    }
+  };
   void install();
 })();

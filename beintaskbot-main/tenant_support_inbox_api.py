@@ -78,6 +78,10 @@ def handler(member_from_request, origin, logger, resource, *, message_updates=No
                 elif resource=='sla_policy':
                     from tenant_support_copilot import read_sla_policy
                     result=await record_read_io.run(read_sla_policy,profile)
+                elif resource=='ticket' and request.query.get('linked_dialogues')=='1':
+                    from tenant_support_reply import linked_dialogues
+                    _expected(request.query,profile)
+                    result=await record_read_io.run(linked_dialogues,profile,request.match_info['ticket_id'])
                 elif resource=='ticket' and request.query.get('reply_context')=='1':
                     from tenant_support_reply import context
                     _expected(request.query,profile)
