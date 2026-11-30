@@ -1238,11 +1238,25 @@
     return payload;
   }
   const api=async(path,method='GET',data)=>(await rawApi(endpoint+path,{method,...(data?{body:JSON.stringify({...data,expected_tenant_id:member?.tenant_id,expected_user_id:member?.telegram_id})}:{})})).result;
-  async function readDialogHistory(route, page, groupWorkRefresh, optionalGroupSource=false){
+  async function readDialogHistory(route,page,groupWorkRefresh,optionalGroupSource=false){
     const path='dialogs/history?'+timelineHistoryQuery(route,page,groupWorkRefresh);
-    if(!embeddedConversation&&!optionalGroupSource)return api(path);
-    const response=await rawApi(endpoint+path,{signal:embeddedConversation?.controller.signal},{optionalScopedRead:true});
-    return response.result;
+    const session=embeddedConversation;
+    if(!session&&!optionalGroupSource)return api(path);
+    const signal=session?.controller.signal;
+    const read=path=>rawApi(endpoint+path,{signal},{optionalScopedRead:true});
+    try{return (await read(path)).result;}
+    catch(error){
+      // Reuse the normal cross-owner search-view gate on the exact linked
+      // route. Opening a support case is not a new transcript permission.
+      if(error.status!==404||!session?.supportCase||embeddedConversation!==session||signal?.aborted
+          ||route.provider!=='connect'||!route.channel_id||!route.lead_id||!route.conversation_id
+          ||route.search_overview_read_only||route.case_attachment||route.source_message_id||optionalGroupSource)throw error;
+      const preview={...route,search_overview_read_only:true,search_overview_query:route.conversation_id};
+      const {result}=await read('dialogs/history?'+timelineHistoryQuery(preview,null,false));
+      if(!sameDialog(result?.dialog,route)||result.dialog.search_overview_read_only!==true||result.dialog.can_send!==false)throw error;
+      result.dialog.search_overview_query=preview.search_overview_query;
+      return result;
+    }
   }
   const duplicateCopy=(key)=>({
     ru:{title:'Поиск дублей',phone:'По номеру',name:'По имени',missing:'Диалоги без номера',search:'Найти',query:'Имя или последние 7 цифр номера',close:'Закрыть',open:'Открыть',prev:'Предыдущая',next:'Следующая',count:'{index} из {total}',more:'Ещё',empty:'Диалоги не найдены.',unavailable:'Объединение пока недоступно',noPhone:'Нет подтверждённого номера',noName:'Без имени',failed:'Не удалось выполнить действие. Обновите поиск и попробуйте снова.',busy:'Загрузка…',manual:'Указать номер для отображения',save:'Сохранить'},
@@ -2307,7 +2321,7 @@
       query.set('search_overview','1');query.set('search',String(route.search_overview_query||searchValue($('operatorSearch'))).trim());
       query.set('expected_tenant_id',member.tenant_id);query.set('expected_user_id',member.telegram_id);
     }
-    if(ownerOverviewMode()&&!route.case_attachment&&route.provider==='connect'&&route.channel_id&&route.conversation_id&&member?.tenant_id&&member?.telegram_id){
+    if(ownerOverviewMode()&&!(embeddedConversation?.supportCase&&route.search_overview_read_only)&&!route.case_attachment&&route.provider==='connect'&&route.channel_id&&route.conversation_id&&member?.tenant_id&&member?.telegram_id){
       query.set('owner_overview','1');query.set('expected_tenant_id',member.tenant_id);query.set('expected_user_id',member.telegram_id);
     }
     return query;
@@ -2744,7 +2758,7 @@
   async function markDialogReadIfVisible(page=currentPage){
     const route=page?.dialog,chat=$('chatRows'),messages=page?.messages||[],last=messages[messages.length-1],readId=Object.prototype.hasOwnProperty.call(page||{},'read_through_message_id')?page.read_through_message_id:last?.id;
     const groupTargets=page?.group_read_targets;
-    if(!route||route.archive_read_only||!last?.id||!(readId||groupTargets?.length)||displayedPage!==page||!chat?.isConnected||document.hidden||!inDialogsView()||!sameDialog(route,currentDialog))return;
+    if(!route||route.archive_read_only||(embeddedConversation?.supportCase&&route.search_overview_read_only)||!last?.id||!(readId||groupTargets?.length)||displayedPage!==page||!chat?.isConnected||document.hidden||!inDialogsView()||!sameDialog(route,currentDialog))return;
     if(!atBottom(chat))return;
     if(page.anchor_message_id&&String(page.anchor_message_id)!==String(last.id))return;
     const owner=identity(member),generation=epoch,key=owner+':'+generation+':'+dialogKey(route);
