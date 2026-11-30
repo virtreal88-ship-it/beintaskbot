@@ -11,7 +11,7 @@ async function setup(options={}){
  return{dom,w,d,state:w.caseUI,posts:()=>w.caseUI.calls.filter(c=>c.method==='POST'&&c.path==='/api/platform/ai/support-tickets'),sends:()=>w.caseUI.calls.filter(c=>c.method==='POST'&&c.path==='/api/platform/crm/chat/send'),close:()=>dom.window.close()};
 }
 async function openCreate(ctx){ctx.d.querySelector('[data-operator-create-ticket]').click();await settle();const modal=ctx.d.querySelector('#operatorCreateCaseModal');assert(modal);return modal;}
-const submit=async(ctx,form)=>{const field=form.querySelector('textarea');if(field&&!field.disabled&&!field.value)field.value='Synthetic case description';const request=form.elements.employee_request;if(request&&!request.disabled&&!request.value)request.value='Verify the issue';form.dispatchEvent(new ctx.w.Event('submit',{bubbles:true,cancelable:true}));};
+const submit=async(ctx,form)=>{const title=form.elements.title;if(title&&!title.disabled&&!title.value)title.value='Synthetic case title';const field=form.querySelector('textarea');if(field&&!field.disabled&&!field.value)field.value='Synthetic case description';const request=form.elements.employee_request;if(request&&!request.disabled&&!request.value)request.value='Verify the issue';form.dispatchEvent(new ctx.w.Event('submit',{bubbles:true,cancelable:true}));};
 const selectDeveloper=modal=>{assert.equal(modal.querySelector('select')?.id,'operatorCreateCasePriority');assert.equal(modal.querySelector('[type=checkbox]'),null);};
 function closeCreate(ctx,modal){modal.dispatchEvent(new ctx.w.KeyboardEvent('keydown',{key:'Escape',bubbles:true,cancelable:true}));assert.equal(ctx.d.querySelector('#operatorCreateCaseModal'),null);}
 async function mountDraft(ctx){
