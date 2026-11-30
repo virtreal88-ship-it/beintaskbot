@@ -370,6 +370,10 @@
     if(!desktop&&!visible){state.companyPanel?.setVisible(true);return;}
     const host=$('supportCompanyHost');
     if(!host)return;
+    if(desktop&&state.companyPanel&&state.companyHost===host){
+      state.companyPanel.setVisible(true);
+      return;
+    }
     state.companyHost=host;
     const bindingEnabled=accessCapabilities.dialog_company_binding===true;
     const crmEnabled=Boolean(window.tenantDialogCrm)&&(bindingEnabled||['customers','deals','tasks'].some(right=>window.tenantOperator?.hasRight(right)));
