@@ -528,6 +528,7 @@ function installCardFixture(){
      });
    });
    assert.deepEqual(pickerAppearance,dialoguePickerAppearance,'case and dialogue company pickers share the same visual styles');
+    await page.waitForFunction(()=>document.querySelectorAll('#supportDetail [data-operator-dialog-company]').length===1);
    assert.equal(await page.locator('#supportDetail [data-operator-dialog-company]').count(),1);
    assert.equal(await page.evaluate(from=>{
      const f=notificationCaseFixture;
