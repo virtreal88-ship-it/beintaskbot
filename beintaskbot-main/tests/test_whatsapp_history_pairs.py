@@ -220,6 +220,34 @@ def test_lid_can_preserve_the_workflow_and_include_outgoing_phone_history(split)
     assert 'combined_dialog' not in dialogues.history(EMPLOYEE,'connect',41,channel,PN,support_case_only=True,combine_history=True,redirect_paired_history=True)
 
 
+def test_search_opens_readonly_lid_card_matched_by_verified_phone_companion(split):
+    database,channel=split
+    database.execute("""UPDATE saas_crm_messages SET kommo_lead_id=CASE kommo_lead_id WHEN 41 THEN 50 ELSE 41 END
+        WHERE tenant_id=%s AND kommo_lead_id IN (41,50)""",(A,))
+    database.execute("""UPDATE saas_dialog_workflows SET conversation_id=%s,state='accepted',operator_id=11,closed_at=NULL
+        WHERE tenant_id=%s AND channel_id=%s AND conversation_id=%s""",(LID,A,channel,PN))
+    database.commit()
+    pairs.confirm(PROFILE,channel,50,41)
+    needle='0000102'
+    cards=dialogues.listing(EMPLOYEE,search=needle,lifecycle='all',combine_history=True,search_overview=True)['dialogs']
+    assert [(c['lead_id'],c['search_overview_read_only']) for c in cards]==[(50,True)]
+    page=dialogues.history(EMPLOYEE,'connect',50,channel,LID,search_overview=True,search=needle)
+    assert page['dialog']['search_overview_read_only'] is True
+    assert not page['dialog']['can_send']
+    assert {m['source_lead_id'] for m in page['messages']}=={50}
+    for bad in ('unrelated', ''):
+        with pytest.raises(TenantLinearError) as denied:
+            dialogues.history(EMPLOYEE,'connect',50,channel,LID,search_overview=True,search=bad)
+        assert denied.value.status == 404
+    with pytest.raises(TenantLinearError):
+        dialogues.history(EMPLOYEE,'connect',50,str(uuid.uuid4()),LID,search_overview=True,search=needle)
+    database.execute("UPDATE saas_whatsapp_history_pairs SET generation='stale'",())
+    database.commit()
+    with pytest.raises(TenantLinearError) as denied:
+        dialogues.history(EMPLOYEE,'connect',50,channel,LID,search_overview=True,search=needle)
+    assert denied.value.status == 404
+
+
 @pytest.mark.parametrize('surrounding_proof', [True, False])
 def test_old_self_only_receipt_needs_matching_provider_history_and_live_device(split,surrounding_proof):
     database,channel=split
