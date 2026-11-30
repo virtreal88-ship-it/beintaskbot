@@ -177,3 +177,40 @@ def test_kommo_company_lookup_requires_the_full_visible_route_tuple(companies, m
     assert hit['dialog_company_name'] == 'Synthetic Quartz Clinic'
     assert _search(PROFILE,'Wrong Route')['dialogs'] == []
     assert _search(STAFF,'Quartz Clinic')['dialogs'] == []  # Staff have only their Connect source.
+
+
+def test_allowed_viewers_see_current_operator_not_original_acceptor(companies, monkeypatch):
+    db, *_ = companies
+    _connect_scope(db, monkeypatch)
+    db.execute("UPDATE saas_tenant_members SET display_name='Original Operator' WHERE tenant_id=%s::uuid AND telegram_id=11", (A,))
+    db.commit()
+    command()
+
+    def employee_view():
+        return dialogs.history(STAFF, 'connect', 41, CA, 'client', search_overview=True, search='Client')['dialog']
+
+    detail = employee_view()
+    assert detail['search_overview_read_only'] and not detail['can_send']
+    assert detail['lifecycle']['current_operator_name'] == 'Original Operator'
+    assert not detail['lifecycle']['can_close'] and not detail['lifecycle']['can_transfer']
+
+    # Model a completed transfer on this exact source, retaining the original
+    # acceptor. The card must use the workflow operator, not the episode author.
+    db.execute("""UPDATE saas_dialog_workflows SET operator_id=33, revision=revision+1
+      WHERE tenant_id=%s::uuid AND channel_id=%s::uuid AND conversation_id='client'""", (A, CA))
+    db.commit()
+    detail = employee_view()['lifecycle']
+    assert detail['current_operator_name'] == 'Employee'
+    assert detail['accepted_by_name'] == 'Original Operator'
+
+    db.execute("""UPDATE saas_dialog_workflows SET state='closed', closed_at=now(), revision=revision+1
+      WHERE tenant_id=%s::uuid AND channel_id=%s::uuid AND conversation_id='client'""", (A, CA))
+    db.commit()
+    detail = employee_view()['lifecycle']
+    assert detail['accepted_by_name'] == 'Original Operator'
+    assert 'current_operator_name' not in detail
+
+    db.execute("DELETE FROM saas_dialog_source_members WHERE tenant_id=%s::uuid AND employee_id=33", (A,))
+    db.commit()
+    with pytest.raises(TenantLinearError):
+        employee_view()

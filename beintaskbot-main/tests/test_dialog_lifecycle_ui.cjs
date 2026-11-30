@@ -111,7 +111,7 @@ async function verifyOwnerOverview(){
  const profile={member:{tenant_id:'tenant',telegram_id:33,role:'owner',active:true},capabilities:{modules:{dialogs:true,support:true}}};
  const observer={provider:'connect',lead_id:77,channel_id:'a',conversation_id:'other',customer_name:'Other',customer_kind:'contact',
   lifecycle_enabled:true,archive_read_only:true,owner_overview_read_only:true,can_send:false,can_use_copilot:false,
-  lifecycle:{state:'accepted',revision:1,operator_id:22}};
+  lifecycle:{state:'accepted',revision:1,operator_id:22,current_operator_name:'<Current operator>',accepted_by_name:'Original operator'}};
  const takeoverEvent={id:'takeover-event',kind:'takeover',at:'2026-01-01T02:00:00Z',employee_name:'Алина'};
  let viewRoute=observer,takeoverHistoryPause,takeoverRequest;
  const calls=[];let acks=0;
@@ -129,7 +129,7 @@ async function verifyOwnerOverview(){
      takeoverRequest=JSON.parse(opt.body);
      assert.equal(takeoverRequest.action,'takeover');
      viewRoute={...observer,archive_read_only:false,owner_overview_read_only:false,can_send:true,
-       lifecycle:{state:'accepted',revision:2,operator_id:33,can_close:true}};
+       lifecycle:{state:'accepted',revision:2,operator_id:33,can_close:true,current_operator_name:'New operator'}};
      return success({lifecycle:viewRoute.lifecycle,operator_event:takeoverEvent});
    }
    if(url.pathname.endsWith('/dialogs/history')){
@@ -155,6 +155,9 @@ async function verifyOwnerOverview(){
  d.querySelector('[data-open-operator]').click();await tick();await tick();
  assert(d.querySelector('#chatRows').textContent.includes('Visible to owner only'));
  assert(d.querySelector('#sendChat').disabled);
+ assert.equal(d.querySelector('#operatorCompanyPanel [data-client-current-operator] span').textContent,'<Current operator>');
+ assert.equal(d.querySelector('#operatorClientCard [data-client-accepted-by] span').textContent,'Original operator');
+ assert(!d.querySelector('#operatorCompanyPanel [data-client-current-operator]').hidden);
  assert(!d.querySelector('[data-operator-lifecycle]')&&!d.querySelector('#operatorConversationNameInput'));
  assert.equal(acks,0);assert(!calls.some(c=>c.url.pathname.endsWith('/dialogs/read')));
  lifecycle.value='active';lifecycle.dispatchEvent(new w.Event('change'));await tick();
@@ -177,6 +180,7 @@ async function verifyOwnerOverview(){
  takeoverHistoryPause=null;resumeTakeoverHistory();await tick();await tick();
  assert.equal(renderedTakeover().length,1,'history reconciles the same takeover audit event');
  assert(!d.querySelector('[data-operator-lifecycle=takeover]'));
+ assert.equal(d.querySelector('#operatorCompanyPanel [data-client-current-operator] span').textContent,'New operator');
  assert(!d.querySelector('#sendChat').disabled);
  d.dispatchEvent(new w.CustomEvent('tenant-profile',{detail:{...profile,member:{...profile.member,role:'operator'}}}));
  await tick();

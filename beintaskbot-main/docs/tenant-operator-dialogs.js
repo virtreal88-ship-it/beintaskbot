@@ -3176,9 +3176,9 @@
     finally{if(version===epoch&&revision===openRevision&&readSerial===dialogReadSerial)$('operatorConversationContent')?.setAttribute('aria-busy','false');}
   }
   const clientCardText=key=>({
-    ru:{companyPanel:'Данные компании',sourceDisabled:'Источник отключён',phone:'Номер клиента',company:'Компания',title:'Данные клиента',group:'Группа',dialog:'Диалог',acceptedBy:'Диалог принял',source:'Источник',transfer:'Передача',delegated:'Передано сотруднику',staff:'Сотрудник',saved:'Имя сохранено',close:'Закрыть',resize:'Изменить ширину панели'},
-    az:{companyPanel:'Şirkət məlumatları',sourceDisabled:'Mənbə deaktivdir',phone:'Müştərinin nömrəsi',company:'Şirkət',title:'Müştəri məlumatları',group:'Qrup',dialog:'Dialoq',acceptedBy:'Dialoqu qəbul edən',source:'Mənbə',transfer:'Ötürülmə',delegated:'Əməkdaşa ötürülüb',staff:'Əməkdaş',saved:'Ad yadda saxlanıldı',close:'Bağla',resize:'Panelin enini dəyiş'},
-    en:{companyPanel:'Company details',sourceDisabled:'Source disabled',phone:'Customer phone',company:'Company',title:'Customer details',group:'Group',dialog:'Conversation',acceptedBy:'Accepted by',source:'Source',transfer:'Transfer',delegated:'Handed off to staff',staff:'Employee',saved:'Name saved',close:'Close',resize:'Resize panel'}
+    ru:{companyPanel:'Данные компании',sourceDisabled:'Источник отключён',phone:'Номер клиента',company:'Компания',title:'Данные клиента',group:'Группа',dialog:'Диалог',acceptedBy:'Диалог принял',currentOperator:'Диалог ведёт',source:'Источник',transfer:'Передача',delegated:'Передано сотруднику',staff:'Сотрудник',saved:'Имя сохранено',close:'Закрыть',resize:'Изменить ширину панели'},
+    az:{companyPanel:'Şirkət məlumatları',sourceDisabled:'Mənbə deaktivdir',phone:'Müştərinin nömrəsi',company:'Şirkət',title:'Müştəri məlumatları',group:'Qrup',dialog:'Dialoq',acceptedBy:'Dialoqu qəbul edən',currentOperator:'Dialoqu aparan',source:'Mənbə',transfer:'Ötürülmə',delegated:'Əməkdaşa ötürülüb',staff:'Əməkdaş',saved:'Ad yadda saxlanıldı',close:'Bağla',resize:'Panelin enini dəyiş'},
+    en:{companyPanel:'Company details',sourceDisabled:'Source disabled',phone:'Customer phone',company:'Company',title:'Customer details',group:'Group',dialog:'Conversation',acceptedBy:'Accepted by',currentOperator:'Handled by',source:'Source',transfer:'Transfer',delegated:'Handed off to staff',staff:'Employee',saved:'Name saved',close:'Close',resize:'Resize panel'}
   }[i18n.language]||{})[key]||'';
   let clientCardDispose=()=>{},refreshClientSupportCase=()=>{};
   const pendingClientNames=new Set();
@@ -3499,6 +3499,8 @@
     const dealCreate=window.tenantDealCreate;
     const canCreateDeal=()=>!hasCrm()&&canCreateDialogDeal(route);
     const hasTransfer=canSidebarTransfer(route);
+    const hasHandler=route.provider==='connect'&&route.lifecycle?.state==='accepted'&&Boolean(route.lifecycle?.current_operator_name);
+    const handlerRow=`<div class="operator-client-panel-row" data-client-current-operator hidden><small>${esc(clientCardText('currentOperator'))}</small><span data-user-content></span></div>`;
     const panelTitle=hasCrm()&&!hasCompany()?'CRM':hasCompany()?clientCardText('companyPanel'):clientCardText('dialog');
     const editable=route.provider==='connect'&&!route.archive_read_only,group=route.customer_kind==='group'||route.conversation_kind==='group';
     const name=visualDialogTitle(route),phone=visualDialogPhone(route),channel=route.channel_name||'',scope=contextKey('client-card',route),owner=identity(member),oldCard=$('operatorClientCard');
@@ -3528,6 +3530,7 @@
     const nameForm=editable?`<form id="operatorConversationName" class="operator-client-panel-row"><label for="operatorConversationNameInput">${esc(t('displayName'))}<span class="operator-display-name-field"><input id="operatorConversationNameInput" maxlength="180" autocomplete="off"><span data-client-name-saved role="status" aria-label="${esc(clientCardText('saved'))}" title="${esc(clientCardText('saved'))}" hidden>✓</span></span></label><p data-client-card-error role="alert"></p></form>`:'';
     const handoff=route.handoff_active?[route.handoff_source==='ai_handoff'?'AI':'',route.handoff_assignee_name||''].filter(Boolean).join(' → '):'';
     const conversation=block(clientCardText('dialog'),`<div class="operator-client-panel-row"${channel?'':' hidden'}><small>${esc(clientCardText('source'))}</small><span data-user-content>${esc(channel)}</span></div>
+      ${handlerRow}
       <div class="operator-client-panel-row" data-client-accepted-by hidden><small>${esc(clientCardText('acceptedBy'))}</small><span data-user-content></span></div>
       <div class="operator-client-panel-row" data-client-transfer ${route.handoff_active?'':'hidden'}><small>${esc(clientCardText('transfer'))}</small><span data-client-transfer-value>${esc(handoff||clientCardText('delegated'))}</span></div>
       <div class="operator-client-panel-row"><small>${esc(t('agent'))}</small><span class="operator-agent-label" data-user-content>${esc(assignmentLabel(route))}</span><span class="operator-state operator-dialog-agent-status" data-panel-agent-status data-state="${esc(route.agent_status||route.display_state)}">${esc(agentModeLabel(route))}</span><div id="operatorClientDeveloperStatus"></div><div id="operatorClientDeveloperHost"></div></div>`);
@@ -3536,7 +3539,7 @@
     layout.append(card);
     const supportCase=embeddedConversation?.supportCase;
     const companyAction=supportCase?$('operatorMoreActions'):$('operatorConversationContent')?.querySelector('.operator-history-tools');
-    if(hasCompany()||hasTransfer||canCreateDeal()||hasGroupOperators()||hasCrm()||hasDialogCases(route))companyAction?.insertAdjacentHTML(supportCase?'beforebegin':'beforeend',`<button type="button" class="operator-icon-button" id="operatorCompanyPanelOpen" aria-controls="operatorCompanyPanel" aria-expanded="false" aria-label="${esc(panelTitle)}" title="${esc(panelTitle)}"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><rect x="3.5" y="4.5" width="17" height="15" rx="2"/><path d="M14.5 4.5v15m2.5-10.5h1m-1 3h1"/></svg></button>`);
+    if(hasCompany()||hasTransfer||hasHandler||canCreateDeal()||hasGroupOperators()||hasCrm()||hasDialogCases(route))companyAction?.insertAdjacentHTML(supportCase?'beforebegin':'beforeend',`<button type="button" class="operator-icon-button" id="operatorCompanyPanelOpen" aria-controls="operatorCompanyPanel" aria-expanded="false" aria-label="${esc(panelTitle)}" title="${esc(panelTitle)}"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><rect x="3.5" y="4.5" width="17" height="15" rx="2"/><path d="M14.5 4.5v15m2.5-10.5h1m-1 3h1"/></svg></button>`);
     const companyTrigger=$('operatorCompanyPanelOpen');
     if(companyTrigger&&hasCrm()&&!hasCompany())companyTrigger.classList.add('operator-crm-panel-trigger');
     const companyPanel=companyTrigger?document.createElement('dialog'):null;
@@ -3544,14 +3547,13 @@
     if(companyPanel){
       companyPanel.id='operatorCompanyPanel';companyPanel.setAttribute('aria-label',panelTitle);
       const createDealRow=dealCreate&&!hasCrm()?`<div id="operatorSidebarDealCreate" class="operator-client-panel-row"${canCreateDeal()?'':' hidden'}><button type="button" class="outline" id="operatorCreateDeal">${esc(dealCreate.label())}</button></div>`:'';
-      companyPanel.innerHTML=`<header class="operator-client-panel-header">${hasCompany()&&route.provider!=='operator_widget'?'':`<h2>${esc(panelTitle)}</h2>`}<button type="button" id="operatorCompanyPanelClose" aria-label="${esc(clientCardText('close'))}">×</button></header><div class="operator-client-panel-content"><div id="operatorClientCompanyHost"></div>${createDealRow}${hasTransfer?`<section id="operatorSidebarTransfer"><strong>${esc(clientCardText('dialog'))}</strong><details><summary data-operator-lifecycle="transfer">${esc(lifecycleText('transfer'))}</summary><div data-transfer-targets></div><p role="status"></p><button type="button" data-transfer-retry hidden>${esc(transferSidebarText('retry'))}</button></details></section>`:'<section id="operatorSidebarDialogInfo" hidden></section>'}</div>`;
+      companyPanel.innerHTML=`<header class="operator-client-panel-header">${hasCompany()&&route.provider!=='operator_widget'?'':`<h2>${esc(panelTitle)}</h2>`}<button type="button" id="operatorCompanyPanelClose" aria-label="${esc(clientCardText('close'))}">×</button></header><div class="operator-client-panel-content"><div id="operatorClientCompanyHost"></div>${createDealRow}${hasTransfer?`<section id="operatorSidebarTransfer"><strong>${esc(clientCardText('dialog'))}</strong>${handlerRow}<details><summary data-operator-lifecycle="transfer">${esc(lifecycleText('transfer'))}</summary><div data-transfer-targets></div><p role="status"></p><button type="button" data-transfer-retry hidden>${esc(transferSidebarText('retry'))}</button></details></section>`:`<section id="operatorSidebarDialogInfo" hidden><strong>${esc(clientCardText('dialog'))}</strong>${handlerRow}</section>`}</div>`;
       companyPanelResize.id='operatorCompanyPanelResize';companyPanelResize.type='button';companyPanelResize.setAttribute('role','separator');companyPanelResize.setAttribute('aria-orientation','vertical');companyPanelResize.setAttribute('aria-label',clientCardText('resize'));companyPanelResize.setAttribute('aria-controls',companyPanel.id);companyPanelResize.setAttribute('tabindex','0');
       layout.append(companyPanelResize,companyPanel);
       if(hasGroupOperators()){
         const block=$('operatorSidebarTransfer')||$('operatorSidebarDialogInfo');
         if(block.hidden){
           block.hidden=false;
-          const title=document.createElement('strong');title.textContent=clientCardText('dialog');block.append(title);
         }
         const active=document.createElement('div');active.className='operator-client-panel-row';
         const label=document.createElement('small');label.textContent=t('groupInWorkBy');
@@ -4091,6 +4093,13 @@
         :(route.group_active_operators||[]).filter(Boolean);
       groupOperators.textContent=names.join(', ');
       groupOperators.parentElement.hidden=!groupOperators.textContent;
+    }
+    const handler=route.lifecycle?.state==='accepted'?route.lifecycle?.current_operator_name||'':'';
+    for(const row of [card.querySelector('[data-client-current-operator]'),$('operatorCompanyPanel')?.querySelector('[data-client-current-operator]')]){
+      if(!row)continue;
+      row.querySelector('span').textContent=handler;
+      row.hidden=!handler;
+      if(row.parentElement.id==='operatorSidebarDialogInfo'&&!row.parentElement.querySelector('[data-group-active-operator-names]'))row.parentElement.hidden=!handler;
     }
     const row=card.querySelector('[data-client-accepted-by]');
     if(!row)return;
