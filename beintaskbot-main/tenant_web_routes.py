@@ -242,7 +242,6 @@ def ai_agent_routes(context: TenantWebContext, prefix: str = '/api/platform/ai/'
         ('support-tickets/complete', support_handler(member, origin, logger, 'complete'), ('POST',)),
         ('support-tickets/{ticket_id}', support_handler(member, origin, logger, 'ticket'), ('GET', 'PATCH', 'DELETE')),
         ('support-tickets/{ticket_id}/description', support_handler(member, origin, logger, 'saved_ticket_description'), ('POST',)),
-        ('support-tickets/{ticket_id}/developer', support_handler(member, origin, logger, 'ticket_developer',message_updates=message_updates), ('GET', 'POST')),
         ('support-tickets/{ticket_id}/developer-link', support_handler(member, origin, logger, 'ticket_developer_link'), ('GET', 'POST')),
         ('support-tickets/{ticket_id}/attachments', support_handler(member, origin, logger, 'ticket_attachments'), ('GET', 'POST')),
         ('support-tickets/{ticket_id}/messages', support_handler(member, origin, logger, 'ticket_messages'), ('GET', 'POST')),

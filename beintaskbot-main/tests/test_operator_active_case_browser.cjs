@@ -23,10 +23,11 @@ const {installOperatorCaseFixture}=require('./operator_case_ui_fixture.cjs'),{in
  assert.deepEqual(await page.evaluate(count=>caseUI.calls.slice(count).map(call=>call.path),beforeOpen),[],
    'a verified open dialogue needs no API request to display the form');
  assert.equal(await modal.locator('[role=dialog]').evaluate(n=>n.scrollWidth<=n.clientWidth+1),true);
- const question=modal.getByLabel('Case description'),employeeRequest=modal.getByLabel('What the employee needs to do');
+ const caseTitle=modal.getByLabel('Case title'),question=modal.getByLabel('Case description'),employeeRequest=modal.getByLabel('What the employee needs to do');
  const priority=modal.locator('#operatorCreateCasePriority');
  assert.equal(await priority.inputValue(),'normal');
  await priority.selectOption('urgent');
+ await caseTitle.fill('Printer problem');
  await question.fill('Synthetic case description');
  await employeeRequest.fill('   ');
  await modal.locator('[type=submit]').click();
@@ -46,6 +47,7 @@ const {installOperatorCaseFixture}=require('./operator_case_ui_fixture.cjs'),{in
  assert.equal(payload.employee_request,'Check the printer');
  assert.equal(state.lifecycle.state,'accepted');
  await create.click();
+ await caseTitle.fill('Second device problem');
  await question.fill('Another issue');
  await employeeRequest.fill('Check a second device');
  await modal.locator('[type=submit]').click();

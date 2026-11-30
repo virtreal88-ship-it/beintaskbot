@@ -1770,9 +1770,8 @@ def linked_support_rows(cur, tenant, policy, channel, conversation_ids, *, activ
     # Never match a chat assignee, another source, or an unverified identity.
     active_filter = " AND t.status IN ('new','waiting','in_progress')" if active_only else ''
     limit = '' if active_only else ' LIMIT 1'
-    cur.execute("""SELECT t.id::text,t.description,t.status,m.display_name AS responsible_name
+    cur.execute("""SELECT t.id::text,t.title,t.description,t.status
       FROM saas_support_tickets t
-      LEFT JOIN saas_tenant_members m ON m.tenant_id=t.tenant_id AND m.telegram_id=t.assigned_to
       WHERE t.tenant_id=%s::uuid AND t.channel_id=%s::uuid AND t.conversation_id=ANY(%s::text[])
         AND t.completion_outcome<>'test_stopped' AND """+scope+active_filter+"""
       ORDER BY (t.status<>'resolved') DESC,
@@ -1783,8 +1782,8 @@ def linked_support_rows(cur, tenant, policy, channel, conversation_ids, *, activ
 
 
 def _linked_support_case(cur, tenant, policy, channel, conversation_ids):
-    rows = linked_support_rows(cur,tenant,policy,channel,conversation_ids)
-    return {key:rows[0][key] for key in ('status','responsible_name')} if rows else None
+    rows = linked_support_rows(cur,tenant,policy,channel,conversation_ids,active_only=True)
+    return {key:rows[0][key] for key in ('status','title','description')} if rows else None
 
 
 def history(profile,provider,lead_id,channel='',conversation='',before=None,anchor=None,

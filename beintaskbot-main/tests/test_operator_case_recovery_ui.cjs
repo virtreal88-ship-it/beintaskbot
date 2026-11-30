@@ -11,7 +11,7 @@ async function setup(options={}){
  return{dom,w,d,state:w.caseUI,posts:()=>w.caseUI.calls.filter(c=>c.method==='POST'&&c.path==='/api/platform/ai/support-tickets'),sends:()=>w.caseUI.calls.filter(c=>c.method==='POST'&&c.path==='/api/platform/crm/chat/send'),close:()=>dom.window.close()};
 }
 async function openCreate(ctx){ctx.d.querySelector('[data-operator-create-ticket]').click();await settle();const modal=ctx.d.querySelector('#operatorCreateCaseModal');assert(modal);return modal;}
-const submit=async(ctx,form)=>{const field=form.querySelector('textarea');if(field&&!field.disabled&&!field.value)field.value='Synthetic case description';const request=form.elements.employee_request;if(request&&!request.disabled&&!request.value)request.value='Verify the issue';form.dispatchEvent(new ctx.w.Event('submit',{bubbles:true,cancelable:true}));};
+const submit=async(ctx,form)=>{const title=form.elements.title;if(title&&!title.disabled&&!title.value)title.value='Synthetic case title';const field=form.querySelector('textarea');if(field&&!field.disabled&&!field.value)field.value='Synthetic case description';const request=form.elements.employee_request;if(request&&!request.disabled&&!request.value)request.value='Verify the issue';form.dispatchEvent(new ctx.w.Event('submit',{bubbles:true,cancelable:true}));};
 const selectDeveloper=modal=>{assert.equal(modal.querySelector('select')?.id,'operatorCreateCasePriority');assert.equal(modal.querySelector('[type=checkbox]'),null);};
 function closeCreate(ctx,modal){modal.dispatchEvent(new ctx.w.KeyboardEvent('keydown',{key:'Escape',bubbles:true,cancelable:true}));assert.equal(ctx.d.querySelector('#operatorCreateCaseModal'),null);}
 async function mountDraft(ctx){
@@ -36,7 +36,7 @@ async function mountDraft(ctx){
   const payload={request_id:'70000000-0000-4000-8000-000000000001',lead_id:41,channel_id:'client-channel',conversation_id:'client-conversation',expected_tenant_id:'ui-tenant',expected_user_id:11,assigned_developer_channel_id:'developer-channel',assigned_developer_conversation_id:'developer-a',developer_confirmed:true};
   old.w.sessionStorage.setItem('tenant.operator.manual-case.ui-tenant:11.41',JSON.stringify({payload,recipient:'Developer A'}));
   const modal=await openCreate(old);assert.equal(modal.querySelector('select')?.id,'operatorCreateCasePriority');await submit(old,modal.querySelector('form'));await settle();
-  assert.deepEqual(JSON.parse(JSON.stringify(old.posts()[0].body)),{...payload,description:'Synthetic case description',employee_request:'Verify the issue',priority:'normal'});assert.equal(old.d.querySelector('#operatorCreateCaseModal'),null);
+  assert.deepEqual(JSON.parse(JSON.stringify(old.posts()[0].body)),{...payload,title:'Synthetic case title',description:'Synthetic case description',employee_request:'Verify the issue',priority:'normal'});assert.equal(old.d.querySelector('#operatorCreateCaseModal'),null);
   assert.equal(old.state.calls.some(c=>c.path.endsWith('/dialog-consultations/destinations')),false,'recovery needs no recipient catalog');
  }finally{old.close();}
  // The legacy CRM chat action resolves a server source route and uses the same ledger.

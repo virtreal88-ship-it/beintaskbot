@@ -49,8 +49,8 @@ def test_history_case_is_independent_from_group_assignee_and_exact_source(episod
     regular=dialogs.history(PROFILE,'connect',51,CA,group)
     assert regular['dialog']['assignee_name'] and regular['dialog']['assignee_name']!='Employee'
     assert 'support_case' not in regular['dialog']
-    assert summary(CA,51)['support_case']=={'status':'in_progress','responsible_name':'Employee'}
-    assert summary(second,52)['support_case']=={'status':'waiting','responsible_name':None}
+    assert summary(CA,51)['support_case']=={'status':'in_progress','title':'','description':''}
+    assert summary(second,52)['support_case']=={'status':'waiting','title':'','description':''}
     with pytest.raises(TenantLinearError):
         summary(second,51)
     for missing_channel, missing_conversation in (('',group),(CA,'')):
@@ -58,7 +58,7 @@ def test_history_case_is_independent_from_group_assignee_and_exact_source(episod
             dialogs.history(PROFILE,'connect',51,missing_channel,missing_conversation,support_case_only=True)
     db.execute("DELETE FROM saas_support_tickets WHERE tenant_id=%s::uuid AND id=%s::uuid",(A,active))
     db.commit()
-    assert summary(CA,51)['support_case']=={'status':'resolved','responsible_name':'Employee'}
+    assert summary(CA,51)['support_case'] is None
     kommo=_deal(db)
     assert dialogs.history(PROFILE,kommo['provider'],kommo['lead_id'],
         kommo['channel_id'],kommo['conversation_id'],support_case_only=True)['dialog']['support_case'] is None
@@ -72,16 +72,15 @@ def _permitted_summary(db, profile, conversation):
     return result
 
 
-@pytest.mark.parametrize('scope,visible',[('none',False),('self',False),('department',True),('all',True)])
-def test_resolved_case_inherits_exact_support_visibility(db, seeded, scope, visible):
+@pytest.mark.parametrize('scope',['none','self','department','all'])
+def test_resolved_case_is_not_in_active_dialog_projection(db, seeded, scope):
     keys,_,_=seeded
     profile=configure(db,view=scope)
     db.execute("UPDATE saas_tenant_members SET display_name='Actual case worker' WHERE tenant_id=%s::uuid AND telegram_id=33",(A,))
     db.execute("""UPDATE saas_support_tickets SET status='resolved',resolved_at=now(),assigned_to=33
       WHERE tenant_id=%s::uuid AND id=%s::uuid""",(A,keys[1]))
     db.commit()
-    expected={'status':'resolved','responsible_name':'Actual case worker'} if visible else None
-    assert _permitted_summary(db,profile,'case-1')==expected
+    assert _permitted_summary(db,profile,'case-1') is None
     assert _permitted_summary(db,profile,'no-such-route') is None
 
 

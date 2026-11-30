@@ -76,7 +76,7 @@ async function assertArchivedHeader(browser){
    const fixtures={a:{company_id:'alpha',company_name:alpha,can_manage:true,can_search_operator:true},
       b:{company_id:'beta',company_name:beta,can_manage:false}};
    window.mode={a:'delayed',b:'masked'};window.releases={};window.bindingGets=[];
-   window.cases={a:{status:'resolved',responsible_name:'Actual & <em>case</em> worker'},b:null};
+   window.cases={a:{status:'resolved',title:'Synthetic case title',description:'Case description stays hidden',responsible_name:'Actual & <em>case</em> worker'},b:null};
    window.caseGets=[];window.caseWaiters=[];window.profilePosts=[];window.transferReads=0;window.savedOpen=false;
    window.fetch=async(target,opt={})=>{
     const u=new URL(target,'https://example.test'),api=u.pathname,q=u.searchParams;
@@ -360,12 +360,11 @@ async function assertArchivedHeader(browser){
   await page.locator('#operatorClientCardOpen').click();
   assert.equal(await card.locator('#operatorSharedReminderCreate').count(),0,'the avatar modal has no reminder action');
   const caseField=key=>card.locator('[data-client-case-field="'+key+'"]');
-  await caseField('status').waitFor();
-  assert.equal(await caseField('status').count(),1);
-  assert.equal(await caseField('status').locator('span').textContent(),'Resolved');
-  assert.equal(await caseField('responsible').locator('span').textContent(),'Actual & <em>case</em> worker');
-  assert.equal(await caseField('responsible').locator('em').count(),0);
-  assert.equal(await caseField('status').evaluate(n=>n.closest('details').querySelector('summary').textContent),'Support case');
+  await caseField('title').waitFor();
+  assert.equal(await caseField('title').count(),1);
+  assert.equal(await caseField('title').locator('span').textContent(),'Synthetic case title');
+  assert.equal(await card.locator('[data-client-case-field]').count(),1,'the active case panel shows only its title');
+  assert.equal(await caseField('title').evaluate(n=>n.closest('details').querySelector('summary').textContent),'Support case');
   const acceptedBy=card.locator('[data-client-accepted-by]');
   assert.equal(await acceptedBy.locator('small').textContent(),'Accepted by');
   assert.equal(await acceptedBy.locator('span').textContent(),'Actual & <b>accepting</b> employee');
