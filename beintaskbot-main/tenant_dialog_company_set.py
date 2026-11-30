@@ -130,6 +130,7 @@ class CompanySet:
     companies: dict
     active: Membership | None
     legacy: dict
+    active_from_source: bool = False
 
 
 def _lock(cur, tenant, key, *, write=False):
@@ -376,6 +377,13 @@ def _resolve_set(tenant, chooser, subject, origin, routes, route_keys, old, chan
             choice = next(iter(historical)) if len(historical) == 1 else None
             if len(historical) > 1:
                 return CompanySet(subject, origin, routes, members, None, legacy)
+            if not historical and subject.startswith('phone:'):
+                # A shared phone can have different bindings on different routes.
+                # Only a saved selection should override the opened route.
+                local = [entry for entry in members.values() if origin in entry.origins]
+                if len(local) == 1:
+                    return CompanySet(subject, origin, routes, members, local[0], legacy, active_from_source=True)
+                return CompanySet(subject, origin, routes, members, None, legacy)
         if choice not in members:
             prior = (direct['operator'] & members.keys()) or (direct['crm'] & members.keys())
             if not prior and subject == origin:
@@ -472,7 +480,7 @@ def _projection(cur, tenant, actor, policy, route, current):
 
 def _save(cur, tenant, actor, current, company, *, linked, subjects=None):
     subject = current.origin if current.subject.startswith('group:') else current.subject
-    if linked and (current.active or not current.companies):
+    if linked and not current.active_from_source and (current.active or not current.companies):
         active_id = current.active.company.id if current.active else company.id
         _save_choice(cur, tenant, subject, active_id)
     cur.execute(f"""INSERT INTO {_LINKS}
@@ -516,7 +524,7 @@ def _remove(cur, tenant, actor, current, entry):
               subjects=sorted(set(routes) | {current.subject}))
     cur.execute(f"""DELETE FROM {_CHOICES} WHERE tenant_id=%s::uuid
       AND route=ANY(%s::text[]) AND company_id=%s::uuid""", (tenant, routes, company.id))
-    if current.active and current.active.company.id == company.id:
+    if current.active and not current.active_from_source and current.active.company.id == company.id:
         _save_choice(cur, tenant, current.subject, None)
 
 

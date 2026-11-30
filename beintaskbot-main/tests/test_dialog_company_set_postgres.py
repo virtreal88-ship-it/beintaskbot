@@ -292,7 +292,7 @@ def test_list_uses_the_panel_choice_and_batches_the_page(fixture):
     related = f['routes']['new']['lead_id']
     other = fanu['lead_id']
     group = f['routes']['group']['lead_id']
-    assert labels()[first] is None
+    assert labels()[first] == 'Akul'
     assert labels()[related] is None
     assert labels()[other] == 'fanu'
     group_labels = labels()
@@ -402,7 +402,10 @@ def test_exact_phone_union_is_lazy_and_choice_is_shared(fixture, monkeypatch):
     assert available.keys() == {'Akul', 'Zooplaza'}
     assert ids(second) == ids(third) == available
     assert [first['active_company_id'], second['active_company_id'], third['active_company_id']] == [
-        None, None, None]
+        available['Akul'], available['Zooplaza'], None]
+    with f['connect']() as conn, conn.cursor() as cur:
+        cur.execute('SELECT count(*) AS count FROM saas_dialog_company_active WHERE tenant_id=%s', (f['tenant'],))
+        assert cur.fetchone()['count'] == 0
     assert f['calls'] == []
 
     assert companies(f, 'first', action='select_company', company_id=available['Zooplaza'])[
@@ -453,6 +456,24 @@ def test_exact_phone_union_is_lazy_and_choice_is_shared(fixture, monkeypatch):
     assert ids(companies(f, 'first')).keys() == {'Akul', 'Local', 'Before confirmation', 'Kommo company'}
     assert ids(companies(f, 'kommo')) == ids(companies(f, 'first'))
     assert ids(companies(f, 'second')).keys() == {'Zooplaza'}
+
+
+def test_source_default_does_not_turn_into_a_shared_selection_when_links_change(fixture):
+    f = fixture
+    second = companies(f, 'second')
+    zooplaza = ids(second)['Zooplaza']
+    assert second['active_company_id'] == zooplaza
+
+    added = chooser.chooser(actor(f), **f['routes']['first'], term='Another company',
+                            choice=True, company_set=True)['company_set']
+    assert set(ids(added)) == {'Akul', 'Zooplaza', 'Another company'}
+    assert added['active_company_id'] is None
+    assert companies(f, 'second')['active_company_id'] == zooplaza
+
+    assert remove(f, 'second', 'Zooplaza')['active_company_id'] is None
+    with f['connect']() as conn, conn.cursor() as cur:
+        cur.execute('SELECT count(*) AS count FROM saas_dialog_company_active WHERE tenant_id=%s', (f['tenant'],))
+        assert cur.fetchone()['count'] == 0
 
 
 def test_legacy_choices_without_timestamps_require_agreement(fixture):
