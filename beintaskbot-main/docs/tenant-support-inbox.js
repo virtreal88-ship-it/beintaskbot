@@ -134,7 +134,7 @@
       #supportDetail textarea.support-case-text[readonly]{resize:none}
       #supportDetail .support-developer-actions{display:flex;flex-wrap:wrap;align-items:start;gap:8px;justify-content:space-between}
       #supportDetail .support-developer-actions #supportDeveloperSend{margin-inline-start:auto}
-      #supportDetail #supportHistory [data-user-content]{overflow-wrap:anywhere}
+      #supportDetail #supportCaseActivity [data-user-content]{overflow-wrap:anywhere}
       #supportDetail .support-case-data{padding:16px;overflow:auto;overscroll-behavior:contain}
       #supportDetail .support-case-data h3{margin:0 0 10px;font-size:16px}
       #supportDetail #supportCaseStatus{font-weight:600}
@@ -179,10 +179,12 @@
       #supportCaseClient .operator-header-meta{grid-column:1/-1}
       #supportCaseClient .operator-dialog-title{min-width:0}
       #supportCaseClient .operator-dialog-title-text{display:block;white-space:normal;overflow-wrap:anywhere}
-      #supportCaseActivity{margin-top:12px;padding:6px 12px 12px;border:1px solid var(--line);border-radius:10px;background:var(--card)}
+      #supportDetail .support-case-overview{display:grid;gap:16px;min-width:0;padding:12px 0}
+      #supportDetail .support-case-overview-title{margin:0;font-size:18px;line-height:1.35}
+      #supportCaseActivity{display:grid;gap:10px;margin:0;padding:14px 16px;border:1px solid var(--line);border-radius:12px;background:var(--app-raised,var(--paper))}
       #supportCaseActivity .support-description-heading{display:flex;align-items:center;justify-content:space-between;gap:8px}
       #supportCaseActivity .support-description-heading h3{margin:0}
-      #supportOriginalDescription{margin:0}
+      #supportCaseActivity textarea[readonly]{min-height:0;padding:0;border:0;border-radius:0;background:transparent;resize:none;line-height:1.5}
       #supportEditDescription{display:grid;place-items:center;flex:none;width:44px;min-height:44px;padding:0;border:0;border-radius:8px;background:transparent;color:var(--ink)}
       #supportEditDescription:hover{background:var(--paper)}
       #supportEditDescription[hidden]{display:none}
@@ -192,22 +194,23 @@
       #supportEmployeeRequest h4{margin:0;font-size:14px}
       #supportEmployeeRequest p{margin:4px 0 0}
       #supportCaseActivity #supportFormatStatus:empty{display:none}
-      #supportCaseActivity #supportOriginalDescriptionBlock{margin-block-start:8px;color:var(--muted)}
+      #supportActionLog{margin:0;padding:4px 2px 8px}
+      #supportActionLog h3{margin:0 0 12px;font-size:16px}
+      #supportActionLog .support-action-timeline{position:relative;display:grid;gap:0;margin:0;padding:0;list-style:none}
+      #supportActionLog .support-action-timeline:before{position:absolute;inset-block:12px 16px;inset-inline-start:14px;width:2px;background:var(--line);content:""}
+      #supportActionLog .support-action-item{position:relative;display:grid;grid-template-columns:30px minmax(0,1fr);gap:10px;min-width:0;padding:0 0 16px}
+      #supportActionLog .support-action-icon{z-index:1;display:grid;place-items:center;width:28px;height:28px;border:1px solid var(--line);border-radius:50%;background:var(--card);color:var(--brand);font-size:13px;font-weight:700}
+      #supportActionLog .support-action-content{display:grid;gap:3px;min-width:0;padding-top:2px}
+      #supportActionLog .support-action-line{display:flex;align-items:baseline;justify-content:space-between;gap:10px;min-width:0;flex-wrap:wrap}
+      #supportActionLog .support-action-label{font-weight:600;overflow-wrap:anywhere}
+      #supportActionLog .support-action-time{flex:none;color:var(--muted);font-size:12px}
+      #supportActionLog .support-action-actor,#supportActionLog .support-action-detail{color:var(--muted);font-size:13px;overflow-wrap:anywhere}
+      #supportActionLog .support-action-empty{margin:0;padding:12px;border-radius:10px;background:var(--app-raised,var(--paper));color:var(--muted)}
       #supportInbox{contain-intrinsic-block-size:auto 640px}
       #supportInbox[inert]{content-visibility:hidden}
       #supportDetail .support-opening{padding:16px 18px}
-      #supportDetail .support-case-scroll{display:flex;flex-direction:column-reverse;flex:0 1 auto;min-height:0;padding:10px 16px;overflow:auto;overflow-anchor:none;overscroll-behavior:contain;background:var(--app-raised,var(--paper))}
-      #supportDetail .support-case-history-content{flex:none;min-width:0}
-      #supportDetail .support-case-scroll .support-visually-hidden{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
-      #supportDetail .support-case-compose{flex:none;padding:8px 12px max(8px,env(safe-area-inset-bottom));border-top:1px solid var(--line)}
-      #supportDetail .support-case-compose .operator-composer{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px;align-items:end;margin:0;padding:0}
-      #supportDetail .support-case-compose .operator-composer[hidden]{display:none}
-      #supportDetail .support-case-compose textarea{margin:0;min-height:44px;max-height:min(160px,20dvh);font:inherit;resize:vertical}
-      #supportDetail .support-case-compose button{min-height:44px}
-      #supportDetail .support-case-compose [role=status]{margin:0 0 6px}
-      #supportDetail .support-case-compose [role=status]:empty{display:none}
       #supportDetail .support-linked-tools{display:flex;justify-content:flex-end;gap:8px;padding:8px 12px;border-bottom:1px solid var(--line)}
-      #supportDetail .support-linked-tools:not(:has(button:not([hidden]))),#supportDialogueNotice:empty,#supportLinkedNotice:empty{display:none}
+      #supportDetail .support-linked-tools:not(:has(button:not([hidden]))),#supportLinkedNotice:empty{display:none}
       #supportDetail .support-linked-dialog{display:flex;flex:1;min-height:0;min-width:0;overflow:hidden}
       #supportDetail .support-linked-dialog #operatorConversationPane{flex:1;min-height:0;min-width:0;border:0;border-radius:0}
       #supportDetail .support-linked-dialog [data-operator-back]{display:none!important}
@@ -230,14 +233,8 @@
       #supportLinkedDialog #operatorCompanyPanelOpen{display:grid;place-items:center;flex:none;width:44px;min-width:44px;height:44px;min-height:44px;padding:0}
       #supportLinkedDialog #operatorCompanyPanelOpen[hidden]{display:none}
       @media(min-width:901px){#supportLinkedDialog #operatorCompanyPanelOpen{display:none}}
-      #supportHistory,#supportCaseReplies{display:flex;flex-direction:column;gap:8px;padding:12px 0}
+      #supportCaseReplies{display:flex;flex-direction:column;gap:8px;padding:12px 0}
       #supportCaseReplies{padding-top:0}
-      #supportDetail .support-case-scroll .support-message{align-self:flex-start;max-width:min(90%,580px);min-width:0;box-sizing:border-box;margin:0;border:1px solid var(--line);border-radius:11px;background:var(--app-raised,var(--paper));overflow-wrap:anywhere;padding:9px 12px}
-      #supportDetail .support-case-scroll .support-message[data-direction=outgoing]{align-self:flex-end;margin:0;background:var(--app-raised,var(--paper))}
-      #supportDetail .support-case-scroll .support-message small{font-size:11px;margin-top:5px}
-      #supportDetail .support-case-scroll .support-message-meta{display:flex;align-items:baseline;flex-wrap:wrap;gap:3px 10px;color:var(--muted);font-size:12px;margin-bottom:4px}
-      #supportDetail .support-case-scroll .support-message-meta strong{color:var(--ink)}
-      #supportDetail .support-case-scroll [data-message-body]{white-space:pre-wrap}
       #supportDetail [data-support-panel][hidden],#supportDetail .support-case-main[hidden],#supportDetail .support-case-tabs [hidden]{display:none!important}
       @media(max-width:899px){
         #supportDetail{top:var(--support-visual-top,0px);bottom:auto;height:var(--support-visual-height,100dvh);padding:0}
@@ -249,8 +246,6 @@
         #supportDetail .support-case-data{padding:12px}
         #supportDetail .support-case-tabs{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));padding:0 8px;gap:0}
         #supportDetail .support-case-tabs button{min-width:0;min-height:34px;padding:4px;font-size:13px;overflow-wrap:anywhere}
-        #supportDetail .support-case-scroll{padding-inline:12px}
-        #supportDetail .support-case-compose textarea{font-size:16px}
       }
       @media(max-width:1000px){#supportInbox .support-table-head,#supportInbox .support-row{grid-template-columns:minmax(0,2fr) minmax(0,1.4fr) minmax(0,1fr) minmax(0,1fr);gap:12px}#supportInbox .support-table-head>span:last-child{display:none}#supportInbox .support-date-cell{grid-column:1/-1;font-size:11px}#supportDetail .support-work-fields{grid-template-columns:repeat(2,minmax(0,1fr))}}
       @media(max-width:600px){
@@ -269,7 +264,6 @@
       }`;document.head.append(style);
   }
   const caseTabs=new Map();
-  const caseHistoryPageSize=15;
   const workspaceRevisionFields=['revision','directory_revision','company_revision','history_access_revision'];
   const mediaTitle=kind=>t(({image:'photo',audio:'voiceMessage',voice:'voiceMessage',video:'video',document:'file',text:'caseTextMessage'})[kind]||'attachment');
   const endpoint=(window.TENANT_AI_AGENTS_CONFIG?.endpoint||'/api/platform/ai/')+'support-tickets';
@@ -297,37 +291,73 @@
     manualCaseUILoad=new Promise((resolve,reject)=>{const script=document.createElement('script');script.src='/assets/tenant-operator-dialogs.js';script.async=true;script.dataset.supportManualCaseLoader='true';const fail=()=>{script.remove();manualCaseUILoad=null;reject(Error(t('error')));};script.onerror=fail;script.onload=()=>{if(window.tenantOperator?.openManualCaseCreate)resolve(window.tenantOperator);else fail();};document.head.appendChild(script);});return manualCaseUILoad;
   }
   function notice(text){const node=(modalOpen?$('supportDetailNotice'):null)||$('supportNotice');if(node)node.textContent=text||'';}
-  const materialMessages=()=>detailData?[...detailData.messages.values()].sort((a,b)=>{const left=String(a.happened_at||a.created_at||''),right=String(b.happened_at||b.created_at||'');return left&&right?left.localeCompare(right)||String(a.id).localeCompare(String(b.id)):0;}):[];
-  function rememberMessages(items){if(!detailData)return;for(const item of items||[])if(item.id)detailData.messages.set(String(item.id),{...detailData.messages.get(String(item.id)),...item});}
-  function appendMaterialMessages(){
-    const state=detailData,host=$('supportHistory');if(!host||!state)return;
-    const items=materialMessages(),route={...caseRoute(state.ticket),customer_name:displayName(state.ticket)};
-    const markup=window.tenantOperator?.messageMarkup?.(items,route,{readOnly:true})||esc(t('emptyHistory'));
-    const versions=new Map(items.map(item=>[String(item.id),JSON.stringify(item)]));
-    if(state.renderedMessages){
-      const template=document.createElement('template');
-      template.innerHTML=markup;
-      const existing=new Map([...host.querySelectorAll('[data-message-id]')].map(node=>[node.dataset.messageId,node]));
-      for(const node of template.content.querySelectorAll('[data-message-id]')){
-        const id=node.dataset.messageId,retained=existing.get(id);
-        if(retained&&state.renderedMessages.get(id)===versions.get(id)&&
-           retained.querySelector('[data-quote-row]')?.dataset.quoteRow===node.querySelector('[data-quote-row]')?.dataset.quoteRow)
-          node.replaceWith(retained);
-      }
-      host.replaceChildren(template.content);
-    }else host.innerHTML=markup;
-    state.renderedMessages=versions;
-    window.tenantOperator?.bindHistoryMessages?.(host,items,()=>activeTicket(state)&&state.activeTab==='history');
+  const actionLogText=key=>({
+    ru:{title:'История действий',empty:'Подтверждённых действий после взятия обращения пока нет.',unavailable:'Журнал действий временно недоступен.',omitted:'Показаны последние действия.',staff:'Сотрудник',taken:'Взял обращение в работу',message:'Написал клиенту',task:'Создал задачу',developerStarted:'Начал разговор с разработчиком',developerEnded:'Завершил разговор с разработчиком',resolved:'Отметил обращение решённым',updated:'Обновил обращение',status:'статус',assigned_to:'ответственного',priority:'приоритет',description:'описание проблемы',next_steps:'что требуется сотруднику',employee_request:'запрос сотрудника',status_new:'Новое',status_waiting:'Ждёт сотрудника',status_in_progress:'Взято в работу',status_resolved:'Решено',message_text:'Текстовое сообщение',message_voice:'Голосовое сообщение',message_photo:'Фото',message_video:'Видео',message_file:'Файл'},
+    az:{title:'Fəaliyyət tarixçəsi',empty:'Müraciət götürüldükdən sonra təsdiqlənmiş fəaliyyət qeydə alınmayıb.',unavailable:'Fəaliyyət jurnalı müvəqqəti əlçatan deyil.',omitted:'Son fəaliyyətlər göstərilir.',staff:'Əməkdaş',taken:'Müraciəti işə götürdü',message:'Müştəriyə yazdı',task:'Tapşırıq yaratdı',developerStarted:'Tərtibatçı ilə söhbətə başladı',developerEnded:'Tərtibatçı ilə söhbəti bitirdi',resolved:'Müraciəti həll edilmiş kimi qeyd etdi',updated:'Müraciəti yenilədi',status:'statusu',assigned_to:'məsul şəxsi',priority:'prioriteti',description:'problem təsvirini',next_steps:'əməkdaş üçün tapşırığı',employee_request:'əməkdaşın sorğusunu',status_new:'Yeni',status_waiting:'Əməkdaş gözləyir',status_in_progress:'İşlənir',status_resolved:'Həll olunub',message_text:'Mətn mesajı',message_voice:'Səsli mesaj',message_photo:'Foto',message_video:'Video',message_file:'Fayl'},
+    en:{title:'Activity history',empty:'No confirmed actions have been recorded since the case was taken.',unavailable:'The activity log is temporarily unavailable.',omitted:'Showing the latest actions.',staff:'Staff member',taken:'Took the case',message:'Messaged the customer',task:'Created a task',developerStarted:'Started a developer conversation',developerEnded:'Ended a developer conversation',resolved:'Marked the case resolved',updated:'Updated the case',status:'status',assigned_to:'assignee',priority:'priority',description:'problem description',next_steps:'required action',employee_request:'employee request',status_new:'New',status_waiting:'Waiting for staff',status_in_progress:'In progress',status_resolved:'Resolved',message_text:'Text message',message_voice:'Voice message',message_photo:'Photo',message_video:'Video',message_file:'File'}
+  }[i18n.language]||{})[key]||key;
+  function actionLabel(item){
+    if(item.kind==='taken')return actionLogText('taken');
+    if(item.kind==='message_sent')return actionLogText('message')+' · '+actionLogText('message_'+(item.message_kind||'text'));
+    if(item.kind==='task_created')return actionLogText('task');
+    if(item.kind==='developer_started')return actionLogText('developerStarted');
+    if(item.kind==='developer_ended')return actionLogText('developerEnded');
+    if(item.kind==='resolved')return actionLogText('resolved');
+    if(item.kind==='updated'){
+      const fields=(item.fields||[]).map(field=>field==='status'&&item.status
+        ?actionLogText('status')+' «'+actionLogText('status_'+item.status)+'»'
+        :actionLogText(field));
+      return actionLogText('updated')+(fields.length?' · '+fields.join(', '):'');
+    }
+    return actionLogText('updated');
+  }
+  function renderCaseActionLog(activity){
+    const host=$('supportActionLog');if(!host)return;
+    const title=document.createElement('h3');title.textContent=actionLogText('title');host.replaceChildren(title);
+    const empty=document.createElement('p');empty.className='support-action-empty';
+    if(!activity?.available){empty.textContent=actionLogText('unavailable');host.append(empty);return;}
+    const items=Array.isArray(activity.events)?activity.events:[];
+    if(!items.length){empty.textContent=actionLogText('empty');host.append(empty);return;}
+    if(activity.omitted){empty.textContent=actionLogText('omitted');host.append(empty);}
+    const list=document.createElement('ol');list.className='support-action-timeline';list.setAttribute('aria-label',actionLogText('title'));
+    for(const item of items){
+      const row=document.createElement('li');row.className='support-action-item';
+      const icon=document.createElement('span');icon.className='support-action-icon';icon.setAttribute('aria-hidden','true');
+      icon.textContent=item.kind==='taken'||item.kind==='resolved'||item.kind==='developer_ended'?'✓':item.kind==='message_sent'?'↗':item.kind==='task_created'?'▣':'•';
+      const content=document.createElement('div');content.className='support-action-content';
+      const line=document.createElement('div');line.className='support-action-line';
+      const label=document.createElement('span');label.className='support-action-label';label.textContent=actionLabel(item);
+      const time=document.createElement('time');time.className='support-action-time';time.dateTime=String(item.at||'');time.textContent=item.at?i18n.date(item.at):'';
+      line.append(label,time);content.append(line);
+      const actor=document.createElement('small');actor.className='support-action-actor';actor.textContent=item.actor_name||actionLogText('staff');content.append(actor);
+      row.append(icon,content);list.append(row);
+    }
+    host.append(list);
+  }
+  async function refreshCaseActivity(state){
+    if(!activeTicket(state))return;
+    if(state.activityFlight)return state.activityFlight;
+    const ticketId=state.ticket.id,query=caseActivityQuery();
+    const flight=api('/'+encodeURIComponent(ticketId)+'?'+query,'GET').then(result=>{
+      if(activeTicket(state)&&String(result.ticket?.id)===String(ticketId))renderCaseActionLog(result.activity);
+    }).catch(()=>{}).finally(()=>{if(state.activityFlight===flight)state.activityFlight=null;});
+    state.activityFlight=flight;
+    return flight;
   }
   const tabText=key=>({
-    ru:{history:'Обращение',details:'Данные',activity:'Лента',developer:'Разработчик',dialog:'Диалог',company:'Компания',tabs:'Обращение',noAcceptedHistory:'Не удалось подтвердить время принятия. История обращения недоступна.',noDialog:'Связанный диалог недоступен.'},
-    az:{history:'Müraciət',details:'Məlumat',activity:'Lent',developer:'Tərtibatçı',dialog:'Dialoq',company:'Şirkət',tabs:'Müraciət',noAcceptedHistory:'Qəbul vaxtı təsdiqlənməyib. Müraciətin yazışması əlçatan deyil.',noDialog:'Əlaqəli dialoq əlçatan deyil.'},
-    en:{history:'Case',details:'Data',activity:'Activity',developer:'Developer',dialog:'Dialogue',company:'Company',tabs:'Case',noAcceptedHistory:'The acceptance time could not be verified. The case history is unavailable.',noDialog:'The linked conversation is unavailable.'}
+    ru:{overview:'Обращение',details:'Данные',activity:'Лента',developer:'Разработчик',dialog:'Диалог',company:'Компания',tabs:'Обращение',noDialog:'Связанный диалог недоступен.'},
+    az:{overview:'Müraciət',details:'Məlumat',activity:'Lent',developer:'Tərtibatçı',dialog:'Dialoq',company:'Şirkət',tabs:'Müraciət',noDialog:'Əlaqəli dialoq əlçatan deyil.'},
+    en:{overview:'Case',details:'Data',activity:'Activity',developer:'Developer',dialog:'Dialogue',company:'Company',tabs:'Case',noDialog:'The linked conversation is unavailable.'}
   }[i18n.language]||{})[key]||key;
   const cardText=key=>({
     ru:{creator:'Создал',createdAt:'Дата создания',description:'Описание обращения',employeeRequest:'Что требуется сотруднику',original:'Исходное описание',unknown:'Не указано',missingDescription:'Введите описание обращения.',copy:'Копировать ссылку',copied:'Ссылка скопирована.',createLink:'Создать ссылку',noLink:'Активной ссылки нет.',expired:'Срок ссылки истёк.',linkConfirm:'Создать на 7 дней публичную ссылку с данными обращения и перепиской от принятия диалога до создания обращения? По ссылке будут видны имя клиента и подтверждённый номер.',noCompany:'Компания недоступна или не привязана.',resize:'Изменить ширину панели компании',choose:'Выберите разработчика',notSent:'Не отправлено',sent:'Отправлено',waiting:'Отправка проверяется',noTargets:'Нет доступных чатов разработчиков.',check:'Проверить отправку',noOutgoing:'Отправленных сообщений пока нет.',closed:'Обращение завершено.',readOnly:'Отправка недоступна.',priority:'Приоритет',urgent:'Срочный',high:'Высокий',normal:'Обычный',low:'Низкий'},
     az:{creator:'Yaradan',createdAt:'Yaradılma tarixi',description:'Müraciətin təsviri',employeeRequest:'Əməkdaşdan nə tələb olunur',original:'İlkin təsvir',unknown:'Göstərilməyib',missingDescription:'Müraciətin təsvirini yazın.',copy:'Keçidi kopyala',copied:'Keçid kopyalandı.',createLink:'Keçid yarat',noLink:'Aktiv keçid yoxdur.',expired:'Keçidin müddəti bitib.',linkConfirm:'Müraciətin məlumatları və dialoqun qəbulundan müraciətin yaradılmasına qədərki yazışma üçün 7 günlük açıq keçid yaradılsın? Keçiddə müştərinin adı və təsdiqlənmiş nömrəsi görünəcək.',noCompany:'Şirkət əlçatan deyil və ya bağlanmayıb.',resize:'Şirkət panelinin enini dəyiş',choose:'Tərtibatçı seçin',notSent:'Göndərilmədi',sent:'Göndərildi',waiting:'Göndəriş yoxlanılır',noTargets:'Əlçatan tərtibatçı söhbəti yoxdur.',check:'Göndərişi yoxla',noOutgoing:'Göndərilən mesaj yoxdur.',closed:'Müraciət tamamlanıb.',readOnly:'Göndərmək mümkün deyil.',priority:'Prioritet',urgent:'Təcili',high:'Yüksək',normal:'Adi',low:'Aşağı'},
     en:{creator:'Created by',createdAt:'Created at',description:'Case description',employeeRequest:'What the employee needs to do',original:'Original description',unknown:'Unspecified',missingDescription:'Enter a case description.',copy:'Copy link',copied:'Link copied.',createLink:'Create link',noLink:'No active link.',expired:'The link has expired.',linkConfirm:'Create a 7-day public link with case details and messages between accepting the dialogue and creating the case? The link will show the customer name and verified phone.',noCompany:'The company is unavailable or unlinked.',resize:'Resize the company panel',choose:'Choose a developer',notSent:'Not sent',sent:'Sent',waiting:'Checking delivery',noTargets:'No developer chats are available.',check:'Check delivery',noOutgoing:'No outgoing messages yet.',closed:'The case is closed.',readOnly:'Sending is unavailable.',priority:'Priority',urgent:'Urgent',high:'High',normal:'Normal',low:'Low'}
+  }[i18n.language]||{})[key]||key;
+  const overviewText=key=>({
+    ru:{problem:'Описание проблемы',employeeRequest:'Что требуется сделать сотруднику'},
+    az:{problem:'Problemin təsviri',employeeRequest:'Əməkdaş nə etməlidir'},
+    en:{problem:'Problem description',employeeRequest:'What the employee needs to do'}
   }[i18n.language]||{})[key]||key;
   const deleteCopy=key=>({
     ru:{button:'Удалить',confirm:'Удалить это обращение? Переписка WhatsApp сохранится, а ссылки на обращение станут недоступны.',done:'Обращение удалено.'},
@@ -339,7 +369,7 @@
     az:{button:'AI ilə hazırla',working:'AI təsviri hazırlayır…',review:'Nəticəni yoxlayın və «Yadda saxla» düyməsini basın.',changed:'Emal zamanı mətn dəyişdi. AI-ni yenidən başladın.'},
     en:{button:'Format with AI',working:'AI is formatting the description…',review:'Review the result and select Save.',changed:'The text changed during formatting. Run AI again.'}
   }[i18n.language]||{})[key]||'';
-  const casePanes=['history','dialog','developer','details','company'];
+  const casePanes=['overview','dialog','developer','details','company'];
   const editDescriptionText=()=>({ru:'Редактировать описание',az:'Təsviri redaktə et',en:'Edit description'}[i18n.language]||'Edit description');
   const chatCopy=key=>({
     ru:{started:'Диалог начат',ended:'Диалог завершён',source:'Источник WhatsApp',message:'Сообщение',start:'Начать диалог',end:'Завершить диалог',openFirst:'Сначала завершите диалог с разработчиком',closed:'Начните диалог с разработчиком.',received:'Получено',latest:'К последним',previous:'Завершённый разговор',legacy:'Предыдущие сообщения',quote:'Ответы без цитаты добавляются, когда у этого разработчика на выбранном источнике открыт один разговор.',empty:'Переписка ещё не началась.'},
@@ -358,7 +388,7 @@
       en:'The quoted message is unavailable. Your draft was kept.'
     })[i18n.language]||t('error'):error.message;
   const desktopCase=()=>window.matchMedia?.('(min-width: 900px)').matches??window.innerWidth>=900;
-  const scrollPanel=name=>name==='history'?$('supportHistoryScroll'):$('supportPanel-'+name);
+  const scrollPanel=name=>$('supportPanel-'+name);
   const caseRoute=ticket=>({provider:'connect',lead_id:ticket.lead_id,channel_id:ticket.channel_id,conversation_id:ticket.conversation_id});
   const canOpenCaseDialog=ticket=>Boolean(ticket.lead_id&&ticket.channel_id&&ticket.conversation_id&&window.tenantOperator?.hasRight('dialogs'));
   const ticketPath=(ticket,suffix='')=>'/'+encodeURIComponent(ticket.id)+suffix;
@@ -531,7 +561,7 @@
   function syncCasePanels(){
     if(!detailData||!modalOpen)return;
     const desktop=desktopCase();
-    if(desktop&&['details','company'].includes(detailData.activeTab))detailData.activeTab='history';
+    if(desktop&&['details','company'].includes(detailData.activeTab))detailData.activeTab='overview';
     const active=detailData.activeTab;
     const host=$('supportDetailContent'),tabs=host.querySelector('.support-case-tabs');
     if(!tabs)return;
@@ -540,7 +570,7 @@
     host.querySelector('.support-case-main').hidden=['details','company'].includes(active);
     host.querySelector('.support-card-columns').classList.toggle('support-card-live-dialog',desktop&&active==='dialog');
     const format=$('supportFormatDescription');
-    if(format)format.hidden=active!=='history';
+    if(format)format.hidden=active!=='overview';
     for(const name of casePanes){
       const panel=$('supportPanel-'+name),tab=$('supportTab-'+name),dataRegion=desktop&&['details','company'].includes(name);
       panel.hidden=(!dataRegion&&name!==active)||(name==='company'&&active==='dialog');
@@ -557,7 +587,6 @@
       if(!activeTicket(state))return;
       mountCaseCompany(state);
       watchCaseWorkspace(state);
-      if(state.activeTab==='history')document.dispatchEvent(new CustomEvent('tenant-chat-attachments-ready'));
       if(!state.publicLinkLoaded){
         state.publicLinkLoaded=true;
         void loadPublicLink(state);
@@ -565,7 +594,7 @@
     });
   }
   function selectCaseTab(name,{focus=false,persist=true,clearReply=false}={}){
-    if(name==='activity')name='history';
+    if(name==='history'||name==='activity')name='overview';
     if(!detailData||!casePanes.includes(name))return;
     const previous=detailData.activeTab;
     if(previous&&previous!==name)detailData.tabScroll[previous]=scrollPanel(previous)?.scrollTop||0;
@@ -579,6 +608,7 @@
     caseTabs.set(identity(member)+':'+selected,name);
     if(persist&&new URLSearchParams(location.search).get('support_ticket_id')===selected){const url=new URL(location.href);url.searchParams.set('support_ticket_tab',name);if(clearReply)url.searchParams.delete('consultation_reply_id');history.replaceState(history.state,'',url.pathname+url.search+url.hash);}
     if(name==='dialog')void showCaseDialog(detailData);
+    if(name==='overview'&&previous!==null)void refreshCaseActivity(detailData);
     if(name==='developer')void showDeveloperPanel(detailData);
   }
   function renderCaseClient(ticket){
@@ -596,12 +626,16 @@
       const tab=document.createElement('button'),panel=document.createElement('section');
       tab.type='button';tab.id='supportTab-'+name;tab.dataset.supportTab=name;tab.setAttribute('role','tab');tab.setAttribute('aria-controls','supportPanel-'+name);
       tab.textContent=tabText(name);tab.onclick=()=>selectCaseTab(name,{clearReply:true});tabs.append(tab);
-      panel.id='supportPanel-'+name;panel.dataset.supportPanel=name;panel.tabIndex=0;panel.hidden=name==='history';panels[name]=panel;
+      panel.id='supportPanel-'+name;panel.dataset.supportPanel=name;panel.tabIndex=0;panel.hidden=name==='overview';panels[name]=panel;
     }
-    const earlier=$('supportEarlier'),history=$('supportHistory'),format=$('supportFormatDescription');
+    const summary=$('supportCaseActivity'),format=$('supportFormatDescription');
     panels.details.className='support-case-data';panels.details.append($('supportCaseData'));
     panels.company.className='support-case-company';
     panels.company.innerHTML=`<h3 id="supportCompanyHeading">${esc(tabText('company'))}</h3><div id="supportCompanyHost"></div>`;
+    panels.overview.className='support-case-overview';
+    const overviewTitle=document.createElement('h3');overviewTitle.id='supportCaseOverviewTitle';overviewTitle.className='support-case-overview-title';overviewTitle.hidden=true;
+    const focusedAttachment=document.createElement('div');focusedAttachment.id='supportCaseFocusedAttachment';
+    panels.overview.append(overviewTitle,summary,focusedAttachment,$('supportActionLog'));
     const columns=document.createElement('div'),main=document.createElement('div'),divider=document.createElement('div');
     columns.className='support-card-columns';main.className='support-case-main';divider.className='support-company-divider';
     divider.tabIndex=0;divider.setAttribute('role','separator');divider.setAttribute('aria-orientation','vertical');
@@ -612,19 +646,10 @@
     actions.className='support-case-navigation-actions';
     if(format)actions.append(format);
     navigation.append(tabs,actions);
-    main.append(navigation,panels.history,panels.dialog,panels.developer);
+    main.append(navigation,panels.overview,panels.dialog,panels.developer);
     panels.developer.innerHTML='<div id="supportDeveloperWorkspace" style="display:contents"></div>';
     panels.dialog.innerHTML='<p id="supportLinkedNotice" role="status" aria-live="polite"></p><div class="support-linked-layout"><aside id="supportLinkedSources" class="support-linked-sources" hidden></aside><div id="supportLinkedDialog" class="support-linked-dialog"></div></div>';
-    panels.history.innerHTML=`<div id="supportHistoryScroll" class="support-case-scroll" data-support-dialog-history data-support-ticket-id="${esc(ticket.id)}" data-lead-id="${esc(ticket.lead_id)}"><div class="support-case-history-content"><p id="supportDialogueNotice" role="status" aria-live="polite"></p></div></div>`;
     renderCaseClient(ticket);
-    const scroller=$('supportHistoryScroll'),content=scroller.firstElementChild;
-    content.append(earlier,history,$('supportCaseActivity'));
-    scroller.addEventListener('scroll',()=>{
-      // The history starts at the bottom. Negative offsets indicate movement toward earlier messages.
-      const top=scroller.scrollTop;
-      if(top<0&&scroller.isConnected&&detailData?.activeTab==='history'&&scroller.scrollHeight-scroller.clientHeight+top<24)
-        void loadEarlierCaseHistory();
-    },{passive:true});
     tabs.onkeydown=event=>{
       const names=desktopCase()?casePanes.filter(name=>!['details','company'].includes(name)):casePanes;
       const index=names.indexOf(event.target.dataset.supportTab);if(index<0)return;
@@ -632,40 +657,10 @@
       if(next!==undefined){event.preventDefault();selectCaseTab(names[next],{focus:true,clearReply:true});}
     };
   }
-  function addCaseHistory(state,result){
-    const messages=result.messages||[],page=messages.slice(-caseHistoryPageSize);
-    rememberMessages(page);
-    const cursor=messages.length>page.length?page[0].id:result.next_before;
-    state.nextBefore=cursor===state.nextBefore?null:cursor;
-  }
-  function caseHistoryQuery(){
+  function caseActivityQuery(){
     const query=scopedParams();
-    query.set('card_history','1');
-    query.set('compact_card','1');
+    query.set('case_activity','1');
     return query;
-  }
-  async function loadEarlierCaseHistory(){
-    const state=detailData;
-    if(!activeTicket(state)||state.historyRequest||!state.nextBefore)return;
-    const request=new AbortController(),button=$('supportEarlier'),status=$('supportDialogueNotice');
-    state.historyRequest=request;
-    button.disabled=true;
-    try{
-      const query=caseHistoryQuery();
-      query.set('before',state.nextBefore);
-      const page=await api(ticketPath(state.ticket)+'?'+query,'GET',undefined,request.signal);
-      if(!activeTicket(state)||request.signal.aborted)return;
-      addCaseHistory(state,page);
-      appendMaterialMessages();
-      button.hidden=!state.nextBefore;
-      status.textContent='';
-      if(state.activeTab==='history')document.dispatchEvent(new CustomEvent('tenant-chat-attachments-ready'));
-    }catch(error){
-      if(activeTicket(state)&&!request.signal.aborted)status.textContent=error.message||t('error');
-    }finally{
-      state.historyRequest=null;
-      if(state===detailData)button.disabled=false;
-    }
   }
   async function apiAt(base,path='',method='GET',data,signal){
     const current=member,version=epoch;
@@ -697,7 +692,7 @@
     document.body.appendChild($('supportDetail'));syncSupportViewport();
     $('supportDetailContent').addEventListener('click',event=>{const button=event.target.closest?.('[data-ticket-media-open]');if(button&&$('supportDetailContent').contains(button))void openTicketMedia(button);});
     const detailContent=$('supportDetailContent'),rememberDraft=()=>{if(modalOpen&&selected)saveDraft(selected);};detailContent.addEventListener('input',rememberDraft);detailContent.addEventListener('change',rememberDraft);
-    const style=document.createElement('style');style.textContent=`#supportInbox h1{margin:0}#supportInbox .panel{background:var(--card);color:var(--ink)}#supportInbox .support-heading,#supportInbox .support-actions{display:flex;gap:10px;justify-content:space-between;align-items:center;flex-wrap:wrap}#supportInbox .support-filters{display:grid;grid-template-columns:minmax(190px,2fr) repeat(3,minmax(120px,1fr));gap:12px;margin:0 0 18px}#supportInbox .support-filters label{min-width:0;margin:0}#supportInbox input,#supportInbox select,#supportInbox textarea,#supportDetail input,#supportDetail select,#supportDetail textarea{background:var(--card);color:var(--ink);width:100%;box-sizing:border-box;border:1px solid var(--line);border-radius:10px;padding:10px}#supportInbox .support-row{display:grid;grid-template-columns:minmax(150px,1.1fr) minmax(170px,1.5fr) minmax(145px,1fr);gap:16px;padding:17px 0;border-bottom:1px solid var(--line);overflow-wrap:anywhere}#supportInbox small{display:block;color:var(--muted)}#supportDetail{position:fixed;inset:0;z-index:10000;display:flex;align-items:center;justify-content:center;padding:24px;background:rgb(0 0 0 / 58%);box-sizing:border-box}#supportDetail[hidden]{display:none}#supportDetail .support-modal-card{width:min(1120px,100%);max-height:min(92dvh,980px);overflow:auto;overscroll-behavior:contain;background:var(--card);color:var(--ink);border-radius:18px;padding:24px;box-shadow:0 24px 80px rgb(0 0 0 / 35%)}#supportDetail h2{margin:4px 0}#supportDetail small{display:block;color:var(--muted)}#supportDetail .support-heading,#supportDetail .support-actions{display:flex;gap:10px;justify-content:space-between;align-items:center;flex-wrap:wrap}#supportDetailContent>.support-heading{position:sticky;top:-24px;z-index:5;padding:8px 0;background:var(--card);border-bottom:1px solid var(--line)}#supportDetail .support-meta b{display:block}#supportDetail p,#supportHistory{white-space:pre-wrap;overflow-wrap:anywhere}#supportDetail .support-message{padding:11px;margin:8px 0;border-radius:10px;background:var(--paper);border:1px solid var(--line)}#supportDetail .support-message[data-direction=outgoing]{margin-left:10%;background:color-mix(in srgb,var(--brand) 10%,var(--card))}#supportDetail .support-media-preview{display:grid;gap:8px;margin-top:8px}#supportDetail .support-media-preview img,#supportDetail .support-media-preview video{max-width:min(680px,100%);max-height:55vh;object-fit:contain;background:#111;border-radius:8px}#supportDetail .support-media-preview audio{max-width:100%}#supportDetail .support-photo{cursor:zoom-in}#supportDetail .support-photo.is-zoomed{max-width:100%;max-height:none;width:auto;height:auto;cursor:zoom-out}#supportDetail .support-edit{display:grid;gap:12px;margin:16px 0}#supportDetail .support-meta{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;margin:16px 0}#supportDetail .support-ai-state{padding:12px;border-radius:10px;background:var(--app-warning-bg,var(--paper));color:var(--app-warning-ink,var(--ink));margin:14px 0}#supportDetail .support-actions button:disabled{opacity:.5;cursor:not-allowed}#supportMine[aria-pressed=true]{border-color:var(--brand);background:var(--paper)}#supportInbox .support-link{font:inherit;color:var(--brand);background:transparent;padding:0;margin-top:5px;text-align:left}@media(max-width:850px){#supportInbox .support-filters{grid-template-columns:1fr 1fr}#supportInbox .support-search{grid-column:1/-1}}@media(max-width:600px){#supportInbox .support-row{grid-template-columns:1fr}#supportInbox .support-filters{grid-template-columns:1fr}#supportInbox .support-search{grid-column:auto}#supportDetail{padding:0}#supportDetail .support-modal-card{width:100%;height:100dvh;max-height:none;border-radius:0;padding:16px;box-sizing:border-box}#supportDetailContent>.support-heading{top:-16px}#supportDetail .support-meta{grid-template-columns:1fr}#supportDetail .support-actions{justify-content:flex-start}#supportDetail .support-actions button{flex:1;white-space:normal}}`;
+    const style=document.createElement('style');style.textContent=`#supportInbox h1{margin:0}#supportInbox .panel{background:var(--card);color:var(--ink)}#supportInbox .support-heading,#supportInbox .support-actions{display:flex;gap:10px;justify-content:space-between;align-items:center;flex-wrap:wrap}#supportInbox .support-filters{display:grid;grid-template-columns:minmax(190px,2fr) repeat(3,minmax(120px,1fr));gap:12px;margin:0 0 18px}#supportInbox .support-filters label{min-width:0;margin:0}#supportInbox input,#supportInbox select,#supportInbox textarea,#supportDetail input,#supportDetail select,#supportDetail textarea{background:var(--card);color:var(--ink);width:100%;box-sizing:border-box;border:1px solid var(--line);border-radius:10px;padding:10px}#supportInbox .support-row{display:grid;grid-template-columns:minmax(150px,1.1fr) minmax(170px,1.5fr) minmax(145px,1fr);gap:16px;padding:17px 0;border-bottom:1px solid var(--line);overflow-wrap:anywhere}#supportInbox small{display:block;color:var(--muted)}#supportDetail{position:fixed;inset:0;z-index:10000;display:flex;align-items:center;justify-content:center;padding:24px;background:rgb(0 0 0 / 58%);box-sizing:border-box}#supportDetail[hidden]{display:none}#supportDetail .support-modal-card{width:min(1120px,100%);max-height:min(92dvh,980px);overflow:auto;overscroll-behavior:contain;background:var(--card);color:var(--ink);border-radius:18px;padding:24px;box-shadow:0 24px 80px rgb(0 0 0 / 35%)}#supportDetail h2{margin:4px 0}#supportDetail small{display:block;color:var(--muted)}#supportDetail .support-heading,#supportDetail .support-actions{display:flex;gap:10px;justify-content:space-between;align-items:center;flex-wrap:wrap}#supportDetailContent>.support-heading{position:sticky;top:-24px;z-index:5;padding:8px 0;background:var(--card);border-bottom:1px solid var(--line)}#supportDetail .support-meta b{display:block}#supportDetail p{white-space:pre-wrap;overflow-wrap:anywhere}#supportDetail .support-message{padding:11px;margin:8px 0;border-radius:10px;background:var(--paper);border:1px solid var(--line)}#supportDetail .support-message[data-direction=outgoing]{margin-left:10%;background:color-mix(in srgb,var(--brand) 10%,var(--card))}#supportDetail .support-media-preview{display:grid;gap:8px;margin-top:8px}#supportDetail .support-media-preview img,#supportDetail .support-media-preview video{max-width:min(680px,100%);max-height:55vh;object-fit:contain;background:#111;border-radius:8px}#supportDetail .support-media-preview audio{max-width:100%}#supportDetail .support-photo{cursor:zoom-in}#supportDetail .support-photo.is-zoomed{max-width:100%;max-height:none;width:auto;height:auto;cursor:zoom-out}#supportDetail .support-edit{display:grid;gap:12px;margin:16px 0}#supportDetail .support-meta{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;margin:16px 0}#supportDetail .support-ai-state{padding:12px;border-radius:10px;background:var(--app-warning-bg,var(--paper));color:var(--app-warning-ink,var(--ink));margin:14px 0}#supportDetail .support-actions button:disabled{opacity:.5;cursor:not-allowed}#supportMine[aria-pressed=true]{border-color:var(--brand);background:var(--paper)}#supportInbox .support-link{font:inherit;color:var(--brand);background:transparent;padding:0;margin-top:5px;text-align:left}@media(max-width:850px){#supportInbox .support-filters{grid-template-columns:1fr 1fr}#supportInbox .support-search{grid-column:1/-1}}@media(max-width:600px){#supportInbox .support-row{grid-template-columns:1fr}#supportInbox .support-filters{grid-template-columns:1fr}#supportInbox .support-search{grid-column:auto}#supportDetail{padding:0}#supportDetail .support-modal-card{width:100%;height:100dvh;max-height:none;border-radius:0;padding:16px;box-sizing:border-box}#supportDetailContent>.support-heading{top:-16px}#supportDetail .support-meta{grid-template-columns:1fr}#supportDetail .support-actions{justify-content:flex-start}#supportDetail .support-actions button{flex:1;white-space:normal}}`;
     style.textContent+=`#supportInbox .support-filter-toggle{display:none}#supportInbox .support-advanced{display:contents}#supportDetail .support-developer-assignee{display:grid;grid-template-columns:1fr;gap:3px;min-width:min(240px,100%);margin:0;font-size:12px;font-weight:650}#supportDetail .support-developer-assignee select{padding:8px 10px}@media(max-width:600px){#supportInbox .support-filter-toggle{display:block}#supportInbox .support-advanced{display:none}#supportInbox .support-advanced[data-open=true]{display:grid;grid-template-columns:1fr;gap:12px;grid-column:1/-1}#supportDetail .support-developer-assignee{flex:1 1 100%}}`+`#supportDetailContent>.support-heading{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px 12px;align-items:center}#supportDetailContent>.support-heading>div{min-width:0;overflow-wrap:anywhere}#supportDetailContent>.support-heading>#supportClose{grid-column:2;grid-row:1;min-height:44px;align-self:start}#supportDetail .support-developer-assignee{grid-column:1/-1;grid-row:2;min-width:0;width:100%}#supportDetail .support-developer-assignee select{min-height:44px;font-size:16px}#supportDetail button:focus-visible,#supportDetail select:focus-visible{outline:2px solid var(--brand);outline-offset:2px}@media(max-width:600px){#supportDetail{top:var(--support-visual-top,0px);bottom:auto;height:var(--support-visual-height,100dvh)}#supportDetail .support-modal-card{height:100%;max-height:100%;padding-bottom:max(16px,env(safe-area-inset-bottom))}}#supportDetail .support-case-tabs{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:4px;position:sticky;top:0;z-index:6;background:var(--card);padding:8px 0;border-bottom:1px solid var(--line)}#supportDetail .support-case-tabs button{min-width:0;min-height:48px;padding:8px 6px;white-space:normal;overflow-wrap:anywhere;font-size:13px;line-height:1.25;background:transparent;color:var(--muted);border:1px solid transparent;border-radius:9px}#supportDetail .support-case-tabs [aria-selected=true]{background:var(--paper);color:var(--brand);border-color:var(--line);font-weight:700}#supportDetail [data-support-panel]{min-width:0;padding-top:12px}#supportDetail [data-support-panel][hidden]{display:none!important}#supportDetailContent>.support-heading{position:static}#supportDetailNotice:empty{display:none}#supportDetail .support-history-actions{display:flex;gap:8px;flex-wrap:wrap}#supportDetail .support-history-actions button{min-height:44px;white-space:normal}#supportDialogueHistory{min-width:0;min-height:180px}#supportDialogueHistory .operator-message{box-sizing:border-box}#supportDetail #supportCaseMaterials{margin-top:24px;border-top:1px solid var(--line);padding-top:16px}#supportDetail #supportCaseMaterials>summary{cursor:pointer;font-weight:650;min-height:32px}#supportDetail .support-case-consultations{margin:0;padding:0;border:0}#supportDetail .support-case-consultations button{white-space:normal;overflow-wrap:anywhere;max-width:100%}#supportDetail .support-case-consultations .support-edit select{min-width:0}#supportDetail [data-support-dialog-history] [data-media-open][hidden]{display:none}#supportDetail .support-case-tabs button:focus-visible{outline:2px solid var(--brand);outline-offset:-2px}#supportDetail .support-card-header{position:sticky;top:-24px;z-index:6;background:var(--card);padding:8px 0 0}#supportDetail .support-card-header>.support-heading{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:6px 12px;position:static}#supportDetail .support-card-header .support-heading>div{min-width:0;overflow-wrap:anywhere}#supportDetail .support-card-header #supportClose{grid-column:2;grid-row:1;align-self:start;min-height:44px}#supportDetail .support-card-header h2{font-size:18px;line-height:1.3}#supportDetail .support-card-header .support-case-tabs{position:static}#supportDetail .support-card-header .support-developer-assignee{grid-row:2}@media(max-width:600px){#supportDetail .support-card-header{top:-16px}}#supportDetail [data-support-dialog-history] [data-native-audio=true]>button[data-media-open]:not([hidden]){display:block!important}#supportDetail .support-modal-card{height:min(92dvh,980px);box-sizing:border-box}@media(max-width:600px){#supportDetail .support-modal-card{height:100%}}@media(max-width:600px){#supportDetail .support-case-tabs{grid-template-columns:minmax(0,1fr) minmax(0,1.15fr) max-content}#supportDetail .support-case-tabs button{font-size:12px;padding:8px 3px;word-break:normal;overflow-wrap:normal}#supportDetail .support-case-tabs [data-support-tab=developer]{white-space:nowrap}}`;$('supportInboxBaseStyle')?.remove();style.id='supportInboxBaseStyle';document.head.appendChild(style);
     installWorkspaceStyle();
     $('supportFiltersToggle').onclick=()=>{const expanded=$('supportFiltersToggle').getAttribute('aria-expanded')!=='true';$('supportFiltersToggle').setAttribute('aria-expanded',String(expanded));$('supportAdvanced').dataset.open=String(expanded);};
@@ -800,20 +795,14 @@
       field.setSelectionRange(field.value.length,field.value.length);
     }
   }
-  function updateOriginalDescription(ticket){
-    const original=ticket.original_description||'';
-    $('supportOriginalDescription').textContent=original;
-    $('supportOriginalDescriptionBlock').hidden=!original||original===ticket.description;
-  }
   function renderDetail(result,initialTab){
     const ticket=result.ticket;ticket.support_update_allowed=result.capabilities?.update!==false;
     detailData={
-      ticket,messages:new Map(),
+      ticket,
       developerWorkspace:result.developer_workspace,
       workspaceRevisions:result.developer_workspace||{company_revision:result.company_revision},
       tabScroll:{},activeTab:null
     };
-    addCaseHistory(detailData,result);
     const state=detailData,template=document.createElement('template');
     const currentPriority=ticket.priority||'normal';
     const priorityChoices=['urgent','high','normal'];
@@ -850,15 +839,15 @@
     </div>
     <section id="supportCaseActivity" class="support-activity">
       <div class="support-description-heading">
-        <h3><label for="supportDescription">${cardText('description')}</label></h3>
+        <h3><label for="supportDescription">${overviewText('problem')}</label></h3>
         <button type="button" id="supportEditDescription" title="${esc(editDescriptionText())}" aria-label="${esc(editDescriptionText())}" aria-pressed="false" hidden>
           <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m16 3 5 5M4 15l12-12a2.1 2.1 0 0 1 3 0l2 2a2.1 2.1 0 0 1 0 3L9 20l-6 1 1-6Z"/></svg>
         </button>
       </div>
       <textarea class="support-case-text" id="supportDescription" maxlength="4000" rows="3" required readonly>${esc(ticket.description)}</textarea>
       <section id="supportEmployeeRequest">
-        <h4>${cardText('employeeRequest')}</h4>
-        <p data-user-content>${esc(ticket.employee_request?.trim()||cardText('unknown'))}</p>
+        <h4>${overviewText('employeeRequest')}</h4>
+        <p data-user-content>${esc(ticket.next_steps?.trim()||ticket.employee_request?.trim()||cardText('unknown'))}</p>
       </section>
       <label id="supportNextStepsField" hidden>${t('nextSteps')}<textarea class="support-case-text" id="supportNextSteps" maxlength="4000" rows="3">${esc(ticket.next_steps)}</textarea></label>
       <p id="supportFormatStatus" class="sub" role="status"></p>
@@ -866,11 +855,9 @@
         <button type="button" class="primary" id="supportSaveReview">${t('save')}</button>
         <button type="button" class="outline" id="supportCloseDescription">${t('close')}</button>
       </div>
-      <details id="supportOriginalDescriptionBlock" hidden><summary>${cardText('original')}</summary><p id="supportOriginalDescription" data-user-content></p></details>
     </section>
     ${canFormat?'<button type="button" class="outline" id="supportFormatDescription">'+formatCopy('button')+'</button>':''}
-    <button type="button" class="outline" id="supportEarlier" ${state.nextBefore?'':'hidden'}>${t('earlier')}</button>
-    <div id="supportHistory"></div>
+    <section id="supportActionLog" class="support-action-log"></section>
     <dialog id="supportResolveWarning"><p>${chatCopy('openFirst')}</p><form method="dialog"><button class="primary">${t('close')}</button></form></dialog>`;
     const title=$('supportCaseBody').querySelector('.support-heading h2');
     const label=workspaceText('case')+' #'+ticket.id.slice(0,8).toUpperCase();
@@ -879,9 +866,9 @@
     title.title=ticket.id;
     $('supportClose').replaceWith(template.content.querySelector('.support-header-actions'));
     $('supportOpening').replaceWith(template.content);
-    installCaseTabs(ticket);appendMaterialMessages();
-    updateOriginalDescription(ticket);
-    if(result.history_context?.boundary_status==='boundary_unknown')$('supportDialogueNotice').textContent=tabText('noAcceptedHistory');
+    installCaseTabs(ticket);renderCaseActionLog(result.activity);
+    const overviewTitle=$('supportCaseOverviewTitle'),storedTitle=String(ticket.title||'').trim();
+    if(storedTitle&&title.textContent!==storedTitle){overviewTitle.textContent=storedTitle;overviewTitle.hidden=false;}
     $('supportClose').onclick=()=>closeTicketModal();
     $('supportDescription').oninput=event=>event.target.setCustomValidity('');
     $('supportEditDescription').onclick=()=>setDescriptionEditing(state,true,{focus:true});
@@ -898,7 +885,7 @@
       if(assigned!==String(ticket.assigned_to??''))data.assigned_to=assigned||null;
       if(nextSteps!==(ticket.next_steps||''))data.next_steps=nextSteps;
       if(description!==String(ticket.description||'').trim()){
-        if(!description){selectCaseTab('history');setDescriptionEditing(state,true,{focus:true});field.setCustomValidity(cardText('missingDescription'));field.reportValidity();return;}
+        if(!description){selectCaseTab('overview');setDescriptionEditing(state,true,{focus:true});field.setCustomValidity(cardText('missingDescription'));field.reportValidity();return;}
         data.description=description;
       }
       if(Object.keys(data).length)return mutate(ticket.id,data,true);
@@ -914,11 +901,10 @@
       event.stopPropagation();event.preventDefault();
       event.currentTarget.open=false;event.currentTarget.querySelector('summary').focus();
     };
-    $('supportEarlier').onclick=()=>void loadEarlierCaseHistory();
     if(result.capabilities?.update===false)
       for(const id of ['supportSave','supportDescription','supportNextSteps','supportEditAssignee','supportPriority'])$(id).disabled=true;
-    const requested=initialTab||new URLSearchParams(location.search).get('support_ticket_tab')||caseTabs.get(identity(member)+':'+ticket.id)||'history';
-    selectCaseTab(requested==='activity'||casePanes.includes(requested)?requested:'history');
+    const requested=initialTab||new URLSearchParams(location.search).get('support_ticket_tab')||caseTabs.get(identity(member)+':'+ticket.id)||'overview';
+    selectCaseTab(requested==='history'||requested==='activity'||casePanes.includes(requested)?requested:'overview');
   }
 
   async function formatCaseDescription(state,button){
@@ -956,7 +942,6 @@
     const state=detailData;
     detailData=null;
     if(!state)return;
-    state.historyRequest?.abort();
     state.developerRequest?.abort();
     state.stopWorkspaceWatch?.();
     clearTimeout(state.linkTimer);
@@ -1504,7 +1489,7 @@
   }
 
   function renderFocusedAttachment(result){
-    const item=result.focus_message,ticket=result.ticket,host=$('supportPanel-details');if(!item||!host)return;
+    const item=result.focus_message,ticket=result.ticket;if(!item)return;
     const section=document.createElement('section'),label=document.createElement('p');section.dataset.focusedAttachment='true';
     label.textContent=t('attachment')+' · '+String(item.message_type||'');section.append(label);
     const status=document.createElement('small');status.setAttribute('role','status');
@@ -1518,7 +1503,8 @@
     }else status.textContent=t('error');
     section.append(status);
     section.tabIndex=-1;
-    $('supportHistoryScroll').firstElementChild.prepend(section);
+    const host=$('supportCaseFocusedAttachment');if(!host)return;
+    host.replaceChildren(section);
     section.focus({preventScroll:true});
     section.scrollIntoView?.({block:'nearest'});
   }
@@ -1596,7 +1582,7 @@
     if(event.key==='Escape'){
       if(event.defaultPrevented)return;
       event.preventDefault();
-      if(detailData?.activeTab==='dialog')selectCaseTab('history',{focus:true});
+      if(detailData?.activeTab==='dialog')selectCaseTab('overview',{focus:true});
       else if($('supportDescription')?.readOnly===false&&$('supportCaseActivity')?.contains(document.activeElement))
         $('supportCloseDescription').click();
       else closeTicketModal();
@@ -1652,7 +1638,7 @@
       directTicketKey=epoch+':'+id+':'+focus;
     }
     const current=()=>version===epoch&&revision===detailRevision&&selected===id&&modalOpen&&!request.signal.aborted;
-    const query=caseHistoryQuery();
+    const query=caseActivityQuery();
     if(focus)query.set('message_id',focus);
     if(notificationId)query.set('notification_id',notificationId);
     try{
@@ -1660,7 +1646,7 @@
       if(!current())return false;
       if(String(result.ticket?.id).toLowerCase()!==String(id).toLowerCase())throw new Error(t('error'));
       if(notificationId&&!validNotificationContext(result.notification_context,id,notificationId))throw new Error('notification_context_invalid');
-      renderDetail(result,notificationId||result.focus_message?'history':replyId?'developer':undefined);
+      renderDetail(result,notificationId||result.focus_message?'overview':replyId?'developer':undefined);
       if(detailData.ticket.support_update_allowed)restoreDraft(id);
       if(result.focus_message)renderFocusedAttachment(result);
       else if(notificationId){
@@ -1745,7 +1731,13 @@
       if(syncAssignee)assignee.innerHTML=assigneeOptions(state.ticket.assigned_to);
       renderCaseStatus(state.ticket);
       if(save||!state.ticket.support_update_allowed)setDescriptionEditing(state,false);
-      if(save){updateOriginalDescription(state.ticket);saveDraft(id);}
+      if(save){
+        const description=$('supportDescription'),request=$('supportEmployeeRequest')?.querySelector('p');
+        if(description)description.value=state.ticket.description||'';
+        if(request)request.textContent=state.ticket.next_steps?.trim()||state.ticket.employee_request?.trim()||cardText('unknown');
+        saveDraft(id);
+      }
+      void refreshCaseActivity(state);
       state.refreshDeveloper?.();
       void load();
     }catch(error){
