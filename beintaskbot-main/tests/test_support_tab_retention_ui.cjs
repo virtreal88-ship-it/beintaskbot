@@ -61,7 +61,7 @@ const response=(result,status=200)=>({status,ok:status===200,json:async()=>statu
   input.value='Draft stays here';
   tab('overview');tab('details');tab('developer');tab('overview');tab('developer');
   await wait();
-  assert.equal(counts.card,1);assert.equal(counts.activity,2,'returning to the case refreshes only its action log');assert.equal(counts.developer,1,'switching tabs does not revalidate the recipient');
+  assert.equal(counts.card,0,'the case overview does not fetch the old full history payload');assert.equal(counts.activity,2,'returning to the case refreshes only its action log');assert.equal(counts.developer,1,'switching tabs does not revalidate the recipient');
   assert.equal(input,d.querySelector('#supportDeveloperText'));assert.equal(input.value,'Draft stays here');
   assert.equal(developer,d.querySelector('#supportPanel-developer'));
   offset+=31000;tab('overview');tab('developer');await wait();assert.equal(counts.activity,3,'later return refreshes the case action log');assert.equal(counts.developer,1,'returning later does not revalidate the recipient');

@@ -47,7 +47,7 @@ function setup(fetch,url='https://crm.test/app',rights=true,realOperator=false){
  doc.querySelector('[data-support-id]').click();await settle();
  assert.equal(doc.querySelector('#supportHistory'),null,'the case overview no longer contains the acceptance-to-case dialogue');
  assert.match(doc.querySelector('#supportPanel-overview').textContent,/Нет связи/);
- assert.match(doc.querySelector('#supportPanel-overview').textContent,/История действий/);
+ assert.match(doc.querySelector('#supportPanel-overview').textContent,/Fəaliyyət tarixçəsi/);
  assert.equal(doc.querySelector('#supportPanel-overview').textContent.includes('Не работает интернет'),false,'messages stay in the linked conversation only');
  assert.equal(doc.querySelector('#supportDeveloperAssignee'),null);assert.equal(doc.querySelector('[data-legacy-developer]'),null);assert(doc.querySelector('#supportEditAssignee'));delete ticket.assigned_developer_channel_id;delete ticket.assigned_developer_conversation_id;delete ticket.assigned_developer_name;
  const writes=calls.filter(x=>x.init.method&&x.init.method!=='GET');assert.equal(writes.length,1,'only the explicit SLA settings submission writes');assert.equal(writes[0].url,'/api/platform/ai/support-sla-policy');
