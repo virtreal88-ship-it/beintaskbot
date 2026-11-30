@@ -11,7 +11,7 @@ const ok=result=>({ok:true,json:async()=>({success:true,result})});
 const fail=(message,status=404)=>({ok:false,status,json:async()=>({success:false,error:message})});
 const settle=async()=>{for(let i=0;i<16;i++)await new Promise(resolve=>setImmediate(resolve));};
 const isCaseRead=url=>url.split('?')[0]==='/api/platform/ai/support-tickets/'+ticketId&&
-  new URLSearchParams(url.split('?')[1]).get('compact_card')==='1';
+  new URLSearchParams(url.split('?')[1]).get('case_activity')==='1';
 async function setup(){
  const dom=new JSDOM('<button id="bell">Notifications</button><section id="view-dialogs"></section><section id="view-support" hidden><div id="operatorSupport"></div></section>',{url:'https://crm.test/app?view=dialogs',runScripts:'outside-only'}),w=dom.window,d=w.document,calls=[];
  const state={detail:async()=>ok(detail),thread:async()=>ok(thread),list:async()=>ok({tickets:[ticket],members:[],next_offset:null}),rights:true};

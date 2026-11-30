@@ -50,14 +50,11 @@ const {chromium}=require('../.support-test-deps/node_modules/playwright');
   assert.equal((await page.request.post(origin+'/simulate/client-attachment')).status(),200);
   await page.reload();await page.locator('#supportTicketTitle').waitFor();assert.equal(new URL(page.url()).searchParams.get('support_ticket_id'),ticket,'reload restores the exact case');
   await openLegacyConsultation();await page.getByText('We are checking.',{exact:true}).waitFor();
-  await page.locator('#supportTab-history').click();
-  const detailUrl=origin+'/api/platform/ai/support-tickets/'+ticket;
-  const [frozen,period]=await Promise.all([detailUrl,detailUrl+'?card_history=1'].map(async url=>{
-   const response=await page.request.get(url);assert.equal(response.status(),200);return (await response.json()).result.messages;
-  }));
-  assert.equal(frozen.some(row=>row.id===image2),false,'new attachments do not expand frozen consultation evidence');
-  assert.equal(period.some(row=>row.id===image),true,'case history includes the attachment received during the accepted interval');
-  assert.equal(period.some(row=>row.id===image2),false,'case history excludes attachments received after creation');
+  await page.locator('#supportTab-overview').click();
+  await page.locator('#supportActionLog').waitFor({state:'visible'});
+  assert.equal(await page.locator('#supportHistory').count(),0,'the case overview does not show the acceptance-to-case transcript');
+  assert.equal(await page.locator('#supportPanel-overview [data-chat-attachment], #supportPanel-overview [data-message-id]').count(),0,
+    'customer messages and media remain in the linked dialogue, outside the case overview');
   await page.locator('#supportTab-developer').click();const composer=page.locator('.developer-chat-composer');await composer.locator('textarea').fill('Customer provided a new image.');const followupResponse=page.waitForResponse(response=>response.request().method()==='POST'&&new URL(response.url()).pathname.endsWith('/messages'));await composer.locator('button[type=submit]').click();assert.equal((await followupResponse).status(),200);const second=first;
   const secondEarly=await page.request.post(origin+'/simulate/reply');assert.equal(secondEarly.status(),200);assert.equal((await secondEarly.json()).linked_replies,1,'second pending request cannot bind before its own receipt');
   const secondReceipt=await page.request.post(origin+'/simulate/receipt');assert.equal(secondReceipt.status(),200);assert.equal((await secondReceipt.json()).state,'sent');

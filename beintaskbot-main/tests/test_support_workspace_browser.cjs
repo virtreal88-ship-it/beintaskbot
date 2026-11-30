@@ -24,7 +24,7 @@ const read=file=>fs.readFileSync(path.join(__dirname,'..',file),'utf8');
     const u=new URL(String(url),location.href),method=options.method||'GET';
     if(!u.pathname.startsWith('/api/platform/ai/'))return original(url,options);
     testSupport.calls.push({path:u.pathname,query:u.search,method});
-    if(method!=='GET')testSupport.writes.push({path:u.pathname,method,body:JSON.parse(options.body||'{}')});
+    if(method!=='GET'&&u.pathname.startsWith('/api/platform/ai/support-tickets/'))testSupport.writes.push({path:u.pathname,method,body:JSON.parse(options.body||'{}')});
     if(u.pathname==='/api/platform/ai/support-tickets')return ok({tickets:u.searchParams.get('search')==='absent'?[]:tickets,members:[{telegram_id:11,display_name:'Сотрудник поддержки'}],channels:[{id:'channel-a',name:'Техническая поддержка'}],next_offset:null,unresolved_count:3,attention_count:1,sla_policy:testSupport.readOnly?null:{urgent:1,high:4,normal:24,low:72}});
     if(u.pathname.endsWith('/developer'))return ok({available:false});
     if(u.pathname.startsWith('/api/platform/ai/support-tickets/')){
@@ -43,9 +43,10 @@ const read=file=>fs.readFileSync(path.join(__dirname,'..',file),'utf8');
       const fields=JSON.parse(options.body);
       Object.assign(ticket,fields.action==='take'?{status:'in_progress',assigned_to:fields.expected_user_id}:fields);
      }
-     const older=Array.from({length:18},(_,index)=>({id:'older-'+index,direction:'incoming',message_type:'text',
-      body:'Раннее сообщение '+index,happened_at:'2026-11-17T08:00:'+String(index).padStart(2,'0')+'Z'}));
-     return ok({ticket,capabilities:{update:!testSupport.readOnly},history_context:{boundary_status:'accepted_interval',accepted_at:'2026-11-17T08:00:00Z',created_at:'2026-11-17T08:15:00Z'},messages:[...older,{id:'message-1',direction:'incoming',message_type:'text',body:'После замены принтера чек не печатается.',happened_at:'2026-11-17T08:01:00Z'},{id:'message-2',direction:'outgoing',message_type:'text',body:'Проверим подключение и тестовую печать.',happened_at:'2026-11-17T08:02:00Z'}],next_before:null});
+     if(u.searchParams.get('case_activity')==='1')return ok({ticket,capabilities:{update:!testSupport.readOnly},
+       activity:{available:true,events:[{id:'fixture-taken',kind:'taken',at:'2026-11-17T08:00:00Z',actor_name:'Сотрудник поддержки'}],omitted:false},
+       messages:[],next_before:null});
+     return ok({ticket,capabilities:{update:!testSupport.readOnly},messages:[],next_before:null});
     }
     if(u.pathname==='/api/platform/ai/dialogs/history'){const ticket=tickets.find(t=>String(t.lead_id)===u.searchParams.get('lead_id'));return ok({dialog:{provider:'connect',lead_id:ticket.lead_id,channel_id:ticket.channel_id,conversation_id:ticket.conversation_id},messages:[{id:'message-1',body:'Учебное сообщение клиента'}],next_before:null});}
     if(u.pathname==='/api/platform/ai/dialogs')return ok({dialogs:[],channels:[],agents:[],next_offset:null});
@@ -110,15 +111,11 @@ const read=file=>fs.readFileSync(path.join(__dirname,'..',file),'utf8');
   await page.locator('#supportSearch').focus();await page.locator('#supportSearch').fill('absent');await page.locator('#supportSearch').press('Enter');await page.locator('.support-empty').waitFor();assert.equal(new URL(page.url()).searchParams.get('view'),'support');
   await page.locator('#supportSearch').focus();await page.locator('#supportSearch').fill('');await page.locator('[data-support-id]').first().waitFor();
   await page.locator('[data-support-id]').first().click();await page.locator('#supportTicketTitle').waitFor();
-  assert.equal(await page.locator('#supportHistory [data-message-id]').count(),15);
-  await page.waitForFunction(()=>{
-    const scroll=document.querySelector('#supportHistoryScroll'),bounds=scroll.getBoundingClientRect();
-    const description=document.querySelector('#supportDescription'),field=description.getBoundingClientRect();
-    const latest=scroll.querySelector('[data-message-id="message-2"]').getBoundingClientRect();
-    return scroll.scrollTop===0&&scroll.scrollHeight>scroll.clientHeight&&
-      field.top>=bounds.top&&field.bottom<=bounds.bottom&&latest.bottom>bounds.top;
-  });
-  await screenshot('history');assert.equal(await page.locator('#supportTakeover').count(),0);
+  assert.equal(await page.locator('#supportHistory').count(),0,'the case overview contains no accepted-to-case message transcript');
+  assert.equal(await page.getByText('После замены принтера чек не печатается.',{exact:true}).count(),0,'customer chat messages remain in the linked dialogue');
+  await page.locator('#supportActionLog').waitFor({state:'visible'});
+  assert.equal(await page.locator('#supportActionLog').getByText('Сотрудник поддержки').count(),1);
+  await screenshot('overview');assert.equal(await page.locator('#supportTakeover').count(),0);
   if(await page.locator('#supportTab-details').isVisible())await page.locator('#supportTab-details').click();
   const status=page.locator('#supportCaseData .support-data-block dl dd#supportCaseStatus');
   const actions=page.locator('#supportCaseData #supportCaseActions'),take=actions.locator('#supportTake'),resolve=actions.locator('#supportResolve');
@@ -126,12 +123,12 @@ const read=file=>fs.readFileSync(path.join(__dirname,'..',file),'utf8');
   assert.equal(await listStatus.textContent(),await status.textContent());
   assert.equal(await status.locator('..').locator('dt').innerText(),'Статус');
   assert(await take.isVisible());assert(await resolve.isVisible());assert.equal(await page.locator('#supportSummaryText').count(),0);
-  if(width>600)await page.locator('#supportTab-history').click();
-  const detailsBox=await page.locator('#supportPanel-details').boundingBox(),historyBox=await page.locator('#supportPanel-history').boundingBox();
-  if(width>600){assert(historyBox&&detailsBox.x+detailsBox.width<=historyBox.x,'data and conversation appear side by side');}
-  else{assert.equal(historyBox,null,'mobile shows one panel at a time');const modalBox=await page.locator('#supportDetailContent').boundingBox();assert(modalBox.height>=899,'mobile card fills viewport');}
+  if(width>600)await page.locator('#supportTab-dialog').click();
+  const detailsBox=await page.locator('#supportPanel-details').boundingBox(),dialogBox=await page.locator('#supportPanel-dialog').boundingBox();
+  if(width>600){assert(dialogBox&&detailsBox.x+detailsBox.width<=dialogBox.x,'data and conversation appear side by side');}
+  else{assert.equal(dialogBox,null,'mobile shows one panel at a time');const modalBox=await page.locator('#supportDetailContent').boundingBox();assert(modalBox.height>=899,'mobile card fills viewport');}
   assert(await page.locator('#supportDetailContent').evaluate(n=>n.scrollWidth<=n.clientWidth+1),'card fits viewport');
-  await page.locator('#supportTab-history').click();
+  await page.locator('#supportTab-overview').click();
   assert.equal(await take.isVisible(),width>=900,'the actions follow the visibility of the left panel');
   assert.equal(await page.locator('#supportHeaderMenu #supportEditDescription').count(),0);
   assert.equal(await page.locator('#supportDescription').getAttribute('readonly'),'');
@@ -140,7 +137,7 @@ const read=file=>fs.readFileSync(path.join(__dirname,'..',file),'utf8');
   assert.equal(await page.locator('dialog[open]').count(),0);
   await page.locator('#supportDescription').fill('Unsaved case description');
   await page.locator('#supportCloseDescription').click();
-  await page.locator('#supportTab-developer').click();await page.locator('#supportTab-history').click();
+  await page.locator('#supportTab-developer').click();await page.locator('#supportTab-overview').click();
   assert.equal(await page.locator('#supportDescription').inputValue(),'Unsaved case description');
   await screenshot('card');if(await page.locator('#supportTab-details').isVisible())await page.locator('#supportTab-details').click();assert.equal(await page.locator('#supportCaseContext').count(),0);assert.equal(await page.locator('#supportCaseMaterials').count(),0);
   await take.click();

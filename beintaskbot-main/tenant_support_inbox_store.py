@@ -582,14 +582,14 @@ def _focused_case_attachment(cur, profile, tenant, ticket, material_scope, messa
     return public(focus_message)
 
 
-def detail(profile, ticket_id, before=None, message_id=None, *, notification_id=None, card_history=False, compact_card=False):
+def detail(profile, ticket_id, before=None, message_id=None, *, notification_id=None, card_history=False, compact_card=False, case_activity=False):
     ticket_id=identifier(ticket_id)
     compact=card_history and compact_card
     with _connect() as conn:
         ensure_schema(conn)
         with conn.cursor() as cur:
             tenant, actor, policy = require(cur, profile, ticket_id)
-            select = _CARD_SELECT if compact else _SELECT
+            select = _CARD_SELECT if compact or case_activity else _SELECT
             cur.execute(select + ' WHERE t.tenant_id=%s::uuid AND t.id=%s::uuid AND t.deleted_at IS NULL', (tenant,ticket_id))
             ticket = cur.fetchone()
             if not ticket:
@@ -600,40 +600,51 @@ def detail(profile, ticket_id, before=None, message_id=None, *, notification_id=
                 notification_context=case_context(cur,profile,notification_id,ticket_id)
             ticket=dict(ticket)
             from tenant_support_case_context import load_scope, messages, metadata, history_projection, card_history_projection
-            material_scope = load_scope(cur, tenant, ticket_id)
-            display_scope = (card_history_projection if card_history else history_projection)(cur, material_scope)
-            history_context = display_scope['history_context']
-            page_size = 15 if compact else 50
-            rows = messages(cur, display_scope, limit=page_size+1, before=before)
-            next_before = str(rows[-page_size]['id']) if len(rows)>page_size else None
-            rows = rows[-page_size:]
-            # Keep internal raw/URLs out of the case browser projection.
-            fields = ('id','external_id','direction','author_name','body','message_type','happened_at','created_at')
-            if card_history:
-                from tenant_operator_dialogs import _message
-                from tenant_ai_group_coordination import group_jid
-                group = group_jid(ticket['conversation_id'])
-                rows = [_message(row, group=group, contact_name=ticket.get('contact_name') or '',
-                                 contact_route=ticket['conversation_id']) for row in rows]
-                # Period history still uses the ordinary exact-source media authorization.
-                for row in rows:
-                    row.pop('participant_jid', None)
-                    row.pop('participant_alt', None)
+            activity = None
+            display_scope = None
+            if case_activity:
+                material_scope = load_scope(cur, tenant, ticket_id) if message_id else None
+                history_context = {}
+                history = {'messages': [], 'next_before': None}
+                from tenant_support_case_activity import project as project_case_activity
+                activity = project_case_activity(conn, cur, tenant, ticket)
             else:
-                rows = [{key: row.get(key) for key in fields} for row in rows]
-            history = {'messages':[public(row) for row in rows], 'next_before':next_before}
-            if compact and before and not message_id and notification_id is None:
-                return history
+                material_scope = load_scope(cur, tenant, ticket_id)
+                display_scope = (card_history_projection if card_history else history_projection)(cur, material_scope)
+                history_context = display_scope['history_context']
+                page_size = 15 if compact else 50
+                rows = messages(cur, display_scope, limit=page_size+1, before=before)
+                next_before = str(rows[-page_size]['id']) if len(rows)>page_size else None
+                rows = rows[-page_size:]
+                # Keep internal raw/URLs out of the case browser projection.
+                fields = ('id','external_id','direction','author_name','body','message_type','happened_at','created_at')
+                if card_history:
+                    from tenant_operator_dialogs import _message
+                    from tenant_ai_group_coordination import group_jid
+                    group = group_jid(ticket['conversation_id'])
+                    rows = [_message(row, group=group, contact_name=ticket.get('contact_name') or '',
+                                     contact_route=ticket['conversation_id']) for row in rows]
+                    # Period history still uses the ordinary exact-source media authorization.
+                    for row in rows:
+                        row.pop('participant_jid', None)
+                        row.pop('participant_alt', None)
+                else:
+                    rows = [{key: row.get(key) for key in fields} for row in rows]
+                history = {'messages':[public(row) for row in rows], 'next_before':next_before}
+                if compact and before and not message_id and notification_id is None:
+                    return history
 
             from tenant_scoped_access_store import owned_resource_metadata
             can_update=(policy.legacy_allows('support') if policy.action_scope('support','update') is None else
                 policy.allows_resource('support','update',owned_resource_metadata(cur,tenant,ticket,lock=True)))
             result = {**history, 'history_context':history_context,
                       'focus_message':_focused_case_attachment(cur,profile,tenant,ticket,material_scope,message_id) if message_id else None}
+            if activity is not None:
+                result['activity'] = activity
             if compact or policy.has_scoped_access('support'):result['capabilities']={'update':can_update}
             if policy.profile.get('role')=='owner':result.setdefault('capabilities',{})['delete']=True
             if notification_id is not None:result['notification_context']=notification_context
-            if compact:
+            if compact or case_activity:
                 from tenant_dialog_company_set import revision_for_viewer
                 return {**result, 'ticket':_ticket_public(ticket,policy), 'company_revision':revision_for_viewer(cur,tenant,policy)}
 
