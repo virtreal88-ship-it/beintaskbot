@@ -553,7 +553,7 @@
     if(format)format.hidden=active!=='overview';
     for(const name of casePanes){
       const panel=$('supportPanel-'+name),tab=$('supportTab-'+name),dataRegion=desktop&&['details','company'].includes(name);
-      panel.hidden=(!dataRegion&&name!==active)||(name==='company'&&active==='dialog'&&state.companyRecoveredAfterAuth!==true);
+      panel.hidden=(!dataRegion&&name!==active)||(name==='company'&&active==='dialog'&&detailData.companyRecoveredAfterAuth!==true);
       panel.setAttribute('role',dataRegion?'region':'tabpanel');
       panel.setAttribute('aria-labelledby',dataRegion?(name==='company'?'supportCompanyHeading':'supportDataHeading'):tab.id);
       tab.hidden=dataRegion;tab.setAttribute('aria-selected',String(name===active));tab.tabIndex=name===active?0:-1;
