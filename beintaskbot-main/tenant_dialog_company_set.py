@@ -160,16 +160,17 @@ def _group_id(route):
     return group_jid(route[3]) if route[0] == 'connect' else None
 
 
-def _visible_group_routes(cur, tenant, policy, jids):
+def _visible_group_routes(cur, tenant, policy, jids, *, case_company_read=False):
     from tenant_dialog_access import sql_filter
     from tenant_dialog_lifecycle import visibility_sql
     from tenant_operator_dialog_removal import CONNECT_VISIBLE_SQL
 
     provider, channel, conversation = "'connect'", 'c.connect_channel_id::text', 'c.conversation_id'
-    source_right = sql_filter(policy, provider, channel)
+    source_right = 'TRUE' if case_company_read else sql_filter(policy, provider, channel)
     owner = policy.profile.get('role') == 'owner'
-    dialogue_right = visibility_sql(cur, policy, provider, channel, conversation,
-                                    owner_overview=owner, allow_closed_archive=owner)
+    dialogue_right = ('TRUE' if case_company_read else
+                      visibility_sql(cur, policy, provider, channel, conversation,
+                                     owner_overview=owner, allow_closed_archive=owner))
     cur.execute(f"""SELECT {provider} AS provider,c.lead_id,{channel} AS channel_id,c.conversation_id
       FROM saas_connect_conversations c JOIN saas_connect_channels ch
         ON ch.tenant_id=c.tenant_id AND ch.connect_channel_id=c.connect_channel_id
@@ -448,15 +449,24 @@ def active_list_companies(cur, tenant, routes, *, chooser, policy=None):
             if current.active}
 
 
-def list_company_badges(cur, tenant, routes, *, policy):
+def list_company_badges(cur, tenant, routes, *, policy, authorized_cases=False):
     """Project labels for visible WhatsApp routes without granting directory access."""
+    if authorized_cases:
+        from tenant_beinsystems_operator_access import operator_api_allowed
+        if (str(policy.profile.get('tenant_id')) != str(tenant)
+                or policy.action_scope('support', 'view') != 'all'
+                or not operator_api_allowed(policy.profile)):
+            return {}
     chooser = dialogue_chooser_enabled(tenant)
     if chooser and not policy.allows_action('operator_data', 'view'):
         return {}
-    routes = _visible_connect_company_routes(cur, tenant, policy, routes)
+    # Case callers must supply routes from an already authorized ticket query.
+    # This grants only the company label projection, never dialog or write access.
+    if not authorized_cases:
+        routes = _visible_connect_company_routes(cur, tenant, policy, routes)
     result = {}
     for route, current in _listed_sets(cur, tenant, routes, chooser=chooser, policy=policy,
-                                       restrict_sources=True):
+                                       restrict_sources=True, case_company_read=authorized_cases):
         active = current.active.company.id if current.active else None
         companies = sorted((m.company for m in current.companies.values()),
                            key=lambda company: (company.id != active, company.name.casefold(), company.id))
@@ -465,13 +475,14 @@ def list_company_badges(cur, tenant, routes, *, policy):
     return result
 
 
-def _listed_sets(cur, tenant, routes, *, chooser, policy, restrict_sources=False):
+def _listed_sets(cur, tenant, routes, *, chooser, policy, restrict_sources=False, case_company_read=False):
     if not routes:
         return
     phones = proven_phones(cur, tenant, sorted(routes))
     related = routes_by_phone(cur, tenant, phones)
     if restrict_sources and related:
-        visible = _visible_connect_company_routes(cur, tenant, policy, set().union(*related.values()) - routes)
+        visible = (set().union(*related.values()) - routes if case_company_read else
+                   _visible_connect_company_routes(cur, tenant, policy, set().union(*related.values()) - routes))
         for route, companions in related.items():
             related[route] = [item for item in companions if item in routes or item in visible]
     related.update({route: [route] for route in routes - phones.keys()})
@@ -481,7 +492,8 @@ def _listed_sets(cur, tenant, routes, *, chooser, policy, restrict_sources=False
         return
     group_ids = {route: jid for route in related if (jid := _group_id(route))}
     if policy is not None and group_ids:
-        groups = _visible_group_routes(cur, tenant, policy, set(group_ids.values()))
+        groups = _visible_group_routes(cur, tenant, policy, set(group_ids.values()),
+                                       case_company_read=case_company_read)
         for route, jid in group_ids.items():
             related[route] = sorted({route, *groups[jid]})
     route_keys = {route: route_subject(route) for route in set().union(*related.values())}

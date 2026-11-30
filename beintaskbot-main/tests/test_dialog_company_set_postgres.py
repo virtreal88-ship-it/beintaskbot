@@ -350,6 +350,38 @@ def test_support_list_does_not_inherit_company_badges_from_hidden_phone_routes(f
     assert f['calls'] == calls_before_reads
 
 
+def test_all_support_and_operator_api_show_companies_without_dialog_access(fixture):
+    import tenant_support_inbox_store as support
+    from tenant_linear_policy import TenantLinearError
+    from tenant_operator_access import access, assert_route
+
+    f = fixture
+    route = f['routes']['group']
+    with f['connect']() as conn, conn.cursor() as cur:
+        cur.execute("UPDATE saas_tenant_members SET permissions=permissions || '[\"support\",\"operator_api\"]'::jsonb "
+                    'WHERE tenant_id=%s AND telegram_id=%s', (f['tenant'], VIEWER))
+        grants = {'support': {'view': 'all', 'update': 'none'}, 'dialogs': {'view': 'self', 'update': 'none'}}
+        cur.execute("""UPDATE saas_tenant_workflow_policies
+          SET value=jsonb_set(value,ARRAY[%s,'access_scopes'],%s::jsonb)
+          WHERE tenant_id=%s AND policy_key='members'""", (str(VIEWER), json.dumps(grants), f['tenant']))
+        cur.execute("""INSERT INTO saas_support_tickets(tenant_id,id,channel_id,conversation_id,source)
+          VALUES(%s,%s,%s,%s,'manual')""", (f['tenant'], new_id(), route['channel_id'], route['conversation_id']))
+
+    ticket, = support.listing(actor(f, VIEWER))['tickets']
+    assert ticket['dialog_companies'] == [{'name': 'Group', 'active': True}]
+    with f['connect']() as conn, conn.cursor() as cur:
+        tenant, _, policy = access(cur, actor(f, VIEWER), 'dialogs')
+        with pytest.raises(TenantLinearError):
+            assert_route(cur, tenant, policy, 'connect', route['conversation_id'],
+                         route['channel_id'], route['lead_id'])
+    with f['connect']() as conn, conn.cursor() as cur:
+        cur.execute("UPDATE saas_tenant_members SET permissions=permissions - 'operator_api' "
+                    'WHERE tenant_id=%s AND telegram_id=%s', (f['tenant'], VIEWER))
+    ticket, = support.listing(actor(f, VIEWER))['tickets']
+    assert ticket.get('dialog_companies', []) == []
+    assert not f['calls']
+
+
 def test_list_uses_the_panel_choice_and_batches_the_page(fixture):
     from tenant_operator_dialogs import listing
 

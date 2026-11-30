@@ -444,13 +444,17 @@ def eligible_members(cur, tenant):
 def _case_companies(cur, tenant, policy, tickets):
     from tenant_dialog_company_binding import feature_for
     from tenant_dialog_company_set import list_company_badges
+    from tenant_beinsystems_operator_access import operator_api_allowed
 
-    if not tickets or not feature_for(policy.profile):
+    case_read = (policy.action_scope('support', 'view') == 'all'
+                 and operator_api_allowed(policy.profile))
+    if not tickets or not (case_read or feature_for(policy.profile)):
         return {}
-    # A ticket is not a grant to read the linked WhatsApp dialogue.
+    # These rows have already passed the support ticket predicate. This
+    # projection contains company labels only, never dialog access.
     routes = {('connect', row['lead_id'], str(row['channel_id']), row['conversation_id'])
               for row in tickets}
-    return list_company_badges(cur, tenant, routes, policy=policy)
+    return list_company_badges(cur, tenant, routes, policy=policy, authorized_cases=case_read)
 
 
 def listing(profile, status='unresolved', assignee='', offset=0, search='', channel_id=''):
