@@ -106,6 +106,31 @@ def test_history_http_response_is_successful_when_live_delivery_check_deadlocks(
     assert json.loads(response.text) == {'success': True, 'result': page}
 
 
+
+def test_search_observer_can_open_exact_history_without_live_receipt_grant(monkeypatch):
+    from aiohttp.test_utils import make_mocked_request
+    import tenant_operator_api as operator
+
+    page = result(message(source_conversation_id='9940002072240@s.whatsapp.net',
+                          delivery_state='delivered', body='Saved history'))
+    page['dialog'].update(conversation_id='9940002072240@s.whatsapp.net',
+                          search_overview_read_only=True, can_send=False)
+    history = Mock(return_value=page)
+    forbidden = Mock(side_effect=TenantLinearError('Ordinary dialogue unavailable',404))
+    monkeypatch.setattr(operator, 'history', history)
+    monkeypatch.setattr(operator, '_dialog_list_observer', Mock())
+    monkeypatch.setattr(module, 'authorized_routes', forbidden)
+    handle = operator.handler(lambda _: {'tenant_id': CHANNEL, 'telegram_id': 11, 'role': 'operator'},
+                              'https://fixture.test', Mock(), 'history')
+    request = make_mocked_request('GET','/history?provider=connect&lead_id=12&search_overview=1'
+                                  '&search=2072240&expected_user_id=11&expected_tenant_id='+CHANNEL)
+    response = asyncio.run(handle(request))
+    assert response.status == 200
+    assert json.loads(response.text) == {'success': True, 'result': page}
+    assert history.call_args.kwargs['search_overview'] is True
+    forbidden.assert_not_called()
+
+
 def test_direct_conversation_is_scoped_independently():
     row=message(source_conversation_id='123@s.whatsapp.net')
     assert (CHANNEL,'123@s.whatsapp.net',12) in module.candidates(result(row))

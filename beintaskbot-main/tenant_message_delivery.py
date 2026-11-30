@@ -28,8 +28,11 @@ def candidates(result):
     if dialog.get('provider') != 'connect':
         return batches
     merge_projection=bool(dialog.get('history_merge_id'))
-    if merge_projection and any(dialog.get(flag) for flag in (
-            'archive_read_only','owner_overview_read_only','search_overview_read_only')):
+    # Read-only history already passed its own policy. Live receipts use an
+    # ordinary route grant, so they cannot run for passive reads and must not
+    # turn a valid history read into a denial.
+    if any(dialog.get(flag) for flag in (
+            'archive_read_only','owner_overview_read_only','search_overview_read_only','colleague_read_only')):
         return batches
     for message in result.get('messages', [])[:50]:
         if message.get('direction') != 'outgoing' or message.get('source') != 'connect':
