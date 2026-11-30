@@ -603,6 +603,45 @@ def snapshot(cur, tenant, actor, policy, route, *, write=False):
     return _projection(cur, tenant, actor, policy, route, current)
 
 
+def case_read_set(cur, profile, route, case_id):
+    """Read company bindings only for an exact case with explicit broad access."""
+    from tenant_support_access import require
+    from tenant_beinsystems_operator_access import operator_api_allowed
+    tenant, actor, policy = require(cur, profile, case_id)
+    if (policy.action_scope('support', 'view') != 'all'
+            or not operator_api_allowed(policy.profile)
+            or not dialogue_chooser_enabled(tenant) or route[0] != 'connect'):
+        raise operator.OperatorError('Нет доступа к данным компании обращения.', 403)
+    cur.execute('''SELECT 1 FROM saas_support_tickets t JOIN saas_connect_conversations c
+      ON c.tenant_id=t.tenant_id AND c.connect_channel_id=t.channel_id
+         AND c.conversation_id=t.conversation_id
+      WHERE t.tenant_id=%s::uuid AND t.id=%s::uuid AND t.deleted_at IS NULL
+        AND c.lead_id=%s AND c.connect_channel_id::text=%s AND c.conversation_id=%s''',
+                (tenant, case_id, route[1], route[2], route[3]))
+    if not cur.fetchone():
+        raise operator.OperatorError('Обращение или источник изменились.', 404)
+    result = dict(_listed_sets(cur, tenant, {route}, chooser=True, policy=policy,
+                               restrict_sources=True, case_company_read=True))
+    if route not in result:
+        raise operator.OperatorError('Компания обращения недоступна.', 404)
+    return tenant, actor, policy, result[route]
+
+
+def case_endpoint(profile, *, provider, lead_id, channel_id, conversation_id, case_id):
+    route = dialogue._key(provider, lead_id, channel_id, conversation_id)
+    try:
+        with dialogue._connect() as conn, conn.cursor() as cur:
+            budget(cur)
+            _, _, _, current = case_read_set(cur, profile, route, case_id)
+            companies = [{'id': m.company.id, 'name': m.company.name, 'revision': m.revision}
+                         for m in sorted(current.companies.values(), key=lambda m: m.company.name.casefold())]
+            return {'company_set': {'companies': companies,
+                    'active_company_id': current.active.company.id if current.active else None,
+                    'can_manage': False, 'can_search_operator': False, 'case_read_only': True}}
+    except (TenantLinearError, CRMAccessError) as error:
+        raise operator.OperatorError(str(error), error.status) from error
+
+
 def endpoint(profile, *, provider, lead_id, channel_id, conversation_id, action='list',
              company_id=None, revision=None, search=None):
     route = dialogue._key(provider, lead_id, channel_id, conversation_id)

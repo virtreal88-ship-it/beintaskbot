@@ -89,6 +89,7 @@ jobs:
         run: |
           .support-test-deps/node_modules/.bin/playwright install --with-deps chromium
           node tests/test_dialog_company_set_browser.cjs
+          node tests/test_support_case_company_read_browser.cjs
           node tests/test_dialog_company_public_link_browser.cjs
       - name: Lifecycle SQL, ownership, AI and native races
         run: python -m pytest -q --tb=short tests/test_dialog_lifecycle*.py tests/test_dialog_colleague_observer_pglite.py tests/test_dialog_completion_preview.py tests/test_dialog_completion_retry.py tests/test_operator_dialog_removal.py tests/test_tenant_hot_order_removal.py tests/test_*rollout*.py tests/test_dialog_episode_cases.py tests/test_tenant_chat_api.py tests/test_tenant_notification_center.py tests/test_knowledge_candidates.py tests/test_tenant_web_routes.py

@@ -139,13 +139,30 @@ def _snapshot(profile, route, expected_company, **read_mode):
             return _locked_snapshot(cur,profile,route,expected_company,**read_mode)
 
 
-def _locked_snapshot(cur,profile,route,expected_company,*,owner_read=False,company_set=False,for_write=False):
+def _locked_snapshot(cur,profile,route,expected_company,*,owner_read=False,company_set=False,for_write=False,case_id=None):
     if company_set:
         from tenant_dialog_company_set import active_operator_scope, budget
         budget(cur)
         # Keep the integration fence before the customer and employee-choice
         # locks, as in the verified Operator account writer.
         integration = operator._operator_row(cur, operator._tenant(profile))
+    if case_id is not None:
+        if for_write or not company_set:
+            raise operator.OperatorError('Действие недоступно.', 403)
+        from tenant_dialog_company_set import case_read_set
+        tenant, actor, policy, current = case_read_set(cur, profile, route, case_id)
+        entry = current.companies.get(expected_company)
+        if not entry:
+            raise operator.OperatorError('Компания обращения изменилась.', 409)
+        generation, instance = operator._link_connection_scope(integration)
+        if not generation or not instance or integration.get('status') != 'connected':
+            return 'not_connected'
+        company = entry.company
+        if company.account:
+            account = company.account if (company.generation, company.instance) == (generation, instance) else None
+        else:
+            account = _linked_account(cur, tenant, expected_company, generation, instance)
+        return (tenant, account, generation, instance, current.subject, entry.revision, False) if account else 'not_linked'
     tenant, actor, policy = access(cur, profile, 'dialogs', 'view')
     if (policy.profile.get('tenant_status') != 'active'
             or not policy.allows_action('operator_data', 'view')):
@@ -206,7 +223,7 @@ def _action_binding_token(actor, route, company, scope):
 
 
 def _read_bound_route(profile, *, provider, lead_id, channel_id, conversation_id,
-                      expected_company_id, endpoint, lookup, finish=None, company_set=False):
+                      expected_company_id, endpoint, lookup, finish=None, company_set=False, case_id=None):
     operator._tenant(profile)
     route = dialogue._key(provider, lead_id, channel_id, conversation_id)
     company = dialogue.normalize_company_id(expected_company_id)
@@ -215,6 +232,8 @@ def _read_bound_route(profile, *, provider, lead_id, channel_id, conversation_id
     read_mode = {'owner_read':True} if profile.get('role')=='owner' else {}
     if company_set:
         read_mode['company_set'] = True
+    if case_id is not None:
+        read_mode['case_id'] = case_id
     try:
         before = _snapshot(profile, route, company, **read_mode)
         if isinstance(before, str):

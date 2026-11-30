@@ -382,6 +382,81 @@ def test_all_support_and_operator_api_show_companies_without_dialog_access(fixtu
     assert not f['calls']
 
 
+def test_case_company_details_require_both_grants_and_exact_case(fixture, monkeypatch):
+    f = fixture
+    route, other = f['routes']['first'], f['routes']['other']
+    case_id, other_id = new_id(), new_id()
+    with f['connect']() as conn, conn.cursor() as cur:
+        cur.execute("UPDATE saas_tenant_members SET permissions=permissions || '[\"support\",\"operator_api\"]'::jsonb "
+                    'WHERE tenant_id=%s AND telegram_id=%s', (f['tenant'], VIEWER))
+        grants = {'support': {'view': 'all', 'update': 'none'}, 'dialogs': {'view': 'self', 'update': 'none'}}
+        cur.execute("""UPDATE saas_tenant_workflow_policies
+          SET value=jsonb_set(value,ARRAY[%s,'access_scopes'],%s::jsonb)
+          WHERE tenant_id=%s AND policy_key='members'""", (str(VIEWER), json.dumps(grants), f['tenant']))
+        for ident, chat in ((case_id, route), (other_id, other)):
+            cur.execute("""INSERT INTO saas_support_tickets(tenant_id,id,channel_id,conversation_id,source)
+              VALUES(%s,%s,%s,%s,'manual')""", (f['tenant'], ident, chat['channel_id'], chat['conversation_id']))
+    profile = actor(f, VIEWER)
+    data = company_sets.case_endpoint(profile, **route, case_id=case_id)['company_set']
+    assert data['can_manage'] is False
+    company = ids(data)['Akul']
+    result = links.lookup_profile(profile, **route, case_id=case_id, company_set=True, expected_company_id=company)
+    assert result['state'] == 'available' and result['balance'] == 11
+    assert not any(result['actions'].values())
+    second = ids(data)['Zooplaza']
+    second_result = links.lookup_profile(profile, **route, case_id=case_id, company_set=True, expected_company_id=second)
+    assert second_result['balance'] == 22 and not any(second_result['actions'].values())
+    section = links.lookup_section(profile, **route, case_id=case_id, company_set=True,
+                                   expected_company_id=company, section='company_tasks')
+    assert section['rows'] == [['Akul']]
+    with pytest.raises(operator.OperatorError):
+        company_sets.case_endpoint(profile, **route, case_id=other_id)
+    with pytest.raises(operator.OperatorError):
+        links.lookup_profile(profile, **route, case_id=other_id, company_set=True, expected_company_id=company)
+    async def http_checks():
+        app = web.Application()
+        app.router.add_route('*', PATH, dialog_company_handler(lambda _: profile, ORIGIN, logging.getLogger(__name__)))
+        async with TestClient(TestServer(app)) as client:
+            identity = {'expected_tenant_id': f['tenant'], 'expected_user_id': str(VIEWER)}
+            response = await client.get(PATH, params={**route, **identity, 'company_set': '1', 'case_id': case_id})
+            assert response.status == 200, await response.text()
+            payload = {**route, **identity, 'company_set': True, 'case_id': case_id,
+                       'action': 'company_profile', 'expected_company_id': company}
+            response = await client.post(PATH, json=payload, headers={'Origin': ORIGIN})
+            assert response.status == 200, await response.text()
+            assert not any((await response.json())['company_profile']['actions'].values())
+            payload['action'] = 'select_company'
+            response = await client.post(PATH, json=payload, headers={'Origin': ORIGIN})
+            assert response.status in (400, 403), await response.text()
+    asyncio.run(http_checks())
+    with f['connect']() as conn, conn.cursor() as cur:
+        cur.execute("""UPDATE saas_tenant_workflow_policies
+          SET value=jsonb_set(value,ARRAY[%s,'access_scopes','support','view'],'\"self\"')
+          WHERE tenant_id=%s AND policy_key='members'""", (str(VIEWER), f['tenant']))
+    with pytest.raises(operator.OperatorError):
+        company_sets.case_endpoint(profile, **route, case_id=case_id)
+    with f['connect']() as conn, conn.cursor() as cur:
+        cur.execute("""UPDATE saas_tenant_workflow_policies
+          SET value=jsonb_set(value,ARRAY[%s,'access_scopes','support','view'],'\"all\"')
+          WHERE tenant_id=%s AND policy_key='members'""", (str(VIEWER), f['tenant']))
+    original_request = operator._request_operator
+    def revoke_during_read(*args, **kwargs):
+        with f['connect']() as conn, conn.cursor() as cur:
+            cur.execute("UPDATE saas_tenant_members SET permissions=permissions - 'operator_api' "
+                        'WHERE tenant_id=%s AND telegram_id=%s', (f['tenant'], VIEWER))
+        return original_request(*args, **kwargs)
+    monkeypatch.setattr(operator, '_request_operator', revoke_during_read)
+    with pytest.raises(operator.OperatorError):
+        links.lookup_profile(profile, **route, case_id=case_id, company_set=True, expected_company_id=company)
+    with f['connect']() as conn, conn.cursor() as cur:
+        cur.execute("UPDATE saas_tenant_members SET permissions=permissions - 'operator_api' "
+                    'WHERE tenant_id=%s AND telegram_id=%s', (f['tenant'], VIEWER))
+    with pytest.raises(operator.OperatorError):
+        company_sets.case_endpoint(profile, **route, case_id=case_id)
+    with pytest.raises(operator.OperatorError):
+        links.lookup_profile(profile, **route, case_id=case_id, company_set=True, expected_company_id=company)
+
+
 def test_list_uses_the_panel_choice_and_batches_the_page(fixture):
     from tenant_operator_dialogs import listing
 
