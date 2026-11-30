@@ -443,6 +443,15 @@ def eligible_members(cur, tenant):
     return [dict(row) for row in cur.fetchall()]
 
 
+def _assignable_members(cur, tenant):
+    cur.execute('''SELECT telegram_id,display_name,role FROM saas_tenant_members m WHERE tenant_id=%s::uuid AND active=TRUE
+      AND (role='owner' OR (role<>'master' AND permissions @> '["support"]'::jsonb) OR (role='admin' AND EXISTS (
+        SELECT 1 FROM saas_tenant_workflow_policies p
+        WHERE p.tenant_id=m.tenant_id AND p.policy_key='members'
+          AND p.value->(m.telegram_id::text)->>'ai_agents_manage'='true'))) ORDER BY display_name,telegram_id''', (tenant,))
+    return [dict(row) for row in cur.fetchall()]
+
+
 def _case_companies(cur, tenant, policy, tickets):
     from tenant_dialog_company_binding import feature_for
     from tenant_dialog_company_set import list_company_badges
@@ -1006,7 +1015,7 @@ def update(profile, ticket_id, data):
                 scoped_self_claim = (take and assigned == actor
                     and policy.action_scope('support','update') is not None
                     and policy.profile.get('role') != 'master')
-                if not scoped_self_claim and assigned not in {int(m['telegram_id']) for m in eligible_members(cur,tenant)}:
+                if not scoped_self_claim and assigned not in {int(m['telegram_id']) for m in _assignable_members(cur,tenant)}:
                     raise TenantLinearError('Сотрудник не имеет доступа к очереди этой компании.',403)
                 # Keep membership stable until the update commits.
                 _authorize(cur,{'tenant_id':tenant,'telegram_id':assigned})

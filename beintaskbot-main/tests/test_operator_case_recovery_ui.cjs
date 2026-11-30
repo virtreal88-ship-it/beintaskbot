@@ -36,7 +36,7 @@ async function mountDraft(ctx){
   const payload={request_id:'70000000-0000-4000-8000-000000000001',lead_id:41,channel_id:'client-channel',conversation_id:'client-conversation',expected_tenant_id:'ui-tenant',expected_user_id:11,assigned_developer_channel_id:'developer-channel',assigned_developer_conversation_id:'developer-a',developer_confirmed:true};
   old.w.sessionStorage.setItem('tenant.operator.manual-case.ui-tenant:11.41',JSON.stringify({payload,recipient:'Developer A'}));
   const modal=await openCreate(old);assert.equal(modal.querySelector('select')?.id,'operatorCreateCasePriority');await submit(old,modal.querySelector('form'));await settle();
-  assert.deepEqual(JSON.parse(JSON.stringify(old.posts()[0].body)),{...payload,description:'Synthetic case description',employee_request:'Verify the issue',priority:'normal'});assert.equal(old.d.querySelector('#operatorCreateCaseModal'),null);
+  assert.deepEqual(JSON.parse(JSON.stringify(old.posts()[0].body)),{...payload,title:'Synthetic case title',description:'Synthetic case description',employee_request:'Verify the issue',priority:'normal'});assert.equal(old.d.querySelector('#operatorCreateCaseModal'),null);
   assert.equal(old.state.calls.some(c=>c.path.endsWith('/dialog-consultations/destinations')),false,'recovery needs no recipient catalog');
  }finally{old.close();}
  // The legacy CRM chat action resolves a server source route and uses the same ledger.
