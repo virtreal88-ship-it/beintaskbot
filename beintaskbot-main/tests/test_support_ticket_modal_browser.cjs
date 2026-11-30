@@ -834,6 +834,6 @@ function installCardFixture(){
    assert.deepEqual(problems,[]);
    await context.close();
   }
-  console.log('PASS support card on desktop and mobile, linked dialogue header and company, period media, developer send, priority, expiry and read-only dialogue');
+  console.log('PASS support card on desktop and mobile, overview action log, linked dialogue header/company, developer send, priority, expiry and read-only dialogue');
  }finally{await browser.close();}
 })().catch(error=>{console.error(error);process.exitCode=1;});
