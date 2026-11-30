@@ -311,6 +311,9 @@ def _schema_current(conn, *, include_support_sla=True, include_support_episode=T
           AND EXISTS(SELECT 1 FROM pg_constraint
             WHERE conrelid='saas_support_tickets'::regclass AND conname='saas_support_tickets_access_owner_fk'
               AND confrelid='saas_tenant_members'::regclass AND contype='f' AND convalidated)
+          AND (NOT %s OR NOT EXISTS (
+            SELECT 1 FROM pg_index i JOIN pg_class c ON c.oid=i.indexrelid
+            WHERE i.indrelid='saas_support_tickets'::regclass AND c.relname='saas_support_open_route_idx'))
           AND NOT EXISTS(SELECT 1 FROM saas_ai_agent_settings
             WHERE operating_mode='test' OR
               (support_case_extraction_enabled AND support_case_extraction_mode='off'))
@@ -357,7 +360,7 @@ def _schema_current(conn, *, include_support_sla=True, include_support_episode=T
             WHERE NOT EXISTS(SELECT 1 FROM pg_constraint c
               WHERE c.conrelid='saas_support_tickets'::regclass AND c.conname=expected.name
                 AND c.contype='c' AND c.convalidated AND position('urgent' in pg_get_constraintdef(c.oid))>0))) AS ready""",
-            (json.dumps(history_fks),include_support_sla))
+            (include_manual_cases,json.dumps(history_fks),include_support_sla))
         base_ready = (cur.fetchone() or {}).get('ready') is True
         from tenant_ai_unused_archive import fences_ready
         return base_ready and fences_ready(cur)
