@@ -106,10 +106,21 @@ function installCardFixture(){
         active_company_id:fixture.noCompany?null:fixture.activeCompany,can_manage:!fixture.readOnly,can_search_operator:!fixture.readOnly}}:
         {success:true,public_link:{state:'rejected'}}),{headers:{'Content-Type':'application/json'}});
     }
+    if(url.pathname.endsWith('/dialogs/read')&&fixture.crossOwnerDialog)fixture.crossOwnerReadPosts=(fixture.crossOwnerReadPosts||0)+1;
     if(url.pathname.endsWith('/dialogs/history')){
       fixture.fullHistory=Object.fromEntries(url.searchParams);
       if(fixture.dialogueDenied)return reply('Dialogue access denied',403);
       const dialog=url.searchParams.get('conversation_id')===groupRoute.conversation_id?groupRoute:{...route,phone:'+994500000042'};
+      if(fixture.crossOwnerDialog){
+        if(!url.searchParams.has('search_overview'))return reply('Accepted by another employee',404);
+        if(url.searchParams.get('search_overview')!=='1'||url.searchParams.get('search')!==dialog.conversation_id
+            ||url.searchParams.get('channel_id')!==dialog.channel_id
+            ||url.searchParams.get('expected_user_id')!==String(profile.member.telegram_id)
+            ||url.searchParams.has('owner_overview'))return reply('Exact search access required',404);
+        return reply({dialog:{...dialog,search_overview_read_only:true,can_send:false,controls_allowed:false,
+          lifecycle_enabled:true,lifecycle:{state:'accepted',revision:1,operator_id:33,current_operator_name:'Other operator'}},
+          messages:[message('colleague-case-message','text','Linked colleague read-only message')],next_before:null});
+      }
       const history=[message('outside-case','text','Older outside-case message')];
       if(fixture.newDialogueMessage)history.push(message('new-case-dialogue','text','Latest dialogue message'));
       return reply({dialog:{...dialog,can_send:!fixture.readOnly,controls_allowed:!fixture.readOnly},
@@ -772,7 +783,14 @@ function installCardFixture(){
      assert.deepEqual([...tabs,await page.locator('#supportTab-dialog').textContent()],labels);
      assert.equal(await page.locator('#supportDetailContent').evaluate(node=>node.scrollWidth<=node.clientWidth+1),true);
    }
-   await page.evaluate(()=>notificationCaseFixture.dialogueDenied=true);
+   await page.evaluate(()=>notificationCaseFixture.crossOwnerDialog=true);
+   await liveTab.click();
+   await page.locator('#supportLinkedDialog').getByText('Linked colleague read-only message',{exact:true}).waitFor();
+   assert.equal(await page.locator('#supportLinkedDialog #chatText').isDisabled(),true);
+   assert(await page.evaluate(()=>notificationCaseFixture.fullHistory.search_overview==='1'));
+   await page.locator('#supportTab-history').click();
+   assert.equal(await page.evaluate(()=>notificationCaseFixture.crossOwnerReadPosts||0),0);
+   await page.evaluate(()=>{notificationCaseFixture.crossOwnerDialog=false;notificationCaseFixture.dialogueDenied=true;});
    await liveTab.click();
    await page.locator('#supportLinkedNotice').getByText('Связанный диалог недоступен.').waitFor();
    assert.equal(await page.locator('#supportLinkedDialog #operatorConversationPane').count(),0);
