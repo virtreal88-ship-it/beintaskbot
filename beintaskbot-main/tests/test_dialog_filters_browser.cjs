@@ -34,11 +34,21 @@ if(width===390&&theme==='light'){
   await page.evaluate(profile=>document.dispatchEvent(new CustomEvent('tenant-profile',{detail:profile})),profile());
   const query=new URL((await ownerRequest).url()).searchParams;
   assert.equal(query.get('lifecycle'),'all');assert.equal(query.get('expected_user_id'),String(user));assert(!query.has('lifecycle_state'));
-  await toggle.click();assert.equal(await page.locator('#operatorAdvanced select').count(),4,'owner All uses exactly the existing four filters');
+  await toggle.click();assert.equal(await page.locator('#operatorAdvanced select').count(),5,'owner All includes the operator filter');
   assert.deepEqual(await page.locator('#operatorLifecycle option').evaluateAll(items=>items.map(item=>item.value)),['all','active','completed']);
   const personal=page.waitForRequest(request=>new URL(request.url()).pathname.endsWith('/dialogs')&&new URL(request.url()).searchParams.get('lifecycle')==='active');
   await page.locator('#operatorLifecycle').selectOption('active');
   assert(!new URL((await personal).url()).searchParams.has('owner_overview'));
+  const ownerFilter=page.locator('#operatorColleague');
+  assert.equal(await ownerFilter.locator('option[value="own-work"]').textContent(),'Administrator');
+  await page.locator('#operatorChannel').selectOption('connect:c1');
+  const ownRequest=page.waitForRequest(request=>new URL(request.url()).pathname.endsWith('/dialogs')&&new URL(request.url()).searchParams.get('own_work')==='1');
+  await ownerFilter.selectOption('own-work');
+  const own=new URL((await ownRequest).url()).searchParams;
+  assert.equal(own.get('expected_user_id'),String(user));assert.equal(own.get('channel'),'connect:c1');
+  assert(!own.has('observed_operator_id'));assert(!own.has('paired_history'));
+  assert.equal(await page.locator('#operatorCompleteAll').getAttribute('hidden'),'');
+  assert.equal(await page.locator('#operatorMarkAllRead').getAttribute('hidden'),'');
 }
 await page.close();
 }console.log('PASS filter popover: four selects, desktop/mobile, themes, server restore, ordered saves, failed save, user isolation');

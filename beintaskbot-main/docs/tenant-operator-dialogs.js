@@ -62,18 +62,35 @@
     });
   }
   let embeddedConversation=null;
-  const colleagueId=()=>embeddedConversation?'':$('operatorColleague')?.value||'';
+  const ownerWorkFilter=()=>!embeddedConversation&&member?.role==='owner'&&$('operatorColleague')?.value==='own-work';
+  const colleagueId=()=>embeddedConversation||member?.role==='owner'?'':$('operatorColleague')?.value||'';
   const colleagueText=key=>({ru:{label:'Оператор',self:'Мои диалоги',read:'Только просмотр'},az:{label:'Operator',self:'Dialoqlarım',read:'Yalnız baxış'},en:{label:'Operator',self:'My chats',read:'Read only'}}[i18n.language]||{})[key]||'';
+  const ownerWorkLabel=()=>({ru:'Все операторы',az:'Bütün operatorlar',en:'All operators'}[i18n.language]||'All operators');
+  const ownerWorkName=()=>String(member?.display_name||'Administrator').trim()||'Administrator';
   let colleagueChoicesFlight=null;
   function changeColleague(){
       const viewing=!!colleagueId();
       for(const id of ['operatorAgent','operatorState'])$(id).disabled=viewing;
-      for(const id of ['operatorCompleteAll','operatorMarkAllRead'])$(id).hidden=viewing;
+      for(const id of ['operatorCompleteAll','operatorMarkAllRead'])$(id).hidden=viewing||ownerWorkFilter();
       closeDialog(false,true);selectedDialog=null;selectedDialogOwner='';viewReturnDialog=null;viewReturnDialogOwner='';
       rows=[];nextOffset=null;lastListAt=0;listFlight=null;listRevision++;updateFilterIndicator();renderRows();void refresh();
   }
   function loadColleagueOptions(){
-    if(member?.role!=='operator'||!$('operatorColleagueTemplate')||colleagueChoicesFlight)return;
+    const template=$('operatorColleagueTemplate');
+    if(!template)return;
+    if(member?.role==='owner'){
+      if(!$('operatorColleague')){
+        template.after(template.content.cloneNode(true));
+        const select=$('operatorColleague');
+        $('operatorColleagueLabel').firstElementChild.textContent=colleagueText('label');
+        select.add(new Option(ownerWorkLabel(),''));
+        select.add(new Option(ownerWorkName(),'own-work'));
+        select.onchange=changeColleague;
+        window.dispatchEvent(new Event('resize'));
+      }
+      return;
+    }
+    if(member?.role!=='operator'||colleagueChoicesFlight)return;
     const version=epoch,params=new URLSearchParams({colleague_options:'1',expected_tenant_id:member.tenant_id,expected_user_id:member.telegram_id});
     const flight=api('dialogs?'+params).then(result=>{
       if(version!==epoch)return;
@@ -98,7 +115,7 @@
   const filterIds=['operatorChannel','operatorAgent','operatorState','operatorLifecycle'],filterKeys=['channel','agent','state','lifecycle'];
   const filterCopy=key=>({scope:{ru:'Диалоги',az:'Dialoqlar',en:'Conversations'},loadFailed:{ru:'Не удалось загрузить сохранённые фильтры.',az:'Saxlanmış filtrlər yüklənmədi.',en:'Saved filters could not be loaded.'},saving:{ru:'Сохраняем…',az:'Saxlanılır…',en:'Saving…'},saved:{ru:'Сохранено',az:'Saxlanıldı',en:'Saved'},saveFailed:{ru:'Не удалось сохранить фильтры. Выбор действует только сейчас.',az:'Filtrlər saxlanmadı. Seçim yalnız indi tətbiq olunur.',en:'Filters could not be saved. This selection applies only now.'}}[key]?.[i18n.language]||'');
   const filterSnapshot=()=>Object.fromEntries(filterIds.map((id,i)=>[filterKeys[i],$(id)?.value||(i===3?'all':'')]));
-  function updateFilterIndicator(){const values=filterSnapshot();$('operatorFiltersToggle')?.setAttribute('data-active',String(!!(values.channel||values.agent||values.state||values.lifecycle!=='all'||colleagueId())));}
+  function updateFilterIndicator(){const values=filterSnapshot();$('operatorFiltersToggle')?.setAttribute('data-active',String(!!(values.channel||values.agent||values.state||values.lifecycle!=='all'||colleagueId()||ownerWorkFilter())));}
   async function loadFilterPreferences(){
     if(filterPreferencesLoaded)return;if(filterPreferencesFlight)return filterPreferencesFlight;
     const version=epoch,controller=new AbortController(),timeout=setTimeout(()=>controller.abort(),8000);filterIds.forEach(id=>{if($(id))$(id).disabled=true;});
@@ -123,7 +140,7 @@
     listen(document,'pointerdown',event=>{if(!panel.contains(event.target)&&!trigger.contains(event.target))close();},true);
     listen(document,'focusin',event=>{if(!panel.contains(event.target)&&!trigger.contains(event.target))close();});
     for(const event of ['tenant-view','tenant-profile','tenant-auth-invalid','tenant-auth-pending'])listen(document,event,()=>close());
-    listen(document,'tenant-language',()=>{trigger.title=t('filters');trigger.setAttribute('aria-label',t('filters'));$('operatorFilterScopeLabel').textContent=filterCopy('scope');if($('operatorColleague')){$('operatorColleagueLabel').firstElementChild.textContent=colleagueText('label');$('operatorColleague').options[0].textContent=colleagueText('self');}position();});
+    listen(document,'tenant-language',()=>{trigger.title=t('filters');trigger.setAttribute('aria-label',t('filters'));$('operatorFilterScopeLabel').textContent=filterCopy('scope');if($('operatorColleague')){$('operatorColleagueLabel').firstElementChild.textContent=colleagueText('label');$('operatorColleague').options[0].textContent=member?.role==='owner'?ownerWorkLabel():colleagueText('self');}position();});
     for(const event of ['resize','scroll']){listen(window,event,position);listen(window.visualViewport,event,position);}filterPopoverCleanup=()=>listeners.forEach(remove=>remove());
   }
   let toolsPopoverCleanup=()=>{};
@@ -1624,8 +1641,8 @@
     dupeStyle.textContent=`#operatorDuplicateSearch [data-dupe-display]{display:grid;gap:6px;margin:8px 0}#operatorDuplicateSearch [data-dupe-display]>label{display:grid;gap:4px}#operatorDuplicateSearch [data-dupe-display] select{min-width:0;max-width:100%;margin:0}#operatorDuplicateSearch{width:min(470px,calc(100% - 24px));max-height:85dvh;overflow:auto;box-sizing:border-box;border:1px solid var(--line);border-radius:12px;padding:14px;background:var(--card);color:var(--ink)}#operatorDuplicateSearch::backdrop{background:#071d1677}#operatorDuplicateSearch header,#operatorDuplicateSearch form,.operator-dupe-actions{display:flex;align-items:center;gap:6px;flex-wrap:wrap}#operatorDuplicateSearch header{justify-content:space-between}#operatorDuplicateSearch h2{font-size:18px;margin:0}#operatorDuplicateSearch form{margin:12px 0 8px}#operatorDuplicateSearch [data-dupe-phone-form] input{flex:1;min-width:135px}#operatorDuplicateSearch .operator-dupe-pair{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}#operatorDuplicateSearch .operator-dupe-pair>*{min-width:0;overflow-wrap:anywhere}#operatorDuplicateSearch .operator-dupe-row input[type=checkbox]{width:auto}#operatorDuplicateSearch [data-dupe-results]{display:grid;gap:7px}#operatorDuplicateSearch .operator-dupe-row{display:grid;gap:4px;padding:6px;border:1px solid var(--line);border-radius:8px}#operatorDuplicateSearch .operator-dupe-open{display:grid;gap:2px;text-align:start;overflow-wrap:anywhere}#operatorDuplicateSearch .operator-dupe-open span{color:var(--muted);font-size:12px}#operatorDuplicateSearch label select{display:block;max-width:100%}#operatorDuplicateSearch [hidden],#operatorFindDuplicates[hidden]{display:none!important}#operatorHistoryMerge{width:min(360px,calc(100% - 24px));box-sizing:border-box;border:1px solid var(--line);border-radius:12px;padding:14px;background:var(--card);color:var(--ink)}#operatorHistoryMerge::backdrop{background:#071d1677}#operatorHistoryMerge header{display:flex;align-items:center;justify-content:space-between;gap:8px}#operatorHistoryMerge h2{font-size:17px;margin:0}#operatorHistoryMerge p{margin:10px 0 6px;font-variant-numeric:tabular-nums}#operatorHistoryMerge progress{display:block;width:100%;height:5px;margin-bottom:10px;accent-color:var(--brand)}#operatorHistoryMerge [hidden]{display:none!important}`;
     document.head.append(dupeStyle);
     $('operatorBulkAssignment').onclick=()=>openBulkAssignmentPreview();
-    $('operatorCompleteAll').onclick=()=>{if(!colleagueId())void completeAllDialogs();};
-    $('operatorMarkAllRead').onclick=async()=>{const button=$('operatorMarkAllRead');if(markAllReadBusy||colleagueId()||!hasRight('dialogs'))return;if(!window.confirm(t('markAllReadConfirm')))return;markAllReadBusy=true;button.disabled=true;$('operatorToolsMenu').open=false;try{const result=await api('dialogs/read-all','POST',{});listFlight=null;lastListAt=0;const refreshed=await refresh(false,false,{suppressRead:true});const remaining=Number(refreshed?.unread_count);notice(Number.isFinite(remaining)?t('markAllReadDone').replace('{count}',String(result.updated_dialogs||0)).replace('{remaining}',String(remaining)):t('markAllReadProcessed').replace('{count}',String(result.updated_dialogs||0)));}catch(error){notice(error.message||t('error'));}finally{markAllReadBusy=false;if(button.isConnected)button.disabled=false;};};
+    $('operatorCompleteAll').onclick=()=>{if(!colleagueId()&&!ownerWorkFilter())void completeAllDialogs();};
+    $('operatorMarkAllRead').onclick=async()=>{const button=$('operatorMarkAllRead');if(markAllReadBusy||colleagueId()||ownerWorkFilter()||!hasRight('dialogs'))return;if(!window.confirm(t('markAllReadConfirm')))return;markAllReadBusy=true;button.disabled=true;$('operatorToolsMenu').open=false;try{const result=await api('dialogs/read-all','POST',{});listFlight=null;lastListAt=0;const refreshed=await refresh(false,false,{suppressRead:true});const remaining=Number(refreshed?.unread_count);notice(Number.isFinite(remaining)?t('markAllReadDone').replace('{count}',String(result.updated_dialogs||0)).replace('{remaining}',String(remaining)):t('markAllReadProcessed').replace('{count}',String(result.updated_dialogs||0)));}catch(error){notice(error.message||t('error'));}finally{markAllReadBusy=false;if(button.isConnected)button.disabled=false;};};
     document.addEventListener('tenant-employee-status-changed',()=>{if($('view-dialogs')?.classList.contains('active'))void refresh(false,false,{suppressRead:true});});
     // This is an explicit browser permission only; Web Push enrollment remains in profile settings.
     $('operatorNotificationToggle').onclick=requestBrowserNoticePermission;updateBrowserNoticeButton();
@@ -1695,11 +1712,12 @@
     }
     if(!hasRight('dialogs'))return Promise.resolve();install();
     if(!filterPreferencesLoaded){const version=epoch;return loadFilterPreferences().then(()=>{if(version===epoch&&hasRight('dialogs'))return refresh(append,reuse,options);});}
-    const search=searchValue($('operatorSearch')).trim(),overview=ownerOverviewMode()||Boolean(search);
+    const mine=ownerWorkFilter();
+    const search=searchValue($('operatorSearch')).trim(),overview=ownerOverviewMode()||Boolean(search)||mine;
     const observed=colleagueId();
     const key=observed?'dialogs?'+new URLSearchParams({search,channel:$('operatorChannel').value,lifecycle:queueMode(),
       offset:append?nextOffset||0:0,observed_operator_id:observed,expected_tenant_id:member.tenant_id,expected_user_id:member.telegram_id}):
-      'dialogs?'+new URLSearchParams({search,channel:$('operatorChannel').value,agent:$('operatorAgent').value,state:$('operatorState').value,lifecycle:queueMode(),offset:append?nextOffset||0:0,paired_history:'1',defer_busy_groups:'1',...(queueMode()==='all'?{mixed_history_card:'1'}:{}),...(ownerOverviewMode()?{owner_overview:'1'}:{}),...(search?{search_overview:'1'}:{}),...(overview?{expected_tenant_id:member.tenant_id,expected_user_id:member.telegram_id}:{})});
+      'dialogs?'+new URLSearchParams({search,channel:$('operatorChannel').value,agent:$('operatorAgent').value,state:$('operatorState').value,lifecycle:queueMode(),offset:append?nextOffset||0:0,...(mine?{own_work:'1'}:{paired_history:'1'}),defer_busy_groups:'1',...(!mine&&queueMode()==='all'?{mixed_history_card:'1'}:{}),...(ownerOverviewMode()?{owner_overview:'1'}:{}),...(search?{search_overview:'1'}:{}),...(overview?{expected_tenant_id:member.tenant_id,expected_user_id:member.telegram_id}:{})});
     if(listFlight?.key===key)return listFlight.promise;
     if(reuse&&!append&&key===lastListKey&&Date.now()-lastListAt<5000){renderRows();return Promise.resolve();}
     const revision=++listRevision,version=epoch;
@@ -3043,7 +3061,7 @@
   function renderColleagueHistory(page,query){
     const route=page.dialog,host=$('operatorConversationContent'),header=$('operatorConversationHeader');
     const current=()=>currentPage===page&&sameDialog(currentDialog,route)&&colleagueId()===route.observed_operator_id;
-    header.innerHTML=`<button type="button" class="operator-back-to-list" data-operator-back aria-label="${esc(t('backToList'))}">‹</button><div class="operator-conversation-head-copy"><strong data-user-content>${esc(dialogTitle(route))}</strong><div class="sub">${esc(colleagueText('read'))}</div></div>`;
+    header.innerHTML=`<button type="button" class="operator-back-to-list" data-operator-back aria-label="${esc(t('backToList'))}">‹</button><div class="operator-conversation-head-copy"><strong data-user-content>${esc(dialogTitle(route))}</strong><div class="sub">${esc(colleagueText('read'))}${route.lifecycle?.state==='accepted'&&route.lifecycle.current_operator_name?' · '+esc(route.lifecycle.current_operator_name):''}</div></div>`;
     header.querySelector('[data-operator-back]').onclick=()=>closeDialog(false,true);
     host.innerHTML=`<section class="operator-dialog-shell" data-colleague-read-only><div class="operator-dialog-body"><section class="operator-chat-main"><div class="operator-chat-scrollarea"><div class="operator-history-tools"><button type="button" id="operatorColleagueEarlier" class="outline" ${page.next_before?'':'hidden'}>${esc(t('earlier'))}</button></div><div id="chatRows" class="operator-chat-history"></div></div></section></div><p id="operatorChatError" role="status"></p></section>`;
     const chat=$('chatRows'),older=$('operatorColleagueEarlier');
@@ -3176,9 +3194,9 @@
     finally{if(version===epoch&&revision===openRevision&&readSerial===dialogReadSerial)$('operatorConversationContent')?.setAttribute('aria-busy','false');}
   }
   const clientCardText=key=>({
-    ru:{companyPanel:'Данные компании',sourceDisabled:'Источник отключён',phone:'Номер клиента',company:'Компания',title:'Данные клиента',group:'Группа',dialog:'Диалог',acceptedBy:'Диалог принял',source:'Источник',transfer:'Передача',delegated:'Передано сотруднику',staff:'Сотрудник',saved:'Имя сохранено',close:'Закрыть',resize:'Изменить ширину панели'},
-    az:{companyPanel:'Şirkət məlumatları',sourceDisabled:'Mənbə deaktivdir',phone:'Müştərinin nömrəsi',company:'Şirkət',title:'Müştəri məlumatları',group:'Qrup',dialog:'Dialoq',acceptedBy:'Dialoqu qəbul edən',source:'Mənbə',transfer:'Ötürülmə',delegated:'Əməkdaşa ötürülüb',staff:'Əməkdaş',saved:'Ad yadda saxlanıldı',close:'Bağla',resize:'Panelin enini dəyiş'},
-    en:{companyPanel:'Company details',sourceDisabled:'Source disabled',phone:'Customer phone',company:'Company',title:'Customer details',group:'Group',dialog:'Conversation',acceptedBy:'Accepted by',source:'Source',transfer:'Transfer',delegated:'Handed off to staff',staff:'Employee',saved:'Name saved',close:'Close',resize:'Resize panel'}
+    ru:{companyPanel:'Данные компании',sourceDisabled:'Источник отключён',phone:'Номер клиента',company:'Компания',title:'Данные клиента',group:'Группа',dialog:'Диалог',acceptedBy:'Диалог принял',currentOperator:'Диалог ведёт',source:'Источник',transfer:'Передача',delegated:'Передано сотруднику',staff:'Сотрудник',saved:'Имя сохранено',close:'Закрыть',resize:'Изменить ширину панели'},
+    az:{companyPanel:'Şirkət məlumatları',sourceDisabled:'Mənbə deaktivdir',phone:'Müştərinin nömrəsi',company:'Şirkət',title:'Müştəri məlumatları',group:'Qrup',dialog:'Dialoq',acceptedBy:'Dialoqu qəbul edən',currentOperator:'Dialoqu aparan',source:'Mənbə',transfer:'Ötürülmə',delegated:'Əməkdaşa ötürülüb',staff:'Əməkdaş',saved:'Ad yadda saxlanıldı',close:'Bağla',resize:'Panelin enini dəyiş'},
+    en:{companyPanel:'Company details',sourceDisabled:'Source disabled',phone:'Customer phone',company:'Company',title:'Customer details',group:'Group',dialog:'Conversation',acceptedBy:'Accepted by',currentOperator:'Handled by',source:'Source',transfer:'Transfer',delegated:'Handed off to staff',staff:'Employee',saved:'Name saved',close:'Close',resize:'Resize panel'}
   }[i18n.language]||{})[key]||'';
   let clientCardDispose=()=>{},refreshClientSupportCase=()=>{};
   const pendingClientNames=new Set();
@@ -3499,6 +3517,8 @@
     const dealCreate=window.tenantDealCreate;
     const canCreateDeal=()=>!hasCrm()&&canCreateDialogDeal(route);
     const hasTransfer=canSidebarTransfer(route);
+    const hasHandler=route.provider==='connect'&&route.lifecycle?.state==='accepted'&&Boolean(route.lifecycle?.current_operator_name);
+    const handlerRow=`<div class="operator-client-panel-row" data-client-current-operator hidden><small>${esc(clientCardText('currentOperator'))}</small><span data-user-content></span></div>`;
     const panelTitle=hasCrm()&&!hasCompany()?'CRM':hasCompany()?clientCardText('companyPanel'):clientCardText('dialog');
     const editable=route.provider==='connect'&&!route.archive_read_only,group=route.customer_kind==='group'||route.conversation_kind==='group';
     const name=visualDialogTitle(route),phone=visualDialogPhone(route),channel=route.channel_name||'',scope=contextKey('client-card',route),owner=identity(member),oldCard=$('operatorClientCard');
@@ -3528,6 +3548,7 @@
     const nameForm=editable?`<form id="operatorConversationName" class="operator-client-panel-row"><label for="operatorConversationNameInput">${esc(t('displayName'))}<span class="operator-display-name-field"><input id="operatorConversationNameInput" maxlength="180" autocomplete="off"><span data-client-name-saved role="status" aria-label="${esc(clientCardText('saved'))}" title="${esc(clientCardText('saved'))}" hidden>✓</span></span></label><p data-client-card-error role="alert"></p></form>`:'';
     const handoff=route.handoff_active?[route.handoff_source==='ai_handoff'?'AI':'',route.handoff_assignee_name||''].filter(Boolean).join(' → '):'';
     const conversation=block(clientCardText('dialog'),`<div class="operator-client-panel-row"${channel?'':' hidden'}><small>${esc(clientCardText('source'))}</small><span data-user-content>${esc(channel)}</span></div>
+      ${handlerRow}
       <div class="operator-client-panel-row" data-client-accepted-by hidden><small>${esc(clientCardText('acceptedBy'))}</small><span data-user-content></span></div>
       <div class="operator-client-panel-row" data-client-transfer ${route.handoff_active?'':'hidden'}><small>${esc(clientCardText('transfer'))}</small><span data-client-transfer-value>${esc(handoff||clientCardText('delegated'))}</span></div>
       <div class="operator-client-panel-row"><small>${esc(t('agent'))}</small><span class="operator-agent-label" data-user-content>${esc(assignmentLabel(route))}</span><span class="operator-state operator-dialog-agent-status" data-panel-agent-status data-state="${esc(route.agent_status||route.display_state)}">${esc(agentModeLabel(route))}</span><div id="operatorClientDeveloperStatus"></div><div id="operatorClientDeveloperHost"></div></div>`);
@@ -3536,7 +3557,7 @@
     layout.append(card);
     const supportCase=embeddedConversation?.supportCase;
     const companyAction=supportCase?$('operatorMoreActions'):$('operatorConversationContent')?.querySelector('.operator-history-tools');
-    if(hasCompany()||hasTransfer||canCreateDeal()||hasGroupOperators()||hasCrm()||hasDialogCases(route))companyAction?.insertAdjacentHTML(supportCase?'beforebegin':'beforeend',`<button type="button" class="operator-icon-button" id="operatorCompanyPanelOpen" aria-controls="operatorCompanyPanel" aria-expanded="false" aria-label="${esc(panelTitle)}" title="${esc(panelTitle)}"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><rect x="3.5" y="4.5" width="17" height="15" rx="2"/><path d="M14.5 4.5v15m2.5-10.5h1m-1 3h1"/></svg></button>`);
+    if(hasCompany()||hasTransfer||hasHandler||canCreateDeal()||hasGroupOperators()||hasCrm()||hasDialogCases(route))companyAction?.insertAdjacentHTML(supportCase?'beforebegin':'beforeend',`<button type="button" class="operator-icon-button" id="operatorCompanyPanelOpen" aria-controls="operatorCompanyPanel" aria-expanded="false" aria-label="${esc(panelTitle)}" title="${esc(panelTitle)}"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><rect x="3.5" y="4.5" width="17" height="15" rx="2"/><path d="M14.5 4.5v15m2.5-10.5h1m-1 3h1"/></svg></button>`);
     const companyTrigger=$('operatorCompanyPanelOpen');
     if(companyTrigger&&hasCrm()&&!hasCompany())companyTrigger.classList.add('operator-crm-panel-trigger');
     const companyPanel=companyTrigger?document.createElement('dialog'):null;
@@ -3544,14 +3565,13 @@
     if(companyPanel){
       companyPanel.id='operatorCompanyPanel';companyPanel.setAttribute('aria-label',panelTitle);
       const createDealRow=dealCreate&&!hasCrm()?`<div id="operatorSidebarDealCreate" class="operator-client-panel-row"${canCreateDeal()?'':' hidden'}><button type="button" class="outline" id="operatorCreateDeal">${esc(dealCreate.label())}</button></div>`:'';
-      companyPanel.innerHTML=`<header class="operator-client-panel-header">${hasCompany()&&route.provider!=='operator_widget'?'':`<h2>${esc(panelTitle)}</h2>`}<button type="button" id="operatorCompanyPanelClose" aria-label="${esc(clientCardText('close'))}">×</button></header><div class="operator-client-panel-content"><div id="operatorClientCompanyHost"></div>${createDealRow}${hasTransfer?`<section id="operatorSidebarTransfer"><strong>${esc(clientCardText('dialog'))}</strong><details><summary data-operator-lifecycle="transfer">${esc(lifecycleText('transfer'))}</summary><div data-transfer-targets></div><p role="status"></p><button type="button" data-transfer-retry hidden>${esc(transferSidebarText('retry'))}</button></details></section>`:'<section id="operatorSidebarDialogInfo" hidden></section>'}</div>`;
+      companyPanel.innerHTML=`<header class="operator-client-panel-header">${hasCompany()&&route.provider!=='operator_widget'?'':`<h2>${esc(panelTitle)}</h2>`}<button type="button" id="operatorCompanyPanelClose" aria-label="${esc(clientCardText('close'))}">×</button></header><div class="operator-client-panel-content"><div id="operatorClientCompanyHost"></div>${createDealRow}${hasTransfer?`<section id="operatorSidebarTransfer"><strong>${esc(clientCardText('dialog'))}</strong>${handlerRow}<details><summary data-operator-lifecycle="transfer">${esc(lifecycleText('transfer'))}</summary><div data-transfer-targets></div><p role="status"></p><button type="button" data-transfer-retry hidden>${esc(transferSidebarText('retry'))}</button></details></section>`:`<section id="operatorSidebarDialogInfo" hidden><strong>${esc(clientCardText('dialog'))}</strong>${handlerRow}</section>`}</div>`;
       companyPanelResize.id='operatorCompanyPanelResize';companyPanelResize.type='button';companyPanelResize.setAttribute('role','separator');companyPanelResize.setAttribute('aria-orientation','vertical');companyPanelResize.setAttribute('aria-label',clientCardText('resize'));companyPanelResize.setAttribute('aria-controls',companyPanel.id);companyPanelResize.setAttribute('tabindex','0');
       layout.append(companyPanelResize,companyPanel);
       if(hasGroupOperators()){
         const block=$('operatorSidebarTransfer')||$('operatorSidebarDialogInfo');
         if(block.hidden){
           block.hidden=false;
-          const title=document.createElement('strong');title.textContent=clientCardText('dialog');block.append(title);
         }
         const active=document.createElement('div');active.className='operator-client-panel-row';
         const label=document.createElement('small');label.textContent=t('groupInWorkBy');
@@ -4091,6 +4111,13 @@
         :(route.group_active_operators||[]).filter(Boolean);
       groupOperators.textContent=names.join(', ');
       groupOperators.parentElement.hidden=!groupOperators.textContent;
+    }
+    const handler=route.lifecycle?.state==='accepted'?route.lifecycle?.current_operator_name||'':'';
+    for(const row of [card.querySelector('[data-client-current-operator]'),$('operatorCompanyPanel')?.querySelector('[data-client-current-operator]')]){
+      if(!row)continue;
+      row.querySelector('span').textContent=handler;
+      row.hidden=!handler;
+      if(row.parentElement.id==='operatorSidebarDialogInfo'&&!row.parentElement.querySelector('[data-group-active-operator-names]'))row.parentElement.hidden=!handler;
     }
     const row=card.querySelector('[data-client-accepted-by]');
     if(!row)return;

@@ -602,16 +602,21 @@ def decorate(cur, tenant, actor, dialog, *, details=True, allow_closed_archive=F
     if details:
         if row and state in {'accepted', 'closed'}:
             # Transfer changes the owner, not the original acceptance actor.
-            cur.execute("""SELECT NULLIF(BTRIM(member.display_name), '') AS accepted_by_name
+            cur.execute("""SELECT NULLIF(BTRIM(original.display_name), '') AS accepted_by_name,
+                NULLIF(BTRIM(handler.display_name), '') AS current_operator_name
               FROM saas_dialog_episodes episode
-              JOIN saas_tenant_members member ON member.tenant_id=episode.tenant_id
-                AND member.telegram_id=episode.accepted_by
+              LEFT JOIN saas_tenant_members original ON original.tenant_id=episode.tenant_id
+                AND original.telegram_id=episode.accepted_by
+              LEFT JOIN saas_tenant_members handler ON handler.tenant_id=episode.tenant_id
+                AND handler.telegram_id=%s
               WHERE episode.tenant_id=%s::uuid AND episode.channel_id=%s::uuid
                 AND episode.conversation_id=%s AND episode.id=%s::uuid""",
-                (tenant, dialog['channel_id'], dialog['conversation_id'], str(row['id'])))
-            accepted_by = (cur.fetchone() or {}).get('accepted_by_name')
-            if accepted_by:
-                dialog['lifecycle']['accepted_by_name'] = accepted_by
+                (row.get('operator_id') if state=='accepted' else None,
+                 tenant, dialog['channel_id'], dialog['conversation_id'], str(row['id'])))
+            names = cur.fetchone() or {}
+            for key in ('accepted_by_name','current_operator_name'):
+                if names.get(key):
+                    dialog['lifecycle'][key] = names[key]
         if state=='accepted' and own:
             import tenant_dialog_company_completion as completion
             required=completion.enabled(tenant)

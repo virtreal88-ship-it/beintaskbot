@@ -1218,7 +1218,7 @@ def _colleague_listing(cur,tenant,policy,target,search,channel,lifecycle,offset)
 
 def listing(profile,search='',channel='',agent='',state='',offset=0,*,all_rows=False,completion_preview=False,lifecycle="active",include_read_cursors=False,combine_history=False,
             owner_overview=False,search_overview=False,allow_mixed_history_card=False,observed_operator_id=None,
-            include_message_revision=False,defer_busy_groups=False):
+            include_message_revision=False,defer_busy_groups=False,own_work=False):
     if lifecycle not in {'active','all','completed'}: raise TenantLinearError('Некорректный режим диалогов.',400)
     if state not in {'','automatic','manual','needs_assignment','attention','no_agent'}: raise TenantLinearError('Некорректный статус.')
     offset=max(0,min(int(offset),1000000))
@@ -1230,6 +1230,9 @@ def listing(profile,search='',channel='',agent='',state='',offset=0,*,all_rows=F
         ensure_connect_schema(conn)
         with conn.cursor() as cur:
             tenant,actor,policy=access(cur,profile,'dialogs')
+            if own_work and (policy.profile.get('role')!='owner' or observed_operator_id is not None
+                             or all_rows or completion_preview or include_read_cursors):
+                raise TenantLinearError('Недоступный режим фильтра.',403)
             if observed_operator_id is not None:
                 if (all_rows or completion_preview or include_read_cursors or combine_history
                         or owner_overview or search_overview or agent or state):
@@ -1261,7 +1264,7 @@ def listing(profile,search='',channel='',agent='',state='',offset=0,*,all_rows=F
             from tenant_dialog_rollout import guard as rollout_guard
             rollout=rollout_guard(cur,tenant)
             from tenant_whatsapp_history_pairs import available_pairs, fold_cards
-            history_pairs=available_pairs(cur,tenant) if combine_history and rollout.enforced and not (completion_preview or all_rows) else []
+            history_pairs=available_pairs(cur,tenant) if combine_history and not own_work and rollout.enforced and not (completion_preview or all_rows) else []
             group_fold= "provider='connect' AND conversation_id ~ '^[0-9]{5,22}(-[0-9]{5,22})?@g[.]us$'"
             if lifecycle != 'all' and not history_pairs:
                 sql=sql.replace('visible AS MATERIALIZED (','eligible AS MATERIALIZED (')
@@ -1495,6 +1498,18 @@ def listing(profile,search='',channel='',agent='',state='',offset=0,*,all_rows=F
                     if unread_total is not None:
                         unread_total += sum(w['unread_count'] for w in widget_rows if not w['archive_read_only'])
                     rows.extend(widget_rows)
+            if own_work:
+                # Filter authorized physical routes before merging, search and paging.
+                # A shared group can have active participants on a different source.
+                def handled_by_owner(route):
+                    state=route.get('lifecycle') or {}
+                    if route.get('archive_read_only'):
+                        return False
+                    group=state.get('group_work')
+                    if group:
+                        return group.get('role')=='leader'
+                    return state.get('state')=='accepted' and str(state.get('operator_id'))==str(actor)
+                rows=[r for r in rows if handled_by_owner(r)]
             company_matches = set()
             if search:
                 query_text=str(search)[:200].casefold()
@@ -1536,7 +1551,7 @@ def listing(profile,search='',channel='',agent='',state='',offset=0,*,all_rows=F
                 rows=[r for r in rows if str(r.get('agent_id') or '')==selected_agent]
             rows=[r for r in rows if not state or r.get('agent_status')==state]
             agents.sort(key=lambda item:str(item.get('name') or '').casefold())
-            if interactive and combine_history and not completion_preview and not all_rows and not search_overview:
+            if interactive and combine_history and not own_work and not completion_preview and not all_rows and not search_overview:
                 # Fold only two original visible physical routes, after filtering and
                 # before pagination. Keep counters and controls independent.
                 from tenant_dialog_history_merge_cards import fold_completed

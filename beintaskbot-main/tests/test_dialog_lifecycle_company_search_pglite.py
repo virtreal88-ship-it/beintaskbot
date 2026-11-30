@@ -177,3 +177,63 @@ def test_kommo_company_lookup_requires_the_full_visible_route_tuple(companies, m
     assert hit['dialog_company_name'] == 'Synthetic Quartz Clinic'
     assert _search(PROFILE,'Wrong Route')['dialogs'] == []
     assert _search(STAFF,'Quartz Clinic')['dialogs'] == []  # Staff have only their Connect source.
+
+
+def test_allowed_viewers_see_current_operator_not_original_acceptor(companies, monkeypatch):
+    db, *_ = companies
+    _connect_scope(db, monkeypatch)
+    db.execute("UPDATE saas_tenant_members SET display_name='Original Operator' WHERE tenant_id=%s::uuid AND telegram_id=11", (A,))
+    db.commit()
+    command()
+
+    def employee_view():
+        return dialogs.history(STAFF, 'connect', 41, CA, 'client', search_overview=True, search='Client')['dialog']
+
+    detail = employee_view()
+    assert detail['search_overview_read_only'] and not detail['can_send']
+    assert detail['lifecycle']['current_operator_name'] == 'Original Operator'
+    assert not detail['lifecycle']['can_close'] and not detail['lifecycle']['can_transfer']
+
+    # Model a completed transfer on this exact source, retaining the original
+    # acceptor. The card must use the workflow operator, not the episode author.
+    db.execute("""UPDATE saas_dialog_workflows SET operator_id=33, revision=revision+1
+      WHERE tenant_id=%s::uuid AND channel_id=%s::uuid AND conversation_id='client'""", (A, CA))
+    db.commit()
+    detail = employee_view()['lifecycle']
+    assert detail['current_operator_name'] == 'Employee'
+    assert detail['accepted_by_name'] == 'Original Operator'
+
+    db.execute("""UPDATE saas_dialog_workflows SET state='closed', closed_at=now(), revision=revision+1
+      WHERE tenant_id=%s::uuid AND channel_id=%s::uuid AND conversation_id='client'""", (A, CA))
+    db.commit()
+    detail = employee_view()['lifecycle']
+    assert detail['accepted_by_name'] == 'Original Operator'
+    assert 'current_operator_name' not in detail
+
+    db.execute("DELETE FROM saas_dialog_source_members WHERE tenant_id=%s::uuid AND employee_id=33", (A,))
+    db.commit()
+    with pytest.raises(TenantLinearError):
+        employee_view()
+
+
+def test_owner_work_filter_is_exact_source_and_does_not_change_access(companies, monkeypatch):
+    db, selected_company, *_ = companies
+    _connect_scope(db, monkeypatch)
+    _links(db,A,CA,'client',selected_company)
+    other = str(uuid.uuid4())
+    db.execute("INSERT INTO saas_connect_channels(tenant_id,connect_channel_id,name) VALUES(%s::uuid,%s::uuid,'Other line')", (A, other))
+    db.execute("""INSERT INTO saas_connect_conversations(tenant_id,connect_channel_id,conversation_id,lead_id,display_name)
+      VALUES(%s::uuid,%s::uuid,'client',71,'Same client')""", (A, other))
+    db.commit()
+    assert not dialogs.listing(PROFILE, lifecycle='all', own_work=True)['dialogs']
+    command()
+    result = dialogs.listing(PROFILE, lifecycle='all', owner_overview=True, own_work=True)
+    assert [(row['channel_id'], row['lead_id']) for row in result['dialogs']] == [(CA, 41)]
+    assert result['dialogs'][0]['lifecycle']['can_close']
+    assert not dialogs.listing(PROFILE, channel='connect:'+other, lifecycle='all', own_work=True)['dialogs']
+    assert not dialogs.listing(PROFILE, lifecycle='completed', own_work=True)['dialogs']
+    with pytest.raises(TenantLinearError) as denied:
+        dialogs.listing(STAFF, lifecycle='all', own_work=True)
+    assert denied.value.status == 403
+    command('close',1)
+    assert not dialogs.listing(PROFILE, lifecycle='all', own_work=True)['dialogs']
