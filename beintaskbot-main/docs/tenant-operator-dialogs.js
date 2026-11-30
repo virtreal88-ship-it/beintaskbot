@@ -201,7 +201,7 @@
   document.addEventListener('tenant-chat-attachments-ready',bindNativeAudioErrors);
   const operatorListScroller=()=>window.matchMedia?.('(max-width:900px)')?.matches?($('operatorListScroll')||$('operatorRows')):$('operatorRows');
   let member=null,capabilities={},epoch=0,listRevision=0,openRevision=0,diagnosticRevision=0,groupSettingsRevision=0,rows=[],nextOffset=null,currentDialog=null,selectedDialog=null,selectedDialogOwner='',viewReturnDialog=null,viewReturnDialogOwner='',currentPage=null,diagnosticScroll=null,diagnosticFocus=null,timer,listScrollTop=0,autoRefreshTimer=null,autoRefreshBusy=false,pullRefreshBusy=false,pullStartY=null,hasInitialDialogSnapshot=false,lastDialogSnapshotAt=0;
-  const dialogPageCache=new Map(),DIALOG_PAGE_CACHE_LIMIT=6,deliveryStatusFlights=new Map(),deliveryStatusCompleted=new Set(),deliveryStatusAttempts=new Map();
+  const dialogPageCache=new Map(),DIALOG_PAGE_CACHE_LIMIT=6,DIALOG_PREVIEW_CACHE_TTL=60_000,deliveryStatusFlights=new Map(),deliveryStatusCompleted=new Set(),deliveryStatusAttempts=new Map();
   // Keep mounted metadata separate: history reads can mutate displayedPage.dialog before rendering.
   let copilotDeferredPage=null,displayedPage=null,displayedLanguage=null,displayedRouteScope=null,dialogReadSerial=0,dialogRenderSerial=0,historyUpdateSerial=0;
   const pendingCopilotRequests=new Map();
@@ -2524,8 +2524,17 @@
     return true;
   }
   function cloneDialogPage(page){try{const {operator_events,operator_events_revision,operator_events_omitted_at,operator_events_retry_after_ms,operatorEventsRetryAt,shared_reminder_events,shared_reminder_events_omitted_at,sharedReminderTimeline,sharedReminderOmission,case_created_events,case_created_events_omitted_at,caseCreatedTimeline,...cacheable}=page;return JSON.parse(JSON.stringify(cacheable));}catch{return null;}}
-  function rememberDialogPage(route,page){if(historyMergeId(page)){dialogPageCache.delete(pageCacheKey(route));return;}const copy=cloneDialogPage(page);if(!copy)return;delete copy.scroll_to_latest;if(copy.dialog)delete copy.dialog.compose_draft;const key=pageCacheKey(route);dialogPageCache.delete(key);dialogPageCache.set(key,copy);while(dialogPageCache.size>DIALOG_PAGE_CACHE_LIMIT)dialogPageCache.delete(dialogPageCache.keys().next().value);}
-  function cachedDialogPage(route){const key=pageCacheKey(route),page=dialogPageCache.get(key);if(!page||page.dialog?.lifecycle_enabled||!sameDialog(page.dialog,route)){dialogPageCache.delete(key);return null;}dialogPageCache.delete(key);dialogPageCache.set(key,page);return cloneDialogPage(page);}
+  function rememberDialogPage(route,page){if(historyMergeId(page)){dialogPageCache.delete(pageCacheKey(route));return;}const copy=cloneDialogPage(page);if(!copy)return;delete copy.scroll_to_latest;if(copy.dialog)delete copy.dialog.compose_draft;const key=pageCacheKey(route);dialogPageCache.delete(key);dialogPageCache.set(key,{page:copy,storedAt:Date.now()});while(dialogPageCache.size>DIALOG_PAGE_CACHE_LIMIT)dialogPageCache.delete(dialogPageCache.keys().next().value);}
+  function cachedDialogPage(route){const key=pageCacheKey(route),entry=dialogPageCache.get(key),page=entry?.page;if(!page||page.dialog?.lifecycle_enabled||!sameDialog(page.dialog,route)){dialogPageCache.delete(key);return null;}dialogPageCache.delete(key);dialogPageCache.set(key,entry);return cloneDialogPage(page);}
+  function cachedLifecyclePreview(route){
+    if(!route?.lifecycle_enabled||embeddedConversation||route.case_attachment||route.source_message_id||route.history_merge_id||route.archive_read_only||route.owner_overview_read_only||route.search_overview_read_only||route.colleague_read_only||route.channel_active===false)return null;
+    const key=pageCacheKey(route),entry=dialogPageCache.get(key),page=entry?.page,age=Date.now()-Number(entry?.storedAt);
+    if(!page||!page.dialog?.lifecycle_enabled||!sameDialog(page.dialog,route)||!Number.isFinite(age)||age<0||age>DIALOG_PREVIEW_CACHE_TTL){if(entry)dialogPageCache.delete(key);return null;}
+    const rowRevision=route.lifecycle?.revision,pageRevision=page.dialog.lifecycle?.revision;
+    if(!Number.isSafeInteger(rowRevision)||!Number.isSafeInteger(pageRevision)||rowRevision!==pageRevision){dialogPageCache.delete(key);return null;}
+    dialogPageCache.delete(key);dialogPageCache.set(key,entry);
+    return cloneDialogPage(page);
+  }
   function historyMergeRoutes(route,read=false){
     const offered=route?.[read?'history_merge_read_routes':'history_merge_action_routes'];
     if(member?.active!==true||!hasRight('dialogs')||!route?.history_merge_id||route.provider!=='connect'||route.case_attachment||
@@ -2744,6 +2753,25 @@
     if(header)header.innerHTML=`<button type="button" class="operator-back-to-list" data-operator-back aria-label="${esc(t('backToList'))}" title="${esc(t('backToList'))}">‹</button><div class="operator-conversation-head-copy"><div class="operator-dialog-head"><div class="operator-dialog-title" role="heading" aria-level="2"><span class="operator-dialog-title-text" data-user-content>${esc(dialogTitle(route))}</span></div>${company?`<span id="operatorDialogCompanyName" title="${esc(company)}" data-user-content>${esc(company)}</span>`:''}<div class="operator-dialog-head-row"><span class="operator-agent-label" data-user-content>${esc(assignmentLabel(route))}</span></div></div></div><span class="sub" role="status">${esc(t('loading'))}</span>`;
     const preview=dialogPreview(route),previewLabel=({ru:'Последнее сообщение',az:'Son mesaj',en:'Latest message'})[i18n.language]||'Latest message';
     if(content)content.innerHTML=`<section class="operator-dialog-shell operator-dialog-loading" role="status" aria-live="polite">${preview?`<div class="operator-dialog-loading-preview"><small>${esc(previewLabel)}</small><p data-user-content>${esc(preview)}</p></div>`:''}<span class="operator-dialog-skeleton-line"></span><span class="operator-dialog-skeleton-line"></span><span class="operator-dialog-skeleton-line"></span><span class="operator-dialog-skeleton-line"></span><span class="operator-dialog-skeleton-line"></span><span class="operator-dialog-skeleton-label">${esc(t('loading'))}</span></section>`;
+  }
+  function cachedDialogMessageMarkup(route,page){
+    const messages=(Array.isArray(page?.messages)?page.messages:[]).slice(-15);
+    if(!messages.length)return esc(t('emptyHistory'));
+    const template=document.createElement('template');
+    template.innerHTML=dialogMessageMarkup(messages,route);
+    template.content.querySelectorAll('[data-chat-attachment]').forEach(node=>{
+      for(const attribute of [...node.attributes])if(/^data-(chat-attachment|connect-media|attachment-lead-id|channel-id|conversation-id|media-kind|message-row-id|media-filename|media-version|media-duration)$/.test(attribute.name))node.removeAttribute(attribute.name);
+    });
+    template.content.querySelectorAll('[data-media-open],[data-media-download],[data-media-menu-load],[data-audio-transcription-menu],[data-deal-phone-message],[data-reply-message],[data-participant-menu],[data-quote-jump]').forEach(node=>node.remove());
+    template.content.querySelectorAll('audio,video,source').forEach(node=>{node.removeAttribute('src');node.removeAttribute('controls');});
+    return template.innerHTML||esc(t('emptyHistory'));
+  }
+  function renderDialogCachedPreview(route,page){
+    const content=$('operatorConversationContent');
+    if(!content)return;
+    const copy=({ru:'Проверяем доступ и обновляем историю…',az:'Giriş və tarixçə yoxlanılır…',en:'Checking access and refreshing history…'})[i18n.language]||'Checking access and refreshing history…';
+    content.innerHTML=`<section class="operator-dialog-shell operator-dialog-loading" aria-busy="true"><p id="operatorChatError" class="operator-error" role="status" aria-live="polite"></p><div class="operator-chat-scrollarea"><div id="chatRows" class="operator-chat-history" inert aria-hidden="true">${cachedDialogMessageMarkup(route,page)}</div></div><p class="operator-dialog-skeleton-label" role="status">${esc(copy)}</p></section>`;
+    const chat=$('chatRows');if(chat)chat.scrollTop=chat.scrollHeight;
   }
   function applyReadToDialogRows(targets){
     const key=route=>[route?.provider||'connect',String(route?.channel_id||''),String(route?.conversation_id||''),String(route?.lead_id||'')].join('\u0000');
@@ -3176,7 +3204,9 @@
     const cached=embeddedConversation
       ?(!retained&&sameDialog(embeddedConversation.snapshot?.dialog,route)?embeddedConversation.snapshot:null)
       :retained||route.lifecycle_enabled?null:cachedDialogPage(route);
+    const cachedPreview=!retained&&!embeddedConversation?cachedLifecyclePreview(route):null;
     if(cached){cached.dialog={...cached.dialog,dialog_company_name:route.dialog_company_name??cached.dialog.dialog_company_name,...(route.case_attachment?{case_attachment:route.case_attachment}:{})};delete cached.dialog.company_binding;currentDialog=cached.dialog;selectedDialog=cached.dialog;currentPage=cached;renderRows();renderDialog(cached,{suppressRead:!!embeddedConversation});}
+    else if(cachedPreview){currentPage=null;displayedPage=null;renderRows();renderDialogSkeleton(route);renderDialogCachedPreview(route,cachedPreview);}
     else if(!retained){currentPage=null;renderRows();renderDialogSkeleton(route);}
     content?.setAttribute('aria-busy','true');notice('');
     try{let page=verifiedMergePages.delete(options.verifiedMergePage)?options.verifiedMergePage:await readDialogHistory(route,knownTimeline||cached,options.groupWorkRefresh);if(version!==epoch||revision!==openRevision||readSerial!==dialogReadSerial)return false;if(page.combined_dialog){
@@ -3214,7 +3244,7 @@
         else if(content)content.innerHTML=`<section class="operator-dialog-shell" role="status"><p class="operator-error">${esc(error.message)}</p></section>`;
       }
       document.dispatchEvent(new CustomEvent('tenant-operator-error',{detail:{message:error.message}}));}return false;}
-    finally{if(version===epoch&&revision===openRevision&&readSerial===dialogReadSerial)$('operatorConversationContent')?.setAttribute('aria-busy','false');}
+    finally{if(version===epoch&&revision===openRevision&&readSerial===dialogReadSerial){const host=$('operatorConversationContent');host?.setAttribute('aria-busy','false');if(cachedPreview)host?.querySelector('.operator-dialog-loading')?.setAttribute('aria-busy','false');}}
   }
   const clientCardText=key=>({
     ru:{companyPanel:'Данные компании',sourceDisabled:'Источник отключён',phone:'Номер клиента',company:'Компания',title:'Данные клиента',group:'Группа',dialog:'Диалог',acceptedBy:'Диалог принял',currentOperator:'Диалог ведёт',source:'Источник',transfer:'Передача',delegated:'Передано сотруднику',staff:'Сотрудник',saved:'Имя сохранено',close:'Закрыть',resize:'Изменить ширину панели'},
