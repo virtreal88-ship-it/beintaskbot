@@ -217,7 +217,7 @@ def handler(member_from_request,origin,logger,resource, *, group_work_updates=No
                     result=await timing.run(colleague_options,profile)
                 elif resource=='dialogs':
                     colleague=observed_operator(query,incompatible=('search_overview','owner_overview',
-                        'completion_preview','paired_history','mixed_history_card'))
+                        'completion_preview','paired_history','mixed_history_card','own_work'))
                     if colleague is not None:
                         _expected(query,profile)
                     options={'combine_history':True} if query.get('paired_history')=='1' else {}
@@ -233,6 +233,9 @@ def handler(member_from_request,origin,logger,resource, *, group_work_updates=No
                     if query.get('owner_overview')=='1':
                         _expected(query,profile)
                         options['owner_overview']=True
+                    if query.get('own_work')=='1':
+                        _expected(query,profile)
+                        options['own_work']=True
                     if colleague is not None:
                         options['observed_operator_id']=colleague
                     elif query.get('message_revision')=='1':

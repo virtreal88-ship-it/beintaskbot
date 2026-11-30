@@ -152,6 +152,16 @@ async function verifyOwnerOverview(){
  const channel=d.querySelector('#operatorChannel');channel.value='connect:a';channel.dispatchEvent(new w.Event('change'));await tick();
  const list=calls.filter(c=>c.url.pathname.endsWith('/dialogs')).at(-1).url.searchParams;
  assert.equal(list.get('lifecycle'),'all');assert(!list.has('lifecycle_state'));assert.equal(list.get('channel'),'connect:a');
+ d.querySelector('#operatorFiltersToggle').click();await tick();
+ const mine=d.querySelector('#operatorColleague');
+ assert.deepEqual([...mine.options].map(option=>option.value),['','own-work']);
+ assert.equal(mine.options[1].textContent,'Administrator');
+ mine.value='own-work';mine.onchange();await tick();await tick();
+ const mineQuery=calls.filter(c=>c.url.pathname.endsWith('/dialogs')).at(-1).url.searchParams;
+ assert.equal(mineQuery.get('own_work'),'1');assert.equal(mineQuery.get('channel'),'connect:a');
+ assert(!mineQuery.has('observed_operator_id'));assert(!mineQuery.has('paired_history'));
+ assert(d.querySelector('#operatorCompleteAll').hidden);assert(d.querySelector('#operatorMarkAllRead').hidden);
+ mine.value='';mine.onchange();await tick();await tick();
  d.querySelector('[data-open-operator]').click();await tick();await tick();
  assert(d.querySelector('#chatRows').textContent.includes('Visible to owner only'));
  assert(d.querySelector('#sendChat').disabled);
