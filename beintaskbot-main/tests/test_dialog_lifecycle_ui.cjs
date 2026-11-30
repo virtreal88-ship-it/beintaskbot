@@ -2,7 +2,7 @@ const fs=require('node:fs'),assert=require('node:assert/strict');
 const {JSDOM}=require(process.env.SUPPORT_CASES_JSDOM||'jsdom');
 const read=p=>fs.readFileSync(p,'utf8'),tick=()=>new Promise(r=>setTimeout(r,0));
 (async()=>{
- await verifyInternalComment();await verifyImmediateListState(false);await verifyImmediateListState(true);await verifyCompanyCompletion();await verifyOwnerOverview();await verifySidebarTransfer();
+ await verifyInternalComment();await verifyInternalComment(false);await verifyImmediateListState(false);await verifyImmediateListState(true);await verifyCompanyCompletion();await verifyOwnerOverview();await verifySidebarTransfer();
  const dom=new JSDOM(read('docs/tenant-app.html'),{url:'https://example.test/app?view=dialogs',runScripts:'outside-only'}),w=dom.window,d=w.document;
  const profile={member:{tenant_id:'tenant',telegram_id:33,role:'owner',active:true},capabilities:{modules:{dialogs:true,support:true}}};
  let route={provider:'connect',lead_id:41,channel_id:'channel',conversation_id:'client',agent_id:'agent',agent_name:'Agent',state:'human',can_send:false,send_block_reason:'dialog_accept_required',controls_allowed:true,available_actions:['resume'],lifecycle_enabled:true,lifecycle:{id:'episode',state:'waiting',revision:1,can_accept:true,last_inbound_id:'latest-inbound'}};
@@ -377,9 +377,9 @@ async function verifySidebarTransfer(){
  dom.window.close();
 }
 
-async function verifyInternalComment(){
+async function verifyInternalComment(widgetAccess=true){
  const dom=new JSDOM(read('docs/tenant-app.html'),{url:'https://example.test/app?view=dialogs',runScripts:'outside-only'}),w=dom.window,d=w.document;
- const profile={member:{tenant_id:'tenant',telegram_id:33,role:'owner',active:true},capabilities:{modules:{dialogs:true},operator_widget:true}};
+ const profile={member:{tenant_id:'tenant',telegram_id:33,role:widgetAccess?'owner':'operator',active:true},capabilities:{modules:{dialogs:true},operator_widget:widgetAccess}};
  let route={provider:'connect',lead_id:41,channel_id:'a',conversation_id:'994500000000@s.whatsapp.net',can_send:true,lifecycle_enabled:true,
   can_add_internal_comment:true,lifecycle:{id:'episode',state:'accepted',operator_id:33,revision:1,can_close:true}};
  const receipts=[],posts=[];let fail=true;
@@ -406,7 +406,9 @@ async function verifyInternalComment(){
  d.dispatchEvent(new w.CustomEvent('tenant-profile',{detail:profile}));await tick();
  await w.tenantOperator.openDialog(route);
  assert.equal(d.querySelector('#operatorMenuExtra [data-operator-internal-comment]'),null);
- d.querySelector('.dialog-source-tabs button:last-child').click();
+ assert.equal(d.querySelectorAll('.dialog-source-tabs button').length,3,'WhatsApp tabs must not require website widget permission');
+ const commentTab=d.querySelector('.dialog-source-tabs button:last-child');
+ assert(!commentTab.disabled);commentTab.click();
  const modal=d.querySelector('.dialog-note-form');
  const note='<script>staff only</script>';
  const field=modal.querySelector('textarea');field.value=note;field.dispatchEvent(new w.Event('input'));
@@ -432,5 +434,6 @@ async function verifyInternalComment(){
  await w.tenantOperator.openDialog(route);assert.equal(events().length,1);
  route={...route,archive_read_only:true,can_add_internal_comment:false};
  await w.tenantOperator.openDialog(route);assert(!d.querySelector('[data-operator-internal-comment]'));assert.equal(events().length,1);
+ assert.notEqual(d.querySelector('.dialog-source-tabs button:last-child')?.disabled,false,'archived history cannot add notes');
  w.close();
 }
