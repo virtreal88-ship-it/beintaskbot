@@ -15,7 +15,7 @@ const read=file=>fs.readFileSync(path.join(__dirname,'..',file),'utf8');
      held:new Set(),pending:new Map(),aborted:[],finished:[],failures:new Map()};
    window.tenantOperator={hasRight:()=>testSupport.allowed,messageMarkup:items=>items.map(m=>'<p>'+m.body+'</p>').join('')};
    const tickets=[
-    {id:'00000001-0000-4000-8000-000000000001',contact_name:'Учебная компания',description:'Касса не печатает чек после замены принтера. Проверить подключение и настройки.',status:'waiting',priority:'urgent',dialog_company_name:'Fixture & <Company>',channel_id:'channel-a',channel_name:'Техническая поддержка',conversation_id:'conversation-a',lead_id:41,assigned_to:null,assignee_name:'',source:'ai_handoff',last_message_at:'2026-11-17T08:15:00Z',ai_state:'human',summary_state:'unavailable',suggestions:'',next_steps:'Проверить кабель и тестовую печать',risk_assessment:''},
+    {id:'00000001-0000-4000-8000-000000000001',contact_name:'Учебная компания',description:'Касса не печатает чек после замены принтера. Проверить подключение и настройки.',status:'waiting',priority:'urgent',dialog_companies:[{name:'Fixture & <Company>',active:true},{name:'Fixture-Company-With-A-Very-Long-Unbroken-Registration-Name',active:false}],channel_id:'channel-a',channel_name:'Техническая поддержка',conversation_id:'conversation-a',lead_id:41,assigned_to:null,assignee_name:'',source:'ai_handoff',last_message_at:'2026-11-17T08:15:00Z',ai_state:'human',summary_state:'unavailable',suggestions:'',next_steps:'Проверить кабель и тестовую печать',risk_assessment:''},
     {id:'00000002-0000-4000-8000-000000000002',contact_name:'Учебный магазин',description:'Уточнить порядок продолжения инвентаризации на следующий день.',status:'in_progress',priority:'high',channel_id:'channel-a',channel_name:'Техническая поддержка',conversation_id:'conversation-b',lead_id:42,assigned_to:11,assignee_name:'Сотрудник поддержки',source:'manual',last_message_at:'2026-11-17T07:42:00Z',ai_state:'active',agent_id:'synthetic-agent',summary_state:'unavailable'},
     {id:'00000003-0000-4000-8000-000000000003',contact_name:'Учебный клиент',description:'Вопрос по настройке доступа нового кассира.',status:'new',priority:'normal',channel_id:'channel-a',channel_name:'Техническая поддержка',conversation_id:'conversation-c',lead_id:43,last_message_at:'2026-11-17T07:30:00Z',ai_state:'human',summary_state:'unavailable'}
    ];
@@ -77,8 +77,25 @@ const read=file=>fs.readFileSync(path.join(__dirname,'..',file),'utf8');
   assert.equal(rowStyles[1].shadow,'none','high priority remains visually distinct from urgent');
   assert.equal(rowStyles[1].background,rowStyles[2].background);
   assert(await listStatus.isVisible());
-  assert.equal(await urgent.locator('.support-company').innerText(),'Компания: Fixture & <Company>');
-  assert.equal(await list.locator('.support-company').count(),1);
+  const companyCell=urgent.locator('.support-company-cell'),chips=companyCell.locator('.support-company-chip');
+  assert.equal(await chips.count(),2);
+  assert.equal(await chips.first().locator('[data-user-content]').innerText(),'Fixture & <Company>');
+  assert.equal(await chips.first().getAttribute('data-active'),'');
+  assert.equal(await chips.last().getAttribute('data-active'),null);
+  assert.notEqual(await chips.first().evaluate(n=>getComputedStyle(n).backgroundColor),
+                  await chips.last().evaluate(n=>getComputedStyle(n).backgroundColor));
+  assert(await companyCell.evaluate(n=>n.scrollWidth<=n.clientWidth+1),'long company names wrap');
+  const companyBounds=await companyCell.boundingBox(),caseBounds=await urgent.locator('.support-case-cell').boundingBox();
+  const heading=page.locator('.support-table-head [data-i18n=supportCompanies]');
+  if(width>600){
+    assert.equal(await heading.innerText(),'Компании');
+    assert(companyBounds.x>=caseBounds.x+caseBounds.width,'companies occupy a separate desktop column');
+    assert(Math.abs(companyBounds.x-(await heading.boundingBox()).x)<2);
+  }else{
+    assert.equal(await companyCell.locator('.support-cell-label').innerText(),'Компании');
+    assert(companyBounds.y>=caseBounds.y+caseBounds.height,'mobile companies have a separate block');
+    assert.equal(await list.locator('.support-company-cell').nth(1).isVisible(),false);
+  }
   assert(await page.locator('#supportSearch').evaluate(n=>!!n.form&&!Array.from(n.form.elements).some(e=>e.type==='password')));
   const screenshot=label=>page.screenshot({path:path.join(artifacts,`${width}-${label}.png`)});
   await screenshot('queue');

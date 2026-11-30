@@ -2,6 +2,7 @@
 (()=>{
   const registrationNumber=['Регистрационный номер','Qeydiyyat nömrəsi','Registration number'];
   const copy={
+    supportCompanies:['Компании','Şirkətlər','Companies'],
     dialogGroupsPending:['Часть групп ещё загружается.','Bəzi qruplar hələ yüklənir.','Some groups are still loading.'],
     groupInWorkBy:['В работе у','Hazırda işləyənlər','Handled by'],
     dialog_accept_required:['Чтобы ответить, сначала примите диалог в работу.','Cavab vermək üçün əvvəlcə dialoqu işə qəbul edin.','Accept the conversation before replying.'],
