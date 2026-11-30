@@ -4302,8 +4302,9 @@
     if(actions.has('handoff')&&primaryAction!=='handoff')appendMenu(actionButton('takeover','handoff'));
     if(resumeUiAllowed&&primaryAction!=='resume')appendMenu(actionButton('resumeAutomatic','resume'));
     const websiteChat=route.provider==='operator_widget';
-    if(!route.case_attachment&&(websiteChat||capabilities.operator_widget===true&&
-        route.provider==='connect'&&(route.wecall||/@(s\.whatsapp\.net|g\.us|lid)$/i.test(route.conversation_id||'')))){
+    const whatsappTabs=route.provider==='connect'&&(route.can_add_internal_comment===true||
+      capabilities.operator_widget===true&&(route.wecall||/@(s\.whatsapp\.net|g\.us|lid)$/i.test(route.conversation_id||'')));
+    if(!route.case_attachment&&(websiteChat||whatsappTabs)){
       const canComment=()=>identity(member)===who&&sameDialog(route,currentDialog)&&currentDialog.can_add_internal_comment===true&&
         !currentDialog.owner_overview_read_only&&!currentDialog.search_overview_read_only&&!currentDialog.colleague_read_only;
       window.tenantDialogSourceTabs?.({
