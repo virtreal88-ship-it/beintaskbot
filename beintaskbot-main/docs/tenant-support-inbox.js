@@ -323,9 +323,10 @@
   const activeTicket=state=>Boolean(state)&&state===detailData&&modalOpen&&selected===state.ticket.id&&allowed();
   function mountCaseCompany(state){
     if(companyAuthPending||!activeTicket(state))return;
-    const visible=state.activeTab!=='dialog'&&(desktopCase()||state.activeTab==='company');
-    if(state.companyPanel){state.companyPanel.setVisible(visible);return;}
-    if(!desktopCase()&&!visible)return;
+    const desktop=desktopCase(),visible=desktop?state.activeTab!=='dialog':state.activeTab==='company';
+    // On mobile the parent tab already hides the company panel; keep its mounted view state when switching tabs.
+    if(state.companyPanel){state.companyPanel.setVisible(desktop?visible:true);return;}
+    if(!desktop&&!visible)return;
     const host=$('supportCompanyHost');
     if(!host)return;
     state.companyHost=host;
