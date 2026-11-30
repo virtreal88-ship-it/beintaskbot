@@ -583,7 +583,7 @@
     caseTabs.set(identity(member)+':'+selected,name);
     if(persist&&new URLSearchParams(location.search).get('support_ticket_id')===selected){const url=new URL(location.href);url.searchParams.set('support_ticket_tab',name);history.replaceState(history.state,'',url.pathname+url.search+url.hash);}
     if(name==='dialog')void showCaseDialog(detailData);
-    if(name==='overview'&&previous!==null)void refreshCaseActivity(detailData);
+    if(name==='overview'&&previous&&previous!=='overview')void refreshCaseActivity(detailData);
   }
   function renderCaseClient(ticket){
     const host=$('supportCaseClient'),operator=window.tenantOperator;
