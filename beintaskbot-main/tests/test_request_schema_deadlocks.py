@@ -5,6 +5,7 @@ import uuid
 
 import psycopg
 from psycopg.rows import dict_row
+import pytest
 from test_connect_channel_multiprocess import database  # disposable localhost only
 from test_tenant_support_inbox import db, A, CA, PROFILE
 import tenant_ai_agents_schema as agents_schema
@@ -213,21 +214,24 @@ def test_indexes_from_a_hidden_schema_cannot_mark_the_selected_table_ready(db):
         conn.rollback()
 
 
-def test_index_upgrade_preserves_legacy_cases_and_automatic_deduplication(db,monkeypatch):
+@pytest.mark.parametrize('manual_schema_installed', [False, True], ids=['legacy', 'obsolete-index-restored'])
+def test_index_upgrade_preserves_legacy_cases_and_automatic_deduplication(db,monkeypatch,manual_schema_installed):
     import tenant_ai_agents_schema as schema
     import tenant_support_inbox_store as store
     from unittest.mock import Mock
 
     with db.cursor() as cur:
         original=store.create_in_transaction(cur,A,CA,'client','Legacy handoff','handoff:original')['id']
-    db.execute('DROP INDEX saas_support_dedup_route_idx')
-    db.execute('DROP INDEX saas_support_dialog_lookup_idx')
-    db.execute('ALTER TABLE saas_support_tickets DROP COLUMN manual_input_hash, DROP COLUMN employee_request')
+    if not manual_schema_installed:
+        db.execute('DROP INDEX saas_support_dedup_route_idx')
+        db.execute('DROP INDEX saas_support_dialog_lookup_idx')
+        db.execute('ALTER TABLE saas_support_tickets DROP COLUMN manual_input_hash, DROP COLUMN employee_request')
     db.execute("""CREATE UNIQUE INDEX saas_support_open_route_idx ON saas_support_tickets(tenant_id,channel_id,conversation_id)
         WHERE status<>'resolved' AND completion_outcome<>'test_stopped'""")
     db.commit()
     monkeypatch.setattr(schema,'_ensure_platform_schema',Mock(side_effect=AssertionError('Full bootstrap is unnecessary')))
     schema.ensure_schema(db)
+    assert db.execute("SELECT to_regclass('saas_support_open_route_idx') IS NULL AS removed")[0]['removed']
     assert store.detail(PROFILE,original)['ticket']['employee_request']==''
     manual=store.create(PROFILE,{'request_id':str(uuid.uuid4()),'lead_id':41,'description':'Separate issue',
                                   'employee_request':'Check the report'})['ticket']['id']
