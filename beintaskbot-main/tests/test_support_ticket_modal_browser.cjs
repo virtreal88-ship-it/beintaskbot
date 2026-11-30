@@ -4,9 +4,9 @@ const fs=require('node:fs');
 const path=require('node:path');
 const {chromium}=require(process.env.SUPPORT_CASES_PLAYWRIGHT||'../.support-test-deps/node_modules/playwright');
 const {docs,assets,appHtml,installNotificationCaseFixture}=require('./notification_case_targets_fixture.cjs');
-const staticAssets=new Set([...assets,'tenant-chat-attachments.js','tenant-dialog-company.js','tenant-dialogue-crm-panel.js','tenant-customer-voice-store.js','tenant-case-chat-media.js','tenant-contacts-directory.js','tenant-dialog-composer.js']);
+const staticAssets=new Set([...assets,'tenant-chat-attachments.js','tenant-dialog-company.js','tenant-dialogue-crm-panel.js','tenant-customer-voice-store.js','tenant-case-chat-media.js','tenant-contacts-directory.js','tenant-dialog-composer.js','tenant-dialog-new-chat.js']);
 const executable=process.env.CHROMIUM_EXECUTABLE_PATH||process.env.CHROMIUM_PATH||(fs.existsSync('/usr/bin/chromium')?'/usr/bin/chromium':undefined);
-const app=appHtml().replace('</body>','<script src="/assets/tenant-chat-attachments.js"></script><script src="/assets/tenant-dialogue-crm-panel.js"></script><script src="/assets/tenant-dialog-company.js"></script><script src="/assets/tenant-customer-voice-store.js"></script><script src="/assets/tenant-case-chat-media.js"></script><script src="/assets/tenant-contacts-directory.js"></script><script src="/assets/tenant-dialog-composer.js"></script></body>');
+const app=appHtml().replace('</body>','<script src="/assets/tenant-chat-attachments.js"></script><script src="/assets/tenant-dialogue-crm-panel.js"></script><script src="/assets/tenant-dialog-company.js"></script><script src="/assets/tenant-customer-voice-store.js"></script><script src="/assets/tenant-case-chat-media.js"></script><script src="/assets/tenant-contacts-directory.js"></script><script src="/assets/tenant-dialog-composer.js"></script><script src="/assets/tenant-dialog-new-chat.js"></script></body>');
 const photo=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a1ZkAAAAASUVORK5CYII=','base64');
 const audio=fs.readFileSync(path.join(__dirname,'fixtures/connect-voice-tone.ogg'));
 const video=Buffer.from('GkXfo59ChoEBQveBAULygQRC84EIQoKEd2VibUKHgQJChYECGFOAZwEAAAAAAAIlEU2bdLpNu4tTq4QVSalmU6yBoU27i1OrhBZUrmtTrIHWTbuMU6uEElTDZ1OsggEyTbuMU6uEHFO7a1OsggIP7AEAAAAAAABZAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAVSalmsCrXsYMPQkBNgIxMYXZmNjMuMS4xMDFXQYxMYXZmNjMuMS4xMDFEiYhAf0AAAAAAABZUrmvXrgEAAAAAAABO14EBc8WI5hv6Of/0PD6cgQAitZyDdW5kiIEAhoVWX1ZQOIOBASPjg4QO5rKA4JCwgRi6gRiagQJVsIRVuYEBVe6BAOwBAAAAAAAAAgAAElTDZ/pzc59jwIBnyJlFo4dFTkNPREVSRIeMTGF2ZjYzLjEuMTAxc3PVY8CLY8WI5hv6Of/0PD5nyKBFo4dFTkNPREVSRIeTTGF2YzYzLjEuMTAxIGxpYnZweGfIoUWjiERVUkFUSU9ORIeTMDA6MDA6MDAuNTAwMDAwMDAwAB9DtnXZ54EAo72BAACA0AIAnQEqGAAYAABHCIWFiIWEiAICAnWqA/gCCCEIPQD+/00S//xYV/FhX8WFf/FhX/z8zu3F/OYAo5WBAPoAsQEABRCsABgAGFgv9AAIcAAcU7trkbuPs4EAt4r3gQHxggGx8IED','base64'); // 24 × 24 synthetic WebM, two solid-color frames.
@@ -110,7 +110,7 @@ function installCardFixture(){
     if(url.pathname.endsWith('/dialogs/history')){
       fixture.fullHistory=Object.fromEntries(url.searchParams);
       if(fixture.dialogueDenied)return reply('Dialogue access denied',403);
-      const dialog=url.searchParams.get('conversation_id')===groupRoute.conversation_id?groupRoute:{...route,phone:'+994500000042'};
+      const dialog=url.searchParams.get('conversation_id')===groupRoute.conversation_id?groupRoute:{...route,phone:'+994500000042',...(fixture.caseSourceList?.find(row=>row.channel_id===url.searchParams.get('channel_id'))||{})};
       if(fixture.crossOwnerDialog){
         if(!url.searchParams.has('search_overview'))return reply('Accepted by another employee',404);
         if(url.searchParams.get('search_overview')!=='1'||url.searchParams.get('search')!==dialog.conversation_id
@@ -129,6 +129,16 @@ function installCardFixture(){
     if(url.pathname.endsWith('/dialogs/group-participants')){
       fixture.groupRosterReads.push({method,scope:Object.fromEntries(url.searchParams)});
       return reply({status:'available',phones:['+994500000041'],observed_at:'2026-11-02T10:00:00Z',total:1});
+    }
+    if(url.pathname.endsWith('/dialogs/new')&&fixture.caseSourceList){
+      if(method==='GET')return reply({sources:[{channel_id:fixture.otherSource,name:'Personal source',owned_by_me:true},{channel_id:channel,name:'Shared source',owned_by_me:false}]});
+      const outgoing=JSON.parse(options.body);fixture.newCaseChatPosts=(fixture.newCaseChatPosts||0)+1;
+      if(outgoing.channel_id!==fixture.otherSource||outgoing.phone!=='+994500000042'||!outgoing.text)return reply('Wrong route',400);
+      const newRoute={...route,channel_id:fixture.otherSource,channel_name:'Personal source'};
+      fixture.caseSourceList.push(newRoute);return reply({route:newRoute,state:'accepted'});
+    }
+    if(url.pathname.startsWith(source)&&url.searchParams.get('linked_dialogues')==='1'&&fixture.caseSourceList){
+      return reply({dialogs:fixture.caseSourceList,verified_phone:'+994500000042'});
     }
     if(url.pathname.startsWith(source)){
       const [id,part]=url.pathname.slice(source.length).split('/'),ticket=fixture.tickets.find(item=>item.id===id);
@@ -790,6 +800,25 @@ function installCardFixture(){
    assert(await page.evaluate(()=>notificationCaseFixture.fullHistory.search_overview==='1'));
    await page.locator('#supportTab-history').click();
    assert.equal(await page.evaluate(()=>notificationCaseFixture.crossOwnerReadPosts||0),0);
+   if(width>=900){
+     await page.evaluate(()=>{const f=notificationCaseFixture;f.crossOwnerDialog=false;f.caseSourceList=[{...f.route,original:true}];});
+     await liveTab.click();
+     const startCaseChat=page.locator('#supportLinkedSources .support-linked-new');
+     await startCaseChat.waitFor();assert.equal(await startCaseChat.textContent(),'Начать новый чат');
+     await startCaseChat.click();
+     const newChat=page.locator('.operator-new-chat-dialog[open]');
+     await newChat.waitFor();
+     assert.equal(await newChat.locator('[data-field=phone]').inputValue(),'+994500000042');
+     assert.equal(await newChat.locator('[data-field=source]').isDisabled(),true);
+     assert.equal(await page.evaluate(()=>notificationCaseFixture.newCaseChatPosts||0),0);
+     await newChat.locator('[data-field=text]').fill('Synthetic case reply');
+     await newChat.locator('[data-new-chat-send]').click();
+     await page.locator('#supportLinkedSources').getByRole('button',{name:'Personal source',exact:true}).waitFor();
+     assert.equal(await startCaseChat.count(),0);
+     assert.equal(await page.evaluate(()=>notificationCaseFixture.newCaseChatPosts),1);
+     await page.locator('#supportTab-history').click();
+     await page.evaluate(()=>{delete notificationCaseFixture.caseSourceList;});
+   }
    await page.evaluate(()=>{notificationCaseFixture.crossOwnerDialog=false;notificationCaseFixture.dialogueDenied=true;});
    await liveTab.click();
    await page.locator('#supportLinkedNotice').getByText('Связанный диалог недоступен.').waitFor();
