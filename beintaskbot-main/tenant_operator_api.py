@@ -278,6 +278,8 @@ def handler(member_from_request,origin,logger,resource, *, group_work_updates=No
                         _expected(query,profile)
                     case_only=query.get('support_case_only')=='1'
                     options={'combine_history':True} if query.get('paired_history')=='1' else {}
+                    if not case_only and query.get('compact_history')=='1':
+                        options['message_limit']=15
                     # The compact right-panel read never enriches messages or
                     # selects staff timeline metadata, even with both flags.
                     if case_only:
@@ -306,7 +308,8 @@ def handler(member_from_request,origin,logger,resource, *, group_work_updates=No
                         None if case_only else query.get('before'),None if case_only else query.get('anchor'))
                     dialog=result.get('dialog') or {}
                     group_refresh=query.get('group_work_refresh')=='1' and dialog.get('group_work_revision')
-                    if not case_only and not group_refresh and not dialog.get('archive_read_only'):
+                    if (not case_only and not group_refresh and not dialog.get('archive_read_only')
+                            and query.get('defer_delivery_status')!='1'):
                         from tenant_message_delivery import enrich_history
                         result=await enrich_history(profile,result)
                 elif resource=='agent_assignment':
@@ -323,7 +326,7 @@ def handler(member_from_request,origin,logger,resource, *, group_work_updates=No
                     raise TenantLinearError('Метод не поддерживается.',405)
             else:
                 _origin(request,origin)
-                if request.method!='POST' or resource not in {'presence','view_preferences','company_panel_preferences','dialogs_lifecycle','dialogs_remove','sources','display_name','agent_assignment','agent_assignment_bulk','group_coordination','group_staff','legacy_recovery','legacy_continuation','copilot','dialogs_read','dialogs_read_all','dialog_duplicates','dialog_duplicate_preview','contact_display_phone','dialog_history_merges','quick_replies','internal_comments','deal_dialog_link','crm_contact'} or request.content_type!='application/json':
+                if request.method!='POST' or resource not in {'presence','view_preferences','company_panel_preferences','dialogs_lifecycle','dialogs_remove','sources','display_name','agent_assignment','agent_assignment_bulk','group_coordination','group_staff','legacy_recovery','legacy_continuation','copilot','dialogs_read','dialogs_read_all','dialogs_delivery_statuses','dialog_duplicates','dialog_duplicate_preview','contact_display_phone','dialog_history_merges','quick_replies','internal_comments','deal_dialog_link','crm_contact'} or request.content_type!='application/json':
                     raise TenantLinearError('Метод не поддерживается.',405)
                 if request.content_length is not None and request.content_length>20_000:
                     raise TenantLinearError('Слишком большой запрос.',413)
@@ -363,6 +366,14 @@ def handler(member_from_request,origin,logger,resource, *, group_work_updates=No
                 if resource=='internal_comments':
                     from tenant_dialog_internal_comments import save as save_comment
                     result=await asyncio.to_thread(save_comment,profile,payload)
+                    return web.json_response({'success':True,'result':result},headers=headers)
+                if resource=='dialogs_delivery_statuses':
+                    from tenant_operator_dialogs import delivery_status_candidates
+                    prepared=await asyncio.to_thread(delivery_status_candidates,profile,payload)
+                    from tenant_message_delivery import enrich_history
+                    enriched=await enrich_history(profile,prepared)
+                    result={'statuses':{str(message['id']):message['delivery_state']
+                        for message in enriched['messages'] if message.get('delivery_state')}}
                     return web.json_response({'success':True,'result':result},headers=headers)
                 if resource=='quick_replies':
                     from tenant_dialog_quick_replies import quick_replies

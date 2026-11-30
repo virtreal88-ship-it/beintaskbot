@@ -177,6 +177,7 @@
     listen(window,'resize',position);listen(window,'scroll',position);listen(window.visualViewport,'resize',position);listen(window.visualViewport,'scroll',position);
     toolsPopoverCleanup=()=>listeners.forEach(remove=>remove());
   }
+  const dialogLoadingStyle=document.createElement('style');dialogLoadingStyle.textContent='.operator-dialog-loading-preview{margin:0 0 10px;padding:10px 12px;border:1px solid var(--line);border-radius:9px;background:var(--paper)}.operator-dialog-loading-preview small{color:var(--muted)}.operator-dialog-loading-preview p{margin:4px 0 0;overflow-wrap:anywhere;color:var(--ink)}';document.head.append(dialogLoadingStyle);
   const endpoint=window.TENANT_AI_AGENTS_CONFIG?.endpoint||'/api/platform/ai/';
   const toolsLabel=()=>({ru:'Дополнительные действия',az:'Əlavə əməliyyatlar',en:'More actions'}[i18n.language]||'More actions');
   const pullRefreshLabel=()=>({ru:'Обновляем список…',az:'Siyahı yenilənir…',en:'Refreshing conversations…'}[i18n.language]||'Refreshing conversations…');
@@ -238,7 +239,7 @@
   document.addEventListener('tenant-chat-attachments-ready',bindNativeAudioErrors);
   const operatorListScroller=()=>window.matchMedia?.('(max-width:900px)')?.matches?($('operatorListScroll')||$('operatorRows')):$('operatorRows');
   let member=null,capabilities={},epoch=0,listRevision=0,openRevision=0,diagnosticRevision=0,groupSettingsRevision=0,rows=[],nextOffset=null,currentDialog=null,selectedDialog=null,selectedDialogOwner='',viewReturnDialog=null,viewReturnDialogOwner='',currentPage=null,diagnosticScroll=null,diagnosticFocus=null,timer,bulkPreviewData=null,listScrollTop=0,autoRefreshTimer=null,autoRefreshBusy=false,pullRefreshBusy=false,pullStartY=null,hasInitialDialogSnapshot=false,lastDialogSnapshotAt=0;
-  const dialogPageCache=new Map(),DIALOG_PAGE_CACHE_LIMIT=6;
+  const dialogPageCache=new Map(),DIALOG_PAGE_CACHE_LIMIT=6,deliveryStatusFlights=new Map(),deliveryStatusCompleted=new Set(),deliveryStatusAttempts=new Map();
   // Keep mounted metadata separate: history reads can mutate displayedPage.dialog before rendering.
   let copilotDeferredPage=null,displayedPage=null,displayedLanguage=null,displayedRouteScope=null,dialogReadSerial=0,dialogRenderSerial=0,historyUpdateSerial=0;
   const pendingCopilotRequests=new Map();
@@ -1233,7 +1234,7 @@
     if(!document?.body||version!==epoch||who!==identity(member))throw new Error(t('companyChanged'));
     const unverifiedScope=payload.scope_verified!==true;
     if(!optionalScopedRead&&(response.status===401||(unverifiedScope&&(response.status===403||((options.method||'GET')==='GET'&&response.status===409))))){profileChanged({});if(response.status===409)void window.tenantRequestCoordinator?.revalidateProfile().catch(()=>{});}
-    if((options.method||'GET')!=='GET'){listFlight=null;lastListAt=0;}
+    if((options.method||'GET')!=='GET'&&!url.endsWith('/dialogs/delivery-statuses')){listFlight=null;lastListAt=0;}
     if(!response.ok||!payload.success){
       const error=new Error(payload.error||t('error'));
       error.status=response.status;
@@ -1715,7 +1716,8 @@
     }catch(error){box.textContent=error.message;}finally{button.disabled=false;}
   }
   function setOptions(id,items,placeholder){const select=$(id),value=select.value,selected=select.selectedOptions[0]?.textContent;select.innerHTML=`<option value="">${t(placeholder)}</option>`+(id==='operatorAgent'?`<option value="unassigned">${t('noAgent')}</option>`:'')+items.map(item=>`<option value="${esc(item.id)}">${esc(item.name||item.id)}</option>`).join('');if(value&&![...select.options].some(option=>option.value===value))select.add(new Option(selected||value,value));select.value=value;}
-  function badge(count){const node=$('dialogsAttentionCount'),value=Number(count)||0;if(node){node.textContent=value>99?'99+':String(value);node.hidden=value===0;node.setAttribute('aria-label',({ru:'Непрочитанные сообщения',az:'Oxunmamış mesajlar',en:'Unread messages'})[i18n.language]||'Unread messages')+': '+value;}}
+  let lastUnreadCount=null;
+  function badge(count){const node=$('dialogsAttentionCount'),value=Number(count)||0;lastUnreadCount=value;if(node){node.textContent=value>99?'99+':String(value);node.hidden=value===0;node.setAttribute('aria-label',({ru:'Непрочитанные сообщения',az:'Oxunmamış mesajlar',en:'Unread messages'})[i18n.language]||'Unread messages')+': '+value;}}
   function observeLatestMessages(nextRows){
     const snapshotTime=Date.now();let selectedChanged=false;
     for(const row of nextRows||[]){const key=dialogKey(row),latest=String(row.last_message_id||''),previous=latestMessageIds.get(key),at=Date.parse(row.last_message_at||'');
@@ -1862,6 +1864,29 @@
       if(prior){if(markup)prior.outerHTML=markup;else prior.remove();}else if(markup)footer.insertAdjacentHTML('afterbegin',markup);
     }
     chat.scrollTop=top;
+  }
+  function refreshDeliveryStatuses(page,route){
+    if(!page||route?.provider!=='connect'||route.archive_read_only||route.owner_overview_read_only||route.search_overview_read_only||route.colleague_read_only)return;
+    const messages=(page.messages||[]).filter(message=>message.source==='connect'&&message.direction==='outgoing'
+      &&String(message.source_conversation_id||route.conversation_id)===String(route.conversation_id)
+      &&String(message.external_id||'').startsWith('connect:')
+      &&/^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/i.test(String(message.id||'')));
+    if(!messages.length)return;
+    const requests=messages.map(message=>({id:String(message.id),channel_id:String(message.source_channel_id||route.channel_id),
+      conversation_id:String(message.source_conversation_id||route.conversation_id),lead_id:Number(message.source_lead_id||route.lead_id)}));
+    const key=dialogKey(route)+':'+requests.map(item=>item.id).sort().join(',');
+    if(deliveryStatusCompleted.has(key)||deliveryStatusFlights.has(key)||(deliveryStatusAttempts.get(key)||0)>Date.now()-5000)return;
+    deliveryStatusAttempts.set(key,Date.now());while(deliveryStatusAttempts.size>24)deliveryStatusAttempts.delete(deliveryStatusAttempts.keys().next().value);
+    const version=epoch;
+    const promise=api('dialogs/delivery-statuses','POST',{provider:'connect',channel_id:route.channel_id,
+      conversation_id:route.conversation_id,lead_id:route.lead_id,messages:requests}).then(result=>{
+      if(version!==epoch||!sameDialog(route,currentDialog)||!currentPage||!sameDialog(route,currentPage.dialog))return;
+      const statuses=result.statuses||{},fresh=[];
+      for(const item of currentPage.messages||[]){const state=statuses[String(item.id)];if(state)fresh.push({...item,delivery_state:state});}
+      updateDeliveryEvidence({dialog:route,messages:fresh},route);
+      if(fresh.length){deliveryStatusCompleted.add(key);while(deliveryStatusCompleted.size>24)deliveryStatusCompleted.delete(deliveryStatusCompleted.values().next().value);}
+    }).catch(()=>{}).finally(()=>deliveryStatusFlights.delete(key));
+    deliveryStatusFlights.set(key,promise);
   }
   function historyRefreshError(message=''){
     let warning=$('operatorHistoryRefreshError');
@@ -2335,6 +2360,7 @@
   }
   function timelineHistoryQuery(route,knownPage=null,groupWorkRefresh=false){
     const query=dialogueHistoryQuery(route);
+    if(!route.case_attachment&&!route.source_message_id){query.set('compact_history','1');query.set('defer_delivery_status','1');}
     if(groupWorkRefresh)query.set('group_work_refresh','1');
     if(!route.case_attachment&&!route.source_message_id&&member?.tenant_id&&member?.telegram_id){
       query.set('internal_comments','1');
@@ -2760,7 +2786,25 @@
       && !(route.archive_read_only&&member?.role!=='owner')
       ? (route.company_binding?.company_name||route.dialog_company_name||''):'';
     if(header)header.innerHTML=`<button type="button" class="operator-back-to-list" data-operator-back aria-label="${esc(t('backToList'))}" title="${esc(t('backToList'))}">‹</button><div class="operator-conversation-head-copy"><div class="operator-dialog-head"><div class="operator-dialog-title" role="heading" aria-level="2"><span class="operator-dialog-title-text" data-user-content>${esc(dialogTitle(route))}</span></div>${company?`<span id="operatorDialogCompanyName" title="${esc(company)}" data-user-content>${esc(company)}</span>`:''}<div class="operator-dialog-head-row"><span class="operator-agent-label" data-user-content>${esc(assignmentLabel(route))}</span></div></div></div><span class="sub" role="status">${esc(t('loading'))}</span>`;
-    if(content)content.innerHTML=`<section class="operator-dialog-shell operator-dialog-loading" role="status" aria-live="polite"><span class="operator-dialog-skeleton-line"></span><span class="operator-dialog-skeleton-line"></span><span class="operator-dialog-skeleton-line"></span><span class="operator-dialog-skeleton-line"></span><span class="operator-dialog-skeleton-line"></span><span class="operator-dialog-skeleton-label">${esc(t('loading'))}</span></section>`;
+    const preview=dialogPreview(route),previewLabel=({ru:'Последнее сообщение',az:'Son mesaj',en:'Latest message'})[i18n.language]||'Latest message';
+    if(content)content.innerHTML=`<section class="operator-dialog-shell operator-dialog-loading" role="status" aria-live="polite">${preview?`<div class="operator-dialog-loading-preview"><small>${esc(previewLabel)}</small><p data-user-content>${esc(preview)}</p></div>`:''}<span class="operator-dialog-skeleton-line"></span><span class="operator-dialog-skeleton-line"></span><span class="operator-dialog-skeleton-line"></span><span class="operator-dialog-skeleton-line"></span><span class="operator-dialog-skeleton-line"></span><span class="operator-dialog-skeleton-label">${esc(t('loading'))}</span></section>`;
+  }
+  function applyReadToDialogRows(targets){
+    const key=route=>[route?.provider||'connect',String(route?.channel_id||''),String(route?.conversation_id||''),String(route?.lead_id||'')].join('\u0000');
+    const selected=new Set((targets||[]).map(key));let removed=0,changed=false;
+    rows=rows.map(row=>{
+      if(row.group_sources?.length){
+        const unreadSources=row.group_sources.filter(source=>Number(source.unread_count)>0);
+        if(!unreadSources.length||unreadSources.some(source=>!selected.has(key(source))))return row;
+        removed+=Number(row.unread_count)||0;changed=true;
+        return {...row,unread_count:0,group_sources:row.group_sources.map(source=>({...source,unread_count:0}))};
+      }
+      if(!selected.has(key(row)))return row;
+      removed+=Number(row.unread_count)||0;changed=true;
+      return {...row,unread_count:0};
+    });
+    if(changed){if(lastUnreadCount!==null)badge(Math.max(0,lastUnreadCount-removed));renderRows();}
+    return changed;
   }
   async function markDialogReadIfVisible(page=currentPage){
     const route=page?.dialog,chat=$('chatRows'),messages=page?.messages||[],last=messages[messages.length-1],readId=Object.prototype.hasOwnProperty.call(page||{},'read_through_message_id')?page.read_through_message_id:last?.id;
@@ -2779,7 +2823,7 @@
         await api('dialogs/read','POST',target);
       }
       readMarkers.set(key,signature);
-      if(owner===identity(member)){try{localStorage.setItem(readSyncKey(),String(Date.now())+':'+crypto.randomUUID());}catch{}listRevision++;listFlight=null;lastListAt=0;if($('view-dialogs')?.classList.contains('active'))void refresh();}
+      if(owner===identity(member)){try{localStorage.setItem(readSyncKey(),String(Date.now())+':'+crypto.randomUUID());}catch{}applyReadToDialogRows(targets);}
     }
     catch(error){const status=$('operatorChatError');if(status&&owner===identity(member)&&sameDialog(route,currentDialog))status.textContent=error.message;}
     finally{readInFlight.delete(key);if(readMarkers.get(key)===signature&&owner===identity(member)&&sameDialog(route,currentDialog)&&currentPage!==page)void markDialogReadIfVisible(currentPage);}
@@ -4269,6 +4313,7 @@
   }
   function renderDialog(page,{suppressRead=false,replaceMergedHistory=false}={}){
     const route=page.dialog,host=$('operatorConversationContent');if(!host)return;
+    if(!route.colleague_read_only)refreshDeliveryStatuses(page,route);
     scheduleGroupWorkRefresh();
     if(route.colleague_read_only){
       const query=historyQuery(route);query.set('observed_operator_id',route.observed_operator_id);
