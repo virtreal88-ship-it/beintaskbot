@@ -1325,7 +1325,7 @@
   document.addEventListener('tenant-auth-invalid',()=>{companyAuthPending=true;lastSupportScope='';member=null;accessCapabilities={};clearSupport();curtain(true);});
   document.addEventListener('tenant-profile',event=>{
     profileChanged(event.detail);
-    if(companyAuthPending&&detailData)detailData.companyRecoveredAfterAuth=true;
+    if(companyAuthPending&&detailData&&desktopCase()&&detailData.activeTab==='dialog')detailData.companyRecoveredAfterAuth=true;
     companyAuthPending=false;
     syncCasePanels();
     mountCaseCompany(detailData);
