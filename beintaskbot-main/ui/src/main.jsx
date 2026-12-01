@@ -141,7 +141,7 @@ const permissionLabels = {
 };
 const integrationCatalog = [
   {
-    id: "tiktok", name: "TikTok", mark: "TT", color: "#309a99", privateProvider: true,
+    id: "tiktok", name: "TikTok", mark: "TT", color: "#309a99",
     copy: {
       ru: {category:"Каналы сообщений", description:"Переписка в разделе «Диалоги»."},
       az: {category:"Mesaj kanalları", description:"Dialoqlarda TikTok mesajları."},
@@ -1608,8 +1608,7 @@ function IntegrationMarketplace() {
   };
   const tx = (key) => localeCopy[language]?.[key] || localeCopy.en[key];
   const visibleProviders = new Set((profile?.integrations || []).map((row) => row.provider));
-  visibleProviders.delete("tiktok");
-  if (profile?.capabilities?.tiktok_gateway && profile.member?.role === "owner") visibleProviders.add("tiktok");
+  const canManageTikTok = profile?.member?.role === "owner" && profile?.capabilities?.tiktok_gateway === true;
   const items = integrationCatalog
     .filter((item) => !item.privateProvider || visibleProviders.has(item.id))
     .map((item) => ({
@@ -1859,7 +1858,9 @@ function IntegrationMarketplace() {
                     variant={itemState.connected ? "outline" : "solid"}
                     onClick={() => choose(item)}
                   >
-                    {itemState.connected || ["connect","tiktok"].includes(item.id)
+                    {item.id === "tiktok" && !canManageTikTok
+                      ? ({ru:"Подробнее", az:"Ətraflı", en:"Details"}[language] || "Details")
+                      : itemState.connected || ["connect","tiktok"].includes(item.id)
                       ? tx("manage")
                       : tx("connect")}
                   </Button>
@@ -1942,7 +1943,15 @@ function IntegrationMarketplace() {
                     </Box>
                   )}
                   <Dialog.Body data-kommo-pane={selected.id === "kommo" ? tab : undefined} p={{ base: "5", md: "6" }} overflowY="auto">
-                    {selected.id === "tiktok" ? <TikTokConnection key={profile.member.tenant_id+"-"+profile.member.telegram_id+"-"+providerAuthGeneration} profile={profile}/> : <>
+                    {selected.id === "tiktok" ? (
+                      canManageTikTok
+                        ? <TikTokConnection key={profile.member.tenant_id+"-"+profile.member.telegram_id+"-"+providerAuthGeneration} profile={profile}/>
+                        : <Text role="status">{{
+                            ru: "Подключение TikTok доступно только владельцу компании с доступом к пилоту.",
+                            az: "TikTok bağlantısı yalnız pilot proqramına qoşulmuş şirkətin sahibinə açıqdır.",
+                            en: "Only the owner of a company in the pilot can connect TikTok.",
+                          }[language] || "Only the owner of a company in the pilot can connect TikTok."}</Text>
+                    ) : <>
                     {selected.id === "whatsapp" ? <WhatsAppIntegration key={providerAuthGeneration} profile={profile} onStatus={connected=>setDetails(d=>({...d,whatsapp:{connected}}))}/> : window.tenantSharedIntegrations?.scoped(profile, selected.id) ? (<Box>{!["connect","beinsystems_operator"].includes(selected.id) && <Text>Şirkətin ortaq bağlantısı · {state.label || "not_connected"}</Text>}{selected.id !== "beinsystems_operator" && !Object.values(window.tenantSharedIntegrations.row(profile, selected.id).management_actions).some(Boolean) && <Text>Yalnız bağlantı statusu görünür.</Text>}<Box id="integrationSettingsHost" className="integration-settings-host" /></Box>) : tab === "connection" && (
                       <Stack gap="4">
                         {!owner && (

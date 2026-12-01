@@ -49,7 +49,54 @@ async function submitMessage(){
 </script>"""
 
 
+async def open_tiktok_card(page, origin):
+    await page.goto(origin + "/app?view=integrations")
+    await page.evaluate("""() => {
+        window.tenantI18n={language:'ru'};
+        window.tenantViewDemand={watch:e=>{if(e.view==='integrations')e.activate()},
+            integrationCard:()=>null,rememberIntegrationCard(){},clearIntegrationSecrets(){}};
+    }""")
+    for asset in ("tenant-tiktok-dialogs.js", "tenant-chakra-ui.js"):
+        await page.add_script_tag(path=str(ROOT / "docs" / asset), type="module" if "chakra" in asset else "text/javascript")
+    await page.locator(".chakra-card__root").filter(has_text="Переписка в разделе").get_by_role("button").click()
+
+
 class TransportTests(unittest.IsolatedAsyncioTestCase):
+    async def test_catalog_visible_without_private_pilot_access(self):
+        origin = "http://crm.test"
+        async with async_playwright() as playwright:
+            browser = await playwright.chromium.launch(channel="chrome")
+            try:
+                for role, capability in (("employee", False), ("admin", False), ("owner", False), ("employee", True)):
+                    with self.subTest(role=role, capability=capability):
+                        page = await browser.new_page()
+                        private_requests = []
+                        profile = {"member": {"role": role, "active": True, "tenant_id": str(uuid4()), "telegram_id": 77},
+                                   "capabilities": {"tiktok_gateway": capability},
+                                   "integrations": [{"provider": "local", "management_actions": {"view": True}}]}
+
+                        async def surface(route):
+                            url = route.request.url
+                            if url == origin + "/app?view=integrations":
+                                return await route.fulfill(content_type="text/html", body='<div class="active" id="view-integrations"><div id="chakra-integrations-root"></div></div>')
+                            if url == origin + "/api/platform/me":
+                                return await route.fulfill(json={"success": True, **profile})
+                            if "/integrations/tiktok/" in url:
+                                private_requests.append(url)
+                            await route.abort()
+
+                        await page.route("**/*", surface)
+                        try:
+                            await open_tiktok_card(page, origin)
+                            dialog = page.get_by_role("dialog")
+                            await dialog.get_by_text("Подключение TikTok доступно", exact=False).wait_for()
+                            self.assertEqual(await dialog.locator("[data-tiktok-connection], img[alt*=QR]").count(), 0)
+                            self.assertEqual(private_requests, [])
+                        finally:
+                            await page.close()
+            finally:
+                await browser.close()
+
     async def test_disabled_entrypoint_and_account_mutations(self):
         async with TestClient(TestServer(configured_application({}))) as idle:
             self.assertEqual((await idle.get('/healthz')).status,200)
@@ -150,14 +197,7 @@ class TransportTests(unittest.IsolatedAsyncioTestCase):
                             return await route.abort()
                         await page.route("**/*",crm_surface)
                         try:
-                            await page.goto(origin+"/app?view=integrations")
-                            await page.evaluate("""() => {
-                              window.tenantI18n={language:'ru'};window.tenantViewDemand={watch:e=>{if(e.view==='integrations')e.activate()},
-                              integrationCard:()=>null,rememberIntegrationCard(){},clearIntegrationSecrets(){}};
-                            }""")
-                            await page.add_script_tag(path=str(docs/"tenant-tiktok-dialogs.js"))
-                            await page.add_script_tag(path=str(docs/"tenant-chakra-ui.js"),type="module")
-                            await page.locator(".chakra-card__root").filter(has_text="Переписка в разделе").get_by_role("button").click()
+                            await open_tiktok_card(page, origin)
                             await page.get_by_role("button",name="Подключить аккаунт TikTok").click()
                             await page.get_by_alt_text("QR-код входа в TikTok").wait_for()
                             scan.set()
