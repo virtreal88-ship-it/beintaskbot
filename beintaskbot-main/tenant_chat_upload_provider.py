@@ -6,7 +6,7 @@ from urllib.parse import urlencode
 from tenant_chat_attachment_provider import drive_host
 from tenant_chat_media import PinnedHTTPS, public_addresses
 from tenant_chat_ai_policy import media_address
-from tenant_chat_upload_policy import MAX_BYTES
+from tenant_chat_upload_policy import MAX_BYTES, FILE_MAX_BYTES
 
 
 def call(host, path, body, mime, deadline, *, bearer=None, method='POST'):
@@ -53,7 +53,7 @@ def upload_path(url, host):
 
 def upload(drive, bearer, file, content):
     host = drive_host(drive)
-    if not 0 < len(content) <= MAX_BYTES or len(content) != file['size']:
+    if not 0 < len(content) <= FILE_MAX_BYTES or len(content) != file['size']:
         raise ValueError('Invalid file size')
     deadline = time.monotonic() + 90
     session = call(host, '/v1.0/sessions', json.dumps({'file_name': file['name'],

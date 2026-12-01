@@ -10,7 +10,7 @@ import re
 import uuid
 import requests
 from contextlib import contextmanager
-from tenant_chat_upload_policy import VIDEO_MAX_BYTES
+from tenant_chat_upload_policy import VIDEO_MAX_BYTES, FILE_MAX_BYTES
 from tenant_platform import _connect, TenantPlatformError
 from tenant_linear_policy import TenantLinearError
 
@@ -113,7 +113,7 @@ def submit(route, request_id, *, text='', kind='text', mime='', name='', content
     if sum(value is not None for value in (reaction, edit, delete)) > 1:
         raise TenantPlatformError('native_message_invalid')
     request_id=str(uuid.UUID(str(request_id)))
-    limit=VIDEO_MAX_BYTES if kind=='video' and mime=='video/mp4' else NATIVE_MEDIA_BYTES
+    limit=VIDEO_MAX_BYTES if kind=='video' and mime=='video/mp4' else FILE_MAX_BYTES if kind in ('image','document') else NATIVE_MEDIA_BYTES
     if not isinstance(content,bytes) or len(content)>limit:
         raise TenantPlatformError('native_media_invalid')
     from tenant_call_sources import service

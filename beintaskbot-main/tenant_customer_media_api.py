@@ -4,7 +4,7 @@ import os
 from aiohttp import web
 from worker_crm_capacity import session_io
 from tenant_chat_upload_api import handler as upload_handler
-from tenant_customer_media_service import run,check,capability,video_upload_limit
+from tenant_customer_media_service import run,check,capability,video_upload_limit,file_upload_limit
 from tenant_linear_policy import TenantLinearError
 from tenant_read_session import require_read_session
 
@@ -20,7 +20,9 @@ def handler(member,origin,logger):
         return await run(session,command,content,logger)
     async def upload_limit(session,lead_id,*,consultation_id=None):
         return await asyncio.to_thread(video_upload_limit,session,lead_id,consultation_id)
-    inner=upload_handler(member,origin,None,None,logger,runner=media_run,video_limit=upload_limit)
+    async def media_limit(session,lead_id,*,consultation_id=None):
+        return await asyncio.to_thread(file_upload_limit,session,lead_id,consultation_id)
+    inner=upload_handler(member,origin,None,None,logger,runner=media_run,video_limit=upload_limit,file_limit=media_limit)
     async def handle(request):
         if not enabled():return web.json_response({'success':False,'error':'Fayl göndərilməsi əlçatan deyil.','keep_request':False},status=404,headers={'Cache-Control':'no-store'})
         return await inner(request)

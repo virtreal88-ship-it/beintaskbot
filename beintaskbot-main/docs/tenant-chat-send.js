@@ -332,7 +332,7 @@
     try{if(sessionStorage.getItem(key))status.textContent='Əvvəlki faylın nəticəsi yoxlanmalıdır. Eyni faylı seçin.';}catch(e){choose.disabled=true;}
     choose.onclick=()=>picker.click();picker.onchange=()=>{
       file=picker.files?.[0]||null;send.hidden=!file;
-      if(file&&file.size>5*1024*1024){file=null;picker.value='';send.hidden=true;status.textContent='Maksimum 5 MB.';return;}
+      if(file&&file.size>50*1024*1024){file=null;picker.value='';send.hidden=true;status.textContent='Maksimum 50 MB.';return;}
       status.textContent=file?.name||'';
     };
     send.onclick=async()=>{

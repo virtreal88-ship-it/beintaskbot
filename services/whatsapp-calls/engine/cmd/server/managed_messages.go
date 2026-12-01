@@ -111,15 +111,15 @@ func decodeManagedOutgoing(r *http.Request, scope unified.Scope) (unified.Outgoi
 		decoder := json.NewDecoder(strings.NewReader(string(metadata)))
 		decoder.DisallowUnknownFields()
 		if decoder.Decode(&command) != nil || decoder.Decode(new(any)) != io.EOF || command.Scope != scope ||
-			command.Kind != "video" || command.MIME != "video/mp4" || len(command.Data) != 0 {
+			!((command.Kind == "video" && command.MIME == "video/mp4") || ((command.Kind == "document" || command.Kind == "image") && r.ContentLength <= unified.MaxOutgoingFileBytes)) || len(command.Data) != 0 {
 			return command, unified.ErrConfiguration
 		}
 		command.Data = make([]byte, int(r.ContentLength))
 		if _, err := io.ReadFull(r.Body, command.Data); err != nil {
 			return command, unified.ErrConfiguration
 		}
-		// Beintaskbot also checks the MP4 signature before dispatch.
-		if len(command.Data) <= 12 || string(command.Data[4:8]) != "ftyp" {
+		// The sender validates the file signature before dispatch.
+		if command.Kind == "video" && (len(command.Data) <= 12 || string(command.Data[4:8]) != "ftyp") {
 			return command, unified.ErrMediaRestricted
 		}
 	} else {

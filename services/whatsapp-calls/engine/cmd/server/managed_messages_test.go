@@ -80,3 +80,23 @@ func TestManagedBinaryVideoAtSizeLimit(t *testing.T) {
 		t.Fatalf("non-video limit changed: %v", err)
 	}
 }
+
+func TestManagedBinaryDocumentAtSizeLimit(t *testing.T) {
+	scope := unified.Scope{Tenant: "test-tenant"}
+	metadata, _ := json.Marshal(unified.Outgoing{Scope: scope, Operation: "test-file", Kind: "document", MIME: "application/pdf", Chat: "15551234567@s.whatsapp.net"})
+	command := base64.StdEncoding.EncodeToString(metadata)
+	request := func(length int64) *http.Request {
+		r := httptest.NewRequest("POST", "/internal/messages/video", io.MultiReader(strings.NewReader("%PDF-"), zeroVideoReader{}))
+		r.ContentLength = length
+		r.Header.Set("Content-Type", "application/octet-stream")
+		r.Header.Set("X-Native-Video-Command", command)
+		return r
+	}
+	if _, err := decodeManagedOutgoing(request(unified.MaxOutgoingFileBytes+1), scope); err == nil {
+		t.Fatal("over-limit document accepted")
+	}
+	accepted, err := decodeManagedOutgoing(request(unified.MaxOutgoingFileBytes), scope)
+	if err != nil || len(accepted.Data) != unified.MaxOutgoingFileBytes {
+		t.Fatalf("50 MiB PDF rejected: %v", err)
+	}
+}

@@ -124,6 +124,9 @@ func (r Outgoing) Validate(scope Scope) error {
 		return nil
 	}
 	limit := MaxMediaBytes
+	if r.Kind == "image" || r.Kind == "document" {
+		limit = MaxOutgoingFileBytes
+	}
 	if r.Kind == "video" && r.MIME == "video/mp4" {
 		limit = MaxVideoBytes
 	}
@@ -245,7 +248,7 @@ func (j *Journal) Deliver(ctx context.Context, client MessageClient, request Out
 				mediaType = whatsmeow.MediaVideo
 			}
 			uploadCtx := ctx
-			if request.Kind == "video" && len(request.Data) > MaxMediaBytes {
+			if len(request.Data) > MaxMediaBytes {
 				uploadCtx = WithVideoTransfer(ctx)
 			}
 			upload, err := client.Upload(uploadCtx, request.Data, mediaType)

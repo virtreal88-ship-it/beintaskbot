@@ -115,14 +115,14 @@
     changed();
   }
   async function json(response){try{return await response.json();}catch{return {};}}
-  async function capability(s){try{const response=await fetch('/api/platform/crm/chat/media-capability?'+query(s),{credentials:'same-origin',cache:'no-store'}),body=await json(response);if(!same(s))return false;s.enabled=response.ok&&body.enabled===true;s.videoMax=body.video_max_bytes===100*1024*1024?body.video_max_bytes:5*1024*1024;return s.enabled;}catch{if(same(s))s.enabled=false;return false;}}
+  async function capability(s){try{const response=await fetch('/api/platform/crm/chat/media-capability?'+query(s),{credentials:'same-origin',cache:'no-store'}),body=await json(response);if(!same(s))return false;s.enabled=response.ok&&body.enabled===true;s.fileMax=body.max_bytes===50*1024*1024?body.max_bytes:5*1024*1024;s.videoMax=body.video_max_bytes===100*1024*1024?body.video_max_bytes:5*1024*1024;return s.enabled;}catch{if(same(s))s.enabled=false;return false;}}
   async function load(s){s.entry=await store.get(s.scope.key)||null;if(s.entry?.state==='draft'&&same(s))s.caption.value=s.entry.caption||'';s.receipt=await store.latestReceipt(s.scope.key);if(s.entry?.state==='sending'){await store.markUnknown(s.scope.key,s.entry.request_id);s.entry=await store.get(s.scope.key)||null;s.receipt=await store.latestReceipt(s.scope.key);}draw(s);}
   const canStage=s=>same(s)&&s.enabled&&!s.plus.disabled&&!s.busy&&!s.entry&&!needsCheck(s.receipt)&&!voiceBusy();
   async function stage(s,file){
     if(!file||!canStage(s))return;
-    const max=file.type==='video/mp4'?s.videoMax:5*1024*1024;
+    const max=file.type==='video/mp4'?s.videoMax:s.fileMax;
     if(!Object.values(types).join(',').split(',').includes(file.type)||!file.size||file.size>max||file.name.length>160||/[\x00-\x1f\x7f/\\]/.test(file.name)){
-      s.message=file.type==='video/mp4'?t('videoLimit').replace('{mb}',String(max/(1024*1024))):t('limit');
+      s.message=t(file.type==='video/mp4'?'videoLimit':'limit').replace('5',String(max/(1024*1024))).replace('{mb}',String(max/(1024*1024)));
       draw(s);
       return;
     }
@@ -182,6 +182,7 @@
     try{
       if(!await capability(s)||!same(s)){s.message=t('disabled');return;}
       if(s.preview&&textNeedsCheck()){s.message=t('checkText');return;}
+      if(entry.mime!=='video/mp4'&&entry.blob.size>s.fileMax){s.message=t('limit').replace('5',String(s.fileMax/(1024*1024)));return;}
       if(entry.mime==='video/mp4'&&entry.blob.size>s.videoMax){
         s.message=t('videoLimit').replace('{mb}',String(s.videoMax/(1024*1024)));
         return;

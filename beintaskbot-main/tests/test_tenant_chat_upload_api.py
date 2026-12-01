@@ -5,7 +5,7 @@ import uuid
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 from test_tenant_hot_orders import load
-from tenant_chat_upload_policy import MAX_BYTES
+from tenant_chat_upload_policy import MAX_BYTES, FILE_MAX_BYTES
 
 
 class Part:
@@ -49,9 +49,15 @@ class ApiTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.reader.next.await_count,1);self.run.assert_not_awaited()
 
     async def test_oversized_file_is_rejected_before_service(self):
-        self.file.chunks=[b'x'*(MAX_BYTES+1)]
+        self.file.chunks=[b'x'*(FILE_MAX_BYTES+1)]
         self.assertEqual((await self.handle(self.request))['status'],413)
         self.run.assert_not_awaited()
+
+    async def test_fifty_mebibyte_file_reaches_service(self):
+        self.file.chunks=[b'\x89PNG\r\n\x1a\n', b'x'*(FILE_MAX_BYTES-8)]
+        result=await self.handle(self.request)
+        self.assertEqual(result['data']['state'],'accepted')
+        self.assertEqual(len(self.run.await_args.args[2]),FILE_MAX_BYTES)
 
     async def test_extra_fields_rejected(self):
         raw=json.dumps(self.data).encode()
