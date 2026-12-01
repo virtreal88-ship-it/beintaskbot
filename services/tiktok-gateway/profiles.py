@@ -108,6 +108,10 @@ class ProfileVault:
             # Caller must exit its Chromium context before reaching this point.
             self._save(directory, dest, scope, key)
 
+    def exists(self, tenant, account):
+        archive, _, _ = self._scope(tenant, account)
+        return archive.is_file()
+
     def forget(self, tenant, account):
         dest, _, _ = self._scope(tenant, account)
         with exclusive_worker(dest.with_suffix(".lock")):

@@ -1,8 +1,6 @@
 """Private pilot API over the durable journal. It never accepts transport acknowledgements from CRM."""
 import asyncio
 import hmac
-import os
-from pathlib import Path
 from uuid import UUID
 
 from aiohttp import web
@@ -11,12 +9,19 @@ from journal import Conflict, Journal, TransportUnavailable, identifier
 from scheduler import Scheduler
 
 
-def application(journal, tenant, account, token, *, test_thread=None, transport=None, send_enabled=False):
+def application(journal, tenant, account, token, *, test_thread=None, transport=None, send_enabled=False, runtime=None):
     scope = str(UUID(tenant)), str(UUID(account))
     if len(token) < 32 or not token.isascii():
         raise ValueError("A private gateway token is required")
     if test_thread is not None:
         identifier(test_thread)
+
+    account_lock = asyncio.Lock()
+
+    def allowed(thread):
+        if runtime:
+            return journal.peer(*scope, thread) == runtime.peer
+        return test_thread is not None and thread == test_thread
 
     async def request_handler(request):
         def reply(data, status=200):
@@ -28,16 +33,39 @@ def application(journal, tenant, account, token, *, test_thread=None, transport=
         if (request.headers.get("X-Tenant-Id"), request.headers.get("X-Account-Id")) != scope:
             return reply({"error": "scope_unavailable"}, 404)
         try:
+            if set(request.query) == {"account"} and request.query.getall("account") == ["1"]:
+                if request.method == "GET":
+                    return reply(runtime.status() if runtime else {"state":"disabled"})
+                action = await request.json() if request.content_type == "application/json" else None
+                if action not in ({"action":"connect"}, {"action":"disconnect"}):
+                    raise ValueError()
+                if not runtime:
+                    return reply({"error":"transport_disabled"}, 503)
+                async with account_lock:
+                    if action["action"] == "connect":
+                        return reply(runtime.connect())
+                    if runtime.state != "disconnected":
+                        # Stop new sends before cancelling a claimed command.
+                        runtime.state = "disconnected"
+                        try:
+                            await scheduler.disconnect(*scope)
+                        except LookupError:
+                            pass
+                        await runtime.disconnect()
+                    return reply(runtime.status())
             if request.method == "POST":
                 if request.content_type != "application/json" or request.query:
                     raise ValueError()
                 body = await request.json()
                 if not isinstance(body, dict) or set(body) != {"thread", "request", "text"}:
                     raise ValueError()
-                if not test_thread or body["thread"] != test_thread:
+                target = identifier(body["thread"])
+                if runtime and runtime.state not in ("connected","sync_error"):
+                    return reply({"error":"transport_unavailable"}, 503)
+                if not allowed(target):
                     return reply({"error": "test_recipient_required"}, 403)
                 ready = send_enabled and runner is not None and not runner.done()
-                status = await asyncio.to_thread(journal.queue, *scope, body["request"], test_thread, body["text"],
+                status = await asyncio.to_thread(journal.queue, *scope, body["request"], target, body["text"],
                                                  allow_new=ready)
                 if ready:
                     scheduler.wake.set()
@@ -59,8 +87,9 @@ def application(journal, tenant, account, token, *, test_thread=None, transport=
                 rows = await asyncio.to_thread(journal.history, *scope, query["thread"], after, limit, before=before)
                 return reply({"messages": rows})
             if set(query) <= {"limit", "after"}:
-                rows = await asyncio.to_thread(journal.threads, *scope, query.get("after", ""), limit)
-                if not rows and not query.get("after"):
+                peer = (runtime.peer if runtime.state in ("connected","sync_error") else "") if runtime else None
+                rows = await asyncio.to_thread(journal.threads, *scope, query.get("after", ""), limit, reply_peer=peer)
+                if not rows and not query.get("after") and not (runtime and runtime.state=="connected"):
                     return reply({"error": "list_unavailable"}, 503)
                 return reply({"dialogs": rows, "worker_running": runner is not None and not runner.done()})
             raise ValueError()
@@ -77,7 +106,7 @@ def application(journal, tenant, account, token, *, test_thread=None, transport=
     runner = None
     if transport is not None:
         async def scoped_transport(job):
-            if (job["tenant"], job["account"]) != scope or (job["kind"] == "send" and job["thread"] != test_thread):
+            if (job["tenant"], job["account"]) != scope or (job["kind"] == "send" and not allowed(job["thread"])):
                 raise LookupError("Outside the pilot scope")
             return await transport(job)
 
@@ -92,6 +121,8 @@ def application(journal, tenant, account, token, *, test_thread=None, transport=
                     runner.result()
                 yield
             finally:
+                if runtime:
+                    await runtime.stop()
                 runner.cancel()
                 await asyncio.gather(runner, return_exceptions=True)
 
@@ -99,14 +130,3 @@ def application(journal, tenant, account, token, *, test_thread=None, transport=
     app.router.add_get("/v1/dialogs", request_handler)
     app.router.add_post("/v1/dialogs", request_handler)
     return app
-
-
-if __name__ == "__main__":
-    # Serving an existing journal is independent of authorizing a live browser transport.
-    path = Path(os.environ["TIKTOK_GATEWAY_JOURNAL"])
-    if not path.is_file():
-        raise SystemExit("A provisioned journal is required")
-    app = application(Journal(path), os.environ["TIKTOK_PILOT_TENANT_ID"], os.environ["TIKTOK_PILOT_ACCOUNT_ID"],
-                      os.environ["TIKTOK_GATEWAY_TOKEN"])
-    web.run_app(app, host=os.getenv("TIKTOK_GATEWAY_HOST", "127.0.0.1"), port=int(os.getenv("PORT", "8080")),
-                access_log=None)

@@ -68,6 +68,11 @@ CREATE TABLE IF NOT EXISTS threads (
   tenant TEXT NOT NULL, account TEXT NOT NULL, thread TEXT NOT NULL, title TEXT NOT NULL,
   PRIMARY KEY (tenant,account,thread), FOREIGN KEY (tenant,account) REFERENCES accounts
 );
+CREATE TABLE IF NOT EXISTS thread_peers (
+  tenant TEXT NOT NULL, account TEXT NOT NULL, thread TEXT NOT NULL, peer TEXT NOT NULL,
+  PRIMARY KEY (tenant,account,thread),
+  FOREIGN KEY (tenant,account,thread) REFERENCES threads(tenant,account,thread)
+);
 """
 
 
@@ -108,16 +113,19 @@ class Journal:
                               DO UPDATE SET title=excluded.title WHERE excluded.title!=''""",
                            (tenant, account, identifier(thread), title))
 
-    def threads(self, tenant, account, after="", limit=100):
+    def threads(self, tenant, account, after="", limit=100, *, reply_peer=None):
         if type(limit) is not int or not 1 <= limit <= 100:
             raise ValueError("Invalid pagination")
         if after != "":
             identifier(after)
         with closing(self.connection()) as db:
             self.active(db, tenant, account)
-            return [dict(row) for row in db.execute("""SELECT thread,title FROM threads
-                        WHERE tenant=? AND account=? AND thread>? ORDER BY thread LIMIT ?""",
-                        (tenant, account, after, limit))]
+            rows = db.execute("""SELECT t.thread,t.title,p.peer FROM threads t
+                        LEFT JOIN thread_peers p USING(tenant,account,thread)
+                        WHERE t.tenant=? AND t.account=? AND t.thread>? ORDER BY t.thread LIMIT ?""",
+                              (tenant, account, after, limit))
+            return [{"thread":row["thread"], "title":row["title"],
+                     **({"can_reply":row["peer"] == reply_peer} if reply_peer is not None else {})} for row in rows]
 
     def connection(self):
         db = sqlite3.connect(self.path, isolation_level=None, timeout=3)
@@ -146,6 +154,25 @@ class Journal:
         if not db.execute("SELECT 1 FROM accounts WHERE tenant=? AND account=? AND enabled=1",
                           (tenant, account)).fetchone():
             raise LookupError("Account unavailable")
+
+    def enable(self, tenant, account):
+        with self.transaction() as db:
+            db.execute("UPDATE accounts SET enabled=1,due=0 WHERE tenant=? AND account=?", (tenant,account))
+
+    def peer(self, tenant, account, thread):
+        with closing(self.connection()) as db:
+            row = db.execute("SELECT peer FROM thread_peers WHERE tenant=? AND account=? AND thread=?",
+                             (tenant,account,thread)).fetchone()
+            return row["peer"] if row else None
+
+    def bind_peer(self, tenant, account, thread, peer):
+        with self.transaction() as db:
+            self.active(db, tenant, account)
+            row = db.execute("SELECT peer FROM thread_peers WHERE tenant=? AND account=? AND thread=?",
+                             (tenant,account,thread)).fetchone()
+            if row and row["peer"] != peer:
+                raise Conflict("Previously verified conversation identity changed")
+            db.execute("INSERT OR IGNORE INTO thread_peers VALUES(?,?,?,?)", (tenant,account,thread,peer))
 
     def disconnect(self, tenant, account):
         with self.transaction() as db:
@@ -291,6 +318,13 @@ class Journal:
                            (now+row["interval_s"], row["tenant"], row["account"]))
                 return {"kind":"sync", **dict(row)}
         return None
+
+    def submitted(self, job):
+        """One completed web submission; recipient delivery is unknown."""
+        with self.transaction() as db:
+            db.execute("""UPDATE outbox SET status='submitted' WHERE tenant=? AND account=? AND request=?
+                          AND thread=? AND status='sending'""",
+                       (job["tenant"],job["account"],job["request"],job["thread"]))
 
     def complete_send(self, job, receipt=None):
         with self.transaction() as db:

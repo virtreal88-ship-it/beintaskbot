@@ -93,7 +93,7 @@ def prepend_window(older, newer):
 
 
 async def sync_open_thread(frame, journal, tenant, account, account_handle, thread, peer_handle,
-                           *, backfill=False, max_windows=80):
+                           *, backfill=False, max_windows=80, remember_peer=False):
     """Read toward the saved anchor, optionally through the oldest rendered text."""
     identifier(thread)
     previous = journal.checkpoint(tenant, account, thread)
@@ -118,11 +118,14 @@ async def sync_open_thread(frame, journal, tenant, account, account_handle, thre
             rows = extended
         else:
             raise Conflict("History window budget exhausted before reaching the boundary")
-    peer = handle("/@" + peer_handle)
     incoming = {row["sender"] for row in rows if not row["outgoing"]}
-    if peer == account_handle.lower() or incoming - {peer} or (previous is None and peer not in incoming):
+    peer = handle("/@" + peer_handle) if peer_handle else next(iter(incoming), None)
+    if (len(incoming) > 1 or peer == account_handle.lower() or (peer and incoming - {peer})
+            or (previous is None and peer_handle and peer not in incoming)):
         raise Conflict("The visible history does not confirm this peer")
     await asyncio.to_thread(journal.page, tenant, account, thread, rows, previous=previous)
+    if remember_peer and peer:
+        await asyncio.to_thread(journal.bind_peer, tenant, account, thread, peer)
     return rows[-1]["id"]
 
 

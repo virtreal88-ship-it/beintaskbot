@@ -4,7 +4,9 @@ on:
     paths:
       - 'services/tiktok-gateway/**'
       - 'beintaskbot-main/tenant_tiktok_api.py'
-      - 'beintaskbot-main/tests/test_tiktok_pilot.py'
+      - 'beintaskbot-main/tests/test_tiktok*.py'
+      - 'beintaskbot-main/docs/tenant-tiktok-dialogs.js'
+      - 'beintaskbot-main/ui/src/tiktok-connection.jsx'
       - '.github/workflows/tiktok-browser-gateway.yml'
 permissions:
   contents: read
@@ -30,4 +32,24 @@ jobs:
           python-version: '3.12'
       - run: python -m pip install -r beintaskbot-main/requirements.txt playwright==1.64.0
       - working-directory: beintaskbot-main
-        run: python -B -m unittest discover -s tests -p test_tiktok_pilot.py -v
+        run: python -B -m unittest discover -s tests -p 'test_tiktok*.py' -v
+
+  railway-disabled-image:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build the exact Railway image
+        run: docker build -f services/tiktok-gateway/Dockerfile -t tiktok-gateway .
+      - name: Check the service with no network or TikTok configuration
+        run: |
+          docker run -d --network none --name tiktok-disabled tiktok-gateway
+          for attempt in {1..20}; do
+            if docker exec tiktok-disabled python -c "import urllib.request; assert urllib.request.urlopen('http://127.0.0.1:8080/healthz', timeout=2).status == 200"; then
+              test -z "$(docker top tiktok-disabled -eo comm | grep -E 'chrome|chromium' || true)"
+              exit 0
+            fi
+            sleep 1
+          done
+          docker logs tiktok-disabled
+          exit 1
