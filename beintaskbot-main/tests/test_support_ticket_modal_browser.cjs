@@ -330,7 +330,7 @@ function installCardFixture(){
    if(width>900){
      const tracks=await page.locator('.support-card-columns').evaluate(node=>getComputedStyle(node).gridTemplateColumns.split(' ').map(parseFloat));
      const total=tracks.reduce((x,y)=>x+y,0);
-     assert.deepEqual(tracks.map(x=>Math.round(x/total*100)),[30,50,20]);
+     assert.deepEqual(tracks.map(x=>Math.round(x/total*100)),[25,55,20]);
      const divider=page.getByRole('separator');
      const bounds=await divider.boundingBox();
      await page.mouse.move(bounds.x+bounds.width/2,bounds.y+40);await page.mouse.down();

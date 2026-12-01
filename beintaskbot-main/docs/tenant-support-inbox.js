@@ -108,7 +108,7 @@
       #supportDetail .support-case-tabs button{min-height:42px;padding:4px 12px;border:0;border-radius:0;font:inherit}
       #supportDetail .support-case-tabs [aria-selected=true]{background:transparent;color:var(--brand);box-shadow:inset 0 -2px var(--brand);font-weight:600}
       #supportCaseBody>#supportDetailNotice{flex:none;margin:0 18px}
-      #supportDetail .support-card-columns{flex:1;min-height:0;display:grid;grid-template-columns:minmax(0,30%) minmax(0,calc(70% - var(--support-company-width,20%))) minmax(0,var(--support-company-width,20%));gap:0;padding:12px;background:var(--app-surface,var(--paper))}
+      #supportDetail .support-card-columns{flex:1;min-height:0;display:grid;grid-template-columns:minmax(0,25%) minmax(0,calc(75% - var(--support-company-width,20%))) minmax(0,var(--support-company-width,20%));gap:0;padding:12px;background:var(--app-surface,var(--paper))}
       #supportDetail :is(.support-case-data,.support-case-main,.support-case-company){min-width:0;min-height:0;margin:0;border:1px solid var(--line);border-radius:12px;background:var(--card)}
       #supportDetail .support-case-data{margin-inline-end:8px}
       #supportDetail .support-company-divider{cursor:col-resize;touch-action:none;position:relative;grid-column:3;grid-row:1;width:8px;transform:translateX(-50%);z-index:1;outline-offset:-1px}
