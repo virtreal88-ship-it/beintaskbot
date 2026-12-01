@@ -238,7 +238,7 @@ from legacy_employee_access import (
     get_rufat_compat_chat_ids, is_admin,
 )
 from legacy_employee_notifications import (
-    effective_employee_notifications, notification_channel_enabled,
+    effective_employee_notifications, legacy_notice_push_allowed, notification_channel_enabled,
     notification_event_catalog, normalize_employee_notifications,
 )
 from legacy_roster_cleanup import remove_retired_employee_access as _remove_retired_employee_access
@@ -18112,33 +18112,6 @@ async def handle_push_subscribe(request):
         logger.info(f"Push subscription saved for user {user_id}")
     return web.json_response({'success': True})
 
-def _notify_cloud_chat_incoming(lead_id: int, name: str, preview: str, phone: str = "", phone_number_id: str = "") -> None:
-    """Push an incoming customer message to its owner, never as Telegram spam."""
-    title = str(name or "").strip()
-    notice_phone = _wa_display_number(phone)
-    line = _wa_line_for_phone_id(phone_number_id)
-    owner_chat_id = _owner_chat_for_lead(int(lead_id or 0))
-    if not can_receive_staff_notification(owner_chat_id):
-        owner_chat_id = int(ADMIN_CHAT_ID) if line == "nizami" else int(RUFAT_CHAT_ID) if line == "rufat" else int(ADMIN_CHAT_ID)
-    target_uids = {str(owner_chat_id)}
-
-    title = (title or notice_phone or "WhatsApp")[:80]
-    body = " ".join(str(preview or "Yeni mesaj").split())[:140] or "Yeni mesaj"
-    if notice_phone and notice_phone != title:
-        body = f"{notice_phone}\n{body}"
-    url = f"#chat-{int(lead_id)}"
-    for uid in target_uids:
-        send_push_notification(
-            uid, title, body, url,
-            lead_id=int(lead_id),
-            phone=notice_phone,
-            contact_name=str(name or "").strip(),
-            preview=str(preview or "")[:140],
-            wa_line=line,
-            event="customer_message",
-        )
-
-
 _SALARY_FUNNEL_IDS = {
     int(RUFAT_CHAT_ID), int(HUSEYN_CHAT_ID), int(RASIM_CHAT_ID), int(ADMIN_CHAT_ID),
 }
@@ -18230,9 +18203,6 @@ def remember_staff_notice(chat_id, kind: str, title: str, body: str, lead_id: in
 
 
 def emit_staff_notice(chat_id, kind: str, title: str, body: str, lead_id: int = 0) -> None:
-    # Salary employees, including Rüfət, need the same incoming/new-deal
-    # push path as everyone else. The previous guard silently dropped every
-    # notice except a new task for that group.
     before = 0
     try:
         bucket_id = _notice_bucket_id(int(chat_id))
@@ -18247,7 +18217,11 @@ def emit_staff_notice(chat_id, kind: str, title: str, body: str, lead_id: int = 
         return
     url = f"#deal-{int(lead_id)}" if lead_id else "#chats"
     event = "customer_message" if kind == "knock" else "deal_stage"
-    send_push_notification(str(chat_id), title, body, url=url, event=event)
+    # Incoming customer pushes are sent by the durable CRM outbox. Keep the
+    # legacy in-app notice and Telegram preference, but avoid a second browser
+    # push from this older event path.
+    if legacy_notice_push_allowed(kind):
+        send_push_notification(str(chat_id), title, body, url=url, event=event)
     if _bot_app and notification_channel_enabled(chat_id, event, "telegram"):
         message = f"🔔 {title}\n\n{body}"
         if lead_id:

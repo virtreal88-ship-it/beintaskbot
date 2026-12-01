@@ -61,6 +61,12 @@ class LegacyEmployeeNotificationTests(unittest.TestCase):
         self.assertTrue(enabled(8, "customer_message", "push"))
         self.assertFalse(enabled(8, "customer_message", "telegram"))
 
+    def test_incoming_customer_push_uses_durable_crm_outbox_only(self):
+        allowed = self.policy["legacy_notice_push_allowed"]
+        self.assertFalse(allowed("knock"))
+        self.assertTrue(allowed("new_deal"))
+        self.assertTrue(allowed("task_assigned"))
+
 
 if __name__ == "__main__":
     unittest.main()
