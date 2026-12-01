@@ -224,5 +224,5 @@ def configured_application(env):
 
 
 if __name__ == "__main__":
-    web.run_app(configured_application(os.environ), host=os.getenv("TIKTOK_GATEWAY_HOST","::"),
+    web.run_app(configured_application(os.environ), host=os.getenv("TIKTOK_GATEWAY_HOST") or ["0.0.0.0","::"],
                 port=int(os.getenv("PORT","8080")), access_log=None)
