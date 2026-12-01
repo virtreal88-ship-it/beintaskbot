@@ -279,7 +279,7 @@ def handler(member_from_request,origin,logger,resource, *, group_work_updates=No
                     case_only=query.get('support_case_only')=='1'
                     options={'combine_history':True} if query.get('paired_history')=='1' else {}
                     if not case_only and query.get('compact_history')=='1':
-                        options['message_limit']=15
+                        options['message_limit']=10
                     # The compact right-panel read never enriches messages or
                     # selects staff timeline metadata, even with both flags.
                     if case_only:
