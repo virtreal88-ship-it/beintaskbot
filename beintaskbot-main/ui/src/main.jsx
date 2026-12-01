@@ -14,7 +14,6 @@ import {DealStageBadge, DealStageSelect} from "./deal-stage-badge.jsx";
 import {BoardColumnTools, useBoardColumnTools} from "./board-column-tools.jsx";
 import { AIDashboard } from "./ai-dashboard.jsx";
 import { WhatsAppIntegration } from "./whatsapp-integration.jsx";
-import { TikTokManual } from "./tiktok-manual.jsx";
 import {
   Badge,
   Box,
@@ -140,14 +139,6 @@ const permissionLabels = {
   ),
 };
 const integrationCatalog = [
-  {
-    id: "tiktok", name: "TikTok", mark: "TT", color: "#309a99", privateProvider: true,
-    copy: {
-      ru: {category:"Каналы сообщений", description:"История и ответы с ручной отправкой."},
-      az: {category:"Mesaj kanalları", description:"Yazışma tarixçəsi və əl ilə göndərilən cavablar."},
-      en: {category:"Messaging channels", description:"Message history and replies sent manually."},
-    },
-  },
   {
     id: "kommo",
     name: "Kommo",
@@ -457,7 +448,7 @@ function IntegrationLogo({ provider, size = "md" }) {
         letterSpacing="-.5px"
         color="inherit"
       >
-        {provider === "tiktok" ? "TT" : "BEIN"}
+        BEIN
       </Text>
     );
   return (
@@ -952,7 +943,6 @@ function LegacyIntegrationMarketplace() {
   ];
   const rows = integrationCatalog.filter(
     (item) =>
-      item.id !== "tiktok" &&
       (category === "Hamısı" || item.category === category) &&
       [item.name, item.category, item.description]
         .join(" ")
@@ -1608,8 +1598,6 @@ function IntegrationMarketplace() {
   };
   const tx = (key) => localeCopy[language]?.[key] || localeCopy.en[key];
   const visibleProviders = new Set((profile?.integrations || []).map((row) => row.provider));
-  visibleProviders.delete("tiktok");
-  if (profile?.capabilities?.tiktok_manual && profile.member?.role === "owner") visibleProviders.add("tiktok");
   const items = integrationCatalog
     .filter((item) => !item.privateProvider || visibleProviders.has(item.id))
     .map((item) => ({
@@ -1622,7 +1610,7 @@ function IntegrationMarketplace() {
   const managementTab = tab === "sync" ? "settings" : tab;
   useEffect(() => {
     if (
-      !selected || ["whatsapp", "tiktok"].includes(selected.id) ||
+      !selected || selected.id === "whatsapp" ||
       (managementTab !== "settings" && !window.tenantSharedIntegrations?.scoped(profile, selected.id)) ||
       (selected.id === "connect" && !owner && !window.tenantSharedIntegrations?.scoped(profile, selected.id))
     )
@@ -1845,7 +1833,7 @@ function IntegrationMarketplace() {
                       bg={itemState.connected ? "green.500" : "orange.400"}
                     />
                     <Text color="app.muted" fontSize="xs" fontWeight="650">
-                      {item.id === "tiktok" ? ({ru:"Ручной режим",az:"Əl rejimi",en:"Manual mode"}[language] || "Manual mode") : itemState.connected
+                      {itemState.connected
                         ? tx("connected")
                         : item.id === "connect" && !owner
                           ? tx("noData")
@@ -1859,7 +1847,7 @@ function IntegrationMarketplace() {
                     variant={itemState.connected ? "outline" : "solid"}
                     onClick={() => choose(item)}
                   >
-                    {itemState.connected || ["connect","tiktok"].includes(item.id)
+                    {itemState.connected || item.id === "connect"
                       ? tx("manage")
                       : tx("connect")}
                   </Button>
@@ -1903,7 +1891,7 @@ function IntegrationMarketplace() {
                           {selected.description}
                         </Dialog.Description>}
                       </Box>
-                      {selected.id === "tiktok" ? null : selected.id === "beinsystems_operator" ? <Box id="operatorConnectionStatusHost" minW="0" maxW="full" /> : <StatusBadge tone={state.connected ? "green" : "orange"}>
+                      {selected.id === "beinsystems_operator" ? <Box id="operatorConnectionStatusHost" minW="0" maxW="full" /> : <StatusBadge tone={state.connected ? "green" : "orange"}>
                         {state.connected
                           ? tx("connected")
                           : selected.id === "connect" && !owner
@@ -1912,7 +1900,7 @@ function IntegrationMarketplace() {
                       </StatusBadge>}
                     </Flex>
                   </Dialog.Header>
-                  {!["connect","whatsapp","tiktok"].includes(selected.id) && (
+                  {!["connect","whatsapp"].includes(selected.id) && (
                     <Box px={{ base: "5", md: "6" }} pt="4">
                       <Flex
                         className="app-integration-tabs"
@@ -1942,7 +1930,6 @@ function IntegrationMarketplace() {
                     </Box>
                   )}
                   <Dialog.Body data-kommo-pane={selected.id === "kommo" ? tab : undefined} p={{ base: "5", md: "6" }} overflowY="auto">
-                    {selected.id === "tiktok" ? <TikTokManual key={profile.member.tenant_id+"-"+profile.member.telegram_id+"-"+providerAuthGeneration} profile={profile}/> : <>
                     {selected.id === "whatsapp" ? <WhatsAppIntegration key={providerAuthGeneration} profile={profile} onStatus={connected=>setDetails(d=>({...d,whatsapp:{connected}}))}/> : window.tenantSharedIntegrations?.scoped(profile, selected.id) ? (<Box>{!["connect","beinsystems_operator"].includes(selected.id) && <Text>Şirkətin ortaq bağlantısı · {state.label || "not_connected"}</Text>}{selected.id !== "beinsystems_operator" && !Object.values(window.tenantSharedIntegrations.row(profile, selected.id).management_actions).some(Boolean) && <Text>Yalnız bağlantı statusu görünür.</Text>}<Box id="integrationSettingsHost" className="integration-settings-host" /></Box>) : tab === "connection" && (
                       <Stack gap="4">
                         {!owner && (
@@ -2240,7 +2227,6 @@ function IntegrationMarketplace() {
                         )}
                       </>
                     )}
-                    </>}
                   </Dialog.Body>
                   <Dialog.Footer borderTopWidth="1px">
                     <Button variant="outline" onClick={close}>
