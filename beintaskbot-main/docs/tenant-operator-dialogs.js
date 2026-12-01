@@ -2841,7 +2841,7 @@
     composer.dataset.draftStorageKey=key;
     try{composer.value=route.compose_draft??sessionStorage.getItem(key)??'';}catch{}
     const autosize=()=>{composer.style.height='auto';composer.style.height=Math.min(180,Math.max(54,composer.scrollHeight||54))+'px';composer.style.overflowY=composer.scrollHeight>composer.clientHeight?'auto':'hidden';};
-    composer.addEventListener('input',()=>{try{sessionStorage.setItem(composer.dataset.draftStorageKey||key,composer.value);}catch{}autosize();},{signal:controller.signal});composer.style.height='54px';
+    composer.addEventListener('input',()=>{try{sessionStorage.setItem(composer.dataset.draftStorageKey||key,composer.value);}catch{}autosize();},{signal:controller.signal});composer.style.height='54px';restoreCaseDraft(route,composer);
   }
   function renderDialogCachedPreview(route,page){
     const content=$('operatorConversationContent'),header=$('operatorConversationHeader');
@@ -2869,7 +2869,7 @@
       existing.querySelector('#operatorActiveLifecycleActions')?.replaceChildren();
       const copilot=existing.querySelector('#operatorCopilot');if(copilot)copilot.hidden=true;
       const backdrop=existing.querySelector('#operatorCopilotBackdrop');if(backdrop)backdrop.hidden=true;
-      if(composer?._dialogAutosize)afterLayout(()=>setTimeout(()=>{if(composer.isConnected)composer._dialogAutosize();},0));else bindDialogCachedComposer(route);
+      if(composer?._dialogAutosize){restoreCaseDraft(route,composer);afterLayout(()=>setTimeout(()=>{if(composer.isConnected)composer._dialogAutosize();},0));}else bindDialogCachedComposer(route);
     }else{
       content.innerHTML=`<section data-operator-dialog data-dialog-key="${esc(key)}" data-cache-provisional="true" class="operator-dialog-shell operator-dialog-cache-preview" aria-busy="true"><p id="operatorChatError" class="operator-error" role="status" aria-live="polite"></p><div class="operator-dialog-body" id="operatorDialogBody"><section class="operator-chat-main"><div class="operator-chat-scrollarea"><div class="operator-history-tools"><button type="button" class="outline" id="operatorEarlier" hidden>${t('earlier')}</button></div><div id="chatRows" class="operator-chat-history">${cachedHistory}</div><button type="button" class="outline" id="operatorNewMessages" hidden></button></div><p id="operatorAIReplyStatus" class="operator-error" role="status" aria-live="polite"></p><p id="operatorSendReason" class="sub"></p><div id="operatorAcceptAction" class="operator-accept-action"></div><div class="operator-composer"><div id="operatorComposerSource" hidden></div><div id="operatorReplyQuote" hidden></div><textarea id="chatText" data-operator-composer rows="1" aria-label="${esc(t('message'))}" placeholder="${esc(t('message'))}"></textarea><div class="operator-composer-actions"><div id="operatorActiveLifecycleActions" class="operator-active-lifecycle-actions"></div><button type="button" class="primary" id="sendChat" aria-label="${esc(t('send'))}" title="${esc(t('send'))}" disabled>↑</button></div></div></section></div></section>`;
       bindDialogCachedComposer(route);
@@ -4283,7 +4283,9 @@
     const state={draft:composer?.value,focus,selection,scrollAnchor:visibleMessage?{messageId:visibleMessage.dataset.messageId,offset:visibleMessage.getBoundingClientRect().top-chatRect.top,atBottom:atBottom(chat)}:null,quote:quoteTarget,copilotOpen:copilot&&!copilot.hidden,copilotPrompt:prompt?.value||'',copilotResult:result?.textContent||'',copilotResultHidden:result?.hidden??true,copilotInsertAvailable:insert&&!insert.hidden,copilotInsertContext:insert?.dataset.contextSignature||'',copilotMode:modeButton?.dataset.copilotMode||'chat',helperType:host.querySelector('#dialogHelperType')?.value||copilot?.dataset.helperType||'Helper',copilotScroll:host.querySelector('#dialogHelperContent')?.scrollTop||0,copilotStatus:host.querySelector('#operatorCopilotStatus')?.textContent||'',templateOpen:host.querySelector('#operatorCopilotTemplates')?.open||false,templateFormHidden:host.querySelector('#operatorCopilotTemplateForm')?.hidden??true,templateName:host.querySelector('#operatorCopilotTemplateName')?.value||'',templateQuestion:host.querySelector('#operatorCopilotTemplateQuestion')?.value||'',templateId:host.querySelector('#operatorCopilotTemplateForm')?.dataset.editingId||''};
     // Saved composer text lives in session storage. A cached assistant panel
     // must not restore text that was cleared after an accepted send.
-    if(!historyMergeId(displayedPage))helperDrafts.set(contextKey('helper',route),{...state,draft:undefined,focus:'',copilotOpen:false});
+    // A provisional cached shell has no assistant editor. Its empty values
+    // are placeholders, not an intentional edit of the saved assistant draft.
+    if(!historyMergeId(displayedPage)&&!(shell.dataset.cacheProvisional==='true'&&!prompt))helperDrafts.set(contextKey('helper',route),{...state,draft:undefined,focus:'',copilotOpen:false});
     return state;
   }
   function restoreCaseDraft(route,composer){
@@ -4464,7 +4466,8 @@
     if(existingVoice?.disposeVoice)void existingVoice.disposeVoice().catch(()=>{});
     if(copilotDeferredPage&&dialogKey(copilotDeferredPage.dialog)!==dialogKey(route))copilotDeferredPage=null;
     document.dispatchEvent(new CustomEvent('tenant-chat-render'));
-    const captured=captureDialogInteractionState(route,host)||helperDrafts.get(contextKey('helper',route));
+    const helperKey=contextKey('helper',route),savedHelper=cacheProvisional?helperDrafts.get(helperKey):null,liveInteraction=captureDialogInteractionState(route,host);
+    const captured=cacheProvisional&&savedHelper?{...liveInteraction,...savedHelper,draft:liveInteraction?.draft??savedHelper.draft,focus:liveInteraction?.focus||savedHelper.focus,selection:liveInteraction?.focus?liveInteraction.selection:savedHelper.selection}:liveInteraction||savedHelper;
     const interactionState=replaceMergedHistory&&captured?{draft:captured.draft,focus:captured.focus==='composer'?'composer':'',selection:captured.selection}:captured;
     if(replaceMergedHistory)helperDrafts.delete(contextKey('helper',route));
     cachedComposer?._dialogCacheDraftController?.abort();
