@@ -2821,14 +2821,17 @@
     const messages=(Array.isArray(page?.messages)?page.messages:[]).slice(-DIALOG_PREVIEW_MESSAGES_LIMIT);
     if(!messages.length)return esc(t('emptyHistory'));
     return messages.map(message=>{
+      if(isAttachmentMessage(message)){
+        // Keep attachment markup compatible with its independent visible-media loader.
+        return messageMarkup([message],route,{readOnly:true,quoteItems:messages});
+      }
       const id=quoteRowId(message),direction=['incoming','outgoing'].includes(message.direction)?message.direction:'incoming';
       const deleted=message.message_deleted===true;
-      const attachment=isAttachmentMessage(message),shared=message.source==='connect'&&['contact','location'].includes(message.message_type);
+      const shared=message.source==='connect'&&['contact','location'].includes(message.message_type);
       const body=deleted?(globalThis.window?.tenantWhatsAppMessageActions?.t('messageDeleted')||t('attachment')):
-        attachment?(message.body||attachmentLabel(message)):
         shared?sharedMessageCopy()[message.message_type]:String(message.body||t('attachment'));
       const content=deleted?`<div class="operator-message-deleted" data-message-deleted>${esc(body)}</div>`:
-        attachment?`<div class="operator-media-card"><span data-media-title>${esc(body)}</span></div>`:
+        shared?`<div data-user-content>${esc(body)}</div>`:
         `<div data-user-content>${esc(body)}</div>`;
       const stamp=message.happened_at||message.created_at,clock=messageClock(stamp),author=compactMessageAuthor(message);
       return `<article class="operator-message" data-direction="${direction}" data-message-id="${esc(id)}">${content}<footer class="operator-message-meta"><span class="operator-message-origin" data-user-content>${esc(author)}</span>${clock?`<time>${esc(clock)}</time>`:''}</footer></article>`;
@@ -2851,6 +2854,7 @@
       existing.setAttribute('aria-busy','true');historyRefreshError('');
       return;
     }
+    announceDialogOpen(route);
     if(header){header.className='operator-conversation-header';header.innerHTML=`<button type="button" class="operator-back-to-list" data-operator-back aria-label="${esc(t('backToList'))}" title="${esc(t('backToList'))}">‹</button><div class="operator-conversation-head-copy">${dialogueHeaderIdentity(route,{interactive:false,showAvatar:false})}</div>`;}
     const cachedHistory=cachedDialogMessageMarkup(route,page);
     if(existing?.querySelector('#chatRows')){
@@ -2874,7 +2878,7 @@
       content.innerHTML=`<section data-operator-dialog data-dialog-key="${esc(key)}" data-cache-provisional="true" class="operator-dialog-shell operator-dialog-cache-preview" aria-busy="true"><p id="operatorChatError" class="operator-error" role="status" aria-live="polite"></p><div class="operator-dialog-body" id="operatorDialogBody"><section class="operator-chat-main"><div class="operator-chat-scrollarea"><div class="operator-history-tools"><button type="button" class="outline" id="operatorEarlier" hidden>${t('earlier')}</button></div><div id="chatRows" class="operator-chat-history">${cachedHistory}</div><button type="button" class="outline" id="operatorNewMessages" hidden></button></div><p id="operatorAIReplyStatus" class="operator-error" role="status" aria-live="polite"></p><p id="operatorSendReason" class="sub"></p><div id="operatorAcceptAction" class="operator-accept-action"></div><div class="operator-composer"><div id="operatorComposerSource" hidden></div><div id="operatorReplyQuote" hidden></div><textarea id="chatText" data-operator-composer rows="1" aria-label="${esc(t('message'))}" placeholder="${esc(t('message'))}"></textarea><div class="operator-composer-actions"><div id="operatorActiveLifecycleActions" class="operator-active-lifecycle-actions"></div><button type="button" class="primary" id="sendChat" aria-label="${esc(t('send'))}" title="${esc(t('send'))}" disabled>↑</button></div></div></section></div></section>`;
       bindDialogCachedComposer(route);
     }
-    const chat=$('chatRows');if(chat){chat.dataset.dialogScrollRestoring='true';chat.dataset.scrollStorageKey=contextKey('scroll',route);if(chat.dataset.dialogScrollBound!=='true'){chat.dataset.dialogScrollBound='true';chat.addEventListener('scroll',()=>{if(chat.dataset.dialogScrollRestoring==='true')return;try{sessionStorage.setItem(chat.dataset.scrollStorageKey||contextKey('scroll',route),String(chat.scrollTop));}catch{}});}let saved=null;try{const value=sessionStorage.getItem(chat.dataset.scrollStorageKey);if(value!==null&&Number.isFinite(Number(value)))saved=Number(value);}catch{}if(saved!==null)chat.scrollTop=saved;afterLayout(()=>{if(!chat.isConnected||!sameDialog(route,currentDialog)||content.querySelector('[data-operator-dialog]')?.dataset.dialogKey!==key)return;if(saved===null)chat.scrollTop=Number.MAX_SAFE_INTEGER;chat.dataset.dialogScrollRestoring='false';});}
+    const chat=$('chatRows');if(chat){chat.dataset.dialogScrollRestoring='true';chat.dataset.scrollStorageKey=contextKey('scroll',route);if(chat.dataset.dialogScrollBound!=='true'){chat.dataset.dialogScrollBound='true';chat.addEventListener('scroll',()=>{if(chat.dataset.dialogScrollRestoring==='true')return;try{sessionStorage.setItem(chat.dataset.scrollStorageKey||contextKey('scroll',route),String(chat.scrollTop));}catch{}});}let saved=null;try{const value=sessionStorage.getItem(chat.dataset.scrollStorageKey);if(value!==null&&Number.isFinite(Number(value)))saved=Number(value);}catch{}if(saved!==null)chat.scrollTop=saved;afterLayout(()=>afterLayout(()=>{if(!chat.isConnected||!sameDialog(route,currentDialog)||content.querySelector('[data-operator-dialog]')?.dataset.dialogKey!==key)return;if(saved===null)chat.scrollTop=chat.scrollHeight;chat.dataset.dialogScrollRestoring='false';document.dispatchEvent(new CustomEvent('tenant-chat-attachments-preview-ready'));}));}
   }
   function showCachedDialogRefreshError(route,error){
     const content=$('operatorConversationContent'),shell=content?.querySelector('[data-cache-provisional="true"]');

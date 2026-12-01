@@ -11,7 +11,11 @@ const dialogs=[
 ].map(row=>({...row,provider:'connect',customer_kind:'contact',state:'human',can_send:true,controls_allowed:true,available_actions:[],last_message_id:`${row.suffix}-10`,last_message_direction:'outgoing'}));
 const historyByChannel=new Map(dialogs.map(row=>[row.channel_id,0]));
 function gate(){let arrived,release;const waiting=new Promise(resolve=>arrived=resolve),held=new Promise(resolve=>release=resolve);return{waiting,release,hold:async()=>{arrived();await held;}};}
-function history(row){return{success:true,result:{dialog:{...row},messages:Array.from({length:10},(_,index)=>({id:`${row.suffix}-${index+1}`,direction:index%2?'incoming':'outgoing',body:`Synthetic ${row.suffix} message ${index+1}`,message_type:'text'})),next_before:null}};}
+function history(row){
+  const messages=Array.from({length:10},(_,index)=>({id:`${row.suffix}-${index+1}`,direction:index%2?'incoming':'outgoing',body:`Synthetic ${row.suffix} message ${index+1}`,message_type:'text'}));
+  if(row.channel_id===dialogs[0].channel_id)messages[9]={id:'01-media-row',external_id:'synthetic-media-01',direction:'incoming',body:'Synthetic 01 message 10',message_type:'image',source:'connect',source_lead_id:row.lead_id,source_channel_id:row.channel_id,source_conversation_id:row.conversation_id,media_version:'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',media_filename:'cached-01.png',media_size_bytes:68};
+  return{success:true,result:{dialog:{...row},messages,next_before:null}};
+}
 function keyFor(url){const channel=new URL(url).searchParams.get('channel_id');return dialogs.find(row=>row.channel_id===channel);}
 function percentile(values,p){const sorted=[...values].sort((a,b)=>a-b);return sorted[Math.min(sorted.length-1,Math.ceil(p*sorted.length)-1)]||0;}
 (async()=>{
@@ -19,7 +23,7 @@ function percentile(values,p){const sorted=[...values].sort((a,b)=>a-b);return s
   let historyGate=null;
   try{
     const context=await browser.newContext({viewport:{width:1280,height:840}}),page=await context.newPage();
-    const errors=[];page.on('pageerror',error=>errors.push(error.message));page.on('console',message=>{if(message.type()==='debug')console.log('APP_DEBUG',message.text());});
+    const errors=[];page.on('pageerror',error=>errors.push(error.message));
     let deniedChannel='',transientFailures=0,sendCalls=0;
     await page.route('**/*',async route=>{
       const url=new URL(route.request().url()),name=url.pathname;
@@ -27,6 +31,11 @@ function percentile(values,p){const sorted=[...values].sort((a,b)=>a-b);return s
       if(name==='/app')return route.fulfill({contentType:'text/html',body:fs.readFileSync(path.join(docs,'tenant-app.html'),'utf8')});
       if(name.startsWith('/assets/')){const file=path.join(docs,path.basename(name));return fs.existsSync(file)?route.fulfill({path:file}):route.fulfill({status:404,body:''});}
       if(name==='/api/platform/me')return fulfill(profile);
+      if(name.endsWith('/chat/attachment')){
+        if(url.searchParams.has('cache_only'))return route.fulfill({status:204,body:''});
+        const png=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jboAAAAAASUVORK5CYII=','base64');
+        return route.fulfill({status:200,headers:{'content-type':'image/png','content-length':String(png.length),'content-disposition':'inline; filename="synthetic.png"'},body:png});
+      }
       if(name.endsWith('/dialogs/company-panel/preferences'))return fulfill({success:true,result:{open:false}});
       if(name.endsWith('/dialog-company'))return fulfill({success:true,binding:null});
       if(name.endsWith('/reply-templates'))return fulfill({success:true,result:{available:false,templates:[]}});
@@ -64,10 +73,14 @@ function percentile(values,p){const sorted=[...values].sort((a,b)=>a-b);return s
     // Returning to a warm chat paints its normal conversation immediately while a 2-second API request is held.
     const delayed=gate();historyGate={channel_id:dialogs[0].channel_id,gate:delayed};
     await openRoute(dialogs[1]);await page.waitForFunction(()=>document.querySelector('#chatRows')?.textContent.includes('Synthetic 02 message 10'),undefined,{timeout:8000});await page.waitForFunction(()=>document.querySelector('#operatorConversationContent')?.getAttribute('aria-busy')==='false',undefined,{timeout:8000});
+    await page.evaluate(leadId=>document.dispatchEvent(new CustomEvent('tenant-chat-history-reset',{detail:{lead_id:leadId,dropCache:true}})),dialogs[0].lead_id);
     const requestsBeforeDelayed=historyByChannel.get(dialogs[0].channel_id);
+    const autoPhoto=page.waitForResponse(response=>{const url=new URL(response.url());return url.pathname.endsWith('/chat/attachment')&&url.searchParams.has('auto_preview');},{timeout:8000});
     await openRoute(dialogs[0]);await page.waitForFunction(()=>document.querySelector('#operatorConversationHeader')?.textContent.includes('Synthetic Shared 01'),undefined,{timeout:5000});await Promise.race([delayed.waiting,new Promise((_,reject)=>setTimeout(()=>reject(new Error('delayed history request not observed')),8000))]);
     assert.equal(historyByChannel.get(dialogs[0].channel_id),requestsBeforeDelayed+1,'one history request is issued for one warm reopen');
     const preview=page.locator('.operator-dialog-cache-preview');await preview.waitFor();
+    await autoPhoto;await page.locator('#chatRows [data-chat-attachment] [data-media-preview]').waitFor({timeout:5000});
+    assert.equal(await page.locator('#operatorConversationContent').getAttribute('aria-busy'),'true','visible cached attachments load without waiting for the held history response');
     assert.equal(await page.locator('#operatorConversationHeader').textContent().then(text=>text.includes('Synthetic Shared 01')),true);
     assert.equal(await page.locator('#operatorConversationHeader').textContent().then(text=>text.includes('WhatsApp 01')),true,'source is visible in the header');
     assert.equal(await page.locator('#chatRows').textContent().then(text=>text.includes('Synthetic 01 message 10')),true);
