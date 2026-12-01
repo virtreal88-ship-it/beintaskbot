@@ -205,7 +205,7 @@
   document.addEventListener('tenant-chat-attachments-ready',bindNativeAudioErrors);
   const operatorListScroller=()=>window.matchMedia?.('(max-width:900px)')?.matches?($('operatorListScroll')||$('operatorRows')):$('operatorRows');
   let member=null,capabilities={},epoch=0,listRevision=0,openRevision=0,diagnosticRevision=0,groupSettingsRevision=0,rows=[],nextOffset=null,currentDialog=null,selectedDialog=null,selectedDialogOwner='',viewReturnDialog=null,viewReturnDialogOwner='',currentPage=null,diagnosticScroll=null,diagnosticFocus=null,timer,listScrollTop=0,autoRefreshTimer=null,autoRefreshBusy=false,pullRefreshBusy=false,pullStartY=null,hasInitialDialogSnapshot=false,lastDialogSnapshotAt=0;
-  const dialogPageCache=new Map(),dialogPreviewCache=new Map(),DIALOG_PAGE_CACHE_LIMIT=6,DIALOG_PREVIEW_CACHE_LIMIT=24,DIALOG_PREVIEW_CACHE_TTL=30*60_000,DIALOG_PREVIEW_ENTRY_LIMIT=128*1024,DIALOG_PREVIEW_CACHE_BYTES_LIMIT=2*1024*1024,deliveryStatusFlights=new Map(),deliveryStatusCompleted=new Set(),deliveryStatusAttempts=new Map();
+  const dialogPageCache=new Map(),dialogPreviewCache=new Map(),DIALOG_PAGE_CACHE_LIMIT=6,DIALOG_PREVIEW_CACHE_LIMIT=24,DIALOG_PREVIEW_MESSAGES_LIMIT=10,DIALOG_PREVIEW_CACHE_TTL=30*60_000,DIALOG_PREVIEW_ENTRY_LIMIT=128*1024,DIALOG_PREVIEW_CACHE_BYTES_LIMIT=2*1024*1024,deliveryStatusFlights=new Map(),deliveryStatusCompleted=new Set(),deliveryStatusAttempts=new Map();
   let dialogPreviewCacheBytes=0;
   // Keep mounted metadata separate: history reads can mutate displayedPage.dialog before rendering.
   let copilotDeferredPage=null,displayedPage=null,displayedLanguage=null,displayedRouteScope=null,dialogReadSerial=0,dialogRenderSerial=0,historyUpdateSerial=0;
@@ -2541,7 +2541,7 @@
     if(historyMergeId(page)||embeddedConversation||route.case_attachment||route.source_message_id||route.history_merge_id||route.archive_read_only||route.owner_overview_read_only||route.search_overview_read_only||route.colleague_read_only||route.channel_active===false||!sameDialog(page?.dialog,route)||Boolean(page?.dialog?.lifecycle_enabled)!==(route.lifecycle_enabled===true)){forgetDialogPreview(route);return;}
     const dialog={provider:page.dialog.provider||route.provider||'connect',channel_id:page.dialog.channel_id||route.channel_id,conversation_id:page.dialog.conversation_id||route.conversation_id,lead_id:page.dialog.lead_id||route.lead_id,lifecycle_enabled:page.dialog.lifecycle_enabled===true};
     if(dialog.lifecycle_enabled&&Number.isSafeInteger(page.dialog.lifecycle?.revision))dialog.lifecycle={revision:page.dialog.lifecycle.revision};
-    const messages=(Array.isArray(page.messages)?page.messages:[]).slice(-15),preview={dialog,messages:[]};
+    const messages=(Array.isArray(page.messages)?page.messages:[]).slice(-DIALOG_PREVIEW_MESSAGES_LIMIT),preview={dialog,messages:[]};
     const omittedPreviewField=/(?:thumbnail|base64|binary|blob|media_bytes|attachment_bytes|analysis_diagnostic|analysis_receipt_diagnostic)/i;
     const sanitizePreviewValue=(value,depth=0)=>{
       if(depth>6)return null;
@@ -2803,7 +2803,7 @@
     if(content){content.innerHTML=`<section data-operator-dialog data-dialog-key="${esc(dialogKey(route))}" class="operator-dialog-shell operator-dialog-loading operator-dialog-loading-with-composer" aria-busy="true"><p id="operatorChatError" class="operator-error" role="status" aria-live="polite"></p><div class="operator-dialog-loading-history" aria-hidden="true"><span class="operator-dialog-skeleton-line"></span><span class="operator-dialog-skeleton-line"></span><span class="operator-dialog-skeleton-line"></span><span class="operator-dialog-skeleton-line"></span><span class="operator-dialog-skeleton-line"></span></div><p class="operator-dialog-skeleton-label" role="status" aria-live="polite">${esc(t('loading'))}</p>${dialogLoadingComposerMarkup()}</section>`;bindDialogLoadingComposer(route);}
   }
   function cachedDialogMessageMarkup(route,page){
-    const messages=(Array.isArray(page?.messages)?page.messages:[]).slice(-15);
+    const messages=(Array.isArray(page?.messages)?page.messages:[]).slice(-DIALOG_PREVIEW_MESSAGES_LIMIT);
     if(!messages.length)return esc(t('emptyHistory'));
     const template=document.createElement('template');
     template.innerHTML=dialogMessageMarkup(messages,route);
