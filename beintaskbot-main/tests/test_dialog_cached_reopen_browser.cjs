@@ -85,14 +85,14 @@ function percentile(values,p){const sorted=[...values].sort((a,b)=>a-b);return s
     assert.equal(await page.locator('#chatRows').count(),0,'truncated cached messages are not flashed before the full API response');assert.equal(await loading.locator('.operator-dialog-skeleton-line').count(),5,'animated loading skeleton remains visible');
     await page.waitForTimeout(50);
     assert.equal(attachmentRequests,mediaRequestsBeforeDelayed,'skeleton state does not start attachment downloads before full history arrives');
-    assert.equal(await page.locator('#operatorConversationContent').getAttribute('aria-busy'),'true','cached content remains visible while the history request is held');
+    assert.equal(await page.locator('#operatorConversationContent').getAttribute('aria-busy'),'true','loading shell remains visible while the history request is held');
     assert.equal(await page.locator('#operatorConversationHeader').textContent().then(text=>text.includes('Synthetic Shared 01')),true);
     assert.equal(await page.locator('#operatorConversationHeader').textContent().then(text=>text.includes('WhatsApp 01')),true,'source is visible in the header');
     assert.equal(await page.locator('#chatRows').count(),0,'history is withheld until the authoritative API page arrives');assert.equal(await page.evaluate(({tenant,row})=>sessionStorage.getItem(`tenant.operator.scroll.${tenant}.33.connect.${row.channel_id}.${row.conversation_id}`),{tenant,row:dialogs[0]}),null,'stale first-message scroll offset is discarded');assert.notEqual(await loading.locator('.operator-dialog-skeleton-line').first().evaluate(el=>getComputedStyle(el,'::after').animationDuration),'0s','loading shimmer animation remains enabled');
     assert.equal(await page.locator('#chatText').isEnabled(),true,'draft input is enabled while access is being checked');
     assert.equal(await page.locator('#operatorConversationContent #sendChat').isDisabled(),true,'sending stays disabled until the fresh response');
     assert.equal(await page.locator('.operator-dialog-skeleton-label').count(),1,'loading shell explains that full history is being fetched');
-    assert.equal(await page.locator('.operator-dialog-refresh-shimmer').count(),0,'cached view has no loading stripe');
+    assert.equal(await page.locator('.operator-dialog-refresh-shimmer').count(),0,'loading shell uses the animated skeleton lines');
     const previewInput=page.locator('#chatText');
     await previewInput.fill('typed while checking');await previewInput.evaluate(el=>{el.setSelectionRange(7,7);window.cachedComposer=el;});
     await page.waitForTimeout(2050);
@@ -148,7 +148,7 @@ function percentile(values,p){const sorted=[...values].sort((a,b)=>a-b);return s
     assert.equal(await page.locator('#operatorConversationHeader').textContent().then(text=>text.includes('Synthetic A02')),true,'a late history response cannot replace the selected route');
     assert.equal(await page.locator('#chatRows').textContent().then(text=>text.includes('Synthetic 02 message 50')),true,'late history cannot replace the current messages');
 
-    // A revoked route removes its cached messages; a temporary failure keeps the preview and offers retry.
+    // A revoked route exposes no cached messages; reopening after a transient failure retries the full history.
     const syntheticBMessage=`Synthetic ${dialogs[2].suffix} message 50`,syntheticCMessage=`Synthetic ${dialogs[3].suffix} message 50`;
     deniedChannel=dialogs[0].channel_id;await openAndWait(dialogs[2]);
     const deniedGate=gate();historyGate={channel_id:dialogs[0].channel_id,gate:deniedGate};
