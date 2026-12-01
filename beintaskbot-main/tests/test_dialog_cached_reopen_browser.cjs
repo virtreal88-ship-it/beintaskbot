@@ -24,7 +24,7 @@ function percentile(values,p){const sorted=[...values].sort((a,b)=>a-b);return s
   try{
     const context=await browser.newContext({viewport:{width:1280,height:840}}),page=await context.newPage();
     const errors=[];page.on('pageerror',error=>errors.push(error.message));
-    let deniedChannel='',transientFailures=0,sendCalls=0;
+    let deniedChannel='',transientFailures=0,sendCalls=0,attachmentRequests=0;
     await page.route('**/*',async route=>{
       const url=new URL(route.request().url()),name=url.pathname;
       const fulfill=(data,status=200)=>route.fulfill({status,json:data});
@@ -32,6 +32,7 @@ function percentile(values,p){const sorted=[...values].sort((a,b)=>a-b);return s
       if(name.startsWith('/assets/')){const file=path.join(docs,path.basename(name));return fs.existsSync(file)?route.fulfill({path:file}):route.fulfill({status:404,body:''});}
       if(name==='/api/platform/me')return fulfill(profile);
       if(name.endsWith('/chat/attachment')){
+        attachmentRequests++;
         if(url.searchParams.has('cache_only'))return route.fulfill({status:204,body:''});
         const png=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jboAAAAAASUVORK5CYII=','base64');
         return route.fulfill({status:200,headers:{'content-type':'image/png','content-length':String(png.length),'content-disposition':'inline; filename="synthetic.png"'},body:png});
@@ -74,13 +75,15 @@ function percentile(values,p){const sorted=[...values].sort((a,b)=>a-b);return s
     const delayed=gate();historyGate={channel_id:dialogs[0].channel_id,gate:delayed};
     await openRoute(dialogs[1]);await page.waitForFunction(()=>document.querySelector('#chatRows')?.textContent.includes('Synthetic 02 message 10'),undefined,{timeout:8000});await page.waitForFunction(()=>document.querySelector('#operatorConversationContent')?.getAttribute('aria-busy')==='false',undefined,{timeout:8000});
     await page.evaluate(leadId=>document.dispatchEvent(new CustomEvent('tenant-chat-history-reset',{detail:{lead_id:leadId,dropCache:true}})),dialogs[0].lead_id);
-    const requestsBeforeDelayed=historyByChannel.get(dialogs[0].channel_id);
+    const requestsBeforeDelayed=historyByChannel.get(dialogs[0].channel_id),mediaRequestsBeforeDelayed=attachmentRequests;
     const autoPhoto=page.waitForResponse(response=>{const url=new URL(response.url());return url.pathname.endsWith('/chat/attachment')&&url.searchParams.has('auto_preview');},{timeout:8000});
     await openRoute(dialogs[0]);await page.waitForFunction(()=>document.querySelector('#operatorConversationHeader')?.textContent.includes('Synthetic Shared 01'),undefined,{timeout:5000});await Promise.race([delayed.waiting,new Promise((_,reject)=>setTimeout(()=>reject(new Error('delayed history request not observed')),8000))]);
     assert.equal(historyByChannel.get(dialogs[0].channel_id),requestsBeforeDelayed+1,'one history request is issued for one warm reopen');
     const preview=page.locator('.operator-dialog-cache-preview');await preview.waitFor();
-    await autoPhoto;await page.locator('#chatRows [data-chat-attachment] [data-media-preview]').waitFor({timeout:5000});
-    assert.equal(await page.locator('#operatorConversationContent').getAttribute('aria-busy'),'true','visible cached attachments load without waiting for the held history response');
+    assert.equal(await preview.locator('#chatRows [data-chat-attachment]').count(),0,'cached preview keeps attachment downloads outside the cached history view');
+    await page.waitForTimeout(50);
+    assert.equal(attachmentRequests,mediaRequestsBeforeDelayed,'cached preview does not start a file request before history refresh');
+    assert.equal(await page.locator('#operatorConversationContent').getAttribute('aria-busy'),'true','cached content remains visible while the history request is held');
     assert.equal(await page.locator('#operatorConversationHeader').textContent().then(text=>text.includes('Synthetic Shared 01')),true);
     assert.equal(await page.locator('#operatorConversationHeader').textContent().then(text=>text.includes('WhatsApp 01')),true,'source is visible in the header');
     assert.equal(await page.locator('#chatRows').textContent().then(text=>text.includes('Synthetic 01 message 10')),true);
@@ -97,6 +100,8 @@ function percentile(values,p){const sorted=[...values].sort((a,b)=>a-b);return s
     console.log('DELAYED_API_MOCK delay_ms=2050 cached_preview_visible=true composer_editable=true send_disabled_until_fresh_permission=true');
     assert.equal(await page.locator('.operator-dialog-cache-preview').count(),1,'cached messages remain visible during the delayed request');
     delayed.release();await page.waitForFunction(()=>document.querySelector('#operatorConversationContent')?.getAttribute('aria-busy')==='false');
+    await autoPhoto;await page.locator('#chatRows [data-chat-attachment] [data-media-preview]').waitFor({timeout:5000});
+    assert.equal(attachmentRequests>mediaRequestsBeforeDelayed,true,'visible attachment loads through its separate endpoint after normal history render');
     assert.equal(await previewInput.evaluate(el=>el===window.cachedComposer),true,'the textarea node remains mounted after refresh');
     assert.equal(await previewInput.inputValue(),'typed while checking');
     assert.equal(await previewInput.evaluate(el=>el.selectionStart),7,'caret is restored');
