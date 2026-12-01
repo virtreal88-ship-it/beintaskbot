@@ -262,6 +262,11 @@ function installCardFixture(){
    await rows.first().click();
    await page.locator('#supportTicketTitle').waitFor();
    assert.equal(await page.locator('#supportTab-overview').getAttribute('aria-selected'),'true');
+   const overview=page.locator('#supportPanel-overview');
+   await overview.evaluate(el=>{const spacer=document.createElement('div');spacer.id='synthetic-scroll';spacer.style.cssText='height:2200px;flex:none';el.append(spacer);});
+   await overview.evaluate(el=>{el.scrollTop=el.scrollHeight;});
+   assert(await overview.evaluate(el=>el.scrollTop)>0,'activity panel can scroll at '+width+'px');
+   await overview.evaluate(el=>{el.scrollTop=0;el.querySelector('#synthetic-scroll').remove();});
    const formatAction=page.locator('#supportFormatDescription');
    await formatAction.waitFor({state:'visible'});
    const liveTab=page.getByRole('tab',{name:'Диалог',exact:true});
