@@ -26,12 +26,13 @@ def exclusive_worker(path):
 
 
 class Scheduler:
-    def __init__(self, journal, handler, slots=1):
+    def __init__(self, journal, handler, slots=1, *, scope=None):
         if type(slots) is not int or not 1 <= slots <= 16:
             raise ValueError("Invalid slot count")
         self.journal = journal
         self.handler = handler
         self.slots = slots
+        self.scope = scope
         self.active = {}
         self.wake = asyncio.Event()
 
@@ -61,12 +62,12 @@ class Scheduler:
 
     async def run(self):
         with exclusive_worker(str(self.journal.path) + ".worker.lock"):
-            self.journal.recover()
+            self.journal.recover(self.scope)
             try:
                 while True:
                     self.wake.clear()
                     while len(self.active) < self.slots:
-                        job = self.journal.claim(self.active, time.time())
+                        job = self.journal.claim(self.active, time.time(), scope=self.scope)
                         if job is None:
                             break
                         scope = (job["tenant"], job["account"])

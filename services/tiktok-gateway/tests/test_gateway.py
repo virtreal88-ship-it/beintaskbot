@@ -11,11 +11,11 @@ from uuid import uuid4
 from cryptography.exceptions import InvalidTag
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from journal import Conflict, Journal
+from journal import Conflict, Journal, SendReceipt
 from browser_slot import open_browser
 from profiles import ProfileVault
 from scheduler import Scheduler, exclusive_worker
-from web_history import normalize, sync_open_thread
+from web_history import normalize, sync_open_thread, sync_thread_list
 
 
 def row(number, text="same incoming text", sender="peer"):
@@ -93,7 +93,8 @@ class HistoryTests(Store, unittest.TestCase):
         self.seed()
         sent, pending = self.enqueue(), self.enqueue()
         job = self.journal.claim({}, time.time())
-        self.journal.complete_send(job, "confirmed")
+        self.journal.page(*self.scope, "thread", [row(12), row(13, job["body"], "owner")], previous="12")
+        self.journal.complete_send(job, SendReceipt(*self.scope, "thread", sent, "13"))
         self.journal.disconnect(*self.scope)
         self.assertEqual(self.journal.command(*self.scope, sent)["status"], "accepted")
         self.assertEqual(self.journal.command(*self.scope, pending)["status"], "cancelled")
@@ -107,6 +108,52 @@ class HistoryTests(Store, unittest.TestCase):
                 self.fail("Two processes could own this volume")
         with exclusive_worker(self.root / "lock"):
             pass
+
+    def test_backfill_negative_cursors_and_resume(self):
+        self.seed()
+        self.journal.page(*self.scope, "thread", [row(n) for n in range(8, 15)], previous="12")
+        older = self.journal.history(*self.scope, "thread", before=1, limit=2)
+        self.assertEqual([r["message"] for r in older], ["9", "10"])
+        oldest = self.journal.history(*self.scope, "thread", before=older[0]["sequence"])
+        self.assertEqual([r["message"] for r in oldest], ["8"])
+        self.journal.page(*self.scope, "thread", [row(n) for n in range(8, 15)], previous="14")
+        with self.assertRaises(Conflict):
+            self.journal.page(*self.scope, "thread", [row(11), row(13), row(14), row(15)], previous="14")
+        self.assertEqual(self.journal.checkpoint(*self.scope, "thread"), "14")
+
+    def test_receipt_requires_correlation_context_and_one_new_outgoing(self):
+        self.seed()
+        text = "test outbound"
+        self.journal.page(*self.scope, "thread", [row(12), row(13, text, "owner")], previous="12")
+        first, second = self.enqueue(), self.enqueue()
+        job = self.journal.claim({}, time.time())
+        self.journal.page(*self.scope, "thread", [row(13, text, "owner"), row(14, text),
+                          row(15, text, "owner"), row(16, text, "owner")], previous="13")
+        for receipt in ("15", SendReceipt(*self.scope,"thread",second,"15"),
+                        SendReceipt(*self.scope,"wrong",first,"15"),
+                        SendReceipt(*self.scope,"thread",first,"13"), SendReceipt(*self.scope,"thread",first,"14")):
+            self.journal.complete_send(job, receipt)
+            self.assertEqual(self.journal.command(*self.scope, first)["status"], "unknown")
+        with self.assertRaises(Conflict):
+            self.enqueue()
+        self.assertNotEqual(self.journal.claim({}, time.time())["kind"], "send")
+        self.journal.complete_send(job, SendReceipt(*self.scope, "thread", first, "16"))
+        self.assertEqual(self.journal.command(*self.scope, first)["receipt"], "16")
+        next_job = self.journal.claim({}, time.time())
+        self.journal.complete_send(next_job, SendReceipt(*self.scope, "thread", second, "16"))
+        self.assertEqual(self.journal.command(*self.scope, second)["status"], "unknown")
+
+    def test_receipt_before_echo_survives_restart(self):
+        self.seed()
+        request = self.enqueue()
+        job = self.journal.claim({}, time.time())
+        self.journal.complete_send(job, SendReceipt(*self.scope, "thread", request, "15"))
+        db = Journal(self.journal.path)
+        db.recover()
+        db.page(*self.scope, "thread", [row(12), row(13,job["body"],"owner")], previous="12")
+        self.assertEqual(db.command(*self.scope, request)["status"], "unknown")
+        db.page(*self.scope, "thread", [row(13,job["body"],"owner"), row(15,job["body"],"owner")], previous="13")
+        self.assertEqual(db.command(*self.scope, request), {"status":"accepted","receipt":"15"})
 
 
 class VaultTests(Store, unittest.TestCase):
@@ -172,6 +219,44 @@ class WorkerTests(Store, unittest.IsolatedAsyncioTestCase):
 
 
 class MarkupTests(Store, unittest.IsolatedAsyncioTestCase):
+    async def test_virtualized_lists_and_history(self):
+        from playwright.async_api import async_playwright
+
+        async with async_playwright() as api:
+            browser = await api.chromium.launch(channel=os.getenv("TIKTOK_TEST_BROWSER", "chrome"))
+            try:
+                page = await browser.new_page()
+                await page.context.set_offline(True)
+                await page.set_content("""<style>
+                  section {height:80px;overflow:auto} article {position:relative;height:400px}
+                  article>div {position:absolute;height:20px}
+                  </style><section><article id="dialogs"></article></section>
+                  <section><article id="history" data-e2e="dm-new-message-list" role="log"></article></section>
+                  <script>
+                  for (const id of ['dialogs','history']) {
+                    const list=document.getElementById(id), box=list.parentNode;
+                    function paint() {
+                      let html='';
+                      for(let i=Math.floor(box.scrollTop/20); i<Math.min(20,Math.floor(box.scrollTop/20)+5); i++){
+                        html += id==='dialogs'
+                         ? '<div style="top:'+20*i+'px" data-e2e="dm-new-conversation-item" data-conv-id="d'+i+'" aria-selected="'+(i===19)+'"><span data-e2e="dm-new-conversation-nickname">Same title</span></div>'
+                         : '<div style="top:'+20*i+'px" data-e2e="dm-new-chat-item"><a href="/@peer">Peer</a><span data-e2e="dm-new-message-text">same</span><i id="more-action-icon-msg-'+(i+1)+'"></i></div>';
+                      }
+                      list.innerHTML=html;
+                    }
+                    box.addEventListener('scroll', paint); paint();
+                  }
+                  </script>""")
+                self.assertEqual(await sync_thread_list(page, self.journal, *self.scope), 20)
+                self.assertEqual(len(self.journal.threads(*self.scope)), 20)
+                self.journal.page(*self.scope, "d19", [row(3,"same"), row(4,"same")], previous=None)
+                await sync_open_thread(page, self.journal, *self.scope, "owner", "d19", "peer", backfill=True)
+                history = self.journal.history(*self.scope, "d19")
+                self.assertEqual([r["message"] for r in history], [str(i) for i in range(1,21)])
+                await sync_open_thread(page, self.journal, *self.scope, "owner", "d19", "peer")
+                self.assertEqual(history, self.journal.history(*self.scope, "d19"))
+            finally:
+                await browser.close()
     async def test_chromium_restarts_with_its_encrypted_profile(self):
         from playwright.async_api import async_playwright
 

@@ -2,11 +2,26 @@
 import sqlite3
 import time
 from contextlib import closing, contextmanager
+from dataclasses import dataclass
 from uuid import UUID
 
 
 class Conflict(ValueError):
     pass
+
+
+class TransportUnavailable(RuntimeError):
+    pass
+
+
+@dataclass(frozen=True)
+class SendReceipt:
+    """A transport acknowledgement correlated with this specific invocation."""
+    tenant: str
+    account: str
+    thread: str
+    request: str
+    message: str
 
 
 def identifier(value):
@@ -49,6 +64,10 @@ CREATE TABLE IF NOT EXISTS outbox (
 CREATE INDEX IF NOT EXISTS history_page ON messages(tenant, account, thread, sequence);
 CREATE INDEX IF NOT EXISTS ready_send ON outbox(status, created);
 CREATE INDEX IF NOT EXISTS due_sync ON accounts(enabled, due);
+CREATE TABLE IF NOT EXISTS threads (
+  tenant TEXT NOT NULL, account TEXT NOT NULL, thread TEXT NOT NULL, title TEXT NOT NULL,
+  PRIMARY KEY (tenant,account,thread), FOREIGN KEY (tenant,account) REFERENCES accounts
+);
 """
 
 
@@ -58,6 +77,47 @@ class Journal:
         with closing(self.connection()) as db:
             db.execute("PRAGMA journal_mode=WAL")
             db.executescript(SCHEMA)
+        with self.transaction() as db:
+            if "position" not in {r["name"] for r in db.execute("PRAGMA table_info(messages)")}:
+                db.execute("ALTER TABLE messages ADD COLUMN position INTEGER")
+                db.execute("UPDATE messages SET position=sequence")
+                db.execute("""INSERT OR IGNORE INTO threads(tenant,account,thread,title)
+                              SELECT DISTINCT tenant,account,thread,'' FROM messages""")
+            if "dispatch_position" not in {r["name"] for r in db.execute("PRAGMA table_info(outbox)")}:
+                db.execute("ALTER TABLE outbox ADD COLUMN dispatch_position INTEGER")
+                # Old acknowledgements had no request correlation or dispatch boundary.
+                db.execute("UPDATE outbox SET status='unknown',receipt=NULL WHERE status='accepted'")
+            if "candidate" not in {r["name"] for r in db.execute("PRAGMA table_info(outbox)")}:
+                db.execute("ALTER TABLE outbox ADD COLUMN candidate TEXT")
+            db.execute("""CREATE UNIQUE INDEX IF NOT EXISTS thread_position
+                          ON messages(tenant,account,thread,position)""")
+            db.execute("""CREATE UNIQUE INDEX IF NOT EXISTS confirmed_receipt
+                          ON outbox(tenant,account,thread,receipt) WHERE receipt IS NOT NULL""")
+            db.execute("""CREATE UNIQUE INDEX IF NOT EXISTS pending_receipt
+                          ON outbox(tenant,account,thread,candidate) WHERE candidate IS NOT NULL""")
+
+    def observe_threads(self, tenant, account, items):
+        if not 1 <= len(items) <= 1000:
+            raise ValueError("Invalid conversation window")
+        with self.transaction() as db:
+            self.active(db, tenant, account)
+            for thread, title in items:
+                if not isinstance(title, str) or len(title) > 500:
+                    raise ValueError("Invalid conversation name")
+                db.execute("""INSERT INTO threads VALUES(?,?,?,?) ON CONFLICT(tenant,account,thread)
+                              DO UPDATE SET title=excluded.title WHERE excluded.title!=''""",
+                           (tenant, account, identifier(thread), title))
+
+    def threads(self, tenant, account, after="", limit=100):
+        if type(limit) is not int or not 1 <= limit <= 100:
+            raise ValueError("Invalid pagination")
+        if after != "":
+            identifier(after)
+        with closing(self.connection()) as db:
+            self.active(db, tenant, account)
+            return [dict(row) for row in db.execute("""SELECT thread,title FROM threads
+                        WHERE tenant=? AND account=? AND thread>? ORDER BY thread LIMIT ?""",
+                        (tenant, account, after, limit))]
 
     def connection(self):
         db = sqlite3.connect(self.path, isolation_level=None, timeout=3)
@@ -103,7 +163,7 @@ class Journal:
     def page(self, tenant, account, thread, rows, *, previous):
         """Append an ordered initial window or overlapping continuation and atomically advance its anchor."""
         identifier(thread)
-        if not isinstance(rows, list) or not 1 <= len(rows) <= 500:
+        if not isinstance(rows, list) or not 1 <= len(rows) <= 20000:
             raise ValueError("Invalid page size")
         ids = [identifier(row["id"]) for row in rows]
         if len(set(ids)) != len(ids):
@@ -118,33 +178,65 @@ class Journal:
             if previous is not None and previous not in ids:
                 raise Conflict("History gap: load older messages through the saved anchor")
             first_new = ids.index(previous) + 1 if previous is not None else 0
+            oldest = db.execute("""SELECT message,position FROM messages WHERE tenant=? AND account=?
+                                   AND thread=? ORDER BY position LIMIT 1""", scope).fetchone()
+            oldest_index = ids.index(oldest["message"]) if oldest and oldest["message"] in ids else 0
+            last_position = None
+            first_position = None
             for index, row in enumerate(rows):
                 key = (tenant, account, thread, identifier(row["id"]))
                 facts = (identifier(row["sender"]), row["outgoing"], text_body(row["text"]))
                 if type(facts[1]) is not bool:
                     raise ValueError("Missing direction")
-                existing = db.execute("""SELECT sender,outgoing,body FROM messages
+                existing = db.execute("""SELECT sender,outgoing,body,position FROM messages
                                       WHERE tenant=? AND account=? AND thread=? AND message=?""", key).fetchone()
                 if existing is not None:
-                    if tuple(existing) != facts or index >= first_new:
+                    if tuple(existing)[:3] != facts or index >= first_new:
                         raise Conflict("Existing message has different facts")
+                    if last_position is not None and existing["position"] <= last_position:
+                        raise Conflict("Overlapping history changed order or has a gap")
+                    last_position = existing["position"]
+                    if first_position is None:
+                        first_position = last_position
                     continue
                 if index < first_new:
-                    continue
-                db.execute("""INSERT INTO messages(tenant,account,thread,message,sender,outgoing,body)
-                           VALUES(?,?,?,?,?,?,?)""", (*key, *facts))
+                    if index >= oldest_index:
+                        raise Conflict("Unverified insertion inside saved history")
+                    position = oldest["position"] - oldest_index + index
+                else:
+                    position = 1 if last_position is None else last_position + 1
+                db.execute("""INSERT INTO messages(tenant,account,thread,message,sender,outgoing,body,position)
+                           VALUES(?,?,?,?,?,?,?,?)""", (*key, *facts, position))
+                last_position = position
+                if first_position is None:
+                    first_position = position
+            count = db.execute("""SELECT count(*) FROM messages WHERE tenant=? AND account=? AND thread=?
+                               AND position BETWEEN ? AND ?""", (*scope, first_position, last_position)).fetchone()[0]
+            if count != len(rows):
+                raise Conflict("A saved message is missing from the overlapping window")
+            db.execute("INSERT OR IGNORE INTO threads VALUES(?,?,?,'')", scope)
             db.execute("""INSERT INTO checkpoints VALUES(?,?,?,?) ON CONFLICT(tenant,account,thread)
                        DO UPDATE SET message=excluded.message""", (*scope, ids[-1]))
+            self._reconcile(db, scope)
 
-    def history(self, tenant, account, thread, after=0, limit=100):
-        if type(limit) is not int or not 1 <= limit <= 500 or type(after) is not int or after < 0:
+    def history(self, tenant, account, thread, after=None, limit=100, *, before=None):
+        if (type(limit) is not int or not 1 <= limit <= 500 or
+                any(type(n) is not int or not -(2**63) <= n < 2**63 for n in (after,before) if n is not None)
+                or (before is not None and after is not None)):
             raise ValueError("Invalid pagination")
+        predicate, params, order = "", (), "ASC"
+        if before is not None:
+            predicate, params, order = " AND position<?", (before,), "DESC"
+        elif after is not None:
+            predicate, params = " AND position>?", (after,)
         with closing(self.connection()) as db:
-            return [dict(r) for r in db.execute("""SELECT sequence,message,sender,outgoing,body FROM messages
-                       WHERE tenant=? AND account=? AND thread=? AND sequence>? ORDER BY sequence LIMIT ?""",
-                       (tenant, account, identifier(thread), after, limit))]
+            self.active(db, tenant, account)
+            rows = [dict(r) for r in db.execute("""SELECT position AS sequence,message,sender,outgoing,body
+                    FROM messages WHERE tenant=? AND account=? AND thread=?""" + predicate +
+                    " ORDER BY position " + order + " LIMIT ?", (tenant, account, identifier(thread), *params, limit))]
+            return rows if before is None else rows[::-1]
 
-    def queue(self, tenant, account, request, thread, body):
+    def queue(self, tenant, account, request, thread, body, *, allow_new=True):
         key = (tenant, account, str(UUID(request)))
         identifier(thread)
         text_body(body)
@@ -155,6 +247,11 @@ class Journal:
                 if (previous["thread"],previous["body"]) != (thread,body):
                     raise Conflict("Command key already belongs to another message")
                 return previous["status"]
+            if not allow_new:
+                raise TransportUnavailable("Sending is unavailable")
+            if db.execute("""SELECT 1 FROM outbox WHERE tenant=? AND account=? AND thread=? AND body=?
+                             AND status='unknown' LIMIT 1""", (tenant, account, thread, body)).fetchone():
+                raise Conflict("An indistinguishable send still has an unknown outcome")
             if not db.execute("SELECT 1 FROM messages WHERE tenant=? AND account=? AND thread=? LIMIT 1",
                               (tenant,account,thread)).fetchone():
                 raise LookupError("Unknown conversation")
@@ -170,18 +267,25 @@ class Journal:
                 raise LookupError("Unknown command")
             return dict(row)
 
-    def claim(self, exclude, now):
+    def claim(self, exclude, now, *, scope=None):
         """Called by the process holding the gateway lock. No two slots share an account."""
         with self.transaction() as db:
             for row in db.execute("""SELECT o.* FROM outbox o JOIN accounts a USING(tenant,account)
-                                   WHERE o.status='queued' AND a.enabled=1 ORDER BY o.created,o.rowid"""):
-                if (row["tenant"],row["account"]) in exclude:
+                                   WHERE o.status='queued' AND a.enabled=1 AND NOT EXISTS (
+                                     SELECT 1 FROM outbox u WHERE u.tenant=o.tenant AND u.account=o.account
+                                     AND u.thread=o.thread AND u.body=o.body AND u.status='unknown')
+                                   ORDER BY o.created,o.rowid"""):
+                row_scope = (row["tenant"], row["account"])
+                if row_scope in exclude or scope is not None and row_scope != scope:
                     continue
-                db.execute("UPDATE outbox SET status='sending' WHERE tenant=? AND account=? AND request=?",
-                           (row["tenant"], row["account"], row["request"]))
+                db.execute("""UPDATE outbox SET status='sending', dispatch_position=(
+                                  SELECT max(position) FROM messages WHERE tenant=? AND account=? AND thread=?)
+                              WHERE tenant=? AND account=? AND request=?""",
+                           (*row_scope, row["thread"], *row_scope, row["request"]))
                 return {"kind":"send", **dict(row)}
             for row in db.execute("SELECT * FROM accounts WHERE enabled=1 AND due<=? ORDER BY due,rowid", (now,)):
-                if (row["tenant"],row["account"]) in exclude:
+                row_scope = (row["tenant"], row["account"])
+                if row_scope in exclude or scope is not None and row_scope != scope:
                     continue
                 db.execute("UPDATE accounts SET due=? WHERE tenant=? AND account=?",
                            (now+row["interval_s"], row["tenant"], row["account"]))
@@ -189,15 +293,40 @@ class Journal:
         return None
 
     def complete_send(self, job, receipt=None):
-        if receipt is not None:
-            identifier(receipt)
         with self.transaction() as db:
-            db.execute("""UPDATE outbox SET status=?,receipt=? WHERE tenant=? AND account=? AND request=?
-                       AND status='sending'""", ("accepted" if receipt else "unknown",receipt,
-                       job["tenant"],job["account"],job["request"]))
+            key = (job["tenant"], job["account"], job["request"])
+            target = db.execute("SELECT * FROM outbox WHERE tenant=? AND account=? AND request=?", key).fetchone()
+            if target is None or target["status"] not in {"sending", "unknown"}:
+                return
+            correlated = isinstance(receipt, SendReceipt) and (
+                receipt.tenant, receipt.account, receipt.request, receipt.thread) == (*key, target["thread"])
+            scope = (*key[:2], target["thread"])
+            if correlated and isinstance(receipt.message, str) and 0 < len(receipt.message) <= 200:
+                db.execute("""UPDATE outbox AS o SET candidate=?
+                    WHERE tenant=? AND account=? AND request=? AND candidate IS NULL AND dispatch_position IS NOT NULL
+                      AND EXISTS (SELECT 1 FROM accounts a WHERE a.tenant=o.tenant AND a.account=o.account AND a.enabled=1)
+                      AND NOT EXISTS (SELECT 1 FROM outbox x WHERE x.tenant=o.tenant AND x.account=o.account
+                          AND x.thread=o.thread AND (x.receipt=? OR x.candidate=?))
+                      AND NOT EXISTS (SELECT 1 FROM messages m WHERE m.tenant=o.tenant AND m.account=o.account
+                          AND m.thread=o.thread AND m.message=? AND
+                          (m.outgoing!=1 OR m.body!=o.body OR m.position<=o.dispatch_position))""",
+                    (receipt.message, *key, receipt.message, receipt.message, receipt.message))
+            db.execute("UPDATE outbox SET status='unknown' WHERE tenant=? AND account=? AND request=?", key)
+            self._reconcile(db, scope)
 
-    def recover(self):
+    @staticmethod
+    def _reconcile(db, scope):
+        # A transport receipt and its rendered echo can arrive in either order, across restarts.
+        db.execute("""UPDATE outbox AS o SET status='accepted',receipt=candidate,candidate=NULL
+            WHERE tenant=? AND account=? AND thread=? AND status='unknown' AND candidate IS NOT NULL
+            AND EXISTS (SELECT 1 FROM accounts a WHERE a.tenant=o.tenant AND a.account=o.account AND a.enabled=1)
+            AND EXISTS (SELECT 1 FROM messages m WHERE m.tenant=o.tenant AND m.account=o.account
+                AND m.thread=o.thread AND m.message=o.candidate AND m.outgoing=1
+                AND m.body=o.body AND m.position>o.dispatch_position)""", scope)
+
+    def recover(self, scope=None):
         """Only on startup after acquiring the exclusive gateway process lock."""
         with self.transaction() as db:
-            db.execute("UPDATE outbox SET status='unknown' WHERE status='sending'")
-            db.execute("UPDATE accounts SET due=0 WHERE enabled=1")
+            predicate = " AND tenant=? AND account=?" if scope is not None else ""
+            db.execute("UPDATE outbox SET status='unknown' WHERE status='sending'" + predicate, scope or ())
+            db.execute("UPDATE accounts SET due=0 WHERE enabled=1" + predicate, scope or ())
