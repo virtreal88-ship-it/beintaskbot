@@ -1945,7 +1945,7 @@ function IntegrationMarketplace() {
                   <Dialog.Body data-kommo-pane={selected.id === "kommo" ? tab : undefined} p={{ base: "5", md: "6" }} overflowY="auto">
                     {selected.id === "tiktok" ? (
                       canManageTikTok
-                        ? <TikTokConnection key={profile.member.tenant_id+"-"+profile.member.telegram_id+"-"+providerAuthGeneration} profile={profile}/>
+                        ? <TikTokConnection key={profile.member.tenant_id+"-"+profile.member.telegram_id} profile={profile}/>
                         : <Text role="status">{{
                             ru: "Подключение TikTok доступно только владельцу компании с доступом к пилоту.",
                             az: "TikTok bağlantısı yalnız pilot proqramına qoşulmuş şirkətin sahibinə açıqdır.",
@@ -2862,6 +2862,8 @@ for (const [view, host, component] of [
   window.tenantViewDemand.watch({
     view, host, editable: host === "chakra-notification-settings-root" ? "#chakra-notification-settings-root" : host === "chakra-settings-root" ? "#chakra-settings-root" : "#integrationMarketplaceDialog",
     excludeEditable: ".integration-modal-panel", preserveProviderDrafts: view === "integrations",
+    // Unmounting this card tells the gateway to cancel its QR attempt.
+    retainWhile: view === "integrations" ? "[data-tiktok-connection]" : null,
     activate: () => mount(host, component),
     reset: () => {
       if (view === "integrations") window.tenantViewDemand.clearIntegrationSecrets();
