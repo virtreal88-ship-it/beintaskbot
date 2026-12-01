@@ -115,7 +115,7 @@
     changed();
   }
   async function json(response){try{return await response.json();}catch{return {};}}
-  async function capability(s){try{const response=await fetch('/api/platform/crm/chat/media-capability?'+query(s),{credentials:'same-origin',cache:'no-store'}),body=await json(response);if(!same(s))return false;s.enabled=response.ok&&body.enabled===true;s.fileMax=body.max_bytes===50*1024*1024?body.max_bytes:5*1024*1024;s.videoMax=body.video_max_bytes===100*1024*1024?body.video_max_bytes:5*1024*1024;return s.enabled;}catch{if(same(s))s.enabled=false;return false;}}
+  async function capability(s){try{const response=await fetch('/api/platform/crm/chat/media-capability?'+query(s),{credentials:'same-origin',cache:'no-store'}),body=await json(response);if(!same(s))return false;s.enabled=response.ok&&body.enabled===true;s.fileMax=body.max_bytes===50*1024*1024?body.max_bytes:5*1024*1024;s.videoMax=[50*1024*1024,100*1024*1024].includes(body.video_max_bytes)?body.video_max_bytes:5*1024*1024;return s.enabled;}catch{if(same(s))s.enabled=false;return false;}}
   async function load(s){s.entry=await store.get(s.scope.key)||null;if(s.entry?.state==='draft'&&same(s))s.caption.value=s.entry.caption||'';s.receipt=await store.latestReceipt(s.scope.key);if(s.entry?.state==='sending'){await store.markUnknown(s.scope.key,s.entry.request_id);s.entry=await store.get(s.scope.key)||null;s.receipt=await store.latestReceipt(s.scope.key);}draw(s);}
   const canStage=s=>same(s)&&s.enabled&&!s.plus.disabled&&!s.busy&&!s.entry&&!needsCheck(s.receipt)&&!voiceBusy();
   async function stage(s,file){

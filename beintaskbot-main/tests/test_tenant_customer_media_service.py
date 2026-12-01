@@ -89,5 +89,6 @@ def test_file_limit_requires_matching_gateway_capability(monkeypatch):
     assert media._file_limit(route)==5*1024*1024
     monkeypatch.setattr(media,'_request',lambda *args, **kwargs:{'enabled':True,'maxBytes':50*1024*1024})
     assert media._file_limit({'api_key':'key','channel_id':'channel'})==50*1024*1024
+    assert media._native_video_limit({'api_key':'key','channel_id':'channel'})==50*1024*1024
     monkeypatch.setattr(media,'_request',lambda *args, **kwargs:{'enabled':True,'maxBytes':5*1024*1024})
     assert media._file_limit({'api_key':'key','channel_id':'channel'})==5*1024*1024

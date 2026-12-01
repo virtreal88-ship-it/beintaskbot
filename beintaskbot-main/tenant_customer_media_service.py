@@ -290,7 +290,7 @@ async def check(session, lead_id, request_id):
 def _native_video_limit(route):
     binding=route.get('native')
     if not binding:
-        return MAX_BYTES
+        return _file_limit(route)
     try:
         from tenant_call_sources import remote
         status=remote('/v1/sources/'+binding['gateway_id'])
