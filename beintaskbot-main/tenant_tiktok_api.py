@@ -12,6 +12,11 @@ from tenant_linear_policy import TenantLinearError
 from worker_crm_capacity import session_io
 
 
+def manual_pilot(profile):
+    return bool(os.getenv("TIKTOK_PILOT_ENABLED") == "1" and profile and profile.get("role") == "owner"
+                and os.getenv("TIKTOK_PILOT_TENANT_ID") == str(profile.get("tenant_id")))
+
+
 def handler(member, origin, logger):
     async def handle(request):
         def error(code, status):
@@ -21,7 +26,7 @@ def handler(member, origin, logger):
             return error("unavailable", 404)
         profile = await session_io.run(member, request, owner_only=True)
         tenant = os.getenv("TIKTOK_PILOT_TENANT_ID")
-        if not tenant or not profile or profile.get("role") != "owner" or str(profile.get("tenant_id")) != tenant:
+        if not manual_pilot(profile):
             return error("unavailable", 404)
         try:
             _expected(request.query, profile)
@@ -31,7 +36,7 @@ def handler(member, origin, logger):
                 if request.content_type != "application/json":
                     return error("invalid_request", 400)
                 data = json.loads(await body(request, 32 * 1024))
-                if not isinstance(data, dict) or set(data) != {"thread", "request", "text"}:
+                if not isinstance(data, dict) or (request.query.get("manual") != "1" and set(data) != {"thread", "request", "text"}):
                     return error("invalid_request", 400)
             if len(request.query) != len(set(request.query)):
                 return error("invalid_request", 400)
@@ -46,6 +51,8 @@ def handler(member, origin, logger):
                     or len(token) < 32 or not account):
                 return error("gateway_unavailable", 503)
             headers = {"Authorization": "Bearer " + token, "X-Tenant-Id": tenant, "X-Account-Id": str(UUID(account))}
+            if params.get("manual") == "1":
+                headers["X-Owner-Id"] = str(profile["telegram_id"])
             async with ClientSession(timeout=ClientTimeout(total=6)) as client:
                 async with client.request(request.method, f"{base.scheme}://{base.netloc}/v1/dialogs",
                                           params=params, json=data, headers=headers, allow_redirects=False) as result:

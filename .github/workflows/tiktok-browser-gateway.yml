@@ -4,6 +4,7 @@ on:
     paths:
       - 'services/tiktok-gateway/**'
       - 'beintaskbot-main/tenant_tiktok_api.py'
+      - 'beintaskbot-main/ui/src/tiktok-manual.jsx'
       - 'beintaskbot-main/tests/test_tiktok_pilot.py'
       - '.github/workflows/tiktok-browser-gateway.yml'
 permissions:

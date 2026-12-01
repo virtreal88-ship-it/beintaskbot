@@ -9,14 +9,16 @@ from aiohttp import web
 
 from journal import Conflict, Journal, TransportUnavailable, identifier
 from scheduler import Scheduler
+from manual import ManualInbox
 
 
-def application(journal, tenant, account, token, *, test_thread=None, transport=None, send_enabled=False):
+def application(journal, tenant, account, token, *, test_thread=None, transport=None, send_enabled=False, expected_handle=None):
     scope = str(UUID(tenant)), str(UUID(account))
     if len(token) < 32 or not token.isascii():
         raise ValueError("A private gateway token is required")
     if test_thread is not None:
         identifier(test_thread)
+    manual = ManualInbox(journal, scope, expected_handle)
 
     async def request_handler(request):
         def reply(data, status=200):
@@ -28,6 +30,14 @@ def application(journal, tenant, account, token, *, test_thread=None, transport=
         if (request.headers.get("X-Tenant-Id"), request.headers.get("X-Account-Id")) != scope:
             return reply({"error": "scope_unavailable"}, 404)
         try:
+            if request.query.get("manual") == "1":
+                if len(request.query) != len(set(request.query)):
+                    raise ValueError()
+                if request.method == "POST":
+                    if request.content_type != "application/json" or set(request.query)!={"manual"}:
+                        raise ValueError()
+                    return reply(await asyncio.to_thread(manual.write, await request.json(), request.headers.get("X-Owner-Id")))
+                return reply(await asyncio.to_thread(manual.read, request.query))
             if request.method == "POST":
                 if request.content_type != "application/json" or request.query:
                     raise ValueError()
@@ -102,11 +112,12 @@ def application(journal, tenant, account, token, *, test_thread=None, transport=
 
 
 if __name__ == "__main__":
-    # Serving an existing journal is independent of authorizing a live browser transport.
+    # The owner starts with an empty journal. Launching this service never starts Chromium.
     path = Path(os.environ["TIKTOK_GATEWAY_JOURNAL"])
-    if not path.is_file():
-        raise SystemExit("A provisioned journal is required")
-    app = application(Journal(path), os.environ["TIKTOK_PILOT_TENANT_ID"], os.environ["TIKTOK_PILOT_ACCOUNT_ID"],
-                      os.environ["TIKTOK_GATEWAY_TOKEN"])
+    journal = Journal(path)
+    tenant, account = os.environ["TIKTOK_PILOT_TENANT_ID"], os.environ["TIKTOK_PILOT_ACCOUNT_ID"]
+    journal.configure(tenant, account, 300)
+    app = application(journal, tenant, account, os.environ["TIKTOK_GATEWAY_TOKEN"],
+                      expected_handle=os.getenv("TIKTOK_PILOT_HANDLE"))
     web.run_app(app, host=os.getenv("TIKTOK_GATEWAY_HOST", "127.0.0.1"), port=int(os.getenv("PORT", "8080")),
                 access_log=None)
