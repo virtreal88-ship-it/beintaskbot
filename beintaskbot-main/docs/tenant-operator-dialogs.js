@@ -2782,7 +2782,14 @@
   }
   function dialogLoadingComposerMarkup(){
     const message=esc(t('message'));
-    return `<div class="operator-dialog-loading-composer"><textarea id="chatText" data-operator-composer rows="1" aria-label="${message}" placeholder="${message}" disabled></textarea><button type="button" id="sendChat" aria-label="${esc(t('send'))}" disabled>↑</button></div>`;
+    return `<div class="operator-dialog-loading-composer"><textarea id="chatText" data-operator-composer rows="1" aria-label="${message}" placeholder="${message}"></textarea><button type="button" id="sendChat" aria-label="${esc(t('send'))}" disabled>↑</button></div>`;
+  }
+  function bindDialogLoadingComposer(route){
+    const composer=$('chatText');if(!composer)return;
+    const key=contextKey('draft',route);
+    try{composer.value=route.compose_draft??sessionStorage.getItem(key)??'';}catch{}
+    const autosize=()=>{composer.style.height='auto';composer.style.height=Math.min(100,Math.max(54,composer.scrollHeight||54))+'px';composer.style.overflowY=composer.scrollHeight>composer.clientHeight?'auto':'hidden';};
+    composer.addEventListener('input',()=>{try{sessionStorage.setItem(key,composer.value);}catch{}autosize();});autosize();
   }
   function renderDialogSkeleton(route){
     const header=$('operatorConversationHeader'),content=$('operatorConversationContent');
@@ -2790,7 +2797,7 @@
       && !(route.archive_read_only&&member?.role!=='owner')
       ? (route.company_binding?.company_name||route.dialog_company_name||''):'';
     if(header)header.innerHTML=`<button type="button" class="operator-back-to-list" data-operator-back aria-label="${esc(t('backToList'))}" title="${esc(t('backToList'))}">‹</button><div class="operator-conversation-head-copy"><div class="operator-dialog-head"><div class="operator-dialog-title" role="heading" aria-level="2"><span class="operator-dialog-title-text" data-user-content>${esc(dialogTitle(route))}</span></div>${company?`<span id="operatorDialogCompanyName" title="${esc(company)}" data-user-content>${esc(company)}</span>`:''}<div class="operator-dialog-head-row"><span class="operator-agent-label" data-user-content>${esc(assignmentLabel(route))}</span></div></div></div><span class="sub" role="status">${esc(t('loading'))}</span>`;
-    if(content)content.innerHTML=`<section class="operator-dialog-shell operator-dialog-loading operator-dialog-loading-with-composer" aria-busy="true"><p id="operatorChatError" class="operator-error" role="status" aria-live="polite"></p><div class="operator-dialog-loading-history" aria-hidden="true"><span class="operator-dialog-skeleton-line"></span><span class="operator-dialog-skeleton-line"></span><span class="operator-dialog-skeleton-line"></span><span class="operator-dialog-skeleton-line"></span><span class="operator-dialog-skeleton-line"></span></div><p class="operator-dialog-skeleton-label" role="status" aria-live="polite">${esc(t('loading'))}</p>${dialogLoadingComposerMarkup()}</section>`;
+    if(content){content.innerHTML=`<section data-operator-dialog data-dialog-key="${esc(dialogKey(route))}" class="operator-dialog-shell operator-dialog-loading operator-dialog-loading-with-composer" aria-busy="true"><p id="operatorChatError" class="operator-error" role="status" aria-live="polite"></p><div class="operator-dialog-loading-history" aria-hidden="true"><span class="operator-dialog-skeleton-line"></span><span class="operator-dialog-skeleton-line"></span><span class="operator-dialog-skeleton-line"></span><span class="operator-dialog-skeleton-line"></span><span class="operator-dialog-skeleton-line"></span></div><p class="operator-dialog-skeleton-label" role="status" aria-live="polite">${esc(t('loading'))}</p>${dialogLoadingComposerMarkup()}</section>`;bindDialogLoadingComposer(route);}
   }
   function cachedDialogMessageMarkup(route,page){
     const messages=(Array.isArray(page?.messages)?page.messages:[]).slice(-15);
@@ -2809,7 +2816,8 @@
     const content=$('operatorConversationContent');
     if(!content)return;
     const copy=({ru:'Проверяем доступ и обновляем историю…',az:'Giriş və tarixçə yoxlanılır…',en:'Checking access and refreshing history…'})[i18n.language]||'Checking access and refreshing history…';
-    content.innerHTML=`<section class="operator-dialog-shell operator-dialog-loading operator-dialog-loading-with-composer" aria-busy="true"><p id="operatorChatError" class="operator-error" role="status" aria-live="polite"></p><div class="operator-chat-scrollarea"><div id="chatRows" class="operator-chat-history" inert aria-hidden="true">${cachedDialogMessageMarkup(route,page)}</div></div><span class="operator-dialog-refresh-shimmer" aria-hidden="true"></span><p class="operator-dialog-skeleton-label" role="status">${esc(copy)}</p>${dialogLoadingComposerMarkup()}</section>`;
+    content.innerHTML=`<section data-operator-dialog data-dialog-key="${esc(dialogKey(route))}" class="operator-dialog-shell operator-dialog-loading operator-dialog-loading-with-composer" aria-busy="true"><p id="operatorChatError" class="operator-error" role="status" aria-live="polite"></p><div class="operator-chat-scrollarea"><div id="chatRows" class="operator-chat-history" inert aria-hidden="true">${cachedDialogMessageMarkup(route,page)}</div></div><span class="operator-dialog-refresh-shimmer" aria-hidden="true"></span><p class="operator-dialog-skeleton-label" role="status">${esc(copy)}</p>${dialogLoadingComposerMarkup()}</section>`;
+    bindDialogLoadingComposer(route);
     const chat=$('chatRows');if(chat)chat.scrollTop=chat.scrollHeight;
   }
   function applyReadToDialogRows(targets){
