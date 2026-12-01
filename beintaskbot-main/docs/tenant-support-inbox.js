@@ -146,6 +146,7 @@
       #supportDetail #supportCaseEdit>summary{padding:8px 0;color:var(--brand);cursor:pointer}
       #supportDetail #supportCaseEdit .support-edit{margin-top:8px}
       #supportDetail .support-case-main,#supportDetail .support-case-main>[data-support-panel]{display:flex;flex-direction:column;flex:1;min-width:0;min-height:0;overflow:hidden;padding:0}
+      #supportDetail .support-case-main>#supportPanel-overview{overflow-y:auto;overscroll-behavior:contain}
       .support-chat-marker{font-size:12px;text-align:center;color:var(--muted)}
       #supportCaseClient{margin-bottom:16px}
       #supportCaseClient .operator-dialog-head-identity{display:grid;grid-template-columns:minmax(0,1fr);gap:4px;width:100%}
