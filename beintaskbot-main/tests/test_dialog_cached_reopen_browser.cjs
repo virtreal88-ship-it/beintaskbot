@@ -154,7 +154,7 @@ function percentile(values,p){const sorted=[...values].sort((a,b)=>a-b);return s
     const deniedGate=gate();historyGate={channel_id:dialogs[0].channel_id,gate:deniedGate};
     await openRoute(dialogs[2]);await page.waitForFunction(text=>document.querySelector('#chatRows')?.textContent.includes(text),syntheticBMessage);
     await openRoute(dialogs[0]);await deniedGate.waiting;await page.locator('.operator-dialog-loading').waitFor();assert.equal(await page.locator('#chatRows').count(),0,'denied routes never expose cached message content');deniedGate.release();
-    await page.getByText('Synthetic access denied').waitFor();
+    await page.locator('#operatorChatError').filter({hasText:'Synthetic access denied'}).waitFor();
     assert.equal(await page.locator('#operatorConversationContent').textContent().then(text=>text.includes('Synthetic 01 message 50')),false,'revoked cached history is removed');
     deniedChannel='';
     await openAndWait(dialogs[2]);transientFailures=1;
