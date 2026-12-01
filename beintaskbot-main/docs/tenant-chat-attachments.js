@@ -105,7 +105,7 @@
     if(!member||!(automaticKinds.has(host.dataset.mediaKind)||caseFile)||host.dataset.connectMedia!=='true'||!host.closest?.('#chatRows,[data-support-dialog-history]')||!/^[a-f0-9]{64}$/.test(host.dataset.mediaVersion||''))return;
     host._photoCacheLoad=load;
     if(photoQueued.has(host)){enqueuePhoto(host);pumpPhotoCache();return;}photoQueued.add(host);
-    if(window.IntersectionObserver){if(!photoObserver)photoObserver=new IntersectionObserver(entries=>{for(const entry of entries){if(entry.isIntersecting)enqueuePhoto(entry.target);else photoProbed.delete(entry.target);}stopHiddenPhotos();},{threshold:.01});photoObserver.observe(host);enqueuePhoto(host);}
+    if(window.IntersectionObserver){if(!photoObserver)photoObserver=new IntersectionObserver(entries=>{for(const entry of entries){if(entry.isIntersecting)enqueuePhoto(entry.target);else photoProbed.delete(entry.target);}stopHiddenPhotos();},{threshold:.01});photoObserver.observe(host);}
     else enqueuePhoto(host);
   }
   const MAX_PREVIEW_BYTES=100*1024*1024,MAX_CACHE_BYTES=32*1024*1024;
@@ -356,7 +356,6 @@
   document.addEventListener('tenant-chat-close',clear);
   // Operator history only needs preview binding; legacy loaded events carry a different contract.
   document.addEventListener('tenant-chat-attachments-ready',bind);
-  document.addEventListener('tenant-chat-attachments-preview-ready',bind);
   document.addEventListener('tenant-chat-loaded',bind);
   document.addEventListener('tenant-chat-history-added',bind);
   document.getElementById('closeModal')?.addEventListener('click',clear);
