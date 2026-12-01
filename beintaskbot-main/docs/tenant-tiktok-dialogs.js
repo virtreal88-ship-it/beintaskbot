@@ -8,10 +8,10 @@
     if (cls) el.className = cls;
     return el;
   };
-  async function api(member, params, data, signal) {
+  async function api(member, params, data, signal, keepalive = false) {
     const query = new URLSearchParams({...params, expected_tenant_id:member.tenant_id, expected_user_id:member.telegram_id});
     const response = await fetch(endpoint+'?'+query, {method:data?'POST':'GET', cache:'no-store', credentials:'same-origin',
-      signal, ...(data?{headers:{'Content-Type':'application/json'},body:JSON.stringify(data)}:{})});
+      signal, keepalive, ...(data?{headers:{'Content-Type':'application/json'},body:JSON.stringify(data)}:{})});
     if (!response.ok) throw Object.assign(Error('TikTok · '+response.status), {status:response.status});
     return response.json();
   }

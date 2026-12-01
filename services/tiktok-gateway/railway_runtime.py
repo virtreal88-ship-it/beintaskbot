@@ -3,6 +3,7 @@ import asyncio
 import base64
 import logging
 import os
+import time
 from contextlib import asynccontextmanager
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -14,6 +15,7 @@ from browser_slot import open_browser
 from journal import Conflict, Journal
 from private_api import application
 from profiles import ProfileVault
+from qr_login import QRPage
 from web_history import (LIST, THREAD, handle, open_thread, sync_open_thread,
                          sync_thread_list)
 
@@ -25,6 +27,7 @@ EMPTY = '[data-e2e="dm-empty-conversation-list"], [data-e2e="dm-new-empty-inbox"
 EDITOR = '[data-e2e="message-input-area"] [contenteditable="true"], [data-e2e="dm-new-input"] [contenteditable="true"], [contenteditable="true"][role="textbox"]'
 SEND = 'button[data-e2e="message-send"], [data-e2e="dm-new-send-btn"][role="button"], button[aria-label="Send"]'
 log = logging.getLogger(__name__)
+CARD_LEASE_SECONDS = 35
 
 
 def first_party(url):
@@ -63,11 +66,41 @@ class RailwayBrowser:
         self.slot = asyncio.Lock()
         self.pairing = None
         self.qr = None
+        self.qr_expiry = None
+        self.card = None
+        self.lease = None
+        self.closed_cards = {}
         self.state = "resuming" if vault.exists(*scope) else "disconnected"
         self.after = ""
 
-    def status(self):
-        return {"state": self.state, "handle": self.owner, "qr": self.qr if self.state == "pairing" else None}
+    def status(self, card=None):
+        if self.card is not None and self.card != card:
+            return {"state": "pairing_elsewhere", "handle": self.owner}
+        remaining = max(0, self.qr_expiry - time.time()) if self.qr_expiry else 0
+        visible = self.state == "pairing" and remaining > 0 and self.qr is not None
+        return {"state": self.state, "handle": self.owner, "qr": self.qr if visible else None,
+                "qr_remaining_ms": int(remaining * 1000) if visible else None}
+
+    def touch(self, card):
+        if card and self.card == card and self.pairing and not self.pairing.done():
+            self.lease.cancel()
+            self.lease = asyncio.get_running_loop().call_later(CARD_LEASE_SECONDS, self.expire_card, card)
+        return self.status(card)
+
+    def expire_card(self, card):
+        if self.card == card and self.pairing and not self.pairing.done():
+            self.state = self.before_pairing
+            self.qr = self.qr_expiry = None
+            self.pairing.cancel()
+
+    async def close_card(self, card):
+        now = time.monotonic()
+        self.closed_cards = {key: end for key, end in self.closed_cards.items() if end > now}
+        self.closed_cards[card] = now + CARD_LEASE_SECONDS
+        if self.card == card:
+            self.expire_card(card)
+            await self.stop()
+        return self.status(card)
 
     @asynccontextmanager
     async def page(self):
@@ -83,44 +116,26 @@ class RailwayBrowser:
                 self.state = "browser_unavailable"
             raise
 
-    def connect(self):
-        if self.state not in ("connected","pairing") and (not self.pairing or self.pairing.done()):
+    def connect(self, card):
+        if self.closed_cards.get(card, 0) > time.monotonic():
+            raise Conflict("Card has closed")
+        if self.state in ("disconnected","login_required","browser_unavailable") and (not self.pairing or self.pairing.done()):
+            self.card = card
+            self.before_pairing = self.state
             self.state = "pairing"
             self.pairing = asyncio.create_task(self.pair())
-        return self.status()
+            self.lease = asyncio.get_running_loop().call_later(CARD_LEASE_SECONDS, self.expire_card, card)
+        return self.status(card)
 
     async def pair(self):
         try:
-            async with asyncio.timeout(180), self.page() as page:
+            async with self.page() as page:
                 if self.vault.exists(*self.scope):
                     await page.goto(INBOX, wait_until="domcontentloaded")
                 if not first_party(page.url) or await identity(page) != self.owner:
-                    await page.goto(LOGIN, wait_until="domcontentloaded")
-                    while True:
-                        if not first_party(page.url):
-                            raise Conflict("Unexpected login origin")
-                        if await page.locator('[data-e2e="captcha"], iframe[src*="captcha"]').first.is_visible():
-                            raise Conflict("Login requires platform verification")
-                        try:
-                            who = await identity(page)
-                        except BrowserError as exc:
-                            if "navigation" in str(exc).lower() or "context was destroyed" in str(exc).lower():
-                                await asyncio.sleep(.3)
-                                continue
-                            raise
-                        if who:
-                            if who != self.owner:
-                                raise Conflict("Wrong account")
-                            break
-                        qr = page.locator(QR)
-                        if await qr.count() == 1 and await qr.is_visible():
-                            image = await qr.screenshot(type="png", timeout=3000)
-                            self.qr = base64.b64encode(image).decode("ascii")
-                        else:
-                            self.qr = None
-                        if "/login" not in urlsplit(page.url).path and self.qr is None:
-                            await page.locator(SELF).first.wait_for(timeout=12000)
-                        await asyncio.sleep(1)
+                    await self.await_scan(page)
+                self.state = "confirming"
+                self.qr = self.qr_expiry = None
                 await page.goto(INBOX, wait_until="domcontentloaded")
                 await page.locator(SELF).first.wait_for(timeout=12000)
                 if await identity(page) != self.owner:
@@ -132,13 +147,74 @@ class RailwayBrowser:
                 self.state = "login_required"
             log.warning("TikTok pairing requires owner attention (%s)", type(exc).__name__)
         finally:
-            self.qr = None
+            self.release_card()
+
+    def release_card(self):
+        if self.lease:
+            self.lease.cancel()
+        self.lease = self.card = self.qr = self.qr_expiry = None
+
+    async def await_scan(self, page):
+        observation = QRPage(page)
+        try:
+            await page.goto(LOGIN, wait_until="domcontentloaded")
+            started = time.monotonic()
+            saw_valid_qr = False
+            while True:
+                if observation.failed or not first_party(page.url) or await page.locator('[data-e2e="captcha"], iframe[src*="captcha"]').first.is_visible():
+                    raise Conflict("Login requires platform verification")
+                try:
+                    who = await identity(page)
+                except BrowserError as exc:
+                    if "navigation" in str(exc).lower() or "context was destroyed" in str(exc).lower():
+                        await asyncio.sleep(.3)
+                        continue
+                    raise
+                if who:
+                    if who != self.owner:
+                        raise Conflict("Wrong account")
+                    return
+                if observation.scanned or "/login" not in urlsplit(page.url).path:
+                    if self.state != "confirming":
+                        started = time.monotonic()
+                    self.state = "confirming"
+                    self.qr = self.qr_expiry = None
+                    if time.monotonic() - started > 90:
+                        raise TimeoutError("Account confirmation timed out")
+                elif observation.remaining() == 0:
+                    # Reload the native login page only after TikTok's own deadline.
+                    if not saw_valid_qr:
+                        raise Conflict("TikTok issued no usable QR")
+                    saw_valid_qr = False
+                    self.qr = self.qr_expiry = None
+                    observation.expiry = None
+                    started = time.monotonic()
+                    await page.goto(LOGIN, wait_until="domcontentloaded")
+                else:
+                    qr = page.locator(QR)
+                    if observation.expiry and await qr.count() == 1 and await qr.is_visible():
+                        self.state = "pairing"
+                        if self.qr_expiry != observation.expiry or not self.qr:
+                            expiry = observation.expiry
+                            image = await qr.screenshot(type="png", timeout=3000)
+                            if observation.expiry == expiry and not observation.scanned:
+                                self.qr = base64.b64encode(image).decode("ascii")
+                                self.qr_expiry = expiry
+                                saw_valid_qr = True
+                        started = time.monotonic()
+                    else:
+                        self.qr = self.qr_expiry = None
+                        if time.monotonic() - started > 30:
+                            raise TimeoutError("No usable QR with provider expiry")
+                await asyncio.sleep(.4)
+        finally:
+            await observation.close()
 
     async def stop(self):
         if self.pairing and not self.pairing.done():
             self.pairing.cancel()
             await asyncio.gather(self.pairing, return_exceptions=True)
-        self.qr = None
+        self.release_card()
 
     async def disconnect(self):
         self.state = "disconnected"

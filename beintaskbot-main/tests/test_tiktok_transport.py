@@ -6,6 +6,7 @@ import os
 import re
 import sys
 import tempfile
+import time
 import unittest
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -123,9 +124,31 @@ class TransportTests(unittest.IsolatedAsyncioTestCase):
             scope = str(uuid4()), str(uuid4())
             vault = ProfileVault(root/"vault",root/"scratch",os.urandom(32))
             runtime = RailwayBrowser(Journal(root/"db"),scope,vault,"owner","peer",browser=unavailable)
-            runtime.connect()
+            runtime.connect(str(uuid4()))
             await runtime.pairing
             self.assertEqual(runtime.status()["state"],"browser_unavailable")
+            self.assertFalse(vault.exists(*scope))
+
+    async def test_abandoned_card_times_out_without_another_tab_extending_it(self):
+        entered=asyncio.Event()
+        @asynccontextmanager
+        async def blocked(*args):
+            entered.set()
+            await asyncio.Event().wait()
+            yield
+        with tempfile.TemporaryDirectory() as tmp, patch("railway_runtime.CARD_LEASE_SECONDS",.15):
+            root=Path(tmp)
+            scope=str(uuid4()),str(uuid4())
+            vault=ProfileVault(root/"vault",root/"scratch",os.urandom(32))
+            runtime=RailwayBrowser(Journal(root/"db"),scope,vault,"owner","peer")
+            card, foreign=str(uuid4()),str(uuid4())
+            with patch.object(runtime,"page",blocked):
+                runtime.connect(card)
+                await asyncio.wait_for(entered.wait(),2)
+                self.assertEqual(runtime.touch(foreign)["state"],"pairing_elsewhere")
+                await asyncio.wait_for(asyncio.gather(runtime.pairing,return_exceptions=True),2)
+            self.assertIsNone(runtime.card)
+            self.assertEqual(runtime.state,"disconnected")
             self.assertFalse(vault.exists(*scope))
 
     async def test_shipped_dialogs_to_browser_and_recipient(self):
@@ -133,6 +156,8 @@ class TransportTests(unittest.IsolatedAsyncioTestCase):
         token="fixture-token-"*4
         received=[]
         scan=asyncio.Event()
+        confirmed=asyncio.Event()
+        issued=[]
         docs=ROOT/"docs"
         with tempfile.TemporaryDirectory() as tmp:
             root=Path(tmp)
@@ -153,10 +178,20 @@ class TransportTests(unittest.IsolatedAsyncioTestCase):
                             return await route.fulfill(content_type="text/html",body=html)
                         if path=="https://www.tiktok.com/login/qrcode":
                             return await route.fulfill(content_type="text/html",body="""<div data-e2e="qr-code"><canvas></canvas></div>
-                              <script>fetch('/fixture-scan').then(()=>{localStorage.ok=1;location.replace('/business-suite/messages')})</script>""")
+                              <script>fetch('/passport/web/get_qrcode/').then(r=>r.json()).then(({data})=>{
+                                const c=document.querySelector('canvas').getContext('2d');
+                                c.fillRect(0,0,data.number*12,40);
+                              });setInterval(async()=>{await fetch('/passport/web/check_qrconnect/');
+                              if((await (await fetch('/fixture-scan')).json()).confirmed){
+                                localStorage.ok=1;location.replace('/business-suite/messages');}},350)</script>""")
+                        if path=="https://www.tiktok.com/passport/web/get_qrcode/":
+                            issued.append(time.time())
+                            ttl=8 if len(issued)==1 else 90
+                            return await route.fulfill(json={"data":{"expire_time":int(time.time())+ttl,"number":len(issued)}})
                         if path=="https://www.tiktok.com/fixture-scan":
-                            await scan.wait()
-                            return await route.fulfill(body="ok")
+                            return await route.fulfill(json={"confirmed":confirmed.is_set()})
+                        if path=="https://www.tiktok.com/passport/web/check_qrconnect/":
+                            return await route.fulfill(json={"data":{"status":"scanned" if scan.is_set() else "new"}})
                         if path=="https://www.tiktok.com/fixture-delivery" and route.request.method=="POST":
                             received.append(route.request.post_data)
                             return await route.fulfill(json={"id":52+len(received)})
@@ -200,8 +235,33 @@ class TransportTests(unittest.IsolatedAsyncioTestCase):
                             await open_tiktok_card(page, origin)
                             await page.get_by_role("button",name="Подключить аккаунт TikTok").click()
                             await page.get_by_alt_text("QR-код входа в TikTok").wait_for()
+                            await page.get_by_role("timer").wait_for()
+                            first_qr=await page.get_by_alt_text("QR-код входа в TikTok").get_attribute("src")
+                            owner_card=runtime.card
+                            other=str(uuid4())
+                            self.assertEqual(runtime.connect(other)["state"],"pairing_elsewhere")
+                            self.assertNotIn("qr",runtime.touch(other))
+                            await runtime.close_card(other)
+                            self.assertEqual(runtime.card,owner_card)
+                            await page.wait_for_function("""prev=>{const q=document.querySelector('[data-tiktok-connection] img');
+                                return q && q.src!==prev}""",arg=first_qr,timeout=20000)
+                            self.assertEqual(len(issued),2)
+                            self.assertEqual(runtime.card,owner_card)
+                            await page.get_by_role("button",name="Закрыть",exact=True).click()
+                            async with asyncio.timeout(8):
+                                while runtime.card is not None:
+                                    await asyncio.sleep(.1)
+                            self.assertEqual(runtime.state,"disconnected")
+                            self.assertFalse(vault.exists(tenant,account))
+                            await page.locator(".chakra-card__root").filter(has_text="Переписка в разделе").get_by_role("button").click()
+                            await page.get_by_role("button",name="Подключить аккаунт TikTok").click()
+                            await page.get_by_role("timer").wait_for()
                             scan.set()
+                            await page.get_by_text("QR-код отсканирован.",exact=False).wait_for()
+                            self.assertEqual(await page.get_by_alt_text("QR-код входа в TikTok").count(),0)
+                            confirmed.set()
                             await page.get_by_text("Аккаунт подключён.",exact=False).wait_for()
+                            self.assertEqual(await page.get_by_alt_text("QR-код входа в TikTok").count(),0)
                             await page.goto(origin+"/app?view=dialogs")
                             for script in ("tenant-operator-i18n.js","tenant-tiktok-dialogs.js","tenant-operator-dialogs.js"):
                                 await page.add_script_tag(path=str(docs/script))

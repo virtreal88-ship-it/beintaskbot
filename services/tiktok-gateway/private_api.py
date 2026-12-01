@@ -33,17 +33,25 @@ def application(journal, tenant, account, token, *, test_thread=None, transport=
         if (request.headers.get("X-Tenant-Id"), request.headers.get("X-Account-Id")) != scope:
             return reply({"error": "scope_unavailable"}, 404)
         try:
-            if set(request.query) == {"account"} and request.query.getall("account") == ["1"]:
+            if (request.query.getall("account", []) == ["1"] and set(request.query) <= {"account","card"}
+                    and len(request.query.getall("card", [])) <= 1):
+                card = str(UUID(request.query["card"])) if "card" in request.query else None
                 if request.method == "GET":
-                    return reply(runtime.status() if runtime else {"state":"disabled"})
+                    return reply(runtime.touch(card) if runtime else {"state":"disabled"})
                 action = await request.json() if request.content_type == "application/json" else None
-                if action not in ({"action":"connect"}, {"action":"disconnect"}):
+                if action not in ({"action":"connect"}, {"action":"disconnect"}, {"action":"close"}):
                     raise ValueError()
                 if not runtime:
                     return reply({"error":"transport_disabled"}, 503)
                 async with account_lock:
+                    if action["action"] in ("close", "connect") and not card:
+                        raise ValueError("Card ID required")
+                    if action["action"] == "close":
+                        return reply(await runtime.close_card(card))
                     if action["action"] == "connect":
-                        return reply(runtime.connect())
+                        return reply(runtime.connect(card))
+                    if runtime.card:
+                        raise Conflict("Close the pairing card first")
                     if runtime.state != "disconnected":
                         # Stop new sends before cancelling a claimed command.
                         runtime.state = "disconnected"
