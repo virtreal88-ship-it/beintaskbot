@@ -35,6 +35,7 @@ const shell=`<!doctype html><meta charset="utf-8"><style>.operator-composer{marg
  assert.equal(await draftName(),'');
  assert.equal(await paste('#chatText',{itemsOnly:true}),true);
  await page.waitForFunction(()=>document.querySelector('.operator-customer-media strong')?.textContent==='screenshot.png');
+ assert.equal(await remove.textContent(),'×','draft has an accessible compact remove control');
  assert.equal(await page.locator('#operatorComposerPrimary').getAttribute('data-action'),'media');
  await preview.waitFor();
  assert.equal(await paste('#chatText'),false,'paste cannot replace a pending attachment');
@@ -108,6 +109,17 @@ const shell=`<!doctype html><meta charset="utf-8"><style>.operator-composer{marg
  await page.reload();await page.waitForFunction(()=>document.getElementById('operatorComposerPrimary').dataset.action==='media');await page.locator('#operatorComposerPrimary').click();await page.waitForTimeout(50);assert.equal(posts,1);assert(checks>=2);
  accept=true;await page.locator('#operatorComposerPrimary').click();await page.waitForFunction(()=>document.querySelector('.operator-customer-media').hidden&&document.querySelector('.operator-customer-media p').textContent==='');assert.equal(posts,1);
  await page.reload();await add.waitFor();await page.waitForFunction(()=>!document.getElementById('operatorMediaAdd').disabled);assert.equal(await page.locator('.operator-customer-media').isVisible(),false,'accepted receipt does not return as a permanent banner after reopen');
+ await add.click();const uncertainChooser=page.waitForEvent('filechooser');await page.locator('.operator-media-menu button').first().click();
+ await(await uncertainChooser).setFiles({name:'uncertain.png',mimeType:'image/png',buffer:png});
+ await preview.waitFor();await preview.getByRole('textbox',{name:'Добавьте подпись'}).fill('Test caption');await previewSend.click();
+ await page.waitForFunction(()=>document.querySelector('.operator-customer-media p').textContent.includes('неизвестен'));
+ assert.equal(posts,2);page.once('dialog',dialog=>dialog.accept());await remove.click();
+ await page.waitForFunction(()=>document.querySelector('.operator-customer-media').hidden);
+ assert.equal(posts,2,'dismissing an unknown result never resends');
+ const savedUnknown=await page.evaluate(async()=>{const s=window.createTenantVoiceStore(indexedDB,'media');return s.latestReceipt(JSON.stringify(['tenant','20','7','channel','chat']));});
+ assert.equal(savedUnknown.state,'unknown');assert.equal(savedUnknown.dismissed,true);assert(savedUnknown.request_id);
+ await page.reload();await add.waitFor();await page.waitForFunction(()=>!document.getElementById('operatorMediaAdd').disabled);
+ assert.equal(await page.locator('.operator-customer-media').isVisible(),false,'dismissal survives reload while receipt remains');
  // Separate stores prevent file drafts from colliding with customer voice.
  assert.equal(await page.evaluate(async()=>{const voice=window.createTenantVoiceStore();return (await voice.get(JSON.stringify(['tenant','20','7','channel','chat'])))===undefined;}),true);
  enabled=false;await page.reload();await add.waitFor();await page.waitForTimeout(50);assert.equal(await add.isDisabled(),true);
@@ -119,5 +131,5 @@ const shell=`<!doctype html><meta charset="utf-8"><style>.operator-composer{marg
  await page.waitForFunction(()=>document.querySelector('.operator-customer-media strong')?.textContent==='kept.png');
  enabled=false;await page.evaluate(()=>{window.tenantOperator.currentDialog.can_send=false;window.tenantOperator.currentDialog.lifecycle.state='closed';document.dispatchEvent(new Event('tenant-chat-attachments-ready'));});
  await page.waitForFunction(()=>document.querySelector('.operator-customer-media strong')?.textContent==='kept.png'&&document.getElementById('operatorComposerPrimary').disabled);
- assert.equal(posts,1,'accept/close never dispatches a draft automatically');assert.deepEqual(errors,[]);await context.close();console.log('PASS media selection, scoped persistence, unknown recovery without resend, namespace and disabled capability');
+ assert.equal(posts,2,'accept/close never dispatches a draft automatically');assert.deepEqual(errors,[]);await context.close();console.log('PASS media selection, scoped persistence, unknown recovery without resend, namespace and disabled capability');
  }finally{await browser.close();}})().catch(e=>{console.error(e);process.exitCode=1;});
