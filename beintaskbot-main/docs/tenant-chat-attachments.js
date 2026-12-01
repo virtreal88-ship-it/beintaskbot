@@ -219,7 +219,7 @@
   const stop=media=>{if(media&&['AUDIO','VIDEO'].includes(media.tagName))media.pause?.();};
   function clear(dropCache=false){
     clearTimeout(photoWake);photoWake=null;
-    photoQueue=[];photoObserver?.disconnect();photoQueued=new WeakSet();photoProbed=new WeakSet();
+    photoQueue=[];photoObserver?.disconnect();photoObserver=undefined;photoQueued=new WeakSet();photoProbed=new WeakSet();
     if(dropCache===true){photoAttempts.clear();photoCooldown.clear();}
     if(photoViewer){if(history.state?.operatorPhotoViewer===photoViewer.token){const state={...history.state};delete state.operatorPhotoViewer;history.replaceState(state,'',location.href);}closePhotoViewer(true);}
     epoch++;

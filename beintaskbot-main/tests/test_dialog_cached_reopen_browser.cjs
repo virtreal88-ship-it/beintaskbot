@@ -1,0 +1,202 @@
+/* Cached dialog reopen behavior with synthetic CRM APIs only. */
+const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path');
+const {chromium}=require(process.env.PLAYWRIGHT_MODULE||'../.support-test-deps/node_modules/playwright');
+const docs=path.resolve(__dirname,'../docs'),tenant='00000000-0000-4000-8000-000000000101';
+const profile={success:true,member:{tenant_id:tenant,telegram_id:33,role:'owner',active:true,permissions:['dialogs']},capabilities:{modules:{tasks:true,dialogs:true},dialog_reply_templates:true,dialog_company_binding:true}};
+const sharedConversation='994100000777@s.whatsapp.net';
+const dialogs=[
+  {suffix:'01',channel_id:'00000000-0000-4000-8000-000000000201',conversation_id:sharedConversation,lead_id:101,customer_name:'Synthetic Shared 01',channel_name:'WhatsApp 01'},
+  {suffix:'02',channel_id:'00000000-0000-4000-8000-000000000202',conversation_id:'994100000778@s.whatsapp.net',lead_id:102,customer_name:'Synthetic A02',channel_name:'WhatsApp 02'},
+  ...Array.from({length:19},(_,index)=>{const suffix=String.fromCharCode(66+index);return{suffix,channel_id:`00000000-0000-4000-8000-0000000002${String(index+3).padStart(2,'0')}`,conversation_id:`994100000${String(780+index)}@s.whatsapp.net`,lead_id:103+index,customer_name:`Synthetic ${suffix}`,channel_name:`Source ${suffix}`};})
+].map(row=>({...row,provider:'connect',customer_kind:'contact',state:'human',can_send:true,controls_allowed:true,available_actions:[],last_message_id:`${row.suffix}-10`,last_message_direction:'outgoing'}));
+const historyByChannel=new Map(dialogs.map(row=>[row.channel_id,0]));
+function gate(){let arrived,release;const waiting=new Promise(resolve=>arrived=resolve),held=new Promise(resolve=>release=resolve);return{waiting,release,hold:async()=>{arrived();await held;}};}
+function history(row){
+  const messages=Array.from({length:10},(_,index)=>({id:`${row.suffix}-${index+1}`,direction:index%2?'incoming':'outgoing',body:`Synthetic ${row.suffix} message ${index+1}`,message_type:'text'}));
+  if(row.channel_id===dialogs[0].channel_id)messages[9]={id:'01-media-row',external_id:'synthetic-media-01',direction:'incoming',body:'Synthetic 01 message 10',message_type:'image',source:'connect',source_lead_id:row.lead_id,source_channel_id:row.channel_id,source_conversation_id:row.conversation_id,media_version:'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',media_filename:'cached-01.png',media_size_bytes:68};
+  return{success:true,result:{dialog:{...row},messages,next_before:null}};
+}
+function keyFor(url){const channel=new URL(url).searchParams.get('channel_id');return dialogs.find(row=>row.channel_id===channel);}
+function percentile(values,p){const sorted=[...values].sort((a,b)=>a-b);return sorted[Math.min(sorted.length-1,Math.ceil(p*sorted.length)-1)]||0;}
+(async()=>{
+  const browser=await chromium.launch({args:['--no-sandbox']});
+  let historyGate=null;
+  try{
+    const context=await browser.newContext({viewport:{width:1280,height:840}}),page=await context.newPage();
+    const errors=[];page.on('pageerror',error=>errors.push(error.message));
+    let deniedChannel='',transientFailures=0,sendCalls=0,attachmentRequests=0;
+    await page.route('**/*',async route=>{
+      const url=new URL(route.request().url()),name=url.pathname;
+      const fulfill=(data,status=200)=>route.fulfill({status,json:data});
+      if(name==='/app')return route.fulfill({contentType:'text/html',body:fs.readFileSync(path.join(docs,'tenant-app.html'),'utf8')});
+      if(name.startsWith('/assets/')){const file=path.join(docs,path.basename(name));return fs.existsSync(file)?route.fulfill({path:file}):route.fulfill({status:404,body:''});}
+      if(name==='/api/platform/me')return fulfill(profile);
+      if(name.endsWith('/chat/attachment')){
+        attachmentRequests++;
+        if(url.searchParams.has('cache_only'))return route.fulfill({status:204,body:''});
+        const png=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jboAAAAAASUVORK5CYII=','base64');
+        return route.fulfill({status:200,headers:{'content-type':'image/png','content-length':String(png.length),'content-disposition':'inline; filename="synthetic.png"'},body:png});
+      }
+      if(name.endsWith('/dialogs/company-panel/preferences'))return fulfill({success:true,result:{open:false}});
+      if(name.endsWith('/dialog-company'))return fulfill({success:true,binding:null});
+      if(name.endsWith('/reply-templates'))return fulfill({success:true,result:{available:false,templates:[]}});
+      if(name.endsWith('/dialogs/history')){
+        const row=keyFor(route.request().url());if(!row)return fulfill({success:false,error:'unknown synthetic dialog'},404);
+        historyByChannel.set(row.channel_id,(historyByChannel.get(row.channel_id)||0)+1);
+        const currentGate=historyGate&&historyGate.channel_id===row.channel_id?historyGate.gate:null;
+        if(currentGate){historyGate=null;await currentGate.hold();}
+        if(deniedChannel===row.channel_id)return fulfill({success:false,error:'Synthetic access denied',scope_verified:true},403);
+        if(transientFailures&&row.channel_id===dialogs[2].channel_id){transientFailures--;return fulfill({success:false,error:'Synthetic temporary failure'},503);}
+        return fulfill(history(row));
+      }
+      if(/\/messages\/send$/.test(name)||/\/dialogs\/send$/.test(name)){sendCalls++;return fulfill({success:true});}
+      if(name.endsWith('/dialogs'))return fulfill({success:true,result:{dialogs,channels:[],agents:[],next_offset:null}});
+      return fulfill({success:true,result:{}});
+    });
+    await page.goto('https://crm.test/app?view=dialogs');
+    const rowFor=row=>page.locator('#operatorRows .operator-row').filter({hasText:row.customer_name}).first(),clickRow=row=>rowFor(row).evaluate(el=>{window.__cacheClickAt=performance.now();el.onclick?.();});
+    const openRoute=row=>page.evaluate(route=>{window.__cacheClickAt=performance.now();void window.tenantOperator.openDialog(route,true);},row);
+    const openAndWait=async row=>{await openRoute(row);await page.waitForFunction(({name,text})=>document.querySelector('#operatorConversationHeader')?.textContent.includes(name)&&document.querySelector('#chatRows')?.textContent.includes(text)&&document.querySelector('#chatText'),{name:row.customer_name,text:`Synthetic ${row.suffix} message 10`},{timeout:8000});};
+
+    // Cold open must expose a writable composer immediately and retain its DOM node.
+    const coldGate=gate();historyGate={channel_id:dialogs[0].channel_id,gate:coldGate};
+    await clickRow(dialogs[0]);await Promise.race([coldGate.waiting,new Promise((_,reject)=>setTimeout(()=>reject(new Error('cold history request not observed')),8000))]);
+    const coldInput=page.locator('#chatText');await coldInput.waitFor({timeout:5000});
+    assert.equal(await coldInput.isEnabled(),true,'cold-open composer is writable before the history API responds');
+    await coldInput.fill('cold draft');await coldInput.evaluate(el=>{el.setSelectionRange(4,4);window.coldComposer=el;});
+    coldGate.release();await page.waitForFunction(()=>document.querySelector('#chatRows')?.textContent.includes('Synthetic 01 message 10'));
+    assert.equal(await coldInput.evaluate(el=>el===window.coldComposer),true,'cold-open refresh preserves the same textarea node');
+    assert.equal(await coldInput.inputValue(),'cold draft');
+    assert.equal(await coldInput.evaluate(el=>el.selectionStart),4);
+
+    for(const row of dialogs.slice(1))await openAndWait(row);
+
+    // Returning to a warm chat paints its normal conversation immediately while a 2-second API request is held.
+    const delayed=gate();historyGate={channel_id:dialogs[0].channel_id,gate:delayed};
+    await openRoute(dialogs[1]);await page.waitForFunction(()=>document.querySelector('#chatRows')?.textContent.includes('Synthetic 02 message 10'),undefined,{timeout:8000});await page.waitForFunction(()=>document.querySelector('#operatorConversationContent')?.getAttribute('aria-busy')==='false',undefined,{timeout:8000});
+    await page.evaluate(leadId=>document.dispatchEvent(new CustomEvent('tenant-chat-history-reset',{detail:{lead_id:leadId,dropCache:true}})),dialogs[0].lead_id);
+    const requestsBeforeDelayed=historyByChannel.get(dialogs[0].channel_id),mediaRequestsBeforeDelayed=attachmentRequests;
+    const autoPhoto=page.waitForResponse(response=>{const url=new URL(response.url());return url.pathname.endsWith('/chat/attachment')&&url.searchParams.has('auto_preview');},{timeout:8000});
+    await openRoute(dialogs[0]);await page.waitForFunction(()=>document.querySelector('#operatorConversationHeader')?.textContent.includes('Synthetic Shared 01'),undefined,{timeout:5000});await Promise.race([delayed.waiting,new Promise((_,reject)=>setTimeout(()=>reject(new Error('delayed history request not observed')),8000))]);
+    assert.equal(historyByChannel.get(dialogs[0].channel_id),requestsBeforeDelayed+1,'one history request is issued for one warm reopen');
+    const preview=page.locator('.operator-dialog-cache-preview');await preview.waitFor();
+    assert.equal(await preview.locator('#chatRows [data-chat-attachment]').count(),0,'cached preview keeps attachment downloads outside the cached history view');
+    await page.waitForTimeout(50);
+    assert.equal(attachmentRequests,mediaRequestsBeforeDelayed,'cached preview does not start a file request before history refresh');
+    assert.equal(await page.locator('#operatorConversationContent').getAttribute('aria-busy'),'true','cached content remains visible while the history request is held');
+    assert.equal(await page.locator('#operatorConversationHeader').textContent().then(text=>text.includes('Synthetic Shared 01')),true);
+    assert.equal(await page.locator('#operatorConversationHeader').textContent().then(text=>text.includes('WhatsApp 01')),true,'source is visible in the header');
+    assert.equal(await page.locator('#chatRows').textContent().then(text=>text.includes('Synthetic 01 message 10')),true);
+    await page.locator('#chatRows').evaluate(el=>new Promise(resolve=>requestAnimationFrame(()=>setTimeout(resolve,20))));
+    assert.equal(await page.locator('#chatRows').evaluate(el=>el.scrollTop+el.clientHeight>=el.scrollHeight-2),true,'cached preview opens at its saved position or at the latest message');
+    assert.equal(await page.locator('#chatRows').getAttribute('inert'),null);
+    assert.equal(await page.locator('#chatText').isEnabled(),true,'draft input is enabled while access is being checked');
+    assert.equal(await page.locator('#operatorConversationContent #sendChat').isDisabled(),true,'sending stays disabled until the fresh response');
+    assert.equal(await page.locator('.operator-dialog-skeleton-label').count(),0,'cached view has no loading message');
+    assert.equal(await page.locator('.operator-dialog-refresh-shimmer').count(),0,'cached view has no loading stripe');
+    const previewInput=page.locator('#chatText');
+    await previewInput.fill('typed while checking');await previewInput.evaluate(el=>{el.setSelectionRange(7,7);window.cachedComposer=el;});
+    await page.waitForTimeout(2050);
+    console.log('DELAYED_API_MOCK delay_ms=2050 cached_preview_visible=true composer_editable=true send_disabled_until_fresh_permission=true');
+    assert.equal(await page.locator('.operator-dialog-cache-preview').count(),1,'cached messages remain visible during the delayed request');
+    delayed.release();await page.waitForFunction(()=>document.querySelector('#operatorConversationContent')?.getAttribute('aria-busy')==='false');
+    const visibleAttachment=page.locator('#chatRows [data-chat-attachment]').first();
+    await visibleAttachment.waitFor({timeout:5000});await visibleAttachment.scrollIntoViewIfNeeded();
+    await autoPhoto;await visibleAttachment.locator('[data-media-preview]').waitFor({timeout:5000});
+    assert.equal(attachmentRequests>mediaRequestsBeforeDelayed,true,'visible attachment loads through its separate endpoint after normal history render');
+    assert.equal(await previewInput.evaluate(el=>el===window.cachedComposer),true,'the textarea node remains mounted after refresh');
+    assert.equal(await previewInput.inputValue(),'typed while checking');
+    assert.equal(await previewInput.evaluate(el=>el.selectionStart),7,'caret is restored');
+    assert.equal(await page.locator('#operatorConversationContent #sendChat').isDisabled(),false,'fresh response enables sending when authorized');
+    assert.equal(sendCalls,0,'typing while the permission check is pending does not send later');
+
+    // A distinct source keeps its own route and history.
+    await openAndWait(dialogs[1]);
+    assert.equal(await page.locator('#operatorConversationHeader').textContent().then(text=>text.includes('WhatsApp 02')),true);
+    assert.equal(await page.locator('#chatRows').textContent().then(text=>text.includes('Synthetic 02 message 10')),true);
+
+    // Measure 20 unique warm transitions under 6x CPU slowdown. Hold each API response until first paint.
+    const cdp=await context.newCDPSession(page);await cdp.send('Emulation.setCPUThrottlingRate',{rate:6});
+    await openAndWait(dialogs[0]);
+    const samples=[],heldGates=[];let metricHistoryRequests=0;
+    for(let index=0;index<20;index++){
+      const next=dialogs[index+1];
+      const requestGate=gate();historyGate={channel_id:next.channel_id,gate:requestGate};
+      const requestsBefore=historyByChannel.get(next.channel_id)||0;
+      const paint=page.evaluate(route=>new Promise(resolve=>{
+        const content=document.querySelector('#operatorConversationContent'),key=`connect:${route.channel_id}:${route.conversation_id}:${route.lead_id}`,started=performance.now();let settled=false;
+        const observer=new MutationObserver(()=>check());
+        const check=()=>{const shell=content?.querySelector('.operator-dialog-cache-preview');if(settled||shell?.dataset.dialogKey!==key||!shell.querySelector('#chatRows')||!shell.querySelector('#chatText'))return;settled=true;const dom=performance.now()-started;observer.disconnect();requestAnimationFrame(()=>resolve({dom,frame:performance.now()-started}));};
+        observer.observe(content,{childList:true,subtree:true});void window.tenantOperator.openDialog(route,true);check();
+      }),next);
+      await Promise.race([requestGate.waiting,new Promise((_,reject)=>setTimeout(()=>reject(new Error(`history request ${index+1} not observed`)),8000))]);
+      assert.equal(historyByChannel.get(next.channel_id),requestsBefore+1,`warm reopen ${index+1} makes exactly one history request`);
+      metricHistoryRequests++;
+      const elapsed=await paint;samples.push(elapsed);heldGates.push(requestGate);
+    }
+    heldGates.forEach(requestGate=>requestGate.release());await page.waitForFunction(()=>document.querySelector('#operatorConversationContent')?.getAttribute('aria-busy')==='false');
+    const median=percentile(samples.map(sample=>sample.frame),.5),p90=percentile(samples.map(sample=>sample.frame),.9),domP90=percentile(samples.map(sample=>sample.dom),.9);
+    console.log(`CACHE_METRICS transitions=${samples.length} cpu=6x median_ms=${median.toFixed(1)} p90_ms=${p90.toFixed(1)} dom_p90_ms=${domP90.toFixed(1)} cache_hits=20 cache_misses=0 history_requests=${metricHistoryRequests} api_held_until_paint=true`);
+    assert.equal(samples.length,20);
+    assert(p90<=100,`warm-cache click-to-first-frame p90 ${p90.toFixed(1)}ms exceeded 100ms`);
+
+    // A late response from the first A open cannot overwrite the current B route after A → B → A-like switching.
+    const staleGate=gate();historyGate={channel_id:dialogs[0].channel_id,gate:staleGate};
+    await openRoute(dialogs[0]);await Promise.race([staleGate.waiting,new Promise((_,reject)=>setTimeout(()=>reject(new Error('stale history request not observed')),8000))]);
+    await openRoute(dialogs[1]);await page.waitForFunction(()=>document.querySelector('#operatorConversationHeader')?.textContent.includes('Synthetic A02')&&document.querySelector('#chatRows')?.textContent.includes('Synthetic 02 message 10'));
+    await page.waitForFunction(()=>document.querySelector('#operatorConversationContent')?.getAttribute('aria-busy')==='false');
+    staleGate.release();await page.waitForTimeout(50);
+    assert.equal(await page.locator('#operatorConversationHeader').textContent().then(text=>text.includes('Synthetic A02')),true,'a late history response cannot replace the selected route');
+    assert.equal(await page.locator('#chatRows').textContent().then(text=>text.includes('Synthetic 02 message 10')),true,'late history cannot replace the current messages');
+
+    // A revoked route removes its cached messages; a temporary failure keeps the preview and offers retry.
+    const syntheticBMessage=`Synthetic ${dialogs[2].suffix} message 10`,syntheticCMessage=`Synthetic ${dialogs[3].suffix} message 10`;
+    deniedChannel=dialogs[0].channel_id;await openAndWait(dialogs[2]);
+    const deniedGate=gate();historyGate={channel_id:dialogs[0].channel_id,gate:deniedGate};
+    await openRoute(dialogs[2]);await page.waitForFunction(text=>document.querySelector('#chatRows')?.textContent.includes(text),syntheticBMessage);
+    await openRoute(dialogs[0]);await deniedGate.waiting;await page.locator('.operator-dialog-cache-preview').waitFor();deniedGate.release();
+    await page.getByText('Synthetic access denied').waitFor();
+    assert.equal(await page.locator('#operatorConversationContent').textContent().then(text=>text.includes('Synthetic 01 message 10')),false,'revoked cached history is removed');
+    deniedChannel='';
+    await openAndWait(dialogs[2]);transientFailures=1;
+    await openRoute(dialogs[3]);await page.waitForFunction(text=>document.querySelector('#chatRows')?.textContent.includes(text),syntheticCMessage);
+    await openRoute(dialogs[2]);await page.getByRole('button',{name:/Повторить|Yenidən yoxla|Retry/}).waitFor();
+    assert.equal(await page.locator('#chatRows').textContent().then(text=>text.includes(syntheticBMessage)),true,'temporary failure retains cached history');
+    await page.getByRole('button',{name:/Повторить|Yenidən yoxla|Retry/}).click();await page.waitForFunction(()=>document.querySelector('#operatorConversationContent')?.getAttribute('aria-busy')==='false');
+    assert.equal(await page.locator('#chatRows').textContent().then(text=>text.includes(syntheticBMessage)),true);
+    assert.deepEqual(errors,[]);
+    console.log('PASS: cached and cold reopen, composer identity/caret, source isolation, delayed API, access revoke, transient retry.');
+
+    // Mobile viewport checks the same mounted composer and retained draft/focus during refresh.
+    const mobile=await browser.newPage({viewport:{width:390,height:844},isMobile:true,hasTouch:true,deviceScaleFactor:2});
+    mobile.on('pageerror',error=>errors.push(error.message));
+    await mobile.route('**/*',async route=>{
+      const url=new URL(route.request().url()),name=url.pathname;
+      const fulfill=(data,status=200)=>route.fulfill({status,json:data});
+      if(name==='/app')return route.fulfill({contentType:'text/html',body:fs.readFileSync(path.join(docs,'tenant-app.html'),'utf8')});
+      if(name.startsWith('/assets/')){const file=path.join(docs,path.basename(name));return fs.existsSync(file)?route.fulfill({path:file}):route.fulfill({status:404,body:''});}
+      if(name==='/api/platform/me')return fulfill(profile);
+      if(name.endsWith('/dialogs/company-panel/preferences'))return fulfill({success:true,result:{open:false}});
+      if(name.endsWith('/dialog-company'))return fulfill({success:true,binding:null});
+      if(name.endsWith('/reply-templates'))return fulfill({success:true,result:{available:false,templates:[]}});
+      if(name.endsWith('/dialogs/history')){const row=keyFor(route.request().url());if(!row)return fulfill({success:false},404);const currentGate=historyGate&&historyGate.channel_id===row.channel_id?historyGate.gate:null;if(currentGate){historyGate=null;await currentGate.hold();}return fulfill(history(row));}
+      if(name.endsWith('/dialogs'))return fulfill({success:true,result:{dialogs,channels:[],agents:[],next_offset:null}});
+      return fulfill({success:true,result:{}});
+    });
+    await mobile.goto('https://crm.test/app?view=dialogs');
+    const mobileOpen=row=>mobile.evaluate(route=>void window.tenantOperator.openDialog(route,true),row);
+    await mobileOpen(dialogs[0]);await mobile.waitForFunction(()=>document.querySelector('#chatRows')?.textContent.includes('Synthetic 01 message 10'));
+    await mobileOpen(dialogs[1]);await mobile.waitForFunction(()=>document.querySelector('#chatRows')?.textContent.includes('Synthetic 02 message 10'));
+    const mobileGate=gate();historyGate={channel_id:dialogs[0].channel_id,gate:mobileGate};
+    const mobileInput=mobile.locator('#chatText');await mobileOpen(dialogs[0]);await mobileGate.waiting;await mobile.waitForFunction(()=>document.querySelector('.operator-dialog-cache-preview'));
+    await mobileInput.fill('mobile draft');await mobileInput.evaluate(el=>{el.focus();el.setSelectionRange(6,6);window.mobileComposer=el;});mobileGate.release();
+    await mobile.waitForFunction(()=>document.querySelector('#operatorConversationContent')?.getAttribute('aria-busy')==='false');
+    assert.equal(await mobile.locator('#chatText').evaluate(el=>el===window.mobileComposer),true);
+    assert.equal(await mobile.locator('#chatText').inputValue(),'mobile draft');
+    assert.equal(await mobile.locator('#chatText').evaluate(el=>el.selectionStart),6);
+    assert.equal(await mobile.evaluate(()=>document.activeElement?.id), 'chatText');
+    assert.deepEqual(errors,[]);
+    console.log('PASS: mobile viewport retains composer, focus, draft, and caret.');
+    await mobile.close();
+  }finally{historyGate?.gate?.release();await browser.close();}
+})().catch(error=>{console.error(error);process.exitCode=1;});
