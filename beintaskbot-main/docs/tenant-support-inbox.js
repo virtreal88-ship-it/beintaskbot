@@ -717,7 +717,7 @@
   function displayName(ticket){return safeIdentityName(ticket.contact_name)||t('customer');}
   const caseDisplayStatus=ticket=>{
     if(ticket.status==='resolved')return 'resolved';
-    return ticket.assigned_to!=null?'in_progress':'waiting';
+    return ticket.status==='in_progress'?'in_progress':'waiting';
   };
   const caseQueueLabel=(ticket,status)=>ticket.completion_outcome==='test_stopped'
     ?t('testStoppedUnresolved'):caseStatusText(status);
@@ -781,7 +781,7 @@
     const label=$('supportCaseStatus'),take=$('supportTake'),resolve=$('supportResolve');
     label.dataset.status=status;
     label.textContent=caseStatusText(status);
-    take.hidden=!ticket.support_update_allowed||resolved||assigned;
+    take.hidden=!ticket.support_update_allowed||resolved||ticket.status==='in_progress'||(assigned&&String(ticket.assigned_to)!==String(member?.telegram_id));
     resolve.hidden=!ticket.support_update_allowed||resolved;
     $('supportCaseActions').hidden=take.hidden&&resolve.hidden;
     $('supportEditDescription').hidden=!ticket.support_update_allowed;

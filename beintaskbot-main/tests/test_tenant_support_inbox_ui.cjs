@@ -59,8 +59,14 @@ function setup(fetch,url='https://crm.test/app',rights=true,realOperator=false){
  assert.equal(doc.querySelector('#supportOpenChat'),null);
  const status=doc.querySelector('#supportCaseData #supportCaseStatus');
  assert.equal(status.dataset.status,'waiting');assert.equal(doc.querySelector('#supportEditStatus'),null);
+ doc.querySelector('#supportEditAssignee').value='11';doc.querySelector('#supportSave').click();await settle();
+ const assignedCall=calls.filter(x=>x.init.method==='PATCH').at(-1);
+ assert.equal(JSON.parse(assignedCall.init.body).assigned_to,'11');
+ assert.equal('status' in JSON.parse(assignedCall.init.body),false);
+ assert.equal(status.dataset.status,'waiting','assigning must not imply taking the case');
+ assert.equal(doc.querySelector('#supportTake').hidden,false,'assignee can explicitly take the case');
  doc.querySelector('#supportCaseActions #supportTake').click();await settle();
- const take=calls.find(x=>x.init.method==='PATCH');const data=JSON.parse(take.init.body);
+ const take=calls.find(x=>x.init.method==='PATCH'&&JSON.parse(x.init.body).action==='take');const data=JSON.parse(take.init.body);
  assert.equal(data.action,'take');assert.equal(data.expected_tenant_id,'company-a');
  assert.match(doc.querySelector('#supportEmployeeRequest p').textContent,/^(Не указано|Göstərilməyib|Unspecified)$/);
  assert.equal(status.dataset.status,'in_progress');assert.equal(doc.querySelector('#supportTake').hidden,true);
