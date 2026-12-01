@@ -40,7 +40,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Build the exact Railway image
-        run: docker build -f services/tiktok-gateway/Dockerfile -t tiktok-gateway .
+        run: docker build -t tiktok-gateway services/tiktok-gateway
       - name: Check the service with no network or TikTok configuration
         run: |
           docker run -d --network none --name tiktok-disabled tiktok-gateway
