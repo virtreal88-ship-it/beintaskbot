@@ -462,14 +462,18 @@
         create.textContent=caseSourcesText('createCase');create.onclick=()=>void operator.openManualCaseCreate(selectedRoute,create,()=>current()&&visit.selected===linkedRouteKey(selectedRoute));
         sidebar.append(create);
       }
-      if(visit.phone&&visit.ownSources?.length===1&&
-          !visit.rows.some(route=>String(route.channel_id)===String(visit.ownSources[0].channel_id))){
+      const newChatSources=(visit.ownSources||[]).filter(source=>!visit.rows.some(route=>route.case_linked===true&&String(route.channel_id)===String(source.channel_id)));
+      if(visit.phone&&newChatSources.length){
         const button=document.createElement('button');button.type='button';button.className='outline support-linked-new';
         button.textContent=caseSourcesText('write');
         button.onclick=()=>void window.tenantDialogNewChat.openForCase({
-          ticketId:String(state.ticket.id),phone:visit.phone,channelId:visit.ownSources[0].channel_id,isCurrent:current,onOpened:async(route,draft)=>{
+          ticketId:String(state.ticket.id),phone:visit.phone,
+          ...(newChatSources.length===1?{channelId:newChatSources[0].channel_id}:{channelIds:newChatSources.map(source=>source.channel_id)}),
+          preferredChannelId:newChatSources.some(source=>String(source.channel_id)===String(original.channel_id))?original.channel_id:newChatSources[0].channel_id,
+          isCurrent:current,onOpened:async(route,draft)=>{
             if(!current())return;
-            if(!visit.rows.some(row=>linkedRouteKey(row)===linkedRouteKey(route)))visit.rows.push(route);
+            const linked=visit.rows.find(row=>linkedRouteKey(row)===linkedRouteKey(route));
+            if(linked)linked.case_linked=true;else visit.rows.push({...route,case_linked:true});
             renderSources();await choose(route);
             if(!draft||!current()||visit.selected!==linkedRouteKey(route))return false;
             const field=host.querySelector('#chatText');
