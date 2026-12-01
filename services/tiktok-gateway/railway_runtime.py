@@ -72,9 +72,16 @@ class RailwayBrowser:
     @asynccontextmanager
     async def page(self):
         from playwright.async_api import async_playwright
-        async with self.slot, async_playwright() as api, self.browser(api.chromium, self.vault, *self.scope) as context:
-            page = context.pages[0] if context.pages else await context.new_page()
-            yield page
+        opened = False
+        try:
+            async with self.slot, async_playwright() as api, self.browser(api.chromium, self.vault, *self.scope) as context:
+                page = context.pages[0] if context.pages else await context.new_page()
+                opened = True
+                yield page
+        except Exception:
+            if not opened:
+                self.state = "browser_unavailable"
+            raise
 
     def connect(self):
         if self.state not in ("connected","pairing") and (not self.pairing or self.pairing.done()):
@@ -121,7 +128,8 @@ class RailwayBrowser:
             self.journal.enable(*self.scope)
             self.state = "connected"
         except Exception as exc:
-            self.state = "login_required"
+            if self.state != "browser_unavailable":
+                self.state = "login_required"
             log.warning("TikTok pairing requires owner attention (%s)", type(exc).__name__)
         finally:
             self.qr = None

@@ -6,6 +6,7 @@ const labels = {
   disconnected:'Аккаунт ещё не подключён.', pairing:'Подтвердите вход в приложении TikTok по QR-коду.',
   login_required:'TikTok не подтвердил вход. Требуется повторное подключение.',
   connected:'Аккаунт подключён. Переписка доступна в разделе «Диалоги».',
+  browser_unavailable:'Серверный Chromium не запустился. Проверьте среду запуска шлюза.',
   resuming:'Восстанавливается серверная сессия.', sync_error:'Часть переписки пока недоступна.'
 };
 
@@ -40,7 +41,7 @@ export function TikTokConnection({profile}) {
     {error&&<Text role="alert">{error}</Text>}
     {data?.handle&&<Text>@{data.handle}</Text>}
     {data?.state==='pairing'&&data.qr&&<img width="220" height="220" alt="QR-код входа в TikTok" src={'data:image/png;base64,'+data.qr}/>}
-    {['disconnected','login_required'].includes(data?.state)&&<Button disabled={busy} onClick={()=>act('connect')}>Подключить аккаунт TikTok</Button>}
+    {['disconnected','login_required','browser_unavailable'].includes(data?.state)&&<Button disabled={busy} onClick={()=>act('connect')}>Подключить аккаунт TikTok</Button>}
     {data && !['disconnected','disabled'].includes(data.state)&&<Button variant="outline" disabled={busy} onClick={()=>act('disconnect')}>Отключить</Button>}
   </Stack>;
 }

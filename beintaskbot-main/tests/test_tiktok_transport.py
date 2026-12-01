@@ -65,6 +65,22 @@ class TransportTests(unittest.IsolatedAsyncioTestCase):
                     self.assertEqual((await gateway.post('/v1/dialogs?account=1',json={"action":"connect"},headers=headers)).status,503)
                     self.assertEqual((await gateway.get('/v1/dialogs?manual=1',headers=headers)).status,400)
 
+    async def test_browser_start_failure_is_distinct_from_login(self):
+        @asynccontextmanager
+        async def unavailable(*args):
+            raise PermissionError("Chromium sandbox unavailable")
+            yield
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            scope = str(uuid4()), str(uuid4())
+            vault = ProfileVault(root/"vault",root/"scratch",os.urandom(32))
+            runtime = RailwayBrowser(Journal(root/"db"),scope,vault,"owner","peer",browser=unavailable)
+            runtime.connect()
+            await runtime.pairing
+            self.assertEqual(runtime.status()["state"],"browser_unavailable")
+            self.assertFalse(vault.exists(*scope))
+
     async def test_shipped_dialogs_to_browser_and_recipient(self):
         tenant, account = str(uuid4()), str(uuid4())
         token="fixture-token-"*4
