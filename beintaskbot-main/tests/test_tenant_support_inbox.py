@@ -2151,9 +2151,9 @@ def test_take_honors_explicit_support_scope_without_legacy_grant(db, monkeypatch
     db.commit()
     assert store.detail(claimant,ticket)['ticket']['status']=='new'
     if allowed:
-        # Explicitly assigning someone else still uses the existing roster.
-        with pytest.raises(TenantLinearError, match='не имеет доступа к очереди'):
-            store.update(PROFILE,ticket,{'assigned_to':33})
+        # Explicit support scope authorizes assignment without the old grant.
+        assert store.update(PROFILE,ticket,{'assigned_to':33})['ticket']['assigned_to']==33
+        store.update(PROFILE,ticket,{'assigned_to':None})
         claimed = store.update(claimant,ticket,{'action':'take'})['ticket']
         assert claimed['assigned_to']==33 and claimed['status']=='in_progress'
         with pytest.raises(TenantLinearError, match='уже взял'):
@@ -2162,6 +2162,22 @@ def test_take_honors_explicit_support_scope_without_legacy_grant(db, monkeypatch
         with pytest.raises(TenantLinearError):
             store.update(claimant,ticket,{'action':'take'})
         assert store.detail(PROFILE,ticket)['ticket']['assigned_to'] is None
+
+
+def test_assignment_rejects_denied_or_foreign_member(db, monkeypatch):
+    monkeypatch.setenv('TENANT_SCOPED_ACCESS_ENABLED', 'true')
+    ticket = manual()['ticket']['id']
+    db.execute("""INSERT INTO saas_tenant_members(tenant_id,telegram_id,role,display_name,permissions)
+      VALUES(%s::uuid,33,'operator','Denied','["support"]'::jsonb)""", (A,))
+    db.execute("""INSERT INTO saas_tenant_workflow_policies(tenant_id,policy_key,value)
+      VALUES(%s::uuid,'members',%s::jsonb) ON CONFLICT(tenant_id,policy_key)
+      DO UPDATE SET value=EXCLUDED.value""",
+      (A,json.dumps({'33':{'access_scopes':{'support':{'view':'none'}}}})))
+    db.commit()
+    for user in (33,22):
+        with pytest.raises(TenantLinearError):
+            store.update(PROFILE,ticket,{'assigned_to':user})
+    assert store.detail(PROFILE,ticket)['ticket']['assigned_to'] is None
 
 
 def test_case_linked_dialogues_only_use_verified_exact_visible_sources(db, monkeypatch):
