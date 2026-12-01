@@ -3392,7 +3392,7 @@
         else if(content)content.innerHTML=`<section class="operator-dialog-shell" role="status"><p class="operator-error">${esc(error.message)}</p></section>`;
       }
       document.dispatchEvent(new CustomEvent('tenant-operator-error',{detail:{message:error.message}}));}return false;}
-    finally{if(version===epoch&&revision===openRevision&&readSerial===dialogReadSerial){const host=$('operatorConversationContent');host?.setAttribute('aria-busy','false');host?.querySelector('[data-operator-dialog]')?.setAttribute('aria-busy','false');}}}
+    finally{if(version===epoch&&revision===openRevision&&readSerial===dialogReadSerial){const host=$('operatorConversationContent');host?.setAttribute('aria-busy','false');host?.querySelector('[data-operator-dialog]')?.setAttribute('aria-busy','false');}}
   }
   const clientCardText=key=>({
     ru:{companyPanel:'Данные компании',sourceDisabled:'Источник отключён',phone:'Номер клиента',company:'Компания',title:'Данные клиента',group:'Группа',dialog:'Диалог',acceptedBy:'Диалог принял',currentOperator:'Диалог ведёт',source:'Источник',transfer:'Передача',delegated:'Передано сотруднику',staff:'Сотрудник',saved:'Имя сохранено',close:'Закрыть',resize:'Изменить ширину панели'},
