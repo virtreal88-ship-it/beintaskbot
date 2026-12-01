@@ -206,6 +206,9 @@ _SCHEMA_COLUMNS = {
         'event_key tenant_id ticket_id '
     ).split(),
     'saas_support_sla_policies': 'tenant_id response_hours updated_by updated_at'.split(),
+    'saas_support_ticket_dialog_routes': (
+        'channel_id conversation_id linked_at linked_by tenant_id ticket_id '
+    ).split(),
     'saas_support_ticket_messages': (
         'created_at event_key message_id tenant_id ticket_id '
     ).split(),

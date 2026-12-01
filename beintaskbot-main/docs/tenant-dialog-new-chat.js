@@ -92,7 +92,8 @@
     try{
       const permitted=await loadSources(true);
       if(keyFor(identity())!==owner||context&&!context.isCurrent())return;
-      const available=context?permitted.filter(source=>source.owned_by_me===true&&source.channel_id===context.channelId):permitted;
+      const allowedChannels=Array.isArray(context?.channelIds)?new Set(context.channelIds.map(String)):null;
+      const available=context?permitted.filter(source=>source.owned_by_me===true&&(!context.channelId||source.channel_id===context.channelId)&&(!allowedChannels||allowedChannels.has(String(source.channel_id)))):permitted;
       if(!available.length)throw Error(c.noSource);
       const node=ensureDialog();localize(node);const select=node.querySelector('[data-field=source]');
       select.replaceChildren(...available.map(source=>{const option=document.createElement('option');option.value=source.channel_id;option.textContent=source.name||'WhatsApp';return option;}));
@@ -103,9 +104,9 @@
       formState={key,owner,context,requestId:eligible?saved.request_id:crypto.randomUUID(),submitted:eligible&&saved.submitted===true,submitting:false};
       node.querySelector('form').reset();
       const phone=node.querySelector('[data-field=phone]');phone.readOnly=Boolean(context);
-      if(context){phone.value=context.phone;select.value=context.channelId;}
+      if(context){phone.value=context.phone;const preferred=[context.channelId,context.preferredChannelId].find(id=>id&&available.some(source=>source.channel_id===id));select.value=preferred||available[0].channel_id;}
       if(eligible){select.value=saved.channel_id;node.querySelector('[data-field=phone]').value=saved.phone||'';node.querySelector('[data-field=text]').value=saved.text||'';}
-      for(const field of node.querySelectorAll('[data-field]'))field.disabled=formState.submitted===true||Boolean(context)&&field.dataset.field==='source';
+      for(const field of node.querySelectorAll('[data-field]'))field.disabled=formState.submitted===true||Boolean(context?.channelId)&&field.dataset.field==='source';
       node.querySelector('[role=status]').textContent=formState.submitted?c.unknown:'';node.querySelector('[data-new-chat-send]').disabled=false;node.querySelector('[data-new-chat-send]').textContent=formState.submitted?c.check:c.send;
       if(typeof node.showModal==='function')node.showModal();else node.setAttribute('open','');
       node.querySelector('[data-field=phone]').focus();
@@ -118,8 +119,8 @@
       ||formState.context&&!formState.context.isCurrent())return;
     const node=dialog,c=language(),button=node.querySelector('[data-new-chat-send]'),status=node.querySelector('[role=status]'),member=identity();
     const flow=formState,context=flow.context;
-    const payload={channel_id:node.querySelector('[data-field=source]').value,phone:node.querySelector('[data-field=phone]').value.trim(),text:node.querySelector('[data-field=text]').value,request_id:formState.requestId};
-    if(!payload.channel_id||!/^\+[1-9]\d{5,14}$/.test(payload.phone)||!payload.text.trim()||context&&(payload.phone!==context.phone||payload.channel_id!==context.channelId)){status.textContent=c.error;return;}
+    const payload={channel_id:node.querySelector('[data-field=source]').value,phone:node.querySelector('[data-field=phone]').value.trim(),text:node.querySelector('[data-field=text]').value,request_id:formState.requestId,...(context?{case_ticket_id:context.ticketId}:{})};
+    if(!payload.channel_id||!/^\+[1-9]\d{5,14}$/.test(payload.phone)||!payload.text.trim()||context&&(payload.phone!==context.phone||context.channelId&&payload.channel_id!==context.channelId||Array.isArray(context.channelIds)&&!context.channelIds.includes(payload.channel_id))){status.textContent=c.error;return;}
     formState.submitting=true;formState.submitted=true;button.disabled=true;button.textContent=c.sending;status.textContent='';
     for(const field of node.querySelectorAll('[data-field]'))field.disabled=true;
     try{
@@ -192,7 +193,7 @@
       return (await loadSources()).filter(source=>source.owned_by_me===true);
     },
     openForCase(context){
-      if(!context?.ticketId||!context.channelId||!/^\+[1-9]\d{5,14}$/.test(context.phone||'')||!context.isCurrent?.())return;
+      if(!context?.ticketId||(context.channelId!==undefined&&!context.channelId)||Array.isArray(context.channelIds)&&!context.channelIds.length||!/^\+[1-9]\d{5,14}$/.test(context.phone||'')||!context.isCurrent?.())return;
       return open(context);
     }
   };

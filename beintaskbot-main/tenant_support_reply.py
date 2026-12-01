@@ -76,6 +76,8 @@ def linked_dialogues(session, ticket_id):
     from tenant_platform import _connect
 
     with _connect() as conn:
+        from tenant_ai_agents_schema import ensure_schema
+        ensure_schema(conn)
         ensure_connect_schema(conn)
         with conn.cursor() as cur:
             route = require_route(cur, session, ticket_id)
@@ -93,7 +95,10 @@ def linked_dialogues(session, ticket_id):
             sql, scopes = projection(cur, policy, allow_closed_archive=True, search_overview=True)
             cur.execute(sql + """
               SELECT v.provider, v.lead_id, v.channel_id, v.conversation_id, v.channel_name,
-                     v.customer_name, (v.channel_id=%s AND v.conversation_id=%s AND v.lead_id=%s) AS original
+                     v.customer_name, (v.channel_id=%s AND v.conversation_id=%s AND v.lead_id=%s) AS original,
+                     EXISTS (SELECT 1 FROM saas_support_ticket_dialog_routes l
+                       WHERE l.tenant_id=%s::uuid AND l.ticket_id=%s::uuid
+                         AND l.channel_id::text=v.channel_id AND l.conversation_id=v.conversation_id) AS case_linked
               FROM visible v WHERE v.provider='connect' AND (
                 (v.channel_id=%s AND v.conversation_id=%s AND v.lead_id=%s)
                 OR (%s AND v.conversation_id=%s)
@@ -101,16 +106,22 @@ def linked_dialogues(session, ticket_id):
                 OR EXISTS (SELECT 1 FROM saas_connect_direct_identities i
                    WHERE i.tenant_id=%s::uuid AND i.connect_channel_id::text=v.channel_id
                      AND i.canonical_conversation_id=v.conversation_id AND i.identity_key=ANY(%s::text[]))
-              ) ORDER BY original DESC, v.channel_name, v.channel_id, v.lead_id LIMIT 25
+                OR EXISTS (SELECT 1 FROM saas_support_ticket_dialog_routes l
+                   WHERE l.tenant_id=%s::uuid AND l.ticket_id=%s::uuid
+                     AND l.channel_id::text=v.channel_id AND l.conversation_id=v.conversation_id)
+              ) ORDER BY original DESC, case_linked DESC, v.channel_name, v.channel_id, v.lead_id LIMIT 25
             """, (tenant,tenant,*scopes,runtime_flag('AI_AGENTS_ENABLED'),
-                  channel,jid,lead,channel,jid,lead,group,jid,aliases,tenant,aliases))
+                  channel,jid,lead,tenant,identifier(ticket_id),channel,jid,lead,group,jid,aliases,
+                  tenant,aliases,tenant,identifier(ticket_id)))
+            rows=cur.fetchall()
             dialogs = []
-            for row in cur.fetchall():
+            for row in rows:
                 if not row['original'] and not group and (
                     conflicted(cur, tenant, row['channel_id'], row['conversation_id'])
                     or verified_phone_jid(cur, tenant, row['channel_id'], row['conversation_id']) != verified
                 ):
                     continue
                 # IDs are serialized as strings to preserve exact browser comparisons.
-                dialogs.append({**row,'lead_id':str(row['lead_id'])})
+                dialogs.append({**row,'lead_id':str(row['lead_id']),
+                                'case_linked':row['case_linked'] is True})
             return {'dialogs':dialogs,'verified_phone':phone}

@@ -64,13 +64,34 @@ def _validate_payload(profile,payload):
     try:
         channel=str(uuid.UUID(str(payload.get('channel_id') or '')))
         request_id=str(uuid.UUID(str(payload.get('request_id') or '')))
+        case_ticket_id=str(uuid.UUID(str(payload['case_ticket_id']))) if payload.get('case_ticket_id') else None
     except (TypeError,ValueError):
         raise TenantLinearError('Выберите WhatsApp-источник и повторите отправку.',400) from None
     phone=normalize_international_number(payload.get('phone'))
     text=payload.get('text')
     if not isinstance(text,str) or not text.strip() or len(text.strip())>8000:
         raise TenantLinearError('Введите сообщение длиной до 8000 символов.',400)
-    return {'channel_id':channel,'request_id':request_id,'phone':phone,'text':text.strip()}
+    return {'channel_id':channel,'request_id':request_id,'phone':phone,'text':text.strip(),**({'case_ticket_id':case_ticket_id} if case_ticket_id else {})}
+
+
+def _validate_case_phone(cur,profile,ticket_id,phone):
+    from tenant_connect_direct_identity import direct_identity,verified_phone_jid
+    from tenant_connect_identity import conflicted
+    from tenant_support_reply import require_dialog_view,require_route
+
+    route=require_route(cur,profile,ticket_id)
+    require_dialog_view(cur,profile,route)
+    conversation=str(route['conversation_id'])
+    if (not direct_identity(conversation) or conflicted(cur,profile['tenant_id'],route['channel_id'],conversation)
+            or verified_phone_jid(cur,profile['tenant_id'],route['channel_id'],conversation)!=phone+'@s.whatsapp.net'):
+        raise TenantLinearError('Номер клиента не подтверждён для этого обращения.',409)
+
+
+def _link_case_dialog(cur,profile,ticket_id,channel_id,conversation_id):
+    cur.execute('''INSERT INTO saas_support_ticket_dialog_routes
+      (tenant_id,ticket_id,channel_id,conversation_id,linked_by)
+      VALUES(%s::uuid,%s::uuid,%s::uuid,%s,%s) ON CONFLICT DO NOTHING''',
+      (profile['tenant_id'],ticket_id,channel_id,conversation_id,int(profile['telegram_id'])))
 
 
 def _display_route(row):
@@ -110,9 +131,14 @@ def _prepare(profile,payload):
 
     with _connect() as conn:
         _schema(conn)
+        if payload.get('case_ticket_id'):
+            from tenant_ai_agents_schema import ensure_schema
+            ensure_schema(conn)
         with conn.cursor() as cur:
             tenant,actor,policy=access(cur,profile,'dialogs',action='update')
             require_source(cur,tenant,policy,'connect',payload['channel_id'],'update')
+            if payload.get('case_ticket_id'):
+                _validate_case_phone(cur,profile,payload['case_ticket_id'],payload['phone'])
             cur.execute('''SELECT ch.name FROM saas_connect_channels ch JOIN saas_tenants t ON t.id=ch.tenant_id
               JOIN saas_tenant_integrations i ON i.tenant_id=t.id AND i.provider='connect' AND i.status='connected'
               WHERE ch.tenant_id=%s::uuid AND ch.connect_channel_id=%s::uuid AND ch.active
@@ -133,6 +159,8 @@ def _prepare(profile,payload):
                 if (verified_phone_jid(cur,tenant,payload['channel_id'],row['conversation_id']) != phone_jid
                         or conflicted(cur,tenant,payload['channel_id'],str(row['conversation_id']))):
                     raise TenantLinearError('Номер связан с конфликтующими WhatsApp-идентификаторами. Откройте существующий диалог через список.',409)
+                if payload.get('case_ticket_id'):
+                    _link_case_dialog(cur,profile,payload['case_ticket_id'],payload['channel_id'],row['conversation_id'])
                 from tenant_dialog_lifecycle import require_access
                 require_access(cur,tenant,actor,'connect',payload['channel_id'],row['conversation_id'],'view',owner=policy.profile.get('role')=='owner')
                 route=_display_route(row)
@@ -169,6 +197,11 @@ def _prepare(profile,payload):
                 routes=_find_exact_routes(cur,tenant,payload['channel_id'],payload['phone'])
                 if len(routes)!=1:raise TenantLinearError('Переписка с этим номером уже создаётся. Обновите список диалогов.',409)
                 row=routes[0]
+                if (verified_phone_jid(cur,tenant,payload['channel_id'],row['conversation_id']) != phone_jid
+                        or conflicted(cur,tenant,payload['channel_id'],str(row['conversation_id']))):
+                    raise TenantLinearError('Номер связан с конфликтующими WhatsApp-идентификаторами. Откройте существующий диалог через список.',409)
+                if payload.get('case_ticket_id'):
+                    _link_case_dialog(cur,profile,payload['case_ticket_id'],payload['channel_id'],row['conversation_id'])
                 from tenant_dialog_lifecycle import require_access
                 require_access(cur,tenant,actor,'connect',payload['channel_id'],row['conversation_id'],'view',owner=policy.profile.get('role')=='owner')
                 return {'route':_display_route(row),'existing':True,'recover':False}
@@ -176,6 +209,8 @@ def _prepare(profile,payload):
             route=_display_route(row)
             if conflicted(cur,tenant,payload['channel_id'],conversation):
                 raise TenantLinearError('Номер связан с конфликтующими WhatsApp-идентификаторами.',409)
+            if payload.get('case_ticket_id'):
+                _link_case_dialog(cur,profile,payload['case_ticket_id'],payload['channel_id'],conversation)
             # Bind the actual selected source before committing a new route.
             if not connect_route(cur,tenant,route['lead_id']):
                 raise TenantLinearError('Выбранный WhatsApp-источник не подтвердил маршрут отправки.',409)
