@@ -121,7 +121,7 @@ def test_compact_dialog_history_defers_optional_receipts(monkeypatch):
     response=asyncio.run(handle(make_mocked_request('GET','/history?provider=connect&lead_id=12'
         '&compact_history=1&defer_delivery_status=1')))
     assert response.status==200
-    assert history.call_args.kwargs['message_limit']==15
+    assert history.call_args.kwargs['message_limit']==10
     enrichment.assert_not_awaited()
 
 
