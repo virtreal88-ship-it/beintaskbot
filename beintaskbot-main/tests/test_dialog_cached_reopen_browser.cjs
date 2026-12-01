@@ -75,6 +75,7 @@ function percentile(values,p){const sorted=[...values].sort((a,b)=>a-b);return s
     const delayed=gate();historyGate={channel_id:dialogs[0].channel_id,gate:delayed};
     await openRoute(dialogs[1]);await page.waitForFunction(()=>document.querySelector('#chatRows')?.textContent.includes('Synthetic 02 message 10'),undefined,{timeout:8000});await page.waitForFunction(()=>document.querySelector('#operatorConversationContent')?.getAttribute('aria-busy')==='false',undefined,{timeout:8000});
     await page.evaluate(leadId=>document.dispatchEvent(new CustomEvent('tenant-chat-history-reset',{detail:{lead_id:leadId,dropCache:true}})),dialogs[0].lead_id);
+    await page.evaluate(({tenant,row})=>sessionStorage.setItem(`tenant.operator.scroll.${tenant}.33.connect.${row.channel_id}.${row.conversation_id}`,'0'),{tenant,row:dialogs[0]});
     const requestsBeforeDelayed=historyByChannel.get(dialogs[0].channel_id),mediaRequestsBeforeDelayed=attachmentRequests;
     const autoPhoto=page.waitForResponse(response=>{const url=new URL(response.url());return url.pathname.endsWith('/chat/attachment')&&url.searchParams.has('auto_preview');},{timeout:8000});
     await openRoute(dialogs[0]);await page.waitForFunction(()=>document.querySelector('#operatorConversationHeader')?.textContent.includes('Synthetic Shared 01'),undefined,{timeout:5000});await Promise.race([delayed.waiting,new Promise((_,reject)=>setTimeout(()=>reject(new Error('delayed history request not observed')),8000))]);
@@ -88,7 +89,7 @@ function percentile(values,p){const sorted=[...values].sort((a,b)=>a-b);return s
     assert.equal(await page.locator('#operatorConversationHeader').textContent().then(text=>text.includes('WhatsApp 01')),true,'source is visible in the header');
     assert.equal(await page.locator('#chatRows').textContent().then(text=>text.includes('Synthetic 01 message 10')),true);
     await page.locator('#chatRows').evaluate(el=>new Promise(resolve=>requestAnimationFrame(()=>setTimeout(resolve,20))));
-    assert.equal(await page.locator('#chatRows').evaluate(el=>el.scrollTop+el.clientHeight>=el.scrollHeight-2),true,'cached preview opens at its saved position or at the latest message');
+    assert.equal(await page.locator('#chatRows').evaluate(el=>el.scrollTop+el.clientHeight>=el.scrollHeight-2),true,'cached preview opens at the latest message even with an old saved scroll position');
     assert.equal(await page.locator('#chatRows').getAttribute('inert'),null);
     assert.equal(await page.locator('#chatText').isEnabled(),true,'draft input is enabled while access is being checked');
     assert.equal(await page.locator('#operatorConversationContent #sendChat').isDisabled(),true,'sending stays disabled until the fresh response');
@@ -188,7 +189,9 @@ function percentile(values,p){const sorted=[...values].sort((a,b)=>a-b);return s
     await mobileOpen(dialogs[0]);await mobile.waitForFunction(()=>document.querySelector('#chatRows')?.textContent.includes('Synthetic 01 message 10'));
     await mobileOpen(dialogs[1]);await mobile.waitForFunction(()=>document.querySelector('#chatRows')?.textContent.includes('Synthetic 02 message 10'));
     const mobileGate=gate();historyGate={channel_id:dialogs[0].channel_id,gate:mobileGate};
+    await mobile.evaluate(({tenant,row})=>sessionStorage.setItem(`tenant.operator.scroll.${tenant}.33.connect.${row.channel_id}.${row.conversation_id}`,'0'),{tenant,row:dialogs[0]});
     const mobileInput=mobile.locator('#chatText');await mobileOpen(dialogs[0]);await mobileGate.waiting;await mobile.waitForFunction(()=>document.querySelector('.operator-dialog-cache-preview'));
+    assert.equal(await mobile.locator('#chatRows').evaluate(el=>el.scrollTop+el.clientHeight>=el.scrollHeight-2),true,'mobile cached preview opens at latest messages even with an old saved scroll position');
     await mobileInput.fill('mobile draft');await mobileInput.evaluate(el=>{el.focus();el.setSelectionRange(6,6);window.mobileComposer=el;});mobileGate.release();
     await mobile.waitForFunction(()=>document.querySelector('#operatorConversationContent')?.getAttribute('aria-busy')==='false');
     assert.equal(await mobile.locator('#chatText').evaluate(el=>el===window.mobileComposer),true);
