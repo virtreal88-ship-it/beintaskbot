@@ -4466,7 +4466,7 @@
     if(existingVoice?.disposeVoice)void existingVoice.disposeVoice().catch(()=>{});
     if(copilotDeferredPage&&dialogKey(copilotDeferredPage.dialog)!==dialogKey(route))copilotDeferredPage=null;
     document.dispatchEvent(new CustomEvent('tenant-chat-render'));
-    const helperKey=contextKey('helper',route),savedHelper=cacheProvisional?helperDrafts.get(helperKey):null,liveInteraction=captureDialogInteractionState(route,host);
+    const helperKey=contextKey('helper',route),savedHelper=helperDrafts.get(helperKey),liveInteraction=captureDialogInteractionState(route,host);
     const captured=cacheProvisional&&savedHelper?{...liveInteraction,...savedHelper,draft:liveInteraction?.draft??savedHelper.draft,focus:liveInteraction?.focus||savedHelper.focus,selection:liveInteraction?.focus?liveInteraction.selection:savedHelper.selection}:liveInteraction||savedHelper;
     const interactionState=replaceMergedHistory&&captured?{draft:captured.draft,focus:captured.focus==='composer'?'composer':'',selection:captured.selection}:captured;
     if(replaceMergedHistory)helperDrafts.delete(contextKey('helper',route));

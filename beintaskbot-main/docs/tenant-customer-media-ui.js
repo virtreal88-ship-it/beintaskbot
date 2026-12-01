@@ -4,7 +4,8 @@
   const store=window.createTenantVoiceStore(window.indexedDB,'media');
   const words={ru:{add:'Прикрепить файл',photo:'Фото',video:'Видео',file:'PDF',cancel:'Убрать файл',send:'Отправить вложение',check:'Проверить отправку',unknown:'Результат неизвестен. Не отправляйте повторно; проверьте статус.',accepted:'Провайдер принял сообщение. Доставка ещё не подтверждена.',limit:'JPEG, PNG, WebP, MP4 или PDF, до 5 МБ.',videoLimit:'Видео MP4 — до {mb} МБ.',error:'Не удалось подготовить файл или проверить отправку.',disabled:'Отправка вложений недоступна.',caption:'Подпись',preview:'Открыть предпросмотр',addCaption:'Добавьте подпись',close:'Закрыть предпросмотр',unavailable:'Предпросмотр недоступен.',sending:'Отправляем вложение…',checkText:'Проверьте статус предыдущей отправки в чате.',saving:'Сохраняем файл…'},az:{add:'Fayl əlavə et',photo:'Şəkil',video:'Video',file:'PDF',cancel:'Faylı sil',send:'Əlavəni göndər',check:'Göndərməni yoxla',unknown:'Nəticə məlum deyil. Təkrar göndərməyin; vəziyyəti yoxlayın.',accepted:'Provayder qəbul etdi. Çatdırılma hələ təsdiqlənməyib.',limit:'JPEG, PNG, WebP, MP4 və ya PDF, 5 MB-dək.',videoLimit:'MP4 video — {mb} MB-dək.',error:'Faylı hazırlamaq və ya göndərməni yoxlamaq mümkün olmadı.',disabled:'Əlavə göndərilməsi əlçatan deyil.',caption:'Başlıq',preview:'Önizləməni aç',addCaption:'Açıqlama əlavə edin',close:'Önizləməni bağla',unavailable:'Önizləmə əlçatan deyil.',sending:'Əlavə göndərilir…',checkText:'Çatda əvvəlki göndərişin vəziyyətini yoxlayın.',saving:'Fayl saxlanılır…'},en:{add:'Attach a file',photo:'Photo',video:'Video',file:'PDF',cancel:'Remove file',send:'Send attachment',check:'Check send status',unknown:'Send status is unknown. Check it before resending.',accepted:'The provider accepted the message. Delivery is still unconfirmed.',limit:'JPEG, PNG, WebP, MP4 or PDF, up to 5 MB.',videoLimit:'MP4 video, up to {mb} MB.',error:'Could not prepare the file or check its send status.',disabled:'Attachment sending is unavailable.',caption:'Caption',preview:'Open preview',addCaption:'Add a caption',close:'Close preview',unavailable:'Preview unavailable.',sending:'Sending attachment…',checkText:'Check the previous send status in the chat.',saving:'Saving file…'}};
   const t=k=>(words[window.tenantI18n?.language]||words.az)[k];
-  const receiptNotice=r=>r?.state==='unknown'?t('unknown'):r?.state==='accepted'?!['sent','delivered','read'].includes(r.deliveryState)?t(r.deliveryState==='failed'?'error':'unknown'):'':'';
+  const receiptNotice=r=>r?.dismissed?'':r?.state==='unknown'?t('unknown'):r?.state==='accepted'?!['sent','delivered','read'].includes(r.deliveryState)?t(r.deliveryState==='failed'?'error':'unknown'):'':'';
+  const needsCheck=r=>r?.state==='unknown'&&!r.dismissed;
   const types={photo:'image/jpeg,image/png,image/webp',video:'video/mp4',file:'application/pdf'};
   let active=null,revision=0,lastUser=null;
   const op=()=>window.tenantOperator;
@@ -96,12 +97,12 @@
     if(!same(s))return;
     const draft=s.entry?.state==='draft',media=draft&&previewable(s.entry);
     if(s.preview&&!s.busy&&!draft)closePreview(s);
-    s.plus.disabled=!s.enabled||s.busy||!!s.entry||s.receipt?.state==='unknown'||voiceBusy();
-    s.cancel.hidden=!draft;
+    s.plus.disabled=!s.enabled||s.busy||!!s.entry||needsCheck(s.receipt)||voiceBusy();
+    s.cancel.hidden=!draft&&!needsCheck(s.receipt);
     s.cancel.disabled=s.busy;
     s.caption.disabled=!draft||s.busy;
     s.caption.hidden=!s.preview&&(!draft||media);
-    s.name.textContent=s.entry?.name||s.receipt?.name||'';
+    s.name.textContent=s.entry?.name||(s.receipt?.dismissed?'':s.receipt?.name)||'';
     const status=s.entry?.state==='sending'?t('sending'):!draft&&s.entry?t('unknown'):receiptNotice(s.receipt);
     s.status.textContent=s.message||status;
     s.host.hidden=!s.entry&&!s.status.textContent;
@@ -116,7 +117,7 @@
   async function json(response){try{return await response.json();}catch{return {};}}
   async function capability(s){try{const response=await fetch('/api/platform/crm/chat/media-capability?'+query(s),{credentials:'same-origin',cache:'no-store'}),body=await json(response);if(!same(s))return false;s.enabled=response.ok&&body.enabled===true;s.videoMax=body.video_max_bytes===100*1024*1024?body.video_max_bytes:5*1024*1024;return s.enabled;}catch{if(same(s))s.enabled=false;return false;}}
   async function load(s){s.entry=await store.get(s.scope.key)||null;if(s.entry?.state==='draft'&&same(s))s.caption.value=s.entry.caption||'';s.receipt=await store.latestReceipt(s.scope.key);if(s.entry?.state==='sending'){await store.markUnknown(s.scope.key,s.entry.request_id);s.entry=await store.get(s.scope.key)||null;s.receipt=await store.latestReceipt(s.scope.key);}draw(s);}
-  const canStage=s=>same(s)&&s.enabled&&!s.plus.disabled&&!s.busy&&!s.entry&&s.receipt?.state!=='unknown'&&!voiceBusy();
+  const canStage=s=>same(s)&&s.enabled&&!s.plus.disabled&&!s.busy&&!s.entry&&!needsCheck(s.receipt)&&!voiceBusy();
   async function stage(s,file){
     if(!file||!canStage(s))return;
     const max=file.type==='video/mp4'?s.videoMax:5*1024*1024;
@@ -258,6 +259,9 @@
       lastUser=route;
       s.host.hidden=true;
       s.host.className='operator-customer-media';
+      s.cancel.textContent='×';
+      s.cancel.title=t('cancel');
+      s.cancel.setAttribute('aria-label',t('cancel'));
       s.plus.disabled=true;
       s.plus.textContent='+';
       s.plus.id='operatorMediaAdd';
@@ -289,11 +293,13 @@
         s.plus.setAttribute('aria-expanded',String(!s.menu.hidden));
       };
       s.cancel.onclick=async()=>{
-        if(!same(s)||s.busy||voiceBusy()||s.entry?.state!=='draft')return;
+        if(!same(s)||s.busy||voiceBusy()||(s.entry?.state!=='draft'&&!needsCheck(s.receipt)))return;
+        if(!s.entry&&needsCheck(s.receipt)&&!window.confirm(t('unknown')))return;
         s.busy=true;
         draw(s);
         try{
-          await store.removeDraft(s.scope.key,s.entry.request_id);
+          if(s.entry?.state==='draft')await store.removeDraft(s.scope.key,s.entry.request_id);
+          else await store.updateReceipt(s.scope.key,s.receipt.request_id,{dismissed:true});
           await load(s);
           s.message='';
         }catch{s.message=t('error');}
@@ -319,7 +325,7 @@
         const preview=previewable(s.entry);
         return {preview,label:t(preview?'preview':'send'),disabled:s.busy||!s.enabled||voiceBusy(),run:()=>preview?openPreview(s):void send(s)};
       }
-      if(s.receipt?.state==='unknown'||s.entry)return {label:t('check'),disabled:s.busy||!s.receipt,run:()=>void check(s)};
+      if(needsCheck(s.receipt)||s.entry)return {label:t('check'),disabled:s.busy||!s.receipt,run:()=>void check(s)};
       return null;
     }
   };
