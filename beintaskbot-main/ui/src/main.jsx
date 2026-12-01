@@ -14,6 +14,7 @@ import {DealStageBadge, DealStageSelect} from "./deal-stage-badge.jsx";
 import {BoardColumnTools, useBoardColumnTools} from "./board-column-tools.jsx";
 import { AIDashboard } from "./ai-dashboard.jsx";
 import { WhatsAppIntegration } from "./whatsapp-integration.jsx";
+import { TikTokConnection } from "./tiktok-connection.jsx";
 import {
   Badge,
   Box,
@@ -139,6 +140,14 @@ const permissionLabels = {
   ),
 };
 const integrationCatalog = [
+  {
+    id: "tiktok", name: "TikTok", mark: "TT", color: "#309a99",
+    copy: {
+      ru: {category:"Каналы сообщений", description:"Переписка в разделе «Диалоги»."},
+      az: {category:"Mesaj kanalları", description:"Dialoqlarda TikTok mesajları."},
+      en: {category:"Messaging channels", description:"TikTok messages in Dialogs."},
+    },
+  },
   {
     id: "kommo",
     name: "Kommo",
@@ -448,7 +457,7 @@ function IntegrationLogo({ provider, size = "md" }) {
         letterSpacing="-.5px"
         color="inherit"
       >
-        BEIN
+        {provider === "tiktok" ? "TT" : "BEIN"}
       </Text>
     );
   return (
@@ -943,6 +952,7 @@ function LegacyIntegrationMarketplace() {
   ];
   const rows = integrationCatalog.filter(
     (item) =>
+      item.id !== "tiktok" &&
       (category === "Hamısı" || item.category === category) &&
       [item.name, item.category, item.description]
         .join(" ")
@@ -1598,6 +1608,7 @@ function IntegrationMarketplace() {
   };
   const tx = (key) => localeCopy[language]?.[key] || localeCopy.en[key];
   const visibleProviders = new Set((profile?.integrations || []).map((row) => row.provider));
+  const canManageTikTok = profile?.member?.role === "owner" && profile?.capabilities?.tiktok_gateway === true;
   const items = integrationCatalog
     .filter((item) => !item.privateProvider || visibleProviders.has(item.id))
     .map((item) => ({
@@ -1610,7 +1621,7 @@ function IntegrationMarketplace() {
   const managementTab = tab === "sync" ? "settings" : tab;
   useEffect(() => {
     if (
-      !selected || selected.id === "whatsapp" ||
+      !selected || ["whatsapp", "tiktok"].includes(selected.id) ||
       (managementTab !== "settings" && !window.tenantSharedIntegrations?.scoped(profile, selected.id)) ||
       (selected.id === "connect" && !owner && !window.tenantSharedIntegrations?.scoped(profile, selected.id))
     )
@@ -1833,7 +1844,7 @@ function IntegrationMarketplace() {
                       bg={itemState.connected ? "green.500" : "orange.400"}
                     />
                     <Text color="app.muted" fontSize="xs" fontWeight="650">
-                      {itemState.connected
+                      {item.id === "tiktok" ? ({ru:"Источник диалогов",az:"Dialoq mənbəyi",en:"Dialog source"}[language] || "Dialog source") : itemState.connected
                         ? tx("connected")
                         : item.id === "connect" && !owner
                           ? tx("noData")
@@ -1847,7 +1858,9 @@ function IntegrationMarketplace() {
                     variant={itemState.connected ? "outline" : "solid"}
                     onClick={() => choose(item)}
                   >
-                    {itemState.connected || item.id === "connect"
+                    {item.id === "tiktok" && !canManageTikTok
+                      ? ({ru:"Подробнее", az:"Ətraflı", en:"Details"}[language] || "Details")
+                      : itemState.connected || ["connect","tiktok"].includes(item.id)
                       ? tx("manage")
                       : tx("connect")}
                   </Button>
@@ -1891,7 +1904,7 @@ function IntegrationMarketplace() {
                           {selected.description}
                         </Dialog.Description>}
                       </Box>
-                      {selected.id === "beinsystems_operator" ? <Box id="operatorConnectionStatusHost" minW="0" maxW="full" /> : <StatusBadge tone={state.connected ? "green" : "orange"}>
+                      {selected.id === "tiktok" ? null : selected.id === "beinsystems_operator" ? <Box id="operatorConnectionStatusHost" minW="0" maxW="full" /> : <StatusBadge tone={state.connected ? "green" : "orange"}>
                         {state.connected
                           ? tx("connected")
                           : selected.id === "connect" && !owner
@@ -1900,7 +1913,7 @@ function IntegrationMarketplace() {
                       </StatusBadge>}
                     </Flex>
                   </Dialog.Header>
-                  {!["connect","whatsapp"].includes(selected.id) && (
+                  {!["connect","whatsapp","tiktok"].includes(selected.id) && (
                     <Box px={{ base: "5", md: "6" }} pt="4">
                       <Flex
                         className="app-integration-tabs"
@@ -1930,6 +1943,15 @@ function IntegrationMarketplace() {
                     </Box>
                   )}
                   <Dialog.Body data-kommo-pane={selected.id === "kommo" ? tab : undefined} p={{ base: "5", md: "6" }} overflowY="auto">
+                    {selected.id === "tiktok" ? (
+                      canManageTikTok
+                        ? <TikTokConnection key={profile.member.tenant_id+"-"+profile.member.telegram_id+"-"+providerAuthGeneration} profile={profile}/>
+                        : <Text role="status">{{
+                            ru: "Подключение TikTok доступно только владельцу компании с доступом к пилоту.",
+                            az: "TikTok bağlantısı yalnız pilot proqramına qoşulmuş şirkətin sahibinə açıqdır.",
+                            en: "Only the owner of a company in the pilot can connect TikTok.",
+                          }[language] || "Only the owner of a company in the pilot can connect TikTok."}</Text>
+                    ) : <>
                     {selected.id === "whatsapp" ? <WhatsAppIntegration key={providerAuthGeneration} profile={profile} onStatus={connected=>setDetails(d=>({...d,whatsapp:{connected}}))}/> : window.tenantSharedIntegrations?.scoped(profile, selected.id) ? (<Box>{!["connect","beinsystems_operator"].includes(selected.id) && <Text>Şirkətin ortaq bağlantısı · {state.label || "not_connected"}</Text>}{selected.id !== "beinsystems_operator" && !Object.values(window.tenantSharedIntegrations.row(profile, selected.id).management_actions).some(Boolean) && <Text>Yalnız bağlantı statusu görünür.</Text>}<Box id="integrationSettingsHost" className="integration-settings-host" /></Box>) : tab === "connection" && (
                       <Stack gap="4">
                         {!owner && (
@@ -2227,6 +2249,7 @@ function IntegrationMarketplace() {
                         )}
                       </>
                     )}
+                    </>}
                   </Dialog.Body>
                   <Dialog.Footer borderTopWidth="1px">
                     <Button variant="outline" onClick={close}>

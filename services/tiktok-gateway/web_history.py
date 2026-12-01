@@ -1,0 +1,207 @@
+"""Read the ordinary rendered Direct conversation. No TikTok HTTP API or credentials."""
+import asyncio
+import re
+from urllib.parse import unquote, urlsplit
+
+from journal import Conflict, identifier
+
+ITEM = '[data-e2e="dm-new-chat-item"]'
+LIST = '[data-e2e="dm-new-message-list"]'
+THREAD = '[data-e2e="dm-new-conversation-item"][data-conv-id]'
+MESSAGE_ID = re.compile(r"more-action-icon-msg-([0-9]{1,30})\Z")
+
+
+def handle(link):
+    url = urlsplit(link)
+    if url.scheme not in ("", "https") or url.netloc not in ("", "www.tiktok.com"):
+        raise ValueError("Unrecognised sender origin")
+    match = re.fullmatch(r"/@([A-Za-z0-9._]{1,64})/?", unquote(url.path))
+    if not match:
+        raise ValueError("Missing sender identity")
+    return match.group(1).lower()
+
+
+def normalize(raw, account_handle):
+    result = []
+    observed = {}
+    owner = handle("/@" + account_handle)
+    for msg in raw:
+        key = MESSAGE_ID.fullmatch(msg.get("marker") or "")
+        if not key or not isinstance(msg.get("body"),str) or not msg["body"].strip():
+            raise ValueError("Text message lacks an observable identity or content")
+        sender = handle(msg.get("sender") or "")
+        row = {"id":key.group(1), "sender":sender, "outgoing":sender == owner,
+               "text":msg["body"]}
+        if row["id"] in observed:
+            if observed[row["id"]] != row:
+                raise ValueError("Conflicting rendered message")
+            continue
+        observed[row["id"]] = row
+        result.append(row)
+    return result
+
+
+async def visible_messages(history, thread, account_handle):
+    data = await history.evaluate("""(log, selectors) => {
+      const selected = log.ownerDocument.querySelectorAll(selectors.thread + '[aria-selected="true"]');
+      const entries = Array.from(log.querySelectorAll(selectors.item));
+      return { thread: selected.length === 1 ? selected[0].getAttribute('data-conv-id') : null,
+        rows: entries.flatMap(item => {
+          const body = item.querySelector('[data-e2e="dm-new-message-text"]');
+          if (!body) return [];
+          return [{marker:item.querySelector('[id^="more-action-icon-msg-"]')?.id,
+                   sender:item.querySelector('a[href*="/@"]')?.getAttribute('href'),
+                   body:body.innerText}];
+        })};
+    }""", {"thread": THREAD, "item": ITEM})
+    if data["thread"] != thread:
+        raise Conflict("The selected conversation changed")
+    rows = normalize(data["rows"], account_handle)
+    if not rows:
+        raise LookupError("No verifiable text history in view")
+    return rows
+
+
+async def scroll(locator, direction):
+    """Move within the visible list, retaining half a viewport for an overlap check."""
+    return await locator.evaluate("""async (node, direction) => {
+      let box = node;
+      while (box && !(box.clientHeight && box.scrollHeight > box.clientHeight &&
+                     /(auto|scroll|overlay)/.test(getComputedStyle(box).overflowY))) {
+        box = box.parentElement;
+      }
+      if (!box) return false;
+      const top = box.scrollTop, amount = Math.max(1, Math.floor(box.clientHeight / 2));
+      const next = {first:0,last:box.scrollHeight,older:top-amount,newer:top+amount}[direction];
+      box.scrollTo({top:next,behavior:'instant'});
+      await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+      return Math.abs(top-box.scrollTop) > 0.5;
+    }""", direction)
+
+
+def prepend_window(older, newer):
+    """Join virtualized windows by exact shared IDs in the same contiguous order."""
+    boundary = newer[0]["id"]
+    start = next((i for i, row in enumerate(older) if row["id"] == boundary), None)
+    if start is None:
+        raise Conflict("No verified overlap between history windows")
+    overlap = min(len(older) - start, len(newer))
+    if older[start:start + overlap] != newer[:overlap]:
+        raise Conflict("History changed during pagination")
+    # Keep the newest boundary of the original read when more messages arrive.
+    return older[:start] + newer
+
+
+async def sync_open_thread(frame, journal, tenant, account, account_handle, thread, peer_handle,
+                           *, backfill=False, max_windows=80, remember_peer=False):
+    """Read toward the saved anchor, optionally through the oldest rendered text."""
+    identifier(thread)
+    previous = journal.checkpoint(tenant, account, thread)
+    backfill = backfill or previous is None
+    history = frame.locator(LIST + '[role="log"]')
+    await history.wait_for(state="visible", timeout=10000)
+    await scroll(history, "last")
+    rows = await visible_messages(history, thread, account_handle)
+    async with asyncio.timeout(45):
+        for _ in range(max_windows):
+            if not backfill and (previous is None or any(row["id"] == previous for row in rows)):
+                break
+            moved = await scroll(history, "older")
+            if not moved:
+                # Give an asynchronously prepended page a chance to render at the edge.
+                await asyncio.sleep(0.35)
+            extended = prepend_window(await visible_messages(history, thread, account_handle), rows)
+            if not moved and len(extended) == len(rows):
+                break
+            if len(extended) > 20000:
+                raise Conflict("History exceeds the bounded sync window")
+            rows = extended
+        else:
+            raise Conflict("History window budget exhausted before reaching the boundary")
+    incoming = {row["sender"] for row in rows if not row["outgoing"]}
+    peer = handle("/@" + peer_handle) if peer_handle else next(iter(incoming), None)
+    if (len(incoming) > 1 or peer == account_handle.lower() or (peer and incoming - {peer})
+            or (previous is None and peer_handle and peer not in incoming)):
+        raise Conflict("The visible history does not confirm this peer")
+    await asyncio.to_thread(journal.page, tenant, account, thread, rows, previous=previous)
+    if remember_peer and peer:
+        await asyncio.to_thread(journal.bind_peer, tenant, account, thread, peer)
+    return rows[-1]["id"]
+
+
+async def sync_thread_list(frame, journal, tenant, account, *, max_windows=80):
+    """Upsert observed conversations. A partial or inaccessible list never removes existing rows."""
+    nodes = frame.locator(THREAD)
+    first = nodes.first
+    await first.wait_for(state="visible", timeout=10000)
+    await scroll(first, "first")
+    seen = set()
+    previous = set()
+    async with asyncio.timeout(45):
+        for _ in range(max_windows):
+            raw = await nodes.evaluate_all("""nodes => nodes.map(row => [
+                row.getAttribute('data-conv-id'),
+                row.querySelector('[data-e2e="dm-new-conversation-nickname"]')?.innerText || ''
+            ])""")
+            keys = {entry[0] for entry in raw}
+            if not keys or previous and not keys.intersection(previous):
+                raise Conflict("Conversation list changed without an overlapping window")
+            await asyncio.to_thread(journal.observe_threads, tenant, account, raw)
+            seen.update(keys)
+            previous = keys
+            if not await scroll(first, "newer"):
+                await asyncio.sleep(0.35)
+                current = await nodes.evaluate_all("nodes => nodes.map(row => row.getAttribute('data-conv-id'))")
+                if set(current) == keys and not await scroll(first, "newer"):
+                    return len(seen)
+        raise Conflict("Conversation list exceeds the bounded sync window")
+
+
+async def open_thread(frame, thread, *, max_windows=80):
+    """Select the exact conversation, including a row initially outside a virtualized viewport."""
+    identifier(thread)
+    escaped = "".join("\\" + format(ord(char), "x") + " " for char in thread)
+    target = frame.locator(THREAD + f'[data-conv-id="{escaped}"]')
+    nodes = frame.locator(THREAD)
+    await nodes.first.wait_for(state="visible", timeout=10000)
+    await scroll(nodes.first, "first")
+    async with asyncio.timeout(30):
+        for _ in range(max_windows):
+            if await target.count() == 1:
+                if await target.get_attribute("aria-selected") != "true":
+                    await target.click()
+                    await frame.locator(THREAD + f'[data-conv-id="{escaped}"][aria-selected="true"]').wait_for()
+                return
+            if not await scroll(nodes.first, "newer"):
+                break
+    raise LookupError("Pilot conversation unavailable")
+
+
+class BrowserPilotTransport:
+    """One admitted account and test recipient. The caller supplies an authenticated browser context."""
+
+    def __init__(self, open_inbox, account_handle, thread, peer_handle, *, send_with_receipt=None):
+        self.open_inbox = open_inbox
+        self.owner = handle("/@" + account_handle)
+        self.thread = identifier(thread)
+        self.peer = handle("/@" + peer_handle)
+        self.send_with_receipt = send_with_receipt
+
+    async def run(self, journal, job):
+        scope = job["tenant"], job["account"]
+        async with self.open_inbox(*scope) as (frame, verified_handle):
+            if self.owner != handle("/@" + verified_handle):
+                raise Conflict("Unexpected active TikTok account")
+            sending = job["kind"] == "send"
+            if sending and (not self.send_with_receipt or job["thread"] != self.thread):
+                raise Conflict("Test recipient or send capability unavailable")
+            if not sending:
+                await sync_thread_list(frame, journal, *scope)
+            await open_thread(frame, self.thread)
+            await sync_open_thread(frame, journal, *scope, self.owner, self.thread, self.peer)
+            if sending:
+                receipt = await self.send_with_receipt(frame, job)
+                # Preserve correlated evidence even if the browser closes before displaying the echo.
+                await asyncio.to_thread(journal.complete_send, job, receipt)
+                await sync_open_thread(frame, journal, *scope, self.owner, self.thread, self.peer)
+                return receipt

@@ -366,6 +366,9 @@ def handlers(context: AuthApiContext) -> dict[str, Callable]:
                 context.list_integrations, tenant_id=profile["tenant_id"], telegram_id=telegram_id)
             companies = await session_io.run(context.tenants_for_user, telegram_id)
             capabilities = await session_io.run(context.capabilities, profile)
+            from tenant_tiktok_api import pilot_owner
+            if pilot_owner(profile):
+                capabilities["tiktok_gateway"] = True
             from tenant_dialog_company_binding import feature_for as dialog_company_feature_for
             from tenant_beinsystems_operator_access import widget_allowed
             if widget_allowed(profile) and any(r.get("provider") == "beinsystems_operator" and
