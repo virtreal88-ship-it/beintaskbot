@@ -100,7 +100,9 @@ function percentile(values,p){const sorted=[...values].sort((a,b)=>a-b);return s
     console.log('DELAYED_API_MOCK delay_ms=2050 cached_preview_visible=true composer_editable=true send_disabled_until_fresh_permission=true');
     assert.equal(await page.locator('.operator-dialog-cache-preview').count(),1,'cached messages remain visible during the delayed request');
     delayed.release();await page.waitForFunction(()=>document.querySelector('#operatorConversationContent')?.getAttribute('aria-busy')==='false');
-    await autoPhoto;await page.locator('#chatRows [data-chat-attachment] [data-media-preview]').waitFor({timeout:5000});
+    const visibleAttachment=page.locator('#chatRows [data-chat-attachment]').first();
+    await visibleAttachment.waitFor({timeout:5000});await visibleAttachment.scrollIntoViewIfNeeded();
+    await autoPhoto;await visibleAttachment.locator('[data-media-preview]').waitFor({timeout:5000});
     assert.equal(attachmentRequests>mediaRequestsBeforeDelayed,true,'visible attachment loads through its separate endpoint after normal history render');
     assert.equal(await previewInput.evaluate(el=>el===window.cachedComposer),true,'the textarea node remains mounted after refresh');
     assert.equal(await previewInput.inputValue(),'typed while checking');
