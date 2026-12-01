@@ -13,9 +13,9 @@ const tenant = 'e14ff432-8490-4b12-85cc-5abfa785ce1e';
 const akul = {id:'3dc35b94-b98f-47ec-9a88-47807d69a481',name:'Akul',revision:'1'.repeat(64)};
 const zoo = {id:'77728e7c-33c8-4034-b8d5-c27385932cbe',name:'Zooplaza',revision:'2'.repeat(64)};
 const extra = {id:'6da1fca8-5725-4efc-9bf9-bd6888ed2eb5',name:'Pet Market',revision:'3'.repeat(64)};
-const testCase = {id:'f313f81f-5a96-4306-b16f-d61223435690',description:'Active case from this dialogue',
+const testCase = {id:'f313f81f-5a96-4306-b16f-d61223435690',title:'Active case title',description:'Active case from this dialogue',
   status:'in_progress',responsible_name:'Synthetic employee'};
-const secondCase={...testCase,id:'a485b167-4c20-4dee-9ccd-b0cf26d334c0',description:'Second independent case'};
+const secondCase={...testCase,id:'a485b167-4c20-4dee-9ccd-b0cf26d334c0',title:'Second case title',description:'Second independent case'};
 const dialogues = ['Primary','Reserve','New'].map((name,i)=>({
   provider:'connect',channel_id:'source-'+i,conversation_id:i===1?'223456789@lid':'12025550123@s.whatsapp.net',
   lead_id:41+i,channel_name:name,customer_name:name+' chat',customer_kind:'contact',can_send:false
@@ -227,7 +227,8 @@ async function check(browser,width) {
     const mainCases=panel.locator('#operatorCompanyView-main > [data-dialog-active-cases]:last-child');
     await mainCases.getByRole('heading',{name:'Active cases',exact:true}).waitFor();
     assert.equal(await panel.getByRole('tab',{name:'Cases',exact:true}).count(),0);
-    const caseLink=mainCases.getByRole('button',{name:testCase.description});
+    const caseLink=mainCases.getByRole('button',{name:testCase.title});
+    assert.equal(await mainCases.getByText(testCase.description).count(),0);
     await mainCases.getByText('No active cases.').waitFor();
     assert.equal(state.caseReads.length,1,'opening Main requests active cases once');
     state.caseActive=true;
@@ -288,14 +289,14 @@ async function check(browser,width) {
       'the current case refreshes on revisit without collapsing');
     await page.keyboard.press('Escape');
     assert.equal(await progress.count(),0);
-    await mainCases.getByRole('button',{name:secondCase.description}).click();
+    await mainCases.getByRole('button',{name:secondCase.title}).click();
     await progress.getByText('Now: Waiting for an operator',{exact:true}).waitFor();
     assert.equal(await progress.getByText(/Took the case/).count(),0);
     assert.deepEqual(state.progressReads,[testCase.id,testCase.id,secondCase.id]);
     assert.equal(page.url(),originalUrl,'dialogue remains open; no full case card is opened');
     await page.keyboard.press('Escape');
     assert.equal(await progress.count(),0,'Escape closes only the popup');
-    assert.equal(await panel.getByRole('button',{name:secondCase.description}).evaluate(el=>el===document.activeElement),true);
+    assert.equal(await panel.getByRole('button',{name:secondCase.title}).evaluate(el=>el===document.activeElement),true);
     assert(await panel.isVisible(),'the underlying dialogue panel remains open');
     await caseLink.click();
     await progress.getByText(/Developer replied/).waitFor();
