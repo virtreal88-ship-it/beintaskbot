@@ -1015,10 +1015,10 @@ def update(profile, ticket_id, data):
             if 'assigned_to' in data and data['assigned_to'] is not None:
                 assigned = int(data['assigned_to'])
                 target_profile = {'tenant_id':tenant,'telegram_id':assigned}
-                # Use the same support access policy as the case itself.
-                _, _, target_policy = policy_access(cur, target_profile, 'view')
-                if target_policy.action_scope('support','view') is not None:
-                    require(cur, target_profile, ticket_id, 'view', lock=True)
+                # A scoped employee may be assigned by an authorized updater
+                # even when this case is outside their current read scope.
+                # Assignment itself does not grant read or update access.
+                policy_access(cur, target_profile, 'view')
             fields, args = [], []
             for key, value in data.items():
                 if key=='response_due_at':

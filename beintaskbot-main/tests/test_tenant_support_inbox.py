@@ -2164,6 +2164,28 @@ def test_take_honors_explicit_support_scope_without_legacy_grant(db, monkeypatch
         assert store.detail(PROFILE,ticket)['ticket']['assigned_to'] is None
 
 
+@pytest.mark.parametrize('scope', ['self', 'department'])
+def test_owner_assigns_employee_with_limited_support_scope_without_expanding_access(db, monkeypatch, scope):
+    monkeypatch.setenv('TENANT_SCOPED_ACCESS_ENABLED', 'true')
+    ticket = manual()['ticket']['id']
+    db.execute("""INSERT INTO saas_tenant_members(tenant_id,telegram_id,role,display_name,permissions)
+      VALUES(%s::uuid,33,'operator','Limited employee','["operator_api"]'::jsonb)""", (A,))
+    db.execute("""INSERT INTO saas_tenant_workflow_policies(tenant_id,policy_key,value)
+      VALUES(%s::uuid,'members',%s::jsonb) ON CONFLICT(tenant_id,policy_key)
+      DO UPDATE SET value=EXCLUDED.value""",
+      (A,json.dumps({'33':{'access_scopes':{'support':{'view':scope,'update':'none'}}}})))
+    db.commit()
+    employee = {'tenant_id': A, 'telegram_id': 33}
+    with pytest.raises(TenantLinearError):
+        store.detail(employee, ticket)
+    result = store.update(PROFILE, ticket, {'assigned_to':33})
+    assert result['ticket']['assigned_to'] == 33
+    with pytest.raises(TenantLinearError):
+        store.detail(employee, ticket)
+    with pytest.raises(TenantLinearError):
+        store.update(employee, ticket, {'status':'in_progress'})
+
+
 def test_assignment_rejects_denied_or_foreign_member(db, monkeypatch):
     monkeypatch.setenv('TENANT_SCOPED_ACCESS_ENABLED', 'true')
     ticket = manual()['ticket']['id']
