@@ -149,6 +149,7 @@ class TransportTests(unittest.IsolatedAsyncioTestCase):
                 await asyncio.wait_for(asyncio.gather(runtime.pairing,return_exceptions=True),2)
             self.assertIsNone(runtime.card)
             self.assertEqual(runtime.state,"disconnected")
+            self.assertEqual(runtime.status()["last_pairing"]["end"],"heartbeat_expired")
             self.assertFalse(vault.exists(*scope))
 
     async def test_shipped_dialogs_to_browser_and_recipient(self):
@@ -252,6 +253,8 @@ class TransportTests(unittest.IsolatedAsyncioTestCase):
                                 while runtime.card is not None:
                                     await asyncio.sleep(.1)
                             self.assertEqual(runtime.state,"disconnected")
+                            self.assertEqual(runtime.status()["last_pairing"],
+                                             {"site_event":"issued","scan_reported":False,"end":"card_closed"})
                             self.assertFalse(vault.exists(tenant,account))
                             await page.locator(".chakra-card__root").filter(has_text="Переписка в разделе").get_by_role("button").click()
                             await page.get_by_role("button",name="Подключить аккаунт TikTok").click()
@@ -261,6 +264,7 @@ class TransportTests(unittest.IsolatedAsyncioTestCase):
                             self.assertEqual(await page.get_by_alt_text("QR-код входа в TikTok").count(),0)
                             confirmed.set()
                             await page.get_by_text("Аккаунт подключён.",exact=False).wait_for()
+                            self.assertTrue(runtime.status()["last_pairing"]["scan_reported"])
                             self.assertEqual(await page.get_by_alt_text("QR-код входа в TikTok").count(),0)
                             await page.goto(origin+"/app?view=dialogs")
                             for script in ("tenant-operator-i18n.js","tenant-tiktok-dialogs.js","tenant-operator-dialogs.js"):

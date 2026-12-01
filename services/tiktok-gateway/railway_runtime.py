@@ -70,6 +70,7 @@ class RailwayBrowser:
         self.card = None
         self.lease = None
         self.closed_cards = {}
+        self.last_pairing = None
         self.state = "resuming" if vault.exists(*scope) else "disconnected"
         self.after = ""
 
@@ -78,8 +79,11 @@ class RailwayBrowser:
             return {"state": "pairing_elsewhere", "handle": self.owner}
         remaining = max(0, self.qr_expiry - time.time()) if self.qr_expiry else 0
         visible = self.state == "pairing" and remaining > 0 and self.qr is not None
-        return {"state": self.state, "handle": self.owner, "qr": self.qr if visible else None,
-                "qr_remaining_ms": int(remaining * 1000) if visible else None}
+        result = {"state": self.state, "handle": self.owner, "qr": self.qr if visible else None,
+                  "qr_remaining_ms": int(remaining * 1000) if visible else None}
+        if self.last_pairing is not None:
+            result["last_pairing"] = self.last_pairing.copy()
+        return result
 
     def touch(self, card):
         if card and self.card == card and self.pairing and not self.pairing.done():
@@ -87,8 +91,9 @@ class RailwayBrowser:
             self.lease = asyncio.get_running_loop().call_later(CARD_LEASE_SECONDS, self.expire_card, card)
         return self.status(card)
 
-    def expire_card(self, card):
+    def expire_card(self, card, reason="heartbeat_expired"):
         if self.card == card and self.pairing and not self.pairing.done():
+            self.last_pairing["end"] = reason
             self.state = self.before_pairing
             self.qr = self.qr_expiry = None
             self.pairing.cancel()
@@ -98,7 +103,7 @@ class RailwayBrowser:
         self.closed_cards = {key: end for key, end in self.closed_cards.items() if end > now}
         self.closed_cards[card] = now + CARD_LEASE_SECONDS
         if self.card == card:
-            self.expire_card(card)
+            self.expire_card(card, "card_closed")
             await self.stop()
         return self.status(card)
 
@@ -122,6 +127,7 @@ class RailwayBrowser:
         if self.state in ("disconnected","login_required","browser_unavailable") and (not self.pairing or self.pairing.done()):
             self.card = card
             self.before_pairing = self.state
+            self.last_pairing = {"site_event": "not_observed", "scan_reported": False, "end": "pending"}
             self.state = "pairing"
             self.pairing = asyncio.create_task(self.pair())
             self.lease = asyncio.get_running_loop().call_later(CARD_LEASE_SECONDS, self.expire_card, card)
@@ -142,9 +148,11 @@ class RailwayBrowser:
                     raise Conflict("Unverified inbox account")
             self.journal.enable(*self.scope)
             self.state = "connected"
+            self.last_pairing["end"] = "connected"
         except Exception as exc:
             if self.state != "browser_unavailable":
                 self.state = "login_required"
+            self.last_pairing["end"] = self.state
             log.warning("TikTok pairing requires owner attention (%s)", type(exc).__name__)
         finally:
             self.release_card()
@@ -155,7 +163,13 @@ class RailwayBrowser:
         self.lease = self.card = self.qr = self.qr_expiry = None
 
     async def await_scan(self, page):
-        observation = QRPage(page)
+        def report(event):
+            # Keep only a small, fixed vocabulary in memory. Never store the response or QR.
+            self.last_pairing["site_event"] = event
+            if event in ("scanned", "confirmed"):
+                self.last_pairing["scan_reported"] = True
+
+        observation = QRPage(page, report)
         try:
             await page.goto(LOGIN, wait_until="domcontentloaded")
             started = time.monotonic()

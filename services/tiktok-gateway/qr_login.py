@@ -6,8 +6,9 @@ from playwright.async_api import Error as BrowserError
 
 
 class QRPage:
-    def __init__(self, page):
+    def __init__(self, page, report):
         self.page = page
+        self.report = report
         self.expiry = None
         self.scanned = False
         self.failed = False
@@ -49,21 +50,37 @@ class QRPage:
 
     async def read(self, response, path, generation):
         try:
+            if generation != self.request or self.failed:
+                return
             if not response.ok:
                 if response.status in (401, 403, 429):
                     self.failed = True
+                    self.report("http_denied")
                 return
-            data = (await response.json()).get("data")
-            if generation != self.request or not isinstance(data, dict):
+            payload = await response.json()
+            if generation != self.request or self.failed or not isinstance(payload, dict):
                 return
-            if path.endswith("/get_qrcode") and response.request == generation:
+            data = payload.get("data")
+            data = data if isinstance(data, dict) else {}
+            status = data.get("status")
+            if status == "expired":
+                if not self.scanned:
+                    self.expiry = 0
+                    self.report("expired")
+            elif status in ("rejected", "denied", "cancelled", "canceled"):
+                self.failed = True
+                self.report("declined")
+            elif payload.get("message") == "error":
+                self.failed = True
+                self.report("provider_error")
+            elif path.endswith("/get_qrcode") and response.request == generation:
                 expiry = int(data.get("expire_time") or 0)
                 if expiry > 0:
                     self.expiry = expiry
-            elif data.get("status") in ("scanned", "confirmed", "confirmed_login"):
+                    self.report("issued")
+            elif status in ("scanned", "confirmed", "confirmed_login"):
                 self.scanned = True
-            elif data.get("status") == "expired" and not self.scanned:
-                self.expiry = 0
+                self.report("scanned" if status == "scanned" else "confirmed")
         except (AttributeError, TypeError, ValueError, BrowserError):
             # Navigation or cancellation can dispose an in-flight response.
             pass
