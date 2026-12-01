@@ -67,7 +67,8 @@
       }
     }, true);
   }
-  const dirty = item => item.dirty || (item.preserveProviderDrafts && [...subscriptions].some(other => other.provider === integration && other.dirty));
+  const dirty = item => item.dirty || (item.retainWhile && document.querySelector(item.retainWhile)) ||
+    (item.preserveProviderDrafts && [...subscriptions].some(other => other.provider === integration && other.dirty));
   function reset(item, data) {
     if (item.resetting) return;
     item.resetting = true;
