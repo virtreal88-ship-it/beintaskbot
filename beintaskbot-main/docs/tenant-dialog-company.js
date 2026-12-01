@@ -322,7 +322,7 @@
     const list=node('ul');list.className='operator-company-section-list';
     for(const ticket of item.tickets){
       const row=node('li'),info=node('div'),ref='#'+ticket.id.slice(0,8).toUpperCase();
-      const title=ticket.description?.trim();
+      const title=ticket.title?.trim();
       const link=button(title||ref,()=>openCaseProgress(s,link,ticket.id));
       link.className='operator-case-progress-toggle';link.setAttribute('aria-expanded','false');link.setAttribute('aria-haspopup','dialog');
       const meta=[title?ref:'',ticket.responsible_name].filter(Boolean).join(' \u00b7 ');
@@ -359,7 +359,7 @@
       if(!active()||item.dirty)return;
       if(!Array.isArray(result?.tickets))throw Error();
       item.tickets=result.tickets.filter(ticket=>/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(ticket?.id||''))
-        .map(({id,description,status,responsible_name})=>({id,description,status,responsible_name}));
+        .map(({id,title,status,responsible_name})=>({id,title,status,responsible_name}));
       item.message=null;
       paintCases(s);
       if(selectedProgress&&item.progress===selectedProgress)void refreshCaseProgress(s);
