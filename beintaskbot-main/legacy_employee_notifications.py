@@ -116,3 +116,8 @@ def notification_channel_enabled(chat_id, event_key: str, channel: str) -> bool:
     if isinstance(event_settings, dict) and channel_key in event_settings:
         return bool(event_settings[channel_key])
     return bool(event["defaults"][channel_key])
+
+
+def legacy_notice_push_allowed(kind: str) -> bool:
+    """Incoming customer pushes use the durable CRM outbox, not the legacy sender."""
+    return str(kind or "").strip().casefold() != "knock"
