@@ -99,3 +99,18 @@ def company_panel_preferences(profile, value=None):
             _save_member_preference(cur, tenant, actor, 'dialog_company_panel_open', value['open'])
         conn.commit()
     return value
+
+
+def support_mine_preference(profile, value=None):
+    if value is not None and (not isinstance(value, dict) or set(value) != {'mine'} or type(value['mine']) is not bool):
+        raise TenantLinearError('Некорректный фильтр обращений.', 400)
+    from tenant_support_access import policy_access
+    with _connect() as conn:
+        ensure_schema(conn)
+        with conn.cursor() as cur:
+            tenant, actor, policy = policy_access(cur, profile)
+            if value is None:
+                return {'mine': policy.member_settings.get('support_mine') is True}
+            _save_member_preference(cur, tenant, actor, 'support_mine', value['mine'])
+        conn.commit()
+    return value

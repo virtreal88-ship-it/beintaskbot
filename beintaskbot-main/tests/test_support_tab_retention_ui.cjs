@@ -10,12 +10,13 @@ const response=(result,status=200)=>({status,ok:status===200,json:async()=>statu
   const dom=new JSDOM('<section id="view-support" class="active"><div id="operatorSupport"></div></section>',{url:'https://fixture.test/app?view=support',runScripts:'outside-only'});
  try{
   const w=dom.window,d=w.document,counts={list:0,card:0,activity:0,developerRoute:0,writes:0};
-  let hold=null;
+  let hold=null, savedMine=false;
   w.tenantProfileSnapshot=profile;w.tenantOperator={hasRight:()=>true};
   w.matchMedia=()=>({matches:false});w.HTMLElement.prototype.scrollIntoView=function(){};
   w.fetch=async(input,init={})=>{
    if(init.method&&init.method!=='GET')counts.writes++;
    const url=new URL(input,w.location.href);
+   if(url.pathname.endsWith('/support-preferences')){if(init.method==='POST')savedMine=JSON.parse(init.body).mine;return response({mine:savedMine});}
    if(url.pathname.endsWith('/developer')){counts.developerRoute++;return response({},404);}
    if(url.pathname.endsWith('/public-link'))return response({});
    if(url.pathname.endsWith('/'+ticket.id)){if(url.searchParams.get('case_activity')==='1'){counts.activity++;return response({ticket,activity:{available:true,events:[],omitted:false},messages:[],attached_media:[],next_before:null});}counts.card++;return response({ticket,messages:[],attached_media:[],next_before:null});}
@@ -28,7 +29,11 @@ const response=(result,status=200)=>({status,ok:status===200,json:async()=>statu
   };
   for(const name of ['tenant-operator-i18n','tenant-support-inbox'])w.eval(fs.readFileSync('docs/'+name+'.js','utf8'));
   await wait();
-  const row=d.querySelector('[data-support-id]');assert(row);assert.equal(counts.list,1);
+  let row=d.querySelector('[data-support-id]');assert(row);assert.equal(counts.list,1);
+  d.querySelector('#supportMine').click();await wait();assert.equal(savedMine,true);
+  profileEventForReset();await wait();assert.equal(d.querySelector('#supportAssignee').value,'me');
+  function profileEventForReset(){d.dispatchEvent(new w.CustomEvent('tenant-auth-invalid'));d.dispatchEvent(new w.CustomEvent('tenant-profile',{detail:profile}));}
+  row=d.querySelector('[data-support-id]');counts.list=1;counts.writes=0;
   const move=view=>{d.getElementById('view-support').classList.toggle('active',view==='support');d.dispatchEvent(new w.CustomEvent('tenant-view',{detail:{view}}));};
   const profileEvent=data=>d.dispatchEvent(new w.CustomEvent('tenant-profile',{detail:data}));
   move('tasks');move('support');profileEvent({...profile,capabilities:{...profile.capabilities,notification_events:true}});

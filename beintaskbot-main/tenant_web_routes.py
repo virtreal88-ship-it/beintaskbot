@@ -237,6 +237,7 @@ def ai_agent_routes(context: TenantWebContext, prefix: str = '/api/platform/ai/'
         ('agent-reports', agent_reports_handler(member, logger), ('GET',)),
         ('night-report/dialog', night_report_handler(member, logger, 'dialog'), ('GET',)),
         ('night-report/tickets/{ticket_id}', night_report_handler(member, logger, 'ticket'), ('GET',)),
+        ('support-preferences', support_handler(member, origin, logger, 'preferences'), ('GET', 'POST')),
         ('support-tickets', support_handler(member, origin, logger, 'tickets'), ('GET', 'POST')),
         ('support-tickets/description', support_handler(member, origin, logger, 'ticket_description'), ('POST',)),
         ('support-tickets/complete', support_handler(member, origin, logger, 'complete'), ('POST',)),

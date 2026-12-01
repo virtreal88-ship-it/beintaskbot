@@ -654,6 +654,24 @@
   }
   const api=(path='',method='GET',data,signal)=>apiAt(endpoint,path,method,data,signal);
   const slaEndpoint=endpoint.replace(/support-tickets$/,'support-sla-policy');
+  const preferenceEndpoint=endpoint.replace(/support-tickets$/,'support-preferences');
+  let supportPreferenceLoaded=false,supportPreferenceFlight=null,supportPreferenceSave=Promise.resolve();
+  async function loadSupportPreference(){
+    if(supportPreferenceLoaded)return;
+    if(supportPreferenceFlight)return supportPreferenceFlight;
+    const version=epoch;
+    $('supportMine').disabled=true;$('supportAssignee').disabled=true;
+    supportPreferenceFlight=(async()=>{try{
+      const saved=await apiAt(preferenceEndpoint);
+      if(version===epoch){$('supportAssignee').value=saved.mine?'me':'';filterOptions();}
+    }catch(error){if(version===epoch)notice(error.message);}finally{if(version===epoch){supportPreferenceLoaded=true;supportPreferenceFlight=null;$('supportMine').disabled=false;$('supportAssignee').disabled=false;}}})();
+    return supportPreferenceFlight;
+  }
+  function saveSupportPreference(){
+    const version=epoch,mine=$('supportAssignee').value==='me';
+    supportPreferenceSave=supportPreferenceSave.catch(()=>{}).then(async()=>{if(version!==epoch)return;try{await apiAt(preferenceEndpoint,'','POST',{mine});}catch(error){if(version===epoch)notice(error.message);}});
+  }
+
   function installSlaControls(panel){
     const actions=panel.querySelector('.support-actions'),status=$('supportStatus'),filters=$('supportRows');if(!actions||!status||!filters)return;
     if(!status.querySelector('option[value="attention"]')){const option=document.createElement('option');option.value='attention';option.textContent=t('attentionQueue');status.append(option);}
@@ -678,9 +696,9 @@
     style.textContent+=`#supportInbox .support-filter-toggle{display:none}#supportInbox .support-advanced{display:contents}@media(max-width:600px){#supportInbox .support-filter-toggle{display:block}#supportInbox .support-advanced{display:none}#supportInbox .support-advanced[data-open=true]{display:grid;grid-template-columns:1fr;gap:12px;grid-column:1/-1}}`+`#supportDetailContent>.support-heading{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px 12px;align-items:center}#supportDetailContent>.support-heading>div{min-width:0;overflow-wrap:anywhere}#supportDetailContent>.support-heading>#supportClose{grid-column:2;grid-row:1;min-height:44px;align-self:start}#supportDetail button:focus-visible,#supportDetail select:focus-visible{outline:2px solid var(--brand);outline-offset:2px}@media(max-width:600px){#supportDetail{top:var(--support-visual-top,0px);bottom:auto;height:var(--support-visual-height,100dvh)}#supportDetail .support-modal-card{height:100%;max-height:100%;padding-bottom:max(16px,env(safe-area-inset-bottom))}}#supportDetail .support-case-tabs{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:4px;position:sticky;top:0;z-index:6;background:var(--card);padding:8px 0;border-bottom:1px solid var(--line)}#supportDetail .support-case-tabs button{min-width:0;min-height:48px;padding:8px 6px;white-space:normal;overflow-wrap:anywhere;font-size:13px;line-height:1.25;background:transparent;color:var(--muted);border:1px solid transparent;border-radius:9px}#supportDetail .support-case-tabs [aria-selected=true]{background:var(--paper);color:var(--brand);border-color:var(--line);font-weight:700}#supportDetail [data-support-panel]{min-width:0;padding-top:12px}#supportDetail [data-support-panel][hidden]{display:none!important}#supportDetailContent>.support-heading{position:static}#supportDetailNotice:empty{display:none}#supportDetail .support-history-actions{display:flex;gap:8px;flex-wrap:wrap}#supportDetail .support-history-actions button{min-height:44px;white-space:normal}#supportDialogueHistory{min-width:0;min-height:180px}#supportDialogueHistory .operator-message{box-sizing:border-box}#supportDetail #supportCaseMaterials{margin-top:24px;border-top:1px solid var(--line);padding-top:16px}#supportDetail #supportCaseMaterials>summary{cursor:pointer;font-weight:650;min-height:32px}#supportDetail .support-case-consultations{margin:0;padding:0;border:0}#supportDetail .support-case-consultations button{white-space:normal;overflow-wrap:anywhere;max-width:100%}#supportDetail .support-case-consultations .support-edit select{min-width:0}#supportDetail [data-support-dialog-history] [data-media-open][hidden]{display:none}#supportDetail .support-case-tabs button:focus-visible{outline:2px solid var(--brand);outline-offset:-2px}#supportDetail .support-card-header{position:sticky;top:-24px;z-index:6;background:var(--card);padding:8px 0 0}#supportDetail .support-card-header>.support-heading{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:6px 12px;position:static}#supportDetail .support-card-header .support-heading>div{min-width:0;overflow-wrap:anywhere}#supportDetail .support-card-header #supportClose{grid-column:2;grid-row:1;align-self:start;min-height:44px}#supportDetail .support-card-header h2{font-size:18px;line-height:1.3}#supportDetail .support-card-header .support-case-tabs{position:static}@media(max-width:600px){#supportDetail .support-card-header{top:-16px}}#supportDetail [data-support-dialog-history] [data-native-audio=true]>button[data-media-open]:not([hidden]){display:block!important}#supportDetail .support-modal-card{height:min(92dvh,980px);box-sizing:border-box}@media(max-width:600px){#supportDetail .support-modal-card{height:100%}}@media(max-width:600px){#supportDetail .support-case-tabs{grid-template-columns:repeat(2,minmax(0,1fr))}#supportDetail .support-case-tabs button{font-size:12px;padding:8px 3px;word-break:normal;overflow-wrap:normal}}`;$('supportInboxBaseStyle')?.remove();style.id='supportInboxBaseStyle';document.head.appendChild(style);
     installWorkspaceStyle();
     $('supportFiltersToggle').onclick=()=>{const expanded=$('supportFiltersToggle').getAttribute('aria-expanded')!=='true';$('supportFiltersToggle').setAttribute('aria-expanded',String(expanded));$('supportAdvanced').dataset.open=String(expanded);};
-    $('supportRefresh').onclick=()=>load();$('supportStatus').onchange=()=>load();$('supportAssignee').onchange=()=>load();$('supportChannel').onchange=()=>load();$('supportMore').onclick=()=>load(true);
+    $('supportRefresh').onclick=()=>load();$('supportStatus').onchange=()=>load();$('supportAssignee').onchange=()=>{saveSupportPreference();load();};$('supportChannel').onchange=()=>load();$('supportMore').onclick=()=>load(true);
     $('supportSearch').oninput=()=>{clearTimeout(timer);timer=setTimeout(()=>load(),250);};
-    $('supportMine').onclick=()=>{$('supportAssignee').value=$('supportAssignee').value==='me'?'':'me';load();};
+    $('supportMine').onclick=()=>{$('supportAssignee').value=$('supportAssignee').value==='me'?'':'me';saveSupportPreference();load();};
     filterOptions();
   }
   function assigneeOptions(value,name=''){
@@ -713,6 +731,7 @@
   function load(append=false,{visit=false}={}){
     if(!allowed()||(visit&&!visible()))return;
     install();
+    if(!supportPreferenceLoaded){const version=epoch;return loadSupportPreference().then(()=>{if(version===epoch)return load(append,{visit});});}
     const params=new URLSearchParams({status:$('supportStatus').value,assignee:$('supportAssignee').value,search:$('supportSearch').value,channel_id:$('supportChannel').value});
     const key=params.toString();
     if(append&&(!listSnapshot||listSnapshot.key!==key||nextOffset==null))return;
@@ -1287,7 +1306,7 @@
     button.onclick=async()=>{if(button.disabled)return;button.disabled=true;try{const operator=await ensureManualCaseUI();if(version!==epoch||!button.isConnected)return;if(!operator.hasRight('support')||!operator.hasRight('dialogs'))throw Error(t('noAccess'));button.disabled=false;await operator.openManualCaseCreate({provider:'connect',lead_id:lead,...(event.detail.channel_id?{channel_id:event.detail.channel_id}:{}),...(event.detail.conversation_id?{conversation_id:event.detail.conversation_id}:{})},button,()=>version===epoch&&button.isConnected);}catch(error){if(version===epoch&&button.isConnected){button.disabled=false;notice(error.message);}}};
 
   });
-  function clearSupport(){epoch++;listRevision++;detailRevision++;listSnapshot=null;listFlight=null;listDirty=false;lastListMarkup='';directTicketKey='';pendingQueueRoute=null;selected=null;disposeDetail();drafts.clear();caseTabs.clear();rows=[];members=[];channels=[];nextOffset=null;
+  function clearSupport(){epoch++;supportPreferenceLoaded=false;supportPreferenceFlight=null;supportPreferenceSave=Promise.resolve();listRevision++;detailRevision++;listSnapshot=null;listFlight=null;listDirty=false;lastListMarkup='';directTicketKey='';pendingQueueRoute=null;selected=null;disposeDetail();drafts.clear();caseTabs.clear();rows=[];members=[];channels=[];nextOffset=null;
     if($('supportRows')){
       $('supportRows').replaceChildren();$('supportCount').textContent='';$('supportMore').hidden=true;
       activeAttentionCount=0;$('supportStatus').value='unresolved';$('supportSearch').value='';

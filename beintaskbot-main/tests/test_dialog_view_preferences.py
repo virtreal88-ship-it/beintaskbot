@@ -160,3 +160,31 @@ def test_company_panel_preference_endpoint_fences_expected_identity_and_csrf(mon
         assert response.headers['Cache-Control']=='no-store'
         assert json.loads(response.body)['result']=={'open':True}
     service.assert_called_with(PROFILE,{'open':True})
+
+
+def test_support_mine_preference_is_per_member_and_preserves_other_settings(monkeypatch):
+    import tenant_support_access
+    from test_tenant_account_notification_preferences import Database
+    db = Database()
+    monkeypatch.setattr(store, '_connect', lambda: db)
+    monkeypatch.setattr(store, 'ensure_schema', lambda conn: None)
+    def access(cur, profile):
+        rows = db.query("SELECT value FROM saas_tenant_workflow_policies WHERE tenant_id=%s::uuid", (profile['tenant_id'],))
+        policy = Mock()
+        policy.member_settings = (rows[0]['value'] if rows else {}).get(str(profile['telegram_id']), {})
+        return profile['tenant_id'], profile['telegram_id'], policy
+    monkeypatch.setattr(tenant_support_access, 'policy_access', access)
+    try:
+        db.query('''CREATE TABLE saas_tenant_workflow_policies(tenant_id uuid,policy_key text,value jsonb,
+          updated_by bigint,updated_at timestamptz DEFAULT now(),PRIMARY KEY(tenant_id,policy_key))''')
+        initial={'17':{'permissions':['support']},'18':{'support_mine':False}}
+        db.query("INSERT INTO saas_tenant_workflow_policies VALUES(%s::uuid,'members',%s::jsonb,17,now())", (A,json.dumps(initial)))
+        assert store.support_mine_preference(PROFILE)=={'mine':False}
+        assert store.support_mine_preference(PROFILE,{'mine':True})=={'mine':True}
+        assert store.support_mine_preference(PROFILE)=={'mine':True}
+        assert store.support_mine_preference({**PROFILE,'telegram_id':18})=={'mine':False}
+        actual=db.query('SELECT value FROM saas_tenant_workflow_policies WHERE tenant_id=%s::uuid',(A,))[0]['value']
+        assert actual=={'17':{'permissions':['support'],'support_mine':True},'18':{'support_mine':False}}
+        with pytest.raises(TenantLinearError): store.support_mine_preference(PROFILE,{'mine':1})
+    finally:
+        db.close()
