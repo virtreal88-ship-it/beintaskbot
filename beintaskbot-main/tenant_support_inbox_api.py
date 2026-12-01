@@ -20,7 +20,10 @@ def handler(member_from_request, origin, logger, resource):
             profile = await session_io.run(member_from_request, request)
             if not profile: raise TenantLinearError('Нет доступа.',403)
             if request.method=='GET':
-                if resource=='tickets' and request.query.get('dialog_cases')=='1':
+                if resource=='preferences':
+                    from tenant_dialog_view_preferences import support_mine_preference
+                    result=await record_read_io.run(support_mine_preference,profile)
+                elif resource=='tickets' and request.query.get('dialog_cases')=='1':
                     _expected(request.query,profile)
                     result=await record_read_io.run(list_dialog_cases,profile,request.query.get('channel_id'),
                         request.query.get('conversation_id'),request.query.get('lead_id'))
@@ -95,7 +98,10 @@ def handler(member_from_request, origin, logger, resource):
                 _expected(data,profile)
                 scope_verified = True
                 payload = {k:v for k,v in data.items() if k not in {'expected_tenant_id','expected_user_id'}}
-                if resource=='complete' and request.method=='POST':
+                if resource=='preferences' and request.method=='POST':
+                    from tenant_dialog_view_preferences import support_mine_preference
+                    result=await asyncio.to_thread(support_mine_preference,profile,payload)
+                elif resource=='complete' and request.method=='POST':
                     result = await asyncio.to_thread(complete,profile,payload)
                 elif resource=='ticket_description' and request.method=='POST':
                     from tenant_operator_copilot import format_case_description
