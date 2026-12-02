@@ -22,12 +22,18 @@ def handle(link):
     return match.group(1).lower()
 
 
+class PendingMessageIdentity(ValueError):
+    """The rendered bubble is present before its final ID or author link."""
+
+
 def normalize(raw, account_handle):
     result = []
     observed = {}
     owner = handle("/@" + account_handle)
     for msg in raw:
         key = MESSAGE_ID.fullmatch(msg.get("marker") or "")
+        if not msg.get("marker") or not msg.get("sender"):
+            raise PendingMessageIdentity("Waiting for the rendered message identity")
         if not key or not isinstance(msg.get("body"),str) or not msg["body"].strip():
             raise ValueError("Text message lacks an observable identity or content")
         sender = handle(msg.get("sender") or "")
