@@ -40,7 +40,7 @@ def test_verified_split_keeps_exact_routes_and_rejects_later_contradiction(db):
         (tenant_id,connect_channel_id,conversation_id,event_id,evidence) VALUES(%s,%s,%s,'first',%s::jsonb)""",
         (A,CA,lid,json.dumps(evidence)))
     def row(channel, conversation, lead, operator):
-        return {'provider':'connect','channel_id':channel,'conversation_id':conversation,'lead_id':lead,
+        return {'provider':'connect','channel_id':channel,'conversation_id':conversation,'lead_id':lead,'phone':'',
                 'customer_kind':'contact','lifecycle':{'state':'accepted','operator_id':operator}}
     rows = [row(CA,lid,11,101),row(CA,jid,12,102),row(CB,jid,13,103)]
     with db.cursor() as cur:

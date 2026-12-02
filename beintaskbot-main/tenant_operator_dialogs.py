@@ -837,7 +837,17 @@ def _attach_verified_phones(cur,tenant,dialogs,*,check_conflicts=False):
 
 
 def _attach_verified_phone(cur,tenant,dialog):
-    _attach_verified_phones(cur, tenant, [dialog], check_conflicts=True)
+    from tenant_whatsapp_contact_refresh import enabled_for, verified_splits
+    channel = str(dialog.get('channel_id') or '')
+    checks_enabled = enabled_for(tenant, channel)
+    _attach_verified_phones(cur, tenant, [dialog], check_conflicts=checks_enabled)
+    conversation = dialog.get('conversation_id') or ''
+    if (not checks_enabled and channel and conversation.endswith('@lid')
+            and dialog.get('provider', 'connect') == 'connect'
+            and dialog.get('customer_kind') != 'group' and dialog.get('conversation_kind') != 'group'):
+        key = (channel, conversation)
+        if phone := verified_splits(cur, tenant, {key}).get(key):
+            dialog.update(verified_split_phone=phone, contact_identity_conflict=True)
 
 
 def decorate(row):
