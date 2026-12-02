@@ -106,6 +106,22 @@ test('standalone native task submits without a deal and keeps the reason and pri
   assert.deepEqual(b.errors,[]);
  }finally{b.w.close();}
 });
+test('related deal opens above the task card and the deal can reopen the task',async()=>{
+ const b=await mount();try{
+  b.f.native[0].related_deal_id=b.f.deal;
+  await b.w.tenantTaskFlow.open('native',b.f.task);await settle();
+  let opened;
+  b.w.tenantTaskBridge.restoreOrigin=(type,id)=>{
+    assert.equal(el(b,'taskFlowCard').classList.contains('show'),false);
+    opened={type,id};
+  };
+  b.d.querySelector('[data-task-open-deal]').click();
+  assert.deepEqual(opened,{type:'deal',id:b.f.deal});
+  await b.w.tenantTaskFlow.openFromLink('native',b.f.task);await settle();
+  assert.equal(el(b,'taskFlowCard').classList.contains('show'),true);
+  assert.deepEqual(b.errors,[]);
+ }finally{b.w.close();}
+});
 test('normal bootstrap and reload read two bounded sources; one explicit creation entry',async()=>{
  const b=await mount();try{assert.deepEqual(b.errors,[]);assert.equal(b.d.querySelectorAll('#view-tasks .crm-toolbar-actions .primary').length,1);assert.equal(el(b,'nativeTaskCount').textContent,'Задач: 1 / 1');assert.match(el(b,'nativeTaskCount').title,/1.*1.*загруженных/);assert.equal(el(b,'kommoTaskCount').textContent,'Задач: 1 / 1');assert.match(el(b,'kommoTaskCount').title,/1.*1.*загруженных/);assert.equal(el(b,'kommoTaskCount').getAttribute('aria-label'),el(b,'kommoTaskCount').title);assert(el(b,'kommoTaskCount').classList.contains('task-source-count'));assert.equal(b.f.calls.some(row=>/refresh=|full=/.test(row.url)),false);el(b,'tasksRefresh').click();await settle();for(const call of b.f.calls.filter(row=>row.url.includes('flow=1'))){const url=new URL(call.url,'https://fixture.test');assert.equal(url.searchParams.get('expected_tenant_id'),b.f.A);assert.equal(url.searchParams.get('expected_user_id'),'11');}assert.equal(posts(b).length,0);el(b,'nativeTaskCreate').click();await settle();assert.equal(el(b,'taskSourceModal'),null);assert.equal(el(b,'nativeTaskModal').classList.contains('show'),true);assert.equal(el(b,'tenantTaskModal').classList.contains('show'),false);}finally{b.w.close();}
 });
