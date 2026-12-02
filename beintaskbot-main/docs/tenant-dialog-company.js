@@ -232,7 +232,7 @@
   }
   function attachTabs(s){
     const header=s.section.closest('dialog')?.querySelector('.operator-client-panel-header');
-    const host=header||(s.embedded?s.section:null);
+    const host=header||(s.embedded||s.selectionOnly?s.section:null);
     if(host&&s.tabs.parentElement!==host){if(header)host.append(s.tabs);else host.prepend(s.tabs);}
   }
   function mountOperatorTabs(s){

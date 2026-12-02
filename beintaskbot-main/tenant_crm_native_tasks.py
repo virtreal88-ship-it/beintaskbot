@@ -214,7 +214,7 @@ def _note(value):
 
 
 def create_task(tenant_id,deal_id,text,responsible_id,*,due_at=None,created_by=None,idempotency_key=None,
-                actor_id=None,origin=None,creation_reason='',priority='normal',tiktok_thread=None,connection=None):
+                actor_id=None,origin=None,creation_reason='',priority='normal',tiktok_thread=None,connection=None,route_proof=None):
     deal_id=_id(deal_id,'deal id') if deal_id else None
     origin=normalize_origin(origin,deal_id)
     reason,priority=_note(creation_reason),_priority(priority)
@@ -224,12 +224,20 @@ def create_task(tenant_id,deal_id,text,responsible_id,*,due_at=None,created_by=N
     created_by=int(created_by) if created_by else None
     actor_id=int(actor_id) if actor_id is not None else created_by
     if actor_id is not None and created_by!=actor_id:raise NativeTaskAccessError('task_access_revoked')
-    fingerprint=hashlib.sha256(json.dumps(
-        [deal_id,origin,text,int(responsible_id),str(due),created_by,reason,priority],sort_keys=True).encode()).hexdigest()
+    facts=[deal_id,origin,text,int(responsible_id),str(due),created_by,reason,priority]
+    if route_proof is not None:
+        tiktok_thread=(route_proof['channel_id'],route_proof['conversation_id'])
+        if origin!={'kind':'dialog','provider':'tiktok','channel_id':tiktok_thread[0],'conversation_id':tiktok_thread[1]}:
+            raise NativeTaskAccessError('task_origin_unavailable',409)
+        facts.append(route_proof['source_revision'])
+    fingerprint=hashlib.sha256(json.dumps(facts,sort_keys=True).encode()).hexdigest()
     from tenant_crm_transaction import transaction_connection
     with transaction_connection(_connect, connection) as conn:
         _require_schema(conn)
         with conn.cursor() as cur:
+            if route_proof is not None:
+                from tenant_external_dialog_documents import admit_task_route, link_route_task
+                route_id=admit_task_route(cur,tenant_id,actor_id,route_proof)
             company=_tenant(cur,tenant_id,lock=True)
             deal=_deal(cur,tenant_id,deal_id)
             cur.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s,0))",(f'{tenant_id}:native-task:{key}',))
@@ -255,6 +263,8 @@ def create_task(tenant_id,deal_id,text,responsible_id,*,due_at=None,created_by=N
                   (task_id,tenant_id,deal_id,context['contact_id'],context['company_id'],context['channel_id'],
                    context['conversation_id'],text,due,assignee,created_by,created_by,key,json.dumps(origin),reason,priority,fingerprint,
                    json.dumps(context['operator_company_ref']) if context['operator_company_ref'] else None))
+                if route_proof is not None:
+                    link_route_task(cur,tenant_id,actor_id,route_id,task_id)
                 audit(cur,tenant_id,actor_id,task_id,'task_created',
                       {'origin':origin,'case_id':origin.get('id') if origin['kind']=='case' else None,
                        'assignee':assignee,'priority':priority})

@@ -10,5 +10,5 @@ from test_external_dialog_documents import (
     test_contextual_read_does_not_expand_global_or_transitive_rights,
     test_http_checks_origin_context_and_calls_attested_route,
     test_stale_revision_and_unrelated_task_deal_do_not_create,
-    test_source_policy_revocation_rechecked,
+    test_source_policy_revocation_rechecked,test_task_from_tiktok_dialog_is_visible_in_crm_after_reopen,
 )

@@ -111,6 +111,15 @@ def _link(cur,tenant,actor,route_id,ref,others=()):
           VALUES(%s::uuid,%s::uuid,%s,%s::uuid,%s,%s::uuid) ON CONFLICT DO NOTHING''',(tenant,route_id,*left,*right))
 
 
+def admit_task_route(cur,tenant,actor,proof):
+    _principal(cur,{'tenant_id':tenant,'telegram_id':actor},proof)
+    return _route(cur,tenant,proof)
+
+
+def link_route_task(cur,tenant,actor,route_id,task_id):
+    _link(cur,tenant,actor,route_id,('task',task_id))
+
+
 def _neighbors(cur,tenant,route_id,root):
     kind,document_id=root
     cur.execute('''SELECT left_kind,left_id::text AS left_id,right_kind,right_id::text AS right_id

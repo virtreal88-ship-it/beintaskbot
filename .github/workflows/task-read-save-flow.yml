@@ -82,6 +82,7 @@ jobs:
           tests/test_kommo_board_preflight.py
           tests/test_task_customer_context.py
           tests/test_task_customer_context_postgres.py
+          tests/test_external_dialog_documents_postgres.py
           tests/test_task_read_save_flow_bounds.py
           tests/test_native_task_assignee_access.py
           tests/test_crm_native_tasks.py
