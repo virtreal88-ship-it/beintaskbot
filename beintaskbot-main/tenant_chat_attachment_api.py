@@ -178,7 +178,7 @@ def handler(member_from_request, request_provider, logger):
                 scope['observed_operator_id']=colleague
             elif all(scope.values()) and not {'case_id','case_message_id'} & request.query.keys():
                 scope['allow_closed_archive']=True
-                if request.query.get('owner_overview')=='1' and request.query.get('auto_preview')!='1':
+                if request.query.get('owner_overview')=='1':
                     scope['owner_overview']=True
                 if request.query.get('search_overview')=='1':
                     scope['search_overview']=True
@@ -192,9 +192,7 @@ def handler(member_from_request, request_provider, logger):
                 from tenant_media_evidence import media_version
                 if expected_version != media_version((item.get('row') or {}).get('raw')):
                     raise TenantLinearError('Fayl dəyişib. Dialoqu yeniləyin.', 409)
-            automatic_kinds = {'image', 'audio', 'voice', 'video'}
-            if request.query.get('support_ticket_id'):
-                automatic_kinds.add('document')
+            automatic_kinds = {'image', 'audio', 'voice', 'video', 'document'}
             if automatic_photo and (item.get('provider') != 'connect' or item['row']['message_type'] not in automatic_kinds):
                 raise TenantLinearError('Bu fayl növü üçün avtomatik baxış mümkün deyil.', 400)
             key = _media_key(session, item, lead, message)

@@ -1979,7 +1979,7 @@ def record_outbound(tenant: str, lead_id: int, route: dict, text: str, external_
               VALUES(%s,%s::uuid,%s,%s,'outgoing',%s,%s,%s,'text','',now(),%s::jsonb) ON CONFLICT(tenant_id,external_id) DO NOTHING RETURNING id''',
                         (uuid.uuid4(),tenant,lead_id,'connect:'+external_id,'connect:'+route['channel_id'],author,text,_json({'source':'connect','status':'pending',**facts,**({'verified_employee_id':int(actor)} if actor is not None else {}),**({'quotedExternalMessageId':quoted_message_id} if quoted_message_id else {})})))
             saved=cur.fetchone()
-            if not saved and facts:
+            if not saved and (facts or actor is not None):
                 # An optional webhook can win the insert race. Enrich only
                 # this exact route/Connect id and preserve its authorship.
                 cur.execute('''SELECT id,raw,channel,kommo_lead_id,message_type,direction FROM saas_crm_messages
@@ -1993,9 +1993,15 @@ def record_outbound(tenant: str, lead_id: int, route: dict, text: str, external_
                 if any(old.get(key) not in (None,'',value) for key,value in facts.items()
                        if key not in {'status','_crm_group_send_receipt'}):
                     raise TenantPlatformError('Connect group receipt identity mismatch.')
-                update={**facts,'status':old.get('status') if old.get('status') in {'delivered','read'} else 'sent'}
-                cur.execute("UPDATE saas_crm_messages SET raw=COALESCE(raw,'{}'::jsonb)||%s::jsonb WHERE tenant_id=%s::uuid AND id=%s::uuid",
-                            (_json(update),tenant,str(existing['id'])))
+                if actor is not None and not old.get('run_id') and not old.get('ai_authored') and old.get('verified_employee_id') in (None, int(actor)):
+                    cur.execute("""UPDATE saas_crm_messages SET author_name=%s,
+                        raw=COALESCE(raw,'{}'::jsonb)||jsonb_build_object('verified_employee_id',%s::bigint)
+                        WHERE tenant_id=%s::uuid AND id=%s::uuid AND author_name IS DISTINCT FROM 'AI Agent'""",
+                        (author,int(actor),tenant,str(existing['id'])))
+                if facts:
+                    update={**facts,'status':old.get('status') if old.get('status') in {'delivered','read'} else 'sent'}
+                    cur.execute("UPDATE saas_crm_messages SET raw=COALESCE(raw,'{}'::jsonb)||%s::jsonb WHERE tenant_id=%s::uuid AND id=%s::uuid",
+                                (_json(update),tenant,str(existing['id'])))
             if route.get('native') and facts.get('externalMessageId'):
                 from tenant_whatsapp_native_status import reconcile as native_reconcile
                 native_reconcile(cur,str(tenant),str(route['channel_id']),facts['externalMessageId'])

@@ -1,5 +1,5 @@
 /* Full application HTML/CSS, synthetic authenticated HTTP fixtures only. */
-const {chromium}=require('../.support-test-deps/node_modules/playwright');
+const {chromium}=require(process.env.PLAYWRIGHT_MODULE||'../.support-test-deps/node_modules/playwright');
 const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path');
 const root=path.join(__dirname,'..'),tenant='00000000-0000-0000-0000-000000000101',channel='00000000-0000-0000-0000-000000000201';
 const png=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aHZkAAAAASUVORK5CYII=','base64');
@@ -27,7 +27,7 @@ async function fixture(browser,width=390,withoutLocks=false,height=844){
    requests.push({url:url.href,auto:url.searchParams.get('auto_preview')==='1',cache:url.searchParams.get('cache_only')==='1',id:url.searchParams.get('message_id')});
    assert.equal(state.authed,true);assert.equal(url.searchParams.get('expected_tenant_id'),state.tenant);assert.equal(url.searchParams.get('expected_user_id'),String(state.user));
    const key=cacheKey(url);
-   if(url.searchParams.get('cache_only')==='1')return cache.has(key)?route.fulfill({contentType:'image/png',body:png}):route.fulfill({status:204,body:''});
+   if(url.searchParams.get('cache_only')==='1')return cache.has(key)?route.fulfill({contentType:url.searchParams.get('message_id')==='doc'?'application/pdf':'image/png',body:url.searchParams.get('message_id')==='doc'?Buffer.from('%PDF-1.4'):png}):route.fulfill({status:204,body:''});
    if(!flights.has(key)){
     const automatic=url.searchParams.get('auto_preview')==='1';
     if(automatic&&enforceAutomaticSlot&&automaticActive>=1)return route.fulfill({status:429,headers:{'Retry-After':'1'},json:{error:'Synthetic background slot busy'}});
@@ -35,7 +35,7 @@ async function fixture(browser,width=390,withoutLocks=false,height=844){
     flights.set(key,(async()=>{try{upstream.push(key);if(upstreamGate)await upstreamGate;if(responseStatus===200)cache.add(key);return responseStatus;}finally{if(automatic)automaticActive--;}})());
    }
    const status=await flights.get(key);flights.delete(key);
-   return status===200?route.fulfill({contentType:'image/png',body:png}):route.fulfill({status,headers:{'Retry-After':'17'},json:{error:'Synthetic upstream failure'}});
+   return status===200?route.fulfill({contentType:url.searchParams.get('message_id')==='doc'?'application/pdf':'image/png',body:url.searchParams.get('message_id')==='doc'?Buffer.from('%PDF-1.4'):png}):route.fulfill({status,headers:{'Retry-After':'17'},json:{error:'Synthetic upstream failure'}});
   }
   assert.equal(/copilot|audio-transcription|chat\/send/.test(name)&&req.method()==='POST',false,'photo opening never dispatches AI/ASR or messages');
   let result={};
@@ -74,7 +74,7 @@ async function fixture(browser,width=390,withoutLocks=false,height=844){
     assert.equal(await f.page.locator('.operator-row').first().isVisible(),false,'post-login dialogue list is still loading');
     const reopen=f.page.locator('.operator-row').first().click();releaseDialogs();await reopen;f.state.dialogsGate=null;
     await f.photo('photo').locator('[data-media-preview=image]').waitFor();assert.equal(upstream.length,3,'new login restores visible cold photo automatically');
-    await f.page.evaluate(()=>{const source=document.querySelector('[data-chat-attachment="photo"]');for(const kind of ['audio','video','document','image']){const node=source.cloneNode(true);node.dataset.chatAttachment='hidden-'+kind;node.dataset.mediaKind=kind;node.querySelector('[data-media-preview]')?.remove();if(['image','audio','video'].includes(kind))node.hidden=true;document.querySelector('#chatRows').append(node);}document.dispatchEvent(new CustomEvent('tenant-chat-attachments-ready'));});
+    await f.page.evaluate(()=>{const source=document.querySelector('[data-chat-attachment="photo"]');for(const kind of ['audio','video','document','image']){const node=source.cloneNode(true);node.dataset.chatAttachment='hidden-'+kind;node.dataset.mediaKind=kind;node.querySelector('[data-media-preview]')?.remove();node.hidden=true;document.querySelector('#chatRows').append(node);}document.dispatchEvent(new CustomEvent('tenant-chat-attachments-ready'));});
     await f.page.waitForTimeout(60);assert.equal(requests.some(r=>r.id.startsWith('hidden-')),false,'hidden photos and other media do not auto-load');
     await f.page.evaluate(()=>{document.querySelector('#view-dialogs').classList.remove('active');document.querySelector('[data-chat-attachment="hidden-image"]').hidden=false;document.dispatchEvent(new CustomEvent('tenant-chat-attachments-ready'));});
     await f.page.waitForTimeout(60);assert.equal(requests.some(r=>r.id.startsWith('hidden-')),false,'inactive app view cannot auto-load');
@@ -113,6 +113,23 @@ async function fixture(browser,width=390,withoutLocks=false,height=844){
     assert.equal(await replaced.photo('photo').count(),0,'late bytes from a replaced source cannot reappear');assert.equal(upstream.length,2);
     console.log('PASS photo source replacement: abort and stale response fencing');
   }finally{upstreamGate=null;release();await replaced.context.close();}
+  for(const width of [390,1280]){
+    cache.clear();requests.length=0;upstream.length=0;responseStatus=503;
+    const f=await fixture(browser,width);
+    try{
+      f.state.dialog={...f.state.dialog,owner_overview_read_only:true,can_send:false};
+      f.state.messages=[message('doc','c','document')];
+      await f.open();
+      await f.page.waitForFunction(()=>document.querySelector('[data-chat-attachment="doc"]')?.dataset.mediaPreviewState==='retryable');
+      responseStatus=200;
+      await f.photo('doc').locator('[data-media-preview=file]').waitFor();
+      assert.equal(upstream.length,2,'one failed acquisition and one successful retry');
+      await f.page.reload();
+      await f.photo('doc').locator('[data-media-preview=file]').waitFor();
+      assert.equal(upstream.length,2,'reopen uses cached document bytes');
+      assert.ok(requests.every(r=>new URL(r.url).searchParams.get('owner_overview')==='1'),'owner view reauthorizes each request');
+    }finally{responseStatus=200;await f.context.close();}
+  }
   for(const status of [429,404]){
    cache.clear();requests.length=0;upstream.length=0;responseStatus=status;const f=await fixture(browser);
    try{

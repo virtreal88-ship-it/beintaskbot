@@ -272,8 +272,14 @@ def test_native_direct_receipt_is_persisted_without_group_forgery(configured,mon
     accepted(monkeypatch)
     result=transport.send(route,'synthetic',str(uuid.uuid4()),return_receipt=True)
     assert result['receipt'].get('_crm_group_send_receipt') is None
-    for _ in range(2):
-        transport.record_outbound(A,41,route,'synthetic',result['message_id'],actor=11,receipt=result['receipt'])
+    transport.record_outbound(A,41,route,'synthetic',result['message_id'],author='Synthetic employee',actor=11,receipt=result['receipt'])
+    # A gateway echo may arrive before the CRM confirmation.
+    db.execute("UPDATE saas_crm_messages SET author_name='Unknown sender', raw=raw-'verified_employee_id' WHERE tenant_id=%s AND external_id=%s",
+        (A,'connect:'+result['message_id']))
+    db.commit()
+    transport.record_outbound(A,41,route,'synthetic',result['message_id'],author='Synthetic employee',actor=11,receipt=result['receipt'])
+    actor=db.execute("SELECT author_name,raw->>'verified_employee_id' AS employee FROM saas_crm_messages WHERE tenant_id=%s AND external_id=%s",(A,'connect:'+result['message_id']))[0]
+    assert (actor['author_name'],actor['employee'])==('Synthetic employee','11')
     rows=db.execute("SELECT raw FROM saas_crm_messages WHERE tenant_id=%s AND external_id=%s",(A,'connect:'+result['message_id']))
     assert len(rows)==1 and rows[0]['raw']['externalMessageId']=='PROVIDER_12345'
     db.commit()

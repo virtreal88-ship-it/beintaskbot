@@ -19,6 +19,17 @@ const settle=page=>page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(
    assert.equal(await f.page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);console.log('PASS visible '+kind+' '+width+': cold load, native playback/no autoplay, cache reload/new browser, stable DOM/no AI');
   }finally{await f.context.close();}
  }
+ for(const width of [390,1280]){
+  const s=server(),f=await fixture(browser,s,{width,mobile:width===390});
+  try{
+   f.state.dialog={...f.state.dialog,owner_overview_read_only:true,can_send:false};
+   await f.open();await f.loaded('voice-a');
+   await f.page.reload();await f.loaded('voice-a');
+   assert.ok(s.requests.length>=3&&s.requests.every(r=>new URL(r.url).searchParams.get('owner_overview')==='1'));
+   assert.equal(s.upstream.length,1);assert.equal(s.paidOrSend,0);
+   assert.equal(await f.card('voice-a').locator('audio').evaluate(audio=>audio.paused),true);
+  }finally{await f.context.close();}
+ }
  for(const withoutLocks of [false,true]){
   const s=server(),gate=deferred();s.gates.set('voice-a',gate);const f=await fixture(browser,s,{width:1280,height:1600,withoutLocks,messages:['a','b','c'].map((v,i)=>message('voice-'+v,i?'voice':'audio',v))});try{
    const first=f.page.waitForRequest(r=>new URL(r.url()).searchParams.get('auto_preview')==='1');await f.open();await first;

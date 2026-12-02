@@ -2935,7 +2935,20 @@
     catch(error){const status=$('operatorChatError');if(status&&owner===identity(member)&&sameDialog(route,currentDialog))status.textContent=error.message;}
     finally{readInFlight.delete(key);if(readMarkers.get(key)===signature&&owner===identity(member)&&sameDialog(route,currentDialog)&&currentPage!==page)void markDialogReadIfVisible(currentPage);}
   }
-  function messageAuthor(m){if(m.sending_number)return `${m.author_name||t('operator')} · ${m.sending_number}`;if(m.author_type==='ai')return t('aiAgent');if(m.author_type==='operator')return m.participant_jid&&m.author_name&&!['Operator','WhatsApp operator'].includes(m.author_name)?m.author_name:t('operator');if(m.author_type==='employee')return `${m.author_name||t('groupParticipant')} · ${t('employee')}`;if(m.author_type==='participant')return m.author_name||t('groupParticipant');if(m.author_type==='customer')return m.author_name||t('customer');return t('system');}
+  function messageAuthor(m){
+    if(m.author_type==='linked_phone')return 'WhatsApp';
+    if(m.author_type==='ai')return t('aiAgent');
+    if(m.sending_number)return `${m.author_name||t('operator')} · ${m.sending_number}`;
+    if(m.author_type==='operator'){
+      if(m.author_name==='Unknown sender')return m.author_name;
+      if((m.crm_employee_author||m.participant_jid)&&m.author_name&&!['Operator','WhatsApp operator'].includes(m.author_name))return m.author_name;
+      return t('operator');
+    }
+    if(m.author_type==='employee')return `${m.author_name||t('groupParticipant')} · ${t('employee')}`;
+    if(m.author_type==='participant')return m.author_name||t('groupParticipant');
+    if(m.author_type==='customer')return m.author_name||t('customer');
+    return t('system');
+  }
   function mediaLabel(m){return m.message_type==='image'?t('photo'):['audio','voice'].includes(m.message_type)?t('voiceMessage'):m.message_type==='video'?t('video'):m.message_type==='document'?t('file'):t('attachment');}
   const attachmentName=m=>String(m.media_filename||m.file_name||'').trim();
   const attachmentStem=name=>name.replace(/\.[a-z0-9]{1,12}$/i,'');
@@ -3091,7 +3104,7 @@
     // No orphan divider after a removed last message.
     while(chat.lastElementChild?.hasAttribute('data-message-day'))chat.lastElementChild.remove();
   }
-  const compactMessageAuthor=m=>m.sending_number?m.author_name||t('operator'):messageAuthor(m);
+  const compactMessageAuthor=m=>m.sending_number&&!['ai','linked_phone'].includes(m.author_type)?m.author_name||t('operator'):messageAuthor(m);
   const isGroupMessageRoute=route=>route?.customer_kind==='group'||route?.conversation_kind==='group'||/@g[.]us$/i.test(route?.conversation_id||'');
   function groupCustomerPhone(m,route){
     if((m.author_type!=='participant'&&m.author_type!=='customer')||m.direction!=='incoming')return '';
