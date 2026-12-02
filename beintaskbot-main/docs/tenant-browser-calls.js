@@ -422,6 +422,16 @@
   }
   function changed(){const fresh=key();if(fresh!==identity){revision++;if(session){diagnostic(session,'auth_changed');void stop(session);release(session);session=null;}closeModal();pendingRecordings.clear();identity=fresh;enabled=true;calls=[];sources=[];online=false;}mount();void poll();}
   document.addEventListener('tenant-profile',changed);document.addEventListener('tenant-chat-attachments-ready',mount);
+  // Returning to a cached workspace can confirm the same login without
+  // emitting tenant-profile. Resume promptly after that successful check.
+  function resumeAfterReauthorization(){
+    const member=window.tenantProfileSnapshot?.member;
+    if(!member?.active||!member.tenant_id||!member.telegram_id)return;
+    const confirmed=String(member.tenant_id)+':'+member.telegram_id;
+    if(confirmed===key()&&(identity!==confirmed||!enabled))changed();
+  }
+  document.addEventListener('tenant-dialog-reauthorized',resumeAfterReauthorization);
+  document.addEventListener('tenant-crm-reauthorized',resumeAfterReauthorization);
   document.addEventListener('tenant-calls-updated',event=>{enabled=true;const route=window.tenantOperator?.currentDialog;if(route&&String(route.channel_id)===String(event.detail?.channel_id)&&!String(route.conversation_id).endsWith('@g.us'))route.browser_call_available=true;mount();void poll();});
   document.addEventListener('tenant-auth-invalid',()=>{revision++;clearTimeout(timer);release(session);session=null;identity='';sources=[];pendingRecordings.clear();enabled=false;closeModal();});
   window.addEventListener('pagehide',()=>{stopRing();stopRingback();clearTimeout(timer);clearInterval(modal?.clockTimer);if(busy()){diagnostic(session,'page_hidden');void stop(session);}release(session);});
