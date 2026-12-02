@@ -79,7 +79,7 @@
     if(!hit||!Array.isArray(channels))return;
     const ids=JSON.stringify(channels.map(channel=>String(channel.id)).sort());
     if(hit.owner.sources===ids)return;
-    await scoped(hit.owner,'readwrite',tx=>{
+    const changed=await scoped(hit.owner,'readwrite',(tx,set)=>{
       const session=tx.objectStore('session'), request=session.get('sources');
       request.onsuccess=()=>{
         if(request.result!==undefined&&request.result!==ids){
@@ -88,10 +88,12 @@
           recent.clear();
           hit.owner.generation=crypto.randomUUID();
           session.put({identity:hit.owner.identity,generation:hit.owner.generation},'current');
+          set(true);
         }
         hit.owner.sources=ids;session.put(ids,'sources');
       };
     }).catch(()=>{});
+    if(changed)notices?.postMessage(true);
   }
   // A generation check inside the same transaction fences writes from old tabs
   // and reads started before a sign-out, account switch or permissions change.

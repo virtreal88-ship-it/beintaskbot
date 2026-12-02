@@ -97,7 +97,15 @@
     const url=new URL(typeof input==='string'?input:input?.url||String(input),location.href);
     const method=String(options.method||input?.method||'GET').toUpperCase();
     if(url.origin!==location.origin||!url.pathname.startsWith('/api/platform/'))return nativeFetch(input,options);
-    if(method!=='GET'){if(['/api/platform/logout','/api/platform/workspace/switch'].includes(url.pathname))invalidateAuth();else clearReads();return nativeFetch(input,options).then(response=>{clearReads();if(isTenantAuthFailure(response,url))invalidateAuth();return response;});}
+    if(method!=='GET'){
+      const changesAccount=['/api/platform/logout','/api/platform/workspace/switch'].includes(url.pathname);
+      if(changesAccount)invalidateAuth();else clearReads();
+      return nativeFetch(input,options).then(async response=>{
+        clearReads();if(isTenantAuthFailure(response,url))invalidateAuth();
+        if(changesAccount)await window.tenantDialogOnlineCache?.flushed();
+        return response;
+      });
+    }
     // Requests with cancellation or custom authorization cannot share another caller's lifetime.
     const headers=new Headers(options.headers||input?.headers||{});
     if(headers.get('content-type')==='application/json')headers.delete('content-type');

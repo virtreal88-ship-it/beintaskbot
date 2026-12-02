@@ -360,7 +360,7 @@
         if(loaded&&!loaded.groups_pending&&current()){
           messageRevision=result.revision;
           if(companyChanged&&panelReady!==false)companyRevision=result.company_revision;
-        }
+        }else retry=1000;
       }
     }catch{retry=10000;}
     finally{
@@ -1261,10 +1261,45 @@
       return readOnlinePage(path,window.tenantDialogOnlineCache);
     return (await rawApi(endpoint+path,{method,...(data?{body:JSON.stringify({...data,expected_tenant_id:member?.tenant_id,expected_user_id:member?.telegram_id})}:{})})).result;
   };
+  const resetHistoryWindows=new WeakSet();
+  async function bridgeHistoryWindow(route,prior,latest,stillCurrent){
+    if(!prior?.messages?.length||!latest?.messages?.length||!latest.next_before||!sameDialog(latest.dialog,route)||
+        prior.anchor_message_id||latest.anchor_message_id||historyMergeChanged(prior,latest)||
+        dialogRenderScope(prior.dialog)!==dialogRenderScope(latest.dialog))return latest;
+    const known=new Set(prior.messages.map(row=>String(row.id)));
+    const overlaps=page=>page.messages.some(row=>known.has(String(row.id)));
+    if(overlaps(latest))return latest;
+    const pages=[],cursors=new Set();
+    let page=latest;
+    // A very old view restarts at the authoritative latest window with its own
+    // paging cursor. Never splice two disconnected parts of a conversation.
+    while(page.next_before&&!overlaps(page)&&pages.length<10&&stillCurrent()){
+      if(cursors.has(page.next_before))break;
+      cursors.add(page.next_before);
+      const query=timelineHistoryQuery(route);
+      query.set('before',page.next_before);
+      const older=await api('dialogs/history?'+query);
+      if(!Array.isArray(older?.messages)||!sameDialog(older.dialog,route)||
+          historyMergeChanged(latest,older)||dialogRenderScope(older.dialog)!==dialogRenderScope(latest.dialog))break;
+      pages.push(older);page=older;
+    }
+    if(!overlaps(page)){resetHistoryWindows.add(latest);return latest;}
+    const seen=new Set();
+    latest.messages=pages.reverse().concat(latest).flatMap(part=>part.messages).filter(row=>{
+      const key=String(row.id);if(seen.has(key))return false;seen.add(key);return true;
+    });
+    latest.next_before=page.next_before;
+    for(const older of pages)retainOperatorEvents(latest,older,{older:true});
+    return latest;
+  }
   async function readDialogHistory(route,page,groupWorkRefresh,optionalGroupSource=false){
     const path='dialogs/history?'+timelineHistoryQuery(route,page,groupWorkRefresh);
     const session=embeddedConversation;
-    if(!session&&!optionalGroupSource)return api(path);
+    if(!session&&!optionalGroupSource){
+      const view=openRevision,version=epoch;
+      const latest=await api(path);
+      return bridgeHistoryWindow(route,page,latest,()=>view===openRevision&&version===epoch&&sameDialog(route,currentDialog));
+    }
     const signal=session?.controller.signal;
     const read=path=>rawApi(endpoint+path,{signal},{optionalScopedRead:true});
     try{return (await read(path)).result;}
@@ -1796,6 +1831,7 @@
       const liveHistory=options.liveHistory;
       const historyUpdated=liveHistory&&sameDialog(liveHistory.route,currentDialog)&&await liveHistory.promise;
       if(version!==epoch||revision!==listRevision)return;
+      if(liveHistory&&!historyUpdated&&sameDialog(liveHistory.route,currentDialog)&&!pendingDialogRoute)return;
       if(historyUpdated&&sameDialog(liveHistory.route,currentDialog)){
         const listed=(result.dialogs||[]).flatMap(row=>row.group_sources||[row]).find(row=>sameDialog(row,currentDialog));
         if(!listed?.last_message_id||String(listed.last_message_id)===String(currentPage?.dialog?.last_message_id))return result;
@@ -1970,9 +2006,13 @@
     if(route?.colleague_read_only)return openColleagueDialog(route,true);
     const chat=$('chatRows'),page=currentPage,version=epoch,revision=openRevision,readSerial=dialogReadSerial,serial=++historyUpdateSerial;if(!chat||!page||!sameDialog(route,currentDialog))return;
     try{
-      const latest=await api('dialogs/history?'+timelineHistoryQuery(route,page));
+      const latest=await readDialogHistory(route,page);
       if(serial!==historyUpdateSerial||version!==epoch||revision!==openRevision||readSerial!==dialogReadSerial||page!==currentPage||!sameDialog(route,currentDialog)||!sameDialog(latest.dialog,route)||!chat.isConnected)return;
       if(applyHistoryMergeChange(route,latest))return true;
+      if(resetHistoryWindows.has(latest)){
+        currentPage=latest;currentDialog=latest.dialog;
+        renderDialog(latest,{suppressRead,replaceMergedHistory:true});return true;
+      }
       historyRefreshError();
       if(route.provider==='operator_widget'){
         for(const snapshot of new Set([currentDialog,page.dialog])){
@@ -2601,6 +2641,13 @@
     if(historyMergeId(page)||embeddedConversation||route.case_attachment||route.source_message_id||route.history_merge_id||route.archive_read_only||route.owner_overview_read_only||route.search_overview_read_only||route.colleague_read_only||route.channel_active===false||!sameDialog(page?.dialog,route)||Boolean(page?.dialog?.lifecycle_enabled)!==(route.lifecycle_enabled===true)){forgetDialogPreview(route);return;}
     const dialog={provider:page.dialog.provider||route.provider||'connect',channel_id:page.dialog.channel_id||route.channel_id,conversation_id:page.dialog.conversation_id||route.conversation_id,lead_id:page.dialog.lead_id||route.lead_id,lifecycle_enabled:page.dialog.lifecycle_enabled===true};
     if(dialog.lifecycle_enabled&&Number.isSafeInteger(page.dialog.lifecycle?.revision))dialog.lifecycle={revision:page.dialog.lifecycle.revision};
+    if(window.tenantDialogOnlineCache){
+      // The only remaining consumer of the old preview on this path is scroll restoration.
+      forgetDialogPreviewKey(key);
+      dialogPreviewCache.set(key,{page:{dialog},storedAt:Date.now(),bytes:0});
+      if(dialogPreviewCache.size>DIALOG_PREVIEW_CACHE_LIMIT)forgetDialogPreviewKey(dialogPreviewCache.keys().next().value);
+      return;
+    }
     const messages=(Array.isArray(page.messages)?page.messages:[]).slice(-DIALOG_PREVIEW_MESSAGES_LIMIT),preview={dialog,messages:[]};
     const omittedPreviewField=/(?:thumbnail|base64|binary|blob|media_bytes|attachment_bytes|analysis_diagnostic|analysis_receipt_diagnostic)/i;
     const sanitizePreviewValue=(value,depth=0)=>{
@@ -2621,7 +2668,7 @@
     forgetDialogPreview(route);dialogPreviewCache.set(key,{page:preview,storedAt:Date.now(),bytes});dialogPreviewCacheBytes+=bytes;
     while(dialogPreviewCache.size>DIALOG_PREVIEW_CACHE_LIMIT||dialogPreviewCacheBytes>DIALOG_PREVIEW_CACHE_BYTES_LIMIT)forgetDialogPreviewKey(dialogPreviewCache.keys().next().value);
   }
-  function rememberDialogPage(route,page){if(historyMergeId(page)){dialogPageCache.delete(pageCacheKey(route));forgetDialogPreview(route);return;}rememberDialogPreview(route,page);const copy=cloneDialogPage(page);if(!copy)return;delete copy.scroll_to_latest;if(copy.dialog)delete copy.dialog.compose_draft;const key=pageCacheKey(route);dialogPageCache.delete(key);dialogPageCache.set(key,{page:copy,storedAt:Date.now()});while(dialogPageCache.size>DIALOG_PAGE_CACHE_LIMIT)dialogPageCache.delete(dialogPageCache.keys().next().value);}
+  function rememberDialogPage(route,page){if(historyMergeId(page)){dialogPageCache.delete(pageCacheKey(route));forgetDialogPreview(route);return;}rememberDialogPreview(route,page);if(window.tenantDialogOnlineCache)return;const copy=cloneDialogPage(page);if(!copy)return;delete copy.scroll_to_latest;if(copy.dialog)delete copy.dialog.compose_draft;const key=pageCacheKey(route);dialogPageCache.delete(key);dialogPageCache.set(key,{page:copy,storedAt:Date.now()});while(dialogPageCache.size>DIALOG_PAGE_CACHE_LIMIT)dialogPageCache.delete(dialogPageCache.keys().next().value);}
   function cachedDialogPage(route){const key=pageCacheKey(route),entry=dialogPageCache.get(key),page=entry?.page;if(!page||page.dialog?.lifecycle_enabled||!sameDialog(page.dialog,route)){dialogPageCache.delete(key);return null;}dialogPageCache.delete(key);dialogPageCache.set(key,entry);return cloneDialogPage(page);}
   function cachedDialogPreview(route){
     if(!route||embeddedConversation||route.case_attachment||route.source_message_id||route.history_merge_id||route.archive_read_only||route.owner_overview_read_only||route.search_overview_read_only||route.colleague_read_only||route.channel_active===false)return null;
@@ -3444,7 +3491,7 @@
         rememberDialogHistory(route);
       }
     }
-    flushDeferredChatCleanup(route,revision);pendingDialogRoute=null;const replaceMergedHistory=historyMergeChanged(displayedPage,page);if(replaceMergedHistory)discardHistoryMergeWindow(route);const lifecycleFloor=lifecycleListStates.get(contextKey('lifecycle-list',route)),incomingRevision=page.dialog.lifecycle?.revision,validRevision=Number.isSafeInteger(incomingRevision)&&incomingRevision>=0;if(lifecycleFloor&&validRevision&&incomingRevision<lifecycleFloor.revision){if(replaceMergedHistory)discardHistoryMergeWindow(route,{wipe:true});const staleMessage=({ru:'Состояние диалога изменилось. Обновите список и откройте его снова.',az:'Dialoqun vəziyyəti dəyişib. Siyahını yeniləyib yenidən açın.',en:'Conversation state changed. Refresh the list and open it again.'})[i18n.language]||'Conversation state changed.';const staleStatus=$('operatorChatError');if(staleStatus)staleStatus.textContent=staleMessage;else notice(staleMessage);return false;}if(page.dialog.lifecycle_enabled&&!validRevision){const state=page.dialog.lifecycle?.state;page.dialog={...page.dialog,can_send:false,lifecycle:{state}};}if(!Object.prototype.hasOwnProperty.call(page.dialog,'phone')&&sameDialog(currentDialog,page.dialog)&&page.dialog.customer_kind!=='group'&&page.dialog.conversation_kind!=='group'&&verifiedDialogPhone(currentDialog))page.dialog.phone=currentDialog.phone;if(route.search_overview_read_only===true)page.dialog.search_overview_query=route.search_overview_query;currentDialog={...page.dialog,...(route.case_attachment?{case_attachment:route.case_attachment}:{})};page.dialog=currentDialog;updateLifecycleList(currentDialog,currentDialog.lifecycle);if(caseLocationKey)consumeCaseLocation(caseLocationKey);selectedDialog=page.dialog;selectedDialogOwner=identity(member);if(!replaceMergedHistory)restoreOperatorEventsWindow(page,knownTimeline);else currentPage=null;retainDeliveryEvidence(currentPage,page);currentPage=page;page.scroll_to_latest=Number(route.unread_count)>0&&!page.anchor_message_id;let firstMarkup;
+    flushDeferredChatCleanup(route,revision);pendingDialogRoute=null;const replaceMergedHistory=resetHistoryWindows.has(page)||historyMergeChanged(displayedPage,page);if(replaceMergedHistory)discardHistoryMergeWindow(route);const lifecycleFloor=lifecycleListStates.get(contextKey('lifecycle-list',route)),incomingRevision=page.dialog.lifecycle?.revision,validRevision=Number.isSafeInteger(incomingRevision)&&incomingRevision>=0;if(lifecycleFloor&&validRevision&&incomingRevision<lifecycleFloor.revision){if(replaceMergedHistory)discardHistoryMergeWindow(route,{wipe:true});const staleMessage=({ru:'Состояние диалога изменилось. Обновите список и откройте его снова.',az:'Dialoqun vəziyyəti dəyişib. Siyahını yeniləyib yenidən açın.',en:'Conversation state changed. Refresh the list and open it again.'})[i18n.language]||'Conversation state changed.';const staleStatus=$('operatorChatError');if(staleStatus)staleStatus.textContent=staleMessage;else notice(staleMessage);return false;}if(page.dialog.lifecycle_enabled&&!validRevision){const state=page.dialog.lifecycle?.state;page.dialog={...page.dialog,can_send:false,lifecycle:{state}};}if(!Object.prototype.hasOwnProperty.call(page.dialog,'phone')&&sameDialog(currentDialog,page.dialog)&&page.dialog.customer_kind!=='group'&&page.dialog.conversation_kind!=='group'&&verifiedDialogPhone(currentDialog))page.dialog.phone=currentDialog.phone;if(route.search_overview_read_only===true)page.dialog.search_overview_query=route.search_overview_query;currentDialog={...page.dialog,...(route.case_attachment?{case_attachment:route.case_attachment}:{})};page.dialog=currentDialog;updateLifecycleList(currentDialog,currentDialog.lifecycle);if(caseLocationKey)consumeCaseLocation(caseLocationKey);selectedDialog=page.dialog;selectedDialogOwner=identity(member);if(!replaceMergedHistory)restoreOperatorEventsWindow(page,knownTimeline);else currentPage=null;retainDeliveryEvidence(currentPage,page);currentPage=page;page.scroll_to_latest=Number(route.unread_count)>0&&!page.anchor_message_id;let firstMarkup;
     if(!retained&&!embeddedConversation&&restoredTranscripts.has(page)&&!page.anchor_message_id&&!replaceMergedHistory){
       const placeholder=content?.querySelector('.operator-dialog-loading-history');
       if(placeholder){

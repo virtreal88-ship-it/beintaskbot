@@ -21,11 +21,12 @@ function pageResponse(route,payload,field){
   return route.fulfill({json:{...payload,result:{...payload.result,[field]:rows},cache_page:{field,hashes}}});
 }
 function gate(){let arrived,release;const waiting=new Promise(resolve=>arrived=resolve),held=new Promise(resolve=>release=resolve);return{waiting,release,hold:async()=>{arrived();await held;}};}
-function history(row,query){
-  const all=Array.from({length:50},(_,index)=>({id:`${row.suffix}-${index+1}`,direction:index%2?'incoming':'outgoing',body:`Synthetic ${row.suffix} message ${index+1}`,message_type:'text'}));
+function history(row,query,count=50){
+  const all=Array.from({length:count},(_,index)=>({id:`${row.suffix}-${index+1}`,direction:index>=50||index%2?'incoming':'outgoing',body:`Synthetic ${row.suffix} message ${index+1}`,message_type:'text'}));
   if(row.channel_id===dialogs[0].channel_id)all[49]={id:'01-media-row',external_id:'synthetic-media-01',direction:'incoming',body:'Synthetic 01 message 50',message_type:'image',source:'connect',source_lead_id:row.lead_id,source_channel_id:row.channel_id,source_conversation_id:row.conversation_id,media_version:'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',media_filename:'cached-01.png',media_size_bytes:68};
-  const limit=query?.get('compact_history')==='1'?10:50,messages=all.slice(-limit);
-  return{success:true,result:{dialog:{...row},messages,next_before:all.length>limit?String(messages[0].id):null}};
+  const limit=query?.get('compact_history')==='1'?10:50,before=query?.get('before'),end=before?all.findIndex(m=>m.id===before):all.length;
+  const messages=all.slice(Math.max(0,end-limit),end);
+  return{success:true,result:{dialog:{...row},messages,next_before:end>limit?String(messages[0].id):null}};
 }
 function keyFor(url){const channel=new URL(url).searchParams.get('channel_id');return dialogs.find(row=>row.channel_id===channel);}
 function percentile(values,p){const sorted=[...values].sort((a,b)=>a-b);return sorted[Math.min(sorted.length-1,Math.ceil(p*sorted.length)-1)]||0;}
@@ -35,11 +36,21 @@ function percentile(values,p){const sorted=[...values].sort((a,b)=>a-b);return s
   try{
     const context=await browser.newContext({viewport:{width:1280,height:840}}),page=await context.newPage();
     const errors=[];page.on('pageerror',error=>errors.push(error.message));
+    const baseAssets=new Map(),baseline=process.env.DIALOG_BENCH_BASE;
+    if(baseline){
+      assert.match(baseline,/^[a-f0-9]{40}$/);assert.equal(process.env.DIALOG_HISTORY_BENCH,'1');
+      for(const name of ['tenant-app.html','tenant-operator-dialogs.js','tenant-chat-attachments.js','tenant-request-coordinator.js']){
+        baseAssets.set(name,require('node:child_process').execFileSync('git',['show',baseline+':beintaskbot-main/docs/'+name],{maxBuffer:8000000}));
+      }
+    }
     let deniedChannel='',transientFailures=0,sendCalls=0,attachmentRequests=0,mediaDownloads=0,mediaValidations=0;
+    const syncTest=process.env.DIALOG_SYNC_TEST==='1',events=new (require('node:events').EventEmitter)();
+    let head=50;
     await page.route('**/*',async route=>{
       const url=new URL(route.request().url()),name=url.pathname;
       const fulfill=(data,status=200)=>route.fulfill({status,json:data});
-      if(name==='/app')return route.fulfill({contentType:'text/html',body:fs.readFileSync(path.join(docs,'tenant-app.html'),'utf8')});
+      if(name==='/app')return route.fulfill({contentType:'text/html',body:baseAssets.get('tenant-app.html')||fs.readFileSync(path.join(docs,'tenant-app.html'),'utf8')});
+      if(name.startsWith('/assets/')&&baseAssets.has(path.basename(name)))return route.fulfill({contentType:'application/javascript',body:baseAssets.get(path.basename(name))});
       if(name.startsWith('/assets/')){const file=path.join(docs,path.basename(name));return fs.existsSync(file)?route.fulfill({path:file}):route.fulfill({status:404,body:''});}
       if(name==='/api/platform/me')return fulfill(profile);
       if(name.endsWith('/chat/attachment')){
@@ -54,6 +65,13 @@ function percentile(values,p){const sorted=[...values].sort((a,b)=>a-b);return s
         return route.fulfill({status:200,headers:{etag:'"fixture-image-v1"','content-type':'image/png','content-length':String(png.length),'content-disposition':'inline; filename="synthetic.png"'},body:png});
       }
       if(name.endsWith('/dialogs/company-panel/preferences'))return fulfill({success:true,result:{open:false}});
+      if(syncTest&&name.endsWith('/dialogs/updates')){
+        if(url.searchParams.get('revision')===String(head))await new Promise(resolve=>{
+          const finish=()=>{clearTimeout(timeout);events.off('commit',finish);resolve();};
+          const timeout=setTimeout(finish,1500);events.once('commit',finish);
+        });
+        return fulfill({success:true,result:{revision:String(head),selected_changed:true,selected_latest:false}});
+      }
       if(name.endsWith('/dialog-company'))return fulfill({success:true,binding:null});
       if(name.endsWith('/reply-templates'))return fulfill({success:true,result:{available:false,templates:[]}});
       if(name.endsWith('/dialogs/history')){
@@ -63,10 +81,10 @@ function percentile(values,p){const sorted=[...values].sort((a,b)=>a-b);return s
         if(currentGate){historyGate=null;await currentGate.hold();}
         if(deniedChannel===row.channel_id)return fulfill({success:false,error:'Synthetic access denied',scope_verified:true},403);
         if(transientFailures&&row.channel_id===dialogs[2].channel_id){transientFailures--;return fulfill({success:false,error:'Synthetic temporary failure'},503);}
-        return pageResponse(route,history(row,url.searchParams),'messages');
+        return pageResponse(route,history(row,url.searchParams,syncTest&&row===dialogs[1]?head:50),'messages');
       }
       if(/\/messages\/send$/.test(name)||/\/dialogs\/send$/.test(name)){sendCalls++;return fulfill({success:true});}
-      if(name.endsWith('/dialogs'))return pageResponse(route,{success:true,result:{dialogs,channels:[],agents:[],next_offset:null}},'dialogs');
+      if(name.endsWith('/dialogs'))return pageResponse(route,{success:true,result:{dialogs,channels:[],agents:[],next_offset:null,...(syncTest?{message_revision:String(head)}:{})}},'dialogs');
       return fulfill({success:true,result:{}});
     });
     await page.goto('https://crm.test/app?view=dialogs');
@@ -74,6 +92,28 @@ function percentile(values,p){const sorted=[...values].sort((a,b)=>a-b);return s
     const openRoute=row=>page.evaluate(route=>{window.__cacheClickAt=performance.now();void window.tenantOperator.openDialog(route,true);},row);
     const openAndWait=async row=>{await openRoute(row);await page.waitForFunction(({name,text})=>document.querySelector('#operatorConversationHeader')?.textContent.includes(name)&&document.querySelector('#chatRows')?.textContent.includes(text)&&document.querySelector('#chatText'),{name:row.customer_name,text:`Synthetic ${row.suffix} message 50`},{timeout:8000});};
 
+    if(syncTest){
+      const selected=dialogs[1];await openAndWait(selected);
+      const cdp=await context.newCDPSession(page);await cdp.send('Emulation.setCPUThrottlingRate',{rate:6});
+      const samples=[];
+      const commit=n=>{
+        head+=n;selected.last_message_id=selected.suffix+'-'+head;
+        selected.last_message_direction='incoming';selected.last_message_preview='Synthetic '+selected.suffix+' message '+head;
+        const at=Date.now();events.emit('commit');return at;
+      };
+      const visible=async()=> (await page.waitForFunction(({id,last})=>{
+        return document.querySelector('#chatRows [data-message-id="'+id+'"]')&&
+          document.querySelector('#operatorRows')?.textContent.includes(last)?Date.now():false;
+      },{id:selected.last_message_id,last:selected.last_message_preview},{timeout:15000})).jsonValue();
+      for(let i=0;i<20;i++){const at=commit(1);samples.push(await visible()-at);}
+      await page.evaluate(()=>{Object.defineProperty(navigator,'onLine',{configurable:true,value:false});window.dispatchEvent(new Event('offline'));});
+      const old=head;commit(19);
+      await page.evaluate(()=>{Object.defineProperty(navigator,'onLine',{configurable:true,value:true});window.dispatchEvent(new Event('online'));});
+      await visible();
+      for(let i=old+1;i<=head;i++)assert.equal(await page.locator('#chatRows [data-message-id="'+selected.suffix+'-'+i+'"]').count(),1);
+      assert.equal(sendCalls,0);assert.deepEqual(errors,[]);
+      console.log(JSON.stringify({fixture:'synthetic commit to history and list',cpu:'6x',samples:20,p50_ms:percentile(samples,.5),p90_ms:percentile(samples,.9),reconnected_messages:19}));return;
+    }
     if(process.env.DIALOG_DISK_TEST==='1'){
       await openAndWait(dialogs[0]);
       const preview=page.locator('#chatRows [data-chat-attachment] [data-media-preview]');
@@ -130,7 +170,7 @@ function percentile(values,p){const sorted=[...values].sort((a,b)=>a-b);return s
         samples.push(sample[0]);requestStart.push(sample[1]);responseEnd.push(sample[2]);headers.push(sample[3]);
         await page.waitForFunction(()=>document.querySelector('#operatorConversationContent')?.getAttribute('aria-busy')==='false');
       }
-      assert(referencedRows-initialRefs>=300,'all ten authorized rows restored on each warm reopening');
+      if(!baseline)assert(referencedRows-initialRefs>=300,'all ten authorized rows restored on each warm reopening');
       console.log(JSON.stringify({transitions:30,cpu:'6x',fixture:'local API, no injected delay',p50_ms:percentile(samples,.5),p90_ms:percentile(samples,.9),request_start_p90:percentile(requestStart,.9),response_end_p90:percentile(responseEnd,.9),header_p90:percentile(headers,.9),history_requests:[...historyByChannel.values()].reduce((sum,n)=>sum+n,0)-historyReads,references:referencedRows-initialRefs}));
       return;
     }
@@ -153,7 +193,7 @@ function percentile(values,p){const sorted=[...values].sort((a,b)=>a-b);return s
     await page.evaluate(leadId=>document.dispatchEvent(new CustomEvent('tenant-chat-history-reset',{detail:{lead_id:leadId,dropCache:true}})),dialogs[0].lead_id);
     await page.evaluate(({tenant,row})=>sessionStorage.setItem(`tenant.operator.scroll.${tenant}.33.connect.${row.channel_id}.${row.conversation_id}`,'0'),{tenant,row:dialogs[0]});
     const requestsBeforeDelayed=historyByChannel.get(dialogs[0].channel_id),mediaRequestsBeforeDelayed=attachmentRequests;
-    const autoPhoto=page.waitForResponse(response=>{const url=new URL(response.url());return url.pathname.endsWith('/chat/attachment')&&url.searchParams.has('auto_preview');},{timeout:8000});
+    const autoPhoto=page.waitForResponse(response=>{const url=new URL(response.url());return url.pathname.endsWith('/chat/attachment')&&(url.searchParams.has('auto_preview')||response.status()===304);},{timeout:8000});
     await openRoute(dialogs[0]);await page.waitForFunction(()=>document.querySelector('#operatorConversationHeader')?.textContent.includes('Synthetic Shared 01'),undefined,{timeout:5000});await Promise.race([delayed.waiting,new Promise((_,reject)=>setTimeout(()=>reject(new Error('delayed history request not observed')),8000))]);
     assert.equal(historyByChannel.get(dialogs[0].channel_id),requestsBeforeDelayed+1,'one history request is issued for one warm reopen');
     const loading=page.locator('.operator-dialog-loading');await loading.waitFor();
