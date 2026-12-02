@@ -92,11 +92,59 @@ async function main(){
   await p.getByText('Приём новых диалогов приостановлен.',{exact:false}).waitFor();await p.getByText('Завершение пока не подтверждено.',{exact:false}).waitFor();assert(await p.evaluate(()=>streams.every(s=>s.getTracks().every(t=>t.readyState==='ended'))));
   calls[0].state='ended';await p.evaluate(()=>document.dispatchEvent(new Event('visibilitychange')));await p.getByText('Звонок завершён',{exact:true}).waitFor();assert.equal(await p.getByText('Завершение пока не подтверждено.',{exact:false}).count(),0,'confirmed end clears only the stale closure warning');assert(await p.getByText('Приём новых диалогов приостановлен.',{exact:true}).isVisible(),'original admission failure stays visible');await p.getByRole('button',{name:'Закрыть звонок'}).click();await p.locator('dialog').waitFor({state:'detached'});failAccept=false;failEnd=false;
   calls=[{id:'incoming-lid',channel_id:'source',conversation_id:'111111111111111@lid',phone:'994100000777',display_name:'Synthetic Caller',lead_id:42,state:'incoming',direction:'inbound',claimed:false}];await p.evaluate(()=>document.dispatchEvent(new Event('visibilitychange')));await p.getByRole('button',{name:'Принять',exact:true}).waitFor();assert.equal(await p.locator('.browser-call-phone').innerText(),'+994100000777','first incoming panel uses verified phone even for LID');assert.equal(await p.locator('dialog h2').innerText(),'Synthetic Caller');calls[0].display_name='Confirmed Caller';await p.evaluate(()=>document.dispatchEvent(new Event('visibilitychange')));await p.getByRole('heading',{name:'Confirmed Caller',exact:true}).waitFor();calls[0].phone='';calls[0].display_name='';await p.evaluate(()=>document.dispatchEvent(new Event('visibilitychange')));await p.waitForTimeout(300);assert.equal(await p.locator('.browser-call-phone').innerText(),'+994100000777');assert.equal(await p.locator('dialog h2').innerText(),'Confirmed Caller','partial command/status reply must not erase already confirmed labels');await p.getByRole('button',{name:'Отклонить',exact:true}).click();await p.locator('dialog').waitFor({state:'detached'});
+  // A tab that once lost access can receive offers again after a fresh
+  // authorized poll. An open CRM dialog must not cover the caller or controls.
+  deny=true;
+  const forbidden=p.waitForResponse(r=>r.url().includes('/browser-calls?')&&r.status()===403);
+  await p.evaluate(()=>document.dispatchEvent(new Event('visibilitychange')));
+  await forbidden;
+  deny=false;
+  await p.evaluate(()=>{
+    const editor=document.createElement('dialog');
+    editor.id='crm-editor';
+    document.body.append(editor);
+    editor.showModal();
+  });
+  calls=[{id:'over-editor',channel_id:'source',conversation_id:'994102135103@s.whatsapp.net',lead_id:41,state:'incoming',direction:'inbound',claimed:false}];
+  await p.evaluate(()=>{
+    document.dispatchEvent(new Event('tenant-auth-invalid'));
+    window.tenantProfileSnapshot={member:{...tenantOperator.member,active:true}};
+    document.dispatchEvent(new Event('tenant-dialog-reauthorized'));
+  });
+  const panel=p.locator('.browser-call-panel');
+  await panel.getByRole('heading',{name:'Nizaməddin Qasımov'}).waitFor();
+  assert.equal(await panel.locator('.browser-call-phone').innerText(),'+994102135103');
+  await panel.getByRole('button',{name:'Отклонить',exact:true}).click({timeout:4000});
+  await panel.waitFor({state:'detached'});
+  await p.evaluate(()=>document.getElementById('crm-editor').remove());
   calls=[{id:'incoming-next',channel_id:'source',conversation_id:'994102135103@s.whatsapp.net',lead_id:41,state:'incoming',direction:'inbound',claimed:false}];await p.evaluate(()=>document.dispatchEvent(new Event('visibilitychange')));await p.getByRole('button',{name:'Принять',exact:true}).waitFor();assert.equal(await p.locator('.browser-call-phone').innerText(),'+994102135103');const incomingBox=await p.locator('dialog').boundingBox();assert(incomingBox.height<300,'incoming card stays compact');assert(incomingBox.x<30&&incomingBox.y<100,'call card is top left');await p.waitForFunction(()=>window.ringStarts>0);assert(await p.evaluate(()=>window.ringStops>=window.ringStarts),'each ringtone has a bounded stop');assert.equal(await p.locator('dialog').evaluate(e=>e.matches(':modal')),false);await p.getByLabel('Черновик другого клиента').fill('Продолжаю переписку');
   assert.equal(await duration.isVisible(),false,'ringing time is not conversation duration');
-  if(process.env.CALL_TEST_SCREENSHOT_DIR&&managed)await p.locator('.browser-call-panel').screenshot({animations:'disabled',path:path.join(process.env.CALL_TEST_SCREENSHOT_DIR,'call-incoming-compact.png')});const other=await context.newPage();await other.goto(origin);await other.getByRole('button',{name:'Принять',exact:true}).waitFor();await p.getByRole('button',{name:'Принять',exact:true}).click();await p.getByText('Разговор',{exact:true}).waitFor();
+  if(process.env.CALL_TEST_SCREENSHOT_DIR&&managed)await p.locator('.browser-call-panel').screenshot({animations:'disabled',path:path.join(process.env.CALL_TEST_SCREENSHOT_DIR,'call-incoming-compact.png')});
+  const other=await context.newPage();await other.goto(origin);await other.getByRole('button',{name:'Принять',exact:true}).waitFor();
+  const colleague=await browser.newContext();
+  await colleague.route(origin+'/',route=>route.fulfill({contentType:'text/html; charset=utf-8',body:html.replace('telegram_id:11','telegram_id:34')}));
+  await colleague.route('**/api/platform/browser-calls?*',route=>{
+    const request=route.request(),params=new URL(request.url()).searchParams;
+    assert.equal(request.method(),'GET');
+    assert.equal(params.get('expected_user_id'),'34');
+    assert.equal(params.get('expected_tenant_id'),'tenant');
+    return route.fulfill({json:{result:{enabled:true,online:true,
+      sources:[{channel_id:'source',online:true}],
+      calls:calls.filter(c=>c.state==='incoming'&&!c.claimed)}}});
+  });
+  const colleaguePage=await colleague.newPage();
+  await colleaguePage.goto(origin);
+  const colleagueOffer=colleaguePage.getByRole('button',{name:'Принять',exact:true});
+  await colleagueOffer.waitFor();
+  assert.equal(await colleaguePage.locator('.browser-call-phone').innerText(),await p.locator('.browser-call-phone').innerText());
+  await p.getByRole('button',{name:'Принять',exact:true}).click();
+  await p.getByText('Разговор',{exact:true}).waitFor();
+  assert.equal(await duration.innerText(),'00:00','new conversation has its own timer');
+  await colleagueOffer.waitFor({state:'detached',timeout:6000});
+  assert.equal(await colleaguePage.evaluate(()=>streams.length),0);
+  await colleague.close();
   assert((await p.locator('dialog').boundingBox()).height<240,'accepted card stays compact');assert.equal(await p.getByLabel('Черновик другого клиента').inputValue(),'Продолжаю переписку');
-  assert.equal(await duration.innerText(),'00:00','new conversation has its own timer');const finished=calls[0];finished.state='ended';await p.evaluate(()=>document.dispatchEvent(new Event('visibilitychange')));await p.locator('dialog').waitFor({state:'detached'});assert(await p.evaluate(()=>streams.every(s=>s.getTracks().every(t=>t.readyState==='ended'))),'remote end closes panel and releases microphone');
+  const finished=calls[0];finished.state='ended';await p.evaluate(()=>document.dispatchEvent(new Event('visibilitychange')));await p.locator('dialog').waitFor({state:'detached'});assert(await p.evaluate(()=>streams.every(s=>s.getTracks().every(t=>t.readyState==='ended'))),'remote end closes panel and releases microphone');
   await other.evaluate(()=>document.dispatchEvent(new Event('visibilitychange')));await other.locator('dialog').waitFor({state:'detached'});assert.equal(await other.evaluate(()=>streams.length),0,'second tab must neither claim microphone nor keep a claimed incoming modal');await other.close();holdConnection=true;await phone.click();await p.getByRole('button',{name:'Позвонить',exact:true}).click();await p.getByText('Подключение…',{exact:true}).waitFor();
   const refreshes=await p.evaluate(()=>window.refreshes||0);finished.recording_id='late-recording';finished.recording_state='ready';calls.push(finished);await p.evaluate(()=>document.dispatchEvent(new Event('visibilitychange')));await p.waitForFunction(n=>(window.refreshes||0)===n+1,refreshes);assert(await p.getByText('Подключение…',{exact:true}).isVisible(),'old completion cannot close the next call');await p.evaluate(()=>document.dispatchEvent(new Event('visibilitychange')));await p.waitForTimeout(300);assert.equal(await p.evaluate(()=>window.refreshes||0),refreshes+1,'late recording refreshes once after auto-close');
   await p.getByText('Звонок завершён',{exact:true}).waitFor({timeout:30000});assert.equal(calls[0].state,'ended','stalled audio readiness must send fenced end');assert(await p.getByText('Не удалось подтвердить подключение звука.',{exact:false}).isVisible());holdConnection=false;await p.getByRole('button',{name:'Закрыть звонок'}).click();await phone.click();await p.getByRole('button',{name:'Позвонить',exact:true}).click();await p.getByText('Разговор',{exact:true}).waitFor();
