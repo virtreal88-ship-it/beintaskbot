@@ -168,5 +168,23 @@
       },hit.generation);
     } catch { /* Includes a full disk or private-mode quota. */ }
   }
-  window.tenantDialogOnlineCache = {lookup, peek, read, write, revoke, observeSources, flushed:()=>activation};
+  async function fetchMedia(url,options,tenant,user){
+    const target=new URL(url,location.origin),key=new URLSearchParams(target.search);
+    const eligible=target.origin===location.origin&&target.pathname==='/api/platform/crm/chat/attachment'&&
+      key.get('expected_tenant_id')===String(tenant)&&key.get('expected_user_id')===String(user)&&
+      key.has('channel_id')&&key.has('conversation_id')&&/^[a-f0-9]{64}$/.test(key.get('expected_media_version')||'');
+    for(const flag of ['cache_only','auto_preview','download'])key.delete(flag);
+    key.sort();
+    const hit=eligible?await lookup('media',key.toString(),tenant,user):null;
+    const request=tag=>fetch(url,{...options,...(tag?{headers:{...options.headers,'If-None-Match':tag}}:{})});
+    let response=await request(hit?.meta?.proof);
+    if(response.status===304){
+      const stored=response.headers.get('ETag')===hit?.meta?.proof&&await read(hit);
+      if(stored?.blob?.size)return {response,stored,hit};
+      response=await request();
+    }
+    if(hit&&[401,403,404,410].includes(response.status))revoke();
+    return {response,hit};
+  }
+  window.tenantDialogOnlineCache = {lookup, peek, read, write, fetchMedia, revoke, observeSources, flushed:()=>activation};
 })();

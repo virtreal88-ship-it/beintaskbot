@@ -30,6 +30,8 @@ def test_browser_message_revision_is_fenced_by_tenant_and_active_source(db,monke
     db.execute("UPDATE saas_connect_conversations SET updated_at=now()+interval '1 minute' WHERE tenant_id=%s",(A,))
     db.commit()
     assert updates.read_revision(PROFILE)!=first
+    assert updates.read_revision(PROFILE,(CA,'client'),since=first['revision'])['selected_changed']
+    assert not updates.read_revision(PROFILE,(CB,'client'),since=first['revision'])['selected_changed']
     db.execute("UPDATE saas_connect_channels SET active=FALSE WHERE tenant_id=%s AND connect_channel_id=%s",(A,CA))
     db.commit()
     assert updates.read_revision(PROFILE)=={'revision':'0'}

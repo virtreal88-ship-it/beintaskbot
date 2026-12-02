@@ -393,7 +393,7 @@ def handler(member_from_request,origin,logger,resource, *, group_work_updates=No
                     and request.headers.get('X-Dialog-Cache')=='1'):
                 from tenant_dialog_cache import encode_page
                 payload=encode_page(result,'dialogs' if resource=='dialogs' else 'messages',
-                                    request.headers.get('X-Dialog-Rows',''))
+                                    request.headers.get('X-Dialog-Rows',''),request.headers.get('X-Dialog-Context',''))
             response=web.json_response(payload,headers=headers)
             if dialog_list_attempt:
                 _dialog_list_observer.submit(profile['tenant_id'], False, logger)

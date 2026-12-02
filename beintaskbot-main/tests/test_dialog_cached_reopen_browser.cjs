@@ -18,7 +18,10 @@ function pageResponse(route,payload,field){
   const known=(headers['x-dialog-rows']||'').split(',');
   const records=payload.result[field],hashes=records.map(row=>crypto.createHash('sha256').update(JSON.stringify(row)).digest('hex').slice(0,32));
   const rows=records.map((row,i)=>{const index=known.indexOf(hashes[i]);if(index<0)return row;referencedRows++;return index;});
-  return route.fulfill({json:{...payload,result:{...payload.result,[field]:rows},cache_page:{field,hashes}}});
+  const context={...payload.result};delete context[field];
+  const contextHash=crypto.createHash('sha256').update(JSON.stringify(context)).digest('hex').slice(0,32);
+  const reuse=headers['x-dialog-context']===contextHash;
+  return route.fulfill({json:{...payload,result:{...(reuse?{}:context),[field]:rows},cache_page:{field,hashes,context:contextHash,reuse_context:reuse}}});
 }
 function gate(){let arrived,release;const waiting=new Promise(resolve=>arrived=resolve),held=new Promise(resolve=>release=resolve);return{waiting,release,hold:async()=>{arrived();await held;}};}
 function history(row,query,count=50){
@@ -123,6 +126,11 @@ function percentile(values,p){const sorted=[...values].sort((a,b)=>a-b);return s
       assert.equal(mediaDownloads,1,'reload transferred no media bytes');
       assert.ok(mediaValidations>0,'server verified current file access after reload');
       assert.ok(referencedRows>=10,'disk history survived reload');
+      const checks=mediaValidations,download=page.waitForEvent('download');
+      await page.locator('#chatRows [data-media-download]').first().evaluate(button=>button.click());
+      assert.equal((await download).suggestedFilename(),'synthetic.png');
+      assert.equal(mediaValidations,checks+1,'manual download rechecks its own route');
+      assert.equal(mediaDownloads,1,'download reuses the authorized full-size file');
       deniedChannel=dialogs[0].channel_id;
       await openAndWait(dialogs[1]);await openRoute(dialogs[0]);
       await page.locator('#operatorChatError').filter({hasText:'Synthetic access denied'}).waitFor();
@@ -137,20 +145,32 @@ function percentile(values,p){const sorted=[...values].sort((a,b)=>a-b);return s
       assert.deepEqual(errors,[]);console.log('PASS: full reload, disk history, media 304, source denial and logout purge');return;
     }
     if(process.env.DIALOG_HISTORY_BENCH==='1'){
-      await page.evaluate(()=>{
+      const instrument=()=>page.evaluate(()=>{
         const original=window.fetch;
         window.fetch=async function(url,...args){
           const start=performance.now(),result=await original.call(this,url,...args);
           if(String(url).includes('/dialogs/history?'))window.__historyTiming={start,end:performance.now()};
           return result;
         };
+        const cache=window.tenantDialogOnlineCache;
+        if(cache){
+          const read=cache.read;
+          cache.read=hit=>{
+            if(hit.kind==='page'&&hit.id.includes('dialogs/history?'))window.__validatedAt=performance.now();
+            return read(hit);
+          };
+        }
       });
+      await instrument();
       const cdp=await context.newCDPSession(page);await cdp.send('Emulation.setCPUThrottlingRate',{rate:6});
       for(const row of dialogs.slice(1,6))await openAndWait(row);
-      const samples=[],requestStart=[],responseEnd=[],headers=[],historyReads=[...historyByChannel.values()].reduce((sum,n)=>sum+n,0);
+      const samples=[],requestStart=[],responseEnd=[],afterAuth=[],headers=[],historyReads=[...historyByChannel.values()].reduce((sum,n)=>sum+n,0);
       const initialRefs=referencedRows;
       for(let i=0;i<30;i++){
         const row=dialogs[1+(i%5)];
+        if(process.env.DIALOG_RELOAD_BENCH==='1'){
+          await page.reload();await rowFor(row).waitFor();await instrument();
+        }
         const sample=await page.evaluate(route=>new Promise((resolve,reject)=>{
           const start=performance.now(),last='Synthetic '+route.suffix+' message 50';
           let headerAt;
@@ -161,17 +181,17 @@ function percentile(values,p){const sorted=[...values].sort((a,b)=>a-b);return s
             if(header&&headerAt===undefined)headerAt=performance.now()-start;
             if(chat?.querySelectorAll('.operator-message').length>=10&&chat.textContent.includes(last)&&header){
               const req=window.__historyTiming;
-              resolve([performance.now()-start,req.start-start,req.end-start,headerAt]);
+              resolve([performance.now()-start,req.start-start,req.end-start,headerAt,performance.now()-(window.__validatedAt||req.end)]);
             }else if(performance.now()-start>15000)reject(Error('Timed out waiting for ten messages'));
             else requestAnimationFrame(frame);
           };
           requestAnimationFrame(frame);
         }),row);
-        samples.push(sample[0]);requestStart.push(sample[1]);responseEnd.push(sample[2]);headers.push(sample[3]);
+        samples.push(sample[0]);requestStart.push(sample[1]);responseEnd.push(sample[2]);headers.push(sample[3]);afterAuth.push(sample[4]);
         await page.waitForFunction(()=>document.querySelector('#operatorConversationContent')?.getAttribute('aria-busy')==='false');
       }
       if(!baseline)assert(referencedRows-initialRefs>=300,'all ten authorized rows restored on each warm reopening');
-      console.log(JSON.stringify({transitions:30,cpu:'6x',fixture:'local API, no injected delay',p50_ms:percentile(samples,.5),p90_ms:percentile(samples,.9),request_start_p90:percentile(requestStart,.9),response_end_p90:percentile(responseEnd,.9),header_p90:percentile(headers,.9),history_requests:[...historyByChannel.values()].reduce((sum,n)=>sum+n,0)-historyReads,references:referencedRows-initialRefs}));
+      console.log(JSON.stringify({transitions:30,reload:process.env.DIALOG_RELOAD_BENCH==='1',cpu:'6x',fixture:'local API, no injected delay',p50_ms:percentile(samples,.5),p90_ms:percentile(samples,.9),request_start_p90:percentile(requestStart,.9),response_end_p90:percentile(responseEnd,.9),header_p90:percentile(headers,.9),validated_to_frame_p90:percentile(afterAuth,.9),history_requests:[...historyByChannel.values()].reduce((sum,n)=>sum+n,0)-historyReads,references:referencedRows-initialRefs}));
       return;
     }
     // Cold open must expose a writable composer immediately and retain its DOM node.

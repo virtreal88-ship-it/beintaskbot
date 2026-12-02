@@ -4,7 +4,12 @@ import json
 import re
 
 
-def encode_page(result, field, previous):
+def fingerprint(value):
+    encoded = json.dumps(value, sort_keys=True, separators=(',', ':'), ensure_ascii=False)
+    return hashlib.sha256(encoded.encode()).hexdigest()[:32]
+
+
+def encode_page(result, field, previous, previous_context=''):
     rows = result.get(field)
     if not isinstance(rows, list) or len(rows) > 100:
         return {'success': True, 'result': result}
@@ -15,9 +20,12 @@ def encode_page(result, field, previous):
     hashes = []
     records = []
     for row in rows:
-        digest = hashlib.sha256(json.dumps(row, sort_keys=True, separators=(',', ':'),
-                                           ensure_ascii=False).encode()).hexdigest()[:32]
+        digest = fingerprint(row)
         hashes.append(digest)
         records.append(indices.get(digest, row))
-    return {'success': True, 'result': {**result, field: records},
-            'cache_page': {'field': field, 'hashes': hashes}}
+    context = {k: v for k, v in result.items() if k != field}
+    context_hash = fingerprint(context)
+    reuse_context = previous_context == context_hash
+    return {'success': True, 'result': {**({} if reuse_context else context), field: records},
+            'cache_page': {'field': field, 'hashes': hashes, 'context': context_hash,
+                           'reuse_context': reuse_context}}
