@@ -43,8 +43,10 @@ function append(id,sender,body){
 }
 append(51,'peer','Same');append(52,'peer','Same');
 async function submitMessage(){
-  const body=document.querySelector('[contenteditable]').innerText;
+  const editor=document.querySelector('[contenteditable]');
+  const body=editor.innerText;
   const result=await fetch('/fixture-delivery',{method:'POST',body});
+  editor.textContent='';
   append((await result.json()).id,'owner',body);
 }
 </script>"""
@@ -617,13 +619,30 @@ class TransportTests(unittest.IsolatedAsyncioTestCase):
                 app=web.Application()
                 endpoint=handler(lambda request,owner_only:profile["member"],origin,logging.getLogger("test"))
                 app.router.add_route("*","/api/platform/integrations/tiktok/dialogs",endpoint)
+                company=str(uuid4())
+                linked_company=None
+
+                async def company_endpoint(request):
+                    nonlocal linked_company
+                    data=dict(request.query) if request.method=="GET" else await request.json()
+                    assert data["provider"]=="tiktok" and data["lead_id"]=="0"
+                    assert data["channel_id"]==account and data["conversation_id"]=="peer-id"
+                    if data.get("action")=="search_companies":
+                        return web.json_response({"success":True,"companies":[{"id":company,"name":"Test company"}]})
+                    if data.get("action")=="add_crm_company":
+                        linked_company=data["company_id"]
+                    return web.json_response({"success":True,"company_set":{
+                        "companies":[{"id":company,"name":"Test company","revision":"1"}] if linked_company else [],
+                        "active_company_id":linked_company,"can_manage":True,"can_search_operator":False}})
+
+                app.router.add_route("*","/api/platform/operator/dialog-company",company_endpoint)
                 with patch.dict(os.environ,settings):
                     async with TestClient(TestServer(app,port=port)), async_playwright() as playwright:
                         browser=await playwright.chromium.launch(channel="chrome")
                         page=await browser.new_page()
                         async def crm_surface(route):
                             url=route.request.url
-                            if url.startswith(origin+"/api/platform/integrations/tiktok/dialogs?"):
+                            if url.startswith(origin+"/api/platform/integrations/tiktok/dialogs?") or url.startswith(origin+"/api/platform/operator/dialog-company"):
                                 return await route.continue_()
                             if url==origin+"/api/platform/me":
                                 return await route.fulfill(json={"success":True,**profile})
@@ -632,7 +651,7 @@ class TransportTests(unittest.IsolatedAsyncioTestCase):
                             if url==origin+"/app?view=dialogs":
                                 html=re.sub(r'<script\b[^>]*>[\s\S]*?</script>','',(docs/'tenant-app.html').read_text('utf8'))
                                 boot=BOOT.replace("window.tenantProfileSnapshot=profile","Object.assign(profile,"+json.dumps(profile)+");window.tenantProfileSnapshot=profile")
-                                boot=boot.replace("window.fetch=async(target,options={})=>{","const original=window.fetch.bind(window);window.fetch=async(target,options={})=>{if(String(target).includes('/integrations/tiktok/dialogs?'))return original(target,options);")
+                                boot=boot.replace("window.fetch=async(target,options={})=>{","const original=window.fetch.bind(window);window.fetch=async(target,options={})=>{if(/\\/(?:integrations\\/tiktok\\/dialogs|operator\\/dialog-company)/.test(String(target)))return original(target,options);")
                                 return await route.fulfill(content_type="text/html",body=html.replace('</body>','<script>'+boot+'</script></body>'))
                             return await route.abort()
                         await page.route("**/*",crm_surface)
@@ -679,15 +698,15 @@ class TransportTests(unittest.IsolatedAsyncioTestCase):
                             self.assertTrue(runtime.status()["last_pairing"]["scan_reported"])
                             self.assertEqual(await page.get_by_alt_text("QR-код входа в TikTok").count(),0)
                             await page.goto(origin+"/app?view=dialogs")
-                            for script in ("tenant-operator-i18n.js","tenant-tiktok-dialogs.js","tenant-operator-dialogs.js"):
+                            for script in ("tenant-operator-i18n.js","tenant-dialog-company.js","tenant-tiktok-dialogs.js","tenant-operator-dialogs.js"):
                                 await page.add_script_tag(path=str(docs/script))
                             row = page.locator("[data-tiktok-dialogs] button").filter(has_text="Pilot Peer").filter(has_text="Same")
                             await row.click(timeout=45000)
                             await page.locator('.operator-message').filter(has_text='Same').nth(1).wait_for()
                             self.assertEqual(await page.locator('.operator-message[data-direction="incoming"]').evaluate_all("els=>els.map(e=>e.dataset.messageId)"), ["51", "52"])
-                            await page.get_by_placeholder("Ответ в TikTok").fill("One CRM reply")
-                            await page.get_by_role("button",name="Отправить",exact=True).click()
-                            await page.locator('.operator-message[data-direction=outgoing]').filter(has_text="One CRM reply").wait_for(timeout=45000)
+                            await page.locator("[data-tiktok-chat] .operator-composer textarea").fill("One CRM reply")
+                            await page.locator("[data-tiktok-send]").click()
+                            await page.locator('.operator-message[data-message-id="53"]').filter(has_text="One CRM reply").wait_for(timeout=45000)
                             self.assertEqual(received,["One CRM reply"])
                             self.assertEqual(len(journal.history(tenant,account,"peer-id")),3)
                             self.assertTrue(vault.exists(tenant,account))
@@ -700,17 +719,43 @@ class TransportTests(unittest.IsolatedAsyncioTestCase):
                                 return job["operator"]=="33" and source_access(profile["member"],"update")
                             runtime.dispatch_access=verify
                             await page.reload()
-                            for script in ("tenant-operator-i18n.js","tenant-tiktok-dialogs.js","tenant-operator-dialogs.js"):
+                            for script in ("tenant-operator-i18n.js","tenant-dialog-company.js","tenant-tiktok-dialogs.js","tenant-operator-dialogs.js"):
                                 await page.add_script_tag(path=str(docs/script))
                             await page.locator("[data-tiktok-dialogs] button").filter(has_text="Pilot Peer").click(timeout=30000)
+                            panel=page.locator("[data-tiktok-company]")
+                            await panel.get_by_role("searchbox").press_sequentially("Test company")
+                            await panel.get_by_role("button",name="Test company",exact=True).click()
+                            await panel.locator("[data-company-choice][aria-pressed=true]").filter(has_text="Test company").wait_for()
                             await page.locator('[data-tiktok-work="accept"]').click()
-                            await page.get_by_placeholder("Ответ в TikTok").fill("Synthetic staff reply",timeout=20000)
-                            await page.get_by_role("button",name="Отправить",exact=True).click()
-                            await page.locator(".operator-message[data-direction=outgoing]").filter(has_text="Synthetic staff reply").wait_for(timeout=45000)
-                            await page.locator('[data-tiktok-work="close"]').click()
-                            await page.locator('[data-tiktok-work="accept"]').wait_for(timeout=15000)
+                            editor=page.locator("[data-tiktok-chat] .operator-composer textarea")
+                            await editor.fill("Synthetic staff reply",timeout=20000)
+                            await page.locator("[data-tiktok-send]").click()
+                            await page.locator("[data-tiktok-command]").filter(has_text="Synthetic staff reply").wait_for()
+                            self.assertTrue(await editor.is_enabled())
+                            self.assertEqual(await editor.input_value(),"")
+                            await editor.fill("Second staff reply")
+                            await page.locator("[data-tiktok-send]").click()
+                            await page.locator(".operator-message[data-message-id='54']").wait_for(timeout=45000)
+                            await page.locator(".operator-message[data-message-id='55']").wait_for(timeout=45000)
+                            self.assertEqual(await page.get_by_text("Synthetic staff reply",exact=True).count(),1)
+                            self.assertEqual(await page.get_by_text("Second staff reply",exact=True).count(),1)
+                            self.assertEqual(await page.get_by_role("button",name="Закрыть",exact=True).count(),0)
+                            await page.locator('.operator-composer [data-tiktok-work="close"]').click()
+                            await page.locator('[data-tiktok-work="start"]').wait_for(timeout=15000)
+                            self.assertTrue(await page.locator(".operator-message[data-message-id='55']").is_visible())
                             self.assertEqual(journal.work_state(tenant,account,"peer-id")["state"],"closed")
-                            self.assertEqual(received,["One CRM reply","Synthetic staff reply"])
+                            self.assertEqual(received,["One CRM reply","Synthetic staff reply","Second staff reply"])
+                            journal.page(tenant,account,"peer-id",[
+                                {"id":"55","sender":"owner","outgoing":True,"text":"Second staff reply"},
+                                {"id":"56","sender":"peer","outgoing":False,"text":"New incoming after completion"}],previous="55")
+                            await page.locator("[data-tiktok-new-marker]").wait_for(timeout=15000)
+                            await page.locator(".operator-message[data-message-id='56']").wait_for()
+                            await page.locator('[data-tiktok-work="accept"]').wait_for(timeout=15000)
+                            await page.reload()
+                            for script in ("tenant-operator-i18n.js","tenant-dialog-company.js","tenant-tiktok-dialogs.js","tenant-operator-dialogs.js"):
+                                await page.add_script_tag(path=str(docs/script))
+                            await page.locator("[data-tiktok-dialogs] button").filter(has_text="Pilot Peer").click()
+                            await panel.locator("[data-company-choice][aria-pressed=true]").filter(has_text="Test company").wait_for()
                         finally:
                             scan.set()
                             await browser.close()

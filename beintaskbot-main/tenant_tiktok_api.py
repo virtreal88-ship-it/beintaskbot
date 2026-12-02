@@ -20,6 +20,43 @@ def pilot_owner(profile):
                 and os.getenv("TIKTOK_PILOT_TENANT_ID") == str(profile.get("tenant_id")))
 
 
+def gateway_target(tenant, actor=None):
+    base = urlsplit(os.getenv("TIKTOK_GATEWAY_URL", ""))
+    token = os.getenv("TIKTOK_GATEWAY_TOKEN", "")
+    account = os.getenv("TIKTOK_PILOT_ACCOUNT_ID", "")
+    if (not base.hostname or base.username or base.password or base.path not in ("", "/")
+            or base.fragment or base.query or not (base.scheme == "https" or
+            base.scheme == "http" and (base.hostname in {"127.0.0.1", "::1", "localhost"}
+                                       or base.hostname.endswith(".railway.internal")))
+            or len(token) < 32 or not account):
+        raise TenantLinearError("gateway_unavailable", 503)
+    headers = {"Authorization": "Bearer " + token, "X-Tenant-Id": str(tenant), "X-Account-Id": str(UUID(account))}
+    if actor is not None:
+        headers["X-TikTok-Operator"] = str(int(actor))
+    return f"{base.scheme}://{base.netloc}/v1/dialogs", headers
+
+
+async def verify_company_thread(profile, route):
+    from tenant_dialog_company_binding import _key
+    from tenant_tiktok_source import source_for
+
+    _, _, account, thread = _key(**route)
+    if not source_access(profile) or account != source_for(profile["tenant_id"]):
+        raise TenantLinearError("Источник TikTok недоступен.", 404)
+    url, headers = gateway_target(profile["tenant_id"], profile["telegram_id"])
+    try:
+        async with ClientSession(timeout=ClientTimeout(total=5)) as client:
+            async with client.get(url, params={"known":thread}, headers=headers, allow_redirects=False) as response:
+                if response.status == 200 and await response.json() == {"thread":thread}:
+                    return
+                missing = response.status == 404
+    except (ClientError, TimeoutError, ValueError):
+        missing = False
+    if missing:
+        raise TenantLinearError("Диалог TikTok недоступен.", 404)
+    raise TenantLinearError("TikTok временно недоступен.", 503)
+
+
 async def dispatch_access(request):
     # Private gateway proof. The response contains no member or conversation data.
     from tenant_member_store import member as load_member
@@ -57,7 +94,8 @@ def handler(member, origin, logger):
         tenant = os.getenv("TIKTOK_PILOT_TENANT_ID")
         phone = workspace and request.query.get("phone")=="1" and request.method=="POST"
         lookup = workspace and request.query.get("contacts")=="1" and request.method=="POST"
-        action = "update" if request.method == "POST" and not (phone or lookup) else "view"
+        read = workspace and request.query.get("read")=="1" and request.method=="POST"
+        action = "update" if request.method == "POST" and not (phone or lookup or read) else "view"
         if (workspace and not source_access(profile, action)) or (not workspace and not pilot_owner(profile)):
             return error("unavailable", 404)
         try:
@@ -73,6 +111,8 @@ def handler(member, origin, logger):
                     fields = {"thread"}
                 if lookup:
                     fields = {"phone","search"}
+                if read:
+                    fields = {"thread","message"}
                 if workspace and request.query.get("work") == "1":
                     fields = {"thread","action","revision"}
                 if not isinstance(data, dict) or set(data) != fields:
@@ -87,24 +127,13 @@ def handler(member, origin, logger):
                     result = await session_io.run(contact_choices, tenant, profile["telegram_id"], data["phone"], data["search"])
                     return web.json_response(result, headers=HEADERS)
                 if ("account" in params or "card" in params or
-                        request.method=="POST" and "work" not in params and not phone and params):
+                        request.method=="POST" and "work" not in params and not phone and not read and params):
                     return error("invalid_request",400)
             elif "workspace" in params or "work" in params:
                 return error("unavailable",404)
-            base = urlsplit(os.getenv("TIKTOK_GATEWAY_URL", ""))
-            token = os.getenv("TIKTOK_GATEWAY_TOKEN", "")
-            account = os.getenv("TIKTOK_PILOT_ACCOUNT_ID", "")
-            if (not base.hostname or base.username or base.password or base.path not in ("", "/")
-                    or base.fragment or base.query or not (base.scheme == "https" or
-                    base.scheme == "http" and (base.hostname in {"127.0.0.1", "::1", "localhost"}
-                                               or base.hostname.endswith(".railway.internal")))
-                    or len(token) < 32 or not account):
-                return error("gateway_unavailable", 503)
-            headers = {"Authorization": "Bearer " + token, "X-Tenant-Id": tenant, "X-Account-Id": str(UUID(account))}
-            if workspace:
-                headers["X-TikTok-Operator"] = str(int(profile["telegram_id"]))
+            url, headers = gateway_target(tenant, profile["telegram_id"] if workspace else None)
             async with ClientSession(timeout=ClientTimeout(total=85 if phone else 6)) as client:
-                async with client.request(request.method, f"{base.scheme}://{base.netloc}/v1/dialogs",
+                async with client.request(request.method, url,
                                           params=params, json=data, headers=headers, allow_redirects=False) as result:
                     if result.status not in {200, 202, 400, 403, 404, 409, 503} or result.content_type != "application/json":
                         return error("gateway_unavailable", 503)

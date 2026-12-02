@@ -141,6 +141,9 @@ def _lock(cur, tenant, key, *, write=False):
 
 def _subjects(cur, tenant, route, *, write=False):
     origin = route_subject(route)
+    if route[0] == 'tiktok':
+        _lock(cur, tenant, origin, write=write)
+        return origin, origin, [route]
     phone = proven_phones(cur, tenant, [route]).get(route)
     subject = phone_subject(phone) if phone else origin
     _lock(cur, tenant, subject, write=write)
@@ -197,19 +200,30 @@ def legacy_member_removed(cur, tenant, route, company_id):
     return False
 
 
-def _access(cur, profile, route, *, write=False):
+def _access(cur, profile, route, *, write=False, tiktok_verified=False):
     tenant, actor, policy = access(cur, profile, 'dialogs', 'view')
     if not dialogue.feature_for(policy.profile):
         raise operator.OperatorError('Компании диалога недоступны.', 404)
     chooser = dialogue_chooser_enabled(tenant)
     if chooser and not policy.allows_action('operator_data', 'view'):
         raise operator.OperatorError('Нет доступа к аккаунтам Operator.', 403)
-    dialogue._prove(cur, tenant, policy, route, owner_overview=not write)
+    if route[0] == 'tiktok':
+        from tenant_tiktok_source import source_access, source_for
+        if (not tiktok_verified or route[2] != source_for(tenant)
+                or not source_access(policy.profile, 'update' if write else 'view')):
+            raise operator.OperatorError('Диалог TikTok недоступен.', 404)
+    else:
+        dialogue._prove(cur, tenant, policy, route, owner_overview=not write)
     return tenant, actor, policy
 
 
 def _can_edit(cur, tenant, actor, policy, route, *, write=False):
-    if dialogue_chooser_enabled(tenant):
+    if route[0] == 'tiktok':
+        from tenant_tiktok_source import source_access
+        allowed = source_access(policy.profile, 'update') and (
+            policy.allows_action('operator_data', 'view') if dialogue_chooser_enabled(tenant)
+            else policy.allows_action('companies', 'update'))
+    elif dialogue_chooser_enabled(tenant):
         allowed = dialogue._operator_choice_allowed(cur, tenant, policy, route, enforce=write)
     else:
         allowed = dialogue._manage(cur, tenant, actor, policy, route, write=write)
@@ -414,6 +428,12 @@ def read_set(cur, tenant, route, *, write=False, policy=None):
     old = _legacy_rows(cur, tenant, routes, chooser)
     changes = _membership_changes(cur, tenant, keys)
     names, mapped = _company_catalogue(cur, tenant, chooser, old, changes)
+    if route[0] == 'tiktok' and not chooser and names and policy:
+        from tenant_crm_native_access import scoped_sql
+        where, args = scoped_sql(policy.profile, 'companies', 'view', 'c')
+        cur.execute(f"""SELECT c.id::text FROM {dialogue.COMPANIES} c WHERE c.tenant_id=%s::uuid
+            AND c.id=ANY(%s::uuid[]) AND ({where})""", (tenant, list(names), *args))
+        names = {row['id']: names[row['id']] for row in cur.fetchall()}
     stored = _stored_choices(cur, tenant, keys)
     saved = [row for rows in stored.values() for row in rows]
     return _resolve_set(tenant, chooser, subject, origin, routes, route_keys, old, changes, names, mapped, saved)
@@ -643,17 +663,28 @@ def case_endpoint(profile, *, provider, lead_id, channel_id, conversation_id, ca
 
 
 def endpoint(profile, *, provider, lead_id, channel_id, conversation_id, action='list',
-             company_id=None, revision=None, search=None):
+             company_id=None, revision=None, search=None, tiktok_verified=False):
     route = dialogue._key(provider, lead_id, channel_id, conversation_id)
     writing = action in {'remove_company', 'add_crm_company', 'select_company'}
     requires_editor = writing or action == 'search_companies'
     try:
         with dialogue._connect() as conn, conn.cursor() as cur:
             budget(cur)
-            tenant, actor, policy = _access(cur, profile, route, write=requires_editor)
+            tenant, actor, policy = _access(cur, profile, route, write=requires_editor, tiktok_verified=tiktok_verified)
             if requires_editor:
                 _can_edit(cur, tenant, actor, policy, route, write=True)
             if action == 'search_companies':
+                if provider == 'tiktok':
+                    from tenant_crm_native_access import scoped_sql
+                    if not isinstance(search, str) or not 2 <= len(search.strip()) <= 120:
+                        raise operator.OperatorError('Некорректный поиск компании.', 400)
+                    view = current_access(cur, tenant, actor, 'companies', 'view')
+                    where, args = scoped_sql(view, 'companies', 'view', 'c')
+                    cur.execute(f"""SELECT c.id::text AS id,c.name
+                        FROM {dialogue.COMPANIES} c WHERE c.tenant_id=%s::uuid AND c.archived_at IS NULL
+                        AND ({where}) AND strpos(lower(c.name),lower(%s))>0 ORDER BY c.name,c.id LIMIT 20""",
+                                (tenant, *args, search.strip()))
+                    return {'companies': cur.fetchall()}
                 return {'companies': dialogue._company_choices(cur, tenant, search)}
             if action == 'list':
                 return {'company_set': snapshot(cur, tenant, actor, policy, route)}

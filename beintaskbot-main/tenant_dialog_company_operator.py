@@ -175,7 +175,7 @@ def _ensure_catalogue_company(cur, tenant, actor, account, credentials):
 
 
 def chooser(profile, *, provider, lead_id, channel_id, conversation_id, term, choice=False,
-            expected_company_id=dialogue._UNCHECKED, selection_search=None, company_set=False):
+            expected_company_id=dialogue._UNCHECKED, selection_search=None, company_set=False, tiktok_verified=False):
     route=dialogue._key(provider,lead_id,channel_id,conversation_id)
     term=_term(term,exact=choice)
     if selection_search is not None:
@@ -184,15 +184,28 @@ def chooser(profile, *, provider, lead_id, channel_id, conversation_id, term, ch
         selection_search=_term(selection_search)
     if expected_company_id is not dialogue._UNCHECKED:
         dialogue.normalize_company_id(expected_company_id)
+    authorize = None
+    if provider == 'tiktok':
+        if not company_set or not tiktok_verified:
+            raise operator.OperatorError('Диалог TikTok недоступен.', 404)
+        from tenant_dialog_company_set import _access, _can_edit
+
+        def authorize(cur, profile, route):
+            tenant, actor, policy = _access(cur, profile, route, write=True, tiktok_verified=True)
+            if not dialogue_chooser_enabled(tenant):
+                raise operator.OperatorError('Выбор аккаунта Operator пока недоступен.', 404)
+            _can_edit(cur, tenant, actor, policy, route, write=True)
+            return tenant, actor, policy
     try:
-        tenant,actor,source,credentials,verified=_read_live(profile,route,term,choice=choice,selection_search=selection_search)
+        tenant,actor,source,credentials,verified=_read_live(profile,route,term,choice=choice,
+                                                            selection_search=selection_search,authorize=authorize)
         with dialogue._connect() as conn, conn.cursor() as cur:
             if company_set:
                 from tenant_dialog_company_set import budget
                 budget(cur)
             if choice:
                 lock_name_writes(cur,tenant,wait=True)
-            policy=_fenced_local(cur,profile,route,tenant,actor,source,credentials)
+            policy=_fenced_local(cur,profile,route,tenant,actor,source,credentials,authorize=authorize)
             _assert_fresh(cur,tenant,actor,source,credentials)
             if not choice:
                 rows = [{'account': account} for account in verified]
