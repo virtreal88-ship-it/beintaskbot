@@ -39,7 +39,7 @@
   const headerHosts=new WeakMap();
   const current=s=>(s.embedded?s===embeddedState:s===state&&s.section.isConnected)&&s.isCurrent();
   const companyName=binding=>binding?.company_id&&typeof binding.company_name==='string'?binding.company_name:'';
-  const panelOpen=s=>s.embedded||s.section.closest('dialog')?.open===true;
+  const panelOpen=s=>s.selectionOnly||s.embedded||s.section.closest('dialog')?.open===true;
   const companyContext=(s,company)=>({expected_company_id:company,...(s.multi?{company_set:true}:{}),...(s.caseRead?{case_id:s.caseId}:{})});
   function paintHeaderLabel(el,name){
     if(!el?.isConnected)return;
@@ -92,7 +92,7 @@
     if(s.linkAnchor){s.linkAnchor.hidden=true;s.linkAnchor.removeAttribute('href');s.linkAnchor.textContent='';}
   }
   function syncPublicLink(s,force=false){
-    if(!s.bindingEnabled)return;
+    if(!s.bindingEnabled||s.selectionOnly)return;
     if(s.caseRead){clearPublicLink(s);return;}
     const company=s.binding?.company_id;
     if(force||s.linkCompany!==company||!company||!linkCurrent(s,company))clearPublicLink(s);
@@ -236,7 +236,7 @@
     if(host&&s.tabs.parentElement!==host){if(header)host.append(s.tabs);else host.prepend(s.tabs);}
   }
   function mountOperatorTabs(s){
-    const tabs=[['main',null],['tasks','company_tasks'],['modules','company_modules'],['history','company_history'],
+    const tabs=s.selectionOnly?[['main',null]]:[['main',null],['tasks','company_tasks'],['modules','company_modules'],['history','company_history'],
       ...(s.crmEnabled?[['crm',null]]:[])];
     s.tabs=node('div');s.tabs.className='operator-company-tabs';s.tabs.setAttribute('role','tablist');
     s.panels=tabs.map(([id,action])=>{
@@ -528,7 +528,7 @@
   }
   function clearProfile(s,keepPartner=false){
     resetCompanySections(s);
-    if(!s.bindingEnabled)return;
+    if(!s.bindingEnabled||s.selectionOnly)return;
     s.profileRequest?.abort();s.profileRequest=null;s.profileCompany=null;s.profileEpoch=(s.profileEpoch||0)+1;
     s.refreshProfileOnOpen=false;
     s.profileBox.hidden=true;s.profileStatus.textContent='';if(s.refreshStatus)s.refreshStatus.textContent='';syncProfileRefreshButton(s);
@@ -552,7 +552,7 @@
     if(item?.action)void loadTab(s,item);
   }
   function syncProfile(s,manual=false){
-    if(!s.bindingEnabled)return;
+    if(!s.bindingEnabled||s.selectionOnly)return;
     const company=s.binding?.company_id;
     const panelOpen=linkCurrent(s,company);
     if(!profileCurrent(s,company)||(!panelOpen&&(s.multi||!desktopPartner(s)))){clearProfile(s);return;}
@@ -1259,7 +1259,8 @@
   }
 
   function mount({host,nameHost,partnerHost,route,member,isCurrent,onChanged,deal=false,onClear,caseId=null,
-      embedded=false,visible=true,crmEnabled=false,casesEnabled=false,bindingEnabled=true,multiCompany=false,onCrmOpen,onCrmClear,onCompanySetChanged}){
+      embedded=false,visible=true,crmEnabled=false,casesEnabled=false,bindingEnabled=true,multiCompany=false,
+      selectionOnly=false,onCrmOpen,onCrmClear,onCompanySetChanged}){
     const existing=embedded?embeddedState:state;
     const validRoute=deal?['native','kommo'].includes(route?.source)&&route.deal_id
       :route?.provider&&route.lead_id&&typeof route.conversation_id==='string'&&typeof route.channel_id==='string'
@@ -1269,7 +1270,7 @@
     const exact=deal?{source:route.source,deal_id:String(route.deal_id)}:{provider:String(route.provider),lead_id:String(route.lead_id),
       channel_id:route.channel_id,conversation_id:route.conversation_id};
     const multi=multiCompany&&bindingEnabled&&!deal;
-    const key=JSON.stringify([String(member.tenant_id),String(member.telegram_id),exact,embedded,crmEnabled,casesEnabled,bindingEnabled,multi,caseId]);
+    const key=JSON.stringify([String(member.tenant_id),String(member.telegram_id),exact,embedded,crmEnabled,casesEnabled,bindingEnabled,multi,caseId,selectionOnly]);
     const snapshot=bindingEnabled&&!multi?route.company_binding:undefined;
     const lifecycle=JSON.stringify([route.lifecycle?.state,route.lifecycle?.operator_id]);
     if(existing?.key===key){
@@ -1277,7 +1278,7 @@
       s.isCurrent=isCurrent;s.onChanged=onChanged;s.onCompanySetChanged=onCompanySetChanged;s.onCrmOpen=onCrmOpen;s.onCrmClear=onCrmClear;s.member=member;
       if(visible&&s.section.parentElement!==host)host.append(s.section);
       headerHosts.set(s.section,{nameHost,partnerHost});
-      attachTabs(s);if(s.bindingEnabled){labelPublicLink(s);s.labelProfile();}s.labelTabs();
+      attachTabs(s);if(s.bindingEnabled){labelPublicLink(s);s.labelProfile?.();}s.labelTabs();
       if(s.lifecycle!==lifecycle){s.lifecycle=lifecycle;clearProfile(s);if(s.multi)refresh(s);}
       if(snapshot!==undefined&&snapshot!==s.snapshot&&!s.writing){
         s.snapshot=snapshot;s.read?.abort();s.read=null;paint(s,snapshot);
@@ -1291,7 +1292,7 @@
     value.dataset.companyValue='';value.setAttribute('role','status');value.setAttribute('aria-live','polite');
     status.className='operator-company-link-status';status.setAttribute('role','status');
     const initialCompanyName=String(route.dialog_company_name||'').trim();
-    const s={section,value,status,member,isCurrent,onChanged,onClear,deal,embedded,crmEnabled,casesEnabled,bindingEnabled,multi,
+    const s={section,value,status,member,isCurrent,onChanged,onClear,deal,embedded,crmEnabled,casesEnabled,bindingEnabled,multi,selectionOnly,
       onCrmOpen,onCrmClear,onCompanySetChanged,endpoint:deal?dealEndpoint:endpoint,
       route:exact,key,snapshot,lifecycle,caseId,caseRead:false,initialCompanyName,read:null,panelEpoch:0};
     if(embedded){
@@ -1308,7 +1309,10 @@
     }else state=s;
     if(visible)host.append(section);
     mountOperatorTabs(s);s.main.append(value,status);
-    if(bindingEnabled){if(multi)mountCompanySet(s);else mountEditor(s);mountProfile(s);mountPublicLink(s);}
+    if(bindingEnabled){
+      if(multi)mountCompanySet(s);else mountEditor(s);
+      if(!selectionOnly){mountProfile(s);mountPublicLink(s);}
+    }
     if(casesEnabled)mountCases(s);
     paintHeader(s);
     if(bindingEnabled){if(snapshot!==undefined)paint(s,snapshot);else refresh(s);}
@@ -1537,7 +1541,7 @@
   document.addEventListener('tenant-language',()=>{
     for(const s of [state,embeddedState].filter(Boolean)){
       s.labelTabs();
-      if(s.bindingEnabled){s.labelProfile();labelPublicLink(s);s.labelPicker?.();}
+      if(s.bindingEnabled){s.labelProfile?.();labelPublicLink(s);s.labelPicker?.();}
     }
   });
   document.addEventListener('tenant-dialog-reauthorized',()=>{
