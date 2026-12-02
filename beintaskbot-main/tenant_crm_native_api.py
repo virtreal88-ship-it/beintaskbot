@@ -91,10 +91,12 @@ def handler(member_from_request, origin, logger):
                         body.get('name'), body.get('phone', ''), body.get('email', ''),
                         contact_id=body.get('id'), actor_id=actor)
                 elif request.method == 'POST' and contact_id and body.get('action') == 'update':
-                    if set(body) - {'action', 'name', 'phone', 'email'} or 'name' not in body:
+                    if (set(body) - {'action', 'name', 'phone', 'email','require_empty_phone'} or 'name' not in body
+                            or ('require_empty_phone' in body and body['require_empty_phone'] is not True)):
                         raise ValueError('invalid fields')
                     result = await asyncio.to_thread(update_contact, tenant_id, contact_id,
-                        body['name'], body.get('phone', ''), body.get('email', ''), actor_id=actor)
+                        body['name'], body.get('phone', ''), body.get('email', ''), actor_id=actor,
+                        **({'require_empty_phone':True} if body.get('require_empty_phone') else {}))
                 elif request.method == 'POST' and contact_id and body.get('action') in {'link_deal', 'unlink_deal'}:
                     if set(body) != {'action', 'deal_id'}:
                         raise ValueError('invalid relation fields')

@@ -21,7 +21,7 @@
   const style=node('style','#operatorRows:has([data-tiktok-dialogs] button)>.operator-conversation-placeholder{display:none}');
   document.head.append(style);
   const statuses = {queued:'В очереди', sending:'Отправляется', submitted:'Передано в веб-клиент TikTok',
-    accepted:'Исходящее подтверждено TikTok', unknown:'Результат неизвестен. Автоповтор выключен.', cancelled:'Отменено'};
+    accepted:'Исходящее подтверждено TikTok', unknown:'TikTok не подтвердил отправку. Проверьте историю. Автоповтор выключен.', cancelled:'Отправка отменена до подтверждения. Текст сохранён в поле ответа.'};
   const workCopy = {
     ru:{waiting:'Ожидает',accepted:'В работе',closed:'Завершён',dismissed:'Не требует ответа',accept:'Принять',close:'Завершить',dismiss:'Не требует ответа',changed:'Состояние диалога изменилось. Обновите историю.'},
     az:{waiting:'Gözləyir',accepted:'İşdədir',closed:'Tamamlanıb',dismissed:'Cavab tələb etmir',accept:'Qəbul et',close:'Tamamla',dismiss:'Cavab tələb etmir',changed:'Dialoqun vəziyyəti dəyişdi. Tarixçəni yeniləyin.'},
@@ -58,7 +58,10 @@
     }
   }
   function close() {
-    if (chat) chat.abort.abort();
+    if (chat) {
+      window.tenantContactsDirectory?.closeInline(chat.isCurrent);
+      chat.abort.abort();
+    }
     chat = null;
   }
   function reset() {
@@ -122,7 +125,8 @@
       if(chat!==view || command!==view.pending)return;
       view.status.textContent=statuses[result.status]||result.status;
       if (['accepted','submitted','cancelled','unknown'].includes(result.status)) {
-        sessionStorage.removeItem(pendingKey(view));view.pending=null;view.input.value='';
+        sessionStorage.removeItem(pendingKey(view));view.pending=null;
+        if(result.status==='accepted'||result.status==='submitted')view.input.value='';
       }
       view.send.disabled=!view.allowed || !!view.pending;
       view.input.disabled=!!view.pending;
@@ -152,10 +156,47 @@
     } finally { view.posting=false; }
     if (chat===view) await receipt(view);
   }
+  function contactOptions(view, row, phone, host) {
+    const translations = {
+      ru:['Сохранить в контакт','Выбрать контакт по имени','Найти','Создать контакт','Номер уже сохранён','Открыть контакт','Записать в контакт','Совпадений нет','Не удалось открыть контакт. Проверьте права и повторите.'],
+      az:['Əlaqədə saxla','Əlaqəni ada görə seç','Axtar','Əlaqə yarat','Nömrə artıq saxlanılıb','Əlaqəni aç','Əlaqəyə əlavə et','Uyğun əlaqə yoxdur','Əlaqə açılmadı. İcazələri yoxlayıb yenidən cəhd edin.'],
+      en:['Save to contact','Choose a contact by name','Find','Create contact','Number already saved','Open contact','Add to contact','No matches','Could not open the contact. Check permissions and try again.']
+    };
+    const copy=translations[window.tenantI18n?.language]||translations.ru;
+    const button=(label,action)=>{const el=node('button',label,'outline');el.type='button';el.onclick=action;return el;};
+    const choices=node('div'), results=node('div'), search=node('input');
+    search.placeholder=copy[1];search.setAttribute('aria-label',copy[1]);
+    let generation=0;
+    const valid=()=>view.isCurrent()&&host.contains(choices);
+    async function offer(id) {
+      if(valid()&&!await window.tenantContactsDirectory?.offerPhone({id,phone,name:row.title||'',isCurrent:view.isCurrent})&&valid())
+        results.textContent=copy[8];
+    }
+    async function find(){
+      const own=++generation;
+      try {
+        const data=await chatApi(context,{contacts:'1'},{phone,search:search.value.trim()},view.abort.signal);
+        if(!valid()||own!==generation)return;
+        results.replaceChildren();
+        const exact=data.contacts.filter(item=>item.existing);
+        if(exact.length)results.append(node('small',copy[4]));
+        for(const item of data.contacts){
+          const label=(item.existing?copy[5]:copy[6])+' · '+item.name+' · '+item.id.slice(0,8);
+          results.append(button(label,()=>item.existing?window.tenantContactsDirectory?.openNative(item.id,{push:false,isCurrent:view.isCurrent}):offer(item.id)));
+        }
+        if(!data.contacts.length)results.append(node('small',copy[7]));
+        if(!exact.length&&data.can_create)results.append(button(copy[3],()=>offer(null)));
+      } catch {if(valid()&&own===generation)results.textContent=copy[8];}
+    }
+    const save=button(copy[0],()=>{choices.replaceChildren(search,button(copy[2],find),results);void find();});
+    search.maxLength=120;search.onkeydown=e=>{if(e.key==='Enter'){e.preventDefault();void find();}};
+    host.replaceChildren(save,choices);
+  }
   function open(row) {
     window.tenantOperator.closeDialog(false,true);
     if(!context)return;
     const view=chat={id:row.thread,messages:[],allowed:row.can_reply===true,abort:new AbortController()};
+    view.isCurrent=()=>chat===view&&!view.abort.signal.aborted;
     byId('operatorWorkspace').dataset.selected='true';byId('operatorDialogs').dataset.conversationOpen='true';
     const back=node('button','Закрыть','outline');back.type='button';back.onclick=()=>window.tenantOperator.closeDialog(false,true);
     const header=byId('operatorConversationHeader');
@@ -177,15 +218,20 @@
       const labels=({ru:['Показать телефон','Телефон не указан','Телефон пока недоступен. Повторите позже.'],az:['Telefonu göstər','Telefon göstərilməyib','Telefon hazırda əlçatan deyil. Yenidən cəhd edin.'],en:['Show phone','No phone provided','Phone unavailable. Try again later.']})[window.tenantI18n?.language]||['Показать телефон','Телефон не указан','Телефон пока недоступен. Повторите позже.'];
       const show=node('button',labels[0],'outline');show.type='button';
       const phone=node('span');phone.setAttribute('role','status');
+      const actions=node('div','','operator-actions');
       show.onclick=async()=>{
         show.disabled=true;
+        actions.replaceChildren();phone.textContent='…';
         try{
           const result=await chatApi(context,{phone:'1'},{thread:view.id},view.abort.signal);
-          if(chat===view)phone.textContent=result.available?result.phone:labels[1];
+          if(chat===view){
+            phone.textContent=result.available?result.phone:labels[1];
+            if(result.available&&result.can_save_contact)contactOptions(view,row,result.phone,actions);
+          }
         }catch{if(chat===view)phone.textContent=labels[2];}
         finally{if(chat===view)show.disabled=false;}
       };
-      header.append(show,phone);
+      header.append(show,phone,actions);
     }
     view.work=node('div','','operator-actions');
     workControls(view,row,context.readOnly);
