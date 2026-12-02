@@ -44,6 +44,41 @@ def card_source(profile):
             "employee_ids":config.get("employee_ids", []), "revision":config.get("revision", 0)}
 
 
+def contact_choices(tenant, actor, phone, name):
+    """An explicit lookup in the current member's native contact scope."""
+    import re
+    from tenant_platform_core import _connect
+    from tenant_crm_native_access import current_access, scoped_sql, CRMAccessError
+    if (not isinstance(phone,str) or not re.fullmatch(r'\+[1-9][0-9]{6,14}',phone)
+            or not isinstance(name,str) or len(name)>120):
+        raise TenantLinearError('invalid_request',400)
+    digits = phone[1:]
+    variants = [digits,'00'+digits]
+    if digits.startswith('994') and len(digits)==12:
+        variants.extend((digits[3:],'0'+digits[3:]))
+    try:
+        with _connect() as conn, conn.cursor() as cur:
+            profile = current_access(cur,tenant,actor,'customers','view')
+            if not source_access(profile):
+                raise TenantLinearError('unavailable',404)
+            visible, args = scoped_sql(profile,'customers','view','c')
+            editable, edit_args = scoped_sql(profile,'customers','update','c')
+            # A name is used only when the operator searches for a contact with
+            # a blank phone. Its name never establishes a match on its own.
+            cur.execute(f"""SELECT c.id::text AS id,c.display_name AS name,
+                    (btrim(c.phone)<>'') AS existing
+                FROM saas_crm_native_contacts c WHERE c.tenant_id=%s::uuid
+                AND c.archived_at IS NULL AND ({visible})
+                AND (regexp_replace(c.phone,'[^0-9]','','g')=ANY(%s::text[])
+                  OR (%s<>'' AND coalesce(btrim(c.phone),'')='' AND ({editable})
+                      AND strpos(lower(c.display_name),lower(%s))>0))
+                ORDER BY existing DESC,c.display_name,c.id LIMIT 50""",
+                [tenant,*args,variants,name.strip(),*edit_args,name.strip()])
+            return {'contacts':cur.fetchall(), 'can_create':TenantPolicy(profile).allows_action('customers','create')}
+    except CRMAccessError as exc:
+        raise TenantLinearError('contacts_unavailable',403) from exc
+
+
 def set_members(cur, tenant, actor, source, ids, expected):
     if source != source_for(tenant):
         raise TenantLinearError("Источник TikTok недоступен.", 404)
