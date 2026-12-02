@@ -3,6 +3,26 @@ const {mount,native,external,actions,tenant,contactA,contactB,company,settle,unt
 const list=b=>b.d.getElementById('customersList'),count=b=>b.d.getElementById('customerCount').textContent,modal=b=>b.d.getElementById('nativeEntityCard');
 const submit=b=>b.d.getElementById('nativeContactForm').dispatchEvent(new b.w.Event('submit',{bubbles:true,cancelable:true}));
 (async()=>{
+ {
+  const b=await mount({view:'dialogs'});
+  try {
+    const phone='+12025550123', current=()=>true;
+    const input=b.d.getElementById('nativeContactPhone');
+    const offer={phone,name:'Synthetic TikTok',isCurrent:current};
+    assert(await b.w.tenantContactsDirectory.offerPhone(offer));
+    assert.equal(input.value,phone);
+    assert.equal(writes(b).length,0);
+    b.w.tenantContactsDirectory.closeInline(current);
+    assert.equal(input.value,'');
+    assert.equal(writes(b).length,0);
+    assert(await b.w.tenantContactsDirectory.offerPhone(offer));
+    submit(b);
+    await until(()=>writes(b).length===1);
+    assert.equal(writes(b)[0].body.phone,phone);
+    assert.equal(writes(b)[0].body.name,'Synthetic TikTok');
+    await until(()=>!b.d.getElementById('nativeContactModal').classList.contains('show'));
+  } finally {b.close()}
+ }
  {const b=await mount();try{const row=b.d.querySelector('[data-contact-key]'),focused=row.querySelector('button');focused.focus();b.f.holdDirectory=true;const pending=b.w.tenantContactsDirectory.refresh(undefined,true);await until(()=>b.f.pendingDirectory.length===1);assert(row.isConnected,'slow refresh keeps row mounted');assert.equal(b.d.activeElement,focused);assert.equal(b.d.getElementById('contactsPagination').hidden,false,'background refresh keeps pagination');b.f.holdDirectory=false;b.f.pendingDirectory.splice(0).forEach(resolve=>resolve());await pending;assert.equal(b.d.querySelector('[data-contact-key]'),row,'unchanged snapshot retains row');b.f.directoryFailure={status:503,code:'unavailable'};await b.w.tenantContactsDirectory.refresh(undefined,true);assert(row.isConnected,'network failure retains authorized snapshot');b.f.directoryFailure={status:403,code:'denied'};await b.w.tenantContactsDirectory.refresh(undefined,true);assert(!row.isConnected,'denial clears old snapshot');}finally{b.close()}}
  console.log('PASS retained contact rows during slow/background reads and failures, purge on denial');
  {

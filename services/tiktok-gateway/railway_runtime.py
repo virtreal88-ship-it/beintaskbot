@@ -80,9 +80,10 @@ async def suite_menu_identity(page):
     avatar = page.locator(SUITE_AVATAR)
     trigger = avatar.locator(".tiktok-sdk-tiktok-header-avatar:visible")
     profile = avatar.locator(".header-setting-wrap a.option.profile:visible")
-    if await trigger.count() != 1:
-        return None
     try:
+        await trigger.first.wait_for(state="visible",timeout=4000)
+        if await trigger.count()!=1:
+            return None
         if not await profile.first.is_visible():
             await trigger.hover(timeout=3000)
             try:
@@ -120,6 +121,11 @@ async def inbox_identity(page, owner):
     if (urlsplit(page.url).path.rstrip("/") == "/business-suite/messages"
             and await page.locator(SUITE_INBOX_TAB).is_visible()
             and await page.locator(SUITE_AVATAR).count()):
+        who=await suite_menu_identity(page)
+        if who or not on_inbox(page) or await page.locator(VERIFICATION).first.is_visible():
+            return who
+        # The Business Suite shell can paint before the account menu is usable.
+        # Re-read only the visible menu in this tab, preserving all verification gates.
         return await suite_menu_identity(page)
     # Inspect the ordinary profile in the same browser session. A public profile
     # or its username alone is visible to anyone. Only its owner can edit it.
@@ -197,9 +203,13 @@ class RailwayBrowser:
         self.retry_ready = None
         if self.retry_at > time.time():
             self.state = "login_required"
-        self.after = ""
+        self.head_cursor = 0
+        self.next_full_list_scan = 0
         self.inbox_order = {}
+        self.last_history_batch = None
         self.requested_history = None
+        self.older_requests = {}
+        self.older_complete = set()
 
     def status(self, card=None):
         if self.card is not None and self.card != card:
@@ -209,6 +219,8 @@ class RailwayBrowser:
         visible = self.state == "pairing" and self.retry_at <= now and remaining > 0 and self.qr is not None
         result = {"state": self.state, "handle": self.owner, "qr": self.qr if visible else None,
                   "qr_remaining_ms": int(remaining * 1000) if visible else None}
+        if self.last_history_batch is not None and self.state in ("sync_error","connected"):
+            result["history_batch"] = self.last_history_batch.copy()
         if self.last_pairing is not None:
             result["last_pairing"] = self.last_pairing.copy()
         if card and self.card == card and self.window_ready and self.window_key:
@@ -278,6 +290,10 @@ class RailwayBrowser:
                     if interactive:
                         self.window_ready = False
                         self.window_key = None
+        except BlockingIOError:
+            if not opened and self.vault.exists(*self.scope) and self.state in ("connected","sync_error","resuming"):
+                self.state="resuming"
+            raise
         except Exception:
             if not opened:
                 self.state = "browser_unavailable"
@@ -526,10 +542,12 @@ class RailwayBrowser:
         return self.status()
 
     async def phone(self, thread):
-        if (self.state not in ("connected","sync_error") or self.slot.locked()
+        if (self.state not in ("connected","sync_error")
                 or not self.journal.knows_thread(*self.scope,thread)):
-            raise Conflict("Browser is busy or conversation unavailable")
-        async with asyncio.timeout(35), self.page() as page:
+            raise Conflict("Conversation unavailable")
+        async with asyncio.timeout(80), self.page() as page:
+            if self.state not in ("connected","sync_error"):
+                raise Conflict("Account state changed")
             await page.goto(INBOX,wait_until="domcontentloaded",timeout=12000)
             if await inbox_identity(page,self.owner)!=self.owner:
                 raise Conflict("Account changed")
@@ -543,45 +561,71 @@ class RailwayBrowser:
                 raise Conflict("Conversation identity changed")
             return await visible_phone(page,frame,thread,peer)
 
-    async def sync_thread(self, frame, thread):
+    async def sync_thread(self, frame, thread, *, read_older=False):
         await open_thread(frame, thread)
         known = self.journal.peer(*self.scope, thread)
-        await sync_open_thread(frame, self.journal, *self.scope, self.owner, thread, known, remember_peer=True)
+        await sync_open_thread(frame, self.journal, *self.scope, self.owner, thread, known,
+                               remember_peer=True, latest_first=not read_older, backfill=read_older)
         return self.journal.peer(*self.scope, thread)
 
     async def sync_inbox(self, frame):
+        primed = self.journal.has_inbox_observations(*self.scope)
         head = await inbox_head(frame, self.journal, *self.scope)
         self.inbox_order = {thread: rank for rank, thread in enumerate(head)}
         requested = self.requested_history
+        older = next(iter(self.older_requests),None)
         self.requested_history = None
         visited = set()
-        partial = False
+        failed = 0
 
         async def sync_once(thread):
-            nonlocal partial
+            nonlocal failed
             if thread in visited:
                 return
             visited.add(thread)
             try:
                 await self.sync_thread(frame, thread)
             except (LookupError, ValueError, TimeoutError, BrowserTimeout):
-                partial = True
+                failed += 1
+                self.journal.resolve_activity(*self.scope,thread,False)
+            else:
+                self.journal.resolve_activity(*self.scope,thread,True)
 
-        # Read current conversations before walking a potentially very large inbox.
-        for thread in dict.fromkeys(([requested] if requested else []) + head[:3]):
+        # Revisit the top even when a second identical message has the same preview.
+        # Rotate one more visible chat to catch unchanged previews outside the first three.
+        rotating=[]
+        if len(head)>3:
+            rotating=[head[3+self.head_cursor%(len(head)-3)]]
+            self.head_cursor+=1
+        for thread in head[:1]+self.journal.pending_threads(*self.scope,limit=6)+([requested] if requested else [])+head[1:3]+rotating:
             await sync_once(thread)
-
-        batch = self.journal.threads(*self.scope, self.after, 3)
-        if not batch:
-            batch = self.journal.threads(*self.scope, "", 3)
-        for item in batch:
-            self.after = item["thread"]
-            await sync_once(self.after)
-
-        await sync_thread_list(frame, self.journal, *self.scope)
-        return not partial
+        self.last_history_batch = {"checked":len(visited),"unavailable":failed}
+        if older:
+            try:
+                await self.sync_thread(frame,older,read_older=True)
+                self.older_complete.add(older)
+            except (LookupError,ValueError,TimeoutError,BrowserTimeout):
+                pass
+            finally:
+                self.older_requests.pop(older,None)
+        now=time.monotonic()
+        full=now>=self.next_full_list_scan
+        if full:
+            self.next_full_list_scan=now+1800
+        await sync_thread_list(frame, self.journal, *self.scope, enqueue_new=primed, recent_only=not full)
+        return failed == 0
 
     async def run(self, job):
+        try:
+            return await self._run(job)
+        finally:
+            if job["kind"] == "send" and not job.get("_click_attempted"):
+                self.journal.cancel_before_dispatch(job)
+
+    async def _run(self, job):
+        if (job["kind"]=="sync" and self.state=="browser_unavailable" and self.vault.exists(*self.scope)
+                and self.card is None and self.retry_at<=time.time()):
+            self.state="resuming"
         if self.state not in ("resuming","connected","sync_error"):
             return
         async with self.page() as page:
@@ -610,10 +654,11 @@ class RailwayBrowser:
                     if not verified or (not operator and verified != self.peer):
                         raise Conflict("Unapproved recipient")
                     editor, send = frame.locator(EDITOR), frame.locator(SEND)
+                    await editor.first.wait_for(state="visible", timeout=8000)
                     if await editor.count() != 1:
                         raise Conflict("Unrecognised composer")
                     await editor.fill(job["body"])
-                    await send.first.wait_for(state="visible", timeout=5000)
+                    await send.first.wait_for(state="visible", timeout=8000)
                     if await send.count() != 1 or (await editor.inner_text()).strip() != job["body"].strip():
                         raise Conflict("Unrecognised composer or changed draft")
                     selected = frame.locator(THREAD+'[aria-selected="true"]')
@@ -624,19 +669,23 @@ class RailwayBrowser:
                     if operator and (not self.dispatch_access or not await self.dispatch_access(job)):
                         self.journal.cancel_before_dispatch(job)
                         raise PermissionError("Operator no longer has source access")
+                    job["_click_attempted"] = True
                     await send.click(timeout=5000)
                     self.journal.submitted(job)
                     await self.sync_thread(frame, target)
                 else:
+                    self.last_history_batch = None
                     if await frame.locator(EMPTY).first.is_visible() and not await frame.locator(THREAD).first.is_visible():
                         self.state = "connected"
                         return
                     if not await self.sync_inbox(frame):
                         self.state = "sync_error"
                         return
-                self.state = "connected"
+                if job["kind"] != "send" or self.state == "resuming":
+                    self.state = "connected"
             except Exception:
-                self.state = "sync_error"
+                if job["kind"] != "send":
+                    self.state = "sync_error"
                 raise
 
 
@@ -714,7 +763,7 @@ def configured_application(env):
             vault = ProfileVault(path.parent / "profiles", env.get("TIKTOK_SCRATCH","/dev/shm/tiktok"), key,
                                  cookies_only=desktop is not None)
             runtime = RailwayBrowser(journal, scope, vault, env["TIKTOK_PILOT_HANDLE"], env["TIKTOK_TEST_PEER"],
-                                     desktop=desktop)
+                                     desktop=desktop, dispatch_access=worker_authorization(env))
         app = application(journal, *scope, env["TIKTOK_GATEWAY_TOKEN"], runtime=runtime,
                           transport=runtime.run if runtime else None, send_enabled=bool(runtime))
     app.router.add_get("/healthz", health)

@@ -71,6 +71,37 @@ async def open_tiktok_card(page, origin):
 
 
 class TransportTests(unittest.IsolatedAsyncioTestCase):
+    async def test_cancel_only_when_click_was_never_attempted(self):
+        from unittest.mock import Mock
+        runtime=object.__new__(RailwayBrowser)
+        runtime.journal=Mock()
+        for attempted in (False,True):
+            job={"kind":"send"}
+            async def broken(command):
+                if attempted:
+                    command["_click_attempted"]=True
+                raise TimeoutError()
+            runtime._run=broken
+            with self.assertRaises(TimeoutError):
+                await runtime.run(job)
+            if attempted:
+                runtime.journal.cancel_before_dispatch.assert_not_called()
+            else:
+                runtime.journal.cancel_before_dispatch.assert_called_once_with(job)
+            runtime.journal.reset_mock()
+
+    async def test_service_entrypoint_installs_fresh_worker_grant_check(self):
+        import base64
+        with tempfile.TemporaryDirectory() as tmp:
+            env=dict(TIKTOK_PILOT_TENANT_ID=str(uuid4()),TIKTOK_PILOT_ACCOUNT_ID=str(uuid4()),
+                     TIKTOK_GATEWAY_JOURNAL=str(Path(tmp)/'j'),TIKTOK_GATEWAY_TOKEN='x'*48,
+                     TIKTOK_SCRATCH=str(Path(tmp)/'scratch'),TIKTOK_AUTOMATION_APPROVED='1',
+                     TIKTOK_PROFILE_KEY=base64.b64encode(os.urandom(32)).decode(),
+                     TIKTOK_TEST_PEER='peer',TIKTOK_PILOT_HANDLE='owner')
+            with patch('railway_runtime.RailwayBrowser',autospec=True) as browser:
+                configured_application(env)
+            self.assertTrue(callable(browser.call_args.kwargs['dispatch_access']))
+
     async def test_catalog_visible_without_private_pilot_access(self):
         origin = "http://crm.test"
         async with async_playwright() as playwright:
@@ -136,6 +167,27 @@ class TransportTests(unittest.IsolatedAsyncioTestCase):
             await runtime.pairing
             self.assertEqual(runtime.status()["state"],"browser_unavailable")
             self.assertFalse(vault.exists(*scope))
+
+    async def test_saved_inbox_retries_browser_on_next_sync_only(self):
+        from unittest.mock import Mock
+        calls=[]
+        @asynccontextmanager
+        async def occupied():
+            calls.append(1)
+            raise BlockingIOError()
+            yield
+        scope=str(uuid4()),str(uuid4())
+        with tempfile.TemporaryDirectory() as tmp:
+            vault=Mock()
+            vault.exists.return_value=True
+            runtime=RailwayBrowser(Journal(Path(tmp)/'journal'),scope,vault,'owner','peer')
+            runtime.state='browser_unavailable'
+            with patch.object(runtime,'page',occupied):
+                with self.assertRaises(BlockingIOError):
+                    await runtime.run({'kind':'sync'})
+                runtime.state='login_required'
+                await runtime.run({'kind':'sync'})
+            self.assertEqual(calls,[1])
 
     async def test_abandoned_card_times_out_without_another_tab_extending_it(self):
         entered=asyncio.Event()

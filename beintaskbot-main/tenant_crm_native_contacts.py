@@ -95,7 +95,8 @@ def list_contacts(tenant_id: str, search: str = '', limit: int = 50, *, actor_id
             return [public_row(row) for row in cur.fetchall()]
 
 
-def update_contact(tenant_id: str, contact_id: str, name: str, phone: str = '', email: str = '', *, actor_id=None):
+def update_contact(tenant_id: str, contact_id: str, name: str, phone: str = '', email: str = '', *, actor_id=None,
+                   require_empty_phone=False):
     name, phone, email = _fields(name, phone, email)
     ident = _valid_id(contact_id)
     with _connect() as conn:
@@ -112,6 +113,8 @@ def update_contact(tenant_id: str, contact_id: str, name: str, phone: str = '', 
                 previous = locked_resource(cur, profile, 'customers', 'update',
                     'saas_crm_native_contacts', tenant_id, ident)
                 if not previous: return None
+                if require_empty_phone and (previous.get('phone') or '').strip():
+                    raise CRMAccessError('phone_changed',409)
             if (previous and managed(profile, 'contact')
                     and (previous['display_name'], previous['phone'], previous['email']) == (name, phone, email)):
                 row = {key:previous[key] for key in ('id','display_name','phone','email')}

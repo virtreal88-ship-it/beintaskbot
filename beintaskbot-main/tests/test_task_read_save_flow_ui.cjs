@@ -128,7 +128,7 @@ test('direct deal and reverse task links can be read without edit rights',async(
   await b.w.tenantTaskFlow.open('native',b.f.task);await settle();
   b.d.querySelector('[data-task-open-deal]').click();await settle();
   assert.equal(el(b,'taskFlowCardTitle').textContent,'Scoped Deal');
-  assert.equal(el(b,'taskFlowCardBody').textContent,'One exact record');
+  assert.match(el(b,'taskFlowCardBody').textContent,/Только просмотр.*One exact record/);
   assert.equal(el(b,'taskFlowCardActions').querySelector('[data-task-card-edit]'),null);
   await b.w.tenantTaskFlow.openLinkedTask(b.f.task,{kind:'deal',id:b.f.deal});await settle();
   assert.equal(el(b,'taskFlowCardTitle').textContent,'Scoped Task');

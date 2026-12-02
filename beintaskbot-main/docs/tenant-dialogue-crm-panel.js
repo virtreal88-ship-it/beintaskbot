@@ -162,7 +162,7 @@
       const ref={kind:'dialog',...routeFields(s.route)};
       const [records,direct]=await Promise.all([
         s.api('dialogs/crm-relations?'+query),
-        window.tenantTaskFlow?.readLinkedTasks(ref).catch(()=>null)
+        window.tenantTaskFlow?.readLinkedTasks?.(ref)?.catch(()=>null)
       ]);
       if(!current(s))return;
       const tasks=new Map((records.tasks||[]).map(task=>[task.id,task]));

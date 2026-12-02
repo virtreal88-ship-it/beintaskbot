@@ -359,9 +359,9 @@
     finally{if(current(scope)&&card===value){value.saving=false;renderCard();}}
   }
   const contextCopy={
-    ru:{earlier:'Ранее',noDeal:'Без сделки',priority:'Приоритет',low:'Низкий',normal:'Обычный',high:'Высокий',urgent:'Срочный',reason:'Причина создания',resolution:'Результат выполнения',company:'Компания',contact:'Клиент',case:'Открыть обращение',dialog:'Открыть диалог',deal:'Открыть сделку',createDeal:'Создать сделку',author:'Автор'},
-    az:{earlier:'Əvvəlki',noDeal:'Sövdələşməsiz',priority:'Prioritet',low:'Aşağı',normal:'Adi',high:'Yüksək',urgent:'Təcili',reason:'Yaradılma səbəbi',resolution:'İcra nəticəsi',company:'Şirkət',contact:'Müştəri',case:'Müraciəti aç',dialog:'Dialoqu aç',deal:'Sövdələşməni aç',createDeal:'Sövdələşmə yarat',author:'Müəllif'},
-    en:{earlier:'Earlier',noDeal:'No deal',priority:'Priority',low:'Low',normal:'Normal',high:'High',urgent:'Urgent',reason:'Reason for creation',resolution:'Completion result',company:'Company',contact:'Customer',case:'Open case',dialog:'Open conversation',deal:'Open deal',createDeal:'Create deal',author:'Author'}
+    ru:{back:'Назад',readOnly:'Только просмотр',earlier:'Ранее',noDeal:'Без сделки',priority:'Приоритет',low:'Низкий',normal:'Обычный',high:'Высокий',urgent:'Срочный',reason:'Причина создания',resolution:'Результат выполнения',company:'Компания',contact:'Клиент',case:'Открыть обращение',dialog:'Открыть диалог',deal:'Открыть сделку',createDeal:'Создать сделку',author:'Автор'},
+    az:{back:'Geri',readOnly:'Yalnız baxış',earlier:'Əvvəlki',noDeal:'Sövdələşməsiz',priority:'Prioritet',low:'Aşağı',normal:'Adi',high:'Yüksək',urgent:'Təcili',reason:'Yaradılma səbəbi',resolution:'İcra nəticəsi',company:'Şirkət',contact:'Müştəri',case:'Müraciəti aç',dialog:'Dialoqu aç',deal:'Sövdələşməni aç',createDeal:'Sövdələşmə yarat',author:'Müəllif'},
+    en:{back:'Back',readOnly:'Read only',earlier:'Earlier',noDeal:'No deal',priority:'Priority',low:'Low',normal:'Normal',high:'High',urgent:'Urgent',reason:'Reason for creation',resolution:'Completion result',company:'Company',contact:'Customer',case:'Open case',dialog:'Open conversation',deal:'Open deal',createDeal:'Create deal',author:'Author'}
   };
   const contextLabels=()=>contextCopy[window.tenantI18n?.language]||contextCopy.az;
   const nativePath='/api/platform/crm/native/tasks';
@@ -395,7 +395,7 @@
     card=null;title.textContent=c.loading;body.replaceChildren();footer.replaceChildren();
     modal.classList.add('show');
     const back=document.createElement('button');back.type='button';back.className='outline';
-    back.textContent=c.cancel;back.onclick=()=>{
+    back.textContent=labels.back;back.onclick=()=>{
       if(!current(scope)||serial!==cardRevision)return;
       cardRevision++;card=previous;renderCard();
     };
@@ -424,6 +424,10 @@
           }
         }
         body.prepend(section);
+        if(!before){
+          const access=document.createElement('p');access.className='sub';access.textContent=labels.readOnly;
+          body.prepend(access);
+        }
         const older=footer.querySelector('[data-task-linked-older]');older?.remove();
         if(value.next_before){
           const button=document.createElement('button');button.type='button';button.className='outline';
@@ -463,6 +467,10 @@
     if(source==='kommo'&&actions.edit_text===true&&row.status==='open'&&row.source_revision){add(card.saving?f.saving:textUpdatePending(row.id)?c.check:f.save,saveKommoText,'data-task-text-save');footer.lastChild.disabled=!!card.saving||!!pendingMove('kommo',row.id);}
     if(source==='native'){
       const related=contextLabels();
+      if(card.linked){
+        const access=document.createElement('p');access.className='sub';access.textContent=related.readOnly;
+        body.prepend(access);
+      }
       body.insertAdjacentHTML('beforeend', '<div class="task-detail-fields">'+
         field(related.author,row.created_by_name)+field(related.priority,related[row.priority||'normal'])+
         (row.related_contact?field(related.contact,row.related_contact.name):'')+
