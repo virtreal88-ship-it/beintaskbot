@@ -142,12 +142,6 @@ def handler(member_from_request,origin,logger):
                     if not policy.privileged and not can_transfer_to_manager(policy) and (not scoped_access_enabled() or responsible!=int(current['responsible_id'])) and responsible!=actor:return web.json_response({'success':False,'error':'forbidden_assignment'},status=403)
                     row=await asyncio.to_thread(update_task,tenant,task_id,data.get('text',current['text']),responsible,due_at=data.get('due_at',current['due_at']),priority=data.get('priority'),actor_id=actor,**version)
                 else:return web.json_response({'success':False,'error':'invalid_action'},status=400)
-            if row:
-                row={**row}
-                for key in ('contact_id','contact_name','channel_id','conversation_id','deal_title'):
-                    row.pop(key,None)
-                if task_id:
-                    row.pop('deal_id',None)
             return web.json_response({'success':True,'task':_jsonable(row)},headers={'Cache-Control':'no-store'})
         except NativeTaskAccessError as exc:
             return web.json_response({'success':False,'error':exc.code},status=exc.status,headers={'Cache-Control':'no-store'})

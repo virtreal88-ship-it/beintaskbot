@@ -230,8 +230,8 @@ def create_task(tenant_id,deal_id,text,responsible_id,*,due_at=None,created_by=N
         _require_schema(conn)
         with conn.cursor() as cur:
             company=_tenant(cur,tenant_id,lock=True)
-            cur.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s,0))",(f'{tenant_id}:native-task:{key}',))
             deal=_deal(cur,tenant_id,deal_id)
+            cur.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s,0))",(f'{tenant_id}:native-task:{key}',))
             assignee=_admit(cur,tenant_id,company,deal,responsible_id,actor_id)
             cur.execute("SELECT * FROM saas_crm_native_tasks WHERE tenant_id=%s::uuid AND idempotency_key=%s",(tenant_id,key))
             previous=cur.fetchone()
@@ -353,11 +353,8 @@ def task_options(tenant_id,actor_id,privileged=False,*,deal_id=None,task_id=None
                 assignment_deal=_deal(cur,tenant_id,task['deal_id'],lock=False,active_only=False)
                 selected=assignment_deal
                 independent=(task.get('origin') or {}).get('kind') in {'standalone','dialog','case'}
-                if selected and (selected['archived_at'] is not None or not any(
-                        str(item['id'])==str(selected['id']) for item in deals)):
-                    from tenant_native_task_context import readable_deal
-                    if not readable_deal(cur,policy.profile,selected['id']):
-                        selected={}
+                if selected and selected['archived_at'] is not None:
+                    selected={}
                 if deal_id and _id(deal_id,'deal id')!=str(selected.get('id')):
                     raise NativeTaskAccessError('deal_unavailable',404)
             elif deal_id:
