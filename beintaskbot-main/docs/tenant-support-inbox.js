@@ -448,7 +448,7 @@
   async function showCaseDialog(state){
     const host=$('supportLinkedDialog'),message=$('supportLinkedNotice'),sidebar=$('supportLinkedSources');
     if(!activeTicket(state)||state.activeTab!=='dialog'||state.dialogVisit)return;
-    if(!canOpenCaseDialog(state.ticket)){message.textContent=tabText('noDialog');return;}
+    const routeAvailable=canOpenCaseDialog(state.ticket);
     const visit={session:null,abort:new AbortController(),sequence:0,rows:[],phone:''};
     state.dialogVisit=visit;
     const current=()=>activeTicket(state)&&state.activeTab==='dialog'&&state.dialogVisit===visit&&host.isConnected;
@@ -465,7 +465,7 @@
       button.textContent='+';button.setAttribute('aria-label',caseSourcesText('write'));
       button.setAttribute('aria-haspopup','dialog');
       button.disabled=!visit.phone||!newChatSources.length;
-      button.title=caseSourcesText(button.disabled?(!visit.phone?'noPhone':'noChannel'):'write');
+      button.title=routeAvailable?caseSourcesText(button.disabled?(!visit.phone?'noPhone':'noChannel'):'write'):tabText('noDialog');
       if(button.disabled)button.setAttribute('aria-description',button.title);
       $('supportCaseNavigationActions')?.append(button);
       if(!button.disabled){
@@ -520,6 +520,7 @@
         if(selected())message.textContent='';
       }catch{unavailable();}
     }
+    if(!routeAvailable){renderSources();message.textContent=tabText('noDialog');return;}
     message.textContent=t('loading');
     try{
       const params=scopedParams();params.set('linked_dialogues','1');
