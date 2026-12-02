@@ -74,7 +74,7 @@ def _related(cur, tenant_id, values, *, profile=None, previous=None, from_dialog
 
 def create_deal(tenant_id, title, pipeline_id, stage_id, *, contact_id=None, responsible_id=None,
                 channel_id=None, conversation_id='', description='', deal_id=None, actor_id=None,
-                dialog_phone=None, operator_company=None, operator_profile=None, source_task_id=None):
+                dialog_phone=None, operator_company=None, operator_profile=None, source_task_id=None, connection=None):
     from_dialog = dialog_phone is not None
     if from_dialog and not isinstance(dialog_phone, str):
         raise ValueError('invalid dialog phone')
@@ -99,7 +99,8 @@ def create_deal(tenant_id, title, pipeline_id, stage_id, *, contact_id=None, res
         company = prepare_create(operator_profile, operator_company)
     else:
         company = None
-    with _connect() as conn:
+    from tenant_crm_transaction import transaction_connection
+    with transaction_connection(_connect, connection) as conn:
         _ensure_schema(conn)
         with conn.cursor() as cur:
             if company:

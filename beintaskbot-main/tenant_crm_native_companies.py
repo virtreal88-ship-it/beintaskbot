@@ -21,9 +21,10 @@ def _fields(name, phone='', email='', description='', responsible_id=None):
     return name,phone,email,description,responsible
 
 
-def create_company(tenant_id,name,phone='',email='',description='',responsible_id=None,*,company_id=None,actor_id=None):
+def create_company(tenant_id,name,phone='',email='',description='',responsible_id=None,*,company_id=None,actor_id=None,connection=None):
     values=_fields(name,phone,email,description,responsible_id); ident=_id(company_id) if company_id else str(uuid.uuid4())
-    with _connect() as conn:
+    from tenant_crm_transaction import transaction_connection
+    with transaction_connection(_connect, connection) as conn:
         _ensure_schema(conn)
         with conn.cursor() as cur:
             guarded=lock_name_writes(cur,tenant_id)

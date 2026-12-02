@@ -11,6 +11,10 @@ _lock = Lock()
 # Read PostgreSQL catalogs on every call: readiness belongs to this database,
 # search_path and transaction, never to a process-local Boolean.
 _SCHEMA_COLUMNS = {
+    'saas_external_dialog_routes': 'tenant_id id provider account_id thread_id peer_id source_revision confirmed_phone'.split(),
+    'saas_external_dialog_documents': 'tenant_id route_id kind id created_by created_at'.split(),
+    'saas_external_document_edges': 'tenant_id route_id left_kind left_id right_kind right_id'.split(),
+    'saas_external_document_requests': 'tenant_id actor_id request_id route_id input_hash kind document_id'.split(),
     'saas_support_developer_chats': (
         'tenant_id ticket_id id channel_id conversation_id opened_by opened_at closed_by closed_at'
     ).split(),
@@ -214,7 +218,7 @@ _SCHEMA_COLUMNS = {
     ).split(),
     'saas_support_tickets': (
         'access_responsible_id assigned_developer_channel_id assigned_developer_conversation_id assigned_to '
-        'channel_id completion_note completion_outcome conversation_id created_at created_by deleted_at '
+        'channel_id external_route_id completion_note completion_outcome conversation_id created_at created_by deleted_at '
         'description history_scope dialog_episode_id history_started_at history_frozen_at original_description id knowledge_candidate_requested next_steps reason '
         'risk_assessment reply_draft priority priority_suggestion priority_reason response_due_at response_due_manual '
         'resolved_at source status suggestions summary summary_agent_binding '

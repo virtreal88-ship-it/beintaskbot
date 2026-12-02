@@ -26,10 +26,11 @@ def _fields(name, phone='', email=''):
     return name, phone, email
 
 
-def create_contact(tenant_id: str, name: str, phone: str = '', email: str = '', *, contact_id=None, actor_id=None):
+def create_contact(tenant_id: str, name: str, phone: str = '', email: str = '', *, contact_id=None, actor_id=None, connection=None):
     name, phone, email = _fields(name, phone, email)
     ident = _valid_id(contact_id) if contact_id is not None else str(uuid.uuid4())
-    with _connect() as conn:
+    from tenant_crm_transaction import transaction_connection
+    with transaction_connection(_connect, connection) as conn:
         _ensure_schema(conn)
         with conn.cursor() as cur:
             lock_admission(cur, tenant_id, actor_id)

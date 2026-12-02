@@ -214,7 +214,7 @@ def _note(value):
 
 
 def create_task(tenant_id,deal_id,text,responsible_id,*,due_at=None,created_by=None,idempotency_key=None,
-                actor_id=None,origin=None,creation_reason='',priority='normal',tiktok_thread=None):
+                actor_id=None,origin=None,creation_reason='',priority='normal',tiktok_thread=None,connection=None):
     deal_id=_id(deal_id,'deal id') if deal_id else None
     origin=normalize_origin(origin,deal_id)
     reason,priority=_note(creation_reason),_priority(priority)
@@ -226,7 +226,8 @@ def create_task(tenant_id,deal_id,text,responsible_id,*,due_at=None,created_by=N
     if actor_id is not None and created_by!=actor_id:raise NativeTaskAccessError('task_access_revoked')
     fingerprint=hashlib.sha256(json.dumps(
         [deal_id,origin,text,int(responsible_id),str(due),created_by,reason,priority],sort_keys=True).encode()).hexdigest()
-    with _connect() as conn:
+    from tenant_crm_transaction import transaction_connection
+    with transaction_connection(_connect, connection) as conn:
         _require_schema(conn)
         with conn.cursor() as cur:
             company=_tenant(cur,tenant_id,lock=True)
