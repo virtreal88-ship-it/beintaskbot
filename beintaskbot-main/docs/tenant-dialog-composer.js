@@ -188,7 +188,7 @@
       event.preventDefault();event.stopImmediatePropagation();close(true);
     }
   },true);
-  window.tenantDialogComposer={mountEmoji(input,actions,prefix,before){
+  window.tenantDialogComposer={setSendIcon(button){button.innerHTML=icons.send;},mountEmoji(input,actions,prefix,before){
     const picker=createEmojiPicker(input,()=>{},prefix);
     actions.insertBefore(picker.trigger,before||null);actions.append(picker.panel);
     const outside=event=>{if(!picker.panel.contains(event.target)&&!picker.trigger.contains(event.target))picker.close(false);};

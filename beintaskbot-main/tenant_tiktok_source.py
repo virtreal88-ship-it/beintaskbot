@@ -44,6 +44,29 @@ def card_source(profile):
             "employee_ids":config.get("employee_ids", []), "revision":config.get("revision", 0)}
 
 
+def transfer_targets(profile):
+    """Only current members with write access to this very TikTok source."""
+    from tenant_platform_core import _connect
+    from tenant_dialog_presence import is_transfer_online
+    from tenant_scoped_access_store import read_access_profile
+    if not source_access(profile,"update"):
+        raise TenantLinearError("unavailable",404)
+    tenant=profile["tenant_id"]
+    with _connect() as conn, conn.cursor() as cur:
+        cur.execute("""SELECT m.telegram_id,m.display_name
+                   FROM saas_tenant_members m WHERE m.tenant_id=%s::uuid AND m.active AND m.telegram_id<>%s
+                   ORDER BY m.display_name,m.telegram_id""",(tenant,profile["telegram_id"]))
+        result=[]
+        for row in cur.fetchall():
+            target=read_access_profile(cur,tenant,row["telegram_id"],lock=False)
+            if not target:continue
+            target={**target,"tenant_id":tenant}
+            if source_access(target,"update") and (profile["role"]=="owner" or
+                    is_transfer_online(cur,tenant,row["telegram_id"],source_channel=None,lock=False,online_only=True)):
+                result.append({"id":str(row["telegram_id"]),"name":row["display_name"] or str(row["telegram_id"])})
+        return result
+
+
 def contact_choices(tenant, actor, phone, name):
     """An explicit lookup in the current member's native contact scope."""
     import re

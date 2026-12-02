@@ -236,7 +236,7 @@
     if(host&&s.tabs.parentElement!==host){if(header)host.append(s.tabs);else host.prepend(s.tabs);}
   }
   function mountOperatorTabs(s){
-    const tabs=s.selectionOnly?[['main',null]]:[['main',null],['tasks','company_tasks'],['modules','company_modules'],['history','company_history'],
+    const tabs=s.selectionOnly?[['main',null],...(s.crmEnabled?[['crm',null]]:[])]:[['main',null],['tasks','company_tasks'],['modules','company_modules'],['history','company_history'],
       ...(s.crmEnabled?[['crm',null]]:[])];
     s.tabs=node('div');s.tabs.className='operator-company-tabs';s.tabs.setAttribute('role','tablist');
     s.panels=tabs.map(([id,action])=>{
@@ -257,7 +257,7 @@
       const lang=window.tenantI18n?.language||'az',names=[...(sectionNames[lang]||sectionNames.az)];
       s.tabs.setAttribute('aria-label',t('label'));
       s.panels.forEach((item,i)=>{
-        item.tab.textContent=names[i];
+        item.tab.textContent=item.id==='crm'?'CRM':names[i];
         if(s.activeTab===item.id)item.refreshLocale?.();
       });
       if(s.cases){

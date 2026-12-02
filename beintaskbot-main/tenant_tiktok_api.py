@@ -1,5 +1,6 @@
 """Owner-only pilot access to the selected company's private TikTok gateway."""
 import hmac
+from importlib.util import find_spec
 import json
 import time
 import os
@@ -13,6 +14,10 @@ from tenant_browser_calls_api import HEADERS, body
 from tenant_linear_policy import TenantLinearError
 from tenant_tiktok_source import source_access
 from worker_crm_capacity import session_io
+
+
+# The contextual document endpoint is shipped independently with CRM relationships.
+HAS_DIALOG_DOCUMENTS = find_spec("tenant_external_dialog_documents_api") is not None
 
 
 def pilot_owner(profile):
@@ -115,6 +120,7 @@ def handler(member, origin, logger):
                     fields = {"thread","message"}
                 if workspace and request.query.get("work") == "1":
                     fields = {"thread","action","revision"}
+                    if isinstance(data,dict) and data.get("action")=="transfer":fields.add("target")
                 if not isinstance(data, dict) or set(data) != fields:
                     return error("invalid_request", 400)
             if len(request.query) != len(set(request.query)):
@@ -122,6 +128,13 @@ def handler(member, origin, logger):
             params = {k: v for k, v in request.query.items() if k not in {"expected_tenant_id", "expected_user_id"}}
             if workspace:
                 params.pop("inbox")
+                if params=={"transfer_targets":"1"} and request.method=="GET":
+                    from tenant_tiktok_source import transfer_targets
+                    return web.json_response({"targets":await session_io.run(transfer_targets,profile)},headers=HEADERS)
+                if params=={"work":"1"} and data and data.get("action")=="transfer":
+                    from tenant_tiktok_source import transfer_targets
+                    if data.get("target") not in {row["id"] for row in await session_io.run(transfer_targets,profile)}:
+                        return error("unavailable",403)
                 if lookup and params=={"contacts":"1"}:
                     from tenant_tiktok_source import contact_choices
                     result = await session_io.run(contact_choices, tenant, profile["telegram_id"], data["phone"], data["search"])
@@ -135,6 +148,18 @@ def handler(member, origin, logger):
             async with ClientSession(timeout=ClientTimeout(total=85 if phone else 6)) as client:
                 async with client.request(request.method, url,
                                           params=params, json=data, headers=headers, allow_redirects=False) as result:
+                    if workspace and request.method=="GET" and set(params) in ({"thread","media"},{"avatar"}) and result.status==200:
+                        if result.content_type not in {"audio/mpeg","audio/mp4","audio/ogg","audio/webm","audio/wav","video/mp4","video/webm","image/jpeg","image/png","image/webp","image/gif"}:
+                            return error("invalid_media",502)
+                        if not result.content_length or result.content_length>12*1024*1024:
+                            return error("invalid_media",502)
+                        media=bytearray()
+                        async for part in result.content.iter_chunked(65536):
+                            media.extend(part)
+                            if len(media)>12*1024*1024:
+                                return error("invalid_media",502)
+                        return web.Response(body=media,content_type=result.content_type,
+                                            headers={"Cache-Control":"private,no-store","X-Content-Type-Options":"nosniff"})
                     if result.status not in {200, 202, 400, 403, 404, 409, 503} or result.content_type != "application/json":
                         return error("gateway_unavailable", 503)
                     payload = bytearray()
@@ -156,6 +181,8 @@ def handler(member, origin, logger):
                         from tenant_policy import TenantPolicy
                         response["can_save_contact"] = TenantPolicy(current).allows_action("customers","view") and any(
                             TenantPolicy(current).allows_action("customers", permission) for permission in ("create","update"))
+                    if workspace and "dialogs" in response:
+                        response["related_documents_available"]=HAS_DIALOG_DOCUMENTS
                     if workspace and not source_access(profile,"update"):
                         if "can_reply" in response:
                             response["can_reply"] = False

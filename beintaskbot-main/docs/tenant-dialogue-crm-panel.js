@@ -252,5 +252,69 @@
     .operator-dialog-crm-contact-choice{justify-self:start;min-height:32px}.operator-dialog-crm-company-choices{display:grid;gap:6px;padding:8px;border:1px solid var(--line);border-radius:8px}.operator-dialog-crm-company-choices button{justify-self:start}.operator-dialog-crm-company-choices button[aria-pressed=true]{border-color:var(--brand);color:var(--brand)}
     .operator-dialog-crm-errors{padding:7px 10px;border-inline-start:3px solid var(--danger,#b44)}
   `;document.head.append(style);
-  window.tenantDialogCrm={mount,clear,companyChanged};
+  function mountDocuments({host,route,member,isCurrent}){
+    const ctrl=new AbortController();
+    const active=()=>isCurrent()&&host.isConnected&&!ctrl.signal.aborted;
+    const local=(ru,az,en)=>({ru,az,en}[window.tenantI18n?.language]||ru);
+    async function request(fields){
+      const r=await fetch('/api/platform/dialog-documents',{method:'POST',credentials:'same-origin',cache:'no-store',
+        signal:ctrl.signal,headers:{'Content-Type':'application/json'},body:JSON.stringify({
+          expected_tenant_id:member.tenant_id,expected_user_id:member.telegram_id,route,...fields})});
+      if(!r.ok)throw Error(String(r.status));
+      const value=await r.json();return value.result||value;
+    }
+    const kindLabels={deals:text('deals'),tasks:text('tasks'),tickets:local('Обращения','Müraciətlər','Cases'),
+      contacts:text('contacts'),companies:local('Компании','Şirkətlər','Companies')};
+    const singular={deals:'deal',tasks:'task',tickets:'ticket',contacts:'contact',companies:'company'};
+    function caption(item){return item.title||item.text||item.display_name||item.name||item.id;}
+    const groups=new Map();
+    async function load(offset=0){
+      if(!active())return;
+      if(!offset){groups.clear();host.replaceChildren(node('p',text('loading')));}
+      else host.querySelector('[data-document-more]')?.remove();
+      try{
+        const data=await request({action:'list',offset,limit:25});
+        if(!active())return;
+        if(!data.documents)throw Error('invalid');
+        if(!offset)host.replaceChildren();
+        for(const [key,label] of Object.entries(kindLabels)){
+          let section=groups.get(key);
+          if(!section){section=node('section');section.append(node('h3',label));host.append(section);groups.set(key,section);}
+          if(data.documents[key]?.length)section.querySelector('[data-document-empty]')?.remove();
+          for(const item of data.documents[key]||[]){
+            const details=node('div');
+            const card=button(caption(item),async()=>{
+              details.replaceChildren(node('p',text('loading')));
+              try{
+                const res=await request({action:'read',kind:singular[key],id:item.id});
+                if(!active()||!details.isConnected)return;
+                const doc=res.document;
+                if(doc?.id!==item.id)throw Error('invalid');
+                details.replaceChildren(node('strong',caption(doc)));
+                for(const value of [doc.description,doc.status,doc.phone,doc.email,doc.next_steps]){
+                  if(typeof value==='string'&&value)details.append(node('p',value));
+                }
+              }catch{if(active())details.textContent=text('error');}
+            });
+            card.className='operator-dialog-crm-card operator-dialog-crm-open';section.append(card,details);
+          }
+          if(section.childElementCount===1){const empty=node('p',text('empty'));empty.dataset.documentEmpty='';section.append(empty);}
+        }
+        for(const chat of offset?[]:data.whatsapp||[]){
+          if(chat.provider==='connect'&&chat.relation==='verified_phone'){
+            const link=button('WhatsApp · '+(chat.title||chat.conversation_id),()=>window.tenantOperator?.openDialog(chat));
+            link.className='operator-dialog-crm-card operator-dialog-crm-open';host.append(link);
+          }
+        }
+        if(Number.isSafeInteger(data.next_offset)&&data.next_offset>offset){
+          const more=button(local('Загрузить ещё','Daha çox','Load more'),()=>load(data.next_offset));
+          more.dataset.documentMore='';host.append(more);
+        }
+      }catch{if(active()){const retry=button(text('retry'),()=>load(offset));retry.dataset.documentMore='';
+        if(!offset)host.replaceChildren(node('p',text('error')));host.append(retry);}}
+    }
+    void load();
+    return ctrl;
+  }
+  window.tenantDialogCrm={mount,mountDocuments,clear,companyChanged};
 })();

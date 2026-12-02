@@ -43,16 +43,24 @@ def application(journal, tenant, account, token, *, test_thread=None, transport=
                 return reply({"error":"forbidden"},403)
             if operator and request.method=="GET" and dict(request.query)=={"workspace":"1"}:
                 return reply({"state":runtime.state if runtime else "disabled"})
-            if operator and request.method=="GET" and set(request.query)=={"known"}:
+            if operator and request.method=="GET" and set(request.query) in ({"known"},{"known","proof"}):
                 thread = identifier(request.query["known"])
-                if len(request.query)!=1 or not await asyncio.to_thread(journal.knows_thread,*scope,thread):
+                if request.query.get("proof","1")!="1" or len(request.query)!=len(set(request.query)) or not await asyncio.to_thread(journal.knows_thread,*scope,thread):
                     raise LookupError("Unknown conversation")
-                return reply({"thread": thread})
+                if "proof" not in request.query:
+                    return reply({"thread":thread})
+                return reply(await asyncio.to_thread(journal.thread_proof,*scope,thread))
             if operator and request.method=="POST" and dict(request.query)=={"read":"1"}:
                 body = await request.json()
                 if not isinstance(body,dict) or set(body)!={"thread","message"}:
                     raise ValueError()
                 return reply(await asyncio.to_thread(journal.mark_read,*scope,body["thread"],operator,body["message"]))
+            if operator and request.method=="GET" and set(request.query)=={"avatar"}:
+                data=await asyncio.to_thread(journal.avatar,*scope,request.query["avatar"])
+                return web.Response(body=data,content_type="image/png",headers={"Cache-Control":"no-store","X-Content-Type-Options":"nosniff"})
+            if operator and request.method=="GET" and set(request.query)=={"thread","media"}:
+                mime, data=await asyncio.to_thread(journal.media,*scope,request.query["thread"],request.query["media"])
+                return web.Response(body=data,content_type=mime,headers={"Cache-Control":"no-store","X-Content-Type-Options":"nosniff"})
             if operator and request.method=="POST" and dict(request.query)=={"phone":"1"}:
                 body = await request.json()
                 if not isinstance(body,dict) or set(body)!={"thread"} or not runtime:
@@ -63,9 +71,12 @@ def application(journal, tenant, account, token, *, test_thread=None, transport=
                     return reply({"error":"contact_temporarily_unavailable"},503)
             if operator and request.method=="POST" and dict(request.query)=={"work":"1"}:
                 body = await request.json()
-                if not isinstance(body,dict) or set(body)!={"thread","action","revision"}:
+                fields={"thread","action","revision"}
+                if isinstance(body,dict) and body.get("action")=="transfer":
+                    fields.add("target")
+                if not isinstance(body,dict) or set(body)!=fields:
                     raise ValueError()
-                return reply(await asyncio.to_thread(journal.transition,*scope,body["thread"],operator,body["action"],body["revision"]))
+                return reply(await asyncio.to_thread(journal.transition,*scope,body["thread"],operator,body["action"],body["revision"],target=body.get("target")))
             if (request.query.getall("account", []) == ["1"] and set(request.query) <= {"account","card"}
                     and len(request.query.getall("card", [])) <= 1):
                 card = str(UUID(request.query["card"])) if "card" in request.query else None
@@ -111,13 +122,22 @@ def application(journal, tenant, account, token, *, test_thread=None, transport=
                 status = await asyncio.to_thread(journal.queue, *scope, body["request"], target, body["text"],
                                                  allow_new=ready, operator=operator)
                 if ready:
-                    scheduler.wake.set()
+                    if status=="queued":
+                        scheduler.prioritize_send(scope)
                 return reply({"status": status}, 202)
             query = request.query
             if len(query) != len(set(query)):
                 raise ValueError()
             if set(query) == {"request"}:
                 return reply(await asyncio.to_thread(journal.command, *scope, query["request"], operator=operator))
+            if operator and set(query) <= {"snapshot","after"} and query.get("snapshot")=="1":
+                rows=await asyncio.to_thread(journal.threads,*scope,query.get("after",""),500,operator=operator,snapshot=True)
+                rank=getattr(runtime,"inbox_order",{})
+                for row in rows:
+                    if row["thread"] in rank:row["inbox_rank"]=rank[row["thread"]]
+                    if not runtime or runtime.state not in ("connected","sync_error"):row["can_reply"]=False
+                return reply({"state":runtime.state if runtime else "disabled","dialogs":rows,
+                              "next":rows[-1]["thread"] if len(rows)==500 else None})
             limit = int(query.get("limit", "50"))
             if not 1 <= limit <= 100:
                 raise ValueError()
@@ -128,8 +148,10 @@ def application(journal, tenant, account, token, *, test_thread=None, transport=
                             and await asyncio.to_thread(journal.knows_thread, *scope, query["thread"])):
                         runtime.requested_history = query["thread"]
                     return reply({"error": "history_unavailable"}, 503)
-                before = int(query.get("before", 2**63 - 1)) if "after" not in query or "before" in query else None
-                after = int(query["after"]) if "after" in query else None
+                def position(value):
+                    return float(value) if "." in str(value) else int(value)
+                before = position(query.get("before", 2**63 - 1)) if "after" not in query or "before" in query else None
+                after = position(query["after"]) if "after" in query else None
                 rows = await asyncio.to_thread(journal.history, *scope, query["thread"], after, limit, before=before)
                 result = {"messages":rows}
                 if runtime and hasattr(runtime,"older_requests"):

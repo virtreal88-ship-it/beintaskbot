@@ -20,7 +20,7 @@ from owner_desktop import OWNER_LOGIN_SECONDS, owner_desktop
 from private_api import application
 from profiles import ProfileVault
 from qr_login import QRPage
-from web_history import (LIST, THREAD, handle, inbox_head, open_thread, sync_open_thread,
+from web_history import (LIST, THREAD, capture_media, handle, inbox_head, open_thread, sync_open_thread,
                          sync_thread_list)
 
 INBOX = "https://www.tiktok.com/business-suite/messages"
@@ -559,7 +559,10 @@ class RailwayBrowser:
             known=self.journal.peer(*self.scope,thread)
             if peer==self.owner or known and known!=peer:
                 raise Conflict("Conversation identity changed")
-            return await visible_phone(page,frame,thread,peer)
+            result=await visible_phone(page,frame,thread,peer)
+            if known and (result.get("available") or result.get("absent")):
+                await asyncio.to_thread(self.journal.update_verified_phone,*self.scope,thread,peer,result.get("phone"))
+            return result
 
     async def sync_thread(self, frame, thread, *, read_older=False):
         await open_thread(frame, thread)
@@ -569,6 +572,7 @@ class RailwayBrowser:
         return self.journal.peer(*self.scope, thread)
 
     async def sync_inbox(self, frame):
+        await asyncio.to_thread(self.journal.scan_phones,*self.scope)
         primed = self.journal.has_inbox_observations(*self.scope)
         head = await inbox_head(frame, self.journal, *self.scope, track_new=primed)
         self.inbox_order = {thread: rank for rank, thread in enumerate(head)}
@@ -590,6 +594,18 @@ class RailwayBrowser:
                 self.journal.resolve_activity(*self.scope,thread,False)
             else:
                 self.journal.resolve_activity(*self.scope,thread,True)
+                if frame is not None and not self.journal.has_queued_send(*self.scope):
+                    try:
+                        await capture_media(frame,self.journal,*self.scope,thread)
+                        peer=self.journal.peer(*self.scope,thread)
+                        if peer and self.journal.avatar_due(*self.scope,thread):
+                            face=frame.locator(LIST).locator(f'a[href$="/@{peer}"] [data-e2e="chat-avatar"] img, [data-e2e="chat-avatar"] a[href$="/@{peer}"] img').last
+                            image=None
+                            if await face.count() and await face.evaluate("el=>el.complete && el.naturalWidth>0 && el.offsetWidth>0 && el.offsetWidth<=128 && el.offsetHeight<=128"):
+                                image=await face.screenshot(type="png",timeout=1000)
+                            self.journal.save_avatar(*self.scope,thread,peer,image)
+                    except (LookupError,ValueError,BrowserError,TimeoutError):
+                        pass
 
         # Revisit the top even when a second identical message has the same preview.
         # Rotate one more visible chat to catch unchanged previews outside the first three.
@@ -597,8 +613,9 @@ class RailwayBrowser:
         if len(head)>3:
             rotating=[head[3+self.head_cursor%(len(head)-3)]]
             self.head_cursor+=1
-        for thread in head[:1]+self.journal.pending_threads(*self.scope,limit=6)+([requested] if requested else [])+head[1:3]+rotating:
-            if await asyncio.to_thread(self.journal.has_queued_send,*self.scope):
+        deadline = time.monotonic() + 18
+        for thread in head[:1]+([requested] if requested else [])+self.journal.pending_threads(*self.scope,limit=4)+head[1:3]+rotating:
+            if time.monotonic() >= deadline or await asyncio.to_thread(self.journal.has_queued_send,*self.scope):
                 if requested and requested not in visited and self.requested_history is None:
                     self.requested_history=requested
                 self.last_history_batch={"checked":len(visited),"unavailable":failed}
@@ -617,6 +634,8 @@ class RailwayBrowser:
                 self.older_requests.pop(older,None)
         now=time.monotonic()
         full=now>=self.next_full_list_scan
+        if not full and not older:
+            return failed == 0
         if full:
             self.next_full_list_scan=now+1800
         try:
@@ -690,14 +709,21 @@ class RailwayBrowser:
                     job["_click_attempted"] = True
                     await send.click(timeout=5000)
                     self.journal.submitted(job)
-                    for attempt in range(3):
-                        await self.sync_thread(frame, target)
-                        if not (await editor.inner_text(timeout=2500)).strip():
+                    for attempt in range(6):
+                        # Stay in the just-verified conversation. Reopening its row can
+                        # reset a virtualized echo before TikTok assigns the native ID.
+                        await sync_open_thread(frame,self.journal,*self.scope,self.owner,target,verified,latest_first=True)
+                        draft=await editor.evaluate("""el=>{
+                          const copy=el.cloneNode(true);
+                          copy.querySelectorAll('[contenteditable=false],[data-placeholder]:not([contenteditable]),[aria-hidden=true]').forEach(n=>n.remove());
+                          return copy.textContent.trim();
+                        }""")
+                        if draft!=job["body"].strip():
                             receipt = self.journal.rendered_send_echo(job, previous)
                             if receipt:
                                 return receipt
-                        if attempt < 2:
-                            await asyncio.sleep(0.75)
+                        if attempt < 5:
+                            await asyncio.sleep(0.6+attempt*0.2)
                 else:
                     self.last_history_batch = None
                     if await frame.locator(EMPTY).first.is_visible() and not await frame.locator(THREAD).first.is_visible():
@@ -780,7 +806,7 @@ def configured_application(env):
         scope = env["TIKTOK_PILOT_TENANT_ID"], env["TIKTOK_PILOT_ACCOUNT_ID"]
         path = Path(env.get("TIKTOK_GATEWAY_JOURNAL", "/data/tiktok.sqlite"))
         journal = Journal(path)
-        journal.configure(*scope, int(env.get("TIKTOK_SYNC_INTERVAL", "120")))
+        journal.configure(*scope, int(env.get("TIKTOK_SYNC_INTERVAL", "30")))
         runtime = None
         if env.get("TIKTOK_AUTOMATION_APPROVED") == "1":
             key = base64.b64decode(env["TIKTOK_PROFILE_KEY"], validate=True)
