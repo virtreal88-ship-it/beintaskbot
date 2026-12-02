@@ -26,7 +26,7 @@ from browser_slot import open_browser
 from journal import Journal
 from profiles import ProfileVault
 from private_api import application
-from railway_runtime import RailwayBrowser, configured_application
+from railway_runtime import PairingPostponed, RailwayBrowser, configured_application
 
 INBOX_HTML = """<a data-e2e="nav-profile" href="/@owner">Owner</a>
 <button data-e2e="dm-new-conversation-item" aria-selected="true" data-conv-id="peer-id"><i data-e2e="dm-new-conversation-nickname">Pilot Peer</i></button>
@@ -149,8 +149,106 @@ class TransportTests(unittest.IsolatedAsyncioTestCase):
                 await asyncio.wait_for(asyncio.gather(runtime.pairing,return_exceptions=True),2)
             self.assertIsNone(runtime.card)
             self.assertEqual(runtime.state,"disconnected")
+            self.assertEqual(runtime.status()["last_pairing"]["end"],"heartbeat_expired")
             self.assertFalse(vault.exists(*scope))
 
+    async def test_postponed_pairing_is_bounded_and_survives_restart(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp)
+            scope=str(uuid4()),str(uuid4())
+            journal=Journal(root/"db")
+            journal.configure(*scope,60)
+            vault=ProfileVault(root/"vault",root/"scratch",os.urandom(32))
+            runtime=RailwayBrowser(journal,scope,vault,"owner","peer")
+            attempts=[]
+
+            async def postpone():
+                attempts.append(time.time())
+                pause=.12 if len(attempts)==1 else 600
+                runtime.postpone_pairing("scan_try_later", time.time()+pause)
+                raise PairingPostponed()
+
+            with patch.object(runtime,"authenticate",postpone):
+                card=str(uuid4())
+                runtime.connect(card)
+                await asyncio.sleep(.2)
+                runtime.touch(str(uuid4()))
+                await asyncio.sleep(0)
+                self.assertEqual(len(attempts),1)
+                runtime.touch(card)
+                await asyncio.wait_for(runtime.pairing,3)
+            self.assertEqual(len(attempts),2)
+            self.assertGreaterEqual(attempts[1]-attempts[0],.12)
+            self.assertEqual(runtime.state,"login_required")
+            self.assertIsNone(runtime.card)
+            self.assertFalse(runtime.status()["retry_scheduled"])
+            await runtime.disconnect()
+            restored=RailwayBrowser(Journal(root/"db"),scope,vault,"owner","peer")
+            status=restored.connect(str(uuid4()))
+            self.assertEqual(status["retry_reason"],"scan_try_later")
+            self.assertGreater(status["retry_remaining_ms"],590000)
+            self.assertIsNone(restored.pairing)
+            self.assertEqual(journal.pairing_pause(str(uuid4()),scope[1]),(None,0))
+
+    async def test_close_and_hard_limits_never_retry(self):
+        for reason in ("scan_try_later","rate_limited","http_denied","issue_try_later"):
+            with self.subTest(reason=reason), tempfile.TemporaryDirectory() as tmp:
+                root=Path(tmp)
+                scope=str(uuid4()),str(uuid4())
+                journal=Journal(root/"db")
+                journal.configure(*scope,60)
+                vault=ProfileVault(root/"vault",root/"scratch",os.urandom(32))
+                runtime=RailwayBrowser(journal,scope,vault,"owner","peer")
+                attempts=[]
+
+                async def postpone():
+                    attempts.append(1)
+                    runtime.postpone_pairing(reason,time.time()+.12)
+                    raise PairingPostponed()
+
+                card=str(uuid4())
+                with patch.object(runtime,"authenticate",postpone):
+                    runtime.connect(card)
+                    await asyncio.sleep(0)
+                    if reason=="scan_try_later":
+                        self.assertTrue(runtime.status(card)["retry_scheduled"])
+                        await runtime.close_card(card)
+                    await asyncio.sleep(.2)
+                self.assertTrue(runtime.pairing.done())
+                self.assertIsNone(runtime.card)
+                self.assertEqual(len(attempts),1)
+
+    async def test_visible_native_verification_stops_login_before_profile_is_saved(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp)
+            scope=str(uuid4()),str(uuid4())
+            journal=Journal(root/"db")
+            journal.configure(*scope,60)
+            vault=ProfileVault(root/"vault",root/"scratch",os.urandom(32))
+            visits=[]
+
+            @asynccontextmanager
+            async def fixture_browser(chromium,vault,tenant,account):
+                async with open_browser(chromium,vault,tenant,account,channel="chrome") as ctx:
+                    async def verification(route):
+                        if route.request.url=="https://www.tiktok.com/login/qrcode":
+                            visits.append(route.request.url)
+                            return await route.fulfill(content_type="text/html",
+                                body='<div data-e2e="captcha" hidden></div><input autocomplete="one-time-code">')
+                        return await route.abort()
+                    await ctx.route("**/*",verification)
+                    yield ctx
+
+            runtime=RailwayBrowser(journal,scope,vault,"owner","peer",browser=fixture_browser)
+            runtime.connect(str(uuid4()))
+            await asyncio.wait_for(runtime.pairing,25)
+            self.assertEqual(len(visits),1)
+            self.assertEqual(runtime.state,"login_required")
+            self.assertEqual(runtime.status()["last_pairing"]["site_event"],"verification_required")
+            self.assertIsNone(runtime.card)
+            self.assertFalse(vault.exists(*scope))
+
+    @patch("qr_login.DEFAULT_QR_PAUSE_SECONDS", 7)
     async def test_shipped_dialogs_to_browser_and_recipient(self):
         tenant, account = str(uuid4()), str(uuid4())
         token="fixture-token-"*4
@@ -186,11 +284,13 @@ class TransportTests(unittest.IsolatedAsyncioTestCase):
                                 localStorage.ok=1;location.replace('/business-suite/messages');}},350)</script>""")
                         if path=="https://www.tiktok.com/passport/web/get_qrcode/":
                             issued.append(time.time())
-                            ttl=8 if len(issued)==1 else 90
+                            ttl=8 if len(issued)==2 else 90
                             return await route.fulfill(json={"data":{"expire_time":int(time.time())+ttl,"number":len(issued)}})
                         if path=="https://www.tiktok.com/fixture-scan":
                             return await route.fulfill(json={"confirmed":confirmed.is_set()})
                         if path=="https://www.tiktok.com/passport/web/check_qrconnect/":
+                            if len(issued)==1:
+                                return await route.fulfill(json={"message":"error","data":{"error_code":7}})
                             return await route.fulfill(json={"data":{"status":"scanned" if scan.is_set() else "new"}})
                         if path=="https://www.tiktok.com/fixture-delivery" and route.request.method=="POST":
                             received.append(route.request.post_data)
@@ -234,10 +334,18 @@ class TransportTests(unittest.IsolatedAsyncioTestCase):
                         try:
                             await open_tiktok_card(page, origin)
                             await page.get_by_role("button",name="Подключить аккаунт TikTok").click()
-                            await page.get_by_alt_text("QR-код входа в TikTok").wait_for()
+                            await page.get_by_text("TikTok выдал QR, но попросил отложить проверку сканирования.").wait_for()
+                            await page.get_by_role("timer").filter(has_text="повторит вход один раз").wait_for()
+                            owner_card=runtime.card
+                            self.assertEqual(len(issued),1)
+                            self.assertFalse(runtime.slot.locked())
+                            self.assertFalse(vault.exists(tenant,account))
+                            self.assertEqual(await page.get_by_alt_text("QR-код входа в TikTok").count(),0)
+                            self.assertEqual(runtime.connect(str(uuid4()))["state"],"pairing_elsewhere")
+                            await page.get_by_alt_text("QR-код входа в TikTok").wait_for(timeout=45000)
+                            self.assertEqual(runtime.card,owner_card)
                             await page.get_by_role("timer").wait_for()
                             first_qr=await page.get_by_alt_text("QR-код входа в TikTok").get_attribute("src")
-                            owner_card=runtime.card
                             other=str(uuid4())
                             self.assertEqual(runtime.connect(other)["state"],"pairing_elsewhere")
                             self.assertNotIn("qr",runtime.touch(other))
@@ -245,13 +353,15 @@ class TransportTests(unittest.IsolatedAsyncioTestCase):
                             self.assertEqual(runtime.card,owner_card)
                             await page.wait_for_function("""prev=>{const q=document.querySelector('[data-tiktok-connection] img');
                                 return q && q.src!==prev}""",arg=first_qr,timeout=20000)
-                            self.assertEqual(len(issued),2)
+                            self.assertEqual(len(issued),3)
                             self.assertEqual(runtime.card,owner_card)
                             await page.get_by_role("button",name="Закрыть",exact=True).click()
                             async with asyncio.timeout(8):
                                 while runtime.card is not None:
                                     await asyncio.sleep(.1)
                             self.assertEqual(runtime.state,"disconnected")
+                            self.assertEqual(runtime.status()["last_pairing"],
+                                             {"site_event":"issued","scan_reported":False,"end":"card_closed"})
                             self.assertFalse(vault.exists(tenant,account))
                             await page.locator(".chakra-card__root").filter(has_text="Переписка в разделе").get_by_role("button").click()
                             await page.get_by_role("button",name="Подключить аккаунт TikTok").click()
@@ -261,6 +371,7 @@ class TransportTests(unittest.IsolatedAsyncioTestCase):
                             self.assertEqual(await page.get_by_alt_text("QR-код входа в TikTok").count(),0)
                             confirmed.set()
                             await page.get_by_text("Аккаунт подключён.",exact=False).wait_for()
+                            self.assertTrue(runtime.status()["last_pairing"]["scan_reported"])
                             self.assertEqual(await page.get_by_alt_text("QR-код входа в TikTok").count(),0)
                             await page.goto(origin+"/app?view=dialogs")
                             for script in ("tenant-operator-i18n.js","tenant-tiktok-dialogs.js","tenant-operator-dialogs.js"):

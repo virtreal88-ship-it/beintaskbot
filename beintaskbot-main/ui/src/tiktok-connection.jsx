@@ -12,6 +12,21 @@ const labels = {
   resuming:'Восстанавливается серверная сессия.', sync_error:'Часть переписки пока недоступна.'
 };
 
+const qrReasons = {
+  scan_try_later:'TikTok выдал QR, но попросил отложить проверку сканирования.',
+  issue_try_later:'TikTok временно отложил выдачу QR.',
+  provider_busy:'Сервис входа TikTok временно недоступен.',
+  rate_limited:'TikTok временно ограничил частоту запросов на вход.',
+  http_denied:'TikTok отказал шлюзу в доступе к авторизации.',
+  declined:'TikTok сообщил, что попытка входа отклонена или отменена.',
+  verification_required:'TikTok запросил дополнительную проверку входа.',
+  provider_error:'TikTok вернул ошибку авторизации.'
+};
+
+function clockText(seconds) {
+  return Math.floor(seconds/60)+':'+String(seconds%60).padStart(2,'0');
+}
+
 export function TikTokConnection({profile}) {
   const [data,setData]=useState(null), [error,setError]=useState(''), [busy,setBusy]=useState(false);
   const [now,setNow]=useState(0);
@@ -31,8 +46,10 @@ export function TikTokConnection({profile}) {
           const state=await window.tenantTikTokDialogs.api(member,params,action?{action}:null,abort.signal);
           if(abort.signal.aborted || version!==sequence)return;
           if(!['pairing','confirming'].includes(state.state))connecting=false;
-          setNow(performance.now());
-          setData({...state,deadline:sent+(state.qr_remaining_ms||0)});
+          const received=performance.now();
+          setNow(received);
+          setData({...state,deadline:sent+(state.qr_remaining_ms||0),
+            retryDeadline:received+(state.retry_remaining_ms||0)});
           setError('');
         } catch {
           if(!abort.signal.aborted && version===sequence)setError(action?'Не удалось изменить подключение.':'Шлюз TikTok временно недоступен.');
@@ -69,22 +86,30 @@ export function TikTokConnection({profile}) {
     window.addEventListener('pageshow',restore);
     return ()=>{window.removeEventListener('pagehide',leave);window.removeEventListener('pageshow',restore);leave();};
   },[tenant_id,telegram_id]);
+  const paused=(data?.retry_remaining_ms||0)>0;
+  const ticking=Boolean(data?.qr)||paused;
   useEffect(()=>{
-    if(!data?.qr)return;
+    if(!ticking)return;
     const tick=setInterval(()=>setNow(performance.now()),250);
     return ()=>clearInterval(tick);
-  },[Boolean(data?.qr)]);
+  },[ticking]);
   const seconds=Math.max(0,Math.ceil(((data?.deadline||0)-now)/1000));
+  const retrySeconds=Math.max(0,Math.ceil(((data?.retryDeadline||0)-now)/1000));
+  const finalEvent=data?.state==='login_required' && data.last_pairing?.site_event;
+  const reason=finalEvent||data?.retry_reason;
   const act=action=>controls.current?.(action);
   return <Stack gap="3" data-tiktok-connection="">
-    <Text role="status">{labels[data?.state]||'Загрузка…'}</Text>
+    <Text role="status">{qrReasons[reason]||labels[data?.state]||'Загрузка…'}</Text>
     {error&&<Text role="alert">{error}</Text>}
     {data?.handle&&<Text>@{data.handle}</Text>}
-    {data?.state==='pairing'&&(data.qr && seconds>0 ? <>
+    {paused&&<Text role="timer">{retrySeconds>0
+      ? (data.retry_scheduled?'Оставьте карточку открытой. Шлюз повторит вход один раз через ':'Следующая попытка доступна через ')+clockText(retrySeconds)
+      : 'Проверяем доступность следующей попытки…'}</Text>}
+    {data?.state==='pairing'&&!paused&&(data.qr && seconds>0 ? <>
       <img width="220" height="220" alt="QR-код входа в TikTok" src={'data:image/png;base64,'+data.qr}/>
-      <Text role="timer">Срок действия QR-кода: {Math.floor(seconds/60)}:{String(seconds%60).padStart(2,'0')}</Text>
+      <Text role="timer">Срок действия QR-кода: {clockText(seconds)}</Text>
     </> : <Text>Получаем новый QR-код…</Text>)}
-    {['disconnected','login_required','browser_unavailable'].includes(data?.state)&&<Button disabled={busy} onClick={()=>act('connect')}>Подключить аккаунт TikTok</Button>}
+    {['disconnected','login_required','browser_unavailable'].includes(data?.state)&&<Button disabled={busy||paused} onClick={()=>act('connect')}>Подключить аккаунт TikTok</Button>}
     {data && ['connected','sync_error','resuming','login_required'].includes(data.state)&&<Button variant="outline" disabled={busy} onClick={()=>act('disconnect')}>Отключить</Button>}
   </Stack>;
 }
