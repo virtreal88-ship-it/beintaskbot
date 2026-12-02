@@ -201,8 +201,8 @@
       .support-linked-layout:has(.support-linked-sources[hidden]){grid-template-columns:minmax(0,1fr)}
       .support-linked-sources[hidden]{display:none}
       .support-linked-sources{display:flex;flex-direction:column;align-items:stretch;overflow:auto;background:var(--card);border-inline-end:1px solid var(--line)}
-      .support-linked-sources-title{flex:none;margin:0;padding:10px 12px 7px;border-bottom:1px solid var(--line);font-size:14px;font-weight:650}
-      .support-linked-create-case{flex:none;margin:8px 8px 2px;min-height:38px;text-align:start}
+      .support-linked-sources-header{display:flex;flex:none;align-items:center;justify-content:space-between;gap:6px;min-height:44px;padding-inline:12px 4px;border-bottom:1px solid var(--line)}
+      .support-linked-sources-title{margin:0;font-size:14px;font-weight:650}
       .support-linked-source{position:relative;display:grid;grid-template-columns:34px minmax(0,1fr);align-items:center;gap:9px;width:calc(100% - 16px);padding:9px 10px;margin:6px 8px;border:1px solid transparent;border-radius:11px;background:transparent;color:var(--ink);text-align:start;cursor:pointer}
       .support-linked-source:hover{background:var(--paper)}
       .support-linked-source[aria-pressed=true]{background:color-mix(in srgb,var(--brand) 24%,var(--card));border-color:color-mix(in srgb,var(--brand) 70%,var(--line));box-shadow:none}
@@ -211,8 +211,10 @@
       .support-linked-source-title,.support-linked-source-sub,.support-linked-source-preview{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
       .support-linked-source-title{font-size:13px;font-weight:650}
       .support-linked-source-sub,.support-linked-source-preview{font-size:11px;color:var(--muted)}
-      .support-linked-new{margin:8px 10px;text-align:start}
-      @media(max-width:900px){.support-linked-layout{display:flex;flex-direction:column}.support-linked-sources{flex:none;flex-direction:row;align-items:center;border-inline-end:0;border-bottom:1px solid var(--line)}.support-linked-sources button{flex:none;width:auto;max-width:180px}}
+      #supportDetail #supportCaseNewMessage{display:grid;place-items:center;flex:none;box-sizing:border-box;width:44px;min-width:44px;height:44px;min-height:44px;margin:0;padding:0;border:0;border-radius:8px;background:transparent;color:var(--brand);font-size:25px;font-weight:400;line-height:1}
+      #supportDetail #supportCaseNewMessage:is(:hover,:focus-visible){background:var(--paper)}
+      #supportDetail #supportCaseNewMessage:focus-visible{outline:2px solid var(--brand);outline-offset:-3px}
+      @media(max-width:900px){.support-linked-layout{display:flex;flex-direction:column}.support-linked-sources{flex:none;flex-direction:row;align-items:center;border-inline-end:0;border-bottom:1px solid var(--line)}.support-linked-sources-header{border-bottom:0}.support-linked-source{flex:none;width:auto;max-width:180px}}
       #supportDetail #supportLinkedDialog .operator-composer #chatText{background:transparent!important}
       #supportLinkedDialog #operatorCompanyPanelOpen{display:grid;place-items:center;flex:none;width:44px;min-width:44px;height:44px;min-height:44px;padding:0}
       #supportLinkedDialog #operatorCompanyPanelOpen[hidden]{display:none}
@@ -430,9 +432,9 @@
     };
   }
   const caseSourcesText=key=>({
-    ru:{sources:'Диалоги',original:'Из обращения',write:'Начать новый чат',createCase:'+ Новое обращение',noSource:'Источник пока недоступен.'},
-    az:{sources:'Dialoqlar',original:'Müraciətdən',write:'Yeni çata başla',createCase:'+ Yeni müraciət',noSource:'Mənbə hələ əlçatan deyil.'},
-    en:{sources:'Dialogues',original:'From the case',write:'Start a new chat',createCase:'+ New case',noSource:'The source is not available yet.'}
+    ru:{sources:'Диалоги',original:'Из обращения',write:'Новое сообщение',noSource:'Источник пока недоступен.'},
+    az:{sources:'Dialoqlar',original:'Müraciətdən',write:'Yeni mesaj',noSource:'Mənbə hələ əlçatan deyil.'},
+    en:{sources:'Dialogues',original:'From the case',write:'New message',noSource:'The source is not available yet.'}
   }[i18n.language]||{})[key]||'';
   const linkedRouteKey=route=>JSON.stringify([route.provider,String(route.channel_id),String(route.lead_id),route.conversation_id]);
   function releaseCaseDialog(state=detailData){
@@ -440,7 +442,7 @@
     if(!visit)return;
     state.dialogVisit=null;
     visit.abort.abort();visit.session?.release();
-    $('supportLinkedSources')?.replaceChildren();
+    $('supportLinkedSources')?.replaceChildren();$('supportCaseNewMessage')?.remove();
   }
   async function showCaseDialog(state){
     const host=$('supportLinkedDialog'),message=$('supportLinkedNotice'),sidebar=$('supportLinkedSources');
@@ -454,19 +456,15 @@
     let operator;
     function renderSources(){
       if(!sidebar||!current())return;
-      sidebar.replaceChildren();tabs.clear();sidebar.hidden=!visit.hasSourceList;
+      sidebar.replaceChildren();$('supportCaseNewMessage')?.remove();tabs.clear();sidebar.hidden=!visit.hasSourceList;
       if(!visit.hasSourceList)return;
-      const label=document.createElement('h3');label.className='support-linked-sources-title';label.textContent=caseSourcesText('sources');sidebar.append(label);
-      const selectedRoute=visit.rows.find(route=>linkedRouteKey(route)===visit.selected)||visit.rows.find(route=>route.original)||visit.rows[0];
-      if(operator?.hasRight?.('support')&&operator?.hasRight?.('dialogs')&&typeof operator.openManualCaseCreate==='function'&&selectedRoute){
-        const create=document.createElement('button');create.type='button';create.className='outline support-linked-create-case';
-        create.textContent=caseSourcesText('createCase');create.onclick=()=>void operator.openManualCaseCreate(selectedRoute,create,()=>current()&&visit.selected===linkedRouteKey(selectedRoute));
-        sidebar.append(create);
-      }
+      const header=document.createElement('div');header.className='support-linked-sources-header';sidebar.append(header);
+      const label=document.createElement('h3');label.className='support-linked-sources-title';label.textContent=caseSourcesText('sources');header.append(label);
       const newChatSources=(visit.ownSources||[]).filter(source=>!visit.rows.some(route=>route.case_linked===true&&String(route.channel_id)===String(source.channel_id)));
       if(visit.phone&&newChatSources.length){
-        const button=document.createElement('button');button.type='button';button.className='outline support-linked-new';
-        button.textContent=caseSourcesText('write');
+        const button=document.createElement('button');button.type='button';button.id='supportCaseNewMessage';
+        button.textContent='+';button.title=caseSourcesText('write');
+        button.setAttribute('aria-label',button.title);button.setAttribute('aria-haspopup','dialog');
         button.onclick=()=>void window.tenantDialogNewChat.openForCase({
           ticketId:String(state.ticket.id),phone:visit.phone,
           ...(newChatSources.length===1?{channelId:newChatSources[0].channel_id}:{channelIds:newChatSources.map(source=>source.channel_id)}),
@@ -482,7 +480,7 @@
             field.value=draft;field.dispatchEvent(new Event('input',{bubbles:true}));return true;
           }
         });
-        sidebar.append(button);
+        $('supportCaseNavigationActions')?.append(button);
       }
       for(const route of visit.rows){
         const row=document.createElement('button');row.type='button';row.className='support-linked-source';
@@ -623,7 +621,7 @@
     columns.append(panels.details,main,divider,panels.company);host.append(columns);installCompanyDivider(columns,divider);
     const navigation=document.createElement('div'),actions=document.createElement('div');
     navigation.className='support-case-navigation';
-    actions.className='support-case-navigation-actions';
+    actions.id='supportCaseNavigationActions';actions.className='support-case-navigation-actions';
     if(format)actions.append(format);
     navigation.append(tabs,actions);
     main.append(navigation,panels.overview,panels.dialog);
