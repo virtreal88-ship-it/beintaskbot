@@ -5464,10 +5464,15 @@
   function followOpeningMedia(chat){
     if(!window.ResizeObserver||!chat.querySelector('[data-chat-attachment]'))return;
     const listeners=new AbortController();
+    let followedTop=chat.scrollTop;
     const stop=()=>{observer.disconnect();listeners.abort();};
     const observer=new ResizeObserver(()=>{
       if(!chat.isConnected){stop();return;}
+      // A scrollbar drag, keyboard navigation or restored reading position can
+      // move the reader without a pointer event on the timeline itself.
+      if(chat.scrollTop+2<Math.min(followedTop,chat.scrollHeight-chat.clientHeight)){stop();return;}
       chat.scrollTop=chat.scrollHeight;
+      followedTop=chat.scrollTop;
     });
     observer.observe(chat);
     for(const row of chat.querySelectorAll('.operator-message:has([data-chat-attachment])'))observer.observe(row);
