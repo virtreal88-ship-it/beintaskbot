@@ -1064,7 +1064,7 @@ body[data-app-ui=kwid] .app-avatar-button{position:relative;border-radius:50%}
       return accounts.map(({account})=>({account,search:term,label:account.startsWith('@')?account:'@'+account}));
     },item=>draft.operatorCompany=item?{account:item.account,search:item.search}:null,canReadOperator);
   }
-  async function openNativeDealCreate({title='',dialogPhone,sourceTaskId=null,onSaved=null,onClose=null}={}){
+  async function openNativeDealCreate({title='',dialogPhone,sourceTaskId=null,onSaved=null,onClose=null,createRelated=null}={}){
     if(!nativeAction('deals','create')||$('nativeDealModal').classList.contains('show'))return;
     resetNativeDealForm();
     $('nativeDealTitle').value=title.trim().slice(0,240);
@@ -1072,8 +1072,8 @@ body[data-app-ui=kwid] .app-avatar-button{position:relative;border-radius:50%}
     $('nativeDealDescriptionLabel').textContent=dealFormLabels().description;
     const fromDialog=dialogPhone!==undefined;
     if(fromDialog||sourceTaskId)setupDialogDealDraft(dialogPhone||'');
-    if(sourceTaskId){
-      Object.assign(dialogDealDraft,{sourceTaskId,onSaved,onClose});
+    if(sourceTaskId||createRelated){
+      Object.assign(dialogDealDraft,{sourceTaskId,onSaved,onClose,createRelated});
       $('nativeDealContactLookup').hidden=$('nativeDealOperatorLookup').hidden=$('nativeDealPhoneField').hidden=true;
     }
     notice('nativeDealModalError','');
@@ -1106,7 +1106,9 @@ body[data-app-ui=kwid] .app-avatar-button{position:relative;border-radius:50%}
       }
     }
     const path='/api/platform/crm/native/deals'+(id?'/'+id:'')+(draft?'?'+new URLSearchParams(draft.context):'');
-    try{const previous=draft?'':$('nativeDealCompany').dataset.current||'',selected=draft?'':$('nativeDealCompany').value;if(selected!==previous&&!nativeDealCompanyRelationAllowed(!selected,nativeDealRelationContext||nativeDealOptions))throw new Error('Şirkət əlaqəsini dəyişmək üçün icazə yoxdur.');const saved=await api(path,{method:'POST',body:JSON.stringify(body)});if(draft&&draft!==dialogDealDraft)return;window.tenantCrmSaveReceipt?.show(['nativeDealsSyncReceipt','nativeDealSyncReceipt'],saved.deal?.sync);const savedId=id||saved.deal?.id;const previousCompany=draft?'':$('nativeDealCompany').dataset.current||'',selectedCompany=draft?'':$('nativeDealCompany').value;if(!id&&savedId)$('nativeDealId').value=savedId;if(selectedCompany!==previousCompany)await changeNativeDealCompany({...nativeDealOptions,...nativeDealRelationContext,id:savedId},selectedCompany||previousCompany,!selectedCompany);$('nativeDealCompany').dataset.current=selectedCompany;$('nativeDealForm').dataset.dirty='false';if(draft)draft.onClose=null;closeCrmModal('nativeDealModal');resetNativeDealForm();if(savedId)draft?.onSaved?.(savedId);if(nativeAction('deals','view'))await loadNativeDeals()}catch(e){notice('nativeDealsNotice',nativeRelationError(e));showCrmModalError('nativeDealModalError',{message:nativeRelationError(e)})}finally{button.disabled=false}};
+    try{const previous=draft?'':$('nativeDealCompany').dataset.current||'',selected=draft?'':$('nativeDealCompany').value;if(selected!==previous&&!nativeDealCompanyRelationAllowed(!selected,nativeDealRelationContext||nativeDealOptions))throw new Error('Şirkət əlaqəsini dəyişmək üçün icazə yoxdur.');const saved=draft?.createRelated?{deal:await draft.createRelated('deal',draft.id,{
+      title:body.title,pipeline_id:body.pipeline_id,stage_id:body.stage_id,description:body.description,
+      responsible_id:body.responsible_id?Number(body.responsible_id):null})}:await api(path,{method:'POST',body:JSON.stringify(body)});if(draft&&draft!==dialogDealDraft)return;window.tenantCrmSaveReceipt?.show(['nativeDealsSyncReceipt','nativeDealSyncReceipt'],saved.deal?.sync);const savedId=id||saved.deal?.id;const previousCompany=draft?'':$('nativeDealCompany').dataset.current||'',selectedCompany=draft?'':$('nativeDealCompany').value;if(!id&&savedId)$('nativeDealId').value=savedId;if(selectedCompany!==previousCompany)await changeNativeDealCompany({...nativeDealOptions,...nativeDealRelationContext,id:savedId},selectedCompany||previousCompany,!selectedCompany);$('nativeDealCompany').dataset.current=selectedCompany;$('nativeDealForm').dataset.dirty='false';if(draft)draft.onClose=null;closeCrmModal('nativeDealModal');resetNativeDealForm();if(savedId)draft?.onSaved?.(savedId);if(nativeAction('deals','view'))await loadNativeDeals()}catch(e){notice('nativeDealsNotice',nativeRelationError(e));showCrmModalError('nativeDealModalError',{message:nativeRelationError(e)})}finally{button.disabled=false}};
   function discardDialogDealDraft(){
     if(!dialogDealDraft)return;
     $('nativeDealModal').classList.remove('show');

@@ -189,6 +189,7 @@ class Journal:
                 db.execute("UPDATE outbox SET status='unknown',receipt=NULL WHERE status='accepted'")
             if "operator" not in {r["name"] for r in db.execute("PRAGMA table_info(outbox)")}:
                 db.execute("ALTER TABLE outbox ADD COLUMN operator TEXT")
+            db.execute("CREATE INDEX IF NOT EXISTS outbox_confirmed_receipt ON outbox(tenant,account,thread,receipt) WHERE status='accepted'")
             if "submitted_at" not in {r["name"] for r in db.execute("PRAGMA table_info(outbox)")}:
                 db.execute("ALTER TABLE outbox ADD COLUMN submitted_at REAL")
                 db.execute("ALTER TABLE outbox ADD COLUMN claimed_at REAL")
@@ -241,7 +242,7 @@ class Journal:
         with closing(self.connection()) as db:
             return [row["thread"] for row in db.execute("""SELECT thread FROM inbox_activity
                     WHERE tenant=? AND account=? AND pending_since IS NOT NULL AND retry_at<=?
-                    ORDER BY head_rank IS NULL,changed DESC,head_rank,pending_since,rowid LIMIT ?""",(tenant,account,time.time(),limit))]
+                    ORDER BY changed DESC,head_rank IS NULL,pending_since,head_rank,rowid LIMIT ?""",(tenant,account,time.time(),limit))]
 
     def update_verified_phone(self, tenant, account, thread, peer, phone):
         if phone is not None and not re.fullmatch(r"\+[1-9]\d{6,14}",phone,re.ASCII):
@@ -351,6 +352,13 @@ class Journal:
         with closing(self.connection()) as db:
             return bool(db.execute("SELECT 1 FROM inbox_activity WHERE tenant=? AND account=? LIMIT 1",
                                    (tenant,account)).fetchone())
+
+    def deferred_threads(self, tenant, account):
+        """An unchanged failed preview must not monopolize the next foreground scan."""
+        with closing(self.connection()) as db:
+            return {row["thread"] for row in db.execute("""
+                SELECT thread FROM inbox_activity WHERE tenant=? AND account=? AND retry_at>?
+            """,(tenant,account,time.time()))}
 
     def resolve_activity(self, tenant, account, thread, success):
         with self.transaction() as db:
@@ -602,6 +610,8 @@ class Journal:
         with closing(self.connection()) as db:
             self.active(db, tenant, account)
             rows = [dict(r) for r in db.execute("""SELECT position AS sequence,message,sender,outgoing,m.body,sent_at,
+                    (SELECT o.operator FROM outbox o WHERE (o.tenant,o.account,o.thread,o.receipt)=
+                      (m.tenant,m.account,m.thread,m.message) AND o.status='accepted') AS crm_operator,
                     q.body AS quote,q.quoted_id,a.kind AS media_kind,a.share_url,a.content IS NOT NULL AS media_ready,
                     EXISTS (SELECT 1 FROM dialog_incoming i WHERE (i.tenant,i.account,i.thread,i.position)=
                       (m.tenant,m.account,m.thread,m.position)) AS new_incoming

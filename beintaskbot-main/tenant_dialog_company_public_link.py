@@ -139,7 +139,7 @@ def _snapshot(profile, route, expected_company, **read_mode):
             return _locked_snapshot(cur,profile,route,expected_company,**read_mode)
 
 
-def _locked_snapshot(cur,profile,route,expected_company,*,owner_read=False,company_set=False,for_write=False,case_id=None):
+def _locked_snapshot(cur,profile,route,expected_company,*,owner_read=False,company_set=False,for_write=False,case_id=None,tiktok_verified=False):
     if company_set:
         from tenant_dialog_company_set import active_operator_scope, budget
         budget(cur)
@@ -168,7 +168,12 @@ def _locked_snapshot(cur,profile,route,expected_company,*,owner_read=False,compa
             or not policy.allows_action('operator_data', 'view')):
         raise operator.OperatorError('Публичная ссылка недоступна.', 403)
     overview = owner_read and policy.profile.get('role')=='owner'
-    if overview:
+    if route[0]=='tiktok':
+        from tenant_dialog_company_set import _access
+        if not company_set:
+            raise operator.OperatorError('Диалог TikTok недоступен.',404)
+        _access(cur,profile,route,write=for_write or not overview,tiktok_verified=tiktok_verified)
+    elif overview:
         dialogue._prove(cur,tenant,policy,route,owner_overview=True)
     else:
         access(cur, profile, 'dialogs', 'update')
@@ -223,7 +228,7 @@ def _action_binding_token(actor, route, company, scope):
 
 
 def _read_bound_route(profile, *, provider, lead_id, channel_id, conversation_id,
-                      expected_company_id, endpoint, lookup, finish=None, company_set=False, case_id=None):
+                      expected_company_id, endpoint, lookup, finish=None, company_set=False, case_id=None,tiktok_verified=False):
     operator._tenant(profile)
     route = dialogue._key(provider, lead_id, channel_id, conversation_id)
     company = dialogue.normalize_company_id(expected_company_id)
@@ -232,6 +237,8 @@ def _read_bound_route(profile, *, provider, lead_id, channel_id, conversation_id
     read_mode = {'owner_read':True} if profile.get('role')=='owner' else {}
     if company_set:
         read_mode['company_set'] = True
+    if tiktok_verified:
+        read_mode['tiktok_verified']=True
     if case_id is not None:
         read_mode['case_id'] = case_id
     try:
@@ -296,12 +303,14 @@ def _issue(account,credentials):
 _KEY = 'tenant_id=%s::uuid AND instance_id=%s::uuid AND generation=%s AND account=%s'
 
 
-def copy_link(profile, *, provider, lead_id, channel_id, conversation_id, expected_company_id, company_set=False):
+def copy_link(profile, *, provider, lead_id, channel_id, conversation_id, expected_company_id, company_set=False,tiktok_verified=False):
     route=dialogue._key(provider,lead_id,channel_id,conversation_id)
     company=dialogue.normalize_company_id(expected_company_id)
     if not company:
         raise operator.OperatorError('Missing company.')
     mode = {'company_set': True, 'for_write': True} if company_set else {}
+    if tiktok_verified:
+        mode['tiktok_verified']=True
     try:
         scope=_snapshot(profile,route,company,**mode)
         if isinstance(scope,str):
@@ -443,7 +452,7 @@ def lookup_profile(profile, **query):
         tenant, account, _, _ = scope[:4]
         actor = int(profile['telegram_id'])
         actions = capabilities(operator._current_profile(cur,tenant,actor))
-        if query.get('company_set') and not scope[-1]:
+        if route[0]=='tiktok' or query.get('company_set') and not scope[-1]:
             actions = {name: False for name in actions}
         result = {**fields,'actions':actions}
         if any(actions.values()):

@@ -10,6 +10,7 @@ from tenant_platform import _connect
 from tenant_linear_policy import TenantLinearError
 from tenant_crm_native_access import CRMAccessError, current_access, scoped_sql,require_local_relation
 from tenant_policy import TenantPolicy
+from tenant_crm_native_tasks import NativeTaskAccessError
 
 KINDS={
  'deal':('saas_crm_native_deals','deals','archived_at',('id','title','pipeline_id','stage_id','contact_id','company_id','responsible_id','description')),
@@ -137,6 +138,32 @@ def _neighbors(cur,tenant,route_id,root):
     return refs
 
 
+def _confirmed_contact(cur, tenant, actor, phone, route_id):
+    if not phone:
+        return None
+    # Detect ambiguity before filtering by employee scope.
+    cur.execute("""SELECT id::text AS id FROM saas_crm_native_contacts
+        WHERE tenant_id=%s::uuid AND archived_at IS NULL AND phone IS NOT NULL
+          AND regexp_replace(phone,'[^0-9]','','g')=%s
+        ORDER BY id LIMIT 2""", (tenant, phone[1:]))
+    rows = cur.fetchall()
+    if len(rows) == 1:
+        ref = ('contact', rows[0]['id'])
+        cur.execute("""SELECT 1 FROM saas_external_dialog_documents
+            WHERE tenant_id=%s::uuid AND kind='contact' AND id=%s::uuid
+              AND route_id<>%s::uuid LIMIT 1""", (tenant, ref[1], route_id))
+        if cur.fetchone():
+            return None
+        try:
+            _independent(cur, tenant, actor, *ref)
+        except (CRMAccessError, TenantLinearError) as exc:
+            if exc.status not in (403, 404):
+                raise
+        else:
+            return ref
+    return None
+
+
 def _whatsapp(cur,tenant,profile,phone):
     if not phone:return []
     from tenant_operator_access import access,assert_route
@@ -172,12 +199,35 @@ def operate(profile,proof,data):
             tenant,actor,current=_principal(cur,profile,proof)
             action=data.get('action','list')
             route_id=_route(cur,tenant,proof,data.get('expected_route_revision'))
-            refs=_references(cur,tenant,route_id)
+            if action in {'notes','comment'}:
+                from tenant_dialog_internal_comments import MAX_LENGTH, PAGE_LIMIT, _event, save_authorized
+                from tenant_tiktok_source import source_access
+                keys=(tenant,proof['provider'],route_id,proof['conversation_id'],0)
+                if action=='comment':
+                    if not source_access(current,'update'):
+                        raise TenantLinearError('comment_forbidden',403)
+                    if data.get('expected_route_revision')!=proof['source_revision']:
+                        raise TenantLinearError('external_route_changed',409)
+                    note=(data.get('fields') or {}).get('note')
+                    if not isinstance(note,str) or not 0<len(note.strip())<=MAX_LENGTH or chr(0) in note or any(0xD800<=ord(c)<=0xDFFF for c in note):
+                        raise TenantLinearError('invalid_comment',400)
+                    save_authorized(cur,keys,ident(data.get('request_id')),actor,current.get('display_name') or '',note.strip())
+                cur.execute("""SELECT id,author_name,note,created_at FROM saas_dialog_internal_comments
+                    WHERE tenant_id=%s::uuid AND provider=%s AND channel_id=%s AND conversation_id=%s AND lead_id=%s
+                    ORDER BY created_at DESC,id DESC LIMIT %s""", (*keys,PAGE_LIMIT))
+                notes=[_event(row) for row in reversed(cur.fetchall())]
+                conn.commit()
+                return {'notes':notes,'route_revision':proof['source_revision'],'can_comment':source_access(current,'update')}
+            explicit_refs=_references(cur,tenant,route_id)
+            refs=list(explicit_refs)
+            match=_confirmed_contact(cur,tenant,actor,proof['confirmed_phone'],route_id)
+            if match and match not in refs and not any(kind=='contact' for kind,_ in refs):
+                refs.append(match)
             root=data.get('parent_document')
             if root:
                 if not isinstance(root,dict) or set(root)!={'kind','id'}:raise TenantLinearError('invalid_parent_document',400)
                 root=(root['kind'],ident(root['id']))
-                if root not in refs:raise TenantLinearError('document_not_linked_to_route',404)
+                if root not in explicit_refs:raise TenantLinearError('document_not_linked_to_route',404)
                 _independent(cur,tenant,actor,*root) # Contextual children never authorize another hop.
             if action=='list':
                 available=_neighbors(cur,tenant,route_id,root)|{root} if root else set(refs)
@@ -196,7 +246,15 @@ def operate(profile,proof,data):
                 ref=(data.get('kind'),ident(data.get('id')))
                 allowed=_neighbors(cur,tenant,route_id,root)|{root} if root else set(refs)
                 if ref not in allowed:raise TenantLinearError('document_not_directly_related',404)
-                result={'document':project_document(ref[0],fetch_document(cur,tenant,*ref))}
+                document=project_document(ref[0],fetch_document(cur,tenant,*ref))
+                try:
+                    _independent(cur,tenant,actor,*ref)
+                except (TenantLinearError,CRMAccessError,NativeTaskAccessError) as exc:
+                    if exc.status not in (403,404):
+                        raise
+                else:
+                    document['native_card_available']=True
+                result={'document':document}
             elif action=='link':
                 ref=(data.get('kind'),ident(data.get('id')))
                 # Explicit linking changes only a local relation; require target U.
@@ -236,9 +294,9 @@ def operate(profile,proof,data):
                     if str(replay['route_id'])!=route_id or replay['input_hash']!=digest:raise TenantLinearError('request_id_conflict',409)
                     result={'id':str(replay['document_id']),'kind':replay['kind'],'created':False}
                 else:
-                    row=_create(conn,cur,tenant,actor,current,kind,fields,request_id,route_id,proof['confirmed_phone'])
+                    row=_create(conn,cur,tenant,actor,current,kind,fields,request_id,route_id,proof)
                     document_id=str(row['id'])
-                    _link(cur,tenant,actor,route_id,(kind,document_id),refs)
+                    _link(cur,tenant,actor,route_id,(kind,document_id),explicit_refs)
                     _inherit(cur,tenant,kind,document_id,refs)
                     cur.execute('INSERT INTO saas_external_document_requests(tenant_id,actor_id,request_id,route_id,input_hash,kind,document_id) VALUES(%s::uuid,%s,%s::uuid,%s::uuid,%s,%s,%s::uuid)',(tenant,actor,request_id,route_id,digest,kind,document_id))
                     result={'id':document_id,'kind':kind,'created':True,'route_revision':proof['source_revision']}
@@ -250,7 +308,8 @@ def operate(profile,proof,data):
         return result
 
 
-def _create(conn,cur,tenant,actor,profile,kind,fields,request_id,route_id,phone):
+def _create(conn,cur,tenant,actor,profile,kind,fields,request_id,route_id,proof):
+    phone=proof['confirmed_phone']
     allowed={
       'contact':{'name','email'},'company':{'name','email','description','responsible_id'},
       'deal':{'title','pipeline_id','stage_id','description','responsible_id'},
@@ -269,8 +328,11 @@ def _create(conn,cur,tenant,actor,profile,kind,fields,request_id,route_id,phone)
     if kind=='task':
         from tenant_crm_native_tasks import create_task
         # A forged foreign or unrelated deal id must not expand this route.
-        if ('deal',str(fields.get('deal_id'))) not in _references(cur,tenant,route_id):raise TenantLinearError('task_deal_not_in_route',404)
-        return create_task(tenant,created_by=actor,idempotency_key=request_id,**fields,**common)
+        if fields.get('deal_id') and ('deal',str(fields['deal_id'])) not in _references(cur,tenant,route_id):raise TenantLinearError('task_deal_not_in_route',404)
+        if not fields.get('deal_id'):
+            common.update(origin={'kind':'dialog','provider':'tiktok','channel_id':proof['channel_id'],
+                                  'conversation_id':proof['conversation_id']},route_proof=proof)
+        return create_task(tenant,created_by=actor,idempotency_key=request_id,**{'deal_id':None,**fields},**common)
     from tenant_support_inbox_store import create_external_in_transaction
     return create_external_in_transaction(cur,{'tenant_id':tenant,'telegram_id':actor},route_id,fields,request_id)
 

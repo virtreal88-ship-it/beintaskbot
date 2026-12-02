@@ -1,6 +1,7 @@
 """Same external-route contracts against disposable native localhost PostgreSQL."""
 from test_connect_channel_multiprocess import database
 from test_external_dialog_documents import (
+    test_notes_and_standalone_task_keep_exact_origin,test_confirmed_contact_requires_unique_full_phone,
     db,external,test_all_document_types_inherit_exact_route_without_connect_or_ai,
     test_create_retry_and_request_conflict,
     test_relation_failure_rolls_back_native_create_and_request,

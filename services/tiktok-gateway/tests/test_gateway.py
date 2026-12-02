@@ -388,6 +388,8 @@ class MarkupTests(Store, unittest.IsolatedAsyncioTestCase):
         vault = ProfileVault(self.root/"vault", self.root/"scratch", os.urandom(32))
         runtime = RailwayBrowser(self.journal, self.scope, vault, "owner", "peer")
         runtime.requested_history = "z-open"
+        head=["z-open","z-second","z-latest"]
+        self.journal.observe_threads(*self.scope,[(key,key,"preview") for key in head],enqueue_new=False)
         observed = []
         async def read(frame, thread, **options):
             observed.append(thread)
@@ -402,7 +404,7 @@ class MarkupTests(Store, unittest.IsolatedAsyncioTestCase):
             self.assertIsNone(runtime.requested_history)
             observed.clear()
             await runtime.sync_inbox(None)
-            self.assertEqual(observed, ["z-open", "z-second", "z-latest"])
+            self.assertEqual(observed, ["z-open", "z-latest"])
 
     async def test_native_audio_and_unsupported_attachment_are_distinct_messages(self):
         from playwright.async_api import async_playwright
