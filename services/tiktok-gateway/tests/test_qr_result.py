@@ -8,6 +8,35 @@ from qr_login import QRPage, retry_deadline
 
 
 class QRResultTests(unittest.IsolatedAsyncioTestCase):
+    async def test_post_scan_error_only_observes_original_native_handoff(self):
+        path = "/passport/web/check_qrconnect"
+        err = {"message":"error", "data":{"error_code":4242}}
+        async def deliver(qr, payload, *, headers=None, endpoint=path):
+            await qr.read(Mock(ok=True, headers=headers or {}, json=AsyncMock(return_value=payload)),
+                          endpoint, qr.request)
+        for native, scanned, endpoint in ((False,True,path),(True,False,path),
+                                         (True,True,"/passport/web/get_qrcode")):
+            qr = QRPage(Mock(), Mock(), native_window=native)
+            qr.request = object()
+            qr.scanned = scanned
+            await deliver(qr, err, endpoint=endpoint)
+            self.assertTrue(qr.failed)
+            self.assertIsNone(qr.post_scan_error_at)
+        for final, headers, reason in (({"data":{"status":"denied"}},{},None),(err,{"retry-after":"120"},"provider_busy")):
+            qr = QRPage(Mock(), Mock(), native_window=True)
+            qr.request = object()
+            await deliver(qr, {"data":{"status":"scanned"}})
+            await deliver(qr, err)
+            first = qr.post_scan_error_at
+            self.assertIsNotNone(first)
+            self.assertFalse(qr.failed)
+            self.assertEqual((qr.provider_phase, qr.provider_code), ("check",4242))
+            await deliver(qr, err)
+            self.assertEqual(qr.post_scan_error_at,first)
+            await deliver(qr, final, headers=headers)
+            self.assertTrue(qr.failed)
+            self.assertEqual(qr.pause_reason, reason)
+
     async def test_native_window_keeps_same_qr_until_explicit_wait_or_refusal(self):
         for status, expected in ((403, 'http_denied'), (429, 'rate_limited')):
             events = []
