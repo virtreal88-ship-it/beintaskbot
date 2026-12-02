@@ -145,6 +145,8 @@ def sources(profile,payload=None):
             current=read_access_profile(cur,tenant,actor,lock=True)
             if not current or current.get('active') is not True or current.get('role')!='owner':
                 raise TenantLinearError('Источники распределяет владелец компании.',403)
+            from tenant_tiktok_source import card_source, set_members
+            tiktok = card_source(current)
             if payload is not None:
                 from tenant_scoped_access import scoped_access_enabled
                 if not scoped_access_enabled():
@@ -157,22 +159,26 @@ def sources(profile,payload=None):
                 if not isinstance(ids,list) or len(ids)>200 or any(type(x) is not int or x<=0 for x in ids):
                     raise TenantLinearError('Выберите сотрудников компании.')
                 ids=sorted(set(ids))
-                cur.execute('''SELECT connect_channel_id FROM saas_connect_channels WHERE tenant_id=%s::uuid
-                  AND connect_channel_id=%s::uuid FOR UPDATE''',(tenant,source))
-                if not cur.fetchone():raise TenantLinearError('Источник не найден.',404)
-                cur.execute('SELECT revision FROM saas_dialog_source_settings WHERE tenant_id=%s::uuid AND source_id=%s::uuid FOR UPDATE',(tenant,source))
-                revision=int((cur.fetchone() or {}).get('revision',0))
-                if revision!=expected:raise TenantLinearError('Привязки источника уже изменились. Обновите список.',409)
-                cur.execute('''SELECT telegram_id FROM saas_tenant_members WHERE tenant_id=%s::uuid
-                  AND telegram_id=ANY(%s::bigint[]) AND active=TRUE ORDER BY telegram_id FOR SHARE''',(tenant,ids))
-                if {int(row['telegram_id']) for row in cur.fetchall()}!=set(ids):
-                    raise TenantLinearError('Сотрудник недоступен в этой компании.',403)
-                cur.execute("DELETE FROM saas_dialog_source_members WHERE tenant_id=%s::uuid AND provider='connect' AND source_id=%s::uuid",(tenant,source))
-                for employee in ids:
-                    cur.execute('''INSERT INTO saas_dialog_source_members(tenant_id,provider,source_id,employee_id,updated_by)
-                      VALUES(%s::uuid,'connect',%s::uuid,%s,%s)''',(tenant,source,employee,actor))
-                cur.execute('''INSERT INTO saas_dialog_source_settings(tenant_id,source_id,revision) VALUES(%s::uuid,%s::uuid,1)
-                  ON CONFLICT(tenant_id,source_id) DO UPDATE SET revision=saas_dialog_source_settings.revision+1''',(tenant,source))
+                if payload.get('provider') == 'tiktok':
+                    value = set_members(cur, tenant, actor, source, ids, expected)
+                    tiktok.update(value)
+                else:
+                    cur.execute('''SELECT connect_channel_id FROM saas_connect_channels WHERE tenant_id=%s::uuid
+                      AND connect_channel_id=%s::uuid FOR UPDATE''',(tenant,source))
+                    if not cur.fetchone():raise TenantLinearError('Источник не найден.',404)
+                    cur.execute('SELECT revision FROM saas_dialog_source_settings WHERE tenant_id=%s::uuid AND source_id=%s::uuid FOR UPDATE',(tenant,source))
+                    revision=int((cur.fetchone() or {}).get('revision',0))
+                    if revision!=expected:raise TenantLinearError('Привязки источника уже изменились. Обновите список.',409)
+                    cur.execute('''SELECT telegram_id FROM saas_tenant_members WHERE tenant_id=%s::uuid
+                      AND telegram_id=ANY(%s::bigint[]) AND active=TRUE ORDER BY telegram_id FOR SHARE''',(tenant,ids))
+                    if {int(row['telegram_id']) for row in cur.fetchall()}!=set(ids):
+                        raise TenantLinearError('Сотрудник недоступен в этой компании.',403)
+                    cur.execute("DELETE FROM saas_dialog_source_members WHERE tenant_id=%s::uuid AND provider='connect' AND source_id=%s::uuid",(tenant,source))
+                    for employee in ids:
+                        cur.execute('''INSERT INTO saas_dialog_source_members(tenant_id,provider,source_id,employee_id,updated_by)
+                          VALUES(%s::uuid,'connect',%s::uuid,%s,%s)''',(tenant,source,employee,actor))
+                    cur.execute('''INSERT INTO saas_dialog_source_settings(tenant_id,source_id,revision) VALUES(%s::uuid,%s::uuid,1)
+                      ON CONFLICT(tenant_id,source_id) DO UPDATE SET revision=saas_dialog_source_settings.revision+1''',(tenant,source))
                 cur.execute('''INSERT INTO saas_tenant_audit_events(id,tenant_id,actor_telegram_id,action,entity_type,entity_id,payload)
                   VALUES(%s::uuid,%s::uuid,%s,'dialog_source_members_updated','dialog_source',%s,%s::jsonb)''',
                   (str(uuid.uuid4()),tenant,actor,source,json.dumps({'employee_ids':ids})))
@@ -181,6 +187,8 @@ def sources(profile,payload=None):
                 WHERE ds.tenant_id=ch.tenant_id AND ds.provider='connect' AND ds.source_id=ch.connect_channel_id),'[]'::jsonb) AS employee_ids,COALESCE((SELECT revision FROM saas_dialog_source_settings st WHERE st.tenant_id=ch.tenant_id AND st.source_id=ch.connect_channel_id),0) AS revision
               FROM saas_connect_channels ch WHERE ch.tenant_id=%s::uuid ORDER BY ch.name,ch.connect_channel_id''',(tenant,))
             rows=cur.fetchall()
+            if tiktok:
+                rows.append(tiktok)
             return {'sources':rows,'preflight':activation_preflight(cur,tenant)}
 
 

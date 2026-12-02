@@ -75,3 +75,23 @@ class MediaService(unittest.IsolatedAsyncioTestCase):
   with patch('tenant_customer_media_service.own_receipt',return_value=item) as own,patch('tenant_customer_media_service._connect_receipt',return_value={'provider_accepted':False,'state':'unknown'}):
    await check(SESSION,7,REQUEST);self.assertEqual(own.call_count,2)
   self.submit.assert_not_called()
+
+
+def test_file_limit_requires_matching_gateway_capability(monkeypatch):
+    import tenant_customer_media_service as media
+    import tenant_call_sources
+    binding={'gateway_id':'source','scope':{'account':'15551234567@s.whatsapp.net','generation':'gen'}}
+    route={'native':binding}
+    expected={'connected':True,'account_jid':binding['scope']['account'],'messaging_generation':'gen','file_max_bytes':50*1024*1024}
+    monkeypatch.setattr(tenant_call_sources,'remote',lambda path:expected)
+    assert media._file_limit(route)==50*1024*1024
+    expected['messaging_generation']='other'
+    assert media._file_limit(route)==5*1024*1024
+    monkeypatch.setattr(media,'_request',lambda *args, **kwargs:{'enabled':True,'maxBytes':50*1024*1024})
+    assert media._file_limit({'api_key':'key','channel_id':'channel'})==50*1024*1024
+    assert media._native_video_limit({'api_key':'key','channel_id':'channel'})==50*1024*1024
+    assert media._file_limit({'api_key':'key','channel_id':'channel'},executable=True)==0
+    monkeypatch.setattr(media,'_request',lambda *args, **kwargs:{'enabled':True,'maxBytes':50*1024*1024,'executableMaxBytes':100*1024*1024})
+    assert media._file_limit({'api_key':'key','channel_id':'channel'},executable=True)==100*1024*1024
+    monkeypatch.setattr(media,'_request',lambda *args, **kwargs:{'enabled':True,'maxBytes':5*1024*1024})
+    assert media._file_limit({'api_key':'key','channel_id':'channel'})==5*1024*1024

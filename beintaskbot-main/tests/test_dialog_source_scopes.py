@@ -511,3 +511,28 @@ def test_offline_dismiss_projection_preserves_independent_source_scope(scoped,up
     assert denied.value.status==403
     assert not db.execute('SELECT 1 FROM saas_dialog_lifecycle_receipts WHERE request_id=%s::uuid',(request['request_id'],))
     db.commit()
+
+
+def test_native_tiktok_source_is_independent_and_revisioned(scoped,monkeypatch):
+    import tenant_dialog_access as access
+    from test_tenant_support_inbox import PROFILE
+    from tenant_tiktok_source import source_access
+    from tenant_scoped_access_store import read_access_profile
+    db,person=scoped
+    source="00000000-0000-0000-0000-000000004299"
+    monkeypatch.setenv("TIKTOK_PILOT_TENANT_ID",A)
+    monkeypatch.setenv("TIKTOK_PILOT_ENABLED","1")
+    monkeypatch.setenv("TIKTOK_PILOT_ACCOUNT_ID",source)
+    initial=next(r for r in access.sources(PROFILE)["sources"] if r["provider"]=="tiktok")
+    assert initial["employee_ids"]==[]
+    payload={"provider":"tiktok","source_id":source,"employee_ids":[33],"expected_revision":0}
+    new=next(r for r in access.sources(PROFILE,payload)["sources"] if r["provider"]=="tiktok")
+    assert new["employee_ids"]==[33] and new["revision"]==1
+    with pytest.raises(TenantLinearError):access.sources(PROFILE,payload)
+    with pytest.raises(TenantLinearError):access.sources(person,{**payload,"expected_revision":1})
+    with db.cursor() as cur:
+        assert source_access(read_access_profile(cur,A,33))
+        assert not source_access(read_access_profile(cur,A,34))
+    access.sources(PROFILE,{**payload,"employee_ids":[],"expected_revision":1})
+    with db.cursor() as cur:
+        assert not source_access(read_access_profile(cur,A,33))

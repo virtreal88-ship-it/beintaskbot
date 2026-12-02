@@ -10,7 +10,7 @@ assert.equal(noticeContext.notice({state:'accepted',deliveryState:'failed'}),'er
 assert.equal(noticeContext.notice({state:'unknown'}),'unknown');
 const scripts=['tenant-customer-voice-store.js','tenant-dialog-composer.js','tenant-customer-media-ui.js'];
 const shell=`<!doctype html><meta charset="utf-8"><style>.operator-composer{margin-top:200px}</style><div id="view-dialogs"><textarea id="internalNote"></textarea><div class="operator-composer"><textarea id="chatText"></textarea><div class="operator-composer-actions"><button id="operatorAIReply">Reply</button><button id="operatorCopilotToggle">Helper</button><button id="operatorCopilotVoiceToggle">Assistant</button><button id="sendChat">send</button></div></div></div><script>window.tenantI18n={language:'ru',t:key=>key==='checkSend'?'Проверить отправку':key};window.tenantOperator={member:{tenant_id:'tenant',telegram_id:20,permissions:['dialogs']},currentDialog:{provider:'connect',lead_id:7,channel_id:'channel',conversation_id:'chat',can_send:true}};</script>${scripts.map(x=>`<script src="/assets/${x}"></script>`).join('')}`;
-(async()=>{const browser=await chromium.launch({executablePath:process.env.CHROMIUM_EXECUTABLE_PATH,args:['--no-sandbox']});try{const context=await browser.newContext(),page=await context.newPage();let posts=0,checks=0,enabled=true,accept=false;const errors=[];page.on('pageerror',e=>errors.push(e.message));await context.route('**/*',async route=>{const p=new URL(route.request().url()).pathname;if(p==='/app')return route.fulfill({contentType:'text/html',body:shell});if(p.startsWith('/assets/'))return route.fulfill({contentType:'text/javascript',body:fs.readFileSync(path.join(__dirname,'../docs',path.basename(p)),'utf8')});if(p.endsWith('media-capability'))return route.fulfill({json:{success:true,enabled,video_max_bytes:100*1024*1024}});if(p.endsWith('send-media')){posts++;assert(route.request().postDataBuffer().includes(Buffer.from('Test caption')));return route.abort();}if(p.endsWith('media-receipt')){checks++;return route.fulfill({json:{success:true,provider_accepted:accept,delivery_state:'sent'}});}throw Error('Unexpected '+p);});
+(async()=>{const browser=await chromium.launch({executablePath:process.env.CHROMIUM_EXECUTABLE_PATH,args:['--no-sandbox']});try{const context=await browser.newContext(),page=await context.newPage();let posts=0,checks=0,enabled=true,accept=false;const errors=[];page.on('pageerror',e=>errors.push(e.message));await context.route('**/*',async route=>{const p=new URL(route.request().url()).pathname;if(p==='/app')return route.fulfill({contentType:'text/html',body:shell});if(p.startsWith('/assets/'))return route.fulfill({contentType:'text/javascript',body:fs.readFileSync(path.join(__dirname,'../docs',path.basename(p)),'utf8')});if(p.endsWith('media-capability'))return route.fulfill({json:{success:true,enabled,video_max_bytes:100*1024*1024,executable_max_bytes:100*1024*1024}});if(p.endsWith('send-media')){posts++;assert(route.request().postDataBuffer().includes(Buffer.from('Test caption')));return route.abort();}if(p.endsWith('media-receipt')){checks++;return route.fulfill({json:{success:true,provider_accepted:accept,delivery_state:'sent'}});}throw Error('Unexpected '+p);});
  await page.goto('https://fixture.test/app');const add=page.locator('#operatorMediaAdd');await add.waitFor();await page.waitForFunction(()=>!document.getElementById('operatorMediaAdd').disabled);
  assert.equal(await page.locator('.operator-composer-actions button').first().getAttribute('id'),'operatorMediaAdd');
  const paste=(selector,options={})=>page.locator(selector).evaluate((target,options)=>{
@@ -56,12 +56,20 @@ const shell=`<!doctype html><meta charset="utf-8"><style>.operator-composer{marg
  await remove.click();
  await page.waitForFunction(()=>document.querySelector('.operator-customer-media').hidden);
  assert.equal(posts,0,'pasting, switching, and removing never send');
+ const exeChooser=page.waitForEvent('filechooser');await add.click();
+ await page.locator('.operator-media-menu button').nth(2).click();
+ await (await exeChooser).element().evaluate(el=>{const dt=new DataTransfer();dt.items.add(new File([new Uint8Array(62*1024*1024)],'setup.exe',{type:'application/octet-stream'}));el.files=dt.files;el.dispatchEvent(new Event('change',{bubbles:true}));});
+ await preview.waitFor();assert.equal(await preview.getByRole('heading').innerText(),'setup.exe');
+ assert.match(await preview.locator('.operator-media-preview__document small').innerText(),/62\.0/);
+ assert.equal(await previewSend.isVisible(),true);assert.equal(posts,0,'selection never sends');
+ await preview.getByRole('button',{name:'Закрыть предпросмотр'}).click();await remove.click();
+ await page.waitForFunction(()=>document.querySelector('.operator-customer-media').hidden);
  const videoChooser=page.waitForEvent('filechooser');await add.click();
  await page.locator('.operator-media-menu button').nth(1).click();
  await(await videoChooser).setFiles({name:'clip.mp4',mimeType:'video/mp4',buffer:Buffer.alloc(6*1024*1024)});
  await page.waitForFunction(()=>document.querySelector('.operator-customer-media strong')?.textContent==='clip.mp4');
  await preview.waitFor();
- assert.equal(await preview.getByRole('heading').innerText(),'Видео');
+ assert.equal(await preview.getByRole('heading').innerText(),'clip.mp4');
  const video=preview.locator('video');
  assert.equal(await video.evaluate(node=>node.controls&&node.playsInline&&node.src.startsWith('blob:')),true);
  assert.equal(posts,0,'larger video opens for inspection without sending');
@@ -77,7 +85,7 @@ const shell=`<!doctype html><meta charset="utf-8"><style>.operator-composer{marg
  await(await chooser).setFiles({name:'image.png',mimeType:'image/png',buffer:png});
  await preview.waitFor();
  await page.waitForFunction(()=>document.querySelector('.operator-media-preview img')?.naturalWidth>0);
- assert.equal(await preview.getByRole('heading').innerText(),'Фото');
+ assert.equal(await preview.getByRole('heading').innerText(),'image.png');
  const modalBounds=await preview.boundingBox();
  assert(modalBounds.x>=0&&modalBounds.x+modalBounds.width<=360);
  assert(modalBounds.y>=0&&modalBounds.y+modalBounds.height<=640);

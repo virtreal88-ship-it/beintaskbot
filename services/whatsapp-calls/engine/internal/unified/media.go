@@ -14,6 +14,8 @@ import (
 
 const MaxMediaBytes = 10 << 20
 const MaxVideoBytes = 100 << 20
+const MaxOutgoingFileBytes = 50 << 20
+const MaxExecutableBytes = 100 << 20
 
 type videoTransferKey struct{}
 

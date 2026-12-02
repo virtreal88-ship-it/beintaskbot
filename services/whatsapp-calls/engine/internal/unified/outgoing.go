@@ -124,11 +124,20 @@ func (r Outgoing) Validate(scope Scope) error {
 		return nil
 	}
 	limit := MaxMediaBytes
+	if r.Kind == "image" || r.Kind == "document" {
+		limit = MaxOutgoingFileBytes
+	}
+	if r.Kind == "document" && r.MIME == "application/x-msdownload" {
+		limit = MaxExecutableBytes
+	}
 	if r.Kind == "video" && r.MIME == "video/mp4" {
 		limit = MaxVideoBytes
 	}
 	if len(r.Data) == 0 || len(r.Data) > limit {
 		return ErrMediaSize
+	}
+	if r.MIME == "application/x-msdownload" && (r.Kind != "document" || !strings.HasSuffix(strings.ToLower(r.Name), ".exe") || len(r.Data) < 2 || string(r.Data[:2]) != "MZ") {
+		return ErrMediaRestricted
 	}
 	if (r.Kind == "voice" || r.Kind == "audio") && r.Text != "" {
 		return ErrConfiguration
@@ -137,7 +146,7 @@ func (r Outgoing) Validate(scope Scope) error {
 		"image": {"image/jpeg": true, "image/png": true, "image/webp": true},
 		"audio": {"audio/ogg": true, "audio/mpeg": true, "audio/mp4": true},
 		"voice": {"audio/ogg": true}, "video": {"video/mp4": true},
-		"document": {"application/pdf": true, "text/plain": true, "application/vnd.openxmlformats-officedocument.wordprocessingml.document": true},
+		"document": {"application/x-msdownload": true, "application/pdf": true, "text/plain": true, "application/vnd.openxmlformats-officedocument.wordprocessingml.document": true},
 	}
 	if !allowed[r.Kind][r.MIME] {
 		return ErrMediaRestricted
@@ -245,7 +254,7 @@ func (j *Journal) Deliver(ctx context.Context, client MessageClient, request Out
 				mediaType = whatsmeow.MediaVideo
 			}
 			uploadCtx := ctx
-			if request.Kind == "video" && len(request.Data) > MaxMediaBytes {
+			if len(request.Data) > MaxMediaBytes {
 				uploadCtx = WithVideoTransfer(ctx)
 			}
 			upload, err := client.Upload(uploadCtx, request.Data, mediaType)

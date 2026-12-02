@@ -1,14 +1,17 @@
 """Single Railway browser slot. Only the owner's admitted account can use the pilot."""
 import asyncio
 import base64
+import hmac
+import json
 import logging
 import os
+import re
 import time
 from contextlib import AsyncExitStack, asynccontextmanager
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from aiohttp import web
+from aiohttp import ClientSession, ClientTimeout, web
 from playwright.async_api import Error as BrowserError, TimeoutError as BrowserTimeout
 
 from browser_slot import open_browser
@@ -17,7 +20,7 @@ from owner_desktop import OWNER_LOGIN_SECONDS, owner_desktop
 from private_api import application
 from profiles import ProfileVault
 from qr_login import QRPage
-from web_history import (LIST, THREAD, handle, open_thread, sync_open_thread,
+from web_history import (LIST, THREAD, handle, inbox_head, open_thread, sync_open_thread,
                          sync_thread_list)
 
 INBOX = "https://www.tiktok.com/business-suite/messages"
@@ -169,11 +172,12 @@ async def inbox_frame(page, *, allow_business_shell=False):
 
 
 class RailwayBrowser:
-    def __init__(self, journal, scope, vault, owner, peer, *, browser=open_browser, desktop=None):
+    def __init__(self, journal, scope, vault, owner, peer, *, browser=open_browser, desktop=None, dispatch_access=None):
         self.journal, self.scope, self.vault = journal, scope, vault
         self.owner, self.peer = handle("/@" + owner), handle("/@" + peer)
         if self.owner == self.peer:
             raise ValueError("Use separate pilot accounts")
+        self.dispatch_access = dispatch_access
         self.browser = browser
         self.desktop = desktop
         self.window_key = None
@@ -194,6 +198,8 @@ class RailwayBrowser:
         if self.retry_at > time.time():
             self.state = "login_required"
         self.after = ""
+        self.inbox_order = {}
+        self.requested_history = None
 
     def status(self, card=None):
         if self.card is not None and self.card != card:
@@ -519,11 +525,61 @@ class RailwayBrowser:
             await asyncio.to_thread(self.vault.forget, *self.scope)
         return self.status()
 
+    async def phone(self, thread):
+        if (self.state not in ("connected","sync_error") or self.slot.locked()
+                or not self.journal.knows_thread(*self.scope,thread)):
+            raise Conflict("Browser is busy or conversation unavailable")
+        async with asyncio.timeout(35), self.page() as page:
+            await page.goto(INBOX,wait_until="domcontentloaded",timeout=12000)
+            if await inbox_identity(page,self.owner)!=self.owner:
+                raise Conflict("Account changed")
+            frame=await inbox_frame(page)
+            await open_thread(frame,thread)
+            header=frame.locator('[data-e2e="chat-uniqueid"]')
+            await header.wait_for(state="visible",timeout=5000)
+            peer=handle("/@"+(await header.inner_text()).strip().lstrip("@"))
+            known=self.journal.peer(*self.scope,thread)
+            if peer==self.owner or known and known!=peer:
+                raise Conflict("Conversation identity changed")
+            return await visible_phone(page,frame,thread,peer)
+
     async def sync_thread(self, frame, thread):
         await open_thread(frame, thread)
         known = self.journal.peer(*self.scope, thread)
         await sync_open_thread(frame, self.journal, *self.scope, self.owner, thread, known, remember_peer=True)
         return self.journal.peer(*self.scope, thread)
+
+    async def sync_inbox(self, frame):
+        head = await inbox_head(frame, self.journal, *self.scope)
+        self.inbox_order = {thread: rank for rank, thread in enumerate(head)}
+        requested = self.requested_history
+        self.requested_history = None
+        visited = set()
+        partial = False
+
+        async def sync_once(thread):
+            nonlocal partial
+            if thread in visited:
+                return
+            visited.add(thread)
+            try:
+                await self.sync_thread(frame, thread)
+            except (LookupError, ValueError, TimeoutError, BrowserTimeout):
+                partial = True
+
+        # Read current conversations before walking a potentially very large inbox.
+        for thread in dict.fromkeys(([requested] if requested else []) + head[:3]):
+            await sync_once(thread)
+
+        batch = self.journal.threads(*self.scope, self.after, 3)
+        if not batch:
+            batch = self.journal.threads(*self.scope, "", 3)
+        for item in batch:
+            self.after = item["thread"]
+            await sync_once(self.after)
+
+        await sync_thread_list(frame, self.journal, *self.scope)
+        return not partial
 
     async def run(self, job):
         if self.state not in ("resuming","connected","sync_error"):
@@ -545,17 +601,29 @@ class RailwayBrowser:
                 frame = await inbox_frame(page)
                 if job["kind"] == "send":
                     target = job["thread"]
-                    if await self.sync_thread(frame,target) != self.peer:
+                    verified = await self.sync_thread(frame,target)
+                    operator = job.get("operator")
+                    if operator:
+                        work = self.journal.work_state(*self.scope,target)
+                        if work["state"] != "accepted" or work["operator"] != operator:
+                            raise Conflict("Conversation assignment changed")
+                    if not verified or (not operator and verified != self.peer):
                         raise Conflict("Unapproved recipient")
                     editor, send = frame.locator(EDITOR), frame.locator(SEND)
-                    if await editor.count() != 1 or await send.count() != 1:
+                    if await editor.count() != 1:
                         raise Conflict("Unrecognised composer")
                     await editor.fill(job["body"])
+                    await send.first.wait_for(state="visible", timeout=5000)
+                    if await send.count() != 1 or (await editor.inner_text()).strip() != job["body"].strip():
+                        raise Conflict("Unrecognised composer or changed draft")
                     selected = frame.locator(THREAD+'[aria-selected="true"]')
                     if (await inbox_identity(page, self.owner) != self.owner or await selected.count() != 1
                             or await selected.get_attribute("data-conv-id") != target):
                         raise Conflict("Target changed")
                     # Single visible UI submission. A click is not a delivery receipt.
+                    if operator and (not self.dispatch_access or not await self.dispatch_access(job)):
+                        self.journal.cancel_before_dispatch(job)
+                        raise PermissionError("Operator no longer has source access")
                     await send.click(timeout=5000)
                     self.journal.submitted(job)
                     await self.sync_thread(frame, target)
@@ -563,19 +631,7 @@ class RailwayBrowser:
                     if await frame.locator(EMPTY).first.is_visible() and not await frame.locator(THREAD).first.is_visible():
                         self.state = "connected"
                         return
-                    await sync_thread_list(frame, self.journal, *self.scope)
-                    batch = self.journal.threads(*self.scope, self.after, 5)
-                    if not batch:
-                        self.after = ""
-                        batch = self.journal.threads(*self.scope, "", 5)
-                    partial = False
-                    for item in batch:
-                        self.after = item["thread"]
-                        try:
-                            await self.sync_thread(frame, self.after)
-                        except (Conflict, LookupError, ValueError, TimeoutError):
-                            partial = True
-                    if partial:
+                    if not await self.sync_inbox(frame):
                         self.state = "sync_error"
                         return
                 self.state = "connected"
@@ -586,6 +642,61 @@ class RailwayBrowser:
 
 async def health(request):
     return web.json_response({"status":"ok"})
+
+
+async def visible_phone(page,frame,thread,peer):
+    panel=page.locator('.contact-card-container')
+    link=panel.locator('a[href*="/@"]:visible')
+    selected=frame.locator(THREAD+'[aria-selected="true"]')
+    async def matches():
+        return (await selected.count()==1 and await selected.get_attribute("data-conv-id")==thread and
+                await link.count()==1 and handle(await link.get_attribute("href") or "")==peer)
+    await link.first.wait_for(state="visible",timeout=5000)
+    if not await matches():
+        raise Conflict("Contact card changed")
+    field=panel.locator('[data-testid^="basic-info-index-"][data-testid$="-phone"]')
+    if await field.count()!=1 or not await field.is_visible():
+        return {"available":False}
+    eye=field.locator('[data-testid^="phone-index-"]')
+    if await eye.count()!=1:
+        return {"available":False}
+    value=eye.locator("..")
+    opened=False
+    try:
+        if "*" in await value.inner_text():
+            await eye.click(timeout=3000)
+            opened=True
+        for _ in range(12):
+            text=(await value.inner_text()).strip()
+            normalized=re.sub(r"[\s().-]","",text)
+            if re.fullmatch(r"\+[1-9][0-9]{6,14}",normalized):
+                if not await matches():
+                    raise Conflict("Contact card changed")
+                return {"available":True,"phone":normalized}
+            await asyncio.sleep(.15)
+        return {"available":False}
+    finally:
+        if opened and await matches() and "*" not in await value.inner_text():
+            await eye.click(timeout=3000)
+
+
+def worker_authorization(env):
+    url=env.get("TIKTOK_CRM_PRIVATE_URL","http://worker.railway.internal:8080")
+    parts=urlsplit(url)
+    if not (parts.scheme=="http" and (parts.hostname or "").endswith(".railway.internal")
+            and not parts.username and not parts.password and parts.path in ("","/")
+            and not parts.query and not parts.fragment):
+        raise ValueError("A private CRM origin is required")
+    target=url.rstrip("/")+"/api/platform/integrations/tiktok/dialogs?dispatch_access=1"
+    async def verify(job):
+        data=json.dumps({"tenant":job["tenant"],"account":job["account"],"actor":job["operator"],
+                         "request":job["request"],"time":int(time.time())}).encode()
+        proof=hmac.digest(env["TIKTOK_GATEWAY_TOKEN"].encode(),b"tiktok-dispatch-v1:"+data,"sha256").hex()
+        async with ClientSession(timeout=ClientTimeout(total=4)) as client:
+            async with client.post(target,data=data,allow_redirects=False,
+                                   headers={"Content-Type":"application/json","X-TikTok-Proof":proof}) as response:
+                return response.status==204
+    return verify
 
 
 def configured_application(env):

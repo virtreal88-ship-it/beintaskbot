@@ -1951,6 +1951,7 @@
     const entries=[['',t(placeholder)]];
     if(id==='operatorAgent')entries.push(['unassigned',t('noAgent')]);
     for(const item of items)entries.push([String(item.id),String(item.name||item.id)]);
+    if(id==='operatorChannel'&&capabilities.tiktok_inbox)entries.push(['tiktok:'+capabilities.tiktok_inbox,'TikTok']);
     if(value&&!entries.some(([id])=>id===value))entries.push([value,selected||value]);
     if(select.options.length===entries.length&&entries.every(([id,text],i)=>select.options[i].value===id&&select.options[i].textContent===text))return;
     select.replaceChildren(...entries.map(([id,text])=>new Option(text,id)));
@@ -2609,10 +2610,14 @@
       if(!rowPaints.has(node))rowPaints.set(node,{key:dialogListKey(rows[i]),html:markup[i]});
     }
     rowPaintObserver?.observe(host,{subtree:true,childList:true,attributes:true,characterData:true});
-    window.tenantTikTokDialogs?.mount(member, capabilities.tiktok_gateway === true && member?.role === 'owner'
-      && !embeddedConversation && !colleagueId() && !ownerWorkFilter() && !$('operatorChannel')?.value
-      && !$('operatorAgent')?.value && !$('operatorState')?.value && queueMode()==='all',
-      searchValue($('operatorSearch')).trim());
+    const nativeTikTok=capabilities.tiktok_inbox;
+    const tikTokChannel=$('operatorChannel')?.value;
+    const workScope=ownerWorkFilter();
+    window.tenantTikTokDialogs?.mount(member, (nativeTikTok || capabilities.tiktok_gateway === true && member?.role === 'owner')
+      && !embeddedConversation && !colleagueId() && (!workScope || nativeTikTok && workScope==='own-work')
+      && (!tikTokChannel || nativeTikTok && tikTokChannel==='tiktok:'+nativeTikTok)
+      && !$('operatorAgent')?.value && !$('operatorState')?.value && (nativeTikTok||queueMode()==='all'),
+      searchValue($('operatorSearch')).trim(),nativeTikTok,queueMode(),workScope==='own-work');
     if(!colleagueId()){
       hydrateAvatars();
       hydrateRowContacts();

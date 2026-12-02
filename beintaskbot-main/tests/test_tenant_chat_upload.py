@@ -4,7 +4,7 @@ import uuid
 from types import SimpleNamespace
 from unittest.mock import Mock, AsyncMock, patch
 from test_tenant_hot_orders import load
-from tenant_chat_upload_policy import prepare, MAX_BYTES
+from tenant_chat_upload_policy import prepare, MAX_BYTES, EXE_MAX_BYTES
 from tenant_chat_upload_provider import upload, upload_path
 from tenant_linear_policy import TenantLinearError
 
@@ -19,6 +19,14 @@ class PolicyTests(unittest.TestCase):
         second=prepare(DATA,'a.png','image/png',BODY+b'changed')
         self.assertEqual(first['text'],'');self.assertNotEqual(first['file']['sha256'],second['file']['sha256'])
         self.assertNotIn('content',first)
+
+    def test_executable_at_limit_and_invalid_signature(self):
+        body=b'MZ'+b'\0'*(EXE_MAX_BYTES-2)
+        result=prepare(DATA,'setup.exe','application/octet-stream',body,file_limit=EXE_MAX_BYTES)
+        self.assertEqual(result['file']['mime'],'application/x-msdownload')
+        with self.assertRaises(TenantLinearError):prepare(DATA,'setup.exe','application/octet-stream',body+b'x',file_limit=EXE_MAX_BYTES)
+        with self.assertRaises(TenantLinearError):prepare(DATA,'setup.exe','application/octet-stream',b'not an executable',file_limit=EXE_MAX_BYTES)
+        with self.assertRaises(TenantLinearError):prepare(DATA,'setup.pdf','application/x-msdownload',b'MZ',file_limit=EXE_MAX_BYTES)
 
     def test_unsafe_names_types_content_and_size_rejected(self):
         for name,mime,body in (('../a.png','image/png',BODY),('a\n.png','image/png',BODY),
