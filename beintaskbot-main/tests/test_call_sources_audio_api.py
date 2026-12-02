@@ -23,6 +23,7 @@ def test_relay_identity_origin_pcm_and_live_permission_revocation(monkeypatch, d
         tenant='00000000-0000-0000-0000-000000000001';call='00000000-0000-0000-0000-000000000002'
         gateway='00000000-0000-0000-0000-000000000003';nonce='00000000-0000-0000-0000-000000000004'
         profile={'tenant_id':tenant,'telegram_id':11};revoked=False;connections=[]
+        arrivals=[]
         checking=threading.Event();finish_check=threading.Event()
         loop_thread=threading.get_ident()
         block_recheck=False
@@ -39,6 +40,7 @@ def test_relay_identity_origin_pcm_and_live_permission_revocation(monkeypatch, d
             socket=web.WebSocketResponse(max_msg_size=6400);await socket.prepare(request)
             async for message in socket:
                 if message.type!=WSMsgType.BINARY:break
+                arrivals.append((asyncio.get_running_loop().time(),len(message.data)))
                 await socket.send_bytes(message.data)
             return socket
         private=web.Application();private.router.add_get('/v1/sources/{source}/audio/{provider}/{call}',engine)
@@ -58,6 +60,15 @@ def test_relay_identity_origin_pcm_and_live_permission_revocation(monkeypatch, d
                     await socket.send_bytes(raw)
                     message=await asyncio.wait_for(socket.receive(),2)
                     assert message.type==WSMsgType.BINARY and message.data==raw
+                    # Browser releases more than two seconds of delayed PCM.
+                    burst = [bytes([i])*1920 for i in range(40)]
+                    for frame in burst:
+                        await socket.send_bytes(frame)
+                    for frame in burst:
+                        echo = await asyncio.wait_for(socket.receive(),3)
+                        assert echo.type == WSMsgType.BINARY and echo.data == frame
+                    for end,_ in arrivals:
+                        assert sum(size for at,size in arrivals if end-1 < at <= end) <= 65536
                     block_recheck=True
                     try:
                         assert await asyncio.to_thread(checking.wait,5)
@@ -74,7 +85,7 @@ def test_relay_identity_origin_pcm_and_live_permission_revocation(monkeypatch, d
         saved_profile,authority,saved_nonce,evidence=diagnostic_sink[0]
         assert saved_profile==profile and authority==(gateway,'provider-synthetic',call) and saved_nonce==nonce
         assert evidence['code']=='authority_denied'
-        assert evidence['browser_to_worker']['frames']==evidence['engine_to_worker']['frames']==2
+        assert evidence['browser_to_worker']['frames']==evidence['engine_to_worker']['frames']==42
         from tenant_call_diagnostics import checked
         assert checked(evidence,'relay')==evidence
     asyncio.run(run())
@@ -156,7 +167,7 @@ def test_managed_relay_carries_pcm_past_old_cutoff_and_closes_at_bound(monkeypat
                 url=f'/calls/{call}/audio?expected_tenant_id={tenant}&expected_user_id=11&request_id=synthetic'
                 async with client.ws_connect(url,headers={'Origin':'https://app.invalid'}) as socket:
                     await asyncio.wait_for(started.wait(),1)
-                    for delay,value in ((0,12),(950*scale,34)):
+                    for delay,value in ((0,12),(1850*scale,34)):
                         await asyncio.sleep(delay)
                         raw=bytes([0,value,0,192])*100
                         await socket.send_bytes(raw)
@@ -168,4 +179,32 @@ def test_managed_relay_carries_pcm_past_old_cutoff_and_closes_at_bound(monkeypat
         logger.info.assert_any_call(
             'call_audio_relay_end stage=stream code=%s input_received=%s output_received=%s',
             'duration_limit',True,True)
+    asyncio.run(run())
+
+
+def test_31_minutes_of_microphone_audio_with_recurring_network_stalls(monkeypatch):
+    from collections import deque
+    from tenant_call_sources_api import MicrophonePacer
+
+    async def run():
+        now = 0.0
+        async def sleep(delay):
+            nonlocal now
+            now += delay + 0.000001
+
+        monkeypatch.setattr(asyncio, 'sleep', sleep)
+        pacer = MicrophonePacer(lambda: now)
+        window = deque()
+        # 20 ms per PCM frame, with 1.82 s of audio delayed every two minutes.
+        for frame in range(31 * 60 * 50):
+            captured = frame / 50
+            resumed = (frame // 6000) * 120 + 1.82
+            now = max(now, captured, resumed)
+            await pacer.consume(640)
+            while window and window[0] <= now - 1:
+                window.popleft()
+            window.append(now)
+            assert len(window) * 640 <= 65536
+        assert 1859 < now < 1861
+
     asyncio.run(run())

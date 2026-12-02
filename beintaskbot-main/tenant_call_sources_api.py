@@ -17,6 +17,29 @@ import tenant_call_sources as store
 MANAGED_AUDIO_RELAY_MAX_SECONDS = MANAGED_CALL_MAX_SECONDS + 10
 
 
+class MicrophonePacer:
+    """Forward delayed microphone frames in order, within the engine's input budget."""
+    # Mono PCM16 at 16 kHz produces 32,000 B/s. Headroom lets a delayed
+    # stream catch up while staying below the engine's 65,536 B/s guard.
+    rate = 48000
+    capacity = 6400
+
+    def __init__(self, clock):
+        self.clock = clock
+        self.updated = clock()
+        self.credit = self.capacity
+
+    async def consume(self, count):
+        while True:
+            now = self.clock()
+            self.credit = min(self.capacity, self.credit + (now - self.updated) * self.rate)
+            self.updated = now
+            if self.credit >= count:
+                self.credit -= count
+                return
+            await asyncio.sleep((count - self.credit) / self.rate)
+
+
 def close_evidence(socket):
     """Fixed transport enums only; never log exception text or peer payloads."""
     code=getattr(socket,'close_code',None)
@@ -74,16 +97,22 @@ async def relay(request,profile,member,logger):
             received={'browser':False,'provider':False}
             arrivals={'browser':Arrivals(),'provider':Arrivals()}
             async def transfer(source,target,side):
-                start=asyncio.get_running_loop().time();size=0
+                clock = asyncio.get_running_loop().time
+                microphone = MicrophonePacer(clock) if side == 'browser' else None
+                start=clock();size=0
                 async for message in source:
                     if message.type!=WSMsgType.BINARY:return side+'_closed'
                     if not message.data or len(message.data)>6400 or len(message.data)%2:return side+'_invalid_pcm'
                     received[side]=True
                     now=asyncio.get_running_loop().time()
                     arrivals[side].add(now)
-                    if now-start>=1:start=now;size=0
-                    size+=len(message.data)
-                    if size>65536:return side+'_rate_limit'
+                    if microphone is not None:
+                        # Await inline so WebSocket backpressure bounds the queue.
+                        await microphone.consume(len(message.data))
+                    else:
+                        if now-start>=1:start=now;size=0
+                        size+=len(message.data)
+                        if size>65536:return side+'_rate_limit'
                     try:await asyncio.wait_for(target.send_bytes(message.data),2)
                     except asyncio.TimeoutError:return side+'_send_timeout'
                 return side+'_closed'
