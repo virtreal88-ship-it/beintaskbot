@@ -695,7 +695,7 @@ function installCardFixture(){
    assert.equal(await page.evaluate(()=>notificationCaseFixture.crossOwnerReadPosts||0),0);
    await page.evaluate(()=>{const f=notificationCaseFixture;f.crossOwnerDialog=false;f.caseSourceList=[{...f.route,original:true}];});
    await liveTab.click();
-   const startCaseChat=page.locator('#supportLinkedSources .support-linked-new');
+   const startCaseChat=page.locator('#supportCaseNewMessage');
    await startCaseChat.waitFor();
    assert.equal(await startCaseChat.textContent(),'+');
    assert.equal(await startCaseChat.getAttribute('aria-label'),'Новое сообщение');

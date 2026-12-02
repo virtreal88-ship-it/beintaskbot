@@ -211,9 +211,9 @@
       .support-linked-source-title,.support-linked-source-sub,.support-linked-source-preview{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
       .support-linked-source-title{font-size:13px;font-weight:650}
       .support-linked-source-sub,.support-linked-source-preview{font-size:11px;color:var(--muted)}
-      .support-linked-sources .support-linked-new{display:grid;place-items:center;flex:none;box-sizing:border-box;width:44px;min-width:44px;height:44px;min-height:44px;margin:0;padding:0;border:0;border-radius:8px;background:transparent;color:var(--brand);font-size:25px;font-weight:400;line-height:1}
-      .support-linked-new:is(:hover,:focus-visible){background:var(--paper)}
-      .support-linked-new:focus-visible{outline:2px solid var(--brand);outline-offset:-3px}
+      #supportDetail #supportCaseNewMessage{display:grid;place-items:center;flex:none;box-sizing:border-box;width:44px;min-width:44px;height:44px;min-height:44px;margin:0;padding:0;border:0;border-radius:8px;background:transparent;color:var(--brand);font-size:25px;font-weight:400;line-height:1}
+      #supportDetail #supportCaseNewMessage:is(:hover,:focus-visible){background:var(--paper)}
+      #supportDetail #supportCaseNewMessage:focus-visible{outline:2px solid var(--brand);outline-offset:-3px}
       @media(max-width:900px){.support-linked-layout{display:flex;flex-direction:column}.support-linked-sources{flex:none;flex-direction:row;align-items:center;border-inline-end:0;border-bottom:1px solid var(--line)}.support-linked-sources-header{border-bottom:0}.support-linked-source{flex:none;width:auto;max-width:180px}}
       #supportDetail #supportLinkedDialog .operator-composer #chatText{background:transparent!important}
       #supportLinkedDialog #operatorCompanyPanelOpen{display:grid;place-items:center;flex:none;width:44px;min-width:44px;height:44px;min-height:44px;padding:0}
@@ -442,7 +442,7 @@
     if(!visit)return;
     state.dialogVisit=null;
     visit.abort.abort();visit.session?.release();
-    $('supportLinkedSources')?.replaceChildren();
+    $('supportLinkedSources')?.replaceChildren();$('supportCaseNewMessage')?.remove();
   }
   async function showCaseDialog(state){
     const host=$('supportLinkedDialog'),message=$('supportLinkedNotice'),sidebar=$('supportLinkedSources');
@@ -456,13 +456,13 @@
     let operator;
     function renderSources(){
       if(!sidebar||!current())return;
-      sidebar.replaceChildren();tabs.clear();sidebar.hidden=!visit.hasSourceList;
+      sidebar.replaceChildren();$('supportCaseNewMessage')?.remove();tabs.clear();sidebar.hidden=!visit.hasSourceList;
       if(!visit.hasSourceList)return;
       const header=document.createElement('div');header.className='support-linked-sources-header';sidebar.append(header);
       const label=document.createElement('h3');label.className='support-linked-sources-title';label.textContent=caseSourcesText('sources');header.append(label);
       const newChatSources=(visit.ownSources||[]).filter(source=>!visit.rows.some(route=>route.case_linked===true&&String(route.channel_id)===String(source.channel_id)));
       if(visit.phone&&newChatSources.length){
-        const button=document.createElement('button');button.type='button';button.className='support-linked-new';
+        const button=document.createElement('button');button.type='button';button.id='supportCaseNewMessage';
         button.textContent='+';button.title=caseSourcesText('write');
         button.setAttribute('aria-label',button.title);button.setAttribute('aria-haspopup','dialog');
         button.onclick=()=>void window.tenantDialogNewChat.openForCase({
@@ -480,7 +480,7 @@
             field.value=draft;field.dispatchEvent(new Event('input',{bubbles:true}));return true;
           }
         });
-        header.append(button);
+        $('supportCaseNavigationActions')?.append(button);
       }
       for(const route of visit.rows){
         const row=document.createElement('button');row.type='button';row.className='support-linked-source';
@@ -621,7 +621,7 @@
     columns.append(panels.details,main,divider,panels.company);host.append(columns);installCompanyDivider(columns,divider);
     const navigation=document.createElement('div'),actions=document.createElement('div');
     navigation.className='support-case-navigation';
-    actions.className='support-case-navigation-actions';
+    actions.id='supportCaseNavigationActions';actions.className='support-case-navigation-actions';
     if(format)actions.append(format);
     navigation.append(tabs,actions);
     main.append(navigation,panels.overview,panels.dialog);

@@ -165,7 +165,7 @@ function setup(fetch,url='https://crm.test/app',rights=true,realOperator=false){
    openForCase:context=>{opened=context;}
  };
  pickerDoc.querySelector('#supportTab-dialog').click();await settle();
- const plus=pickerDoc.querySelector('#supportLinkedSources .support-linked-new');
+ const plus=pickerDoc.querySelector('#supportCaseNewMessage');
  assert.ok(plus,'eligible case offers a new message');
  assert.equal(plus.textContent,'+');
  assert.equal(plus.getAttribute('aria-haspopup'),'dialog');
@@ -179,7 +179,7 @@ function setup(fetch,url='https://crm.test/app',rights=true,realOperator=false){
  pickerDoc.querySelector('#supportTab-overview').click();
  pw.tenantDialogNewChat.sourcesForCase=async()=>[];
  pickerDoc.querySelector('#supportTab-dialog').click();await settle();
- assert.equal(pickerDoc.querySelector('#supportLinkedSources .support-linked-new'),null,'no eligible source means no plus');
+ assert.equal(pickerDoc.querySelector('#supportCaseNewMessage'),null,'no eligible source means no plus');
  picker.window.close();
  console.log('PASS: queue, identity, deep links, no duplicate composer and removed manual material picker.');
 })().catch(error=>{console.error(error);process.exitCode=1;});
