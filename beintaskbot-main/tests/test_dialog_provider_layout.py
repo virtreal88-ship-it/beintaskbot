@@ -86,6 +86,10 @@ def test_dialog_provider_layout(width,height,theme):
                         row.screenshot(path=str(dest/(stem+'-row.png')))
                     row.click()
                     page.locator('.operator-message').filter(has_text='Synthetic employee reply').first.wait_for()
+                    composer=page.locator('.operator-composer:visible').first
+                    assert composer.locator('textarea[rows="1"]').count()==1
+                    assert composer.locator('.operator-composer-actions .operator-active-lifecycle-actions').count()==1
+                    assert composer.locator('.operator-composer-actions button.operator-icon-action svg').count()>=1
                     if output:
                         page.screenshot(path=str(dest/(stem+'-chat.png')))
             finally:
