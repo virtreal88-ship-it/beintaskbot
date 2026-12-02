@@ -2366,6 +2366,14 @@
     }else if(name)body.querySelector('.operator-row-meta')?.insertAdjacentHTML('afterend',companyLabelMarkup(name));
   }
   const rowPaints=new WeakMap();
+  const invalidateRowPaints=records=>{
+    for(const {target} of records){
+      const element=target.nodeType===1?target:target.parentElement;
+      const row=element?.closest?.('[data-open-operator]');
+      if(row)rowPaints.delete(row);
+    }
+  };
+  const rowPaintObserver=window.MutationObserver?.prototype?.takeRecords?new MutationObserver(invalidateRowPaints):null;
   function renderRows(groupsPending=false,incremental=false){
     const dayContext=messageDayContext();
     const host=$('operatorRows'),markup=rows.map((row,index)=>{
@@ -2394,18 +2402,20 @@
         </span>
       </button>`;
     });
-    const previous=incremental?[...host.querySelectorAll(':scope > [data-open-operator]')]:[];
+    if(rowPaintObserver){invalidateRowPaints(rowPaintObserver.takeRecords());rowPaintObserver.disconnect();}
+    const previous=incremental&&rowPaintObserver?[...host.querySelectorAll(':scope > [data-open-operator]')]:[];
     if(markup.length&&previous.length===markup.length){
       markup.forEach((html,i)=>{
         const node=previous[i],paint=rowPaints.get(node);
-        if(paint?.key===dialogListKey(rows[i])&&paint.html===html&&node.outerHTML===paint.dom)return;
+        if(paint?.key===dialogListKey(rows[i])&&paint.html===html)return;
         node.insertAdjacentHTML('beforebegin',html);node.remove();
       });
     }else host.innerHTML=markup.join('')||`<p class="operator-conversation-placeholder">${t(groupsPending?'dialogGroupsPending':'empty')}</p>`;
     for(const node of host.querySelectorAll(':scope > [data-open-operator]')){
       const i=Number(node.dataset.openOperator);
-      if(!rowPaints.has(node))rowPaints.set(node,{key:dialogListKey(rows[i]),html:markup[i],dom:node.outerHTML});
+      if(!rowPaints.has(node))rowPaints.set(node,{key:dialogListKey(rows[i]),html:markup[i]});
     }
+    rowPaintObserver?.observe(host,{subtree:true,childList:true,attributes:true,characterData:true});
     window.tenantTikTokDialogs?.mount(member, capabilities.tiktok_gateway === true && member?.role === 'owner'
       && !embeddedConversation && !colleagueId() && !ownerWorkFilter() && !$('operatorChannel')?.value
       && !$('operatorAgent')?.value && !$('operatorState')?.value && queueMode()==='all',
