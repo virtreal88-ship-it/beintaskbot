@@ -98,7 +98,10 @@ function percentile(values,p){const sorted=[...values].sort((a,b)=>a-b);return s
     const rowFor=row=>page.locator('#operatorRows .operator-row').filter({hasText:row.customer_name}).first(),clickRow=row=>rowFor(row).evaluate(el=>{window.__cacheClickAt=performance.now();el.onclick?.();});
     const openRoute=row=>page.evaluate(route=>{window.__cacheClickAt=performance.now();void window.tenantOperator.openDialog(route,true);},row);
     const waitForFull=row=>page.waitForFunction(({name,text})=>document.querySelector('#operatorConversationContent')?.getAttribute('aria-busy')==='false'&&document.querySelector('#operatorConversationHeader')?.textContent.includes(name)&&document.querySelector('#chatRows')?.textContent.includes(text)&&document.querySelector('#chatText'),{name:row.customer_name,text:`Synthetic ${row.suffix} message 50`},{timeout:8000});
-    const openAndWait=async row=>{await openRoute(row);await waitForFull(row);};
+    const openAndWait=async row=>{
+      await rowFor(row).waitFor({state:'visible'});
+      await openRoute(row);await waitForFull(row);
+    };
 
     if(leaseTest){
       const a=dialogs[1],b=dialogs[2],last='Synthetic 02 message 50';
