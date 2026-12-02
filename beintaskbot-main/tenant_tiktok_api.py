@@ -103,7 +103,7 @@ def handler(member, origin, logger):
             headers = {"Authorization": "Bearer " + token, "X-Tenant-Id": tenant, "X-Account-Id": str(UUID(account))}
             if workspace:
                 headers["X-TikTok-Operator"] = str(int(profile["telegram_id"]))
-            async with ClientSession(timeout=ClientTimeout(total=40 if phone else 6)) as client:
+            async with ClientSession(timeout=ClientTimeout(total=85 if phone else 6)) as client:
                 async with client.request(request.method, f"{base.scheme}://{base.netloc}/v1/dialogs",
                                           params=params, json=data, headers=headers, allow_redirects=False) as result:
                     if result.status not in {200, 202, 400, 403, 404, 409, 503} or result.content_type != "application/json":

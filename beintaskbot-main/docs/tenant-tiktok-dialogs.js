@@ -221,7 +221,7 @@
       const actions=node('div','','operator-actions');
       show.onclick=async()=>{
         show.disabled=true;
-        actions.replaceChildren();phone.textContent='';
+        actions.replaceChildren();phone.textContent='…';
         try{
           const result=await chatApi(context,{phone:'1'},{thread:view.id},view.abort.signal);
           if(chat===view){

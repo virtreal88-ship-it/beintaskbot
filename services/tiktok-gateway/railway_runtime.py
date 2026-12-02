@@ -529,10 +529,12 @@ class RailwayBrowser:
         return self.status()
 
     async def phone(self, thread):
-        if (self.state not in ("connected","sync_error") or self.slot.locked()
+        if (self.state not in ("connected","sync_error")
                 or not self.journal.knows_thread(*self.scope,thread)):
-            raise Conflict("Browser is busy or conversation unavailable")
-        async with asyncio.timeout(35), self.page() as page:
+            raise Conflict("Conversation unavailable")
+        async with asyncio.timeout(80), self.page() as page:
+            if self.state not in ("connected","sync_error"):
+                raise Conflict("Account state changed")
             await page.goto(INBOX,wait_until="domcontentloaded",timeout=12000)
             if await inbox_identity(page,self.owner)!=self.owner:
                 raise Conflict("Account changed")
@@ -621,10 +623,11 @@ class RailwayBrowser:
                     if not verified or (not operator and verified != self.peer):
                         raise Conflict("Unapproved recipient")
                     editor, send = frame.locator(EDITOR), frame.locator(SEND)
+                    await editor.first.wait_for(state="visible", timeout=8000)
                     if await editor.count() != 1:
                         raise Conflict("Unrecognised composer")
                     await editor.fill(job["body"])
-                    await send.first.wait_for(state="visible", timeout=5000)
+                    await send.first.wait_for(state="visible", timeout=8000)
                     if await send.count() != 1 or (await editor.inner_text()).strip() != job["body"].strip():
                         raise Conflict("Unrecognised composer or changed draft")
                     selected = frame.locator(THREAD+'[aria-selected="true"]')
@@ -729,7 +732,7 @@ def configured_application(env):
             vault = ProfileVault(path.parent / "profiles", env.get("TIKTOK_SCRATCH","/dev/shm/tiktok"), key,
                                  cookies_only=desktop is not None)
             runtime = RailwayBrowser(journal, scope, vault, env["TIKTOK_PILOT_HANDLE"], env["TIKTOK_TEST_PEER"],
-                                     desktop=desktop)
+                                     desktop=desktop, dispatch_access=worker_authorization(env))
         app = application(journal, *scope, env["TIKTOK_GATEWAY_TOKEN"], runtime=runtime,
                           transport=runtime.run if runtime else None, send_enabled=bool(runtime))
     app.router.add_get("/healthz", health)

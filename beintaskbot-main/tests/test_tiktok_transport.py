@@ -90,6 +90,18 @@ class TransportTests(unittest.IsolatedAsyncioTestCase):
                 runtime.journal.cancel_before_dispatch.assert_called_once_with(job)
             runtime.journal.reset_mock()
 
+    async def test_service_entrypoint_installs_fresh_worker_grant_check(self):
+        import base64
+        with tempfile.TemporaryDirectory() as tmp:
+            env=dict(TIKTOK_PILOT_TENANT_ID=str(uuid4()),TIKTOK_PILOT_ACCOUNT_ID=str(uuid4()),
+                     TIKTOK_GATEWAY_JOURNAL=str(Path(tmp)/'j'),TIKTOK_GATEWAY_TOKEN='x'*48,
+                     TIKTOK_SCRATCH=str(Path(tmp)/'scratch'),TIKTOK_AUTOMATION_APPROVED='1',
+                     TIKTOK_PROFILE_KEY=base64.b64encode(os.urandom(32)).decode(),
+                     TIKTOK_TEST_PEER='peer',TIKTOK_PILOT_HANDLE='owner')
+            with patch('railway_runtime.RailwayBrowser',autospec=True) as browser:
+                configured_application(env)
+            self.assertTrue(callable(browser.call_args.kwargs['dispatch_access']))
+
     async def test_catalog_visible_without_private_pilot_access(self):
         origin = "http://crm.test"
         async with async_playwright() as playwright:
