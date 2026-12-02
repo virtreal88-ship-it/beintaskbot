@@ -248,6 +248,7 @@ class TransportTests(unittest.IsolatedAsyncioTestCase):
             self.assertIsNone(runtime.card)
             self.assertFalse(vault.exists(*scope))
 
+    @patch("railway_runtime.POST_SCAN_HANDOFF_SECONDS", 1.5)
     async def test_owner_verification_same_browser_and_cookie_restore(self):
         from journal import Conflict
         with tempfile.TemporaryDirectory() as tmp:
@@ -274,7 +275,6 @@ class TransportTests(unittest.IsolatedAsyncioTestCase):
                                   for(const url of ['get_qrcode','check_qrconnect','check_qrconnect']){
                                     await (await fetch('/passport/web/'+url+'/')).json();
                                   }
-                                  setTimeout(()=>document.querySelector('input').hidden=false,800);
                                 })()</script>""")
                         elif route.request.url.endswith("/get_qrcode/"):
                             await route.fulfill(json={"data":{"expire_time":int(time.time())+60}})
@@ -295,8 +295,8 @@ class TransportTests(unittest.IsolatedAsyncioTestCase):
             runtime.connect(card)
             try:
                 async with asyncio.timeout(20):
-                    while (runtime.last_pairing or {}).get("site_event") != "verification_required":
-                        runtime.touch(card)
+                    while (not runtime.touch(card).get("owner_window") or
+                           (runtime.last_pairing or {}).get("site_event") != "post_scan_check"):
                         await asyncio.sleep(.1)
                 self.assertTrue(runtime.status(card)["owner_window"])
                 self.assertTrue(runtime.last_pairing["scan_reported"])
@@ -305,6 +305,15 @@ class TransportTests(unittest.IsolatedAsyncioTestCase):
                     runtime.window_access(str(uuid4()))
                 self.assertNotIn("window_key",runtime.touch(card))
                 self.assertEqual(runtime.window_access(card)["window_key"],"test-only")
+                initial_ms=runtime.touch(card)["window_remaining_ms"]
+                await asyncio.sleep(2.1)
+                self.assertFalse(runtime.pairing.done())
+                self.assertEqual(runtime.window_access(card)["window_key"],"test-only")
+                self.assertLess(runtime.touch(card)["window_remaining_ms"],initial_ms-1500)
+                await pages[0].locator("input").evaluate("el=>el.hidden=false")
+                async with asyncio.timeout(5):
+                    while runtime.last_pairing["site_event"]!="verification_required":
+                        await asyncio.sleep(.1)
                 self.assertFalse(vault.exists(*scope))
                 await pages[0].get_by_role("button",name="Continue").click()
                 await asyncio.wait_for(runtime.pairing,15)
@@ -319,6 +328,36 @@ class TransportTests(unittest.IsolatedAsyncioTestCase):
                         self.assertNotIn(b'pilot=ok',saved.read())
             finally:
                 await runtime.stop()
+
+    @patch("railway_runtime.OWNER_LOGIN_SECONDS", .6)
+    async def test_owner_window_grant_does_not_extend_login_deadline(self):
+        from journal import Conflict
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp)
+            scope=str(uuid4()),str(uuid4())
+            vault=ProfileVault(root/"vault",root/"scratch",os.urandom(32))
+            runtime=RailwayBrowser(Journal(root/"db"),scope,vault,"owner","peer")
+            started=asyncio.Event()
+            async def open_unverified_page():
+                runtime.window_key, runtime.window_ready = "fixture", True
+                started.set()
+                await asyncio.Event().wait()
+            card=str(uuid4())
+            with patch.object(runtime,"authenticate",open_unverified_page):
+                runtime.connect(card)
+                await started.wait()
+                deadline=runtime.login_deadline
+                for _ in range(3):
+                    runtime.window_access(card)
+                    self.assertEqual(runtime.login_deadline,deadline)
+                    await asyncio.sleep(.08)
+                await asyncio.wait_for(runtime.pairing,2)
+            self.assertEqual(runtime.state,"login_required")
+            self.assertEqual(runtime.last_pairing["site_event"],"owner_window_expired")
+            self.assertNotIn("owner_window",runtime.touch(card))
+            with self.assertRaises(Conflict):
+                runtime.window_access(card)
+            self.assertFalse(vault.exists(*scope))
 
     @patch("railway_runtime.POST_SCAN_HANDOFF_SECONDS", .6)
     async def test_phone_confirmation_alone_does_not_connect_or_save(self):

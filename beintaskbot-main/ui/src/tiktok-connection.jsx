@@ -20,6 +20,7 @@ const qrReasons = {
   http_denied:'TikTok отказал шлюзу в доступе к авторизации.',
   declined:'TikTok сообщил, что попытка входа отклонена или отменена.',
   verification_required:'TikTok запросил дополнительную проверку входа.',
+  owner_window_expired:'Время входа истекло. Серверное окно закрыто.',
   post_scan_unconfirmed:'QR отсканирован. TikTok не подтвердил вход в серверном браузере.',
   provider_error:'TikTok вернул ошибку авторизации.'
 };
@@ -52,6 +53,7 @@ export function TikTokConnection({profile}) {
           if(!state.owner_window)setWindowKey('');
           setNow(received);
           setData({...state,deadline:sent+(state.qr_remaining_ms||0),
+            windowDeadline:sent+(state.window_remaining_ms||0),
             retryDeadline:received+(state.retry_remaining_ms||0)});
           setError('');
         } catch {
@@ -95,7 +97,7 @@ export function TikTokConnection({profile}) {
     return ()=>{window.removeEventListener('pagehide',leave);window.removeEventListener('pageshow',restore);leave();};
   },[tenant_id,telegram_id]);
   const paused=(data?.retry_remaining_ms||0)>0;
-  const ticking=Boolean(data?.qr)||paused;
+  const ticking=Boolean(data?.qr || windowKey)||paused;
   useEffect(()=>{
     if(!ticking)return;
     const tick=setInterval(()=>setNow(performance.now()),250);
@@ -103,6 +105,7 @@ export function TikTokConnection({profile}) {
   },[ticking]);
   const seconds=Math.max(0,Math.ceil(((data?.deadline||0)-now)/1000));
   const retrySeconds=Math.max(0,Math.ceil(((data?.retryDeadline||0)-now)/1000));
+  const windowSeconds=Math.max(0,Math.ceil(((data?.windowDeadline||0)-now)/1000));
   const finalEvent=data?.state==='login_required' && data.last_pairing?.site_event;
   const reason=finalEvent||data?.retry_reason;
   const nativeEvent=data?.owner_window && data.last_pairing?.site_event;
@@ -112,13 +115,14 @@ export function TikTokConnection({profile}) {
   const act=action=>controls.current?.(action);
   return <Stack gap="3" data-tiktok-connection="">
     <Text role="status">{nativeLabel||qrReasons[reason]||labels[data?.state]||'Загрузка…'}</Text>
-    {['post_scan_unconfirmed','provider_error'].includes(finalEvent) && Number.isInteger(data.last_pairing.qr_error_code) &&
+    {['post_scan_unconfirmed','provider_error','owner_window_expired'].includes(finalEvent) && Number.isInteger(data.last_pairing.qr_error_code) &&
       <Text>Код ответа TikTok: {data.last_pairing.qr_error_code}</Text>}
     {error&&<Text role="alert">{error}</Text>}
     {data?.handle&&<Text>@{data.handle}</Text>}
-    {data?.owner_window && (windowKey ? <>
+    {data?.owner_window && (data.window_remaining_ms==null || windowSeconds>0) && (windowKey ? <>
       <Text>Ключ временного окна: <strong>{windowKey}</strong></Text>
-      <a href="http://127.0.0.1:16951/vnc.html#autoconnect=true&resize=scale" target="_blank" rel="noopener noreferrer">Открыть серверный браузер TikTok</a>
+      <a href="http://127.0.0.1:16951/vnc.html#autoconnect=true&resize=scale&host=&path=websockify" target="_blank" rel="noopener noreferrer">Открыть серверный браузер TikTok</a>
+      {data.window_remaining_ms!=null && <Text role="timer">До закрытия окна: {clockText(windowSeconds)}</Text>}
       <Text>На компьютере владельца нужен туннель Railway. Введите ключ окна в запросе VNC. Почту, телефон и код подтверждайте на странице tiktok.com. Оставьте карточку CRM открытой.</Text>
     </> : <Button variant="outline" disabled={busy} onClick={()=>act('window')}>Продолжить в серверном браузере</Button>)}
     {paused&&<Text role="timer">{retrySeconds>0
