@@ -753,11 +753,22 @@ class TransportTests(unittest.IsolatedAsyncioTestCase):
                             await page.locator("[data-tiktok-new-marker]").wait_for(timeout=15000)
                             await page.locator(".operator-message[data-message-id='56']").wait_for()
                             await page.locator('[data-tiktok-work="accept"]').wait_for(timeout=15000)
+                            # Restore an older submitted command for which no native echo exists.
+                            await page.evaluate("""tenant=>{
+                                const key=JSON.stringify(['tiktok-command',tenant,33,'peer-id']);
+                                sessionStorage.setItem(key,JSON.stringify([{id:crypto.randomUUID(),
+                                    status:'submitted',text:'Still waiting for native echo',after:55,
+                                    lastSubmittedAt:Date.now()-60000,checkedAt:Date.now()}]));
+                            }""",tenant)
                             await page.reload()
                             for script in ("tenant-operator-i18n.js","tenant-dialog-company.js","tenant-tiktok-dialogs.js","tenant-operator-dialogs.js"):
                                 await page.add_script_tag(path=str(docs/script))
                             await page.locator("[data-tiktok-dialogs] button").filter(has_text="Pilot Peer").click()
                             await panel.locator("[data-company-choice][aria-pressed=true]").filter(has_text="Test company").wait_for()
+                            pending=page.locator('[data-tiktok-pending] article').filter(has_text="Still waiting for native echo")
+                            await pending.wait_for()
+                            self.assertEqual(await pending.count(),1)
+                            self.assertEqual(received,["One CRM reply","Synthetic staff reply","Second staff reply"])
                         finally:
                             scan.set()
                             await browser.close()

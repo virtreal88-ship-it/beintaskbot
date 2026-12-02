@@ -348,22 +348,20 @@
     view.pendingHost.replaceChildren();
     view.commandStatus.replaceChildren();
     for(const command of view.commands){
-      const uncertain=['unknown','cancelled','missing'].includes(command.status);
-      const olderSubmission=command.status==='submitted'&&(!command.lastSubmittedAt||Date.now()-command.lastSubmittedAt>15000);
       // History and the correlated acknowledgement are separate requests. When a
       // plausible new native bubble is already visible, keep only a neutral
       // command status until the actual receipt arrives. Never infer delivery.
       const echo=view.messages.find(row=>row.outgoing&&row.body===command.text&&!displayed.has(row.message)&&
         (command.after!=null?row.sequence>command.after:row.sent_at&&command.queuedAt&&row.sent_at*1000>=command.queuedAt-1000));
       if(echo)displayed.add(echo.message);
-      const target=echo||uncertain||olderSubmission?view.commandStatus:view.pendingHost;
-      const bubble=node(uncertain||olderSubmission?'div':'article');
+      const target=echo?view.commandStatus:view.pendingHost;
+      const bubble=node(echo?'div':'article');
       if(target===view.pendingHost){
         bubble.className='operator-message';
         bubble.dataset.direction='outgoing';
       }
       bubble.dataset.tiktokCommand=command.id;
-      if(!echo&&(target===view.pendingHost||command.status==='cancelled'||command.status==='missing'))bubble.append(node('div',command.text,'operator-message-body'));
+      if(!echo)bubble.append(node('div',command.text,'operator-message-body'));
       const meta=node('small',statusText(command.status),'operator-message-meta');
       meta.setAttribute('role','status');
       bubble.append(meta);
@@ -384,7 +382,6 @@
       try {
         const result=await chatApi(context,{request:command.id},null,view.abort.signal);
         if(command.posting)continue;
-        if(result.status==='submitted'&&command.status!=='submitted')command.lastSubmittedAt=Date.now();
         command.status=result.status;
         command.receipt=result.receipt;
       }catch(e){
