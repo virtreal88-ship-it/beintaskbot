@@ -269,6 +269,18 @@ def _company_set_mode(data):
     return {"company_set": True}
 
 
+async def _company_thread_proof(profile, fields):
+    if fields.get("provider") != "tiktok":
+        return {}
+    from tenant_tiktok_api import verify_company_thread
+    route={key:fields[key] for key in ('provider','lead_id','channel_id','conversation_id')}
+    try:
+        await verify_company_thread(profile,route)
+    except TenantLinearError as error:
+        raise operator.OperatorError(str(error),error.status) from error
+    return {"tiktok_verified": True}
+
+
 def dialog_company_handler(member: Callable, origin: str, logger, *, message_updates=None):
     @with_capacity_response
     async def endpoint(request: web.Request):
@@ -282,16 +294,6 @@ def dialog_company_handler(member: Callable, origin: str, logger, *, message_upd
             legacy = {"channel_id", "conversation_id"}
             exact = legacy | {"provider", "lead_id"}
 
-            async def tiktok_proof(fields):
-                if fields.get("provider") != "tiktok":
-                    return {}
-                from tenant_tiktok_api import verify_company_thread
-                try:
-                    await verify_company_thread(profile, {key: fields[key] for key in exact})
-                except TenantLinearError as error:
-                    raise operator.OperatorError(str(error), error.status) from error
-                return {"tiktok_verified": True}
-
             if request.method == "GET":
                 query = dict(request.query)
                 _context(query, profile)
@@ -303,7 +305,7 @@ def dialog_company_handler(member: Callable, origin: str, logger, *, message_upd
                     return _json_response(result)
                 if fields == exact | {"company_set"} and query["company_set"] == "1":
                     route = {key: query[key] for key in exact}
-                    proof = await tiktok_proof(route)
+                    proof = await _company_thread_proof(profile, route)
                     # The timed-out transaction is closed. Retry this read with fresh
                     # authorization once the competing dialogue transaction can finish.
                     for retry_delay in (0.1, 0.25, None):
@@ -348,7 +350,7 @@ def dialog_company_handler(member: Callable, origin: str, logger, *, message_upd
             if mode and isinstance(action, str) and action in company_fields:
                 if set(data) != exact | {"action"} | company_fields[action]:
                     raise operator.OperatorError("Поля привязки компании некорректны.")
-                proof = await tiktok_proof(data)
+                proof = await _company_thread_proof(profile, data)
                 result = await asyncio.to_thread(company_set_endpoint, profile, **data, **proof)
                 if message_updates and action != 'search_companies':
                     message_updates.publish(profile, '')
@@ -356,12 +358,14 @@ def dialog_company_handler(member: Callable, origin: str, logger, *, message_upd
             if set(data) == exact | {"action", "expected_company_id"} and action in (
                     "company_tasks", "company_modules", "company_history"):
                 from tenant_dialog_company_public_link import lookup_section
-                result = await asyncio.to_thread(lookup_section, profile, section=action, **mode,
+                proof=await _company_thread_proof(profile,data) if mode else {}
+                result = await asyncio.to_thread(lookup_section, profile, section=action, **mode, **proof,
                     **{key: data[key] for key in exact | {"expected_company_id"}})
                 return _json_response({"company_section": result})
             if set(data) == exact | {"action", "expected_company_id"} and action == "company_profile":
                 from tenant_dialog_company_public_link import lookup_profile
-                result = await asyncio.to_thread(lookup_profile, profile, **mode,
+                proof=await _company_thread_proof(profile,data) if mode else {}
+                result = await asyncio.to_thread(lookup_profile, profile, **mode, **proof,
                     **{key: data[key] for key in exact | {"expected_company_id"}})
                 return _json_response({"company_profile": result})
             fields = set(data) - ({"selection_search"} if "operator_account" in data else set())
@@ -375,7 +379,7 @@ def dialog_company_handler(member: Callable, origin: str, logger, *, message_upd
                     raise operator.OperatorError("Invalid account search.")
                 term = data["operator_account"] if choice else data["operator_search"]
                 expected = {"expected_company_id": data["expected_company_id"]} if "expected_company_id" in data else {}
-                proof = await tiktok_proof(data) if mode else {}
+                proof = await _company_thread_proof(profile, data) if mode else {}
                 result = await asyncio.to_thread(chooser, profile, **{key: data[key] for key in exact},
                     term=term, choice=choice, selection_search=data.get("selection_search"), **expected, **mode, **proof)
                 if message_updates and mode and choice:
@@ -499,7 +503,8 @@ def dialog_company_public_link_handler(member: Callable, origin: str, logger):
                 del data["action"]
             if set(data) != fields:
                 raise operator.OperatorError("Поля публичной ссылки некорректны.")
-            result = await asyncio.to_thread(lookup, profile, **data, **mode)
+            proof=await _company_thread_proof(profile,data) if mode else {}
+            result = await asyncio.to_thread(lookup, profile, **data, **mode, **proof)
             return _json_response({"public_link": result})
         except (operator.OperatorError, TenantLinearError) as error:
             return web.json_response({"success": False}, status=error.status, headers=headers)

@@ -252,7 +252,7 @@
     .operator-dialog-crm-contact-choice{justify-self:start;min-height:32px}.operator-dialog-crm-company-choices{display:grid;gap:6px;padding:8px;border:1px solid var(--line);border-radius:8px}.operator-dialog-crm-company-choices button{justify-self:start}.operator-dialog-crm-company-choices button[aria-pressed=true]{border-color:var(--brand);color:var(--brand)}
     .operator-dialog-crm-errors{padding:7px 10px;border-inline-start:3px solid var(--danger,#b44)}
   `;document.head.append(style);
-  function mountDocuments({host,route,member,isCurrent}){
+  function mountDocuments({host,route,member,isCurrent,onTask,title}){
     const ctrl=new AbortController();
     const active=()=>isCurrent()&&host.isConnected&&!ctrl.signal.aborted;
     const local=(ru,az,en)=>({ru,az,en}[window.tenantI18n?.language]||ru);
@@ -267,7 +267,26 @@
       contacts:text('contacts'),companies:local('Компании','Şirkətlər','Companies')};
     const singular={deals:'deal',tasks:'task',tickets:'ticket',contacts:'contact',companies:'company'};
     function caption(item){return item.title||item.text||item.display_name||item.name||item.id;}
+    host.classList.add('operator-dialog-crm-results');
     const groups=new Map();
+    function addCreate(section,key,revision){
+      const create=async(kind,request_id,fields)=>{
+        if(!active()||!revision)throw Error(text('actionError'));
+        const result=await request({action:'create',kind,request_id,fields,expected_route_revision:revision});
+        if(result.kind!==kind||!result.id)throw Error(text('error'));
+        return result;
+      };
+      const refresh=()=>{if(active())void load();};
+      let trigger;
+      if(key==='deals'&&window.tenantDealCreate?.canCreate()){
+        trigger=button(window.tenantDealCreate.label(),()=>window.tenantDealCreate.open({title,dialogPhone:'',createRelated:create,onSaved:refresh}));
+      }else if(key==='tasks'&&onTask&&window.tenantTaskBridge?.canCreate()){
+        trigger=button(window.tenantTaskBridge.label(),onTask);
+      }else if(key==='tickets'&&window.tenantOperator?.canCreateSupport?.()){
+        trigger=button(local('Создать обращение','Müraciət yarat','Create case'),()=>window.tenantOperator.openManualCaseCreate(route,trigger,active,{revision,create,refresh}));
+      }
+      if(trigger){trigger.className='outline';section.append(trigger);}
+    }
     async function load(offset=0){
       if(!active())return;
       if(!offset){groups.clear();host.replaceChildren(node('p',text('loading')));}
@@ -279,7 +298,7 @@
         if(!offset)host.replaceChildren();
         for(const [key,label] of Object.entries(kindLabels)){
           let section=groups.get(key);
-          if(!section){section=node('section');section.append(node('h3',label));host.append(section);groups.set(key,section);}
+          if(!section){section=node('section');section.append(node('h3',label));addCreate(section,key,data.route_revision);host.append(section);groups.set(key,section);}
           if(data.documents[key]?.length)section.querySelector('[data-document-empty]')?.remove();
           for(const item of data.documents[key]||[]){
             const details=node('div');
@@ -290,6 +309,16 @@
                 if(!active()||!details.isConnected)return;
                 const doc=res.document;
                 if(doc?.id!==item.id)throw Error('invalid');
+                if(doc.kind==='task'&&window.tenantTaskFlow?.showContextTask){
+                  details.replaceChildren();
+                  window.tenantTaskFlow.showContextTask(doc,active,ctrl.signal);
+                  return;
+                }
+                if(doc.native_card_available){
+                  if(doc.kind==='ticket'&&window.tenantSupportInbox?.openLinked){await window.tenantSupportInbox.openLinked(doc.id);return;}
+                  if(doc.kind==='contact'&&window.tenantContactsDirectory?.openNative){await window.tenantContactsDirectory.openNative(doc.id,{push:false,isCurrent:active});return;}
+                  if(['deal','company'].includes(doc.kind)&&window.tenantContactsBridge?.openEntity){window.tenantContactsBridge.openEntity(doc.kind,doc.id);return;}
+                }
                 details.replaceChildren(node('strong',caption(doc)));
                 for(const value of [doc.description,doc.status,doc.phone,doc.email,doc.next_steps]){
                   if(typeof value==='string'&&value)details.append(node('p',value));
@@ -298,7 +327,7 @@
             });
             card.className='operator-dialog-crm-card operator-dialog-crm-open';section.append(card,details);
           }
-          if(section.childElementCount===1){const empty=node('p',text('empty'));empty.dataset.documentEmpty='';section.append(empty);}
+          if(!section.querySelector('.operator-dialog-crm-card,[data-document-empty]')){const empty=node('p',text('empty'));empty.dataset.documentEmpty='';section.append(empty);}
         }
         for(const chat of offset?[]:data.whatsapp||[]){
           if(chat.provider==='connect'&&chat.relation==='verified_phone'){

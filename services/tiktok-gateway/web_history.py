@@ -93,27 +93,29 @@ async def capture_media(frame, journal, tenant, account, thread):
     value = await frame.locator(LIST).evaluate(r"""async (log,args)=>{
       const selected=()=>document.querySelector(args.selector+'[aria-selected="true"]')?.getAttribute('data-conv-id')===args.thread;
       if(!selected())return null;
+      const deadline=performance.now()+3000;
       for(const item of Array.from(log.querySelectorAll(args.item)).reverse()){
+        if(performance.now()>=deadline||!selected())return null;
         const id=item.querySelector('[id^="more-action-icon-msg-"]')?.id.split('-').pop();
         if(!args.ids.includes(id))continue;
         const el=item.querySelector('audio, video')||Array.from(item.querySelectorAll('img')).find(i=>!i.closest('a[href*="/@"],[class*="avatar" i]'));
-        const src=el?.currentSrc||el?.src;
+        const src=el?.currentSrc||el?.src||el?.querySelector('source[src]')?.src;
         if(!src)continue;
         const url=new URL(src,location.href);
         if(url.protocol!=='blob:' && !(url.protocol==='https:' && /(^|[.])(tiktok\.com|tiktokcdn\.com|tiktokcdn-us\.com|tiktokcdn-eu\.com|byteoversea\.com)$/.test(url.hostname)))continue;
-        const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),3000);
+        const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),Math.max(1,deadline-performance.now()));
         try{
           const res=await fetch(url,{signal:controller.signal,redirect:'error'});
-          if(!res.ok||!res.body)return null;
+          if(!res.ok||!res.body)continue;
           const mime=(res.headers.get('Content-Type')||'').split(';')[0].toLowerCase();
-          if(!['audio/mpeg','audio/mp4','audio/ogg','audio/wav','audio/webm','video/mp4','video/webm','image/jpeg','image/png','image/webp','image/gif'].includes(mime))return null;
+          if(!['audio/mpeg','audio/mp4','audio/ogg','audio/wav','audio/webm','video/mp4','video/webm','image/jpeg','image/png','image/webp','image/gif'].includes(mime))continue;
           const reader=res.body.getReader(),chunks=[];let size=0;
           for(;;){const {done,value}=await reader.read();if(done)break;size+=value.length;
             if(size>12*1024*1024){await reader.cancel();return null;}chunks.push(value);}
           if(!selected()||!size)return null;
           const data=await new Promise((ok,fail)=>{const r=new FileReader();r.onload=()=>ok(r.result.split(',')[1]);r.onerror=fail;r.readAsDataURL(new Blob(chunks));});
           return {id,mime,data};
-        }catch{return null;}finally{clearTimeout(timer);}
+        }catch{continue;}finally{clearTimeout(timer);}
       }
       return null;
     }""",{"thread":thread,"ids":list(pending),"item":ITEM,"selector":THREAD})

@@ -52,6 +52,11 @@ def test_all_document_types_inherit_exact_route_without_connect_or_ai(external):
     assert db.execute('SELECT * FROM saas_crm_messages ORDER BY id')==before
     assert not db.execute('SELECT * FROM saas_ai_agent_jobs')
     assert not db.execute('SELECT * FROM saas_ai_conversation_state')
+    import tenant_support_inbox_store as inbox
+    page=inbox.listing(PROFILE,search='Synthetic case')
+    assert [(row['id'],row['channel_name']) for row in page['tickets']]==[(ticket['id'],'TikTok')]
+    assert page['unresolved_count']>=1
+    assert inbox.detail(PROFILE,ticket['id'])['ticket']['original_description']=='Synthetic issue'
 
 
 def test_task_from_tiktok_dialog_is_visible_in_crm_after_reopen(external):
@@ -185,3 +190,38 @@ def test_source_policy_revocation_rechecked(external):
     assert documents.operate(user,proof,{'action':'list'})['documents']['deals']==[]
     db.execute("UPDATE saas_tenant_workflow_policies SET value='{}'::jsonb WHERE tenant_id=%s::uuid AND policy_key=%s",(A,policy_key(ACCOUNT)));db.commit()
     with pytest.raises(TenantLinearError):documents.operate(user,proof,{'action':'list'})
+
+
+def test_notes_and_standalone_task_keep_exact_origin(external):
+    from tenant_dialog_internal_comments import provision_schema
+    db,proof=external
+    with db.cursor() as cur:
+        provision_schema(cur)
+    db.commit()
+    payload={'action':'comment','fields':{'note':'Staff only'},'request_id':str(uuid.uuid4()),
+             'expected_route_revision':proof['source_revision']}
+    assert len(documents.operate(PROFILE,proof,payload)['notes'])==1
+    assert len(documents.operate(PROFILE,proof,payload)['notes'])==1
+    other=routes.attest(ROUTE,{'thread':ROUTE['conversation_id'],'peer':'synthetic-peer','generation':'b'*32})
+    assert documents.operate(PROFILE,other,{'action':'notes'})['notes']==[]
+    with pytest.raises(TenantLinearError):
+        documents.operate(PROFILE,other,payload)
+    task,_=create(external,'task',{'text':'Standalone','responsible_id':11})
+    stored=db.execute('SELECT deal_id,origin FROM saas_crm_native_tasks WHERE id=%s::uuid',(task['id'],))[0]
+    assert stored['deal_id'] is None and stored['origin']['conversation_id']==ROUTE['conversation_id']
+
+
+def test_confirmed_contact_requires_unique_full_phone(external):
+    db,proof=external
+    def insert():
+        contact_id=str(uuid.uuid4())
+        db.execute("""INSERT INTO saas_crm_native_contacts (tenant_id,id,display_name,phone,access_responsible_id)
+            VALUES(%s::uuid,%s::uuid,'Sample',%s,11)""",(A,contact_id,proof['confirmed_phone']))
+        db.commit()
+        return contact_id
+    contact=insert()
+    listed=lambda p: documents.operate(PROFILE,p,{'action':'list'})['documents']['contacts']
+    assert [str(r['id']) for r in listed(proof)]==[contact]
+    assert listed({**proof,'confirmed_phone':''})==[]
+    insert()
+    assert listed(proof)==[]

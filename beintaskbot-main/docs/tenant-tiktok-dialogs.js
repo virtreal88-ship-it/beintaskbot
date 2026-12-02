@@ -10,10 +10,22 @@
   };
   async function api(member, params, data, signal, keepalive = false) {
     const query = new URLSearchParams({...params, expected_tenant_id:member.tenant_id, expected_user_id:member.telegram_id});
-    const response = await fetch(endpoint+'?'+query, {method:data?'POST':'GET', cache:'no-store', credentials:'same-origin',
-      signal, keepalive, ...(data?{headers:{'Content-Type':'application/json'},body:JSON.stringify(data)}:{})});
-    if (!response.ok) throw Object.assign(Error('TikTok · '+response.status), {status:response.status});
-    return response.json();
+    const cache=!data&&params.inbox==='1'&&(params.snapshot==='1'||params.thread&&params.limit&&!params.after&&!params.check_earlier)
+      ?window.tenantDialogOnlineCache:null;
+    const key=JSON.stringify(['tiktok',context?.source,query.toString()]);
+    const hit=cache&&(cache.peek('page',key,member.tenant_id,member.telegram_id)||await cache.lookup('page',key,member.tenant_id,member.telegram_id));
+    const request=tag=>fetch(endpoint+'?'+query,{method:data?'POST':'GET',cache:'no-store',credentials:'same-origin',signal,keepalive,
+      headers:data?{'Content-Type':'application/json'}:tag?{'If-None-Match':tag}:{},...(data?{body:JSON.stringify(data)}:{})});
+    let response=await request(hit?.meta?.proof);
+    if(response.status===304){
+      const stored=response.headers.get('ETag')===hit?.meta?.proof&&await cache.read(hit);
+      if(stored)return stored;
+      response=await request();
+    }
+    if(!response.ok)throw Object.assign(Error('TikTok · '+response.status),{status:response.status});
+    const payload=await response.json(),tag=hit&&response.headers.get('ETag');
+    if(tag&&!signal?.aborted)void cache.write(hit,tag,structuredClone(payload),new Blob([JSON.stringify(payload)]).size);
+    return payload;
   }
   let context, chat, timer, loading=false;
   const host = node('div');
@@ -23,21 +35,13 @@
     #operatorRows:has([data-tiktok-dialogs] .operator-row){display:flex;flex-direction:column}
     #operatorRows:has([data-tiktok-dialogs] .operator-row)>.operator-row,[data-tiktok-dialogs]>.operator-row{flex:none}
     [data-tiktok-dialogs]{display:contents}
-    [data-tiktok-chat] .operator-chat-history{display:flex;flex-direction:column;gap:8px}
-    [data-tiktok-chat] .operator-chat-history>.operator-message{flex:none}
     [data-tiktok-chat] [data-tiktok-pending]{display:contents}
     [data-tiktok-chat] .operator-composer .operator-accept-action{margin:0}
-    [data-tiktok-chat] .operator-composer-actions{justify-content:space-between}
-    [data-tiktok-chat] .operator-composer-actions button[data-tiktok-send]{margin-left:auto}
+
+
     [data-tiktok-chat] .operator-error:empty,[data-tiktok-chat] [data-tiktok-entry]:empty{display:none}
     [data-tiktok-chat] [data-tiktok-command-status]{max-height:5.5rem;overflow:auto}
     [data-tiktok-new-marker]{text-align:center;color:var(--brand);font-size:.82rem}
-    [data-tiktok-company]{flex:0 0 clamp(230px,31%,420px);border-inline-start:1px solid var(--line);padding:10px;overflow:auto}
-    [data-tiktok-company] summary{cursor:pointer}
-    @media(max-width:900px){
-      [data-tiktok-chat] .operator-dialog-body{flex-direction:column-reverse}
-      [data-tiktok-company]{flex:0 0 auto;max-height:45%;border-inline-start:0;border-bottom:1px solid var(--line)}
-    }
   `);
   document.head.append(style);
   const statuses = {posting:'Отправляется', queued:'В очереди', sending:'Отправляется',
@@ -62,7 +66,7 @@
   const labels=()=>chatCopy[window.tenantI18n?.language]||chatCopy.ru;
   const chatApi=(ctx,params,data,signal)=>api(ctx.member,ctx.source?{...params,inbox:'1'}:params,data,signal);
   function visibleRow(row) {
-    if(!(row.title+' '+row.thread).toLowerCase().includes(context.search))return false;
+    if(![row.title,row.thread,row.confirmed_phone,row.shared_phone,row.dialog_company_name].filter(Boolean).join(' ').toLowerCase().includes(context.search))return false;
     if(!context.source)return true;
     const completed=['closed','dismissed'].includes(row.state);
     return (!context.own || row.operator===String(context.member.telegram_id)) &&
@@ -71,11 +75,12 @@
   function workControls(view,row,readOnly) {
     if(!context?.source)return;
     if(view.workState?.revision>row.revision)return;
-    const key=JSON.stringify([row.revision,row.state,row.operator,readOnly,!!view.transitioning]);
+    const key=JSON.stringify([row.revision,row.state,row.operator,row.employee_name,readOnly,!!view.transitioning]);
     if(view.workKey===key)return;
     view.workKey=key;
     view.workState=row;
     view.lifecycle.textContent=words()[row.state]||'';
+    if(view.handlerName)view.handlerName.textContent=row.employee_name||((row.operator===String(context.member.telegram_id)&&context.member.display_name)||'');
     view.entry.replaceChildren();view.work.replaceChildren();
     const actions=readOnly?[]:row.state==='accepted'?
       (row.operator===String(context.member.telegram_id)?['transfer','close']:[]):['idle','waiting'].includes(row.state)?['accept','dismiss']:['start'];
@@ -130,7 +135,7 @@
       if(chat.companyHost?.querySelector('[data-operator-dialog-company]'))window.tenantDialogueCompany?.clear();
       window.tenantContactsDirectory?.closeInline(chat.isCurrent);
       chat.emoji?.dispose();chat.records?.abort();
-      chat.abort.abort();
+      chat.panel?.remove();chat.abort.abort();
     }
     chat = null;
   }
@@ -152,15 +157,15 @@
   }
   function draw() {
     if (!context) return;
-    const stamp=JSON.stringify([context.rows,context.error,context.search,context.own,context.queue,chat?.id,window.tenantI18n?.language]);
+    const stamp=JSON.stringify([context.rows,[...context.companyNames],context.error,context.search,context.own,context.queue,chat?.id,window.tenantI18n?.language]);
     const nativeFirst=host.parentElement?.querySelector('[data-open-operator]');
     if(context.drawStamp===stamp&&nativeFirst===context.nativeFirst)return;
     context.drawStamp=stamp;context.nativeFirst=nativeFirst;
-    const existing=new Map([...host.children].map(el=>[el.dataset.threadKey,el]));
+    const existing=new Map([...host.querySelectorAll('[data-thread-key]')].map(el=>[el.dataset.threadKey,el]));
     const rows=context.rows.filter(visibleRow);
     for (const row of rows) {
-      const key=JSON.stringify([context.source,row.thread]);
-      const version=JSON.stringify([row,chat?.id===row.thread,window.tenantI18n?.language]);
+      const key=JSON.stringify(['tiktok',context.source,row.thread]);
+      const version=JSON.stringify([row,context.companyNames.get(row.thread),chat?.id===row.thread,window.tenantI18n?.language]);
       const previous=existing.get(key);
       existing.delete(key);
       if(previous?.dataset.rowVersion===version)continue;
@@ -169,26 +174,17 @@
       button.type='button'; button.setAttribute('role','option');
       button.setAttribute('aria-selected',String(chat?.id===row.thread));
       button.dataset.unread=String((row.unread||0)>0);
-      button.append(avatar(row));
-      const body=node('span','','operator-row-body');
-      body.append(node('b',row.title||row.thread,'operator-row-title'),node('small',row.preview?'TikTok · '+row.preview:'TikTok','operator-row-sub'));
-      const meta=node('span','','operator-row-meta'),indicators=node('span','','operator-row-indicators');
-      if(context.source&&row.state&&words()[row.state]){
-        const state=node('span',words()[row.state],'operator-lifecycle-badge');
-        state.dataset.lifecycleState=row.state;indicators.append(state);
-      }
-      if(row.unread){
-        const count=node('span',row.unread>99?'99+':String(row.unread),'operator-unread-count');
-        count.setAttribute('aria-label',row.unread+' '+labels().unread);indicators.append(count);
-      }
-      meta.append(indicators);
-      if(row.last_message_at){
-        const stamp=new Date(row.last_message_at*1000).toISOString();
-        button.dataset.listMessageAt=stamp;
-        const time=node('time',window.tenantOperator?.formatDialogListTime?.(stamp),'operator-row-time');
-        time.dateTime=stamp;meta.append(time);
-      }
-      button.append(body,meta); button.onclick=()=>open(row); if(previous)previous.replaceWith(button);else host.append(button);
+      const name=row.title||row.thread;
+      const stamp=row.last_message_at?new Date(row.last_message_at*1000).toISOString():'';
+      button.dataset.listMessageAt=stamp;
+      const route={lifecycle_enabled:!!context.source,lifecycle:{state:row.state}};
+      button.innerHTML=window.tenantOperator.dialogRowContent({
+        name, identityText:[row.confirmed_phone||row.shared_phone,'TikTok'].filter(Boolean).join(' · '),
+        timeText:stamp?window.tenantOperator.formatDialogListTime(stamp):'',avatar:avatar(row).innerHTML,
+        lifecycle:window.tenantOperator.cardLifecycleBadge(route),unread:row.unread||0,
+        companyName:context.companyNames.get(row.thread)||row.dialog_company_name,preview:row.preview
+      });
+      button.onclick=()=>open(row); if(previous)previous.replaceWith(button);else host.append(button);
     }
     existing.forEach(el=>el.remove());
     const parent=host.parentElement;
@@ -197,7 +193,8 @@
       const newest=el=>Date.parse(el.dataset.listMessageAt)||0;
       combined.sort((a,b)=>newest(b)-newest(a)||(a.dataset.threadKey||'').localeCompare(b.dataset.threadKey||'')).forEach((el,index)=>{el.style.order=index;});
     }
-    if (context.error) host.append(node('small',context.error));
+    host.querySelector('[data-list-error]')?.remove();
+    if(context.error){const hint=node('small',context.error);hint.dataset.listError='';host.append(hint);}
   }
   function updateUnreadCount(){
     window.tenantOperator?.setTikTokUnread?.(context?.rows.reduce((total,row)=>total+(row.unread||0),0)||0);
@@ -224,7 +221,7 @@
   }
   function renderMessage(row) {
     const message={id:row.message,provider_message_id:row.message,external_id:row.message,
-      author_name:'@'+row.sender,author_type:row.outgoing?'operator':'customer',message_type:'text',
+      author_name:row.employee_name||'@'+row.sender,author_type:row.outgoing?'operator':'customer',message_type:'text',
       direction:row.outgoing?'outgoing':'incoming',body:row.media_kind==='unsupported'?(
         {ru:'Вложение доступно только в приложении TikTok',az:'Qoşma yalnız TikTok tətbiqində açılır',en:'Attachment available in the TikTok app only'}[window.tenantI18n?.language]||'Вложение доступно только в приложении TikTok'):row.body,
       happened_at:row.sent_at?new Date(row.sent_at*1000).toISOString():null};
@@ -322,7 +319,10 @@
       view.error.textContent='';
       if(older && view.awaitingEarlier)view.error.textContent='Запрошена более ранняя история TikTok.';
       else if(older && !latest.length && result.earlier_available)view.error.textContent='Более ранняя история пока недоступна.';
-    } catch(e) { if(view===chat)view.error.textContent='Не удалось загрузить историю TikTok. '+e.message; }
+    } catch(e) { if(view===chat){
+        if([401,403,404].includes(e.status)){window.tenantOperator.closeDialog(false,true);return;}
+        view.error.textContent='Не удалось загрузить историю TikTok. '+e.message;
+      } }
     finally {view.busy=false;}
   }
   function pendingKey(view) {
@@ -471,15 +471,16 @@
     const back=node('button','‹','operator-back-to-list');back.type='button';back.dataset.operatorBack='';
     back.setAttribute('aria-label',labels().back);back.title=labels().back;
     const header=byId('operatorConversationHeader');
-    const title=node('div','','operator-conversation-head-copy'), identity=node('div','','operator-dialog-head');
-    const name=node('strong',row.title||row.thread,'operator-dialog-title operator-dialog-title-text');
-    const subtitle=node('div','','operator-dialog-head-secondary'),companyName=node('span');
-    view.lifecycle=node('small','','operator-agent-label');
-    subtitle.append(node('span','TikTok','operator-channel-label'),view.lifecycle,companyName);
-    view.phoneSubtitle=node('span',row.confirmed_phone||row.shared_phone,'operator-row-sub');
-    view.phoneSubtitle.title=({ru:'Номер из сообщения клиента',az:'Müştərinin mesajındakı nömrə',en:'Phone from customer message'})[window.tenantI18n?.language]||'Номер из сообщения клиента';
-    identity.append(name,view.phoneSubtitle,subtitle);title.append(identity);
-    header.replaceChildren(back,avatar(row),title);
+    window.tenantOperator.renderHistoryHeader(header,{provider:'tiktok',channel_name:'TikTok'},
+      {name:row.title||row.thread,phone:row.confirmed_phone||row.shared_phone||''});
+    const title=header.querySelector('.operator-conversation-head-copy');
+    const subtitle=title.querySelector('[data-header-meta]'),companyName=title.querySelector('[data-header-company]');
+    const photo=avatar(row);photo.classList.add('operator-header-avatar');
+    title.querySelector('.operator-header-avatar').replaceWith(photo);
+    view.phoneSubtitle=subtitle.querySelector('[data-header-phone]')||node('span','','operator-client-phone');
+    if(!view.phoneSubtitle.isConnected)subtitle.prepend(view.phoneSubtitle);
+    view.lifecycle=node('small','','operator-agent-label');subtitle.append(view.lifecycle);
+    header.prepend(back);
     const body=node('section','','operator-chat-main'), shell=node('section','','operator-dialog-shell');
     shell.dataset.tiktokChat='';
     const layout=node('div','','operator-dialog-body'), scroll=node('div','','operator-chat-scrollarea');
@@ -510,7 +511,7 @@
         event.preventDefault();send(view);
       }
     };
-    view.send=node('button','↑','primary');view.send.type='submit';view.send.dataset.tiktokSend='';
+    view.send=node('button','↑','primary');view.send.type='submit';view.send.dataset.tiktokSend='';view.send.classList.add('operator-composer-primary');
     view.send.setAttribute('aria-label',labels().send);view.send.title=labels().send;
     try{
       const saved=JSON.parse(sessionStorage.getItem(pendingKey(view)));
@@ -520,13 +521,13 @@
     }catch{}
     const actions=node('div','','operator-composer-actions');
     view.work=node('div','','operator-active-lifecycle-actions');
-    const ai=node('button','AI','outline operator-composer-ai');ai.type='button';
+    const ai=node('button','AI','outline operator-icon-action');ai.type='button';
     const reason=({ru:'Для этого источника не назначен AI-помощник.',en:'No AI assistant is assigned to this source.',az:'Bu mənbəyə AI köməkçisi təyin edilməyib.'})[window.tenantI18n?.language]||'Для этого источника не назначен AI-помощник.';
     ai.disabled=true;ai.title=reason;ai.setAttribute('aria-label','AI · '+reason);
     actions.append(ai,view.work,view.send);
     window.tenantDialogComposer?.setSendIcon?.(view.send);
     view.emoji=window.tenantDialogComposer?.mountEmoji(view.input,actions,'tiktokComposer',view.send);
-    form.onsubmit=event=>{event.preventDefault();send(view);};form.append(view.entry,view.input,actions);
+    form.onsubmit=event=>{event.preventDefault();send(view);};form.append(view.input,actions);
     view.canReplyKnown=row.can_reply===true;
     updateComposer(view,view.canReplyKnown);
     if(context.source){
@@ -548,9 +549,29 @@
       };
       title.append(actions);header.append(show,phone);
 
-      const panel=node('details');panel.dataset.tiktokCompany='';panel.open=!window.matchMedia?.('(max-width:900px)').matches;
-      view.companyHost=node('div');
-      panel.append(node('summary',labels().company),view.companyHost);layout.append(body,panel);
+      const panel=node('dialog');view.panel=panel;panel.id='operatorCompanyPanel';panel.dataset.tiktokCompany='';
+      panel.setAttribute('aria-label',labels().company);
+      panel.innerHTML=window.tenantOperator.companyPanelFrame('');
+      view.companyHost=panel.querySelector('#operatorClientCompanyHost');
+      view.handlerName=node('span');
+      const handler=node('div','','operator-client-panel-row');
+      handler.append(node('small',({ru:'Ответственный',az:'Məsul şəxs',en:'Responsible employee'})[window.tenantI18n?.language]||'Ответственный'),view.handlerName);
+      panel.querySelector('.operator-client-panel-content').append(handler);
+      const trigger=node('button','☷','operator-icon-button');trigger.id='operatorCompanyPanelOpen';
+      trigger.type='button';trigger.title=labels().company;trigger.setAttribute('aria-label',labels().company);
+      trigger.setAttribute('aria-controls',panel.id);
+      const mobile=window.matchMedia('(max-width:900px)');
+      const toggle=value=>{
+        if(value&&!panel.open){if(mobile.matches)panel.showModal();else panel.show();}
+        else if(!value&&panel.open)panel.close();
+        trigger.setAttribute('aria-expanded',String(panel.open));
+      };
+      tools.append(trigger);byId('operatorConversationLayout').append(panel);
+      trigger.onclick=()=>toggle(!panel.open);
+      panel.querySelector('#operatorCompanyPanelClose').onclick=()=>toggle(false);
+      panel.onclose=()=>trigger.setAttribute('aria-expanded','false');
+      mobile.addEventListener('change',()=>{toggle(false);toggle(!mobile.matches);},{signal:view.abort.signal});
+      toggle(!mobile.matches);
     }
     if(context.source&&window.tenantTaskFlow){
       const flow=window.tenantTaskFlow;
@@ -581,25 +602,57 @@
           }catch{if(current())view.error.textContent=flow.labels().unavailable;}
           finally{if(current())create.disabled=false;}
         };
-        header.append(create);
+        view.createTask=()=>create.click();header.append(create);
       }
       body.append(related);void loadTasks();
     }
     workControls(view,row,context.readOnly);
-    body.append(scroll,view.error,view.commandStatus,form);
+    body.append(scroll,view.error,view.commandStatus,view.entry,form);
     if(!layout.contains(body))layout.append(body);
     shell.append(layout);
     byId('operatorConversationContent').replaceChildren(shell);
     const route={provider:'tiktok',lead_id:0,channel_id:context.source,conversation_id:row.thread};
+    if(context.source && window.tenantDialogSourceTabs){
+      let notesRevision,notesHost;
+      const notesRequest=async(data)=>{
+        const response=await fetch('/api/platform/dialog-documents',{method:'POST',credentials:'same-origin',
+          headers:{'Content-Type':'application/json'},signal:view.abort.signal,
+          body:JSON.stringify({...data,route,expected_tenant_id:context.member.tenant_id,expected_user_id:context.member.telegram_id})});
+        if(!response.ok||!view.isCurrent())throw Error('TikTok · '+response.status);
+        const {result}=await response.json();
+        if(!view.isCurrent())return;
+        notesRevision=result.route_revision;
+        notesHost.replaceChildren(...result.notes.map(note=>{
+          const item=node('article','','operator-system-event');
+          item.append(node('small',[note.employee_name,new Date(note.at).toLocaleString()].filter(Boolean).join(' · ')),node('p',note.note));
+          return item;
+        }));
+      };
+      window.tenantDialogSourceTabs({source:'tiktok',key:JSON.stringify([context.key,row.thread]),panel:form,
+        canComment:context.readOnly!==true,
+        onCommentOpen:noteForm=>{
+          if(!notesHost){notesHost=node('div','','operator-note-history');noteForm.prepend(notesHost);}
+          notesHost.textContent='…';
+          void notesRequest({action:'notes'}).catch(error=>{if(view.isCurrent())notesHost.textContent=error.message;});
+        },
+        save:async({note,request_id})=>{
+          if(!notesRevision)await notesRequest({action:'notes'});
+          await notesRequest({action:'comment',fields:{note},request_id,expected_route_revision:notesRevision});
+        }});
+    }
     view.openDocuments=host=>{
       view.records?.abort();
       view.documentsHost=host;
-      view.records=window.tenantDialogCrm?.mountDocuments({host,route,member:context.member,isCurrent:view.isCurrent});
+      view.records=window.tenantDialogCrm?.mountDocuments({host,route,member:context.member,isCurrent:view.isCurrent,onTask:view.createTask,title:row.title});
     };
     if(view.companyHost)window.tenantDialogueCompany?.mount({
       host:view.companyHost,nameHost:companyName,route:{...route,lead_id:'0'},
-      member:context.member,isCurrent:view.isCurrent,multiCompany:true,selectionOnly:true,crmEnabled:context.documents===true,
+      member:context.member,isCurrent:view.isCurrent,multiCompany:true,crmEnabled:context.documents===true,
       onCrmOpen:view.openDocuments,
+      onCompanySetChanged:name=>{
+        if(!view.isCurrent())return;
+        context.companyNames.set(view.id,name||'');draw();
+      },
       onCrmClear:()=>view.records?.abort()
     });
     reconcileCommands(view);
@@ -642,7 +695,7 @@
             window.tenantOperator?.soundTikTokIncoming?.(ctx.source,row.thread,row.last_incoming_id);
         }
         ctx.hasSnapshot=true;
-        ctx.rows=rows;ctx.error=state.state==='sync_error'?'TikTok · часть истории пока недоступна':'';
+        ctx.companyNames.clear();ctx.rows=rows;ctx.error=state.state==='sync_error'?'TikTok · часть истории пока недоступна':'';
         if(chat) {
           const current=rows.find(row=>row.thread===chat.id);
           if(!current) window.tenantOperator.closeDialog(false,true);
@@ -659,7 +712,7 @@
         ctx.error='Список TikTok временно недоступен';draw();
       }}
       finally {if(ctx===context)loading=false;}
-      if(ctx===context && chat) {const view=chat;await receipt(view);if(view===chat)await refreshHistory(view);
+      if(ctx===context && chat) {const view=chat;await Promise.all([receipt(view),refreshHistory(view)]);
         if(view===chat && view.awaitingEarlier)await refreshHistory(view,true);}
     }
     if(ctx===context){clearTimeout(timer);timer=setTimeout(poll,5000);}
@@ -667,10 +720,10 @@
   function mount(member, allowed, search, source=null, queue="all", own=false) {
     if(!allowed || !member || !byId('view-dialogs')?.classList.contains('active')) {if(context)reset();return;}
     const key=JSON.stringify([member.tenant_id,member.telegram_id,source]);
-    if(context?.key!==key){reset();context={key,member,source,queue,own,rows:[],search:'',abort:new AbortController()};void poll();}
+    if(context?.key!==key){reset();context={key,member,source,queue,own,rows:[],companyNames:new Map(),search:'',abort:new AbortController()};void poll();}
     context.queue=queue;context.own=own;context.search=search.toLowerCase();byId('operatorRows')?.append(host);draw();
   }
   for(const name of ['tenant-auth-invalid','tenant-auth-pending'])document.addEventListener(name,()=>{reset();updateUnreadCount();});
   document.addEventListener('tenant-view',e=>{if(e.detail?.view!=='dialogs')reset();});
-  window.tenantTikTokDialogs={api,mount,close,reset};
+  window.tenantTikTokDialogs={api,mount,close,reset,hasActiveChat:()=>!!chat};
 })();

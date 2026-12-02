@@ -614,7 +614,11 @@ class RailwayBrowser:
             rotating=[head[3+self.head_cursor%(len(head)-3)]]
             self.head_cursor+=1
         deadline = time.monotonic() + 18
-        for thread in head[:1]+([requested] if requested else [])+self.journal.pending_threads(*self.scope,limit=4)+head[1:3]+rotating:
+        pending=self.journal.pending_threads(*self.scope,limit=4)
+        deferred=self.journal.deferred_threads(*self.scope)
+        for thread in ([requested] if requested else [])+pending+head[:3]+rotating:
+            if thread in deferred and thread!=requested:
+                continue
             if time.monotonic() >= deadline or await asyncio.to_thread(self.journal.has_queued_send,*self.scope):
                 if requested and requested not in visited and self.requested_history is None:
                     self.requested_history=requested

@@ -14,7 +14,7 @@ def provision_schema(cur):
     cur.execute("""CREATE TABLE IF NOT EXISTS saas_dialog_internal_comments (
         tenant_id UUID NOT NULL,
         id UUID NOT NULL,
-        provider TEXT NOT NULL CONSTRAINT dialog_comments_source_check CHECK (provider IN ('connect', 'kommo', 'operator_widget')),
+        provider TEXT NOT NULL CONSTRAINT dialog_comments_source_v2 CHECK (provider IN ('connect', 'kommo', 'operator_widget','tiktok')),
         channel_id TEXT NOT NULL,
         conversation_id TEXT NOT NULL,
         lead_id BIGINT NOT NULL,
@@ -25,13 +25,12 @@ def provision_schema(cur):
         PRIMARY KEY (tenant_id, id)
     )""")
     cur.execute("""DO $$ BEGIN
-        IF EXISTS (SELECT FROM pg_constraint
-            WHERE conrelid='saas_dialog_internal_comments'::regclass
-              AND conname='saas_dialog_internal_comments_provider_check') THEN
+        IF NOT EXISTS (SELECT FROM pg_constraint
+            WHERE conrelid='saas_dialog_internal_comments'::regclass AND conname='dialog_comments_source_v2') THEN
             ALTER TABLE saas_dialog_internal_comments
-              DROP CONSTRAINT saas_dialog_internal_comments_provider_check,
-              ADD CONSTRAINT dialog_comments_source_check
-                CHECK (provider IN ('connect', 'kommo', 'operator_widget'));
+              DROP CONSTRAINT IF EXISTS saas_dialog_internal_comments_provider_check,
+              DROP CONSTRAINT IF EXISTS dialog_comments_source_check,
+              ADD CONSTRAINT dialog_comments_source_v2 CHECK (provider IN ('connect','kommo','operator_widget','tiktok'));
         END IF;
     END $$""")
     cur.execute("""CREATE INDEX IF NOT EXISTS saas_dialog_internal_comments_route_idx

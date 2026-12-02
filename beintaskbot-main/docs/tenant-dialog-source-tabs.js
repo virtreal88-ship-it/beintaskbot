@@ -45,7 +45,7 @@
     if (next !== session) { reset(); session = next; }
   });
 
-  window.tenantDialogSourceTabs = function({source,key,panel,lifecycleActions,canComment,save}) {
+  window.tenantDialogSourceTabs = function({source,key,panel,lifecycleActions,canComment,save,onCommentOpen}) {
     const labels = copy[window.tenantI18n?.language] || copy.ru;
     if (!last || last.key !== key || last.source !== source) last = {key,source,active:source,text:''};
     const state = last;
@@ -64,14 +64,14 @@
     const noteActions=actionsHome?document.createElement('div'):null;
     if(noteActions){noteActions.className='dialog-note-lifecycle-actions';form.append(noteActions);}
     let allowed = canComment;
-    const kinds = ['widget','whatsapp','comment'];
+    const kinds = ['widget',source==='tiktok'?'tiktok':'whatsapp','comment'];
     const buttons = kinds.map((kind,i) => {
-      const btn = document.createElement('button'); btn.type = 'button'; btn.textContent = labels[i];
+      const btn = document.createElement('button'); btn.type = 'button'; btn.textContent = kind==='tiktok'?'TikTok':labels[i];
       if (kind !== source && kind !== 'comment') {btn.disabled = true; btn.title = labels[4];}
       btn.onclick = () => {
         if (btn.disabled) return;
         state.active = kind; paint();
-        if (kind === 'comment') field.focus();
+        if (kind === 'comment') {field.focus();onCommentOpen?.(form);}
       };
       bar.append(btn);
       return btn;
@@ -106,6 +106,7 @@
       }
     };
     paint();
+    if (state.active === 'comment') onCommentOpen?.(form);
     return {setCommentAllowed(value) {allowed = value; paint();}};
   };
 })();

@@ -403,7 +403,7 @@ _CARD_SELECT = '''SELECT t.*,t.customer_display_name AS contact_name,t.customer_
  LEFT JOIN saas_tenant_members assignee ON assignee.tenant_id=t.tenant_id AND assignee.telegram_id=t.assigned_to'''
 
 
-_SELECT = '''SELECT t.*,t.customer_display_name AS contact_name,t.customer_phone AS phone,t.customer_phone AS customer_verified_phone,c.lead_id,COALESCE(lm.last_message_at,c.last_message_at) AS last_message_at,ch.name AS channel_name,m.display_name AS assignee_name,creator.display_name AS creator_name,
+_SELECT = '''SELECT t.*,t.customer_display_name AS contact_name,t.customer_phone AS phone,t.customer_phone AS customer_verified_phone,c.lead_id,COALESCE(lm.last_message_at,c.last_message_at) AS last_message_at,CASE WHEN origin.provider='tiktok' THEN 'TikTok' ELSE ch.name END AS channel_name,m.display_name AS assignee_name,creator.display_name AS creator_name,
  (SELECT substring(e.event_key from 8) FROM saas_support_events e WHERE e.tenant_id=t.tenant_id
    AND e.ticket_id=t.id AND e.event_key LIKE 'manual:%%' ORDER BY e.event_key LIMIT 1) AS create_request_id,
  cs.state AS ai_state,cs.reason AS ai_reason,a.name AS agent_name,cs.agent_id AS agent_id,
@@ -417,8 +417,9 @@ _SELECT = '''SELECT t.*,t.customer_display_name AS contact_name,t.customer_phone
  ch.active AS channel_active,cs.updated_at AS ai_updated_at,
  NOT ai_legacy_blocked(t.tenant_id,t.channel_id::text,t.conversation_id) AS unambiguous
  FROM saas_support_tickets t
- JOIN saas_connect_conversations c ON c.tenant_id=t.tenant_id AND c.connect_channel_id=t.channel_id AND c.conversation_id=t.conversation_id
- JOIN saas_connect_channels ch ON ch.tenant_id=t.tenant_id AND ch.connect_channel_id=t.channel_id
+ LEFT JOIN saas_connect_conversations c ON c.tenant_id=t.tenant_id AND c.connect_channel_id=t.channel_id AND c.conversation_id=t.conversation_id
+ LEFT JOIN saas_connect_channels ch ON ch.tenant_id=t.tenant_id AND ch.connect_channel_id=t.channel_id
+ LEFT JOIN saas_external_dialog_routes origin ON origin.tenant_id=t.tenant_id AND origin.id=t.external_route_id
  JOIN saas_tenants company ON company.id=t.tenant_id
  LEFT JOIN saas_ai_agent_settings s ON s.tenant_id=t.tenant_id
  LEFT JOIN LATERAL (SELECT agent_id,state,error_code FROM saas_ai_agent_jobs j0 WHERE j0.tenant_id=t.tenant_id
@@ -455,7 +456,9 @@ def _case_companies(cur, tenant, policy, tickets):
     # These rows have already passed the support ticket predicate. This
     # projection contains company labels only, never dialog access.
     routes = {('connect', row['lead_id'], str(row['channel_id']), row['conversation_id'])
-              for row in tickets}
+              for row in tickets if not row.get('external_route_id')}
+    if not routes:
+        return {}
     return list_company_badges(cur, tenant, routes, policy=policy, authorized_cases=case_read)
 
 
@@ -468,7 +471,8 @@ def listing(profile, status='unresolved', assignee='', offset=0, search='', chan
         with conn.cursor() as cur:
             tenant, actor, policy = policy_access(cur, profile)
             scope_sql, scope_args = predicate(policy)
-            where, args = ['t.tenant_id=%s::uuid', scope_sql], [tenant, *scope_args]
+            where, args = ['t.tenant_id=%s::uuid', scope_sql,
+                '(origin.id IS NOT NULL OR (ch.connect_channel_id IS NOT NULL AND c.conversation_id IS NOT NULL))'], [tenant, *scope_args]
             if status == 'unresolved':
                 where.append("t.status<>'resolved'")
             elif status == 'attention':
@@ -504,11 +508,11 @@ def listing(profile, status='unresolved', assignee='', offset=0, search='', chan
                     policy.allows_resource('support','update',owned_resource_metadata(cur,tenant,row,lock=True))
                     for row in rows[:50])
             members = eligible_members(cur, tenant) if editable else []
-            cur.execute("SELECT count(*) AS total FROM saas_support_tickets t WHERE t.tenant_id=%s::uuid AND t.external_route_id IS NULL AND t.status<>'resolved' AND " + scope_sql,(tenant,*scope_args))
+            cur.execute("SELECT count(*) AS total FROM saas_support_tickets t WHERE t.tenant_id=%s::uuid AND t.status<>'resolved' AND " + scope_sql,(tenant,*scope_args))
             unresolved_count=int(cur.fetchone()['total'])
             cur.execute("""SELECT count(*) AS total FROM saas_support_tickets t
               LEFT JOIN saas_support_sla_policies sla ON sla.tenant_id=t.tenant_id
-              WHERE t.tenant_id=%s::uuid AND t.external_route_id IS NULL AND t.status<>'resolved' AND """+scope_sql+""" AND
+              WHERE t.tenant_id=%s::uuid AND t.status<>'resolved' AND """+scope_sql+""" AND
                 (t.priority IN ('urgent','high') OR
                  (CASE WHEN t.response_due_manual THEN t.response_due_at
                        WHEN sla.response_hours ? t.priority THEN t.created_at + make_interval(hours=>(sla.response_hours->>t.priority)::integer)
@@ -617,7 +621,10 @@ def detail(profile, ticket_id, before=None, message_id=None, *, notification_id=
             cur.execute('SELECT external_route_id FROM saas_support_tickets WHERE tenant_id=%s::uuid AND id=%s::uuid',(tenant,ticket_id))
             if (cur.fetchone() or {}).get('external_route_id'):
                 from tenant_external_dialog_documents import fetch_document,project_document
-                ticket=project_document('ticket',fetch_document(cur,tenant,'ticket',ticket_id))
+                row=fetch_document(cur,tenant,'ticket',ticket_id)
+                ticket={**project_document('ticket',row),**{key:row.get(key) for key in (
+                    'original_description','created_at','updated_at','created_by','history_scope','source')}}
+                ticket.update(channel_name='TikTok',support_update_allowed=False,controls_allowed=False,resume_allowed=False)
                 return {'ticket':ticket,'messages':[],'next_before':None,'external_source':True}
             select = _CARD_SELECT if compact or case_activity else _SELECT
             cur.execute(select + ' WHERE t.tenant_id=%s::uuid AND t.id=%s::uuid AND t.deleted_at IS NULL', (tenant,ticket_id))

@@ -1,4 +1,5 @@
 """Owner-only pilot access to the selected company's private TikTok gateway."""
+import hashlib
 import hmac
 from importlib.util import find_spec
 import json
@@ -83,6 +84,51 @@ async def dispatch_access(request):
         return web.Response(status=204 if source_access(profile,"update") else 403)
     except (KeyError,TypeError,ValueError,TenantLinearError):
         return web.Response(status=403)
+
+
+def _company_labels(profile, rows):
+    """Only project labels for the exact routes returned by the authorized gateway snapshot."""
+    from tenant_dialog_company_binding import feature_for, _key
+    from tenant_dialog_company_set import _access, active_list_companies, budget, dialogue_chooser_enabled
+    from tenant_beinsystems_operator import OperatorError
+    from tenant_platform import _connect
+    from tenant_tiktok_source import source_for
+    from psycopg import OperationalError
+    from psycopg.errors import UndefinedTable
+    if not rows or not feature_for(profile):
+        return {}
+    tenant=profile['tenant_id']
+    try:
+        routes={_key('tiktok',0,source_for(tenant),row['thread']) for row in rows}
+        with _connect() as conn, conn.cursor() as cur:
+            budget(cur)
+            _,_,policy=_access(cur,profile,next(iter(routes)),tiktok_verified=True)
+            companies=active_list_companies(cur,tenant,routes,chooser=dialogue_chooser_enabled(tenant),policy=policy)
+            return {route[3]:company[1] for route,company in companies.items()}
+    except (OperatorError,TenantLinearError,OperationalError,UndefinedTable):
+        return {}
+
+
+def _employee_names(tenant, actors):
+    from tenant_platform import _connect
+    with _connect() as conn, conn.cursor() as cur:
+        cur.execute("""SELECT telegram_id,display_name FROM saas_tenant_members
+            WHERE tenant_id=%s::uuid AND telegram_id=ANY(%s::bigint[])""",(tenant,sorted(actors)))
+        return {int(row['telegram_id']):row['display_name'] for row in cur.fetchall()}
+
+
+async def _label_employees(profile, rows):
+    def actor(row):
+        value=str(row.get('crm_operator') or row.get('operator') or '')
+        return int(value) if value.isascii() and value.isdigit() and len(value)<=18 else None
+    actors={actor(row) for row in rows}-{None}
+    own=int(profile['telegram_id'])
+    names={own:profile.get('display_name') or ''}
+    if actors-{own}:
+        names.update(await session_io.run(_employee_names,profile['tenant_id'],actors-{own}))
+    for row in rows:
+        if name:=names.get(actor(row)):
+            row['employee_name']=name
 
 
 def handler(member, origin, logger):
@@ -181,7 +227,12 @@ def handler(member, origin, logger):
                         from tenant_policy import TenantPolicy
                         response["can_save_contact"] = TenantPolicy(current).allows_action("customers","view") and any(
                             TenantPolicy(current).allows_action("customers", permission) for permission in ("create","update"))
+                    if workspace and result.status==200:
+                        await _label_employees(profile,response.get("dialogs",[])+response.get("messages",[]))
                     if workspace and "dialogs" in response:
+                        names=await session_io.run(_company_labels,profile,response["dialogs"])
+                        for row in response["dialogs"]:
+                            row["dialog_company_name"]=names.get(row["thread"],"")
                         response["related_documents_available"]=HAS_DIALOG_DOCUMENTS
                     if workspace and not source_access(profile,"update"):
                         if "can_reply" in response:
@@ -189,6 +240,15 @@ def handler(member, origin, logger):
                         for row in response.get("dialogs",[]):
                             row["can_reply"] = False
                         response["read_only"] = True
+                    if workspace and request.method=="GET" and result.status==200 and (
+                            request.query.get("snapshot")=="1" or "messages" in response and not request.query.get("after")):
+                        # Validate the entire current, permission-filtered projection before allowing reuse.
+                        encoded=json.dumps(response,ensure_ascii=False,separators=(",",":")).encode()
+                        tag='"'+hashlib.sha256(encoded).hexdigest()+'"'
+                        headers={**HEADERS,"ETag":tag}
+                        if request.headers.get("If-None-Match")==tag:
+                            return web.Response(status=304,headers=headers)
+                        return web.Response(body=encoded,content_type="application/json",headers=headers)
                     return web.json_response(response, status=result.status, headers=HEADERS)
         except TenantLinearError as exc:
             return error(str(exc), exc.status)
