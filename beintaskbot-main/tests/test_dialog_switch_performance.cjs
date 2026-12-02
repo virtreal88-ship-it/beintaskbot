@@ -7,7 +7,7 @@ const routes=fs.readFileSync(path.join(root,'tenant_web_routes.py'),'utf8');
 
 assert.match(ui,/query\.set\('compact_history','1'\)/,'dialogue views request bounded timeline pages');
 assert.match(ui,/query\.set\('defer_delivery_status','1'\)/,'best-effort receipts do not block history display');
-assert.match(api,/options\['message_limit'\]=15/,'the UI compact-page flag limits initial and older pages');
+assert.match(api,/options\['message_limit'\]=10/,'the UI compact-page flag limits initial and older pages');
 assert.match(ui,/dialogs\/delivery-statuses/,'delivery receipts are fetched asynchronously');
 assert.match(api,/delivery_status_candidates/,'receipt lookup validates its route before contacting Connect');
 assert.match(routes,/dialogs\/delivery-statuses/,'the protected receipt endpoint is registered');

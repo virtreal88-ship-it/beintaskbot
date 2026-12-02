@@ -1379,7 +1379,8 @@
     const ownCheck=cache.startCheck(),check={...ownCheck};
     // Read a small disk baseline concurrently. Only the authorized server
     // manifest below determines which bytes, if any, may enter the view.
-    const diskBaseline=proof&&!hit.rows&&hit.meta.bytes<=65536?cache.read(hit):null;
+    const eagerReadLimit=resource==='dialogs/history'?1024*1024:65536;
+    const diskBaseline=proof&&!hit.rows&&hit.meta.bytes<=eagerReadLimit?cache.read(hit):null;
     const payload=await rawApi(endpoint+path,{headers:{'X-Dialog-Cache':'1','X-Dialog-Rows':hashes.join(','),'X-Dialog-Context':proof?.context||''}});
     const issued=historyResponseStarts.get(payload);
     if(issued){check.start=Math.min(check.start,issued.start);check.wall=Math.min(check.wall,issued.wall);}
@@ -3814,13 +3815,17 @@
           !(preferGroupSource&&isDialogGroup(page.dialog))){
         const placeholder=content?.querySelector('.operator-dialog-loading-history');
         if(placeholder){
+          // After a reload history.state contains identifiers only. Publish the
+          // authorized name in the same frame as its matching ten messages.
+          const title=$('operatorConversationHeader')?.querySelector('.operator-dialog-title-text');
+          if(title)title.textContent=dialogTitle(page.dialog);
           placeholder.replaceWith(checkedReceipt.transcript);
           content.querySelector('.operator-dialog-skeleton-label')?.remove();
-          announceDialogOpen(route);
-          document.dispatchEvent(new CustomEvent('tenant-chat-attachments-ready'));
           await new Promise(resolve=>afterLayout(()=>setTimeout(resolve,0)));
           if(version!==epoch||revision!==openRevision||readSerial!==dialogReadSerial||
               !window.tenantDialogOnlineCache.remaining(checkedReceipt))return false;
+          // renderDialog initializes chat integrations and visible attachments.
+          // Doing that on the transient shell also delays its first paint.
         }
       }
     }
