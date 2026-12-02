@@ -23,6 +23,7 @@ INBOX = "https://www.tiktok.com/business-suite/messages"
 LOGIN = "https://www.tiktok.com/login/qrcode"
 SELF = 'a[data-e2e="nav-profile"][href*="/@"], a[data-e2e="profile-icon"][href*="/@"], [data-e2e="profile-icon"] a[href*="/@"]'
 QR = '[data-e2e="qr-code"] canvas, [data-e2e="qr-code"] img, [data-e2e="qr-code"] svg'
+VERIFICATION = ':is([data-e2e="captcha"], iframe[src*="captcha"], input[autocomplete="one-time-code"]):visible'
 EMPTY = '[data-e2e="dm-empty-conversation-list"], [data-e2e="dm-new-empty-inbox"]'
 EDITOR = '[data-e2e="message-input-area"] [contenteditable="true"], [data-e2e="dm-new-input"] [contenteditable="true"], [contenteditable="true"][role="textbox"]'
 SEND = 'button[data-e2e="message-send"], [data-e2e="dm-new-send-btn"][role="button"], button[aria-label="Send"]'
@@ -187,7 +188,9 @@ class RailwayBrowser:
             self.state = "confirming"
             self.qr = self.qr_expiry = None
             await page.goto(INBOX, wait_until="domcontentloaded")
-            await page.locator(SELF).first.wait_for(timeout=12000)
+            await self.check_login_page(page)
+            await page.locator(f':is({SELF}):visible, {VERIFICATION}').first.wait_for(timeout=12000)
+            await self.check_login_page(page)
             if await identity(page) != self.owner:
                 raise Conflict("Unverified inbox account")
 
@@ -201,6 +204,11 @@ class RailwayBrowser:
         self.qr = self.qr_expiry = None
         self.pause_reason, self.retry_at = reason, max(self.retry_at, until)
         self.journal.postpone_pairing(*self.scope, reason, self.retry_at)
+
+    async def check_login_page(self, page):
+        if not first_party(page.url) or await page.locator(VERIFICATION).first.is_visible():
+            self.last_pairing["site_event"] = "verification_required"
+            raise Conflict("Login requires platform verification")
 
     async def await_scan(self, page):
         def report(event):
@@ -217,14 +225,12 @@ class RailwayBrowser:
             started = time.monotonic()
             saw_valid_qr = False
             while True:
-                if not first_party(page.url) or await page.locator('[data-e2e="captcha"], iframe[src*="captcha"]').first.is_visible():
-                    self.last_pairing["site_event"] = "verification_required"
-                    raise Conflict("Login requires platform verification")
-                if observation.pause_reason:
-                    raise PairingPostponed()
-                if observation.failed:
-                    raise Conflict("Login declined or unavailable")
                 try:
+                    await self.check_login_page(page)
+                    if observation.pause_reason:
+                        raise PairingPostponed()
+                    if observation.failed:
+                        raise Conflict("Login declined or unavailable")
                     who = await identity(page)
                 except BrowserError as exc:
                     if "navigation" in str(exc).lower() or "context was destroyed" in str(exc).lower():

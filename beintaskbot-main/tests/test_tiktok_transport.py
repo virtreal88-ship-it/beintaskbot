@@ -218,6 +218,36 @@ class TransportTests(unittest.IsolatedAsyncioTestCase):
                 self.assertIsNone(runtime.card)
                 self.assertEqual(len(attempts),1)
 
+    async def test_visible_native_verification_stops_login_before_profile_is_saved(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp)
+            scope=str(uuid4()),str(uuid4())
+            journal=Journal(root/"db")
+            journal.configure(*scope,60)
+            vault=ProfileVault(root/"vault",root/"scratch",os.urandom(32))
+            visits=[]
+
+            @asynccontextmanager
+            async def fixture_browser(chromium,vault,tenant,account):
+                async with open_browser(chromium,vault,tenant,account,channel="chrome") as ctx:
+                    async def verification(route):
+                        if route.request.url=="https://www.tiktok.com/login/qrcode":
+                            visits.append(route.request.url)
+                            return await route.fulfill(content_type="text/html",
+                                body='<div data-e2e="captcha" hidden></div><input autocomplete="one-time-code">')
+                        return await route.abort()
+                    await ctx.route("**/*",verification)
+                    yield ctx
+
+            runtime=RailwayBrowser(journal,scope,vault,"owner","peer",browser=fixture_browser)
+            runtime.connect(str(uuid4()))
+            await asyncio.wait_for(runtime.pairing,25)
+            self.assertEqual(len(visits),1)
+            self.assertEqual(runtime.state,"login_required")
+            self.assertEqual(runtime.status()["last_pairing"]["site_event"],"verification_required")
+            self.assertIsNone(runtime.card)
+            self.assertFalse(vault.exists(*scope))
+
     @patch("qr_login.DEFAULT_QR_PAUSE_SECONDS", 7)
     async def test_shipped_dialogs_to_browser_and_recipient(self):
         tenant, account = str(uuid4()), str(uuid4())

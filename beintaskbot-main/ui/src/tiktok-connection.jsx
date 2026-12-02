@@ -95,7 +95,8 @@ export function TikTokConnection({profile}) {
   },[ticking]);
   const seconds=Math.max(0,Math.ceil(((data?.deadline||0)-now)/1000));
   const retrySeconds=Math.max(0,Math.ceil(((data?.retryDeadline||0)-now)/1000));
-  const reason=paused ? data.retry_reason : data?.state==='login_required' && data.last_pairing?.site_event;
+  const finalEvent=data?.state==='login_required' && data.last_pairing?.site_event;
+  const reason=finalEvent||data?.retry_reason;
   const act=action=>controls.current?.(action);
   return <Stack gap="3" data-tiktok-connection="">
     <Text role="status">{qrReasons[reason]||labels[data?.state]||'Загрузка…'}</Text>
