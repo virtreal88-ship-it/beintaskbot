@@ -45,11 +45,11 @@
   `);
   document.head.append(style);
   const statuses = {posting:'Отправляется', queued:'В очереди', sending:'Отправляется',
-    submitted:'Передано в TikTok', accepted:'Отправлено', unknown:'Результат неизвестен',
+    submitted:'Ожидает подтверждения TikTok', accepted:'Отправлено', unknown:'Результат неизвестен',
     cancelled:'Не отправлено', missing:'Команда не зарегистрирована'};
   const otherStatuses={
-    az:{posting:'Göndərilir',queued:'Növbədə',sending:'Göndərilir',submitted:'TikTok-a ötürüldü',accepted:'Göndərildi',unknown:'Nəticə naməlumdur',cancelled:'Göndərilmədi',missing:'Sorğu qeydə alınmayıb'},
-    en:{posting:'Sending',queued:'Queued',sending:'Sending',submitted:'Submitted to TikTok',accepted:'Sent',unknown:'Outcome unknown',cancelled:'Not sent',missing:'Request not registered'}
+    az:{posting:'Göndərilir',queued:'Növbədə',sending:'Göndərilir',submitted:'TikTok təsdiqi gözlənilir',accepted:'Göndərildi',unknown:'Nəticə naməlumdur',cancelled:'Göndərilmədi',missing:'Sorğu qeydə alınmayıb'},
+    en:{posting:'Sending',queued:'Queued',sending:'Sending',submitted:'Awaiting TikTok confirmation',accepted:'Sent',unknown:'Outcome unknown',cancelled:'Not sent',missing:'Request not registered'}
   };
   const statusText=key=>(otherStatuses[window.tenantI18n?.language]||statuses)[key]||statuses.unknown;
   const chatCopy={
