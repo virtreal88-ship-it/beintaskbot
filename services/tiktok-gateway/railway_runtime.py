@@ -685,10 +685,12 @@ class RailwayBrowser:
         if (job["kind"]=="sync" and self.state=="browser_unavailable" and self.vault.exists(*self.scope)
                 and self.card is None and self.retry_at<=time.time()):
             self.state="resuming"
+        job["_stage"]="session"
         if self.state not in ("resuming","connected","sync_error"):
             return
         async with self.page() as page:
             await page.goto(INBOX, wait_until="domcontentloaded")
+            job["_stage"]="owner"
             try:
                 if await inbox_identity(page, self.owner) != self.owner:
                     raise Conflict("Account changed")
@@ -701,10 +703,18 @@ class RailwayBrowser:
                     self.state = "login_required"
                 raise
             try:
+                job["_stage"]="history"
                 frame = await inbox_frame(page)
                 if job["kind"] == "send":
                     target = job["thread"]
-                    verified = await self.sync_thread(frame,target)
+                    try:
+                        verified = await self.sync_thread(frame,target)
+                    except PendingMessageIdentity:
+                        # The peer history can still be painting after the selected row changes.
+                        # Repeat the read before creating a draft, keeping every peer check.
+                        await asyncio.sleep(0.5)
+                        verified = await self.sync_thread(frame,target)
+                    job["_stage"]="assignment"
                     previous = self.journal.checkpoint(*self.scope, target)
                     operator = job.get("operator")
                     if operator:
@@ -718,6 +728,7 @@ class RailwayBrowser:
                             raise Conflict("Conversation assignment changed")
                     if not verified or (not operator and verified != self.peer):
                         raise Conflict("Unapproved recipient")
+                    job["_stage"]="composer"
                     editor, send = frame.locator(EDITOR), frame.locator(SEND)
                     await editor.first.wait_for(state="visible", timeout=8000)
                     if await editor.count() != 1:
@@ -725,21 +736,26 @@ class RailwayBrowser:
                     # Business Suite may open its profile menu while proving the owner.
                     # Finish that interaction before composing: the first outside click
                     # can dismiss the menu without activating its intended control.
+                    job["_stage"]="owner"
                     if await inbox_identity(page, self.owner) != self.owner:
                         raise Conflict("Account changed")
+                    job["_stage"]="composer"
                     await editor.click(timeout=5000)
                     await editor.fill(job["body"])
                     await send.first.wait_for(state="visible", timeout=8000)
                     selected = frame.locator(THREAD+'[aria-selected="true"]')
+                    job["_stage"]="access"
                     if operator and (not self.dispatch_access or not await self.dispatch_access(job)):
                         self.journal.cancel_before_dispatch(job)
                         raise PermissionError("Operator no longer has source access")
                     # From here to the single send click, inspect the current page without
                     # moving focus or reopening the account menu.
+                    job["_stage"]="target"
                     if (not on_inbox(page) or await page.locator(VERIFICATION).first.is_visible()
                             or await frame.locator(VERIFICATION).first.is_visible()
                             or await selected.count()!=1 or await selected.get_attribute("data-conv-id")!=target):
                         raise Conflict("Target changed")
+                    job["_stage"]="composer"
                     if (await send.count()!=1 or not await send.is_enabled()
                             or (await editor.inner_text()).strip()!=job["body"].strip()):
                         raise Conflict("Unrecognised composer or changed draft")

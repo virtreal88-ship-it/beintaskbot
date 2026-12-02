@@ -190,6 +190,8 @@ class Journal:
             if "operator" not in {r["name"] for r in db.execute("PRAGMA table_info(outbox)")}:
                 db.execute("ALTER TABLE outbox ADD COLUMN operator TEXT")
             db.execute("CREATE INDEX IF NOT EXISTS outbox_confirmed_receipt ON outbox(tenant,account,thread,receipt) WHERE status='accepted'")
+            if "failure_stage" not in {r["name"] for r in db.execute("PRAGMA table_info(outbox)")}:
+                db.execute("ALTER TABLE outbox ADD COLUMN failure_stage TEXT")
             if "submitted_at" not in {r["name"] for r in db.execute("PRAGMA table_info(outbox)")}:
                 db.execute("ALTER TABLE outbox ADD COLUMN submitted_at REAL")
                 db.execute("ALTER TABLE outbox ADD COLUMN claimed_at REAL")
@@ -730,11 +732,12 @@ class Journal:
 
     def command(self, tenant, account, request, *, operator=None):
         with closing(self.connection()) as db:
-            row = db.execute("SELECT status,receipt,operator FROM outbox WHERE tenant=? AND account=? AND request=?",
+            row = db.execute("SELECT status,receipt,operator,failure_stage FROM outbox WHERE tenant=? AND account=? AND request=?",
                              (tenant, account, str(UUID(request)))).fetchone()
             if not row or (operator is not None and row["operator"] != operator):
                 raise LookupError("Unknown command")
-            return {"status":row["status"],"receipt":row["receipt"]}
+            return {"status":row["status"],"receipt":row["receipt"],
+                    **({"failure_stage":row["failure_stage"]} if row["failure_stage"] else {})}
 
     def has_queued_send(self, tenant, account):
         with closing(self.connection()) as db:
@@ -768,9 +771,12 @@ class Journal:
         return None
 
     def cancel_before_dispatch(self,job):
+        stage=job.get("_stage")
+        if stage not in {"session","owner","history","assignment","composer","access","target"}:
+            stage=None
         with self.transaction() as db:
-            db.execute("""UPDATE outbox SET status='cancelled' WHERE tenant=? AND account=? AND request=?
-                          AND status='sending'""",(job["tenant"],job["account"],job["request"]))
+            db.execute("""UPDATE outbox SET status='cancelled',failure_stage=? WHERE tenant=? AND account=? AND request=?
+                          AND status='sending'""",(stage,job["tenant"],job["account"],job["request"]))
 
     def submitted(self, job):
         """One completed web submission; recipient delivery is unknown."""

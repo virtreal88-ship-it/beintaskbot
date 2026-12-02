@@ -51,6 +51,11 @@
     az:{posting:'Göndərilir',queued:'Növbədə',sending:'Göndərilir',submitted:'TikTok təsdiqi gözlənilir',accepted:'Göndərildi',unknown:'Nəticə naməlumdur',cancelled:'Göndərilmədi',missing:'Sorğu qeydə alınmayıb'},
     en:{posting:'Sending',queued:'Queued',sending:'Sending',submitted:'Awaiting TikTok confirmation',accepted:'Sent',unknown:'Outcome unknown',cancelled:'Not sent',missing:'Request not registered'}
   };
+  const sendStages={
+    ru:{session:'Сессия шлюза',owner:'Проверка аккаунта',history:'Загрузка переписки',assignment:'Назначение диалога',composer:'Поле отправки TikTok',access:'Проверка прав сотрудника',target:'Проверка получателя'},
+    az:{session:'Şlüz sessiyası',owner:'Hesabın yoxlanması',history:'Yazışmanın yüklənməsi',assignment:'Dialoqun təyinatı',composer:'TikTok mesaj sahəsi',access:'Əməkdaşın icazəsi',target:'Alıcının yoxlanması'},
+    en:{session:'Gateway session',owner:'Account verification',history:'Conversation history',assignment:'Conversation assignment',composer:'TikTok composer',access:'Staff permission check',target:'Recipient check'}
+  };
   const statusText=key=>(otherStatuses[window.tenantI18n?.language]||statuses)[key]||statuses.unknown;
   const chatCopy={
     ru:{back:'Назад к диалогам',new:'Новые сообщения',unread:'непрочитанных',write:'Сообщение клиенту',send:'Отправить',company:'Компания',retry:'Повторить'},
@@ -362,7 +367,8 @@
       }
       bubble.dataset.tiktokCommand=command.id;
       if(!echo)bubble.append(node('div',command.text,'operator-message-body'));
-      const meta=node('small',statusText(command.status),'operator-message-meta');
+      const stage=command.status==='cancelled'&&(sendStages[window.tenantI18n?.language]||sendStages.ru)[command.failureStage];
+      const meta=node('small',statusText(command.status)+(stage?' · '+stage:''),'operator-message-meta');
       meta.setAttribute('role','status');
       bubble.append(meta);
       if(command.status==='missing'&&view.allowed){
@@ -384,6 +390,7 @@
         if(command.posting)continue;
         command.status=result.status;
         command.receipt=result.receipt;
+        command.failureStage=result.failure_stage;
       }catch(e){
         if(e.status===404&&!command.posting)command.status='missing';
       }
