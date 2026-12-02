@@ -190,6 +190,72 @@ def ids(data):
     return {company['name']: company['id'] for company in data['companies']}
 
 
+def test_tiktok_company_is_saved_to_verified_account_and_thread(fixture, monkeypatch):
+    from tenant_tiktok_source import policy_key
+
+    f = fixture
+    account = new_id()
+    monkeypatch.setenv('TIKTOK_PILOT_ENABLED', '1')
+    monkeypatch.setenv('TIKTOK_PILOT_TENANT_ID', f['tenant'])
+    monkeypatch.setenv('TIKTOK_PILOT_ACCOUNT_ID', account)
+    monkeypatch.setenv('TIKTOK_GATEWAY_TOKEN', 'x' * 32)
+    monkeypatch.setenv('TIKTOK_STAFF_ENABLED', '1')
+    with f['connect']() as conn:
+        conn.execute("INSERT INTO saas_tenant_workflow_policies(tenant_id,policy_key,value) VALUES(%s,%s,%s::jsonb)",
+                     (f['tenant'], policy_key(account), json.dumps({'employee_ids': [EMPLOYEE]})))
+    route = dict(provider='tiktok', lead_id='0', channel_id=account, conversation_id='test-thread')
+    with pytest.raises(operator.OperatorError):
+        endpoint(actor(f), **route)
+
+    async def scenario():
+        gateway = web.Application()
+
+        async def known(request):
+            assert request.headers.get('Authorization') == 'Bearer ' + 'x' * 32
+            assert request.headers.get('X-Account-Id') == account
+            if request.query.get('known') != 'test-thread':
+                return web.json_response({'error': 'unavailable'}, status=404)
+            return web.json_response({'thread': 'test-thread'})
+
+        gateway.router.add_get('/v1/dialogs', known)
+        app = web.Application()
+        def member(request):
+            profile = actor(f, int(request.headers.get('X-Test-Actor', OWNER)))
+            profile.update(permissions=['dialogs','operator_api'], tenant_status='active',
+                workflow={'policies': {policy_key(account): {'employee_ids': [EMPLOYEE]}}})
+            return profile
+
+        app.router.add_route('*', PATH, dialog_company_handler(member, ORIGIN, logging.getLogger('tiktok-company-test')))
+        async with TestClient(TestServer(gateway)) as upstream, TestClient(TestServer(app)) as client:
+            monkeypatch.setenv('TIKTOK_GATEWAY_URL', str(upstream.make_url('/')))
+
+            async def read(user=OWNER, **override):
+                return await client.get(PATH, params={**route, **override, 'company_set': '1',
+                    'expected_tenant_id': f['tenant'], 'expected_user_id': user},
+                    headers={'X-Test-Actor': str(user)})
+
+            async def post(fields):
+                response = await client.post(PATH, headers={'Origin': ORIGIN}, json={**route, **fields,
+                    'company_set': True, 'expected_tenant_id': f['tenant'], 'expected_user_id': OWNER})
+                assert response.status == 200, await response.json()
+                return await response.json()
+
+            assert (await read()).status == 200
+            assert (await read(VIEWER)).status == 404
+            assert (await read(conversation_id='made-up')).status == 404
+            assert (await read(channel_id=new_id())).status == 404
+            for name in ('Akul', 'Zooplaza'):
+                result = await post({'operator_account': name, 'selection_search': name})
+            companies_by_name = ids(result['company_set'])
+            await post({'action':'select_company', 'company_id':companies_by_name['Zooplaza']})
+            response = await read(EMPLOYEE)
+            assert response.status == 200, await response.json()
+            assert (await response.json())['company_set']['active_company_id'] == companies_by_name['Zooplaza']
+            assert ids(companies(f, 'other')).keys() == {'Other'}
+
+    asyncio.run(scenario())
+
+
 def remove(f, route, name):
     selected = next(company for company in companies(f, route)['companies'] if company['name'] == name)
     return companies(f, route, action='remove_company', company_id=selected['id'], revision=selected['revision'])

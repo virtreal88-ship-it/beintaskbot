@@ -570,7 +570,7 @@ class RailwayBrowser:
 
     async def sync_inbox(self, frame):
         primed = self.journal.has_inbox_observations(*self.scope)
-        head = await inbox_head(frame, self.journal, *self.scope)
+        head = await inbox_head(frame, self.journal, *self.scope, track_new=primed)
         self.inbox_order = {thread: rank for rank, thread in enumerate(head)}
         requested = self.requested_history
         older = next(iter(self.older_requests),None)
@@ -598,8 +598,15 @@ class RailwayBrowser:
             rotating=[head[3+self.head_cursor%(len(head)-3)]]
             self.head_cursor+=1
         for thread in head[:1]+self.journal.pending_threads(*self.scope,limit=6)+([requested] if requested else [])+head[1:3]+rotating:
+            if await asyncio.to_thread(self.journal.has_queued_send,*self.scope):
+                if requested and requested not in visited and self.requested_history is None:
+                    self.requested_history=requested
+                self.last_history_batch={"checked":len(visited),"unavailable":failed}
+                return failed == 0
             await sync_once(thread)
         self.last_history_batch = {"checked":len(visited),"unavailable":failed}
+        if await asyncio.to_thread(self.journal.has_queued_send,*self.scope):
+            return failed == 0
         if older:
             try:
                 await self.sync_thread(frame,older,read_older=True)
@@ -651,10 +658,16 @@ class RailwayBrowser:
                 if job["kind"] == "send":
                     target = job["thread"]
                     verified = await self.sync_thread(frame,target)
+                    previous = self.journal.checkpoint(*self.scope, target)
                     operator = job.get("operator")
                     if operator:
                         work = self.journal.work_state(*self.scope,target)
-                        if work["state"] != "accepted" or work["operator"] != operator:
+                        # A command queued by this operator remains admitted when
+                        # the same operator completes their own conversation.
+                        revision = job.get("work_revision")
+                        accepted = work["state"]=="accepted" and revision in (None,work["revision"])
+                        completed = work["state"]=="closed" and revision==work["revision"]-1
+                        if work["operator"]!=operator or not (accepted or completed):
                             raise Conflict("Conversation assignment changed")
                     if not verified or (not operator and verified != self.peer):
                         raise Conflict("Unapproved recipient")
@@ -677,7 +690,14 @@ class RailwayBrowser:
                     job["_click_attempted"] = True
                     await send.click(timeout=5000)
                     self.journal.submitted(job)
-                    await self.sync_thread(frame, target)
+                    for attempt in range(3):
+                        await self.sync_thread(frame, target)
+                        if not (await editor.inner_text(timeout=2500)).strip():
+                            receipt = self.journal.rendered_send_echo(job, previous)
+                            if receipt:
+                                return receipt
+                        if attempt < 2:
+                            await asyncio.sleep(0.75)
                 else:
                     self.last_history_batch = None
                     if await frame.locator(EMPTY).first.is_visible() and not await frame.locator(THREAD).first.is_visible():

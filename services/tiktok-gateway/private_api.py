@@ -43,6 +43,16 @@ def application(journal, tenant, account, token, *, test_thread=None, transport=
                 return reply({"error":"forbidden"},403)
             if operator and request.method=="GET" and dict(request.query)=={"workspace":"1"}:
                 return reply({"state":runtime.state if runtime else "disabled"})
+            if operator and request.method=="GET" and set(request.query)=={"known"}:
+                thread = identifier(request.query["known"])
+                if len(request.query)!=1 or not await asyncio.to_thread(journal.knows_thread,*scope,thread):
+                    raise LookupError("Unknown conversation")
+                return reply({"thread": thread})
+            if operator and request.method=="POST" and dict(request.query)=={"read":"1"}:
+                body = await request.json()
+                if not isinstance(body,dict) or set(body)!={"thread","message"}:
+                    raise ValueError()
+                return reply(await asyncio.to_thread(journal.mark_read,*scope,body["thread"],operator,body["message"]))
             if operator and request.method=="POST" and dict(request.query)=={"phone":"1"}:
                 body = await request.json()
                 if not isinstance(body,dict) or set(body)!={"thread"} or not runtime:
@@ -130,6 +140,7 @@ def application(journal, tenant, account, token, *, test_thread=None, transport=
                             runtime.older_requests.setdefault(target,None)
                         result["earlier_pending"]=target in runtime.older_requests
                 if operator:
+                    result["read_through"] = await asyncio.to_thread(journal.read_position,*scope,query["thread"],operator)
                     result["work"] = await asyncio.to_thread(journal.work_state, *scope, query["thread"])
                     result["can_reply"] = bool(journal.peer(*scope,query["thread"]) and result["work"]["state"]=="accepted"
                                                and result["work"]["operator"]==operator)

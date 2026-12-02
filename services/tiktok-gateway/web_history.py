@@ -126,7 +126,7 @@ async def sync_open_thread(frame, journal, tenant, account, account_handle, thre
     if (len(incoming) > 1 or peer == account_handle.lower() or (peer and incoming - {peer})
             or (previous is None and peer_handle and peer not in incoming)):
         raise Conflict("The visible history does not confirm this peer")
-    await asyncio.to_thread(journal.page, tenant, account, thread, rows, previous=previous)
+    await asyncio.to_thread(journal.page, tenant, account, thread, rows, previous=previous, recent=latest_first)
     if remember_peer and peer:
         await asyncio.to_thread(journal.bind_peer, tenant, account, thread, peer)
     return rows[-1]["id"]
@@ -140,12 +140,12 @@ async def conversation_window(nodes):
     ])""")
 
 
-async def inbox_head(frame, journal, tenant, account):
+async def inbox_head(frame, journal, tenant, account, *, track_new=False):
     nodes = frame.locator(THREAD)
     await nodes.first.wait_for(state="visible", timeout=10000)
     await scroll(nodes.first, "first")
     rows = await conversation_window(nodes)
-    await asyncio.to_thread(journal.observe_threads, tenant, account, rows, enqueue_new=True, front=True)
+    await asyncio.to_thread(journal.observe_threads, tenant, account, rows, enqueue_new=True, front=True, track_new=track_new)
     return list(dict.fromkeys(row[0] for row in rows))
 
 

@@ -106,6 +106,15 @@ def provision_kommo(cur):
 
 
 def _key(provider, lead_id, channel_id, conversation_id):
+    if provider == 'tiktok':
+        try:
+            if (str(lead_id) == '0' and str(uuid.UUID(channel_id)) == channel_id
+                    and isinstance(conversation_id, str) and 0 < len(conversation_id) <= 200
+                    and all(ord(char) >= 33 for char in conversation_id)):
+                return provider, 0, channel_id, conversation_id
+        except (TypeError, ValueError, AttributeError):
+            pass
+        raise OperatorError('Источник диалога недоступен.', 404)
     if provider not in ('connect','kommo') or type(lead_id) not in (int,str):
         raise OperatorError('Источник диалога недоступен.',404)
     try:
@@ -127,6 +136,8 @@ def _prove(cur, tenant, policy, route, *, action='view', owner_overview=False):
     from tenant_operator_access import assert_route
     from tenant_operator_dialogs import projection, runtime_flag
     provider, lead, channel, conversation = route
+    if provider == 'tiktok':
+        raise OperatorError('Источник диалога недоступен.', 404)
     overview = {'owner_overview':True,'allow_closed_archive':True} if (owner_overview and action=='view' and policy.profile.get('role')=='owner') else {}
     assert_route(cur,tenant,policy,provider,conversation,channel,lead,action=action,**overview)
     # Same exact visible route as history. Kommo assert_route alone proves only
