@@ -111,7 +111,7 @@ def application(journal, tenant, account, token, *, test_thread=None, transport=
             limit = int(query.get("limit", "50"))
             if not 1 <= limit <= 100:
                 raise ValueError()
-            if "thread" in query and set(query) <= {"thread", "limit", "before", "after"}:
+            if "thread" in query and set(query) <= {"thread", "limit", "before", "after", "check_earlier"}:
                 # By default open the latest page for a chat.
                 if not await asyncio.to_thread(journal.checkpoint, *scope, query["thread"]):
                     if (runtime and runtime.state in ("connected","sync_error","resuming")
@@ -122,6 +122,13 @@ def application(journal, tenant, account, token, *, test_thread=None, transport=
                 after = int(query["after"]) if "after" in query else None
                 rows = await asyncio.to_thread(journal.history, *scope, query["thread"], after, limit, before=before)
                 result = {"messages":rows}
+                if runtime and hasattr(runtime,"older_requests"):
+                    target=query["thread"]
+                    result["earlier_available"]=target not in runtime.older_complete
+                    if "before" in query and not rows and result["earlier_available"]:
+                        if "check_earlier" not in query and len(runtime.older_requests)<20:
+                            runtime.older_requests.setdefault(target,None)
+                        result["earlier_pending"]=target in runtime.older_requests
                 if operator:
                     result["work"] = await asyncio.to_thread(journal.work_state, *scope, query["thread"])
                     result["can_reply"] = bool(journal.peer(*scope,query["thread"]) and result["work"]["state"]=="accepted"
