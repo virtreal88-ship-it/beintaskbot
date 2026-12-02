@@ -577,6 +577,13 @@ class TransportTests(unittest.IsolatedAsyncioTestCase):
                         path=route.request.url
                         if path=="https://www.tiktok.com/business-suite/messages":
                             html=SUITE_MENU+INBOX_HTML[INBOX_HTML.index("<button"):]
+                            # An open account menu can consume the first click on the composer.
+                            html += """<script>document.addEventListener('click',e=>{
+                              const menu=document.querySelector('.header-setting-wrap');
+                              if(!menu.hidden && e.target.closest('[contenteditable],button[aria-label="Send"]')){
+                                menu.hidden=true;e.preventDefault();e.stopImmediatePropagation();
+                              }
+                            },true)</script>"""
                             for number,body in enumerate(received,53):
                                 html += '<script>append('+str(number)+',"owner",'+json.dumps(body)+')</script>'
                             html += "<script>if(!localStorage.ok)location.replace('/login/qrcode')</script>"

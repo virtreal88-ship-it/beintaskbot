@@ -722,18 +722,27 @@ class RailwayBrowser:
                     await editor.first.wait_for(state="visible", timeout=8000)
                     if await editor.count() != 1:
                         raise Conflict("Unrecognised composer")
+                    # Business Suite may open its profile menu while proving the owner.
+                    # Finish that interaction before composing: the first outside click
+                    # can dismiss the menu without activating its intended control.
+                    if await inbox_identity(page, self.owner) != self.owner:
+                        raise Conflict("Account changed")
+                    await editor.click(timeout=5000)
                     await editor.fill(job["body"])
                     await send.first.wait_for(state="visible", timeout=8000)
-                    if await send.count() != 1 or (await editor.inner_text()).strip() != job["body"].strip():
-                        raise Conflict("Unrecognised composer or changed draft")
                     selected = frame.locator(THREAD+'[aria-selected="true"]')
-                    if (await inbox_identity(page, self.owner) != self.owner or await selected.count() != 1
-                            or await selected.get_attribute("data-conv-id") != target):
-                        raise Conflict("Target changed")
-                    # Single visible UI submission. A click is not a delivery receipt.
                     if operator and (not self.dispatch_access or not await self.dispatch_access(job)):
                         self.journal.cancel_before_dispatch(job)
                         raise PermissionError("Operator no longer has source access")
+                    # From here to the single send click, inspect the current page without
+                    # moving focus or reopening the account menu.
+                    if (not on_inbox(page) or await page.locator(VERIFICATION).first.is_visible()
+                            or await frame.locator(VERIFICATION).first.is_visible()
+                            or await selected.count()!=1 or await selected.get_attribute("data-conv-id")!=target):
+                        raise Conflict("Target changed")
+                    if (await send.count()!=1 or not await send.is_enabled()
+                            or (await editor.inner_text()).strip()!=job["body"].strip()):
+                        raise Conflict("Unrecognised composer or changed draft")
                     job["_click_attempted"] = True
                     await send.click(timeout=5000)
                     self.journal.submitted(job)
