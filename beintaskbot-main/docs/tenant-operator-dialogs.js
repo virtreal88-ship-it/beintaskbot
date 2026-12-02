@@ -5455,7 +5455,7 @@
 
     displayedPage=page;displayedLanguage=i18n.language;displayedRouteScope=dialogRenderScope(page.dialog);document.dispatchEvent(new CustomEvent('tenant-chat-attachments-ready'));syncCopilotViewport();if(interactionState?.copilotOpen){const body=$('dialogHelperContent');if(body)body.scrollTop=interactionState.copilotScroll||0;}if(interactionState?.focus==='composer'){composer.focus({preventScroll:true});if(interactionState.selection)try{composer.setSelectionRange(interactionState.selection.start,interactionState.selection.end,interactionState.selection.direction);}catch{}}else if(interactionState?.focus==='copilotPrompt'){const field=$('operatorCopilotPrompt');field?.focus({preventScroll:true});if(field&&interactionState.selection)try{field.setSelectionRange(interactionState.selection.start,interactionState.selection.end,interactionState.selection.direction);}catch{}}else if(interactionState?.focus&&copilotPanel.contains($(interactionState.focus))){const field=$(interactionState.focus);field.focus({preventScroll:true});if(interactionState.selection&&field.setSelectionRange)try{field.setSelectionRange(interactionState.selection.start,interactionState.selection.end,interactionState.selection.direction);}catch{}}else if(sendAllowed&&!window.matchMedia?.('(max-width: 900px)').matches)$('chatText').focus({preventScroll:true});
     if(interactionState?.focus==='composer'&&composer.value.trim())composer.dispatchEvent(new Event('input',{bubbles:true}));
-    if(firstMarkup&&(page.scroll_to_latest||savedScroll===null)&&!page.anchor_message_id){
+    if((firstMarkup||cacheProvisional)&&(page.scroll_to_latest||savedScroll===null)&&!page.anchor_message_id){
       setTimelineScroll(chat,chat.scrollHeight,true);
       followOpeningMedia(chat);
     }
