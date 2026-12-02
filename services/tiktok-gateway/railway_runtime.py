@@ -4,7 +4,7 @@ import base64
 import logging
 import os
 import time
-from contextlib import asynccontextmanager
+from contextlib import AsyncExitStack, asynccontextmanager
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -13,6 +13,7 @@ from playwright.async_api import Error as BrowserError
 
 from browser_slot import open_browser
 from journal import Conflict, Journal
+from owner_desktop import OWNER_LOGIN_SECONDS, owner_desktop
 from private_api import application
 from profiles import ProfileVault
 from qr_login import QRPage
@@ -40,6 +41,12 @@ def first_party(url):
     return parts.scheme == "https" and parts.hostname == "www.tiktok.com" and parts.port in (None, 443)
 
 
+def login_origin(url):
+    parts = urlsplit(url)
+    return (parts.scheme == "https" and parts.port in (None, 443) and parts.username is None and
+            parts.hostname in ("www.tiktok.com", "tiktok.com", "accounts.tiktok.com", "login.tiktok.com"))
+
+
 async def identity(page):
     if not first_party(page.url):
         raise Conflict("Unexpected browser origin")
@@ -62,12 +69,16 @@ async def inbox_frame(page):
 
 
 class RailwayBrowser:
-    def __init__(self, journal, scope, vault, owner, peer, *, browser=open_browser):
+    def __init__(self, journal, scope, vault, owner, peer, *, browser=open_browser, desktop=None):
         self.journal, self.scope, self.vault = journal, scope, vault
         self.owner, self.peer = handle("/@" + owner), handle("/@" + peer)
         if self.owner == self.peer:
             raise ValueError("Use separate pilot accounts")
         self.browser = browser
+        self.desktop = desktop
+        self.window_key = None
+        self.window_ready = False
+        self.window_opened = False
         self.slot = asyncio.Lock()
         self.pairing = None
         self.qr = None
@@ -93,6 +104,8 @@ class RailwayBrowser:
                   "qr_remaining_ms": int(remaining * 1000) if visible else None}
         if self.last_pairing is not None:
             result["last_pairing"] = self.last_pairing.copy()
+        if card and self.card == card and self.window_ready and self.window_key:
+            result["owner_window"] = True
         if self.retry_at > now:
             result.update(retry_reason=self.pause_reason, retry_remaining_ms=int((self.retry_at - now) * 1000) + 1,
                           retry_scheduled=self.retry_ready is not None)
@@ -101,10 +114,19 @@ class RailwayBrowser:
     def touch(self, card):
         if card and self.card == card and self.pairing and not self.pairing.done():
             self.lease.cancel()
-            self.lease = asyncio.get_running_loop().call_later(CARD_LEASE_SECONDS, self.expire_card, card)
+            # A backgrounded owner card can have its timers throttled while the viewer is in front.
+            lease = 100 if self.window_opened else CARD_LEASE_SECONDS
+            self.lease = asyncio.get_running_loop().call_later(lease, self.expire_card, card)
             if self.retry_ready is not None and time.time() >= self.retry_at:
                 self.retry_ready.set()
         return self.status(card)
+
+    def window_access(self, card):
+        if not card or self.card != card or not self.window_ready or not self.window_key:
+            raise Conflict("Owner window is closed")
+        self.window_opened = True
+        self.touch(card)
+        return {"window_key": self.window_key}
 
     def expire_card(self, card, reason="heartbeat_expired"):
         if self.card == card and self.pairing and not self.pairing.done():
@@ -127,10 +149,22 @@ class RailwayBrowser:
         from playwright.async_api import async_playwright
         opened = False
         try:
-            async with self.slot, async_playwright() as api, self.browser(api.chromium, self.vault, *self.scope) as context:
+            async with self.slot, AsyncExitStack() as stack:
+                api = await stack.enter_async_context(async_playwright())
+                kwargs = {}
+                interactive = self.desktop and asyncio.current_task() is self.pairing
+                if interactive:
+                    env, self.window_key = await stack.enter_async_context(self.desktop())
+                    kwargs = {"display_env": env, "headless": False}
+                context = await stack.enter_async_context(self.browser(api.chromium, self.vault, *self.scope, **kwargs))
                 page = context.pages[0] if context.pages else await context.new_page()
                 opened = True
-                yield page
+                try:
+                    yield page
+                finally:
+                    if interactive:
+                        self.window_ready = False
+                        self.window_key = None
         except Exception:
             if not opened:
                 self.state = "browser_unavailable"
@@ -153,7 +187,8 @@ class RailwayBrowser:
     async def pair(self):
         try:
             try:
-                await self.authenticate()
+                async with asyncio.timeout(OWNER_LOGIN_SECONDS):
+                    await self.authenticate()
             except PairingPostponed:
                 # Only the observed temporary status-check error is eligible for one retry.
                 # No Chromium, QR renewal or TikTok requests while the card waits.
@@ -166,7 +201,8 @@ class RailwayBrowser:
                 self.retry_ready = None
                 self.last_pairing["site_event"] = "not_observed"
                 self.last_pairing["scan_reported"] = False
-                await self.authenticate()
+                async with asyncio.timeout(OWNER_LOGIN_SECONDS):
+                    await self.authenticate()
             self.journal.enable(*self.scope)
             self.pause_reason, self.retry_at = None, 0
             self.state = "connected"
@@ -189,15 +225,33 @@ class RailwayBrowser:
             self.qr = self.qr_expiry = None
             await page.goto(INBOX, wait_until="domcontentloaded")
             await self.check_login_page(page)
-            await page.locator(f':is({SELF}):visible, {VERIFICATION}').first.wait_for(timeout=12000)
-            await self.check_login_page(page)
-            if await identity(page) != self.owner:
-                raise Conflict("Unverified inbox account")
+            if not self.window_key:
+                await page.locator(f':is({SELF}):visible, {VERIFICATION}').first.wait_for(timeout=12000)
+            returned_to_inbox = False
+            while True:
+                await self.check_login_page(page)
+                who = await identity(page) if first_party(page.url) else None
+                if who and who != self.owner:
+                    raise Conflict("Unverified inbox account")
+                if who == self.owner:
+                    if urlsplit(page.url).path.rstrip("/") in ("/business-suite/messages", "/messages"):
+                        return
+                    if not returned_to_inbox and "/login" not in urlsplit(page.url).path:
+                        returned_to_inbox = True
+                        await page.goto(INBOX, wait_until="domcontentloaded")
+                        continue
+                if not self.window_key:
+                    raise Conflict("Unverified inbox account")
+                self.window_ready = True
+                await asyncio.sleep(.4)
 
     def release_card(self):
         if self.lease:
             self.lease.cancel()
         self.lease = self.card = self.qr = self.qr_expiry = None
+        self.window_opened = False
+        self.window_ready = False
+        self.window_key = None
         self.retry_ready = None
 
     def postpone_pairing(self, reason, until):
@@ -205,10 +259,23 @@ class RailwayBrowser:
         self.pause_reason, self.retry_at = reason, max(self.retry_at, until)
         self.journal.postpone_pairing(*self.scope, reason, self.retry_at)
 
-    async def check_login_page(self, page):
-        if not first_party(page.url) or await page.locator(VERIFICATION).first.is_visible():
+    async def check_login_page(self, page, observation=None):
+        if not login_origin(page.url):
+            raise Conflict("Unexpected login origin")
+        while await page.locator(VERIFICATION).first.is_visible():
+            if observation and observation.pause_reason:
+                raise PairingPostponed()
+            if observation and observation.failed:
+                raise Conflict("Login declined")
             self.last_pairing["site_event"] = "verification_required"
-            raise Conflict("Login requires platform verification")
+            if not self.window_key:
+                raise Conflict("Login requires platform verification")
+            self.window_ready = True
+            self.state = "confirming"
+            self.qr = self.qr_expiry = None
+            await asyncio.sleep(.4)
+            if not login_origin(page.url):
+                raise Conflict("Unexpected login origin")
 
     async def await_scan(self, page):
         def report(event):
@@ -219,19 +286,20 @@ class RailwayBrowser:
             if observation.pause_reason:
                 self.postpone_pairing(observation.pause_reason, observation.retry_at)
 
-        observation = QRPage(page, report)
+        observation = QRPage(page, report, native_window=bool(self.window_key))
         try:
             await page.goto(LOGIN, wait_until="domcontentloaded")
             started = time.monotonic()
             saw_valid_qr = False
             while True:
                 try:
-                    await self.check_login_page(page)
                     if observation.pause_reason:
                         raise PairingPostponed()
                     if observation.failed:
                         raise Conflict("Login declined or unavailable")
-                    who = await identity(page)
+                    self.window_ready = bool(self.window_key and login_origin(page.url))
+                    await self.check_login_page(page, observation)
+                    who = await identity(page) if first_party(page.url) else None
                 except BrowserError as exc:
                     if "navigation" in str(exc).lower() or "context was destroyed" in str(exc).lower():
                         await asyncio.sleep(.3)
@@ -246,10 +314,15 @@ class RailwayBrowser:
                         started = time.monotonic()
                     self.state = "confirming"
                     self.qr = self.qr_expiry = None
-                    if time.monotonic() - started > 90:
+                    if not self.window_ready and time.monotonic() - started > 90:
                         raise TimeoutError("Account confirmation timed out")
                 elif observation.remaining() == 0:
                     # Reload the native login page only after TikTok's own deadline.
+                    if observation.native_wait_until:
+                        self.qr = self.qr_expiry = None
+                        self.state = "confirming"
+                        await asyncio.sleep(.4)
+                        continue
                     if observation.check_unavailable:
                         observation.postpone("provider_busy")
                         raise PairingPostponed()
@@ -274,10 +347,12 @@ class RailwayBrowser:
                         started = time.monotonic()
                     else:
                         self.qr = self.qr_expiry = None
-                        if time.monotonic() - started > 30:
+                        if not self.window_ready and time.monotonic() - started > 30:
                             raise TimeoutError("No usable QR with provider expiry")
                 await asyncio.sleep(.4)
         finally:
+            if observation.native_wait_until and not observation.failed:
+                self.postpone_pairing("scan_try_later", observation.native_wait_until)
             await observation.close()
 
     async def stop(self):
@@ -309,7 +384,12 @@ class RailwayBrowser:
                 if await identity(page) != self.owner:
                     raise Conflict("Account changed")
             except Exception:
-                self.state = "login_required"
+                # Sluggish or temporarily unavailable inboxes must not invalidate a saved login.
+                expired = first_party(page.url) and (urlsplit(page.url).path.startswith("/login")
+                                                     or await page.locator(VERIFICATION).first.is_visible())
+                self.state = "sync_error"
+                if expired or (first_party(page.url) and await identity(page) not in (None, self.owner)):
+                    self.state = "login_required"
                 raise
             try:
                 frame = await inbox_frame(page)
@@ -369,8 +449,11 @@ def configured_application(env):
         runtime = None
         if env.get("TIKTOK_AUTOMATION_APPROVED") == "1":
             key = base64.b64decode(env["TIKTOK_PROFILE_KEY"], validate=True)
-            vault = ProfileVault(path.parent / "profiles", env.get("TIKTOK_SCRATCH","/dev/shm/tiktok"), key)
-            runtime = RailwayBrowser(journal, scope, vault, env["TIKTOK_PILOT_HANDLE"], env["TIKTOK_TEST_PEER"])
+            desktop = owner_desktop if env.get("TIKTOK_OWNER_DESKTOP", "1") == "1" else None
+            vault = ProfileVault(path.parent / "profiles", env.get("TIKTOK_SCRATCH","/dev/shm/tiktok"), key,
+                                 cookies_only=desktop is not None)
+            runtime = RailwayBrowser(journal, scope, vault, env["TIKTOK_PILOT_HANDLE"], env["TIKTOK_TEST_PEER"],
+                                     desktop=desktop)
         app = application(journal, *scope, env["TIKTOK_GATEWAY_TOKEN"], runtime=runtime,
                           transport=runtime.run if runtime else None, send_enabled=bool(runtime))
     app.router.add_get("/healthz", health)

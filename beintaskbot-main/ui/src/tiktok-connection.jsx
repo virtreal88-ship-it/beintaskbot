@@ -30,6 +30,7 @@ function clockText(seconds) {
 export function TikTokConnection({profile}) {
   const [data,setData]=useState(null), [error,setError]=useState(''), [busy,setBusy]=useState(false);
   const [now,setNow]=useState(0);
+  const [windowKey,setWindowKey]=useState('');
   const controls=useRef(null);
   const {tenant_id,telegram_id}=profile.member;
   useEffect(()=>{
@@ -47,6 +48,7 @@ export function TikTokConnection({profile}) {
           if(abort.signal.aborted || version!==sequence)return;
           if(!['pairing','confirming'].includes(state.state))connecting=false;
           const received=performance.now();
+          if(!state.owner_window)setWindowKey('');
           setNow(received);
           setData({...state,deadline:sent+(state.qr_remaining_ms||0),
             retryDeadline:received+(state.retry_remaining_ms||0)});
@@ -67,7 +69,12 @@ export function TikTokConnection({profile}) {
         setBusy(true);
         if(action==='connect')connecting=true;
         // Prevent an earlier status read from scheduling a second poll loop.
-        await request(action);
+        if(action==='window'){
+          try{
+            const grant=await window.tenantTikTokDialogs.api(member,params,{action},abort.signal);
+            if(!abort.signal.aborted)setWindowKey(grant.window_key||'');
+          }catch{if(!abort.signal.aborted)setError('Окно подтверждения уже недоступно.');}
+        }else await request(action);
         mutating=false;
         if(!abort.signal.aborted){setBusy(false);clearTimeout(timer);void read();}
       };
@@ -76,7 +83,7 @@ export function TikTokConnection({profile}) {
         controls.current=null;
         if(connecting)void window.tenantTikTokDialogs.api(member,params,{action:'close'},undefined,true).catch(()=>{});
       };
-      setData(null);setBusy(false);setError('');
+      setData(null);setBusy(false);setError('');setWindowKey('');
       void read();
     }
     function leave(){session?.();session=null;}
@@ -97,11 +104,19 @@ export function TikTokConnection({profile}) {
   const retrySeconds=Math.max(0,Math.ceil(((data?.retryDeadline||0)-now)/1000));
   const finalEvent=data?.state==='login_required' && data.last_pairing?.site_event;
   const reason=finalEvent||data?.retry_reason;
+  const nativeEvent=data?.owner_window && data.last_pairing?.site_event;
+  const nativeLabel=nativeEvent==='verification_required'?'TikTok ожидает подтверждение владельца в серверном браузере.':
+    nativeEvent==='native_wait'?'TikTok продолжает вход на своей странице. Можно открыть серверный браузер.':'';
   const act=action=>controls.current?.(action);
   return <Stack gap="3" data-tiktok-connection="">
-    <Text role="status">{qrReasons[reason]||labels[data?.state]||'Загрузка…'}</Text>
+    <Text role="status">{nativeLabel||qrReasons[reason]||labels[data?.state]||'Загрузка…'}</Text>
     {error&&<Text role="alert">{error}</Text>}
     {data?.handle&&<Text>@{data.handle}</Text>}
+    {data?.owner_window && (windowKey ? <>
+      <Text>Ключ временного окна: <strong>{windowKey}</strong></Text>
+      <a href="http://127.0.0.1:16951/vnc.html#autoconnect=true&resize=scale" target="_blank" rel="noopener noreferrer">Открыть серверный браузер TikTok</a>
+      <Text>На компьютере владельца нужен туннель Railway. Введите ключ окна в запросе VNC. Почту, телефон и код подтверждайте на странице tiktok.com. Оставьте карточку CRM открытой.</Text>
+    </> : <Button variant="outline" disabled={busy} onClick={()=>act('window')}>Продолжить в серверном браузере</Button>)}
     {paused&&<Text role="timer">{retrySeconds>0
       ? (data.retry_scheduled?'Оставьте карточку открытой. Шлюз повторит вход один раз через ':'Следующая попытка доступна через ')+clockText(retrySeconds)
       : 'Проверяем доступность следующей попытки…'}</Text>}

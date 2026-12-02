@@ -1,6 +1,7 @@
 """Encrypted persistent Chromium profiles. Work directories must live on protected storage."""
 import contextlib
 import io
+import json
 import os
 import tarfile
 import tempfile
@@ -19,7 +20,8 @@ CACHE_DIRS = {"Cache", "Code Cache", "GPUCache", "ShaderCache", "GrShaderCache",
 
 
 class ProfileVault:
-    def __init__(self, store, scratch, master_key):
+    def __init__(self, store, scratch, master_key, *, cookies_only=False):
+        self.cookies_only = cookies_only
         if len(master_key) != 32:
             raise ValueError("A 32-byte profile key is required")
         self.store = Path(store).resolve()
@@ -27,6 +29,19 @@ class ProfileVault:
         self.store.mkdir(mode=0o700, parents=True, exist_ok=True)
         self.scratch.mkdir(mode=0o700, parents=True, exist_ok=True)
         self.master_key = master_key
+
+    def _keep(self, name):
+        if not self.cookies_only:
+            return True
+        # Linux Chromium cookie store; no form history, passwords, tab snapshots or web cache.
+        return name in {root + suffix for root in ("Default/Cookies", "Default/Network/Cookies")
+                        for suffix in ("", "-wal", "-journal")}
+
+    @staticmethod
+    def _cookie_key(data):
+        keys = json.loads(data).get("os_crypt", {})
+        return json.dumps({"os_crypt": {k: keys[k] for k in ("encrypted_key", "app_bound_encrypted_key")
+                                        if isinstance(keys.get(k), str)}}).encode()
 
     def _scope(self, tenant, account):
         scope = (str(UUID(tenant)) + "." + str(UUID(account))).encode("ascii")
@@ -56,6 +71,15 @@ class ProfileVault:
                         for name in names:
                             path = base / name
                             if name.startswith("Singleton") or path.is_symlink() or not path.is_file():
+                                continue
+                            relative = path.relative_to(directory).as_posix()
+                            if self.cookies_only and relative == "Local State":
+                                data = self._cookie_key(path.read_bytes())
+                                info = tarfile.TarInfo(relative)
+                                info.size = len(data)
+                                archive.addfile(info, io.BytesIO(data))
+                                continue
+                            if not self._keep(relative):
                                 continue
                             size += path.stat().st_size
                             if size > MAX_PROFILE:
@@ -95,7 +119,10 @@ class ProfileVault:
                 for entry in archive:
                     if not entry.isfile():
                         raise ValueError("Unexpected profile entry")
-                    archive.extract(entry, directory, filter="data")
+                    if self.cookies_only and entry.name == "Local State":
+                        (directory / "Local State").write_bytes(self._cookie_key(archive.extractfile(entry).read()))
+                    elif self._keep(entry.name):
+                        archive.extract(entry, directory, filter="data")
 
     @contextlib.contextmanager
     def open(self, tenant, account):
