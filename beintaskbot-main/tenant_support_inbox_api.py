@@ -63,6 +63,10 @@ def handler(member_from_request, origin, logger, resource):
                     from tenant_support_reply import linked_dialogues
                     _expected(request.query,profile)
                     result=await record_read_io.run(linked_dialogues,profile,request.match_info['ticket_id'])
+                elif resource=='ticket' and request.query.get('assignee_history')=='1':
+                    from tenant_support_reply import assignee_history
+                    _expected(request.query,profile)
+                    result=await record_read_io.run(assignee_history,profile,request.match_info['ticket_id'],request.query.get('before'))
                 elif resource=='ticket' and request.query.get('reply_context')=='1':
                     from tenant_support_reply import context
                     _expected(request.query,profile)

@@ -2233,3 +2233,91 @@ def test_case_linked_dialogues_only_use_verified_exact_visible_sources(db, monke
     db.commit()
     with pytest.raises(TenantLinearError):
         linked_dialogues(staff,ticket)
+
+
+def test_assignee_can_use_own_source_without_original_dialog_right(db, monkeypatch):
+    import tenant_platform
+    import tenant_connect_transport
+    import tenant_dialog_compose_api as compose
+    from tenant_dialog_compose_api import _validate_case_phone, _link_case_dialog
+    from tenant_support_reply import assignee_history, linked_dialogues, require_dialog_view, require_route
+    monkeypatch.setattr(tenant_platform, '_connect', lambda: db)
+    monkeypatch.setattr(compose, '_connect', lambda: db)
+    monkeypatch.setattr(tenant_connect_transport, 'connect_route', lambda *_: {'native':True})
+    monkeypatch.setenv('TENANT_SCOPED_ACCESS_ENABLED', 'true')
+    phone = '15550001234'
+    jid = phone + '@s.whatsapp.net'
+    personal, unrelated = str(uuid.uuid4()), str(uuid.uuid4())
+    for source, label in ((personal,'Assigned employee source'), (unrelated,'Other source')):
+        db.execute("""INSERT INTO saas_connect_channels(tenant_id,connect_channel_id,name)
+          VALUES(%s::uuid,%s::uuid,%s)""", (A,source,label))
+    for source, lead in ((CA,63), (unrelated,65)):
+        db.execute("""INSERT INTO saas_connect_conversations
+          (tenant_id,connect_channel_id,conversation_id,lead_id,contact_name,last_message_at)
+          VALUES(%s::uuid,%s::uuid,%s,%s,'Synthetic customer',now())""", (A,source,jid,lead))
+    db.execute("""INSERT INTO saas_tenant_members(tenant_id,telegram_id,role,display_name,permissions)
+      VALUES(%s::uuid,33,'operator','Assigned employee','["support","dialogs"]'::jsonb)""", (A,))
+    db.execute("""INSERT INTO saas_tenant_workflow_policies(tenant_id,policy_key,value)
+      VALUES(%s::uuid,'members','{"33":{"access_scopes":{"dialogs":{"view":"self","update":"all"},"support":{"view":"all","update":"all"}}}}'::jsonb)
+      ON CONFLICT(tenant_id,policy_key) DO UPDATE SET value=EXCLUDED.value""", (A,))
+    db.execute("""INSERT INTO saas_dialog_source_members(tenant_id,provider,source_id,employee_id,updated_by)
+      VALUES(%s::uuid,'connect',%s::uuid,33,11)""", (A,personal))
+    db.execute("INSERT INTO saas_tenant_integrations(tenant_id,provider,status) VALUES(%s::uuid,'connect','connected')",(A,))
+    db.commit()
+    created=manual(lead_id=63)['ticket']
+    ticket=created['id']
+    from tenant_dialog_lifecycle import migrate
+    with db.cursor() as cur:
+        migrate(cur)
+        cur.execute("""INSERT INTO saas_dialog_episodes(tenant_id,id,channel_id,conversation_id,lead_id,accepted_by,operator_id,accepted_at)
+          VALUES(%s,%s,%s,%s,63,11,11,%s::timestamptz-interval '1 hour')""",
+          (A,uuid.uuid4(),CA,jid,created['created_at']))
+    db.execute("UPDATE saas_support_tickets SET history_scope='conversation' WHERE id=%s",(ticket,))
+    for body, seconds in [('before case episode',-3700),('evidence in case',-1800),('after case creation',1800)]:
+        db.execute("""INSERT INTO saas_crm_messages
+          (id,tenant_id,kommo_lead_id,external_id,channel,direction,body,message_type,created_at,happened_at)
+          VALUES(%s,%s,63,%s,%s,'incoming',%s,'text',%s::timestamptz+make_interval(secs=>%s),%s::timestamptz+make_interval(secs=>%s))""",
+          (uuid.uuid4(),A,body,'connect:'+CA,body,created['created_at'],seconds,created['created_at'],seconds))
+    db.commit()
+    staff = {**PROFILE,'telegram_id':33}
+    with pytest.raises(TenantLinearError):
+        linked_dialogues(staff,ticket)
+    db.execute("UPDATE saas_support_tickets SET assigned_to=33 WHERE id=%s::uuid", (ticket,))
+    db.commit()
+    assert linked_dialogues(staff,ticket) == {
+        'dialogs': [], 'verified_phone': '+'+phone, 'case_history_only': True}
+
+    with db.cursor() as cur:
+        original = require_route(cur,staff,ticket)
+        with pytest.raises(TenantLinearError):
+            require_dialog_view(cur,staff,original)
+        _validate_case_phone(cur,staff,ticket,phone,personal)
+        for wrong_phone,source in (('15550001235',personal), (phone,unrelated), (phone,CA)):
+            with pytest.raises(TenantLinearError):
+                _validate_case_phone(cur,staff,ticket,wrong_phone,source)
+        # The original remains hidden even if previously explicitly linked.
+        _link_case_dialog(cur,PROFILE,ticket,CA,jid)
+    db.commit()
+    payload={'case_ticket_id':ticket,'channel_id':personal,'phone':phone,'request_id':str(uuid.uuid4()),'text':'Synthetic follow-up'}
+    prepared=compose._prepare(staff,payload)
+    assert prepared['existing'] is False and prepared['route']['channel_id']==personal
+    assert compose._prepare(staff,payload)['existing'] is True
+    rows=linked_dialogues(staff,ticket)['dialogs']
+    assert len(rows)==1 and rows[0]['channel_id']==personal and rows[0]['case_linked'] is True
+    assert str(rows[0]['lead_id'])==str(prepared['route']['lead_id'])
+    history=assignee_history(staff,ticket)['messages']
+    assert [m['body'] for m in history]==['evidence in case']
+    assert 'raw' not in history[0] and 'external_id' not in history[0]
+    db.execute("UPDATE saas_support_tickets SET customer_phone='+15550001235' WHERE id=%s::uuid", (ticket,))
+    db.commit()
+    assert linked_dialogues(staff,ticket)['verified_phone'] == ''
+    with db.cursor() as cur, pytest.raises(TenantLinearError):
+        _validate_case_phone(cur,staff,ticket,phone,personal)
+    db.execute("UPDATE saas_support_tickets SET customer_phone=%s,assigned_to=11 WHERE id=%s::uuid", ('+'+phone,ticket))
+    db.commit()
+    with pytest.raises(TenantLinearError):
+        linked_dialogues(staff,ticket)
+    with db.cursor() as cur, pytest.raises(TenantLinearError):
+        _validate_case_phone(cur,staff,ticket,phone,personal)
+    with pytest.raises(TenantLinearError):
+        assignee_history(staff,ticket)

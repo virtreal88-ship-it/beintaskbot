@@ -25,6 +25,64 @@ def require_dialog_view(cur, session, route):
     return tenant
 
 
+def verified_case_phone(cur, tenant, route):
+    import re
+    from tenant_connect_direct_identity import direct_identity, verified_phone_jid
+    from tenant_connect_identity import conflicted
+
+    channel, conversation = route['channel_id'], route['conversation_id']
+    if not direct_identity(conversation) or conflicted(cur, tenant, channel, conversation):
+        return ''
+    verified = verified_phone_jid(cur, tenant, channel, conversation)
+    match = re.fullmatch(r'([1-9][0-9]{5,14})@s[.]whatsapp[.]net', verified or '')
+    return '+' + match[1] if match else ''
+
+
+def require_responsible_case(cur, session, ticket_id, route):
+    """Authorize only the active assignee with case update access."""
+    tenant, actor, _ = require(cur, session, ticket_id, 'update')
+    cur.execute("""SELECT customer_phone FROM saas_support_tickets
+      WHERE tenant_id=%s::uuid AND id=%s::uuid AND assigned_to=%s AND deleted_at IS NULL
+        AND channel_id=%s::uuid AND conversation_id=%s FOR SHARE""",
+        (tenant, identifier(ticket_id), actor, route['channel_id'], route['conversation_id']))
+    row = cur.fetchone()
+    if not row:
+        raise TenantLinearError('Только ответственный может начать чат из этого обращения.',403)
+    return tenant, actor, row['customer_phone']
+
+
+def assignee_case_phone(cur, session, ticket_id, route, *, sending_channel=None):
+    """Treat a validated case number as case data, not permission on its source."""
+    tenant, actor, saved_phone = require_responsible_case(cur, session, ticket_id, route)
+    if sending_channel is not None:
+        cur.execute("""SELECT 1 FROM saas_dialog_source_members WHERE tenant_id=%s::uuid
+          AND provider='connect' AND source_id=%s::uuid AND employee_id=%s FOR SHARE""",
+            (tenant, sending_channel, actor))
+        if not cur.fetchone():
+            raise TenantLinearError('Выберите свой доступный WhatsApp-источник.',403)
+    live_phone = verified_case_phone(cur, tenant, route)
+    return live_phone if live_phone and live_phone == saved_phone else ''
+
+
+def assignee_history(session, ticket_id, before=None):
+    """Read only the case's frozen evidence, never the original live inbox."""
+    from tenant_support_case_context import card_history_projection, load_scope, messages
+    from tenant_support_inbox_store import public
+    from tenant_platform import _connect
+
+    with _connect() as conn, conn.cursor() as cur:
+        route = require_route(cur, session, ticket_id)
+        tenant, _, _ = require_responsible_case(cur, session, ticket_id, route)
+        scope = card_history_projection(cur, load_scope(cur, tenant, ticket_id,
+                                                       route['channel_id'], route['conversation_id']))
+        size = 20
+        rows = messages(cur, scope, limit=size+1, before=before)
+        next_before = str(rows[-size]['id']) if len(rows)>size else None
+        fields = ('id','direction','author_name','body','message_type','happened_at','created_at')
+        return {'messages':[public({field: row.get(field) for field in fields}) for row in rows[-size:]],
+                'next_before':next_before}
+
+
 def context(session, ticket_id):
     from tenant_chat_send_store import authority, ensure_schema
     from tenant_platform import TenantPlatformError, _connect
@@ -69,7 +127,7 @@ def context(session, ticket_id):
 def linked_dialogues(session, ticket_id):
     """Return distinct authorized WhatsApp routes, without opening their history."""
     import re
-    from tenant_connect_direct_identity import direct_identity, verified_phone_jid
+    from tenant_connect_direct_identity import verified_phone_jid
     from tenant_connect_identity import conflicted
     from tenant_connect_transport import _schema as ensure_connect_schema
     from tenant_operator_dialogs import projection, runtime_flag, search_overview_matches
@@ -83,15 +141,20 @@ def linked_dialogues(session, ticket_id):
             route = require_route(cur, session, ticket_id)
             tenant, _, policy = access(cur, session, 'dialogs')
             channel, jid, lead = route['channel_id'], route['conversation_id'], route['lead_id']
-            if not search_overview_matches(cur, tenant, policy, channel, jid, lead, jid):
-                raise TenantLinearError('Связанный диалог недоступен.', 404)
-            verified = ''
-            if direct_identity(jid) and not conflicted(cur, tenant, channel, jid):
-                verified = verified_phone_jid(cur, tenant, channel, jid)
-            digits = verified.split('@', 1)[0]
-            phone = '+' + digits if re.fullmatch(r'[1-9][0-9]{5,14}', digits) else ''
-            aliases = [verified, digits+'@c.us'] if phone else []
-            group = re.fullmatch(r'[1-9][0-9-]{4,48}@g[.]us', jid) is not None
+            original_visible = search_overview_matches(cur, tenant, policy, channel, jid, lead, jid)
+            if original_visible:
+                phone = verified_case_phone(cur, tenant, route)
+            else:
+                try:
+                    phone = assignee_case_phone(cur, session, ticket_id, route)
+                except TenantLinearError as error:
+                    if error.status not in (403,404):
+                        raise
+                    raise TenantLinearError('Связанный диалог недоступен.',404) from None
+            digits = phone.lstrip('+')
+            verified = digits+'@s.whatsapp.net' if phone else ''
+            aliases = [verified, digits+'@c.us'] if phone and original_visible else []
+            group = original_visible and bool(re.fullmatch(r'[1-9][0-9-]{4,48}@g[.]us', jid))
             sql, scopes = projection(cur, policy, allow_closed_archive=True, search_overview=True)
             cur.execute(sql + """
               SELECT v.provider, v.lead_id, v.channel_id, v.conversation_id, v.channel_name,
@@ -100,7 +163,7 @@ def linked_dialogues(session, ticket_id):
                        WHERE l.tenant_id=%s::uuid AND l.ticket_id=%s::uuid
                          AND l.channel_id::text=v.channel_id AND l.conversation_id=v.conversation_id) AS case_linked
               FROM visible v WHERE v.provider='connect' AND (
-                (v.channel_id=%s AND v.conversation_id=%s AND v.lead_id=%s)
+                (%s AND v.channel_id=%s AND v.conversation_id=%s AND v.lead_id=%s)
                 OR (%s AND v.conversation_id=%s)
                 OR v.conversation_id=ANY(%s::text[])
                 OR EXISTS (SELECT 1 FROM saas_connect_direct_identities i
@@ -109,10 +172,11 @@ def linked_dialogues(session, ticket_id):
                 OR EXISTS (SELECT 1 FROM saas_support_ticket_dialog_routes l
                    WHERE l.tenant_id=%s::uuid AND l.ticket_id=%s::uuid
                      AND l.channel_id::text=v.channel_id AND l.conversation_id=v.conversation_id)
-              ) ORDER BY original DESC, case_linked DESC, v.channel_name, v.channel_id, v.lead_id LIMIT 25
+              ) AND (%s OR NOT (v.channel_id=%s AND v.conversation_id=%s AND v.lead_id=%s))
+              ORDER BY original DESC, case_linked DESC, v.channel_name, v.channel_id, v.lead_id LIMIT 25
             """, (tenant,tenant,*scopes,runtime_flag('AI_AGENTS_ENABLED'),
-                  channel,jid,lead,tenant,identifier(ticket_id),channel,jid,lead,group,jid,aliases,
-                  tenant,aliases,tenant,identifier(ticket_id)))
+                  channel,jid,lead,tenant,identifier(ticket_id),original_visible,channel,jid,lead,group,jid,aliases,
+                  tenant,aliases,tenant,identifier(ticket_id),original_visible,channel,jid,lead))
             rows=cur.fetchall()
             dialogs = []
             for row in rows:
@@ -124,4 +188,4 @@ def linked_dialogues(session, ticket_id):
                 # IDs are serialized as strings to preserve exact browser comparisons.
                 dialogs.append({**row,'lead_id':str(row['lead_id']),
                                 'case_linked':row['case_linked'] is True})
-            return {'dialogs':dialogs,'verified_phone':phone}
+            return {'dialogs':dialogs,'verified_phone':phone,'case_history_only':not original_visible}
