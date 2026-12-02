@@ -2,11 +2,11 @@
 (()=>{
   if(!window.createTenantVoiceStore)return;
   const store=window.createTenantVoiceStore(window.indexedDB,'media');
-  const words={ru:{add:'Прикрепить файл',photo:'Фото',video:'Видео',file:'PDF',cancel:'Убрать файл',send:'Отправить вложение',check:'Проверить отправку',unknown:'Результат неизвестен. Не отправляйте повторно; проверьте статус.',accepted:'Провайдер принял сообщение. Доставка ещё не подтверждена.',limit:'JPEG, PNG, WebP, MP4 или PDF, до 5 МБ.',videoLimit:'Видео MP4 — до {mb} МБ.',error:'Не удалось подготовить файл или проверить отправку.',disabled:'Отправка вложений недоступна.',caption:'Подпись',preview:'Открыть предпросмотр',addCaption:'Добавьте подпись',close:'Закрыть предпросмотр',unavailable:'Предпросмотр недоступен.',sending:'Отправляем вложение…',checkText:'Проверьте статус предыдущей отправки в чате.',saving:'Сохраняем файл…'},az:{add:'Fayl əlavə et',photo:'Şəkil',video:'Video',file:'PDF',cancel:'Faylı sil',send:'Əlavəni göndər',check:'Göndərməni yoxla',unknown:'Nəticə məlum deyil. Təkrar göndərməyin; vəziyyəti yoxlayın.',accepted:'Provayder qəbul etdi. Çatdırılma hələ təsdiqlənməyib.',limit:'JPEG, PNG, WebP, MP4 və ya PDF, 5 MB-dək.',videoLimit:'MP4 video — {mb} MB-dək.',error:'Faylı hazırlamaq və ya göndərməni yoxlamaq mümkün olmadı.',disabled:'Əlavə göndərilməsi əlçatan deyil.',caption:'Başlıq',preview:'Önizləməni aç',addCaption:'Açıqlama əlavə edin',close:'Önizləməni bağla',unavailable:'Önizləmə əlçatan deyil.',sending:'Əlavə göndərilir…',checkText:'Çatda əvvəlki göndərişin vəziyyətini yoxlayın.',saving:'Fayl saxlanılır…'},en:{add:'Attach a file',photo:'Photo',video:'Video',file:'PDF',cancel:'Remove file',send:'Send attachment',check:'Check send status',unknown:'Send status is unknown. Check it before resending.',accepted:'The provider accepted the message. Delivery is still unconfirmed.',limit:'JPEG, PNG, WebP, MP4 or PDF, up to 5 MB.',videoLimit:'MP4 video, up to {mb} MB.',error:'Could not prepare the file or check its send status.',disabled:'Attachment sending is unavailable.',caption:'Caption',preview:'Open preview',addCaption:'Add a caption',close:'Close preview',unavailable:'Preview unavailable.',sending:'Sending attachment…',checkText:'Check the previous send status in the chat.',saving:'Saving file…'}};
+  const words={ru:{add:'Прикрепить файл',photo:'Фото',video:'Видео',file:'PDF / EXE',exeLimit:'EXE — до 100 МБ.',exeUnavailable:'Отправка EXE для этого подключения пока недоступна.',cancel:'Убрать файл',send:'Отправить вложение',check:'Проверить отправку',unknown:'Результат неизвестен. Не отправляйте повторно; проверьте статус.',accepted:'Провайдер принял сообщение. Доставка ещё не подтверждена.',limit:'JPEG, PNG, WebP, MP4 или PDF, до 5 МБ.',videoLimit:'Видео MP4 — до {mb} МБ.',error:'Не удалось подготовить файл или проверить отправку.',disabled:'Отправка вложений недоступна.',caption:'Подпись',preview:'Открыть предпросмотр',addCaption:'Добавьте подпись',close:'Закрыть предпросмотр',unavailable:'Предпросмотр недоступен.',sending:'Отправляем вложение…',checkText:'Проверьте статус предыдущей отправки в чате.',saving:'Сохраняем файл…'},az:{add:'Fayl əlavə et',photo:'Şəkil',video:'Video',file:'PDF / EXE',exeLimit:'EXE — 100 MB-dək.',exeUnavailable:'Bu bağlantı üçün EXE göndərilməsi hələ əlçatan deyil.',cancel:'Faylı sil',send:'Əlavəni göndər',check:'Göndərməni yoxla',unknown:'Nəticə məlum deyil. Təkrar göndərməyin; vəziyyəti yoxlayın.',accepted:'Provayder qəbul etdi. Çatdırılma hələ təsdiqlənməyib.',limit:'JPEG, PNG, WebP, MP4 və ya PDF, 5 MB-dək.',videoLimit:'MP4 video — {mb} MB-dək.',error:'Faylı hazırlamaq və ya göndərməni yoxlamaq mümkün olmadı.',disabled:'Əlavə göndərilməsi əlçatan deyil.',caption:'Başlıq',preview:'Önizləməni aç',addCaption:'Açıqlama əlavə edin',close:'Önizləməni bağla',unavailable:'Önizləmə əlçatan deyil.',sending:'Əlavə göndərilir…',checkText:'Çatda əvvəlki göndərişin vəziyyətini yoxlayın.',saving:'Fayl saxlanılır…'},en:{add:'Attach a file',photo:'Photo',video:'Video',file:'PDF / EXE',exeLimit:'EXE — up to 100 MB.',exeUnavailable:'EXE sending is not yet available for this connection.',cancel:'Remove file',send:'Send attachment',check:'Check send status',unknown:'Send status is unknown. Check it before resending.',accepted:'The provider accepted the message. Delivery is still unconfirmed.',limit:'JPEG, PNG, WebP, MP4 or PDF, up to 5 MB.',videoLimit:'MP4 video, up to {mb} MB.',error:'Could not prepare the file or check its send status.',disabled:'Attachment sending is unavailable.',caption:'Caption',preview:'Open preview',addCaption:'Add a caption',close:'Close preview',unavailable:'Preview unavailable.',sending:'Sending attachment…',checkText:'Check the previous send status in the chat.',saving:'Saving file…'}};
   const t=k=>(words[window.tenantI18n?.language]||words.az)[k];
   const receiptNotice=r=>r?.dismissed?'':r?.state==='unknown'?t('unknown'):r?.state==='accepted'?!['sent','delivered','read'].includes(r.deliveryState)?t(r.deliveryState==='failed'?'error':'unknown'):'':'';
   const needsCheck=r=>r?.state==='unknown'&&!r.dismissed;
-  const types={photo:'image/jpeg,image/png,image/webp',video:'video/mp4',file:'application/pdf'};
+  const types={photo:'image/jpeg,image/png,image/webp',video:'video/mp4',file:'application/pdf,.exe,application/x-msdownload'};
   let active=null,revision=0,lastUser=null;
   const op=()=>window.tenantOperator;
   function scope(){const m=op()?.member,r=op()?.currentDialog;if(!m?.tenant_id||!m?.telegram_id||r?.provider!=='connect'||!r.lead_id||!r.channel_id||!r.conversation_id)return null;return {tenant:String(m.tenant_id),user:String(m.telegram_id),lead:String(r.lead_id),key:JSON.stringify([String(m.tenant_id),String(m.telegram_id),String(r.lead_id),String(r.channel_id),String(r.conversation_id)]),policy:JSON.stringify([m.role,m.active,m.permissions,window.tenantProfileSnapshot?.capabilities,r.can_send,r.lifecycle_enabled,r.lifecycle?.id,r.lifecycle?.state,r.lifecycle?.operator_id])};}
@@ -16,7 +16,8 @@
   const changed=()=>document.dispatchEvent(new Event('tenant-composer-media'));
   function stop(){revision++;if(active){closePreview(active);active.plus.remove();active.menu.remove();active.host.remove();active=null;}changed();}
   function node(tag,label){const n=document.createElement(tag);if(label)n.textContent=t(label);if(tag==='button')n.type='button';return n;}
-  const previewable=entry=>!!entry?.blob&&(entry.mime?.startsWith('image/')||entry.mime==='video/mp4');
+  const previewable=entry=>!!entry?.blob;
+  const executable=file=>/\.exe$/i.test(file?.name||'')&&['','application/octet-stream','application/x-msdownload','application/x-msdos-program','application/vnd.microsoft.portable-executable'].includes(file?.type||file?.mime||'');
   const textNeedsCheck=()=>document.getElementById('sendChat')?.textContent.trim()===(window.tenantI18n?.t?.('checkSend')||'Vəziyyəti yoxla');
 
   function closePreview(s,focus=false){
@@ -25,7 +26,7 @@
     s.preview=null;
     preview.dialog.close();
     preview.dialog.remove();
-    URL.revokeObjectURL(preview.url);
+    if(preview.url)URL.revokeObjectURL(preview.url);
     s.name.after(s.caption);
     s.caption.placeholder=t('caption');
     s.caption.setAttribute('aria-label',t('caption'));
@@ -38,9 +39,9 @@
 
   function openPreview(s){
     if(!same(s)||s.preview||s.busy||s.entry?.state!=='draft'||!previewable(s.entry))return;
-    const entry=s.entry,video=entry.mime==='video/mp4';
-    const dialog=node('dialog'),header=node('header'),title=node('h2',video?'video':'photo');
-    const close=node('button'),stage=node('div'),media=node(video?'video':'img'),fallback=node('p','unavailable');
+    const entry=s.entry,video=entry.mime==='video/mp4',picture=entry.mime?.startsWith('image/');
+    const dialog=node('dialog'),header=node('header'),title=node('h2');title.textContent=entry.name;title.title=entry.name;
+    const close=node('button'),stage=node('div'),media=video?node('video'):picture?node('img'):null,fallback=node('p','unavailable');
     const captionRow=node('div'),footer=node('footer'),fileDetails=node('div'),filename=node('strong'),sendButton=node('button');
     const status=node('p');
     dialog.className='operator-media-preview';
@@ -59,16 +60,18 @@
     });
     header.append(title,close);
     stage.className='operator-media-preview__stage';
-    fallback.hidden=true;
-    media.addEventListener('error',()=>{
-      media.hidden=true;
-      fallback.hidden=false;
-    },{once:true});
-    if(video){media.controls=true;media.playsInline=true;media.preload='metadata';}
-    else media.alt=entry.name;
-    const url=URL.createObjectURL(entry.blob);
-    media.src=url;
-    stage.append(media,fallback);
+    let url='';
+    if(media){
+      fallback.hidden=true;
+      media.addEventListener('error',()=>{media.hidden=true;fallback.hidden=false;},{once:true});
+      if(video){media.controls=true;media.playsInline=true;media.preload='metadata';}else media.alt=entry.name;
+      url=URL.createObjectURL(entry.blob);media.src=url;stage.append(media,fallback);
+    }else{
+      const placeholder=node('div'),icon=node('span'),details=node('small');
+      placeholder.className='operator-media-preview__document';icon.className='operator-media-preview__document-icon';icon.textContent='▤';
+      details.textContent=`${(entry.blob.size/(1024*1024)).toFixed(1)} ${window.tenantI18n?.language==='ru'?'МБ':'MB'} · ${entry.name.split('.').pop().toUpperCase()}`;
+      placeholder.append(icon,fallback,details);stage.append(placeholder);
+    }
     captionRow.className='operator-media-preview__caption';
     s.caption.placeholder=t('addCaption');
     s.caption.setAttribute('aria-label',t('addCaption'));
@@ -115,14 +118,14 @@
     changed();
   }
   async function json(response){try{return await response.json();}catch{return {};}}
-  async function capability(s){try{const response=await fetch('/api/platform/crm/chat/media-capability?'+query(s),{credentials:'same-origin',cache:'no-store'}),body=await json(response);if(!same(s))return false;s.enabled=response.ok&&body.enabled===true;s.fileMax=body.max_bytes===50*1024*1024?body.max_bytes:5*1024*1024;s.videoMax=[50*1024*1024,100*1024*1024].includes(body.video_max_bytes)?body.video_max_bytes:5*1024*1024;return s.enabled;}catch{if(same(s))s.enabled=false;return false;}}
+  async function capability(s){try{const response=await fetch('/api/platform/crm/chat/media-capability?'+query(s),{credentials:'same-origin',cache:'no-store'}),body=await json(response);if(!same(s))return false;s.enabled=response.ok&&body.enabled===true;s.exeMax=body.executable_max_bytes===100*1024*1024?body.executable_max_bytes:0;s.fileMax=body.max_bytes===50*1024*1024?body.max_bytes:5*1024*1024;s.videoMax=[50*1024*1024,100*1024*1024].includes(body.video_max_bytes)?body.video_max_bytes:5*1024*1024;return s.enabled;}catch{if(same(s))s.enabled=false;return false;}}
   async function load(s){s.entry=await store.get(s.scope.key)||null;if(s.entry?.state==='draft'&&same(s))s.caption.value=s.entry.caption||'';s.receipt=await store.latestReceipt(s.scope.key);if(s.entry?.state==='sending'){await store.markUnknown(s.scope.key,s.entry.request_id);s.entry=await store.get(s.scope.key)||null;s.receipt=await store.latestReceipt(s.scope.key);}draw(s);}
   const canStage=s=>same(s)&&s.enabled&&!s.plus.disabled&&!s.busy&&!s.entry&&!needsCheck(s.receipt)&&!voiceBusy();
   async function stage(s,file){
     if(!file||!canStage(s))return;
-    const max=file.type==='video/mp4'?s.videoMax:s.fileMax;
-    if(!Object.values(types).join(',').split(',').includes(file.type)||!file.size||file.size>max||file.name.length>160||/[\x00-\x1f\x7f/\\]/.test(file.name)){
-      s.message=t(file.type==='video/mp4'?'videoLimit':'limit').replace('5',String(max/(1024*1024))).replace('{mb}',String(max/(1024*1024)));
+    const exe=executable(file),max=exe?s.exeMax:file.type==='video/mp4'?s.videoMax:s.fileMax;
+    if((!exe&&!['image/jpeg','image/png','image/webp','video/mp4','application/pdf'].includes(file.type))||!file.size||file.size>max||file.name.length>160||/[\x00-\x1f\x7f/\\]/.test(file.name)){
+      s.message=exe&&!max?t('exeUnavailable'):exe?t('exeLimit'):t(file.type==='video/mp4'?'videoLimit':'limit').replace('5',String(max/(1024*1024))).replace('{mb}',String(max/(1024*1024)));
       draw(s);
       return;
     }
@@ -182,7 +185,8 @@
     try{
       if(!await capability(s)||!same(s)){s.message=t('disabled');return;}
       if(s.preview&&textNeedsCheck()){s.message=t('checkText');return;}
-      if(entry.mime!=='video/mp4'&&entry.blob.size>s.fileMax){s.message=t('limit').replace('5',String(s.fileMax/(1024*1024)));return;}
+      if(executable(entry)&&(!s.exeMax||entry.blob.size>s.exeMax)){s.message=s.exeMax?t('exeLimit'):t('exeUnavailable');return;}
+      if(!executable(entry)&&entry.mime!=='video/mp4'&&entry.blob.size>s.fileMax){s.message=t('limit').replace('5',String(s.fileMax/(1024*1024)));return;}
       if(entry.mime==='video/mp4'&&entry.blob.size>s.videoMax){
         s.message=t('videoLimit').replace('{mb}',String(s.videoMax/(1024*1024)));
         return;
@@ -343,7 +347,7 @@
 .operator-composer-actions #operatorMediaAdd{min-width:44px;min-height:44px;font-size:24px}
 dialog.operator-media-preview{
   position:fixed;inset:0;margin:auto;padding:0;box-sizing:border-box;
-  width:min(640px,calc(100% - 24px));max-height:calc(100dvh - 24px);overflow:auto;
+  width:min(900px,calc(100% - 24px));max-height:calc(100dvh - 24px);overflow:auto;
   border:1px solid var(--line,#e1e4e8);border-radius:18px;
   background:var(--card,#fff);color:var(--ink,#14171a);box-shadow:0 20px 60px #0004;
 }
@@ -366,6 +370,10 @@ dialog.operator-media-preview{
 }
 .operator-media-preview__stage :is(img,video){display:block;width:auto;height:auto;max-width:100%;max-height:100%;min-height:0;object-fit:contain;border-radius:6px}
 .operator-media-preview__stage p{margin:0;text-align:center;color:var(--muted,#64717d)}
+.operator-media-preview__document{display:grid;justify-items:center;gap:12px;color:var(--muted,#64717d);text-align:center}
+.operator-media-preview__document-icon{display:grid;place-items:center;width:76px;height:96px;border:1px solid var(--line,#e1e4e8);border-radius:6px;background:var(--card,#fff);font-size:44px}
+.operator-media-preview__header h2{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+
 .operator-media-preview__caption{padding:12px 16px}
 .operator-media-preview__caption>textarea{
   display:block;width:100%;min-height:42px;resize:none;box-sizing:border-box;border:1px solid var(--line,#e1e4e8);

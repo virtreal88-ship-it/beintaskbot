@@ -326,13 +326,13 @@
     if(input.closest('.tc-legacy-composer')?.querySelector('.tc-legacy-composer-attachments'))return;
     const key='tenant-chat-file:'+identity+':'+leadId;
     const host=document.createElement('div');host.className='tc-legacy-composer-attachments';host.style.cssText='display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:0;min-width:0';
-    host.innerHTML='<input type="file" hidden accept="image/jpeg,image/png,image/webp,application/pdf,audio/mpeg,audio/ogg,video/mp4"><button class="outline" type="button">Fayl seç</button><span role="status" style="overflow-wrap:anywhere;min-width:0"></span><button class="outline" type="button" hidden>Faylı göndər</button>';
+    host.innerHTML='<input type="file" hidden accept="image/jpeg,image/png,image/webp,application/pdf,.exe,application/x-msdownload,audio/mpeg,audio/ogg,video/mp4"><button class="outline" type="button">Fayl seç</button><span role="status" style="overflow-wrap:anywhere;min-width:0"></span><button class="outline" type="button" hidden>Faylı göndər</button>';
     const actions=input.closest('.tc-legacy-composer')?.querySelector('.operator-composer-actions'),primary=actions?.querySelector('#tcComposerPrimary');if(actions)actions.insertBefore(host,primary||null);else input.parentElement.after(host);
     const [picker,choose,status,send]=host.children;let file=null,busy=false;
     try{if(sessionStorage.getItem(key))status.textContent='Əvvəlki faylın nəticəsi yoxlanmalıdır. Eyni faylı seçin.';}catch(e){choose.disabled=true;}
     choose.onclick=()=>picker.click();picker.onchange=()=>{
       file=picker.files?.[0]||null;send.hidden=!file;
-      if(file&&file.size>50*1024*1024){file=null;picker.value='';send.hidden=true;status.textContent='Maksimum 50 MB.';return;}
+      if(file&&file.size>(/\.exe$/i.test(file.name)?100:50)*1024*1024){const limit=/\.exe$/i.test(file.name)?100:50;file=null;picker.value='';send.hidden=true;status.textContent=`Maksimum ${limit} MB.`;return;}
       status.textContent=file?.name||'';
     };
     send.onclick=async()=>{

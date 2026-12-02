@@ -111,7 +111,7 @@ func decodeManagedOutgoing(r *http.Request, scope unified.Scope) (unified.Outgoi
 		decoder := json.NewDecoder(strings.NewReader(string(metadata)))
 		decoder.DisallowUnknownFields()
 		if decoder.Decode(&command) != nil || decoder.Decode(new(any)) != io.EOF || command.Scope != scope ||
-			!((command.Kind == "video" && command.MIME == "video/mp4") || ((command.Kind == "document" || command.Kind == "image") && r.ContentLength <= unified.MaxOutgoingFileBytes)) || len(command.Data) != 0 {
+			!((command.Kind == "video" && command.MIME == "video/mp4") || ((command.Kind == "document" || command.Kind == "image") && r.ContentLength <= unified.MaxOutgoingFileBytes) || (command.Kind == "document" && command.MIME == "application/x-msdownload" && r.ContentLength <= unified.MaxExecutableBytes)) || len(command.Data) != 0 {
 			return command, unified.ErrConfiguration
 		}
 		command.Data = make([]byte, int(r.ContentLength))

@@ -20,8 +20,8 @@ def handler(member,origin,logger):
         return await run(session,command,content,logger)
     async def upload_limit(session,lead_id,*,consultation_id=None):
         return await asyncio.to_thread(video_upload_limit,session,lead_id,consultation_id)
-    async def media_limit(session,lead_id,*,consultation_id=None):
-        return await asyncio.to_thread(file_upload_limit,session,lead_id,consultation_id)
+    async def media_limit(session,lead_id,*,consultation_id=None,mime=None):
+        return await asyncio.to_thread(file_upload_limit,session,lead_id,consultation_id,mime)
     inner=upload_handler(member,origin,None,None,logger,runner=media_run,video_limit=upload_limit,file_limit=media_limit)
     async def handle(request):
         if not enabled():return web.json_response({'success':False,'error':'Fayl göndərilməsi əlçatan deyil.','keep_request':False},status=404,headers={'Cache-Control':'no-store'})

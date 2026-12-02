@@ -327,7 +327,8 @@ class Supervisor:
         expected={'tenant':b['tenant_id'],'source':b['channel_id'],'account':b['account_jid'],'generation':cfg['generation']}
         if (not isinstance(payload,dict) or payload.get('scope')!=expected or payload.get('data') not in (None,'')
                 or not ((payload.get('kind')=='video' and payload.get('mime')=='video/mp4')
-                    or (payload.get('kind') in ('image','document') and length<=50*1024*1024))):
+                    or (payload.get('kind') in ('image','document') and length<=50*1024*1024)
+                    or (payload.get('kind')=='document' and payload.get('mime')=='application/x-msdownload' and length<=100*1024*1024))):
             raise web.HTTPForbidden(text='native_video_scope_denied')
         if self.client is None:raise web.HTTPServiceUnavailable(text='calls_service_unavailable')
         if self.video_slots.locked():raise web.HTTPTooManyRequests(text='native_video_busy')

@@ -5,7 +5,7 @@ import uuid
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 from test_tenant_hot_orders import load
-from tenant_chat_upload_policy import MAX_BYTES, FILE_MAX_BYTES
+from tenant_chat_upload_policy import MAX_BYTES, FILE_MAX_BYTES, EXE_MAX_BYTES
 
 
 class Part:
@@ -58,6 +58,15 @@ class ApiTests(unittest.IsolatedAsyncioTestCase):
         result=await self.handle(self.request)
         self.assertEqual(result['data']['state'],'accepted')
         self.assertEqual(len(self.run.await_args.args[2]),FILE_MAX_BYTES)
+
+    async def test_executable_at_limit_and_over_limit(self):
+        self.file.filename='setup.exe'
+        self.file.headers['Content-Type']='application/octet-stream'
+        self.file.chunks=[b'MZ',b'x'*(EXE_MAX_BYTES-2)]
+        result=await self.handle(self.request)
+        self.assertEqual(result['data']['state'],'accepted')
+        self.assertEqual(self.run.await_args.args[1]['file']['mime'],'application/x-msdownload')
+        self.assertEqual(len(self.run.await_args.args[2]),EXE_MAX_BYTES)
 
     async def test_extra_fields_rejected(self):
         raw=json.dumps(self.data).encode()

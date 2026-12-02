@@ -56,6 +56,7 @@ func managedHandler(s *server, host, token string) http.Handler {
 					out["messaging_diagnostics"] = counts
 					out["video_max_bytes"] = unified.MaxVideoBytes
 					out["file_max_bytes"] = unified.MaxOutgoingFileBytes
+					out["executable_max_bytes"] = unified.MaxExecutableBytes
 				}
 			}
 			if len(infos) == 1 {
