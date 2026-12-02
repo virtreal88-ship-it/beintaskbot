@@ -191,10 +191,21 @@
     const retry=retryAt(host,button,attachmentKey);if(retry>Date.now()){if(statusNode)statusNode.textContent=text('mediaRetryAfter','Try again in {seconds} seconds.').replace('{seconds}',String(Math.ceil((retry-Date.now())/1000)));return;}
     if(!canStartMedia(host)){if(statusNode)statusNode.textContent=busyText();return;}
     const current=epoch,who=identity(member),controller=new AbortController();controller.connectMedia=host?.dataset.connectMedia==='true';controller.video=isVideo(host);active.add(controller);button.disabled=true;button.setAttribute('aria-busy','true');if(statusNode)statusNode.textContent=text('loading','Yüklənir…');
-    try{const response=await fetch(url,{credentials:'same-origin',cache:'no-store',signal:controller.signal});
-      if(!response.ok){photoBackpressure(host,response);const data=await response.json().catch(()=>({}));if(response.status===429){const seconds=retryDelay(response),until=Date.now()+seconds*1000;rememberRetry(host,button,until,attachmentKey);if(host){host.dataset.mediaPreviewState='rate_limited';updateMediaMenu(host);}throw Error(text('mediaRetryAfter','Try again in {seconds} seconds.').replace('{seconds}',String(seconds)));}if(host){host.dataset.mediaPreviewState=mediaFailureState(response.status);updateMediaMenu(host);}throw Error(response.status===403?text('mediaForbidden','You do not have access to this file.'):response.status===404||response.status===410?text('mediaUnavailable','File is unavailable or expired.'):response.status===413?text('mediaLarge','File is too large.'):response.status===415?text('mediaInvalid','File format is not supported.'):data.error||text('mediaFailed','File could not be downloaded.'));}
-      const blob=await response.blob();if(current!==epoch||who!==identity(member)||!button.isConnected)return;if(!blob.size||blob.size>MAX_PREVIEW_BYTES)throw Error(text('mediaLarge','File is too large.'));
-      const objectUrl=URL.createObjectURL(blob),link=document.createElement('a');link.href=objectUrl;link.download=dispositionName(response.headers.get('Content-Disposition'))||'attachment';document.body.append(link);link.click();link.remove();setTimeout(()=>URL.revokeObjectURL(objectUrl),60000);if(statusNode)statusNode.textContent='';retryUntil.delete(retryKey(host,attachmentKey));delete button.dataset.retryAt;if(host){delete host.dataset.mediaRetryAt;delete host.dataset.mediaPreviewState;updateMediaMenu(host);}
+    try{
+      const disk=window.tenantDialogOnlineCache;
+      const options={credentials:'same-origin',cache:'no-store',signal:controller.signal};
+      if(disk&&/^[a-f0-9]{64}$/.test(host?.dataset.mediaVersion||'')){
+        const target=new URL(url,location.origin);
+        if(target.origin===location.origin&&target.pathname==='/api/platform/crm/chat/attachment'){
+          target.searchParams.set('expected_media_version',host.dataset.mediaVersion);url=target.toString();
+        }
+      }
+      const {response,hit,stored}=disk?await disk.fetchMedia(url,options,member.tenant_id,member.telegram_id):{response:await fetch(url,options)};
+      if(!stored&&!response.ok){photoBackpressure(host,response);const data=await response.json().catch(()=>({}));if(response.status===429){const seconds=retryDelay(response),until=Date.now()+seconds*1000;rememberRetry(host,button,until,attachmentKey);if(host){host.dataset.mediaPreviewState='rate_limited';updateMediaMenu(host);}throw Error(text('mediaRetryAfter','Try again in {seconds} seconds.').replace('{seconds}',String(seconds)));}if(host){host.dataset.mediaPreviewState=mediaFailureState(response.status);updateMediaMenu(host);}throw Error(response.status===403?text('mediaForbidden','You do not have access to this file.'):response.status===404||response.status===410?text('mediaUnavailable','File is unavailable or expired.'):response.status===413?text('mediaLarge','File is too large.'):response.status===415?text('mediaInvalid','File format is not supported.'):data.error||text('mediaFailed','File could not be downloaded.'));}
+      const blob=stored?.blob||await response.blob();if(current!==epoch||who!==identity(member)||!button.isConnected)return;if(!blob.size||blob.size>MAX_PREVIEW_BYTES)throw Error(text('mediaLarge','File is too large.'));
+      const filename=stored?.filename||dispositionName(response.headers.get('Content-Disposition'))||'attachment';
+      if(hit&&!stored&&response.headers.get('ETag'))void disk.write(hit,response.headers.get('ETag'),{blob,filename},blob.size);
+      const objectUrl=URL.createObjectURL(blob),link=document.createElement('a');link.href=objectUrl;link.download=filename;document.body.append(link);link.click();link.remove();setTimeout(()=>URL.revokeObjectURL(objectUrl),60000);if(statusNode)statusNode.textContent='';retryUntil.delete(retryKey(host,attachmentKey));delete button.dataset.retryAt;if(host){delete host.dataset.mediaRetryAt;delete host.dataset.mediaPreviewState;updateMediaMenu(host);}
     }catch(error){if(current===epoch&&who===identity(member)&&button.isConnected){if(host&&!['rate_limited','unavailable','forbidden','too_large','invalid','terminal'].includes(host.dataset.mediaPreviewState)){host.dataset.mediaPreviewState='retryable';updateMediaMenu(host);}if(statusNode)statusNode.textContent=error.message||text('mediaFailed','File could not be downloaded.');}}
     finally{active.delete(controller);pumpPhotoCache();if(button.isConnected){button.setAttribute('aria-busy','false');if(host)updateMediaMenu(host);else button.disabled=false;}}
   }
@@ -285,6 +296,7 @@
         const current=epoch,who=identity(member),selected=viewLead(host)||host.dataset.attachmentLeadId,controller=new AbortController();
         controller.audioReload=automatic;controller.connectMedia=host.dataset.connectMedia==='true';controller.video=isVideo(host);if(!cachedOnly){active.add(controller);pendingKeys.set(requestKey,controller);}button.disabled=true;button.setAttribute('aria-busy','true');if(menuLoad)menuLoad.disabled=true;status.textContent=' '+text('loading','Yüklənir…');updateMediaMenu(host);
         if(serverCacheOnly||photoAuto)controller.photoHost=host;
+        if(host.dataset.mediaPreviewState==='retryable')delete host.dataset.mediaPreviewState;
         const initialSource=photoSource(host);
         const valid=()=>current===epoch&&who===identity(member)&&selected===(viewLead(host)||host.dataset.attachmentLeadId)&&host.isConnected&&initialSource===photoSource(host);
         const proof=profilePolicy,sourceVersion=host.dataset.mediaVersion,sourceDialog=host.closest?.('[data-dialog-key]')?.dataset.dialogKey;
@@ -297,13 +309,25 @@
         }
         let blobUrl,restoreRetained=false;
         try{
-          const query=mediaQuery(),cacheKey=previewKey();if(serverCacheOnly)query.set('cache_only','1');if(photoAuto)query.set('auto_preview','1');const cached=passive?null:mediaCache.get(cacheKey);let blob=cached?.blob,servedFilename=cached?.filename||host.dataset.mediaFilename||'';
+          const query=mediaQuery(),cacheKey=previewKey();
+          const disk=query.has('expected_media_version')&&query.has('channel_id')&&window.tenantDialogOnlineCache;
+          if(serverCacheOnly)query.set('cache_only','1');
+          if(photoAuto)query.set('auto_preview','1');
+          let hit;
+          if(!valid()&&!canRetain())return;
+          const cached=passive||disk?null:mediaCache.get(cacheKey);
+          let blob=cached?.blob,servedFilename=cached?.filename||host.dataset.mediaFilename||'',mediaTag;
           if(cachedOnly&&!blob)return;
           if(blob){mediaCache.delete(cacheKey);mediaCache.set(cacheKey,cached);}
           else{
-            const response=await fetch('/api/platform/crm/chat/attachment?'+query,
-              {credentials:'same-origin',cache:'no-store',signal:controller.signal,...(controller.video&&(photoAuto||serverCacheOnly)?{priority:'low'}:{})});
+            const url='/api/platform/crm/chat/attachment?'+query;
+            const options={credentials:'same-origin',cache:'no-store',signal:controller.signal,...(controller.video&&(photoAuto||serverCacheOnly)?{priority:'low'}:{})};
+            const validated=disk?await disk.fetchMedia(url,options,member.tenant_id,member.telegram_id):{response:await fetch(url,options)};
+            const {response,stored}=validated;
+            hit=validated.hit;
+            if(stored){blob=stored.blob;servedFilename=stored.filename||servedFilename;}
             if(!valid()&&!canRetain())return;
+            if(!blob){
             if(serverCacheOnly&&response.status===204){if(valid()){host.dataset.mediaPreviewState='unloaded';status.textContent='';}return 'cache_miss';}
             if(controller.photoStopped){await response.body?.cancel();return 'left_view';}
             if(!response.ok){if(photoAuto&&[404,410].includes(response.status))host.dataset.photoAutoFailed='true';photoBackpressure(host,response);const data=await response.json().catch(()=>({}));const key=data.code==='media_duration_limit'?'mediaDuration':({404:'mediaUnavailable',410:'mediaUnavailable',413:'mediaLarge',415:'mediaInvalid',429:'mediaBusy'}[response.status]||'mediaFailed');await failAudio(host,intentBinding,response.status,response.status===429?Date.now()+retryDelay(response)*1000:0);if(response.status===429){const seconds=retryDelay(response),until=Date.now()+seconds*1000;rememberRetry(host,button,until,host.dataset.chatAttachment||'');host.dataset.mediaPreviewState='rate_limited';updateMediaMenu(host);throw Error(text('mediaRetryAfter','Try again in {seconds} seconds.').replace('{seconds}',String(seconds)));}host.dataset.mediaPreviewState=mediaFailureState(response.status);updateMediaMenu(host);throw Error(response.status===403?text('mediaForbidden','You do not have access to this file.'):response.status===404||response.status===410?text(key,'File is unavailable or expired.'):response.status===413?text(key,'File is too large.'):response.status===415?text(key,'File format is not supported.'):data.error||text('mediaFailed','File could not be downloaded.'));}
@@ -325,15 +349,18 @@
             const contentType=response.headers.get('Content-Type')||'application/octet-stream';
             if(controller.photoStopped)return 'left_view';
             blob=new Blob(chunks,{type:contentType});if(!valid()&&!canRetain())return;
+            mediaTag=response.headers.get('ETag');
+            }
             // Large previews remain one-shot Blob URLs. They are never retained
             // in the 32 MiB in-tab cache after playback or preview is closed.
-            if(!passive&&blob.size<=MAX_CACHE_BYTES){while(cacheBytes+blob.size>MAX_CACHE_BYTES&&mediaCache.size){const [oldKey,entry]=mediaCache.entries().next().value;mediaCache.delete(oldKey);cacheBytes-=entry.blob.size;}if(cacheBytes+blob.size<=MAX_CACHE_BYTES){mediaCache.set(cacheKey,{blob,filename:servedFilename});cacheBytes+=blob.size;}}
+            if(!disk&&!passive&&blob.size<=MAX_CACHE_BYTES){while(cacheBytes+blob.size>MAX_CACHE_BYTES&&mediaCache.size){const [oldKey,entry]=mediaCache.entries().next().value;mediaCache.delete(oldKey);cacheBytes-=entry.blob.size;}if(cacheBytes+blob.size<=MAX_CACHE_BYTES){mediaCache.set(cacheKey,{blob,filename:servedFilename});cacheBytes+=blob.size;}}
           }
           if(!valid()){if(canRetain()&&mediaCache.has(cacheKey)){loadedKeys.add(cacheKey);while(loadedKeys.size>3)loadedKeys.delete(loadedKeys.values().next().value);restoreRetained=true;}return;}
           if(!blob.size||blob.size>MAX_PREVIEW_BYTES){host.dataset.mediaPreviewState='too_large';updateMediaMenu(host);throw Error('Fayl ölçüsü düzgün deyil.');}
           if(!previewRoom()){host.dataset.previewResidentWait='true';status.textContent=busyText();return 'resident_busy';}
           blobUrl=URL.createObjectURL(blob);urls.add(blobUrl);
           const type=blob.type.split(';')[0],expected=String(host.dataset.mediaKind||'').toLowerCase();if(expected==='image'&&!type.startsWith('image/')){host.dataset.mediaPreviewState='invalid';updateMediaMenu(host);throw Error(text('mediaInvalid','Fayl açıla bilmədi.'));}if(['audio','voice','voice_message','ptt'].includes(expected)&&!type.startsWith('audio/')&&type!=='application/ogg'){host.dataset.mediaPreviewState='invalid';updateMediaMenu(host);throw Error(text('mediaInvalid','Fayl açıla bilmədi.'));}if(expected==='video'&&!type.startsWith('video/')){host.dataset.mediaPreviewState='invalid';updateMediaMenu(host);throw Error(text('mediaInvalid','Fayl açıla bilmədi.'));}let node,media;
+          if(hit&&mediaTag)void disk.write(hit,mediaTag,{blob,filename:servedFilename},blob.size);
           if(['image/jpeg','image/png','image/webp','image/gif'].includes(type)){
             node=document.createElement('img');if(node.dataset)node.dataset.mediaPreview='image';node.className='operator-media-preview';node.alt=text('photo','Chat photo');node.title=text('openOriginal','Open original');node.tabIndex=0;node.setAttribute?.('role','button');node.onclick=()=>openPhotoViewer(node);node.onkeydown=event=>{if(event.key==='Enter'||event.key===' '){event.preventDefault();openPhotoViewer(node);}};media=node;
           }else if(type.startsWith('audio/')||type==='application/ogg'){
@@ -367,7 +394,7 @@
         finally{clearTimeout(timer);active.delete(controller);if(pendingKeys.get(requestKey)===controller)pendingKeys.delete(requestKey);button.setAttribute('aria-busy','false');if(menuLoad)menuLoad.disabled=false;updateMediaMenu(host);if(restoreRetained)bind();pumpPhotoCache();}
       };
       button.onclick=()=>load();
-      if(member&&!host.closest?.('[data-owner-overview-read-only]')&&/^[a-f0-9]{64}$/.test(host.dataset.mediaVersion||'')&&loadedKeys.has(previewKey())&&mediaCache.has(previewKey()))void load(true);
+      if(!window.tenantDialogOnlineCache&&member&&!host.closest?.('[data-owner-overview-read-only]')&&/^[a-f0-9]{64}$/.test(host.dataset.mediaVersion||'')&&loadedKeys.has(previewKey())&&mediaCache.has(previewKey()))void load(true);
       else queuePhotoCache(host,load);
     });
   }

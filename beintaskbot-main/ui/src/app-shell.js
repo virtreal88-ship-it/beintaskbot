@@ -131,8 +131,12 @@ if (document.body.dataset.appUi === 'kwid') {
   nav.addEventListener('click',event=>{if(event.target.closest('[data-view],#settingsFamilyNav')){mobileMenu(false);closeUserMenu();requestAnimationFrame(updateContext)}})
   function updateContext() {
     const page=document.querySelector('main>.view.active'),title=page?.querySelector('h1')?.textContent||''
-    topbar.querySelector('.app-topbar-context').textContent=title
-    nav.querySelectorAll('[data-view],[data-report-link]').forEach(button=>button.setAttribute('aria-current',button.classList.contains('active')?'page':'false'))
+    const context=topbar.querySelector('.app-topbar-context')
+    if(context.textContent!==title)context.textContent=title
+    nav.querySelectorAll('[data-view],[data-report-link]').forEach(button=>{
+      const current=button.classList.contains('active')?'page':'false'
+      if(button.getAttribute('aria-current')!==current)button.setAttribute('aria-current',current)
+    })
   }
   document.addEventListener('tenant-view',()=>{if(reportItems.matches(':popover-open'))reportItems.hidePopover()});
   document.addEventListener('tenant-profile',event=>{
@@ -150,7 +154,9 @@ if (document.body.dataset.appUi === 'kwid') {
   }
   document.getElementById('appUserCompany').textContent=document.getElementById('company')?.textContent||''
   const main=document.querySelector('main')
-  new MutationObserver(updateContext).observe(main,{attributes:true,subtree:true,attributeFilter:['class']})
+  new MutationObserver(records=>{
+    if(records.some(record=>record.target.parentElement===main))updateContext()
+  }).observe(main,{attributes:true,subtree:true,attributeFilter:['class']})
   updateContext()
   updateLanguage()
   installMobileBottomNav({sidebar,nav,mobile})
@@ -169,8 +175,9 @@ if (document.body.dataset.appUi === 'kwid') {
     new MutationObserver(update).observe(tablist,{subtree:true,attributes:true,attributeFilter:['hidden','aria-selected'],childList:true})
     update()
   }
-  function decorate() {
-    document.querySelectorAll('.settings-sections,.wf-tabs').forEach(installTabPicker)
+  function decorate(root=document) {
+    if(root.matches?.('.settings-sections,.wf-tabs'))installTabPicker(root)
+    root.querySelectorAll('.settings-sections,.wf-tabs').forEach(installTabPicker)
     const approvals=document.getElementById('systemApprovalTab')?.parentElement
     if(approvals&&!approvals.dataset.appTabReady){
       approvals.classList.add('app-page-tabs');approvals.dataset.appTabReady='true';approvals.setAttribute('role','tablist')
@@ -184,10 +191,15 @@ if (document.body.dataset.appUi === 'kwid') {
       new MutationObserver(update).observe(approvals.parentElement,{subtree:true,attributes:true,attributeFilter:['hidden']})
       update()
     }
-    const aiTiles=document.querySelector('#aiAgentsOverview .ai-overview-tiles')
+    const tiles='#aiAgentsOverview .ai-overview-tiles'
+    const aiTiles=root.matches?.(tiles)?root:root.querySelector(tiles)
     if(aiTiles)aiTiles.classList.add('app-page-tabs')
   }
-  new MutationObserver(decorate).observe(main,{childList:true,subtree:true})
+  new MutationObserver(records=>{
+    for(const record of records)for(const node of record.addedNodes){
+      if(node.nodeType===1&&node.isConnected)decorate(node)
+    }
+  }).observe(main,{childList:true,subtree:true})
   document.addEventListener('keydown',event=>{
     if(event.defaultPrevented||!['ArrowLeft','ArrowRight','Home','End'].includes(event.key))return
     const tab=event.target.closest('[role="tab"]'),tablist=tab?.closest('[role="tablist"]')
@@ -209,11 +221,11 @@ function installMobileBottomNav({sidebar,nav,mobile}) {
     frame=0
     if(!window.document?.documentElement||!body.isConnected)return
     // Search/input focus alone must not hide navigation; overlays and open chat still do.
-    const modal=[...document.querySelectorAll('[role="dialog"],dialog[open],.modal.show,.ai-agents-modal.show,#operatorDialogBody[data-copilot-open=true] #operatorCopilot')].some(el=>el.getClientRects().length&&getComputedStyle(el).visibility!=='hidden')
-    const conversationOpen=!!document.querySelector('#view-dialogs.active #operatorDialogs[data-conversation-open="true"]')
+    const conversationOpen=mobile.matches&&!!document.querySelector('#view-dialogs.active #operatorDialogs[data-conversation-open="true"]')
+    const modal=mobile.matches&&!conversationOpen&&[...document.querySelectorAll('[role="dialog"],dialog[open],.modal.show,.ai-agents-modal.show,#operatorDialogBody[data-copilot-open=true] #operatorCopilot')].some(el=>el.getClientRects().length&&getComputedStyle(el).visibility!=='hidden')
     const suppressed=mobile.matches&&(conversationOpen||modal)
     if(sidebar.dataset.bottomNavSuppressed!==String(suppressed))sidebar.dataset.bottomNavSuppressed=String(suppressed)
-    sidebar.inert=suppressed
+    if(sidebar.inert!==suppressed)sidebar.inert=suppressed
     const height=mobile.matches&&!suppressed?Math.ceil(sidebar.getBoundingClientRect().height):0
     if(root.style.getPropertyValue('--app-bottom-nav-height')!==height+'px')root.style.setProperty('--app-bottom-nav-height',height+'px')
     const active=nav.querySelector('[aria-current="page"]')

@@ -226,13 +226,15 @@ def _rows(cur, profile, source, *, task_id=None, request_id=None, limit=None, se
                 AND {deal}))"""
             args.extend([*terms,*deal_args,*contact_args,*contact_terms,*deal_args,*deal_terms])
         sql = '''SELECT t.id,t.deal_id,d.title AS deal_title,t.contact_id,
-          t.channel_id,t.conversation_id,t.text,t.due_at,t.responsible_id,m.display_name AS responsible_name,
+          t.channel_id,t.conversation_id,t.text,t.due_at,t.responsible_id,m.display_name AS responsible_name,author.display_name AS created_by_name,
           t.status,t.completed_at,t.created_by,t.created_at,t.updated_at,d.pipeline_id,d.stage_id,
+          t.priority,t.origin,t.creation_reason,t.resolution,t.company_id,t.operator_company_ref,
           t.tenant_id,t.access_responsible_id,owner.department_id AS access_responsible_department_id
           FROM saas_crm_native_tasks t
-          JOIN saas_crm_native_deals d ON d.tenant_id=t.tenant_id AND d.id=t.deal_id
+          LEFT JOIN saas_crm_native_deals d ON d.tenant_id=t.tenant_id AND d.id=t.deal_id
           LEFT JOIN saas_tenant_members m ON m.tenant_id=t.tenant_id AND m.telegram_id=t.responsible_id
           LEFT JOIN saas_tenant_members owner ON owner.tenant_id=t.tenant_id AND owner.telegram_id=t.access_responsible_id
+          LEFT JOIN saas_tenant_members author ON author.tenant_id=t.tenant_id AND author.telegram_id=t.created_by
           '''+company_join+' WHERE '+where
         order = ('t.created_at DESC,t.id DESC' if recent else
                  "(t.status='open') DESC,t.due_at ASC NULLS LAST,t.created_at DESC,t.id")
@@ -294,6 +296,14 @@ def _rows(cur, profile, source, *, task_id=None, request_id=None, limit=None, se
             row['kommo_lead_id'] = str(row['kommo_lead_id']) if row.get('kommo_lead_id') else None
         if source == 'native':
             row['capabilities'] = task_capabilities(TenantPolicy(profile), row, profile['telegram_id'])
+        if source=='native':
+            if task_id:
+                from tenant_native_task_context import visible_context, redact_context
+                visible_context(cur,profile,row)
+                redact_context(row,detail=True)
+            else:
+                row.update(channel_id=None,conversation_id='')
+            for key in ('origin','operator_company_ref','company_id'):row.pop(key,None)
         row['source'] = source
         result.append(public(row))
     _task_customers(cur, profile, source, result)

@@ -294,7 +294,7 @@ def _kommo_deals(cur, tenant, policy, contact_ids, company_id, phone_numbers):
     return result
 
 
-def _tasks(cur, tenant, actor, contact_ids, deal_ids, company_id, route):
+def _tasks(cur, tenant, actor, contact_ids, deal_ids, company_id, route, *, case_id=None):
     from tenant_crm_native_tasks import _profiles, _tenant
     from tenant_native_task_access import read_where, allows
     company=_tenant(cur,tenant)
@@ -308,7 +308,7 @@ def _tasks(cur, tenant, actor, contact_ids, deal_ids, company_id, route):
     if deal_ids:
         conditions.append('d.id=ANY(%s::uuid[])');related.append(deal_ids)
     if company_id:
-        conditions.append('d.company_id=%s::uuid');related.append(company_id)
+        conditions.append('COALESCE(t.company_id,d.company_id)=%s::uuid');related.append(company_id)
         try:
             contact_profile=current_access(cur,tenant,actor,'customers','view')
             contact_scope,contact_scope_args=scoped_sql(contact_profile,'customers','view','cc')
@@ -319,13 +319,19 @@ def _tasks(cur, tenant, actor, contact_ids, deal_ids, company_id, route):
     if route['provider']=='connect':
         conditions.append('(t.channel_id=%s::uuid AND t.conversation_id=%s)')
         related.extend([route['channel_id'],route['conversation_id']])
+    if route['provider']=='kommo':
+        conditions.append("(t.origin->>'kind'='dialog' AND t.origin->>'provider'='kommo' AND t.origin->>'lead_id'=%s AND t.origin->>'channel_id'=%s AND t.origin->>'conversation_id'=%s)")
+        related.extend([str(route['lead_id']),route['channel_id'],route['conversation_id']])
     if not conditions:return []
+    if case_id:
+        conditions=["(t.origin->>'kind'='case' AND t.origin->>'id'=%s)"]
+        related=[case_id]
     contact_scope,contact_args=_contact_view_scope(cur,tenant,actor,'c')
     cur.execute(f"""SELECT t.id::text AS id,t.text AS title,t.status,t.due_at,t.responsible_id,
           m.display_name AS responsible_name,c.id::text AS contact_id,d.id::text AS deal_id,
-          d.title AS deal_title,d.company_id::text AS company_id,t.created_by,t.tenant_id,
+          d.title AS deal_title,COALESCE(t.company_id,d.company_id)::text AS company_id,t.created_by,t.tenant_id,
           t.access_responsible_id,d.pipeline_id,d.stage_id,task_owner.department_id AS access_responsible_department_id
-        FROM saas_crm_native_tasks t JOIN saas_crm_native_deals d ON d.tenant_id=t.tenant_id AND d.id=t.deal_id
+        FROM saas_crm_native_tasks t LEFT JOIN saas_crm_native_deals d ON d.tenant_id=t.tenant_id AND d.id=t.deal_id
         LEFT JOIN saas_crm_native_contacts c ON c.tenant_id=t.tenant_id AND c.id=t.contact_id
           AND c.archived_at IS NULL AND ({contact_scope})
         LEFT JOIN saas_tenant_members m ON m.tenant_id=t.tenant_id AND m.telegram_id=t.responsible_id
@@ -538,6 +544,12 @@ def read(profile, data):
     """Read CRM records only for the exact visible dialogue that opened CRM."""
     with _connect() as conn, conn.cursor() as cur:
         tenant,actor,policy,route=_route(cur,profile,data)
+        case_id = data.get('case_id')
+        if case_id:
+            from tenant_native_task_context import _case_route
+            origin=_case_route(cur,profile,case_id,'view')
+            if any(str(origin[key])!=str(route[key]) for key in ('provider','lead_id','channel_id','conversation_id')):
+                raise TenantLinearError('case_unavailable',404)
         company_binding=_dialog_company(cur,tenant,actor,policy,route)
         company_id=str(company_binding.get('company_id') or '')
         saved_record=_saved_dialog_contact(cur,tenant,route)
@@ -649,7 +661,7 @@ def read(profile, data):
         native_ids=[str(row['id']) for row in deal_rows if row.get('source')=='Beintaskbot']
         tasks=[]
         tasks=_optional(cur,'crm_internal_tasks','Задачи Beintaskbot',
-            lambda:_tasks(cur,tenant,actor,effective_contact_ids,native_ids,effective_company or None,route),errors)
+            lambda:_tasks(cur,tenant,actor,effective_contact_ids,native_ids,effective_company or None,route,case_id=case_id),errors)
         dialogs=_optional(cur,'crm_company_dialogs','Диалоги компании',
             lambda:_company_dialogs(cur,tenant,policy,effective_company,errors),errors)
         return {'contacts':contacts[:PAGE_SIZE],'matching_contacts':exact_contacts[:PAGE_SIZE],

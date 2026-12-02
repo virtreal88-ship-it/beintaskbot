@@ -21,6 +21,7 @@ const tenant='00000000-0000-0000-0000-000000000101',channel='00000000-0000-0000-
     const group={provider:'connect',lead_id:42,channel_id:channel,conversation_id:'120000000000000001@g.us',conversation_kind:'group',customer_kind:'group',customer_name:'Test group',channel_name:'WhatsApp group',can_send:false,available_actions:[]};
    window.crmFixtures={direct,group,created:false,crmCalls:[],posts:[],opens:[],latencies:[],delay:160};
     window.tenantContactsBridge={openEntity:(kind,id)=>window.crmFixtures.opens.push([kind,String(id)]),openLegacyDeal:id=>window.crmFixtures.opens.push(['kommo',String(id)])};
+    window.tenantContactsDirectory={openNative:id=>window.crmFixtures.opens.push(['contact',String(id)])};
     const ok=result=>({ok:true,status:200,json:async()=>({success:true,result})});
     window.fetch=async(target,options={})=>{
      const url=new URL(target,location.href),path=url.pathname,method=options.method||'GET',body=options.body?JSON.parse(options.body):null;

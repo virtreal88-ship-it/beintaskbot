@@ -10,12 +10,30 @@ const dialogs=[
   ...Array.from({length:19},(_,index)=>{const suffix=String.fromCharCode(66+index);return{suffix,channel_id:`00000000-0000-4000-8000-0000000002${String(index+3).padStart(2,'0')}`,conversation_id:`994100000${String(780+index)}@s.whatsapp.net`,lead_id:103+index,customer_name:`Synthetic ${suffix}`,channel_name:`Source ${suffix}`};})
 ].map(row=>({...row,provider:'connect',customer_kind:'contact',state:'human',can_send:true,controls_allowed:true,available_actions:[],last_message_id:`${row.suffix}-50`,last_message_direction:'outgoing'}));
 const historyByChannel=new Map(dialogs.map(row=>[row.channel_id,0]));
+const crypto=require('node:crypto');
+let referencedRows=0;
+const leaseTest=process.env.DIALOG_LEASE_TEST==='1';
+if(leaseTest)dialogs[2].conversation_id=dialogs[1].conversation_id;
+const leaseServer=leaseTest||process.env.DIALOG_DISK_TEST==='1'||process.env.DIALOG_SYNC_TEST==='1'||process.env.DIALOG_HISTORY_BENCH==='1';
+function pageResponse(route,payload,field){
+  const headers=route.request().headers();
+  if(headers['x-dialog-cache']!=='1')return route.fulfill({json:payload});
+  const known=(headers['x-dialog-rows']||'').split(',');
+  const records=payload.result[field],hashes=records.map(row=>crypto.createHash('sha256').update(JSON.stringify(row)).digest('hex').slice(0,32));
+  const rows=records.map((row,i)=>{const index=known.indexOf(hashes[i]);if(index<0)return row;referencedRows++;return index;});
+  const context={...payload.result};delete context[field];
+  const contextHash=crypto.createHash('sha256').update(JSON.stringify(context)).digest('hex').slice(0,32);
+  const reuse=headers['x-dialog-context']===contextHash;
+  const latest=field==='messages'&&new URL(route.request().url()).searchParams.get('compact_history')==='1'&&!new URL(route.request().url()).searchParams.has('before');
+  return route.fulfill({json:{...payload,result:{...(reuse?{}:context),[field]:rows},cache_page:{field,hashes,context:contextHash,reuse_context:reuse,...(leaseServer&&field==='dialogs'?{online_only:true}:{}),...(leaseServer&&latest?{read_window_ms:15000}:{})}}});
+}
 function gate(){let arrived,release;const waiting=new Promise(resolve=>arrived=resolve),held=new Promise(resolve=>release=resolve);return{waiting,release,hold:async()=>{arrived();await held;}};}
-function history(row,query){
-  const all=Array.from({length:50},(_,index)=>({id:`${row.suffix}-${index+1}`,direction:index%2?'incoming':'outgoing',body:`Synthetic ${row.suffix} message ${index+1}`,message_type:'text'}));
+function history(row,query,count=50){
+  const all=Array.from({length:count},(_,index)=>({id:`${row.suffix}-${index+1}`,direction:index>=50||index%2?'incoming':'outgoing',body:`Synthetic ${row.suffix} message ${index+1}`,message_type:'text',created_at:new Date(Date.UTC(2026,10,1,0,index)).toISOString()}));
   if(row.channel_id===dialogs[0].channel_id)all[49]={id:'01-media-row',external_id:'synthetic-media-01',direction:'incoming',body:'Synthetic 01 message 50',message_type:'image',source:'connect',source_lead_id:row.lead_id,source_channel_id:row.channel_id,source_conversation_id:row.conversation_id,media_version:'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',media_filename:'cached-01.png',media_size_bytes:68};
-  const limit=query?.get('compact_history')==='1'?10:50,messages=all.slice(-limit);
-  return{success:true,result:{dialog:{...row},messages,next_before:all.length>limit?String(messages[0].id):null}};
+  const limit=query?.get('compact_history')==='1'?10:50,before=query?.get('before'),end=before?all.findIndex(m=>m.id===before):all.length;
+  const messages=all.slice(Math.max(0,end-limit),end);
+  return{success:true,result:{dialog:{...row},messages,next_before:end>limit?String(messages[0].id):null}};
 }
 function keyFor(url){const channel=new URL(url).searchParams.get('channel_id');return dialogs.find(row=>row.channel_id===channel);}
 function percentile(values,p){const sorted=[...values].sort((a,b)=>a-b);return sorted[Math.min(sorted.length-1,Math.ceil(p*sorted.length)-1)]||0;}
@@ -25,40 +43,252 @@ function percentile(values,p){const sorted=[...values].sort((a,b)=>a-b);return s
   try{
     const context=await browser.newContext({viewport:{width:1280,height:840}}),page=await context.newPage();
     const errors=[];page.on('pageerror',error=>errors.push(error.message));
-    let deniedChannel='',transientFailures=0,sendCalls=0,attachmentRequests=0;
+    const baseAssets=new Map(),baseline=process.env.DIALOG_BENCH_BASE;
+    if(baseline){
+      assert.match(baseline,/^[a-f0-9]{40}$/);assert.equal(process.env.DIALOG_HISTORY_BENCH,'1');
+      for(const name of ['tenant-app.html','tenant-operator-dialogs.js','tenant-chat-attachments.js','tenant-request-coordinator.js','tenant-chakra-ui.js','tenant-horizontal-scroll.js','tenant-dialog-consultations.js']){
+        baseAssets.set(name,require('node:child_process').execFileSync('git',['show',baseline+':beintaskbot-main/docs/'+name],{maxBuffer:8000000}));
+      }
+    }
+    let deniedChannel='',transientFailures=0,sendCalls=0,attachmentRequests=0,mediaDownloads=0,mediaValidations=0;
+    const syncTest=process.env.DIALOG_SYNC_TEST==='1',events=new (require('node:events').EventEmitter)();
+    let head=50;
     await page.route('**/*',async route=>{
       const url=new URL(route.request().url()),name=url.pathname;
       const fulfill=(data,status=200)=>route.fulfill({status,json:data});
-      if(name==='/app')return route.fulfill({contentType:'text/html',body:fs.readFileSync(path.join(docs,'tenant-app.html'),'utf8')});
+      if(name==='/app')return route.fulfill({contentType:'text/html',body:baseAssets.get('tenant-app.html')||fs.readFileSync(path.join(docs,'tenant-app.html'),'utf8')});
+      if(name.startsWith('/assets/')&&baseAssets.has(path.basename(name)))return route.fulfill({contentType:'application/javascript',body:baseAssets.get(path.basename(name))});
       if(name.startsWith('/assets/')){const file=path.join(docs,path.basename(name));return fs.existsSync(file)?route.fulfill({path:file}):route.fulfill({status:404,body:''});}
       if(name==='/api/platform/me')return fulfill(profile);
       if(name.endsWith('/chat/attachment')){
         attachmentRequests++;
+        if(route.request().headers()['if-none-match']==='"fixture-image-v1"'){
+          if(deniedChannel===dialogs[0].channel_id)return fulfill({success:false},403);
+          mediaValidations++;return route.fulfill({status:304,headers:{etag:'"fixture-image-v1"'}});
+        }
         if(url.searchParams.has('cache_only'))return route.fulfill({status:204,body:''});
+        mediaDownloads++;
         const png=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jboAAAAAASUVORK5CYII=','base64');
-        return route.fulfill({status:200,headers:{'content-type':'image/png','content-length':String(png.length),'content-disposition':'inline; filename="synthetic.png"'},body:png});
+        return route.fulfill({status:200,headers:{etag:'"fixture-image-v1"','content-type':'image/png','content-length':String(png.length),'content-disposition':'inline; filename="synthetic.png"'},body:png});
       }
       if(name.endsWith('/dialogs/company-panel/preferences'))return fulfill({success:true,result:{open:false}});
+      if(syncTest&&name.endsWith('/dialogs/updates')){
+        if(url.searchParams.get('revision')===String(head))await new Promise(resolve=>{
+          const finish=()=>{clearTimeout(timeout);events.off('commit',finish);resolve();};
+          const timeout=setTimeout(finish,1500);events.once('commit',finish);
+        });
+        return fulfill({success:true,result:{revision:String(head),selected_changed:true,selected_latest:false}});
+      }
       if(name.endsWith('/dialog-company'))return fulfill({success:true,binding:null});
       if(name.endsWith('/reply-templates'))return fulfill({success:true,result:{available:false,templates:[]}});
       if(name.endsWith('/dialogs/history')){
         const row=keyFor(route.request().url());if(!row)return fulfill({success:false,error:'unknown synthetic dialog'},404);
         historyByChannel.set(row.channel_id,(historyByChannel.get(row.channel_id)||0)+1);
         const currentGate=historyGate&&historyGate.channel_id===row.channel_id?historyGate.gate:null;
-        if(currentGate){historyGate=null;await currentGate.hold();}
+        if(currentGate){if(!historyGate.persistent)historyGate=null;await currentGate.hold();}
         if(deniedChannel===row.channel_id)return fulfill({success:false,error:'Synthetic access denied',scope_verified:true},403);
         if(transientFailures&&row.channel_id===dialogs[2].channel_id){transientFailures--;return fulfill({success:false,error:'Synthetic temporary failure'},503);}
-        return fulfill(history(row,url.searchParams));
+        return pageResponse(route,history(row,url.searchParams,syncTest&&row===dialogs[1]?head:50),'messages');
       }
       if(/\/messages\/send$/.test(name)||/\/dialogs\/send$/.test(name)){sendCalls++;return fulfill({success:true});}
-      if(name.endsWith('/dialogs'))return fulfill({success:true,result:{dialogs,channels:[],agents:[],next_offset:null}});
+      if(name.endsWith('/dialogs'))return pageResponse(route,{success:true,result:{dialogs,channels:[],agents:[],next_offset:null,...(syncTest?{message_revision:String(head)}:{})}},'dialogs');
       return fulfill({success:true,result:{}});
     });
     await page.goto('https://crm.test/app?view=dialogs');
     const rowFor=row=>page.locator('#operatorRows .operator-row').filter({hasText:row.customer_name}).first(),clickRow=row=>rowFor(row).evaluate(el=>{window.__cacheClickAt=performance.now();el.onclick?.();});
     const openRoute=row=>page.evaluate(route=>{window.__cacheClickAt=performance.now();void window.tenantOperator.openDialog(route,true);},row);
-    const openAndWait=async row=>{await openRoute(row);await page.waitForFunction(({name,text})=>document.querySelector('#operatorConversationHeader')?.textContent.includes(name)&&document.querySelector('#chatRows')?.textContent.includes(text)&&document.querySelector('#chatText'),{name:row.customer_name,text:`Synthetic ${row.suffix} message 50`},{timeout:8000});};
+    const waitForFull=row=>page.waitForFunction(({name,text})=>document.querySelector('#operatorConversationContent')?.getAttribute('aria-busy')==='false'&&document.querySelector('#operatorConversationHeader')?.textContent.includes(name)&&document.querySelector('#chatRows')?.textContent.includes(text)&&document.querySelector('#chatText'),{name:row.customer_name,text:`Synthetic ${row.suffix} message 50`},{timeout:8000});
+    const openAndWait=async row=>{
+      await rowFor(row).waitFor({state:'visible'});
+      await openRoute(row);await waitForFull(row);
+    };
 
+    if(leaseTest){
+      const a=dialogs[1],b=dialogs[2],last='Synthetic 02 message 50';
+      const settled=()=>page.waitForFunction(()=>document.querySelector('#operatorConversationContent')?.getAttribute('aria-busy')==='false');
+      const visible=()=>page.locator('#chatRows').filter({hasText:last}).count();
+      await rowFor(a).waitFor();
+      await openAndWait(a);await settled();
+      const otherNumber=gate();historyGate={channel_id:b.channel_id,gate:otherNumber};
+      await openRoute(b);await otherNumber.waiting;
+      assert.equal(await visible(),0,'same WhatsApp client on a different source cannot use this grant');
+      assert.equal(await page.locator('#chatRows .operator-message').count(),0);
+      otherNumber.release();await settled();
+      const held=gate();historyGate={channel_id:a.channel_id,gate:held,persistent:true};
+      await openRoute(a);await held.waiting;
+      assert.equal(await visible(),1,'valid server grant restored the exact history before the response');
+      assert.equal(await page.locator('#chatRows .operator-message').count(),10);
+      await page.waitForFunction(text=>!document.querySelector('#chatRows')?.textContent.includes(text),last,{timeout:17000});
+      historyGate=null;held.release();await waitForFull(a);
+      await page.evaluate(()=>{Object.defineProperty(navigator,'onLine',{configurable:true,value:false});window.dispatchEvent(new Event('offline'));});
+      assert.equal(await visible(),0,'offline hides the granted history');
+      const reconnect=gate();historyGate={channel_id:a.channel_id,gate:reconnect,persistent:true};
+      await page.evaluate(()=>{Object.defineProperty(navigator,'onLine',{configurable:true,value:true});window.dispatchEvent(new Event('online'));});
+      await Promise.race([reconnect.waiting,new Promise((_,reject)=>setTimeout(()=>reject(Error('Reconnect did not reauthorize')),6000))]);
+      assert.equal(await visible(),0,'reconnect must wait for a new server confirmation');
+      historyGate=null;reconnect.release();await waitForFull(a);
+      await page.evaluate(()=>{Object.defineProperty(document,'hidden',{configurable:true,value:true});document.dispatchEvent(new Event('visibilitychange'));});
+      assert.equal(await visible(),0,'a sleeping tab drops its transcript');
+      const wake=gate();historyGate={channel_id:a.channel_id,gate:wake,persistent:true};
+      await page.evaluate(()=>{Object.defineProperty(document,'hidden',{configurable:true,value:false});document.dispatchEvent(new Event('visibilitychange'));});
+      await Promise.race([wake.waiting,new Promise((_,reject)=>setTimeout(()=>reject(Error('Resume did not reauthorize')),6000))]);
+      assert.equal(await visible(),0,'wake waits for authorization even inside the old window');
+      historyGate=null;wake.release();await waitForFull(a);
+      await openAndWait(b);await settled();
+      const denial=gate();historyGate={channel_id:a.channel_id,gate:denial};deniedChannel=a.channel_id;
+      await openRoute(a);await denial.waiting;assert.equal(await visible(),1);denial.release();
+      await page.waitForFunction(text=>!document.querySelector('#chatRows')?.textContent.includes(text),last);
+      await page.evaluate(()=>window.tenantDialogOnlineCache.flushed());
+      const remaining=await page.evaluate(channel=>new Promise((resolve,reject)=>{
+        const db=indexedDB.open('beintaskbot-dialogs-online-v1');
+        db.onsuccess=()=>{
+          const tx=db.result.transaction('keys'),read=tx.objectStore('keys').getAllKeys();
+          read.onsuccess=()=>resolve(read.result.filter(id=>String(id).includes(channel)));
+          tx.oncomplete=()=>db.result.close();
+        };
+        db.onerror=()=>reject(db.error);
+      }),a.channel_id);
+      assert.deepEqual(remaining,[],'403 purges the revoked history from IndexedDB');
+      assert.equal(sendCalls,0);assert.deepEqual(errors,[]);
+      console.log('15s read grant: warm transcript, expiry, offline, fresh reconnect and 403 verified');return;
+    }
+    if(syncTest){
+      const selected=dialogs[1];await openAndWait(selected);
+      const cdp=await context.newCDPSession(page);await cdp.send('Emulation.setCPUThrottlingRate',{rate:6});
+      const samples=[];
+      const commit=n=>{
+        head+=n;selected.last_message_id=selected.suffix+'-'+head;
+        selected.last_message_direction='incoming';selected.last_message_preview='Synthetic '+selected.suffix+' message '+head;
+        const at=Date.now();events.emit('commit');return at;
+      };
+      const visible=async()=> (await page.waitForFunction(({id,last})=>{
+        return document.querySelector('#chatRows [data-message-id="'+id+'"]')&&
+          document.querySelector('#operatorRows')?.textContent.includes(last)?Date.now():false;
+      },{id:selected.last_message_id,last:selected.last_message_preview},{timeout:15000})).jsonValue();
+      for(let i=0;i<20;i++){const at=commit(1);samples.push(await visible()-at);}
+      for(const gap of [19,111]){
+        await page.evaluate(()=>{Object.defineProperty(navigator,'onLine',{configurable:true,value:false});window.dispatchEvent(new Event('offline'));});
+        const old=head;commit(gap);
+        await page.evaluate(()=>{Object.defineProperty(navigator,'onLine',{configurable:true,value:true});window.dispatchEvent(new Event('online'));});
+        await visible();
+        await page.waitForFunction(id=>document.querySelector('#chatRows [data-message-id="'+id+'"]'),selected.suffix+'-'+(old+1),{timeout:45000});
+        const ids=await page.locator('#chatRows [data-message-id]').evaluateAll(nodes=>nodes.map(node=>node.dataset.messageId));
+        for(let i=old+1;i<=head;i++)assert.equal(ids.filter(id=>id===selected.suffix+'-'+i).length,1);
+      }
+      assert.equal(sendCalls,0);assert.deepEqual(errors,[]);
+      console.log(JSON.stringify({fixture:'synthetic commit to history and list',cpu:'6x',samples:20,p50_ms:percentile(samples,.5),p90_ms:percentile(samples,.9),reconnected_batches:[19,111]}));return;
+    }
+    if(process.env.DIALOG_DISK_TEST==='1'){
+      await openAndWait(dialogs[0]);
+      const preview=page.locator('#chatRows [data-chat-attachment] [data-media-preview]');
+      await preview.waitFor();assert.equal(mediaDownloads,1);
+      await page.reload();
+      await openAndWait(dialogs[0]);await preview.waitFor();
+      assert.equal(mediaDownloads,1,'reload transferred no media bytes');
+      assert.ok(mediaValidations>0,'server verified current file access after reload');
+      assert.ok(referencedRows>=10,'disk history survived reload');
+      const checks=mediaValidations,download=page.waitForEvent('download');
+      await page.locator('#chatRows [data-media-download]').first().evaluate(button=>button.click());
+      assert.equal((await download).suggestedFilename(),'synthetic.png');
+      assert.equal(mediaValidations,checks+1,'manual download rechecks its own route');
+      assert.equal(mediaDownloads,1,'download reuses the authorized full-size file');
+      deniedChannel=dialogs[0].channel_id;
+      await openAndWait(dialogs[1]);await openRoute(dialogs[0]);
+      await page.locator('#operatorChatError').filter({hasText:'Synthetic access denied'}).waitFor();
+      assert.equal(await page.locator('#chatRows').count(),0,'no disk history exposed after denial');
+      await page.evaluate(async()=>{
+        document.dispatchEvent(new CustomEvent('tenant-auth-invalid'));
+        await window.tenantDialogOnlineCache.flushed();
+        const db=await new Promise(resolve=>{const r=indexedDB.open('beintaskbot-dialogs-online-v1');r.onsuccess=()=>resolve(r.result);});
+        const values=await new Promise(resolve=>{const r=db.transaction('values').objectStore('values').count();r.onsuccess=()=>resolve(r.result);});
+        db.close();if(values!==0)throw Error('Logout left stored messages or blobs');
+      });
+      assert.deepEqual(errors,[]);console.log('PASS: full reload, disk history, media 304, source denial and logout purge');return;
+    }
+    if(process.env.DIALOG_HISTORY_BENCH==='1'){
+      const instrument=()=>page.evaluate(()=>{
+        const original=window.fetch;
+        window.fetch=async function(url,...args){
+          const start=performance.now(),result=await original.call(this,url,...args);
+          if(String(url).includes('/dialogs/history?'))window.__historyTiming={start,end:performance.now()};
+          return result;
+        };
+      });
+      await instrument();
+      const cdp=await context.newCDPSession(page);await cdp.send('Emulation.setCPUThrottlingRate',{rate:6});
+      for(const row of dialogs.slice(1,6))await openAndWait(row);
+      const samples=[],handlers=[],requestStart=[],responseEnd=[],afterAuth=[],headers=[],historyReads=[...historyByChannel.values()].reduce((sum,n)=>sum+n,0);
+      const initialRefs=referencedRows;
+      const trace=process.env.DIALOG_CLICK_TRACE?[]:null;
+      if(trace){
+        cdp.on('Tracing.dataCollected',event=>trace.push(...event.value));
+        await cdp.send('Tracing.start',{categories:'devtools.timeline,blink.user_timing,v8.execute'});
+      }
+      if(process.env.DIALOG_CPU_PROFILE){await cdp.send('Profiler.enable');await cdp.send('Profiler.start');}
+      for(let i=0;i<30;i++){
+        const row=dialogs[1+(i%5)];
+        if(process.env.DIALOG_RELOAD_BENCH==='1'){
+          await page.reload();await rowFor(row).waitFor();await instrument();
+        }
+        await page.evaluate(route=>{
+          window.__clickSample=new Promise((resolve,reject)=>document.addEventListener('click',()=>{
+          const start=performance.now(),last='Synthetic '+route.suffix+' message 50';
+          performance.mark('dialog-bench-click');
+          let headerAt,handler;
+          document.addEventListener('click',()=>{handler=performance.now()-start;},{once:true});
+          const frame=()=>{
+            const chat=document.getElementById('chatRows');
+            const header=document.getElementById('operatorConversationHeader').textContent.includes(route.customer_name);
+            if(header&&headerAt===undefined)headerAt=performance.now()-start;
+            if(chat?.querySelectorAll('.operator-message').length>=10&&chat.textContent.includes(last)&&header){
+              const req=window.__historyTiming;
+              const end=performance.now();
+              performance.mark('dialog-bench-visible');
+              resolve([end-start,req?.start>=start?req.start-start:null,req?.start>=start?req.end-start:null,headerAt,req?.start>=start?end-req.end:null,handler]);
+            }else if(performance.now()-start>15000)reject(Error('Timed out waiting for ten messages'));
+            else requestAnimationFrame(frame);
+          };
+          requestAnimationFrame(frame);
+          },{capture:true,once:true}));
+        },row);
+        await rowFor(row).click();
+        const sample=await page.evaluate(()=>new Promise((resolve,reject)=>{
+          const timer=setTimeout(()=>reject(Error('No visible frame after the list click')),20000);
+          window.__clickSample.then(result=>{clearTimeout(timer);resolve(result);},error=>{clearTimeout(timer);reject(error);});
+        }));
+        samples.push(sample[0]);headers.push(sample[3]);handlers.push(sample[5]);
+        if(sample[1]!==null)requestStart.push(sample[1]);
+        if(sample[2]!==null)responseEnd.push(sample[2]);
+        if(sample[4]!==null)afterAuth.push(sample[4]);
+        await page.waitForFunction(()=>document.querySelector('#operatorConversationContent')?.getAttribute('aria-busy')==='false');
+      }
+      if(!baseline)assert(referencedRows-initialRefs>=300,'all ten authorized rows restored on each warm reopening');
+      if(!baseline)assert(await page.locator('#operatorCompanyPanelResize').count()<=1,'rebuilding the sidebar must dispose its previous resize handle');
+      if(trace){
+        const complete=new Promise(resolve=>cdp.once('Tracing.tracingComplete',resolve));
+        await cdp.send('Tracing.end');await complete;
+        const starts=trace.filter(e=>e.name==='dialog-bench-click').sort((a,b)=>a.ts-b.ts);
+        const ends=trace.filter(e=>e.name==='dialog-bench-visible').sort((a,b)=>a.ts-b.ts);
+        const total=new Map();
+        for(let i=0;i<starts.length;i++)for(const e of trace){
+          if(e.pid!==starts[i].pid||e.tid!==starts[i].tid||!e.dur)continue;
+          const us=Math.min(e.ts+e.dur,ends[i].ts)-Math.max(e.ts,starts[i].ts);
+          if(us<=0)continue;
+          const data=e.args?.data;
+          const label=e.name+(data?.url?' '+data.url.split('/').pop().slice(0,48)+':'+data.lineNumber:'');
+          total.set(label,(total.get(label)||0)+us/1000);
+        }
+        console.log('Mean traced milliseconds inside click-to-history (nested events overlap):',[...total].sort((a,b)=>b[1]-a[1]).slice(0,22).map(([key,value])=>[key,Math.round(value/starts.length)]));
+      }
+      console.log('Click handler p90:',percentile(handlers,.9),'ms; frames before a response:',30-responseEnd.length);
+      if(process.env.DIALOG_CPU_PROFILE){
+        const {profile}=await cdp.send('Profiler.stop');
+        const parents=new Map(profile.nodes.flatMap(n=>(n.children||[]).map(id=>[id,n])));
+        console.log(JSON.stringify(profile.nodes.sort((a,b)=>b.hitCount-a.hitCount).slice(0,20).map(n=>[n.callFrame.functionName,n.callFrame.url.split('/').pop(),n.callFrame.lineNumber+1,n.hitCount,parents.get(n.id)?.callFrame.functionName,n.positionTicks?.sort((a,b)=>b.ticks-a.ticks).slice(0,3)])));
+      }
+      console.log(JSON.stringify({transitions:30,reload:process.env.DIALOG_RELOAD_BENCH==='1',cpu:'6x',fixture:'local API, no injected delay',p50_ms:percentile(samples,.5),p90_ms:percentile(samples,.9),request_start_p90:requestStart.length?percentile(requestStart,.9):null,response_end_p90:responseEnd.length?percentile(responseEnd,.9):null,header_p90:percentile(headers,.9),validated_to_frame_p90:afterAuth.length?percentile(afterAuth,.9):null,history_requests:[...historyByChannel.values()].reduce((sum,n)=>sum+n,0)-historyReads,references:referencedRows-initialRefs}));
+      return;
+    }
     // Cold open must expose a writable composer immediately and retain its DOM node.
     const coldGate=gate();historyGate={channel_id:dialogs[0].channel_id,gate:coldGate};
     await clickRow(dialogs[0]);await Promise.race([coldGate.waiting,new Promise((_,reject)=>setTimeout(()=>reject(new Error('cold history request not observed')),8000))]);
@@ -78,7 +308,7 @@ function percentile(values,p){const sorted=[...values].sort((a,b)=>a-b);return s
     await page.evaluate(leadId=>document.dispatchEvent(new CustomEvent('tenant-chat-history-reset',{detail:{lead_id:leadId,dropCache:true}})),dialogs[0].lead_id);
     await page.evaluate(({tenant,row})=>sessionStorage.setItem(`tenant.operator.scroll.${tenant}.33.connect.${row.channel_id}.${row.conversation_id}`,'0'),{tenant,row:dialogs[0]});
     const requestsBeforeDelayed=historyByChannel.get(dialogs[0].channel_id),mediaRequestsBeforeDelayed=attachmentRequests;
-    const autoPhoto=page.waitForResponse(response=>{const url=new URL(response.url());return url.pathname.endsWith('/chat/attachment')&&url.searchParams.has('auto_preview');},{timeout:8000});
+    const autoPhoto=page.waitForResponse(response=>{const url=new URL(response.url());return url.pathname.endsWith('/chat/attachment')&&(url.searchParams.has('auto_preview')||response.status()===304);},{timeout:8000});
     await openRoute(dialogs[0]);await page.waitForFunction(()=>document.querySelector('#operatorConversationHeader')?.textContent.includes('Synthetic Shared 01'),undefined,{timeout:5000});await Promise.race([delayed.waiting,new Promise((_,reject)=>setTimeout(()=>reject(new Error('delayed history request not observed')),8000))]);
     assert.equal(historyByChannel.get(dialogs[0].channel_id),requestsBeforeDelayed+1,'one history request is issued for one warm reopen');
     const loading=page.locator('.operator-dialog-loading');await loading.waitFor();
@@ -98,7 +328,12 @@ function percentile(values,p){const sorted=[...values].sort((a,b)=>a-b);return s
     await page.waitForTimeout(2050);
     console.log('DELAYED_API_MOCK delay_ms=2050 truncated_preview_visible=false loading_skeleton_visible=true composer_editable=true send_disabled_until_fresh_permission=true');
     assert.equal(await page.locator('.operator-dialog-loading').count(),1,'animated loading shell remains visible during the delayed request');assert.equal(await page.locator('#chatRows').count(),0,'no shortened history is shown while waiting');
-    delayed.release();await page.waitForFunction(()=>document.querySelector('#operatorConversationContent')?.getAttribute('aria-busy')==='false');assert.equal(await page.locator('#chatRows .operator-message').count(),10,'the complete first page contains ten messages');assert.equal(await page.locator('#chatRows').evaluate(el=>el.scrollTop+el.clientHeight>=el.scrollHeight-2),true,'full history opens on the latest messages');
+    delayed.release();await page.waitForFunction(()=>document.querySelector('#operatorConversationContent')?.getAttribute('aria-busy')==='false');
+    assert.equal(await page.locator('#chatRows .operator-message').count(),10,'the complete first page contains ten messages');
+    // Sample a presented frame, after the browser has delivered initial media resize notifications.
+    const bottomGap=await page.locator('#chatRows').evaluate(el=>new Promise(resolve=>requestAnimationFrame(()=>
+      requestAnimationFrame(()=>resolve(el.scrollHeight-el.clientHeight-el.scrollTop)))));
+    assert.ok(bottomGap<=2,`full history opens on the latest messages (bottom gap ${bottomGap}px)`);
     const visibleAttachment=page.locator('#chatRows [data-chat-attachment]').first();
     await visibleAttachment.waitFor({timeout:5000});await visibleAttachment.scrollIntoViewIfNeeded();
     await autoPhoto;await visibleAttachment.locator('[data-media-preview]').waitFor({timeout:5000});
