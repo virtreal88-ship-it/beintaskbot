@@ -165,7 +165,7 @@
         window.tenantTaskFlow?.readLinkedTasks?.(ref)?.catch(()=>null)
       ]);
       if(!current(s))return;
-      const tasks=new Map((records.tasks||[]).map(task=>[task.id,task]));
+      const tasks=new Map((records?.tasks||[]).map(task=>[task.id,task]));
       for(const task of direct?.tasks||[])tasks.set(task.id,{...task,linked_ref:ref});
       s.data={...records,tasks:[...tasks.values()]};s.loaded=true;render(s);
     }
