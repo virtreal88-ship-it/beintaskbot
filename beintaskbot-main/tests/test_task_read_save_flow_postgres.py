@@ -766,6 +766,23 @@ def test_actual_tasks_app_reads_and_saves_through_cookie_postgres(task_flow, mod
         # Exclude this one table only after exact row equality with the ledger.
         after[queue_table] = before[queue_table]
         assert after.keys() == before.keys(), 'Browser unexpectedly created a table'
+        audit_table = 'saas_tenant_audit_events'
+        old_audit = set(before[audit_table])
+        new_audit = set(after[audit_table])
+        assert old_audit <= new_audit
+        native_events = {entry for entry in new_audit-old_audit if json.loads(entry)['entity_type']=='native_task'}
+        expected_native = ['task_created'] if mode in ('ready','granular','unknown_committed','retry_original') else []
+        if mode=='ready' and actor==11:
+            expected_native += ['task_completed','task_reopened']
+        decoded = [json.loads(entry) for entry in native_events]
+        assert sorted(row['action'] for row in decoded)==sorted(expected_native)
+        if decoded:
+            assert all(row['tenant_id']==A and row['actor_telegram_id']==actor for row in decoded)
+            assert len({row['entity_id'] for row in decoded})==1
+            task = next(row for row in map(json.loads, after['saas_crm_native_tasks'])
+                        if row['id']==decoded[0]['entity_id'])
+            assert task['tenant_id']==A and task['created_by']==actor
+        after[audit_table] = [entry for entry in after[audit_table] if entry not in native_events]
         changed = {key for key in after if before[key] != after[key]}
         if mode == 'tenant_late':
             assert changed == set() and f['posts'] == [], changed
@@ -773,7 +790,7 @@ def test_actual_tasks_app_reads_and_saves_through_cookie_postgres(task_flow, mod
             assert changed <= {'saas_crm_native_tasks', 'saas_crm_tasks', 'saas_task_commands', *({'saas_tenant_audit_events'} if actor == 81 and mode == 'ready' else set())}, changed
             if actor == 81 and mode == 'ready':
                 with f['factory']() as conn:
-                    audit = conn.execute("SELECT tenant_id,actor_telegram_id,action,entity_type FROM saas_tenant_audit_events WHERE action IN ('task_created','task_completed') ORDER BY action").fetchall()
+                    audit = conn.execute("SELECT tenant_id,actor_telegram_id,action,entity_type FROM saas_tenant_audit_events WHERE entity_type='kommo_task' AND action IN ('task_created','task_completed') ORDER BY action").fetchall()
                     assert [(str(row['tenant_id']), row['actor_telegram_id'], row['action'], row['entity_type']) for row in audit] == [(A,81,'task_completed','kommo_task'),(A,81,'task_created','kommo_task')]
 
         if mode == 'states':

@@ -44,7 +44,11 @@
   function openContact(s,contact){
     if(current(s))void window.tenantContactsDirectory?.openNative(contact.id,{push:false,isCurrent:s.actionCurrent});
   }
-  function openTask(s,task){if(current(s))window.tenantContactsBridge?.openEntity?.('task',task.id);}
+  function openTask(s,task){
+    if(!current(s))return;
+    if(task.linked_ref)void window.tenantTaskFlow?.openLinkedTask(task.id,task.linked_ref);
+    else window.tenantContactsBridge?.openEntity?.('task',task.id);
+  }
   function openConversation(s,dialog){
     if(!current(s))return;
     const route={provider:dialog.provider,lead_id:dialog.lead_id,
@@ -154,7 +158,17 @@
     if(s.loaded&&!retry){render(s);return;}
     s.loading=true;s.results.replaceChildren(node('p',text('loading')));
     const query=new URLSearchParams({...routeFields(s.route),expected_tenant_id:String(s.member.tenant_id),expected_user_id:String(s.member.telegram_id)});
-    try{s.data=await s.api('dialogs/crm-relations?'+query);if(!current(s))return;s.loaded=true;render(s);}
+    try{
+      const ref={kind:'dialog',...routeFields(s.route)};
+      const [records,direct]=await Promise.all([
+        s.api('dialogs/crm-relations?'+query),
+        window.tenantTaskFlow?.readLinkedTasks?.(ref)?.catch(()=>null)
+      ]);
+      if(!current(s))return;
+      const tasks=new Map((records?.tasks||[]).map(task=>[task.id,task]));
+      for(const task of direct?.tasks||[])tasks.set(task.id,{...task,linked_ref:ref});
+      s.data={...records,tasks:[...tasks.values()]};s.loaded=true;render(s);
+    }
     catch{if(!current(s))return;const line=node('p',text('error'));line.setAttribute('role','status');s.results.replaceChildren(line,button(text('retry'),()=>{s.loaded=false;void load(s,true);}));}
     finally{if(current(s))s.loading=false;}
   }
@@ -175,7 +189,7 @@
         feedback.textContent='';
         opening=true;
         control.setAttribute('aria-busy','true');
-        try{if(await action.open(canOpen)===false&&canOpen())feedback.textContent=text('actionError');}
+        try{if(await action.open(canOpen,()=>{if(current(s))void load(s,true);})===false&&canOpen())feedback.textContent=text('actionError');}
         catch{if(canOpen())feedback.textContent=text('actionError');}
         finally{opening=false;control.removeAttribute('aria-busy');}
       });

@@ -3630,7 +3630,7 @@
   const hasDialogCrm=route=>['connect','kommo'].includes(route.provider)
     &&(!embeddedConversation||embeddedConversation.supportCase)&&!route.archive_read_only&&!route.owner_overview_read_only&&!route.search_overview_read_only
     &&(capabilities.dialog_company_binding===true||hasRight('customers')||hasRight('deals')||hasRight('tasks')
-      ||canCreateDialogDeal(route)||canCreateDialogTask(route));
+      ||canCreateDialogDeal(route)||canCreateDialogTask(route)||Boolean(window.tenantTaskFlow));
   const hasDialogCases=route=>route?.provider==='connect'&&!embeddedConversation&&!route.case_attachment
     &&!route.colleague_read_only&&(capabilities.support?.view??capabilities.modules?.support)===true;
   function openDialogDealCreate(route){
@@ -3688,7 +3688,9 @@
           {id:'operatorCreateDeal',section:'deals',label:()=>window.tenantDealCreate?.label(),allowed:()=>canCreateDialogDeal(currentDialog),
             open:()=>openDialogDealCreate(currentDialog)},
           {id:'operatorCreateTask',section:'tasks',label:()=>window.tenantTaskBridge?.label?.(),allowed:()=>canCreateDialogTask(currentDialog),
-            open:isCurrent=>window.tenantTaskFlow.createFromDialog(isCurrent)}
+            open:(isCurrent,reload)=>window.tenantTaskFlow.createFromDialog(isCurrent,{
+              kind:'dialog',provider:route.provider,lead_id:route.lead_id,channel_id:route.channel_id||'',conversation_id:route.conversation_id||''
+            },reload)}
         ];
         crmMount=window.tenantDialogCrm?.mount({host:crmHost,route,member,api:crmApi,actions,actionCurrent,
           isCurrent:()=>current()&&crmHost.isConnected});

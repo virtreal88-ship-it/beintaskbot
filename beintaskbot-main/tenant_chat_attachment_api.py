@@ -174,7 +174,15 @@ def handler(member_from_request, request_provider, logger):
             from tenant_operator_access import observed_operator
             colleague=observed_operator(request.query,incompatible=('owner_overview','search_overview',
                 'case_id','case_message_id','case_version','support_ticket_id'))
-            if colleague is not None:
+            linked_task=request.query.get('linked_task_id')
+            if linked_task is not None:
+                from tenant_linear_policy import identifier
+                if (not {'expected_tenant_id','expected_user_id'}<=request.query.keys()
+                        or any(name in request.query for name in ('case_id','case_message_id','case_version',
+                            'support_ticket_id','observed_operator_id','owner_overview','search_overview'))):
+                    raise TenantLinearError('invalid_linked_attachment',400)
+                scope['linked_task_id']=identifier(linked_task)
+            elif colleague is not None:
                 scope['observed_operator_id']=colleague
             elif all(scope.values()) and not {'case_id','case_message_id'} & request.query.keys():
                 scope['allow_closed_archive']=True

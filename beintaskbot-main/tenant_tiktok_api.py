@@ -172,3 +172,58 @@ def handler(member, origin, logger):
             return error("gateway_unavailable", 503)
 
     return handle
+
+
+async def read_exact_thread(tenant, account, thread, *, actor=None, before=None, limit=50):
+    if tenant != os.getenv("TIKTOK_PILOT_TENANT_ID"):
+        raise TenantLinearError("linked_document_unavailable", 404)
+    address, headers = gateway_target(tenant, actor)
+    if account != headers["X-Account-Id"]:
+        raise TenantLinearError("linked_document_unavailable", 404)
+    params={"thread":thread,"limit":str(limit)}
+    if before:
+        params["before"]=before
+    try:
+        async with ClientSession(timeout=ClientTimeout(total=6)) as client:
+            async with client.get(address,params=params,headers=headers,allow_redirects=False) as response:
+                if response.status in (403,404):
+                    raise TenantLinearError("linked_document_unavailable",404)
+                if response.status!=200 or response.content_type!="application/json":
+                    raise TenantLinearError("gateway_unavailable",503)
+                payload=bytearray()
+                async for block in response.content.iter_chunked(65536):
+                    payload.extend(block)
+                    if len(payload)>4*1024*1024:
+                        raise TenantLinearError("gateway_unavailable",503)
+                data=json.loads(payload)
+    except (ClientError,TimeoutError,ValueError) as error:
+        raise TenantLinearError("gateway_unavailable",503) from error
+    if not isinstance(data,dict) or not isinstance(data.get("messages"),list):
+        raise TenantLinearError("linked_document_unavailable",404)
+    return data
+
+
+async def prove_thread(profile,ref):
+    from tenant_native_task_context import normalize_origin
+    from tenant_tiktok_source import source_for
+    ref=normalize_origin(ref,None)
+    tenant=str(profile["tenant_id"])
+    account=ref["channel_id"]
+    if not source_access(profile) or source_for(tenant)!=account:
+        raise TenantLinearError("linked_document_unavailable",404)
+    await read_exact_thread(tenant,account,ref["conversation_id"],actor=profile["telegram_id"],limit=1)
+    return account,ref["conversation_id"]
+
+
+async def read_linked_task_thread(profile,task_id,before=None):
+    from tenant_native_task_links import tiktok_target
+    from worker_crm_capacity import record_read_io
+    account,thread=await record_read_io.run(tiktok_target,profile,task_id)
+    raw=await read_exact_thread(str(profile["tenant_id"]),account,thread,before=before)
+    if await record_read_io.run(tiktok_target,profile,task_id)!=(account,thread):
+        raise TenantLinearError("linked_document_unavailable",404)
+    return {"kind":"dialog","messages":[{"id":m.get("message"),"body":m.get("body"),
+             "direction":"outgoing" if m.get("outgoing") else "incoming",
+             "author_name":m.get("sender"),"at":m.get("at")} for m in raw["messages"][:50]
+             if isinstance(m,dict)],"next_before":str(raw["messages"][0]["sequence"]) if len(raw["messages"])==50
+             and isinstance(raw["messages"][0],dict) and "sequence" in raw["messages"][0] else None}

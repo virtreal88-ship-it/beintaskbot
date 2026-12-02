@@ -51,9 +51,20 @@ def project(conn, cur, tenant, ticket):
                     AND (a.payload->>'case_progress_take'='true' OR a.payload->>'status'='in_progress')),
                 NULL) AS started_at""", (tenant, ticket_id))
             started_at = cur.fetchone()["started_at"]
+            cur.execute('''SELECT a.id::text AS id,a.created_at,
+                COALESCE(staff.display_name,'') AS actor_name
+              FROM saas_tenant_audit_events a
+              LEFT JOIN saas_tenant_members staff ON staff.tenant_id=a.tenant_id
+                AND staff.telegram_id=a.actor_telegram_id
+              WHERE a.tenant_id=%s::uuid AND a.entity_type='native_task' AND a.action='task_created'
+                AND a.payload->>'case_id'=%s
+              ORDER BY a.created_at DESC,a.id DESC LIMIT %s''',(tenant,ticket_id,_LIMIT+1))
+            for row in cur.fetchall():
+                events.append({"id":"task:"+row["id"],"kind":"task_created",
+                    "at":_stamp(row["created_at"]),"actor_name":row["actor_name"]})
             if started_at is None:
                 cur.execute("SELECT set_config('statement_timeout',%s,true)", (timeout["previous"],))
-                return {"available": True, "events": [], "omitted": False}
+                return {"available": True, "events": events[:_LIMIT], "omitted": len(events)>_LIMIT}
 
             cur.execute("""SELECT a.id::text AS id,a.action,a.payload,a.created_at,
                 COALESCE(NULLIF(m.display_name,''),'') AS actor_name

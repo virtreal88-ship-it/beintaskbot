@@ -331,12 +331,23 @@
     }
     host.append(list);
   }
+  async function loadCaseTasks(state){
+    const host=$('supportLinkedTasks'),flow=window.tenantTaskFlow;
+    if(!host||!flow||!activeTicket(state))return;
+    const source={kind:'case',id:String(state.ticket.id)};
+    try{
+      const result=await flow.readLinkedTasks(source);
+      if(!host.isConnected||!activeTicket(state))return;
+      host.replaceChildren();
+      flow.renderRelated(host,result.tasks,source);
+    }catch{}
+  }
   async function refreshCaseActivity(state){
     if(!activeTicket(state))return;
     if(state.activityFlight)return state.activityFlight;
     const ticketId=state.ticket.id,query=scopedParams();query.set('case_activity','1');
     const flight=api('/'+encodeURIComponent(ticketId)+'?'+query,'GET').then(result=>{
-      if(activeTicket(state)&&String(result.ticket?.id)===String(ticketId))renderCaseActionLog(result.activity);
+      if(activeTicket(state)&&String(result.ticket?.id)===String(ticketId)){renderCaseActionLog(result.activity);void loadCaseTasks(state);}
     }).catch(()=>{}).finally(()=>{if(state.activityFlight===flight)state.activityFlight=null;});
     state.activityFlight=flight;return flight;
   }
@@ -391,7 +402,8 @@
       host.textContent=cardText('noCompany');return;
     }
     const route=caseRoute(state.ticket),current=()=>activeTicket(state)&&host.isConnected;
-    const crmApi=(path,method,data)=>apiAt(endpoint.replace(/support-tickets$/,''),path,method,data);
+    const crmApi=(path,method,data)=>apiAt(endpoint.replace(/support-tickets$/,''),
+      path.startsWith('dialogs/crm-relations?')?path+'&case_id='+encodeURIComponent(state.ticket.id):path,method,data);
     let crmMount=null;
     state.companyPanel=window.tenantDialogueCompany.mount({host,route,member,caseId:state.ticket.id,embedded:true,visible:true,bindingEnabled,crmEnabled,
       onClear:()=>{state.companyPanel=null;},
@@ -407,7 +419,7 @@
               dialogPhone:/@g\.us$/i.test(route.conversation_id)?'':verifiedCasePhone(state.ticket)})},
           {id:'supportCrmCreateTask',section:'tasks',label:()=>window.tenantTaskBridge?.label?.(),
             allowed:()=>canCreate()&&window.tenantTaskBridge?.canCreate?.()===true&&typeof window.tenantTaskFlow?.createFromDialog==='function',
-            open:isCurrent=>window.tenantTaskFlow.createFromDialog(isCurrent)}
+            open:(isCurrent,reload)=>window.tenantTaskFlow.createFromDialog(isCurrent,{kind:'case',id:state.ticket.id},reload)}
         ];
         crmMount??=window.tenantDialogCrm.mount({host:crmHost,route,member,api:crmApi,actions,actionCurrent,
           isCurrent:()=>current()&&crmHost.isConnected,
@@ -672,7 +684,7 @@
     panels.overview.className='support-case-overview';
     const overviewTitle=document.createElement('h3');overviewTitle.id='supportCaseOverviewTitle';overviewTitle.className='support-case-overview-title';overviewTitle.hidden=true;
     const focusedAttachment=document.createElement('div');focusedAttachment.id='supportCaseFocusedAttachment';
-    panels.overview.append(overviewTitle,summary,focusedAttachment,$('supportActionLog'));
+    panels.overview.append(overviewTitle,summary,focusedAttachment,$('supportLinkedTasks'),$('supportActionLog'));
     renderCaseClient(ticket);
     tabs.onkeydown=event=>{
       const names=desktopCase()?casePanes.filter(name=>!['details','company'].includes(name)):casePanes;
@@ -908,7 +920,7 @@
       <details id="supportOriginalDescriptionBlock" hidden><summary>${cardText('original')}</summary><p id="supportOriginalDescription" data-user-content></p></details>
     </section>
     ${canFormat?'<button type="button" class="outline" id="supportFormatDescription">'+formatCopy('button')+'</button>':''}
-    <section id="supportActionLog" class="support-action-log"></section>
+    <div id="supportLinkedTasks"></div><section id="supportActionLog" class="support-action-log"></section>
     `;
     const title=$('supportCaseBody').querySelector('.support-heading h2');
     const label=String(ticket.title||'').trim()||workspaceText('case')+' #'+ticket.id.slice(0,8).toUpperCase();
@@ -917,7 +929,7 @@
     title.title=ticket.id;
     $('supportClose').replaceWith(template.content.querySelector('.support-header-actions'));
     $('supportOpening').replaceWith(template.content);
-    installCaseTabs(ticket);renderCaseActionLog(result.activity);
+    installCaseTabs(ticket);renderCaseActionLog(result.activity);void loadCaseTasks(state);
     const overviewTitle=$('supportCaseOverviewTitle'),storedTitle=String(ticket.title||'').trim();
     if(storedTitle){overviewTitle.textContent=storedTitle;overviewTitle.hidden=false;}
     updateOriginalDescription(ticket);
@@ -1280,7 +1292,11 @@
     card.focus({preventScroll:true});card.scrollIntoView?.({block:'center'});if(!current()||document.activeElement!==card)return false;
     return Object.freeze({notification_id:context.notification_id,case_id:context.case_id,event_key:context.event_key});
   }
-  window.tenantSupportInbox={openNotification,openCaseNotification};
+  window.tenantSupportInbox={openNotification,openCaseNotification,openLinked:async id=>{
+    if(!allowed()||!notificationUuid(id))return false;
+    window.tenantAppNavigate?.('support',false);install();
+    return open(id,{pushRoute:true});
+  }};
   function openDirectTicket(){
     if(!member||!allowed())return;
     const query=new URLSearchParams(location.search),id=(query.get('support_ticket_id')||'').toLowerCase(),focus=query.get('support_ticket_message_id')||'',notificationId=(query.get('notification_id')||'').toLowerCase();
