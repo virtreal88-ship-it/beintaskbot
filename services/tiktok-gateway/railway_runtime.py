@@ -80,9 +80,10 @@ async def suite_menu_identity(page):
     avatar = page.locator(SUITE_AVATAR)
     trigger = avatar.locator(".tiktok-sdk-tiktok-header-avatar:visible")
     profile = avatar.locator(".header-setting-wrap a.option.profile:visible")
-    if await trigger.count() != 1:
-        return None
     try:
+        await trigger.first.wait_for(state="visible",timeout=4000)
+        if await trigger.count()!=1:
+            return None
         if not await profile.first.is_visible():
             await trigger.hover(timeout=3000)
             try:
@@ -120,6 +121,11 @@ async def inbox_identity(page, owner):
     if (urlsplit(page.url).path.rstrip("/") == "/business-suite/messages"
             and await page.locator(SUITE_INBOX_TAB).is_visible()
             and await page.locator(SUITE_AVATAR).count()):
+        who=await suite_menu_identity(page)
+        if who or not on_inbox(page) or await page.locator(VERIFICATION).first.is_visible():
+            return who
+        # The Business Suite shell can paint before the account menu is usable.
+        # Re-read only the visible menu in this tab, preserving all verification gates.
         return await suite_menu_identity(page)
     # Inspect the ordinary profile in the same browser session. A public profile
     # or its username alone is visible to anyone. Only its owner can edit it.
@@ -197,10 +203,13 @@ class RailwayBrowser:
         self.retry_ready = None
         if self.retry_at > time.time():
             self.state = "login_required"
-        self.after = ""
+        self.head_cursor = 0
+        self.next_full_list_scan = 0
         self.inbox_order = {}
         self.last_history_batch = None
         self.requested_history = None
+        self.older_requests = {}
+        self.older_complete = set()
 
     def status(self, card=None):
         if self.card is not None and self.card != card:
@@ -281,6 +290,10 @@ class RailwayBrowser:
                     if interactive:
                         self.window_ready = False
                         self.window_key = None
+        except BlockingIOError:
+            if not opened and self.vault.exists(*self.scope) and self.state in ("connected","sync_error","resuming"):
+                self.state="resuming"
+            raise
         except Exception:
             if not opened:
                 self.state = "browser_unavailable"
@@ -548,16 +561,19 @@ class RailwayBrowser:
                 raise Conflict("Conversation identity changed")
             return await visible_phone(page,frame,thread,peer)
 
-    async def sync_thread(self, frame, thread):
+    async def sync_thread(self, frame, thread, *, read_older=False):
         await open_thread(frame, thread)
         known = self.journal.peer(*self.scope, thread)
-        await sync_open_thread(frame, self.journal, *self.scope, self.owner, thread, known, remember_peer=True)
+        await sync_open_thread(frame, self.journal, *self.scope, self.owner, thread, known,
+                               remember_peer=True, latest_first=not read_older, backfill=read_older)
         return self.journal.peer(*self.scope, thread)
 
     async def sync_inbox(self, frame):
+        primed = self.journal.has_inbox_observations(*self.scope)
         head = await inbox_head(frame, self.journal, *self.scope)
         self.inbox_order = {thread: rank for rank, thread in enumerate(head)}
         requested = self.requested_history
+        older = next(iter(self.older_requests),None)
         self.requested_history = None
         visited = set()
         failed = 0
@@ -571,20 +587,37 @@ class RailwayBrowser:
                 await self.sync_thread(frame, thread)
             except (LookupError, ValueError, TimeoutError, BrowserTimeout):
                 failed += 1
+                self.journal.resolve_activity(*self.scope,thread,False)
+            else:
+                self.journal.resolve_activity(*self.scope,thread,True)
 
-        # Read current conversations before walking a potentially very large inbox.
-        for thread in dict.fromkeys(([requested] if requested else []) + head[:3]):
+        # Revisit the top even when a second identical message has the same preview.
+        # Rotate one more visible chat to catch unchanged previews outside the first three.
+        rotating=[]
+        if len(head)>3:
+            rotating=[head[3+self.head_cursor%(len(head)-3)]]
+            self.head_cursor+=1
+        for thread in head[:1]+self.journal.pending_threads(*self.scope,limit=6)+([requested] if requested else [])+head[1:3]+rotating:
             await sync_once(thread)
-
-        batch = self.journal.threads(*self.scope, self.after, 3)
-        if not batch:
-            batch = self.journal.threads(*self.scope, "", 3)
-        for item in batch:
-            self.after = item["thread"]
-            await sync_once(self.after)
-
-        await sync_thread_list(frame, self.journal, *self.scope)
         self.last_history_batch = {"checked":len(visited),"unavailable":failed}
+        if older:
+            try:
+                await self.sync_thread(frame,older,read_older=True)
+                self.older_complete.add(older)
+            except (LookupError,ValueError,TimeoutError,BrowserTimeout):
+                pass
+            finally:
+                self.older_requests.pop(older,None)
+        now=time.monotonic()
+        full=now>=self.next_full_list_scan
+        if full:
+            self.next_full_list_scan=now+1800
+        try:
+            await sync_thread_list(frame, self.journal, *self.scope, enqueue_new=primed, recent_only=not full)
+        except (LookupError, Conflict, TimeoutError, BrowserTimeout):
+            # The recent histories above have already been committed. A partial
+            # directory scan has its own status and never invalidates those reads.
+            self.last_history_batch["directory_incomplete"] = True
         return failed == 0
 
     async def run(self, job):
@@ -595,6 +628,9 @@ class RailwayBrowser:
                 self.journal.cancel_before_dispatch(job)
 
     async def _run(self, job):
+        if (job["kind"]=="sync" and self.state=="browser_unavailable" and self.vault.exists(*self.scope)
+                and self.card is None and self.retry_at<=time.time()):
+            self.state="resuming"
         if self.state not in ("resuming","connected","sync_error"):
             return
         async with self.page() as page:

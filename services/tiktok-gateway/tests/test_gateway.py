@@ -43,6 +43,32 @@ class Store:
 
 
 class HistoryTests(Store, unittest.TestCase):
+    def test_inbox_changes_survive_restart_without_importing_old_histories(self):
+        old=("archive","Archived chat","Old")
+        first=("recent","Recent chat","Hello")
+        self.journal.observe_threads(*self.scope,[old,first])
+        self.assertEqual(self.journal.pending_threads(*self.scope),[])
+        self.journal.observe_threads(*self.scope,[first],front=True,enqueue_new=True)
+        self.journal.resolve_activity(*self.scope,"recent",True)
+        new=("new","New chat","Hello")
+        self.journal.observe_threads(*self.scope,[new,first],front=True,enqueue_new=True)
+        reopened=Journal(self.journal.path)
+        self.assertEqual(reopened.pending_threads(*self.scope),["new"])
+        reopened.page(*self.scope,"new",[row(10,"Hello")],previous=None)
+        reopened.resolve_activity(*self.scope,"new",True)
+        reopened.observe_threads(*self.scope,[first,new],front=True,enqueue_new=True)
+        self.assertEqual(reopened.pending_threads(*self.scope),["recent"])
+        reopened.observe_threads(*self.scope,[("new","New chat","Different preview")])
+        self.assertIn("new",reopened.pending_threads(*self.scope))
+        reopened.page(*self.scope,"new",[row(10,"Hello"),row(11,"Hello")],previous="10")
+        self.assertEqual([r['message'] for r in Journal(reopened.path).history(*self.scope,"new")],["10","11"])
+        self.assertEqual(reopened.history(*self.scope,"archive"),[])
+
+    def test_pending_recent_chats_precede_previously_discovered_archive(self):
+        self.journal.observe_threads(*self.scope, [("old", "Archive", "old")], enqueue_new=True)
+        self.journal.observe_threads(*self.scope, [("new", "Active", "new")], enqueue_new=True, front=True)
+        self.assertEqual(self.journal.pending_threads(*self.scope), ["new", "old"])
+
     def test_repeated_text_refresh_and_incremental_append(self):
         self.seed()
         window = [row(11), row(12), row(13, "answer", "owner")]
@@ -262,13 +288,25 @@ class WorkerTests(Store, unittest.IsolatedAsyncioTestCase):
 
 
 class MarkupTests(Store, unittest.IsolatedAsyncioTestCase):
+    async def test_directory_timeout_keeps_confirmed_recent_messages_available(self):
+        vault = ProfileVault(self.root/"vault", self.root/"scratch", os.urandom(32))
+        runtime = RailwayBrowser(self.journal, self.scope, vault, "owner", "peer")
+        async def read(frame, thread):
+            self.journal.page(*self.scope, thread, [row(1182)], previous=None)
+        runtime.sync_thread = read
+        with patch("railway_runtime.inbox_head", AsyncMock(return_value=["fresh"])), \
+             patch("railway_runtime.sync_thread_list", AsyncMock(side_effect=TimeoutError)):
+            self.assertTrue(await runtime.sync_inbox(None))
+        self.assertEqual(runtime.last_history_batch, {"checked": 1, "unavailable": 0, "directory_incomplete": True})
+        self.assertEqual(Journal(self.journal.path).history(*self.scope, "fresh")[0]["message"], "1182")
+
     async def test_inbox_head_and_owner_open_chat_precede_archive_scan(self):
         self.journal.observe_threads(*self.scope, [(f"a{i}", "old") for i in range(8)])
         vault = ProfileVault(self.root/"vault", self.root/"scratch", os.urandom(32))
         runtime = RailwayBrowser(self.journal, self.scope, vault, "owner", "peer")
         runtime.requested_history = "z-open"
         observed = []
-        async def read(frame, thread):
+        async def read(frame, thread, **options):
             observed.append(thread)
             if thread == "z-second":
                 raise LookupError("No text in this conversation")
@@ -276,12 +314,12 @@ class MarkupTests(Store, unittest.IsolatedAsyncioTestCase):
         with patch("railway_runtime.inbox_head", AsyncMock(return_value=["z-open", "z-second", "z-latest"])), \
              patch("railway_runtime.sync_thread_list", AsyncMock()):
             self.assertFalse(await runtime.sync_inbox(None))
-            self.assertEqual(observed, ["z-open", "z-second", "z-latest", "a0", "a1", "a2"])
+            self.assertEqual(observed, ["z-open", "z-second", "z-latest"])
             self.assertEqual(runtime.inbox_order["z-open"], 0)
             self.assertIsNone(runtime.requested_history)
             observed.clear()
             await runtime.sync_inbox(None)
-            self.assertEqual(observed[-3:], ["a3", "a4", "a5"])
+            self.assertEqual(observed, ["z-open", "z-second", "z-latest"])
 
     async def test_virtualized_lists_and_history(self):
         from playwright.async_api import async_playwright
@@ -311,9 +349,15 @@ class MarkupTests(Store, unittest.IsolatedAsyncioTestCase):
                     box.addEventListener('scroll', paint); paint();
                   }
                   </script>""")
+                recent = await sync_thread_list(page, self.journal, *self.scope, recent_only=True, max_windows=2)
+                self.assertLess(recent, 20)
+                self.assertGreater(recent, 0)
                 self.assertEqual(await sync_thread_list(page, self.journal, *self.scope), 20)
                 self.assertEqual(len(self.journal.threads(*self.scope)), 20)
-                self.journal.page(*self.scope, "d19", [row(3,"same"), row(4,"same")], previous=None)
+                await sync_open_thread(page,self.journal,*self.scope,"owner","d19","peer",latest_first=True)
+                initial=self.journal.history(*self.scope,"d19")
+                self.assertEqual(initial[-1]['message'],'20')
+                self.assertLess(len(initial),20)
                 await sync_open_thread(page, self.journal, *self.scope, "owner", "d19", "peer", backfill=True)
                 history = self.journal.history(*self.scope, "d19")
                 self.assertEqual([r["message"] for r in history], [str(i) for i in range(1,21)])

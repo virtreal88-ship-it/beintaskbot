@@ -93,11 +93,11 @@ def prepend_window(older, newer):
 
 
 async def sync_open_thread(frame, journal, tenant, account, account_handle, thread, peer_handle,
-                           *, backfill=False, max_windows=80, remember_peer=False):
+                           *, backfill=False, max_windows=80, remember_peer=False, latest_first=False):
     """Read toward the saved anchor, optionally through the oldest rendered text."""
     identifier(thread)
     previous = journal.checkpoint(tenant, account, thread)
-    backfill = backfill or previous is None
+    backfill = backfill or (previous is None and not latest_first)
     history = frame.locator(LIST + '[role="log"]')
     await history.wait_for(state="visible", timeout=10000)
     messages = history.locator(ITEM)
@@ -135,7 +135,8 @@ async def sync_open_thread(frame, journal, tenant, account, account_handle, thre
 async def conversation_window(nodes):
     return await nodes.evaluate_all("""nodes => nodes.map(row => [
         row.getAttribute('data-conv-id'),
-        row.querySelector('[data-e2e="dm-new-conversation-nickname"]')?.innerText || ''
+        row.querySelector('[data-e2e="dm-new-conversation-nickname"]')?.innerText || '',
+        (row.innerText || '').slice(0,1500) + '|' + (row.querySelector('time[datetime]')?.dateTime || '')
     ])""")
 
 
@@ -144,11 +145,11 @@ async def inbox_head(frame, journal, tenant, account):
     await nodes.first.wait_for(state="visible", timeout=10000)
     await scroll(nodes.first, "first")
     rows = await conversation_window(nodes)
-    await asyncio.to_thread(journal.observe_threads, tenant, account, rows)
-    return list(dict.fromkeys(thread for thread, _ in rows))
+    await asyncio.to_thread(journal.observe_threads, tenant, account, rows, enqueue_new=True, front=True)
+    return list(dict.fromkeys(row[0] for row in rows))
 
 
-async def sync_thread_list(frame, journal, tenant, account, *, max_windows=80):
+async def sync_thread_list(frame, journal, tenant, account, *, max_windows=80, enqueue_new=False, recent_only=False):
     """Upsert observed conversations. A partial or inaccessible list never removes existing rows."""
     nodes = frame.locator(THREAD)
     first = nodes.first
@@ -156,14 +157,27 @@ async def sync_thread_list(frame, journal, tenant, account, *, max_windows=80):
     await scroll(first, "first")
     seen = set()
     previous = set()
+    unchanged = 0
+    head_keys = None
     async with asyncio.timeout(45):
-        for _ in range(max_windows):
+        windows = min(max_windows, 6) if recent_only else max_windows
+        for index in range(windows):
             raw = await conversation_window(nodes)
             keys = {entry[0] for entry in raw}
             if not keys or previous and not keys.intersection(previous):
                 raise Conflict("Conversation list changed without an overlapping window")
-            await asyncio.to_thread(journal.observe_threads, tenant, account, raw)
+            changed = await asyncio.to_thread(journal.observe_threads, tenant, account, raw, enqueue_new=enqueue_new)
             seen.update(keys)
+            if head_keys is None:
+                head_keys=keys
+            if recent_only and index + 1 == windows:
+                # A scheduled recent pass is complete at its chosen boundary.
+                # The periodic directory scan continues to require the actual end.
+                return len(seen)
+            if recent_only and not keys.intersection(head_keys):
+                unchanged=0 if changed else unchanged+1
+                if unchanged>=2:
+                    return len(seen)
             previous = keys
             if not await scroll(first, "newer"):
                 await asyncio.sleep(0.35)

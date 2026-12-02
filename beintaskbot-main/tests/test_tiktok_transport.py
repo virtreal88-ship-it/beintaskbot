@@ -168,6 +168,27 @@ class TransportTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(runtime.status()["state"],"browser_unavailable")
             self.assertFalse(vault.exists(*scope))
 
+    async def test_saved_inbox_retries_browser_on_next_sync_only(self):
+        from unittest.mock import Mock
+        calls=[]
+        @asynccontextmanager
+        async def occupied():
+            calls.append(1)
+            raise BlockingIOError()
+            yield
+        scope=str(uuid4()),str(uuid4())
+        with tempfile.TemporaryDirectory() as tmp:
+            vault=Mock()
+            vault.exists.return_value=True
+            runtime=RailwayBrowser(Journal(Path(tmp)/'journal'),scope,vault,'owner','peer')
+            runtime.state='browser_unavailable'
+            with patch.object(runtime,'page',occupied):
+                with self.assertRaises(BlockingIOError):
+                    await runtime.run({'kind':'sync'})
+                runtime.state='login_required'
+                await runtime.run({'kind':'sync'})
+            self.assertEqual(calls,[1])
+
     async def test_abandoned_card_times_out_without_another_tab_extending_it(self):
         entered=asyncio.Event()
         @asynccontextmanager

@@ -92,12 +92,14 @@
     try {
       const params={thread:view.id,limit:'50'};
       if (older) params.before=view.messages[0].sequence;
-      else if (view.messages.length) params.after=view.messages.at(-1).sequence;
+      if (older && view.awaitingEarlier)params.check_earlier='1';
+      if (!older && view.messages.length) params.after=view.messages.at(-1).sequence;
       const result=await chatApi(context,params,null,view.abort.signal);
       if (view!==chat) return;
       if(result.work)workControls(view,result.work,result.read_only);
       const latest=result.messages;
-      if (older || !view.messages.length) view.earlier.hidden=latest.length<50;
+      if (older || !view.messages.length) view.earlier.hidden=latest.length<50 && !result.earlier_available;
+      if(older)view.awaitingEarlier=result.earlier_pending===true;
       const seen=new Set(view.messages.map(row=>row.message));
       const fresh=latest.filter(row=>!seen.has(row.message));
       const fragment=document.createDocumentFragment();
@@ -111,6 +113,8 @@
       if (older) { view.messages.unshift(...fresh);log.prepend(fragment);log.scrollTop+=log.scrollHeight-height; }
       else { view.messages.push(...fresh);log.append(fragment);if(atEnd)log.scrollTop=log.scrollHeight; }
       view.error.textContent='';
+      if(older && view.awaitingEarlier)view.error.textContent='Запрошена более ранняя история TikTok.';
+      else if(older && !latest.length && result.earlier_available)view.error.textContent='Более ранняя история пока недоступна.';
     } catch(e) { if(view===chat)view.error.textContent='Не удалось загрузить историю TikTok. '+e.message; }
     finally {view.busy=false;}
   }
@@ -273,7 +277,8 @@
         ctx.error='Список TikTok временно недоступен';draw();
       }}
       finally {if(ctx===context)loading=false;}
-      if(ctx===context && chat) {const view=chat;await receipt(view);if(view===chat)await refreshHistory(view);}
+      if(ctx===context && chat) {const view=chat;await receipt(view);if(view===chat)await refreshHistory(view);
+        if(view===chat && view.awaitingEarlier)await refreshHistory(view,true);}
     }
     if(ctx===context){clearTimeout(timer);timer=setTimeout(poll,5000);}
   }

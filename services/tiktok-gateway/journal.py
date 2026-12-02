@@ -1,4 +1,5 @@
 """Durable per-account TikTok history and outbound commands for a single gateway volume."""
+import hashlib
 import sqlite3
 import time
 from contextlib import closing, contextmanager
@@ -77,6 +78,13 @@ CREATE TABLE IF NOT EXISTS thread_peers (
   PRIMARY KEY (tenant,account,thread),
   FOREIGN KEY (tenant,account,thread) REFERENCES threads(tenant,account,thread)
 );
+CREATE TABLE IF NOT EXISTS inbox_activity (
+  tenant TEXT NOT NULL, account TEXT NOT NULL, thread TEXT NOT NULL,
+  signature TEXT NOT NULL, pending_since REAL, retry_at REAL NOT NULL DEFAULT 0, head_rank INTEGER,
+  PRIMARY KEY(tenant,account,thread), FOREIGN KEY(tenant,account,thread) REFERENCES threads
+);
+CREATE INDEX IF NOT EXISTS inbox_activity_pending ON inbox_activity(tenant,account,pending_since)
+  WHERE pending_since IS NOT NULL;
 CREATE TABLE IF NOT EXISTS dialog_work (
   tenant TEXT NOT NULL, account TEXT NOT NULL, thread TEXT NOT NULL,
   state TEXT NOT NULL, operator TEXT NOT NULL, revision INTEGER NOT NULL,
@@ -117,17 +125,58 @@ class Journal:
             db.execute("""CREATE UNIQUE INDEX IF NOT EXISTS pending_receipt
                           ON outbox(tenant,account,thread,candidate) WHERE candidate IS NOT NULL""")
 
-    def observe_threads(self, tenant, account, items):
+    def observe_threads(self, tenant, account, items, *, enqueue_new=False, front=False):
         if not 1 <= len(items) <= 1000:
             raise ValueError("Invalid conversation window")
         with self.transaction() as db:
             self.active(db, tenant, account)
-            for thread, title in items:
+            now=time.time()
+            changed=0
+            if front:
+                placeholders=",".join("?" for _ in items)
+                db.execute(f"""UPDATE inbox_activity SET head_rank=NULL WHERE tenant=? AND account=?
+                        AND head_rank IS NOT NULL AND thread NOT IN ({placeholders})""",
+                        (tenant,account,*(item[0] for item in items)))
+            for rank,item in enumerate(items):
+                thread,title=item[:2]
                 if not isinstance(title, str) or len(title) > 500:
                     raise ValueError("Invalid conversation name")
                 db.execute("""INSERT INTO threads VALUES(?,?,?,?) ON CONFLICT(tenant,account,thread)
                               DO UPDATE SET title=excluded.title WHERE excluded.title!=''""",
                            (tenant, account, identifier(thread), title))
+                if len(item)==3:
+                    signature=hashlib.sha256(item[2].encode()).hexdigest()
+                    observation=db.execute("""INSERT INTO inbox_activity(tenant,account,thread,signature,pending_since)
+                          VALUES(?,?,?,?,?) ON CONFLICT(tenant,account,thread) DO UPDATE SET
+                          signature=excluded.signature, pending_since=coalesce(inbox_activity.pending_since,?),
+                          retry_at=0 WHERE inbox_activity.signature<>excluded.signature""",
+                          (tenant,account,thread,signature,now if enqueue_new else None,now))
+                    changed+=observation.rowcount
+                    if front:
+                        db.execute("""UPDATE inbox_activity SET head_rank=?, pending_since=CASE
+                              WHEN head_rank IS NULL OR head_rank>? THEN coalesce(pending_since,?) ELSE pending_since END
+                              WHERE tenant=? AND account=? AND thread=?""",(rank,rank,now,tenant,account,thread))
+            return changed
+
+    def pending_threads(self, tenant, account, limit=8):
+        with closing(self.connection()) as db:
+            return [row["thread"] for row in db.execute("""SELECT thread FROM inbox_activity
+                    WHERE tenant=? AND account=? AND pending_since IS NOT NULL AND retry_at<=?
+                    ORDER BY head_rank IS NULL,pending_since,rowid LIMIT ?""",(tenant,account,time.time(),limit))]
+
+    def has_inbox_observations(self, tenant, account):
+        with closing(self.connection()) as db:
+            return bool(db.execute("SELECT 1 FROM inbox_activity WHERE tenant=? AND account=? LIMIT 1",
+                                   (tenant,account)).fetchone())
+
+    def resolve_activity(self, tenant, account, thread, success):
+        with self.transaction() as db:
+            if success:
+                db.execute("UPDATE inbox_activity SET pending_since=NULL,retry_at=0 WHERE tenant=? AND account=? AND thread=?",
+                           (tenant,account,thread))
+            else:
+                db.execute("""UPDATE inbox_activity SET pending_since=coalesce(pending_since,?),retry_at=?
+                    WHERE tenant=? AND account=? AND thread=?""",(time.time(),time.time()+180,tenant,account,thread))
 
     def threads(self, tenant, account, after="", limit=100, *, reply_peer=None, operator=None):
         if type(limit) is not int or not 1 <= limit <= 100:
