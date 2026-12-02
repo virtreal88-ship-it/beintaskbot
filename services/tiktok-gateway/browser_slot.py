@@ -23,6 +23,8 @@ async def open_browser(chromium, vault, tenant, account, *, channel="chromium", 
             channel=channel,
             headless=headless,
             env=browser_env,
+            args=["--window-size=1100,770", "--window-position=0,0"] if display_env else None,
+            no_viewport=bool(display_env),
             chromium_sandbox=True,
             accept_downloads=False,
         )

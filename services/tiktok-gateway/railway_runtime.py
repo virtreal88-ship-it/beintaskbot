@@ -13,7 +13,7 @@ from playwright.async_api import Error as BrowserError
 
 from browser_slot import open_browser
 from journal import Conflict, Journal
-from owner_desktop import owner_desktop
+from owner_desktop import OWNER_LOGIN_SECONDS, owner_desktop
 from private_api import application
 from profiles import ProfileVault
 from qr_login import QRPage
@@ -30,7 +30,6 @@ EDITOR = '[data-e2e="message-input-area"] [contenteditable="true"], [data-e2e="d
 SEND = 'button[data-e2e="message-send"], [data-e2e="dm-new-send-btn"][role="button"], button[aria-label="Send"]'
 log = logging.getLogger(__name__)
 CARD_LEASE_SECONDS = 35
-OWNER_LOGIN_SECONDS = 600
 
 
 class PairingPostponed(Exception):
@@ -352,7 +351,7 @@ class RailwayBrowser:
                             raise TimeoutError("No usable QR with provider expiry")
                 await asyncio.sleep(.4)
         finally:
-            if observation.native_wait_until and not observation.pause_reason:
+            if observation.native_wait_until and not observation.failed:
                 self.postpone_pairing("scan_try_later", observation.native_wait_until)
             await observation.close()
 
@@ -450,7 +449,7 @@ def configured_application(env):
         runtime = None
         if env.get("TIKTOK_AUTOMATION_APPROVED") == "1":
             key = base64.b64decode(env["TIKTOK_PROFILE_KEY"], validate=True)
-            desktop = owner_desktop if env.get("TIKTOK_OWNER_DESKTOP") == "1" else None
+            desktop = owner_desktop if env.get("TIKTOK_OWNER_DESKTOP", "1") == "1" else None
             vault = ProfileVault(path.parent / "profiles", env.get("TIKTOK_SCRATCH","/dev/shm/tiktok"), key,
                                  cookies_only=desktop is not None)
             runtime = RailwayBrowser(journal, scope, vault, env["TIKTOK_PILOT_HANDLE"], env["TIKTOK_TEST_PEER"],

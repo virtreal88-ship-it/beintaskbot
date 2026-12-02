@@ -152,8 +152,9 @@ class QRPage:
                 self.check_unavailable = False
                 self.scanned = True
                 self.report("scanned" if status == "scanned" else "confirmed")
-            elif self.check_unavailable and status in ("new", "waiting", "pending"):
+            elif (self.check_unavailable or self.native_wait_until) and status in ("new", "waiting", "pending"):
                 self.check_unavailable = False
+                self.native_wait_until = 0
                 self.report("waiting")
         except (AttributeError, TypeError, ValueError, BrowserError):
             # Navigation or cancellation can dispose an in-flight response.

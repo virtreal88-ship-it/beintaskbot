@@ -22,8 +22,8 @@ async def smoke():
             async with owner_desktop() as (env, key), open_browser(api.chromium, vault, *scope,
                                                                    headless=False, display_env=env) as native:
                 page = native.pages[0]
-                await page.set_content('<button autofocus onclick="this.textContent=\'Received\'">Test</button>')
-                await page.locator("button").focus()
+                await page.set_content("""<button style="position:fixed;inset:0" onclick="this.textContent='Focused'">Test</button>
+                    <script>addEventListener('keydown', e=>{if(e.key==='x')document.querySelector('button').textContent='Received'});</script>""")
                 viewer = await api.chromium.launch(channel="chromium",chromium_sandbox=True)
                 try:
                     client = await viewer.new_page()
@@ -31,12 +31,18 @@ async def smoke():
                     await client.evaluate("""async (key) => {
                         const {default:RFB}=await import('/core/rfb.js');
                         return await new Promise((resolve,reject)=>{
-                            const rfb=new RFB(document.body,'ws://'+location.host+'/websockify',{credentials:{password:key}});
+                            const host=document.createElement('div');
+                            host.style='position:fixed;inset:0;z-index:999999';
+                            host.id='owner-screen';document.body.appendChild(host);
+                            const rfb=new RFB(host,'ws://'+location.host+'/websockify',{credentials:{password:key}});
                             rfb.addEventListener('securityfailure',()=>reject(Error('RFB auth failed')));
-                            rfb.addEventListener('connect',()=>{rfb.sendKey(0xff0d,'Enter');resolve(true);});
+                            rfb.addEventListener('connect',()=>resolve(true));
                         });
                     }""", key)
-                    await page.get_by_text("Received",exact=True).wait_for(timeout=10000)
+                    await client.locator("#owner-screen canvas").click(position={"x":420,"y":300})
+                    await page.get_by_text("Focused",exact=True).wait_for(timeout=5000)
+                    await client.keyboard.press("x")
+                    await page.get_by_text("Received",exact=True).wait_for(timeout=5000)
                 finally:
                     await viewer.close()
             try:

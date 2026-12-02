@@ -12,6 +12,7 @@ from subprocess import DEVNULL, PIPE
 
 VIEW_PORT = 16951
 DISPLAY = ":92"
+OWNER_LOGIN_SECONDS = 600
 
 
 async def _configure(argv, data, output=DEVNULL):
@@ -23,7 +24,8 @@ async def _configure(argv, data, output=DEVNULL):
 
 @asynccontextmanager
 async def _service(*argv):
-    proc = await asyncio.create_subprocess_exec(*argv, start_new_session=True, stdin=DEVNULL,
+    proc = await asyncio.create_subprocess_exec("setpriv", "--pdeathsig", "TERM", "--", *argv,
+                                               start_new_session=True, stdin=DEVNULL,
                                                stdout=DEVNULL, stderr=DEVNULL)
     try:
         yield proc
@@ -57,6 +59,7 @@ async def owner_desktop():
         async with _service("Xtigervnc", DISPLAY, "-auth", str(auth), "-nolisten", "tcp",
                             "-rfbport", "-1", "-rfbunixpath", str(rfb), "-rfbunixmode", "0600",
                             "-SecurityTypes", "VncAuth", "-PasswordFile", str(key),
+                            "-MaxConnectionTime", str(OWNER_LOGIN_SECONDS), "-MaxDisconnectionTime", str(OWNER_LOGIN_SECONDS),
                             "-NeverShared", "-DisconnectClients=0", "-AcceptCutText=0", "-SendCutText=0",
                             "-SetPrimary=0", "-SendPrimary=0", "-geometry", "1120x800", "-depth", "24") as x11:
             async with asyncio.timeout(8):
