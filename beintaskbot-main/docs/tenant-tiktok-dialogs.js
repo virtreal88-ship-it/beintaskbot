@@ -340,6 +340,9 @@
   }
   function reconcileCommands(view){
     const known=new Set(view.messages.map(row=>row.message));
+    view.receipts??=new Set();
+    for(const command of view.commands)if(command.receipt)view.receipts.add(command.receipt);
+    const displayed=new Set(view.receipts);
     view.commands=view.commands.filter(command=>!command.receipt||!known.has(command.receipt));
     saveCommands(view);
     view.pendingHost.replaceChildren();
@@ -347,14 +350,20 @@
     for(const command of view.commands){
       const uncertain=['unknown','cancelled','missing'].includes(command.status);
       const olderSubmission=command.status==='submitted'&&(!command.lastSubmittedAt||Date.now()-command.lastSubmittedAt>15000);
-      const target=uncertain||olderSubmission?view.commandStatus:view.pendingHost;
+      // History and the correlated acknowledgement are separate requests. When a
+      // plausible new native bubble is already visible, keep only a neutral
+      // command status until the actual receipt arrives. Never infer delivery.
+      const echo=view.messages.find(row=>row.outgoing&&row.body===command.text&&!displayed.has(row.message)&&
+        (command.after!=null?row.sequence>command.after:row.sent_at&&command.queuedAt&&row.sent_at*1000>=command.queuedAt-1000));
+      if(echo)displayed.add(echo.message);
+      const target=echo||uncertain||olderSubmission?view.commandStatus:view.pendingHost;
       const bubble=node(uncertain||olderSubmission?'div':'article');
       if(target===view.pendingHost){
         bubble.className='operator-message';
         bubble.dataset.direction='outgoing';
       }
       bubble.dataset.tiktokCommand=command.id;
-      if(target===view.pendingHost||command.status==='cancelled'||command.status==='missing')bubble.append(node('div',command.text,'operator-message-body'));
+      if(!echo&&(target===view.pendingHost||command.status==='cancelled'||command.status==='missing'))bubble.append(node('div',command.text,'operator-message-body'));
       const meta=node('small',statusText(command.status),'operator-message-meta');
       meta.setAttribute('role','status');
       bubble.append(meta);
@@ -407,7 +416,7 @@
   function send(view) {
     const text=view.input.value.trim();
     if(!view.isCurrent()||!view.allowed||!text)return;
-    const command={id:crypto.randomUUID(),text,status:'posting'};
+    const command={id:crypto.randomUUID(),text,status:'posting',after:view.messages.at(-1)?.sequence??null,queuedAt:Date.now()};
     view.commands.push(command);
     view.input.value='';
     try{sessionStorage.removeItem(pendingKey(view)+'-draft');}catch{}
