@@ -141,6 +141,10 @@ def handler(member_from_request,origin,logger,resource, *, group_work_updates=No
                             raise ValueError('Invalid selected dialog')
                         selected=(str(UUID(channel)),conversation)
                     initial = True
+                    since = None
+                    if selected and query.get('selected_changes')=='1' and query.get('revision')!='0':
+                        from datetime import datetime
+                        since = datetime.fromisoformat(query.get('revision','')[:80])
                     known_company = query.get('company_revision')
                     if known_company is not None and known_company != '0':
                         known_company = str(UUID(known_company))
@@ -154,7 +158,7 @@ def handler(member_from_request,origin,logger,resource, *, group_work_updates=No
                         _expected({'expected_tenant_id':profile['tenant_id'],
                                    'expected_user_id':profile['telegram_id']},current)
                         return await dialog_revision_io.run(read_revision,current,selected,
-                            include_company=known_company is not None)
+                            include_company=known_company is not None, **({'since':since} if since is not None else {}))
 
                     known=query.get('revision','')
                     if message_updates and 0<len(known)<=80:
@@ -384,7 +388,17 @@ def handler(member_from_request,origin,logger,resource, *, group_work_updates=No
                 result=await asyncio.to_thread(presence_set_status if resource=='presence' else dialog_view_preferences if resource=='view_preferences' else company_panel_preferences if resource=='company_panel_preferences' else dialog_lifecycle if resource=='dialogs_lifecycle' else dialog_sources if resource=='sources' else mark_read if resource=='dialogs_read' else mark_all_read if resource=='dialogs_read_all' else run_copilot if resource=='copilot' else assignment_bulk_apply if resource=='agent_assignment_bulk' else grant_continuation if resource=='legacy_continuation' else recover_legacy if resource=='legacy_recovery' else register_employee if resource=='group_staff' else configure_group if resource=='group_coordination' else assign_agent if resource=='agent_assignment' else save_display_name,profile,payload)
                 if group_work_updates and resource=='dialogs_lifecycle' and result.get('group_changed'):
                     group_work_updates.publish(profile,payload.get('conversation_id'))
-            response=web.json_response({'success':True,'result':result},headers=headers)
+            payload={'success':True,'result':result}
+            if (request.method=='GET' and resource in {'dialogs','history'} and scope_verified
+                    and request.headers.get('X-Dialog-Cache')=='1'):
+                from tenant_dialog_cache import encode_page, permits_read_window
+                payload=encode_page(result,'dialogs' if resource=='dialogs' else 'messages',
+                                    request.headers.get('X-Dialog-Rows',''),request.headers.get('X-Dialog-Context',''))
+                if resource=='dialogs' and 'cache_page' in payload:
+                    payload['cache_page']['online_only']=True
+                if resource=='history' and 'cache_page' in payload and permits_read_window(query,result):
+                    payload['cache_page']['read_window_ms']=15000
+            response=web.json_response(payload,headers=headers)
             if dialog_list_attempt:
                 _dialog_list_observer.submit(profile['tenant_id'], False, logger)
             if dialog_history_attempt:
@@ -416,9 +430,11 @@ def handler(member_from_request,origin,logger,resource, *, group_work_updates=No
                         _dialog_list_observer.submit(profile['tenant_id'], True, logger, signal)
                 except Exception:
                     logger.warning('CRM dialog operation alert checkpoint unavailable')
+            verified_error=scope_verified and (error.status==409 or
+                resource=='history' and error.status==403 and request.headers.get('X-Dialog-Cache')=='1')
             return web.json_response({'success':False,'error':str(error),
                 **({'keep_request':error.keep_request} if resource=='copilot' and type(getattr(error,'keep_request',None)) is bool else {}),
-                **({'scope_verified':True} if scope_verified and error.status==409 else {})},status=error.status,headers=headers)
+                **({'scope_verified':True} if verified_error else {})},status=error.status,headers=headers)
         except (TypeError,ValueError,KeyError):
             return web.json_response({'success':False,'error':'Некорректный запрос.'},status=400,headers=headers)
         except Exception as error:

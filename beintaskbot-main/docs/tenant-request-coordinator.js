@@ -1,6 +1,7 @@
 /* Page-local request sharing. Nothing is persisted across authentication/navigation. */
 (()=>{
   const nativeFetch=window.fetch.bind(window),pending=new Map();
+  const readStarts=new WeakMap();
   let generation=0,scope='',profileResponse=null,profileUntil=0,profileKey='';
   const fingerprint=data=>JSON.stringify([data?.member?.tenant_id,data?.member?.telegram_id,data?.member?.role,data?.member?.active,data?.member?.department_id,data?.member?.permissions,data?.capabilities,data?.role_permissions]);
   function clearReads(){pending.clear();profileResponse=null;profileUntil=0;}
@@ -8,7 +9,7 @@
   let authPending=false;
   document.addEventListener('tenant-profile',event=>{const next=fingerprint(event.detail);if(scope&&next!==scope)reset();scope=next;authPending=false;});
   function invalidateAuth(){reset();scope='';window.tenantProfileSnapshot=null;document.dispatchEvent(new CustomEvent('tenant-auth-invalid'));}
-  window.addEventListener('pagehide',invalidateAuth);
+  window.addEventListener('pagehide',()=>{reset();scope='';window.tenantProfileSnapshot=null;document.dispatchEvent(new CustomEvent('tenant-auth-invalid',{detail:{pagehide:true}}));});
   window.addEventListener('pageshow',event=>{if(event.persisted)location.reload();});
   // Guard body consumption too: a response can arrive before logout while json()
   // is still pending. Each consumer gets its own response body and epoch check.
@@ -92,12 +93,20 @@
     else void verifyOnReturn().catch(()=>{});
   });
   window.addEventListener('focus',()=>{if(!document.hidden)void verifyOnReturn().catch(()=>{});});
-  window.tenantRequestCoordinator={reset,invalidateAuth,revalidateProfile};
+  window.tenantRequestCoordinator={reset,invalidateAuth,revalidateProfile,readStart:response=>readStarts.get(response)};
   window.fetch=function(input,options={}){
     const url=new URL(typeof input==='string'?input:input?.url||String(input),location.href);
     const method=String(options.method||input?.method||'GET').toUpperCase();
     if(url.origin!==location.origin||!url.pathname.startsWith('/api/platform/'))return nativeFetch(input,options);
-    if(method!=='GET'){if(['/api/platform/logout','/api/platform/workspace/switch'].includes(url.pathname))invalidateAuth();else clearReads();return nativeFetch(input,options).then(response=>{clearReads();if(isTenantAuthFailure(response,url))invalidateAuth();return response;});}
+    if(method!=='GET'){
+      const changesAccount=['/api/platform/logout','/api/platform/workspace/switch'].includes(url.pathname);
+      if(changesAccount)invalidateAuth();else clearReads();
+      return nativeFetch(input,options).then(async response=>{
+        clearReads();if(isTenantAuthFailure(response,url))invalidateAuth();
+        if(changesAccount)await window.tenantDialogOnlineCache?.flushed();
+        return response;
+      });
+    }
     // Requests with cancellation or custom authorization cannot share another caller's lifetime.
     const headers=new Headers(options.headers||input?.headers||{});
     if(headers.get('content-type')==='application/json')headers.delete('content-type');
@@ -107,8 +116,12 @@
     const isProfile=url.pathname==='/api/platform/me',key=JSON.stringify([url.href,options.credentials||'same-origin',[...headers.entries()].sort(),options.mode||'cors',options.redirect||'follow',options.integrity||'',options.referrer||'',options.referrerPolicy||'']);
     if(isProfile&&profileResponse&&profileKey===key&&Date.now()<profileUntil)return Promise.resolve(scopedResponse(profileResponse.clone(),generation));
     let request=pending.get(key);
+    const pendingStart=readStarts.get(request);
+    if(pendingStart&&Math.max(performance.now()-pendingStart.start,Date.now()-pendingStart.wall)>=15000)request=null;
     if(!request){
       const version=generation;
+      const readStart=headers.get('x-dialog-cache')==='1'&&url.pathname.endsWith('/dialogs/history')
+        ?{start:performance.now(),wall:Date.now()}:null;
       request=nativeFetch(input,{...options,cache:'no-store'}).then(async response=>{
         if(version!==generation)throw new Error('Request scope changed');
         if(isTenantAuthFailure(response,url)){invalidateAuth();return response;}
@@ -121,8 +134,14 @@
         return response;
       }).finally(()=>{if(pending.get(key)===request)pending.delete(key);});
       pending.set(key,request);
+      if(readStart)readStarts.set(request,readStart);
     }
     const version=generation;
-    return request.then(response=>{if(version!==generation)throw new Error('Request scope changed');return scopedResponse(response.clone(),version);});
+    return request.then(response=>{
+      if(version!==generation)throw new Error('Request scope changed');
+      const copy=scopedResponse(response.clone(),version);
+      if(readStarts.has(request))readStarts.set(copy,readStarts.get(request));
+      return copy;
+    });
   };
 })();

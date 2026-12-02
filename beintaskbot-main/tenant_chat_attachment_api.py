@@ -204,6 +204,11 @@ def handler(member_from_request, request_provider, logger):
             if automatic_photo and (item.get('provider') != 'connect' or item['row']['message_type'] not in automatic_kinds):
                 raise TenantLinearError('Bu fayl növü üçün avtomatik baxış mümkün deyil.', 400)
             key = _media_key(session, item, lead, message)
+            if expected_version and item.get('provider')=='connect':
+                tag = '"' + hashlib.sha256(json.dumps([session['telegram_id'], key]).encode()).hexdigest() + '"'
+                headers['ETag'] = tag
+                if getattr(request, 'headers', {}).get('If-None-Match') == tag:
+                    return web.Response(status=304,headers=headers)
             result = _cache_get(key)
             if result is None and video:
                 retained = LARGE_VIDEO_CACHE.get(key)
