@@ -146,6 +146,23 @@ function installQuickReplyFixture() {
         await textbox.press('End');
         await page.keyboard.insertText(' Уточнение');
         assert.ok((await textbox.inputValue()).endsWith(' Уточнение'));
+        await textbox.fill('Добры');
+        await panel.getByRole('button',{name:'Добрый вечер. <literal>',exact:true}).waitFor();
+        const closeTemplates=templates.locator('.operator-suggestions-close');
+        await (width===390?closeTemplates.tap():closeTemplates.click());
+        assert.equal(await textbox.inputValue(),'Добры');
+        assert.equal(await textbox.evaluate(node=>node===document.activeElement),true);
+        await textbox.fill('Добрый ответ');
+        await page.evaluate(async()=>{
+          const oldInput=document.getElementById('chatText');
+          notificationCaseFixture.route.agent_name='Changed after dismissing';
+          if(!await tenantOperator.openDialog(notificationCaseFixture.route,true)||
+            oldInput===document.getElementById('chatText'))throw Error('Expected the composer to rebuild');
+        });
+        await textbox.fill('Добры');
+        await page.waitForTimeout(250);
+        assert.equal(await templates.isHidden(),true,'dismissal survives typing and rebuilding the composer');
+        assert.equal(await panel.isHidden(),true,'closing one suggestion panel hides both');
         await textbox.fill('Второе сообщение');
         await send.click();
         await page.waitForFunction(()=>notificationCaseFixture.awaitingSend.length===1);
@@ -153,6 +170,9 @@ function installQuickReplyFixture() {
         await page.evaluate(()=>notificationCaseFixture.awaitingSend.shift()());
         await page.locator('#chatRows').getByText('Второе сообщение',{exact:true}).waitFor();
         assert.equal(await textbox.inputValue(),'Следующий черновик','acceptance preserves text typed while sending');
+        await textbox.fill('Добры');
+        await panel.getByRole('button',{name:'Добрый вечер. <literal>',exact:true}).waitFor();
+        assert.equal(await templates.isVisible(),true,'confirmed send allows suggestions on the next draft');
         await textbox.fill('Поздний');
         await page.waitForFunction(()=>notificationCaseFixture.waiting.length===1);
         if(width===390)await page.locator('[data-operator-back]').click();
@@ -161,6 +181,15 @@ function installQuickReplyFixture() {
         await page.waitForFunction(()=>notificationCaseFixture.quickSearches.some(r=>r.body.lead_id===42));
         await page.evaluate(()=>notificationCaseFixture.waiting.shift()());
         assert.equal(await panel.isHidden(),true);
+        if(width===390)await page.locator('[data-operator-back]').click();
+        await page.locator('.operator-row').filter({hasText:'Synthetic customer'}).click();
+        await textbox.fill('Добры');
+        await panel.getByRole('button',{name:'Добрый вечер. <literal>',exact:true}).waitFor();
+        const closeQuickReplies=panel.locator('.operator-suggestions-close');
+        await (width===390?closeQuickReplies.tap():closeQuickReplies.click());
+        assert.equal(await panel.isHidden(),true);
+        assert.equal(await templates.isHidden(),true,'quick replies can also close both panels');
+        assert.equal(await textbox.inputValue(),'Добры');
         const requests = await page.evaluate(()=>({items:notificationCaseFixture.quickSearches,sends:notificationCaseFixture.quickSends}));
         assert.ok(requests.items.every(r=>r.method==='POST'&&!r.query&&r.body.expected_user_id==='11'));
         assert.equal(requests.items.filter(r=>r.body.action==='dismiss').length,1);
