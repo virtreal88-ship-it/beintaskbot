@@ -216,6 +216,10 @@
       #supportDetail #supportCaseNewMessage:disabled{color:var(--muted);cursor:not-allowed}
       #supportDetail #supportCaseNewMessage:focus-visible{outline:2px solid var(--brand);outline-offset:-3px}
       @media(max-width:900px){.support-linked-layout{display:flex;flex-direction:column}.support-linked-sources{flex:none;flex-direction:row;align-items:center;border-inline-end:0;border-bottom:1px solid var(--line)}.support-linked-sources-header{border-bottom:0}.support-linked-source{flex:none;width:auto;max-width:180px}}
+      .support-case-read-history{display:flex;flex-direction:column;gap:8px;flex:1;min-height:0;overflow:auto;padding:12px}
+      .support-case-read-history article{border-radius:10px;background:var(--paper);padding:8px 10px;overflow-wrap:anywhere}
+      .support-case-read-history article p{margin:4px 0;white-space:pre-wrap}
+      .support-case-read-history article small{color:var(--muted)}
       #supportDetail #supportLinkedDialog .operator-composer #chatText{background:transparent!important}
       #supportLinkedDialog #operatorCompanyPanelOpen{display:grid;place-items:center;flex:none;width:44px;min-width:44px;height:44px;min-height:44px;padding:0}
       #supportLinkedDialog #operatorCompanyPanelOpen[hidden]{display:none}
@@ -433,16 +437,16 @@
     };
   }
   const caseSourcesText=key=>({
-    ru:{sources:'Диалоги',original:'Из обращения',write:'Новое сообщение',noPhone:'Нет подтверждённого номера клиента.',noChannel:'Нет доступного личного WhatsApp-источника для отправки.',noSource:'Источник пока недоступен.'},
-    az:{sources:'Dialoqlar',original:'Müraciətdən',write:'Yeni mesaj',noPhone:'Müştərinin təsdiqlənmiş nömrəsi yoxdur.',noChannel:'Mesaj göndərmək üçün əlçatan şəxsi WhatsApp mənbəyi yoxdur.',noSource:'Mənbə hələ əlçatan deyil.'},
-    en:{sources:'Dialogues',original:'From the case',write:'New message',noPhone:'No verified customer phone number.',noChannel:'No personal WhatsApp source is available for sending.',noSource:'The source is not available yet.'}
+    ru:{sources:'Диалоги',original:'Из обращения',write:'Новое сообщение',caseRead:'Переписка по обращению · только просмотр',emptyCaseRead:'В обращении нет сохранённых сообщений.',earlier:'Более ранние сообщения',noPhone:'Нет подтверждённого номера клиента.',noChannel:'Нет доступного личного WhatsApp-источника для отправки.',noSource:'Источник пока недоступен.'},
+    az:{sources:'Dialoqlar',original:'Müraciətdən',write:'Yeni mesaj',caseRead:'Müraciət yazışması · yalnız baxış',emptyCaseRead:'Bu müraciətdə saxlanmış mesaj yoxdur.',earlier:'Əvvəlki mesajlar',noPhone:'Müştərinin təsdiqlənmiş nömrəsi yoxdur.',noChannel:'Mesaj göndərmək üçün əlçatan şəxsi WhatsApp mənbəyi yoxdur.',noSource:'Mənbə hələ əlçatan deyil.'},
+    en:{sources:'Dialogues',original:'From the case',write:'New message',caseRead:'Case conversation · read only',emptyCaseRead:'No messages were saved in this case.',earlier:'Earlier messages',noPhone:'No verified customer phone number.',noChannel:'No personal WhatsApp source is available for sending.',noSource:'The source is not available yet.'}
   }[i18n.language]||{})[key]||'';
   const linkedRouteKey=route=>JSON.stringify([route.provider,String(route.channel_id),String(route.lead_id),route.conversation_id]);
   function releaseCaseDialog(state=detailData){
     const visit=state?.dialogVisit;
     if(!visit)return;
     state.dialogVisit=null;
-    visit.abort.abort();visit.session?.release();
+    visit.abort.abort();visit.session?.release();visit.caseHistory?.remove();
     $('supportLinkedSources')?.replaceChildren();$('supportCaseNewMessage')?.remove();
   }
   async function showCaseDialog(state){
@@ -503,7 +507,7 @@
     async function choose(route){
       if(!current()||!operator)return;
       const seq=++visit.sequence;
-      visit.session?.release();visit.session=null;
+      visit.session?.release();visit.session=null;visit.caseHistory?.remove();visit.caseHistory=null;
       visit.selected=linkedRouteKey(route);
       for(const [key,row] of tabs)row.setAttribute('aria-pressed',String(key===visit.selected));
       const selected=()=>current()&&seq===visit.sequence;
@@ -513,6 +517,36 @@
         message.textContent=tabText('noDialog');
       };
       message.textContent=t('loading');
+      if(route.caseHistoryOnly){
+        const history=document.createElement('div');history.className='support-case-read-history';
+        history.setAttribute('aria-label',caseSourcesText('caseRead'));visit.caseHistory=history;host.append(history);
+        const earlier=document.createElement('button');earlier.type='button';earlier.className='outline';
+        earlier.textContent=caseSourcesText('earlier');earlier.hidden=true;history.append(earlier);
+        let before='';
+        async function readCaseHistory(){
+          const params=scopedParams();params.set('assignee_history','1');
+          if(before)params.set('before',before);
+          earlier.disabled=true;
+          try{
+            const page=await apiAt(endpoint,ticketPath(state.ticket)+'?'+params,'GET',undefined,visit.abort.signal);
+            if(!selected())return;
+            const messages=Array.isArray(page?.messages)?page.messages:[];
+            const fragment=document.createDocumentFragment();
+            for(const item of messages){
+              const article=document.createElement('article'),label=document.createElement('small'),body=document.createElement('p');
+              const date=item.happened_at||item.created_at;
+              label.textContent=[item.author_name,date?new Date(date).toLocaleString():null].filter(Boolean).join(' · ');
+              body.textContent=item.body||t(item.message_type)||'';
+              article.append(label,body);fragment.append(article);
+            }
+            earlier.after(fragment);before=page?.next_before||'';earlier.hidden=!before;
+            message.textContent=messages.length||history.querySelector('article')?caseSourcesText('caseRead'):caseSourcesText('emptyCaseRead');
+          }catch{if(selected()){history.replaceChildren();message.textContent=tabText('noDialog');}}
+          finally{if(selected())earlier.disabled=false;}
+        }
+        earlier.onclick=()=>void readCaseHistory();
+        await readCaseHistory();return;
+      }
       try{
         const session=operator.mountConversation?.(host,route,{supportCase:true,onAccessLost:unavailable});
         visit.session=session;
@@ -528,9 +562,11 @@
       operator=await ensureManualCaseUI();
       const linked=await pending;
       if(!current())return;
-      const rows=linked?.dialogs;visit.hasSourceList=Array.isArray(rows)&&rows.length>0;
+      const rows=linked?.dialogs;
       visit.rows=Array.isArray(rows)?rows.filter(row=>row?.provider==='connect'&&row.channel_id&&row.lead_id&&row.conversation_id):[];
-      if(!visit.rows.length)visit.rows=[{...original,original:true,channel_name:state.ticket.channel_name}];
+      visit.hasSourceList=linked?.case_history_only===true||visit.rows.length>0;
+      if(linked?.case_history_only===true||!visit.rows.length)visit.rows.unshift({...original,original:true,
+        caseHistoryOnly:linked?.case_history_only===true,channel_name:state.ticket.channel_name});
       visit.phone=/^\+[1-9]\d{5,14}$/.test(linked?.verified_phone||'')?linked.verified_phone:'';
       renderSources();
       if(visit.phone&&window.tenantDialogNewChat?.sourcesForCase){

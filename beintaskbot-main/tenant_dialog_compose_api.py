@@ -74,16 +74,20 @@ def _validate_payload(profile,payload):
     return {'channel_id':channel,'request_id':request_id,'phone':phone,'text':text.strip(),**({'case_ticket_id':case_ticket_id} if case_ticket_id else {})}
 
 
-def _validate_case_phone(cur,profile,ticket_id,phone):
-    from tenant_connect_direct_identity import direct_identity,verified_phone_jid
-    from tenant_connect_identity import conflicted
-    from tenant_support_reply import require_dialog_view,require_route
+def _validate_case_phone(cur,profile,ticket_id,phone,channel_id):
+    from tenant_support_reply import (assignee_case_phone,require_dialog_view,require_route,
+                                      verified_case_phone)
 
     route=require_route(cur,profile,ticket_id)
-    require_dialog_view(cur,profile,route)
-    conversation=str(route['conversation_id'])
-    if (not direct_identity(conversation) or conflicted(cur,profile['tenant_id'],route['channel_id'],conversation)
-            or verified_phone_jid(cur,profile['tenant_id'],route['channel_id'],conversation)!=phone+'@s.whatsapp.net'):
+    try:
+        tenant=require_dialog_view(cur,profile,route)
+    except TenantLinearError as error:
+        if error.status not in (403,404):
+            raise
+        verified=assignee_case_phone(cur,profile,ticket_id,route,sending_channel=channel_id)
+    else:
+        verified=verified_case_phone(cur,tenant,route)
+    if verified!='+'+phone:
         raise TenantLinearError('Номер клиента не подтверждён для этого обращения.',409)
 
 
@@ -138,7 +142,7 @@ def _prepare(profile,payload):
             tenant,actor,policy=access(cur,profile,'dialogs',action='update')
             require_source(cur,tenant,policy,'connect',payload['channel_id'],'update')
             if payload.get('case_ticket_id'):
-                _validate_case_phone(cur,profile,payload['case_ticket_id'],payload['phone'])
+                _validate_case_phone(cur,profile,payload['case_ticket_id'],payload['phone'],payload['channel_id'])
             cur.execute('''SELECT ch.name FROM saas_connect_channels ch JOIN saas_tenants t ON t.id=ch.tenant_id
               JOIN saas_tenant_integrations i ON i.tenant_id=t.id AND i.provider='connect' AND i.status='connected'
               WHERE ch.tenant_id=%s::uuid AND ch.connect_channel_id=%s::uuid AND ch.active
