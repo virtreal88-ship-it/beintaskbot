@@ -316,8 +316,9 @@ class RailwayBrowser:
                         continue
                     raise
                 if who:
-                    async with asyncio.timeout(3):
-                        await asyncio.gather(*tuple(observation.tasks))
+                    # A navigation can dispose an old QR response without finishing its body.
+                    # Process callbacks already queued, then verify the account again in the inbox.
+                    await asyncio.sleep(0)
                     check_qr_result(observation)
                     if who != self.owner:
                         raise Conflict("Wrong account")
