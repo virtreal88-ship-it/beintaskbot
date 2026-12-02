@@ -26,7 +26,7 @@ from browser_slot import open_browser
 from journal import Journal
 from profiles import ProfileVault
 from private_api import application
-from railway_runtime import PairingPostponed, RailwayBrowser, configured_application
+from railway_runtime import INBOX, PairingPostponed, RailwayBrowser, configured_application, inbox_identity
 
 INBOX_HTML = """<a data-e2e="nav-profile" href="/@owner">Owner</a>
 <button data-e2e="dm-new-conversation-item" aria-selected="true" data-conv-id="peer-id"><i data-e2e="dm-new-conversation-nickname">Pilot Peer</i></button>
@@ -48,6 +48,14 @@ async function submitMessage(){
   append((await result.json()).id,'owner',body);
 }
 </script>"""
+
+SUITE_MENU = """<div class="tiktok-sdk-menu-wrapper"><div class="tiktok-sdk-icon-wrap avatar">
+<div class="tiktok-sdk-tiktok-header-avatar" style="width:40px;height:40px">Avatar</div>
+<div class="header-setting-wrap" hidden><a class="option profile" href="https://www.tiktok.com/@owner">Смотреть профиль</a></div>
+</div></div><a id="web_message_tab" class="active">Messages</a><a id="web_comment_tab">Comments</a>
+<script>document.querySelector('.tiktok-sdk-tiktok-header-avatar').addEventListener('click',()=>{
+  document.querySelector('.header-setting-wrap').hidden=false;
+});</script>"""
 
 
 async def open_tiktok_card(page, origin):
@@ -449,6 +457,31 @@ class TransportTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(len(checks),2)
             self.assertFalse(vault.exists(*scope))
 
+    async def test_native_business_menu_is_the_only_account_link_used(self):
+        async with async_playwright() as playwright:
+            browser = await playwright.chromium.launch(channel="chrome")
+            try:
+                page = await browser.new_page()
+                for links, expected in (
+                    ('<a class="option profile" href="/@foreign">Profile</a>', "foreign"),
+                    ('<a class="option profile" href="https://example.invalid/@owner">Profile</a>', None),
+                    ('<a class="option profile" href="/@owner">A</a><a class="option profile" href="/@other">B</a>', None),
+                ):
+                    with self.subTest(links=links):
+                        html = re.sub(r'<a class="option profile".*?</a>', links, SUITE_MENU)
+                        html += '<a class="option profile" href="/@owner">Outside the account menu</a>'
+                        async def site(route):
+                            if route.request.url == INBOX:
+                                return await route.fulfill(content_type="text/html", body=html)
+                            return await route.abort()
+                        await page.route("**/*", site)
+                        await page.goto(INBOX)
+                        self.assertEqual(await inbox_identity(page,"owner"),expected)
+                        self.assertEqual(page.url,INBOX)
+                        await page.unroute("**/*", site)
+            finally:
+                await browser.close()
+
     @patch("qr_login.DEFAULT_QR_PAUSE_SECONDS", 7)
     async def test_shipped_dialogs_to_browser_and_recipient(self):
         tenant, account = str(uuid4()), str(uuid4())
@@ -470,7 +503,7 @@ class TransportTests(unittest.IsolatedAsyncioTestCase):
                     async def intercept(route):
                         path=route.request.url
                         if path=="https://www.tiktok.com/business-suite/messages":
-                            html=INBOX_HTML
+                            html=SUITE_MENU+INBOX_HTML[INBOX_HTML.index("<button"):]
                             for number,body in enumerate(received,53):
                                 html += '<script>append('+str(number)+',"owner",'+json.dumps(body)+')</script>'
                             html += "<script>if(!localStorage.ok)location.replace('/login/qrcode')</script>"
