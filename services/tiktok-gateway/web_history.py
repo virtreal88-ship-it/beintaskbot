@@ -160,7 +160,8 @@ async def sync_thread_list(frame, journal, tenant, account, *, max_windows=80, e
     unchanged = 0
     head_keys = None
     async with asyncio.timeout(45):
-        for _ in range(max_windows):
+        windows = min(max_windows, 6) if recent_only else max_windows
+        for index in range(windows):
             raw = await conversation_window(nodes)
             keys = {entry[0] for entry in raw}
             if not keys or previous and not keys.intersection(previous):
@@ -169,6 +170,10 @@ async def sync_thread_list(frame, journal, tenant, account, *, max_windows=80, e
             seen.update(keys)
             if head_keys is None:
                 head_keys=keys
+            if recent_only and index + 1 == windows:
+                # A scheduled recent pass is complete at its chosen boundary.
+                # The periodic directory scan continues to require the actual end.
+                return len(seen)
             if recent_only and not keys.intersection(head_keys):
                 unchanged=0 if changed else unchanged+1
                 if unchanged>=2:
