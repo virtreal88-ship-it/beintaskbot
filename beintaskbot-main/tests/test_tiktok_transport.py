@@ -584,6 +584,21 @@ class TransportTests(unittest.IsolatedAsyncioTestCase):
                                 menu.hidden=true;e.preventDefault();e.stopImmediatePropagation();
                               }
                             },true)</script>"""
+                            # Mirror the focused Draft.js editor and validate that a submission
+                            # stays in that editor. The legacy native button fixture is also used
+                            # by the other layouts.
+                            html += """<script>
+                              const rich=document.querySelector('[contenteditable]');
+                              rich.classList.add('public-DraftEditor-content');
+                              rich.addEventListener('keydown',event=>{
+                                if(event.key==='Enter' && !event.shiftKey){
+                                  event.preventDefault();submitMessage();
+                                }
+                              });
+                              document.querySelector('button[aria-label="Send"]').onclick=()=>{
+                                throw new Error('Focused rich editor lost its submission');
+                              };
+                            </script>"""
                             for number,body in enumerate(received,53):
                                 html += '<script>append('+str(number)+',"owner",'+json.dumps(body)+')</script>'
                             html += "<script>if(!localStorage.ok)location.replace('/login/qrcode')</script>"

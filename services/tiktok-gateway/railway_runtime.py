@@ -661,25 +661,29 @@ class RailwayBrowser:
         # After the sole click Chromium can render the draft as a provisional bubble.
         # Retry only observation. A different route, unexpected markup or an expired
         # observation window leaves the original command submitted without a receipt.
-        async with asyncio.timeout(15):
-            for attempt in range(9):
-                try:
-                    await sync_open_thread(frame,self.journal,*self.scope,self.owner,
-                                           job['thread'],peer,latest_first=True)
-                except PendingMessageIdentity:
-                    pass
-                else:
-                    draft=await editor.evaluate("""el=>{
+        # Keep the sending tab alive while the ordinary web editor commits its draft.
+        # A virtualized log can briefly be empty or lose its last row during commit.
+        try:
+            async with asyncio.timeout(40):
+                while True:
+                    draft = await editor.evaluate("""el=>{
                       const copy=el.cloneNode(true);
                       copy.querySelectorAll('[contenteditable=false],[data-placeholder]:not([contenteditable]),[aria-hidden=true]').forEach(n=>n.remove());
                       return copy.textContent.trim();
                     }""")
                     if not draft:
-                        receipt=self.journal.rendered_send_echo(job,previous)
-                        if receipt:
-                            return receipt
-                if attempt<8:
-                    await asyncio.sleep(0.6+attempt*0.15)
+                        try:
+                            await sync_open_thread(frame, self.journal, *self.scope, self.owner,
+                                                   job["thread"], peer, latest_first=True)
+                        except (PendingMessageIdentity, LookupError, BrowserTimeout):
+                            pass
+                        else:
+                            receipt = self.journal.rendered_send_echo(job, previous)
+                            if receipt:
+                                return receipt
+                    await asyncio.sleep(0.75)
+        except TimeoutError:
+            return None
 
     async def _run(self, job):
         if (job["kind"]=="sync" and self.state=="browser_unavailable" and self.vault.exists(*self.scope)
@@ -759,10 +763,26 @@ class RailwayBrowser:
                     if (await send.count()!=1 or not await send.is_enabled()
                             or (await editor.inner_text()).strip()!=job["body"].strip()):
                         raise Conflict("Unrecognised composer or changed draft")
+                    # Business Suite renders a Draft.js textbox next to an SVG send icon.
+                    # Use the editor's submit gesture for that layout, without moving focus.
+                    rich, focused = await editor.evaluate("""el => [
+                        el.matches('.public-DraftEditor-content'), el === el.ownerDocument.activeElement]""")
+                    if rich and not focused:
+                        raise Conflict("Composer lost focus")
                     job["_click_attempted"] = True
-                    await send.click(timeout=5000)
+                    if rich:
+                        await editor.press("Enter", timeout=5000)
+                    else:
+                        await send.click(timeout=5000)
                     self.journal.submitted(job)
-                    return await self.wait_for_send_echo(frame,editor,job,previous,verified)
+                    receipt = None
+                    try:
+                        receipt = await self.wait_for_send_echo(frame, editor, job, previous, verified)
+                        return receipt
+                    finally:
+                        if receipt is None:
+                            observation = await submission_observation(editor, job)
+                            self.journal.note_submission(job, observation)
                 else:
                     self.last_history_batch = None
                     if await frame.locator(EMPTY).first.is_visible() and not await frame.locator(THREAD).first.is_visible():
@@ -777,6 +797,29 @@ class RailwayBrowser:
                 if job["kind"] != "send":
                     self.state = "sync_error"
                 raise
+
+
+async def submission_observation(editor, job):
+    # Keep only categorical evidence. The page may display private messages and numbers.
+    try:
+        return await editor.evaluate("""(el, body) => {
+            const doc = el.ownerDocument;
+            const rows = [...doc.querySelectorAll('[data-e2e="dm-new-chat-item"]')];
+            const matching = rows.filter(row =>
+                row.querySelector('[data-e2e="dm-new-message-text"]')?.innerText?.trim() === body.trim());
+            const alerts = [...doc.querySelectorAll('[role="alert"],[role="dialog"],[data-e2e*="toast"]')]
+                .filter(n => n.getClientRects().length).map(n => n.innerText || '').join(' ');
+            const reason = /privacy|конфиденц/i.test(alerts) ? 'privacy'
+                : /verification|captcha|проверку/i.test(alerts) ? 'verification'
+                : /network|сеть|соединен/i.test(alerts) ? 'network'
+                : /failed|couldn.t send|не удалось/i.test(alerts) ? 'send_failed'
+                : alerts ? 'notice' : 'none';
+            if (reason !== 'none') return reason;
+            if (el.innerText.trim() === body.trim()) return 'draft_retained';
+            return matching.length ? 'bubble_without_receipt' : 'no_echo';
+        }""", job["body"], timeout=2000)
+    except BrowserError:
+        return "page_unavailable"
 
 
 async def health(request):

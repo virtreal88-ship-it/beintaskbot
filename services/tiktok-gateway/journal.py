@@ -190,6 +190,8 @@ class Journal:
             if "operator" not in {r["name"] for r in db.execute("PRAGMA table_info(outbox)")}:
                 db.execute("ALTER TABLE outbox ADD COLUMN operator TEXT")
             db.execute("CREATE INDEX IF NOT EXISTS outbox_confirmed_receipt ON outbox(tenant,account,thread,receipt) WHERE status='accepted'")
+            if "submission_observation" not in {r["name"] for r in db.execute("PRAGMA table_info(outbox)")}:
+                db.execute("ALTER TABLE outbox ADD COLUMN submission_observation TEXT")
             if "failure_stage" not in {r["name"] for r in db.execute("PRAGMA table_info(outbox)")}:
                 db.execute("ALTER TABLE outbox ADD COLUMN failure_stage TEXT")
             if "submitted_at" not in {r["name"] for r in db.execute("PRAGMA table_info(outbox)")}:
@@ -784,6 +786,16 @@ class Journal:
             db.execute("""UPDATE outbox SET status='submitted',submitted_at=? WHERE tenant=? AND account=? AND request=?
                           AND thread=? AND status='sending'""",
                        (time.time(),job["tenant"],job["account"],job["request"],job["thread"]))
+
+    def note_submission(self, job, observation):
+        # Diagnostic only. Never change the outcome or make a submission retryable.
+        if observation not in {"draft_retained", "bubble_without_receipt", "no_echo", "notice",
+                               "privacy", "verification", "network", "send_failed", "page_unavailable"}:
+            return
+        with self.transaction() as db:
+            db.execute("""UPDATE outbox SET submission_observation=? WHERE tenant=? AND account=?
+                          AND request=? AND thread=? AND status='submitted'""",
+                       (observation, job["tenant"], job["account"], job["request"], job["thread"]))
 
     def complete_send(self, job, receipt=None):
         with self.transaction() as db:
