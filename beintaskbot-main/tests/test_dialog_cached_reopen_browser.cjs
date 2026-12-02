@@ -179,11 +179,31 @@ function percentile(values,p){const sorted=[...values].sort((a,b)=>a-b);return s
       console.log(JSON.stringify({fixture:'synthetic commit to history and list',cpu:'6x',samples:20,p50_ms:percentile(samples,.5),p90_ms:percentile(samples,.9),reconnected_batches:[19,111]}));return;
     }
     if(process.env.DIALOG_DISK_TEST==='1'){
-      await openAndWait(dialogs[0]);
+      await clickRow(dialogs[0]);
+      await waitForFull(dialogs[0]);
       const preview=page.locator('#chatRows [data-chat-attachment] [data-media-preview]');
       await preview.waitFor();assert.equal(mediaDownloads,1);
+      const reauthorize=gate();
+      historyGate={channel_id:dialogs[0].channel_id,gate:reauthorize};
+      await page.addInitScript(name=>{
+        function frame(){
+          const rows=document.querySelectorAll('#chatRows article.operator-message');
+          if(rows.length===10){
+            window.__firstRestoredFrame={
+              named:document.querySelector('#operatorConversationHeader').textContent.includes(name),
+              preview:!!rows[0].closest('[data-cache-provisional="true"]'),
+            };
+          }else requestAnimationFrame(frame);
+        }
+        requestAnimationFrame(frame);
+      },dialogs[0].customer_name);
       await page.reload();
-      await openAndWait(dialogs[0]);await preview.waitFor();
+      await reauthorize.waiting;
+      assert.equal(await page.locator('#chatRows .operator-message').count(),0,'F5 waits for fresh route authorization');
+      reauthorize.release();
+      await waitForFull(dialogs[0]);await preview.waitFor();
+      assert.deepEqual(await page.evaluate(()=>window.__firstRestoredFrame),{named:true,preview:true},
+        'F5 paints the verified title and ten saved rows together before building controls');
       assert.equal(mediaDownloads,1,'reload transferred no media bytes');
       assert.ok(mediaValidations>0,'server verified current file access after reload');
       assert.ok(referencedRows>=10,'disk history survived reload');
