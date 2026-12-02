@@ -210,10 +210,10 @@ def visible_context(cur, profile, task):
     if bound:
         task['operator_company_name']=bound['account']
     task['can_create_deal'] = (not task.get('deal_id')
-        and (not task.get('company_id') or bool((task.get('related_company') or {}).get('ordinary_read')))
+        and (not task.get('company_id') or bool(task.get('related_company')))
         and (not task.get('operator_company_ref') or bool(bound))
-        and (not task.get('contact_id') or bool((task.get('related_contact') or {}).get('ordinary_read')))
-        and (not task.get('channel_id') or bool(task.get('ordinary_dialog_read'))) and task.get('capabilities',{}).get('update') is True
+        and (not task.get('contact_id') or bool(task.get('related_contact')))
+        and (not task.get('channel_id') or bool(task.get('related_dialog'))) and task.get('capabilities',{}).get('update') is True
         and TenantPolicy(profile).allows_action('deals','create'))
 
 

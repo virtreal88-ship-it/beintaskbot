@@ -528,3 +528,50 @@ def test_native_tasks_inherit_exact_case_and_create_linked_deal(crm_db,monkeypat
     assert [entry['action'] for entry in db.execute("""SELECT action FROM saas_tenant_audit_events
       WHERE tenant_id=%s AND entity_type='native_task' AND entity_id=%s AND payload->>'case_id'=%s
       ORDER BY created_at,id""",(tenant,str(linked['id']),case_a))]==['task_created','task_deal_created','task_completed']
+
+
+def test_linked_attachment_and_manager_deal_without_dialog_permission(crm_db,monkeypatch):
+    import tenant_crm_native_tasks as tasks
+    import tenant_crm_native_deals as deals
+    import tenant_native_task_links as links
+    import tenant_chat_attachment_store as attachments
+    import tenant_connect_transport
+    f=crm_db
+    db,tenant,owner=f['db'],f['tenant'],f['actor']
+    for module in (tasks,links,attachments):
+        monkeypatch.setattr(module,'_connect',lambda:db)
+    monkeypatch.setenv('TENANT_SCOPED_ACCESS_ENABLED','true')
+    manager=owner+5
+    db.execute("""INSERT INTO saas_tenant_members
+      (tenant_id,telegram_id,display_name,role,permissions)
+      VALUES(%s,%s,'Task manager','manager','["tasks:view","tasks:update","deals:create"]'::jsonb)""",(tenant,manager))
+    db.commit()
+    route=_dialog(f,'12025550923@s.whatsapp.net',8025)
+    source={'kind':'dialog',**route}
+    task=tasks.create_task(tenant,None,'Manager follow-up',owner,created_by=owner,
+        idempotency_key=_id(),origin=source)
+    db.execute("UPDATE saas_crm_native_tasks SET responsible_id=%s,access_responsible_id=%s WHERE tenant_id=%s AND id=%s",
+               (manager,manager,tenant,task['id']))
+    media='connect:'+_id()
+    db.execute("""INSERT INTO saas_crm_messages(id,tenant_id,kommo_lead_id,external_id,direction,channel,body,message_type)
+      VALUES(%s,%s,%s,%s,'incoming',%s,'','document')""",
+      (_id(),tenant,route['lead_id'],media,'connect:'+f['channel']))
+    db.commit()
+    profile={'tenant_id':tenant,'telegram_id':manager}
+    monkeypatch.setattr(tenant_connect_transport,'connect_route',lambda *_a,**_k:
+        {'channel_id':f['channel'],'conversation_id':route['conversation_id'],'api_key':'synthetic'})
+    params={'channel_id':f['channel'],'conversation_id':route['conversation_id']}
+    with pytest.raises(TenantLinearError):
+        attachments.load(profile,route['lead_id'],media,**params)
+    result=links.read_target(profile,task['id'],'dialog')
+    assert 'linked_task_id=' in result['messages'][0]['attachment_url']
+    assert attachments.load(profile,route['lead_id'],media,linked_task_id=str(task['id']),**params)['row']['external_id']==media
+    with pytest.raises(TenantLinearError):
+        attachments.load(profile,route['lead_id'],media,linked_task_id=str(task['id']),
+                         **{**params,'conversation_id':'different'})
+    task_info=tasks.get_task(tenant,task['id'],actor_id=manager)
+    assert task_info['can_create_deal'] and not task_info['ordinary_dialog_read']
+    ident=_id()
+    saved=deals.create_deal(tenant,'Manager deal',_pipeline(f),'new',deal_id=ident,
+                           source_task_id=str(task['id']),actor_id=manager)
+    assert str(saved['id'])==ident and str(saved['channel_id'])==f['channel']

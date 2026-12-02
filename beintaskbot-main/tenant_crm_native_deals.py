@@ -46,7 +46,7 @@ def _related(cur, tenant_id, values, *, profile=None, previous=None, from_dialog
         require_local_relation(cur, tenant_id, 'deal')
     scoped_initial_contact = (not editing_existing and contact and profile is not None
         and any(TenantPolicy(profile).has_scoped_access(module) for module in ('deals', 'customers')))
-    if scoped_initial_contact or (from_dialog and contact and profile is not None):
+    if not authorized_task_route and (scoped_initial_contact or (from_dialog and contact and profile is not None)):
         # Initial selection is authorized by deal C plus current contact R,
         # never contact U. Keep the target/department grant locked through insert.
         if not locked_resource(cur, profile, 'customers', 'view',
@@ -122,11 +122,11 @@ def create_deal(tenant_id, title, pipeline_id, stage_id, *, contact_id=None, res
                     raise CRMAccessError('task_already_linked',409)
                 require_local_relation(cur,tenant_id,'deal')
                 visible_context(cur,profile,task)
-                if task.get('channel_id') and not task.get('ordinary_dialog_read'):
+                if task.get('channel_id') and not task.get('related_dialog'):
                     raise CRMAccessError('task_origin_unavailable',404)
                 if task.get('company_id'):
                     task_company = task['company_id']
-                    if not locked_resource(cur,profile,'companies','view','saas_crm_native_companies',tenant_id,task_company):
+                    if not task.get('related_company'):
                         raise CRMAccessError('company_unavailable',404)
                 if task.get('operator_company_ref'):
                     from tenant_deal_operator_company import feature_for

@@ -414,7 +414,13 @@
             const message=document.createElement('article');message.className='operator-message';
             const header=document.createElement('small');header.textContent=[item.author_name,date(item.at)].filter(Boolean).join(' · ');
             const content=document.createElement('div');content.textContent=item.body||item.message_type||'';
-            message.append(header,content);section.append(message);
+            message.append(header,content);
+            if(typeof item.attachment_url==='string'&&item.attachment_url.startsWith('/api/platform/crm/chat/attachment?')){
+              const link=document.createElement('a');link.href=item.attachment_url;link.target='_blank';link.rel='noopener';
+              link.textContent=({ru:'Открыть вложение',az:'Qoşmanı aç',en:'Open attachment'})[window.tenantI18n?.language]||'Qoşmanı aç';
+              message.append(link);
+            }
+            section.append(message);
           }
         }else{
           for(const key of ['status','priority','responsible_name','created_at','description','employee_request','phone','email']){

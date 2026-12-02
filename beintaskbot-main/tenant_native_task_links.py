@@ -1,4 +1,5 @@
 """Read-only, one-hop document links. Every request proves its own origin."""
+from urllib.parse import urlencode
 from tenant_linear_policy import TenantLinearError, identifier
 from tenant_platform_core import _connect
 from tenant_scoped_access_store import read_access_profile
@@ -175,7 +176,7 @@ def read_target(profile,task_id,kind,before=None):
             channel='connect:'+source['channel_id'] if source['provider']=='connect' else source['channel_id']
             if not channel:
                 raise unavailable()
-            cur.execute("""SELECT id::text, direction,author_name,body,message_type,
+            cur.execute("""SELECT id::text,external_id,direction,author_name,body,message_type,
                 COALESCE(happened_at,created_at) AS at
               FROM saas_crm_messages WHERE tenant_id=%s::uuid AND channel=%s AND kommo_lead_id=%s
               AND direction IN ('incoming','outgoing')
@@ -185,7 +186,18 @@ def read_target(profile,task_id,kind,before=None):
               ORDER BY COALESCE(happened_at,created_at) DESC,id DESC LIMIT 51""",
               (tenant,channel,source['lead_id'],before,tenant,channel,source['lead_id'],before))
             rows=cur.fetchall()
-            return public({'kind':kind,'messages':list(reversed(rows[:50])),
+            messages=[]
+            kinds={'image','photo','audio','ptt','voice','voice_message','video','document','file'}
+            for value in reversed(rows[:50]):
+                row=dict(value)
+                external_id=row.pop('external_id')
+                if external_id and row['message_type'] in kinds:
+                    row['attachment_url']='/api/platform/crm/chat/attachment?'+urlencode({
+                        'linked_task_id':task_id,'lead_id':source['lead_id'],'message_id':external_id,
+                        'channel_id':source['channel_id'],'conversation_id':source['conversation_id'],
+                        'expected_tenant_id':tenant,'expected_user_id':profile['telegram_id']})
+                messages.append(row)
+            return public({'kind':kind,'messages':messages,
                            'next_before':rows[49]['id'] if len(rows)>50 else None})
         origin=task.get('origin') or {}
         if kind=='case' and origin.get('kind')=='case':
