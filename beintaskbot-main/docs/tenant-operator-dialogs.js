@@ -1379,9 +1379,12 @@
     const ownCheck=cache.startCheck(),check={...ownCheck};
     // Read a small disk baseline concurrently. Only the authorized server
     // manifest below determines which bytes, if any, may enter the view.
-    const eagerReadLimit=resource==='dialogs/history'?1024*1024:65536;
+    const firstHistoryPage=resource==='dialogs/history'&&params.get('compact_history')==='1'&&
+      !params.has('before')&&!params.has('anchor');
+    const eagerReadLimit=firstHistoryPage?1024*1024:65536;
     const diskBaseline=proof&&!hit.rows&&hit.meta.bytes<=eagerReadLimit?cache.read(hit):null;
-    const payload=await rawApi(endpoint+path,{headers:{'X-Dialog-Cache':'1','X-Dialog-Rows':hashes.join(','),'X-Dialog-Context':proof?.context||''}});
+    const payload=await rawApi(endpoint+path,{headers:{'X-Dialog-Cache':'1','X-Dialog-Rows':hashes.join(','),'X-Dialog-Context':proof?.context||''},
+      ...(firstHistoryPage&&sameDialog(currentDialog,Object.fromEntries(params))?{priority:'high'}:{})});
     const issued=historyResponseStarts.get(payload);
     if(issued){check.start=Math.min(check.start,issued.start);check.wall=Math.min(check.wall,issued.wall);}
     const result=payload.result, manifest=payload.cache_page;
