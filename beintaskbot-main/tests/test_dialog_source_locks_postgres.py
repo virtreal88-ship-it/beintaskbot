@@ -11,7 +11,7 @@ from psycopg.rows import dict_row
 from test_connect_channel_multiprocess import database
 from test_tenant_support_inbox import db,A,CA
 from test_tenant_operator_workspace import operator_db
-from test_dialog_source_scopes import scoped,grants,D1,D2
+from test_dialog_source_scopes import scoped,grants,D1,D2,test_native_tiktok_source_is_independent_and_revisioned
 from tenant_linear_policy import TenantLinearError
 import tenant_chat_send_store as sender
 

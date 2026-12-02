@@ -60,8 +60,7 @@ class OwnerPilotTests(unittest.IsolatedAsyncioTestCase):
         self.enterContext(patch.dict(os.environ, self.settings))
 
         def member(request, *, owner_only):
-            self.assertTrue(owner_only)
-            return self.profile if self.profile["role"] == "owner" else None
+            return self.profile if not owner_only or self.profile['role']=='owner' else None
 
         self.origin = "https://crm.example"
         app = web.Application()
@@ -90,6 +89,43 @@ class OwnerPilotTests(unittest.IsolatedAsyncioTestCase):
         res = await self.crm.get(self.path, params={**self.query, "thread":"peer"})
         self.assertEqual([r["body"] for r in (await res.json())["messages"]], ["hello","test outbound"])
         self.assertEqual(self.dispatches, [command["request"]])
+
+    async def test_assigned_staff_cannot_manage_login_or_act_as_another_operator(self):
+        from tenant_tiktok_source import policy_key
+        key=policy_key(self.scope[1])
+        self.profile.update(role="operator",active=True,permissions=["dialogs"],workflow={"policies":{key:{"employee_ids":[]}}})
+        inbox={**self.query,"inbox":"1"}
+        self.assertEqual((await self.crm.get(self.path,params=inbox)).status,404)
+        self.profile["workflow"]["policies"][key]["employee_ids"]=[100]
+        listed=await self.crm.get(self.path,params=inbox)
+        self.assertEqual(listed.status,200)
+        self.assertEqual(len((await listed.json())["dialogs"]),2)
+        self.assertEqual((await self.crm.get(self.path,params={**inbox,"account":"1"})).status,400)
+        res=await self.crm.post(self.path,params={**inbox,"work":"1"},headers={"Origin":self.origin,"X-TikTok-Operator":"77"},
+                   json={"action":"accept","thread":"peer","revision":0})
+        self.assertEqual(await res.json(),{"state":"accepted","operator":"100","revision":1})
+        self.profile["workflow"]["policies"][key]["employee_ids"]=[]
+        self.assertEqual((await self.crm.get(self.path,params={**inbox,"thread":"peer"})).status,404)
+
+    async def test_gateway_rechecks_employee_rights_at_dispatch(self):
+        import hmac
+        import json
+        import time
+        from tenant_tiktok_source import policy_key
+        key=policy_key(self.scope[1])
+        profile={**self.profile,"role":"operator","permissions":["dialogs"],"active":True,
+                 "workflow":{"policies":{key:{"employee_ids":[100]}}}}
+        data=json.dumps({"tenant":self.scope[0],"account":self.scope[1],"actor":"100",
+                         "request":str(uuid4()),"time":int(time.time())}).encode()
+        headers={"Content-Type":"application/json",
+                 "X-TikTok-Proof":hmac.digest(self.token.encode(),b"tiktok-dispatch-v1:"+data,"sha256").hex()}
+        path=self.path+"?dispatch_access=1"
+        with patch("tenant_member_store.member",return_value=profile) as read:
+            self.assertEqual((await self.crm.post(path,data=data,headers={**headers,"X-TikTok-Proof":"bad"})).status,403)
+            read.assert_not_called()
+            self.assertEqual((await self.crm.post(path,data=data,headers=headers)).status,204)
+            profile["workflow"]["policies"][key]["employee_ids"]=[]
+            self.assertEqual((await self.crm.post(path,data=data,headers=headers)).status,403)
 
     async def test_ambiguous_result_and_retry(self):
         self.with_receipt = False

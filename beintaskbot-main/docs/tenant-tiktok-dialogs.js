@@ -22,6 +22,41 @@
   document.head.append(style);
   const statuses = {queued:'В очереди', sending:'Отправляется', submitted:'Передано в веб-клиент TikTok',
     accepted:'Исходящее подтверждено TikTok', unknown:'Результат неизвестен. Автоповтор выключен.', cancelled:'Отменено'};
+  const workCopy = {
+    ru:{waiting:'Ожидает',accepted:'В работе',closed:'Завершён',dismissed:'Не требует ответа',accept:'Принять',close:'Завершить',dismiss:'Не требует ответа',changed:'Состояние диалога изменилось. Обновите историю.'},
+    az:{waiting:'Gözləyir',accepted:'İşdədir',closed:'Tamamlanıb',dismissed:'Cavab tələb etmir',accept:'Qəbul et',close:'Tamamla',dismiss:'Cavab tələb etmir',changed:'Dialoqun vəziyyəti dəyişdi. Tarixçəni yeniləyin.'},
+    en:{waiting:'Waiting',accepted:'In progress',closed:'Completed',dismissed:'No reply needed',accept:'Accept',close:'Complete',dismiss:'No reply needed',changed:'Conversation changed. Refresh its history.'}
+  };
+  const words=()=>workCopy[window.tenantI18n?.language]||workCopy.ru;
+  const chatApi=(ctx,params,data,signal)=>api(ctx.member,ctx.source?{...params,inbox:'1'}:params,data,signal);
+  function visibleRow(row) {
+    if(!(row.title+' '+row.thread).toLowerCase().includes(context.search))return false;
+    if(!context.source)return true;
+    const completed=['closed','dismissed'].includes(row.state);
+    return (!context.own || row.operator===String(context.member.telegram_id)) &&
+      (context.queue==='completed'?completed:context.queue==='active'?!completed:true);
+  }
+  function workControls(view,row,readOnly) {
+    if(!context?.source)return;
+    view.work.replaceChildren(node('small',words()[row.state]||''));
+    const actions=readOnly?[]:row.state==='accepted'?
+      (row.operator===String(context.member.telegram_id)?['close']:[]):row.state==='waiting'?['accept','dismiss']:['accept'];
+    for(const action of actions) {
+      const button=node('button',words()[action],'outline'); button.type='button';
+      button.dataset.tiktokWork=action;
+      button.disabled=!!view.transitioning;
+      button.onclick=async()=>{
+        if(view.transitioning||chat!==view)return;
+        view.transitioning=true;for(const b of view.work.querySelectorAll('button'))b.disabled=true;
+        try {
+          const value=await chatApi(context,{work:'1'},{thread:view.id,action,revision:row.revision},view.abort.signal);
+          if(chat===view){Object.assign(row,value);workControls(view,row,readOnly);}
+        }catch(e){if(chat===view)view.error.textContent=e.status===409?words().changed:e.message;}
+        finally{view.transitioning=false;if(chat===view)void poll();}
+      };
+      view.work.append(button);
+    }
+  }
   function close() {
     if (chat) chat.abort.abort();
     chat = null;
@@ -36,13 +71,14 @@
   function draw() {
     host.replaceChildren();
     if (!context) return;
-    for (const row of context.rows.filter(r=>(r.title+' '+r.thread).toLowerCase().includes(context.search))) {
+    for (const row of context.rows.filter(visibleRow)) {
       const button=node('button','','operator-row');
       button.type='button'; button.setAttribute('role','option');
       button.setAttribute('aria-selected',String(chat?.id===row.thread));
       button.append(node('span','TT','operator-row-avatar'));
       const body=node('span','','operator-row-body');
       body.append(node('b',row.title||row.thread,'operator-row-title'),node('small',row.preview?'TikTok · '+row.preview:'TikTok','operator-row-sub'));
+      if(context.source&&row.state)body.append(node('small',words()[row.state],'operator-row-status'));
       button.append(body); button.onclick=()=>open(row); host.append(button);
     }
     if (context.error) host.append(node('small',context.error));
@@ -54,8 +90,9 @@
       const params={thread:view.id,limit:'50'};
       if (older) params.before=view.messages[0].sequence;
       else if (view.messages.length) params.after=view.messages.at(-1).sequence;
-      const result=await api(context.member,params,null,view.abort.signal);
+      const result=await chatApi(context,params,null,view.abort.signal);
       if (view!==chat) return;
+      if(result.work)workControls(view,result.work,result.read_only);
       const latest=result.messages;
       if (older || !view.messages.length) view.earlier.hidden=latest.length<50;
       const seen=new Set(view.messages.map(row=>row.message));
@@ -81,7 +118,7 @@
     const command=view.pending;
     if (!command || view.posting) return;
     try {
-      const result=await api(context.member,{request:command.id},null,view.abort.signal);
+      const result=await chatApi(context,{request:command.id},null,view.abort.signal);
       if(chat!==view || command!==view.pending)return;
       view.status.textContent=statuses[result.status]||result.status;
       if (['accepted','submitted','cancelled','unknown'].includes(result.status)) {
@@ -102,7 +139,7 @@
     try {
       view.pending ||= {id:crypto.randomUUID(),text:view.input.value};
       sessionStorage.setItem(pendingKey(view),JSON.stringify(view.pending));
-      const result=await api(context.member,{}, {thread:view.id,request:view.pending.id,text:view.pending.text},view.abort.signal);
+      const result=await chatApi(context,{}, {thread:view.id,request:view.pending.id,text:view.pending.text},view.abort.signal);
       if(chat===view)view.status.textContent=statuses[result.status]||result.status;
     } catch(e) {
       if(chat===view) {
@@ -136,7 +173,24 @@
     if(view.pending){view.input.value=view.pending.text;view.input.disabled=true;view.send.disabled=true;}
     form.onsubmit=event=>{event.preventDefault();void send(view);};form.append(view.input,view.send);
     if (!view.allowed) {view.input.disabled=true;view.status.textContent='Отправка доступна только тестовому собеседнику.';}
-    body.append(view.earlier,view.log,view.error,view.status,form);shell.append(body);
+    if(context.source){
+      const labels=({ru:['Показать телефон','Телефон не указан','Телефон пока недоступен. Повторите позже.'],az:['Telefonu göstər','Telefon göstərilməyib','Telefon hazırda əlçatan deyil. Yenidən cəhd edin.'],en:['Show phone','No phone provided','Phone unavailable. Try again later.']})[window.tenantI18n?.language]||['Показать телефон','Телефон не указан','Телефон пока недоступен. Повторите позже.'];
+      const show=node('button',labels[0],'outline');show.type='button';
+      const phone=node('span');phone.setAttribute('role','status');
+      show.onclick=async()=>{
+        show.disabled=true;
+        try{
+          const result=await chatApi(context,{phone:'1'},{thread:view.id},view.abort.signal);
+          if(chat===view)phone.textContent=result.available?result.phone:labels[1];
+        }catch{if(chat===view)phone.textContent=labels[2];}
+        finally{if(chat===view)show.disabled=false;}
+      };
+      header.append(show,phone);
+    }
+    view.work=node('div','','operator-actions');
+    workControls(view,row,context.readOnly);
+    if(context.source&&!view.allowed)view.status.textContent='';
+    body.append(view.work,view.earlier,view.log,view.error,view.status,form);shell.append(body);
     byId('operatorConversationContent').replaceChildren(shell);draw();void refreshHistory(view);void receipt(view);
   }
   async function poll() {
@@ -145,13 +199,13 @@
     if (!document.hidden && byId('view-dialogs')?.classList.contains('active')) {
       loading=true;
       try {
-        const state=await api(ctx.member,{account:'1'},null,ctx.abort.signal);
+        const state=await chatApi(ctx,ctx.source?{workspace:'1'}:{account:'1'},null,ctx.abort.signal);
         const rows=[];
         if(['connected','sync_error','resuming'].includes(state.state)){
           let page;
           do {
-            page=await api(ctx.member,{limit:'100',...(rows.length?{after:rows.at(-1).thread}:{})},null,ctx.abort.signal);
-            rows.push(...page.dialogs);
+            page=await chatApi(ctx,{limit:'100',...(rows.length?{after:rows.at(-1).thread}:{})},null,ctx.abort.signal);
+            ctx.readOnly=page.read_only===true;rows.push(...page.dialogs);
           } while(page.dialogs.length===100);
         }
         if(ctx!==context)return;
@@ -177,11 +231,11 @@
     }
     if(ctx===context){clearTimeout(timer);timer=setTimeout(poll,5000);}
   }
-  function mount(member, allowed, search) {
+  function mount(member, allowed, search, source=null, queue="all", own=false) {
     if(!allowed || !member || !byId('view-dialogs')?.classList.contains('active')) {if(context)reset();return;}
-    const key=JSON.stringify([member.tenant_id,member.telegram_id]);
-    if(context?.key!==key){reset();context={key,member,rows:[],search:'',abort:new AbortController()};void poll();}
-    context.search=search.toLowerCase();byId('operatorRows')?.append(host);draw();
+    const key=JSON.stringify([member.tenant_id,member.telegram_id,source]);
+    if(context?.key!==key){reset();context={key,member,source,queue,own,rows:[],search:'',abort:new AbortController()};void poll();}
+    context.queue=queue;context.own=own;context.search=search.toLowerCase();byId('operatorRows')?.append(host);draw();
   }
   for(const name of ['tenant-auth-invalid','tenant-auth-pending'])document.addEventListener(name,reset);
   document.addEventListener('tenant-view',e=>{if(e.detail?.view!=='dialogs')reset();});

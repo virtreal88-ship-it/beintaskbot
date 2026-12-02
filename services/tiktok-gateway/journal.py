@@ -77,6 +77,16 @@ CREATE TABLE IF NOT EXISTS thread_peers (
   PRIMARY KEY (tenant,account,thread),
   FOREIGN KEY (tenant,account,thread) REFERENCES threads(tenant,account,thread)
 );
+CREATE TABLE IF NOT EXISTS dialog_work (
+  tenant TEXT NOT NULL, account TEXT NOT NULL, thread TEXT NOT NULL,
+  state TEXT NOT NULL, operator TEXT NOT NULL, revision INTEGER NOT NULL,
+  PRIMARY KEY(tenant,account,thread), FOREIGN KEY(tenant,account,thread) REFERENCES threads
+);
+CREATE TABLE IF NOT EXISTS dialog_work_events (
+  tenant TEXT NOT NULL, account TEXT NOT NULL, thread TEXT NOT NULL, revision INTEGER NOT NULL,
+  state TEXT NOT NULL, operator TEXT NOT NULL, occurred INTEGER NOT NULL,
+  PRIMARY KEY(tenant,account,thread,revision), FOREIGN KEY(tenant,account,thread) REFERENCES threads
+);
 """
 
 
@@ -96,6 +106,8 @@ class Journal:
                 db.execute("ALTER TABLE outbox ADD COLUMN dispatch_position INTEGER")
                 # Old acknowledgements had no request correlation or dispatch boundary.
                 db.execute("UPDATE outbox SET status='unknown',receipt=NULL WHERE status='accepted'")
+            if "operator" not in {r["name"] for r in db.execute("PRAGMA table_info(outbox)")}:
+                db.execute("ALTER TABLE outbox ADD COLUMN operator TEXT")
             if "candidate" not in {r["name"] for r in db.execute("PRAGMA table_info(outbox)")}:
                 db.execute("ALTER TABLE outbox ADD COLUMN candidate TEXT")
             db.execute("""CREATE UNIQUE INDEX IF NOT EXISTS thread_position
@@ -117,15 +129,17 @@ class Journal:
                               DO UPDATE SET title=excluded.title WHERE excluded.title!=''""",
                            (tenant, account, identifier(thread), title))
 
-    def threads(self, tenant, account, after="", limit=100, *, reply_peer=None):
+    def threads(self, tenant, account, after="", limit=100, *, reply_peer=None, operator=None):
         if type(limit) is not int or not 1 <= limit <= 100:
             raise ValueError("Invalid pagination")
         if after != "":
             identifier(after)
         with closing(self.connection()) as db:
             self.active(db, tenant, account)
-            rows = db.execute("""SELECT t.thread,t.title,p.peer,substr(m.body,1,160) AS preview
+            rows = db.execute("""SELECT t.thread,t.title,p.peer,substr(m.body,1,160) AS preview,
+                               w.state,w.operator,w.revision
                         FROM threads t LEFT JOIN thread_peers p USING(tenant,account,thread)
+                        LEFT JOIN dialog_work w USING(tenant,account,thread)
                         LEFT JOIN checkpoints c USING(tenant,account,thread)
                         LEFT JOIN messages m ON (m.tenant,m.account,m.thread,m.message)=
                                                 (c.tenant,c.account,c.thread,c.message)
@@ -133,7 +147,10 @@ class Journal:
                               (tenant, account, after, limit))
             return [{"thread":row["thread"], "title":row["title"],
                      **({"preview":row["preview"]} if row["preview"] else {}),
-                     **({"can_reply":row["peer"] == reply_peer} if reply_peer is not None else {})} for row in rows]
+                     **({"state":row["state"] or "waiting","operator":row["operator"],
+                        "revision":row["revision"] or 0,"can_reply":bool(row["peer"] and
+                        row["state"]=="accepted" and row["operator"]==operator)} if operator else
+                        {"can_reply":row["peer"] == reply_peer} if reply_peer is not None else {})} for row in rows]
 
     def connection(self):
         db = sqlite3.connect(self.path, isolation_level=None, timeout=3)
@@ -270,6 +287,10 @@ class Journal:
             db.execute("INSERT OR IGNORE INTO threads VALUES(?,?,?,'')", scope)
             db.execute("""INSERT INTO checkpoints VALUES(?,?,?,?) ON CONFLICT(tenant,account,thread)
                        DO UPDATE SET message=excluded.message""", (*scope, ids[-1]))
+            if previous is not None and any(not r["outgoing"] for r in rows[first_new:]):
+                work = db.execute("SELECT state,revision FROM dialog_work WHERE tenant=? AND account=? AND thread=?", scope).fetchone()
+                if work and work["state"] in ("closed", "dismissed"):
+                    self.work_change(db, scope, "waiting", "", work["revision"] + 1)
             self._reconcile(db, scope)
 
     def history(self, tenant, account, thread, after=None, limit=100, *, before=None):
@@ -289,17 +310,64 @@ class Journal:
                     " ORDER BY position " + order + " LIMIT ?", (tenant, account, identifier(thread), *params, limit))]
             return rows if before is None else rows[::-1]
 
-    def queue(self, tenant, account, request, thread, body, *, allow_new=True):
+    @staticmethod
+    def work_change(db, scope, state, operator, revision):
+        db.execute("""INSERT INTO dialog_work VALUES(?,?,?,?,?,?) ON CONFLICT(tenant,account,thread)
+            DO UPDATE SET state=excluded.state,operator=excluded.operator,revision=excluded.revision""",
+                   (*scope,state,operator,revision))
+        db.execute("INSERT INTO dialog_work_events VALUES(?,?,?,?,?,?,?)",
+                   (*scope,revision,state,operator,int(time.time())))
+
+    def transition(self, tenant, account, thread, actor, action, revision):
+        scope = tenant, account, identifier(thread)
+        if type(revision) is not int or revision < 0 or action not in ("accept","close","dismiss"):
+            raise ValueError("Invalid workflow action")
+        with self.transaction() as db:
+            self.active(db, tenant, account)
+            if not db.execute("SELECT 1 FROM threads WHERE tenant=? AND account=? AND thread=?",scope).fetchone():
+                raise LookupError("Unknown conversation")
+            row = db.execute("SELECT state,operator,revision FROM dialog_work WHERE tenant=? AND account=? AND thread=?",scope).fetchone()
+            state, owner, version = tuple(row) if row else ("waiting",None,0)
+            if version != revision:
+                raise Conflict("The conversation changed")
+            if action == "close":
+                if state != "accepted" or owner != actor:
+                    raise Conflict("Only the assigned operator can close")
+                if db.execute("""SELECT 1 FROM outbox WHERE tenant=? AND account=? AND thread=?
+                        AND status IN ('queued','sending') LIMIT 1""",scope).fetchone():
+                    raise Conflict("An outbound command is in progress")
+                next_state = "closed"
+            elif action == "dismiss":
+                if state != "waiting":
+                    raise Conflict("The conversation is already handled")
+                next_state = "dismissed"
+            else:
+                if state == "accepted":
+                    raise Conflict("The conversation is already accepted")
+                next_state = "accepted"
+            self.work_change(db, scope, next_state, actor, revision + 1)
+            return {"state":next_state,"operator":actor,"revision":revision+1}
+
+    def work_state(self, tenant, account, thread):
+        with closing(self.connection()) as db:
+            row = db.execute("SELECT state,operator,revision FROM dialog_work WHERE tenant=? AND account=? AND thread=?",
+                             (tenant,account,identifier(thread))).fetchone()
+            return dict(row) if row else {"state":"waiting","operator":None,"revision":0}
+
+    def queue(self, tenant, account, request, thread, body, *, allow_new=True, operator=None):
         key = (tenant, account, str(UUID(request)))
         identifier(thread)
         text_body(body)
         with self.transaction() as db:
             self.active(db, tenant, account)
-            previous = db.execute("SELECT thread,body,status FROM outbox WHERE tenant=? AND account=? AND request=?", key).fetchone()
+            previous = db.execute("SELECT thread,body,status,operator FROM outbox WHERE tenant=? AND account=? AND request=?", key).fetchone()
             if previous:
-                if (previous["thread"],previous["body"]) != (thread,body):
+                if (previous["thread"],previous["body"],previous["operator"]) != (thread,body,operator):
                     raise Conflict("Command key already belongs to another message")
                 return previous["status"]
+            if operator and not db.execute("""SELECT 1 FROM dialog_work WHERE tenant=? AND account=?
+                    AND thread=? AND state='accepted' AND operator=?""",(tenant,account,thread,operator)).fetchone():
+                raise Conflict("Accept this conversation before replying")
             if not allow_new:
                 raise TransportUnavailable("Sending is unavailable")
             if db.execute("""SELECT 1 FROM outbox WHERE tenant=? AND account=? AND thread=? AND body=?
@@ -308,17 +376,17 @@ class Journal:
             if not db.execute("SELECT 1 FROM messages WHERE tenant=? AND account=? AND thread=? LIMIT 1",
                               (tenant,account,thread)).fetchone():
                 raise LookupError("Unknown conversation")
-            db.execute("""INSERT INTO outbox(tenant,account,request,thread,body,status,created)
-                       VALUES(?,?,?,?,?,'queued',?)""", (*key, thread, body, time.time()))
+            db.execute("""INSERT INTO outbox(tenant,account,request,thread,body,status,created,operator)
+                       VALUES(?,?,?,?,?,'queued',?,?)""", (*key, thread, body, time.time(),operator))
             return "queued"
 
-    def command(self, tenant, account, request):
+    def command(self, tenant, account, request, *, operator=None):
         with closing(self.connection()) as db:
-            row = db.execute("SELECT status,receipt FROM outbox WHERE tenant=? AND account=? AND request=?",
+            row = db.execute("SELECT status,receipt,operator FROM outbox WHERE tenant=? AND account=? AND request=?",
                              (tenant, account, str(UUID(request)))).fetchone()
-            if not row:
+            if not row or (operator is not None and row["operator"] != operator):
                 raise LookupError("Unknown command")
-            return dict(row)
+            return {"status":row["status"],"receipt":row["receipt"]}
 
     def claim(self, exclude, now, *, scope=None):
         """Called by the process holding the gateway lock. No two slots share an account."""
@@ -344,6 +412,11 @@ class Journal:
                            (now+row["interval_s"], row["tenant"], row["account"]))
                 return {"kind":"sync", **dict(row)}
         return None
+
+    def cancel_before_dispatch(self,job):
+        with self.transaction() as db:
+            db.execute("""UPDATE outbox SET status='cancelled' WHERE tenant=? AND account=? AND request=?
+                          AND status='sending'""",(job["tenant"],job["account"],job["request"]))
 
     def submitted(self, job):
         """One completed web submission; recipient delivery is unknown."""
