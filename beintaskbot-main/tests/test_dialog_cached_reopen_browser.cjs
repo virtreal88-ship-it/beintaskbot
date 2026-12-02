@@ -260,6 +260,7 @@ function percentile(values,p){const sorted=[...values].sort((a,b)=>a-b);return s
         await page.waitForFunction(()=>document.querySelector('#operatorConversationContent')?.getAttribute('aria-busy')==='false');
       }
       if(!baseline)assert(referencedRows-initialRefs>=300,'all ten authorized rows restored on each warm reopening');
+      if(!baseline)assert(await page.locator('#operatorCompanyPanelResize').count()<=1,'rebuilding the sidebar must dispose its previous resize handle');
       if(trace){
         const complete=new Promise(resolve=>cdp.once('Tracing.tracingComplete',resolve));
         await cdp.send('Tracing.end');await complete;

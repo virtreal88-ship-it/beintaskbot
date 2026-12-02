@@ -4423,7 +4423,11 @@
       else if(shouldAutoRestoreCompanyPanel())openCompany(true);
     });
     listen('tenant-dialog-reauthorized',()=>{if(card.open)void refreshCase(true);});
-    clientCardDispose=(preservePublicLink=false)=>{if(refreshClientSupportCase===refreshCase)refreshClientSupportCase=()=>{};listeners.forEach(remove=>remove());close(false);closeCompany(false,preservePublicLink);companyPanel?.remove();};
+    clientCardDispose=(preservePublicLink=false)=>{
+      if(refreshClientSupportCase===refreshCase)refreshClientSupportCase=()=>{};
+      listeners.forEach(remove=>remove());close(false);closeCompany(false,preservePublicLink);
+      companyPanelResize?.remove();companyPanel?.remove();
+    };
     const activeCard=()=>{
       const active=$('operatorClientCard');
       return active?.dataset.scope===scope&&owner===identity(member)?active:null;
