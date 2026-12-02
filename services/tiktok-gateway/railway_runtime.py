@@ -290,6 +290,10 @@ class RailwayBrowser:
                     if interactive:
                         self.window_ready = False
                         self.window_key = None
+        except BlockingIOError:
+            if not opened and self.vault.exists(*self.scope) and self.state in ("connected","sync_error","resuming"):
+                self.state="resuming"
+            raise
         except Exception:
             if not opened:
                 self.state = "browser_unavailable"
@@ -619,6 +623,9 @@ class RailwayBrowser:
                 self.journal.cancel_before_dispatch(job)
 
     async def _run(self, job):
+        if (job["kind"]=="sync" and self.state=="browser_unavailable" and self.vault.exists(*self.scope)
+                and self.card is None and self.retry_at<=time.time()):
+            self.state="resuming"
         if self.state not in ("resuming","connected","sync_error"):
             return
         async with self.page() as page:
