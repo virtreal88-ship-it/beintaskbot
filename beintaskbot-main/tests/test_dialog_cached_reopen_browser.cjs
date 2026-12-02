@@ -13,6 +13,7 @@ const historyByChannel=new Map(dialogs.map(row=>[row.channel_id,0]));
 const crypto=require('node:crypto');
 let referencedRows=0;
 const leaseTest=process.env.DIALOG_LEASE_TEST==='1';
+if(leaseTest)dialogs[2].conversation_id=dialogs[1].conversation_id;
 const leaseServer=leaseTest||process.env.DIALOG_SYNC_TEST==='1'||process.env.DIALOG_HISTORY_BENCH==='1';
 function pageResponse(route,payload,field){
   const headers=route.request().headers();
@@ -103,7 +104,12 @@ function percentile(values,p){const sorted=[...values].sort((a,b)=>a-b);return s
       const settled=()=>page.waitForFunction(()=>document.querySelector('#operatorConversationContent')?.getAttribute('aria-busy')==='false');
       const visible=()=>page.locator('#chatRows').filter({hasText:last}).count();
       await rowFor(a).waitFor();
-      await openAndWait(a).catch(async error=>{console.error(errors,await page.locator('#operatorConversationContent').innerText());throw error;});await settled();await openAndWait(b);await settled();
+      await openAndWait(a);await settled();
+      const otherNumber=gate();historyGate={channel_id:b.channel_id,gate:otherNumber};
+      await openRoute(b);await otherNumber.waiting;
+      assert.equal(await visible(),0,'same WhatsApp client on a different source cannot use this grant');
+      assert.equal(await page.locator('#chatRows .operator-message').count(),0);
+      otherNumber.release();await settled();
       const held=gate();historyGate={channel_id:a.channel_id,gate:held,persistent:true};
       await openRoute(a);await held.waiting;
       assert.equal(await visible(),1,'valid server grant restored the exact history before the response');
@@ -121,6 +127,17 @@ function percentile(values,p){const sorted=[...values].sort((a,b)=>a-b);return s
       const denial=gate();historyGate={channel_id:a.channel_id,gate:denial};deniedChannel=a.channel_id;
       await openRoute(a);await denial.waiting;assert.equal(await visible(),1);denial.release();
       await page.waitForFunction(text=>!document.querySelector('#chatRows')?.textContent.includes(text),last);
+      await page.evaluate(()=>window.tenantDialogOnlineCache.flushed());
+      const remaining=await page.evaluate(channel=>new Promise((resolve,reject)=>{
+        const db=indexedDB.open('beintaskbot-dialogs-online-v1');
+        db.onsuccess=()=>{
+          const tx=db.result.transaction('keys'),read=tx.objectStore('keys').getAllKeys();
+          read.onsuccess=()=>resolve(read.result.filter(id=>String(id).includes(channel)));
+          tx.oncomplete=()=>db.result.close();
+        };
+        db.onerror=()=>reject(db.error);
+      }),a.channel_id);
+      assert.deepEqual(remaining,[],'403 purges the revoked history from IndexedDB');
       assert.equal(sendCalls,0);assert.deepEqual(errors,[]);
       console.log('15s read grant: warm transcript, expiry, offline, fresh reconnect and 403 verified');return;
     }
@@ -181,19 +198,11 @@ function percentile(values,p){const sorted=[...values].sort((a,b)=>a-b);return s
           if(String(url).includes('/dialogs/history?'))window.__historyTiming={start,end:performance.now()};
           return result;
         };
-        const cache=window.tenantDialogOnlineCache;
-        if(cache){
-          const read=cache.read;
-          cache.read=hit=>{
-            if(hit.kind==='page'&&hit.id.includes('dialogs/history?'))window.__validatedAt=performance.now();
-            return read(hit);
-          };
-        }
       });
       await instrument();
       const cdp=await context.newCDPSession(page);await cdp.send('Emulation.setCPUThrottlingRate',{rate:6});
       for(const row of dialogs.slice(1,6))await openAndWait(row);
-      const samples=[],requestStart=[],responseEnd=[],afterAuth=[],headers=[],historyReads=[...historyByChannel.values()].reduce((sum,n)=>sum+n,0);
+      const samples=[],handlers=[],requestStart=[],responseEnd=[],afterAuth=[],headers=[],historyReads=[...historyByChannel.values()].reduce((sum,n)=>sum+n,0);
       const initialRefs=referencedRows;
       if(process.env.DIALOG_CPU_PROFILE){await cdp.send('Profiler.enable');await cdp.send('Profiler.start');}
       for(let i=0;i<30;i++){
@@ -201,12 +210,11 @@ function percentile(values,p){const sorted=[...values].sort((a,b)=>a-b);return s
         if(process.env.DIALOG_RELOAD_BENCH==='1'){
           await page.reload();await rowFor(row).waitFor();await instrument();
         }
-        const sample=await page.evaluate(route=>new Promise((resolve,reject)=>{
+        await page.evaluate(route=>{
+          window.__clickSample=new Promise((resolve,reject)=>document.addEventListener('click',()=>{
           const start=performance.now(),last='Synthetic '+route.suffix+' message 50';
-          let headerAt;
-          const button=[...document.querySelectorAll('#operatorRows [data-open-operator]')].find(el=>el.textContent.includes(route.customer_name));
-          if(!button){reject(Error('Missing synthetic dialog in list'));return;}
-          button.click();
+          let headerAt,handler;
+          document.addEventListener('click',()=>{handler=performance.now()-start;},{once:true});
           const frame=()=>{
             const chat=document.getElementById('chatRows');
             const header=document.getElementById('operatorConversationHeader').textContent.includes(route.customer_name);
@@ -214,25 +222,29 @@ function percentile(values,p){const sorted=[...values].sort((a,b)=>a-b);return s
             if(chat?.querySelectorAll('.operator-message').length>=10&&chat.textContent.includes(last)&&header){
               const req=window.__historyTiming;
               const end=performance.now();
-              resolve([end-start,req?.start>=start?req.start-start:null,req?.start>=start?req.end-start:null,headerAt,window.__validatedAt>=start?end-window.__validatedAt:null]);
+              resolve([end-start,req?.start>=start?req.start-start:null,req?.start>=start?req.end-start:null,headerAt,req?.start>=start?end-req.end:null,handler]);
             }else if(performance.now()-start>15000)reject(Error('Timed out waiting for ten messages'));
             else requestAnimationFrame(frame);
           };
           requestAnimationFrame(frame);
-        }),row);
-        samples.push(sample[0]);headers.push(sample[3]);
+          },{capture:true,once:true}));
+        },row);
+        await rowFor(row).click();
+        const sample=await page.evaluate(()=>window.__clickSample);
+        samples.push(sample[0]);headers.push(sample[3]);handlers.push(sample[5]);
         if(sample[1]!==null)requestStart.push(sample[1]);
         if(sample[2]!==null)responseEnd.push(sample[2]);
         if(sample[4]!==null)afterAuth.push(sample[4]);
         await page.waitForFunction(()=>document.querySelector('#operatorConversationContent')?.getAttribute('aria-busy')==='false');
       }
       if(!baseline)assert(referencedRows-initialRefs>=300,'all ten authorized rows restored on each warm reopening');
+      console.log('Click handler p90:',percentile(handlers,.9),'ms; frames before a response:',30-responseEnd.length);
       if(process.env.DIALOG_CPU_PROFILE){
         const {profile}=await cdp.send('Profiler.stop');
         const parents=new Map(profile.nodes.flatMap(n=>(n.children||[]).map(id=>[id,n])));
         console.log(JSON.stringify(profile.nodes.sort((a,b)=>b.hitCount-a.hitCount).slice(0,20).map(n=>[n.callFrame.functionName,n.callFrame.url.split('/').pop(),n.callFrame.lineNumber+1,n.hitCount,parents.get(n.id)?.callFrame.functionName,n.positionTicks?.sort((a,b)=>b.ticks-a.ticks).slice(0,3)])));
       }
-      console.log(JSON.stringify({transitions:30,reload:process.env.DIALOG_RELOAD_BENCH==='1',cpu:'6x',fixture:'local API, no injected delay',p50_ms:percentile(samples,.5),p90_ms:percentile(samples,.9),request_start_p90:percentile(requestStart,.9),response_end_p90:percentile(responseEnd,.9),header_p90:percentile(headers,.9),validated_to_frame_p90:percentile(afterAuth,.9),history_requests:[...historyByChannel.values()].reduce((sum,n)=>sum+n,0)-historyReads,references:referencedRows-initialRefs}));
+      console.log(JSON.stringify({transitions:30,reload:process.env.DIALOG_RELOAD_BENCH==='1',cpu:'6x',fixture:'local API, no injected delay',p50_ms:percentile(samples,.5),p90_ms:percentile(samples,.9),request_start_p90:requestStart.length?percentile(requestStart,.9):null,response_end_p90:responseEnd.length?percentile(responseEnd,.9):null,header_p90:percentile(headers,.9),validated_to_frame_p90:afterAuth.length?percentile(afterAuth,.9):null,history_requests:[...historyByChannel.values()].reduce((sum,n)=>sum+n,0)-historyReads,references:referencedRows-initialRefs}));
       return;
     }
     // Cold open must expose a writable composer immediately and retain its DOM node.

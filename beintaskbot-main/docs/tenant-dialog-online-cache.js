@@ -7,6 +7,7 @@
   // Only manifests and small text pages stay in memory. Media always uses
   // the disk transaction and the per-request, server-issued validator.
   const recent=new Map();
+  const manifests=new Map();
   const grants=new Map();
   let viewEpoch=0;
   const online=()=>navigator.onLine!==false&&!document.hidden;
@@ -17,7 +18,7 @@
   const notices=typeof BroadcastChannel==='function'?new BroadcastChannel('beintaskbot-dialog-cache-invalidated'):null;
   if(notices)notices.onmessage=event=>{
     const previous=active;
-    recent.clear();active=null;revokeViews('revoked');
+    recent.clear();manifests.clear();active=null;revokeViews('revoked');
     if(online()&&previous&&(event.data?.logout||
         event.data?.tenant===previous.tenant&&event.data?.user===previous.user))
       void window.tenantRequestCoordinator?.revalidateProfile().catch(()=>{});
@@ -51,7 +52,7 @@
     const owner = identity ? {identity, tenant:String(member.tenant_id), user:String(member.telegram_id)} : null;
     if(!force&&active?.identity===identity&&active.generation)return;
     if(active)revokeViews(force?'revoked':'profile');
-    recent.clear();
+    recent.clear();manifests.clear();
     active = owner;
     activation = activation.catch(()=>{}).then(async () => {
       const db = await open(), tx = db.transaction(stores, 'readwrite'), done = completed(tx);
@@ -62,6 +63,15 @@
         notify=!!previous&&(force||previous.identity!==identity);
         if (!force && owner && previous?.identity === owner.identity) {
           owner.generation = previous.generation;
+          const index=tx.objectStore('keys').getAll();
+          index.onsuccess=()=>{
+            if(active!==owner)return;
+            for(const meta of index.result){
+              const [tenant,user,kind]=JSON.parse(meta.id);
+              if(tenant===owner.tenant&&user===owner.user&&kind==='page'&&Date.now()-meta.time<1800000)
+                manifests.set(meta.id,{owner,id:meta.id,generation:owner.generation,kind,meta});
+            }
+          };
           return;
         }
         tx.objectStore('keys').clear();
@@ -83,7 +93,7 @@
   });
   document.addEventListener('tenant-auth-invalid', event => {
     lastProfile = null;
-    if (event.detail?.pagehide) { active = null;recent.clear();grants.clear(); }
+    if (event.detail?.pagehide) { active = null;recent.clear();manifests.clear();grants.clear(); }
     else activate(null, true);
   });
   if(window.tenantProfileSnapshot){lastProfile=window.tenantProfileSnapshot;activate(lastProfile);}
@@ -124,8 +134,8 @@
         if(request.result!==undefined&&request.result!==ids){
           tx.objectStore('keys').clear();
           tx.objectStore('values').clear();
-          recent.clear();
-          revokeViews('revoked');
+          recent.clear();manifests.clear();
+          revokeViews('sources');
           hit.owner.generation=crypto.randomUUID();
           session.put({identity:hit.owner.identity,generation:hit.owner.generation},'current');
           set(true);
@@ -154,7 +164,7 @@
   function peek(kind,key,tenant,user) {
     const owner=active;
     if(!owner||owner.tenant!==String(tenant)||owner.user!==String(user))return;
-    const warm=recent.get(JSON.stringify([owner.tenant,owner.user,kind,key]));
+    const id=JSON.stringify([owner.tenant,owner.user,kind,key]),warm=recent.get(id)||manifests.get(id);
     if(warm&&warm.owner===owner&&warm.generation===owner.generation&&Date.now()-warm.meta.time<1800000)return warm;
   }
   async function lookup(kind, key, tenant, user) {
@@ -194,12 +204,13 @@
           let size = bytes;
           for (const [index,row] of rows.entries()) {
             if (index + 1 >= maxEntries || size + row.bytes > budget) {
-              keys.delete(row.id); values.delete(row.id);
+              keys.delete(row.id); values.delete(row.id);recent.delete(row.id);manifests.delete(row.id);
             } else size += row.bytes;
           }
           const version = crypto.randomUUID(),meta={id:hit.id, proof, version, bytes, time:Date.now()};
           keys.put(meta, hit.id);
           values.put({version, value}, hit.id);
+          if(hit.kind==='page')manifests.set(hit.id,{owner:hit.owner,id:hit.id,generation:hit.generation,kind:hit.kind,meta});
           if(hit.kind==='page'&&bytes<=65536){
             recent.delete(hit.id);recent.set(hit.id,{...hit,meta,rows:value});
             if(recent.size>32)recent.delete(recent.keys().next().value);

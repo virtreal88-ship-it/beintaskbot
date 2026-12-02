@@ -1,6 +1,7 @@
 /* Page-local request sharing. Nothing is persisted across authentication/navigation. */
 (()=>{
   const nativeFetch=window.fetch.bind(window),pending=new Map();
+  const readStarts=new WeakMap();
   let generation=0,scope='',profileResponse=null,profileUntil=0,profileKey='';
   const fingerprint=data=>JSON.stringify([data?.member?.tenant_id,data?.member?.telegram_id,data?.member?.role,data?.member?.active,data?.member?.department_id,data?.member?.permissions,data?.capabilities,data?.role_permissions]);
   function clearReads(){pending.clear();profileResponse=null;profileUntil=0;}
@@ -92,7 +93,7 @@
     else void verifyOnReturn().catch(()=>{});
   });
   window.addEventListener('focus',()=>{if(!document.hidden)void verifyOnReturn().catch(()=>{});});
-  window.tenantRequestCoordinator={reset,invalidateAuth,revalidateProfile};
+  window.tenantRequestCoordinator={reset,invalidateAuth,revalidateProfile,readStart:response=>readStarts.get(response)};
   window.fetch=function(input,options={}){
     const url=new URL(typeof input==='string'?input:input?.url||String(input),location.href);
     const method=String(options.method||input?.method||'GET').toUpperCase();
@@ -117,6 +118,8 @@
     let request=pending.get(key);
     if(!request){
       const version=generation;
+      const readStart=headers.get('x-dialog-cache')==='1'&&url.pathname.endsWith('/dialogs/history')
+        ?{start:performance.now(),wall:Date.now()}:null;
       request=nativeFetch(input,{...options,cache:'no-store'}).then(async response=>{
         if(version!==generation)throw new Error('Request scope changed');
         if(isTenantAuthFailure(response,url)){invalidateAuth();return response;}
@@ -129,8 +132,14 @@
         return response;
       }).finally(()=>{if(pending.get(key)===request)pending.delete(key);});
       pending.set(key,request);
+      if(readStart)readStarts.set(request,readStart);
     }
     const version=generation;
-    return request.then(response=>{if(version!==generation)throw new Error('Request scope changed');return scopedResponse(response.clone(),version);});
+    return request.then(response=>{
+      if(version!==generation)throw new Error('Request scope changed');
+      const copy=scopedResponse(response.clone(),version);
+      if(readStarts.has(request))readStarts.set(copy,readStarts.get(request));
+      return copy;
+    });
   };
 })();

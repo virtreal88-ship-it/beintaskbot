@@ -1220,7 +1220,9 @@
     if(!optionalScopedRead&&(response.status===401||(unverifiedScope&&(response.status===403||((options.method||'GET')==='GET'&&response.status===409))))){profileChanged({});if(response.status===409)void window.tenantRequestCoordinator?.revalidateProfile().catch(()=>{});}
     if((options.method||'GET')!=='GET'&&!url.endsWith('/dialogs/delivery-statuses')){if(url.endsWith('/dialogs/read')&&listFlight)readRefreshAfterListFlight=true;listFlight=null;lastListAt=0;}
     if(!response.ok||!payload.success){
-      if([401,403,404].includes(response.status)&&url.startsWith(endpoint+'dialogs'))window.tenantDialogOnlineCache?.revoke();
+      const resource=url.startsWith(endpoint)?url.slice(endpoint.length).split('?')[0]:'';
+      if([401,403,404].includes(response.status)&&['dialogs','dialogs/history','dialogs/updates'].includes(resource))
+        window.tenantDialogOnlineCache?.revoke();
       const error=new Error(payload.error||t('error'));
       error.status=response.status;
       error.keepRequest=payload.keep_request!==false;
@@ -1228,8 +1230,13 @@
       error.errorCode=payload.error_code;
       throw error;
     }
+    if(payload.cache_page?.read_window_ms){
+      const start=window.tenantRequestCoordinator?.readStart?.(response);
+      if(start)historyResponseStarts.set(payload,start);
+    }
     return payload;
   }
+  const historyResponseStarts=new WeakMap();
   const restoredTranscripts=new WeakSet();
   const grantedPages=new WeakMap();
   let intentRead=null,intentTimer;
@@ -1252,7 +1259,10 @@
       if(!hit?.meta||version!==epoch||!cache.remaining(check)||sameDialog(row,currentDialog)||pendingDialogRoute||intentRead)return;
       const pending={path,promise:readOnlinePage(path,cache)};
       intentRead=pending;
-      try{await pending.promise;}catch{}finally{if(intentRead===pending)intentRead=null;}
+      try{
+        const page=await pending.promise,receipt=grantedPages.get(page);
+        if(receipt&&cache.remaining(receipt))receipt.intentPage=page;
+      }catch{}finally{if(intentRead===pending)intentRead=null;}
     },150);
   }
   document.addEventListener('pointerover',prepareRecentDialog,{passive:true});
@@ -1268,7 +1278,7 @@
     clearTimeout(renewReadTimer);clearTimeout(expireReadTimer);activeReadWindow=null;
   }
   function hideReadWindow(reason){
-    if(!activeReadWindow&&!(serverWindows&&currentDialog))return;
+    if(!activeReadWindow&&!(currentDialog&&(serverWindows||reason==='offline')))return;
     const last=currentDialog;
     stopReadWindow();
     if(!last||embeddedConversation)return;
@@ -1298,12 +1308,15 @@
   }
   document.addEventListener('tenant-dialog-read-window-ended',event=>{
     hideReadWindow(event.detail?.reason);
-    if(event.detail?.reason==='revoked'){
+    const reason=event.detail?.reason;
+    if(reason==='revoked'||reason==='sources'){
+      suspendedRoute=null;selectedDialog=null;selectedDialogOwner='';viewReturnDialog=null;viewReturnDialogOwner='';
       dialogPageCache.clear();clearDialogPreviewCache();
       document.dispatchEvent(new CustomEvent('tenant-chat-history-reset',{detail:{dropCache:true}}));
     }
-    if((serverWindows||event.detail?.reason==='offline')&&['revoked','offline','hidden','profile'].includes(event.detail?.reason)){
-      listRevision++;listFlight=null;lastListAt=0;rows=[];nextOffset=null;
+    if((serverWindows||['offline','revoked','sources'].includes(reason))&&['revoked','sources','offline','hidden','profile'].includes(reason)){
+      if(reason!=='sources'){listRevision++;listFlight=null;}
+      lastListAt=0;rows=[];nextOffset=null;
       $('operatorRows')?.replaceChildren();badge(0);
     }
   });
@@ -1329,14 +1342,19 @@
     if(!hit)return (await rawApi(endpoint+path)).result;
     const proof=full?null:hit.meta?.proof,hashes=proof?.rows||[];
     const check=cache.startCheck();
+    // Read a small disk baseline concurrently. Only the authorized server
+    // manifest below determines which bytes, if any, may enter the view.
+    const diskBaseline=proof&&!hit.rows&&hit.meta.bytes<=65536?cache.read(hit):null;
     const payload=await rawApi(endpoint+path,{headers:{'X-Dialog-Cache':'1','X-Dialog-Rows':hashes.join(','),'X-Dialog-Context':proof?.context||''}});
+    const issued=historyResponseStarts.get(payload);
+    if(issued){check.start=Math.min(check.start,issued.start);check.wall=Math.min(check.wall,issued.wall);}
     const result=payload.result, manifest=payload.cache_page;
     if(!manifest)return result;
     const field=resource==='dialogs'?'dialogs':'messages', records=result[field];
     if(manifest.field!==field||!Array.isArray(records)||records.length!==manifest.hashes.length)
       throw new Error(t('error'));
     const references=records.some(Number.isInteger);
-    const prior=references||manifest.reuse_context?await cache.read(hit):null;
+    const prior=references||manifest.reuse_context?await (diskBaseline||cache.read(hit)):null;
     const previous=prior?.[field];
     if(version!==epoch||who!==identity(member))throw new Error(t('companyChanged'));
     if(manifest.reuse_context&&(!prior||proof?.context!==manifest.context)||
@@ -1357,13 +1375,18 @@
           records.every((row,i)=>row===i)&&records.length===hashes.length){
         receipt.transcript=previousReceipt.transcript;
       }else if(records.length<=10){
-        const markup=messageMarkup(result.messages,result.dialog,{readOnly:true,canReply:()=>false,quoteItems:result.messages});
+        const simple=result.messages.every(message=>message.message_type==='text'&&
+          ['incoming','outgoing'].includes(message.direction)&&!message.quote_message_id&&!message.quoted_message&&
+          !message.sources?.length&&!message.reactions?.length&&!message.participant_phone);
+        const markup=simple?cachedDialogMessageMarkup(result.dialog,result):
+          messageMarkup(result.messages,result.dialog,{readOnly:true,canReply:()=>false,quoteItems:result.messages});
         if(markup.length<=65536){
           receipt.transcript=document.createElement('div');
           receipt.transcript.className='operator-chat-history';
           receipt.transcript.id='chatRows';receipt.transcript.inert=true;
-          const stack=document.createElement('div');
-          stack.innerHTML=markup;
+          const stack=document.createElement('div'),template=document.createElement('template');
+          template.innerHTML=markup;
+          stack.append(template.content);
           receipt.transcript.style.display='flex';
           receipt.transcript.style.flexDirection='column-reverse';
           stack.style.flex='none';
@@ -1884,7 +1907,16 @@
       }catch(error){resultBox.textContent=error.message;}finally{showPreview.disabled=false;}};
     }catch(error){box.textContent=error.message;}finally{button.disabled=false;}
   }
-  function setOptions(id,items,placeholder){const select=$(id),value=select.value,selected=select.selectedOptions[0]?.textContent;select.innerHTML=`<option value="">${t(placeholder)}</option>`+(id==='operatorAgent'?`<option value="unassigned">${t('noAgent')}</option>`:'')+items.map(item=>`<option value="${esc(item.id)}">${esc(item.name||item.id)}</option>`).join('');if(value&&![...select.options].some(option=>option.value===value))select.add(new Option(selected||value,value));select.value=value;}
+  function setOptions(id,items,placeholder){
+    const select=$(id),value=select.value,selected=select.selectedOptions[0]?.textContent;
+    const entries=[['',t(placeholder)]];
+    if(id==='operatorAgent')entries.push(['unassigned',t('noAgent')]);
+    for(const item of items)entries.push([String(item.id),String(item.name||item.id)]);
+    if(value&&!entries.some(([id])=>id===value))entries.push([value,selected||value]);
+    if(select.options.length===entries.length&&entries.every(([id,text],i)=>select.options[i].value===id&&select.options[i].textContent===text))return;
+    select.replaceChildren(...entries.map(([id,text])=>new Option(text,id)));
+    select.value=value;
+  }
   let lastUnreadCount=null,readRefreshAfterListFlight=false;
   function badge(count){const node=$('dialogsAttentionCount'),value=Number(count)||0;lastUnreadCount=value;if(node){node.textContent=value>99?'99+':String(value);node.hidden=value===0;node.setAttribute('aria-label',({ru:'Непрочитанные сообщения',az:'Oxunmamış mesajlar',en:'Unread messages'})[i18n.language]||'Unread messages')+': '+value;}}
   function observeLatestMessages(nextRows){
@@ -3065,6 +3097,7 @@
     if(receipt?.transcript&&window.tenantDialogOnlineCache?.remaining(receipt)>0&&content){
       const shell=document.createElement('section');
       shell.className='operator-dialog-shell operator-dialog-loading-with-composer';
+      shell.style.contain='layout style';
       shell.dataset.operatorDialog='';shell.dataset.dialogKey=dialogKey(route);shell.dataset.cacheProvisional='true';
       shell.setAttribute('aria-busy','true');
       shell.innerHTML=`<p id="operatorChatError" class="operator-error" role="status"></p>${dialogLoadingComposerMarkup()}`;
@@ -3617,7 +3650,10 @@
     const receipt=!embeddedConversation&&!options.revalidateAccess&&!route.case_attachment&&!route.source_message_id&&
       !route.colleague_read_only&&!(preferGroupSource&&isDialogGroup(route))&&
       window.tenantDialogOnlineCache?.permission(historyPermissionKey(timelineHistoryQuery(route)));
-    const earlyRead=!receipt?.transcript&&routeChanged&&!embeddedConversation&&!options.verifiedMergePage&&window.tenantDialogOnlineCache
+    const prepared=receipt&&receipt.intentPage&&!options.groupWorkRefresh&&sameDialog(receipt.intentPage.dialog,route)&&
+      window.tenantDialogOnlineCache.remaining(receipt)>14000?receipt.intentPage:null;
+    if(receipt)delete receipt.intentPage;
+    const earlyRead=prepared?Promise.resolve(prepared):!receipt?.transcript&&routeChanged&&!embeddedConversation&&!options.verifiedMergePage&&window.tenantDialogOnlineCache
       ?readDialogHistory(route,null,options.groupWorkRefresh):null;
     earlyRead?.catch(()=>{});
     if(routeChanged){cancelDeferredChatCleanup();if(previousRoute)closeDialog(false,false,true,true);}
@@ -4606,7 +4642,7 @@
     const quoteTarget=quote&&!quote.hidden&&quote.dataset.quoteMessageId?{quote_message_id:quote.dataset.quoteMessageId,quote_channel_id:quote.dataset.quoteChannelId,quote_conversation_id:quote.dataset.quoteConversationId,pending:quote.dataset.replyPending==='true'}:null;
     let focus='';if(active===composer)focus='composer';else if(active===prompt)focus='copilotPrompt';else if(active?.id&&copilot?.contains(active))focus=active.id;
     let selection=null;if(focus)try{const field=focus==='composer'?composer:focus==='copilotPrompt'?prompt:active;selection={start:field.selectionStart,end:field.selectionEnd,direction:field.selectionDirection};}catch{}
-    const state={draft:composer?.value,focus,selection,scrollAnchor:visibleMessage?{messageId:visibleMessage.dataset.messageId,offset:visibleMessage.getBoundingClientRect().top-chatRect.top,atBottom:atBottom(chat)}:null,quote:quoteTarget,copilotOpen:copilot&&!copilot.hidden,copilotPrompt:prompt?.value||'',copilotResult:result?.textContent||'',copilotResultHidden:result?.hidden??true,copilotInsertAvailable:insert&&!insert.hidden,copilotInsertContext:insert?.dataset.contextSignature||'',copilotMode:modeButton?.dataset.copilotMode||'chat',helperType:host.querySelector('#dialogHelperType')?.value||copilot?.dataset.helperType||'Helper',copilotScroll:host.querySelector('#dialogHelperContent')?.scrollTop||0,copilotStatus:host.querySelector('#operatorCopilotStatus')?.textContent||'',templateOpen:host.querySelector('#operatorCopilotTemplates')?.open||false,templateFormHidden:host.querySelector('#operatorCopilotTemplateForm')?.hidden??true,templateName:host.querySelector('#operatorCopilotTemplateName')?.value||'',templateQuestion:host.querySelector('#operatorCopilotTemplateQuestion')?.value||'',templateId:host.querySelector('#operatorCopilotTemplateForm')?.dataset.editingId||''};
+    const state={draft:composer?.value,focus,selection,scrollAnchor:visibleMessage?{messageId:visibleMessage.dataset.messageId,offset:visibleMessage.getBoundingClientRect().top-chatRect.top,atBottom:atBottom(chat)}:null,quote:quoteTarget,copilotOpen:copilot&&!copilot.hidden,copilotPrompt:prompt?.value||'',copilotResult:result?.textContent||'',copilotResultHidden:result?.hidden??true,copilotInsertAvailable:insert&&!insert.hidden,copilotInsertContext:insert?.dataset.contextSignature||'',copilotMode:modeButton?.dataset.copilotMode||'chat',helperType:host.querySelector('#dialogHelperType')?.value||copilot?.dataset.helperType||'Helper',copilotScroll:copilot&&!copilot.hidden?(host.querySelector('#dialogHelperContent')?.scrollTop||0):0,copilotStatus:host.querySelector('#operatorCopilotStatus')?.textContent||'',templateOpen:host.querySelector('#operatorCopilotTemplates')?.open||false,templateFormHidden:host.querySelector('#operatorCopilotTemplateForm')?.hidden??true,templateName:host.querySelector('#operatorCopilotTemplateName')?.value||'',templateQuestion:host.querySelector('#operatorCopilotTemplateQuestion')?.value||'',templateId:host.querySelector('#operatorCopilotTemplateForm')?.dataset.editingId||''};
     // Saved composer text lives in session storage. A cached assistant panel
     // must not restore text that was cleared after an accepted send.
     // A provisional cached shell has no assistant editor. Its empty values
@@ -5357,7 +5393,7 @@
     host.querySelectorAll('[data-copilot-mode]').forEach(button=>button.setAttribute('aria-pressed',String(button.dataset.copilotMode===copilotMode)));renderCopilotTemplates();
     host.querySelectorAll('[data-chat-attachment]').forEach(node=>{const old=retainedMedia.get([node.dataset.chatAttachment,node.dataset.attachmentLeadId,node.dataset.channelId,node.dataset.conversationId,node.dataset.mediaVersion,node.dataset.mediaKind].join('|'));if(old){for(const selector of ['.operator-media-analysis','[data-media-open]']){const previous=old.querySelector(selector),fresh=node.querySelector(selector);if(previous&&fresh){if(previous.matches('[data-photo-preview]')){previous.innerHTML=fresh.innerHTML;previous.setAttribute('aria-label',fresh.getAttribute('aria-label'));}else previous.textContent=fresh.textContent;}}const previousMenu=old.querySelector('[data-audio-transcription-menu]'),freshMenu=node.querySelector('[data-audio-transcription-menu]');if(previousMenu&&freshMenu){previousMenu.dataset.loaded='false';}node.replaceWith(old);}});
 
-    displayedPage=page;displayedLanguage=i18n.language;displayedRouteScope=dialogRenderScope(page.dialog);document.dispatchEvent(new CustomEvent('tenant-chat-attachments-ready'));syncCopilotViewport();if(interactionState){const body=$('dialogHelperContent');if(body)body.scrollTop=interactionState.copilotScroll||0;}if(interactionState?.focus==='composer'){composer.focus({preventScroll:true});if(interactionState.selection)try{composer.setSelectionRange(interactionState.selection.start,interactionState.selection.end,interactionState.selection.direction);}catch{}}else if(interactionState?.focus==='copilotPrompt'){const field=$('operatorCopilotPrompt');field?.focus({preventScroll:true});if(field&&interactionState.selection)try{field.setSelectionRange(interactionState.selection.start,interactionState.selection.end,interactionState.selection.direction);}catch{}}else if(interactionState?.focus&&copilotPanel.contains($(interactionState.focus))){const field=$(interactionState.focus);field.focus({preventScroll:true});if(interactionState.selection&&field.setSelectionRange)try{field.setSelectionRange(interactionState.selection.start,interactionState.selection.end,interactionState.selection.direction);}catch{}}else if(sendAllowed&&!window.matchMedia?.('(max-width: 900px)').matches)$('chatText').focus();
+    displayedPage=page;displayedLanguage=i18n.language;displayedRouteScope=dialogRenderScope(page.dialog);document.dispatchEvent(new CustomEvent('tenant-chat-attachments-ready'));syncCopilotViewport();if(interactionState?.copilotOpen){const body=$('dialogHelperContent');if(body)body.scrollTop=interactionState.copilotScroll||0;}if(interactionState?.focus==='composer'){composer.focus({preventScroll:true});if(interactionState.selection)try{composer.setSelectionRange(interactionState.selection.start,interactionState.selection.end,interactionState.selection.direction);}catch{}}else if(interactionState?.focus==='copilotPrompt'){const field=$('operatorCopilotPrompt');field?.focus({preventScroll:true});if(field&&interactionState.selection)try{field.setSelectionRange(interactionState.selection.start,interactionState.selection.end,interactionState.selection.direction);}catch{}}else if(interactionState?.focus&&copilotPanel.contains($(interactionState.focus))){const field=$(interactionState.focus);field.focus({preventScroll:true});if(interactionState.selection&&field.setSelectionRange)try{field.setSelectionRange(interactionState.selection.start,interactionState.selection.end,interactionState.selection.direction);}catch{}}else if(sendAllowed&&!window.matchMedia?.('(max-width: 900px)').matches)$('chatText').focus({preventScroll:true});
     if(interactionState?.focus==='composer'&&composer.value.trim())composer.dispatchEvent(new Event('input',{bubbles:true}));
     if(firstMarkup&&(page.scroll_to_latest||savedScroll===null)&&!page.anchor_message_id){
       setTimelineScroll(chat,chat.scrollHeight,true);
@@ -5418,7 +5454,7 @@ if(changed){colleagueChoicesFlight=null;if($('operatorColleague')){$('operatorCo
   window.addEventListener('online',()=>{
     stopMessageUpdates();
     if(!canWatchMessages())return;
-    if(serverWindows){resumeSuspended();void refresh(false,false,{listOnly:true});}
+    if(serverWindows||suspendedRoute){resumeSuspended();void refresh(false,false,{listOnly:true});}
     if(messageRevision)scheduleMessageUpdates(0);
     else void refresh(false,false,{revalidateSelected:true});
   });
