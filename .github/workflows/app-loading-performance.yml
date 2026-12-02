@@ -133,6 +133,9 @@ jobs:
           BASE_COMMIT: ${{ github.event.pull_request.base.sha }}
           DIALOG_HISTORY_BENCH: '1'
         run: |
+          if ! git cat-file -e "$BASE_COMMIT^{commit}" 2>/dev/null; then
+            git fetch --no-tags --depth=1 origin "$BASE_COMMIT"
+          fi
           if git diff --quiet "$BASE_COMMIT" HEAD -- docs/tenant-operator-dialogs.js docs/tenant-dialog-online-cache.js tenant_dialog_cache.py; then
             exit 0
           fi

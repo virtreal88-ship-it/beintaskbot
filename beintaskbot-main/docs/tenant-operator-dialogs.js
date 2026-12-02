@@ -1283,20 +1283,23 @@
     scope.delete('operator_events_revision');
     return readWindowKey('dialogs/history',scope);
   }
-  let activeReadWindow=null,renewReadTimer,expireReadTimer,suspendedRoute=null,serverWindows=false;
+  let activeReadWindow=null,renewReadTimer,expireReadTimer,suspendedRoute=null,restoringGap=null,serverWindows=false;
   function stopReadWindow(){
     clearTimeout(renewReadTimer);clearTimeout(expireReadTimer);activeReadWindow=null;
   }
   function hideReadWindow(reason){
     if(!activeReadWindow&&!(currentDialog&&(serverWindows||reason==='offline')))return;
     const last=currentDialog;
+    const boundary=currentPage?.messages?.at(-1);
+    const interrupted=restoringGap?.key===dialogKey(last)?restoringGap:null;
+    restoringGap=null;
     stopReadWindow();
     if(!last||embeddedConversation)return;
     // Keep just the identifiers required for a fresh online read on return.
     suspendedRoute=['hidden','offline','expired','profile'].includes(reason)&&
       !last.colleague_read_only&&!last.search_overview_read_only?{
       provider:last.provider,channel_id:last.channel_id,lead_id:last.lead_id,conversation_id:last.conversation_id,owner:identity(member),
-      lastSeen:currentPage?.messages?.at(-1)?.id}:null;
+      lastSeen:interrupted?.id||boundary?.id,lastSeenAt:interrupted?.at||boundary?.happened_at||boundary?.created_at}:null;
     closeDialog(false,true,true);
     document.dispatchEvent(new CustomEvent('tenant-chat-history-reset',{detail:{dropCache:true}}));
     if(reason==='expired'&&suspendedRoute&&inDialogsView()&&!document.hidden&&navigator.onLine!==false){
@@ -1334,8 +1337,30 @@
     const next=suspendedRoute;
     if(!next||!inDialogsView()||next.owner!==identity(member)||currentDialog||pendingDialogRoute||document.hidden||navigator.onLine===false||!hasRight('dialogs'))return;
     suspendedRoute=null;
-    const {lastSeen,owner,...route}=next;
-    void openDialog(route,true,'',{suppressRead:true,keepGroupSource:true,bridgeFromId:lastSeen});
+    const {lastSeen,lastSeenAt,owner,...route}=next;
+    void openDialog(route,true,'',{suppressRead:true,keepGroupSource:true}).then(opened=>{
+      if(opened&&lastSeen&&sameDialog(route,currentDialog))void restoreMissedPages(route,lastSeen,lastSeenAt);
+    });
+  }
+  async function restoreMissedPages(route,lastSeen,lastSeenAt){
+    const revision=openRevision,cursors=new Set(),cutoff=Date.parse(lastSeenAt);
+    const gap={key:dialogKey(route),id:lastSeen,at:lastSeenAt};
+    restoringGap=gap;
+    try{
+      while(restoringGap===gap&&revision===openRevision&&sameDialog(route,currentDialog)&&!document.hidden&&navigator.onLine!==false){
+        const page=currentPage,cursor=page?.next_before,records=page?.messages,button=$('operatorEarlier');
+        if(!cursor||cursors.has(cursor)||!records?.length||!button?.onclick||button.disabled||
+            records.some(message=>String(message.id)===String(lastSeen)))return;
+        const oldest=Date.parse(records[0].happened_at||records[0].created_at);
+        if(Number.isFinite(cutoff)&&oldest<cutoff||!Number.isFinite(cutoff)&&cursors.size>=10)return;
+        // Use the existing authorized pager after painting the current window.
+        // If the scope or cursor changes, its normal navigation guard wins.
+        cursors.add(cursor);
+        await button.onclick();
+      }
+    }finally{
+      if(restoringGap===gap)restoringGap=null;
+    }
   }
   document.addEventListener('tenant-dialog-reauthorized',resumeSuspended);
   document.addEventListener('tenant-auth-invalid',()=>{suspendedRoute=null;stopReadWindow();});
@@ -3712,11 +3737,6 @@
       return openDialog(combined,false,'',{...options,followedCombinedDialog:true});
     }
     if(!sameDialog(page.dialog,route))throw new Error(t('error'));
-    if(options.bridgeFromId&&page.next_before){
-      const stillCurrent=()=>version===epoch&&revision===openRevision&&readSerial===dialogReadSerial;
-      page=await bridgeHistoryWindow(route,{...page,messages:[{id:options.bridgeFromId}]},page,stillCurrent);
-      if(!stillCurrent())return false;
-    }
     const checkedReceipt=grantedPages.get(page);
     if(checkedReceipt){
       armReadWindow(route,checkedReceipt);

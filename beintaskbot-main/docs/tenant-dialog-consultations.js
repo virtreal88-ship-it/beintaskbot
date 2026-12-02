@@ -337,9 +337,11 @@
   `;document.head.append(notificationStyle);
   document.addEventListener('pointerdown',event=>{if(menu&&!menu.hidden&&!menu.contains(event.target)&&!bell?.contains(event.target))closeNotificationMenu(false);});
   document.addEventListener('keydown',event=>{if(event.key==='Escape'&&menu&&!menu.hidden){if(notificationCaseOpening&&$('supportDetail')?.hidden===false){closeNotificationMenu(false);return;}event.preventDefault();event.stopImmediatePropagation();closeNotificationMenu();}},true);
-  new MutationObserver(mount).observe(document.body,{childList:true,subtree:true});
+  const previewOnly=()=>typeof document==='undefined'||$('operatorConversationContent')?.firstElementChild?.dataset.cacheProvisional==='true'&&
+    bell?.isConnected&&!document.querySelector('.dialog-consultation-overlay');
+  new MutationObserver(()=>{if(!previewOnly())mount();}).observe(document.body,{childList:true,subtree:true});
   document.addEventListener('tenant-profile',event=>{const next=event.detail?.member,nextIdentity=`${next?.tenant_id||''}:${next?.telegram_id||''}`;for(const key of questionForms.keys())if(JSON.parse(key)[0]!==nextIdentity)questionForms.delete(key);snapshot=event.detail;generation++;$('dialogDeveloperMarker')?.remove();$('dialogDeveloperMarkerState')?.remove();$('dialogDeveloperBadge')?.remove();inboxError='';inboxLoaded=false;notificationUnreadCount=null;notifications=[];notificationStatus='unread';notificationBefore=null;notificationLoaded=false;notificationLoading=false;notificationError='';notificationReadsInFlight=0;notificationActionError='';notificationActionCode='';notificationActionTechnical='';notificationNavigationRevision++;notificationCaseOpening=false;notificationOpening='';focused=null;focusedRoute='';$('operatorCopilot')?.classList.remove('dialog-consultation-focus');$('dialogConsultationFocusBar')?.remove();notificationRevision++;notificationReadRevision++;items=[];consultations=[];document.querySelectorAll('.dialog-consultation-overlay').forEach(n=>n.remove());if(menu)menu.hidden=true;render();mount();void load();});
-  document.addEventListener('tenant-chat-attachments-ready',()=>{mount();render();void load();});
+  document.addEventListener('tenant-chat-attachments-ready',()=>{if(!previewOnly()){mount();render();void load();}});
   document.addEventListener('tenant-view',event=>{viewRevision++;if(event.detail?.view!=='dialogs'&&focused)leaveReplyView();});
   document.addEventListener('tenant-consultation-changed',()=>void load());
   document.addEventListener('tenant-shared-reminders-changed',render);

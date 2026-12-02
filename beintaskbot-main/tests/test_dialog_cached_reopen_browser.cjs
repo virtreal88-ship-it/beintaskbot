@@ -29,7 +29,7 @@ function pageResponse(route,payload,field){
 }
 function gate(){let arrived,release;const waiting=new Promise(resolve=>arrived=resolve),held=new Promise(resolve=>release=resolve);return{waiting,release,hold:async()=>{arrived();await held;}};}
 function history(row,query,count=50){
-  const all=Array.from({length:count},(_,index)=>({id:`${row.suffix}-${index+1}`,direction:index>=50||index%2?'incoming':'outgoing',body:`Synthetic ${row.suffix} message ${index+1}`,message_type:'text'}));
+  const all=Array.from({length:count},(_,index)=>({id:`${row.suffix}-${index+1}`,direction:index>=50||index%2?'incoming':'outgoing',body:`Synthetic ${row.suffix} message ${index+1}`,message_type:'text',created_at:new Date(Date.UTC(2026,10,1,0,index)).toISOString()}));
   if(row.channel_id===dialogs[0].channel_id)all[49]={id:'01-media-row',external_id:'synthetic-media-01',direction:'incoming',body:'Synthetic 01 message 50',message_type:'image',source:'connect',source_lead_id:row.lead_id,source_channel_id:row.channel_id,source_conversation_id:row.conversation_id,media_version:'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',media_filename:'cached-01.png',media_size_bytes:68};
   const limit=query?.get('compact_history')==='1'?10:50,before=query?.get('before'),end=before?all.findIndex(m=>m.id===before):all.length;
   const messages=all.slice(Math.max(0,end-limit),end);
@@ -46,7 +46,7 @@ function percentile(values,p){const sorted=[...values].sort((a,b)=>a-b);return s
     const baseAssets=new Map(),baseline=process.env.DIALOG_BENCH_BASE;
     if(baseline){
       assert.match(baseline,/^[a-f0-9]{40}$/);assert.equal(process.env.DIALOG_HISTORY_BENCH,'1');
-      for(const name of ['tenant-app.html','tenant-operator-dialogs.js','tenant-chat-attachments.js','tenant-request-coordinator.js','tenant-chakra-ui.js','tenant-horizontal-scroll.js']){
+      for(const name of ['tenant-app.html','tenant-operator-dialogs.js','tenant-chat-attachments.js','tenant-request-coordinator.js','tenant-chakra-ui.js','tenant-horizontal-scroll.js','tenant-dialog-consultations.js']){
         baseAssets.set(name,require('node:child_process').execFileSync('git',['show',baseline+':beintaskbot-main/docs/'+name],{maxBuffer:8000000}));
       }
     }
@@ -163,13 +163,17 @@ function percentile(values,p){const sorted=[...values].sort((a,b)=>a-b);return s
           document.querySelector('#operatorRows')?.textContent.includes(last)?Date.now():false;
       },{id:selected.last_message_id,last:selected.last_message_preview},{timeout:15000})).jsonValue();
       for(let i=0;i<20;i++){const at=commit(1);samples.push(await visible()-at);}
-      await page.evaluate(()=>{Object.defineProperty(navigator,'onLine',{configurable:true,value:false});window.dispatchEvent(new Event('offline'));});
-      const old=head;commit(19);
-      await page.evaluate(()=>{Object.defineProperty(navigator,'onLine',{configurable:true,value:true});window.dispatchEvent(new Event('online'));});
-      await visible();
-      for(let i=old+1;i<=head;i++)assert.equal(await page.locator('#chatRows [data-message-id="'+selected.suffix+'-'+i+'"]').count(),1);
+      for(const gap of [19,111]){
+        await page.evaluate(()=>{Object.defineProperty(navigator,'onLine',{configurable:true,value:false});window.dispatchEvent(new Event('offline'));});
+        const old=head;commit(gap);
+        await page.evaluate(()=>{Object.defineProperty(navigator,'onLine',{configurable:true,value:true});window.dispatchEvent(new Event('online'));});
+        await visible();
+        await page.waitForFunction(id=>document.querySelector('#chatRows [data-message-id="'+id+'"]'),selected.suffix+'-'+(old+1),{timeout:45000});
+        const ids=await page.locator('#chatRows [data-message-id]').evaluateAll(nodes=>nodes.map(node=>node.dataset.messageId));
+        for(let i=old+1;i<=head;i++)assert.equal(ids.filter(id=>id===selected.suffix+'-'+i).length,1);
+      }
       assert.equal(sendCalls,0);assert.deepEqual(errors,[]);
-      console.log(JSON.stringify({fixture:'synthetic commit to history and list',cpu:'6x',samples:20,p50_ms:percentile(samples,.5),p90_ms:percentile(samples,.9),reconnected_messages:19}));return;
+      console.log(JSON.stringify({fixture:'synthetic commit to history and list',cpu:'6x',samples:20,p50_ms:percentile(samples,.5),p90_ms:percentile(samples,.9),reconnected_batches:[19,111]}));return;
     }
     if(process.env.DIALOG_DISK_TEST==='1'){
       await openAndWait(dialogs[0]);
@@ -212,6 +216,11 @@ function percentile(values,p){const sorted=[...values].sort((a,b)=>a-b);return s
       for(const row of dialogs.slice(1,6))await openAndWait(row);
       const samples=[],handlers=[],requestStart=[],responseEnd=[],afterAuth=[],headers=[],historyReads=[...historyByChannel.values()].reduce((sum,n)=>sum+n,0);
       const initialRefs=referencedRows;
+      const trace=process.env.DIALOG_CLICK_TRACE?[]:null;
+      if(trace){
+        cdp.on('Tracing.dataCollected',event=>trace.push(...event.value));
+        await cdp.send('Tracing.start',{categories:'devtools.timeline,blink.user_timing,v8.execute'});
+      }
       if(process.env.DIALOG_CPU_PROFILE){await cdp.send('Profiler.enable');await cdp.send('Profiler.start');}
       for(let i=0;i<30;i++){
         const row=dialogs[1+(i%5)];
@@ -221,6 +230,7 @@ function percentile(values,p){const sorted=[...values].sort((a,b)=>a-b);return s
         await page.evaluate(route=>{
           window.__clickSample=new Promise((resolve,reject)=>document.addEventListener('click',()=>{
           const start=performance.now(),last='Synthetic '+route.suffix+' message 50';
+          performance.mark('dialog-bench-click');
           let headerAt,handler;
           document.addEventListener('click',()=>{handler=performance.now()-start;},{once:true});
           const frame=()=>{
@@ -230,6 +240,7 @@ function percentile(values,p){const sorted=[...values].sort((a,b)=>a-b);return s
             if(chat?.querySelectorAll('.operator-message').length>=10&&chat.textContent.includes(last)&&header){
               const req=window.__historyTiming;
               const end=performance.now();
+              performance.mark('dialog-bench-visible');
               resolve([end-start,req?.start>=start?req.start-start:null,req?.start>=start?req.end-start:null,headerAt,req?.start>=start?end-req.end:null,handler]);
             }else if(performance.now()-start>15000)reject(Error('Timed out waiting for ten messages'));
             else requestAnimationFrame(frame);
@@ -249,6 +260,22 @@ function percentile(values,p){const sorted=[...values].sort((a,b)=>a-b);return s
         await page.waitForFunction(()=>document.querySelector('#operatorConversationContent')?.getAttribute('aria-busy')==='false');
       }
       if(!baseline)assert(referencedRows-initialRefs>=300,'all ten authorized rows restored on each warm reopening');
+      if(trace){
+        const complete=new Promise(resolve=>cdp.once('Tracing.tracingComplete',resolve));
+        await cdp.send('Tracing.end');await complete;
+        const starts=trace.filter(e=>e.name==='dialog-bench-click').sort((a,b)=>a.ts-b.ts);
+        const ends=trace.filter(e=>e.name==='dialog-bench-visible').sort((a,b)=>a.ts-b.ts);
+        const total=new Map();
+        for(let i=0;i<starts.length;i++)for(const e of trace){
+          if(e.pid!==starts[i].pid||e.tid!==starts[i].tid||!e.dur)continue;
+          const us=Math.min(e.ts+e.dur,ends[i].ts)-Math.max(e.ts,starts[i].ts);
+          if(us<=0)continue;
+          const data=e.args?.data;
+          const label=e.name+(data?.url?' '+data.url.split('/').pop().slice(0,48)+':'+data.lineNumber:'');
+          total.set(label,(total.get(label)||0)+us/1000);
+        }
+        console.log('Mean traced milliseconds inside click-to-history (nested events overlap):',[...total].sort((a,b)=>b[1]-a[1]).slice(0,22).map(([key,value])=>[key,Math.round(value/starts.length)]));
+      }
       console.log('Click handler p90:',percentile(handlers,.9),'ms; frames before a response:',30-responseEnd.length);
       if(process.env.DIALOG_CPU_PROFILE){
         const {profile}=await cdp.send('Profiler.stop');
