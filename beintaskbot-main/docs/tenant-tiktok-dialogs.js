@@ -503,8 +503,11 @@
     view.commandStatus.dataset.tiktokCommandStatus='';
     const form=node('form','','operator-composer');
     view.entry=node('div','','operator-accept-action');view.entry.dataset.tiktokEntry='';
-    view.input=node('textarea');view.input.rows=1;view.input.maxLength=6000;view.input.placeholder=labels().write;
-    view.input.setAttribute('aria-label',labels().write);
+    const reason=({ru:'Для этого источника не назначен AI-помощник.',en:'No AI assistant is assigned to this source.',az:'Bu mənbəyə AI köməkçisi təyin edilməyib.'})[window.tenantI18n?.language]||'Для этого источника не назначен AI-помощник.';
+    form.innerHTML=window.tenantOperator.composerContents({
+      messageLabel:labels().write,sendLabel:labels().send,nativeTools:false,assistantReason:reason
+    });
+    view.input=form.querySelector('textarea');
     view.input.oninput=()=>{
       try{sessionStorage.setItem(pendingKey(view)+'-draft',view.input.value);}catch{}
       updateComposer(view,view.allowed);
@@ -514,23 +517,19 @@
         event.preventDefault();send(view);
       }
     };
-    view.send=node('button','↑','primary');view.send.type='submit';view.send.dataset.tiktokSend='';view.send.classList.add('operator-composer-primary');
-    view.send.setAttribute('aria-label',labels().send);view.send.title=labels().send;
+    view.send=form.querySelector('[type="submit"]');
+    view.send.dataset.tiktokSend='';view.send.classList.add('operator-composer-primary');
     try{
       const saved=JSON.parse(sessionStorage.getItem(pendingKey(view)));
       if(Array.isArray(saved))view.commands=saved;
       else if(saved?.id)view.commands=[{...saved,status:'posting'}];
       view.input.value=sessionStorage.getItem(pendingKey(view)+'-draft')||'';
     }catch{}
-    const actions=node('div','','operator-composer-actions');
-    view.work=node('div','','operator-active-lifecycle-actions');
-    const ai=node('button','AI','outline operator-icon-action');ai.type='button';
-    const reason=({ru:'Для этого источника не назначен AI-помощник.',en:'No AI assistant is assigned to this source.',az:'Bu mənbəyə AI köməkçisi təyin edilməyib.'})[window.tenantI18n?.language]||'Для этого источника не назначен AI-помощник.';
-    ai.disabled=true;ai.title=reason;ai.setAttribute('aria-label','AI · '+reason);
-    actions.append(ai,view.work,view.send);
+    const actions=form.querySelector('.operator-composer-actions');
+    view.work=form.querySelector('.operator-active-lifecycle-actions');
     window.tenantDialogComposer?.setSendIcon?.(view.send);
     view.emoji=window.tenantDialogComposer?.mountEmoji(view.input,actions,'tiktokComposer',view.send);
-    form.onsubmit=event=>{event.preventDefault();send(view);};form.append(view.input,actions);
+    form.onsubmit=event=>{event.preventDefault();send(view);};
     view.canReplyKnown=row.can_reply===true;
     updateComposer(view,view.canReplyKnown);
     if(context.source){
