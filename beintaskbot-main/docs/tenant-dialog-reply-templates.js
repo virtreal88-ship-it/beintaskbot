@@ -31,7 +31,7 @@
     '.operator-reply-template-root{position:relative}',
     '.operator-reply-template-suggestions{position:absolute;z-index:35;left:6px;right:6px;bottom:calc(100% + 6px);max-height:36dvh;overflow:auto;overscroll-behavior:contain;padding:6px;border:1px solid var(--line,#d9e3de);border-radius:12px;background:var(--card,#fff);color:var(--ink,#18332c);box-shadow:0 10px 30px #0003}',
     '.operator-reply-template-suggestions[hidden]{display:none!important}',
-    '.operator-reply-template-suggestions>strong{display:block;padding:7px 9px;color:var(--muted,#64776f);font-size:12px}',
+    '.operator-reply-template-suggestions>.operator-suggestions-heading{background:var(--card,#fff)}',
     '.operator-reply-template-suggestions button{display:grid;width:100%;min-height:44px;gap:3px;padding:8px 10px;border:0;border-radius:8px;background:transparent;color:inherit;text-align:left;white-space:normal}',
     '.operator-reply-template-suggestions button:hover,.operator-reply-template-suggestions button:focus-visible{background:var(--paper,#f4f8f5)}',
     '.operator-reply-template-suggestion{display:flex;align-items:center;gap:4px}',
@@ -170,7 +170,7 @@
     return true;
   }
   function renderSuggestions(state){
-    if(!canInsert(state)||!state.showSuggestions){state.suggestions.hidden=true;state.suggestions.replaceChildren();return;}
+    if(!canInsert(state)||!state.showSuggestions||window.tenantDialogQuickReplies?.isDismissed(state.input)){state.suggestions.hidden=true;state.suggestions.replaceChildren();return;}
     const language=window.tenantI18n?.language;
     const locale=language==='en'||language==='ru'?language:'az';
     const alternate=locale==='az'?'en':'az';
@@ -193,7 +193,11 @@
     }).filter(entry=>entry.primary||entry.fallback)
       .sort((a,b)=>b.primary-a.primary||b.fallback-a.fallback||String(a.item.name).localeCompare(String(b.item.name))).slice(0,5);
     if(!matches.length){state.suggestions.hidden=true;return;}
-    const title=document.createElement('strong');title.textContent=copy('suggestions');state.suggestions.append(title);
+    const heading=document.createElement('div'),title=document.createElement('strong');
+    heading.className='operator-suggestions-heading';title.textContent=copy('suggestions');heading.append(title);
+    const close=window.tenantDialogQuickReplies?.closeButton(state.input);
+    if(close)heading.append(close);
+    state.suggestions.append(heading);
     for(const {item} of matches){
       const row=document.createElement('div');row.className='operator-reply-template-suggestion';
       const button=document.createElement('button');button.type='button';
@@ -373,6 +377,7 @@
     if(!mounted)return;
     mounted.inputObserver.disconnect();
     mounted.input.removeEventListener('input',mounted.onInput);
+    mounted.input.removeEventListener('tenant-reply-suggestions-dismissed',mounted.onDismiss);
     mounted.button.remove();mounted.suggestions.remove();
     mounted.root.classList.remove('operator-reply-template-root');
     mounted=null;modalClose?.();
@@ -388,7 +393,7 @@
     button.hidden=true;button.id='operatorReplyTemplatesOpen';button.textContent=copy('button');
     button.setAttribute('aria-haspopup','dialog');button.setAttribute('aria-expanded','false');
     button.setAttribute('role','menuitem');
-    const suggestions=document.createElement('div');suggestions.className='operator-reply-template-suggestions';suggestions.hidden=true;suggestions.setAttribute('role','listbox');suggestions.setAttribute('aria-label',copy('suggestions'));
+    const suggestions=document.createElement('div');suggestions.className='operator-reply-template-suggestions';suggestions.hidden=true;suggestions.setAttribute('role','group');suggestions.setAttribute('aria-label',copy('suggestions'));
     const state={menu,input,root,button,suggestions,identity:owner.key,templates:[],allowed:[],loaded:false,loading:false,loadSerial:0,error:'',available:false,renderManager:null,onInput:null,showSuggestions:false};
     state.onInput=event=>{
       state.showSuggestions=event.detail?.replyInserted!==true&&event.detail?.draftRestored!==true;
@@ -400,6 +405,8 @@
       document.querySelectorAll('#operatorReplyTemplateModal [data-reply-template-insert]').forEach(node=>{node.disabled=!canInsert(state);});
     });
     state.inputObserver.observe(input,{attributes:true,attributeFilter:['disabled','readonly']});
+    state.onDismiss=()=>{state.showSuggestions=false;renderSuggestions(state);};
+    state.input.addEventListener('tenant-reply-suggestions-dismissed',state.onDismiss);
     state.input.addEventListener('input',state.onInput);
     button.addEventListener('click',()=>{
       const details=menu.closest('details');

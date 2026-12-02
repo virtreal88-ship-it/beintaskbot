@@ -193,6 +193,7 @@
         if(unconfirmedQuote)markRestoredQuote(pending.request_id);
       }
     }
+    const suggestionScope=window.tenantDialogQuickReplies?.scope(input);
     const binding={
       scope,
       current:()=>input.isConnected&&isCurrent(),
@@ -287,6 +288,7 @@
           return;
         }
         if(!forgetPending(pending.request_id))return;
+        window.tenantDialogQuickReplies?.resetDismissal(suggestionScope);
         // A refresh can replace the composer while this request is in flight.
         // Settle the visible draft only for the same employee and physical dialog.
         if(activeSend?.scope===scope&&activeSend.current())await activeSend.accepted(pending,sent);
