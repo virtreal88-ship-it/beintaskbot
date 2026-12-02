@@ -280,6 +280,19 @@
     node.addEventListener('cancel',event=>{event.preventDefault();close.click();});
     start.onclick=()=>void begin();reject.onclick=()=>void rejectCall();end.onclick=()=>void stop();mute.onclick=()=>{const s=session;if(!s?.media||s.stopping)return;s.muted=!s.muted;s.media.setMuted(s.muted);draw();};
     draw();node.show();
+    presentIncoming(modal);
+  }
+  function presentIncoming(panel){
+    if(panel?.call?.direction!=='inbound'||!panel.node.open)return;
+    // A non-modal dialog below a CRM modal is both covered and inert. Keep
+    // the call controls in the active modal's subtree and in the top layer.
+    const node=panel.node;
+    const host=Array.from(document.querySelectorAll('dialog:modal')).at(-1)||document.body;
+    if(node.parentNode!==host)host.append(node);
+    if(typeof node.showPopover==='function'&&!node.matches(':popover-open')){
+      node.popover='manual';
+      node.showPopover();
+    }
   }
   async function rejectCall(){const m=modal;if(!m?.call)return;try{await api({...m.route,op:'reject',call_id:m.call.id,request_id:crypto.randomUUID()});closeModal();void poll();}catch(e){if(modal===m)m.error.textContent=e.message;}}
   function draw(){
@@ -355,7 +368,7 @@
     }catch(e){diagnostic(s,s.sent?'control_unavailable':'audio_setup_failed');release(s);s.preparing=false;s.error=e.message;if(s.sent||s.call&&!terminal(s.call)){if(!s.call)s.call={state:'unknown'};void stop(s);}else{s.call={state:'failed',recording_state:'none'};draw();}}
   }
   async function poll(){
-    if(polling||!identity||!enabled)return;polling=true;const generation=revision;
+    if(polling||!identity)return;polling=true;const generation=revision;
     try{
       const result=await api();if(generation!==revision||key()!==identity)return;
       enabled=result.enabled===true;online=result.online===true;testNumber=/^[0-9]{5,22}$/.test(result.test_number||'')?result.test_number:'';calls=result.calls||[];
@@ -369,10 +382,14 @@
           if(call.error_code&&!terminal(call)&&!s.stopping){diagnostic(s,'connection_failed');s.error='Не удалось подключить звонок. Завершаем соединение.';void stop(s);}}
       }
       const incoming=calls.find(c=>c.state==='incoming'&&!c.claimed);
-      if(incoming&&!busy()&&(!modal||terminal(session?.call||modal.call))){closeModal();session=null;show(incoming,incoming);}
+      if(incoming&&!busy()&&(!modal||modal.call?.id!==incoming.id)){
+        const current=window.tenantOperator?.currentDialog;
+        show(sameRoute(current,incoming)?current:incoming,incoming);
+      }
       if(modal?.call&&!session){const fresh=calls.find(c=>c.id===modal.call.id);if(fresh){modal.call=fresh;if(fresh.claimed||terminal(fresh))closeModal();}else closeModal();}
-      refreshRecordings();mount();draw();
+      presentIncoming(modal);refreshRecordings();mount();draw();
     }catch(e){
+      if(generation!==revision||key()!==identity)return;
       // Admission backpressure is not evidence that an established audio link
       // or membership has ended. Retry only this read, for at most six seconds;
       // the audio relay independently rechecks live authority every 3 seconds.
@@ -388,11 +405,11 @@
   }
   function schedule(){
     clearTimeout(timer);
-    if(!identity||!enabled)return;
+    if(!identity)return;
     const s=session;
     const connecting=s?.sent&&s.call&&!s.stopping&&!terminal(s.call)&&!s.controlBusySince&&
       (!s.answered||!s.pcmSent||s.call.direction==='inbound'&&s.call.state!=='connected');
-    timer=setTimeout(()=>void poll(),connecting?500:2000);
+    timer=setTimeout(()=>void poll(),!enabled?30000:connecting?500:2000);
   }
   function mount(){
     const host=document.getElementById('operatorBrowserCallHost'),route=window.tenantOperator?.currentDialog;if(!host)return;
@@ -409,5 +426,6 @@
   document.addEventListener('tenant-auth-invalid',()=>{revision++;clearTimeout(timer);release(session);session=null;identity='';sources=[];pendingRecordings.clear();enabled=false;closeModal();});
   window.addEventListener('pagehide',()=>{stopRing();stopRingback();clearTimeout(timer);clearInterval(modal?.clockTimer);if(busy()){diagnostic(session,'page_hidden');void stop(session);}release(session);});
   document.addEventListener('visibilitychange',()=>{if(!document.hidden)void poll();});
+  window.addEventListener('pageshow',event=>{if(event.persisted)void poll();});
   changed();
 })();

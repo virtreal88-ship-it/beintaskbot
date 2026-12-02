@@ -45,6 +45,20 @@ def test_conflicting_two_existing_histories_are_not_joined(managed):
     assert db.execute('SELECT conversation_id,lead_id,phone,display_name FROM saas_connect_conversations ORDER BY lead_id')==before
     assert not db.execute('SELECT * FROM saas_connect_direct_identities WHERE identity_key=%s',(LID,));db.commit()
 
+
+def test_ringing_lid_uses_exact_verified_number_and_meaningful_name(managed):
+    db, _, cfg = managed
+    calls.sync(cfg, snapshot(2, active=[incoming()]))
+    assert calls.status(PROFILE)['calls'][0]['phone'] == ''
+    calls.sync(cfg, snapshot(3, active=[incoming(caller=CALLER)]))
+    db.execute("""UPDATE saas_connect_conversations
+                  SET phone='', display_name=conversation_id, contact_name='Caller'
+                  WHERE tenant_id=%s AND connect_channel_id=%s AND conversation_id=%s""",
+               (A, CA, LID))
+    db.commit()
+    call = calls.status(PROFILE)['calls'][0]
+    assert (call['state'], call['display_name'], call['phone']) == ('incoming', 'Caller', PN.split('@')[0])
+
 @pytest.mark.parametrize('caller',[{'phone_jid':LID,'display_name':'Guess'}, {**CALLER,'display_name':'bad\nname'}, {**CALLER,'extra':'no'}, {**CALLER,'phone_jid':'https://invalid'}])
 def test_invalid_caller_evidence_fails_before_call_creation(managed,caller):
     db,key,cfg=managed
