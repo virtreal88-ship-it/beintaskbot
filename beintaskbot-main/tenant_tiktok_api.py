@@ -1,5 +1,6 @@
 """Owner-only pilot access to the selected company's private TikTok gateway."""
 import hmac
+from importlib.util import find_spec
 import json
 import time
 import os
@@ -13,6 +14,10 @@ from tenant_browser_calls_api import HEADERS, body
 from tenant_linear_policy import TenantLinearError
 from tenant_tiktok_source import source_access
 from worker_crm_capacity import session_io
+
+
+# The contextual document endpoint is shipped independently with CRM relationships.
+HAS_DIALOG_DOCUMENTS = find_spec("tenant_external_dialog_documents_api") is not None
 
 
 def pilot_owner(profile):
@@ -176,6 +181,8 @@ def handler(member, origin, logger):
                         from tenant_policy import TenantPolicy
                         response["can_save_contact"] = TenantPolicy(current).allows_action("customers","view") and any(
                             TenantPolicy(current).allows_action("customers", permission) for permission in ("create","update"))
+                    if workspace and "dialogs" in response:
+                        response["related_documents_available"]=HAS_DIALOG_DOCUMENTS
                     if workspace and not source_access(profile,"update"):
                         if "can_reply" in response:
                             response["can_reply"] = False

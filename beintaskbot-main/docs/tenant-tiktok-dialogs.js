@@ -549,7 +549,7 @@
     const route={provider:'tiktok',lead_id:0,channel_id:context.source,conversation_id:row.thread};
     if(view.companyHost)window.tenantDialogueCompany?.mount({
       host:view.companyHost,nameHost:companyName,route:{...route,lead_id:'0'},
-      member:context.member,isCurrent:view.isCurrent,multiCompany:true,selectionOnly:true,crmEnabled:true,
+      member:context.member,isCurrent:view.isCurrent,multiCompany:true,selectionOnly:true,crmEnabled:context.documents===true,
       onCrmOpen:host=>{view.records=window.tenantDialogCrm?.mountDocuments({host,route,member:context.member,isCurrent:view.isCurrent});},
       onCrmClear:()=>view.records?.abort()
     });
@@ -573,7 +573,7 @@
           if(Array.isArray(state.dialogs)){
             let page=state;
             while(true){
-              ctx.readOnly=page.read_only===true;rows.push(...page.dialogs);
+              ctx.documents=page.related_documents_available===true;ctx.readOnly=page.read_only===true;rows.push(...page.dialogs);
               if(!page.next)break;
               page=await chatApi(ctx,{snapshot:'1',after:page.next},null,ctx.abort.signal);
             }
