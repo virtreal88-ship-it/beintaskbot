@@ -369,14 +369,27 @@
     return nativePath+(id?'/'+encodeURIComponent(id):'')+'?'+new URLSearchParams({...identity(),...params});
   }
   const readLinkedTasks=source=>api(linkedPath(null,{linked_from:JSON.stringify(source)}));
-  function showContextTask(doc,isCurrent,signal){
-    if(!isCurrent()||doc.kind!=='task'||!taskId('native',doc.id))return;
+  async function showContextTask(doc,isCurrent,signal){
+    if(signal.aborted||!isCurrent()||doc.kind!=='task'||!taskId('native',doc.id))return;
     const modal=ensureCard(),serial=++cardRevision;
     opener=document.activeElement;
-    card={source:'native',id:doc.id,task:{...doc,ordinary_task_read:doc.native_card_available===true},actions:{},linked:true};
+    card={source:'native',id:doc.id,task:doc,actions:{},linked:true};
     modal.dataset.linkedContext='true';modal.classList.add('show');
+    $('taskFlowCardNotice').classList.remove('show');
     renderCard();modal.querySelector('[data-task-card-close]').focus();
     signal.addEventListener('abort',()=>{if(cardRevision===serial)closeCard();},{once:true});
+    if(doc.native_card_available!==true||!allowed())return;
+    const scope=capture();
+    try{
+      const data=await read('native',{task_id:doc.id},scope);
+      if(signal.aborted||!isCurrent()||!current(scope)||serial!==cardRevision||!modal.classList.contains('show'))return;
+      const access=data.sources?.find(item=>item.source==='native');
+      if(access?.view!==true||data.source!=='native'||!rowValid('native',data.task)||data.task.id!==doc.id)return;
+      card={source:'native',id:doc.id,task:data.task,actions:taskActions('native',data.task,access)};
+      renderCard();
+    }catch{
+      // The independently authorized contextual projection remains readable.
+    }
   }
   async function openLinkedTask(id,source){
     if(!taskId('native',id)||!allowed())return false;
@@ -492,12 +505,6 @@
         (row.related_company||row.operator_company_name?field(related.company,row.related_company?.name||row.operator_company_name):'')+
         (row.creation_reason?field(related.reason,row.creation_reason):'')+
         (row.resolution?field(related.resolution,row.resolution):'')+'</div>');
-      if(card.linked&&row.ordinary_task_read===true){
-        add(c.view,()=>{
-          hide($('taskFlowCard'),false);
-          void openFromLink('native',row.id);
-        },'data-task-open-ordinary');
-      }
       if(row.status==='open'&&actions.complete===true){
         const result=document.createElement('textarea');result.maxLength=3500;result.id='nativeTaskResolution';
         result.placeholder=related.resolution;result.setAttribute('aria-label',related.resolution);

@@ -20,6 +20,32 @@ async function create(b,source){
 }
 async function refreshProfile(b,change){change(b.f);b.w.tenantRequestCoordinator.reset();await b.w.tenantReloadProfile();await settle();}
 const tests=[];function test(name,fn){tests.push([name,fn]);}
+test('dialog task opens the full native card in place only after a current ordinary read',async()=>{
+ const b=await mount();try{
+  const flow=b.w.tenantTaskFlow,location=b.w.location.href;
+  const doc={kind:'task',id:b.f.task,text:'Related projection',status:'open'};
+  const show=(data,ctrl)=>flow.showContextTask(data,()=>!ctrl.signal.aborted,ctrl.signal);
+  const modal=()=>el(b,'taskFlowCard');
+  let ctrl=new b.w.AbortController(),start=b.f.calls.length;
+  await show(doc,ctrl);
+  assert.equal(b.f.calls.length,start);
+  assert.match(modal().textContent,/Related projection/);
+  ctrl.abort();
+  ctrl=new b.w.AbortController();
+  await show({...doc,native_card_available:true},ctrl);
+  assert.match(modal().textContent,/PRIVATE task A/);
+  assert.equal(b.w.location.href,location);
+  assert(!modal().querySelector('[data-task-open-ordinary]'));
+  ctrl.abort();
+  ctrl=new b.w.AbortController();
+  b.f.hold=url=>url.searchParams.get('task_id')===b.f.task;
+  const pending=show({...doc,native_card_available:true},ctrl);
+  await settle();assert.equal(b.f.pending.length,1);
+  ctrl.abort();b.f.pending.shift()();await pending;
+  assert.equal(modal().classList.contains('show'),false);
+  assert.equal(posts(b).length,0);
+ }finally{b.w.close();}
+});
 test('integration refresh timestamps retain task nodes, source, filters and open card; binding changes conceal',async()=>{
  const b=await mount();try{
   await refreshProfile(b,f=>{f.profile.integrations=[{provider:'kommo',status:'connected',account_domain:'fixture',connected_at:'2026-01-01',updated_at:'first',metadata:{account_id:'one'}}];});
