@@ -90,6 +90,25 @@ class OwnerPilotTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual([r["body"] for r in (await res.json())["messages"]], ["hello","test outbound"])
         self.assertEqual(self.dispatches, [command["request"]])
 
+    async def test_native_task_reads_only_the_exact_tiktok_thread(self):
+        from tenant_tiktok_api import prove_thread, read_linked_task_thread
+        from tenant_linear_policy import TenantLinearError
+        profile={**self.profile,"active":True}
+        origin={"kind":"dialog","provider":"tiktok","channel_id":self.scope[1],"conversation_id":"peer"}
+        self.assertEqual(await prove_thread(profile,origin),(self.scope[1],"peer"))
+        with self.assertRaises(TenantLinearError):
+            await prove_thread(profile,{**origin,"channel_id":str(uuid4())})
+        transfer={**profile,"role":"worker","permissions":["tasks"]}
+        task=str(uuid4())
+        with patch("tenant_native_task_links.tiktok_target",return_value=(self.scope[1],"peer")) as proof:
+            value=await read_linked_task_thread(transfer,task)
+            self.assertEqual([message["body"] for message in value["messages"]],["hello"])
+            self.assertEqual(proof.call_count,2)
+        with patch("tenant_native_task_links.tiktok_target",side_effect=TenantLinearError("denied",404)):
+            with self.assertRaises(TenantLinearError):
+                await read_linked_task_thread(transfer,task)
+        self.assertEqual(self.dispatches,[])
+
     async def test_assigned_staff_cannot_manage_login_or_act_as_another_operator(self):
         from tenant_tiktok_source import policy_key
         key=policy_key(self.scope[1])

@@ -431,10 +431,12 @@ def test_native_tasks_inherit_exact_case_and_create_linked_deal(crm_db,monkeypat
     from contextlib import nullcontext
     from types import SimpleNamespace
     from tenant_support_case_activity import project
+    import tenant_native_task_links as links
 
     f=crm_db
     db,tenant,actor=f['db'],f['tenant'],f['actor']
     monkeypatch.setattr(tasks,'_connect',lambda:db)
+    monkeypatch.setattr(links,'_connect',lambda:db)
     route=_dialog(f,'12025550921@s.whatsapp.net',8021+int(scoped))
     company=_company(f,'Task account')
     _bind_company(f,route,company)
@@ -506,8 +508,20 @@ def test_native_tasks_inherit_exact_case_and_create_linked_deal(crm_db,monkeypat
                    (worker,tenant,restricted['id']))
         db.commit()
         visible=tasks.get_task(tenant,restricted['id'],actor_id=worker)
-        assert 'related_case_id' not in visible and 'related_dialog' not in visible
-        assert not visible['contact_id'] and not visible['channel_id']
+        assert visible['related_case_id']==case_a and visible['related_dialog']['channel_id']==f['channel']
+        assert not visible['ordinary_case_read'] and not visible['ordinary_dialog_read']
+        viewer={'tenant_id':tenant,'telegram_id':worker}
+        assert links.read_target(viewer,restricted['id'],'case')['id']==case_a
+        assert links.read_target(viewer,restricted['id'],'dialog')['messages']==[]
+        with pytest.raises(TenantLinearError):
+            links.read_target(viewer,restricted['id'],'deal')
+        with pytest.raises(TenantLinearError):
+            links.linked_tasks(viewer,{'kind':'case','id':case_a},target_id=restricted['id'])
+        projected=links.linked_tasks(f['profile'],{'kind':'case','id':case_a},target_id=restricted['id'])
+        assert projected['id']==str(restricted['id']) and 'related_dialog' not in projected
+        with pytest.raises(TenantLinearError):
+            links.linked_tasks(f['profile'],{'kind':'case','id':case_b},target_id=restricted['id'])
+        assert links.linked_tasks(f['profile'],{'kind':'deal','id':deal_id},target_id=linked['id'])['id']==str(linked['id'])
     with pytest.raises((TenantLinearError,tasks.NativeTaskAccessError)):
         tasks.create_task(tenant,None,'Unauthorized case origin',worker,created_by=worker,
                           actor_id=worker,idempotency_key=_id(),origin=origin)

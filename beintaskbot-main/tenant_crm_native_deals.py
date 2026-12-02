@@ -122,7 +122,7 @@ def create_deal(tenant_id, title, pipeline_id, stage_id, *, contact_id=None, res
                     raise CRMAccessError('task_already_linked',409)
                 require_local_relation(cur,tenant_id,'deal')
                 visible_context(cur,profile,task)
-                if task.get('channel_id') and not task.get('related_dialog'):
+                if task.get('channel_id') and not task.get('ordinary_dialog_read'):
                     raise CRMAccessError('task_origin_unavailable',404)
                 if task.get('company_id'):
                     task_company = task['company_id']

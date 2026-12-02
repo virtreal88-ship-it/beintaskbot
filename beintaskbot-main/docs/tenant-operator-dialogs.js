@@ -3567,7 +3567,7 @@
   const hasDialogCrm=route=>['connect','kommo'].includes(route.provider)
     &&(!embeddedConversation||embeddedConversation.supportCase)&&!route.archive_read_only&&!route.owner_overview_read_only&&!route.search_overview_read_only
     &&(capabilities.dialog_company_binding===true||hasRight('customers')||hasRight('deals')||hasRight('tasks')
-      ||canCreateDialogDeal(route)||canCreateDialogTask(route));
+      ||canCreateDialogDeal(route)||canCreateDialogTask(route)||Boolean(window.tenantTaskFlow));
   const hasDialogCases=route=>route?.provider==='connect'&&!embeddedConversation&&!route.case_attachment
     &&!route.colleague_read_only&&(capabilities.support?.view??capabilities.modules?.support)===true;
   function openDialogDealCreate(route){

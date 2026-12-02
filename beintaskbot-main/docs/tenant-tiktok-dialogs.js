@@ -188,6 +188,34 @@
       header.append(show,phone);
     }
     view.work=node('div','','operator-actions');
+    if(context.source&&window.tenantTaskFlow){
+      const flow=window.tenantTaskFlow;
+      const source={kind:'dialog',provider:'tiktok',channel_id:context.source,conversation_id:view.id};
+      const related=node('div','','operator-actions');
+      const current=()=>chat===view&&!view.abort.signal.aborted;
+      const loadTasks=async()=>{
+        if(!current())return;
+        try{
+          const result=await flow.readLinkedTasks(source);
+          if(!current())return;
+          related.replaceChildren();
+          flow.renderRelated(related,result.tasks,source);
+        }catch{}
+      };
+      const bridge=window.tenantTaskBridge;
+      if(bridge?.canCreate?.()){
+        const create=node('button',bridge.label(),'outline');create.type='button';
+        create.onclick=async()=>{
+          create.disabled=true;
+          try{
+            if(await flow.createFromDialog(current,source,loadTasks)===false&&current())view.error.textContent=flow.labels().unavailable;
+          }catch{if(current())view.error.textContent=flow.labels().unavailable;}
+          finally{if(current())create.disabled=false;}
+        };
+        header.append(create);
+      }
+      body.append(related);void loadTasks();
+    }
     workControls(view,row,context.readOnly);
     if(context.source&&!view.allowed)view.status.textContent='';
     body.append(view.work,view.earlier,view.log,view.error,view.status,form);shell.append(body);

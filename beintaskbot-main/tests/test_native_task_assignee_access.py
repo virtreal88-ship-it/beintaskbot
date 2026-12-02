@@ -641,3 +641,23 @@ def test_manager_can_create_and_finish_own_task_without_deal(native):
     done=tasks.set_task_state(A,task['id'],'completed',actor_id=manager,resolution='Completed on call')
     assert done['status']=='completed'
     assert native['db'].execute("SELECT count(*) AS n FROM saas_crm_native_deals WHERE tenant_id=%s",(A,))[0]['n']==before
+
+
+def test_operator_can_transfer_own_task_to_manager_only_with_existing_assignment_grant(native):
+    actor=35
+    task=tasks.create_task(A,None,'Operator follow-up',actor,created_by=actor,
+                           idempotency_key=str(uuid.uuid4()))
+    with pytest.raises(tasks.NativeTaskAccessError,match='forbidden_assignment'):
+        tasks.update_task(A,task['id'],task['text'],34,actor_id=actor)
+    native['db'].execute("""UPDATE saas_tenant_members
+        SET permissions='["tasks:view","tasks:create","tasks:update","tasks:assign"]'::jsonb
+        WHERE tenant_id=%s AND telegram_id=%s""",(A,actor))
+    native['db'].commit()
+    options=tasks.task_options(A,actor,task_id=task['id'])
+    assert options['assignment']['scope']=='manager'
+    assert {row['telegram_id'] for row in options['members']}=={actor,34}
+    with pytest.raises(tasks.NativeTaskAccessError,match='forbidden_assignment'):
+        tasks.update_task(A,task['id'],task['text'],41,actor_id=actor)
+    moved=tasks.update_task(A,task['id'],task['text'],34,actor_id=actor)
+    assert moved['created_by']==actor and moved['responsible_id']==34
+    assert tasks.get_task(A,task['id'],actor_id=34)['responsible_id']==34

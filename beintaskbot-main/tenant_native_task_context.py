@@ -1,4 +1,4 @@
-"""Source resolution for native tasks. Context references never grant access."""
+"""Resolve task origins and project direct links independently of write grants."""
 import json
 import uuid
 
@@ -15,6 +15,13 @@ def normalize_origin(value, deal_id):
     kind = value.get('kind')
     if kind == 'case' and set(value) == {'kind', 'id'}:
         return {'kind': kind, 'id': str(uuid.UUID(str(value['id'])))}
+    if kind=='dialog' and value.get('provider')=='tiktok':
+        if set(value)!={'kind','provider','channel_id','conversation_id'}:
+            raise ValueError('invalid task origin')
+        thread=value['conversation_id']
+        if not isinstance(thread,str) or not thread or len(thread)>240 or any(ord(c)<32 for c in thread):
+            raise ValueError('invalid task origin')
+        return {**value,'channel_id':str(uuid.UUID(value['channel_id']))}
     if kind == 'dialog' and set(value) == {'kind','provider','lead_id','channel_id','conversation_id'}:
         if value['provider'] not in ('connect','kommo'):
             raise ValueError('invalid task origin')
@@ -62,7 +69,7 @@ def current_operator_company(cur, tenant, profile, value, *, lock=False):
     return None
 
 
-def inherit(cur, tenant, actor, origin, deal):
+def inherit(cur, tenant, actor, origin, deal, *, tiktok_thread=None):
     """Resolve server-owned values; the caller provides only a source reference."""
     from tenant_dialog_crm_relations import _dialog_company, _saved_dialog_contact, _verified_phone
     context = {'contact_id':None,'company_id':None,'channel_id':None,'conversation_id':'','operator_company_ref':None}
@@ -83,7 +90,16 @@ def inherit(cur, tenant, actor, origin, deal):
         raise CRMAccessError('task_origin_unavailable',404)
     profile = {'tenant_id':tenant,'telegram_id':actor}
     source = _case_route(cur,profile,origin['id'],'update') if origin['kind']=='case' else origin
+    if source.get('provider')=='tiktok':
+        from tenant_native_task_links import proof
+        proof(cur,profile,source,tiktok_thread=tiktok_thread)
+        return context
     _, _, policy, route = authorized_route(cur, profile, source)
+    if source.get('provider')=='kommo':
+        from tenant_crm_relation_identity import current_binding
+        binding=current_binding(cur,tenant)
+        if binding:
+            origin.update(account_id=binding.account_id,connection_generation=binding.connection_generation)
     if route.get('owner_overview_read_only'):
         raise CRMAccessError('task_origin_unavailable',404)
     if route['provider']=='connect':
@@ -147,49 +163,57 @@ def visible_context(cur, profile, task):
     from tenant_support_access import require
     tenant = profile['tenant_id']
     origin = task.get('origin') or {}
+    from tenant_native_task_links import exact_dialog
     if origin.get('kind') == 'case':
+        cur.execute("SELECT id FROM saas_support_tickets WHERE tenant_id=%s::uuid AND id=%s::uuid AND deleted_at IS NULL",
+                    (tenant,origin['id']))
+        if cur.fetchone():
+            task['related_case_id']=origin['id']
+            task['ordinary_case_read']=False
         try:
             require(cur,profile,origin['id'])
         except TenantLinearError as error:
             if error.status not in (403,404,409):
                 raise
         else:
-            task['related_case_id'] = origin['id']
-    source = origin if origin.get('kind')=='dialog' else None
-    if source is None and task.get('channel_id'):
-        cur.execute("""SELECT 'connect' AS provider,lead_id,connect_channel_id::text AS channel_id,conversation_id
-            FROM saas_connect_conversations WHERE tenant_id=%s::uuid AND connect_channel_id=%s::uuid
-            AND conversation_id=%s""",(tenant,task['channel_id'],task['conversation_id']))
-        source=cur.fetchone()
+            task['ordinary_case_read']=True
+    source=exact_dialog(cur,tenant,task)
     if source:
-        try:
-            _, _, _, route = authorized_route(cur,profile,source)
-        except TenantLinearError as error:
-            if error.status not in (403,404,409):
-                raise
-        else:
-            task['related_dialog'] = {k:route[k] for k in ('provider','lead_id','channel_id','conversation_id')}
-    if task.get('deal_id') and readable_deal(cur,profile,task['deal_id']):
-        task['related_deal_id'] = str(task['deal_id'])
+        task['related_dialog']=dict(source)
+        task['ordinary_dialog_read']=False
+        if source['provider']!='tiktok':
+            try:
+                authorized_route(cur,profile,source)
+            except TenantLinearError as error:
+                if error.status not in (403,404,409):
+                    raise
+            else:
+                task['ordinary_dialog_read']=True
+    if task.get('deal_id'):
+        cur.execute("SELECT id FROM saas_crm_native_deals WHERE tenant_id=%s::uuid AND id=%s::uuid AND archived_at IS NULL",
+                    (tenant,task['deal_id']))
+        if cur.fetchone():
+            task['related_deal_id']=str(task['deal_id'])
+            task['ordinary_deal_read']=readable_deal(cur,profile,task['deal_id'])
     for task_key,module,table,column,name in (
         ('company_id','companies','saas_crm_native_companies','name','related_company'),
         ('contact_id','customers','saas_crm_native_contacts','display_name','related_contact'),
     ):
         if task.get(task_key):
             predicate,args=scoped_sql(profile,module,'view','r')
-            cur.execute(f'''SELECT r.id::text,r.{column} AS name FROM {table} r
-              WHERE r.tenant_id=%s::uuid AND r.id=%s::uuid AND r.archived_at IS NULL AND ({predicate})''',
-              [tenant,task[task_key],*args])
+            cur.execute(f'''SELECT r.id::text,r.{column} AS name,({predicate}) AS ordinary_read FROM {table} r
+              WHERE r.tenant_id=%s::uuid AND r.id=%s::uuid AND r.archived_at IS NULL''',
+              [*args,tenant,task[task_key]])
             if entry:=cur.fetchone():
                 task[name]=dict(entry)
     bound=current_operator_company(cur,tenant,profile,task.get('operator_company_ref'))
     if bound:
         task['operator_company_name']=bound['account']
     task['can_create_deal'] = (not task.get('deal_id')
-        and (not task.get('company_id') or bool(task.get('related_company')))
+        and (not task.get('company_id') or bool((task.get('related_company') or {}).get('ordinary_read')))
         and (not task.get('operator_company_ref') or bool(bound))
-        and (not task.get('contact_id') or bool(task.get('related_contact')))
-        and (not task.get('channel_id') or bool(task.get('related_dialog'))) and task.get('capabilities',{}).get('update') is True
+        and (not task.get('contact_id') or bool((task.get('related_contact') or {}).get('ordinary_read')))
+        and (not task.get('channel_id') or bool(task.get('ordinary_dialog_read'))) and task.get('capabilities',{}).get('update') is True
         and TenantPolicy(profile).allows_action('deals','create'))
 
 
@@ -206,11 +230,10 @@ def audit(cur, tenant, actor, task, action, payload):
 def related_tasks(cur, profile, *, contact_id=None, company_id=None):
     if not profile:
         return []
-    from tenant_native_task_access import read_where
-    where,args=read_where(profile)
+    # The calling store has just read the exact contact/company under its own ACL.
+    args=[profile['tenant_id']]
     column,ident=('contact_id',contact_id) if contact_id else ('company_id',company_id)
     cur.execute(f"""SELECT t.id::text,t.text,t.status FROM saas_crm_native_tasks t
-      LEFT JOIN saas_crm_native_deals d ON d.tenant_id=t.tenant_id AND d.id=t.deal_id
-      WHERE {where} AND t.{column}=%s::uuid
+      WHERE t.tenant_id=%s::uuid AND t.archived_at IS NULL AND t.{column}=%s::uuid
       ORDER BY t.created_at DESC,t.id DESC LIMIT 30""",[*args,ident])
     return [dict(row) for row in cur.fetchall()]

@@ -122,6 +122,22 @@ test('related deal opens above the task card and the deal can reopen the task',a
   assert.deepEqual(b.errors,[]);
  }finally{b.w.close();}
 });
+test('direct deal and reverse task links can be read without edit rights',async()=>{
+ const b=await mount();try{
+  Object.assign(b.f.native[0],{related_deal_id:b.f.deal,ordinary_deal_read:false});
+  await b.w.tenantTaskFlow.open('native',b.f.task);await settle();
+  b.d.querySelector('[data-task-open-deal]').click();await settle();
+  assert.equal(el(b,'taskFlowCardTitle').textContent,'Scoped Deal');
+  assert.equal(el(b,'taskFlowCardBody').textContent,'One exact record');
+  assert.equal(el(b,'taskFlowCardActions').querySelector('[data-task-card-edit]'),null);
+  await b.w.tenantTaskFlow.openLinkedTask(b.f.task,{kind:'deal',id:b.f.deal});await settle();
+  assert.equal(el(b,'taskFlowCardTitle').textContent,'Scoped Task');
+  assert.equal(el(b,'taskFlowCardActions').querySelector('[data-task-open-ordinary]'),null);
+  assert.equal(el(b,'taskFlowCardActions').querySelector('[data-task-card-state]'),null);
+  assert.equal(posts(b).length,0);
+  assert.deepEqual(b.errors,[]);
+ }finally{b.w.close();}
+});
 test('normal bootstrap and reload read two bounded sources; one explicit creation entry',async()=>{
  const b=await mount();try{assert.deepEqual(b.errors,[]);assert.equal(b.d.querySelectorAll('#view-tasks .crm-toolbar-actions .primary').length,1);assert.equal(el(b,'nativeTaskCount').textContent,'Задач: 1 / 1');assert.match(el(b,'nativeTaskCount').title,/1.*1.*загруженных/);assert.equal(el(b,'kommoTaskCount').textContent,'Задач: 1 / 1');assert.match(el(b,'kommoTaskCount').title,/1.*1.*загруженных/);assert.equal(el(b,'kommoTaskCount').getAttribute('aria-label'),el(b,'kommoTaskCount').title);assert(el(b,'kommoTaskCount').classList.contains('task-source-count'));assert.equal(b.f.calls.some(row=>/refresh=|full=/.test(row.url)),false);el(b,'tasksRefresh').click();await settle();for(const call of b.f.calls.filter(row=>row.url.includes('flow=1'))){const url=new URL(call.url,'https://fixture.test');assert.equal(url.searchParams.get('expected_tenant_id'),b.f.A);assert.equal(url.searchParams.get('expected_user_id'),'11');}assert.equal(posts(b).length,0);el(b,'nativeTaskCreate').click();await settle();assert.equal(el(b,'taskSourceModal'),null);assert.equal(el(b,'nativeTaskModal').classList.contains('show'),true);assert.equal(el(b,'tenantTaskModal').classList.contains('show'),false);}finally{b.w.close();}
 });

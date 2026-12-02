@@ -64,6 +64,11 @@ def _profiles(cur,tenant_id,company,ids=None,*,lock=False):
         'modules':company.get('modules') or {},'tenant_status':company.get('status','active'),'workflow':workflow} for row in rows}
 
 
+def can_transfer_to_manager(policy):
+    return (policy.profile.get('role')=='operator' and policy.allows_action('tasks','assign')
+            and bool({'tasks:assign','tasks:manage'} & set(policy.profile.get('permissions') or ())))
+
+
 def _actor(profiles,actor_id,action):
     policy=TenantPolicy(profiles.get(int(actor_id)) or {})
     # API creator authority retains its existing granular-action contract.
@@ -131,7 +136,10 @@ def _admit(cur,tenant_id,company,deal,responsible_id,actor_id=None,*,task=None,a
         # unresolved policy: preserve the existing self-only non-admin rule.
         changing_assignee=not scoped_access_enabled() or task is None or int(task['responsible_id'])!=int(responsible_id)
         if changing_assignee and not policy.privileged and int(responsible_id)!=int(actor_id):
-            raise NativeTaskAccessError('forbidden_assignment')
+            target=profiles.get(int(responsible_id)) or {}
+            if not (task and int(task['responsible_id'])==int(actor_id)
+                    and target.get('role')=='manager' and can_transfer_to_manager(policy)):
+                raise NativeTaskAccessError('forbidden_assignment')
         if action=='create' and not policy.privileged and policy.requires_task_approval(
                 creator_id=int(actor_id),executor_id=int(responsible_id)):
             raise NativeTaskAccessError('approval_required')
@@ -206,7 +214,7 @@ def _note(value):
 
 
 def create_task(tenant_id,deal_id,text,responsible_id,*,due_at=None,created_by=None,idempotency_key=None,
-                actor_id=None,origin=None,creation_reason='',priority='normal'):
+                actor_id=None,origin=None,creation_reason='',priority='normal',tiktok_thread=None):
     deal_id=_id(deal_id,'deal id') if deal_id else None
     origin=normalize_origin(origin,deal_id)
     reason,priority=_note(creation_reason),_priority(priority)
@@ -237,7 +245,7 @@ def create_task(tenant_id,deal_id,text,responsible_id,*,due_at=None,created_by=N
                 if previous['archived_at'] is not None:raise NativeTaskAccessError('task_request_conflict',409)
                 task_id=str(previous['id'])
             else:
-                context=inherit(cur,tenant_id,actor_id,origin,deal)
+                context=inherit(cur,tenant_id,actor_id,origin,deal,tiktok_thread=tiktok_thread)
                 task_id=str(uuid.uuid4())
                 cur.execute("""INSERT INTO saas_crm_native_tasks
                   (id,tenant_id,deal_id,contact_id,company_id,channel_id,conversation_id,text,due_at,
@@ -363,14 +371,16 @@ def task_options(tenant_id,actor_id,privileged=False,*,deal_id=None,task_id=None
                 selected=assignment_deal=deals[0]
             if selected and not any(str(row['id'])==str(selected['id']) for row in deals):
                 deals=[selected,*deals[:199]]
-            people=profiles.values() if policy.privileged else [profiles[actor_id]]
+            transfer=bool(task_id and int(task['responsible_id'])==actor_id and can_transfer_to_manager(policy))
+            people=profiles.values() if policy.privileged else [profiles[actor_id],*(
+                [person for person in profiles.values() if person.get('role')=='manager'] if transfer else [])]
             members=[{'telegram_id':person['telegram_id'],'display_name':person['display_name']}
               for person in people if _eligible(person,{} if independent else assignment_deal)]
             members.sort(key=lambda row:(row['display_name'],int(row['telegram_id'])))
     fields=('id','title','contact_id','contact_name','contact_phone','channel_id','conversation_id')
     return {'deals':[{key:row.get(key) for key in fields} for row in deals], 'members':members,
       'selected_deal_id':str(selected['id']) if selected else None,
-      'assignment':{'scope':'tenant' if policy.privileged else 'self','criterion':'active_tasks_assignment' if scoped_access_enabled() else 'active_tasks_view_update',
+      'assignment':{'scope':'tenant' if policy.privileged else 'manager' if transfer else 'self','criterion':'active_tasks_assignment' if scoped_access_enabled() else 'active_tasks_view_update',
         'status':'ready' if members else 'no_eligible_members',
         'can_manage_employees':policy.allows_action('employees','manage'),
         'settings_available':policy.allows('settings')}}
