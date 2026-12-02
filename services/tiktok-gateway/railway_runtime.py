@@ -23,6 +23,8 @@ from web_history import (LIST, THREAD, handle, open_thread, sync_open_thread,
 INBOX = "https://www.tiktok.com/business-suite/messages"
 LOGIN = "https://www.tiktok.com/login/qrcode"
 SELF = 'a[data-e2e="nav-profile"][href*="/@"], a[data-e2e="profile-icon"][href*="/@"], [data-e2e="profile-icon"] a[href*="/@"]'
+SUITE_AVATAR = ".tiktok-sdk-menu-wrapper .tiktok-sdk-icon-wrap.avatar"
+SUITE_INBOX_TAB = "#web_message_tab.active"
 QR = '[data-e2e="qr-code"] canvas, [data-e2e="qr-code"] img, [data-e2e="qr-code"] svg'
 VERIFICATION = ':is([data-e2e="captcha"], iframe[src*="captcha"], input[autocomplete="one-time-code"]):visible'
 EMPTY = '[data-e2e="dm-empty-conversation-list"], [data-e2e="dm-new-empty-inbox"]'
@@ -71,6 +73,29 @@ def on_inbox(page):
     return first_party(page.url) and urlsplit(page.url).path.rstrip("/") in ("/business-suite/messages", "/messages")
 
 
+async def suite_menu_identity(page):
+    avatar = page.locator(SUITE_AVATAR)
+    trigger = avatar.locator(".tiktok-sdk-tiktok-header-avatar:visible")
+    profile = avatar.locator(".header-setting-wrap a.option.profile:visible")
+    if await trigger.count() != 1:
+        return None
+    try:
+        if not await profile.first.is_visible():
+            await trigger.hover(timeout=3000)
+            try:
+                await profile.first.wait_for(timeout=800)
+            except BrowserTimeout:
+                await trigger.click(timeout=3000)
+                await profile.first.wait_for(timeout=3000)
+        if (await profile.count() != 1 or not on_inbox(page)
+                or not await page.locator(SUITE_INBOX_TAB).is_visible()
+                or await page.locator(VERIFICATION).first.is_visible()):
+            return None
+        return handle(await profile.get_attribute("href") or "")
+    except (BrowserTimeout, ValueError):
+        return None
+
+
 async def inbox_identity(page, owner):
     """Business Suite can display only an avatar in its account menu."""
     if not on_inbox(page) or await page.locator(VERIFICATION).first.is_visible():
@@ -89,6 +114,10 @@ async def inbox_identity(page, owner):
     who = await identity(page)
     if who:
         return who
+    if (urlsplit(page.url).path.rstrip("/") == "/business-suite/messages"
+            and await page.locator(SUITE_INBOX_TAB).is_visible()
+            and await page.locator(SUITE_AVATAR).count()):
+        return await suite_menu_identity(page)
     # Inspect the ordinary profile in the same browser session. A public profile
     # or its username alone is visible to anyone. Only its owner can edit it.
     profile = await page.context.new_page()
@@ -123,6 +152,11 @@ async def inbox_frame(page, *, allow_business_shell=False):
             for frame in page.frames:
                 if not first_party(frame.url):
                     continue
+                if (allow_business_shell and frame == page.main_frame and on_inbox(page)
+                        and await frame.locator(SUITE_INBOX_TAB).is_visible()
+                        and await frame.locator("#web_comment_tab").is_visible()
+                        and await frame.locator(SUITE_AVATAR).count()):
+                    return frame
                 if await frame.locator(THREAD).first.is_visible() or await frame.locator(EMPTY).first.is_visible():
                     candidates.append(frame)
                 elif (allow_business_shell and on_inbox(page)
