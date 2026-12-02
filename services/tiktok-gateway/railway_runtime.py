@@ -30,10 +30,18 @@ EDITOR = '[data-e2e="message-input-area"] [contenteditable="true"], [data-e2e="d
 SEND = 'button[data-e2e="message-send"], [data-e2e="dm-new-send-btn"][role="button"], button[aria-label="Send"]'
 log = logging.getLogger(__name__)
 CARD_LEASE_SECONDS = 35
+POST_SCAN_HANDOFF_SECONDS = 60
 
 
 class PairingPostponed(Exception):
     """The browser must close and release the slot before any waiting starts."""
+
+
+def check_qr_result(observation):
+    if observation.pause_reason:
+        raise PairingPostponed()
+    if observation.failed:
+        raise Conflict("QR login declined or unavailable")
 
 
 def first_party(url):
@@ -263,11 +271,12 @@ class RailwayBrowser:
         if not login_origin(page.url):
             raise Conflict("Unexpected login origin")
         while await page.locator(VERIFICATION).first.is_visible():
-            if observation and observation.pause_reason:
-                raise PairingPostponed()
-            if observation and observation.failed:
-                raise Conflict("Login declined")
+            if observation:
+                check_qr_result(observation)
             self.last_pairing["site_event"] = "verification_required"
+            if observation and observation.post_scan_error_at is not None:
+                # Give the page time to finish its own navigation after the owner submits.
+                observation.post_scan_error_at = time.monotonic()
             if not self.window_key:
                 raise Conflict("Login requires platform verification")
             self.window_ready = True
@@ -281,6 +290,10 @@ class RailwayBrowser:
         def report(event):
             # Keep only a small, fixed vocabulary in memory. Never store the response or QR.
             self.last_pairing["site_event"] = event
+            if observation.provider_phase and event in ("post_scan_check", "provider_error", "provider_busy", "native_wait"):
+                self.last_pairing["qr_phase"] = observation.provider_phase
+                if observation.provider_code is not None:
+                    self.last_pairing["qr_error_code"] = observation.provider_code
             if event in ("scanned", "confirmed"):
                 self.last_pairing["scan_reported"] = True
             if observation.pause_reason:
@@ -293,10 +306,7 @@ class RailwayBrowser:
             saw_valid_qr = False
             while True:
                 try:
-                    if observation.pause_reason:
-                        raise PairingPostponed()
-                    if observation.failed:
-                        raise Conflict("Login declined or unavailable")
+                    check_qr_result(observation)
                     self.window_ready = bool(self.window_key and login_origin(page.url))
                     await self.check_login_page(page, observation)
                     who = await identity(page) if first_party(page.url) else None
@@ -306,9 +316,21 @@ class RailwayBrowser:
                         continue
                     raise
                 if who:
+                    # A navigation can dispose an old QR response without finishing its body.
+                    # Process callbacks already queued, then verify the account again in the inbox.
+                    await asyncio.sleep(0)
+                    check_qr_result(observation)
                     if who != self.owner:
                         raise Conflict("Wrong account")
                     return
+                if observation.post_scan_error_at is not None:
+                    self.qr = self.qr_expiry = None
+                    self.state = "confirming"
+                    if time.monotonic() - observation.post_scan_error_at >= POST_SCAN_HANDOFF_SECONDS:
+                        report("post_scan_unconfirmed")
+                        raise Conflict("Scanned QR did not lead to a verified browser login")
+                    await asyncio.sleep(.4)
+                    continue
                 if observation.scanned or "/login" not in urlsplit(page.url).path:
                     if self.state != "confirming":
                         started = time.monotonic()

@@ -20,6 +20,7 @@ const qrReasons = {
   http_denied:'TikTok отказал шлюзу в доступе к авторизации.',
   declined:'TikTok сообщил, что попытка входа отклонена или отменена.',
   verification_required:'TikTok запросил дополнительную проверку входа.',
+  post_scan_unconfirmed:'QR отсканирован. TikTok не подтвердил вход в серверном браузере.',
   provider_error:'TikTok вернул ошибку авторизации.'
 };
 
@@ -106,10 +107,13 @@ export function TikTokConnection({profile}) {
   const reason=finalEvent||data?.retry_reason;
   const nativeEvent=data?.owner_window && data.last_pairing?.site_event;
   const nativeLabel=nativeEvent==='verification_required'?'TikTok ожидает подтверждение владельца в серверном браузере.':
+    nativeEvent==='post_scan_check'?'QR отсканирован. Для подтверждения на странице TikTok откройте серверный браузер.':
     nativeEvent==='native_wait'?'TikTok продолжает вход на своей странице. Можно открыть серверный браузер.':'';
   const act=action=>controls.current?.(action);
   return <Stack gap="3" data-tiktok-connection="">
     <Text role="status">{nativeLabel||qrReasons[reason]||labels[data?.state]||'Загрузка…'}</Text>
+    {['post_scan_unconfirmed','provider_error'].includes(finalEvent) && Number.isInteger(data.last_pairing.qr_error_code) &&
+      <Text>Код ответа TikTok: {data.last_pairing.qr_error_code}</Text>}
     {error&&<Text role="alert">{error}</Text>}
     {data?.handle&&<Text>@{data.handle}</Text>}
     {data?.owner_window && (windowKey ? <>
