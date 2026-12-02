@@ -410,7 +410,7 @@ def _public_channel(row: dict) -> dict:
 
 
 def _request(key: str, method: str, path: str, payload: dict | None = None, *,
-             safe_preflight_codes: tuple[str, ...] = (), idempotency_key: str | None = None) -> dict:
+             safe_preflight_codes: tuple[str, ...] = (), idempotency_key: str | None = None, timeout_seconds: int = 20) -> dict:
     if key == 'native-route-requires-dispatch':
         raise TenantPlatformError('native_operation_not_enabled')
     # HTTP header values must be Latin-1 encodable. Connect-generated API keys
@@ -429,7 +429,7 @@ def _request(key: str, method: str, path: str, payload: dict | None = None, *,
         headers['Idempotency-Key']=idempotency_key
     try:
         response = requests.request(method, CONNECT_URL + path, headers=headers,
-                                    json=payload, timeout=(5, 20), allow_redirects=False)
+                                    json=payload, timeout=(5, timeout_seconds), allow_redirects=False)
     except requests.RequestException as exc:
         raise TenantPlatformError('Connect xidməti əlçatan deyil.') from exc
     if response.status_code not in {200, 201, 202, 204}:

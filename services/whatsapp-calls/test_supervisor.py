@@ -272,6 +272,9 @@ async def test_video_binary_proxy_checks_scope_and_streams_to_engine(tmp_path):
                 headers={**upload,'X-Native-Video-Command':encoded})
             assert response.status==200 and (await response.json())['confirmed']
             assert observed==[(content,'application/octet-stream',encoded)]
+            exe=base64.b64encode(json.dumps({'scope':scope,'kind':'document','mime':'application/x-msdownload','data':''}).encode()).decode()
+            response=await client.post(endpoint+'/messages/video',data=b'MZtest',headers={**upload,'X-Native-Video-Command':exe})
+            assert response.status==200 and observed[-1][0]==b'MZtest'
     finally:
         await client.close()
 

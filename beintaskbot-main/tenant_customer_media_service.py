@@ -7,7 +7,7 @@ import re
 import uuid
 from urllib.parse import urlencode
 
-from tenant_chat_upload_policy import MAX_BYTES, VIDEO_MAX_BYTES
+from tenant_chat_upload_policy import MAX_BYTES, VIDEO_MAX_BYTES, FILE_MAX_BYTES, EXE_MAX_BYTES, EXE_MIME
 from tenant_chat_send_store import dispatch_guarded, finish, mark_sending, reserve
 from tenant_connect_transport import _request
 from tenant_linear_policy import TenantLinearError
@@ -67,7 +67,7 @@ def _submit(route, request_id, file, caption, content):
          'authorId':str(route['author_id']),'crmConversationId':str(route['crm_conversation_id']),
          'type':{'picture':'image','file':'document','video':'video'}[file['type']],
          'mime':file['mime'],'fileName':file['name'],'caption':caption,
-         'mediaBase64':base64.b64encode(content).decode('ascii')})
+         'mediaBase64':base64.b64encode(content).decode('ascii')}, timeout_seconds=140)
     return _checked_receipt(value, route, request_id)
 
 
@@ -224,7 +224,9 @@ async def run(session, command, content, logger):
     limit=MAX_BYTES
     if file.get('type')=='video' and isinstance(content,bytes) and len(content)>MAX_BYTES:
         limit=await asyncio.to_thread(video_upload_limit,session,command['lead_id'],command.get('consultation_id'))
-    validated=prepare(command,file.get('name'),file.get('mime'),content,video_limit=limit)
+    elif file.get('type') in {'file','picture'} and isinstance(content,bytes) and (len(content)>MAX_BYTES or file.get('mime')==EXE_MIME):
+        limit=await asyncio.to_thread(file_upload_limit,session,command['lead_id'],command.get('consultation_id'),file.get('mime'))
+    validated=prepare(command,file.get('name'),file.get('mime'),content,video_limit=limit,file_limit=limit)
     if validated['file']!=file or validated['text']!=command.get('text'):
         raise TenantLinearError('Fayl məlumatı dəyişib.',400)
     item = await asyncio.to_thread(reserve, session, command)
@@ -242,8 +244,10 @@ async def run(session, command, content, logger):
             'media_type':{'picture':'image','file':'document','video':'video'}[command['file']['type']], 'caption':command['text'],
             'mime':command['file']['mime'],'file_name':command['file']['name'],'size_bytes':command['file']['size'],'input_hash':digest})
         route = {**route,'input_hash':digest,'author_id':item['key'][1],'crm_conversation_id':command['lead_id'],'media_type':{'picture':'image','file':'document','video':'video'}[command['file']['type']]}
-        if len(content)>MAX_BYTES and not route.get('native'):
-            raise TenantLinearError('Böyük video üçün WhatsApp bağlantısı dəyişib.',409)
+        if len(content)>MAX_BYTES or file.get('mime')==EXE_MIME:
+            current_limit = (_native_video_limit(route) if file.get('type')=='video' else _file_limit(route,executable=file.get('mime')==EXE_MIME))
+            if len(content)>current_limit:
+                raise TenantLinearError('Fayl üçün WhatsApp bağlantısı dəyişib.',409)
         started = True
         try:
             receipt = await asyncio.to_thread(dispatch_guarded, item, route, _submit, command['request_id'], command['file'],command['text'], content)
@@ -286,7 +290,7 @@ async def check(session, lead_id, request_id):
 def _native_video_limit(route):
     binding=route.get('native')
     if not binding:
-        return MAX_BYTES
+        return _file_limit(route)
     try:
         from tenant_call_sources import remote
         status=remote('/v1/sources/'+binding['gateway_id'])
@@ -299,6 +303,36 @@ def _native_video_limit(route):
         pass
     return MAX_BYTES
 
+
+
+def _file_limit(route, *, executable=False):
+    try:
+        binding=route.get('native')
+        if binding:
+            from tenant_call_sources import remote
+            status=remote('/v1/sources/'+binding['gateway_id'])
+            if (status.get('connected') is True and status.get('account_jid')==binding['scope']['account']
+                    and status.get('messaging_generation')==binding['scope']['generation']
+                    and status.get('executable_max_bytes' if executable else 'file_max_bytes')==(EXE_MAX_BYTES if executable else FILE_MAX_BYTES)):
+                return EXE_MAX_BYTES if executable else FILE_MAX_BYTES
+        else:
+            result=_request(route['api_key'],'GET','/v1/channels/'+route['channel_id']+'/customer-media/capability')
+            if result.get('enabled') is True and result.get('executableMaxBytes' if executable else 'maxBytes')==(EXE_MAX_BYTES if executable else FILE_MAX_BYTES):
+                return EXE_MAX_BYTES if executable else FILE_MAX_BYTES
+    except Exception:
+        pass
+    return 0 if executable else MAX_BYTES
+
+
+def file_upload_limit(session, lead_id, consultation_id=None, mime=None):
+    try:
+        lead_id=int(lead_id)
+        if not 0<lead_id<2**63:raise ValueError()
+    except (TypeError,ValueError):raise TenantLinearError('Sorğu düzgün deyil.',400) from None
+    with _connect() as conn, conn.cursor() as cur:
+        from tenant_consultation_chat_media import authority_for_case
+        _,connection,integration=authority_for_case(cur,session,lead_id,consultation_id)
+    return _file_limit(integration['route'],executable=mime==EXE_MIME) if connection[0]=='connect' else (0 if mime==EXE_MIME else MAX_BYTES)
 
 def video_upload_limit(session, lead_id, consultation_id=None):
     try:
@@ -327,8 +361,9 @@ def capability(session, lead_id, consultation_id=None):
         with conn.cursor() as cur:
             _,fresh,_=authority_for_case(cur,session,lead_id,consultation_id)
     if fresh!=connection:raise TenantLinearError('Dialoqa giriş dəyişib.',409)
-    return {'enabled':result.get('enabled') is True,'max_bytes':MAX_BYTES,
+    return {'enabled':result.get('enabled') is True,'max_bytes':_file_limit(route),
             'video_max_bytes':_native_video_limit(route),
-            'mime_types':['image/jpeg','image/png','image/webp','video/mp4','application/pdf']}
+            'executable_max_bytes':_file_limit(route,executable=True),
+            'mime_types':['image/jpeg','image/png','image/webp','video/mp4','application/pdf',EXE_MIME]}
 
 
