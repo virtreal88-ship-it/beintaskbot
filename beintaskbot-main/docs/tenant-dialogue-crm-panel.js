@@ -253,16 +253,20 @@
       contacts:text('contacts'),companies:local('Компании','Şirkətlər','Companies')};
     const singular={deals:'deal',tasks:'task',tickets:'ticket',contacts:'contact',companies:'company'};
     function caption(item){return item.title||item.text||item.display_name||item.name||item.id;}
-    async function load(){
+    const groups=new Map();
+    async function load(offset=0){
       if(!active())return;
-      host.replaceChildren(node('p',text('loading')));
+      if(!offset){groups.clear();host.replaceChildren(node('p',text('loading')));}
+      else host.querySelector('[data-document-more]')?.remove();
       try{
-        const data=await request({action:'list'});
+        const data=await request({action:'list',offset,limit:25});
         if(!active())return;
         if(!data.documents)throw Error('invalid');
-        host.replaceChildren();
+        if(!offset)host.replaceChildren();
         for(const [key,label] of Object.entries(kindLabels)){
-          const section=node('section');section.append(node('h3',label));host.append(section);
+          let section=groups.get(key);
+          if(!section){section=node('section');section.append(node('h3',label));host.append(section);groups.set(key,section);}
+          if(data.documents[key]?.length)section.querySelector('[data-document-empty]')?.remove();
           for(const item of data.documents[key]||[]){
             const details=node('div');
             const card=button(caption(item),async()=>{
@@ -280,15 +284,20 @@
             });
             card.className='operator-dialog-crm-card operator-dialog-crm-open';section.append(card,details);
           }
-          if(!data.documents[key]?.length)section.append(node('p',text('empty')));
+          if(section.childElementCount===1){const empty=node('p',text('empty'));empty.dataset.documentEmpty='';section.append(empty);}
         }
-        for(const chat of data.whatsapp||[]){
+        for(const chat of offset?[]:data.whatsapp||[]){
           if(chat.provider==='connect'&&chat.relation==='verified_phone'){
             const link=button('WhatsApp · '+(chat.title||chat.conversation_id),()=>window.tenantOperator?.openDialog(chat));
             link.className='operator-dialog-crm-card operator-dialog-crm-open';host.append(link);
           }
         }
-      }catch{if(active())host.replaceChildren(node('p',text('error')),button(text('retry'),load));}
+        if(Number.isSafeInteger(data.next_offset)&&data.next_offset>offset){
+          const more=button(local('Загрузить ещё','Daha çox','Load more'),()=>load(data.next_offset));
+          more.dataset.documentMore='';host.append(more);
+        }
+      }catch{if(active()){const retry=button(text('retry'),()=>load(offset));retry.dataset.documentMore='';
+        if(!offset)host.replaceChildren(node('p',text('error')));host.append(retry);}}
     }
     void load();
     return ctrl;

@@ -3,6 +3,8 @@ import hashlib
 import re
 from datetime import datetime
 import sqlite3
+import shutil
+from pathlib import Path
 import time
 from contextlib import closing, contextmanager
 from dataclasses import dataclass
@@ -318,18 +320,28 @@ class Journal:
                 raise LookupError("Attachment unavailable")
             return data["mime"], data["content"]
 
+    def media_capacity(self):
+        # Leave space for WAL, text history, outbox and the encrypted profile even with a large inbox.
+        return shutil.disk_usage(Path(self.path).parent).free > 192*1024*1024
+
     def save_media(self, tenant, account, thread, message, mime, content):
         if not 0<len(content)<=12*1024*1024:
             raise ValueError("Invalid media size")
+        if not self.media_capacity():return
         kind=mime.split("/")[0]
         if mime not in {"audio/mpeg","audio/mp4","audio/ogg","audio/webm","audio/wav","video/mp4","video/webm","image/jpeg","image/png","image/webp","image/gif"}:
             raise ValueError("Unsupported content type")
         with self.transaction() as db:
             self.active(db,tenant,account)
+            used=db.execute("SELECT coalesce(sum(length(content)),0) FROM message_media WHERE tenant=? AND account=?",
+                            (tenant,account)).fetchone()[0]
+            if used+len(content)>256*1024*1024:
+                return
             db.execute("""UPDATE message_media SET mime=?,content=? WHERE tenant=? AND account=? AND thread=?
                           AND message=? AND kind=? AND content IS NULL""",(mime,content,tenant,account,thread,message,kind))
 
     def missing_media(self, tenant, account, thread):
+        if not self.media_capacity():return set()
         with closing(self.connection()) as db:
             return {r[0] for r in db.execute("""SELECT message FROM message_media
                 WHERE tenant=? AND account=? AND thread=? AND content IS NULL AND kind IN ('audio','video','image')

@@ -252,6 +252,8 @@
         player.style.maxWidth='100%';
         const params=new URLSearchParams({inbox:'1',thread:chat.id,media:row.message,expected_tenant_id:context.member.tenant_id,expected_user_id:context.member.telegram_id});
         player.src=endpoint+'?'+params;box.replaceChildren(player);
+      }else{
+        box.append(node('small',({ru:'Файл пока не загружен',az:'Fayl hələ yüklənməyib',en:'File is not loaded yet'})[window.tenantI18n?.language]||'Файл пока не загружен'));
       }
       bubble.querySelector('footer')?.before(box);
     }
@@ -513,7 +515,7 @@
     const reason=({ru:'Для этого источника не назначен AI-помощник.',en:'No AI assistant is assigned to this source.',az:'Bu mənbəyə AI köməkçisi təyin edilməyib.'})[window.tenantI18n?.language]||'Для этого источника не назначен AI-помощник.';
     ai.disabled=true;ai.title=reason;ai.setAttribute('aria-label','AI · '+reason);
     actions.append(ai,view.work,view.send);
-    window.tenantDialogComposer?.setSendIcon(view.send);
+    window.tenantDialogComposer?.setSendIcon?.(view.send);
     view.emoji=window.tenantDialogComposer?.mountEmoji(view.input,actions,'tiktokComposer',view.send);
     form.onsubmit=event=>{event.preventDefault();send(view);};form.append(view.entry,view.input,actions);
     view.canReplyKnown=row.can_reply===true;
