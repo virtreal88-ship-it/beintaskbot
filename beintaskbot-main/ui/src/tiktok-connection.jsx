@@ -9,7 +9,7 @@ const labels = {
   login_required:'TikTok не подтвердил вход. Требуется повторное подключение.',
   connected:'Аккаунт подключён. Переписка доступна в разделе «Диалоги».',
   browser_unavailable:'Серверный Chromium не запустился. Проверьте среду запуска шлюза.',
-  resuming:'Восстанавливается серверная сессия.', sync_error:'Часть переписки пока недоступна.'
+  resuming:'Восстанавливается серверная сессия.', sync_error:'Не удалось завершить обновление переписки. Уже загруженные сообщения доступны в «Диалогах».'
 };
 
 const qrReasons = {
@@ -115,8 +115,11 @@ export function TikTokConnection({profile}) {
     nativeEvent==='post_scan_check'?'QR отсканирован. Для подтверждения на странице TikTok откройте серверный браузер.':
     nativeEvent==='native_wait'?'TikTok продолжает вход на своей странице. Можно открыть серверный браузер.':'';
   const act=action=>controls.current?.(action);
+  const batch=data?.history_batch;
+  const partial=data?.state==='sync_error'&&batch?.unavailable>0
+    ? `Аккаунт подключён. За последнее обновление удалось прочитать историю ${batch.checked-batch.unavailable} из ${batch.checked} проверенных чатов.`:'';
   return <Stack gap="3" data-tiktok-connection="">
-    <Text role="status">{nativeLabel||qrReasons[reason]||labels[data?.state]||'Загрузка…'}</Text>
+    <Text role="status">{nativeLabel||partial||qrReasons[reason]||labels[data?.state]||'Загрузка…'}</Text>
     {['post_scan_unconfirmed','provider_error','owner_window_expired'].includes(finalEvent) && Number.isInteger(data.last_pairing.qr_error_code) &&
       <Text>Код ответа TikTok: {data.last_pairing.qr_error_code}</Text>}
     {error&&<Text role="alert">{error}</Text>}

@@ -71,6 +71,34 @@ def read(kind, tenant, ident, actor):
     return function(tenant, ident, actor_id=actor)
 
 
+def test_tiktok_phone_choices_and_concurrent_edit(native, monkeypatch):
+    from tenant_tiktok_source import contact_choices, policy_key
+    from tenant_linear_policy import TenantLinearError
+    source=str(uuid.uuid4())
+    monkeypatch.setenv('TIKTOK_PILOT_ENABLED','1')
+    monkeypatch.setenv('TIKTOK_PILOT_ACCOUNT_ID',source)
+    monkeypatch.setenv('TIKTOK_PILOT_TENANT_ID',A)
+    monkeypatch.setattr('tenant_platform_core._connect',native['factory'])
+    set_scopes(native,81,{'customers':{'view':'self','update':'self','create':'none'},'dialogs':{'view':'all'}})
+    phone='+12025550123'
+    ids=native['ids']['customers']
+    with native['factory']() as conn:
+        conn.execute("""UPDATE saas_tenants SET modules=modules||'{"dialogs":true}'::jsonb WHERE id=%s""",(A,))
+        conn.execute("INSERT INTO saas_tenant_workflow_policies(tenant_id,policy_key,value) VALUES(%s,%s,%s::jsonb)",
+                     (A,policy_key(source),json.dumps({'employee_ids':[81]})))
+        conn.execute("UPDATE saas_crm_native_contacts SET phone=%s WHERE id=ANY(%s::uuid[])",(phone,[ids['other'],ids['foreign']]))
+        conn.execute("UPDATE saas_crm_native_contacts SET phone='' WHERE id=%s",(ids['self'],))
+    assert contact_choices(A,81,phone,'')['contacts']==[]
+    choices=contact_choices(A,81,phone,'self')
+    assert not choices['can_create'] and [x['id'] for x in choices['contacts']]==[ids['self']]
+    assert contacts.update_contact(A,ids['self'],'self',phone,actor_id=81,require_empty_phone=True)['phone']==phone
+    assert contact_choices(A,81,phone,'')['contacts']==[{'id':ids['self'],'name':'self','existing':True}]
+    with pytest.raises(CRMAccessError,match='phone_changed'):
+        contacts.update_contact(A,ids['self'],'self','+12025550124',actor_id=81,require_empty_phone=True)
+    with pytest.raises(TenantLinearError):
+        contact_choices(A,82,phone,'self')
+
+
 def update(kind, ident):
     if kind == 'customers': return contacts.update_contact(A, ident, 'changed', actor_id=81)
     if kind == 'companies': return companies.update_company(A, ident, 'changed', actor_id=81)

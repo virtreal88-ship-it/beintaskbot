@@ -56,7 +56,8 @@ def handler(member, origin, logger):
         profile = await session_io.run(member, request, owner_only=not workspace)
         tenant = os.getenv("TIKTOK_PILOT_TENANT_ID")
         phone = workspace and request.query.get("phone")=="1" and request.method=="POST"
-        action = "update" if request.method == "POST" and not phone else "view"
+        lookup = workspace and request.query.get("contacts")=="1" and request.method=="POST"
+        action = "update" if request.method == "POST" and not (phone or lookup) else "view"
         if (workspace and not source_access(profile, action)) or (not workspace and not pilot_owner(profile)):
             return error("unavailable", 404)
         try:
@@ -70,6 +71,8 @@ def handler(member, origin, logger):
                 fields = {"action"} if request.query.get("account") == "1" else {"thread", "request", "text"}
                 if phone:
                     fields = {"thread"}
+                if lookup:
+                    fields = {"phone","search"}
                 if workspace and request.query.get("work") == "1":
                     fields = {"thread","action","revision"}
                 if not isinstance(data, dict) or set(data) != fields:
@@ -79,6 +82,10 @@ def handler(member, origin, logger):
             params = {k: v for k, v in request.query.items() if k not in {"expected_tenant_id", "expected_user_id"}}
             if workspace:
                 params.pop("inbox")
+                if lookup and params=={"contacts":"1"}:
+                    from tenant_tiktok_source import contact_choices
+                    result = await session_io.run(contact_choices, tenant, profile["telegram_id"], data["phone"], data["search"])
+                    return web.json_response(result, headers=HEADERS)
                 if ("account" in params or "card" in params or
                         request.method=="POST" and "work" not in params and not phone and params):
                     return error("invalid_request",400)
@@ -117,6 +124,9 @@ def handler(member, origin, logger):
                         if (not source_access(current) or current["tenant_id"]!=profile["tenant_id"]
                                 or current["telegram_id"]!=profile["telegram_id"]):
                             return error("unavailable",404)
+                        from tenant_policy import TenantPolicy
+                        response["can_save_contact"] = TenantPolicy(current).allows_action("customers","view") and any(
+                            TenantPolicy(current).allows_action("customers", permission) for permission in ("create","update"))
                     if workspace and not source_access(profile,"update"):
                         if "can_reply" in response:
                             response["can_reply"] = False

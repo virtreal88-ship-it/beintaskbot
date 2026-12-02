@@ -199,6 +199,7 @@ class RailwayBrowser:
             self.state = "login_required"
         self.after = ""
         self.inbox_order = {}
+        self.last_history_batch = None
         self.requested_history = None
 
     def status(self, card=None):
@@ -209,6 +210,8 @@ class RailwayBrowser:
         visible = self.state == "pairing" and self.retry_at <= now and remaining > 0 and self.qr is not None
         result = {"state": self.state, "handle": self.owner, "qr": self.qr if visible else None,
                   "qr_remaining_ms": int(remaining * 1000) if visible else None}
+        if self.last_history_batch is not None and self.state in ("sync_error","connected"):
+            result["history_batch"] = self.last_history_batch.copy()
         if self.last_pairing is not None:
             result["last_pairing"] = self.last_pairing.copy()
         if card and self.card == card and self.window_ready and self.window_key:
@@ -555,17 +558,17 @@ class RailwayBrowser:
         requested = self.requested_history
         self.requested_history = None
         visited = set()
-        partial = False
+        failed = 0
 
         async def sync_once(thread):
-            nonlocal partial
+            nonlocal failed
             if thread in visited:
                 return
             visited.add(thread)
             try:
                 await self.sync_thread(frame, thread)
             except (LookupError, ValueError, TimeoutError, BrowserTimeout):
-                partial = True
+                failed += 1
 
         # Read current conversations before walking a potentially very large inbox.
         for thread in dict.fromkeys(([requested] if requested else []) + head[:3]):
@@ -579,9 +582,17 @@ class RailwayBrowser:
             await sync_once(self.after)
 
         await sync_thread_list(frame, self.journal, *self.scope)
-        return not partial
+        self.last_history_batch = {"checked":len(visited),"unavailable":failed}
+        return failed == 0
 
     async def run(self, job):
+        try:
+            return await self._run(job)
+        finally:
+            if job["kind"] == "send" and not job.get("_click_attempted"):
+                self.journal.cancel_before_dispatch(job)
+
+    async def _run(self, job):
         if self.state not in ("resuming","connected","sync_error"):
             return
         async with self.page() as page:
@@ -624,19 +635,23 @@ class RailwayBrowser:
                     if operator and (not self.dispatch_access or not await self.dispatch_access(job)):
                         self.journal.cancel_before_dispatch(job)
                         raise PermissionError("Operator no longer has source access")
+                    job["_click_attempted"] = True
                     await send.click(timeout=5000)
                     self.journal.submitted(job)
                     await self.sync_thread(frame, target)
                 else:
+                    self.last_history_batch = None
                     if await frame.locator(EMPTY).first.is_visible() and not await frame.locator(THREAD).first.is_visible():
                         self.state = "connected"
                         return
                     if not await self.sync_inbox(frame):
                         self.state = "sync_error"
                         return
-                self.state = "connected"
+                if job["kind"] != "send" or self.state == "resuming":
+                    self.state = "connected"
             except Exception:
-                self.state = "sync_error"
+                if job["kind"] != "send":
+                    self.state = "sync_error"
                 raise
 
 

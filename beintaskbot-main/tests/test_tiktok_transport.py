@@ -71,6 +71,25 @@ async def open_tiktok_card(page, origin):
 
 
 class TransportTests(unittest.IsolatedAsyncioTestCase):
+    async def test_cancel_only_when_click_was_never_attempted(self):
+        from unittest.mock import Mock
+        runtime=object.__new__(RailwayBrowser)
+        runtime.journal=Mock()
+        for attempted in (False,True):
+            job={"kind":"send"}
+            async def broken(command):
+                if attempted:
+                    command["_click_attempted"]=True
+                raise TimeoutError()
+            runtime._run=broken
+            with self.assertRaises(TimeoutError):
+                await runtime.run(job)
+            if attempted:
+                runtime.journal.cancel_before_dispatch.assert_not_called()
+            else:
+                runtime.journal.cancel_before_dispatch.assert_called_once_with(job)
+            runtime.journal.reset_mock()
+
     async def test_catalog_visible_without_private_pilot_access(self):
         origin = "http://crm.test"
         async with async_playwright() as playwright:
