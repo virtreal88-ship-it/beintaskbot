@@ -46,7 +46,7 @@ function percentile(values,p){const sorted=[...values].sort((a,b)=>a-b);return s
     const baseAssets=new Map(),baseline=process.env.DIALOG_BENCH_BASE;
     if(baseline){
       assert.match(baseline,/^[a-f0-9]{40}$/);assert.equal(process.env.DIALOG_HISTORY_BENCH,'1');
-      for(const name of ['tenant-app.html','tenant-operator-dialogs.js','tenant-chat-attachments.js','tenant-request-coordinator.js']){
+      for(const name of ['tenant-app.html','tenant-operator-dialogs.js','tenant-chat-attachments.js','tenant-request-coordinator.js','tenant-chakra-ui.js','tenant-horizontal-scroll.js']){
         baseAssets.set(name,require('node:child_process').execFileSync('git',['show',baseline+':beintaskbot-main/docs/'+name],{maxBuffer:8000000}));
       }
     }

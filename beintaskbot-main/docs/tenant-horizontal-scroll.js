@@ -79,6 +79,8 @@
       :record.target.matches('[data-native-deal-board]')||
         [...record.addedNodes,...record.removedNodes].some(node=>node.nodeType===1&&
           (candidates.has(node)||node.matches(roots)||node.querySelector(roots)))))candidates=null;
+    if(!active&&candidates&&relevant.every(record=>record.target.closest('#operatorConversationContent,#operatorRows'))&&
+        ![...candidates].some(node=>node.closest('#view-dialogs')))return;
     schedule();
   }).observe(document.body,{childList:true,subtree:true,attributes:true,attributeFilter:['class','hidden','style','role','aria-modal','data-horizontal-scroll','data-task-kanban','data-native-deal-board','data-scope','data-part']});
   new MutationObserver(schedule).observe(document.body,{attributes:true,attributeFilter:['data-sidebar','data-mobile-menu']});
