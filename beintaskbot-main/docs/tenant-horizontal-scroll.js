@@ -28,21 +28,26 @@
   const control=document.createElement('div');control.id='appHorizontalScroll';control.hidden=true;
   const slider=document.createElement('input');slider.type='range';slider.min='0';slider.max='1000';slider.step='1';slider.value='0';slider.setAttribute('aria-label','Cədvəli üfüqi sürüşdür');
   control.append(slider);document.body.append(control);
-  let active=null,frame=0;
+  let active=null,frame=0,candidates=null;
+  const roots='.tl-board,.table,[data-scope="table"],[data-horizontal-scroll],.app-kanban-swipe,[data-task-kanban],[data-native-deal-board]>div';
   const visible=el=>{const r=el.getBoundingClientRect();return el.clientWidth>0&&r.width>0&&r.bottom>80&&r.top<innerHeight-60&&r.right>0&&r.left<innerWidth;};
   const wide=el=>visible(el)&&el.scrollWidth>el.clientWidth+1;
   function update(){
     frame=0;
-    document.querySelectorAll(kanbanSelectors).forEach(el=>{
+    // Evaluate relational selectors only against possible board roots. A chat
+    // update can otherwise cause a selector walk through the entire transcript.
+    candidates??=new Set(document.querySelectorAll(roots));
+    const possible=[...candidates];
+    possible.filter(el=>el.matches(kanbanSelectors)).forEach(el=>{
       if(!el.classList.contains('app-kanban-swipe'))el.classList.add('app-kanban-swipe');
       if(!el.hasAttribute('tabindex'))el.tabIndex=0;
       if(!el.hasAttribute('aria-label'))el.setAttribute('aria-label','Kanban');
     });
-    const regions=[...document.querySelectorAll(selectors+',.app-kanban-swipe')];
+    const regions=possible.filter(el=>el.matches(selectors+',.app-kanban-swipe'));
     const eligible=el=>wide(el)&&!(mobile()&&el.classList.contains('app-kanban-swipe'));
     regions.forEach(el=>{if(!el.classList.contains('app-horizontal-scrollport'))el.classList.add('app-horizontal-scrollport');});
     if(!active?.isConnected||!eligible(active))active=regions.find(eligible)||null;
-    const modalOpen=[...document.querySelectorAll('.modal.show,[role="dialog"][aria-modal="true"]')].some(visible);
+    const modalOpen=active&&[...document.querySelectorAll('.modal.show,[role="dialog"][aria-modal="true"]')].some(visible);
     control.hidden=!active||modalOpen||document.body.dataset.mobileMenu==='open';
     if(control.hidden)return;
     const max=active.scrollWidth-active.clientWidth;
@@ -51,7 +56,7 @@
     slider.title='↔ '+(active.closest('.view')?.querySelector('h1')?.textContent||'Cədvəl');
   }
   const schedule=()=>{if(!frame)frame=requestAnimationFrame(update);};
-  function select(event){const region=event.target.closest?.(selectors);if(region&&wide(region))active=region;schedule();}
+  function select(event){const region=event.target.closest?.(selectors);if(region&&wide(region)){active=region;schedule();}}
   document.addEventListener('pointerover',select,{passive:true});
   document.addEventListener('focusin',select);
   document.addEventListener('scroll',event=>{if(event.target.matches?.(selectors)&&wide(event.target))active=event.target;schedule();},{capture:true,passive:true});
@@ -66,7 +71,18 @@
   // Observe body-level legacy modals and portalled dialogs as well as main content.
   // Ignore our own control mutations so range/visibility updates cannot reschedule themselves.
   const resize=new ResizeObserver(schedule);resize.observe(document.querySelector('main')||document.body);
-  new MutationObserver(records=>{if(records.some(record=>!control.contains(record.target)))schedule();}).observe(document.body,{childList:true,subtree:true,attributes:true,attributeFilter:['class','hidden','style','role','aria-modal']});
+  new MutationObserver(records=>{
+    const relevant=records.filter(record=>!control.contains(record.target));
+    if(!relevant.length)return;
+    if(candidates&&relevant.some(record=>record.type==='attributes'
+      ?candidates.has(record.target)||record.target.matches(roots)
+      :record.target.matches('[data-native-deal-board]')||
+        [...record.addedNodes,...record.removedNodes].some(node=>node.nodeType===1&&
+          (candidates.has(node)||node.matches(roots)||node.querySelector(roots)))))candidates=null;
+    if(!active&&candidates&&relevant.every(record=>record.target.closest('#operatorConversationContent,#operatorRows'))&&
+        ![...candidates].some(node=>node.closest('#view-dialogs')))return;
+    schedule();
+  }).observe(document.body,{childList:true,subtree:true,attributes:true,attributeFilter:['class','hidden','style','role','aria-modal','data-horizontal-scroll','data-task-kanban','data-native-deal-board','data-scope','data-part']});
   new MutationObserver(schedule).observe(document.body,{attributes:true,attributeFilter:['data-sidebar','data-mobile-menu']});
   schedule();
 })();

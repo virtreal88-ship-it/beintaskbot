@@ -8,7 +8,9 @@ for(const width of [320,390,1440])for(const theme of ['light','dark']){
  const page=await browser.newPage({viewport:{width,height:900}});
  await page.setContent(nativeHtml);await page.addStyleTag({content:themeCSS});
  await page.evaluate(theme=>{document.documentElement.dataset.appTheme=theme;document.getElementById('nativeTaskModal').classList.add('show');document.getElementById('nativeTaskCustomer').hidden=false;document.getElementById('nativeTaskCustomerName').value='Example client';document.getElementById('nativeTaskText').value='Task description';},theme);
- const card=page.locator('#nativeTaskModal .modal-card');const box=await card.boundingBox();
+ const card=page.locator('#nativeTaskModal .modal-card');
+ await card.evaluate(async n=>{await Promise.all(n.getAnimations().map(animation=>animation.finished));});
+ const box=await card.boundingBox();
  assert(box.x>=0&&box.x+box.width<=width+1,'native modal fits '+width);
  if(width<=600)assert(Math.abs(box.x)<1&&Math.abs(box.width-width)<1,'native full mobile width');else assert(box.width<=600,'desktop native width unchanged');
  assert(await card.evaluate(n=>n.scrollWidth<=n.clientWidth+1),'native has no horizontal overflow');

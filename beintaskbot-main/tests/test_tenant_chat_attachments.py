@@ -176,6 +176,27 @@ class Api(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(self.module.MEDIA_INFLIGHT)
         self.assertEqual(self.load.call_count,1)
 
+    async def test_disk_validator_requires_current_scope_and_version(self):
+        from tenant_media_evidence import media_version
+        item={'provider':'connect','route':{'channel_id':'source','conversation_id':'chat'},
+              'row':{'id':'row','raw':{'mediaId':'media'},'message_type':'image'}}
+        self.load.return_value=item
+        self.query['expected_media_version']=media_version(item['row']['raw'])
+        self.module._cache_put(self.module._media_key(SESSION,item,'7','msg'),(b'picture','image/png','picture.png'))
+        first=await self.handle(SimpleNamespace(query=self.query))
+        self.assertEqual(first['body'],b'picture')
+        request=SimpleNamespace(query=self.query,headers={'If-None-Match':first['headers']['ETag']})
+        self.module.MEDIA_CACHE.clear()
+        second=await self.handle(request)
+        self.assertEqual(second['status'],304)
+        self.assertNotIn('body',second)
+        self.download.assert_not_called()
+        self.load.side_effect=TenantLinearError('Revoked',403)
+        self.assertEqual((await self.handle(request))['status'],403)
+        self.load.side_effect=None
+        self.load.return_value={**item,'row':{**item['row'],'raw':{'mediaId':'other'}}}
+        self.assertEqual((await self.handle(request))['status'],409)
+
     async def test_cache_only_hit_still_rechecks_authority(self):
         await self.handle(SimpleNamespace(query=self.query))
         self.query['cache_only']='1'

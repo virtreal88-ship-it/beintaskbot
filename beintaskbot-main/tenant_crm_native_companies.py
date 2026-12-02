@@ -158,6 +158,8 @@ def get_company(tenant_id,company_id,*,actor_id=None):
               FROM saas_crm_native_deals d WHERE d.tenant_id=%s::uuid AND d.company_id=%s::uuid
               AND d.archived_at IS NULL AND ({where}) ORDER BY d.updated_at DESC""",
               [tenant_id,ident,*params]); row['deals']=cur.fetchall()
+            from tenant_native_task_context import related_tasks
+            row['tasks']=related_tasks(cur,profile,company_id=ident)
             return row
 
 

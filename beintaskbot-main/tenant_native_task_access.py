@@ -44,7 +44,7 @@ def allows(policy, row, actor_id, operation='view'):
         return False
     if operation == 'delete' and not _same(row.get('created_by'), actor_id):
         return False
-    return policy.profile.get('role') != 'manager' or manager_scope(policy, row)
+    return policy.profile.get('role') != 'manager' or row.get('deal_id') is None or (row.get('origin') or {}).get('kind') in {'standalone','dialog','case'} or manager_scope(policy, row)
 
 
 def capabilities(policy, row, actor_id):
@@ -77,7 +77,7 @@ def read_where(profile):
                     part += ' AND d.stage_id=ANY(%s::text[])'
                     args.append([str(value) for value in item['status_ids']])
                 parts.append('('+part+')')
-            clause += ' AND ('+(' OR '.join(parts) or 'FALSE')+')'
+            clause += ' AND (t.deal_id IS NULL OR t.origin->>\'kind\' IN (\'standalone\',\'dialog\',\'case\') OR '+(' OR '.join(parts) or 'FALSE')+')'
     if scoped_access_enabled():
         return tenant_clause+' AND (('+clause+') OR t.responsible_id=%s)', [profile['tenant_id'], *args, actor]
     return tenant_clause+' AND ('+clause+')', [profile['tenant_id'], *args]
