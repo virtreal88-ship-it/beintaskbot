@@ -179,7 +179,9 @@ function setup(fetch,url='https://crm.test/app',rights=true,realOperator=false){
  pickerDoc.querySelector('#supportTab-overview').click();
  pw.tenantDialogNewChat.sourcesForCase=async()=>[];
  pickerDoc.querySelector('#supportTab-dialog').click();await settle();
- assert.equal(pickerDoc.querySelector('#supportCaseNewMessage'),null,'no eligible source means no plus');
+ const disabledPlus=pickerDoc.querySelector('#supportCaseNewMessage');
+ assert.ok(disabledPlus?.disabled,'no eligible source leaves the plus visible but disabled');
+ assert.match(disabledPlus.title,/WhatsApp/);
  picker.window.close();
  console.log('PASS: queue, identity, deep links, no duplicate composer and removed manual material picker.');
 })().catch(error=>{console.error(error);process.exitCode=1;});

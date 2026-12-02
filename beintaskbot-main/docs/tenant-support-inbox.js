@@ -213,6 +213,7 @@
       .support-linked-source-sub,.support-linked-source-preview{font-size:11px;color:var(--muted)}
       #supportDetail #supportCaseNewMessage{display:grid;place-items:center;flex:none;box-sizing:border-box;width:44px;min-width:44px;height:44px;min-height:44px;margin:0;padding:0;border:0;border-radius:8px;background:transparent;color:var(--brand);font-size:25px;font-weight:400;line-height:1}
       #supportDetail #supportCaseNewMessage:is(:hover,:focus-visible){background:var(--paper)}
+      #supportDetail #supportCaseNewMessage:disabled{color:var(--muted);cursor:not-allowed}
       #supportDetail #supportCaseNewMessage:focus-visible{outline:2px solid var(--brand);outline-offset:-3px}
       @media(max-width:900px){.support-linked-layout{display:flex;flex-direction:column}.support-linked-sources{flex:none;flex-direction:row;align-items:center;border-inline-end:0;border-bottom:1px solid var(--line)}.support-linked-sources-header{border-bottom:0}.support-linked-source{flex:none;width:auto;max-width:180px}}
       #supportDetail #supportLinkedDialog .operator-composer #chatText{background:transparent!important}
@@ -432,9 +433,9 @@
     };
   }
   const caseSourcesText=key=>({
-    ru:{sources:'Диалоги',original:'Из обращения',write:'Новое сообщение',noSource:'Источник пока недоступен.'},
-    az:{sources:'Dialoqlar',original:'Müraciətdən',write:'Yeni mesaj',noSource:'Mənbə hələ əlçatan deyil.'},
-    en:{sources:'Dialogues',original:'From the case',write:'New message',noSource:'The source is not available yet.'}
+    ru:{sources:'Диалоги',original:'Из обращения',write:'Новое сообщение',noPhone:'Нет подтверждённого номера клиента.',noChannel:'Нет доступного личного WhatsApp-источника для отправки.',noSource:'Источник пока недоступен.'},
+    az:{sources:'Dialoqlar',original:'Müraciətdən',write:'Yeni mesaj',noPhone:'Müştərinin təsdiqlənmiş nömrəsi yoxdur.',noChannel:'Mesaj göndərmək üçün əlçatan şəxsi WhatsApp mənbəyi yoxdur.',noSource:'Mənbə hələ əlçatan deyil.'},
+    en:{sources:'Dialogues',original:'From the case',write:'New message',noPhone:'No verified customer phone number.',noChannel:'No personal WhatsApp source is available for sending.',noSource:'The source is not available yet.'}
   }[i18n.language]||{})[key]||'';
   const linkedRouteKey=route=>JSON.stringify([route.provider,String(route.channel_id),String(route.lead_id),route.conversation_id]);
   function releaseCaseDialog(state=detailData){
@@ -457,14 +458,17 @@
     function renderSources(){
       if(!sidebar||!current())return;
       sidebar.replaceChildren();$('supportCaseNewMessage')?.remove();tabs.clear();sidebar.hidden=!visit.hasSourceList;
-      if(!visit.hasSourceList)return;
-      const header=document.createElement('div');header.className='support-linked-sources-header';sidebar.append(header);
-      const label=document.createElement('h3');label.className='support-linked-sources-title';label.textContent=caseSourcesText('sources');header.append(label);
-      const newChatSources=(visit.ownSources||[]).filter(source=>!visit.rows.some(route=>route.case_linked===true&&String(route.channel_id)===String(source.channel_id)));
-      if(visit.phone&&newChatSources.length){
-        const button=document.createElement('button');button.type='button';button.id='supportCaseNewMessage';
-        button.textContent='+';button.title=caseSourcesText('write');
-        button.setAttribute('aria-label',button.title);button.setAttribute('aria-haspopup','dialog');
+      // An already-linked source is still available for the next message.
+      // The server opens the existing thread instead of creating a duplicate.
+      const newChatSources=visit.ownSources||[];
+      const button=document.createElement('button');button.type='button';button.id='supportCaseNewMessage';
+      button.textContent='+';button.setAttribute('aria-label',caseSourcesText('write'));
+      button.setAttribute('aria-haspopup','dialog');
+      button.disabled=!visit.phone||!newChatSources.length;
+      button.title=caseSourcesText(button.disabled?(!visit.phone?'noPhone':'noChannel'):'write');
+      if(button.disabled)button.setAttribute('aria-description',button.title);
+      $('supportCaseNavigationActions')?.append(button);
+      if(!button.disabled){
         button.onclick=()=>void window.tenantDialogNewChat.openForCase({
           ticketId:String(state.ticket.id),phone:visit.phone,
           ...(newChatSources.length===1?{channelId:newChatSources[0].channel_id}:{channelIds:newChatSources.map(source=>source.channel_id)}),
@@ -480,8 +484,10 @@
             field.value=draft;field.dispatchEvent(new Event('input',{bubbles:true}));return true;
           }
         });
-        $('supportCaseNavigationActions')?.append(button);
       }
+      if(!visit.hasSourceList)return;
+      const header=document.createElement('div');header.className='support-linked-sources-header';sidebar.append(header);
+      const label=document.createElement('h3');label.className='support-linked-sources-title';label.textContent=caseSourcesText('sources');header.append(label);
       for(const route of visit.rows){
         const row=document.createElement('button');row.type='button';row.className='support-linked-source';
         const key=linkedRouteKey(route);
