@@ -24,6 +24,8 @@ def create_schema(conn):
             REFERENCES saas_connect_conversations(tenant_id,connect_channel_id,conversation_id) ON DELETE RESTRICT,
           FOREIGN KEY(tenant_id,assigned_to) REFERENCES saas_tenant_members(tenant_id,telegram_id) ON DELETE RESTRICT,
           FOREIGN KEY(tenant_id,created_by) REFERENCES saas_tenant_members(tenant_id,telegram_id) ON DELETE RESTRICT)''')
+        from tenant_external_dialog_schema import support_origin
+        support_origin(cur)
         # Responsibility is separate from the assigned executor. This is only
         # additive preparation; support authorization remains on its existing
         # policy until every case, consultation and background path is scoped.

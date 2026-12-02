@@ -504,11 +504,11 @@ def listing(profile, status='unresolved', assignee='', offset=0, search='', chan
                     policy.allows_resource('support','update',owned_resource_metadata(cur,tenant,row,lock=True))
                     for row in rows[:50])
             members = eligible_members(cur, tenant) if editable else []
-            cur.execute("SELECT count(*) AS total FROM saas_support_tickets t WHERE t.tenant_id=%s::uuid AND t.status<>'resolved' AND " + scope_sql,(tenant,*scope_args))
+            cur.execute("SELECT count(*) AS total FROM saas_support_tickets t WHERE t.tenant_id=%s::uuid AND t.external_route_id IS NULL AND t.status<>'resolved' AND " + scope_sql,(tenant,*scope_args))
             unresolved_count=int(cur.fetchone()['total'])
             cur.execute("""SELECT count(*) AS total FROM saas_support_tickets t
               LEFT JOIN saas_support_sla_policies sla ON sla.tenant_id=t.tenant_id
-              WHERE t.tenant_id=%s::uuid AND t.status<>'resolved' AND """+scope_sql+""" AND
+              WHERE t.tenant_id=%s::uuid AND t.external_route_id IS NULL AND t.status<>'resolved' AND """+scope_sql+""" AND
                 (t.priority IN ('urgent','high') OR
                  (CASE WHEN t.response_due_manual THEN t.response_due_at
                        WHEN sla.response_hours ? t.priority THEN t.created_at + make_interval(hours=>(sla.response_hours->>t.priority)::integer)
@@ -584,6 +584,29 @@ def _focused_case_attachment(cur, profile, tenant, ticket, material_scope, messa
     return public(focus_message)
 
 
+def create_external_in_transaction(cur, profile, route_id, data, request_id):
+    """Native support ticket with a real external origin, no Connect/AI state."""
+    tenant,actor,_=require_create(cur,profile)
+    if set(data)-{'title','description','next_steps','priority'}:
+        raise TenantLinearError('invalid_external_case_fields',400)
+    title,description=data.get('title',''),data.get('description','')
+    steps=data.get('next_steps','');priority=data.get('priority','normal')
+    if (not all(isinstance(v,str) for v in (title,description,steps))
+            or not title.strip() or not description.strip() or len(title)>160
+            or len(description)>1000 or len(steps)>1000 or priority not in PRIORITIES):
+        raise TenantLinearError('invalid_external_case_fields',400)
+    ident=str(uuid.uuid4())
+    cur.execute('''INSERT INTO saas_support_tickets
+      (tenant_id,id,external_route_id,channel_id,conversation_id,source,title,description,
+       original_description,next_steps,priority,created_by,access_responsible_id,history_scope,summary_state,manual_input_hash)
+      VALUES(%s::uuid,%s::uuid,%s::uuid,NULL,NULL,'manual',%s,%s,%s,%s,%s,%s,%s,'external','unavailable',%s)''',
+      (tenant,ident,route_id,title.strip(),description.strip(),description.strip(),steps.strip(),priority,actor,actor,request_id))
+    cur.execute('INSERT INTO saas_support_events(tenant_id,event_key,ticket_id) VALUES(%s::uuid,%s,%s::uuid)',
+      (tenant,'external-manual:'+str(request_id),ident))
+    _audit(cur,tenant,actor,'support_create','support_ticket',ident,{'external_route_id':str(route_id)})
+    return {'id':ident}
+
+
 def detail(profile, ticket_id, before=None, message_id=None, *, notification_id=None, card_history=False, compact_card=False, case_activity=False):
     ticket_id=identifier(ticket_id)
     compact=card_history and compact_card
@@ -591,6 +614,11 @@ def detail(profile, ticket_id, before=None, message_id=None, *, notification_id=
         ensure_schema(conn)
         with conn.cursor() as cur:
             tenant, actor, policy = require(cur, profile, ticket_id)
+            cur.execute('SELECT external_route_id FROM saas_support_tickets WHERE tenant_id=%s::uuid AND id=%s::uuid',(tenant,ticket_id))
+            if (cur.fetchone() or {}).get('external_route_id'):
+                from tenant_external_dialog_documents import fetch_document,project_document
+                ticket=project_document('ticket',fetch_document(cur,tenant,'ticket',ticket_id))
+                return {'ticket':ticket,'messages':[],'next_before':None,'external_source':True}
             select = _CARD_SELECT if compact or case_activity else _SELECT
             cur.execute(select + ' WHERE t.tenant_id=%s::uuid AND t.id=%s::uuid AND t.deleted_at IS NULL', (tenant,ticket_id))
             ticket = cur.fetchone()

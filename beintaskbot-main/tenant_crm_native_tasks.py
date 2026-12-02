@@ -188,14 +188,15 @@ def _row(cur,tenant_id,task_id):
         WHERE t.tenant_id=%s::uuid AND t.id=%s::uuid AND t.archived_at IS NULL""",(tenant_id,task_id))
     return cur.fetchone()
 
-def create_task(tenant_id,deal_id,text,responsible_id,*,due_at=None,created_by=None,idempotency_key=None,actor_id=None):
+def create_task(tenant_id,deal_id,text,responsible_id,*,due_at=None,created_by=None,idempotency_key=None,actor_id=None,connection=None):
     deal_id=_id(deal_id,'deal id'); text=_text(text)
     if not text:raise ValueError('invalid task text')
     due=_due(due_at); key='manual:'+_id(idempotency_key,'request id')
     created_by=int(created_by) if created_by else None
     actor_id=int(actor_id) if actor_id is not None else created_by
     if actor_id is not None and created_by!=actor_id:raise NativeTaskAccessError('task_access_revoked')
-    with _connect() as conn:
+    from tenant_crm_transaction import transaction_connection
+    with transaction_connection(_connect, connection) as conn:
         _require_schema(conn)
         with conn.cursor() as cur:
             company=_tenant(cur,tenant_id,lock=True)

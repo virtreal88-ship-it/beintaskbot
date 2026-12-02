@@ -1,0 +1,280 @@
+"""Exact external-route documents and one-hop contextual read authority.
+
+Global lists and existing write policies are unchanged. Contextual reads never
+become roots for a second hop. No sends, AI jobs or provider identity writes.
+"""
+import hashlib
+import json
+import uuid
+from tenant_platform import _connect
+from tenant_linear_policy import TenantLinearError
+from tenant_crm_native_access import CRMAccessError, current_access, scoped_sql,require_local_relation
+from tenant_policy import TenantPolicy
+
+KINDS={
+ 'deal':('saas_crm_native_deals','deals','archived_at',('id','title','pipeline_id','stage_id','contact_id','company_id','responsible_id','description')),
+ 'task':('saas_crm_native_tasks','tasks','archived_at',('id','text','deal_id','contact_id','responsible_id','status','due_at')),
+ 'contact':('saas_crm_native_contacts','customers','archived_at',('id','display_name','phone','email','company_id')),
+ 'company':('saas_crm_native_companies','companies','archived_at',('id','name','phone','email','description')),
+ 'ticket':('saas_support_tickets','support','deleted_at',('id','title','description','status','assigned_to','priority','next_steps','external_route_id')),
+}
+PLURALS={'deal':'deals','task':'tasks','contact':'contacts','company':'companies','ticket':'tickets'}
+
+
+def ident(value):
+    try:return str(uuid.UUID(str(value)))
+    except (ValueError,TypeError):raise TenantLinearError('invalid_document_id',400) from None
+
+
+def fetch_document(cur,tenant,kind,document_id):
+    if kind not in KINDS:raise TenantLinearError('invalid_document_kind',400)
+    table,_,deleted,_=KINDS[kind]
+    cur.execute(f'SELECT * FROM {table} WHERE tenant_id=%s::uuid AND id=%s::uuid AND {deleted} IS NULL FOR SHARE',
+      (tenant,ident(document_id)))
+    row=cur.fetchone()
+    if not row:raise TenantLinearError('document_unavailable',404)
+    return dict(row)
+
+
+def project_document(kind,row):
+    return {**{k:row.get(k) for k in KINDS[kind][3]},'kind':kind,
+      'actions':{'view':True,'update':False,'archive':False},'contextual_read_only':True}
+
+
+def _principal(cur,profile,proof):
+    from tenant_scoped_access_store import read_access_profile
+    from tenant_external_dialog_route import require_source
+    tenant=ident(profile.get('tenant_id'));actor=int(profile['telegram_id'])
+    from tenant_tiktok_source import policy_key
+    # Match source grant mutation's policy -> member lock order. Re-read the
+    # profile after locking, so a completed revocation cannot authorize a write.
+    cur.execute('SELECT policy_key FROM saas_tenant_workflow_policies WHERE tenant_id=%s::uuid AND policy_key=%s FOR SHARE',
+      (tenant,policy_key(proof['channel_id'])))
+    cur.fetchall()
+    current=read_access_profile(cur,tenant,actor,lock=True)
+    if not current or current.get('active') is not True or current.get('tenant_status')!='active':
+        raise TenantLinearError('external_access_revoked',403)
+    require_source(current,proof)
+    return tenant,actor,current
+
+
+def _independent(cur,tenant,actor,kind,document_id):
+    row=fetch_document(cur,tenant,kind,document_id)
+    if kind=='ticket':
+        from tenant_support_access import require
+        require(cur,{'tenant_id':tenant,'telegram_id':actor},document_id)
+    elif kind=='task':
+        from tenant_crm_native_tasks import _tenant,_profiles,_row,task_access_allowed
+        profile=_profiles(cur,tenant,_tenant(cur,tenant),[actor])[actor]
+        if not task_access_allowed(TenantPolicy(profile),_row(cur,tenant,document_id),actor,'view'):
+            raise TenantLinearError('document_unavailable',404)
+    else:
+        table,module,deleted,_=KINDS[kind]
+        profile=current_access(cur,tenant,actor,module,'view')
+        where,args=scoped_sql(profile,module,'view','r')
+        cur.execute(f'SELECT 1 FROM {table} r WHERE r.tenant_id=%s::uuid AND r.id=%s::uuid AND r.{deleted} IS NULL AND ({where})',
+          [tenant,document_id,*args])
+        if not cur.fetchone():raise TenantLinearError('document_unavailable',404)
+    return row
+
+
+def _route(cur,tenant,proof,expected=None):
+    # A new generation/peer receives a distinct origin; old documents cannot
+    # silently cross a reconnect. An old revision never authorizes mutation.
+    revision=proof['source_revision']
+    if expected is not None and expected!=revision:raise TenantLinearError('external_route_changed',409)
+    cur.execute('SELECT pg_advisory_xact_lock(hashtextextended(%s,0))',
+      ('external-documents:'+tenant+':'+proof['provider']+':'+proof['channel_id']+':'+proof['conversation_id'],))
+    cur.execute('''INSERT INTO saas_external_dialog_routes
+      (tenant_id,id,provider,account_id,thread_id,peer_id,source_revision,confirmed_phone)
+      VALUES(%s::uuid,%s::uuid,%s,%s::uuid,%s,%s,%s,%s)
+      ON CONFLICT(tenant_id,provider,account_id,thread_id,source_revision) DO UPDATE
+        SET confirmed_phone=EXCLUDED.confirmed_phone RETURNING id''',
+      (tenant,str(uuid.uuid4()),proof['provider'],proof['channel_id'],proof['conversation_id'],proof['peer_id'],revision,proof['confirmed_phone']))
+    return str(cur.fetchone()['id'])
+
+
+def _references(cur,tenant,route_id):
+    cur.execute('SELECT kind,id::text AS id FROM saas_external_dialog_documents WHERE tenant_id=%s::uuid AND route_id=%s::uuid ORDER BY kind,id',(tenant,route_id))
+    return [(r['kind'],r['id']) for r in cur.fetchall()]
+
+
+def _link(cur,tenant,actor,route_id,ref,others=()):
+    kind,document_id=ref
+    fetch_document(cur,tenant,kind,document_id)
+    cur.execute('''INSERT INTO saas_external_dialog_documents(tenant_id,route_id,kind,id,created_by)
+      VALUES(%s::uuid,%s::uuid,%s,%s::uuid,%s) ON CONFLICT DO NOTHING''',(tenant,route_id,kind,document_id,actor))
+    for other in others:
+        if ref==other:continue
+        left,right=sorted([ref,other])
+        cur.execute('''INSERT INTO saas_external_document_edges(tenant_id,route_id,left_kind,left_id,right_kind,right_id)
+          VALUES(%s::uuid,%s::uuid,%s,%s::uuid,%s,%s::uuid) ON CONFLICT DO NOTHING''',(tenant,route_id,*left,*right))
+
+
+def _neighbors(cur,tenant,route_id,root):
+    kind,document_id=root
+    cur.execute('''SELECT left_kind,left_id::text AS left_id,right_kind,right_id::text AS right_id
+      FROM saas_external_document_edges WHERE tenant_id=%s::uuid AND route_id=%s::uuid
+      AND ((left_kind=%s AND left_id=%s::uuid) OR (right_kind=%s AND right_id=%s::uuid))''',
+      (tenant,route_id,kind,document_id,kind,document_id))
+    refs=set()
+    for edge in cur.fetchall():
+        left=(edge['left_kind'],edge['left_id']);right=(edge['right_kind'],edge['right_id'])
+        refs.add(right if left==root else left)
+    # Existing native FKs are immediate relations, never a recursive traversal.
+    row=fetch_document(cur,tenant,kind,document_id)
+    for target,column in [('deal','deal_id'),('contact','contact_id'),('company','company_id')]:
+        if row.get(column):refs.add((target,str(row[column])))
+    return refs
+
+
+def _whatsapp(cur,tenant,profile,phone):
+    if not phone:return []
+    from tenant_operator_access import access,assert_route
+    from tenant_connect_direct_identity import verified_phone_jid
+    from tenant_connect_identity import conflicted
+    try:_,_,policy=access(cur,profile,'dialogs')
+    except TenantLinearError:return []
+    cur.execute('''SELECT c.connect_channel_id::text AS channel,c.conversation_id,c.lead_id
+      FROM saas_connect_conversations c JOIN saas_connect_channels ch USING(tenant_id,connect_channel_id)
+      WHERE c.tenant_id=%s::uuid AND ch.active AND COALESCE(c.conversation_kind,'')<>'group'
+      AND (split_part(c.conversation_id,'@',1)=%s OR EXISTS(
+        SELECT 1 FROM saas_connect_direct_identities i WHERE i.tenant_id=c.tenant_id
+          AND i.connect_channel_id=c.connect_channel_id AND i.canonical_conversation_id=c.conversation_id
+          AND split_part(i.identity_key,'@',1)=%s)) ORDER BY c.connect_channel_id,c.conversation_id LIMIT 26''',
+      (tenant,phone[1:],phone[1:]))
+    rows=cur.fetchall()
+    if len(rows)>25:return []
+    result=[]
+    for row in rows:
+        if conflicted(cur,tenant,row['channel'],row['conversation_id']):continue
+        if verified_phone_jid(cur,tenant,row['channel'],row['conversation_id']).split('@',1)[0]!=phone[1:]:continue
+        try:assert_route(cur,tenant,policy,'connect',row['conversation_id'],row['channel'],row['lead_id'])
+        except TenantLinearError:continue
+        result.append({'provider':'connect','channel_id':row['channel'],'conversation_id':row['conversation_id'],'lead_id':row['lead_id'],'relation':'verified_phone'})
+    return result
+
+
+def operate(profile,proof,data):
+    from tenant_ai_agents_schema import ensure_schema
+    with _connect() as conn:
+        ensure_schema(conn)
+        with conn.cursor() as cur:
+            tenant,actor,current=_principal(cur,profile,proof)
+            action=data.get('action','list')
+            route_id=_route(cur,tenant,proof,data.get('expected_route_revision'))
+            refs=_references(cur,tenant,route_id)
+            root=data.get('parent_document')
+            if root:
+                if not isinstance(root,dict) or set(root)!={'kind','id'}:raise TenantLinearError('invalid_parent_document',400)
+                root=(root['kind'],ident(root['id']))
+                if root not in refs:raise TenantLinearError('document_not_linked_to_route',404)
+                _independent(cur,tenant,actor,*root) # Contextual children never authorize another hop.
+            if action=='list':
+                available=_neighbors(cur,tenant,route_id,root)|{root} if root else set(refs)
+                documents={plural:[] for plural in PLURALS.values()}
+                offset=data.get('offset',0);limit=data.get('limit',25)
+                if type(offset) is not int or offset<0 or type(limit) is not int or not 1<=limit<=25:raise TenantLinearError('invalid_page',400)
+                ordered=sorted(available);page=ordered[offset:offset+limit]
+                for kind,document_id in page:
+                    try:row=fetch_document(cur,tenant,kind,document_id)
+                    except TenantLinearError:continue
+                    documents[PLURALS[kind]].append(project_document(kind,row))
+                result={'documents':documents,'route_revision':proof['source_revision'],
+                  'next_offset':offset+limit if offset+limit<len(ordered) else None,
+                  'whatsapp':_whatsapp(cur,tenant,current,proof['confirmed_phone'])}
+            elif action=='read':
+                ref=(data.get('kind'),ident(data.get('id')))
+                allowed=_neighbors(cur,tenant,route_id,root)|{root} if root else set(refs)
+                if ref not in allowed:raise TenantLinearError('document_not_directly_related',404)
+                result={'document':project_document(ref[0],fetch_document(cur,tenant,*ref))}
+            elif action=='link':
+                ref=(data.get('kind'),ident(data.get('id')))
+                # Explicit linking changes only a local relation; require target U.
+                _independent(cur,tenant,actor,*ref)
+                from tenant_tiktok_source import source_access
+                if not source_access(current,'update'):raise TenantLinearError('document_link_forbidden',403)
+                if ref[0]=='ticket':
+                    from tenant_support_access import require
+                    require(cur,profile,ref[1],'update',lock=True)
+                elif ref[0]=='task':
+                    from tenant_crm_native_tasks import _tenant,_profiles,_row,task_access_allowed
+                    task_profile=_profiles(cur,tenant,_tenant(cur,tenant),[actor],lock=True)[actor]
+                    if not task_access_allowed(TenantPolicy(task_profile),_row(cur,tenant,ref[1]),actor,'update'):
+                        raise TenantLinearError('document_link_forbidden',403)
+                else:
+                    from tenant_crm_native_access import locked_resource
+                    edit=current_access(cur,tenant,actor,KINDS[ref[0]][1],'update')
+                    if not locked_resource(cur,edit,KINDS[ref[0]][1],'update',KINDS[ref[0]][0],tenant,ref[1]):
+                        raise TenantLinearError('document_link_forbidden',403)
+                _link(cur,tenant,actor,route_id,ref,[root] if root else [])
+                result={'id':ref[1],'kind':ref[0],'linked':True}
+            elif action=='create':
+                if data.get('expected_route_revision') is None:raise TenantLinearError('route_revision_required',409)
+                request_id=ident(data.get('request_id'));kind=data.get('kind');fields=data.get('fields',{})
+                if kind not in KINDS or not isinstance(fields,dict):raise TenantLinearError('invalid_create',400)
+                from tenant_crm_native_access import authorize_create
+                if kind=='ticket':
+                    from tenant_support_access import require_create
+                    require_create(cur,profile)
+                else:
+                    create_profile=current_access(cur,tenant,actor,KINDS[kind][1],'create')
+                    authorize_create(cur,create_profile,KINDS[kind][1],tenant,actor)
+                digest=hashlib.sha256(json.dumps(data,sort_keys=True).encode()).hexdigest()
+                cur.execute('SELECT * FROM saas_external_document_requests WHERE tenant_id=%s::uuid AND actor_id=%s AND request_id=%s::uuid FOR UPDATE',(tenant,actor,request_id))
+                replay=cur.fetchone()
+                if replay:
+                    if str(replay['route_id'])!=route_id or replay['input_hash']!=digest:raise TenantLinearError('request_id_conflict',409)
+                    result={'id':str(replay['document_id']),'kind':replay['kind'],'created':False}
+                else:
+                    row=_create(conn,cur,tenant,actor,current,kind,fields,request_id,route_id,proof['confirmed_phone'])
+                    document_id=str(row['id'])
+                    _link(cur,tenant,actor,route_id,(kind,document_id),refs)
+                    _inherit(cur,tenant,kind,document_id,refs)
+                    cur.execute('INSERT INTO saas_external_document_requests(tenant_id,actor_id,request_id,route_id,input_hash,kind,document_id) VALUES(%s::uuid,%s,%s::uuid,%s::uuid,%s,%s,%s::uuid)',(tenant,actor,request_id,route_id,digest,kind,document_id))
+                    result={'id':document_id,'kind':kind,'created':True,'route_revision':proof['source_revision']}
+            else:raise TenantLinearError('invalid_document_action',400)
+            if action in {'create','link'}:
+                from tenant_ai_agents_store import _audit
+                _audit(cur,tenant,actor,'external_document_'+action,'external_dialog',route_id,{'kind':result['kind'],'id':result['id']})
+        conn.commit()
+        return result
+
+
+def _create(conn,cur,tenant,actor,profile,kind,fields,request_id,route_id,phone):
+    allowed={
+      'contact':{'name','email'},'company':{'name','email','description','responsible_id'},
+      'deal':{'title','pipeline_id','stage_id','description','responsible_id'},
+      'task':{'deal_id','text','responsible_id','due_at'},'ticket':{'title','description','next_steps','priority'}}
+    if set(fields)-allowed[kind]:raise TenantLinearError('invalid_document_fields',400)
+    common={'actor_id':actor,'connection':conn}
+    if kind=='contact':
+        from tenant_crm_native_contacts import create_contact
+        return create_contact(tenant,contact_id=request_id,phone=phone,**fields,**common)
+    if kind=='company':
+        from tenant_crm_native_companies import create_company
+        return create_company(tenant,company_id=request_id,**fields,**common)
+    if kind=='deal':
+        from tenant_crm_native_deals import create_deal
+        return create_deal(tenant,deal_id=request_id,dialog_phone=phone,**fields,**common)
+    if kind=='task':
+        from tenant_crm_native_tasks import create_task
+        # A forged foreign or unrelated deal id must not expand this route.
+        if ('deal',str(fields.get('deal_id'))) not in _references(cur,tenant,route_id):raise TenantLinearError('task_deal_not_in_route',404)
+        return create_task(tenant,created_by=actor,idempotency_key=request_id,**fields,**common)
+    from tenant_support_inbox_store import create_external_in_transaction
+    return create_external_in_transaction(cur,{'tenant_id':tenant,'telegram_id':actor},route_id,fields,request_id)
+
+
+def _inherit(cur,tenant,kind,document_id,refs):
+    # Deterministic exact-route inheritance only. Ambiguous alternatives stay
+    # as explicit graph relations; no guessed FK or phone ownership is written.
+    if kind not in {'contact','deal'}:return
+    table=KINDS[kind][0]
+    for target,column in [('contact','contact_id'),('company','company_id')]:
+        if kind=='contact' and target=='contact':continue
+        choices={ident for k,ident in refs if k==target}
+        if len(choices)!=1:continue
+        target_id=next(iter(choices));fetch_document(cur,tenant,target,target_id)
+        require_local_relation(cur,tenant,kind)
+        cur.execute(f'UPDATE {table} SET {column}=%s::uuid WHERE tenant_id=%s::uuid AND id=%s::uuid AND {column} IS NULL',(target_id,tenant,document_id))
