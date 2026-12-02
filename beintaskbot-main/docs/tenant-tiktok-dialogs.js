@@ -481,6 +481,12 @@
     if(!view.phoneSubtitle.isConnected)subtitle.prepend(view.phoneSubtitle);
     view.lifecycle=node('small','','operator-agent-label');subtitle.append(view.lifecycle);
     header.prepend(back);
+    const secondary=node('div','','operator-dialog-head-secondary');
+    if(context.source){
+      secondary.innerHTML=window.tenantOperator.headerActionMenu('');
+      title.append(secondary);
+    }
+    const menu=secondary.querySelector('[role="menu"]');
     const body=node('section','','operator-chat-main'), shell=node('section','','operator-dialog-shell');
     shell.dataset.tiktokChat='';
     const layout=node('div','','operator-dialog-body'), scroll=node('div','','operator-chat-scrollarea');
@@ -547,7 +553,7 @@
         }catch{if(chat===view)phone.textContent=phoneLabels[2];}
         finally{if(chat===view)show.disabled=false;}
       };
-      title.append(actions);header.append(show,phone);
+      menu.append(show,phone,actions);
 
       const panel=node('dialog');view.panel=panel;panel.id='operatorCompanyPanel';panel.dataset.tiktokCompany='';
       panel.setAttribute('aria-label',labels().company);
@@ -557,9 +563,8 @@
       const handler=node('div','','operator-client-panel-row');
       handler.append(node('small',({ru:'Ответственный',az:'Məsul şəxs',en:'Responsible employee'})[window.tenantI18n?.language]||'Ответственный'),view.handlerName);
       panel.querySelector('.operator-client-panel-content').append(handler);
-      const trigger=node('button','☷','operator-icon-button');trigger.id='operatorCompanyPanelOpen';
-      trigger.type='button';trigger.title=labels().company;trigger.setAttribute('aria-label',labels().company);
-      trigger.setAttribute('aria-controls',panel.id);
+      tools.insertAdjacentHTML('beforeend',window.tenantOperator.companyPanelButton(labels().company));
+      const trigger=tools.querySelector('#operatorCompanyPanelOpen');
       const mobile=window.matchMedia('(max-width:900px)');
       const toggle=value=>{
         if(value&&!panel.open){if(mobile.matches)panel.showModal();else panel.show();}
@@ -602,7 +607,7 @@
           }catch{if(current())view.error.textContent=flow.labels().unavailable;}
           finally{if(current())create.disabled=false;}
         };
-        view.createTask=()=>create.click();header.append(create);
+        view.createTask=()=>create.click();menu.append(create);
       }
       body.append(related);void loadTasks();
     }
