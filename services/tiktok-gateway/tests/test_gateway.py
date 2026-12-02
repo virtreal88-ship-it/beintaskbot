@@ -160,8 +160,14 @@ class HistoryTests(Store, unittest.TestCase):
             j.command(*sc,req,operator="42")
         self.assertEqual(j.transition(*sc,"thread","41","close",1)["state"],"closed")
         job=j.claim(set(),time.time(),scope=sc)
+        job["_stage"]="assignment"
         j.cancel_before_dispatch(job)
-        self.assertEqual(j.command(*sc,req)["status"],"cancelled")
+        self.assertEqual(j.command(*sc,req,operator="41"),{"status":"cancelled","receipt":None,"failure_stage":"assignment"})
+        with self.assertRaises(LookupError):
+            j.command(*sc,req,operator="42")
+        job["_stage"]="composer"
+        j.cancel_before_dispatch(job)
+        self.assertEqual(j.command(*sc,req)["failure_stage"],"assignment")
         j.page(*sc,"thread",[row(11),row(12)],previous="12")
         self.assertEqual(j.work_state(*sc,"thread")["state"],"closed")
         j.page(*sc,"thread",[row(12),row(13)],previous="12")
