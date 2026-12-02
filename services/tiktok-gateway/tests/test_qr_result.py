@@ -8,6 +8,23 @@ from qr_login import QRPage, retry_deadline
 
 
 class QRResultTests(unittest.IsolatedAsyncioTestCase):
+    async def test_native_window_keeps_same_qr_until_explicit_wait_or_refusal(self):
+        for status, expected in ((403, 'http_denied'), (429, 'rate_limited')):
+            events = []
+            qr = QRPage(Mock(), events.append, native_window=True)
+            qr.request = object()
+            qr.expiry = 1500
+            checking = "/passport/web/check_qrconnect"
+            with patch("qr_login.time.time", return_value=1000):
+                await qr.read(Mock(ok=True, headers={}, json=AsyncMock(return_value={
+                    "message":"error","data":{"error_code":7}})), checking, qr.request)
+                self.assertEqual(events, ["native_wait"])
+                self.assertEqual(qr.remaining(), 500)
+                self.assertFalse(qr.failed)
+                await qr.read(Mock(ok=False, status=status, headers={"retry-after":"300"}), checking, qr.request)
+            self.assertTrue(qr.failed)
+            self.assertEqual(qr.pause_reason, expected)
+
     async def test_provider_events(self):
         cases = (
             ({"message": "error", "data": {"status": "rejected"}}, "declined", True, False),

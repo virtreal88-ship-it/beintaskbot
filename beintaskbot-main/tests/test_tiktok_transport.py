@@ -248,6 +248,62 @@ class TransportTests(unittest.IsolatedAsyncioTestCase):
             self.assertIsNone(runtime.card)
             self.assertFalse(vault.exists(*scope))
 
+    async def test_owner_verification_same_browser_and_cookie_restore(self):
+        from journal import Conflict
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            scope = str(uuid4()), str(uuid4())
+            journal = Journal(root/"db")
+            journal.configure(*scope,60)
+            vault = ProfileVault(root/"vault",root/"scratch",os.urandom(32),cookies_only=True)
+            pages = []
+
+            @asynccontextmanager
+            async def display():
+                yield {}, "test-only"
+
+            @asynccontextmanager
+            async def fixture(chromium,vault,tenant,account,**kwargs):
+                async with open_browser(chromium,vault,tenant,account,channel="chrome") as ctx:
+                    async def site(route):
+                        if route.request.url.endswith("/login/qrcode"):
+                            await route.fulfill(content_type="text/html",body="""<input autocomplete="one-time-code">
+                                <button onclick="document.cookie='pilot=ok;Path=/;Max-Age=900';location.href='/business-suite/messages'">Continue</button>""")
+                        elif route.request.url.endswith("/business-suite/messages"):
+                            await route.fulfill(content_type="text/html",body=INBOX_HTML)
+                        else:
+                            await route.abort()
+                    await ctx.route("**/*",site)
+                    pages.append(ctx.pages[0])
+                    yield ctx
+
+            runtime = RailwayBrowser(journal,scope,vault,"owner","peer",browser=fixture,desktop=display)
+            card = str(uuid4())
+            runtime.connect(card)
+            try:
+                async with asyncio.timeout(20):
+                    while (runtime.last_pairing or {}).get("site_event") != "verification_required":
+                        runtime.touch(card)
+                        await asyncio.sleep(.1)
+                self.assertTrue(runtime.status(card)["owner_window"])
+                with self.assertRaises(Conflict):
+                    runtime.window_access(str(uuid4()))
+                self.assertNotIn("window_key",runtime.touch(card))
+                self.assertEqual(runtime.window_access(card)["window_key"],"test-only")
+                self.assertFalse(vault.exists(*scope))
+                await pages[0].get_by_role("button",name="Continue").click()
+                await asyncio.wait_for(runtime.pairing,15)
+                self.assertEqual(runtime.state,"connected")
+                self.assertTrue(pages[0].is_closed())
+                with self.assertRaises(Conflict):
+                    runtime.window_access(card)
+                async with async_playwright() as api, open_browser(api.chromium,vault,*scope,channel="chrome") as ctx:
+                    self.assertTrue(any(v["name"]=="pilot" for v in await ctx.cookies("https://www.tiktok.com")))
+                    with vault._scope(*scope)[0].open("rb") as saved:
+                        self.assertNotIn(b'pilot=ok',saved.read())
+            finally:
+                await runtime.stop()
+
     @patch("qr_login.DEFAULT_QR_PAUSE_SECONDS", 7)
     async def test_shipped_dialogs_to_browser_and_recipient(self):
         tenant, account = str(uuid4()), str(uuid4())

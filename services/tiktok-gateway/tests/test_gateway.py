@@ -157,6 +157,20 @@ class HistoryTests(Store, unittest.TestCase):
 
 
 class VaultTests(Store, unittest.TestCase):
+    def test_owner_login_vault_only_restores_cookie_store_and_key(self):
+        vault = ProfileVault(self.root/"vault", self.root/"scratch", os.urandom(32), cookies_only=True)
+        with vault.open(*self.scope) as profile:
+            default = profile/"Default"
+            default.mkdir()
+            for name in ("Cookies","Login Data","Web Data","History","Sessions"):
+                (default/name).write_text("fixture")
+            (profile/"Local State").write_text('{"os_crypt":{"encrypted_key":"wrapping-key"},"other":"private marker"}')
+        with vault.open(*self.scope) as profile:
+            self.assertEqual([p.name for p in (profile/"Default").iterdir()],["Cookies"])
+            state = (profile/"Local State").read_text()
+            self.assertIn("wrapping-key",state)
+            self.assertNotIn("private marker",state)
+
     def test_restore_isolation_tamper_and_interrupted_write(self):
         vault = ProfileVault(self.root / "vault", self.root / "scratch", os.urandom(32))
         value = b"synthetic persistence marker"

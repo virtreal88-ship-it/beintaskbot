@@ -28,7 +28,9 @@ def retry_deadline(header):
 
 
 class QRPage:
-    def __init__(self, page, report):
+    def __init__(self, page, report, *, native_window=False):
+        self.native_window = native_window
+        self.native_wait_until = 0
         self.page = page
         self.report = report
         self.expiry = None
@@ -128,7 +130,13 @@ class QRPage:
                     self.report("declined")
             elif payload.get("message") == "error":
                 if data.get("error_code", payload.get("error_code")) in (7, "7"):
-                    self.postpone("scan_try_later" if checking else "issue_try_later", retry_after)
+                    if checking and self.native_window and not retry_after:
+                        # Keep the existing page in charge. No new navigation or explicit polling.
+                        if not self.native_wait_until:
+                            self.native_wait_until = retry_deadline(None)
+                        self.report("native_wait")
+                    else:
+                        self.postpone("scan_try_later" if checking else "issue_try_later", retry_after)
                 elif retry_after:
                     self.postpone("provider_busy", retry_after)
                 else:
@@ -140,6 +148,7 @@ class QRPage:
                     self.expiry = expiry
                     self.report("issued")
             elif status in ("scanned", "confirmed", "confirmed_login"):
+                self.native_wait_until = 0
                 self.check_unavailable = False
                 self.scanned = True
                 self.report("scanned" if status == "scanned" else "confirmed")

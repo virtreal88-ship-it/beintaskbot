@@ -39,11 +39,13 @@ def application(journal, tenant, account, token, *, test_thread=None, transport=
                 if request.method == "GET":
                     return reply(runtime.touch(card) if runtime else {"state":"disabled"})
                 action = await request.json() if request.content_type == "application/json" else None
-                if action not in ({"action":"connect"}, {"action":"disconnect"}, {"action":"close"}):
+                if action not in ({"action":"connect"}, {"action":"disconnect"}, {"action":"close"}, {"action":"window"}):
                     raise ValueError()
                 if not runtime:
                     return reply({"error":"transport_disabled"}, 503)
                 async with account_lock:
+                    if action["action"] == "window":
+                        return reply(runtime.window_access(card))
                     if action["action"] in ("close", "connect") and not card:
                         raise ValueError("Card ID required")
                     if action["action"] == "close":
