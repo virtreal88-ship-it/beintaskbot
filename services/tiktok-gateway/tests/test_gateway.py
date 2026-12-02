@@ -64,6 +64,48 @@ class HistoryTests(Store, unittest.TestCase):
         self.assertEqual([r['message'] for r in Journal(reopened.path).history(*self.scope,"new")],["10","11"])
         self.assertEqual(reopened.history(*self.scope,"archive"),[])
 
+    def test_native_time_media_in_old_gap_and_contact_evidence_are_scoped(self):
+        from journal import message_time
+        j,sc=self.journal,self.scope
+        epoch=1750000000
+        old=str(epoch<<32)
+        latest=str((epoch+3)<<32)
+        voice=str((epoch+1)<<32)
+        a,b=row(old,"old"),row(latest,"мой номер +994 50 123 4567")
+        j.observe_threads(*sc,[("thread","Person")])
+        j.page(*sc,"thread",[a,b],previous=None)
+        j.bind_peer(*sc,"thread","peer")
+        with_media=[a,dict(row(voice,"[Audio]"),kind="audio"),b]
+        j.page(*sc,"thread",with_media,previous=latest)
+        self.assertEqual([m["sequence"] for m in j.history(*sc,"thread")],[1,1.5,2])
+        self.assertEqual(j.history(*sc,"thread",before=1.5)[0]["message"],old)
+        self.assertEqual(j.threads(*sc,operator="41")[0]["last_message_at"],epoch+3)
+        self.assertEqual(message_time("12"),None)
+        self.assertEqual(message_time(latest,"2025-05-01T12:00:00+04:00"),1746086400)
+        j.scan_phones(*sc)
+        self.assertEqual(j.threads(*sc,operator="41")[0]["shared_phone"],"+994501234567")
+        self.assertNotIn("confirmed_phone",j.thread_proof(*sc,"thread"))
+        j.update_verified_phone(*sc,"thread","peer","+994501234567")
+        self.assertEqual(j.thread_proof(*sc,"thread")["phone_origin"],"tiktok_contact_card")
+        j.save_media(*sc,"thread",voice,"audio/ogg",b"OggS")
+        self.assertEqual(j.media(*sc,"thread",voice),("audio/ogg",b"OggS"))
+        with self.assertRaises(LookupError):
+            j.media(*sc,"other",voice)
+        self.assertEqual(Journal(j.path).threads(*sc,operator="41")[0]["state"],"idle")
+
+    def test_transfer_and_connection_generation(self):
+        j,sc=self.journal,self.scope
+        self.seed()
+        generation=j.thread_proof(*sc,"thread")["generation"]
+        j.transition(*sc,"thread","41","accept",0)
+        with self.assertRaises(Conflict):
+            j.transition(*sc,"thread","99","transfer",1,target="42")
+        j.transition(*sc,"thread","41","transfer",1,target="42")
+        self.assertEqual(j.work_state(*sc,"thread")["operator"],"42")
+        self.assertEqual(j.thread_proof(*sc,"thread")["generation"],generation)
+        j.disconnect(*sc);j.enable(*sc)
+        self.assertNotEqual(j.thread_proof(*sc,"thread")["generation"],generation)
+
     def test_pending_recent_chats_precede_previously_discovered_archive(self):
         self.journal.observe_threads(*self.scope, [("old", "Archive", "old")], enqueue_new=True)
         self.journal.observe_threads(*self.scope, [("new", "Active", "new")], enqueue_new=True, front=True)

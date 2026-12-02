@@ -1,5 +1,7 @@
 """Durable per-account TikTok history and outbound commands for a single gateway volume."""
 import hashlib
+import re
+from datetime import datetime
 import sqlite3
 import time
 from contextlib import closing, contextmanager
@@ -35,6 +37,22 @@ def text_body(value):
     if not isinstance(value, str) or not value.strip() or len(value) > 6000:
         raise ValueError("Invalid message")
     return value
+
+
+def message_time(key, stamp=None):
+    """Unix seconds from the message element, or the epoch bits of a native TikTok ID."""
+    if stamp:
+        try:
+            date = datetime.fromisoformat(str(stamp).replace("Z", "+00:00"))
+            if date.tzinfo is not None and 1451606400 <= date.timestamp() <= time.time() + 86400:
+                return date.timestamp()
+        except (TypeError, ValueError, OverflowError):
+            pass
+    if re.fullmatch(r"[1-9][0-9]{18}", key):
+        seconds = int(key) >> 32
+        if 1451606400 <= seconds <= time.time() + 86400:
+            return seconds
+    return None
 
 
 SCHEMA = """
@@ -100,6 +118,36 @@ CREATE TABLE IF NOT EXISTS dialog_incoming (
   PRIMARY KEY (tenant,account,thread,position),
   FOREIGN KEY (tenant,account,thread) REFERENCES threads(tenant,account,thread)
 );
+CREATE TABLE IF NOT EXISTS peer_avatars (
+  tenant TEXT NOT NULL,account TEXT NOT NULL,thread TEXT NOT NULL,peer TEXT NOT NULL,
+  checked_at INTEGER NOT NULL,image BLOB,PRIMARY KEY(tenant,account,thread),
+  FOREIGN KEY(tenant,account,thread) REFERENCES thread_peers
+);
+CREATE TABLE IF NOT EXISTS message_quotes (
+  tenant TEXT NOT NULL,account TEXT NOT NULL,thread TEXT NOT NULL,message TEXT NOT NULL,body TEXT NOT NULL,quoted_id TEXT,
+  PRIMARY KEY(tenant,account,thread,message),FOREIGN KEY(tenant,account,thread,message) REFERENCES messages(tenant,account,thread,message)
+);
+CREATE TABLE IF NOT EXISTS message_media (
+  tenant TEXT NOT NULL, account TEXT NOT NULL, thread TEXT NOT NULL, message TEXT NOT NULL,
+  kind TEXT NOT NULL, mime TEXT, content BLOB, share_url TEXT,
+  PRIMARY KEY(tenant,account,thread,message),
+  FOREIGN KEY(tenant,account,thread,message) REFERENCES messages(tenant,account,thread,message)
+);
+CREATE TABLE IF NOT EXISTS account_generations (
+  tenant TEXT NOT NULL,account TEXT NOT NULL,generation TEXT NOT NULL,PRIMARY KEY(tenant,account)
+);
+CREATE TABLE IF NOT EXISTS verified_phones (
+  tenant TEXT NOT NULL, account TEXT NOT NULL, thread TEXT NOT NULL, peer TEXT NOT NULL, phone TEXT NOT NULL,
+  PRIMARY KEY(tenant,account,thread), FOREIGN KEY(tenant,account,thread) REFERENCES thread_peers(tenant,account,thread)
+);
+CREATE TABLE IF NOT EXISTS contact_phone_evidence (
+  tenant TEXT NOT NULL, account TEXT NOT NULL, thread TEXT NOT NULL, message TEXT NOT NULL, phone TEXT NOT NULL,
+  PRIMARY KEY(tenant,account,thread,message,phone),
+  FOREIGN KEY(tenant,account,thread,message) REFERENCES messages(tenant,account,thread,message)
+);
+CREATE TABLE IF NOT EXISTS phone_scan_cursor (
+  tenant TEXT NOT NULL, account TEXT NOT NULL, sequence INTEGER NOT NULL, PRIMARY KEY(tenant,account)
+);
 CREATE TABLE IF NOT EXISTS dialog_reads (
   tenant TEXT NOT NULL, account TEXT NOT NULL, thread TEXT NOT NULL, operator TEXT NOT NULL, position INTEGER NOT NULL,
   PRIMARY KEY (tenant,account,thread,operator),
@@ -115,13 +163,21 @@ class Journal:
             db.execute("PRAGMA journal_mode=WAL")
             db.executescript(SCHEMA)
         with self.transaction() as db:
+            db.execute("INSERT OR IGNORE INTO account_generations SELECT tenant,account,lower(hex(randomblob(16))) FROM accounts")
             if "position" not in {r["name"] for r in db.execute("PRAGMA table_info(messages)")}:
                 db.execute("ALTER TABLE messages ADD COLUMN position INTEGER")
                 db.execute("UPDATE messages SET position=sequence")
+            if "sent_at" not in {r["name"] for r in db.execute("PRAGMA table_info(messages)")}:
+                db.execute("ALTER TABLE messages ADD COLUMN sent_at REAL")
+                db.execute("ALTER TABLE messages ADD COLUMN recorded_at REAL")
+                db.create_function("tiktok_time", 1, message_time)
+                db.execute("UPDATE messages SET sent_at=tiktok_time(message)")
             if "changed" not in {r["name"] for r in db.execute("PRAGMA table_info(inbox_activity)")}:
                 db.execute("ALTER TABLE inbox_activity ADD COLUMN changed INTEGER NOT NULL DEFAULT 0")
                 db.execute("""INSERT OR IGNORE INTO threads(tenant,account,thread,title)
                               SELECT DISTINCT tenant,account,thread,'' FROM messages""")
+            if "list_at" not in {r["name"] for r in db.execute("PRAGMA table_info(inbox_activity)")}:
+                db.execute("ALTER TABLE inbox_activity ADD COLUMN list_at REAL")
             if "dispatch_position" not in {r["name"] for r in db.execute("PRAGMA table_info(outbox)")}:
                 db.execute("ALTER TABLE outbox ADD COLUMN dispatch_position INTEGER")
             if "work_revision" not in {r["name"] for r in db.execute("PRAGMA table_info(outbox)")}:
@@ -130,6 +186,9 @@ class Journal:
                 db.execute("UPDATE outbox SET status='unknown',receipt=NULL WHERE status='accepted'")
             if "operator" not in {r["name"] for r in db.execute("PRAGMA table_info(outbox)")}:
                 db.execute("ALTER TABLE outbox ADD COLUMN operator TEXT")
+            if "submitted_at" not in {r["name"] for r in db.execute("PRAGMA table_info(outbox)")}:
+                db.execute("ALTER TABLE outbox ADD COLUMN submitted_at REAL")
+                db.execute("ALTER TABLE outbox ADD COLUMN claimed_at REAL")
             if "candidate" not in {r["name"] for r in db.execute("PRAGMA table_info(outbox)")}:
                 db.execute("ALTER TABLE outbox ADD COLUMN candidate TEXT")
             db.execute("""CREATE UNIQUE INDEX IF NOT EXISTS thread_position
@@ -158,7 +217,7 @@ class Journal:
                 db.execute("""INSERT INTO threads VALUES(?,?,?,?) ON CONFLICT(tenant,account,thread)
                               DO UPDATE SET title=excluded.title WHERE excluded.title!=''""",
                            (tenant, account, identifier(thread), title))
-                if len(item)==3:
+                if len(item)>=3:
                     signature=hashlib.sha256(item[2].encode()).hexdigest()
                     observation=db.execute("""INSERT INTO inbox_activity(tenant,account,thread,signature,pending_since,changed)
                           VALUES(?,?,?,?,?,?) ON CONFLICT(tenant,account,thread) DO UPDATE SET
@@ -166,6 +225,9 @@ class Journal:
                           retry_at=0,changed=1 WHERE inbox_activity.signature<>excluded.signature""",
                           (tenant,account,thread,signature,now if enqueue_new else None,int(track_new),now))
                     changed+=observation.rowcount
+                    if len(item)>3 and (reported:=message_time("",item[3])):
+                        db.execute("UPDATE inbox_activity SET list_at=? WHERE tenant=? AND account=? AND thread=? AND list_at IS NOT ?",
+                                   (reported,tenant,account,thread,reported))
                     if front:
                         db.execute("""UPDATE inbox_activity SET head_rank=?, pending_since=CASE
                               WHEN head_rank IS NULL OR head_rank>? THEN coalesce(pending_since,?) ELSE pending_since END
@@ -176,7 +238,101 @@ class Journal:
         with closing(self.connection()) as db:
             return [row["thread"] for row in db.execute("""SELECT thread FROM inbox_activity
                     WHERE tenant=? AND account=? AND pending_since IS NOT NULL AND retry_at<=?
-                    ORDER BY head_rank IS NULL,pending_since,rowid LIMIT ?""",(tenant,account,time.time(),limit))]
+                    ORDER BY head_rank IS NULL,changed DESC,head_rank,pending_since,rowid LIMIT ?""",(tenant,account,time.time(),limit))]
+
+    def update_verified_phone(self, tenant, account, thread, peer, phone):
+        if phone is not None and not re.fullmatch(r"\+[1-9]\d{6,14}",phone,re.ASCII):
+            raise ValueError("Invalid confirmed phone")
+        with self.transaction() as db:
+            self.active(db,tenant,account)
+            row=db.execute("SELECT peer FROM thread_peers WHERE tenant=? AND account=? AND thread=?",(tenant,account,thread)).fetchone()
+            if not row or row["peer"]!=peer:
+                raise Conflict("Contact card peer mismatch")
+            db.execute("DELETE FROM verified_phones WHERE tenant=? AND account=? AND thread=?",(tenant,account,thread))
+            if phone:
+                db.execute("INSERT INTO verified_phones VALUES(?,?,?,?,?)",(tenant,account,thread,peer,phone))
+
+    def thread_proof(self, tenant, account, thread):
+        with closing(self.connection()) as db:
+            self.active(db,tenant,account)
+            row=db.execute("""SELECT p.peer,v.phone FROM threads t LEFT JOIN thread_peers p USING(tenant,account,thread)
+                LEFT JOIN verified_phones v USING(tenant,account,thread,peer)
+                WHERE t.tenant=? AND t.account=? AND t.thread=?""",(tenant,account,identifier(thread))).fetchone()
+            if not row:
+                raise LookupError("Unknown conversation")
+            gen=db.execute("SELECT generation FROM account_generations WHERE tenant=? AND account=?",(tenant,account)).fetchone()
+            proof={"thread":thread,"generation":gen["generation"]}
+            if row["peer"]:
+                proof["peer"]=row["peer"]
+            if row["phone"]:
+                proof.update(confirmed_phone=row["phone"],phone_origin="tiktok_contact_card")
+            return proof
+
+    def scan_phones(self, tenant, account, limit=150):
+        # Examine a bounded page outside the browser slot. Only direct inbound text supplies evidence.
+        with self.transaction() as db:
+            rows = db.execute("""SELECT sequence,thread,message,body,outgoing FROM messages
+                WHERE tenant=? AND account=? AND sequence>coalesce(
+                  (SELECT sequence FROM phone_scan_cursor WHERE tenant=? AND account=?),0)
+                ORDER BY sequence LIMIT ?""",(tenant,account,tenant,account,limit)).fetchall()
+            for row in rows:
+                if row["outgoing"] or "+" not in row["body"]:
+                    continue
+                for match in re.finditer(r"(?<![\w+])\+[1-9](?:[ ().-]?[0-9]){7,14}(?![\d -]*\d)", row["body"]):
+                    number="+"+re.sub(r"\D","",match[0])
+                    db.execute("INSERT OR IGNORE INTO contact_phone_evidence VALUES(?,?,?,?,?)",
+                               (tenant,account,row["thread"],row["message"],number))
+            if rows:
+                db.execute("INSERT OR REPLACE INTO phone_scan_cursor VALUES(?,?,?)",(tenant,account,rows[-1]["sequence"]))
+
+    def avatar(self, tenant, account, thread):
+        with closing(self.connection()) as db:
+            self.active(db,tenant,account)
+            row=db.execute("SELECT image FROM peer_avatars WHERE tenant=? AND account=? AND thread=? AND image IS NOT NULL",
+                           (tenant,account,identifier(thread))).fetchone()
+            if not row:raise LookupError("No avatar")
+            return row["image"]
+
+    def avatar_due(self, tenant, account, thread):
+        with closing(self.connection()) as db:
+            return not db.execute("SELECT 1 FROM peer_avatars WHERE tenant=? AND account=? AND thread=? AND checked_at>?",
+                                  (tenant,account,thread,time.time()-86400)).fetchone()
+
+    def save_avatar(self, tenant, account, thread, peer, image):
+        if image and (len(image)>128*1024 or not image.startswith(b"\x89PNG\r\n\x1a\n")):
+            raise ValueError("Unexpected avatar")
+        with self.transaction() as db:
+            self.active(db,tenant,account)
+            db.execute("""INSERT INTO peer_avatars SELECT tenant,account,thread,peer,?,? FROM thread_peers
+                          WHERE tenant=? AND account=? AND thread=? AND peer=?
+                          ON CONFLICT(tenant,account,thread) DO UPDATE SET checked_at=excluded.checked_at,image=excluded.image""",
+                       (int(time.time()),image,tenant,account,thread,peer))
+
+    def media(self, tenant, account, thread, message):
+        with closing(self.connection()) as db:
+            self.active(db,tenant,account)
+            data=db.execute("""SELECT mime,content FROM message_media WHERE tenant=? AND account=? AND thread=?
+                AND message=? AND content IS NOT NULL""",(tenant,account,identifier(thread),identifier(message))).fetchone()
+            if not data:
+                raise LookupError("Attachment unavailable")
+            return data["mime"], data["content"]
+
+    def save_media(self, tenant, account, thread, message, mime, content):
+        if not 0<len(content)<=12*1024*1024:
+            raise ValueError("Invalid media size")
+        kind=mime.split("/")[0]
+        if mime not in {"audio/mpeg","audio/mp4","audio/ogg","audio/webm","audio/wav","video/mp4","video/webm","image/jpeg","image/png","image/webp","image/gif"}:
+            raise ValueError("Unsupported content type")
+        with self.transaction() as db:
+            self.active(db,tenant,account)
+            db.execute("""UPDATE message_media SET mime=?,content=? WHERE tenant=? AND account=? AND thread=?
+                          AND message=? AND kind=? AND content IS NULL""",(mime,content,tenant,account,thread,message,kind))
+
+    def missing_media(self, tenant, account, thread):
+        with closing(self.connection()) as db:
+            return {r[0] for r in db.execute("""SELECT message FROM message_media
+                WHERE tenant=? AND account=? AND thread=? AND content IS NULL AND kind IN ('audio','video','image')
+                ORDER BY rowid DESC LIMIT 24""",(tenant,account,thread))}
 
     def has_inbox_observations(self, tenant, account):
         with closing(self.connection()) as db:
@@ -192,18 +348,22 @@ class Journal:
                 db.execute("""UPDATE inbox_activity SET pending_since=coalesce(pending_since,?),retry_at=?
                     WHERE tenant=? AND account=? AND thread=?""",(time.time(),time.time()+180,tenant,account,thread))
 
-    def threads(self, tenant, account, after="", limit=100, *, reply_peer=None, operator=None):
-        if type(limit) is not int or not 1 <= limit <= 100:
+    def threads(self, tenant, account, after="", limit=100, *, reply_peer=None, operator=None, snapshot=False):
+        if type(limit) is not int or not 1 <= limit <= (500 if snapshot else 100):
             raise ValueError("Invalid pagination")
         if after != "":
             identifier(after)
         with closing(self.connection()) as db:
             self.active(db, tenant, account)
-            rows = db.execute("""SELECT t.thread,t.title,p.peer,substr(m.body,1,160) AS preview,
-                               w.state,w.operator,w.revision,n.unread,n.last_incoming,
+            rows = db.execute("""SELECT t.thread,t.title,p.peer,substr(m.body,1,160) AS preview,nullif(max(coalesce(m.sent_at,0),coalesce(a.list_at,0)),0) AS last_message_at,
+                               (SELECT checked_at FROM peer_avatars a WHERE (a.tenant,a.account,a.thread)=(t.tenant,t.account,t.thread) AND a.image IS NOT NULL) AS avatar_version,
+                               (SELECT phone FROM verified_phones v WHERE (v.tenant,v.account,v.thread,v.peer)=(t.tenant,t.account,t.thread,p.peer)) AS confirmed_phone,
+                               (SELECT CASE WHEN count(DISTINCT phone)=1 THEN min(phone) END FROM contact_phone_evidence e
+                                WHERE (e.tenant,e.account,e.thread)=(t.tenant,t.account,t.thread)) AS shared_phone,
+                               w.state,w.operator,w.revision,EXISTS (SELECT 1 FROM dialog_incoming i WHERE (i.tenant,i.account,i.thread)=(t.tenant,t.account,t.thread)) AS live_incoming,n.unread,n.last_incoming,
                                (SELECT message FROM messages WHERE tenant=t.tenant AND account=t.account
                                 AND thread=t.thread AND position=n.last_incoming) AS last_incoming_id
-                        FROM threads t LEFT JOIN thread_peers p USING(tenant,account,thread)
+                        FROM threads t LEFT JOIN inbox_activity a USING(tenant,account,thread) LEFT JOIN thread_peers p USING(tenant,account,thread)
                         LEFT JOIN dialog_work w USING(tenant,account,thread)
                         LEFT JOIN checkpoints c USING(tenant,account,thread)
                         LEFT JOIN messages m ON (m.tenant,m.account,m.thread,m.message)=
@@ -218,8 +378,12 @@ class Journal:
                         WHERE t.tenant=? AND t.account=? AND t.thread>? ORDER BY t.thread LIMIT ?""",
                               (operator, tenant, account, tenant, account, after, limit))
             return [{"thread":row["thread"], "title":row["title"],
+                     **({"avatar_version":row["avatar_version"]} if row["avatar_version"] else {}),
+                     **({"confirmed_phone":row["confirmed_phone"]} if row["confirmed_phone"] else {}),
+                     **({"shared_phone":row["shared_phone"]} if row["shared_phone"] else {}),
+                     **({"last_message_at":row["last_message_at"]} if row["last_message_at"] else {}),
                      **({"preview":row["preview"]} if row["preview"] else {}),
-                     **({"state":row["state"] or "waiting","operator":row["operator"],
+                     **({"state":row["state"] or ("waiting" if row["live_incoming"] else "idle"),"operator":row["operator"],
                         "unread":row["unread"] or 0,"last_incoming_id":row["last_incoming_id"],
                         "revision":row["revision"] or 0,"can_reply":bool(row["peer"] and
                         row["state"]=="accepted" and row["operator"]==operator)} if operator else
@@ -246,6 +410,7 @@ class Journal:
             db.execute("""INSERT INTO accounts VALUES(?,?,1,?,0)
                        ON CONFLICT(tenant,account) DO UPDATE SET interval_s=excluded.interval_s""",
                        (*scope, interval_s))
+            db.execute("INSERT OR IGNORE INTO account_generations VALUES(?,?,lower(hex(randomblob(16))))",scope)
 
     @staticmethod
     def active(db, tenant, account):
@@ -288,6 +453,8 @@ class Journal:
     def disconnect(self, tenant, account):
         with self.transaction() as db:
             self.active(db, tenant, account)
+            db.execute("UPDATE account_generations SET generation=lower(hex(randomblob(16))) WHERE tenant=? AND account=?",(tenant,account))
+            db.execute("DELETE FROM verified_phones WHERE tenant=? AND account=?",(tenant,account))
             db.execute("UPDATE accounts SET enabled=0 WHERE tenant=? AND account=?", (tenant, account))
             db.execute("""UPDATE outbox SET status=CASE WHEN status='sending' THEN 'unknown' ELSE 'cancelled' END
                        WHERE tenant=? AND account=? AND status IN ('sending','queued')""", (tenant, account))
@@ -328,6 +495,19 @@ class Journal:
             oldest = db.execute("""SELECT message,position FROM messages WHERE tenant=? AND account=?
                                    AND thread=? ORDER BY position LIMIT 1""", scope).fetchone()
             oldest_index = ids.index(oldest["message"]) if oldest and oldest["message"] in ids else 0
+            # A previous version skipped media between existing text messages. Insert it in
+            # the gap without invalidating any saved read position or dispatch boundary.
+            inside = {}
+            if previous and any(r.get("kind") for r in rows[:first_new]):
+                known = {r[0]:r[1] for r in db.execute("SELECT message,position FROM messages WHERE tenant=? AND account=? AND thread=?",scope)}
+                left=None
+                for i in range(first_new):
+                    if ids[i] not in known:
+                        continue
+                    if left is not None and i>left+1 and all(r.get("kind") for r in rows[left+1:i]):
+                        step=(known[ids[i]]-known[ids[left]])/(i-left)
+                        inside.update({ids[k]:known[ids[left]]+step*(k-left) for k in range(left+1,i)})
+                    left=i
             last_position = None
             first_position = None
             incoming = []
@@ -343,18 +523,34 @@ class Journal:
                         raise Conflict("Existing message has different facts")
                     if last_position is not None and existing["position"] <= last_position:
                         raise Conflict("Overlapping history changed order or has a gap")
+                    if row.get("quote"):
+                        db.execute("INSERT OR IGNORE INTO message_quotes VALUES(?,?,?,?,?,?)",(*key,row["quote"][:6000],row.get("quoted_id")))
+                    if row.get("kind"):
+                        db.execute("INSERT OR IGNORE INTO message_media(tenant,account,thread,message,kind,share_url) VALUES(?,?,?,?,?,?)",
+                                   (*key,row["kind"],row.get("share_url")))
+                    if row.get("stamp"):
+                        stamp = message_time(key[-1], row["stamp"])
+                        if stamp:
+                            db.execute("UPDATE messages SET sent_at=? WHERE tenant=? AND account=? AND thread=? AND message=? AND sent_at IS NOT ?", (stamp,*key,stamp))
                     last_position = existing["position"]
                     if first_position is None:
                         first_position = last_position
                     continue
-                if index < first_new:
+                if key[-1] in inside:
+                    position=inside[key[-1]]
+                elif index < first_new:
                     if index >= oldest_index:
                         raise Conflict("Unverified insertion inside saved history")
                     position = oldest["position"] - oldest_index + index
                 else:
                     position = 1 if last_position is None else last_position + 1
-                db.execute("""INSERT INTO messages(tenant,account,thread,message,sender,outgoing,body,position)
-                           VALUES(?,?,?,?,?,?,?,?)""", (*key, *facts, position))
+                db.execute("""INSERT INTO messages(tenant,account,thread,message,sender,outgoing,body,position,sent_at,recorded_at)
+                           VALUES(?,?,?,?,?,?,?,?,?,?)""", (*key, *facts, position, message_time(key[-1], row.get("stamp")),time.time()))
+                if row.get("quote"):
+                    db.execute("INSERT INTO message_quotes VALUES(?,?,?,?,?,?)",(*key,row["quote"][:6000],row.get("quoted_id")))
+                if row.get("kind") in ("audio","video","image","share","unsupported"):
+                    db.execute("INSERT INTO message_media(tenant,account,thread,message,kind,share_url) VALUES(?,?,?,?,?,?)",
+                               (*key,row["kind"],row.get("share_url")))
                 last_position = position
                 if not facts[1] and ((previous is not None and index >= first_new)
                                      or (initial_activity and index == len(rows) - 1)):
@@ -378,7 +574,7 @@ class Journal:
 
     def history(self, tenant, account, thread, after=None, limit=100, *, before=None):
         if (type(limit) is not int or not 1 <= limit <= 500 or
-                any(type(n) is not int or not -(2**63) <= n < 2**63 for n in (after,before) if n is not None)
+                any(type(n) not in (int,float) or not -(2**63) <= n < 2**63 for n in (after,before) if n is not None)
                 or (before is not None and after is not None)):
             raise ValueError("Invalid pagination")
         predicate, params, order = "", (), "ASC"
@@ -388,10 +584,11 @@ class Journal:
             predicate, params = " AND position>?", (after,)
         with closing(self.connection()) as db:
             self.active(db, tenant, account)
-            rows = [dict(r) for r in db.execute("""SELECT position AS sequence,message,sender,outgoing,body,
+            rows = [dict(r) for r in db.execute("""SELECT position AS sequence,message,sender,outgoing,m.body,sent_at,
+                    q.body AS quote,q.quoted_id,a.kind AS media_kind,a.share_url,a.content IS NOT NULL AS media_ready,
                     EXISTS (SELECT 1 FROM dialog_incoming i WHERE (i.tenant,i.account,i.thread,i.position)=
                       (m.tenant,m.account,m.thread,m.position)) AS new_incoming
-                    FROM messages m WHERE tenant=? AND account=? AND thread=?""" + predicate +
+                    FROM messages m LEFT JOIN message_media a USING(tenant,account,thread,message) LEFT JOIN message_quotes q USING(tenant,account,thread,message) WHERE tenant=? AND account=? AND thread=?""" + predicate +
                     " ORDER BY position " + order + " LIMIT ?", (tenant, account, identifier(thread), *params, limit))]
             return rows if before is None else rows[::-1]
 
@@ -435,9 +632,9 @@ class Journal:
         db.execute("INSERT INTO dialog_work_events VALUES(?,?,?,?,?,?,?)",
                    (*scope,revision,state,operator,int(time.time())))
 
-    def transition(self, tenant, account, thread, actor, action, revision):
+    def transition(self, tenant, account, thread, actor, action, revision, *, target=None):
         scope = tenant, account, identifier(thread)
-        if type(revision) is not int or revision < 0 or action not in ("accept","start","close","dismiss"):
+        if type(revision) is not int or revision < 0 or action not in ("accept","start","close","dismiss","transfer"):
             raise ValueError("Invalid workflow action")
         with self.transaction() as db:
             self.active(db, tenant, account)
@@ -447,7 +644,12 @@ class Journal:
             state, owner, version = tuple(row) if row else ("waiting",None,0)
             if version != revision:
                 raise Conflict("The conversation changed")
-            if action == "close":
+            if action == "transfer":
+                if state!="accepted" or owner!=actor or not isinstance(target,str) or not re.fullmatch(r"[1-9][0-9]{0,18}",target) or target==actor:
+                    raise Conflict("Invalid transfer")
+                actor=target
+                next_state="accepted"
+            elif action == "close":
                 if state != "accepted" or owner != actor:
                     raise Conflict("Only the assigned operator can close")
                 next_state = "closed"
@@ -456,7 +658,7 @@ class Journal:
                     raise Conflict("The conversation is already handled")
                 next_state = "dismissed"
             else:
-                if (action == "start" and state not in ("closed", "dismissed")) or state == "accepted":
+                if (action == "start" and row and state not in ("closed", "dismissed")) or state == "accepted":
                     raise Conflict("The conversation state changed")
                 next_state = "accepted"
             self.work_change(db, scope, next_state, actor, revision + 1)
@@ -466,7 +668,11 @@ class Journal:
         with closing(self.connection()) as db:
             row = db.execute("SELECT state,operator,revision FROM dialog_work WHERE tenant=? AND account=? AND thread=?",
                              (tenant,account,identifier(thread))).fetchone()
-            return dict(row) if row else {"state":"waiting","operator":None,"revision":0}
+            if row:
+                return dict(row)
+            live = db.execute("SELECT 1 FROM dialog_incoming WHERE tenant=? AND account=? AND thread=? LIMIT 1",
+                              (tenant,account,thread)).fetchone()
+            return {"state":"waiting" if live else "idle","operator":None,"revision":0}
 
     def queue(self, tenant, account, request, thread, body, *, allow_new=True, operator=None):
         key = (tenant, account, str(UUID(request)))
@@ -520,10 +726,10 @@ class Journal:
                 row_scope = (row["tenant"], row["account"])
                 if row_scope in exclude or scope is not None and row_scope != scope:
                     continue
-                db.execute("""UPDATE outbox SET status='sending', dispatch_position=(
+                db.execute("""UPDATE outbox SET status='sending', claimed_at=?, dispatch_position=(
                                   SELECT max(position) FROM messages WHERE tenant=? AND account=? AND thread=?)
                               WHERE tenant=? AND account=? AND request=?""",
-                           (*row_scope, row["thread"], *row_scope, row["request"]))
+                           (now,*row_scope, row["thread"], *row_scope, row["request"]))
                 return {"kind":"send", **dict(row)}
             for row in db.execute("SELECT * FROM accounts WHERE enabled=1 AND due<=? ORDER BY due,rowid", (now,)):
                 row_scope = (row["tenant"], row["account"])
@@ -542,9 +748,9 @@ class Journal:
     def submitted(self, job):
         """One completed web submission; recipient delivery is unknown."""
         with self.transaction() as db:
-            db.execute("""UPDATE outbox SET status='submitted' WHERE tenant=? AND account=? AND request=?
+            db.execute("""UPDATE outbox SET status='submitted',submitted_at=? WHERE tenant=? AND account=? AND request=?
                           AND thread=? AND status='sending'""",
-                       (job["tenant"],job["account"],job["request"],job["thread"]))
+                       (time.time(),job["tenant"],job["account"],job["request"],job["thread"]))
 
     def complete_send(self, job, receipt=None):
         with self.transaction() as db:

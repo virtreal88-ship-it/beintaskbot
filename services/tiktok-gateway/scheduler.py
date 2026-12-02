@@ -34,7 +34,15 @@ class Scheduler:
         self.slots = slots
         self.scope = scope
         self.active = {}
+        self.background = {}
         self.wake = asyncio.Event()
+
+    def prioritize_send(self, scope):
+        # A read can be interrupted at any await. Cursor changes commit atomically.
+        task=self.background.pop(scope,None)
+        if task and not task.done():
+            task.cancel()
+        self.wake.set()
 
     async def disconnect(self, tenant, account):
         """Disable future claims before cancelling this account's active slot."""
@@ -49,6 +57,8 @@ class Scheduler:
     async def _execute(self, job):
         receipt = None
         try:
+            if job["kind"]=="sync":
+                self.background[(job["tenant"],job["account"])]=asyncio.current_task()
             receipt = await self.handler(job)
         except Exception:
             log.warning("TikTok browser job did not complete")
@@ -57,6 +67,7 @@ class Scheduler:
                 if job["kind"] == "send":
                     self.journal.complete_send(job, receipt)
             finally:
+                self.background.pop((job["tenant"],job["account"]),None)
                 self.active.pop((job["tenant"], job["account"]), None)
                 self.wake.set()
 

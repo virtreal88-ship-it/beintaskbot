@@ -1,5 +1,6 @@
 """Read the ordinary rendered Direct conversation. No TikTok HTTP API or credentials."""
 import asyncio
+import base64
 import re
 from urllib.parse import unquote, urlsplit
 
@@ -32,6 +33,17 @@ def normalize(raw, account_handle):
         sender = handle(msg.get("sender") or "")
         row = {"id":key.group(1), "sender":sender, "outgoing":sender == owner,
                "text":msg["body"]}
+        if msg.get("quote"):
+            row["quote"]=msg["quote"][:6000]
+            if re.fullmatch(r"[0-9]{1,30}",msg.get("quoted_id") or ""):
+                row["quoted_id"]=msg["quoted_id"]
+        if msg.get("kind") in ("audio","video","image","share","unsupported"):
+            row["kind"]=msg["kind"]
+            link=msg.get("share_url")
+            if link and re.fullmatch(r"https://(?:www\.)?tiktok\.com/@[\w.-]+/video/[0-9]+",link):
+                row["share_url"]=link
+        if msg.get("stamp"):
+            row["stamp"] = msg["stamp"]
         if row["id"] in observed:
             if observed[row["id"]] != row:
                 raise ValueError("Conflicting rendered message")
@@ -48,10 +60,21 @@ async def visible_messages(history, thread, account_handle):
       return { thread: selected.length === 1 ? selected[0].getAttribute('data-conv-id') : null,
         rows: entries.flatMap(item => {
           const body = item.querySelector('[data-e2e="dm-new-message-text"]');
-          if (!body) return [];
-          return [{marker:item.querySelector('[id^="more-action-icon-msg-"]')?.id,
-                   sender:item.querySelector('a[href*="/@"]')?.getAttribute('href'),
-                   body:body.innerText}];
+          const audio=item.querySelector('audio,[data-e2e*="voice"],[data-e2e*="audio-message"]');
+          const video=item.querySelector('video');
+          const photo=Array.from(item.querySelectorAll('img')).find(img=>!img.closest('a[href*="/@"],[class*="avatar" i]') && (img.closest('[data-e2e*="image"],[data-e2e*="photo"],[data-e2e*="sticker"]')||img.naturalWidth>=100));
+          const share=Array.from(item.querySelectorAll('a[href*="/video/"]')).find(a=>a.hostname==='www.tiktok.com'||a.hostname==='tiktok.com');
+          const unsupported=!body && /not supported|isn.t supported|unsupported|mobile app|не поддержив|мобильн|dəstəklənmir/i.test(item.innerText);
+          const kind=unsupported?'unsupported':share?'share':audio?'audio':video?'video':photo?'image':null;
+          if (!body && !kind) return [];
+          // Missing identity on a transient bubble must never advance the cursor.
+          const author=item.querySelector('a[href*="/@"]:not([href*="/video/"])');
+          const marker=item.querySelector('[id^="more-action-icon-msg-"]')?.id;
+          if(!author||!marker){if(!body)return []; }
+          const quote=item.querySelector('[data-e2e="dm-quoted-message"],[data-e2e="reply-message-content"],blockquote');
+          const sharedUrl=share?share.origin+share.pathname:null;
+          return [{marker,kind,quote:quote?.innerText,quoted_id:quote?.getAttribute("data-message-id"),share_url:sharedUrl,sender:author?.getAttribute('href'),
+                   stamp:item.querySelector("time[datetime]")?.dateTime, body:body?.innerText?.trim()||({audio:"[Audio]",video:"[Video]",image:"[Photo]",share:"[TikTok]",unsupported:"[TikTok: unsupported attachment]"}[kind])}];
         })};
     }""", {"thread": THREAD, "item": ITEM})
     if data["thread"] != thread:
@@ -60,6 +83,43 @@ async def visible_messages(history, thread, account_handle):
     if not rows:
         raise LookupError("No verifiable text history in view")
     return rows
+
+
+async def capture_media(frame, journal, tenant, account, thread):
+    """Read one displayed attachment through the logged-in browser with its ordinary CORS rules."""
+    pending = await asyncio.to_thread(journal.missing_media,tenant,account,thread)
+    if not pending:
+        return
+    value = await frame.locator(LIST).evaluate(r"""async (log,args)=>{
+      const selected=()=>document.querySelector(args.selector+'[aria-selected="true"]')?.getAttribute('data-conv-id')===args.thread;
+      if(!selected())return null;
+      for(const item of Array.from(log.querySelectorAll(args.item)).reverse()){
+        const id=item.querySelector('[id^="more-action-icon-msg-"]')?.id.split('-').pop();
+        if(!args.ids.includes(id))continue;
+        const el=item.querySelector('audio, video')||Array.from(item.querySelectorAll('img')).find(i=>!i.closest('a[href*="/@"],[class*="avatar" i]'));
+        const src=el?.currentSrc||el?.src;
+        if(!src)continue;
+        const url=new URL(src,location.href);
+        if(url.protocol!=='blob:' && !(url.protocol==='https:' && /(^|[.])(tiktok\.com|tiktokcdn\.com|tiktokcdn-us\.com|tiktokcdn-eu\.com|byteoversea\.com)$/.test(url.hostname)))continue;
+        const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),3000);
+        try{
+          const res=await fetch(url,{signal:controller.signal,redirect:'error'});
+          if(!res.ok||!res.body)return null;
+          const mime=(res.headers.get('Content-Type')||'').split(';')[0].toLowerCase();
+          if(!['audio/mpeg','audio/mp4','audio/ogg','audio/wav','audio/webm','video/mp4','video/webm','image/jpeg','image/png','image/webp','image/gif'].includes(mime))return null;
+          const reader=res.body.getReader(),chunks=[];let size=0;
+          for(;;){const {done,value}=await reader.read();if(done)break;size+=value.length;
+            if(size>12*1024*1024){await reader.cancel();return null;}chunks.push(value);}
+          if(!selected()||!size)return null;
+          const data=await new Promise((ok,fail)=>{const r=new FileReader();r.onload=()=>ok(r.result.split(',')[1]);r.onerror=fail;r.readAsDataURL(new Blob(chunks));});
+          return {id,mime,data};
+        }catch{return null;}finally{clearTimeout(timer);}
+      }
+      return null;
+    }""",{"thread":thread,"ids":list(pending),"item":ITEM,"selector":THREAD})
+    if value:
+        await asyncio.to_thread(journal.save_media,tenant,account,thread,value["id"],value["mime"],
+                                base64.b64decode(value["data"],validate=True))
 
 
 async def scroll(locator, direction):
@@ -136,7 +196,8 @@ async def conversation_window(nodes):
     return await nodes.evaluate_all("""nodes => nodes.map(row => [
         row.getAttribute('data-conv-id'),
         row.querySelector('[data-e2e="dm-new-conversation-nickname"]')?.innerText || '',
-        (row.innerText || '').slice(0,1500) + '|' + (row.querySelector('time[datetime]')?.dateTime || '')
+        (row.innerText || '').slice(0,1500) + '|' + (row.querySelector('time[datetime]')?.dateTime || ''),
+        row.querySelector('time[datetime]')?.dateTime || null
     ])""")
 
 
