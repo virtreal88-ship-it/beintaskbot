@@ -305,7 +305,7 @@
   function stopAutoRefresh(){clearTimeout(autoRefreshTimer);autoRefreshTimer=null;}
   function scheduleAutoRefresh(delay=AUTO_REFRESH_MS){stopAutoRefresh();const backgroundNoticePolling=document.hidden&&window.Notification?.permission==='granted'&&!pushDeviceConnected;if((document.hidden&&!backgroundNoticePolling)||!hasRight('dialogs'))return;autoRefreshTimer=setTimeout(async()=>{if(autoRefreshBusy){scheduleAutoRefresh();return;}autoRefreshBusy=true;void refreshClientSupportCase();try{await refresh();if(!document.hidden)window.tenantDialogueCompany?.refreshActiveCompany?.();}finally{autoRefreshBusy=false;scheduleAutoRefresh();}},delay);}
   let messageRevision='',companyRevision='',messageUpdateTimer=null,messageUpdateRequest=null;
-  const canWatchMessages=()=>!document.hidden&&inDialogsView()&&!embeddedConversation&&
+  const canWatchMessages=()=>navigator.onLine!==false&&!document.hidden&&inDialogsView()&&!embeddedConversation&&
     member?.active===true&&hasRight('dialogs')&&!colleagueId();
   function stopMessageUpdates(){
     clearTimeout(messageUpdateTimer);messageUpdateTimer=null;
@@ -323,6 +323,7 @@
     const current=()=>messageUpdateRequest===controller&&version===epoch&&canWatchMessages();
     const deadline=setTimeout(()=>controller.abort(),22000);
     messageUpdateRequest=controller;
+    const started=performance.now();
     let retry=1000;
     try{
       const query=new URLSearchParams({revision:messageRevision});
@@ -331,14 +332,16 @@
       if(selected){
         query.set('channel_id',selected.channel_id);
         query.set('conversation_id',selected.conversation_id);
+        query.set('selected_changes','1');
       }
       const {result}=await rawApi(endpoint+'dialogs/updates?'+query,{signal:controller.signal},{optionalScopedRead:true});
       if(!current()||typeof result?.revision!=='string')return;
       const messagesChanged=result.revision!==messageRevision;
       const companyChanged=typeof result.company_revision==='string'&&result.company_revision!==companyRevision;
+      if(messagesChanged||companyChanged||performance.now()-started>=1000)retry=0;
       if(messagesChanged||companyChanged){
         let liveHistory=null;
-        if(messagesChanged&&result.selected_latest&&selected&&sameDialog(selected,currentDialog)&&!pendingDialogRoute){
+        if(messagesChanged&&(result.selected_changed??result.selected_latest)&&selected&&sameDialog(selected,currentDialog)&&!pendingDialogRoute){
           const promise=selected.lifecycle_enabled||selected.wecall||historyMergeId(currentPage)
             ?openDialog(selected,true):appendNewMessages(selected);
           liveHistory={route:selected,promise};
@@ -1208,6 +1211,7 @@
     if(!optionalScopedRead&&(response.status===401||(unverifiedScope&&(response.status===403||((options.method||'GET')==='GET'&&response.status===409))))){profileChanged({});if(response.status===409)void window.tenantRequestCoordinator?.revalidateProfile().catch(()=>{});}
     if((options.method||'GET')!=='GET'&&!url.endsWith('/dialogs/delivery-statuses')){if(url.endsWith('/dialogs/read')&&listFlight)readRefreshAfterListFlight=true;listFlight=null;lastListAt=0;}
     if(!response.ok||!payload.success){
+      if([401,403,404].includes(response.status)&&url.startsWith(endpoint+'dialogs'))window.tenantDialogOnlineCache?.revoke();
       const error=new Error(payload.error||t('error'));
       error.status=response.status;
       error.keepRequest=payload.keep_request!==false;
@@ -1217,7 +1221,46 @@
     }
     return payload;
   }
-  const api=async(path,method='GET',data)=>(await rawApi(endpoint+path,{method,...(data?{body:JSON.stringify({...data,expected_tenant_id:member?.tenant_id,expected_user_id:member?.telegram_id})}:{})})).result;
+  const restoredTranscripts=new WeakSet();
+  async function readOnlinePage(path, cache) {
+    const version=epoch, who=identity(member);
+    const [resource,query]=path.split('?'), params=new URLSearchParams(query);
+    // message_revision asks for extra envelope metadata; rows have the same scope.
+    params.delete('message_revision');
+    const key=resource+'?'+params;
+    const hit=cache.peek('page',key,member?.tenant_id,member?.telegram_id)||
+      await cache.lookup('page',key,member?.tenant_id,member?.telegram_id);
+    if(version!==epoch||who!==identity(member))throw new Error(t('companyChanged'));
+    if(!hit)return (await rawApi(endpoint+path)).result;
+    const hashes=hit.meta?.proof||[];
+    const payload=await rawApi(endpoint+path,{headers:{'X-Dialog-Cache':'1','X-Dialog-Rows':hashes.join(',')}});
+    const result=payload.result, manifest=payload.cache_page;
+    if(resource==='dialogs'&&!params.get('observed_operator_id')&&params.get('offset')==='0'&&!result.groups_pending)
+      await cache.observeSources(hit,result.channels);
+    if(!manifest)return result;
+    const field=resource==='dialogs'?'dialogs':'messages', records=result[field];
+    if(manifest.field!==field||!Array.isArray(records)||records.length!==manifest.hashes.length)
+      throw new Error(t('error'));
+    const references=records.some(Number.isInteger);
+    const previous=references?await cache.read(hit):null;
+    if(version!==epoch||who!==identity(member))throw new Error(t('companyChanged'));
+    if(references&&(!previous||records.some((row,i)=>Number.isInteger(row)&&(!previous[row]||hashes[row]!==manifest.hashes[i])))){
+      // Another tab replaced/evicted this exact baseline during the network request.
+      return (await rawApi(endpoint+path)).result;
+    }
+    result[field]=records.map(row=>Number.isInteger(row)?previous[row]:row);
+    if(field==='messages'&&references)restoredTranscripts.add(result);
+    if(!hit.meta||hashes.length!==manifest.hashes.length||hashes.some((hash,i)=>hash!==manifest.hashes[i])){
+      const snapshot=JSON.stringify(result[field]);
+      void cache.write(hit,manifest.hashes,JSON.parse(snapshot),snapshot.length*2+256);
+    }
+    return result;
+  }
+  const api=async(path,method='GET',data)=>{
+    if(method==='GET'&&window.tenantDialogOnlineCache&&/^(dialogs|dialogs\/history)\?/.test(path))
+      return readOnlinePage(path,window.tenantDialogOnlineCache);
+    return (await rawApi(endpoint+path,{method,...(data?{body:JSON.stringify({...data,expected_tenant_id:member?.tenant_id,expected_user_id:member?.telegram_id})}:{})})).result;
+  };
   async function readDialogHistory(route,page,groupWorkRefresh,optionalGroupSource=false){
     const path='dialogs/history?'+timelineHistoryQuery(route,page,groupWorkRefresh);
     const session=embeddedConversation;
@@ -2819,6 +2862,14 @@
       && !(route.archive_read_only&&member?.role!=='owner')
       ? (route.company_binding?.company_name||route.dialog_company_name||''):'';
     if(header)header.innerHTML=`<button type="button" class="operator-back-to-list" data-operator-back aria-label="${esc(t('backToList'))}" title="${esc(t('backToList'))}">‹</button><div class="operator-conversation-head-copy"><div class="operator-dialog-head"><div class="operator-dialog-title" role="heading" aria-level="2"><span class="operator-dialog-title-text" data-user-content>${esc(dialogTitle(route))}</span></div>${route.channel_name?`<span class="operator-channel-label" data-user-content>${esc(route.channel_name)}</span>`:''}${company?`<span id="operatorDialogCompanyName" title="${esc(company)}" data-user-content>${esc(company)}</span>`:''}<div class="operator-dialog-head-row"><span class="operator-agent-label" data-user-content>${esc(assignmentLabel(route))}</span></div></div></div><span class="sub" role="status">${esc(t('loading'))}</span>`;
+    if(existing?.classList.contains('operator-dialog-loading')&&existing.querySelector('.operator-dialog-loading-history')){
+      existing.dataset.dialogKey=dialogKey(route);
+      existing.setAttribute('aria-busy','true');
+      const error=existing.querySelector('#operatorChatError');if(error)error.textContent='';
+      existing.querySelector('#chatText')?._dialogCacheDraftController?.abort();
+      bindDialogCachedComposer(route);
+      return;
+    }
     if(content){content.innerHTML=`<section data-operator-dialog data-dialog-key="${esc(dialogKey(route))}" data-cache-provisional="true" class="operator-dialog-shell operator-dialog-loading operator-dialog-loading-with-composer" aria-busy="true"><p id="operatorChatError" class="operator-error" role="status" aria-live="polite"></p><div class="operator-dialog-loading-history" aria-hidden="true"><span class="operator-dialog-skeleton-line"></span><span class="operator-dialog-skeleton-line"></span><span class="operator-dialog-skeleton-line"></span><span class="operator-dialog-skeleton-line"></span><span class="operator-dialog-skeleton-line"></span></div><p class="operator-dialog-skeleton-label" role="status" aria-live="polite">${esc(t('loading'))}</p>${dialogLoadingComposerMarkup()}</section>`;bindDialogCachedComposer(route);}
   }
   function cachedDialogMessageMarkup(route,page){
@@ -3351,6 +3402,9 @@
       &&!route.case_attachment&&!route.source_message_id&&!historyMergeReadRoutes(route).length;
     if(route.search_overview_read_only===true&&!route.search_overview_query)route.search_overview_query=String(searchValue($('operatorSearch'))).trim();
     const previousRoute=currentDialog,routeChanged=!sameDialog(currentDialog,route),hadPrevious=!!currentDialog;
+    const earlyRead=routeChanged&&!embeddedConversation&&!options.verifiedMergePage&&window.tenantDialogOnlineCache
+      ?readDialogHistory(route,null,options.groupWorkRefresh):null;
+    earlyRead?.catch(()=>{});
     if(routeChanged){cancelDeferredChatCleanup();if(previousRoute)closeDialog(false,false,true,true);}
     const retained=!!displayedPage&&sameDialog(currentDialog,route)&&!!$('chatRows'),revision=retained?openRevision:++openRevision,readSerial=++dialogReadSerial,version=epoch;
     const knownTimeline=retained&&!route.source_message_id&&sameDialog(displayedPage?.dialog,route)?displayedPage:null;
@@ -3374,7 +3428,7 @@
     else if(!retained){currentPage=null;updateSelectedDialogRows();renderDialogSkeleton(route);}
     if(routeChanged&&hadPrevious)deferChatCleanup(currentDialog,revision,true);
     content?.setAttribute('aria-busy','true');notice('');
-    try{let page=verifiedMergePages.delete(options.verifiedMergePage)?options.verifiedMergePage:await readDialogHistory(route,knownTimeline||(embeddedConversation?cached:null),options.groupWorkRefresh);if(version!==epoch||revision!==openRevision||readSerial!==dialogReadSerial)return false;if(page.combined_dialog){
+    try{let page=verifiedMergePages.delete(options.verifiedMergePage)?options.verifiedMergePage:await (earlyRead||readDialogHistory(route,knownTimeline||(embeddedConversation?cached:null),options.groupWorkRefresh));if(version!==epoch||revision!==openRevision||readSerial!==dialogReadSerial)return false;if(page.combined_dialog){
       const combined=page.combined_dialog;
       if(options.keepExactMergeRoute||historyMergeReadRoutes(route).length||options.followedCombinedDialog||route.case_attachment||route.source_message_id||combined.provider!=='connect'||combined.channel_id!==route.channel_id||sameDialog(combined,route))throw new Error(t('error'));
       return openDialog(combined,false,'',{...options,followedCombinedDialog:true});
@@ -3390,7 +3444,21 @@
         rememberDialogHistory(route);
       }
     }
-    flushDeferredChatCleanup(route,revision);pendingDialogRoute=null;const replaceMergedHistory=historyMergeChanged(displayedPage,page);if(replaceMergedHistory)discardHistoryMergeWindow(route);const lifecycleFloor=lifecycleListStates.get(contextKey('lifecycle-list',route)),incomingRevision=page.dialog.lifecycle?.revision,validRevision=Number.isSafeInteger(incomingRevision)&&incomingRevision>=0;if(lifecycleFloor&&validRevision&&incomingRevision<lifecycleFloor.revision){if(replaceMergedHistory)discardHistoryMergeWindow(route,{wipe:true});const staleMessage=({ru:'Состояние диалога изменилось. Обновите список и откройте его снова.',az:'Dialoqun vəziyyəti dəyişib. Siyahını yeniləyib yenidən açın.',en:'Conversation state changed. Refresh the list and open it again.'})[i18n.language]||'Conversation state changed.';const staleStatus=$('operatorChatError');if(staleStatus)staleStatus.textContent=staleMessage;else notice(staleMessage);return false;}if(page.dialog.lifecycle_enabled&&!validRevision){const state=page.dialog.lifecycle?.state;page.dialog={...page.dialog,can_send:false,lifecycle:{state}};}if(!Object.prototype.hasOwnProperty.call(page.dialog,'phone')&&sameDialog(currentDialog,page.dialog)&&page.dialog.customer_kind!=='group'&&page.dialog.conversation_kind!=='group'&&verifiedDialogPhone(currentDialog))page.dialog.phone=currentDialog.phone;if(route.search_overview_read_only===true)page.dialog.search_overview_query=route.search_overview_query;currentDialog={...page.dialog,...(route.case_attachment?{case_attachment:route.case_attachment}:{})};page.dialog=currentDialog;updateLifecycleList(currentDialog,currentDialog.lifecycle);if(caseLocationKey)consumeCaseLocation(caseLocationKey);selectedDialog=page.dialog;selectedDialogOwner=identity(member);if(!replaceMergedHistory)restoreOperatorEventsWindow(page,knownTimeline);else currentPage=null;retainDeliveryEvidence(currentPage,page);currentPage=page;page.scroll_to_latest=Number(route.unread_count)>0&&!page.anchor_message_id;rememberDialogPage(route,page);renderDialog(page,{suppressRead:options.suppressRead===true,replaceMergedHistory});notice('');if(options.userOpened&&!currentDialog.archive_read_only)window.tenantSharedReminders?.dialogOpened(currentDialog);const markRead=()=>{if(!options.suppressRead&&version===epoch&&revision===openRevision&&readSerial===dialogReadSerial&&currentPage===displayedPage&&sameDialog(route,currentDialog))void markDialogReadIfVisible(currentPage);};if(window.matchMedia?.('(max-width: 900px)').matches)afterLayout(markRead);else markRead();return true;}
+    flushDeferredChatCleanup(route,revision);pendingDialogRoute=null;const replaceMergedHistory=historyMergeChanged(displayedPage,page);if(replaceMergedHistory)discardHistoryMergeWindow(route);const lifecycleFloor=lifecycleListStates.get(contextKey('lifecycle-list',route)),incomingRevision=page.dialog.lifecycle?.revision,validRevision=Number.isSafeInteger(incomingRevision)&&incomingRevision>=0;if(lifecycleFloor&&validRevision&&incomingRevision<lifecycleFloor.revision){if(replaceMergedHistory)discardHistoryMergeWindow(route,{wipe:true});const staleMessage=({ru:'Состояние диалога изменилось. Обновите список и откройте его снова.',az:'Dialoqun vəziyyəti dəyişib. Siyahını yeniləyib yenidən açın.',en:'Conversation state changed. Refresh the list and open it again.'})[i18n.language]||'Conversation state changed.';const staleStatus=$('operatorChatError');if(staleStatus)staleStatus.textContent=staleMessage;else notice(staleMessage);return false;}if(page.dialog.lifecycle_enabled&&!validRevision){const state=page.dialog.lifecycle?.state;page.dialog={...page.dialog,can_send:false,lifecycle:{state}};}if(!Object.prototype.hasOwnProperty.call(page.dialog,'phone')&&sameDialog(currentDialog,page.dialog)&&page.dialog.customer_kind!=='group'&&page.dialog.conversation_kind!=='group'&&verifiedDialogPhone(currentDialog))page.dialog.phone=currentDialog.phone;if(route.search_overview_read_only===true)page.dialog.search_overview_query=route.search_overview_query;currentDialog={...page.dialog,...(route.case_attachment?{case_attachment:route.case_attachment}:{})};page.dialog=currentDialog;updateLifecycleList(currentDialog,currentDialog.lifecycle);if(caseLocationKey)consumeCaseLocation(caseLocationKey);selectedDialog=page.dialog;selectedDialogOwner=identity(member);if(!replaceMergedHistory)restoreOperatorEventsWindow(page,knownTimeline);else currentPage=null;retainDeliveryEvidence(currentPage,page);currentPage=page;page.scroll_to_latest=Number(route.unread_count)>0&&!page.anchor_message_id;let firstMarkup;
+    if(!retained&&!embeddedConversation&&restoredTranscripts.has(page)&&!page.anchor_message_id&&!replaceMergedHistory){
+      const placeholder=content?.querySelector('.operator-dialog-loading-history');
+      if(placeholder){
+        firstMarkup=dialogMessageMarkup(page.messages,page.dialog)||t('emptyHistory');
+        const transcript=document.createElement('div');
+        transcript.className='operator-chat-history';transcript.id='chatRows';
+        transcript.inert=true;transcript.innerHTML=firstMarkup;
+        placeholder.replaceWith(transcript);transcript.scrollTop=transcript.scrollHeight;
+        // Let the authorized transcript paint before constructing the controls and side panel.
+        if(!document.hidden)await new Promise(resolve=>afterLayout(()=>setTimeout(resolve,0)));
+        if(version!==epoch||revision!==openRevision||readSerial!==dialogReadSerial||currentPage!==page)return false;
+      }
+    }
+    rememberDialogPage(route,page);renderDialog(page,{suppressRead:options.suppressRead===true,replaceMergedHistory,firstMarkup});notice('');if(options.userOpened&&!currentDialog.archive_read_only)window.tenantSharedReminders?.dialogOpened(currentDialog);const markRead=()=>{if(!options.suppressRead&&version===epoch&&revision===openRevision&&readSerial===dialogReadSerial&&currentPage===displayedPage&&sameDialog(route,currentDialog))void markDialogReadIfVisible(currentPage);};if(window.matchMedia?.('(max-width: 900px)').matches)afterLayout(markRead);else markRead();return true;}
     catch(error){if(version===epoch&&revision===openRevision&&readSerial===dialogReadSerial){
       if(embeddedConversation&&[401,403,404,409].includes(error.status)){
         closeDialog(false,true);
@@ -4466,7 +4534,7 @@
     document.dispatchEvent(new CustomEvent('tenant-chat-attachments-ready'));
     return true;
   }
-  function renderDialog(page,{suppressRead=false,replaceMergedHistory=false}={}){
+  function renderDialog(page,{suppressRead=false,replaceMergedHistory=false,firstMarkup}={}){
     const route=page.dialog,host=$('operatorConversationContent');if(!host)return;
     if(!route.colleague_read_only)refreshDeliveryStatuses(page,route);
     scheduleGroupWorkRefresh();
@@ -4484,7 +4552,7 @@
     if(existingVoice?.disposeVoice)void existingVoice.disposeVoice().catch(()=>{});
     if(copilotDeferredPage&&dialogKey(copilotDeferredPage.dialog)!==dialogKey(route))copilotDeferredPage=null;
     document.dispatchEvent(new CustomEvent('tenant-chat-render'));
-    const helperKey=contextKey('helper',route),savedHelper=helperDrafts.get(helperKey),liveInteraction=captureDialogInteractionState(route,host);
+    const helperKey=contextKey('helper',route),savedHelper=helperDrafts.get(helperKey),liveInteraction=captureDialogInteractionState(route,host,!cacheProvisional);
     const captured=cacheProvisional&&savedHelper?{...liveInteraction,...savedHelper,draft:liveInteraction?.draft??savedHelper.draft,focus:liveInteraction?.focus||savedHelper.focus,selection:liveInteraction?.focus?liveInteraction.selection:savedHelper.selection}:liveInteraction||savedHelper;
     const interactionState=replaceMergedHistory&&captured?{draft:captured.draft,focus:captured.focus==='composer'?'composer':'',selection:captured.selection}:captured;
     if(replaceMergedHistory)helperDrafts.delete(contextKey('helper',route));
@@ -4496,7 +4564,7 @@
     const revision=openRevision,version=epoch,who=identity(member),renderSerial=++dialogRenderSerial;
     const same=()=>renderSerial===dialogRenderSerial&&version===epoch&&revision===openRevision&&currentDialog?.lead_id===route.lead_id&&currentDialog?.channel_id===route.channel_id&&currentDialog?.conversation_id===route.conversation_id&&host.querySelector('[data-operator-dialog]');
     const reasonText=dialogReason(route);
-    host.innerHTML=`<section data-operator-dialog data-dialog-key="${esc(dialogKey(route))}" ${route.owner_overview_read_only?'data-owner-overview-read-only':''} class="operator-dialog-shell"><p id="operatorChatError" class="operator-error" role="status"></p><div class="operator-dialog-body" id="operatorDialogBody"><section class="operator-chat-main"><div id="operatorMergedReadRoutes" hidden></div><div class="operator-chat-scrollarea"><div class="operator-history-tools"><button type="button" class="outline" id="operatorEarlier" ${page.next_before?'':'hidden'}>${t('earlier')}</button><button type="button" id="operatorLatestIncoming" hidden>${esc(({ru:'К последнему входящему',az:'Son gələn mesaja',en:'Latest incoming'})[i18n.language]||'Latest incoming')}</button></div><div id="chatRows" class="operator-chat-history">${dialogMessageMarkup(page.messages)||t('emptyHistory')}</div><button type="button" class="outline" id="operatorNewMessages" hidden>${esc(({ru:'Новые сообщения ↓',az:'Yeni mesajlar ↓',en:'New messages ↓'})[i18n.language]||'New messages ↓')}</button></div><p id="operatorAIReplyStatus" class="operator-error" role="status" aria-live="polite"></p><div id="operatorAIContextUsage" class="operator-ai-context" hidden></div><p id="operatorSendReason" class="sub"></p><div id="operatorAcceptAction" class="operator-accept-action"></div><div class="operator-composer"><div id="operatorComposerSource" hidden></div><div id="operatorReplyQuote" hidden></div><textarea id="chatText" data-operator-composer rows="1" aria-label="${esc(t('message'))}" placeholder="${esc(t('message'))}"></textarea><div class="operator-composer-actions"><button type="button" class="outline operator-icon-action" id="operatorCopilotToggle" aria-label="${esc(copilotText('title'))}" title="${esc(copilotText('title'))}"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="m12 3 1.5 6.5L20 11l-6.5 1.5L12 19l-1.5-6.5L4 11l6.5-1.5L12 3Zm7 11 .8 3.2L23 18l-3.2.8L19 22l-.8-3.2L15 18l3.2-.8L19 14Z"/></svg></button><div id="operatorActiveLifecycleActions" class="operator-active-lifecycle-actions"></div><button type="button" class="outline operator-icon-action" id="operatorAIReply" aria-label="${esc(t('aiReply'))}" title="${esc(t('aiReply'))}"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 3.5 13.8 9l5.7 1.8-5.7 1.8L12 18.3l-1.8-5.7-5.7-1.8L10.2 9 12 3.5Zm7.2 11.8.9 2.6 2.4.8-2.4.8-.9 2.5-.8-2.5-2.5-.8 2.5-.8.8-2.6ZM5 15l.8 2.2 2.2.8-2.2.8L5 21l-.8-2.2-2.2-.8 2.2-.8L5 15Z"/></svg></button><button type="button" class="outline operator-icon-action operator-voice-launcher" id="operatorCopilotVoiceToggle" aria-label="${esc(copilotText('voice'))}" title="${esc(copilotText('voice'))}" data-voice-state="idle"><span class="operator-voice-wave" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></span></button><button type="button" class="outline" id="operatorTraining">${esc(trainingText('button'))}</button><button type="button" class="primary" id="sendChat" aria-label="${esc(t('send'))}" title="${esc(t('send'))}">↑</button></div></div></section><div class="operator-copilot-backdrop" id="operatorCopilotBackdrop" hidden aria-hidden="true"></div><section class="operator-copilot" id="operatorCopilot" role="dialog" aria-label="${esc(copilotText('title'))}" hidden><header class="operator-copilot-header"><div><strong>${copilotText('title')}</strong><small>${esc(dialogTitle(route))}</small></div><button type="button" class="operator-icon-button" id="operatorCopilotClose" aria-label="${esc(completionText('close'))}" title="${esc(completionText('close'))}">×</button></header><div class="operator-copilot-actions operator-copilot-modes" aria-label="${esc(copilotText('title'))}"><button type="button" class="outline" data-copilot-mode="chat">${copilotText('question')}</button><button type="button" class="outline" data-copilot-mode="solution">${copilotText('solution')}</button><button type="button" class="outline" data-copilot-mode="instruction">${copilotText('instruction')}</button></div><label class="operator-copilot-prompt-label" for="operatorCopilotPrompt">${copilotText('prompt')}</label><textarea id="operatorCopilotPrompt" maxlength="1600" aria-label="${copilotText('prompt')}" placeholder="${copilotText('prompt')}"></textarea><div class="operator-copilot-actions"><button type="button" class="primary" id="operatorCopilotAsk">${copilotText('ask')}</button><button type="button" class="outline" id="operatorCopilotClear">${copilotText('clear')}</button></div><p id="operatorCopilotStatus" class="operator-error" role="status"></p><div id="operatorCopilotResult" class="operator-copilot-result" hidden></div><button type="button" class="outline" id="operatorCopilotInsert" hidden>${copilotTemplateText('insertResult')}</button><details id="operatorCopilotTemplates" class="operator-copilot-templates" hidden aria-label="${copilotTemplateText('title')}"><summary>${copilotTemplateText('title')}</summary><div id="operatorCopilotTemplateList" class="operator-copilot-template-list"></div><button type="button" class="outline" id="operatorCopilotTemplateCreate">${copilotTemplateText('create')}</button><form id="operatorCopilotTemplateForm" hidden><label>${copilotTemplateText('name')}<input id="operatorCopilotTemplateName" maxlength="80" required></label><label>${copilotTemplateText('question')}<textarea id="operatorCopilotTemplateQuestion" maxlength="1600" required></textarea></label><div class="operator-copilot-actions"><button type="submit" class="primary">${copilotTemplateText('save')}</button><button type="button" class="outline" id="operatorCopilotTemplateCancel">${copilotTemplateText('cancel')}</button></div></form><p id="operatorCopilotTemplateStatus" class="operator-error" role="status" aria-live="polite"></p></details></section></div></section>`;
+    host.innerHTML=`<section data-operator-dialog data-dialog-key="${esc(dialogKey(route))}" ${route.owner_overview_read_only?'data-owner-overview-read-only':''} class="operator-dialog-shell"><p id="operatorChatError" class="operator-error" role="status"></p><div class="operator-dialog-body" id="operatorDialogBody"><section class="operator-chat-main"><div id="operatorMergedReadRoutes" hidden></div><div class="operator-chat-scrollarea"><div class="operator-history-tools"><button type="button" class="outline" id="operatorEarlier" ${page.next_before?'':'hidden'}>${t('earlier')}</button><button type="button" id="operatorLatestIncoming" hidden>${esc(({ru:'К последнему входящему',az:'Son gələn mesaja',en:'Latest incoming'})[i18n.language]||'Latest incoming')}</button></div><div id="chatRows" class="operator-chat-history">${firstMarkup||dialogMessageMarkup(page.messages)||t('emptyHistory')}</div><button type="button" class="outline" id="operatorNewMessages" hidden>${esc(({ru:'Новые сообщения ↓',az:'Yeni mesajlar ↓',en:'New messages ↓'})[i18n.language]||'New messages ↓')}</button></div><p id="operatorAIReplyStatus" class="operator-error" role="status" aria-live="polite"></p><div id="operatorAIContextUsage" class="operator-ai-context" hidden></div><p id="operatorSendReason" class="sub"></p><div id="operatorAcceptAction" class="operator-accept-action"></div><div class="operator-composer"><div id="operatorComposerSource" hidden></div><div id="operatorReplyQuote" hidden></div><textarea id="chatText" data-operator-composer rows="1" aria-label="${esc(t('message'))}" placeholder="${esc(t('message'))}"></textarea><div class="operator-composer-actions"><button type="button" class="outline operator-icon-action" id="operatorCopilotToggle" aria-label="${esc(copilotText('title'))}" title="${esc(copilotText('title'))}"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="m12 3 1.5 6.5L20 11l-6.5 1.5L12 19l-1.5-6.5L4 11l6.5-1.5L12 3Zm7 11 .8 3.2L23 18l-3.2.8L19 22l-.8-3.2L15 18l3.2-.8L19 14Z"/></svg></button><div id="operatorActiveLifecycleActions" class="operator-active-lifecycle-actions"></div><button type="button" class="outline operator-icon-action" id="operatorAIReply" aria-label="${esc(t('aiReply'))}" title="${esc(t('aiReply'))}"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 3.5 13.8 9l5.7 1.8-5.7 1.8L12 18.3l-1.8-5.7-5.7-1.8L10.2 9 12 3.5Zm7.2 11.8.9 2.6 2.4.8-2.4.8-.9 2.5-.8-2.5-2.5-.8 2.5-.8.8-2.6ZM5 15l.8 2.2 2.2.8-2.2.8L5 21l-.8-2.2-2.2-.8 2.2-.8L5 15Z"/></svg></button><button type="button" class="outline operator-icon-action operator-voice-launcher" id="operatorCopilotVoiceToggle" aria-label="${esc(copilotText('voice'))}" title="${esc(copilotText('voice'))}" data-voice-state="idle"><span class="operator-voice-wave" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></span></button><button type="button" class="outline" id="operatorTraining">${esc(trainingText('button'))}</button><button type="button" class="primary" id="sendChat" aria-label="${esc(t('send'))}" title="${esc(t('send'))}">↑</button></div></div></section><div class="operator-copilot-backdrop" id="operatorCopilotBackdrop" hidden aria-hidden="true"></div><section class="operator-copilot" id="operatorCopilot" role="dialog" aria-label="${esc(copilotText('title'))}" hidden><header class="operator-copilot-header"><div><strong>${copilotText('title')}</strong><small>${esc(dialogTitle(route))}</small></div><button type="button" class="operator-icon-button" id="operatorCopilotClose" aria-label="${esc(completionText('close'))}" title="${esc(completionText('close'))}">×</button></header><div class="operator-copilot-actions operator-copilot-modes" aria-label="${esc(copilotText('title'))}"><button type="button" class="outline" data-copilot-mode="chat">${copilotText('question')}</button><button type="button" class="outline" data-copilot-mode="solution">${copilotText('solution')}</button><button type="button" class="outline" data-copilot-mode="instruction">${copilotText('instruction')}</button></div><label class="operator-copilot-prompt-label" for="operatorCopilotPrompt">${copilotText('prompt')}</label><textarea id="operatorCopilotPrompt" maxlength="1600" aria-label="${copilotText('prompt')}" placeholder="${copilotText('prompt')}"></textarea><div class="operator-copilot-actions"><button type="button" class="primary" id="operatorCopilotAsk">${copilotText('ask')}</button><button type="button" class="outline" id="operatorCopilotClear">${copilotText('clear')}</button></div><p id="operatorCopilotStatus" class="operator-error" role="status"></p><div id="operatorCopilotResult" class="operator-copilot-result" hidden></div><button type="button" class="outline" id="operatorCopilotInsert" hidden>${copilotTemplateText('insertResult')}</button><details id="operatorCopilotTemplates" class="operator-copilot-templates" hidden aria-label="${copilotTemplateText('title')}"><summary>${copilotTemplateText('title')}</summary><div id="operatorCopilotTemplateList" class="operator-copilot-template-list"></div><button type="button" class="outline" id="operatorCopilotTemplateCreate">${copilotTemplateText('create')}</button><form id="operatorCopilotTemplateForm" hidden><label>${copilotTemplateText('name')}<input id="operatorCopilotTemplateName" maxlength="80" required></label><label>${copilotTemplateText('question')}<textarea id="operatorCopilotTemplateQuestion" maxlength="1600" required></textarea></label><div class="operator-copilot-actions"><button type="submit" class="primary">${copilotTemplateText('save')}</button><button type="button" class="outline" id="operatorCopilotTemplateCancel">${copilotTemplateText('cancel')}</button></div></form><p id="operatorCopilotTemplateStatus" class="operator-error" role="status" aria-live="polite"></p></details></section></div></section>`;
     renderDealProposal(route);
     if(cachedComposer){const freshComposer=$('chatText');if(freshComposer)freshComposer.replaceWith(cachedComposer);delete cachedComposer._dialogCacheDraftController;}
     const saveDisplayName=async(kind,displayName,participantJid='',source=route)=>{await api('dialogs/display-name','POST',{provider:'connect',lead_id:source.source_lead_id||route.lead_id,channel_id:source.source_channel_id||route.channel_id,conversation_id:route.conversation_id,kind,display_name:displayName,...(participantJid?{participant_jid:participantJid}:{})});const sourceViewCurrent=()=>who===identity(member)&&hasRight('dialogs')&&sameDialog(route,currentDialog)&&$('view-dialogs')?.classList.contains('active');if(!sourceViewCurrent())return false;const saved=t(kind==='participant'?'participantNameSaved':'nameSaved');if(kind==='participant')notice(saved);await refresh();if(!sourceViewCurrent())return false;if(!await openDialog({...currentDialog},true))throw Error(saved+' '+t('error'));return true;};
@@ -5051,7 +5119,25 @@
 
     displayedPage=page;displayedLanguage=i18n.language;displayedRouteScope=dialogRenderScope(page.dialog);document.dispatchEvent(new CustomEvent('tenant-chat-attachments-ready'));syncMobileViewport();if(interactionState){const body=$('dialogHelperContent');if(body)body.scrollTop=interactionState.copilotScroll||0;}if(interactionState?.focus==='composer'){composer.focus({preventScroll:true});if(interactionState.selection)try{composer.setSelectionRange(interactionState.selection.start,interactionState.selection.end,interactionState.selection.direction);}catch{}}else if(interactionState?.focus==='copilotPrompt'){const field=$('operatorCopilotPrompt');field?.focus({preventScroll:true});if(field&&interactionState.selection)try{field.setSelectionRange(interactionState.selection.start,interactionState.selection.end,interactionState.selection.direction);}catch{}}else if(interactionState?.focus&&copilotPanel.contains($(interactionState.focus))){const field=$(interactionState.focus);field.focus({preventScroll:true});if(interactionState.selection&&field.setSelectionRange)try{field.setSelectionRange(interactionState.selection.start,interactionState.selection.end,interactionState.selection.direction);}catch{}}else if(sendAllowed&&!window.matchMedia?.('(max-width: 900px)').matches)$('chatText').focus();
     if(interactionState?.focus==='composer'&&composer.value.trim())composer.dispatchEvent(new Event('input',{bubbles:true}));
+    if(firstMarkup&&(page.scroll_to_latest||savedScroll===null)&&!page.anchor_message_id){
+      setTimelineScroll(chat,chat.scrollHeight,true);
+      followOpeningMedia(chat);
+    }
     if(page.anchor_message_id){const item=[...host.querySelectorAll('[data-message-id]')].find(node=>node.dataset.messageId===String(page.anchor_message_id));if(item)requestAnimationFrame(()=>{item.style.outline='2px solid var(--brand)';item.scrollIntoView({block:'center'});setTimeout(()=>{if(item.isConnected)item.style.outline='';},3000);});}
+  }
+  function followOpeningMedia(chat){
+    if(!window.ResizeObserver||!chat.querySelector('[data-chat-attachment]'))return;
+    const listeners=new AbortController();
+    const stop=()=>{observer.disconnect();listeners.abort();};
+    const observer=new ResizeObserver(()=>{
+      if(!chat.isConnected){stop();return;}
+      chat.scrollTop=chat.scrollHeight;
+    });
+    observer.observe(chat);
+    for(const row of chat.querySelectorAll('.operator-message:has([data-chat-attachment])'))observer.observe(row);
+    for(const event of ['pointerdown','wheel','touchstart','keydown'])chat.addEventListener(event,stop,{passive:true,signal:listeners.signal});
+    for(const event of ['tenant-chat-render','tenant-chat-close','tenant-chat-history-reset','tenant-auth-invalid'])
+      document.addEventListener(event,stop,{signal:listeners.signal});
   }
   async function changeState(route,action){
     if(action==='resume'&&!window.confirm(t('resumeConfirm')))return;
@@ -5088,6 +5174,13 @@ if(changed){colleagueChoicesFlight=null;if($('operatorColleague')){$('operatorCo
   document.addEventListener('tenant-auth-pending',()=>{stopMessageUpdates();if(currentDialog?.colleague_read_only)closeDialog(false,true);mergeRequests.clear();stopRowContacts();closeDuplicateSearch(true);if(currentDialog?.archive_read_only&&member?.role!=='owner')paintArchiveCompany(null);});
   document.addEventListener('tenant-profile',event=>{profileChanged(event.detail);restoreDialogCompany();scheduleMessageUpdates();});
   document.addEventListener('tenant-auth-invalid',()=>profileChanged({}));
+  window.addEventListener('offline',stopMessageUpdates);
+  window.addEventListener('online',()=>{
+    stopMessageUpdates();
+    if(!canWatchMessages())return;
+    if(messageRevision)scheduleMessageUpdates(0);
+    else void refresh(false,false,{revalidateSelected:true});
+  });
   for(const name of ['tenant-view','visibilitychange'])document.addEventListener(name,()=>scheduleGroupWorkRefresh());
   for(const name of ['tenant-view','visibilitychange','tenant-dialog-reauthorized'])document.addEventListener(name,()=>scheduleMessageUpdates());
   document.addEventListener('tenant-chat-close',stopGroupWorkRefresh);

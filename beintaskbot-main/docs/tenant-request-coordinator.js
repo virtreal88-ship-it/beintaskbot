@@ -8,7 +8,7 @@
   let authPending=false;
   document.addEventListener('tenant-profile',event=>{const next=fingerprint(event.detail);if(scope&&next!==scope)reset();scope=next;authPending=false;});
   function invalidateAuth(){reset();scope='';window.tenantProfileSnapshot=null;document.dispatchEvent(new CustomEvent('tenant-auth-invalid'));}
-  window.addEventListener('pagehide',invalidateAuth);
+  window.addEventListener('pagehide',()=>{reset();scope='';window.tenantProfileSnapshot=null;document.dispatchEvent(new CustomEvent('tenant-auth-invalid',{detail:{pagehide:true}}));});
   window.addEventListener('pageshow',event=>{if(event.persisted)location.reload();});
   // Guard body consumption too: a response can arrive before logout while json()
   // is still pending. Each consumer gets its own response body and epoch check.

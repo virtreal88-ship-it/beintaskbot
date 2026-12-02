@@ -297,13 +297,28 @@
         }
         let blobUrl,restoreRetained=false;
         try{
-          const query=mediaQuery(),cacheKey=previewKey();if(serverCacheOnly)query.set('cache_only','1');if(photoAuto)query.set('auto_preview','1');const cached=passive?null:mediaCache.get(cacheKey);let blob=cached?.blob,servedFilename=cached?.filename||host.dataset.mediaFilename||'';
+          const query=mediaQuery(),cacheKey=previewKey();
+          const disk=query.has('expected_media_version')&&query.has('channel_id')&&window.tenantDialogOnlineCache;
+          if(serverCacheOnly)query.set('cache_only','1');
+          if(photoAuto)query.set('auto_preview','1');
+          const hit=disk?await disk.lookup('media',cacheKey,member.tenant_id,member.telegram_id):null;
+          if(!valid()&&!canRetain())return;
+          const cached=passive||disk?null:mediaCache.get(cacheKey);
+          let blob=cached?.blob,servedFilename=cached?.filename||host.dataset.mediaFilename||'',mediaTag;
           if(cachedOnly&&!blob)return;
           if(blob){mediaCache.delete(cacheKey);mediaCache.set(cacheKey,cached);}
           else{
-            const response=await fetch('/api/platform/crm/chat/attachment?'+query,
-              {credentials:'same-origin',cache:'no-store',signal:controller.signal,...(controller.video&&(photoAuto||serverCacheOnly)?{priority:'low'}:{})});
+            const request=tag=>fetch('/api/platform/crm/chat/attachment?'+query,
+              {credentials:'same-origin',cache:'no-store',signal:controller.signal,...(tag?{headers:{'If-None-Match':tag}}:{}),...(controller.video&&(photoAuto||serverCacheOnly)?{priority:'low'}:{})});
+            let response=await request(hit?.meta?.proof);
+            if(response.status===304){
+              const local=response.headers.get('ETag')===hit?.meta?.proof&&await disk.read(hit);
+              if(local?.blob?.size){blob=local.blob;servedFilename=local.filename||servedFilename;}
+              else response=await request();
+            }
             if(!valid()&&!canRetain())return;
+            if(!blob){
+            if(hit&&[401,403,404,410].includes(response.status))disk.revoke();
             if(serverCacheOnly&&response.status===204){if(valid()){host.dataset.mediaPreviewState='unloaded';status.textContent='';}return 'cache_miss';}
             if(controller.photoStopped){await response.body?.cancel();return 'left_view';}
             if(!response.ok){if(photoAuto&&[404,410].includes(response.status))host.dataset.photoAutoFailed='true';photoBackpressure(host,response);const data=await response.json().catch(()=>({}));const key=data.code==='media_duration_limit'?'mediaDuration':({404:'mediaUnavailable',410:'mediaUnavailable',413:'mediaLarge',415:'mediaInvalid',429:'mediaBusy'}[response.status]||'mediaFailed');await failAudio(host,intentBinding,response.status,response.status===429?Date.now()+retryDelay(response)*1000:0);if(response.status===429){const seconds=retryDelay(response),until=Date.now()+seconds*1000;rememberRetry(host,button,until,host.dataset.chatAttachment||'');host.dataset.mediaPreviewState='rate_limited';updateMediaMenu(host);throw Error(text('mediaRetryAfter','Try again in {seconds} seconds.').replace('{seconds}',String(seconds)));}host.dataset.mediaPreviewState=mediaFailureState(response.status);updateMediaMenu(host);throw Error(response.status===403?text('mediaForbidden','You do not have access to this file.'):response.status===404||response.status===410?text(key,'File is unavailable or expired.'):response.status===413?text(key,'File is too large.'):response.status===415?text(key,'File format is not supported.'):data.error||text('mediaFailed','File could not be downloaded.'));}
@@ -325,15 +340,18 @@
             const contentType=response.headers.get('Content-Type')||'application/octet-stream';
             if(controller.photoStopped)return 'left_view';
             blob=new Blob(chunks,{type:contentType});if(!valid()&&!canRetain())return;
+            mediaTag=response.headers.get('ETag');
+            }
             // Large previews remain one-shot Blob URLs. They are never retained
             // in the 32 MiB in-tab cache after playback or preview is closed.
-            if(!passive&&blob.size<=MAX_CACHE_BYTES){while(cacheBytes+blob.size>MAX_CACHE_BYTES&&mediaCache.size){const [oldKey,entry]=mediaCache.entries().next().value;mediaCache.delete(oldKey);cacheBytes-=entry.blob.size;}if(cacheBytes+blob.size<=MAX_CACHE_BYTES){mediaCache.set(cacheKey,{blob,filename:servedFilename});cacheBytes+=blob.size;}}
+            if(!disk&&!passive&&blob.size<=MAX_CACHE_BYTES){while(cacheBytes+blob.size>MAX_CACHE_BYTES&&mediaCache.size){const [oldKey,entry]=mediaCache.entries().next().value;mediaCache.delete(oldKey);cacheBytes-=entry.blob.size;}if(cacheBytes+blob.size<=MAX_CACHE_BYTES){mediaCache.set(cacheKey,{blob,filename:servedFilename});cacheBytes+=blob.size;}}
           }
           if(!valid()){if(canRetain()&&mediaCache.has(cacheKey)){loadedKeys.add(cacheKey);while(loadedKeys.size>3)loadedKeys.delete(loadedKeys.values().next().value);restoreRetained=true;}return;}
           if(!blob.size||blob.size>MAX_PREVIEW_BYTES){host.dataset.mediaPreviewState='too_large';updateMediaMenu(host);throw Error('Fayl ölçüsü düzgün deyil.');}
           if(!previewRoom()){host.dataset.previewResidentWait='true';status.textContent=busyText();return 'resident_busy';}
           blobUrl=URL.createObjectURL(blob);urls.add(blobUrl);
           const type=blob.type.split(';')[0],expected=String(host.dataset.mediaKind||'').toLowerCase();if(expected==='image'&&!type.startsWith('image/')){host.dataset.mediaPreviewState='invalid';updateMediaMenu(host);throw Error(text('mediaInvalid','Fayl açıla bilmədi.'));}if(['audio','voice','voice_message','ptt'].includes(expected)&&!type.startsWith('audio/')&&type!=='application/ogg'){host.dataset.mediaPreviewState='invalid';updateMediaMenu(host);throw Error(text('mediaInvalid','Fayl açıla bilmədi.'));}if(expected==='video'&&!type.startsWith('video/')){host.dataset.mediaPreviewState='invalid';updateMediaMenu(host);throw Error(text('mediaInvalid','Fayl açıla bilmədi.'));}let node,media;
+          if(hit&&mediaTag)void disk.write(hit,mediaTag,{blob,filename:servedFilename},blob.size);
           if(['image/jpeg','image/png','image/webp','image/gif'].includes(type)){
             node=document.createElement('img');if(node.dataset)node.dataset.mediaPreview='image';node.className='operator-media-preview';node.alt=text('photo','Chat photo');node.title=text('openOriginal','Open original');node.tabIndex=0;node.setAttribute?.('role','button');node.onclick=()=>openPhotoViewer(node);node.onkeydown=event=>{if(event.key==='Enter'||event.key===' '){event.preventDefault();openPhotoViewer(node);}};media=node;
           }else if(type.startsWith('audio/')||type==='application/ogg'){
@@ -367,7 +385,7 @@
         finally{clearTimeout(timer);active.delete(controller);if(pendingKeys.get(requestKey)===controller)pendingKeys.delete(requestKey);button.setAttribute('aria-busy','false');if(menuLoad)menuLoad.disabled=false;updateMediaMenu(host);if(restoreRetained)bind();pumpPhotoCache();}
       };
       button.onclick=()=>load();
-      if(member&&!host.closest?.('[data-owner-overview-read-only]')&&/^[a-f0-9]{64}$/.test(host.dataset.mediaVersion||'')&&loadedKeys.has(previewKey())&&mediaCache.has(previewKey()))void load(true);
+      if(!window.tenantDialogOnlineCache&&member&&!host.closest?.('[data-owner-overview-read-only]')&&/^[a-f0-9]{64}$/.test(host.dataset.mediaVersion||'')&&loadedKeys.has(previewKey())&&mediaCache.has(previewKey()))void load(true);
       else queuePhotoCache(host,load);
     });
   }
