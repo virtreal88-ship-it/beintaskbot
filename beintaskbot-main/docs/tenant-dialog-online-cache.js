@@ -236,7 +236,17 @@
       if(stored?.blob?.size)return {response,stored,hit};
       response=await request();
     }
-    if(hit&&[401,403,404,410].includes(response.status))revoke();
+    if(hit&&[401,403].includes(response.status))revoke();
+    else if(hit?.meta&&[404,410].includes(response.status)){
+      // The attachment can expire independently of access to its conversation.
+      await scoped(hit.owner,'readwrite',tx=>{
+        const keys=tx.objectStore('keys'),current=keys.get(hit.id);
+        current.onsuccess=()=>{
+          if(current.result?.version!==hit.meta.version)return;
+          keys.delete(hit.id);tx.objectStore('values').delete(hit.id);
+        };
+      },hit.generation).catch(()=>{});
+    }
     return {response,hit};
   }
   window.tenantDialogOnlineCache = {lookup, peek, read, write, fetchMedia, revoke, observeSources,
