@@ -54,6 +54,24 @@ def test_all_document_types_inherit_exact_route_without_connect_or_ai(external):
     assert not db.execute('SELECT * FROM saas_ai_conversation_state')
 
 
+def test_task_from_tiktok_dialog_is_visible_in_crm_after_reopen(external):
+    from tenant_crm_native_tasks import create_task,NativeTaskAccessError
+    db,proof=external
+    origin={'kind':'dialog',**{k:ROUTE[k] for k in ('provider','channel_id','conversation_id')}}
+    args=dict(created_by=11,actor_id=11,idempotency_key=str(uuid.uuid4()),origin=origin,connection=db)
+    task=create_task(A,None,'Dialog task',11,route_proof=proof,**args)
+    assert create_task(A,None,'Dialog task',11,route_proof=proof,**args)['id']==task['id']
+    for _ in range(2):
+        tasks=documents.operate(PROFILE,proof,{'action':'list'})['documents']['tasks']
+        assert [str(t['id']) for t in tasks]==[str(task['id'])]
+        card=documents.operate(PROFILE,proof,{'action':'read','kind':'task','id':str(task['id'])})
+        assert card['document']['text']=='Dialog task'
+    other=routes.attest(ROUTE,{'thread':ROUTE['conversation_id'],'peer':'synthetic-peer','generation':'b'*32})
+    assert not documents.operate(PROFILE,other,{'action':'list'})['documents']['tasks']
+    with pytest.raises(NativeTaskAccessError):
+        create_task(A,None,'Dialog task',11,route_proof=other,**args)
+
+
 def test_create_retry_and_request_conflict(external):
     db,proof=external
     first,data=create(external,'contact',{'name':'Retry'})

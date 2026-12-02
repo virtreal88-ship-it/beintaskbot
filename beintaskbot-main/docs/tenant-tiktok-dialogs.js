@@ -572,7 +572,12 @@
         create.onclick=async()=>{
           create.disabled=true;
           try{
-            if(await flow.createFromDialog(current,source,loadTasks)===false&&current())view.error.textContent=flow.labels().unavailable;
+            const saved=()=>{
+              if(!current())return;
+              void loadTasks();
+              if(view.documentsHost?.closest('[role="tabpanel"]')?.hidden===false)view.openDocuments(view.documentsHost);
+            };
+            if(await flow.createFromDialog(current,source,saved)===false&&current())view.error.textContent=flow.labels().unavailable;
           }catch{if(current())view.error.textContent=flow.labels().unavailable;}
           finally{if(current())create.disabled=false;}
         };
@@ -586,10 +591,15 @@
     shell.append(layout);
     byId('operatorConversationContent').replaceChildren(shell);
     const route={provider:'tiktok',lead_id:0,channel_id:context.source,conversation_id:row.thread};
+    view.openDocuments=host=>{
+      view.records?.abort();
+      view.documentsHost=host;
+      view.records=window.tenantDialogCrm?.mountDocuments({host,route,member:context.member,isCurrent:view.isCurrent});
+    };
     if(view.companyHost)window.tenantDialogueCompany?.mount({
       host:view.companyHost,nameHost:companyName,route:{...route,lead_id:'0'},
       member:context.member,isCurrent:view.isCurrent,multiCompany:true,selectionOnly:true,crmEnabled:context.documents===true,
-      onCrmOpen:host=>{view.records=window.tenantDialogCrm?.mountDocuments({host,route,member:context.member,isCurrent:view.isCurrent});},
+      onCrmOpen:view.openDocuments,
       onCrmClear:()=>view.records?.abort()
     });
     reconcileCommands(view);
@@ -620,7 +630,7 @@
           let page;
           do {
             page=await chatApi(ctx,{limit:'100',...(rows.length?{after:rows.at(-1).thread}:{})},null,ctx.abort.signal);
-            ctx.readOnly=page.read_only===true;rows.push(...page.dialogs);
+            ctx.documents=page.related_documents_available===true;ctx.readOnly=page.read_only===true;rows.push(...page.dialogs);
           } while(page.dialogs.length===100);
           }
         }

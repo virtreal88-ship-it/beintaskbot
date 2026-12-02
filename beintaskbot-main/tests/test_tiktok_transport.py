@@ -723,6 +723,8 @@ class TransportTests(unittest.IsolatedAsyncioTestCase):
                                 await page.add_script_tag(path=str(docs/script))
                             await page.locator("[data-tiktok-dialogs] button").filter(has_text="Pilot Peer").click(timeout=30000)
                             panel=page.locator("[data-tiktok-company]")
+                            await panel.get_by_role("tab",name="CRM").click()
+                            await panel.get_by_role("tab").first.click()
                             await panel.get_by_role("searchbox").press_sequentially("Test company")
                             await panel.get_by_role("button",name="Test company",exact=True).click()
                             await panel.locator("[data-company-choice][aria-pressed=true]").filter(has_text="Test company").wait_for()
