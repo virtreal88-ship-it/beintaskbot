@@ -297,9 +297,9 @@
         }
         let blobUrl,restoreRetained=false;
         try{
-          const query=mediaQuery(),cacheKey=previewKey();if(serverCacheOnly)query.set('cache_only','1');if(photoAuto)query.set('auto_preview','1');let blob=passive?null:mediaCache.get(cacheKey),servedFilename=host.dataset.mediaFilename||'';
+          const query=mediaQuery(),cacheKey=previewKey();if(serverCacheOnly)query.set('cache_only','1');if(photoAuto)query.set('auto_preview','1');const cached=passive?null:mediaCache.get(cacheKey);let blob=cached?.blob,servedFilename=cached?.filename||host.dataset.mediaFilename||'';
           if(cachedOnly&&!blob)return;
-          if(blob){mediaCache.delete(cacheKey);mediaCache.set(cacheKey,blob);}
+          if(blob){mediaCache.delete(cacheKey);mediaCache.set(cacheKey,cached);}
           else{
             const response=await fetch('/api/platform/crm/chat/attachment?'+query,
               {credentials:'same-origin',cache:'no-store',signal:controller.signal,...(controller.video&&(photoAuto||serverCacheOnly)?{priority:'low'}:{})});
@@ -327,7 +327,7 @@
             blob=new Blob(chunks,{type:contentType});if(!valid()&&!canRetain())return;
             // Large previews remain one-shot Blob URLs. They are never retained
             // in the 32 MiB in-tab cache after playback or preview is closed.
-            if(!passive&&blob.size<=MAX_CACHE_BYTES){while(cacheBytes+blob.size>MAX_CACHE_BYTES&&mediaCache.size){const [oldKey,oldBlob]=mediaCache.entries().next().value;mediaCache.delete(oldKey);cacheBytes-=oldBlob.size;}if(cacheBytes+blob.size<=MAX_CACHE_BYTES){mediaCache.set(cacheKey,blob);cacheBytes+=blob.size;}}
+            if(!passive&&blob.size<=MAX_CACHE_BYTES){while(cacheBytes+blob.size>MAX_CACHE_BYTES&&mediaCache.size){const [oldKey,entry]=mediaCache.entries().next().value;mediaCache.delete(oldKey);cacheBytes-=entry.blob.size;}if(cacheBytes+blob.size<=MAX_CACHE_BYTES){mediaCache.set(cacheKey,{blob,filename:servedFilename});cacheBytes+=blob.size;}}
           }
           if(!valid()){if(canRetain()&&mediaCache.has(cacheKey)){loadedKeys.add(cacheKey);while(loadedKeys.size>3)loadedKeys.delete(loadedKeys.values().next().value);restoreRetained=true;}return;}
           if(!blob.size||blob.size>MAX_PREVIEW_BYTES){host.dataset.mediaPreviewState='too_large';updateMediaMenu(host);throw Error('Fayl ölçüsü düzgün deyil.');}
@@ -353,7 +353,7 @@
           const loadedMeta=host.querySelector('[data-media-meta]');
           if(loadedMeta)loadedMeta.textContent=title?formatSize(blob.size):[servedFilename,type==='application/pdf'?'PDF':'',formatSize(blob.size)].filter(Boolean).join(' · ');
           if(node.tagName!=='A'){
-            media.onerror=()=>{previews.delete(blobUrl);if(valid()){void failAudio(host,intentBinding,415);stop(media);loadedKeys.delete(cacheKey);const invalidBlob=mediaCache.get(cacheKey);if(invalidBlob===blob){cacheBytes-=invalidBlob.size;mediaCache.delete(cacheKey);}if(node.classList?.contains('operator-native-audio')){node.removeAttribute('src');node.load?.();delete node.dataset.mediaPreview;}else node.remove();host.dataset.mediaPreviewState='invalid';button.hidden=!!host.querySelector('.operator-native-audio');status.textContent=' '+text('mediaInvalid','Fayl açıla bilmədi. Yenidən yoxlayın.');updateMediaMenu(host);}URL.revokeObjectURL(blobUrl);urls.delete(blobUrl);};
+            media.onerror=()=>{previews.delete(blobUrl);if(valid()){void failAudio(host,intentBinding,415);stop(media);loadedKeys.delete(cacheKey);const invalidBlob=mediaCache.get(cacheKey)?.blob;if(invalidBlob===blob){cacheBytes-=invalidBlob.size;mediaCache.delete(cacheKey);}if(node.classList?.contains('operator-native-audio')){node.removeAttribute('src');node.load?.();delete node.dataset.mediaPreview;}else node.remove();host.dataset.mediaPreviewState='invalid';button.hidden=!!host.querySelector('.operator-native-audio');status.textContent=' '+text('mediaInvalid','Fayl açıla bilmədi. Yenidən yoxlayın.');updateMediaMenu(host);}URL.revokeObjectURL(blobUrl);urls.delete(blobUrl);};
             if(media.tagName!=='AUDIO')media.src=blobUrl;
           }
           // Three resident previews, preferring idle/offscreen eviction. Never

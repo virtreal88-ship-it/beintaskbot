@@ -157,10 +157,12 @@ def _retained_alias(db, identity, lead, age, names, *, active=True, kind='contac
 
 
 def _application_labels(list_dialog, open_dialog, message):
-    source = (Path(__file__).resolve().parents[1] / 'docs/tenant-operator-dialogs.js').read_text()
+    source = (Path(__file__).resolve().parents[1] / 'docs/tenant-operator-dialogs.js').read_text(encoding='utf-8')
     declarations = []
-    for signature in ('const safeName=', 'const isDialogGroup=', 'function messageAuthor('):
+    for signature in ('const safeName=', 'const isDialogGroup='):
         declarations.append(next(line.strip() for line in source.splitlines() if line.strip().startswith(signature)))
+    start = source.index('  function messageAuthor(')
+    declarations.append(source[start:source.index('\n  }', start) + len('\n  }')])
     for signature in ('  const usableDialogName=', '  const hasContactName=', '  const dialogTitle='):
         start = source.index(signature)
         end = source.index('\n  };', start) + len('\n  };')

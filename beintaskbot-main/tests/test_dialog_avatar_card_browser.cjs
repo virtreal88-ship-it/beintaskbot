@@ -100,7 +100,7 @@ const profile={success:true,member:{tenant_id:tenant,telegram_id:33,role:'worker
     if(width===1280){
       for(const [index,title,download] of [[0,realName,realName],[1,pdfLabel,technicalName],[2,pdfLabel,'attachment.pdf']]){
         const media=cards.nth(index);
-        await media.locator('button[data-media-open]').click();
+        await media.scrollIntoViewIfNeeded();
         const openFile=media.locator('a[data-media-preview=file]');
         await openFile.waitFor();
         assert.match(await openFile.getAttribute('href'),/^blob:/);
