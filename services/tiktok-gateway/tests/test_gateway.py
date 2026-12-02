@@ -116,18 +116,48 @@ class HistoryTests(Store, unittest.TestCase):
         self.assertEqual(j.queue(*sc,req,"thread","test",operator="41"),"queued")
         with self.assertRaises(LookupError):
             j.command(*sc,req,operator="42")
-        with self.assertRaises(Conflict):
-            j.transition(*sc,"thread","41","close",1)
+        self.assertEqual(j.transition(*sc,"thread","41","close",1)["state"],"closed")
         job=j.claim(set(),time.time(),scope=sc)
         j.cancel_before_dispatch(job)
         self.assertEqual(j.command(*sc,req)["status"],"cancelled")
-        j.transition(*sc,"thread","41","close",1)
         j.page(*sc,"thread",[row(11),row(12)],previous="12")
         self.assertEqual(j.work_state(*sc,"thread")["state"],"closed")
         j.page(*sc,"thread",[row(12),row(13)],previous="12")
         self.assertEqual(j.work_state(*sc,"thread")["state"],"waiting")
         j.transition(*sc,"thread","42","dismiss",3)
         self.assertEqual(Journal(j.path).work_state(*sc,"thread")["state"],"dismissed")
+        self.assertEqual(j.transition(*sc,"thread","41","start",4)["state"],"accepted")
+
+    def test_unread_is_per_employee_and_ignores_history_and_outgoing(self):
+        self.seed()
+        j, sc = self.journal, self.scope
+        j.page(*sc, "thread", [row(10), row(11), row(12), row(13, "new"), row(14, "reply", "owner")], previous="12")
+        inbox = lambda actor: Journal(j.path).threads(*sc, operator=actor)[0]
+        self.assertEqual((inbox("41")["unread"], inbox("41")["last_incoming_id"]), (1, "13"))
+        with self.assertRaises(LookupError):
+            j.mark_read(*sc, "thread", "41", "14")
+        j.mark_read(*sc, "thread", "41", "13")
+        self.assertEqual(inbox("41")["unread"], 0)
+        self.assertEqual(inbox("42")["unread"], 1)
+        j.page(*sc, "thread", [row(14, "reply", "owner"), row(15, "new")], previous="14")
+        self.assertEqual((inbox("41")["unread"], inbox("42")["unread"]), (1, 2))
+        self.assertEqual([r["message"] for r in j.history(*sc, "thread") if r["new_incoming"]], ["13", "15"])
+
+    def test_submitted_echo_survives_completion_and_has_one_exact_id(self):
+        self.seed()
+        j, sc = self.journal, self.scope
+        j.bind_peer(*sc, "thread", "peer")
+        j.transition(*sc, "thread", "41", "accept", 0)
+        request = str(uuid4())
+        j.queue(*sc, request, "thread", "reply", operator="41")
+        job = j.claim(set(), time.time(), scope=sc)
+        j.submitted(job)
+        j.transition(*sc, "thread", "41", "close", 1)
+        j.page(*sc, "thread", [row(12), row(13, "reply", "owner")], previous="12")
+        j.complete_send(job, j.rendered_send_echo(job, "12"))
+        self.assertEqual(j.command(*sc, request, operator="41"), {"status":"accepted","receipt":"13"})
+        self.assertEqual(Journal(j.path).work_state(*sc, "thread")["state"], "closed")
+        self.assertEqual(j.threads(*sc, operator="41")[0]["unread"], 0)
 
     def test_outbox_idempotency_and_unknown_after_restart(self):
         self.seed()

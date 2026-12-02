@@ -95,6 +95,16 @@ CREATE TABLE IF NOT EXISTS dialog_work_events (
   state TEXT NOT NULL, operator TEXT NOT NULL, occurred INTEGER NOT NULL,
   PRIMARY KEY(tenant,account,thread,revision), FOREIGN KEY(tenant,account,thread) REFERENCES threads
 );
+CREATE TABLE IF NOT EXISTS dialog_incoming (
+  tenant TEXT NOT NULL, account TEXT NOT NULL, thread TEXT NOT NULL, position INTEGER NOT NULL,
+  PRIMARY KEY (tenant,account,thread,position),
+  FOREIGN KEY (tenant,account,thread) REFERENCES threads(tenant,account,thread)
+);
+CREATE TABLE IF NOT EXISTS dialog_reads (
+  tenant TEXT NOT NULL, account TEXT NOT NULL, thread TEXT NOT NULL, operator TEXT NOT NULL, position INTEGER NOT NULL,
+  PRIMARY KEY (tenant,account,thread,operator),
+  FOREIGN KEY (tenant,account,thread) REFERENCES threads(tenant,account,thread)
+);
 """
 
 
@@ -108,10 +118,14 @@ class Journal:
             if "position" not in {r["name"] for r in db.execute("PRAGMA table_info(messages)")}:
                 db.execute("ALTER TABLE messages ADD COLUMN position INTEGER")
                 db.execute("UPDATE messages SET position=sequence")
+            if "changed" not in {r["name"] for r in db.execute("PRAGMA table_info(inbox_activity)")}:
+                db.execute("ALTER TABLE inbox_activity ADD COLUMN changed INTEGER NOT NULL DEFAULT 0")
                 db.execute("""INSERT OR IGNORE INTO threads(tenant,account,thread,title)
                               SELECT DISTINCT tenant,account,thread,'' FROM messages""")
             if "dispatch_position" not in {r["name"] for r in db.execute("PRAGMA table_info(outbox)")}:
                 db.execute("ALTER TABLE outbox ADD COLUMN dispatch_position INTEGER")
+            if "work_revision" not in {r["name"] for r in db.execute("PRAGMA table_info(outbox)")}:
+                db.execute("ALTER TABLE outbox ADD COLUMN work_revision INTEGER")
                 # Old acknowledgements had no request correlation or dispatch boundary.
                 db.execute("UPDATE outbox SET status='unknown',receipt=NULL WHERE status='accepted'")
             if "operator" not in {r["name"] for r in db.execute("PRAGMA table_info(outbox)")}:
@@ -125,7 +139,7 @@ class Journal:
             db.execute("""CREATE UNIQUE INDEX IF NOT EXISTS pending_receipt
                           ON outbox(tenant,account,thread,candidate) WHERE candidate IS NOT NULL""")
 
-    def observe_threads(self, tenant, account, items, *, enqueue_new=False, front=False):
+    def observe_threads(self, tenant, account, items, *, enqueue_new=False, front=False, track_new=False):
         if not 1 <= len(items) <= 1000:
             raise ValueError("Invalid conversation window")
         with self.transaction() as db:
@@ -146,11 +160,11 @@ class Journal:
                            (tenant, account, identifier(thread), title))
                 if len(item)==3:
                     signature=hashlib.sha256(item[2].encode()).hexdigest()
-                    observation=db.execute("""INSERT INTO inbox_activity(tenant,account,thread,signature,pending_since)
-                          VALUES(?,?,?,?,?) ON CONFLICT(tenant,account,thread) DO UPDATE SET
+                    observation=db.execute("""INSERT INTO inbox_activity(tenant,account,thread,signature,pending_since,changed)
+                          VALUES(?,?,?,?,?,?) ON CONFLICT(tenant,account,thread) DO UPDATE SET
                           signature=excluded.signature, pending_since=coalesce(inbox_activity.pending_since,?),
-                          retry_at=0 WHERE inbox_activity.signature<>excluded.signature""",
-                          (tenant,account,thread,signature,now if enqueue_new else None,now))
+                          retry_at=0,changed=1 WHERE inbox_activity.signature<>excluded.signature""",
+                          (tenant,account,thread,signature,now if enqueue_new else None,int(track_new),now))
                     changed+=observation.rowcount
                     if front:
                         db.execute("""UPDATE inbox_activity SET head_rank=?, pending_since=CASE
@@ -186,17 +200,27 @@ class Journal:
         with closing(self.connection()) as db:
             self.active(db, tenant, account)
             rows = db.execute("""SELECT t.thread,t.title,p.peer,substr(m.body,1,160) AS preview,
-                               w.state,w.operator,w.revision
+                               w.state,w.operator,w.revision,n.unread,n.last_incoming,
+                               (SELECT message FROM messages WHERE tenant=t.tenant AND account=t.account
+                                AND thread=t.thread AND position=n.last_incoming) AS last_incoming_id
                         FROM threads t LEFT JOIN thread_peers p USING(tenant,account,thread)
                         LEFT JOIN dialog_work w USING(tenant,account,thread)
                         LEFT JOIN checkpoints c USING(tenant,account,thread)
                         LEFT JOIN messages m ON (m.tenant,m.account,m.thread,m.message)=
                                                 (c.tenant,c.account,c.thread,c.message)
+                        LEFT JOIN (
+                          SELECT i.tenant,i.account,i.thread,count(*) AS unread,max(i.position) AS last_incoming
+                          FROM dialog_incoming i LEFT JOIN dialog_reads r ON
+                            (i.tenant,i.account,i.thread,r.operator)=(r.tenant,r.account,r.thread,?)
+                          WHERE i.tenant=? AND i.account=? AND i.position>coalesce(r.position,0)
+                          GROUP BY i.tenant,i.account,i.thread
+                        ) n USING(tenant,account,thread)
                         WHERE t.tenant=? AND t.account=? AND t.thread>? ORDER BY t.thread LIMIT ?""",
-                              (tenant, account, after, limit))
+                              (operator, tenant, account, tenant, account, after, limit))
             return [{"thread":row["thread"], "title":row["title"],
                      **({"preview":row["preview"]} if row["preview"] else {}),
                      **({"state":row["state"] or "waiting","operator":row["operator"],
+                        "unread":row["unread"] or 0,"last_incoming_id":row["last_incoming_id"],
                         "revision":row["revision"] or 0,"can_reply":bool(row["peer"] and
                         row["state"]=="accepted" and row["operator"]==operator)} if operator else
                         {"can_reply":row["peer"] == reply_peer} if reply_peer is not None else {})} for row in rows]
@@ -270,6 +294,7 @@ class Journal:
 
     def knows_thread(self, tenant, account, thread):
         with closing(self.connection()) as db:
+            self.active(db, tenant, account)
             return db.execute("SELECT 1 FROM threads WHERE tenant=? AND account=? AND thread=?",
                               (tenant, account, identifier(thread))).fetchone() is not None
 
@@ -279,7 +304,7 @@ class Journal:
                              (tenant, account, identifier(thread))).fetchone()
             return row["message"] if row else None
 
-    def page(self, tenant, account, thread, rows, *, previous):
+    def page(self, tenant, account, thread, rows, *, previous, recent=False):
         """Append an ordered initial window or overlapping continuation and atomically advance its anchor."""
         identifier(thread)
         if not isinstance(rows, list) or not 1 <= len(rows) <= 20000:
@@ -297,11 +322,15 @@ class Journal:
             if previous is not None and previous not in ids:
                 raise Conflict("History gap: load older messages through the saved anchor")
             first_new = ids.index(previous) + 1 if previous is not None else 0
+            initial_activity = recent and previous is None and db.execute(
+                "SELECT 1 FROM inbox_activity WHERE tenant=? AND account=? AND thread=? AND changed=1", scope
+            ).fetchone()
             oldest = db.execute("""SELECT message,position FROM messages WHERE tenant=? AND account=?
                                    AND thread=? ORDER BY position LIMIT 1""", scope).fetchone()
             oldest_index = ids.index(oldest["message"]) if oldest and oldest["message"] in ids else 0
             last_position = None
             first_position = None
+            incoming = []
             for index, row in enumerate(rows):
                 key = (tenant, account, thread, identifier(row["id"]))
                 facts = (identifier(row["sender"]), row["outgoing"], text_body(row["text"]))
@@ -327,6 +356,9 @@ class Journal:
                 db.execute("""INSERT INTO messages(tenant,account,thread,message,sender,outgoing,body,position)
                            VALUES(?,?,?,?,?,?,?,?)""", (*key, *facts, position))
                 last_position = position
+                if not facts[1] and ((previous is not None and index >= first_new)
+                                     or (initial_activity and index == len(rows) - 1)):
+                    incoming.append(position)
                 if first_position is None:
                     first_position = position
             count = db.execute("""SELECT count(*) FROM messages WHERE tenant=? AND account=? AND thread=?
@@ -334,6 +366,8 @@ class Journal:
             if count != len(rows):
                 raise Conflict("A saved message is missing from the overlapping window")
             db.execute("INSERT OR IGNORE INTO threads VALUES(?,?,?,'')", scope)
+            db.executemany("INSERT INTO dialog_incoming VALUES(?,?,?,?)",
+                           [(*scope, position) for position in incoming])
             db.execute("""INSERT INTO checkpoints VALUES(?,?,?,?) ON CONFLICT(tenant,account,thread)
                        DO UPDATE SET message=excluded.message""", (*scope, ids[-1]))
             if previous is not None and any(not r["outgoing"] for r in rows[first_new:]):
@@ -354,10 +388,44 @@ class Journal:
             predicate, params = " AND position>?", (after,)
         with closing(self.connection()) as db:
             self.active(db, tenant, account)
-            rows = [dict(r) for r in db.execute("""SELECT position AS sequence,message,sender,outgoing,body
-                    FROM messages WHERE tenant=? AND account=? AND thread=?""" + predicate +
+            rows = [dict(r) for r in db.execute("""SELECT position AS sequence,message,sender,outgoing,body,
+                    EXISTS (SELECT 1 FROM dialog_incoming i WHERE (i.tenant,i.account,i.thread,i.position)=
+                      (m.tenant,m.account,m.thread,m.position)) AS new_incoming
+                    FROM messages m WHERE tenant=? AND account=? AND thread=?""" + predicate +
                     " ORDER BY position " + order + " LIMIT ?", (tenant, account, identifier(thread), *params, limit))]
             return rows if before is None else rows[::-1]
+
+    def mark_read(self, tenant, account, thread, actor, message):
+        scope = tenant, account, identifier(thread)
+        with self.transaction() as db:
+            self.active(db, tenant, account)
+            row = db.execute("""SELECT m.position FROM messages m JOIN dialog_incoming i
+                USING(tenant,account,thread,position) WHERE m.tenant=? AND m.account=?
+                AND m.thread=? AND m.message=?""", (*scope, identifier(message))).fetchone()
+            if not row:
+                raise LookupError("Unknown incoming message")
+            db.execute("""INSERT INTO dialog_reads VALUES(?,?,?,?,?)
+                ON CONFLICT(tenant,account,thread,operator) DO UPDATE SET
+                position=max(dialog_reads.position,excluded.position)""", (*scope, actor, row["position"]))
+            return {"through": row["position"]}
+
+    def read_position(self, tenant, account, thread, actor):
+        with closing(self.connection()) as db:
+            row = db.execute("""SELECT position FROM dialog_reads
+                WHERE tenant=? AND account=? AND thread=? AND operator=?""",
+                (tenant, account, identifier(thread), actor)).fetchone()
+            return row["position"] if row else 0
+
+    def rendered_send_echo(self, job, previous):
+        # The caller has clicked Send in this exact conversation and observed
+        # the draft clear. Never correlate a pre-existing or ambiguous echo.
+        with closing(self.connection()) as db:
+            scope = job["tenant"], job["account"], job["thread"]
+            matches = db.execute("""SELECT m.message FROM messages m JOIN messages p USING(tenant,account,thread)
+                WHERE m.tenant=? AND m.account=? AND m.thread=? AND p.message=? AND m.position>p.position
+                AND m.outgoing=1 AND m.body=? LIMIT 2""", (*scope, previous, job["body"])).fetchall()
+            if len(matches) == 1:
+                return SendReceipt(*scope, job["request"], matches[0]["message"])
 
     @staticmethod
     def work_change(db, scope, state, operator, revision):
@@ -369,7 +437,7 @@ class Journal:
 
     def transition(self, tenant, account, thread, actor, action, revision):
         scope = tenant, account, identifier(thread)
-        if type(revision) is not int or revision < 0 or action not in ("accept","close","dismiss"):
+        if type(revision) is not int or revision < 0 or action not in ("accept","start","close","dismiss"):
             raise ValueError("Invalid workflow action")
         with self.transaction() as db:
             self.active(db, tenant, account)
@@ -382,17 +450,14 @@ class Journal:
             if action == "close":
                 if state != "accepted" or owner != actor:
                     raise Conflict("Only the assigned operator can close")
-                if db.execute("""SELECT 1 FROM outbox WHERE tenant=? AND account=? AND thread=?
-                        AND status IN ('queued','sending') LIMIT 1""",scope).fetchone():
-                    raise Conflict("An outbound command is in progress")
                 next_state = "closed"
             elif action == "dismiss":
                 if state != "waiting":
                     raise Conflict("The conversation is already handled")
                 next_state = "dismissed"
             else:
-                if state == "accepted":
-                    raise Conflict("The conversation is already accepted")
+                if (action == "start" and state not in ("closed", "dismissed")) or state == "accepted":
+                    raise Conflict("The conversation state changed")
                 next_state = "accepted"
             self.work_change(db, scope, next_state, actor, revision + 1)
             return {"state":next_state,"operator":actor,"revision":revision+1}
@@ -414,8 +479,9 @@ class Journal:
                 if (previous["thread"],previous["body"],previous["operator"]) != (thread,body,operator):
                     raise Conflict("Command key already belongs to another message")
                 return previous["status"]
-            if operator and not db.execute("""SELECT 1 FROM dialog_work WHERE tenant=? AND account=?
-                    AND thread=? AND state='accepted' AND operator=?""",(tenant,account,thread,operator)).fetchone():
+            work = db.execute("""SELECT revision FROM dialog_work WHERE tenant=? AND account=?
+                    AND thread=? AND state='accepted' AND operator=?""",(tenant,account,thread,operator)).fetchone() if operator else None
+            if operator and not work:
                 raise Conflict("Accept this conversation before replying")
             if not allow_new:
                 raise TransportUnavailable("Sending is unavailable")
@@ -425,8 +491,8 @@ class Journal:
             if not db.execute("SELECT 1 FROM messages WHERE tenant=? AND account=? AND thread=? LIMIT 1",
                               (tenant,account,thread)).fetchone():
                 raise LookupError("Unknown conversation")
-            db.execute("""INSERT INTO outbox(tenant,account,request,thread,body,status,created,operator)
-                       VALUES(?,?,?,?,?,'queued',?,?)""", (*key, thread, body, time.time(),operator))
+            db.execute("""INSERT INTO outbox(tenant,account,request,thread,body,status,created,operator,work_revision)
+                       VALUES(?,?,?,?,?,'queued',?,?,?)""", (*key, thread, body, time.time(),operator,work["revision"] if work else None))
             return "queued"
 
     def command(self, tenant, account, request, *, operator=None):
@@ -478,7 +544,7 @@ class Journal:
         with self.transaction() as db:
             key = (job["tenant"], job["account"], job["request"])
             target = db.execute("SELECT * FROM outbox WHERE tenant=? AND account=? AND request=?", key).fetchone()
-            if target is None or target["status"] not in {"sending", "unknown"}:
+            if target is None or target["status"] not in {"sending", "unknown", "submitted"}:
                 return
             correlated = isinstance(receipt, SendReceipt) and (
                 receipt.tenant, receipt.account, receipt.request, receipt.thread) == (*key, target["thread"])
@@ -493,14 +559,14 @@ class Journal:
                           AND m.thread=o.thread AND m.message=? AND
                           (m.outgoing!=1 OR m.body!=o.body OR m.position<=o.dispatch_position))""",
                     (receipt.message, *key, receipt.message, receipt.message, receipt.message))
-            db.execute("UPDATE outbox SET status='unknown' WHERE tenant=? AND account=? AND request=?", key)
+            db.execute("UPDATE outbox SET status='unknown' WHERE tenant=? AND account=? AND request=? AND status='sending'", key)
             self._reconcile(db, scope)
 
     @staticmethod
     def _reconcile(db, scope):
         # A transport receipt and its rendered echo can arrive in either order, across restarts.
         db.execute("""UPDATE outbox AS o SET status='accepted',receipt=candidate,candidate=NULL
-            WHERE tenant=? AND account=? AND thread=? AND status='unknown' AND candidate IS NOT NULL
+            WHERE tenant=? AND account=? AND thread=? AND status IN ('unknown','submitted') AND candidate IS NOT NULL
             AND EXISTS (SELECT 1 FROM accounts a WHERE a.tenant=o.tenant AND a.account=o.account AND a.enabled=1)
             AND EXISTS (SELECT 1 FROM messages m WHERE m.tenant=o.tenant AND m.account=o.account
                 AND m.thread=o.thread AND m.message=o.candidate AND m.outgoing=1

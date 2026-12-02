@@ -570,7 +570,7 @@ class RailwayBrowser:
 
     async def sync_inbox(self, frame):
         primed = self.journal.has_inbox_observations(*self.scope)
-        head = await inbox_head(frame, self.journal, *self.scope)
+        head = await inbox_head(frame, self.journal, *self.scope, track_new=primed)
         self.inbox_order = {thread: rank for rank, thread in enumerate(head)}
         requested = self.requested_history
         older = next(iter(self.older_requests),None)
@@ -651,10 +651,16 @@ class RailwayBrowser:
                 if job["kind"] == "send":
                     target = job["thread"]
                     verified = await self.sync_thread(frame,target)
+                    previous = self.journal.checkpoint(*self.scope, target)
                     operator = job.get("operator")
                     if operator:
                         work = self.journal.work_state(*self.scope,target)
-                        if work["state"] != "accepted" or work["operator"] != operator:
+                        # A command queued by this operator remains admitted when
+                        # the same operator completes their own conversation.
+                        revision = job.get("work_revision")
+                        accepted = work["state"]=="accepted" and revision in (None,work["revision"])
+                        completed = work["state"]=="closed" and revision==work["revision"]-1
+                        if work["operator"]!=operator or not (accepted or completed):
                             raise Conflict("Conversation assignment changed")
                     if not verified or (not operator and verified != self.peer):
                         raise Conflict("Unapproved recipient")
@@ -677,7 +683,14 @@ class RailwayBrowser:
                     job["_click_attempted"] = True
                     await send.click(timeout=5000)
                     self.journal.submitted(job)
-                    await self.sync_thread(frame, target)
+                    for attempt in range(3):
+                        await self.sync_thread(frame, target)
+                        if not (await editor.inner_text(timeout=2500)).strip():
+                            receipt = self.journal.rendered_send_echo(job, previous)
+                            if receipt:
+                                return receipt
+                        if attempt < 2:
+                            await asyncio.sleep(0.75)
                 else:
                     self.last_history_batch = None
                     if await frame.locator(EMPTY).first.is_visible() and not await frame.locator(THREAD).first.is_visible():
