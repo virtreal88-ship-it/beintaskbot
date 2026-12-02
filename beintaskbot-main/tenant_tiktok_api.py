@@ -160,6 +160,8 @@ def handler(member, origin, logger):
                 fields = {"action"} if request.query.get("account") == "1" else {"thread", "request", "text"}
                 if phone:
                     fields = {"thread"}
+                if workspace and request.query.get("manual_phone")=="1":
+                    fields={"thread","phone","previous"}
                 if lookup:
                     fields = {"phone","search"}
                 if read:
@@ -186,7 +188,7 @@ def handler(member, origin, logger):
                     result = await session_io.run(contact_choices, tenant, profile["telegram_id"], data["phone"], data["search"])
                     return web.json_response(result, headers=HEADERS)
                 if ("account" in params or "card" in params or
-                        request.method=="POST" and "work" not in params and not phone and not read and params):
+                        request.method=="POST" and "work" not in params and not phone and not read and params and params!={"manual_phone":"1"}):
                     return error("invalid_request",400)
             elif "workspace" in params or "work" in params:
                 return error("unavailable",404)

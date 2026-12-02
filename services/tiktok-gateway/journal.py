@@ -139,6 +139,10 @@ CREATE TABLE IF NOT EXISTS message_media (
 CREATE TABLE IF NOT EXISTS account_generations (
   tenant TEXT NOT NULL,account TEXT NOT NULL,generation TEXT NOT NULL,PRIMARY KEY(tenant,account)
 );
+CREATE TABLE IF NOT EXISTS manual_dialog_phones (
+  tenant TEXT NOT NULL, account TEXT NOT NULL, thread TEXT NOT NULL, phone TEXT NOT NULL, operator TEXT NOT NULL,
+  PRIMARY KEY(tenant,account,thread), FOREIGN KEY(tenant,account,thread) REFERENCES threads(tenant,account,thread)
+);
 CREATE TABLE IF NOT EXISTS verified_phones (
   tenant TEXT NOT NULL, account TEXT NOT NULL, thread TEXT NOT NULL, peer TEXT NOT NULL, phone TEXT NOT NULL,
   PRIMARY KEY(tenant,account,thread), FOREIGN KEY(tenant,account,thread) REFERENCES thread_peers(tenant,account,thread)
@@ -247,6 +251,22 @@ class Journal:
             return [row["thread"] for row in db.execute("""SELECT thread FROM inbox_activity
                     WHERE tenant=? AND account=? AND pending_since IS NOT NULL AND retry_at<=?
                     ORDER BY changed DESC,head_rank IS NULL,pending_since,head_rank,rowid LIMIT ?""",(tenant,account,time.time(),limit))]
+
+    def set_manual_phone(self, tenant, account, thread, operator, phone, previous):
+        if not isinstance(phone,str) or (phone and not re.fullmatch(r"\+[1-9][0-9]{6,14}",phone)):
+            raise ValueError("Invalid international phone")
+        scope = tenant, account, identifier(thread)
+        with self.transaction() as db:
+            self.active(db,tenant,account)
+            if not db.execute("SELECT 1 FROM dialog_work WHERE tenant=? AND account=? AND thread=? AND state='accepted' AND operator=?", (*scope,operator)).fetchone():
+                raise PermissionError("Conversation assignment required")
+            row=db.execute("SELECT phone FROM manual_dialog_phones WHERE tenant=? AND account=? AND thread=?",scope).fetchone()
+            if previous != (row["phone"] if row else ""):
+                raise Conflict("Phone changed")
+            db.execute("DELETE FROM manual_dialog_phones WHERE tenant=? AND account=? AND thread=?",scope)
+            if phone:
+                db.execute("INSERT INTO manual_dialog_phones VALUES(?,?,?,?,?)",(*scope,phone,operator))
+        return {"manual_phone":phone}
 
     def update_verified_phone(self, tenant, account, thread, peer, phone):
         if phone is not None and not re.fullmatch(r"\+[1-9]\d{6,14}",phone,re.ASCII):
@@ -382,6 +402,7 @@ class Journal:
             self.active(db, tenant, account)
             rows = db.execute("""SELECT t.thread,t.title,p.peer,substr(m.body,1,160) AS preview,nullif(max(coalesce(m.sent_at,0),coalesce(a.list_at,0)),0) AS last_message_at,
                                (SELECT checked_at FROM peer_avatars a WHERE (a.tenant,a.account,a.thread)=(t.tenant,t.account,t.thread) AND a.image IS NOT NULL) AS avatar_version,
+                               (SELECT phone FROM manual_dialog_phones m WHERE (m.tenant,m.account,m.thread)=(t.tenant,t.account,t.thread)) AS manual_phone,
                                (SELECT phone FROM verified_phones v WHERE (v.tenant,v.account,v.thread,v.peer)=(t.tenant,t.account,t.thread,p.peer)) AS confirmed_phone,
                                (SELECT CASE WHEN count(DISTINCT phone)=1 THEN min(phone) END FROM contact_phone_evidence e
                                 WHERE (e.tenant,e.account,e.thread)=(t.tenant,t.account,t.thread)) AS shared_phone,
@@ -404,6 +425,7 @@ class Journal:
                               (operator, tenant, account, tenant, account, after, limit))
             return [{"thread":row["thread"], "title":row["title"],
                      **({"avatar_version":row["avatar_version"]} if row["avatar_version"] else {}),
+                     **({"manual_phone":row["manual_phone"]} if row["manual_phone"] else {}),
                      **({"confirmed_phone":row["confirmed_phone"]} if row["confirmed_phone"] else {}),
                      **({"shared_phone":row["shared_phone"]} if row["shared_phone"] else {}),
                      **({"last_message_at":row["last_message_at"]} if row["last_message_at"] else {}),
@@ -479,6 +501,7 @@ class Journal:
         with self.transaction() as db:
             self.active(db, tenant, account)
             db.execute("UPDATE account_generations SET generation=lower(hex(randomblob(16))) WHERE tenant=? AND account=?",(tenant,account))
+            db.execute("DELETE FROM manual_dialog_phones WHERE tenant=? AND account=?",(tenant,account))
             db.execute("DELETE FROM verified_phones WHERE tenant=? AND account=?",(tenant,account))
             db.execute("UPDATE accounts SET enabled=0 WHERE tenant=? AND account=?", (tenant, account))
             db.execute("""UPDATE outbox SET status=CASE WHEN status='sending' THEN 'unknown' ELSE 'cancelled' END

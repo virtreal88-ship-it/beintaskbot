@@ -61,6 +61,11 @@ def application(journal, tenant, account, token, *, test_thread=None, transport=
             if operator and request.method=="GET" and set(request.query)=={"thread","media"}:
                 mime, data=await asyncio.to_thread(journal.media,*scope,request.query["thread"],request.query["media"])
                 return web.Response(body=data,content_type=mime,headers={"Cache-Control":"no-store","X-Content-Type-Options":"nosniff"})
+            if operator and request.method=="POST" and dict(request.query)=={"manual_phone":"1"}:
+                body=await request.json()
+                if not isinstance(body,dict) or set(body)!={"thread","phone","previous"}:
+                    raise ValueError()
+                return reply(await asyncio.to_thread(journal.set_manual_phone,*scope,body["thread"],operator,body["phone"],body["previous"]))
             if operator and request.method=="POST" and dict(request.query)=={"phone":"1"}:
                 body = await request.json()
                 if not isinstance(body,dict) or set(body)!={"thread"} or not runtime:
@@ -178,6 +183,8 @@ def application(journal, tenant, account, token, *, test_thread=None, transport=
                     return reply({"error": "list_unavailable"}, 503)
                 return reply({"dialogs": rows, "worker_running": runner is not None and not runner.done()})
             raise ValueError()
+        except PermissionError:
+            return reply({"error":"forbidden"},403)
         except Conflict:
             return reply({"error": "command_conflict"}, 409)
         except TransportUnavailable:
