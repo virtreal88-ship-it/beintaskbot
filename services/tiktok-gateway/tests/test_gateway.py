@@ -404,6 +404,28 @@ class MarkupTests(Store, unittest.IsolatedAsyncioTestCase):
             await runtime.sync_inbox(None)
             self.assertEqual(observed, ["z-open", "z-second", "z-latest"])
 
+    async def test_native_audio_and_unsupported_attachment_are_distinct_messages(self):
+        from playwright.async_api import async_playwright
+        from web_history import capture_media
+        async with async_playwright() as api:
+            browser=await api.chromium.launch(channel=os.getenv("TIKTOK_TEST_BROWSER","chrome"))
+            try:
+                page=await browser.new_page()
+                await page.set_content("""<button data-e2e="dm-new-conversation-item" aria-selected="true" data-conv-id="media">Test</button>
+                  <section role="log" data-e2e="dm-new-message-list">
+                  <div data-e2e="dm-new-chat-item"><a href="/@peer">Peer</a><i id="more-action-icon-msg-11"></i>
+                    <audio controls></audio></div>
+                  <div data-e2e="dm-new-chat-item"><a href="/@peer">Peer</a><i id="more-action-icon-msg-12"></i>
+                    This message type is not supported here.</div></section>
+                  <script>document.querySelector('audio').src=URL.createObjectURL(new Blob(['OggS-test'],{type:'audio/ogg'}));</script>""")
+                await sync_open_thread(page,self.journal,*self.scope,"owner","media","peer",latest_first=True)
+                await capture_media(page,self.journal,*self.scope,"media")
+                rows=self.journal.history(*self.scope,"media")
+                self.assertEqual([(r["media_kind"],r["media_ready"]) for r in rows],[("audio",1),("unsupported",0)])
+                self.assertEqual(self.journal.media(*self.scope,"media","11"),("audio/ogg",b"OggS-test"))
+            finally:
+                await browser.close()
+
     async def test_virtualized_lists_and_history(self):
         from playwright.async_api import async_playwright
 
