@@ -30,6 +30,10 @@ log = logging.getLogger(__name__)
 CARD_LEASE_SECONDS = 35
 
 
+class PairingPostponed(Exception):
+    """The browser must close and release the slot before any waiting starts."""
+
+
 def first_party(url):
     parts = urlsplit(url)
     return parts.scheme == "https" and parts.hostname == "www.tiktok.com" and parts.port in (None, 443)
@@ -72,29 +76,39 @@ class RailwayBrowser:
         self.closed_cards = {}
         self.last_pairing = None
         self.state = "resuming" if vault.exists(*scope) else "disconnected"
+        self.pause_reason, self.retry_at = journal.pairing_pause(*scope)
+        self.retry_ready = None
+        if self.retry_at > time.time():
+            self.state = "login_required"
         self.after = ""
 
     def status(self, card=None):
         if self.card is not None and self.card != card:
             return {"state": "pairing_elsewhere", "handle": self.owner}
-        remaining = max(0, self.qr_expiry - time.time()) if self.qr_expiry else 0
-        visible = self.state == "pairing" and remaining > 0 and self.qr is not None
+        now = time.time()
+        remaining = max(0, self.qr_expiry - now) if self.qr_expiry else 0
+        visible = self.state == "pairing" and self.retry_at <= now and remaining > 0 and self.qr is not None
         result = {"state": self.state, "handle": self.owner, "qr": self.qr if visible else None,
                   "qr_remaining_ms": int(remaining * 1000) if visible else None}
         if self.last_pairing is not None:
             result["last_pairing"] = self.last_pairing.copy()
+        if self.retry_at > now:
+            result.update(retry_reason=self.pause_reason, retry_remaining_ms=int((self.retry_at - now) * 1000) + 1,
+                          retry_scheduled=self.retry_ready is not None)
         return result
 
     def touch(self, card):
         if card and self.card == card and self.pairing and not self.pairing.done():
             self.lease.cancel()
             self.lease = asyncio.get_running_loop().call_later(CARD_LEASE_SECONDS, self.expire_card, card)
+            if self.retry_ready is not None and time.time() >= self.retry_at:
+                self.retry_ready.set()
         return self.status(card)
 
     def expire_card(self, card, reason="heartbeat_expired"):
         if self.card == card and self.pairing and not self.pairing.done():
             self.last_pairing["end"] = reason
-            self.state = self.before_pairing
+            self.state = "login_required" if self.retry_at > time.time() else self.before_pairing
             self.qr = self.qr_expiry = None
             self.pairing.cancel()
 
@@ -124,6 +138,8 @@ class RailwayBrowser:
     def connect(self, card):
         if self.closed_cards.get(card, 0) > time.monotonic():
             raise Conflict("Card has closed")
+        if self.retry_at > time.time():
+            return self.status(card)
         if self.state in ("disconnected","login_required","browser_unavailable") and (not self.pairing or self.pairing.done()):
             self.card = card
             self.before_pairing = self.state
@@ -135,18 +151,23 @@ class RailwayBrowser:
 
     async def pair(self):
         try:
-            async with self.page() as page:
-                if self.vault.exists(*self.scope):
-                    await page.goto(INBOX, wait_until="domcontentloaded")
-                if not first_party(page.url) or await identity(page) != self.owner:
-                    await self.await_scan(page)
-                self.state = "confirming"
-                self.qr = self.qr_expiry = None
-                await page.goto(INBOX, wait_until="domcontentloaded")
-                await page.locator(SELF).first.wait_for(timeout=12000)
-                if await identity(page) != self.owner:
-                    raise Conflict("Unverified inbox account")
+            try:
+                await self.authenticate()
+            except PairingPostponed:
+                # Only the observed temporary status-check error is eligible for one retry.
+                # No Chromium, QR renewal or TikTok requests while the card waits.
+                if self.pause_reason != "scan_try_later":
+                    raise
+                # Require a fresh owner-card read after the deadline. A stale lease,
+                # or another tab merely observing the account, cannot restart login.
+                self.retry_ready = asyncio.Event()
+                await self.retry_ready.wait()
+                self.retry_ready = None
+                self.last_pairing["site_event"] = "not_observed"
+                self.last_pairing["scan_reported"] = False
+                await self.authenticate()
             self.journal.enable(*self.scope)
+            self.pause_reason, self.retry_at = None, 0
             self.state = "connected"
             self.last_pairing["end"] = "connected"
         except Exception as exc:
@@ -157,10 +178,29 @@ class RailwayBrowser:
         finally:
             self.release_card()
 
+    async def authenticate(self):
+        async with self.page() as page:
+            if self.vault.exists(*self.scope):
+                await page.goto(INBOX, wait_until="domcontentloaded")
+            if not first_party(page.url) or await identity(page) != self.owner:
+                await self.await_scan(page)
+            self.state = "confirming"
+            self.qr = self.qr_expiry = None
+            await page.goto(INBOX, wait_until="domcontentloaded")
+            await page.locator(SELF).first.wait_for(timeout=12000)
+            if await identity(page) != self.owner:
+                raise Conflict("Unverified inbox account")
+
     def release_card(self):
         if self.lease:
             self.lease.cancel()
         self.lease = self.card = self.qr = self.qr_expiry = None
+        self.retry_ready = None
+
+    def postpone_pairing(self, reason, until):
+        self.qr = self.qr_expiry = None
+        self.pause_reason, self.retry_at = reason, max(self.retry_at, until)
+        self.journal.postpone_pairing(*self.scope, reason, self.retry_at)
 
     async def await_scan(self, page):
         def report(event):
@@ -168,6 +208,8 @@ class RailwayBrowser:
             self.last_pairing["site_event"] = event
             if event in ("scanned", "confirmed"):
                 self.last_pairing["scan_reported"] = True
+            if observation.pause_reason:
+                self.postpone_pairing(observation.pause_reason, observation.retry_at)
 
         observation = QRPage(page, report)
         try:
@@ -175,8 +217,13 @@ class RailwayBrowser:
             started = time.monotonic()
             saw_valid_qr = False
             while True:
-                if observation.failed or not first_party(page.url) or await page.locator('[data-e2e="captcha"], iframe[src*="captcha"]').first.is_visible():
+                if not first_party(page.url) or await page.locator('[data-e2e="captcha"], iframe[src*="captcha"]').first.is_visible():
+                    self.last_pairing["site_event"] = "verification_required"
                     raise Conflict("Login requires platform verification")
+                if observation.pause_reason:
+                    raise PairingPostponed()
+                if observation.failed:
+                    raise Conflict("Login declined or unavailable")
                 try:
                     who = await identity(page)
                 except BrowserError as exc:
@@ -197,6 +244,9 @@ class RailwayBrowser:
                         raise TimeoutError("Account confirmation timed out")
                 elif observation.remaining() == 0:
                     # Reload the native login page only after TikTok's own deadline.
+                    if observation.check_unavailable:
+                        observation.postpone("provider_busy")
+                        raise PairingPostponed()
                     if not saw_valid_qr:
                         raise Conflict("TikTok issued no usable QR")
                     saw_valid_qr = False
@@ -211,7 +261,7 @@ class RailwayBrowser:
                         if self.qr_expiry != observation.expiry or not self.qr:
                             expiry = observation.expiry
                             image = await qr.screenshot(type="png", timeout=3000)
-                            if observation.expiry == expiry and not observation.scanned:
+                            if observation.expiry == expiry and not observation.scanned and not observation.failed:
                                 self.qr = base64.b64encode(image).decode("ascii")
                                 self.qr_expiry = expiry
                                 saw_valid_qr = True

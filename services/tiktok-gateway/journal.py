@@ -42,6 +42,10 @@ CREATE TABLE IF NOT EXISTS accounts (
   interval_s INTEGER NOT NULL, due REAL NOT NULL,
   PRIMARY KEY (tenant, account)
 );
+CREATE TABLE IF NOT EXISTS qr_pauses (
+  tenant TEXT NOT NULL, account TEXT NOT NULL, reason TEXT NOT NULL, retry_at REAL NOT NULL,
+  PRIMARY KEY (tenant, account), FOREIGN KEY (tenant, account) REFERENCES accounts
+);
 CREATE TABLE IF NOT EXISTS messages (
   sequence INTEGER PRIMARY KEY AUTOINCREMENT,
   tenant TEXT NOT NULL, account TEXT NOT NULL, thread TEXT NOT NULL, message TEXT NOT NULL,
@@ -158,6 +162,19 @@ class Journal:
     def enable(self, tenant, account):
         with self.transaction() as db:
             db.execute("UPDATE accounts SET enabled=1,due=0 WHERE tenant=? AND account=?", (tenant,account))
+            db.execute("DELETE FROM qr_pauses WHERE tenant=? AND account=?", (tenant, account))
+
+    def pairing_pause(self, tenant, account):
+        with closing(self.connection()) as db:
+            row = db.execute("SELECT reason, retry_at FROM qr_pauses WHERE tenant=? AND account=?",
+                             (tenant, account)).fetchone()
+            return (row["reason"], row["retry_at"]) if row else (None, 0)
+
+    def postpone_pairing(self, tenant, account, reason, retry_at):
+        with self.transaction() as db:
+            db.execute("""INSERT INTO qr_pauses VALUES(?,?,?,?) ON CONFLICT(tenant,account)
+                          DO UPDATE SET reason=excluded.reason, retry_at=excluded.retry_at
+                          WHERE excluded.retry_at >= qr_pauses.retry_at""", (tenant, account, reason, retry_at))
 
     def peer(self, tenant, account, thread):
         with closing(self.connection()) as db:

@@ -1,8 +1,30 @@
 """Observe the first-party login page's QR lifecycle without issuing passport requests."""
 import asyncio
 import time
+from email.utils import parsedate_to_datetime
 from urllib.parse import urlsplit
 from playwright.async_api import Error as BrowserError
+
+
+# TikTok may ask the browser to wait without giving a Retry-After deadline.
+DEFAULT_QR_PAUSE_SECONDS = 300
+DECLINED = ("rejected", "denied", "cancelled", "canceled")
+
+
+def retry_deadline(header):
+    now = time.time()
+    if isinstance(header, str) and header.strip():
+        try:
+            value = header.strip()
+            if value.isascii() and value.isdigit():
+                deadline = now + int(value)
+            else:
+                deadline = parsedate_to_datetime(value).timestamp()
+            if deadline > now:
+                return deadline
+        except (ValueError, TypeError, OverflowError, OSError):
+            pass
+    return now + DEFAULT_QR_PAUSE_SECONDS
 
 
 class QRPage:
@@ -12,6 +34,9 @@ class QRPage:
         self.expiry = None
         self.scanned = False
         self.failed = False
+        self.pause_reason = None
+        self.retry_at = 0
+        self.check_unavailable = False
         self.request = None
         self.checks = {}
         self.tasks = set()
@@ -33,6 +58,7 @@ class QRPage:
             self.request = request
             self.expiry = None
             self.scanned = False
+            self.check_unavailable = False
             self.checks.clear()
         elif path == "/passport/web/check_qrconnect":
             self.checks[request] = self.request
@@ -48,39 +74,78 @@ class QRPage:
         self.tasks.add(task)
         task.add_done_callback(self.tasks.discard)
 
+    def postpone(self, reason, header=None):
+        self.failed = True
+        self.pause_reason = reason
+        self.retry_at = max(self.retry_at, retry_deadline(header))
+        self.report(reason)
+
     async def read(self, response, path, generation):
         try:
-            if generation != self.request or self.failed:
+            if generation != self.request:
+                return
+            checking = path.endswith("/check_qrconnect")
+            retry_after = response.headers.get("retry-after")
+            # A concurrent hard refusal wins over a temporary error for this QR.
+            if self.failed and self.pause_reason != "scan_try_later":
                 return
             if not response.ok:
-                if response.status in (401, 403, 429):
-                    self.failed = True
-                    self.report("http_denied")
+                if response.status == 429:
+                    self.postpone("rate_limited", retry_after)
+                elif response.status in (401, 403):
+                    if retry_after or self.retry_at:
+                        self.postpone("http_denied", retry_after)
+                    else:
+                        self.failed = True
+                        self.report("http_denied")
+                elif self.failed:
+                    return
+                elif retry_after or (response.status >= 500 and not checking):
+                    self.postpone("provider_busy", retry_after)
+                elif response.status >= 500 and checking:
+                    self.check_unavailable = True
+                    self.report("check_unavailable")
                 return
             payload = await response.json()
-            if generation != self.request or self.failed or not isinstance(payload, dict):
+            if generation != self.request or not isinstance(payload, dict):
                 return
             data = payload.get("data")
             data = data if isinstance(data, dict) else {}
             status = data.get("status")
-            if status == "expired":
+            if self.failed and not (self.pause_reason == "scan_try_later" and status in DECLINED):
+                return
+            if status == "expired" and retry_after:
+                self.postpone("provider_busy", retry_after)
+            elif status == "expired":
                 if not self.scanned:
                     self.expiry = 0
                     self.report("expired")
-            elif status in ("rejected", "denied", "cancelled", "canceled"):
-                self.failed = True
-                self.report("declined")
+            elif status in DECLINED:
+                if retry_after or self.retry_at:
+                    self.postpone("declined", retry_after)
+                else:
+                    self.failed = True
+                    self.report("declined")
             elif payload.get("message") == "error":
-                self.failed = True
-                self.report("provider_error")
+                if data.get("error_code", payload.get("error_code")) in (7, "7"):
+                    self.postpone("scan_try_later" if checking else "issue_try_later", retry_after)
+                elif retry_after:
+                    self.postpone("provider_busy", retry_after)
+                else:
+                    self.failed = True
+                    self.report("provider_error")
             elif path.endswith("/get_qrcode") and response.request == generation:
                 expiry = int(data.get("expire_time") or 0)
                 if expiry > 0:
                     self.expiry = expiry
                     self.report("issued")
             elif status in ("scanned", "confirmed", "confirmed_login"):
+                self.check_unavailable = False
                 self.scanned = True
                 self.report("scanned" if status == "scanned" else "confirmed")
+            elif self.check_unavailable and status in ("new", "waiting", "pending"):
+                self.check_unavailable = False
+                self.report("waiting")
         except (AttributeError, TypeError, ValueError, BrowserError):
             # Navigation or cancellation can dispose an in-flight response.
             pass
