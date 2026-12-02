@@ -391,9 +391,11 @@ def handler(member_from_request,origin,logger,resource, *, group_work_updates=No
             payload={'success':True,'result':result}
             if (request.method=='GET' and resource in {'dialogs','history'} and scope_verified
                     and request.headers.get('X-Dialog-Cache')=='1'):
-                from tenant_dialog_cache import encode_page
+                from tenant_dialog_cache import encode_page, permits_read_window
                 payload=encode_page(result,'dialogs' if resource=='dialogs' else 'messages',
                                     request.headers.get('X-Dialog-Rows',''),request.headers.get('X-Dialog-Context',''))
+                if resource=='history' and 'cache_page' in payload and permits_read_window(query,result):
+                    payload['cache_page']['read_window_ms']=15000
             response=web.json_response(payload,headers=headers)
             if dialog_list_attempt:
                 _dialog_list_observer.submit(profile['tenant_id'], False, logger)

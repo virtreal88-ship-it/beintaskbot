@@ -1,4 +1,16 @@
-from tenant_dialog_cache import encode_page
+from tenant_dialog_cache import encode_page, permits_read_window
+
+
+def test_only_the_exact_requested_route_receives_a_read_window():
+    dialog = dict(provider='connect', lead_id=7, channel_id='channel-a', conversation_id='shared')
+    query = dict(dialog, lead_id='7', compact_history='1')
+    assert permits_read_window(query, {'dialog': dialog})
+    for key in dialog:
+        assert not permits_read_window(dict(query, **{key: 'other'}), {'dialog': dialog})
+    for option in ('before', 'anchor', 'observed_operator_id', 'support_case_only', 'group_work_revision'):
+        assert not permits_read_window(dict(query, **{option: '1'}), {'dialog': dialog})
+    assert not permits_read_window(query, {'combined_dialog': dialog})
+    assert not permits_read_window(dict(query, compact_history='0'), {'dialog': dialog})
 
 
 def test_only_authorized_current_rows_can_be_restored():

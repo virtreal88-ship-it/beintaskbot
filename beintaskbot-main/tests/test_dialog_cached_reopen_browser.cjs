@@ -12,6 +12,8 @@ const dialogs=[
 const historyByChannel=new Map(dialogs.map(row=>[row.channel_id,0]));
 const crypto=require('node:crypto');
 let referencedRows=0;
+const leaseTest=process.env.DIALOG_LEASE_TEST==='1';
+const leaseServer=leaseTest||process.env.DIALOG_SYNC_TEST==='1'||process.env.DIALOG_HISTORY_BENCH==='1';
 function pageResponse(route,payload,field){
   const headers=route.request().headers();
   if(headers['x-dialog-cache']!=='1')return route.fulfill({json:payload});
@@ -21,7 +23,8 @@ function pageResponse(route,payload,field){
   const context={...payload.result};delete context[field];
   const contextHash=crypto.createHash('sha256').update(JSON.stringify(context)).digest('hex').slice(0,32);
   const reuse=headers['x-dialog-context']===contextHash;
-  return route.fulfill({json:{...payload,result:{...(reuse?{}:context),[field]:rows},cache_page:{field,hashes,context:contextHash,reuse_context:reuse}}});
+  const latest=field==='messages'&&new URL(route.request().url()).searchParams.get('compact_history')==='1'&&!new URL(route.request().url()).searchParams.has('before');
+  return route.fulfill({json:{...payload,result:{...(reuse?{}:context),[field]:rows},cache_page:{field,hashes,context:contextHash,reuse_context:reuse,...(leaseServer&&latest?{read_window_ms:15000}:{})}}});
 }
 function gate(){let arrived,release;const waiting=new Promise(resolve=>arrived=resolve),held=new Promise(resolve=>release=resolve);return{waiting,release,hold:async()=>{arrived();await held;}};}
 function history(row,query,count=50){
@@ -81,7 +84,7 @@ function percentile(values,p){const sorted=[...values].sort((a,b)=>a-b);return s
         const row=keyFor(route.request().url());if(!row)return fulfill({success:false,error:'unknown synthetic dialog'},404);
         historyByChannel.set(row.channel_id,(historyByChannel.get(row.channel_id)||0)+1);
         const currentGate=historyGate&&historyGate.channel_id===row.channel_id?historyGate.gate:null;
-        if(currentGate){historyGate=null;await currentGate.hold();}
+        if(currentGate){if(!historyGate.persistent)historyGate=null;await currentGate.hold();}
         if(deniedChannel===row.channel_id)return fulfill({success:false,error:'Synthetic access denied',scope_verified:true},403);
         if(transientFailures&&row.channel_id===dialogs[2].channel_id){transientFailures--;return fulfill({success:false,error:'Synthetic temporary failure'},503);}
         return pageResponse(route,history(row,url.searchParams,syncTest&&row===dialogs[1]?head:50),'messages');
@@ -95,6 +98,32 @@ function percentile(values,p){const sorted=[...values].sort((a,b)=>a-b);return s
     const openRoute=row=>page.evaluate(route=>{window.__cacheClickAt=performance.now();void window.tenantOperator.openDialog(route,true);},row);
     const openAndWait=async row=>{await openRoute(row);await page.waitForFunction(({name,text})=>document.querySelector('#operatorConversationHeader')?.textContent.includes(name)&&document.querySelector('#chatRows')?.textContent.includes(text)&&document.querySelector('#chatText'),{name:row.customer_name,text:`Synthetic ${row.suffix} message 50`},{timeout:8000});};
 
+    if(leaseTest){
+      const a=dialogs[1],b=dialogs[2],last='Synthetic 02 message 50';
+      const settled=()=>page.waitForFunction(()=>document.querySelector('#operatorConversationContent')?.getAttribute('aria-busy')==='false');
+      const visible=()=>page.locator('#chatRows').filter({hasText:last}).count();
+      await rowFor(a).waitFor();
+      await openAndWait(a).catch(async error=>{console.error(errors,await page.locator('#operatorConversationContent').innerText());throw error;});await settled();await openAndWait(b);await settled();
+      const held=gate();historyGate={channel_id:a.channel_id,gate:held,persistent:true};
+      await openRoute(a);await held.waiting;
+      assert.equal(await visible(),1,'valid server grant restored the exact history before the response');
+      assert.equal(await page.locator('#chatRows .operator-message').count(),10);
+      await page.waitForFunction(text=>!document.querySelector('#chatRows')?.textContent.includes(text),last,{timeout:17000});
+      historyGate=null;held.release();await openAndWait(a);await settled();
+      await page.evaluate(()=>{Object.defineProperty(navigator,'onLine',{configurable:true,value:false});window.dispatchEvent(new Event('offline'));});
+      assert.equal(await visible(),0,'offline hides the granted history');
+      const reconnect=gate();historyGate={channel_id:a.channel_id,gate:reconnect,persistent:true};
+      await page.evaluate(()=>{Object.defineProperty(navigator,'onLine',{configurable:true,value:true});window.dispatchEvent(new Event('online'));});
+      await Promise.race([reconnect.waiting,new Promise((_,reject)=>setTimeout(()=>reject(Error('Reconnect did not reauthorize')),6000))]);
+      assert.equal(await visible(),0,'reconnect must wait for a new server confirmation');
+      historyGate=null;reconnect.release();await openAndWait(a);await settled();
+      await openAndWait(b);await settled();
+      const denial=gate();historyGate={channel_id:a.channel_id,gate:denial};deniedChannel=a.channel_id;
+      await openRoute(a);await denial.waiting;assert.equal(await visible(),1);denial.release();
+      await page.waitForFunction(text=>!document.querySelector('#chatRows')?.textContent.includes(text),last);
+      assert.equal(sendCalls,0);assert.deepEqual(errors,[]);
+      console.log('15s read grant: warm transcript, expiry, offline, fresh reconnect and 403 verified');return;
+    }
     if(syncTest){
       const selected=dialogs[1];await openAndWait(selected);
       const cdp=await context.newCDPSession(page);await cdp.send('Emulation.setCPUThrottlingRate',{rate:6});
@@ -166,6 +195,7 @@ function percentile(values,p){const sorted=[...values].sort((a,b)=>a-b);return s
       for(const row of dialogs.slice(1,6))await openAndWait(row);
       const samples=[],requestStart=[],responseEnd=[],afterAuth=[],headers=[],historyReads=[...historyByChannel.values()].reduce((sum,n)=>sum+n,0);
       const initialRefs=referencedRows;
+      if(process.env.DIALOG_CPU_PROFILE){await cdp.send('Profiler.enable');await cdp.send('Profiler.start');}
       for(let i=0;i<30;i++){
         const row=dialogs[1+(i%5)];
         if(process.env.DIALOG_RELOAD_BENCH==='1'){
@@ -174,23 +204,34 @@ function percentile(values,p){const sorted=[...values].sort((a,b)=>a-b);return s
         const sample=await page.evaluate(route=>new Promise((resolve,reject)=>{
           const start=performance.now(),last='Synthetic '+route.suffix+' message 50';
           let headerAt;
-          void window.tenantOperator.openDialog(route,true);
+          const button=[...document.querySelectorAll('#operatorRows [data-open-operator]')].find(el=>el.textContent.includes(route.customer_name));
+          if(!button){reject(Error('Missing synthetic dialog in list'));return;}
+          button.click();
           const frame=()=>{
             const chat=document.getElementById('chatRows');
             const header=document.getElementById('operatorConversationHeader').textContent.includes(route.customer_name);
             if(header&&headerAt===undefined)headerAt=performance.now()-start;
             if(chat?.querySelectorAll('.operator-message').length>=10&&chat.textContent.includes(last)&&header){
               const req=window.__historyTiming;
-              resolve([performance.now()-start,req.start-start,req.end-start,headerAt,performance.now()-(window.__validatedAt||req.end)]);
+              const end=performance.now();
+              resolve([end-start,req?.start>=start?req.start-start:null,req?.start>=start?req.end-start:null,headerAt,window.__validatedAt>=start?end-window.__validatedAt:null]);
             }else if(performance.now()-start>15000)reject(Error('Timed out waiting for ten messages'));
             else requestAnimationFrame(frame);
           };
           requestAnimationFrame(frame);
         }),row);
-        samples.push(sample[0]);requestStart.push(sample[1]);responseEnd.push(sample[2]);headers.push(sample[3]);afterAuth.push(sample[4]);
+        samples.push(sample[0]);headers.push(sample[3]);
+        if(sample[1]!==null)requestStart.push(sample[1]);
+        if(sample[2]!==null)responseEnd.push(sample[2]);
+        if(sample[4]!==null)afterAuth.push(sample[4]);
         await page.waitForFunction(()=>document.querySelector('#operatorConversationContent')?.getAttribute('aria-busy')==='false');
       }
       if(!baseline)assert(referencedRows-initialRefs>=300,'all ten authorized rows restored on each warm reopening');
+      if(process.env.DIALOG_CPU_PROFILE){
+        const {profile}=await cdp.send('Profiler.stop');
+        const parents=new Map(profile.nodes.flatMap(n=>(n.children||[]).map(id=>[id,n])));
+        console.log(JSON.stringify(profile.nodes.sort((a,b)=>b.hitCount-a.hitCount).slice(0,20).map(n=>[n.callFrame.functionName,n.callFrame.url.split('/').pop(),n.callFrame.lineNumber+1,n.hitCount,parents.get(n.id)?.callFrame.functionName,n.positionTicks?.sort((a,b)=>b.ticks-a.ticks).slice(0,3)])));
+      }
       console.log(JSON.stringify({transitions:30,reload:process.env.DIALOG_RELOAD_BENCH==='1',cpu:'6x',fixture:'local API, no injected delay',p50_ms:percentile(samples,.5),p90_ms:percentile(samples,.9),request_start_p90:percentile(requestStart,.9),response_end_p90:percentile(responseEnd,.9),header_p90:percentile(headers,.9),validated_to_frame_p90:percentile(afterAuth,.9),history_requests:[...historyByChannel.values()].reduce((sum,n)=>sum+n,0)-historyReads,references:referencedRows-initialRefs}));
       return;
     }

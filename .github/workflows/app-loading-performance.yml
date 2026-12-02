@@ -113,6 +113,7 @@ jobs:
           node tests/test_dialog_group_work_browser.cjs
           node tests/test_dialog_cached_reopen_browser.cjs
           DIALOG_DISK_TEST=1 node tests/test_dialog_cached_reopen_browser.cjs
+          DIALOG_LEASE_TEST=1 node tests/test_dialog_cached_reopen_browser.cjs
           DIALOG_SYNC_TEST=1 node tests/test_dialog_cached_reopen_browser.cjs
           node tests/test_dialog_tab_return_browser.cjs
           node tests/test_missed_call_attention_browser.cjs

@@ -7,8 +7,21 @@
   // Only manifests and small text pages stay in memory. Media always uses
   // the disk transaction and the per-request, server-issued validator.
   const recent=new Map();
+  const grants=new Map();
+  let viewEpoch=0;
+  const online=()=>navigator.onLine!==false&&!document.hidden;
+  const revokeViews=reason=>{
+    viewEpoch++;grants.clear();
+    document.dispatchEvent(new CustomEvent('tenant-dialog-read-window-ended',{detail:{reason}}));
+  };
   const notices=typeof BroadcastChannel==='function'?new BroadcastChannel('beintaskbot-dialog-cache-invalidated'):null;
-  if(notices)notices.onmessage=()=>{recent.clear();active=null;};
+  if(notices)notices.onmessage=event=>{
+    const previous=active;
+    recent.clear();active=null;revokeViews('revoked');
+    if(online()&&previous&&(event.data?.logout||
+        event.data?.tenant===previous.tenant&&event.data?.user===previous.user))
+      void window.tenantRequestCoordinator?.revalidateProfile().catch(()=>{});
+  };
   const stores = ['keys', 'values', 'session'];
   function open() {
     if (!opened) opened = new Promise((resolve, reject) => {
@@ -37,15 +50,16 @@
           member.permissions, profile.role_permissions, profile.capabilities]) : '';
     const owner = identity ? {identity, tenant:String(member.tenant_id), user:String(member.telegram_id)} : null;
     if(!force&&active?.identity===identity&&active.generation)return;
+    if(active)revokeViews(force?'revoked':'profile');
     recent.clear();
     active = owner;
     activation = activation.catch(()=>{}).then(async () => {
       const db = await open(), tx = db.transaction(stores, 'readwrite'), done = completed(tx);
       const session = tx.objectStore('session'), req = session.get('current');
-      let notify=force;
+      let notify=false;
       req.onsuccess = () => {
         const previous = req.result;
-        notify=notify||!!previous&&previous.identity!==identity;
+        notify=!!previous&&(force||previous.identity!==identity);
         if (!force && owner && previous?.identity === owner.identity) {
           owner.generation = previous.generation;
           return;
@@ -59,7 +73,7 @@
         } else session.delete('current');
       };
       await done;
-      if(notify)notices?.postMessage(true);
+      if(notify)notices?.postMessage(owner?{tenant:owner.tenant,user:owner.user}:{logout:true});
     }).catch(()=>{});
   }
   let lastProfile;
@@ -69,12 +83,37 @@
   });
   document.addEventListener('tenant-auth-invalid', event => {
     lastProfile = null;
-    if (event.detail?.pagehide) { active = null;recent.clear(); }
+    if (event.detail?.pagehide) { active = null;recent.clear();grants.clear(); }
     else activate(null, true);
   });
   if(window.tenantProfileSnapshot){lastProfile=window.tenantProfileSnapshot;activate(lastProfile);}
   document.addEventListener('tenant-dialog-reauthorized',()=>{if(!active&&window.tenantProfileSnapshot)activate(window.tenantProfileSnapshot);});
   function revoke() { activate(lastProfile, true); }
+  function suspend(reason){revokeViews(reason);}
+  window.addEventListener('offline',()=>suspend('offline'));
+  document.addEventListener('visibilitychange',()=>{if(document.hidden)suspend('hidden');});
+  document.addEventListener('tenant-auth-pending',()=>suspend('profile'));
+  function startCheck(){
+    return {owner:active,epoch:viewEpoch,start:performance.now(),wall:Date.now()};
+  }
+  function remaining(grant){
+    if(!grant||grant.owner!==active||grant.epoch!==viewEpoch||!online()||grant.key&&grants.get(grant.key)!==grant)return 0;
+    const elapsed=Math.max(performance.now()-grant.start,Date.now()-grant.wall);
+    return Math.max(0,15000-elapsed);
+  }
+  function grant(key,check,windowMs){
+    if(windowMs!==15000||!check.owner||!remaining(check))return null;
+    if(grants.get(key)?.start>check.start)return null;
+    const entry={...check,key};
+    grants.delete(key);grants.set(key,entry);
+    if(grants.size>24)grants.delete(grants.keys().next().value);
+    return entry;
+  }
+  function permission(key){
+    const entry=grants.get(key);
+    if(remaining(entry))return entry;
+    grants.delete(key);return null;
+  }
   async function observeSources(hit, channels) {
     if(!hit||!Array.isArray(channels))return;
     const ids=JSON.stringify(channels.map(channel=>String(channel.id)).sort());
@@ -86,6 +125,7 @@
           tx.objectStore('keys').clear();
           tx.objectStore('values').clear();
           recent.clear();
+          revokeViews('revoked');
           hit.owner.generation=crypto.randomUUID();
           session.put({identity:hit.owner.identity,generation:hit.owner.generation},'current');
           set(true);
@@ -93,7 +133,7 @@
         hit.owner.sources=ids;session.put(ids,'sources');
       };
     }).catch(()=>{});
-    if(changed)notices?.postMessage(true);
+    if(changed)notices?.postMessage({tenant:hit.owner.tenant,user:hit.owner.user});
   }
   // A generation check inside the same transaction fences writes from old tabs
   // and reads started before a sign-out, account switch or permissions change.
@@ -186,5 +226,6 @@
     if(hit&&[401,403,404,410].includes(response.status))revoke();
     return {response,hit};
   }
-  window.tenantDialogOnlineCache = {lookup, peek, read, write, fetchMedia, revoke, observeSources, flushed:()=>activation};
+  window.tenantDialogOnlineCache = {lookup, peek, read, write, fetchMedia, revoke, observeSources,
+    startCheck, grant, permission, remaining, flushed:()=>activation};
 })();

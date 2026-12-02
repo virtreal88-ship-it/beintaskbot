@@ -33,16 +33,20 @@
   const wide=el=>visible(el)&&el.scrollWidth>el.clientWidth+1;
   function update(){
     frame=0;
-    document.querySelectorAll(kanbanSelectors).forEach(el=>{
+    // Evaluate relational selectors only against possible board roots. A chat
+    // update can otherwise cause a selector walk through the entire transcript.
+    const boards=[...document.querySelectorAll('[data-task-kanban],[data-horizontal-scroll],[data-native-deal-board]>div')];
+    boards.filter(el=>el.matches(kanbanSelectors)).forEach(el=>{
       if(!el.classList.contains('app-kanban-swipe'))el.classList.add('app-kanban-swipe');
       if(!el.hasAttribute('tabindex'))el.tabIndex=0;
       if(!el.hasAttribute('aria-label'))el.setAttribute('aria-label','Kanban');
     });
-    const regions=[...document.querySelectorAll(selectors+',.app-kanban-swipe')];
+    const regions=[...document.querySelectorAll('.tl-board,.table,[data-scope="table"],[data-horizontal-scroll],.app-kanban-swipe')]
+      .filter(el=>el.matches(selectors+',.app-kanban-swipe'));
     const eligible=el=>wide(el)&&!(mobile()&&el.classList.contains('app-kanban-swipe'));
     regions.forEach(el=>{if(!el.classList.contains('app-horizontal-scrollport'))el.classList.add('app-horizontal-scrollport');});
     if(!active?.isConnected||!eligible(active))active=regions.find(eligible)||null;
-    const modalOpen=[...document.querySelectorAll('.modal.show,[role="dialog"][aria-modal="true"]')].some(visible);
+    const modalOpen=active&&[...document.querySelectorAll('.modal.show,[role="dialog"][aria-modal="true"]')].some(visible);
     control.hidden=!active||modalOpen||document.body.dataset.mobileMenu==='open';
     if(control.hidden)return;
     const max=active.scrollWidth-active.clientWidth;

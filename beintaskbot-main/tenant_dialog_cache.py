@@ -4,6 +4,16 @@ import json
 import re
 
 
+def permits_read_window(query, result):
+    dialog = result.get('dialog') or {}
+    return (query.get('compact_history') == '1'
+            and not any(query.get(key) for key in ('before', 'anchor', 'observed_operator_id',
+                                                   'support_case_only', 'group_work_revision'))
+            and not result.get('combined_dialog')
+            and all(query.get(key) and str(dialog.get(key)) == str(query[key])
+                    for key in ('provider', 'lead_id', 'channel_id', 'conversation_id')))
+
+
 def fingerprint(value):
     encoded = json.dumps(value, sort_keys=True, separators=(',', ':'), ensure_ascii=False)
     return hashlib.sha256(encoded.encode()).hexdigest()[:32]

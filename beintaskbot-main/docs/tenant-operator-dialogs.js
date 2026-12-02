@@ -1231,17 +1231,104 @@
     return payload;
   }
   const restoredTranscripts=new WeakSet();
-  async function readOnlinePage(path, cache) {
+  const grantedPages=new WeakMap();
+  let intentRead=null,intentTimer;
+  const cancelIntent=()=>{clearTimeout(intentTimer);intentRead=null;};
+  document.addEventListener('tenant-dialog-read-window-ended',cancelIntent);
+  function prepareRecentDialog(event){
+    const button=event.target?.closest?.('#operatorRows [data-open-operator]');
+    if(!button||button.contains(event.relatedTarget))return;
+    clearTimeout(intentTimer);
+    const row=rows[Number(button.dataset.openOperator)],cache=window.tenantDialogOnlineCache;
+    if(!row||!cache||!serverWindows||!inDialogsView()||document.hidden||navigator.onLine===false||
+       sameDialog(row,currentDialog)||isDialogGroup(row)||colleagueId()||row.history_merge_id||
+       row.search_overview_read_only||row.case_attachment||row.source_message_id)return;
+    const params=timelineHistoryQuery(row),key=historyPermissionKey(params),path='dialogs/history?'+params;
+    if(cache.permission(key)||intentRead?.path===path)return;
+    intentTimer=setTimeout(async()=>{
+      if(!button.isConnected||!button.matches(':hover,:focus-within')||document.hidden||navigator.onLine===false)return;
+      const version=epoch,check=cache.startCheck();
+      const hit=cache.peek('page',path,member?.tenant_id,member?.telegram_id)||await cache.lookup('page',path,member?.tenant_id,member?.telegram_id);
+      if(!hit?.meta||version!==epoch||!cache.remaining(check)||sameDialog(row,currentDialog)||pendingDialogRoute||intentRead)return;
+      const pending={path,promise:readOnlinePage(path,cache)};
+      intentRead=pending;
+      try{await pending.promise;}catch{}finally{if(intentRead===pending)intentRead=null;}
+    },150);
+  }
+  document.addEventListener('pointerover',prepareRecentDialog,{passive:true});
+  document.addEventListener('focusin',prepareRecentDialog);
+  const readWindowKey=(path,params)=>path+'?'+params.toString();
+  function historyPermissionKey(params){
+    const scope=new URLSearchParams(params);
+    scope.delete('operator_events_revision');
+    return readWindowKey('dialogs/history',scope);
+  }
+  let activeReadWindow=null,renewReadTimer,expireReadTimer,suspendedRoute=null,serverWindows=false;
+  function stopReadWindow(){
+    clearTimeout(renewReadTimer);clearTimeout(expireReadTimer);activeReadWindow=null;
+  }
+  function hideReadWindow(reason){
+    if(!activeReadWindow&&!(serverWindows&&currentDialog))return;
+    const last=currentDialog;
+    stopReadWindow();
+    if(!last||embeddedConversation)return;
+    // Keep just the identifiers required for a fresh online read on return.
+    suspendedRoute=['hidden','offline','expired','profile'].includes(reason)&&
+      !last.colleague_read_only&&!last.search_overview_read_only?{
+      provider:last.provider,channel_id:last.channel_id,lead_id:last.lead_id,conversation_id:last.conversation_id,owner:identity(member),
+      lastSeen:currentPage?.messages?.at(-1)?.id}:null;
+    closeDialog(false,true,true);
+    document.dispatchEvent(new CustomEvent('tenant-chat-history-reset',{detail:{dropCache:true}}));
+    if(reason==='expired'&&suspendedRoute&&inDialogsView()&&!document.hidden&&navigator.onLine!==false){
+      const next=suspendedRoute;suspendedRoute=null;
+      void openDialog(next,true,'',{suppressRead:true,keepGroupSource:true});
+    }
+  }
+  function armReadWindow(route,receipt){
+    const cache=window.tenantDialogOnlineCache;
+    if(!cache||!receipt||embeddedConversation||!sameDialog(route,currentDialog))return;
+    stopReadWindow();activeReadWindow=receipt;
+    const left=cache.remaining(receipt);
+    if(left<=0){hideReadWindow('expired');return;}
+    expireReadTimer=setTimeout(()=>{if(activeReadWindow===receipt)hideReadWindow('expired');},Math.ceil(left));
+    renewReadTimer=setTimeout(()=>{
+      if(activeReadWindow!==receipt||document.hidden||!inDialogsView()||pendingDialogRoute||navigator.onLine===false)return;
+      void openDialog(currentDialog,true,'',{renewReadWindow:true,suppressRead:true,keepGroupSource:true});
+    },Math.max(0,left-3500));
+  }
+  document.addEventListener('tenant-dialog-read-window-ended',event=>{
+    hideReadWindow(event.detail?.reason);
+    if(event.detail?.reason==='revoked'){
+      dialogPageCache.clear();clearDialogPreviewCache();
+      document.dispatchEvent(new CustomEvent('tenant-chat-history-reset',{detail:{dropCache:true}}));
+    }
+    if((serverWindows||event.detail?.reason==='offline')&&['revoked','offline','hidden','profile'].includes(event.detail?.reason)){
+      listRevision++;listFlight=null;lastListAt=0;rows=[];nextOffset=null;
+      $('operatorRows')?.replaceChildren();badge(0);
+    }
+  });
+  function resumeSuspended(){
+    const next=suspendedRoute;
+    if(!next||!inDialogsView()||next.owner!==identity(member)||currentDialog||pendingDialogRoute||document.hidden||navigator.onLine===false||!hasRight('dialogs'))return;
+    suspendedRoute=null;
+    const {lastSeen,owner,...route}=next;
+    void openDialog(route,true,'',{suppressRead:true,keepGroupSource:true,bridgeFromId:lastSeen});
+  }
+  document.addEventListener('tenant-dialog-reauthorized',resumeSuspended);
+  document.addEventListener('tenant-auth-invalid',()=>{suspendedRoute=null;stopReadWindow();});
+  async function readOnlinePage(path, cache, full=false) {
     const version=epoch, who=identity(member);
+    if(navigator.onLine===false)throw new Error(t('error'));
     const [resource,query]=path.split('?'), params=new URLSearchParams(query);
     // message_revision asks for extra envelope metadata; rows have the same scope.
     params.delete('message_revision');
-    const key=resource+'?'+params;
+    const key=readWindowKey(resource,params);
     const hit=cache.peek('page',key,member?.tenant_id,member?.telegram_id)||
       await cache.lookup('page',key,member?.tenant_id,member?.telegram_id);
     if(version!==epoch||who!==identity(member))throw new Error(t('companyChanged'));
     if(!hit)return (await rawApi(endpoint+path)).result;
-    const proof=hit.meta?.proof,hashes=proof?.rows||[];
+    const proof=full?null:hit.meta?.proof,hashes=proof?.rows||[];
+    const check=cache.startCheck();
     const payload=await rawApi(endpoint+path,{headers:{'X-Dialog-Cache':'1','X-Dialog-Rows':hashes.join(','),'X-Dialog-Context':proof?.context||''}});
     const result=payload.result, manifest=payload.cache_page;
     if(!manifest)return result;
@@ -1255,10 +1342,35 @@
     if(manifest.reuse_context&&(!prior||proof?.context!==manifest.context)||
         references&&(!previous||records.some((row,i)=>Number.isInteger(row)&&(!previous[row]||hashes[row]!==manifest.hashes[i])))){
       // Another tab replaced/evicted this exact baseline during the network request.
-      return (await rawApi(endpoint+path)).result;
+      if(full)throw new Error(t('error'));
+      return readOnlinePage(path,cache,true);
     }
     if(manifest.reuse_context)Object.assign(result,prior);
     result[field]=records.map(row=>Number.isInteger(row)?previous[row]:row);
+    if(field==='messages'&&manifest.read_window_ms===15000&&result.dialog){
+      serverWindows=true;
+      const previousReceipt=cache.permission(historyPermissionKey(params));
+      const receipt=cache.grant(historyPermissionKey(params),check,manifest.read_window_ms);
+      if(!receipt)throw new Error(t('companyChanged'));
+      grantedPages.set(result,receipt);
+      if(previousReceipt?.transcript&&!previousReceipt.transcript.isConnected&&manifest.reuse_context&&
+          records.every((row,i)=>row===i)&&records.length===hashes.length){
+        receipt.transcript=previousReceipt.transcript;
+      }else if(records.length<=10){
+        const markup=messageMarkup(result.messages,result.dialog,{readOnly:true,canReply:()=>false,quoteItems:result.messages});
+        if(markup.length<=65536){
+          receipt.transcript=document.createElement('div');
+          receipt.transcript.className='operator-chat-history';
+          receipt.transcript.id='chatRows';receipt.transcript.inert=true;
+          const stack=document.createElement('div');
+          stack.innerHTML=markup;
+          receipt.transcript.style.display='flex';
+          receipt.transcript.style.flexDirection='column-reverse';
+          stack.style.flex='none';
+          receipt.transcript.append(stack);
+        }
+      }
+    }
     if(field==='messages'&&references)restoredTranscripts.add(result);
     if(resource==='dialogs'&&!params.get('observed_operator_id')&&params.get('offset')==='0'&&!result.groups_pending)
       await cache.observeSources(hit,result.channels);
@@ -1269,6 +1381,7 @@
     return result;
   }
   const api=async(path,method='GET',data)=>{
+    if(method==='GET'&&intentRead?.path===path)return intentRead.promise;
     if(method==='GET'&&window.tenantDialogOnlineCache&&/^(dialogs|dialogs\/history)\?/.test(path))
       return readOnlinePage(path,window.tenantDialogOnlineCache);
     return (await rawApi(endpoint+path,{method,...(data?{body:JSON.stringify({...data,expected_tenant_id:member?.tenant_id,expected_user_id:member?.telegram_id})}:{})})).result;
@@ -1809,7 +1922,7 @@
     const promise=(async()=>{try{
       const needsRevision=!observed&&!append&&!messageRevision;
       const result=await api(needsRevision?key+'&message_revision=1':key);
-      if(version!==epoch||revision!==listRevision)return;
+      if(version!==epoch||revision!==listRevision||navigator.onLine===false)return;
       const groupsPending=result.groups_pending===true;
       retryBusyGroups=groupsPending&&!options.busyGroupsRetried;
       if(groupsPending&&(append||loadedCount>50)){notice(t('dialogGroupsPending'));return result;}
@@ -2020,6 +2133,11 @@
     try{
       const latest=await readDialogHistory(route,page);
       if(serial!==historyUpdateSerial||version!==epoch||revision!==openRevision||readSerial!==dialogReadSerial||page!==currentPage||!sameDialog(route,currentDialog)||!sameDialog(latest.dialog,route)||!chat.isConnected)return;
+      if(grantedPages.has(latest)){
+        const receipt=grantedPages.get(latest);
+        armReadWindow(route,receipt);
+        if(!window.tenantDialogOnlineCache.remaining(receipt))return;
+      }
       if(applyHistoryMergeChange(route,latest))return true;
       if(resetHistoryWindows.has(latest)){
         currentPage=latest;currentDialog=latest.dialog;
@@ -2936,7 +3054,7 @@
     if(route.provider==='connect'&&route.can_send===true&&hasRight('dialogs')&&!route.archive_read_only&&!route.owner_overview_read_only&&!route.search_overview_read_only&&!route.case_attachment)
       window.tenantDialogQuickReplies?.attach(composer,route,()=>sameDialog(route,currentDialog)&&currentDialog?.can_send===true,()=>{});
   }
-  function renderDialogSkeleton(route){
+  function renderDialogSkeleton(route,receipt=null){
     const header=$('operatorConversationHeader'),content=$('operatorConversationContent');
     const existing=content?.querySelector('[data-operator-dialog]');
     if(existing?.dataset.dialogKey===dialogKey(route)&&existing.dataset.cacheProvisional==='true'&&!existing.classList.contains('operator-dialog-cache-preview')){existing.setAttribute('aria-busy','true');return;}
@@ -2944,6 +3062,17 @@
       && !(route.archive_read_only&&member?.role!=='owner')
       ? (route.company_binding?.company_name||route.dialog_company_name||''):'';
     if(header)header.innerHTML=`<button type="button" class="operator-back-to-list" data-operator-back aria-label="${esc(t('backToList'))}" title="${esc(t('backToList'))}">‹</button><div class="operator-conversation-head-copy"><div class="operator-dialog-head"><div class="operator-dialog-title" role="heading" aria-level="2"><span class="operator-dialog-title-text" data-user-content>${esc(dialogTitle(route))}</span></div>${route.channel_name?`<span class="operator-channel-label" data-user-content>${esc(route.channel_name)}</span>`:''}${company?`<span id="operatorDialogCompanyName" title="${esc(company)}" data-user-content>${esc(company)}</span>`:''}<div class="operator-dialog-head-row"><span class="operator-agent-label" data-user-content>${esc(assignmentLabel(route))}</span></div></div></div><span class="sub" role="status">${esc(t('loading'))}</span>`;
+    if(receipt?.transcript&&window.tenantDialogOnlineCache?.remaining(receipt)>0&&content){
+      const shell=document.createElement('section');
+      shell.className='operator-dialog-shell operator-dialog-loading-with-composer';
+      shell.dataset.operatorDialog='';shell.dataset.dialogKey=dialogKey(route);shell.dataset.cacheProvisional='true';
+      shell.setAttribute('aria-busy','true');
+      shell.innerHTML=`<p id="operatorChatError" class="operator-error" role="status"></p>${dialogLoadingComposerMarkup()}`;
+      shell.firstElementChild.after(receipt.transcript);
+      content.replaceChildren(shell);
+      bindDialogCachedComposer(route);
+      return;
+    }
     if(existing?.classList.contains('operator-dialog-loading')&&existing.querySelector('.operator-dialog-loading-history')){
       existing.dataset.dialogKey=dialogKey(route);
       existing.setAttribute('aria-busy','true');
@@ -3484,7 +3613,11 @@
       &&!route.case_attachment&&!route.source_message_id&&!historyMergeReadRoutes(route).length;
     if(route.search_overview_read_only===true&&!route.search_overview_query)route.search_overview_query=String(searchValue($('operatorSearch'))).trim();
     const previousRoute=currentDialog,routeChanged=!sameDialog(currentDialog,route),hadPrevious=!!currentDialog;
-    const earlyRead=routeChanged&&!embeddedConversation&&!options.verifiedMergePage&&window.tenantDialogOnlineCache
+    if(routeChanged){stopReadWindow();suspendedRoute=null;}
+    const receipt=!embeddedConversation&&!options.revalidateAccess&&!route.case_attachment&&!route.source_message_id&&
+      !route.colleague_read_only&&!(preferGroupSource&&isDialogGroup(route))&&
+      window.tenantDialogOnlineCache?.permission(historyPermissionKey(timelineHistoryQuery(route)));
+    const earlyRead=!receipt?.transcript&&routeChanged&&!embeddedConversation&&!options.verifiedMergePage&&window.tenantDialogOnlineCache
       ?readDialogHistory(route,null,options.groupWorkRefresh):null;
     earlyRead?.catch(()=>{});
     if(routeChanged){cancelDeferredChatCleanup();if(previousRoute)closeDialog(false,false,true,true);}
@@ -3507,15 +3640,32 @@
     const cachedPreview=!retained&&!embeddedConversation?cachedDialogPreview(route):null;if(!retained&&routeChanged){const scrollKey=contextKey('scroll',route);try{const saved=sessionStorage.getItem(scrollKey);if(cachedPreview||saved!==null&&Number(saved)===0)sessionStorage.removeItem(scrollKey);}catch{}}
     if(cached&&embeddedConversation){cached.dialog={...cached.dialog,dialog_company_name:route.dialog_company_name??cached.dialog.dialog_company_name,...(route.case_attachment?{case_attachment:route.case_attachment}:{})};delete cached.dialog.company_binding;currentDialog=cached.dialog;selectedDialog=cached.dialog;currentPage=cached;renderRows();renderDialog(cached,{suppressRead:true});}
     
-    else if(!retained){currentPage=null;updateSelectedDialogRows();renderDialogSkeleton(route);}
+    else if(!retained){currentPage=null;updateSelectedDialogRows();renderDialogSkeleton(route,receipt);if(receipt)armReadWindow(route,receipt);}
     if(routeChanged&&hadPrevious)deferChatCleanup(currentDialog,revision,true);
     content?.setAttribute('aria-busy','true');notice('');
-    try{let page=verifiedMergePages.delete(options.verifiedMergePage)?options.verifiedMergePage:await (earlyRead||readDialogHistory(route,knownTimeline||(embeddedConversation?cached:null),options.groupWorkRefresh));if(version!==epoch||revision!==openRevision||readSerial!==dialogReadSerial)return false;if(page.combined_dialog){
+    if(receipt?.transcript&&!retained){
+      await new Promise(resolve=>afterLayout(()=>setTimeout(resolve,0)));
+      if(version!==epoch||revision!==openRevision||readSerial!==dialogReadSerial||!window.tenantDialogOnlineCache.remaining(receipt))return false;
+      flushDeferredChatCleanup(route,revision);
+      announceDialogOpen(route);
+      document.dispatchEvent(new CustomEvent('tenant-chat-attachments-ready'));
+    }
+    try{let page=verifiedMergePages.delete(options.verifiedMergePage)?options.verifiedMergePage:await (earlyRead||readDialogHistory(route,options.renewReadWindow?null:knownTimeline||(embeddedConversation?cached:null),options.groupWorkRefresh));if(version!==epoch||revision!==openRevision||readSerial!==dialogReadSerial)return false;if(page.combined_dialog){
       const combined=page.combined_dialog;
       if(options.keepExactMergeRoute||historyMergeReadRoutes(route).length||options.followedCombinedDialog||route.case_attachment||route.source_message_id||combined.provider!=='connect'||combined.channel_id!==route.channel_id||sameDialog(combined,route))throw new Error(t('error'));
       return openDialog(combined,false,'',{...options,followedCombinedDialog:true});
     }
     if(!sameDialog(page.dialog,route))throw new Error(t('error'));
+    if(options.bridgeFromId&&page.next_before){
+      const stillCurrent=()=>version===epoch&&revision===openRevision&&readSerial===dialogReadSerial;
+      page=await bridgeHistoryWindow(route,{...page,messages:[{id:options.bridgeFromId}]},page,stillCurrent);
+      if(!stillCurrent())return false;
+    }
+    const checkedReceipt=grantedPages.get(page);
+    if(checkedReceipt){
+      armReadWindow(route,checkedReceipt);
+      if(!window.tenantDialogOnlineCache.remaining(checkedReceipt))return false;
+    }
     const preferred=preferGroupSource&&!page.anchor_message_id&&groupOpeningSource(page.dialog);
     if(preferred){
       const choice=await readDialogHistory(preferred,null,false,true).catch(()=>null);
@@ -3539,6 +3689,11 @@
         if(!document.hidden)await new Promise(resolve=>afterLayout(()=>setTimeout(resolve,0)));
         if(version!==epoch||revision!==openRevision||readSerial!==dialogReadSerial||currentPage!==page)return false;
       }
+    }
+    const finalReceipt=grantedPages.get(page);
+    if(finalReceipt){
+      if(!window.tenantDialogOnlineCache.remaining(finalReceipt)){hideReadWindow('expired');return false;}
+      armReadWindow(route,finalReceipt);
     }
     rememberDialogPage(route,page);renderDialog(page,{suppressRead:options.suppressRead===true,replaceMergedHistory,firstMarkup});notice('');if(options.userOpened&&!currentDialog.archive_read_only)window.tenantSharedReminders?.dialogOpened(currentDialog);const markRead=()=>{if(!options.suppressRead&&version===epoch&&revision===openRevision&&readSerial===dialogReadSerial&&currentPage===displayedPage&&sameDialog(route,currentDialog))void markDialogReadIfVisible(currentPage);};if(window.matchMedia?.('(max-width: 900px)').matches)afterLayout(markRead);else markRead();return true;}
     catch(error){if(version===epoch&&revision===openRevision&&readSerial===dialogReadSerial){
@@ -5230,7 +5385,7 @@
     await refresh();document.dispatchEvent(new CustomEvent('tenant-dialog-state',{detail:{route,result}}));if(action==='handoff')document.dispatchEvent(new CustomEvent('tenant-support-changed'));return result;
   }
   function assignmentReason(reason){return ['no_eligible_agent','agent_already_assigned'].includes(reason)?t(reason):i18n.reason(reason);}
-  function closeDialog(forget=true,fromHistory=false,preserveRows=false,preserveConversation=false){window.tenantTikTokDialogs?.close();if(forget===true&&!fromHistory&&window.matchMedia?.('(max-width: 900px)').matches&&(($('operatorCopilot')&&!$('operatorCopilot').hidden)||helperHistoryClosing)){if(!helperHistoryClosing)closeCopilotPanel();return;}if(currentDialog&&!currentDialog.colleague_read_only&&$('operatorConversationContent'))captureDialogInteractionState(currentDialog,$('operatorConversationContent'),!preserveRows);if(forget===true&&!fromHistory&&history.state?.operatorDialog&&$('view-dialogs')?.classList.contains('active')){if(history.state.operatorDialogHistoryEntry!==false)history.back();else{const state={...history.state};for(const key of ['operatorDialog','operatorDialogOwner','operatorDialogHistoryEntry','operatorHelper'])delete state[key];history.replaceState(state,'');}}else if(history.state?.operatorHelper){const state={...history.state};delete state.operatorHelper;history.replaceState(state,'');}cancelCaseLink();pendingDialogRoute=null;copilotDeferredPage=null;displayedPage=null;if(forget===true&&!embeddedConversation){sessionStorage.removeItem(contextKey('route'));if(!fromHistory){viewReturnDialog=null;viewReturnDialogOwner='';}}closeDialogDiagnostics(false);closeGroupSettings();cancelDeferredChatCleanup();announcedChatRouteKey='';if(!preserveConversation)document.dispatchEvent(new CustomEvent('tenant-chat-close'));openRevision++;currentDialog=null;currentPage=null;const workspace=$('operatorWorkspace');if(workspace)workspace.dataset.selected='false';const host=$('operatorDialogs');if(host)host.dataset.conversationOpen='false';const header=$('operatorConversationHeader'),content=$('operatorConversationContent');$('chatText')?._dialogCacheDraftController?.abort();if(!preserveConversation){if(header)header.innerHTML=`<div class="operator-conversation-empty">${t('chooseDialog')}</div>`;if(content)content.innerHTML=`<div class="operator-conversation-placeholder">${t('chooseDialog')}</div>`;}if($('operatorRows')&&!preserveRows)renderRows();}
+function closeDialog(forget=true,fromHistory=false,preserveRows=false,preserveConversation=false){window.tenantTikTokDialogs?.close();if(forget===true&&!fromHistory&&window.matchMedia?.('(max-width: 900px)').matches&&(($('operatorCopilot')&&!$('operatorCopilot').hidden)||helperHistoryClosing)){if(!helperHistoryClosing)closeCopilotPanel();return;}stopReadWindow();if(currentDialog&&!currentDialog.colleague_read_only&&$('operatorConversationContent'))captureDialogInteractionState(currentDialog,$('operatorConversationContent'),!preserveRows);if(forget===true&&!fromHistory&&history.state?.operatorDialog&&$('view-dialogs')?.classList.contains('active')){if(history.state.operatorDialogHistoryEntry!==false)history.back();else{const state={...history.state};for(const key of ['operatorDialog','operatorDialogOwner','operatorDialogHistoryEntry','operatorHelper'])delete state[key];history.replaceState(state,'');}}else if(history.state?.operatorHelper){const state={...history.state};delete state.operatorHelper;history.replaceState(state,'');}cancelCaseLink();pendingDialogRoute=null;copilotDeferredPage=null;displayedPage=null;if(forget===true&&!embeddedConversation){sessionStorage.removeItem(contextKey('route'));if(!fromHistory){viewReturnDialog=null;viewReturnDialogOwner='';}}closeDialogDiagnostics(false);closeGroupSettings();cancelDeferredChatCleanup();announcedChatRouteKey='';if(!preserveConversation)document.dispatchEvent(new CustomEvent('tenant-chat-close'));openRevision++;currentDialog=null;currentPage=null;const workspace=$('operatorWorkspace');if(workspace&&!preserveConversation)workspace.dataset.selected='false';const host=$('operatorDialogs');if(host&&!preserveConversation)host.dataset.conversationOpen='false';const header=$('operatorConversationHeader'),content=$('operatorConversationContent');$('chatText')?._dialogCacheDraftController?.abort();if(!preserveConversation){if(header)header.innerHTML=`<div class="operator-conversation-empty">${t('chooseDialog')}</div>`;if(content)content.innerHTML=`<div class="operator-conversation-placeholder">${t('chooseDialog')}</div>`;}if($('operatorRows')&&!preserveRows)renderRows();}
   let notificationRouteHandled=false;
   function notificationDialogRoute(){
     try{
@@ -5263,6 +5418,7 @@ if(changed){colleagueChoicesFlight=null;if($('operatorColleague')){$('operatorCo
   window.addEventListener('online',()=>{
     stopMessageUpdates();
     if(!canWatchMessages())return;
+    if(serverWindows){resumeSuspended();void refresh(false,false,{listOnly:true});}
     if(messageRevision)scheduleMessageUpdates(0);
     else void refresh(false,false,{revalidateSelected:true});
   });
