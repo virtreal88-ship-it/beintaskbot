@@ -9,7 +9,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 from aiohttp import web
-from playwright.async_api import Error as BrowserError
+from playwright.async_api import Error as BrowserError, TimeoutError as BrowserTimeout
 
 from browser_slot import open_browser
 from journal import Conflict, Journal
@@ -23,6 +23,8 @@ from web_history import (LIST, THREAD, handle, open_thread, sync_open_thread,
 INBOX = "https://www.tiktok.com/business-suite/messages"
 LOGIN = "https://www.tiktok.com/login/qrcode"
 SELF = 'a[data-e2e="nav-profile"][href*="/@"], a[data-e2e="profile-icon"][href*="/@"], [data-e2e="profile-icon"] a[href*="/@"]'
+SUITE_AVATAR = ".tiktok-sdk-menu-wrapper .tiktok-sdk-icon-wrap.avatar"
+SUITE_INBOX_TAB = "#web_message_tab.active"
 QR = '[data-e2e="qr-code"] canvas, [data-e2e="qr-code"] img, [data-e2e="qr-code"] svg'
 VERIFICATION = ':is([data-e2e="captcha"], iframe[src*="captcha"], input[autocomplete="one-time-code"]):visible'
 EMPTY = '[data-e2e="dm-empty-conversation-list"], [data-e2e="dm-new-empty-inbox"]'
@@ -63,14 +65,104 @@ async def identity(page):
     return handles.pop() if len(handles) == 1 else None
 
 
-async def inbox_frame(page):
+def navigation_changed(exc):
+    return "navigation" in str(exc).lower() or "context was destroyed" in str(exc).lower()
+
+
+def on_inbox(page):
+    return first_party(page.url) and urlsplit(page.url).path.rstrip("/") in ("/business-suite/messages", "/messages")
+
+
+async def suite_menu_identity(page):
+    avatar = page.locator(SUITE_AVATAR)
+    trigger = avatar.locator(".tiktok-sdk-tiktok-header-avatar:visible")
+    profile = avatar.locator(".header-setting-wrap a.option.profile:visible")
+    if await trigger.count() != 1:
+        return None
+    try:
+        if not await profile.first.is_visible():
+            await trigger.hover(timeout=3000)
+            try:
+                await profile.first.wait_for(timeout=800)
+            except BrowserTimeout:
+                await trigger.click(timeout=3000)
+                await profile.first.wait_for(timeout=3000)
+        if (await profile.count() != 1 or not on_inbox(page)
+                or not await page.locator(SUITE_INBOX_TAB).is_visible()
+                or await page.locator(VERIFICATION).first.is_visible()):
+            return None
+        return handle(await profile.get_attribute("href") or "")
+    except (BrowserTimeout, ValueError):
+        return None
+
+
+async def inbox_identity(page, owner):
+    """Business Suite can display only an avatar in its account menu."""
+    if not on_inbox(page) or await page.locator(VERIFICATION).first.is_visible():
+        return None
+    who = await identity(page)
+    if who:
+        return who
+    # Wait for the private inbox to render before opening the profile. A redirect
+    # to login or an access error can briefly keep the inbox URL in the address bar.
+    try:
+        await inbox_frame(page, allow_business_shell=True)
+    except TimeoutError:
+        return None
+    if not on_inbox(page) or await page.locator(VERIFICATION).first.is_visible():
+        return None
+    who = await identity(page)
+    if who:
+        return who
+    if (urlsplit(page.url).path.rstrip("/") == "/business-suite/messages"
+            and await page.locator(SUITE_INBOX_TAB).is_visible()
+            and await page.locator(SUITE_AVATAR).count()):
+        return await suite_menu_identity(page)
+    # Inspect the ordinary profile in the same browser session. A public profile
+    # or its username alone is visible to anyone. Only its owner can edit it.
+    profile = await page.context.new_page()
+    profile_url = "https://www.tiktok.com/@" + owner
+    try:
+        edit = profile.locator('[data-e2e="edit-profile-entrance"]:visible')
+        title = profile.locator('[data-e2e="user-title"]:visible')
+        try:
+            response = await profile.goto(profile_url, wait_until="domcontentloaded", timeout=10000)
+            if (not response or not response.ok or not first_party(profile.url)
+                    or urlsplit(profile.url).path.rstrip("/") != "/@" + owner):
+                return None
+            await edit.first.wait_for(timeout=5000)
+        except BrowserTimeout:
+            return None
+        if (not first_party(profile.url) or urlsplit(profile.url).path.rstrip("/") != "/@" + owner
+                or await edit.count() != 1 or await title.count() != 1
+                or (await title.inner_text()).strip().lstrip("@").lower() != owner
+                or await profile.locator(VERIFICATION).first.is_visible()):
+            return None
+        if on_inbox(page) and not await page.locator(VERIFICATION).first.is_visible():
+            return await identity(page) or owner
+        return None
+    finally:
+        await profile.close()
+
+
+async def inbox_frame(page, *, allow_business_shell=False):
     async with asyncio.timeout(15):
         while True:
             candidates = []
             for frame in page.frames:
-                if first_party(frame.url) and (await frame.locator(THREAD).first.is_visible()
-                                               or await frame.locator(EMPTY).first.is_visible()):
+                if not first_party(frame.url):
+                    continue
+                if (allow_business_shell and frame == page.main_frame and on_inbox(page)
+                        and await frame.locator(SUITE_INBOX_TAB).is_visible()
+                        and await frame.locator("#web_comment_tab").is_visible()
+                        and await frame.locator(SUITE_AVATAR).count()):
+                    return frame
+                if await frame.locator(THREAD).first.is_visible() or await frame.locator(EMPTY).first.is_visible():
                     candidates.append(frame)
+                elif (allow_business_shell and on_inbox(page)
+                      and await frame.get_by_role("heading", name="Messages", exact=True).first.is_visible()
+                      and await frame.get_by_text("Unread only", exact=True).first.is_visible()):
+                    return frame
             if len(candidates) == 1:
                 return candidates[0]
             await asyncio.sleep(.3)
@@ -236,7 +328,7 @@ class RailwayBrowser:
             async with limit:
                 await self.authenticate()
         except TimeoutError:
-            if limit.expired() and self.window_opened:
+            if limit.expired() and self.window_opened and self.last_pairing["site_event"] != "inbox_owner_unverified":
                 self.last_pairing["site_event"] = "owner_window_expired"
             raise
         finally:
@@ -247,22 +339,37 @@ class RailwayBrowser:
         async with self.page() as page:
             if self.vault.exists(*self.scope):
                 await page.goto(INBOX, wait_until="domcontentloaded")
-            if not first_party(page.url) or await identity(page) != self.owner:
-                await self.await_scan(page)
+                await self.check_login_page(page)
+                if await inbox_identity(page, self.owner) == self.owner:
+                    return
+            await self.await_scan(page)
             self.state = "confirming"
             self.qr = self.qr_expiry = None
-            await page.goto(INBOX, wait_until="domcontentloaded")
+            if not on_inbox(page):
+                await page.goto(INBOX, wait_until="domcontentloaded")
             await self.check_login_page(page)
-            if not self.window_key:
+            if not self.window_key and not on_inbox(page):
                 await page.locator(f':is({SELF}):visible, {VERIFICATION}').first.wait_for(timeout=12000)
             returned_to_inbox = False
+            checked_profile = False
             while True:
-                await self.check_login_page(page)
-                who = await identity(page) if first_party(page.url) else None
+                try:
+                    await self.check_login_page(page)
+                    who = await identity(page) if first_party(page.url) else None
+                    if not who and on_inbox(page) and not checked_profile:
+                        checked_profile = True
+                        who = await inbox_identity(page, self.owner)
+                        if not who:
+                            self.last_pairing["site_event"] = "inbox_owner_unverified"
+                except BrowserError as exc:
+                    if not navigation_changed(exc):
+                        raise
+                    await asyncio.sleep(.3)
+                    continue
                 if who and who != self.owner:
                     raise Conflict("Unverified inbox account")
                 if who == self.owner:
-                    if urlsplit(page.url).path.rstrip("/") in ("/business-suite/messages", "/messages"):
+                    if on_inbox(page):
                         return
                     if not returned_to_inbox and "/login" not in urlsplit(page.url).path:
                         returned_to_inbox = True
@@ -331,16 +438,16 @@ class RailwayBrowser:
                     await self.check_login_page(page, observation)
                     who = await identity(page) if first_party(page.url) else None
                 except BrowserError as exc:
-                    if "navigation" in str(exc).lower() or "context was destroyed" in str(exc).lower():
+                    if navigation_changed(exc):
                         await asyncio.sleep(.3)
                         continue
                     raise
-                if who:
+                if who or on_inbox(page):
                     # A navigation can dispose an old QR response without finishing its body.
                     # Process callbacks already queued, then verify the account again in the inbox.
                     await asyncio.sleep(0)
                     check_qr_result(observation)
-                    if who != self.owner:
+                    if who and who != self.owner:
                         raise Conflict("Wrong account")
                     return
                 if observation.post_scan_error_at is not None:
@@ -424,8 +531,7 @@ class RailwayBrowser:
         async with self.page() as page:
             await page.goto(INBOX, wait_until="domcontentloaded")
             try:
-                await page.locator(SELF).first.wait_for(timeout=12000)
-                if await identity(page) != self.owner:
+                if await inbox_identity(page, self.owner) != self.owner:
                     raise Conflict("Account changed")
             except Exception:
                 # Sluggish or temporarily unavailable inboxes must not invalidate a saved login.
@@ -446,7 +552,7 @@ class RailwayBrowser:
                         raise Conflict("Unrecognised composer")
                     await editor.fill(job["body"])
                     selected = frame.locator(THREAD+'[aria-selected="true"]')
-                    if (await identity(page) != self.owner or await selected.count() != 1
+                    if (await inbox_identity(page, self.owner) != self.owner or await selected.count() != 1
                             or await selected.get_attribute("data-conv-id") != target):
                         raise Conflict("Target changed")
                     # Single visible UI submission. A click is not a delivery receipt.

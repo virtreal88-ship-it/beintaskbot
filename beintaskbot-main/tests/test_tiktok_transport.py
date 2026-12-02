@@ -26,7 +26,7 @@ from browser_slot import open_browser
 from journal import Journal
 from profiles import ProfileVault
 from private_api import application
-from railway_runtime import PairingPostponed, RailwayBrowser, configured_application
+from railway_runtime import INBOX, PairingPostponed, RailwayBrowser, configured_application, inbox_identity
 
 INBOX_HTML = """<a data-e2e="nav-profile" href="/@owner">Owner</a>
 <button data-e2e="dm-new-conversation-item" aria-selected="true" data-conv-id="peer-id"><i data-e2e="dm-new-conversation-nickname">Pilot Peer</i></button>
@@ -48,6 +48,14 @@ async function submitMessage(){
   append((await result.json()).id,'owner',body);
 }
 </script>"""
+
+SUITE_MENU = """<div class="tiktok-sdk-menu-wrapper"><div class="tiktok-sdk-icon-wrap avatar">
+<div class="tiktok-sdk-tiktok-header-avatar" style="width:40px;height:40px">Avatar</div>
+<div class="header-setting-wrap" hidden><a class="option profile" href="https://www.tiktok.com/@owner">Смотреть профиль</a></div>
+</div></div><a id="web_message_tab" class="active">Messages</a><a id="web_comment_tab">Comments</a>
+<script>document.querySelector('.tiktok-sdk-tiktok-header-avatar').addEventListener('click',()=>{
+  document.querySelector('.header-setting-wrap').hidden=false;
+});</script>"""
 
 
 async def open_tiktok_card(page, origin):
@@ -259,6 +267,7 @@ class TransportTests(unittest.IsolatedAsyncioTestCase):
             vault = ProfileVault(root/"vault",root/"scratch",os.urandom(32),cookies_only=True)
             pages = []
             checks = []
+            profile_reads = []
 
             @asynccontextmanager
             async def display():
@@ -283,7 +292,16 @@ class TransportTests(unittest.IsolatedAsyncioTestCase):
                             await route.fulfill(json={"data":{"status":"scanned"}} if len(checks)==1 else
                                                 {"message":"error","data":{"error_code":4242}})
                         elif route.request.url.endswith("/business-suite/messages"):
-                            await route.fulfill(content_type="text/html",body=INBOX_HTML)
+                            await route.fulfill(content_type="text/html",body='<header><button>Avatar</button></header>'
+                                                '<h2>Messages</h2><label>Unread only</label>'
+                                                + ('<div data-e2e="dm-new-empty-inbox">Empty</div>' if profile_reads else ''))
+                        elif route.request.url=="https://www.tiktok.com/@owner":
+                            profile_reads.append(1)
+                            own_session = "pilot=ok" in ((await route.request.all_headers()).get("cookie") or "")
+                            html = '<h1 data-e2e="user-title">owner</h1>'
+                            if own_session:
+                                html += '<button data-e2e="edit-profile-entrance">Edit profile</button>'
+                            await route.fulfill(content_type="text/html",body=html)
                         else:
                             await route.abort()
                     await ctx.route("**/*",site)
@@ -326,8 +344,48 @@ class TransportTests(unittest.IsolatedAsyncioTestCase):
                     self.assertTrue(any(v["name"]=="pilot" for v in await ctx.cookies("https://www.tiktok.com")))
                     with vault._scope(*scope)[0].open("rb") as saved:
                         self.assertNotIn(b'pilot=ok',saved.read())
+                runtime.state="resuming"
+                await runtime.run({"kind":"sync"})
+                self.assertEqual(runtime.state,"connected")
+                self.assertEqual(len(profile_reads),2)
+                self.assertEqual(len(checks),2)
             finally:
                 await runtime.stop()
+
+    async def test_avatar_inbox_does_not_authorize_public_or_foreign_profile(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp)
+            scope=str(uuid4()),str(uuid4())
+            vault=ProfileVault(root/"vault",root/"scratch",os.urandom(32),cookies_only=True)
+            for name,control in (("owner",'<button>Follow</button>'),
+                                 ("other",'<button data-e2e="edit-profile-entrance">Edit profile</button>')):
+                with self.subTest(name=name):
+                    reads=[]
+                    @asynccontextmanager
+                    async def fixture(chromium,vault,tenant,account):
+                        async with open_browser(chromium,vault,tenant,account,channel="chrome") as ctx:
+                            async def site(route):
+                                url=route.request.url
+                                if url.endswith("/login/qrcode"):
+                                    return await route.fulfill(content_type="text/html",
+                                        body="<script>location.replace('/business-suite/messages')</script>")
+                                if url.endswith("/business-suite/messages"):
+                                    html='<header><button>Avatar</button></header><div data-e2e="dm-new-empty-inbox">Empty</div>'
+                                elif url=="https://www.tiktok.com/@owner":
+                                    html=f'<h1 data-e2e="user-title">{name}</h1>{control}'
+                                    reads.append(1)
+                                else:
+                                    return await route.abort()
+                                return await route.fulfill(content_type="text/html",body=html)
+                            await ctx.route("**/*",site)
+                            yield ctx
+                    runtime=RailwayBrowser(Journal(root/"db"),scope,vault,"owner","peer",browser=fixture)
+                    runtime.connect(str(uuid4()))
+                    await asyncio.wait_for(runtime.pairing,20)
+                    self.assertEqual(reads,[1])
+                    self.assertEqual(runtime.state,"login_required")
+                    self.assertEqual(runtime.last_pairing["site_event"],"inbox_owner_unverified")
+                    self.assertFalse(vault.exists(*scope))
 
     @patch("railway_runtime.OWNER_LOGIN_SECONDS", .6)
     async def test_owner_window_grant_does_not_extend_login_deadline(self):
@@ -399,6 +457,31 @@ class TransportTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(len(checks),2)
             self.assertFalse(vault.exists(*scope))
 
+    async def test_native_business_menu_is_the_only_account_link_used(self):
+        async with async_playwright() as playwright:
+            browser = await playwright.chromium.launch(channel="chrome")
+            try:
+                page = await browser.new_page()
+                for links, expected in (
+                    ('<a class="option profile" href="/@foreign">Profile</a>', "foreign"),
+                    ('<a class="option profile" href="https://example.invalid/@owner">Profile</a>', None),
+                    ('<a class="option profile" href="/@owner">A</a><a class="option profile" href="/@other">B</a>', None),
+                ):
+                    with self.subTest(links=links):
+                        html = re.sub(r'<a class="option profile".*?</a>', links, SUITE_MENU)
+                        html += '<a class="option profile" href="/@owner">Outside the account menu</a>'
+                        async def site(route):
+                            if route.request.url == INBOX:
+                                return await route.fulfill(content_type="text/html", body=html)
+                            return await route.abort()
+                        await page.route("**/*", site)
+                        await page.goto(INBOX)
+                        self.assertEqual(await inbox_identity(page,"owner"),expected)
+                        self.assertEqual(page.url,INBOX)
+                        await page.unroute("**/*", site)
+            finally:
+                await browser.close()
+
     @patch("qr_login.DEFAULT_QR_PAUSE_SECONDS", 7)
     async def test_shipped_dialogs_to_browser_and_recipient(self):
         tenant, account = str(uuid4()), str(uuid4())
@@ -420,7 +503,7 @@ class TransportTests(unittest.IsolatedAsyncioTestCase):
                     async def intercept(route):
                         path=route.request.url
                         if path=="https://www.tiktok.com/business-suite/messages":
-                            html=INBOX_HTML
+                            html=SUITE_MENU+INBOX_HTML[INBOX_HTML.index("<button"):]
                             for number,body in enumerate(received,53):
                                 html += '<script>append('+str(number)+',"owner",'+json.dumps(body)+')</script>'
                             html += "<script>if(!localStorage.ok)location.replace('/login/qrcode')</script>"

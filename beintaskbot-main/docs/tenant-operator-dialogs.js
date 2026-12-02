@@ -5229,6 +5229,7 @@
       const message=$('chatText'),button=$('sendChat'),reason=$('operatorSendReason');
       const surface=message.closest('.operator-composer');
       surface.dataset.widgetReply='true';
+      const suggestionScope=window.tenantDialogQuickReplies?.scope(message);
       for(const control of surface.querySelectorAll('.operator-composer-actions button')){
         if(control!==button&&!control.closest('#operatorActiveLifecycleActions'))control.hidden=true;
       }
@@ -5279,6 +5280,7 @@
             action:'reply',chat_id:String(route.lead_id),revision:route.widget_revision,text,request_id:attempt.request_id,
             expected_tenant_id:member.tenant_id,expected_user_id:member.telegram_id})},{optionalScopedRead:true});
           if(['saved','rejected','pending'].includes(result.state))sessionStorage.removeItem(key);
+          if(result.state==='saved'||result.state==='pending')window.tenantDialogQuickReplies?.resetDismissal(suggestionScope);
           if(!same()){
             if(result.state!=='saved'&&result.state!=='pending')restoreDraft();
             return;

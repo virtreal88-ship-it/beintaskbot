@@ -2,6 +2,15 @@
 (()=>{
   'use strict';
   const endpoint='/api/platform/ai/dialogs/quick-replies';
+  const closeLabels={ru:'Закрыть подсказки',az:'Təklifləri bağla',en:'Close suggestions'};
+  function closeButton(input){
+    const button=document.createElement('button');
+    const label=closeLabels[window.tenantI18n?.language]||closeLabels.az;
+    button.type='button';button.className='operator-suggestions-close';button.textContent='×';
+    button.title=label;button.setAttribute('aria-label',label);
+    button.onclick=()=>dismiss(input);
+    return button;
+  }
   const labels={
     ru:{title:'Быстрые ответы',hide:'Убрать подсказку',error:'Не удалось убрать подсказку.'},
     az:{title:'Sürətli cavablar',hide:'Təklifi gizlət',error:'Təklifi gizlətmək mümkün olmadı.'},
@@ -15,6 +24,16 @@
       margin:0 4px 5px; padding:3px;
     }
     #view-dialogs .operator-quick-replies[hidden] {display:none!important}
+    .operator-suggestions-heading {
+      display:flex;align-items:center;justify-content:space-between;gap:4px;
+      position:sticky;top:0;padding-inline-start:8px;background:var(--card);
+      color:var(--muted);font-size:12px;z-index:1;
+    }
+    .operator-suggestions-heading button.operator-suggestions-close {
+      display:grid;place-items:center;width:44px;min-width:44px;min-height:44px;
+      padding:0;margin:0;border:0;border-radius:8px;background:transparent;color:var(--muted);font-size:20px;
+    }
+    .operator-suggestions-heading button.operator-suggestions-close:is(:hover,:focus-visible) {background:var(--paper)}
     .operator-quick-reply {display:grid;grid-template-columns:minmax(0,1fr) 44px;align-items:center;gap:4px}
     #view-dialogs .operator-quick-reply button {
       min-width:0;min-height:44px;border:0;border-radius:8px;
@@ -30,6 +49,18 @@
   `;
   document.head.append(style);
   let detach=null,suspend=null,authorizing=false;
+  const dismissed=new Set();
+  const scope=input=>{
+    const owner=identity(),dialog=input.closest('[data-dialog-key]')?.dataset.dialogKey;
+    return owner&&dialog?JSON.stringify([owner.expected_tenant_id,owner.expected_user_id,dialog]):null;
+  };
+  const isDismissed=input=>dismissed.has(scope(input));
+  function dismiss(input){
+    const key=scope(input);
+    if(key)dismissed.add(key);
+    input.focus({preventScroll:true});
+    input.dispatchEvent(new Event('tenant-reply-suggestions-dismissed'));
+  }
 
   function identity(){
     const member=window.tenantProfileSnapshot?.member;
@@ -57,7 +88,7 @@
 
     function current(){
       const latest=identity();
-      return !authorizing&&!lifetime.signal.aborted&&input.isConnected&&!input.disabled&&!input.readOnly&&
+      return !isDismissed(input)&&!authorizing&&!lifetime.signal.aborted&&input.isConnected&&!input.disabled&&!input.readOnly&&
         root.closest('#view-dialogs.active,.deal-linked-dialog:not([hidden])')&&routeIsCurrent()&&
         latest?.expected_tenant_id===owner.expected_tenant_id&&latest?.expected_user_id===owner.expected_user_id;
     }
@@ -86,6 +117,11 @@
     }
     function render(items,prefix,version){
       panel.replaceChildren();
+      if(items.length){
+        const heading=document.createElement('div'),title=document.createElement('strong');
+        heading.className='operator-suggestions-heading';title.textContent=labelsNow.title;
+        heading.append(title,closeButton(input));panel.append(heading);
+      }
       for(const item of items){
         const row=document.createElement('div'),use=document.createElement('button'),hideButton=document.createElement('button');
         const count=document.createElement('span'),body=document.createElement('span');
@@ -157,6 +193,7 @@
     }
 
     const opts={signal:lifetime.signal};
+    input.addEventListener('tenant-reply-suggestions-dismissed',hide,opts);
     input.addEventListener('input',search,opts);
     input.addEventListener('compositionend',search,opts);
     root.addEventListener('focusout',event=>{
@@ -169,11 +206,11 @@
       if(panel.hidden)return;
       if(event.key==='Escape'){
         event.preventDefault();event.stopPropagation();
-        input.focus();hide();
+        dismiss(input);
       }else if(event.target===input&&event.key==='ArrowDown'&&!input.value.includes('\n')&&
           input.selectionStart===input.value.length&&input.selectionEnd===input.selectionStart){
         event.preventDefault();
-        panel.querySelector('button')?.focus();
+        panel.querySelector('.operator-quick-reply-use')?.focus();
       }
     },opts);
     const observer=new MutationObserver(()=>{if(!current())hide();});
@@ -189,10 +226,10 @@
   }
 
   for(const event of ['tenant-chat-close','tenant-auth-invalid']){
-    document.addEventListener(event,()=>detach?.());
+    document.addEventListener(event,()=>{if(event==='tenant-auth-invalid')dismissed.clear();detach?.();});
   }
   document.addEventListener('tenant-auth-pending',()=>{authorizing=true;suspend?.();});
   document.addEventListener('tenant-profile',()=>{authorizing=false;suspend?.();});
   document.addEventListener('tenant-view',event=>{if(event.detail?.view!=='dialogs')suspend?.();});
-  window.tenantDialogQuickReplies={attach};
+  window.tenantDialogQuickReplies={attach,closeButton,isDismissed,scope,resetDismissal:key=>dismissed.delete(key)};
 })();

@@ -21,6 +21,7 @@ const qrReasons = {
   declined:'TikTok сообщил, что попытка входа отклонена или отменена.',
   verification_required:'TikTok запросил дополнительную проверку входа.',
   owner_window_expired:'Время входа истекло. Серверное окно закрыто.',
+  inbox_owner_unverified:'Сообщения TikTok открылись. Шлюзу пока не удалось подтвердить владельца аккаунта.',
   post_scan_unconfirmed:'QR отсканирован. TikTok не подтвердил вход в серверном браузере.',
   provider_error:'TikTok вернул ошибку авторизации.'
 };
@@ -109,7 +110,8 @@ export function TikTokConnection({profile}) {
   const finalEvent=data?.state==='login_required' && data.last_pairing?.site_event;
   const reason=finalEvent||data?.retry_reason;
   const nativeEvent=data?.owner_window && data.last_pairing?.site_event;
-  const nativeLabel=nativeEvent==='verification_required'?'TikTok ожидает подтверждение владельца в серверном браузере.':
+  const nativeLabel=nativeEvent==='inbox_owner_unverified'?qrReasons.inbox_owner_unverified:
+    nativeEvent==='verification_required'?'TikTok ожидает подтверждение владельца в серверном браузере.':
     nativeEvent==='post_scan_check'?'QR отсканирован. Для подтверждения на странице TikTok откройте серверный браузер.':
     nativeEvent==='native_wait'?'TikTok продолжает вход на своей странице. Можно открыть серверный браузер.':'';
   const act=action=>controls.current?.(action);

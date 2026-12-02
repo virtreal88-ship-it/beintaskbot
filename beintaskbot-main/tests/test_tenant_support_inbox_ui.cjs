@@ -140,10 +140,13 @@ function setup(fetch,url='https://crm.test/app',rights=true,realOperator=false){
  const denied=setup(async(url)=>{deniedCalls.push(url);return {ok:true,json:async()=>({member:profile})};},'https://crm.test/app?view=support&support_ticket_id='+id,false);
  await settle();assert.ok(!deniedCalls.some(url=>url.includes('/support-tickets')));denied.window.close();
  const oldMediaId='afdf2239-babc-44cc-a703-3d1df394e099',historyCalls=[],attachCalls=[];
+ const linkedRoute={provider:'connect',lead_id:41,channel_id:'channel-a',conversation_id:'client',original:true};
+ let originalRestricted=false,persistedRoute=null;
  const picker=setup(async(url,init={})=>{
    const body=init.body?JSON.parse(init.body):{};historyCalls.push({url,init,body});
    if(url==='/api/platform/me')return{ok:true,json:async()=>({member:profile})};
    if(url.startsWith('/api/platform/ai/internal-consultations'))return response({consultations:[]});
+   if(url.includes('linked_dialogues=1'))return response({dialogs:originalRestricted?(persistedRoute?[persistedRoute]:[]):[linkedRoute],verified_phone:'+994500000042',case_history_only:originalRestricted});
    if(url.split('?')[0]==='/api/platform/ai/support-tickets/ticket-1')return response({ticket:{...ticket,channel_id:'channel-a'},messages:[{id:'case-text',direction:'incoming',body:'Ticket message',message_type:'text'}],attached_media:[],expert_results:[],next_before:null});
    if(url.startsWith('/api/platform/ai/support-tickets/ticket-1/messages')&&init.method!=='POST')return response(url.includes('before=')?{messages:[{id:oldMediaId,external_id:'connect:old-photo',message_type:'image',direction:'incoming',created_at:'2026-09-01T00:00:00Z'}],next_before:null}:{messages:Array.from({length:50},(_,i)=>({id:`00000000-0000-4000-8000-${String(i+1).padStart(12,'0')}`,message_type:'image',direction:'incoming'})),next_before:'history-49'});
    if(url==='/api/platform/ai/support-tickets/ticket-1/messages'&&init.method==='POST'){attachCalls.push({url,init,body});return response({ticket_id:'ticket-1',attached_message_ids:[oldMediaId],attached_count:1});}
@@ -152,6 +155,56 @@ function setup(fetch,url='https://crm.test/app',rights=true,realOperator=false){
  },'https://crm.test/app?view=support&support_ticket_id=ticket-1');
  let downloaded='';picker.window.tenantDownloadAttachment=(_button,url)=>{downloaded=url;};await settle();const pickerDoc=picker.window.document;
  pickerDoc.querySelector('[data-support-id]').click();await settle();
- assert.equal(pickerDoc.querySelector('#supportDetail').getAttribute('role'),'dialog');assert.equal(pickerDoc.querySelector('#supportDetail').getAttribute('aria-modal'),'true');assert.equal(pickerDoc.querySelector('#supportDetail').parentElement,pickerDoc.body);assert.ok(pickerDoc.querySelector('#supportRows'),'modal retains filtered list');assert.equal(pickerDoc.querySelector('#supportExistingMedia'),null);assert.equal(pickerDoc.querySelector('#caseMediaLoad'),null);assert.equal(historyCalls.some(call=>call.url.endsWith('/messages')),false,'no removed material API is called');picker.window.close();
+ assert.equal(pickerDoc.querySelector('#supportDetail').getAttribute('role'),'dialog');assert.equal(pickerDoc.querySelector('#supportDetail').getAttribute('aria-modal'),'true');assert.equal(pickerDoc.querySelector('#supportDetail').parentElement,pickerDoc.body);assert.ok(pickerDoc.querySelector('#supportRows'),'modal retains filtered list');assert.equal(pickerDoc.querySelector('#supportExistingMedia'),null);assert.equal(pickerDoc.querySelector('#caseMediaLoad'),null);assert.equal(historyCalls.some(call=>call.url.endsWith('/messages')),false,'no removed material API is called');
+ const {window:pw}=picker;let opened=null;
+ Object.assign(pw.tenantOperator,{
+   openManualCaseCreate(){assert.fail('the case plus must never open a case creation form');},
+   mountConversation(){return {open:async()=>true,release(){}};}
+ });
+ pw.tenantDialogNewChat={
+   sourcesForCase:async()=>[{channel_id:'personal-source'}],
+   openForCase:context=>{opened=context;}
+ };
+ pickerDoc.querySelector('#supportTab-dialog').click();await settle();
+ const plus=pickerDoc.querySelector('#supportCaseNewMessage');
+ assert.ok(plus,'eligible case offers a new message');
+ assert.equal(plus.textContent,'+');
+ assert.equal(plus.getAttribute('aria-haspopup'),'dialog');
+ assert.equal(pickerDoc.querySelector('#supportLinkedSources .support-linked-create-case'),null);
+ assert.equal(opened,null);
+ plus.click();
+ assert.equal(opened.ticketId,'ticket-1');
+ assert.equal(opened.phone,'+994500000042');
+ assert.equal(opened.channelId,'personal-source');
+ assert.equal(historyCalls.some(call=>call.init.method==='POST'),false,'opening never writes');
+ pickerDoc.querySelector('#supportTab-overview').click();
+ pw.tenantDialogNewChat.sourcesForCase=async()=>[];
+ pickerDoc.querySelector('#supportTab-dialog').click();await settle();
+ const disabledPlus=pickerDoc.querySelector('#supportCaseNewMessage');
+ assert.ok(disabledPlus?.disabled,'no eligible source leaves the plus visible but disabled');
+ assert.match(disabledPlus.title,/WhatsApp/);
+ pickerDoc.querySelector('#supportTab-overview').click();
+ originalRestricted=true;
+ let mounted=null;
+ pw.tenantOperator.mountConversation=(_host,route)=>{mounted=route;return {open:async()=>true,release(){}};};
+ pw.tenantDialogNewChat.sourcesForCase=async()=>[{channel_id:'personal-source'}];
+ pickerDoc.querySelector('#supportTab-dialog').click();await settle();
+ assert.equal(mounted,null,'the restricted source is never opened in the live dialog');
+ assert.match(pickerDoc.querySelector('.support-case-read-history').textContent,/Ticket message/);
+ assert.equal(pickerDoc.querySelector('#supportLinkedDialog #chatText'),null);
+ pickerDoc.querySelector('#supportCaseNewMessage').click();
+ assert.equal(opened.channelId,'personal-source');
+ persistedRoute={...linkedRoute,channel_id:'personal-source',lead_id:42,original:false,case_linked:true};
+ await opened.onOpened(persistedRoute);
+ assert.equal(mounted.channel_id,'personal-source');
+ assert.equal(pickerDoc.querySelector('.support-case-read-history'),null);
+ pickerDoc.querySelector('#supportTab-overview').click();
+ pickerDoc.querySelector('#supportTab-dialog').click();await settle();
+ const personal=persistedRoute.channel_name||'WhatsApp';
+ const personalButton=Array.from(pickerDoc.querySelectorAll('.support-linked-source')).find(row=>row.getAttribute('aria-label')===personal);
+ assert.ok(personalButton,'linked personal route is available again after reopening');
+ personalButton.click();await settle();
+ assert.equal(mounted.channel_id,'personal-source');
+ picker.window.close();
  console.log('PASS: queue, identity, deep links, no duplicate composer and removed manual material picker.');
 })().catch(error=>{console.error(error);process.exitCode=1;});

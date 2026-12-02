@@ -201,8 +201,8 @@
       .support-linked-layout:has(.support-linked-sources[hidden]){grid-template-columns:minmax(0,1fr)}
       .support-linked-sources[hidden]{display:none}
       .support-linked-sources{display:flex;flex-direction:column;align-items:stretch;overflow:auto;background:var(--card);border-inline-end:1px solid var(--line)}
-      .support-linked-sources-title{flex:none;margin:0;padding:10px 12px 7px;border-bottom:1px solid var(--line);font-size:14px;font-weight:650}
-      .support-linked-create-case{flex:none;margin:8px 8px 2px;min-height:38px;text-align:start}
+      .support-linked-sources-header{display:flex;flex:none;align-items:center;justify-content:space-between;gap:6px;min-height:44px;padding-inline:12px 4px;border-bottom:1px solid var(--line)}
+      .support-linked-sources-title{margin:0;font-size:14px;font-weight:650}
       .support-linked-source{position:relative;display:grid;grid-template-columns:34px minmax(0,1fr);align-items:center;gap:9px;width:calc(100% - 16px);padding:9px 10px;margin:6px 8px;border:1px solid transparent;border-radius:11px;background:transparent;color:var(--ink);text-align:start;cursor:pointer}
       .support-linked-source:hover{background:var(--paper)}
       .support-linked-source[aria-pressed=true]{background:color-mix(in srgb,var(--brand) 24%,var(--card));border-color:color-mix(in srgb,var(--brand) 70%,var(--line));box-shadow:none}
@@ -211,8 +211,15 @@
       .support-linked-source-title,.support-linked-source-sub,.support-linked-source-preview{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
       .support-linked-source-title{font-size:13px;font-weight:650}
       .support-linked-source-sub,.support-linked-source-preview{font-size:11px;color:var(--muted)}
-      .support-linked-new{margin:8px 10px;text-align:start}
-      @media(max-width:900px){.support-linked-layout{display:flex;flex-direction:column}.support-linked-sources{flex:none;flex-direction:row;align-items:center;border-inline-end:0;border-bottom:1px solid var(--line)}.support-linked-sources button{flex:none;width:auto;max-width:180px}}
+      #supportDetail #supportCaseNewMessage{display:grid;place-items:center;flex:none;box-sizing:border-box;width:44px;min-width:44px;height:44px;min-height:44px;margin:0;padding:0;border:0;border-radius:8px;background:transparent;color:var(--brand);font-size:25px;font-weight:400;line-height:1}
+      #supportDetail #supportCaseNewMessage:is(:hover,:focus-visible){background:var(--paper)}
+      #supportDetail #supportCaseNewMessage:disabled{color:var(--muted);cursor:not-allowed}
+      #supportDetail #supportCaseNewMessage:focus-visible{outline:2px solid var(--brand);outline-offset:-3px}
+      @media(max-width:900px){.support-linked-layout{display:flex;flex-direction:column}.support-linked-sources{flex:none;flex-direction:row;align-items:center;border-inline-end:0;border-bottom:1px solid var(--line)}.support-linked-sources-header{border-bottom:0}.support-linked-source{flex:none;width:auto;max-width:180px}}
+      .support-case-read-history{display:flex;flex-direction:column;gap:8px;flex:1;min-height:0;overflow:auto;padding:12px}
+      .support-case-read-history article{border-radius:10px;background:var(--paper);padding:8px 10px;overflow-wrap:anywhere}
+      .support-case-read-history article p{margin:4px 0;white-space:pre-wrap}
+      .support-case-read-history article small{color:var(--muted)}
       #supportDetail #supportLinkedDialog .operator-composer #chatText{background:transparent!important}
       #supportLinkedDialog #operatorCompanyPanelOpen{display:grid;place-items:center;flex:none;width:44px;min-width:44px;height:44px;min-height:44px;padding:0}
       #supportLinkedDialog #operatorCompanyPanelOpen[hidden]{display:none}
@@ -430,22 +437,22 @@
     };
   }
   const caseSourcesText=key=>({
-    ru:{sources:'Диалоги',original:'Из обращения',write:'Начать новый чат',createCase:'+ Новое обращение',noSource:'Источник пока недоступен.'},
-    az:{sources:'Dialoqlar',original:'Müraciətdən',write:'Yeni çata başla',createCase:'+ Yeni müraciət',noSource:'Mənbə hələ əlçatan deyil.'},
-    en:{sources:'Dialogues',original:'From the case',write:'Start a new chat',createCase:'+ New case',noSource:'The source is not available yet.'}
+    ru:{sources:'Диалоги',original:'Из обращения',write:'Новое сообщение',caseRead:'Переписка по обращению · только просмотр',emptyCaseRead:'В обращении нет сохранённых сообщений.',earlier:'Более ранние сообщения',noPhone:'Нет подтверждённого номера клиента.',noChannel:'Нет доступного личного WhatsApp-источника для отправки.',noSource:'Источник пока недоступен.'},
+    az:{sources:'Dialoqlar',original:'Müraciətdən',write:'Yeni mesaj',caseRead:'Müraciət yazışması · yalnız baxış',emptyCaseRead:'Bu müraciətdə saxlanmış mesaj yoxdur.',earlier:'Əvvəlki mesajlar',noPhone:'Müştərinin təsdiqlənmiş nömrəsi yoxdur.',noChannel:'Mesaj göndərmək üçün əlçatan şəxsi WhatsApp mənbəyi yoxdur.',noSource:'Mənbə hələ əlçatan deyil.'},
+    en:{sources:'Dialogues',original:'From the case',write:'New message',caseRead:'Case conversation · read only',emptyCaseRead:'No messages were saved in this case.',earlier:'Earlier messages',noPhone:'No verified customer phone number.',noChannel:'No personal WhatsApp source is available for sending.',noSource:'The source is not available yet.'}
   }[i18n.language]||{})[key]||'';
   const linkedRouteKey=route=>JSON.stringify([route.provider,String(route.channel_id),String(route.lead_id),route.conversation_id]);
   function releaseCaseDialog(state=detailData){
     const visit=state?.dialogVisit;
     if(!visit)return;
     state.dialogVisit=null;
-    visit.abort.abort();visit.session?.release();
-    $('supportLinkedSources')?.replaceChildren();
+    visit.abort.abort();visit.session?.release();visit.caseHistory?.remove();
+    $('supportLinkedSources')?.replaceChildren();$('supportCaseNewMessage')?.remove();
   }
   async function showCaseDialog(state){
     const host=$('supportLinkedDialog'),message=$('supportLinkedNotice'),sidebar=$('supportLinkedSources');
     if(!activeTicket(state)||state.activeTab!=='dialog'||state.dialogVisit)return;
-    if(!canOpenCaseDialog(state.ticket)){message.textContent=tabText('noDialog');return;}
+    const routeAvailable=canOpenCaseDialog(state.ticket);
     const visit={session:null,abort:new AbortController(),sequence:0,rows:[],phone:''};
     state.dialogVisit=visit;
     const current=()=>activeTicket(state)&&state.activeTab==='dialog'&&state.dialogVisit===visit&&host.isConnected;
@@ -454,19 +461,18 @@
     let operator;
     function renderSources(){
       if(!sidebar||!current())return;
-      sidebar.replaceChildren();tabs.clear();sidebar.hidden=!visit.hasSourceList;
-      if(!visit.hasSourceList)return;
-      const label=document.createElement('h3');label.className='support-linked-sources-title';label.textContent=caseSourcesText('sources');sidebar.append(label);
-      const selectedRoute=visit.rows.find(route=>linkedRouteKey(route)===visit.selected)||visit.rows.find(route=>route.original)||visit.rows[0];
-      if(operator?.hasRight?.('support')&&operator?.hasRight?.('dialogs')&&typeof operator.openManualCaseCreate==='function'&&selectedRoute){
-        const create=document.createElement('button');create.type='button';create.className='outline support-linked-create-case';
-        create.textContent=caseSourcesText('createCase');create.onclick=()=>void operator.openManualCaseCreate(selectedRoute,create,()=>current()&&visit.selected===linkedRouteKey(selectedRoute));
-        sidebar.append(create);
-      }
-      const newChatSources=(visit.ownSources||[]).filter(source=>!visit.rows.some(route=>route.case_linked===true&&String(route.channel_id)===String(source.channel_id)));
-      if(visit.phone&&newChatSources.length){
-        const button=document.createElement('button');button.type='button';button.className='outline support-linked-new';
-        button.textContent=caseSourcesText('write');
+      sidebar.replaceChildren();$('supportCaseNewMessage')?.remove();tabs.clear();sidebar.hidden=!visit.hasSourceList;
+      // An already-linked source is still available for the next message.
+      // The server opens the existing thread instead of creating a duplicate.
+      const newChatSources=visit.ownSources||[];
+      const button=document.createElement('button');button.type='button';button.id='supportCaseNewMessage';
+      button.textContent='+';button.setAttribute('aria-label',caseSourcesText('write'));
+      button.setAttribute('aria-haspopup','dialog');
+      button.disabled=!visit.phone||!newChatSources.length;
+      button.title=routeAvailable?caseSourcesText(button.disabled?(!visit.phone?'noPhone':'noChannel'):'write'):tabText('noDialog');
+      if(button.disabled)button.setAttribute('aria-description',button.title);
+      $('supportCaseNavigationActions')?.append(button);
+      if(!button.disabled){
         button.onclick=()=>void window.tenantDialogNewChat.openForCase({
           ticketId:String(state.ticket.id),phone:visit.phone,
           ...(newChatSources.length===1?{channelId:newChatSources[0].channel_id}:{channelIds:newChatSources.map(source=>source.channel_id)}),
@@ -482,8 +488,10 @@
             field.value=draft;field.dispatchEvent(new Event('input',{bubbles:true}));return true;
           }
         });
-        sidebar.append(button);
       }
+      if(!visit.hasSourceList)return;
+      const header=document.createElement('div');header.className='support-linked-sources-header';sidebar.append(header);
+      const label=document.createElement('h3');label.className='support-linked-sources-title';label.textContent=caseSourcesText('sources');header.append(label);
       for(const route of visit.rows){
         const row=document.createElement('button');row.type='button';row.className='support-linked-source';
         const key=linkedRouteKey(route);
@@ -499,7 +507,7 @@
     async function choose(route){
       if(!current()||!operator)return;
       const seq=++visit.sequence;
-      visit.session?.release();visit.session=null;
+      visit.session?.release();visit.session=null;visit.caseHistory?.remove();visit.caseHistory=null;
       visit.selected=linkedRouteKey(route);
       for(const [key,row] of tabs)row.setAttribute('aria-pressed',String(key===visit.selected));
       const selected=()=>current()&&seq===visit.sequence;
@@ -509,6 +517,36 @@
         message.textContent=tabText('noDialog');
       };
       message.textContent=t('loading');
+      if(route.caseHistoryOnly){
+        const history=document.createElement('div');history.className='support-case-read-history';
+        history.setAttribute('aria-label',caseSourcesText('caseRead'));visit.caseHistory=history;host.append(history);
+        const earlier=document.createElement('button');earlier.type='button';earlier.className='outline';
+        earlier.textContent=caseSourcesText('earlier');earlier.hidden=true;history.append(earlier);
+        let before='';
+        async function readCaseHistory(){
+          const params=scopedParams();params.set('assignee_history','1');
+          if(before)params.set('before',before);
+          earlier.disabled=true;
+          try{
+            const page=await apiAt(endpoint,ticketPath(state.ticket)+'?'+params,'GET',undefined,visit.abort.signal);
+            if(!selected())return;
+            const messages=Array.isArray(page?.messages)?page.messages:[];
+            const fragment=document.createDocumentFragment();
+            for(const item of messages){
+              const article=document.createElement('article'),label=document.createElement('small'),body=document.createElement('p');
+              const date=item.happened_at||item.created_at;
+              label.textContent=[item.author_name,date?new Date(date).toLocaleString():null].filter(Boolean).join(' · ');
+              body.textContent=item.body||t(item.message_type)||'';
+              article.append(label,body);fragment.append(article);
+            }
+            earlier.after(fragment);before=page?.next_before||'';earlier.hidden=!before;
+            message.textContent=messages.length||history.querySelector('article')?caseSourcesText('caseRead'):caseSourcesText('emptyCaseRead');
+          }catch{if(selected()){history.replaceChildren();message.textContent=tabText('noDialog');}}
+          finally{if(selected())earlier.disabled=false;}
+        }
+        earlier.onclick=()=>void readCaseHistory();
+        await readCaseHistory();return;
+      }
       try{
         const session=operator.mountConversation?.(host,route,{supportCase:true,onAccessLost:unavailable});
         visit.session=session;
@@ -516,6 +554,7 @@
         if(selected())message.textContent='';
       }catch{unavailable();}
     }
+    if(!routeAvailable){renderSources();message.textContent=tabText('noDialog');return;}
     message.textContent=t('loading');
     try{
       const params=scopedParams();params.set('linked_dialogues','1');
@@ -523,9 +562,11 @@
       operator=await ensureManualCaseUI();
       const linked=await pending;
       if(!current())return;
-      const rows=linked?.dialogs;visit.hasSourceList=Array.isArray(rows)&&rows.length>0;
+      const rows=linked?.dialogs;
       visit.rows=Array.isArray(rows)?rows.filter(row=>row?.provider==='connect'&&row.channel_id&&row.lead_id&&row.conversation_id):[];
-      if(!visit.rows.length)visit.rows=[{...original,original:true,channel_name:state.ticket.channel_name}];
+      visit.hasSourceList=linked?.case_history_only===true||visit.rows.length>0;
+      if(linked?.case_history_only===true||!visit.rows.length)visit.rows.unshift({...original,original:true,
+        caseHistoryOnly:linked?.case_history_only===true,channel_name:state.ticket.channel_name});
       visit.phone=/^\+[1-9]\d{5,14}$/.test(linked?.verified_phone||'')?linked.verified_phone:'';
       renderSources();
       if(visit.phone&&window.tenantDialogNewChat?.sourcesForCase){
@@ -623,7 +664,7 @@
     columns.append(panels.details,main,divider,panels.company);host.append(columns);installCompanyDivider(columns,divider);
     const navigation=document.createElement('div'),actions=document.createElement('div');
     navigation.className='support-case-navigation';
-    actions.className='support-case-navigation-actions';
+    actions.id='supportCaseNavigationActions';actions.className='support-case-navigation-actions';
     if(format)actions.append(format);
     navigation.append(tabs,actions);
     main.append(navigation,panels.overview,panels.dialog);

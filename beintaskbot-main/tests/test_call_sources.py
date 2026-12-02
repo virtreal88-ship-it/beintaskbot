@@ -214,6 +214,39 @@ def test_new_incoming_reopens_queue_and_accept_assigns_exact_operator(managed,mo
     assert len(db.execute('SELECT id FROM saas_dialog_episodes'))==1;db.commit()
 
 
+@pytest.mark.parametrize('answering_actor', [33, 34])
+def test_shared_source_rings_both_operators_until_one_answers(managed, monkeypatch, answering_actor):
+    from tenant_dialog_lifecycle import migrate
+    from tenant_dialog_rollout import transition
+    from test_dialog_source_scopes import grants
+    from test_tenant_operator_workspace import employee
+
+    db, _, cfg = managed
+    monkeypatch.setenv('TENANT_SCOPED_ACCESS_ENABLED', 'true')
+    with db.cursor() as cur:
+        migrate(cur)
+        transition(cur, A, mode='active', admission_enabled=True, expected_generation=0)
+    operators = {}
+    for actor in (33, 34):
+        operators[actor] = employee(db, ['dialogs'], role='operator', actor=actor)
+        grants(db, actor, 'self', 'self')
+        db.execute("INSERT INTO saas_dialog_source_members(tenant_id,source_id,employee_id,updated_by) VALUES(%s,%s,%s,11)", (A, CA, actor))
+        db.execute("INSERT INTO saas_dialog_employee_presence(tenant_id,employee_id,status,updated_by) VALUES(%s,%s,'online',11)", (A, actor))
+    db.commit()
+    calls.sync(cfg, snapshot(2, active=[provider(peer=CONVERSATION)]))
+
+    offers = [calls.status(profile)['calls'][0] for profile in operators.values()]
+    assert offers[0]['id'] == offers[1]['id']
+    assert all(call['state'] == 'incoming' and not call['claimed'] and call['channel_id'] == CA for call in offers)
+    call_id = offers[0]['id']
+    calls.action(operators[answering_actor], command('accept', call_id=call_id, media='websocket'))
+    other = next(profile for actor, profile in operators.items() if actor != answering_actor)
+    assert calls.status(other)['calls'] == []
+    with pytest.raises(TenantLinearError):
+        calls.action(other, command('accept', call_id=call_id, media='websocket'))
+    assert db.execute("SELECT count(*) AS n FROM saas_browser_call_commands WHERE call_id=%s AND op='accept'", (call_id,))[0]['n'] == 1
+
+
 def test_incoming_keeps_existing_assignee_and_replays_cannot_reopen(managed):
     import tenant_dialog_lifecycle as lifecycle
     from tenant_dialog_rollout import transition

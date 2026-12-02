@@ -177,10 +177,18 @@ def offer(profile,route):
         and v['conversation_id']==str(route.get('conversation_id')) for v in c['routes'].values()))
 
 
+def _caller_name(row):
+    for field in ('manual_display_name', 'contact_name', 'display_name'):
+        value = str(row.get(field) or '').strip()
+        if value and '@' not in value and not re.fullmatch(r'[+\d().\s-]+', value):
+            return value[:120]
+    return ''
+
+
 def _public(row,actor):
     return {'id':str(row['id']),'state':row['state'],'direction':row['direction'],
         'channel_id':str(row['channel_id']),'conversation_id':row['conversation_id'],'lead_id':row['lead_id'],
-        'display_name':str(row.get('display_name') or '')[:120],
+        'display_name':_caller_name(row),
         'phone':str(row.get('phone') or '') if re.fullmatch(r'\+?[1-9][0-9]{6,14}',str(row.get('phone') or '')) else '',
         'owned':row['actor_id']==actor,'claimed':row['actor_id'] is not None,
         'created_at':row['created_at'].isoformat(),'recording_state':row['recording_state'],
@@ -212,7 +220,7 @@ def status(profile,request_id=None,heartbeat=True):
 def _source_status(cur,profile,c,tenant,actor,request_id,heartbeat):
         cur.execute('SELECT *,last_seen>now()-interval \'10 seconds\' AS fresh FROM saas_browser_call_gateways WHERE tenant_id=%s::uuid AND gateway_id=%s::uuid',(tenant,c['gateway_id']))
         gateway=cur.fetchone()
-        cur.execute('''SELECT bc.*,cv.phone,COALESCE(NULLIF(cv.manual_display_name,''),NULLIF(cv.display_name,''),cv.contact_name,'') AS display_name
+        cur.execute('''SELECT bc.*,cv.phone,cv.manual_display_name,cv.contact_name,cv.display_name
           FROM saas_browser_calls bc LEFT JOIN saas_connect_conversations cv
           ON cv.tenant_id=bc.tenant_id AND cv.connect_channel_id=bc.channel_id
             AND cv.conversation_id=bc.conversation_id AND cv.lead_id=bc.lead_id
@@ -225,6 +233,12 @@ def _source_status(cur,profile,c,tenant,actor,request_id,heartbeat):
             if heartbeat and request_id and row['actor_id']==actor and str(row.get('client_request'))==request_id and row['state'] not in FINAL:
                 cur.execute('UPDATE saas_browser_calls SET browser_seen=now() WHERE id=%s::uuid',(str(row['id']),))
             item=_public(row,actor)
+            if c.get('managed') and row['state']=='incoming' and not item['phone']:
+                from tenant_connect_direct_identity import verified_phone_jid
+                phone_jid=verified_phone_jid(cur,tenant,row['channel_id'],row['conversation_id'])
+                number=phone_jid.partition('@')[0]
+                if re.fullmatch(r'[1-9][0-9]{6,14}',number):
+                    item['phone']=number
             if row['actor_id']==actor and request_id and str(row.get('client_request'))==request_id:
                 item['request_matches']=True
                 cur.execute("SELECT result FROM saas_browser_call_commands WHERE call_id=%s::uuid AND op IN ('start','accept') AND state='done'",(str(row['id']),))
