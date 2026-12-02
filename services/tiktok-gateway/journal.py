@@ -503,6 +503,12 @@ class Journal:
                 raise LookupError("Unknown command")
             return {"status":row["status"],"receipt":row["receipt"]}
 
+    def has_queued_send(self, tenant, account):
+        with closing(self.connection()) as db:
+            return bool(db.execute("""SELECT 1 FROM outbox o WHERE o.tenant=? AND o.account=? AND o.status='queued'
+                AND NOT EXISTS (SELECT 1 FROM outbox u WHERE (u.tenant,u.account,u.thread,u.body)=
+                  (o.tenant,o.account,o.thread,o.body) AND u.status='unknown') LIMIT 1""", (tenant, account)).fetchone())
+
     def claim(self, exclude, now, *, scope=None):
         """Called by the process holding the gateway lock. No two slots share an account."""
         with self.transaction() as db:

@@ -159,6 +159,17 @@ class HistoryTests(Store, unittest.TestCase):
         self.assertEqual(Journal(j.path).work_state(*sc, "thread")["state"], "closed")
         self.assertEqual(j.threads(*sc, operator="41")[0]["unread"], 0)
 
+    def test_identical_command_awaiting_reconciliation_does_not_block_background_read(self):
+        self.seed()
+        first, second = self.enqueue(), self.enqueue()
+        job = self.journal.claim(set(), time.time(), scope=self.scope)
+        self.assertEqual(job["request"], first)
+        self.journal.complete_send(job)
+        self.assertEqual(self.journal.command(*self.scope, first)["status"], "unknown")
+        self.assertEqual(self.journal.command(*self.scope, second)["status"], "queued")
+        self.assertFalse(self.journal.has_queued_send(*self.scope))
+        self.assertEqual(self.journal.claim(set(), time.time(), scope=self.scope)["kind"],"sync")
+
     def test_outbox_idempotency_and_unknown_after_restart(self):
         self.seed()
         request = self.enqueue()

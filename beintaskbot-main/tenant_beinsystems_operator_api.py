@@ -286,7 +286,6 @@ def dialog_company_handler(member: Callable, origin: str, logger, *, message_upd
                 if fields.get("provider") != "tiktok":
                     return {}
                 from tenant_tiktok_api import verify_company_thread
-                from tenant_linear_policy import TenantLinearError
                 try:
                     await verify_company_thread(profile, {key: fields[key] for key in exact})
                 except TenantLinearError as error:

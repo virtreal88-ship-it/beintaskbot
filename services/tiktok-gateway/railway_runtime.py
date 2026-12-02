@@ -598,8 +598,15 @@ class RailwayBrowser:
             rotating=[head[3+self.head_cursor%(len(head)-3)]]
             self.head_cursor+=1
         for thread in head[:1]+self.journal.pending_threads(*self.scope,limit=6)+([requested] if requested else [])+head[1:3]+rotating:
+            if await asyncio.to_thread(self.journal.has_queued_send,*self.scope):
+                if requested and requested not in visited and self.requested_history is None:
+                    self.requested_history=requested
+                self.last_history_batch={"checked":len(visited),"unavailable":failed}
+                return failed == 0
             await sync_once(thread)
         self.last_history_batch = {"checked":len(visited),"unavailable":failed}
+        if await asyncio.to_thread(self.journal.has_queued_send,*self.scope):
+            return failed == 0
         if older:
             try:
                 await self.sync_thread(frame,older,read_older=True)
