@@ -1,4 +1,5 @@
 import asyncio
+from contextlib import closing
 import os
 from pathlib import Path
 import shutil
@@ -206,6 +207,22 @@ class HistoryTests(Store, unittest.TestCase):
         self.assertEqual(j.command(*sc, request, operator="41"), {"status":"accepted","receipt":"13"})
         self.assertEqual(Journal(j.path).work_state(*sc, "thread")["state"], "closed")
         self.assertEqual(j.threads(*sc, operator="41")[0]["unread"], 0)
+
+    def test_post_submit_observation_is_scoped_and_never_requeues(self):
+        self.seed()
+        j = self.journal
+        request = self.enqueue()
+        job = j.claim(set(), time.time(), scope=self.scope)
+        j.submitted(job)
+        j.note_submission(job, "no_echo")
+        j.note_submission(dict(job, thread="other"), "privacy")
+        j.note_submission(job, "arbitrary page text")
+        with closing(j.connection()) as db:
+            note = db.execute("SELECT submission_observation FROM outbox WHERE request=?", (request,)).fetchone()[0]
+        self.assertEqual(note, "no_echo")
+        j.complete_send(job)
+        self.assertEqual(j.command(*self.scope, request), {"status":"submitted","receipt":None})
+        self.assertFalse(j.has_queued_send(*self.scope))
 
     def test_identical_command_awaiting_reconciliation_does_not_block_background_read(self):
         self.seed()
@@ -488,6 +505,8 @@ class MarkupTests(Store, unittest.IsolatedAsyncioTestCase):
         async def read(*args,**kwargs):
             observations.append(args)
             if len(observations)==1:
+                raise LookupError('Virtual list repaint')
+            if len(observations)==2:
                 normalize([{'body':job['body'],'sender':'/@owner'}],'owner')
                 self.fail('A provisional bubble must not advance history')
             self.journal.page(*self.scope,'thread',[row(12),row(13,job['body'],'owner')],previous='12')
@@ -497,7 +516,7 @@ class MarkupTests(Store, unittest.IsolatedAsyncioTestCase):
             receipt=await RailwayBrowser.wait_for_send_echo(browser,None,editor,job,'12','peer')
         self.journal.complete_send(job,receipt)
         self.assertEqual(self.journal.command(*self.scope,request),{'status':'accepted','receipt':'13'})
-        self.assertEqual(len(observations),2)
+        self.assertEqual(len(observations),3)
 
     async def test_chromium_restarts_with_its_encrypted_profile(self):
         from playwright.async_api import async_playwright
