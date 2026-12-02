@@ -612,7 +612,12 @@ class RailwayBrowser:
         full=now>=self.next_full_list_scan
         if full:
             self.next_full_list_scan=now+1800
-        await sync_thread_list(frame, self.journal, *self.scope, enqueue_new=primed, recent_only=not full)
+        try:
+            await sync_thread_list(frame, self.journal, *self.scope, enqueue_new=primed, recent_only=not full)
+        except (LookupError, Conflict, TimeoutError, BrowserTimeout):
+            # The recent histories above have already been committed. A partial
+            # directory scan has its own status and never invalidates those reads.
+            self.last_history_batch["directory_incomplete"] = True
         return failed == 0
 
     async def run(self, job):

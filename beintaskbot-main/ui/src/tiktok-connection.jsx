@@ -120,6 +120,7 @@ export function TikTokConnection({profile}) {
     ? `Аккаунт подключён. За последнее обновление удалось прочитать историю ${batch.checked-batch.unavailable} из ${batch.checked} проверенных чатов.`:'';
   return <Stack gap="3" data-tiktok-connection="">
     <Text role="status">{nativeLabel||partial||qrReasons[reason]||labels[data?.state]||'Загрузка…'}</Text>
+    {batch?.directory_incomplete&&<Text>Список остальных чатов обновлён частично.</Text>}
     {['post_scan_unconfirmed','provider_error','owner_window_expired'].includes(finalEvent) && Number.isInteger(data.last_pairing.qr_error_code) &&
       <Text>Код ответа TikTok: {data.last_pairing.qr_error_code}</Text>}
     {error&&<Text role="alert">{error}</Text>}

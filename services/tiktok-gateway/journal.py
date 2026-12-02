@@ -162,7 +162,7 @@ class Journal:
         with closing(self.connection()) as db:
             return [row["thread"] for row in db.execute("""SELECT thread FROM inbox_activity
                     WHERE tenant=? AND account=? AND pending_since IS NOT NULL AND retry_at<=?
-                    ORDER BY pending_since,rowid LIMIT ?""",(tenant,account,time.time(),limit))]
+                    ORDER BY head_rank IS NULL,pending_since,rowid LIMIT ?""",(tenant,account,time.time(),limit))]
 
     def has_inbox_observations(self, tenant, account):
         with closing(self.connection()) as db:

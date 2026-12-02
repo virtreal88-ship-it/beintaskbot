@@ -64,6 +64,11 @@ class HistoryTests(Store, unittest.TestCase):
         self.assertEqual([r['message'] for r in Journal(reopened.path).history(*self.scope,"new")],["10","11"])
         self.assertEqual(reopened.history(*self.scope,"archive"),[])
 
+    def test_pending_recent_chats_precede_previously_discovered_archive(self):
+        self.journal.observe_threads(*self.scope, [("old", "Archive", "old")], enqueue_new=True)
+        self.journal.observe_threads(*self.scope, [("new", "Active", "new")], enqueue_new=True, front=True)
+        self.assertEqual(self.journal.pending_threads(*self.scope), ["new", "old"])
+
     def test_repeated_text_refresh_and_incremental_append(self):
         self.seed()
         window = [row(11), row(12), row(13, "answer", "owner")]
@@ -283,6 +288,18 @@ class WorkerTests(Store, unittest.IsolatedAsyncioTestCase):
 
 
 class MarkupTests(Store, unittest.IsolatedAsyncioTestCase):
+    async def test_directory_timeout_keeps_confirmed_recent_messages_available(self):
+        vault = ProfileVault(self.root/"vault", self.root/"scratch", os.urandom(32))
+        runtime = RailwayBrowser(self.journal, self.scope, vault, "owner", "peer")
+        async def read(frame, thread):
+            self.journal.page(*self.scope, thread, [row(1182)], previous=None)
+        runtime.sync_thread = read
+        with patch("railway_runtime.inbox_head", AsyncMock(return_value=["fresh"])), \
+             patch("railway_runtime.sync_thread_list", AsyncMock(side_effect=TimeoutError)):
+            self.assertTrue(await runtime.sync_inbox(None))
+        self.assertEqual(runtime.last_history_batch, {"checked": 1, "unavailable": 0, "directory_incomplete": True})
+        self.assertEqual(Journal(self.journal.path).history(*self.scope, "fresh")[0]["message"], "1182")
+
     async def test_inbox_head_and_owner_open_chat_precede_archive_scan(self):
         self.journal.observe_threads(*self.scope, [(f"a{i}", "old") for i in range(8)])
         vault = ProfileVault(self.root/"vault", self.root/"scratch", os.urandom(32))
@@ -332,6 +349,9 @@ class MarkupTests(Store, unittest.IsolatedAsyncioTestCase):
                     box.addEventListener('scroll', paint); paint();
                   }
                   </script>""")
+                recent = await sync_thread_list(page, self.journal, *self.scope, recent_only=True, max_windows=2)
+                self.assertLess(recent, 20)
+                self.assertGreater(recent, 0)
                 self.assertEqual(await sync_thread_list(page, self.journal, *self.scope), 20)
                 self.assertEqual(len(self.journal.threads(*self.scope)), 20)
                 await sync_open_thread(page,self.journal,*self.scope,"owner","d19","peer",latest_first=True)
