@@ -42,7 +42,7 @@ def enabled_for(tenant, channel):
     return (str(tenant), str(channel)) in enabled_sources()
 
 
-def split_conflict_evidence(cur, tenant, channel, lid, phone):
+def split_conflict_evidence(cur, tenant, channel, lid, phone, *, strict=False):
     """Recognize two separate direct routes with one exact provider pair."""
     pn = phone[1:] + '@s.whatsapp.net'
     legacy = phone[1:] + '@c.us'
@@ -69,7 +69,7 @@ def split_conflict_evidence(cur, tenant, channel, lid, phone):
         FROM observations
       )
       SELECT EXISTS(SELECT 1 FROM facts WHERE same_routes AND exact_pair)
-        AND NOT EXISTS(SELECT 1 FROM facts WHERE (same_routes AND (exact_pair OR no_pair)) IS NOT TRUE)
+        AND NOT EXISTS(SELECT 1 FROM facts WHERE (same_routes AND (exact_pair OR (NOT %s AND no_pair))) IS NOT TRUE)
         AND (SELECT count(*) FROM phones)=1
         AND NOT EXISTS(SELECT 1 FROM saas_connect_dialog_links
           WHERE tenant_id=%s::uuid AND channel_id=%s::uuid AND active
@@ -81,10 +81,37 @@ def split_conflict_evidence(cur, tenant, channel, lid, phone):
               OR (identity_key IN (%s,%s) AND canonical_conversation_id IN (SELECT conversation_id FROM phones))))
           AS approved""", (
         tenant, channel, pn, legacy,
-        tenant, channel, keys, tenant, channel, keys, lid, pn, legacy, keys, keys,
+        tenant, channel, keys, tenant, channel, keys, lid, pn, legacy, keys, keys, strict,
         tenant, channel, keys, keys,
         tenant, channel, keys, keys, lid, lid, pn, legacy))
     return bool(cur.fetchone()['approved'])
+
+
+def verified_splits(cur, tenant, routes):
+    """Recover exact same-source split evidence without looking up the device."""
+    if not routes:
+        return {}
+    records = [{'channel': channel, 'lid': lid} for channel, lid in sorted(routes)]
+    cur.execute("""SELECT to_regclass('saas_connect_identity_conflicts') AS conflicts,
+                          to_regclass('saas_connect_identity_conflict_events') AS events,
+                          to_regclass('saas_connect_dialog_links') AS links,
+                          to_regclass('saas_connect_direct_identities') AS aliases""")
+    if not all((cur.fetchone() or {}).values()):
+        return {}
+    cur.execute("""SELECT r.channel::text AS channel,r.lid,f.evidence#>>'{directIdentity,jid}' AS jid
+      FROM jsonb_to_recordset(%s::jsonb) AS r(channel uuid,lid text)
+      JOIN saas_connect_identity_conflicts f ON f.tenant_id=%s::uuid
+        AND f.connect_channel_id=r.channel AND f.conversation_id=r.lid
+      WHERE f.evidence#>>'{directIdentity,lid}'=r.lid
+        AND f.evidence->>'pair_matches_conversation'='true'""", (json.dumps(records), tenant))
+    facts = {}
+    for row in cur.fetchall():
+        match = re.fullmatch(r'([1-9][0-9]{6,14})@(?:s\.whatsapp\.net|c\.us)', row['jid'] or '')
+        if match:
+            phone = '+' + match[1]
+            if split_conflict_evidence(cur, tenant, row['channel'], row['lid'], phone, strict=True):
+                facts[(row['channel'], row['lid'])] = phone
+    return facts
 
 
 def _binding(cur, tenant, channel):

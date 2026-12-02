@@ -18,6 +18,8 @@ const rows=[
   row(8,{conversation_id:'876543@lid',customer_name:'876543',manual_display_name:'876543',phone:'+994500000008'}),
   row(9,{contact_identity_conflict:true}),
   row(10,{contact_source_revision:''}),
+  row(11,{conversation_id:'987654321@lid',customer_name:'Confirmed contact',
+    contact_identity_conflict:true,verified_split_phone:'+994500000011'}),
 ];
 const requests=[],history=[],intersect=new Map();
 let mobile=false;
@@ -60,6 +62,7 @@ const field=(i,name)=>w.document.querySelector(`[data-open-operator="${i}"] .ope
  assert.equal(field(6,'title'),'@actual_provider_handle');
  assert.equal(field(7,'title'),'+994500000008','verified phone replaces opaque numeric name');
  assert.equal(field(7,'sub'),'','do not print the same number twice');
+ assert.equal(field(10,'sub'),'+994500000011','an exact saved split displays the proven number without contacting the device');
  assert.deepEqual(requests.map(r=>r.route.lead_id),['2','3'],'visible exact-route lookups are capped at two in flight');
  intersect.get('5')(false); // queued, then scrolled away before either slot freed
  requests[0].finish({phone:'+994500000002',display_name:'Alternate provider name'});await settle();

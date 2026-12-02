@@ -6,6 +6,8 @@ import (
 	"time"
 
 	"go.mau.fi/whatsmeow"
+	"go.mau.fi/whatsmeow/store"
+	"go.mau.fi/whatsmeow/types"
 	"go.mau.fi/whatsmeow/types/events"
 )
 
@@ -19,6 +21,10 @@ func (j *Journal) Capture(ctx context.Context, raw any, client *whatsmeow.Client
 		}
 		if !retain {
 			return true
+		}
+		if envelope.Variant == "" && envelope.MessageType != "unsupported" &&
+			!event.Info.IsGroup && event.Info.Edit == "" && client != nil && client.Store != nil {
+			fillDirectAlternate(ctx, &envelope, client.Store.LIDs)
 		}
 		if envelope.Variant == "" && envelope.MessageType != "unsupported" &&
 			!envelope.FromMe && event.Info.IsGroup && event.Info.AddressingMode == "" &&
@@ -53,4 +59,38 @@ func (j *Journal) Capture(ctx context.Context, raw any, client *whatsmeow.Client
 		}
 	}
 	return true
+}
+
+// Fill a missing address from the paired account's verified two-way mapping.
+// Keep the physical chat, sender and journal key unchanged.
+func fillDirectAlternate(ctx context.Context, envelope *Envelope, lids store.LIDStore) {
+	if lids == nil {
+		return
+	}
+	alternate := &envelope.RecipientAlt
+	if !envelope.FromMe {
+		if envelope.Sender != envelope.Chat {
+			return
+		}
+		alternate = &envelope.SenderAlt
+	}
+	if *alternate != "" {
+		return
+	}
+	chat, err := types.ParseJID(envelope.Chat)
+	if err != nil {
+		return
+	}
+	var counterpart types.JID
+	switch chat.Server {
+	case types.HiddenUserServer:
+		counterpart, err = lids.GetPNForLID(ctx, chat)
+	case types.DefaultUserServer:
+		counterpart, err = lids.GetLIDForPN(ctx, chat)
+	default:
+		return
+	}
+	if err == nil && !counterpart.IsEmpty() && quoteChatMatches(ctx, *envelope, counterpart.String(), lids) {
+		*alternate = counterpart.String()
+	}
 }
