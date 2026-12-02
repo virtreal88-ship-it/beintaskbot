@@ -76,6 +76,33 @@ class HistoryTests(Store, unittest.TestCase):
         self.assertEqual(self.journal.history(*self.scope, "other"), [])
         self.assertEqual(self.journal.history(*self.scope, "thread")[0]["body"], "same incoming text")
 
+    def test_staff_accept_send_close_and_reopen_on_new_incoming(self):
+        self.seed()
+        j, sc = self.journal, self.scope
+        j.bind_peer(*sc, "thread", "peer")
+        self.assertEqual(j.transition(*sc,"thread","41","accept",0)["revision"],1)
+        with self.assertRaises(Conflict):
+            j.transition(*sc,"thread","42","accept",0)
+        with self.assertRaises(Conflict):
+            j.queue(*sc,str(uuid4()),"thread","test",operator="42")
+        self.assertTrue(j.threads(*sc,operator="41")[0]["can_reply"])
+        req = str(uuid4())
+        self.assertEqual(j.queue(*sc,req,"thread","test",operator="41"),"queued")
+        with self.assertRaises(LookupError):
+            j.command(*sc,req,operator="42")
+        with self.assertRaises(Conflict):
+            j.transition(*sc,"thread","41","close",1)
+        job=j.claim(set(),time.time(),scope=sc)
+        j.cancel_before_dispatch(job)
+        self.assertEqual(j.command(*sc,req)["status"],"cancelled")
+        j.transition(*sc,"thread","41","close",1)
+        j.page(*sc,"thread",[row(11),row(12)],previous="12")
+        self.assertEqual(j.work_state(*sc,"thread")["state"],"closed")
+        j.page(*sc,"thread",[row(12),row(13)],previous="12")
+        self.assertEqual(j.work_state(*sc,"thread")["state"],"waiting")
+        j.transition(*sc,"thread","42","dismiss",3)
+        self.assertEqual(Journal(j.path).work_state(*sc,"thread")["state"],"dismissed")
+
     def test_outbox_idempotency_and_unknown_after_restart(self):
         self.seed()
         request = self.enqueue()

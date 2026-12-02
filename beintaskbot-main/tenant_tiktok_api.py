@@ -1,5 +1,7 @@
 """Owner-only pilot access to the selected company's private TikTok gateway."""
+import hmac
 import json
+import time
 import os
 from urllib.parse import urlsplit
 from uuid import UUID
@@ -9,12 +11,36 @@ from aiohttp import ClientError, ClientSession, ClientTimeout, web
 from tenant_ai_agents_api import _expected, _origin
 from tenant_browser_calls_api import HEADERS, body
 from tenant_linear_policy import TenantLinearError
+from tenant_tiktok_source import source_access
 from worker_crm_capacity import session_io
 
 
 def pilot_owner(profile):
     return bool(os.getenv("TIKTOK_PILOT_ENABLED") == "1" and profile and profile.get("role") == "owner"
                 and os.getenv("TIKTOK_PILOT_TENANT_ID") == str(profile.get("tenant_id")))
+
+
+async def dispatch_access(request):
+    # Private gateway proof. The response contains no member or conversation data.
+    from tenant_member_store import member as load_member
+    from tenant_tiktok_source import source_for
+    token=os.getenv("TIKTOK_GATEWAY_TOKEN","")
+    if len(token)<32 or request.method!="POST" or request.content_type!="application/json":
+        return web.Response(status=403)
+    try:
+        raw=await body(request,2048)
+        proof=hmac.digest(token.encode(), b"tiktok-dispatch-v1:"+raw, "sha256").hex()
+        if not hmac.compare_digest(proof,request.headers.get("X-TikTok-Proof","")):
+            return web.Response(status=403)
+        data=json.loads(raw)
+        if (set(data)!={"tenant","account","actor","request","time"} or source_for(data["tenant"])!=data["account"]
+                or type(data["time"]) is not int or abs(time.time()-data["time"])>30):
+            return web.Response(status=403)
+        UUID(data["request"])
+        profile=await session_io.run(load_member,data["tenant"],int(data["actor"]))
+        return web.Response(status=204 if source_access(profile,"update") else 403)
+    except (KeyError,TypeError,ValueError,TenantLinearError):
+        return web.Response(status=403)
 
 
 def handler(member, origin, logger):
@@ -24,9 +50,14 @@ def handler(member, origin, logger):
 
         if os.getenv("TIKTOK_PILOT_ENABLED") != "1":
             return error("unavailable", 404)
-        profile = await session_io.run(member, request, owner_only=True)
+        if "dispatch_access" in request.query:
+            return await dispatch_access(request)
+        workspace = request.query.get("inbox") == "1"
+        profile = await session_io.run(member, request, owner_only=not workspace)
         tenant = os.getenv("TIKTOK_PILOT_TENANT_ID")
-        if not pilot_owner(profile):
+        phone = workspace and request.query.get("phone")=="1" and request.method=="POST"
+        action = "update" if request.method == "POST" and not phone else "view"
+        if (workspace and not source_access(profile, action)) or (not workspace and not pilot_owner(profile)):
             return error("unavailable", 404)
         try:
             _expected(request.query, profile)
@@ -37,11 +68,22 @@ def handler(member, origin, logger):
                     return error("invalid_request", 400)
                 data = json.loads(await body(request, 32 * 1024))
                 fields = {"action"} if request.query.get("account") == "1" else {"thread", "request", "text"}
+                if phone:
+                    fields = {"thread"}
+                if workspace and request.query.get("work") == "1":
+                    fields = {"thread","action","revision"}
                 if not isinstance(data, dict) or set(data) != fields:
                     return error("invalid_request", 400)
             if len(request.query) != len(set(request.query)):
                 return error("invalid_request", 400)
             params = {k: v for k, v in request.query.items() if k not in {"expected_tenant_id", "expected_user_id"}}
+            if workspace:
+                params.pop("inbox")
+                if ("account" in params or "card" in params or
+                        request.method=="POST" and "work" not in params and not phone and params):
+                    return error("invalid_request",400)
+            elif "workspace" in params or "work" in params:
+                return error("unavailable",404)
             base = urlsplit(os.getenv("TIKTOK_GATEWAY_URL", ""))
             token = os.getenv("TIKTOK_GATEWAY_TOKEN", "")
             account = os.getenv("TIKTOK_PILOT_ACCOUNT_ID", "")
@@ -52,7 +94,9 @@ def handler(member, origin, logger):
                     or len(token) < 32 or not account):
                 return error("gateway_unavailable", 503)
             headers = {"Authorization": "Bearer " + token, "X-Tenant-Id": tenant, "X-Account-Id": str(UUID(account))}
-            async with ClientSession(timeout=ClientTimeout(total=6)) as client:
+            if workspace:
+                headers["X-TikTok-Operator"] = str(int(profile["telegram_id"]))
+            async with ClientSession(timeout=ClientTimeout(total=40 if phone else 6)) as client:
                 async with client.request(request.method, f"{base.scheme}://{base.netloc}/v1/dialogs",
                                           params=params, json=data, headers=headers, allow_redirects=False) as result:
                     if result.status not in {200, 202, 400, 403, 404, 409, 503} or result.content_type != "application/json":
@@ -68,6 +112,17 @@ def handler(member, origin, logger):
                         return error("gateway_unavailable", 503)
                     if not isinstance(response, dict):
                         return error("gateway_unavailable", 503)
+                    if phone:
+                        current=await session_io.run(member,request,owner_only=False)
+                        if (not source_access(current) or current["tenant_id"]!=profile["tenant_id"]
+                                or current["telegram_id"]!=profile["telegram_id"]):
+                            return error("unavailable",404)
+                    if workspace and not source_access(profile,"update"):
+                        if "can_reply" in response:
+                            response["can_reply"] = False
+                        for row in response.get("dialogs",[]):
+                            row["can_reply"] = False
+                        response["read_only"] = True
                     return web.json_response(response, status=result.status, headers=HEADERS)
         except TenantLinearError as exc:
             return error(str(exc), exc.status)

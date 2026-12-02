@@ -457,6 +457,25 @@ class TransportTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(len(checks),2)
             self.assertFalse(vault.exists(*scope))
 
+    async def test_phone_reveal_is_bound_to_current_peer(self):
+        from railway_runtime import visible_phone
+        from journal import Conflict
+        async with async_playwright() as playwright:
+            browser=await playwright.chromium.launch(channel="chrome")
+            try:
+                page=await browser.new_page()
+                await page.set_content("""<div data-e2e="dm-new-conversation-item" data-conv-id="thread" aria-selected="true"></div>
+                    <div class="contact-card-container"><a href="/@peer">Peer</a><div data-testid="basic-info-index-abc-phone">
+                    <span><b id="value">**********</b><i data-testid="phone-index-abc" style="display:inline-block;width:30px;height:30px"
+                    onclick="valueNode.textContent=valueNode.textContent.startsWith('*')?'+12025550123':'**********'"></i></span></div></div>
+                    <script>const valueNode=document.querySelector('#value')</script>""")
+                self.assertEqual(await visible_phone(page,page,"thread","peer"),{"available":True,"phone":"+12025550123"})
+                self.assertEqual(await page.locator("#value").inner_text(),"**********")
+                with self.assertRaises(Conflict):
+                    await visible_phone(page,page,"thread","different")
+            finally:
+                await browser.close()
+
     async def test_native_business_menu_is_the_only_account_link_used(self):
         async with async_playwright() as playwright:
             browser = await playwright.chromium.launch(channel="chrome")
@@ -621,6 +640,25 @@ class TransportTests(unittest.IsolatedAsyncioTestCase):
                             self.assertEqual(len(journal.history(tenant,account,"peer-id")),3)
                             self.assertTrue(vault.exists(tenant,account))
                             self.assertEqual(RailwayBrowser(journal,(tenant,account),vault,"owner","peer").state,"resuming")
+                            from tenant_tiktok_source import policy_key, source_access
+                            profile["member"].update(role="operator",workflow={"policies":{policy_key(account):{"employee_ids":[33]}}})
+                            profile["capabilities"]["tiktok_inbox"]=account
+                            runtime.peer="different-pilot-peer"
+                            async def verify(job):
+                                return job["operator"]=="33" and source_access(profile["member"],"update")
+                            runtime.dispatch_access=verify
+                            await page.reload()
+                            for script in ("tenant-operator-i18n.js","tenant-tiktok-dialogs.js","tenant-operator-dialogs.js"):
+                                await page.add_script_tag(path=str(docs/script))
+                            await page.locator("[data-tiktok-dialogs] button").filter(has_text="Pilot Peer").click(timeout=30000)
+                            await page.locator('[data-tiktok-work="accept"]').click()
+                            await page.get_by_placeholder("Ответ в TikTok").fill("Synthetic staff reply",timeout=20000)
+                            await page.get_by_role("button",name="Отправить",exact=True).click()
+                            await page.locator(".operator-message[data-direction=outgoing]").filter(has_text="Synthetic staff reply").wait_for(timeout=45000)
+                            await page.locator('[data-tiktok-work="close"]').click()
+                            await page.locator('[data-tiktok-work="accept"]').wait_for(timeout=15000)
+                            self.assertEqual(journal.work_state(tenant,account,"peer-id")["state"],"closed")
+                            self.assertEqual(received,["One CRM reply","Synthetic staff reply"])
                         finally:
                             scan.set()
                             await browser.close()

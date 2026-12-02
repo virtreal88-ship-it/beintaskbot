@@ -4,6 +4,7 @@ import hmac
 from uuid import UUID
 
 from aiohttp import web
+from playwright.async_api import Error as BrowserError
 
 from journal import Conflict, Journal, TransportUnavailable, identifier
 from scheduler import Scheduler
@@ -18,7 +19,9 @@ def application(journal, tenant, account, token, *, test_thread=None, transport=
 
     account_lock = asyncio.Lock()
 
-    def allowed(thread):
+    def allowed(thread, operator=None):
+        if runtime and operator:
+            return bool(journal.peer(*scope, thread))
         if runtime:
             return journal.peer(*scope, thread) == runtime.peer
         return test_thread is not None and thread == test_thread
@@ -32,7 +35,27 @@ def application(journal, tenant, account, token, *, test_thread=None, transport=
             return reply({"error": "forbidden"}, 403)
         if (request.headers.get("X-Tenant-Id"), request.headers.get("X-Account-Id")) != scope:
             return reply({"error": "scope_unavailable"}, 404)
+        operator = request.headers.get("X-TikTok-Operator")
+        if operator is not None and (not operator.isascii() or not operator.isdecimal() or not 0 < len(operator) <= 19):
+            return reply({"error":"invalid_operator"},403)
         try:
+            if operator and request.query.get("account") is not None:
+                return reply({"error":"forbidden"},403)
+            if operator and request.method=="GET" and dict(request.query)=={"workspace":"1"}:
+                return reply({"state":runtime.state if runtime else "disabled"})
+            if operator and request.method=="POST" and dict(request.query)=={"phone":"1"}:
+                body = await request.json()
+                if not isinstance(body,dict) or set(body)!={"thread"} or not runtime:
+                    raise ValueError()
+                try:
+                    return reply(await runtime.phone(body["thread"]))
+                except (TimeoutError, RuntimeError, BrowserError):
+                    return reply({"error":"contact_temporarily_unavailable"},503)
+            if operator and request.method=="POST" and dict(request.query)=={"work":"1"}:
+                body = await request.json()
+                if not isinstance(body,dict) or set(body)!={"thread","action","revision"}:
+                    raise ValueError()
+                return reply(await asyncio.to_thread(journal.transition,*scope,body["thread"],operator,body["action"],body["revision"]))
             if (request.query.getall("account", []) == ["1"] and set(request.query) <= {"account","card"}
                     and len(request.query.getall("card", [])) <= 1):
                 card = str(UUID(request.query["card"])) if "card" in request.query else None
@@ -72,11 +95,11 @@ def application(journal, tenant, account, token, *, test_thread=None, transport=
                 target = identifier(body["thread"])
                 if runtime and runtime.state not in ("connected","sync_error"):
                     return reply({"error":"transport_unavailable"}, 503)
-                if not allowed(target):
+                if not allowed(target, operator):
                     return reply({"error": "test_recipient_required"}, 403)
                 ready = send_enabled and runner is not None and not runner.done()
                 status = await asyncio.to_thread(journal.queue, *scope, body["request"], target, body["text"],
-                                                 allow_new=ready)
+                                                 allow_new=ready, operator=operator)
                 if ready:
                     scheduler.wake.set()
                 return reply({"status": status}, 202)
@@ -84,7 +107,7 @@ def application(journal, tenant, account, token, *, test_thread=None, transport=
             if len(query) != len(set(query)):
                 raise ValueError()
             if set(query) == {"request"}:
-                return reply(await asyncio.to_thread(journal.command, *scope, query["request"]))
+                return reply(await asyncio.to_thread(journal.command, *scope, query["request"], operator=operator))
             limit = int(query.get("limit", "50"))
             if not 1 <= limit <= 100:
                 raise ValueError()
@@ -98,10 +121,15 @@ def application(journal, tenant, account, token, *, test_thread=None, transport=
                 before = int(query.get("before", 2**63 - 1)) if "after" not in query or "before" in query else None
                 after = int(query["after"]) if "after" in query else None
                 rows = await asyncio.to_thread(journal.history, *scope, query["thread"], after, limit, before=before)
-                return reply({"messages": rows})
+                result = {"messages":rows}
+                if operator:
+                    result["work"] = await asyncio.to_thread(journal.work_state, *scope, query["thread"])
+                    result["can_reply"] = bool(journal.peer(*scope,query["thread"]) and result["work"]["state"]=="accepted"
+                                               and result["work"]["operator"]==operator)
+                return reply(result)
             if set(query) <= {"limit", "after"}:
                 peer = (runtime.peer if runtime.state in ("connected","sync_error") else "") if runtime else None
-                rows = await asyncio.to_thread(journal.threads, *scope, query.get("after", ""), limit, reply_peer=peer)
+                rows = await asyncio.to_thread(journal.threads, *scope, query.get("after", ""), limit, reply_peer=peer, operator=operator)
                 order = getattr(runtime, "inbox_order", {})
                 for row in rows:
                     if row["thread"] in order:
@@ -123,7 +151,7 @@ def application(journal, tenant, account, token, *, test_thread=None, transport=
     runner = None
     if transport is not None:
         async def scoped_transport(job):
-            if (job["tenant"], job["account"]) != scope or (job["kind"] == "send" and not allowed(job["thread"])):
+            if (job["tenant"], job["account"]) != scope or (job["kind"] == "send" and not allowed(job["thread"],job.get("operator"))):
                 raise LookupError("Outside the pilot scope")
             return await transport(job)
 

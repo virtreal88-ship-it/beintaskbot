@@ -1681,7 +1681,7 @@
       }catch(error){resultBox.textContent=error.message;}finally{showPreview.disabled=false;}};
     }catch(error){box.textContent=error.message;}finally{button.disabled=false;}
   }
-  function setOptions(id,items,placeholder){const select=$(id),value=select.value,selected=select.selectedOptions[0]?.textContent;select.innerHTML=`<option value="">${t(placeholder)}</option>`+(id==='operatorAgent'?`<option value="unassigned">${t('noAgent')}</option>`:'')+items.map(item=>`<option value="${esc(item.id)}">${esc(item.name||item.id)}</option>`).join('');if(value&&![...select.options].some(option=>option.value===value))select.add(new Option(selected||value,value));select.value=value;}
+  function setOptions(id,items,placeholder){if(id==='operatorChannel'&&capabilities.tiktok_inbox){items=[...items,{id:'tiktok:'+capabilities.tiktok_inbox,name:'TikTok'}];}const select=$(id),value=select.value,selected=select.selectedOptions[0]?.textContent;select.innerHTML=`<option value="">${t(placeholder)}</option>`+(id==='operatorAgent'?`<option value="unassigned">${t('noAgent')}</option>`:'')+items.map(item=>`<option value="${esc(item.id)}">${esc(item.name||item.id)}</option>`).join('');if(value&&![...select.options].some(option=>option.value===value))select.add(new Option(selected||value,value));select.value=value;}
   let lastUnreadCount=null,readRefreshAfterListFlight=false;
   function badge(count){const node=$('dialogsAttentionCount'),value=Number(count)||0;lastUnreadCount=value;if(node){node.textContent=value>99?'99+':String(value);node.hidden=value===0;node.setAttribute('aria-label',({ru:'Непрочитанные сообщения',az:'Oxunmamış mesajlar',en:'Unread messages'})[i18n.language]||'Unread messages')+': '+value;}}
   function observeLatestMessages(nextRows){
@@ -2298,10 +2298,14 @@
         </span>
       </button>`;
     }).join('')||`<p class="operator-conversation-placeholder">${t(groupsPending?'dialogGroupsPending':'empty')}</p>`;
-    window.tenantTikTokDialogs?.mount(member, capabilities.tiktok_gateway === true && member?.role === 'owner'
-      && !embeddedConversation && !colleagueId() && !ownerWorkFilter() && !$('operatorChannel')?.value
-      && !$('operatorAgent')?.value && !$('operatorState')?.value && queueMode()==='all',
-      searchValue($('operatorSearch')).trim());
+    const nativeTikTok=capabilities.tiktok_inbox;
+    const tikTokChannel=$('operatorChannel')?.value;
+    const workScope=ownerWorkFilter();
+    window.tenantTikTokDialogs?.mount(member, (nativeTikTok || capabilities.tiktok_gateway === true && member?.role === 'owner')
+      && !embeddedConversation && !colleagueId() && (!workScope || nativeTikTok && workScope==='own-work')
+      && (!tikTokChannel || nativeTikTok && tikTokChannel==='tiktok:'+nativeTikTok)
+      && !$('operatorAgent')?.value && !$('operatorState')?.value && (nativeTikTok||queueMode()==='all'),
+      searchValue($('operatorSearch')).trim(),nativeTikTok,queueMode(),workScope==='own-work');
     if(!colleagueId()){
       hydrateAvatars();
       hydrateRowContacts();
