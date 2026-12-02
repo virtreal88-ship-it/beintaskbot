@@ -175,7 +175,7 @@
         feedback.textContent='';
         opening=true;
         control.setAttribute('aria-busy','true');
-        try{if(await action.open(canOpen)===false&&canOpen())feedback.textContent=text('actionError');}
+        try{if(await action.open(canOpen,()=>{if(current(s))void load(s,true);})===false&&canOpen())feedback.textContent=text('actionError');}
         catch{if(canOpen())feedback.textContent=text('actionError');}
         finally{opening=false;control.removeAttribute('aria-busy');}
       });

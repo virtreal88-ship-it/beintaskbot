@@ -628,3 +628,16 @@ def test_native_overrides_enable_assignee_and_live_revocation_blocks_write(nativ
     asyncio.run(scenario())
     assert f['db'].execute('SELECT permissions FROM saas_tenant_members WHERE tenant_id=%s::uuid AND telegram_id=46',(A,))[0]['permissions'] == []
     assert f['db'].execute('SELECT count(*) AS n FROM saas_crm_native_tasks')[0]['n'] == 1
+
+
+def test_manager_can_create_and_finish_own_task_without_deal(native):
+    before=native['db'].execute("SELECT count(*) AS n FROM saas_crm_native_deals WHERE tenant_id=%s",(A,))[0]['n']
+    manager=34
+    task=tasks.create_task(A,None,'Standalone follow-up',manager,created_by=manager,
+                           idempotency_key=str(uuid.uuid4()))
+    assert task['deal_id'] is None
+    assert tasks.get_task(A,task['id'],actor_id=manager)['responsible_id']==manager
+    assert any(row['id']==task['id'] for row in tasks.list_tasks(A,actor_id=manager))
+    done=tasks.set_task_state(A,task['id'],'completed',actor_id=manager,resolution='Completed on call')
+    assert done['status']=='completed'
+    assert native['db'].execute("SELECT count(*) AS n FROM saas_crm_native_deals WHERE tenant_id=%s",(A,))[0]['n']==before

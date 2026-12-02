@@ -421,3 +421,96 @@ def test_postgres_saved_contact_update_self(crm_db, monkeypatch):
     assert saved['already_linked'] is True
     assert saved['company_id'] == company
     assert f['crm'].read(employee, route)['contacts'][0]['company_id'] == company
+
+
+@pytest.mark.parametrize('scoped',[False,True])
+def test_native_tasks_inherit_exact_case_and_create_linked_deal(crm_db,monkeypatch,scoped):
+    monkeypatch.setenv('TENANT_SCOPED_ACCESS_ENABLED','true' if scoped else 'false')
+    import tenant_crm_native_tasks as tasks
+    import tenant_crm_native_deals as deals
+    from contextlib import nullcontext
+    from types import SimpleNamespace
+    from tenant_support_case_activity import project
+
+    f=crm_db
+    db,tenant,actor=f['db'],f['tenant'],f['actor']
+    monkeypatch.setattr(tasks,'_connect',lambda:db)
+    route=_dialog(f,'12025550921@s.whatsapp.net',8021+int(scoped))
+    company=_company(f,'Task account')
+    _bind_company(f,route,company)
+    contact=f['crm'].save_contact(f['profile'],{**route,'phone':'+12025550921','name':'Task contact'})['contact_id']
+    case_a,case_b=_id(),_id()
+    for ident in (case_a,case_b):
+        db.execute("""INSERT INTO saas_support_tickets
+          (id,tenant_id,channel_id,conversation_id,source,title,created_by,manual_input_hash)
+          VALUES(%s,%s,%s,%s,'manual','Synthetic case',%s,%s)""",
+          (ident,tenant,f['channel'],route['conversation_id'],actor,ident))
+    db.commit()
+    request=_id()
+    def create(origin=None,request_id=None):
+        return tasks.create_task(tenant,None,'Follow up',actor,created_by=actor,
+            idempotency_key=request_id or _id(),origin=origin,creation_reason='Customer asked',priority='high')
+    standalone=create()
+    assert standalone['deal_id'] is None and standalone['origin']['kind']=='standalone'
+    origin={'kind':'case','id':case_a}
+    linked=create(origin,request)
+    assert create(origin,request)['id']==linked['id']
+    with pytest.raises(tasks.NativeTaskAccessError,match='task_request_conflict'):
+        create({'kind':'case','id':case_b},request)
+    assert str(linked['company_id'])==company and str(linked['contact_id'])==contact
+    assert not db.execute('SELECT id FROM saas_crm_native_deals WHERE tenant_id=%s',(tenant,))
+    assert str(tasks.list_tasks(tenant,search='Follow up',actor_id=actor)[0]['id']) in {str(standalone['id']),str(linked['id'])}
+    dialog_task=create({'kind':'dialog',**route})
+    assert str(dialog_task['contact_id'])==contact
+    crm=f['crm'].read
+    assert {r['id'] for r in crm(f['profile'],{**route,'case_id':case_a})['tasks']}=={str(linked['id'])}
+    assert not crm(f['profile'],{**route,'case_id':case_b})['tasks']
+    with db.cursor() as cur:
+        conn=getattr(db,'conn',SimpleNamespace(transaction=nullcontext))
+        events=project(conn,cur,tenant,{**route,'id':case_a})
+        assert [event['kind'] for event in events['events']]==['task_created']
+        assert not project(conn,cur,tenant,{**route,'id':case_b})['events']
+    db.commit()
+    pipeline=_pipeline(f)
+    deal_id=_id()
+    def create_deal():
+        return deals.create_deal(tenant,'Follow-up deal',pipeline,'new',
+            deal_id=deal_id,source_task_id=str(linked['id']),actor_id=actor)
+    assert str(create_deal()['id'])==deal_id
+    assert str(create_deal()['id'])==deal_id
+    task=tasks.get_task(tenant,linked['id'],actor_id=actor)
+    assert task['related_case_id']==case_a and task['related_deal_id']==deal_id
+    assert task['related_dialog']['conversation_id']==route['conversation_id']
+    assert str(deals.get_deal(tenant,deal_id,actor_id=actor)['company_id'])==company
+    from tenant_native_task_context import related_tasks
+    from tenant_scoped_access_store import read_access_profile
+    with db.cursor() as cur:
+        profile=read_access_profile(cur,tenant,actor)
+        assert str(linked['id']) in {row['id'] for row in related_tasks(cur,profile,contact_id=contact)}
+        assert str(linked['id']) in {row['id'] for row in related_tasks(cur,profile,company_id=company)}
+    db.commit()
+    # Creating from an existing deal retains the supported assignment/lifecycle path.
+    from_deal=tasks.create_task(tenant,deal_id,'Deal task',actor,created_by=actor,idempotency_key=_id())
+    assert str(from_deal['company_id'])==company and str(from_deal['contact_id'])==contact
+    closed=tasks.set_task_state(tenant,linked['id'],'completed',actor_id=actor,resolution='Confirmed by client')
+    assert closed['priority']=='high' and closed['resolution']=='Confirmed by client'
+    worker=actor+1
+    db.execute("""INSERT INTO saas_tenant_members
+      (tenant_id,telegram_id,role,display_name,permissions)
+      VALUES(%s,%s,'worker','Task only','["tasks"]'::jsonb)""",(tenant,worker))
+    db.commit()
+    from tenant_scoped_access import scoped_access_enabled
+    if scoped_access_enabled():
+        restricted=create(origin)
+        db.execute("UPDATE saas_crm_native_tasks SET responsible_id=%s WHERE tenant_id=%s AND id=%s",
+                   (worker,tenant,restricted['id']))
+        db.commit()
+        visible=tasks.get_task(tenant,restricted['id'],actor_id=worker)
+        assert 'related_case_id' not in visible and 'related_dialog' not in visible
+        assert not visible['contact_id'] and not visible['channel_id']
+    with pytest.raises((TenantLinearError,tasks.NativeTaskAccessError)):
+        tasks.create_task(tenant,None,'Unauthorized case origin',worker,created_by=worker,
+                          actor_id=worker,idempotency_key=_id(),origin=origin)
+    assert [entry['action'] for entry in db.execute("""SELECT action FROM saas_tenant_audit_events
+      WHERE tenant_id=%s AND entity_type='native_task' AND entity_id=%s AND payload->>'case_id'=%s
+      ORDER BY created_at,id""",(tenant,str(linked['id']),case_a))]==['task_created','task_deal_created','task_completed']

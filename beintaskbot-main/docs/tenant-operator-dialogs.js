@@ -3625,7 +3625,9 @@
           {id:'operatorCreateDeal',section:'deals',label:()=>window.tenantDealCreate?.label(),allowed:()=>canCreateDialogDeal(currentDialog),
             open:()=>openDialogDealCreate(currentDialog)},
           {id:'operatorCreateTask',section:'tasks',label:()=>window.tenantTaskBridge?.label?.(),allowed:()=>canCreateDialogTask(currentDialog),
-            open:isCurrent=>window.tenantTaskFlow.createFromDialog(isCurrent)}
+            open:(isCurrent,reload)=>window.tenantTaskFlow.createFromDialog(isCurrent,{
+              kind:'dialog',provider:route.provider,lead_id:route.lead_id,channel_id:route.channel_id||'',conversation_id:route.conversation_id||''
+            },reload)}
         ];
         crmMount=window.tenantDialogCrm?.mount({host:crmHost,route,member,api:crmApi,actions,actionCurrent,
           isCurrent:()=>current()&&crmHost.isConnected});

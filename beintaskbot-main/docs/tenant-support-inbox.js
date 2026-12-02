@@ -391,7 +391,8 @@
       host.textContent=cardText('noCompany');return;
     }
     const route=caseRoute(state.ticket),current=()=>activeTicket(state)&&host.isConnected;
-    const crmApi=(path,method,data)=>apiAt(endpoint.replace(/support-tickets$/,''),path,method,data);
+    const crmApi=(path,method,data)=>apiAt(endpoint.replace(/support-tickets$/,''),
+      path.startsWith('dialogs/crm-relations?')?path+'&case_id='+encodeURIComponent(state.ticket.id):path,method,data);
     let crmMount=null;
     state.companyPanel=window.tenantDialogueCompany.mount({host,route,member,caseId:state.ticket.id,embedded:true,visible:true,bindingEnabled,crmEnabled,
       onClear:()=>{state.companyPanel=null;},
@@ -407,7 +408,7 @@
               dialogPhone:/@g\.us$/i.test(route.conversation_id)?'':verifiedCasePhone(state.ticket)})},
           {id:'supportCrmCreateTask',section:'tasks',label:()=>window.tenantTaskBridge?.label?.(),
             allowed:()=>canCreate()&&window.tenantTaskBridge?.canCreate?.()===true&&typeof window.tenantTaskFlow?.createFromDialog==='function',
-            open:isCurrent=>window.tenantTaskFlow.createFromDialog(isCurrent)}
+            open:(isCurrent,reload)=>window.tenantTaskFlow.createFromDialog(isCurrent,{kind:'case',id:state.ticket.id},reload)}
         ];
         crmMount??=window.tenantDialogCrm.mount({host:crmHost,route,member,api:crmApi,actions,actionCurrent,
           isCurrent:()=>current()&&crmHost.isConnected,
@@ -1280,7 +1281,11 @@
     card.focus({preventScroll:true});card.scrollIntoView?.({block:'center'});if(!current()||document.activeElement!==card)return false;
     return Object.freeze({notification_id:context.notification_id,case_id:context.case_id,event_key:context.event_key});
   }
-  window.tenantSupportInbox={openNotification,openCaseNotification};
+  window.tenantSupportInbox={openNotification,openCaseNotification,openLinked:async id=>{
+    if(!allowed()||!notificationUuid(id))return false;
+    window.tenantAppNavigate?.('support',false);install();
+    return open(id,{pushRoute:true});
+  }};
   function openDirectTicket(){
     if(!member||!allowed())return;
     const query=new URLSearchParams(location.search),id=(query.get('support_ticket_id')||'').toLowerCase(),focus=query.get('support_ticket_message_id')||'',notificationId=(query.get('notification_id')||'').toLowerCase();

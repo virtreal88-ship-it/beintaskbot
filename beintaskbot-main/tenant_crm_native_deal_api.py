@@ -115,7 +115,7 @@ def handler(member_from_request,origin,logger,*,company_relation=False):
             if action == 'move_stage': pass
             elif deal_id: result=await asyncio.to_thread(update_deal,tenant_id,deal_id,**fields,actor_id=actor)
             else:
-                if {'dialog_phone', 'operator_company'} & data.keys() and not {
+                if {'dialog_phone', 'operator_company','source_task_id'} & data.keys() and not {
                         'expected_tenant_id', 'expected_user_id'} <= set(request.query):
                     raise CRMContextError('contacts_context_changed', 409)
                 if 'dialog_phone' in data:
@@ -125,6 +125,8 @@ def handler(member_from_request,origin,logger,*,company_relation=False):
                 if 'operator_company' in data:
                     fields['operator_company'] = data['operator_company']
                     fields['operator_profile'] = profile
+                if 'source_task_id' in data:
+                    fields['source_task_id'] = str(UUID(data['source_task_id']))
                 result=await asyncio.to_thread(create_deal,tenant_id,**fields,deal_id=data.get('id'),actor_id=actor)
             if deal_id and result is None: return web.json_response({'success':False,'error':'not_found'},status=404)
             try:

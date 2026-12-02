@@ -69,7 +69,11 @@ def get_contact(tenant_id: str, contact_id: str, *, actor_id=None):
                 LEFT JOIN saas_crm_native_companies co ON co.tenant_id=c.tenant_id AND co.id=c.company_id
                 WHERE c.tenant_id=%s::uuid AND c.id=%s::uuid AND c.archived_at IS NULL
                 AND ({where})""", [*action_params, tenant_id, _valid_id(contact_id), *params])
-            return public_row(cur.fetchone())
+            row=public_row(cur.fetchone())
+            if row:
+                from tenant_native_task_context import related_tasks
+                row['tasks']=related_tasks(cur,profile,contact_id=row['id'])
+            return row
 
 
 def list_contacts(tenant_id: str, search: str = '', limit: int = 50, *, actor_id=None):

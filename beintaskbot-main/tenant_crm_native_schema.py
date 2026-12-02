@@ -121,6 +121,34 @@ def migrate_native_contacts(cur):
         CHECK (length(trim(text)) > 0),
         CHECK ((channel_id IS NULL AND conversation_id='') OR (channel_id IS NOT NULL AND conversation_id<>''))
     )""")
+    cur.execute("ALTER TABLE saas_crm_native_tasks ALTER COLUMN deal_id DROP NOT NULL")
+    cur.execute("""ALTER TABLE saas_crm_native_tasks
+        ADD COLUMN IF NOT EXISTS company_id UUID NULL,
+        ADD COLUMN IF NOT EXISTS operator_company_ref JSONB NULL,
+        ADD COLUMN IF NOT EXISTS origin JSONB NOT NULL DEFAULT '{}'::jsonb,
+        ADD COLUMN IF NOT EXISTS creation_reason TEXT NOT NULL DEFAULT '',
+        ADD COLUMN IF NOT EXISTS resolution TEXT NOT NULL DEFAULT '',
+        ADD COLUMN IF NOT EXISTS priority TEXT NOT NULL DEFAULT 'normal' CHECK (priority IN ('low','normal','high','urgent')),
+        ADD COLUMN IF NOT EXISTS creation_fingerprint TEXT""")
+    cur.execute("""DO $$ BEGIN
+      IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid='saas_crm_native_tasks'::regclass
+          AND conname='saas_native_task_company_fk') THEN
+        ALTER TABLE saas_crm_native_tasks ADD CONSTRAINT saas_native_task_company_fk
+          FOREIGN KEY(tenant_id,company_id) REFERENCES saas_crm_native_companies(tenant_id,id);
+      END IF;
+    END $$""")
+    cur.execute("""CREATE INDEX IF NOT EXISTS saas_crm_native_tasks_case_idx
+      ON saas_crm_native_tasks(tenant_id,(origin->>'id'),created_at DESC)
+      WHERE archived_at IS NULL AND origin->>'kind'='case'""")
+    cur.execute("""CREATE INDEX IF NOT EXISTS saas_crm_native_tasks_route_idx
+      ON saas_crm_native_tasks(tenant_id,channel_id,conversation_id)
+      WHERE archived_at IS NULL AND channel_id IS NOT NULL""")
+    cur.execute("""CREATE INDEX IF NOT EXISTS saas_crm_native_tasks_contact_idx
+      ON saas_crm_native_tasks(tenant_id,contact_id,created_at DESC)
+      WHERE archived_at IS NULL AND contact_id IS NOT NULL""")
+    cur.execute("""CREATE INDEX IF NOT EXISTS saas_crm_native_tasks_company_idx
+      ON saas_crm_native_tasks(tenant_id,company_id,created_at DESC)
+      WHERE archived_at IS NULL AND company_id IS NOT NULL""")
     cur.execute("""CREATE UNIQUE INDEX IF NOT EXISTS saas_crm_native_tasks_idempotency_idx
         ON saas_crm_native_tasks(tenant_id,idempotency_key) WHERE idempotency_key<>''""")
     cur.execute("""CREATE INDEX IF NOT EXISTS saas_crm_native_tasks_list_idx

@@ -7,7 +7,11 @@ from worker_crm_capacity import CapacityUnavailable, record_read_io, session_io,
 from tenant_crm_native_tasks import create_task,get_task,list_tasks,update_task,set_task_state,archive_task,task_options,NativeTaskAccessError,task_access_allowed
 from tenant_policy import TenantPolicy
 from tenant_scoped_access import scoped_access_enabled
+from tenant_crm_native_access import CRMAccessError
 from tenant_linear_policy import TenantLinearError
+
+class TaskRequestOriginError(TenantLinearError):
+    pass
 from tenant_request_origin import require_json_post
 from tenant_task_flow import query as flow_query,read as read_flow,TaskFlowError
 from tenant_crm_request_context import native_policy_profile
@@ -16,7 +20,7 @@ def _jsonable(value):
     if isinstance(value,UUID):return str(value)
     if isinstance(value,(date,datetime)):return value.isoformat()
     if isinstance(value,dict):return {k:_jsonable(v) for k,v in value.items()
-        if k not in {'access_responsible_id','access_responsible_department_id'}}
+        if k not in {'access_responsible_id','access_responsible_department_id','origin','company_id','operator_company_ref'}}
     if isinstance(value,list):return [_jsonable(v) for v in value]
     return value
 
@@ -55,7 +59,7 @@ def handler(member_from_request,origin,logger):
                     return web.json_response({'success':False,'error':'forbidden'},status=403,headers={'Cache-Control':'no-store'})
                 if not task_id and request.query.get('options')=='1':
                     options=await record_read_io.run(task_options,tenant,actor,policy.privileged,
-                      deal_id=request.query.get('deal_id'),task_id=request.query.get('task_id'))
+                      deal_id=request.query.get('deal_id'),task_id=request.query.get('task_id'),standalone=request.query.get('standalone')=='1')
                     return web.json_response({'success':True,**_jsonable(options)},headers={'Cache-Control':'no-store'})
                 if 'expected_tenant_id' in params:
                     result=await record_read_io.run(read_flow,profile,source='native',task_id=task_id,search=request.query.get('search',''))
@@ -66,7 +70,10 @@ def handler(member_from_request,origin,logger):
                     return web.json_response({'success':True,'task':_jsonable(row)},headers={'Cache-Control':'no-store'})
                 rows=await record_read_io.run(list_tasks,tenant,search=request.query.get('search',''),actor_id=actor,limit=100)
                 return web.json_response({'success':True,'tasks':_jsonable(rows)},headers={'Cache-Control':'no-store'})
-            require_json_post(request,origin)
+            try:
+                require_json_post(request,origin)
+            except TenantLinearError as exc:
+                raise TaskRequestOriginError("invalid_origin",403) from exc
             data=await request.json()
             if not isinstance(data,dict):return web.json_response({'success':False,'error':'invalid_body'},status=400)
             _expected(data,tenant,actor)
@@ -80,11 +87,12 @@ def handler(member_from_request,origin,logger):
             if (data.get('action')!='complete' or not scoped_access_enabled()) and not policy.allows_action('tasks',permission_action):
                 return web.json_response({'success':False,'error':'forbidden'},status=403,headers={'Cache-Control':'no-store'})
             if not task_id:
-                if set(data)-{'deal_id','text','responsible_id','due_at','request_id'}:return web.json_response({'success':False,'error':'invalid_fields'},status=400)
+                if set(data)-{'deal_id','text','responsible_id','due_at','request_id','origin','creation_reason','priority'}:return web.json_response({'success':False,'error':'invalid_fields'},status=400)
                 responsible=int(data.get('responsible_id') or actor)
                 if not policy.privileged and responsible!=actor:return web.json_response({'success':False,'error':'forbidden_assignment'},status=403)
                 if not policy.privileged and policy.requires_task_approval(creator_id=actor,executor_id=responsible):return web.json_response({'success':False,'error':'approval_required'},status=403)
-                row=await asyncio.to_thread(create_task,tenant,data.get('deal_id'),data.get('text'),responsible,due_at=data.get('due_at'),created_by=actor,idempotency_key=data.get('request_id'),actor_id=actor)
+                row=await asyncio.to_thread(create_task,tenant,data.get('deal_id'),data.get('text'),responsible,due_at=data.get('due_at'),created_by=actor,idempotency_key=data.get('request_id'),actor_id=actor,origin=data.get('origin'),
+                    creation_reason=data.get('creation_reason',''),priority=data.get('priority','normal'))
             else:
                 current=await record_read_io.run(get_task,tenant,task_id,actor_id=actor,operation='complete' if data.get('action')=='complete' else permission_action)
                 if not current:return web.json_response({'success':False,'error':'not_found'},status=404)
@@ -92,20 +100,30 @@ def handler(member_from_request,origin,logger):
                 if action=='archive' and data=={'action':'archive'}:
                     result=await asyncio.to_thread(archive_task,tenant,task_id,actor_id=actor,**version)
                     return web.json_response({'success':True,'archived':result})
-                if action in {'complete','reopen'} and data=={'action':action}:
-                    row=await asyncio.to_thread(set_task_state,tenant,task_id,'completed' if action=='complete' else 'open',actor_id=actor,**version)
-                elif action=='update' and not (set(data)-{'action','text','responsible_id','due_at'}):
+                if action in {'complete','reopen'} and not set(data)-({'action','resolution'} if action=='complete' else {'action'}):
+                    row=await asyncio.to_thread(set_task_state,tenant,task_id,'completed' if action=='complete' else 'open',resolution=data.get('resolution'),actor_id=actor,**version)
+                elif action=='update' and not (set(data)-{'action','text','responsible_id','due_at','priority'}):
                     responsible=int(data.get('responsible_id') or current['responsible_id'])
                     if not policy.privileged and (not scoped_access_enabled() or responsible!=int(current['responsible_id'])) and responsible!=actor:return web.json_response({'success':False,'error':'forbidden_assignment'},status=403)
-                    row=await asyncio.to_thread(update_task,tenant,task_id,data.get('text',current['text']),responsible,due_at=data.get('due_at',current['due_at']),actor_id=actor,**version)
+                    row=await asyncio.to_thread(update_task,tenant,task_id,data.get('text',current['text']),responsible,due_at=data.get('due_at',current['due_at']),priority=data.get('priority'),actor_id=actor,**version)
                 else:return web.json_response({'success':False,'error':'invalid_action'},status=400)
+            if row:
+                row={**row}
+                for key in ('contact_id','contact_name','channel_id','conversation_id','deal_title'):
+                    row.pop(key,None)
+                if task_id:
+                    row.pop('deal_id',None)
             return web.json_response({'success':True,'task':_jsonable(row)},headers={'Cache-Control':'no-store'})
         except NativeTaskAccessError as exc:
             return web.json_response({'success':False,'error':exc.code},status=exc.status,headers={'Cache-Control':'no-store'})
         except TaskFlowError as exc:
             return web.json_response({'success':False,'error':exc.code},status=exc.status,headers={'Cache-Control':'no-store'})
-        except TenantLinearError:
+        except CRMAccessError as exc:
+            return web.json_response({'success':False,'error':exc.code},status=exc.status)
+        except TaskRequestOriginError:
             return web.json_response({'success':False,'error':'invalid_origin'},status=403)
+        except TenantLinearError as exc:
+            return web.json_response({'success':False,'error':'task_origin_unavailable'},status=exc.status)
         except (ValueError,TypeError) as exc:
             return web.json_response({'success':False,'error':str(exc)[:120]},status=400)
         except CapacityUnavailable:
