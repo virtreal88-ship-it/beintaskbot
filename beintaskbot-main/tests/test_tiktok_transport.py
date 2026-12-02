@@ -610,8 +610,10 @@ class TransportTests(unittest.IsolatedAsyncioTestCase):
                             await page.goto(origin+"/app?view=dialogs")
                             for script in ("tenant-operator-i18n.js","tenant-tiktok-dialogs.js","tenant-operator-dialogs.js"):
                                 await page.add_script_tag(path=str(docs/script))
-                            await page.locator("[data-tiktok-dialogs] button").filter(has_text="Pilot Peer").click(timeout=45000)
+                            row = page.locator("[data-tiktok-dialogs] button").filter(has_text="Pilot Peer").filter(has_text="Same")
+                            await row.click(timeout=45000)
                             await page.locator('.operator-message').filter(has_text='Same').nth(1).wait_for()
+                            self.assertEqual(await page.locator('.operator-message[data-direction="incoming"]').evaluate_all("els=>els.map(e=>e.dataset.messageId)"), ["51", "52"])
                             await page.get_by_placeholder("Ответ в TikTok").fill("One CRM reply")
                             await page.get_by_role("button",name="Отправить",exact=True).click()
                             await page.locator('.operator-message[data-direction=outgoing]').filter(has_text="One CRM reply").wait_for(timeout=45000)

@@ -100,13 +100,16 @@ async def sync_open_thread(frame, journal, tenant, account, account_handle, thre
     backfill = backfill or previous is None
     history = frame.locator(LIST + '[role="log"]')
     await history.wait_for(state="visible", timeout=10000)
-    await scroll(history, "last")
+    messages = history.locator(ITEM)
+    await messages.first.wait_for(state="visible", timeout=5000)
+    # Business Suite nests its virtual scroller inside the log.
+    await scroll(messages.first, "last")
     rows = await visible_messages(history, thread, account_handle)
     async with asyncio.timeout(45):
         for _ in range(max_windows):
             if not backfill and (previous is None or any(row["id"] == previous for row in rows)):
                 break
-            moved = await scroll(history, "older")
+            moved = await scroll(messages.first, "older")
             if not moved:
                 # Give an asynchronously prepended page a chance to render at the edge.
                 await asyncio.sleep(0.35)
@@ -129,6 +132,22 @@ async def sync_open_thread(frame, journal, tenant, account, account_handle, thre
     return rows[-1]["id"]
 
 
+async def conversation_window(nodes):
+    return await nodes.evaluate_all("""nodes => nodes.map(row => [
+        row.getAttribute('data-conv-id'),
+        row.querySelector('[data-e2e="dm-new-conversation-nickname"]')?.innerText || ''
+    ])""")
+
+
+async def inbox_head(frame, journal, tenant, account):
+    nodes = frame.locator(THREAD)
+    await nodes.first.wait_for(state="visible", timeout=10000)
+    await scroll(nodes.first, "first")
+    rows = await conversation_window(nodes)
+    await asyncio.to_thread(journal.observe_threads, tenant, account, rows)
+    return list(dict.fromkeys(thread for thread, _ in rows))
+
+
 async def sync_thread_list(frame, journal, tenant, account, *, max_windows=80):
     """Upsert observed conversations. A partial or inaccessible list never removes existing rows."""
     nodes = frame.locator(THREAD)
@@ -139,10 +158,7 @@ async def sync_thread_list(frame, journal, tenant, account, *, max_windows=80):
     previous = set()
     async with asyncio.timeout(45):
         for _ in range(max_windows):
-            raw = await nodes.evaluate_all("""nodes => nodes.map(row => [
-                row.getAttribute('data-conv-id'),
-                row.querySelector('[data-e2e="dm-new-conversation-nickname"]')?.innerText || ''
-            ])""")
+            raw = await conversation_window(nodes)
             keys = {entry[0] for entry in raw}
             if not keys or previous and not keys.intersection(previous):
                 raise Conflict("Conversation list changed without an overlapping window")
@@ -169,8 +185,12 @@ async def open_thread(frame, thread, *, max_windows=80):
         for _ in range(max_windows):
             if await target.count() == 1:
                 if await target.get_attribute("aria-selected") != "true":
-                    await target.click()
-                    await frame.locator(THREAD + f'[data-conv-id="{escaped}"][aria-selected="true"]').wait_for()
+                    old_marker = frame.locator(LIST + ' [id^="more-action-icon-msg-"]').first
+                    old_id = await old_marker.get_attribute("id") if await old_marker.count() else None
+                    await target.click(timeout=5000)
+                    await frame.locator(THREAD + f'[data-conv-id="{escaped}"][aria-selected="true"]').wait_for(timeout=5000)
+                    if old_id and MESSAGE_ID.fullmatch(old_id):
+                        await frame.locator(LIST + f' [id="{old_id}"]').wait_for(state="detached", timeout=5000)
                 return
             if not await scroll(nodes.first, "newer"):
                 break

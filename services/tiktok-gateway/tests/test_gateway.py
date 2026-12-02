@@ -6,6 +6,7 @@ import sys
 from tempfile import TemporaryDirectory
 import time
 import unittest
+from unittest.mock import AsyncMock, patch
 from uuid import uuid4
 
 from cryptography.exceptions import InvalidTag
@@ -14,6 +15,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from journal import Conflict, Journal, SendReceipt
 from browser_slot import open_browser
 from profiles import ProfileVault
+from railway_runtime import RailwayBrowser
 from scheduler import Scheduler, exclusive_worker
 from web_history import normalize, sync_open_thread, sync_thread_list
 
@@ -233,6 +235,27 @@ class WorkerTests(Store, unittest.IsolatedAsyncioTestCase):
 
 
 class MarkupTests(Store, unittest.IsolatedAsyncioTestCase):
+    async def test_inbox_head_and_owner_open_chat_precede_archive_scan(self):
+        self.journal.observe_threads(*self.scope, [(f"a{i}", "old") for i in range(8)])
+        vault = ProfileVault(self.root/"vault", self.root/"scratch", os.urandom(32))
+        runtime = RailwayBrowser(self.journal, self.scope, vault, "owner", "peer")
+        runtime.requested_history = "z-open"
+        observed = []
+        async def read(frame, thread):
+            observed.append(thread)
+            if thread == "z-second":
+                raise LookupError("No text in this conversation")
+        runtime.sync_thread = read
+        with patch("railway_runtime.inbox_head", AsyncMock(return_value=["z-open", "z-second", "z-latest"])), \
+             patch("railway_runtime.sync_thread_list", AsyncMock()):
+            self.assertFalse(await runtime.sync_inbox(None))
+            self.assertEqual(observed, ["z-open", "z-second", "z-latest", "a0", "a1", "a2"])
+            self.assertEqual(runtime.inbox_order["z-open"], 0)
+            self.assertIsNone(runtime.requested_history)
+            observed.clear()
+            await runtime.sync_inbox(None)
+            self.assertEqual(observed[-3:], ["a3", "a4", "a5"])
+
     async def test_virtualized_lists_and_history(self):
         from playwright.async_api import async_playwright
 
@@ -245,7 +268,7 @@ class MarkupTests(Store, unittest.IsolatedAsyncioTestCase):
                   section {height:80px;overflow:auto} article {position:relative;height:400px}
                   article>div {position:absolute;height:20px}
                   </style><section><article id="dialogs"></article></section>
-                  <section><article id="history" data-e2e="dm-new-message-list" role="log"></article></section>
+                  <div data-e2e="dm-new-message-list" role="log"><section><article id="history"></article></section></div>
                   <script>
                   for (const id of ['dialogs','history']) {
                     const list=document.getElementById(id), box=list.parentNode;
