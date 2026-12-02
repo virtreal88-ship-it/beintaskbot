@@ -745,10 +745,49 @@ def _agent_scope_available(item):
 _HANDOFF_REASONS={'human_handoff','operator_handoff','trigger_reply_sent_then_handoff','customer_requested_manager','connect_human_takeover','verified_employee_reply'}
 
 
+def _fold_verified_splits(cur, tenant, rows):
+    """One contact card with separately authorized physical conversations."""
+    from tenant_connect_direct_identity import phone_jid
+    from tenant_whatsapp_contact_refresh import verified_splits
+
+    lids, phones = {}, {}
+    for index, row in enumerate(rows):
+        if (row.get('provider') != 'connect' or row.get('customer_kind') == 'group'
+                or row.get('conversation_kind') == 'group'
+                or row.get('history_merge_id') or row.get('search_overview_read_only')):
+            continue
+        channel, conversation = str(row['channel_id']), row['conversation_id']
+        if conversation.endswith('@lid'):
+            lids[(channel, conversation)] = index
+        elif phone := phone_jid(conversation):
+            phones.setdefault((channel, phone), []).append(index)
+    channels = {channel for channel, _ in phones}
+    if not lids or not channels:
+        return rows
+    facts = verified_splits(cur, tenant, {key for key in lids if key[0] in channels})
+    removed = set()
+    for key, phone in facts.items():
+        matches = phones.get((key[0], phone[1:]+'@s.whatsapp.net'), ())
+        if len(matches) != 1:
+            continue
+        li, pi = lids[key], matches[0]
+        lid, pn = rows[li], rows[pi]
+        # Prefer the most recent visible route. The picker allows opening either
+        # route, including separate assignments, permissions and workflow state.
+        first, second = min(li, pi), max(li, pi)
+        fields = ('provider','channel_id','conversation_id','lead_id','lifecycle',
+                  'lifecycle_enabled','archive_read_only','owner_overview_read_only',
+                  'colleague_read_only','channel_active','unread_count')
+        routes = [{k: row[k] for k in fields if k in row} for row in (pn, lid)]
+        rows[first] = {**rows[first], 'verified_split_phone': phone, 'verified_split_routes': routes}
+        removed.add(second)
+    return [row for index, row in enumerate(rows) if index not in removed]
+
+
 def _attach_verified_phones(cur,tenant,dialogs,*,check_conflicts=False):
     """Batch only authorized, exact direct routes; LID digits are not phones."""
     from tenant_connect_direct_identity import direct_identity, phone_jid
-    from tenant_whatsapp_contact_refresh import attach_display_phones
+    from tenant_whatsapp_contact_refresh import attach_display_phones, verified_splits
     pending={(str(d['channel_id']),d['conversation_id']):d for d in dialogs
              if d.get('provider','connect')=='connect'
              and d.get('customer_kind')!='group' and d.get('conversation_kind')!='group'
@@ -764,10 +803,15 @@ def _attach_verified_phones(cur,tenant,dialogs,*,check_conflicts=False):
                   JOIN saas_connect_identity_conflicts i ON i.tenant_id=%s::uuid
                    AND i.connect_channel_id=r.channel AND i.conversation_id=r.conversation''',
                   (json.dumps(lids),tenant))
-                for row in cur.fetchall():
-                    dialog=pending.pop((row['channel'],row['conversation']),None)
+                conflicts = {(row['channel'], row['conversation']) for row in cur.fetchall()}
+                proofs = verified_splits(cur, tenant, {key for key in conflicts
+                    if not pending[key].get('verified_split_phone')})
+                for key in conflicts:
+                    dialog=pending.pop(key,None)
                     if dialog is not None:
                         dialog.update(phone='',contact_identity_conflict=True)
+                        if key in proofs:
+                            dialog['verified_split_phone'] = proofs[key]
     pending={key:d for key,d in pending.items() if not d.get('phone')}
     if not pending:
         attach_display_phones(cur, tenant, display_candidates)
@@ -793,8 +837,7 @@ def _attach_verified_phones(cur,tenant,dialogs,*,check_conflicts=False):
 
 
 def _attach_verified_phone(cur,tenant,dialog):
-    from tenant_whatsapp_contact_refresh import enabled_for
-    _attach_verified_phones(cur, tenant, [dialog], check_conflicts=enabled_for(tenant, dialog.get('channel_id')))
+    _attach_verified_phones(cur, tenant, [dialog], check_conflicts=True)
 
 
 def decorate(row):
@@ -1617,6 +1660,8 @@ def listing(profile,search='',channel='',agent='',state='',offset=0,*,all_rows=F
             if widget_rows:
                 from tenant_operator_widget_queue import merge_order
                 rows = merge_order(rows)
+            if not all_rows and not completion_preview and not search_overview:
+                rows = _fold_verified_splits(cur, tenant, rows)
             total_count=len(rows)
             if not all_rows:rows=rows[offset:offset+51]
             if interactive and rollout.enforced:

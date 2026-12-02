@@ -543,6 +543,41 @@ func (m quoteMapping) GetLIDForPN(_ context.Context, phone types.JID) (types.JID
 	return types.EmptyJID, nil
 }
 
+func TestFillDirectAlternate(t *testing.T) {
+	ctx := context.Background()
+	phone := types.NewJID("15550000002", types.DefaultUserServer)
+	lid := types.NewJID("1234567890", types.HiddenUserServer)
+	mapping := quoteMapping{phone: phone, lid: lid}
+
+	in := Envelope{Chat: lid.String(), Sender: lid.String()}
+	fillDirectAlternate(ctx, &in, mapping)
+	if in.SenderAlt != phone.String() || in.Chat != lid.String() || in.RecipientAlt != "" {
+		t.Fatal("inbound event did not retain its chat and gain the verified phone")
+	}
+	out := Envelope{Chat: phone.String(), FromMe: true, SenderAlt: "existing-own-id"}
+	fillDirectAlternate(ctx, &out, mapping)
+	if out.RecipientAlt != lid.String() || out.SenderAlt != "existing-own-id" {
+		t.Fatal("outbound event must identify the remote recipient")
+	}
+	for _, event := range []Envelope{
+		{Chat: lid.String(), Sender: phone.String()},
+		{Chat: "12345-67890@g.us", Sender: lid.String()},
+		{Chat: lid.String(), Sender: lid.String(), SenderAlt: "existing-alternate"},
+	} {
+		got := event
+		fillDirectAlternate(ctx, &got, mapping)
+		if got.SenderAlt != event.SenderAlt {
+			t.Fatal("mismatched sender, group or existing alternate was overwritten")
+		}
+	}
+	mapping.badReverse = true
+	in.SenderAlt = ""
+	fillDirectAlternate(ctx, &in, mapping)
+	if in.SenderAlt != "" {
+		t.Fatal("one-way device mapping was accepted")
+	}
+}
+
 func TestHistoricalQuoteUsesPairedDeviceMapping(t *testing.T) {
 	ctx := context.Background()
 	j := journal(t, database(t, filepath.Join(t.TempDir(), "historical-alias.db")), testScope)

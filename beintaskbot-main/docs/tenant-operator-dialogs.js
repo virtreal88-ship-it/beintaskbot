@@ -2013,7 +2013,7 @@
   const contactPhoneKey=route=>`${epoch}:${contextKey('contact-phone',route)}:${route.lead_id}:${route.contact_source_revision||''}`;
   const contactDetails=route=>{if(route.archive_read_only||route.owner_overview_read_only||route.case_attachment||route.contact_identity_conflict)return null;const cached=contactPhoneLookups.get(contactPhoneKey(route));return cached&&(!cached.done||Date.now()<cached.retryAt)?cached:null;};
   const deviceDisplayPhone=route=>verifiedDialogPhone({phone:route.device_display_phone});
-  const displayDialogPhone=route=>verifiedDialogPhone(route)||deviceDisplayPhone(route)||contactDetails(route)?.phone||(!route.contact_identity_conflict&&!route.identity_conflict?verifiedDialogPhone({phone:route.manual_display_phone}):'');
+  const displayDialogPhone=route=>verifiedDialogPhone(route)||verifiedDialogPhone({phone:route.verified_split_phone})||deviceDisplayPhone(route)||contactDetails(route)?.phone||(!route.contact_identity_conflict&&!route.identity_conflict?verifiedDialogPhone({phone:route.manual_display_phone}):'');
   const phoneHiddenLabel=()=>({ru:'Скрыт',az:'Gizlidir',en:'Hidden'}[i18n.language]||'Hidden');
   const dialogPhoneLabel=route=>displayDialogPhone(route)||(contactDetails(route)?.phoneHidden?phoneHiddenLabel():'');
   const phoneUnavailable=()=>dialogPhoneLabel(currentDialog);
@@ -2277,9 +2277,10 @@
         (member?.role==='owner'||capabilities.dialog_company_binding===true)?row.dialog_company_name:'';
       const name=visualDialogTitle(row),preview=dialogPreview(row);
       const selected=isSelectedMergeCard(row)||sameDialog(currentDialog,row.group_reply_source)
+        ||row.verified_split_routes?.some(source=>sameDialog(currentDialog,source))
         ||(row.group_sources||[row]).some(source=>sameDialog(currentDialog,source))
         ||(selectedDialogOwner===identity(member)&&sameDialog(selectedDialog,row));
-      const unread=Math.max(0,Number(row.unread_count)||0);
+      const unread=(row.verified_split_routes||[row]).reduce((sum,source)=>sum+Math.max(0,Number(source.unread_count)||0),0);
       const identityText=dialogRowSubtitle(row),timeText=formatDialogListTime(row.last_message_at,dayContext);
       const pendingMissedCall=String(row.last_message_type||'').toLowerCase()==='call_missed'&&(
         row.provider==='connect'&&row.lifecycle_enabled
@@ -2314,6 +2315,8 @@
     renderComposerSourcePicker();$('operatorMore').hidden=nextOffset===null;$('operatorMore').textContent=t('more');operatorListScroller().scrollTop=listScrollTop;
     $('operatorRows').querySelectorAll('[data-open-operator]').forEach(button=>button.onclick=()=>{
       const row=rows[Number(button.dataset.openOperator)];if(!row)return;
+      const selectedSplit=row.verified_split_routes?.find(source=>sameDialog(source,currentDialog));
+      if(selectedSplit)return void openDialog(selectedSplit,false,'',{userOpened:true});
       const sources=activeGroupSources(row);
       if(isSelectedMergeCard(row))return void openDialog(currentDialog,true,'',{suppressRead:true,revalidateAccess:true});
       const preferCard=ownerOverviewMode()||row.search_overview_read_only||sources.some(source=>source.archive_read_only);
@@ -2321,11 +2324,13 @@
       openDialog(ownSource||(row.lifecycle?.group_work?.role?row:null)||sources.find(source=>sameDialog(source,currentDialog))
         ||(preferCard&&sources.find(source=>sameDialog(source,row)))||sources[0]||row,false,'',{userOpened:true,preferGroupSource:true});
     });
+    if(currentDialog)renderHistoryMergeReadPicker();
   }
   function updateSelectedDialogRows(){
     const host=$('operatorRows');if(!host)return;
     host.querySelector('[aria-selected="true"]')?.setAttribute('aria-selected','false');
     const index=rows.findIndex(row=>isSelectedMergeCard(row)||sameDialog(currentDialog,row.group_reply_source)
+      ||row.verified_split_routes?.some(source=>sameDialog(currentDialog,source))
       ||(row.group_sources||[row]).some(source=>sameDialog(currentDialog,source))
       ||(selectedDialogOwner===identity(member)&&sameDialog(selectedDialog,row)));
     if(index>=0)host.querySelector(`[data-open-operator="${index}"]`)?.setAttribute('aria-selected','true');
@@ -2670,7 +2675,30 @@
     const slot=$('operatorMergedReadRoutes');if(!slot)return;
     const routes=historyMergeReadRoutes(currentDialog);
     if(routes.length)renderHistoryMergePicker(slot,currentDialog,routes,{read:true});
+    else if(renderVerifiedSplitPicker(slot))return;
     else if(!slot.hidden){slot.replaceChildren();slot.hidden=true;delete slot.dataset.mergeReadScope;}
+  }
+  function renderVerifiedSplitPicker(slot){
+    if(!currentDialog||embeddedConversation||currentDialog.case_attachment)return false;
+    const card=rows.find(row=>row.verified_split_routes?.some(route=>sameDialog(route,currentDialog)));
+    if(!card)return false;
+    const copy=mergeRouteCopy(),label=document.createElement('label'),select=document.createElement('select');
+    label.textContent=copy.read;
+    for(const route of card.verified_split_routes){
+      const state=route.lifecycle?.state;
+      const description=copy[state]?(' · '+copy[state]):'';
+      const option=new Option(copy.route+' '+(select.length+1)+description,String(route.lead_id));
+      option.selected=sameDialog(route,currentDialog);
+      select.add(option);
+    }
+    select.onchange=()=>{
+      if(!select.isConnected||!rows.includes(card))return;
+      const route=card.verified_split_routes.find(item=>String(item.lead_id)===select.value);
+      if(route&&!sameDialog(route,currentDialog))void openDialog(route,false,'',{userOpened:true,revalidateAccess:true});
+    };
+    delete slot.dataset.mergeReadScope;
+    label.append(select);slot.replaceChildren(label);slot.hidden=false;
+    return true;
   }
   async function switchGroupReplySource(route,target){
     const work=route.lifecycle?.group_work;
