@@ -328,7 +328,12 @@ function percentile(values,p){const sorted=[...values].sort((a,b)=>a-b);return s
     await page.waitForTimeout(2050);
     console.log('DELAYED_API_MOCK delay_ms=2050 truncated_preview_visible=false loading_skeleton_visible=true composer_editable=true send_disabled_until_fresh_permission=true');
     assert.equal(await page.locator('.operator-dialog-loading').count(),1,'animated loading shell remains visible during the delayed request');assert.equal(await page.locator('#chatRows').count(),0,'no shortened history is shown while waiting');
-    delayed.release();await page.waitForFunction(()=>document.querySelector('#operatorConversationContent')?.getAttribute('aria-busy')==='false');assert.equal(await page.locator('#chatRows .operator-message').count(),10,'the complete first page contains ten messages');assert.equal(await page.locator('#chatRows').evaluate(el=>el.scrollTop+el.clientHeight>=el.scrollHeight-2),true,'full history opens on the latest messages');
+    delayed.release();await page.waitForFunction(()=>document.querySelector('#operatorConversationContent')?.getAttribute('aria-busy')==='false');
+    assert.equal(await page.locator('#chatRows .operator-message').count(),10,'the complete first page contains ten messages');
+    // Sample a presented frame, after the browser has delivered initial media resize notifications.
+    const bottomGap=await page.locator('#chatRows').evaluate(el=>new Promise(resolve=>requestAnimationFrame(()=>
+      requestAnimationFrame(()=>resolve(el.scrollHeight-el.clientHeight-el.scrollTop)))));
+    assert.ok(bottomGap<=2,`full history opens on the latest messages (bottom gap ${bottomGap}px)`);
     const visibleAttachment=page.locator('#chatRows [data-chat-attachment]').first();
     await visibleAttachment.waitFor({timeout:5000});await visibleAttachment.scrollIntoViewIfNeeded();
     await autoPhoto;await visibleAttachment.locator('[data-media-preview]').waitFor({timeout:5000});

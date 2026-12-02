@@ -5480,7 +5480,8 @@
       followedTop=chat.scrollTop;
     });
     observer.observe(chat);
-    for(const row of chat.querySelectorAll('.operator-message:has([data-chat-attachment])'))observer.observe(row);
+    // A date divider or a text row can also wrap when the sidebar opens.
+    for(const row of chat.children)observer.observe(row);
     for(const event of ['pointerdown','wheel','touchstart','keydown'])chat.addEventListener(event,stop,{passive:true,signal:listeners.signal});
     for(const event of ['tenant-chat-render','tenant-chat-close','tenant-chat-history-reset','tenant-auth-invalid'])
       document.addEventListener(event,stop,{signal:listeners.signal});
