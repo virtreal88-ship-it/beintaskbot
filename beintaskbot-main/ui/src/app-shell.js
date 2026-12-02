@@ -221,7 +221,7 @@ function installMobileBottomNav({sidebar,nav,mobile}) {
     frame=0
     if(!window.document?.documentElement||!body.isConnected)return
     // Search/input focus alone must not hide navigation; overlays and open chat still do.
-    const conversationOpen=mobile.matches&&document.getElementById('view-dialogs')?.classList.contains('active')&&document.getElementById('operatorDialogs')?.dataset.conversationOpen==='true'
+    const conversationOpen=mobile.matches&&!!document.querySelector('#view-dialogs.active #operatorDialogs[data-conversation-open="true"]')
     const modal=mobile.matches&&!conversationOpen&&[...document.querySelectorAll('[role="dialog"],dialog[open],.modal.show,.ai-agents-modal.show,#operatorDialogBody[data-copilot-open=true] #operatorCopilot')].some(el=>el.getClientRects().length&&getComputedStyle(el).visibility!=='hidden')
     const suppressed=mobile.matches&&(conversationOpen||modal)
     if(sidebar.dataset.bottomNavSuppressed!==String(suppressed))sidebar.dataset.bottomNavSuppressed=String(suppressed)

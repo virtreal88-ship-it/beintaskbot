@@ -116,6 +116,8 @@
     const isProfile=url.pathname==='/api/platform/me',key=JSON.stringify([url.href,options.credentials||'same-origin',[...headers.entries()].sort(),options.mode||'cors',options.redirect||'follow',options.integrity||'',options.referrer||'',options.referrerPolicy||'']);
     if(isProfile&&profileResponse&&profileKey===key&&Date.now()<profileUntil)return Promise.resolve(scopedResponse(profileResponse.clone(),generation));
     let request=pending.get(key);
+    const pendingStart=readStarts.get(request);
+    if(pendingStart&&Math.max(performance.now()-pendingStart.start,Date.now()-pendingStart.wall)>=15000)request=null;
     if(!request){
       const version=generation;
       const readStart=headers.get('x-dialog-cache')==='1'&&url.pathname.endsWith('/dialogs/history')

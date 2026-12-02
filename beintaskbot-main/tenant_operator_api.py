@@ -394,6 +394,8 @@ def handler(member_from_request,origin,logger,resource, *, group_work_updates=No
                 from tenant_dialog_cache import encode_page, permits_read_window
                 payload=encode_page(result,'dialogs' if resource=='dialogs' else 'messages',
                                     request.headers.get('X-Dialog-Rows',''),request.headers.get('X-Dialog-Context',''))
+                if resource=='dialogs' and 'cache_page' in payload:
+                    payload['cache_page']['online_only']=True
                 if resource=='history' and 'cache_page' in payload and permits_read_window(query,result):
                     payload['cache_page']['read_window_ms']=15000
             response=web.json_response(payload,headers=headers)
@@ -428,9 +430,11 @@ def handler(member_from_request,origin,logger,resource, *, group_work_updates=No
                         _dialog_list_observer.submit(profile['tenant_id'], True, logger, signal)
                 except Exception:
                     logger.warning('CRM dialog operation alert checkpoint unavailable')
+            verified_error=scope_verified and (error.status==409 or
+                resource=='history' and error.status==403 and request.headers.get('X-Dialog-Cache')=='1')
             return web.json_response({'success':False,'error':str(error),
                 **({'keep_request':error.keep_request} if resource=='copilot' and type(getattr(error,'keep_request',None)) is bool else {}),
-                **({'scope_verified':True} if scope_verified and error.status==409 else {})},status=error.status,headers=headers)
+                **({'scope_verified':True} if verified_error else {})},status=error.status,headers=headers)
         except (TypeError,ValueError,KeyError):
             return web.json_response({'success':False,'error':'Некорректный запрос.'},status=400,headers=headers)
         except Exception as error:

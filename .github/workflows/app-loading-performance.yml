@@ -95,6 +95,8 @@ jobs:
         working-directory: beintaskbot-main
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
@@ -125,6 +127,17 @@ jobs:
           node tests/test_shared_dialog_reminders_creation_browser.cjs
           node tests/test_contacts_directory_ui.cjs
           node tests/test_tenant_crm_sync_ui.cjs
+      - name: Compare click and disk restoration on the same browser
+        if: github.event_name == 'pull_request'
+        env:
+          BASE_COMMIT: ${{ github.event.pull_request.base.sha }}
+          DIALOG_HISTORY_BENCH: '1'
+        run: |
+          if git diff --quiet "$BASE_COMMIT" HEAD -- docs/tenant-operator-dialogs.js docs/tenant-dialog-online-cache.js tenant_dialog_cache.py; then
+            exit 0
+          fi
+          DIALOG_BENCH_BASE="$BASE_COMMIT" node tests/test_dialog_cached_reopen_browser.cjs
+          DIALOG_RELOAD_BENCH=1 node tests/test_dialog_cached_reopen_browser.cjs
       - uses: actions/upload-artifact@v4
         if: always()
         with:

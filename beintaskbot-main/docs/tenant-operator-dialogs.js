@@ -1221,8 +1221,18 @@
     if((options.method||'GET')!=='GET'&&!url.endsWith('/dialogs/delivery-statuses')){if(url.endsWith('/dialogs/read')&&listFlight)readRefreshAfterListFlight=true;listFlight=null;lastListAt=0;}
     if(!response.ok||!payload.success){
       const resource=url.startsWith(endpoint)?url.slice(endpoint.length).split('?')[0]:'';
-      if([401,403,404].includes(response.status)&&['dialogs','dialogs/history','dialogs/updates'].includes(resource))
+      if([401,403,404].includes(response.status)&&['dialogs','dialogs/history','dialogs/updates'].includes(resource)){
+        const requested=resource==='dialogs/history'?Object.fromEntries(new URL(url,location.origin).searchParams):null;
+        const deniedOpen=serverWindows&&requested&&sameDialog(requested,currentDialog);
         window.tenantDialogOnlineCache?.revoke();
+        if(deniedOpen&&!currentDialog&&$('operatorConversationContent')){
+          const status=document.createElement('p');status.id='operatorChatError';status.className='operator-error';
+          status.setAttribute('role','status');status.textContent=payload.error||t('noAccess');
+          $('operatorConversationContent').replaceChildren(status);
+        }
+        if(serverWindows&&resource==='dialogs/history'&&inDialogsView()&&!document.hidden&&hasRight('dialogs'))
+          void refresh(false,false,{listOnly:true});
+      }
       const error=new Error(payload.error||t('error'));
       error.status=response.status;
       error.keepRequest=payload.keep_request!==false;
@@ -1341,7 +1351,7 @@
     if(version!==epoch||who!==identity(member))throw new Error(t('companyChanged'));
     if(!hit)return (await rawApi(endpoint+path)).result;
     const proof=full?null:hit.meta?.proof,hashes=proof?.rows||[];
-    const check=cache.startCheck();
+    const ownCheck=cache.startCheck(),check={...ownCheck};
     // Read a small disk baseline concurrently. Only the authorized server
     // manifest below determines which bytes, if any, may enter the view.
     const diskBaseline=proof&&!hit.rows&&hit.meta.bytes<=65536?cache.read(hit):null;
@@ -1350,6 +1360,7 @@
     if(issued){check.start=Math.min(check.start,issued.start);check.wall=Math.min(check.wall,issued.wall);}
     const result=payload.result, manifest=payload.cache_page;
     if(!manifest)return result;
+    if(resource==='dialogs'&&manifest.online_only===true)serverWindows=true;
     const field=resource==='dialogs'?'dialogs':'messages', records=result[field];
     if(manifest.field!==field||!Array.isArray(records)||records.length!==manifest.hashes.length)
       throw new Error(t('error'));
@@ -1369,7 +1380,10 @@
       serverWindows=true;
       const previousReceipt=cache.permission(historyPermissionKey(params));
       const receipt=cache.grant(historyPermissionKey(params),check,manifest.read_window_ms);
+      if(!receipt&&!full&&issued&&issued.start<ownCheck.start&&cache.remaining(ownCheck))
+        return readOnlinePage(path,cache,true);
       if(!receipt)throw new Error(t('companyChanged'));
+      receipt.version=[manifest.context,...manifest.hashes].join(',');
       grantedPages.set(result,receipt);
       if(previousReceipt?.transcript&&!previousReceipt.transcript.isConnected&&manifest.reuse_context&&
           records.every((row,i)=>row===i)&&records.length===hashes.length){
@@ -1955,6 +1969,10 @@
       const needsRevision=!observed&&!append&&!messageRevision;
       const result=await api(needsRevision?key+'&message_revision=1':key);
       if(version!==epoch||revision!==listRevision||navigator.onLine===false)return;
+      if(serverWindows&&document.hidden){
+        if(!observed)observeLatestMessages(result.dialogs||[]);
+        return;
+      }
       const groupsPending=result.groups_pending===true;
       retryBusyGroups=groupsPending&&!options.busyGroupsRetried;
       if(groupsPending&&(append||loadedCount>50)){notice(t('dialogGroupsPending'));return result;}
@@ -3659,7 +3677,8 @@
     if(routeChanged){cancelDeferredChatCleanup();if(previousRoute)closeDialog(false,false,true,true);}
     const retained=!!displayedPage&&sameDialog(currentDialog,route)&&!!$('chatRows'),revision=retained?openRevision:++openRevision,readSerial=++dialogReadSerial,version=epoch;
     const knownTimeline=retained&&!route.source_message_id&&sameDialog(displayedPage?.dialog,route)?displayedPage:null;
-    const verifyingDisplayed=options.revalidateAccess&&retained&&!pendingDialogRoute;
+    const renewal=options.renewReadWindow&&retained&&!pendingDialogRoute?activeReadWindow:null;
+    const verifyingDisplayed=(options.revalidateAccess||renewal)&&retained&&!pendingDialogRoute;
     if(!verifyingDisplayed){
       cancelCaseLink();
       if(!retained)closeDialogDiagnostics(false);
@@ -3679,7 +3698,7 @@
     
     else if(!retained){currentPage=null;updateSelectedDialogRows();renderDialogSkeleton(route,receipt);if(receipt)armReadWindow(route,receipt);}
     if(routeChanged&&hadPrevious)deferChatCleanup(currentDialog,revision,true);
-    content?.setAttribute('aria-busy','true');notice('');
+    if(!renewal){content?.setAttribute('aria-busy','true');notice('');}
     if(receipt?.transcript&&!retained){
       await new Promise(resolve=>afterLayout(()=>setTimeout(resolve,0)));
       if(version!==epoch||revision!==openRevision||readSerial!==dialogReadSerial||!window.tenantDialogOnlineCache.remaining(receipt))return false;
@@ -3702,6 +3721,20 @@
     if(checkedReceipt){
       armReadWindow(route,checkedReceipt);
       if(!window.tenantDialogOnlineCache.remaining(checkedReceipt))return false;
+      if(renewal&&renewal.key===checkedReceipt.key&&renewal.version===checkedReceipt.version)return true;
+      if(!retained&&!embeddedConversation&&checkedReceipt.transcript&&!page.anchor_message_id&&
+          !(preferGroupSource&&isDialogGroup(page.dialog))){
+        const placeholder=content?.querySelector('.operator-dialog-loading-history');
+        if(placeholder){
+          placeholder.replaceWith(checkedReceipt.transcript);
+          content.querySelector('.operator-dialog-skeleton-label')?.remove();
+          announceDialogOpen(route);
+          document.dispatchEvent(new CustomEvent('tenant-chat-attachments-ready'));
+          await new Promise(resolve=>afterLayout(()=>setTimeout(resolve,0)));
+          if(version!==epoch||revision!==openRevision||readSerial!==dialogReadSerial||
+              !window.tenantDialogOnlineCache.remaining(checkedReceipt))return false;
+        }
+      }
     }
     const preferred=preferGroupSource&&!page.anchor_message_id&&groupOpeningSource(page.dialog);
     if(preferred){

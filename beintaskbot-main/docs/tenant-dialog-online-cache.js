@@ -113,7 +113,9 @@
   }
   function grant(key,check,windowMs){
     if(windowMs!==15000||!check.owner||!remaining(check))return null;
-    if(grants.get(key)?.start>check.start)return null;
+    const previous=grants.get(key);
+    if(previous?.start>check.start)return null;
+    if(previous?.start===check.start&&previous.wall===check.wall&&remaining(previous))return previous;
     const entry={...check,key};
     grants.delete(key);grants.set(key,entry);
     if(grants.size>24)grants.delete(grants.keys().next().value);

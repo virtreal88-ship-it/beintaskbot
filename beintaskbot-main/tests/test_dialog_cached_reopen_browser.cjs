@@ -14,7 +14,7 @@ const crypto=require('node:crypto');
 let referencedRows=0;
 const leaseTest=process.env.DIALOG_LEASE_TEST==='1';
 if(leaseTest)dialogs[2].conversation_id=dialogs[1].conversation_id;
-const leaseServer=leaseTest||process.env.DIALOG_SYNC_TEST==='1'||process.env.DIALOG_HISTORY_BENCH==='1';
+const leaseServer=leaseTest||process.env.DIALOG_DISK_TEST==='1'||process.env.DIALOG_SYNC_TEST==='1'||process.env.DIALOG_HISTORY_BENCH==='1';
 function pageResponse(route,payload,field){
   const headers=route.request().headers();
   if(headers['x-dialog-cache']!=='1')return route.fulfill({json:payload});
@@ -25,7 +25,7 @@ function pageResponse(route,payload,field){
   const contextHash=crypto.createHash('sha256').update(JSON.stringify(context)).digest('hex').slice(0,32);
   const reuse=headers['x-dialog-context']===contextHash;
   const latest=field==='messages'&&new URL(route.request().url()).searchParams.get('compact_history')==='1'&&!new URL(route.request().url()).searchParams.has('before');
-  return route.fulfill({json:{...payload,result:{...(reuse?{}:context),[field]:rows},cache_page:{field,hashes,context:contextHash,reuse_context:reuse,...(leaseServer&&latest?{read_window_ms:15000}:{})}}});
+  return route.fulfill({json:{...payload,result:{...(reuse?{}:context),[field]:rows},cache_page:{field,hashes,context:contextHash,reuse_context:reuse,...(leaseServer&&field==='dialogs'?{online_only:true}:{}),...(leaseServer&&latest?{read_window_ms:15000}:{})}}});
 }
 function gate(){let arrived,release;const waiting=new Promise(resolve=>arrived=resolve),held=new Promise(resolve=>release=resolve);return{waiting,release,hold:async()=>{arrived();await held;}};}
 function history(row,query,count=50){
@@ -97,7 +97,8 @@ function percentile(values,p){const sorted=[...values].sort((a,b)=>a-b);return s
     await page.goto('https://crm.test/app?view=dialogs');
     const rowFor=row=>page.locator('#operatorRows .operator-row').filter({hasText:row.customer_name}).first(),clickRow=row=>rowFor(row).evaluate(el=>{window.__cacheClickAt=performance.now();el.onclick?.();});
     const openRoute=row=>page.evaluate(route=>{window.__cacheClickAt=performance.now();void window.tenantOperator.openDialog(route,true);},row);
-    const openAndWait=async row=>{await openRoute(row);await page.waitForFunction(({name,text})=>document.querySelector('#operatorConversationHeader')?.textContent.includes(name)&&document.querySelector('#chatRows')?.textContent.includes(text)&&document.querySelector('#chatText'),{name:row.customer_name,text:`Synthetic ${row.suffix} message 50`},{timeout:8000});};
+    const waitForFull=row=>page.waitForFunction(({name,text})=>document.querySelector('#operatorConversationContent')?.getAttribute('aria-busy')==='false'&&document.querySelector('#operatorConversationHeader')?.textContent.includes(name)&&document.querySelector('#chatRows')?.textContent.includes(text)&&document.querySelector('#chatText'),{name:row.customer_name,text:`Synthetic ${row.suffix} message 50`},{timeout:8000});
+    const openAndWait=async row=>{await openRoute(row);await waitForFull(row);};
 
     if(leaseTest){
       const a=dialogs[1],b=dialogs[2],last='Synthetic 02 message 50';
@@ -115,14 +116,21 @@ function percentile(values,p){const sorted=[...values].sort((a,b)=>a-b);return s
       assert.equal(await visible(),1,'valid server grant restored the exact history before the response');
       assert.equal(await page.locator('#chatRows .operator-message').count(),10);
       await page.waitForFunction(text=>!document.querySelector('#chatRows')?.textContent.includes(text),last,{timeout:17000});
-      historyGate=null;held.release();await openAndWait(a);await settled();
+      historyGate=null;held.release();await waitForFull(a);
       await page.evaluate(()=>{Object.defineProperty(navigator,'onLine',{configurable:true,value:false});window.dispatchEvent(new Event('offline'));});
       assert.equal(await visible(),0,'offline hides the granted history');
       const reconnect=gate();historyGate={channel_id:a.channel_id,gate:reconnect,persistent:true};
       await page.evaluate(()=>{Object.defineProperty(navigator,'onLine',{configurable:true,value:true});window.dispatchEvent(new Event('online'));});
       await Promise.race([reconnect.waiting,new Promise((_,reject)=>setTimeout(()=>reject(Error('Reconnect did not reauthorize')),6000))]);
       assert.equal(await visible(),0,'reconnect must wait for a new server confirmation');
-      historyGate=null;reconnect.release();await openAndWait(a);await settled();
+      historyGate=null;reconnect.release();await waitForFull(a);
+      await page.evaluate(()=>{Object.defineProperty(document,'hidden',{configurable:true,value:true});document.dispatchEvent(new Event('visibilitychange'));});
+      assert.equal(await visible(),0,'a sleeping tab drops its transcript');
+      const wake=gate();historyGate={channel_id:a.channel_id,gate:wake,persistent:true};
+      await page.evaluate(()=>{Object.defineProperty(document,'hidden',{configurable:true,value:false});document.dispatchEvent(new Event('visibilitychange'));});
+      await Promise.race([wake.waiting,new Promise((_,reject)=>setTimeout(()=>reject(Error('Resume did not reauthorize')),6000))]);
+      assert.equal(await visible(),0,'wake waits for authorization even inside the old window');
+      historyGate=null;wake.release();await waitForFull(a);
       await openAndWait(b);await settled();
       const denial=gate();historyGate={channel_id:a.channel_id,gate:denial};deniedChannel=a.channel_id;
       await openRoute(a);await denial.waiting;assert.equal(await visible(),1);denial.release();
@@ -230,7 +238,10 @@ function percentile(values,p){const sorted=[...values].sort((a,b)=>a-b);return s
           },{capture:true,once:true}));
         },row);
         await rowFor(row).click();
-        const sample=await page.evaluate(()=>window.__clickSample);
+        const sample=await page.evaluate(()=>new Promise((resolve,reject)=>{
+          const timer=setTimeout(()=>reject(Error('No visible frame after the list click')),20000);
+          window.__clickSample.then(result=>{clearTimeout(timer);resolve(result);},error=>{clearTimeout(timer);reject(error);});
+        }));
         samples.push(sample[0]);headers.push(sample[3]);handlers.push(sample[5]);
         if(sample[1]!==null)requestStart.push(sample[1]);
         if(sample[2]!==null)responseEnd.push(sample[2]);
