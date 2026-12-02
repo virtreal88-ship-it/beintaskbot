@@ -45,11 +45,11 @@
   `);
   document.head.append(style);
   const statuses = {posting:'Отправляется', queued:'В очереди', sending:'Отправляется',
-    submitted:'Ожидает подтверждения TikTok', accepted:'Отправлено', unknown:'Результат неизвестен',
+    submitted:'Ожидает подтверждения TikTok', accepted:'Доставлено', unknown:'Результат неизвестен',
     cancelled:'Не отправлено', missing:'Команда не зарегистрирована'};
   const otherStatuses={
-    az:{posting:'Göndərilir',queued:'Növbədə',sending:'Göndərilir',submitted:'TikTok təsdiqi gözlənilir',accepted:'Göndərildi',unknown:'Nəticə naməlumdur',cancelled:'Göndərilmədi',missing:'Sorğu qeydə alınmayıb'},
-    en:{posting:'Sending',queued:'Queued',sending:'Sending',submitted:'Awaiting TikTok confirmation',accepted:'Sent',unknown:'Outcome unknown',cancelled:'Not sent',missing:'Request not registered'}
+    az:{posting:'Göndərilir',queued:'Növbədə',sending:'Göndərilir',submitted:'TikTok təsdiqi gözlənilir',accepted:'Çatdırılıb',unknown:'Nəticə naməlumdur',cancelled:'Göndərilmədi',missing:'Sorğu qeydə alınmayıb'},
+    en:{posting:'Sending',queued:'Queued',sending:'Sending',submitted:'Awaiting TikTok confirmation',accepted:'Delivered',unknown:'Outcome unknown',cancelled:'Not sent',missing:'Request not registered'}
   };
   const sendStages={
     ru:{session:'Сессия шлюза',owner:'Проверка аккаунта',history:'Загрузка переписки',assignment:'Назначение диалога',composer:'Поле отправки TikTok',access:'Проверка прав сотрудника',target:'Проверка получателя'},
@@ -184,7 +184,7 @@
       button.dataset.listMessageAt=stamp;
       const route={lifecycle_enabled:!!context.source,lifecycle:{state:row.state}};
       button.innerHTML=window.tenantOperator.dialogRowContent({
-        name, identityText:[row.confirmed_phone||row.shared_phone,'TikTok'].filter(Boolean).join(' · '),
+        name, identityText:[row.manual_phone||row.confirmed_phone||row.shared_phone,'TikTok'].filter(Boolean).join(' · '),
         timeText:stamp?window.tenantOperator.formatDialogListTime(stamp):'',avatar:avatar(row).innerHTML,
         lifecycle:window.tenantOperator.cardLifecycleBadge(route),unread:row.unread||0,
         companyName:context.companyNames.get(row.thread)||row.dialog_company_name,preview:row.preview
@@ -339,6 +339,7 @@
   }
   function updateComposer(view,allowed){
     view.allowed=allowed;
+    if(view.phoneButton)view.phoneButton.disabled=!allowed;
     view.input.disabled=!allowed;
     view.emoji?.setDisabled(!allowed);
     view.send.disabled=!allowed||!view.input.value.trim();
@@ -476,11 +477,30 @@
     back.setAttribute('aria-label',labels().back);back.title=labels().back;
     const header=byId('operatorConversationHeader');
     window.tenantOperator.renderHistoryHeader(header,{provider:'tiktok',channel_name:'TikTok'},
-      {name:row.title||row.thread,phone:row.confirmed_phone||row.shared_phone||''});
+      {name:row.title||row.thread,phone:row.manual_phone||row.confirmed_phone||row.shared_phone||''});
     const title=header.querySelector('.operator-conversation-head-copy');
     const subtitle=title.querySelector('[data-header-meta]'),companyName=title.querySelector('[data-header-company]');
     const photo=avatar(row);photo.classList.add('operator-header-avatar');
-    title.querySelector('.operator-header-avatar').replaceWith(photo);
+    const phoneButton=node('button','','operator-row-avatar operator-header-avatar');
+    phoneButton.type='button';
+    const phoneCopy=({ru:['Номер диалога','Изменить номер диалога'],az:['Dialoqun nömrəsi','Dialoqun nömrəsini dəyiş'],en:['Dialog phone','Edit dialog phone']})[window.tenantI18n?.language]||['Dialog phone','Edit dialog phone'];
+    phoneButton.title=phoneCopy[1];phoneButton.setAttribute('aria-label',phoneCopy[1]);
+    phoneButton.append(...photo.childNodes);
+    phoneButton.disabled=!row.can_reply;
+    phoneButton.onclick=async()=>{
+      const item=context.rows.find(entry=>entry.thread===view.id);
+      if(!view.isCurrent()||!item?.can_reply)return;
+      const raw=window.prompt(phoneCopy[0]+' (+…)',item.manual_phone||item.confirmed_phone||item.shared_phone||'');
+      if(raw===null)return;
+      const phone=raw.replace(/[ ()-]/g,'');
+      if(phone&&!/^\+[1-9][0-9]{6,14}$/.test(phone)){view.error.textContent=phoneCopy[0]+': +123456789';return;}
+      try{
+        const saved=await chatApi(context,{manual_phone:'1'},{thread:view.id,phone,previous:item.manual_phone||''},view.abort.signal);
+        if(view.isCurrent()){item.manual_phone=saved.manual_phone;view.phoneSubtitle.textContent=item.manual_phone||item.confirmed_phone||item.shared_phone||'';draw();}
+      }catch(err){if(view.isCurrent())view.error.textContent=err.message;}
+    };
+    view.phoneButton=phoneButton;
+    title.querySelector('.operator-header-avatar').replaceWith(phoneButton);
     view.phoneSubtitle=subtitle.querySelector('[data-header-phone]')||node('span','','operator-client-phone');
     if(!view.phoneSubtitle.isConnected)subtitle.prepend(view.phoneSubtitle);
     view.lifecycle=node('small','','operator-agent-label');subtitle.append(view.lifecycle);
@@ -708,7 +728,7 @@
           const current=rows.find(row=>row.thread===chat.id);
           if(!current) window.tenantOperator.closeDialog(false,true);
           else if(!chat.transitioning&&(!chat.workState||current.revision>=chat.workState.revision)){
-            chat.phoneSubtitle.textContent=current.confirmed_phone||current.shared_phone||'';
+            chat.phoneSubtitle.textContent=current.manual_phone||current.confirmed_phone||current.shared_phone||'';
             workControls(chat,current,ctx.readOnly);
             chat.canReplyKnown=current.can_reply===true||chat.canReplyKnown;
             updateComposer(chat,current.can_reply===true);

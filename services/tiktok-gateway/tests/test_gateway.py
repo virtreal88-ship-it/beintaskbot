@@ -192,6 +192,21 @@ class HistoryTests(Store, unittest.TestCase):
         self.assertEqual((inbox("41")["unread"], inbox("42")["unread"]), (1, 2))
         self.assertEqual([r["message"] for r in j.history(*sc, "thread") if r["new_incoming"]], ["13", "15"])
 
+    def test_manual_dialog_phone_does_not_become_verified_proof(self):
+        self.seed()
+        j, sc = self.journal, self.scope
+        j.bind_peer(*sc, "thread", "peer")
+        j.transition(*sc, "thread", "41", "accept", 0)
+        with self.assertRaises(PermissionError):
+            j.set_manual_phone(*sc, "thread", "42", "+12025550123", "")
+        j.set_manual_phone(*sc, "thread", "41", "+12025550123", "")
+        self.assertEqual(Journal(j.path).threads(*sc,operator="41")[0]["manual_phone"], "+12025550123")
+        self.assertNotIn("confirmed_phone", j.thread_proof(*sc, "thread"))
+        with self.assertRaises(Conflict):
+            j.set_manual_phone(*sc, "thread", "41", "", "")
+        j.set_manual_phone(*sc, "thread", "41", "", "+12025550123")
+        self.assertNotIn("manual_phone", j.threads(*sc,operator="41")[0])
+
     def test_submitted_echo_survives_completion_and_has_one_exact_id(self):
         self.seed()
         j, sc = self.journal, self.scope
