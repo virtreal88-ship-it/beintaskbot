@@ -73,3 +73,20 @@ Shared mount is one import and one route in tenant_web_routes.py. There are no
 changes to gateway code, WhatsApp transport, AI state, UI, or /webapp.
 Deploy gateway proof support before enabling document UI. No deployment or
 production data changes performed by this branch.
+
+## Offline integration regression
+
+`python -m pytest tests/test_external_dialog_gateway_integration.py -q`
+exercises the real Gateway private HTTP handler and journal, backend proof
+verification, document creation/read/retry, confirmed-phone WhatsApp links and
+reconnect invalidation. It needs the Gateway v2 code from PR #1190; before that
+code is integrated it explicitly skips rather than substituting a mock proof.
+All messages, credentials and database rows are synthetic. The regular
+`test_external_dialog_documents_postgres.py` suite runs against a disposable
+localhost PostgreSQL via `BEINTASKBOT_TEST_POSTGRES_DSN`.
+
+Compatibility with the native task extensions in #1185 preserves their origin,
+priority, creation fingerprint and source-task deal promotion logic. The only
+native writer addition is an optional borrowed transaction connection. This
+endpoint's current task create contract still requires a linked deal; broader
+native task origins remain available through their existing APIs.
