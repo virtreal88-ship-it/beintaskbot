@@ -472,6 +472,27 @@ class MarkupTests(Store, unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(history, self.journal.history(*self.scope, "d19"))
             finally:
                 await browser.close()
+    async def test_provisional_send_echo_waits_for_observable_id(self):
+        from types import SimpleNamespace
+        self.seed()
+        request=self.enqueue()
+        job=self.journal.claim({},time.time())
+        self.journal.submitted(job)
+        observations=[]
+        async def read(*args,**kwargs):
+            observations.append(args)
+            if len(observations)==1:
+                normalize([{'body':job['body'],'sender':'/@owner'}],'owner')
+                self.fail('A provisional bubble must not advance history')
+            self.journal.page(*self.scope,'thread',[row(12),row(13,job['body'],'owner')],previous='12')
+        browser=SimpleNamespace(journal=self.journal,scope=self.scope,owner='owner')
+        editor=SimpleNamespace(evaluate=AsyncMock(return_value=''))
+        with patch('railway_runtime.sync_open_thread',side_effect=read):
+            receipt=await RailwayBrowser.wait_for_send_echo(browser,None,editor,job,'12','peer')
+        self.journal.complete_send(job,receipt)
+        self.assertEqual(self.journal.command(*self.scope,request),{'status':'accepted','receipt':'13'})
+        self.assertEqual(len(observations),2)
+
     async def test_chromium_restarts_with_its_encrypted_profile(self):
         from playwright.async_api import async_playwright
 

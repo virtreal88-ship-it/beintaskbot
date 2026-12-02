@@ -20,7 +20,7 @@ from owner_desktop import OWNER_LOGIN_SECONDS, owner_desktop
 from private_api import application
 from profiles import ProfileVault
 from qr_login import QRPage
-from web_history import (LIST, THREAD, capture_media, handle, inbox_head, open_thread, sync_open_thread,
+from web_history import (LIST, THREAD, PendingMessageIdentity, capture_media, handle, inbox_head, open_thread, sync_open_thread,
                          sync_thread_list)
 
 INBOX = "https://www.tiktok.com/business-suite/messages"
@@ -657,6 +657,30 @@ class RailwayBrowser:
             if job["kind"] == "send" and not job.get("_click_attempted"):
                 self.journal.cancel_before_dispatch(job)
 
+    async def wait_for_send_echo(self,frame,editor,job,previous,peer):
+        # After the sole click Chromium can render the draft as a provisional bubble.
+        # Retry only observation. A different route, unexpected markup or an expired
+        # observation window leaves the original command submitted without a receipt.
+        async with asyncio.timeout(15):
+            for attempt in range(9):
+                try:
+                    await sync_open_thread(frame,self.journal,*self.scope,self.owner,
+                                           job['thread'],peer,latest_first=True)
+                except PendingMessageIdentity:
+                    pass
+                else:
+                    draft=await editor.evaluate("""el=>{
+                      const copy=el.cloneNode(true);
+                      copy.querySelectorAll('[contenteditable=false],[data-placeholder]:not([contenteditable]),[aria-hidden=true]').forEach(n=>n.remove());
+                      return copy.textContent.trim();
+                    }""")
+                    if not draft:
+                        receipt=self.journal.rendered_send_echo(job,previous)
+                        if receipt:
+                            return receipt
+                if attempt<8:
+                    await asyncio.sleep(0.6+attempt*0.15)
+
     async def _run(self, job):
         if (job["kind"]=="sync" and self.state=="browser_unavailable" and self.vault.exists(*self.scope)
                 and self.card is None and self.retry_at<=time.time()):
@@ -713,21 +737,7 @@ class RailwayBrowser:
                     job["_click_attempted"] = True
                     await send.click(timeout=5000)
                     self.journal.submitted(job)
-                    for attempt in range(6):
-                        # Stay in the just-verified conversation. Reopening its row can
-                        # reset a virtualized echo before TikTok assigns the native ID.
-                        await sync_open_thread(frame,self.journal,*self.scope,self.owner,target,verified,latest_first=True)
-                        draft=await editor.evaluate("""el=>{
-                          const copy=el.cloneNode(true);
-                          copy.querySelectorAll('[contenteditable=false],[data-placeholder]:not([contenteditable]),[aria-hidden=true]').forEach(n=>n.remove());
-                          return copy.textContent.trim();
-                        }""")
-                        if draft!=job["body"].strip():
-                            receipt = self.journal.rendered_send_echo(job, previous)
-                            if receipt:
-                                return receipt
-                        if attempt < 5:
-                            await asyncio.sleep(0.6+attempt*0.2)
+                    return await self.wait_for_send_echo(frame,editor,job,previous,verified)
                 else:
                     self.last_history_batch = None
                     if await frame.locator(EMPTY).first.is_visible() and not await frame.locator(THREAD).first.is_visible():
