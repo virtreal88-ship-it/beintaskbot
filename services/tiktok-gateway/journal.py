@@ -123,6 +123,7 @@ CREATE TABLE IF NOT EXISTS peer_avatars (
   checked_at INTEGER NOT NULL,image BLOB,PRIMARY KEY(tenant,account,thread),
   FOREIGN KEY(tenant,account,thread) REFERENCES thread_peers
 );
+CREATE INDEX IF NOT EXISTS phone_scan_page ON messages(tenant,account,sequence);
 CREATE TABLE IF NOT EXISTS message_quotes (
   tenant TEXT NOT NULL,account TEXT NOT NULL,thread TEXT NOT NULL,message TEXT NOT NULL,body TEXT NOT NULL,quoted_id TEXT,
   PRIMARY KEY(tenant,account,thread,message),FOREIGN KEY(tenant,account,thread,message) REFERENCES messages(tenant,account,thread,message)
@@ -552,8 +553,12 @@ class Journal:
                     db.execute("INSERT INTO message_media(tenant,account,thread,message,kind,share_url) VALUES(?,?,?,?,?,?)",
                                (*key,row["kind"],row.get("share_url")))
                 last_position = position
+                event_at=message_time(key[-1],row.get("stamp"))
+                # A directory signature can also change when TikTok relabels a date.
+                # An initial import must not reopen old chats for the whole team.
+                recent_initial=initial_activity and index==len(rows)-1 and (event_at is None or event_at>=time.time()-1800)
                 if not facts[1] and ((previous is not None and index >= first_new)
-                                     or (initial_activity and index == len(rows) - 1)):
+                                     or recent_initial):
                     incoming.append(position)
                 if first_position is None:
                     first_position = position

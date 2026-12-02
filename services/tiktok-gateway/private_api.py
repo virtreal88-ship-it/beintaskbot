@@ -135,6 +135,7 @@ def application(journal, tenant, account, token, *, test_thread=None, transport=
                 rank=getattr(runtime,"inbox_order",{})
                 for row in rows:
                     if row["thread"] in rank:row["inbox_rank"]=rank[row["thread"]]
+                    if not runtime or runtime.state not in ("connected","sync_error"):row["can_reply"]=False
                 return reply({"state":runtime.state if runtime else "disabled","dialogs":rows,
                               "next":rows[-1]["thread"] if len(rows)==500 else None})
             limit = int(query.get("limit", "50"))

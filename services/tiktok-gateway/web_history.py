@@ -74,7 +74,7 @@ async def visible_messages(history, thread, account_handle):
           const quote=item.querySelector('[data-e2e="dm-quoted-message"],[data-e2e="reply-message-content"],blockquote');
           const sharedUrl=share?share.origin+share.pathname:null;
           return [{marker,kind,quote:quote?.innerText,quoted_id:quote?.getAttribute("data-message-id"),share_url:sharedUrl,sender:author?.getAttribute('href'),
-                   stamp:item.querySelector("time[datetime]")?.dateTime, body:body?.innerText?.trim()||({audio:"[Audio]",video:"[Video]",image:"[Photo]",share:"[TikTok]",unsupported:"[TikTok: unsupported attachment]"}[kind])}];
+                   stamp:item.querySelector("time[datetime]")?.dateTime, body:body?.innerText?.trim()?body.innerText:({audio:"[Audio]",video:"[Video]",image:"[Photo]",share:"[TikTok]",unsupported:"[TikTok: unsupported attachment]"}[kind])}];
         })};
     }""", {"thread": THREAD, "item": ITEM})
     if data["thread"] != thread:

@@ -569,7 +569,7 @@
         }
         if(!state)state=await chatApi(ctx,ctx.source?{workspace:'1'}:{account:'1'},null,ctx.abort.signal);
         const rows=[];
-        if(['connected','sync_error','resuming'].includes(state.state)){
+        if(Array.isArray(state.dialogs)||['connected','sync_error','resuming'].includes(state.state)){
           if(Array.isArray(state.dialogs)){
             let page=state;
             while(true){
