@@ -1290,7 +1290,7 @@ body[data-app-ui=kwid] .app-avatar-button{position:relative;border-radius:50%}
       else if(id)await api('/api/platform/crm/native/tasks/'+id,{method:'POST',body:JSON.stringify({action:'update',...body})});
       else{if(!$('nativeTaskRequest').value)$('nativeTaskRequest').value=crypto.randomUUID();await api('/api/platform/crm/native/tasks',{method:'POST',body:JSON.stringify({deal_id:$('nativeTaskDeal').value,...body,request_id:$('nativeTaskRequest').value})})}
       if(key!==nativeTaskProfileKey||epoch!==nativeTaskFormEpoch||!nativeTaskAllowed())return;
-      const contextual=Boolean(nativeTaskOrigin);$('nativeTaskForm').dataset.dirty='false';closeNativeTaskForm({restore:false,task});resetNativeTaskForm();
+      const contextual=Boolean(nativeTaskOrigin||nativeTaskOnClose);$('nativeTaskForm').dataset.dirty='false';closeNativeTaskForm({restore:false,task});resetNativeTaskForm();
       if(task){window.tenantTaskFlow.confirmed('native',task);if(state.view==='tasks')await window.tenantTaskFlow.open('native',task.id,{push:false});else if(!contextual)await window.tenantTaskFlow.openFromLink('native',task.id);}else await loadNativeTasks();
     }catch(error){if(key===nativeTaskProfileKey&&epoch===nativeTaskFormEpoch&&(window.tenantTaskFlow||nativeTaskAllowed())){
       if(window.tenantTaskFlow){nativeTaskHold=error.unknown?'unknown':error.code==='task_conflict'?'conflict':'';nativeTaskFeedback=error.unknown?window.tenantTaskFlow.labels().unknown:error.code==='task_conflict'?window.tenantTaskFlow.labels().conflict:error.status===403?window.tenantTaskFlow.labels().writeDenied:'';if(error.status===403||error.status===409&&error.code!=='task_conflict')void window.tenantTaskFlow.proveAccess();}
