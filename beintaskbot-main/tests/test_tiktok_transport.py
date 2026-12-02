@@ -359,7 +359,8 @@ class TransportTests(unittest.IsolatedAsyncioTestCase):
                             async def site(route):
                                 url=route.request.url
                                 if url.endswith("/login/qrcode"):
-                                    return await route.fulfill(status=302,headers={"Location":"/business-suite/messages"})
+                                    return await route.fulfill(content_type="text/html",
+                                        body="<script>location.replace('/business-suite/messages')</script>")
                                 if url.endswith("/business-suite/messages"):
                                     html='<header><button>Avatar</button></header><div data-e2e="dm-new-empty-inbox">Empty</div>'
                                 elif url=="https://www.tiktok.com/@owner":
