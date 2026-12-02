@@ -87,6 +87,7 @@ class RailwayBrowser:
         self.window_key = None
         self.window_ready = False
         self.window_opened = False
+        self.login_deadline = 0
         self.slot = asyncio.Lock()
         self.pairing = None
         self.qr = None
@@ -113,7 +114,9 @@ class RailwayBrowser:
         if self.last_pairing is not None:
             result["last_pairing"] = self.last_pairing.copy()
         if card and self.card == card and self.window_ready and self.window_key:
-            result["owner_window"] = True
+            remaining_ms = self.window_remaining_ms()
+            if remaining_ms > 0:
+                result.update(owner_window=True, window_remaining_ms=remaining_ms)
         if self.retry_at > now:
             result.update(retry_reason=self.pause_reason, retry_remaining_ms=int((self.retry_at - now) * 1000) + 1,
                           retry_scheduled=self.retry_ready is not None)
@@ -130,11 +133,15 @@ class RailwayBrowser:
         return self.status(card)
 
     def window_access(self, card):
-        if not card or self.card != card or not self.window_ready or not self.window_key:
+        if (not card or self.card != card or not self.window_ready or not self.window_key
+                or self.window_remaining_ms() <= 0):
             raise Conflict("Owner window is closed")
         self.window_opened = True
         self.touch(card)
         return {"window_key": self.window_key}
+
+    def window_remaining_ms(self):
+        return max(0, int((self.login_deadline - asyncio.get_running_loop().time()) * 1000))
 
     def expire_card(self, card, reason="heartbeat_expired"):
         if self.card == card and self.pairing and not self.pairing.done():
@@ -195,8 +202,7 @@ class RailwayBrowser:
     async def pair(self):
         try:
             try:
-                async with asyncio.timeout(OWNER_LOGIN_SECONDS):
-                    await self.authenticate()
+                await self.timed_login()
             except PairingPostponed:
                 # Only the observed temporary status-check error is eligible for one retry.
                 # No Chromium, QR renewal or TikTok requests while the card waits.
@@ -209,8 +215,7 @@ class RailwayBrowser:
                 self.retry_ready = None
                 self.last_pairing["site_event"] = "not_observed"
                 self.last_pairing["scan_reported"] = False
-                async with asyncio.timeout(OWNER_LOGIN_SECONDS):
-                    await self.authenticate()
+                await self.timed_login()
             self.journal.enable(*self.scope)
             self.pause_reason, self.retry_at = None, 0
             self.state = "connected"
@@ -222,6 +227,21 @@ class RailwayBrowser:
             log.warning("TikTok pairing requires owner attention (%s)", type(exc).__name__)
         finally:
             self.release_card()
+
+    async def timed_login(self):
+        limit = asyncio.timeout(OWNER_LOGIN_SECONDS)
+        self.login_deadline = limit.when()
+        self.window_opened = False
+        try:
+            async with limit:
+                await self.authenticate()
+        except TimeoutError:
+            if limit.expired() and self.window_opened:
+                self.last_pairing["site_event"] = "owner_window_expired"
+            raise
+        finally:
+            self.login_deadline = 0
+            self.window_opened = False
 
     async def authenticate(self):
         async with self.page() as page:
@@ -326,7 +346,9 @@ class RailwayBrowser:
                 if observation.post_scan_error_at is not None:
                     self.qr = self.qr_expiry = None
                     self.state = "confirming"
-                    if time.monotonic() - observation.post_scan_error_at >= POST_SCAN_HANDOFF_SECONDS:
+                    # Once the owner requests the viewer, the same first-party page stays
+                    # available until the existing login deadline. No new QR or navigation.
+                    if not self.window_opened and time.monotonic() - observation.post_scan_error_at >= POST_SCAN_HANDOFF_SECONDS:
                         report("post_scan_unconfirmed")
                         raise Conflict("Scanned QR did not lead to a verified browser login")
                     await asyncio.sleep(.4)
