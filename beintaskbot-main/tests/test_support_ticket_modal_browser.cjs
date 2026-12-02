@@ -136,6 +136,8 @@ function installCardFixture(){
       if(method==='GET')return reply({sources:[{channel_id:fixture.otherSource,name:'Personal source',owned_by_me:true},{channel_id:channel,name:'Shared source',owned_by_me:false}]});
       const outgoing=JSON.parse(options.body);fixture.newCaseChatPosts=(fixture.newCaseChatPosts||0)+1;
       if(outgoing.case_ticket_id!==caseB||outgoing.channel_id!==fixture.otherSource||outgoing.phone!=='+994500000042'||!outgoing.text)return reply('Wrong route',400);
+      const existing=fixture.caseSourceList.find(row=>row.case_linked===true&&row.channel_id===outgoing.channel_id);
+      if(existing)return reply({route:existing,existing:true});
       const newRoute={...route,channel_id:fixture.otherSource,channel_name:'Personal source'};
       fixture.caseSourceList.push({...newRoute,case_linked:true});return reply({route:newRoute,state:'accepted'});
     }
@@ -717,13 +719,22 @@ function installCardFixture(){
    assert.equal(await selectedLinkedSource.locator('.support-linked-source-avatar').count(),1);
    assert.equal(await selectedLinkedSource.locator('.support-linked-source-title').textContent(),'Synthetic customer');
    assert.match(await selectedLinkedSource.locator('.support-linked-source-sub').textContent(),/Personal source/);
-   assert.equal(await startCaseChat.count(),0);
+   assert.equal(await startCaseChat.isEnabled(),true,'the plus remains available for the next message');
    assert.equal(await page.evaluate(()=>notificationCaseFixture.newCaseChatPosts),1);
    await page.locator('#supportTab-overview').click();
    await liveTab.click();
    await page.locator('#supportLinkedSources').getByRole('button',{name:'Personal source',exact:true}).waitFor();
-   assert.equal(await startCaseChat.count(),0,'the saved case link is reloaded, not just held in the open tab');
+   await startCaseChat.click();
+   await newChat.waitFor();
+   assert.equal(await newChat.locator('[data-field=source] option').count(),1);
+   assert.equal(await newChat.locator('[data-field=phone]').inputValue(),'+994500000042');
    assert.equal(await page.evaluate(()=>notificationCaseFixture.newCaseChatPosts),1);
+   await newChat.locator('[data-field=text]').fill('Synthetic follow-up');
+   await newChat.locator('[data-new-chat-send]').click();
+   await newChat.waitFor({state:'hidden'});
+   assert.equal(await page.locator('#supportLinkedSources').getByRole('button',{name:'Personal source',exact:true}).count(),1);
+   assert.equal(await page.evaluate(()=>notificationCaseFixture.newCaseChatPosts),2);
+   assert.equal(await page.evaluate(()=>notificationCaseFixture.caseSourceList.filter(row=>row.case_linked).length),1);
    await page.locator('#supportTab-overview').click();
    await page.evaluate(()=>{delete notificationCaseFixture.caseSourceList;});
    await page.evaluate(()=>{notificationCaseFixture.crossOwnerDialog=false;notificationCaseFixture.dialogueDenied=true;});
