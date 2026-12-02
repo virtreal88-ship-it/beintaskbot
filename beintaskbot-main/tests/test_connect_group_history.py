@@ -419,6 +419,28 @@ def test_signed_echo_enriches_local_send_for_group_dedup(history_db,monkeypatch,
     assert len(scoped)==1 and scoped[0]['direction']=='incoming'
 
 
+@pytest.mark.parametrize('name,raw,kind,confirmed',[
+    ('Synthetic employee',{'verified_employee_id':11},'operator',True),
+    ('Unknown sender',{'source':'unknown'},'operator',False),
+    ('Operator',{'source':'linked_phone'},'linked_phone',False),
+    ('AI Agent',{'source':'connect'},'ai',False),
+    ('Operator',{'ai_authored':True},'ai',False),
+])
+def test_direct_outbound_author_provenance(name,raw,kind,confirmed):
+    view=dialogs._message({'channel':'connect:'+CA,'direction':'outgoing','message_type':'text','raw':raw,'author_name':name})
+    assert (view['author_type'],view['author_name'],bool(view.get('crm_employee_author')))==(kind,name,confirmed)
+
+
+def test_restore_only_confirmed_employee_placeholder(history_db):
+    history_db.execute("UPDATE saas_tenant_members SET display_name='Synthetic name' WHERE tenant_id=%s AND telegram_id=11",(A,))
+    messages=[{'direction':'outgoing','raw':{'verified_employee_id':11},'author_name':'Operator'},
+              {'direction':'outgoing','raw':{'verified_employee_id':11},'author_name':'Saved name'},
+              {'direction':'outgoing','raw':{'source':'unknown'},'author_name':'Unknown sender'}]
+    with history_db.cursor() as cur:
+        dialogs._restore_employee_names(cur,A,messages)
+    assert [message['author_name'] for message in messages]==['Synthetic name','Saved name','Unknown sender']
+
+
 def test_synchronous_group_receipt_collapses_cross_channel_copy_without_echo(history_db,monkeypatch):
     import tenant_connect_transport as transport
     d=history_db

@@ -263,17 +263,17 @@ def test_visible_media_uses_shared_transport_admission(monkeypatch,kind,mime):
     fetched.assert_awaited_once_with(current,preview_documents=True,automatic_photo=True)
 
 
-def test_documents_remain_explicit_even_with_automatic_preview_flag(monkeypatch):
+def test_dialog_document_uses_scoped_automatic_preview(monkeypatch):
     from tenant_media_evidence import media_version
     current=item();current['row']['message_type']='document'
     monkeypatch.setattr(api,'load',Mock(return_value=current))
-    fetched=AsyncMock();monkeypatch.setattr(media,'download_media',fetched)
+    fetched=AsyncMock(return_value=(b'doc','application/pdf'));monkeypatch.setattr(media,'download_media',fetched)
     handle=api.handler(lambda _:PROFILE,AsyncMock(),Mock())
     response=run(handle(SimpleNamespace(query={'lead_id':'41','message_id':'connect:'+MID,
       'expected_tenant_id':A,'expected_user_id':'11',
       'auto_preview':'1','expected_media_version':media_version({})},headers={})))
-    assert response.status==400
-    fetched.assert_not_awaited()
+    assert response.status==200
+    fetched.assert_awaited_once_with(current,preview_documents=True,automatic_photo=True)
 
 
 

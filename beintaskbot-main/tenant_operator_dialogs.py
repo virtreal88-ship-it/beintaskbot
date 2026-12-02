@@ -309,6 +309,28 @@ def _attach_call_recording_directions(cur, tenant, rows):
             row['_call_recording_direction']=binding['direction']
 
 
+def _restore_employee_names(cur, tenant, messages):
+    """Resolve legacy placeholders only for a confirmed CRM sender on this page."""
+    pending = []
+    for message in messages:
+        if message.get('direction') != 'outgoing':
+            continue
+        raw = message.get('raw') or {}
+        employee = str(raw.get('verified_employee_id') or '') if isinstance(raw,dict) else ''
+        if not re.fullmatch(r'[1-9][0-9]{0,17}', employee):
+            continue
+        if str(message.get('author_name') or '').strip() in {'', 'Operator', 'WhatsApp operator', 'Unknown sender', employee}:
+            pending.append((message, int(employee)))
+    if pending:
+        cur.execute("""SELECT telegram_id, display_name FROM saas_tenant_members
+                       WHERE tenant_id=%s::uuid AND telegram_id=ANY(%s::bigint[])""",
+                    (tenant, sorted({employee for _, employee in pending})))
+        names = {row['telegram_id']: str(row['display_name'] or '').strip() for row in cur.fetchall()}
+        for message, employee in pending:
+            if names.get(employee):
+                message['author_name'] = names[employee]
+
+
 def _message(item, *, group=False, participant_names=None, employee_participants=None, contact_name='', contact_route=''):
     value = dict(item)
     confirmed_phone = value.pop('_participant_phone', None)
@@ -341,7 +363,12 @@ def _message(item, *, group=False, participant_names=None, employee_participants
         author_type = 'system'
     if direction == 'incoming' and (value.get('sending_number') or isinstance(raw,dict) and raw.get('verified_employee_id') is not None):
         author_type='employee'
-    if group and isinstance(raw,dict) and raw.get('ai_authored') is True:
+    if direction == 'outgoing' and isinstance(raw, dict) and author_type != 'ai':
+        if raw.get('verified_employee_id') is not None:
+            value['crm_employee_author'] = True
+        elif raw.get('source') == 'linked_phone':
+            author_type = 'linked_phone'
+    if isinstance(raw,dict) and raw.get('ai_authored') is True and (group or direction == 'outgoing'):
         author_type='ai'
     participant_jid, participant_alt, whatsapp_name = _participant_fields(raw)
     channel = str(value.get('channel') or '')
@@ -353,7 +380,7 @@ def _message(item, *, group=False, participant_names=None, employee_participants
     if group and direction=='outgoing' and author in {'Operator','WhatsApp operator'} and whatsapp_name:
         author=whatsapp_name
     participant_name = ''
-    if direction in {'incoming','outgoing'} and group and author_type!='ai' and not value.get('sending_number'):
+    if direction in {'incoming','outgoing'} and group and author_type!='ai' and not value.get('crm_employee_author') and not value.get('sending_number'):
         # Resolution is intentionally exact-JID scoped.  Do not conflate a
         # privacy LID with a phone JID, even if both are visible in one event.
         names = participant_names or {}
@@ -2036,6 +2063,8 @@ def history(profile,provider,lead_id,channel='',conversation='',before=None,anch
             has_more=len(messages)>message_limit
             timeline_messages=messages
             messages=messages[:message_limit]
+            if provider=='connect':
+                _restore_employee_names(cur,tenant,messages)
             if provider=='connect' and not colleague:
                 _attach_saved_audio_transcripts(cur,tenant,messages,conversation_id=conversation,view_channel=channel)
                 _attach_saved_visual_status(cur,tenant,messages)
