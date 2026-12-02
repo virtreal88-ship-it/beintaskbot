@@ -124,11 +124,15 @@ class Journal:
             identifier(after)
         with closing(self.connection()) as db:
             self.active(db, tenant, account)
-            rows = db.execute("""SELECT t.thread,t.title,p.peer FROM threads t
-                        LEFT JOIN thread_peers p USING(tenant,account,thread)
+            rows = db.execute("""SELECT t.thread,t.title,p.peer,substr(m.body,1,160) AS preview
+                        FROM threads t LEFT JOIN thread_peers p USING(tenant,account,thread)
+                        LEFT JOIN checkpoints c USING(tenant,account,thread)
+                        LEFT JOIN messages m ON (m.tenant,m.account,m.thread,m.message)=
+                                                (c.tenant,c.account,c.thread,c.message)
                         WHERE t.tenant=? AND t.account=? AND t.thread>? ORDER BY t.thread LIMIT ?""",
                               (tenant, account, after, limit))
             return [{"thread":row["thread"], "title":row["title"],
+                     **({"preview":row["preview"]} if row["preview"] else {}),
                      **({"can_reply":row["peer"] == reply_peer} if reply_peer is not None else {})} for row in rows]
 
     def connection(self):
@@ -197,6 +201,11 @@ class Journal:
             db.execute("UPDATE accounts SET enabled=0 WHERE tenant=? AND account=?", (tenant, account))
             db.execute("""UPDATE outbox SET status=CASE WHEN status='sending' THEN 'unknown' ELSE 'cancelled' END
                        WHERE tenant=? AND account=? AND status IN ('sending','queued')""", (tenant, account))
+
+    def knows_thread(self, tenant, account, thread):
+        with closing(self.connection()) as db:
+            return db.execute("SELECT 1 FROM threads WHERE tenant=? AND account=? AND thread=?",
+                              (tenant, account, identifier(thread))).fetchone() is not None
 
     def checkpoint(self, tenant, account, thread):
         with closing(self.connection()) as db:

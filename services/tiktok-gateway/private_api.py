@@ -91,6 +91,9 @@ def application(journal, tenant, account, token, *, test_thread=None, transport=
             if "thread" in query and set(query) <= {"thread", "limit", "before", "after"}:
                 # By default open the latest page for a chat.
                 if not await asyncio.to_thread(journal.checkpoint, *scope, query["thread"]):
+                    if (runtime and runtime.state in ("connected","sync_error","resuming")
+                            and await asyncio.to_thread(journal.knows_thread, *scope, query["thread"])):
+                        runtime.requested_history = query["thread"]
                     return reply({"error": "history_unavailable"}, 503)
                 before = int(query.get("before", 2**63 - 1)) if "after" not in query or "before" in query else None
                 after = int(query["after"]) if "after" in query else None
@@ -99,6 +102,10 @@ def application(journal, tenant, account, token, *, test_thread=None, transport=
             if set(query) <= {"limit", "after"}:
                 peer = (runtime.peer if runtime.state in ("connected","sync_error") else "") if runtime else None
                 rows = await asyncio.to_thread(journal.threads, *scope, query.get("after", ""), limit, reply_peer=peer)
+                order = getattr(runtime, "inbox_order", {})
+                for row in rows:
+                    if row["thread"] in order:
+                        row["inbox_rank"] = order[row["thread"]]
                 if not rows and not query.get("after") and not (runtime and runtime.state=="connected"):
                     return reply({"error": "list_unavailable"}, 503)
                 return reply({"dialogs": rows, "worker_running": runner is not None and not runner.done()})

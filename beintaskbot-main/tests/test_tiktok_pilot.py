@@ -161,7 +161,7 @@ class OwnerPilotTests(unittest.IsolatedAsyncioTestCase):
                             while not journal.checkpoint(*self.scope, "pilot"):
                                 await asyncio.sleep(0.05)
                         res = await self.crm.get(self.path, params=self.query)
-                        self.assertEqual((await res.json())["dialogs"], [{"thread":"pilot","title":"Peer"}])
+                        self.assertEqual((await res.json())["dialogs"], [{"thread":"pilot","title":"Peer","preview":"same"}])
                         command = {"thread":"pilot","request":str(uuid4()),"text":"answer"}
                         for _ in range(2):
                             self.assertEqual((await self.post(command)).status, 202)

@@ -42,7 +42,7 @@
       button.setAttribute('aria-selected',String(chat?.id===row.thread));
       button.append(node('span','TT','operator-row-avatar'));
       const body=node('span','','operator-row-body');
-      body.append(node('b',row.title||row.thread,'operator-row-title'),node('small','TikTok','operator-row-sub'));
+      body.append(node('b',row.title||row.thread,'operator-row-title'),node('small',row.preview?'TikTok · '+row.preview:'TikTok','operator-row-sub'));
       button.append(body); button.onclick=()=>open(row); host.append(button);
     }
     if (context.error) host.append(node('small',context.error));
@@ -63,6 +63,7 @@
       const fragment=document.createDocumentFragment();
       for (const row of fresh) {
         const bubble=node('article',row.body,'operator-message');
+        bubble.dataset.messageId=row.message;
         bubble.dataset.direction=row.outgoing?'outgoing':'incoming';
         bubble.append(node('small','@'+row.sender)); fragment.append(bubble);
       }
@@ -154,6 +155,7 @@
           } while(page.dialogs.length===100);
         }
         if(ctx!==context)return;
+        rows.sort((a,b)=>(a.inbox_rank??Infinity)-(b.inbox_rank??Infinity));
         ctx.rows=rows;ctx.error=state.state==='sync_error'?'TikTok · часть истории пока недоступна':'';
         if(chat) {
           const current=rows.find(row=>row.thread===chat.id);

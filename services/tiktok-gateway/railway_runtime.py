@@ -17,7 +17,7 @@ from owner_desktop import OWNER_LOGIN_SECONDS, owner_desktop
 from private_api import application
 from profiles import ProfileVault
 from qr_login import QRPage
-from web_history import (LIST, THREAD, handle, open_thread, sync_open_thread,
+from web_history import (LIST, THREAD, handle, inbox_head, open_thread, sync_open_thread,
                          sync_thread_list)
 
 INBOX = "https://www.tiktok.com/business-suite/messages"
@@ -194,6 +194,8 @@ class RailwayBrowser:
         if self.retry_at > time.time():
             self.state = "login_required"
         self.after = ""
+        self.inbox_order = {}
+        self.requested_history = None
 
     def status(self, card=None):
         if self.card is not None and self.card != card:
@@ -525,6 +527,38 @@ class RailwayBrowser:
         await sync_open_thread(frame, self.journal, *self.scope, self.owner, thread, known, remember_peer=True)
         return self.journal.peer(*self.scope, thread)
 
+    async def sync_inbox(self, frame):
+        head = await inbox_head(frame, self.journal, *self.scope)
+        self.inbox_order = {thread: rank for rank, thread in enumerate(head)}
+        requested = self.requested_history
+        self.requested_history = None
+        visited = set()
+        partial = False
+
+        async def sync_once(thread):
+            nonlocal partial
+            if thread in visited:
+                return
+            visited.add(thread)
+            try:
+                await self.sync_thread(frame, thread)
+            except (LookupError, ValueError, TimeoutError, BrowserTimeout):
+                partial = True
+
+        # Read current conversations before walking a potentially very large inbox.
+        for thread in dict.fromkeys(([requested] if requested else []) + head[:3]):
+            await sync_once(thread)
+
+        batch = self.journal.threads(*self.scope, self.after, 3)
+        if not batch:
+            batch = self.journal.threads(*self.scope, "", 3)
+        for item in batch:
+            self.after = item["thread"]
+            await sync_once(self.after)
+
+        await sync_thread_list(frame, self.journal, *self.scope)
+        return not partial
+
     async def run(self, job):
         if self.state not in ("resuming","connected","sync_error"):
             return
@@ -563,19 +597,7 @@ class RailwayBrowser:
                     if await frame.locator(EMPTY).first.is_visible() and not await frame.locator(THREAD).first.is_visible():
                         self.state = "connected"
                         return
-                    await sync_thread_list(frame, self.journal, *self.scope)
-                    batch = self.journal.threads(*self.scope, self.after, 5)
-                    if not batch:
-                        self.after = ""
-                        batch = self.journal.threads(*self.scope, "", 5)
-                    partial = False
-                    for item in batch:
-                        self.after = item["thread"]
-                        try:
-                            await self.sync_thread(frame, self.after)
-                        except (Conflict, LookupError, ValueError, TimeoutError):
-                            partial = True
-                    if partial:
+                    if not await self.sync_inbox(frame):
                         self.state = "sync_error"
                         return
                 self.state = "connected"
