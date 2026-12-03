@@ -6,7 +6,7 @@ from test_internal_ai_tools import A,AGENT,PROFILE,workspace,runtime,tools,live
 from test_ai_crm_tools_sources import configure
 
 
-@pytest.mark.parametrize("external_change",[False,True])
+@pytest.mark.parametrize("external_change",[False,True,'replacement'])
 def test_tiktok_follow_up_tracks_exact_linked_deal(workspace,monkeypatch,external_change):
     from tenant_external_dialog_schema import migrate
     from tenant_ai_tool_source import tiktok_evidence
@@ -71,15 +71,26 @@ def test_tiktok_follow_up_tracks_exact_linked_deal(workspace,monkeypatch,externa
         monkeypatch.setenv('TENANT_SCOPED_ACCESS_ENABLED','false')
     workspace.execute('UPDATE saas_ai_follow_up_live SET check_at=now()');workspace.commit()
     live._due_row(workspace,(A,AGENT,sequence,route),evidence=evidence);workspace.commit()
-    if external_change:
+    if external_change is True:
         workspace.execute("UPDATE saas_crm_native_deals SET stage_id='other' WHERE tenant_id=%s AND id=%s",(A,result['result']['deal_id']))
+    elif external_change=='replacement':
+        from tenant_crm_native_deals import create_deal
+        from tenant_external_dialog_documents import _link
+        replacement=create_deal(A,'Replacement deal','native:sales','open',responsible_id=11,
+                                actor_id=11,connection=workspace)
+        with workspace.cursor() as cur:
+            cur.execute("SELECT route_id FROM saas_external_dialog_documents WHERE tenant_id=%s AND id=%s AND kind='deal'",(A,result['result']['deal_id']))
+            route_id=cur.fetchone()['route_id']
+            cur.execute("DELETE FROM saas_external_dialog_documents WHERE tenant_id=%s AND id=%s AND kind='deal'",(A,result['result']['deal_id']))
+            _link(cur,A,11,route_id,('deal',str(replacement['id'])))
     workspace.execute("UPDATE saas_ai_follow_up_live SET check_at=now(),last_step_at=now()-interval '2 minutes'")
     workspace.commit()
     live._due_row(workspace,(A,AGENT,sequence,route),evidence=evidence);workspace.commit()
     state=live.execute(PROFILE,{**request,'action':'list'},evidence=evidence)['sequences'][0]
     if external_change:
         assert state['state']=='stopped' and state['reason']=='deal_changed'
-        assert workspace.execute('SELECT stage_id FROM saas_crm_native_deals WHERE archived_at IS NULL')==[{'stage_id':'other'}]
+        expected='other' if external_change is True else 'open'
+        assert workspace.execute('SELECT stage_id FROM saas_crm_native_deals WHERE tenant_id=%s AND id=%s',(A,result['result']['deal_id']))==[{'stage_id':expected}]
     else:
         assert state['state']=='active' and state['operation_state']=='pending'
         moved=runtime.resolve(PROFILE,state['operation_id'],{'decision':'approve'},evidence=evidence)

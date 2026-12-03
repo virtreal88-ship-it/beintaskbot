@@ -179,7 +179,7 @@ def _check(cur, row, profile, *, at_approval=False,evidence=None):
         customer_replied=bool(changed and message and message['direction']=='incoming'),
         staff_replied=bool(changed and message and message['direction']=='outgoing'),
         dialog_changed=facts['dialog_state']!=previous['dialog_state'],
-        deal_changed=(facts['pipeline'],facts['stage'])!=(previous['pipeline'],previous['stage'])),
+        deal_changed=(facts.get('deal_id'),facts['pipeline'],facts['stage'])!=(previous.get('deal_id'),previous['pipeline'],previous['stage'])),
         agent['schedule'] or {},now=datetime.now(timezone.utc))
     if at_approval:
         if result.state=='wait':
