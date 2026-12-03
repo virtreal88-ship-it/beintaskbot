@@ -149,20 +149,48 @@ function percentile(values,p){const sorted=[...values].sort((a,b)=>a-b);return s
       assert.equal(await page.locator('#chatRows .operator-message').count(),10);
       await page.waitForFunction(text=>!document.querySelector('#chatRows')?.textContent.includes(text),last,{timeout:17000});
       historyGate=null;held.release();await waitForFull(a);
+      for(const count of [20,30]){
+        await page.locator('#operatorEarlier').click();
+        await page.waitForFunction(count=>document.querySelectorAll('#chatRows article[data-message-id]').length===count,count);
+      }
+      await page.evaluate(id=>{
+        const chat=document.getElementById('chatRows'),row=chat.querySelector('[data-message-id="'+id+'"]');
+        chat.scrollTop+=row.getBoundingClientRect().top-chat.getBoundingClientRect().top-25;
+      },a.suffix+'-27');
+      const {id:readingId,offset:readingOffset}=await page.locator('#chatRows').evaluate(chat=>new Promise(resolve=>
+        requestAnimationFrame(()=>requestAnimationFrame(()=>{
+          const top=chat.getBoundingClientRect().top;
+          const row=[...chat.querySelectorAll('article[data-message-id]')].find(node=>node.getBoundingClientRect().bottom>top+1);
+          resolve({id:row.dataset.messageId,offset:row.getBoundingClientRect().top-top});
+        }))));
+      const assertReadingWindow=async()=>{
+        const restored=await page.evaluate(id=>{
+          const chat=document.getElementById('chatRows'),row=chat.querySelector('[data-message-id="'+id+'"]');
+          return {count:chat.querySelectorAll('article[data-message-id]').length,
+            offset:row?row.getBoundingClientRect().top-chat.getBoundingClientRect().top:null};
+        },readingId);
+        assert.equal(restored.count,30,'reauthorization restores the same loaded pages');
+        assert(restored.offset!==null&&Math.abs(restored.offset-readingOffset)<2,
+          `reauthorization keeps the visible message in place (expected ${readingOffset}, observed ${restored.offset})`);
+      };
+      const renewal=gate();historyGate={channel_id:a.channel_id,gate:renewal,persistent:true};
+      await renewal.waiting;
+      await page.waitForFunction(text=>!document.querySelector('#chatRows')?.textContent.includes(text),last,{timeout:17000});
+      historyGate=null;renewal.release();await waitForFull(a);await assertReadingWindow();
       await page.evaluate(()=>{Object.defineProperty(navigator,'onLine',{configurable:true,value:false});window.dispatchEvent(new Event('offline'));});
       assert.equal(await visible(),0,'offline hides the granted history');
       const reconnect=gate();historyGate={channel_id:a.channel_id,gate:reconnect,persistent:true};
       await page.evaluate(()=>{Object.defineProperty(navigator,'onLine',{configurable:true,value:true});window.dispatchEvent(new Event('online'));});
       await Promise.race([reconnect.waiting,new Promise((_,reject)=>setTimeout(()=>reject(Error('Reconnect did not reauthorize')),6000))]);
       assert.equal(await visible(),0,'reconnect must wait for a new server confirmation');
-      historyGate=null;reconnect.release();await waitForFull(a);
+      historyGate=null;reconnect.release();await waitForFull(a);await assertReadingWindow();
       await page.evaluate(()=>{Object.defineProperty(document,'hidden',{configurable:true,value:true});document.dispatchEvent(new Event('visibilitychange'));});
       assert.equal(await visible(),0,'a sleeping tab drops its transcript');
       const wake=gate();historyGate={channel_id:a.channel_id,gate:wake,persistent:true};
       await page.evaluate(()=>{Object.defineProperty(document,'hidden',{configurable:true,value:false});document.dispatchEvent(new Event('visibilitychange'));});
       await Promise.race([wake.waiting,new Promise((_,reject)=>setTimeout(()=>reject(Error('Resume did not reauthorize')),6000))]);
       assert.equal(await visible(),0,'wake waits for authorization even inside the old window');
-      historyGate=null;wake.release();await waitForFull(a);
+      historyGate=null;wake.release();await waitForFull(a);await assertReadingWindow();
       await openAndWait(b);await settled();
       const denial=gate();historyGate={channel_id:a.channel_id,gate:denial};deniedChannel=a.channel_id;
       await openRoute(a);await denial.waiting;assert.equal(await visible(),1);denial.release();
