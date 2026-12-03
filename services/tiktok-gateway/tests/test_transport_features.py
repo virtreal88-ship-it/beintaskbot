@@ -62,6 +62,16 @@ class TransportTests(Store,unittest.IsolatedAsyncioTestCase):
         self.assertEqual((await self.get({"changes":"1","cursor":cursor})),(409,{"error":"resync_required"}))
         self.assertEqual((await self.get({"thread":"thread","generation":self.gen}))[0],404)
 
+    async def test_unknown_attachment_survives_refresh_with_neutral_ai_metadata(self):
+        self.journal.page(*self.scope,"thread",[row(12),{**row(13,"Unsupported attachment"),"kind":"unsupported"}],previous="12")
+        reopened=Journal(self.journal.path)
+        reopened.page(*self.scope,"thread",[{**row(13,"Unavailable in web"),"kind":"unsupported"}],previous="13")
+        for _ in range(2):
+            code,result=await self.get({"thread":"thread","generation":self.gen})
+            self.assertEqual(code,200)
+            item,=[r for r in result["messages"] if r["message"]=="13"]
+            self.assertEqual((item["media_kind"],item["media_ready"]),("unsupported",0))
+
     async def test_idempotent_ai_human_claim_and_later_incoming(self):
         self.incoming()
         data=self.payload()
