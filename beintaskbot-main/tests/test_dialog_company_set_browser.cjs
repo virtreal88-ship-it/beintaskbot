@@ -195,11 +195,9 @@ async function check(browser,width) {
     assert.equal(await label(2).textContent(),akul.name);
     assert.equal(state.calls.length,0,'list makes no requests for company sets or details');
     const panel = await showChat(page,0,{open:false});
-    if(width<=900){
-      assert.equal(state.calls.length,0,'chat with the panel closed makes no company requests');
-      assert.equal(state.caseReads.length,0,'chat with the panel closed makes no case requests');
-      await page.locator('#operatorCompanyPanelOpen').click();
-    }
+    assert.equal(state.calls.length,0,'chat with the panel closed makes no company requests');
+    assert.equal(state.caseReads.length,0,'chat with the panel closed makes no case requests');
+    await page.locator('#operatorCompanyPanelOpen').click();
     const picker = panel.locator('[data-company-set-picker]');
     const chips = picker.locator('.operator-company-set-name');
     const selected = picker.locator('button[aria-pressed=true]');

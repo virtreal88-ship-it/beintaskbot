@@ -7,6 +7,9 @@
   <link rel="icon" type="image/png" sizes="192x192" href="/app/pwa-icon-192.png">
   <link rel="apple-touch-icon" href="/app/apple-touch-icon.png">
   <title>CRM Smart Assistant</title>
+  <link rel="preload" as="script" fetchpriority="high" href="/assets/tenant-request-coordinator.js">
+  <link rel="preload" as="script" fetchpriority="high" href="/assets/tenant-dialog-online-cache.js">
+  <link rel="preload" as="script" fetchpriority="high" href="/assets/tenant-operator-dialogs.js">
   <link rel="modulepreload" href="/assets/tenant-chakra-ui.js">
   <script src="/assets/tenant-search-inputs.js"></script>
   <link rel="stylesheet" href="/assets/tenant-agent-library.css">
@@ -293,7 +296,8 @@
   function reveal() {
     if (!viewReady || !documentReady) return;
     const uiModule = document.querySelector('script[type="module"][src="' + uiModulePath + '"]');
-    if (uiModule && root.dataset.chakraUi !== 'ready') return;
+    const nativeDialogsReady = document.querySelector('#view-dialogs.active #operatorWorkspace');
+    if (!nativeDialogsReady && uiModule && root.dataset.chakraUi !== 'ready') return;
     clearTimeout(wait);
     delete root.dataset.appStartup;
   }
@@ -1563,11 +1567,13 @@ body[data-app-ui=kwid] .app-avatar-button{position:relative;border-radius:50%}
     renderProfile(state.me);
     document.dispatchEvent(new Event('tenant-app-first-view'));
     const bootstrap=[];
-    if(nativeAction('tasks','view')||state.capabilities.modules?.tasks)bootstrap.push(new Promise(resolve=>{const start=()=>resolve(window.tenantTaskFlow?window.tenantTaskFlow.start():Promise.all([state.capabilities.modules?.tasks?loadTasks(false):null,nativeAction('tasks','view')?loadNativeTasks():null,(nativeAction('tasks','create')||nativeAction('tasks','update'))?loadNativeTaskOptions():null]));if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',start,{once:true});else start();}));
-    if(canLoadKommoDeals())bootstrap.push(loadDeals(false));
-    if(nativeAction('deals','view'))bootstrap.push(loadNativeDeals());
-    if(nativeCompanyAction('view'))bootstrap.push(loadNativeCompanies());
-    if(nativeAction('customers','view'))bootstrap.push(loadNativeContacts());
+    if(state.view!=='dialogs'){
+      if(nativeAction('tasks','view')||state.capabilities.modules?.tasks)bootstrap.push(new Promise(resolve=>{const start=()=>resolve(state.view==='dialogs'?null:window.tenantTaskFlow?window.tenantTaskFlow.start():Promise.all([state.capabilities.modules?.tasks?loadTasks(false):null,nativeAction('tasks','view')?loadNativeTasks():null,(nativeAction('tasks','create')||nativeAction('tasks','update'))?loadNativeTaskOptions():null]));if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',start,{once:true});else start();}));
+      if(canLoadKommoDeals())bootstrap.push(loadDeals(false));
+      if(nativeAction('deals','view'))bootstrap.push(loadNativeDeals());
+      if(nativeCompanyAction('view'))bootstrap.push(loadNativeCompanies());
+      if(nativeAction('customers','view'))bootstrap.push(loadNativeContacts());
+    }
     await Promise.allSettled(bootstrap)})();
 })();
 </script>

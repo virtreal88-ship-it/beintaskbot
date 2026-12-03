@@ -733,16 +733,21 @@
       const trigger=tools.querySelector('#operatorCompanyPanelOpen');
       const mobile=window.matchMedia('(max-width:900px)');
       const toggle=value=>{
-        if(value&&!panel.open){if(mobile.matches)panel.showModal();else panel.show();}
-        else if(!value&&panel.open)panel.close();
+        if(value&&!panel.open){
+          if(mobile.matches)panel.showModal();else panel.show();
+          view.openCompany?.();
+        }else if(!value&&panel.open)panel.close();
         trigger.setAttribute('aria-expanded',String(panel.open));
       };
       tools.append(trigger);byId('operatorConversationLayout').append(panel);
       trigger.onclick=()=>toggle(!panel.open);
       panel.querySelector('#operatorCompanyPanelClose').onclick=()=>toggle(false);
-      panel.onclose=()=>trigger.setAttribute('aria-expanded','false');
-      mobile.addEventListener('change',()=>{toggle(false);toggle(!mobile.matches);},{signal:view.abort.signal});
-      toggle(!mobile.matches);
+      panel.onclose=()=>{
+        trigger.setAttribute('aria-expanded','false');
+        view.records?.abort();
+        if(view.isCurrent()&&!panel.open)window.tenantDialogueCompany?.clear();
+      };
+      mobile.addEventListener('change',()=>toggle(false),{signal:view.abort.signal});
     }
     if(context.source&&window.tenantTaskFlow){
       const flow=window.tenantTaskFlow;
@@ -750,10 +755,10 @@
       const related=node('div','','operator-actions');
       const current=view.isCurrent;
       const loadTasks=async()=>{
-        if(!current())return;
+        if(!current()||!view.panel?.open)return;
         try{
           const result=await flow.readLinkedTasks(source);
-          if(!current())return;
+          if(!current()||!view.panel?.open)return;
           related.replaceChildren();
           flow.renderRelated(related,result.tasks,source);
         }catch{}
@@ -775,7 +780,10 @@
         };
         view.createTask=()=>create.click();menu.append(create);
       }
-      body.append(related);void loadTasks();
+      if(view.panel){
+        view.panel.querySelector('.operator-client-panel-content').append(related);
+        view.loadLinkedTasks=loadTasks;
+      }
     }
     workControls(view,row,context.readOnly);
     body.append(scroll,view.error,aiPreview,view.entry,form);
@@ -816,16 +824,20 @@
       view.documentsHost=host;
       view.records=window.tenantDialogCrm?.mountDocuments({host,route,member:context.member,isCurrent:view.isCurrent,onTask:view.createTask,title:row.title});
     };
-    if(view.companyHost)window.tenantDialogueCompany?.mount({
-      host:view.companyHost,nameHost:companyName,route:{...route,lead_id:'0'},
-      member:context.member,isCurrent:view.isCurrent,multiCompany:true,crmEnabled:context.documents===true,
-      onCrmOpen:view.openDocuments,
-      onCompanySetChanged:name=>{
-        if(!view.isCurrent())return;
-        context.companyNames.set(view.id,name||'');draw();
-      },
-      onCrmClear:()=>view.records?.abort()
-    });
+    view.openCompany=()=>{
+      if(!view.companyHost||!view.panel?.open||!view.isCurrent())return;
+      void view.loadLinkedTasks?.();
+      window.tenantDialogueCompany?.mount({
+        host:view.companyHost,nameHost:companyName,route:{...route,lead_id:'0'},
+        member:context.member,isCurrent:()=>view.isCurrent()&&view.panel.open,multiCompany:true,crmEnabled:context.documents===true,
+        onCrmOpen:view.openDocuments,
+        onCompanySetChanged:name=>{
+          if(!view.isCurrent())return;
+          context.companyNames.set(view.id,name||'');draw();
+        },
+        onCrmClear:()=>view.records?.abort()
+      });
+    };
     reconcileCommands(view);
     draw();void refreshHistory(view);void receipt(view);
   }

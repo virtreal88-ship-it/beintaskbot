@@ -119,10 +119,8 @@ const html=fs.readFileSync(path.join(docs,'tenant-app.html'),'utf8').replace(/<s
   assert.equal(await group.locator('.operator-row-source').count(),0,'group source is shown in the chat header, not the list');
   await page.locator('.operator-row').first().click();
   await page.waitForFunction(()=>window.historyReads.at(-1)==='a');
-  await page.waitForFunction(()=>document.querySelector('[data-company-value]')?.textContent.startsWith('Company A'));
   const card=page.locator('#operatorClientCard'),panel=page.locator('#operatorCompanyPanel');
-  if(width>900)await page.waitForFunction(()=>document.querySelector('#operatorCompanyPanel')?.open===true);
-  else assert.equal(await panel.evaluate(node=>node.open),false,'right panel starts closed on mobile');
+  assert.equal(await panel.evaluate(node=>node.open),false,'right panel starts closed');
   const chat=page.locator('#operatorConversationContent');
   const closedWidth=(await chat.boundingBox()).width;
   assert.equal(await card.isVisible(),false);
@@ -145,8 +143,8 @@ const html=fs.readFileSync(path.join(docs,'tenant-app.html'),'utf8').replace(/<s
   }),['6px','6px','3px'],'read-only source label and value use compact spacing');
   assert.equal(await card.locator('[data-client-transfer]').isVisible(),false);
   await page.keyboard.press('Escape');
-  if(width<900)await page.evaluate(()=>document.querySelector('#operatorCompanyPanelOpen').click());
-  else assert.equal(await panel.evaluate(node=>node.open),true,'right panel stays open on desktop');
+  await page.locator('#operatorCompanyPanelOpen').click();
+  await page.waitForFunction(()=>document.querySelector('[data-company-value]')?.textContent.startsWith('Company A'));
   const openWidth=(await chat.boundingBox()).width;
   if(width<900)assert(Math.abs(openWidth-closedWidth)<1,'company overlays on mobile without resizing the chat');
   else assert(openWidth<(await page.locator('.operator-conversation-pane').boundingBox()).width-100,'desktop right panel reserves a column beside the chat');
@@ -168,6 +166,8 @@ const html=fs.readFileSync(path.join(docs,'tenant-app.html'),'utf8').replace(/<s
   for(const index of [1,0]){
    await page.locator('#operatorComposerSourceSelect').selectOption(String(index));
    await page.waitForFunction(channel=>window.historyReads.at(-1)===channel,index===0?'a':'b');
+   await page.waitForFunction(name=>document.querySelector('#operatorConversationHeader .operator-client-source')?.textContent===name,index===0?'Synthetic source A':'Synthetic source B');
+   if(!await panel.isVisible())await page.locator('#operatorCompanyPanelOpen').click();
    await page.waitForFunction(name=>document.querySelector('[data-company-value]')?.textContent.startsWith(name),index===0?'Company A':'Company B');
    assert.equal(await headerSource.innerText(),index===0?'Synthetic source A':'Synthetic source B','the group picker still updates the exact header source');
    if(index===1){
@@ -183,15 +183,15 @@ const html=fs.readFileSync(path.join(docs,'tenant-app.html'),'utf8').replace(/<s
    }
   }
   await page.evaluate(()=>{window.offerOperatorPicker='off';});
+  if(width<900&&await panel.isVisible())await page.locator('#operatorCompanyPanelClose').click();
   await page.locator('#operatorComposerSourceSelect').selectOption('1');
-  await page.waitForFunction(()=>window.historyReads.at(-1)==='b'&&document.querySelector('#operatorDialogueCompanySearch')&&!document.querySelector('[data-company-value]').textContent.startsWith('Company'));
+  await page.waitForFunction(()=>window.historyReads.at(-1)==='b'&&document.querySelector('#operatorConversationHeader .operator-client-source')?.textContent==='Synthetic source B');
   await page.locator('#operatorDialogTitleText').click();
   await card.locator('[data-client-transfer]').waitFor();
   assert.match(await card.locator('[data-client-transfer]').innerText(),/Synthetic sender → Synthetic recipient/);
   assert.match(await card.innerText(),/Synthetic source B/);
   await page.keyboard.press('Escape');
-  if(width<900)await page.locator('#operatorCompanyPanelOpen').click();
-  else assert.equal(await panel.evaluate(node=>node.open),true,'desktop details remain open after closing the client card');
+  await page.locator('#operatorCompanyPanelOpen').click();
   const search=page.locator('#operatorDialogueCompanySearch');
   const header=()=>page.locator('#operatorConversationHeader').evaluate(node=>[node.offsetWidth,node.offsetHeight,node.textContent]);
   const before=await header();
@@ -199,11 +199,11 @@ const html=fs.readFileSync(path.join(docs,'tenant-app.html'),'utf8').replace(/<s
   await search.click();
   assert(await page.locator('#operatorDialogueCompanyPicker').isVisible(),'default-off still offers the inline CRM company picker');
   await page.keyboard.press('Escape');
+  if(!await panel.isVisible())await page.locator('#operatorCompanyPanelOpen').click();
   const priorReads=await page.evaluate(()=>window.companyReads.length);
   await page.evaluate(()=>{window.offerOperatorPicker='on';document.dispatchEvent(new Event('tenant-dialog-reauthorized'));});
   await page.waitForFunction(n=>window.companyReads.length>n,priorReads);
-  if(width<900)await page.locator('#operatorCompanyPanelOpen').click();
-  else assert.equal(await panel.evaluate(node=>node.open),true,'desktop details remain open while permissions refresh');
+  assert.equal(await panel.evaluate(node=>node.open),true,'the panel remains open while permissions refresh');
   assert.deepEqual(await header(),before);
   await search.click();
   const drop=page.locator('#operatorDialogueCompanySuggestions'),input=search;

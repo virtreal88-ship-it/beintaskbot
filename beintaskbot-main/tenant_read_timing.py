@@ -51,6 +51,11 @@ class ReadTiming:
             if finished is not None:
                 self.resume_ms = (time.perf_counter() - finished) * 1000
 
+    def response_header(self):
+        metrics = {'auth': self.auth_ms, 'queue': self.queue_ms, 'projection': self.work_ms,
+                   'operator': (time.perf_counter() - self.started) * 1000}
+        return ', '.join(f'{name};dur={value:.1f}' for name, value in metrics.items() if value >= 0)
+
     def finish(self):
         now = time.perf_counter()
         with _log_lock:
