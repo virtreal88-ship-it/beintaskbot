@@ -125,6 +125,33 @@ def test_an_existing_open_task_on_the_same_route_is_not_duplicated(workspace):
     assert task_count(workspace)==1
 
 
+def test_due_automatic_follow_up_waits_if_working_hours_end_before_execution(workspace,monkeypatch):
+    from datetime import timedelta
+    from test_internal_ai_tools import schedule
+
+    tools.settings(PROFILE,AGENT,{'expected_version':0,'grants':{'task.create':'automatic'}})
+    schedule(workspace)
+    live.tick()
+    monkeypatch.setattr('tenant_ai_follow_up_policy.next_open',lambda schedule,now:now+timedelta(hours=10))
+    asyncio.run(runtime.run_automatic_tick(logging.getLogger(__name__)))
+    result=workspace.execute("""SELECT state,check_at>now() AS deferred FROM saas_ai_tool_operations
+        WHERE tenant_id=%s""",(A,))[0]
+    assert result=={'state':'pending','deferred':True}
+    assert task_count(workspace)==0
+
+
+def test_internal_expert_does_not_inherit_primary_write_grants(workspace):
+    grant()
+    expert=str(uuid4())
+    workspace.execute("""INSERT INTO saas_ai_agents(tenant_id,id,name,created_by,role,mode,enabled)
+        VALUES(%s,%s,'Internal expert',11,'expert','manual',TRUE)""",(A,expert))
+    workspace.commit()
+    assert tools.settings(PROFILE,AGENT)['grants']['task.create']=='approval'
+    assert not tools.settings(PROFILE,expert)['available']
+    with pytest.raises(TenantLinearError,match='ai_tool_primary_required'):
+        tools.settings(PROFILE,expert,{'expected_version':0,'grants':{'task.create':'automatic'}})
+
+
 def configure(workspace,provider,source):
     workspace.execute("""UPDATE saas_ai_agents SET scopes=%s::jsonb WHERE tenant_id=%s AND id=%s""",
         (runtime._json([{'provider':provider,'channel_id':source}]),A,AGENT))

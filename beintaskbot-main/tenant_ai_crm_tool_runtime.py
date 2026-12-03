@@ -349,11 +349,13 @@ def _automatic_due():
         return list(cur.fetchall())
 
 
-def _settle_automatic(row,reason,*,retry=False):
+def _settle_automatic(row,reason,*,retry=False,due_at=None):
     with _connect() as conn,conn.cursor() as cur:
-        if retry:
-            cur.execute("""UPDATE saas_ai_tool_operations SET check_at=now()+interval '1 minute'
-              WHERE tenant_id=%s AND id=%s AND state='pending'""",(row['tenant_id'],row['id']))
+        if retry or due_at is not None:
+            cur.execute("""UPDATE saas_ai_tool_operations
+              SET check_at=COALESCE(%s::timestamptz,now()+interval '1 minute'),
+                  expires_at=GREATEST(expires_at,COALESCE(%s::timestamptz+interval '24 hours',expires_at))
+              WHERE tenant_id=%s AND id=%s AND state='pending'""",(due_at,due_at,row['tenant_id'],row['id']))
         else:
             cur.execute("""UPDATE saas_ai_tool_operations SET state='cancelled',resolved_at=now(),
               result=%s::jsonb WHERE tenant_id=%s AND id=%s AND state='pending'""",
@@ -362,6 +364,7 @@ def _settle_automatic(row,reason,*,retry=False):
 
 async def run_automatic_tick(logger):
     import asyncio
+    from tenant_ai_follow_up_live import FollowUpNotDue
 
     async def one(row):
         if row['expired'] or (row['prerequisite'] and row['prior_state']!='applied'):
@@ -370,6 +373,8 @@ async def run_automatic_tick(logger):
         profile={'tenant_id':row['tenant_id'],'telegram_id':row['actor_id']}
         try:
             await resolve_request(profile,row['id'],{'decision':'approve'},automatic=True)
+        except FollowUpNotDue as error:
+            await asyncio.to_thread(_settle_automatic,row,'outside_working_hours',due_at=error.due_at)
         except TenantLinearError as error:
             await asyncio.to_thread(_settle_automatic,row,'permission_or_context_changed',retry=error.status>=500)
         except Exception:

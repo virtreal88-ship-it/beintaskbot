@@ -18,6 +18,12 @@ from tenant_linear_policy import TenantLinearError, identifier
 from tenant_platform import _connect, _json
 
 
+class FollowUpNotDue(TenantLinearError):
+    def __init__(self,due_at):
+        super().__init__('ai_follow_up_not_due',409)
+        self.due_at=due_at
+
+
 def provision(cur):
     cur.execute("""CREATE TABLE IF NOT EXISTS saas_ai_follow_up_live (
       tenant_id UUID NOT NULL, agent_id UUID NOT NULL, id UUID NOT NULL, scenario_id UUID NOT NULL,
@@ -171,8 +177,11 @@ def _check(cur, row, profile, *, at_approval=False,evidence=None):
         dialog_changed=facts['dialog_state']!=previous['dialog_state'],
         deal_changed=(facts['pipeline'],facts['stage'])!=(previous['pipeline'],previous['stage'])),
         agent['schedule'] or {},now=datetime.now(timezone.utc))
-    if at_approval and result.state!='ready':
-        raise TenantLinearError('ai_follow_up_changed',409)
+    if at_approval:
+        if result.state=='wait':
+            raise FollowUpNotDue(result.due_at)
+        if result.state!='ready':
+            raise TenantLinearError('ai_follow_up_changed',409)
     return result,config,grants['grants']
 
 

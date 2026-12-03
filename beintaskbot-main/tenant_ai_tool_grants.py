@@ -83,6 +83,8 @@ def settings(profile, agent_id, data=None):
         if not row:
             raise TenantLinearError('ai_tool_agent_unavailable',404)
         if row['role']!='primary':
+            if data is not None:
+                raise TenantLinearError('ai_tool_primary_required',403)
             return {'available':False,'catalog':[],'grants':{},'version':0,'operations':[]}
         previous = _read_grants(cur,tenant,agent)
         if data is not None:
