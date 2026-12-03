@@ -20,8 +20,9 @@ function editor(savedAgent) {
   const elements = new Map();
   const ids = ['aiAgentProvider', 'aiKommoScope', 'aiKommoStages', 'aiConnectScopeIntro', 'aiGroupMessagesOption', 'aiAllowGroupMessages', 'aiPipelineId',
     'aiStageId', 'aiChannelId', 'aiPipelineSelected', 'aiStageSelected',
-    'aiChannelSelected', 'aiAgentModel'];
+    'aiChannelSelected', 'aiChannelScopeTitle', 'aiAgentModel'];
   for (const id of ids) elements.set(id, { id, value: '', options: [], dataset: {}, classList: { toggle() {} } });
+  const pickerMounts=[];
   const context = {
     agentOptions: { pipelines: [], stages: [], channels: [],
       connect_channels: [{ id: 'wa-channel-42', name: 'WhatsApp 42' }], models: ['test-model'] },
@@ -33,7 +34,7 @@ function editor(savedAgent) {
       element.options = rows.map(row => ({ value: String(row.value), label: row.label, selected: values.has(String(row.value)) }));
     },
     renderSelected() {},
-    window: {},
+    window: {tenantDialogSourcePicker:{attachSelect:(select,host)=>pickerMounts.push([select?.id,host?.id])}},
   };
   for (const id of ['aiPipelineId', 'aiStageId', 'aiChannelId']) {
     Object.defineProperty(elements.get(id), 'selectedOptions', { get() { return this.options.filter(option => option.selected); } });
@@ -41,7 +42,7 @@ function editor(savedAgent) {
   const run = vm.runInNewContext(`${renderer}; renderScopeOptions`, context);
   const serialize = vm.runInNewContext(`${serializer}; serializeAgentScopes`, context);
   run(savedAgent);
-  return { elements, context, serialize };
+  return { elements, context, serialize, pickerMounts };
 }
 
 // Start from the existing Kommo scope, switch provider and select a Connect channel.
@@ -49,6 +50,8 @@ const first = editor({ scopes: [{ provider: 'kommo', pipeline_id: '1', stage_id:
 const provider = first.elements.get('aiAgentProvider');
 provider.value = 'connect';
 provider.onchange();
+assert.match(appSource, /id="aiChannelSelected"/);
+assert.deepEqual(first.pickerMounts.at(-1),['aiChannelId','aiChannelSelected']);
 const channel = first.elements.get('aiChannelId');
 channel.options[0].selected = true;
 channel.onchange();
