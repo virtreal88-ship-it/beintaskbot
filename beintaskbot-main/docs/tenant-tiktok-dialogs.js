@@ -45,11 +45,11 @@
   `);
   document.head.append(style);
   const statuses = {posting:'Отправляется', queued:'В очереди', sending:'Отправляется',
-    submitted:'Ожидает подтверждения TikTok', accepted:'Принято TikTok', unknown:'Результат неизвестен',
+    submitted:'Отправка не подтверждена TikTok', accepted:'Принято TikTok', unknown:'Результат неизвестен',
     cancelled:'Не отправлено', missing:'Команда не зарегистрирована'};
   const otherStatuses={
-    az:{posting:'Göndərilir',queued:'Növbədə',sending:'Göndərilir',submitted:'TikTok təsdiqi gözlənilir',accepted:'TikTok qəbul edib',unknown:'Nəticə naməlumdur',cancelled:'Göndərilmədi',missing:'Sorğu qeydə alınmayıb'},
-    en:{posting:'Sending',queued:'Queued',sending:'Sending',submitted:'Awaiting TikTok confirmation',accepted:'Accepted by TikTok',unknown:'Outcome unknown',cancelled:'Not sent',missing:'Request not registered'}
+    az:{posting:'Göndərilir',queued:'Növbədə',sending:'Göndərilir',submitted:'Göndərmə TikTok tərəfindən təsdiqlənməyib',accepted:'TikTok qəbul edib',unknown:'Nəticə naməlumdur',cancelled:'Göndərilmədi',missing:'Sorğu qeydə alınmayıb'},
+    en:{posting:'Sending',queued:'Queued',sending:'Sending',submitted:'Send not confirmed by TikTok',accepted:'Accepted by TikTok',unknown:'Outcome unknown',cancelled:'Not sent',missing:'Request not registered'}
   };
   const sendStages={
     ru:{session:'Сессия шлюза',owner:'Проверка аккаунта',history:'Загрузка переписки',assignment:'Назначение диалога',composer:'Поле отправки TikTok',access:'Проверка прав сотрудника',target:'Проверка получателя'},
@@ -412,7 +412,7 @@
         ?item.at>queuedAt:command.after!=null&&item.sequence>command.after)?.el;
       const before=anchor?.previousElementSibling===view.marker&&view.marker?view.marker:anchor||view.pendingHost;
       const destination=echo&&view.log.querySelector('[data-message-id="'+CSS.escape(echo.message)+'"]');
-      const signature=JSON.stringify([command.status,command.text,command.failureStage,command.observation,echo?.message,queuedAt,view.allowed,window.tenantI18n?.language]);
+      const signature=JSON.stringify([command.status,command.text,command.failureStage,echo?.message,queuedAt,view.allowed,window.tenantI18n?.language]);
       let bubble=previous.get(command.id);
       previous.delete(command.id);
       if(!destination&&!pendingGroups.has(before))pendingGroups.set(before,[]);
@@ -432,9 +432,7 @@
         bubble.append(node('div',command.text,'operator-message-body'));
       }
       const stage=command.status==='cancelled'&&(sendStages[window.tenantI18n?.language]||sendStages.ru)[command.failureStage];
-      const unconfirmed=command.status==='submitted'&&!command.receipt&&command.observation;
-      const copy={ru:'Отправка не подтверждена TikTok',az:'Göndərmə TikTok tərəfindən təsdiqlənməyib',en:'Send not confirmed by TikTok'};
-      const meta=node('small',(unconfirmed?(copy[window.tenantI18n?.language]||copy.en):statusText(command.status))+(stage?' · '+stage:''),'operator-message-meta');
+      const meta=node('small',statusText(command.status)+(stage?' · '+stage:''),'operator-message-meta');
       meta.setAttribute('role','status');
       bubble.append(meta);
       if(command.status==='missing'&&view.allowed&&!command.isFile){

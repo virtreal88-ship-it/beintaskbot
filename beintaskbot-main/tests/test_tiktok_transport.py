@@ -804,6 +804,7 @@ class TransportTests(unittest.IsolatedAsyncioTestCase):
                             await panel.locator("[data-company-choice][aria-pressed=true]").filter(has_text="Test company").wait_for()
                             pending=page.locator('article[data-tiktok-command]').filter(has_text="Still waiting for native echo")
                             await pending.wait_for()
+                            self.assertEqual(await pending.get_by_role("status").inner_text(),"Отправка не подтверждена TikTok")
                             await page.wait_for_function("""() => {
                                 const old=[...document.querySelectorAll('article[data-tiktok-command]')].find(e=>e.textContent.includes('Still waiting for native echo'));
                                 const newest=document.querySelector('[data-message-id="56"]');
