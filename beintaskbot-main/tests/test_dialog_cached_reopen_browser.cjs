@@ -44,7 +44,8 @@ function percentile(values,p){const sorted=[...values].sort((a,b)=>a-b);return s
   const browser=await chromium.launch({args:['--no-sandbox']});
   let historyGate=null;
   try{
-    const context=await browser.newContext({viewport:{width:1280,height:840}}),page=await context.newPage();
+    const syncMobile=process.env.DIALOG_SYNC_MOBILE==='1';
+    const context=await browser.newContext({viewport:syncMobile?{width:390,height:780}:{width:1280,height:840}}),page=await context.newPage();
     const errors=[];page.on('pageerror',error=>errors.push(error.message));
     const baseAssets=new Map(),baseline=process.env.DIALOG_BENCH_BASE;
     if(baseline){
@@ -94,7 +95,13 @@ function percentile(values,p){const sorted=[...values].sort((a,b)=>a-b);return s
         return pageResponse(route,history(row,url.searchParams,syncTest&&row===dialogs[1]?head:50),'messages');
       }
       if(/\/messages\/send$/.test(name)||/\/dialogs\/send$/.test(name)){sendCalls++;return fulfill({success:true});}
-      if(name.endsWith('/dialogs'))return pageResponse(route,{success:true,result:{dialogs,channels:[],agents:[],next_offset:null,...(syncTest?{message_revision:String(head)}:{})}},'dialogs');
+      if(name.endsWith('/dialogs')){
+        const offset=Number(url.searchParams.get('offset'))||0;
+        const rows=syncTest?dialogs.slice(offset,offset+10):dialogs;
+        const next=syncTest&&offset+rows.length<dialogs.length?offset+rows.length:null;
+        return pageResponse(route,{success:true,result:{dialogs:rows,channels:[],agents:[],next_offset:next,
+          ...(syncTest?{message_revision:String(head)}:{})}},'dialogs');
+      }
       return fulfill({success:true,result:{}});
     });
     await page.goto('https://crm.test/app?view=dialogs');
@@ -156,7 +163,13 @@ function percentile(values,p){const sorted=[...values].sort((a,b)=>a-b);return s
       console.log('15s read grant: warm transcript, expiry, offline, fresh reconnect and 403 verified');return;
     }
     if(syncTest){
-      const selected=dialogs[1];await openAndWait(selected);
+      const selected=dialogs[1];
+      selected.lifecycle_enabled=true;
+      selected.lifecycle={revision:1,state:'accepted',operator_id:33,can_close:true};
+      await page.locator('#operatorMore').click();
+      const extraRow=rowFor(dialogs[15]);
+      await extraRow.waitFor();
+      await openAndWait(selected);
       const cdp=await context.newCDPSession(page);await cdp.send('Emulation.setCPUThrottlingRate',{rate:6});
       const samples=[];
       const commit=n=>{
@@ -168,6 +181,38 @@ function percentile(values,p){const sorted=[...values].sort((a,b)=>a-b);return s
         return document.querySelector('#chatRows [data-message-id="'+id+'"]')&&
           document.querySelector('#operatorRows')?.textContent.includes(last)?Date.now():false;
       },{id:selected.last_message_id,last:selected.last_message_preview},{timeout:15000})).jsonValue();
+      const history=page.locator('#chatRows');
+      for(const oldest of [31,21]){
+        await page.locator('#operatorEarlier').click();
+        await history.locator('[data-message-id="'+selected.suffix+'-'+oldest+'"]').waitFor();
+      }
+      const readingMessage=selected.suffix+'-25';
+      const position=()=>page.evaluate(id=>{
+        const chat=document.getElementById('chatRows'),message=chat?.querySelector('[data-message-id="'+id+'"]');
+        return message?{offset:message.getBoundingClientRect().top-chat.getBoundingClientRect().top,
+          gap:chat.scrollHeight-chat.scrollTop-chat.clientHeight}:null;
+      },readingMessage);
+      await page.evaluate(id=>{
+        const chat=document.getElementById('chatRows'),message=chat.querySelector('[data-message-id="'+id+'"]');
+        chat.scrollTop+=message.getBoundingClientRect().top-chat.getBoundingClientRect().top-24;
+      },readingMessage);
+      const readingPosition=await position();
+      assert(readingPosition.gap>100,'the test is reading an older page');
+      commit(1);await visible();
+      await page.locator('#operatorNewMessages').waitFor();
+      assert.equal(await extraRow.count(),1,'a live list update keeps the already loaded page');
+      assert(Math.abs((await position()).offset-readingPosition.offset)<2,'an incremental update keeps the same message at the same position');
+      // A change to dialog controls forces the full render path while reading.
+      await history.evaluate(chat=>{window.readingHistoryBeforeRefresh=chat;});
+      selected.lifecycle={...selected.lifecycle,revision:2,can_dismiss:true};
+      commit(1);await visible();
+      await page.waitForFunction(()=>document.getElementById('chatRows')!==window.readingHistoryBeforeRefresh);
+      const afterRedraw=await position();
+      assert(afterRedraw&&Math.abs(afterRedraw.offset-readingPosition.offset)<2,'a permission-checked redraw restores the older visible message');
+      await page.locator('#operatorNewMessages').click();
+      await page.waitForFunction(()=>{
+        const chat=document.getElementById('chatRows');return chat.scrollHeight-chat.scrollTop-chat.clientHeight<28;
+      });
       for(let i=0;i<20;i++){const at=commit(1);samples.push(await visible()-at);}
       for(const gap of [19,111]){
         await page.evaluate(()=>{Object.defineProperty(navigator,'onLine',{configurable:true,value:false});window.dispatchEvent(new Event('offline'));});
