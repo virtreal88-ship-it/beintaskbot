@@ -44,11 +44,13 @@ def incoming_text(cur,tenant,route,message,evidence):
         cur.execute("SELECT body FROM saas_widget_messages WHERE "+KEY+" AND mid=%s AND sender='client'",params)
         row=cur.fetchone()
         text=row['body'] if row else None
-    else:
+    elif provider=='connect':
         cur.execute("""SELECT body FROM saas_crm_messages WHERE tenant_id=%s AND id=%s::uuid
                        AND direction='incoming'""",(tenant,message['id']))
         row=cur.fetchone()
         text=row['body'] if row else None
+    else:
+        return None
     if not isinstance(text,str) or hashlib.sha256(text.encode()).hexdigest()!=message.get('digest'):
         return None
     return text

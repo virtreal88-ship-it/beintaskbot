@@ -257,3 +257,10 @@ def test_tiktok_sales_chain_creates_standalone_task_and_unverified_note(workspac
     assert not workspace.execute("SELECT id FROM saas_crm_native_contacts WHERE phone<>''")
     operations=workspace.execute('SELECT arguments FROM saas_ai_tool_operations WHERE id=%s',(phone_op['id'],))
     assert '+994501234567' not in str(operations)
+
+
+def test_unsupported_provider_never_reads_a_connect_message(workspace):
+    from tenant_ai_unverified_phone import incoming_text
+    with workspace.cursor() as cur:
+        assert incoming_text(cur,A,{'provider':'future'},
+                             {'direction':'incoming','id':str(uuid4()),'digest':'x'},None) is None
