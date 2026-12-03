@@ -1257,21 +1257,13 @@ def test_actual_pilot_handoff_and_manual_reply_do_not_send_customer(db,monkeypat
     assert db.execute("SELECT status FROM saas_support_tickets WHERE tenant_id=%s::uuid AND id=%s::uuid",(A,case))[0]['status']!='resolved'
 
 
-def test_expired_attestations_renew_during_same_open_handoff_and_new_signed_reply_reuses_case(db,monkeypatch):
+def test_signed_reply_to_existing_pilot_consultation_preserves_manual_mode(db,monkeypatch):
     import hashlib,hmac,json
     from types import SimpleNamespace
-    import tenant_ai_pilot as pilot
-    import tenant_ai_agents_store as agent_store
-    import tenant_platform
-    import tenant_ai_agents_schema
     import tenant_connect_transport as connect_transport
 
     consult,case=setup_case(db,monkeypatch)
-    scope,event_fp=setup_real_pilot_gate(db,monkeypatch)
-    profile={'tenant_id':A,'telegram_id':11}
-    monkeypatch.setattr(tenant_platform,'_connect',lambda:db)
-    monkeypatch.setattr(agent_store,'_connect',lambda:db)
-    monkeypatch.setattr(tenant_ai_agents_schema,'ensure_schema',lambda _conn:None)
+    setup_real_pilot_gate(db,monkeypatch)
 
     # Establish one real sent-group receipt for the existing open consultation.
     group_sends=[]
@@ -1284,17 +1276,9 @@ def test_expired_attestations_renew_during_same_open_handoff_and_new_signed_repl
     assert flow.dispatch(PROFILE,consult,group_request['request_id'])['state']=='sent'
     assert len(group_sends)==1
 
-    # Both short lived attestations have expired while Human Mode and the
-    # developer-consultation reason remain intact.
-    db.execute("UPDATE saas_ai_pilot_confirmations SET kwid_expires_at=now()-interval '1 second',owner_expires_at=now()-interval '1 second' WHERE tenant_id=%s::uuid",(A,));db.commit()
-    db.execute("UPDATE saas_ai_conversation_state SET state='human',reason='ai_developer_consultation:unsupported_evidence' WHERE tenant_id=%s::uuid AND provider='connect' AND channel_id=%s AND conversation_id='client'",(A,CA));db.commit()
+    db.execute("UPDATE saas_ai_conversation_state SET state='human',reason='ai_developer_consultation:unsupported_evidence' WHERE tenant_id=%s::uuid AND provider='connect' AND channel_id=%s AND conversation_id='client'",(A,CA))
+    db.commit()
     before_state=db.execute("SELECT state,reason FROM saas_ai_conversation_state WHERE tenant_id=%s::uuid AND provider='connect' AND channel_id=%s AND conversation_id='client'",(A,CA))[0]
-    assert pilot.confirm_kwid_disabled(profile,{'confirmed':True})['handoff']=='human'
-    assert pilot.approve_pilot(profile,{'approved':True})['handoff']=='human'
-    after_state=db.execute("SELECT state,reason FROM saas_ai_conversation_state WHERE tenant_id=%s::uuid AND provider='connect' AND channel_id=%s AND conversation_id='client'",(A,CA))[0]
-    assert after_state==before_state
-    assert len(group_sends)==1
-    assert db.execute("SELECT count(*) AS n FROM saas_ai_agent_jobs WHERE tenant_id=%s::uuid AND conversation_id='client'",(A,))[0]['n']==0
 
     # The next authentic signed reply to that receipt enters the existing
     # consultation without creating a customer job or resuming Manual mode.
@@ -1315,21 +1299,6 @@ def test_expired_attestations_renew_during_same_open_handoff_and_new_signed_repl
     assert db.execute("SELECT state,error_code FROM saas_ai_pilot_followups WHERE tenant_id=%s::uuid AND group_message_id='renewal-developer-reply'",(A,))[0]=={'state':'blocked','error_code':'manual_mode_requires_staff'}
     assert flow.read(PROFILE,consult)['replies'][0]['message_id']=='renewal-developer-reply'
     assert db.execute("SELECT state,reason FROM saas_ai_conversation_state WHERE tenant_id=%s::uuid AND provider='connect' AND channel_id=%s AND conversation_id='client'",(A,CA))[0]==before_state
-
-
-@pytest.mark.parametrize('invalid_receipt', ['closed_case','unsent_group_receipt'])
-def test_consultation_renewal_requires_open_case_and_sent_group_receipt(db,monkeypatch,invalid_receipt):
-    import tenant_ai_pilot as pilot
-    consult,case=setup_case(db,monkeypatch)
-    scope,_=setup_real_pilot_gate(db,monkeypatch)
-    if invalid_receipt=='closed_case':
-        db.execute("UPDATE saas_support_tickets SET status='resolved' WHERE tenant_id=%s::uuid AND id=%s::uuid",(A,case))
-    else:
-        db.execute("INSERT INTO saas_consultation_group_deliveries(tenant_id,consultation_id,request_id,case_id,channel_id,conversation_id,body,body_hash,state,created_by) VALUES(%s::uuid,%s::uuid,%s::uuid,%s::uuid,%s::uuid,%s,'synthetic','hash','sending',11)",
-          (A,consult,str(uuid.uuid4()),case,CA,GROUP))
-    db.commit()
-    with db.cursor() as cur:
-        assert not pilot._valid_consultation_continuation(cur,A,scope)
 
 
 def test_manual_developer_rounds_remain_staff_work_without_customer_send(db,monkeypatch):

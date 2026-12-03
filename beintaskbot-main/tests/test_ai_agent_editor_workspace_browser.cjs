@@ -62,6 +62,7 @@ function asset(name,before){
       });
       await page.goto('https://crm.test/app?view=ai_agents');
       await selectAppLanguage(page,locale);
+      if(!before)assert.equal(await page.locator('#aiPilotPanel').count(),0);
       if(!before){
         const tiktokCard=page.locator('.ai-company-agent').filter({has:page.locator('[data-edit-agent=agent-tiktok]')});
         await tiktokCard.waitFor({timeout:8000});
