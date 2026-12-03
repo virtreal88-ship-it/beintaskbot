@@ -1344,6 +1344,7 @@
     void openDialog(route,true,'',{suppressRead:true,keepGroupSource:true,readingPosition}).then(opened=>{
       if(opened&&lastSeen&&sameDialog(route,currentDialog))void restoreMissedPages(route,lastSeen,lastSeenAt);
     });
+    return true;
   }
   async function restoreMissedPages(route,lastSeen,lastSeenAt){
     const revision=openRevision,cursors=new Set(),cutoff=Date.parse(lastSeenAt);
@@ -1365,7 +1366,6 @@
       if(restoringGap===gap)restoringGap=null;
     }
   }
-  document.addEventListener('tenant-dialog-reauthorized',resumeSuspended);
   document.addEventListener('tenant-auth-invalid',()=>{suspendedRoute=null;stopReadWindow();});
   async function readOnlinePage(path, cache, full=false) {
     const version=epoch, who=identity(member);
@@ -5787,6 +5787,11 @@ if(changed){colleagueChoicesFlight=null;if($('operatorColleague')){$('operatorCo
   document.addEventListener('tenant-dialog-reauthorized',()=>{
     // A list issued before the fresh profile may still be in flight.
     listFlight=null;
+    if(resumeSuspended()){
+      void refresh(false,false,{listOnly:true});
+      scheduleAutoRefresh();
+      return;
+    }
     const pending=pendingDialogRoute;
     if(pending)void openDialog(pending,true,'',{revalidateAccess:true});
     void refresh(false,false,{revalidateSelected:!pending});
