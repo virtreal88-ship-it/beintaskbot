@@ -51,8 +51,10 @@ def sql_filter(policy, provider='provider', source='channel_id', action='view'):
         AND ds.source_id::text={source} AND m.active=TRUE AND ({own})))'''
 
 
-def require_source(cur, tenant, policy, provider, source='', action='view'):
+def require_source(cur, tenant, policy, provider, source='', action='view', *, snapshot_view=False):
     """Hold source/membership grants through the caller's transaction."""
+    if snapshot_view and action != 'view':
+        raise ValueError('Read-only snapshot is for dialog viewing only')
     selected=scope(policy,action)
     if selected is None:return
     if str(tenant)!=str(policy.profile.get('tenant_id')) or policy.profile.get('active') is False:
@@ -64,7 +66,7 @@ def require_source(cur, tenant, policy, provider, source='', action='view'):
     try: source=str(uuid.UUID(str(source)))
     except (TypeError,ValueError):raise TenantLinearError('Источник недоступен.',404) from None
     cur.execute('''SELECT connect_channel_id FROM saas_connect_channels
-      WHERE tenant_id=%s::uuid AND connect_channel_id=%s::uuid FOR SHARE''',(tenant,source))
+      WHERE tenant_id=%s::uuid AND connect_channel_id=%s::uuid''' + ('' if snapshot_view else ' FOR SHARE'),(tenant,source))
     if not cur.fetchone():raise TenantLinearError('Источник недоступен.',404)
     if selected=='all':return
     # Lock all existing source bindings and active employees. Changing or
@@ -72,7 +74,7 @@ def require_source(cur, tenant, policy, provider, source='', action='view'):
     cur.execute('''SELECT m.telegram_id,m.department_id,m.active FROM saas_dialog_source_members ds
       JOIN saas_tenant_members m ON m.tenant_id=ds.tenant_id AND m.telegram_id=ds.employee_id
       WHERE ds.tenant_id=%s::uuid AND ds.provider='connect' AND ds.source_id=%s::uuid
-      ORDER BY m.telegram_id FOR SHARE OF ds,m''',(tenant,source))
+      ORDER BY m.telegram_id''' + ('' if snapshot_view else ' FOR SHARE OF ds,m'),(tenant,source))
     members=cur.fetchall()
     actor=int(policy.profile['telegram_id'])
     department=policy.profile.get('department_id')
@@ -81,7 +83,7 @@ def require_source(cur, tenant, policy, provider, source='', action='view'):
     if not allowed:raise TenantLinearError('Источник недоступен по вашим правам.',403)
 
 
-def allowed_channels(cur,tenant,policy,action='view',*,conversation=None):
+def allowed_channels(cur,tenant,policy,action='view',*,conversation=None,snapshot_view=False):
     from tenant_dialog_lifecycle import enabled as lifecycle_enabled, visibility_sql, require_access
     if scope(policy,action) is None and not (lifecycle_enabled(cur, tenant) and conversation):return None
     cur.execute('SELECT connect_channel_id::text AS channel_id FROM saas_connect_channels WHERE tenant_id=%s::uuid AND '+
@@ -95,10 +97,10 @@ def allowed_channels(cur,tenant,policy,action='view',*,conversation=None):
     # Group history and metadata perform subsequent reads. Retain each source
     # grant, not just the primary route, until those reads complete.
     for channel in channels:
-        require_source(cur,tenant,policy,'connect',channel,action)
+        require_source(cur,tenant,policy,'connect',channel,action,snapshot_view=snapshot_view)
         if lifecycle_enabled(cur, tenant) and conversation:
             require_access(cur,tenant,int(policy.profile['telegram_id']),'connect',channel,conversation,action,
-                           owner=policy.profile.get('role')=='owner')
+                           owner=policy.profile.get('role')=='owner',snapshot_view=snapshot_view)
     return channels
 
 

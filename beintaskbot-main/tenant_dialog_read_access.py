@@ -23,6 +23,12 @@ def enabled_providers(profile):
     return sorted(PROVIDERS.intersection(os.getenv("DIALOG_READ_ACCESS_PROVIDERS", "").split(",")))
 
 
+def groups_enabled(profile):
+    """Group history contains multiple sources and has a separate tenant rollout."""
+    return (bool(profile) and 'connect' in enabled_providers(profile)
+            and str(profile.get('tenant_id')) in set(os.getenv('DIALOG_READ_ACCESS_GROUP_TENANTS', '').split(',')))
+
+
 def normalize(route):
     if not isinstance(route, dict) or set(route) != {"provider", "channel_id", "conversation_id", "lead_id"}:
         raise ValueError("route")
@@ -39,10 +45,16 @@ def scope_key(tenant, route, generation=""):
         route["conversation_id"],route["lead_id"],generation],separators=(",",":")).encode()).hexdigest()
 
 
+def group_scope_key(tenant, route, channels):
+    # Bind a cached group transcript to *all* sources used to build it.
+    # None is the legacy unrestricted case, distinct from an empty list.
+    return scope_key(tenant, route, json.dumps(['group-v1', None if channels is None else sorted(channels)], separators=(',', ':')))
+
+
 def connect_confirmation(profile, route):
     from tenant_platform_core import _connect
     from tenant_operator_access import access
-    from tenant_dialog_access import sql_filter
+    from tenant_dialog_access import sql_filter, allowed_channels
     from tenant_dialog_lifecycle import require_access, visibility_sql
 
     with _connect() as conn, conn.cursor() as cur:
@@ -65,11 +77,18 @@ def connect_confirmation(profile, route):
         row=cur.fetchone()
         if not row:
             raise TenantLinearError("dialog_unavailable", 404)
-        if (row["conversation_kind"] not in ("", "contact") or route["conversation_id"].endswith("@g.us")
-                or row["linked"]):
+        from tenant_ai_group_coordination import group_jid
+        is_group=bool(group_jid(route['conversation_id']))
+        if (row['linked'] or (is_group and (not groups_enabled(profile) or row['conversation_kind'] != 'group'))
+                or (not is_group and row['conversation_kind'] not in ('', 'contact'))):
             raise TenantLinearError("legacy_route", 409)
         require_access(cur,tenant,actor,"connect",route["channel_id"],route["conversation_id"],
                        owner=policy.profile.get("role")=="owner",snapshot_view=True)
+        if is_group:
+            channels=allowed_channels(cur,tenant,policy,conversation=route['conversation_id'],snapshot_view=True)
+            if channels is None:
+                raise TenantLinearError('legacy_route', 409)
+            return group_scope_key(tenant, route, channels)
         return scope_key(tenant, route)
 
 
