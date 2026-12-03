@@ -122,7 +122,7 @@ def execute(profile,data,*,evidence=None):
             message = _message(cur,tenant,route,evidence)
             if not selected or not message:
                 raise TenantLinearError('ai_follow_up_changed',409)
-            context={**route,'source':message,'facts':_facts(cur,tenant,route,evidence),'ai_revision':revision,
+            context={**route,'source':message,'facts':_facts(cur,tenant,route,evidence,actor=actor),'ai_revision':revision,
                      'agent_version':agent['version'],'grants_version':grants['version']}
             cur.execute("""INSERT INTO saas_ai_follow_up_live
                 (tenant_id,agent_id,id,scenario_id,actor_id,channel_id,conversation_id,source_id,context,scenario_version)
@@ -165,7 +165,7 @@ def _check(cur, row, profile, *, at_approval=False,evidence=None):
         raise TenantLinearError('ai_follow_up_changed',409)
     config=scenario['config']
     message=_message(cur,tenant,route,evidence)
-    facts=_facts(cur,tenant,route,evidence)
+    facts=_facts(cur,tenant,route,evidence,actor=actor)
     from tenant_ai_crm_adapters import PERMISSIONS
     step=config['steps'][row['step_index']] if row['step_index']<len(config['steps']) else None
     if step and (step['kind'] not in CRM_STEPS or grants['grants'].get(step['kind']) not in ('approval','automatic')
@@ -199,9 +199,9 @@ def authorize_operation(cur,profile,row_context,operation,*,evidence=None):
     _check(cur,row,profile,at_approval=True,evidence=evidence)
 
 
-def record_deal_effect(cur,tenant,agent,context,operation,result,args,evidence):
+def record_deal_effect(cur,tenant,actor,agent,context,operation,result,args,evidence):
     """Accept the sequence's own confirmed stage change as its next baseline."""
-    facts=_facts(cur,tenant,context,evidence)
+    facts=_facts(cur,tenant,context,evidence,actor=actor)
     if facts.get('deal_id')!=result['deal_id'] or facts['stage']!=args['stage_id']:
         return
     changes={key:facts[key] for key in ('deal_id','pipeline','stage')}

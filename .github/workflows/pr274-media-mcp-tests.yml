@@ -112,6 +112,8 @@ jobs:
           tests/test_ai_deal_assignment.py
           tests/test_ai_deal_assignment_postgres.py
           tests/test_ai_tiktok_support.py
+          tests/test_ai_tiktok_deal_stage_followup.py
+          tests/test_ai_tiktok_deal_stage_followup_postgres.py
           tests/test_ai_crm_tools_sources.py
           tests/test_tenant_ai_testing_api.py
           tests/test_media_spend_budget.py

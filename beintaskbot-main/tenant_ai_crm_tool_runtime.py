@@ -52,22 +52,36 @@ def route_state(cur,tenant,route,evidence=None):
     return cur.fetchone() or {}
 
 
-def _facts(cur,tenant,route,evidence=None):
+def _facts(cur,tenant,route,evidence=None,*,actor=None):
     provider=route['provider']
-    if provider!='connect':
-        return {'channel':provider+':'+route['channel_id'],'pipeline':'','stage':'',
-                'dialog_state':route_state(cur,tenant,route,evidence).get('state') or ''}
-    from tenant_dialog_lifecycle import enabled as workflow_enabled, _row
-    work = _row(cur,tenant,route['channel_id'],route['conversation_id']) if workflow_enabled(cur,tenant) else {}
-    # Native CRM deals are optional. Ambiguous bindings never satisfy a stage filter.
-    cur.execute("""SELECT id::text,pipeline_id::text,stage_id::text FROM saas_crm_native_deals
-        WHERE tenant_id=%s AND channel_id=%s AND conversation_id=%s AND archived_at IS NULL
-        ORDER BY id LIMIT 2""", (tenant,route['channel_id'],route['conversation_id']))
-    deals = cur.fetchall()
-    deal = deals[0] if len(deals)==1 else {}
-    return {'channel':'connect:'+route['channel_id'],'pipeline':deal.get('pipeline_id') or '',
-            'stage':deal.get('stage_id') or '', 'deal_id':deal.get('id'),
-            'dialog_state':(work or {}).get('state') or ''}
+    if provider=='connect':
+        from tenant_dialog_lifecycle import enabled as workflow_enabled, _row
+        work=_row(cur,tenant,route['channel_id'],route['conversation_id']) if workflow_enabled(cur,tenant) else {}
+        state=(work or {}).get('state') or ''
+        cur.execute("""SELECT id::text AS id FROM saas_crm_native_deals
+            WHERE tenant_id=%s AND channel_id=%s AND conversation_id=%s AND archived_at IS NULL
+            ORDER BY id LIMIT 2""",(tenant,route['channel_id'],route['conversation_id']))
+        ids=[row['id'] for row in cur.fetchall()]
+    else:
+        state=route_state(cur,tenant,route,evidence).get('state') or ''
+        ids=[]
+        if actor is not None and provider in ('tiktok','operator_widget'):
+            from tenant_ai_related_documents import _refs
+            # Exact source proof plus independent document access are both
+            # required; an ambiguous set never supplies a deal-stage fact.
+            ids=list(dict.fromkeys(ident for kind,ident in _refs(cur,tenant,actor,route,evidence) if kind=='deal'))
+    deal={}
+    if actor is not None and len(ids)==1:
+        from tenant_external_dialog_documents import _independent
+        from tenant_crm_native_access import CRMAccessError
+        try:
+            deal=_independent(cur,tenant,actor,'deal',ids[0])
+        except (TenantLinearError,CRMAccessError) as error:
+            if error.status not in (403,404):
+                raise
+    return {'channel':provider+':'+route['channel_id'],
+            'pipeline':str(deal.get('pipeline_id') or ''),'stage':str(deal.get('stage_id') or ''),
+            'deal_id':str(deal['id']) if deal.get('id') else None,'dialog_state':state}
 
 
 def _rules(cur,tenant,agent):
@@ -132,7 +146,7 @@ def prepare(cur, tenant, actor, agent, route, source_id, evidence=None):
     if state.get('state')=='paused':
         return None
     rules = _eligible_rules(cur,tenant,agent,actor,route,grants['grants'])
-    candidates, _ = preview(rules,_facts(cur,tenant,route,evidence),_counts(cur,tenant,agent,route)) if rules else ([],[])
+    candidates, _ = preview(rules,_facts(cur,tenant,route,evidence,actor=actor),_counts(cur,tenant,agent,route)) if rules else ([],[])
     if not candidates:
         return None
     return {'message':message,'route':route,'grants_version':grants['version'],
@@ -163,7 +177,7 @@ def propose(cur,tenant,actor,agent,prepared,matched):
             or route_state(cur,tenant,route,evidence).get('revision')!=prepared['revision']):
         return []
     rules=_eligible_rules(cur,tenant,agent['id'],actor,route,grants['grants'])
-    candidates,_ = preview(rules,_facts(cur,tenant,route,evidence),
+    candidates,_ = preview(rules,_facts(cur,tenant,route,evidence,actor=actor),
                            _counts(cur,tenant,agent['id'],route))
     revisions = {item['id']:item['version'] for item in prepared['candidates']}
     receipts = []
@@ -395,7 +409,7 @@ def _authorize_operation(cur,profile,agent,context,tool,evidence=None):
         AND agent_id=%s AND id=%s AND version=%s AND enabled FOR SHARE""",
         (tenant,agent,context['trigger_id'],context['trigger_version']))
     current_rule = cur.fetchone()
-    facts = _facts(cur,tenant,context,evidence)
+    facts = _facts(cur,tenant,context,evidence,actor=actor)
     if not current_rule or any(value and facts.get(key)!=value
         for key,value in current_rule['condition']['semantic'].items() if key in ('channel','pipeline','stage','dialog_state')):
         raise TenantLinearError('ai_tool_context_changed',409)
@@ -477,7 +491,7 @@ def _execute_approved(conn,cur,profile,tenant,actor,operation,row,evidence):
         raise TenantLinearError('ai_tool_read_approval_changed',409)
     if 'sequence_id' in context and tool in ('deal.create','deal.move'):
         from tenant_ai_follow_up_live import record_deal_effect
-        record_deal_effect(cur,tenant,row['agent_id'],context,operation,result,row['arguments'],evidence)
+        record_deal_effect(cur,tenant,actor,row['agent_id'],context,operation,result,row['arguments'],evidence)
     return result
 
 
