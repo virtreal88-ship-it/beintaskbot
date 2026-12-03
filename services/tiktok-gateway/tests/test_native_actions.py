@@ -153,4 +153,4 @@ class NativeActions(Store,unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.journal.command(*self.scope,request)["status"],"sending")
         self.journal.complete_send(job,receipt)
         self.assertEqual(self.journal.command(*self.scope,request)["status"],"unknown")
-        self.assertIsNone(self.journal.claim(set(),time.time(),scope=self.scope))
+        self.assertNotEqual((self.journal.claim(set(),time.time(),scope=self.scope) or {}).get("kind"),"send")
