@@ -258,6 +258,8 @@ def _due_row(conn,identity,*,evidence=None):
                       else {('text' if tool=='dialog.comment' else 'name'):step['content']})
             previous=row.get('previous_operation_id')
             context={**row['context'],'sequence_id':str(ident),'mode':grants[tool],
+                     'audit_reason':{'kind':'follow_up','name':config['name'],
+                                     'condition':config['condition'],'step':row['step_index']},
                      'previous_operation':str(previous) if previous else None}
             key=_operation_key('follow-up',row['context'],result.operation_key)
             pending=_reserve(cur,str(tenant),str(agent),row['actor_id'],key,context,args,tool=tool)

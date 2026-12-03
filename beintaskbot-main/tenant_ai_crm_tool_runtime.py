@@ -177,6 +177,8 @@ def propose(cur,tenant,actor,agent,prepared,matched):
         if not current:
             continue
         context = {**route,'trigger_id':rule['id'],'trigger_version':rule['version'],
+                   'audit_reason':{'kind':'semantic_trigger','name':rule['name'],
+                                   'condition':current['condition']['semantic']['text']},
                    'source':prepared['message'],'agent_version':agent['version'],
                    'ai_revision':prepared['revision'],'grants_version':grants['version']}
         previous=None
@@ -229,7 +231,8 @@ def automatic_documents(cur,tenant,actor,agent,route,source_id,evidence):
 
 def audit_documents(cur,tenant,actor,agent,route,request_id,count):
     key=_operation_key('draft-read',route,actor,request_id)
-    receipt=_reserve(cur,tenant,agent,actor,key,{**route,'mode':'automatic'}, {},tool=_READ)
+    receipt=_reserve(cur,tenant,agent,actor,key,{**route,'mode':'automatic',
+        'audit_reason':{'kind':'reply_context'}}, {},tool=_READ)
     if receipt:
         _finish(cur,tenant,receipt['id'],'applied',{'document_count':count})
 
