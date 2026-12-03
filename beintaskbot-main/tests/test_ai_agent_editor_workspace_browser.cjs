@@ -10,6 +10,7 @@ const tenant='00000000-0000-0000-0000-000000000101';
 const profile={success:true,member:{tenant_id:tenant,telegram_id:11,role:'owner',active:true},capabilities:{modules:{ai_agents:true}}};
 const scope=(provider,channel_id,pipeline_id='',stage_id='',instructions='')=>({provider,channel_id,pipeline_id,stage_id,instructions});
 const agent={id:'agent-1',name:'Support AI',instructions:'Отвечай на вопросы по настройке кассы. Сначала уточни, в каком разделе появилась ошибка.',role:'primary',version:1,enabled:true,mode:'manual',model:'test-model',scopes:[scope('connect','wa-01'),scope('connect','wa-03'),scope('kommo','kommo-01','1','open','Уточни задачу клиента и ожидаемый результат.')]};
+const tiktok={...agent,id:'agent-tiktok',name:'TikTok AI',mode:'review',scopes:[scope('tiktok','tiktok')]};
 const options={models:['test-model'],connect_channels:[{id:'wa-01',name:'Support 01 · +994 10 000 01 01'},{id:'wa-03',name:'Support 03 · +994 10 000 01 03'}],external_channels:[{id:'tiktok',provider:'tiktok',name:'TikTok'}],
   channels:[{id:'kommo-01',name:'Sales chat'}],
   pipelines:[{pipeline_id:'1',name:'Продажи',provider:'kommo'},{pipeline_id:'native:support',name:'Поддержка',provider:'native_stage'}],
@@ -52,7 +53,7 @@ function asset(name,before){
         if(pathname==='/api/platform/me')return route.fulfill({json:profile});
         let result={};
         if(pathname.endsWith('/agents/options'))result=options;
-        else if(pathname.endsWith('/agents'))result=[agent];
+        else if(pathname.endsWith('/agents'))result=[agent,tiktok];
         else if(pathname.endsWith('/agents/settings'))result={enabled:true};
         else if(pathname.endsWith('/dialogs'))result={dialogs:[],channels:[],agents:[],next_offset:null};
         else if(pathname.endsWith('/support-tickets'))result={tickets:[],channels:[],members:[],next_offset:null};
@@ -61,6 +62,11 @@ function asset(name,before){
       });
       await page.goto('https://crm.test/app?view=ai_agents');
       await selectAppLanguage(page,locale);
+      if(!before){
+        const tiktokCard=page.locator('.ai-company-agent').filter({has:page.locator('[data-edit-agent=agent-tiktok]')});
+        await tiktokCard.waitFor({timeout:8000});
+        assert.equal(await tiktokCard.locator('small').last().textContent(),'TikTok');
+      }
       await page.locator('[data-edit-agent=agent-1]').click({timeout:8000});
       const editor=page.locator('#aiAgentEditor');
       await editor.waitFor({timeout:8000});
