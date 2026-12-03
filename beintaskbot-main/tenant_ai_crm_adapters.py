@@ -125,7 +125,7 @@ def apply(conn,cur,tenant,actor,operation,tool,route,args,evidence,*,reason,prev
             raise TenantLinearError('ai_tool_existing_task',409)
         task=create_task(tenant,None,args['text'],responsible,created_by=actor,actor_id=actor,
             idempotency_key=operation,origin=origin,route_proof=(evidence or {}).get('proof'),
-            creation_reason=reason,connection=conn)
+            creation_reason=reason,connection=conn,reject_existing=True)
         return {'task_id':str(task['id'])}
     if tool in ('task.assign','task.set_status'):
         from tenant_crm_native_tasks import _locked_task,_tenant,update_task,set_task_state
