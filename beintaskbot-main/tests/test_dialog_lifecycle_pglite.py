@@ -890,6 +890,59 @@ def test_sidebar_transfer_only_current_online_employee_same_source(episodes, mon
         'targets':[{'employee_id':11,'name':'Owner'}]}
 
 
+@pytest.mark.parametrize('role', ['owner', 'admin', 'operator'])
+def test_compact_history_can_defer_transfer_targets(episodes, monkeypatch, role):
+    import asyncio
+    import json
+    from unittest.mock import Mock
+    import tenant_operator_api as api
+    import tenant_operator_dialogs as dialogs
+
+    monkeypatch.setattr(dialogs, '_connect', lambda: episodes)
+    episodes.execute("""UPDATE saas_tenant_members SET role=%s,permissions='["dialogs"]'::jsonb
+      WHERE tenant_id=%s::uuid AND telegram_id=11""", (role, A))
+    episodes.commit()
+    command()
+    targets = Mock(wraps=lifecycle._targets)
+    monkeypatch.setattr(lifecycle, '_targets', targets)
+    history = api.handler(lambda _request:PROFILE, 'https://crm.test', Mock(), 'history')
+    query = dict(provider='connect', lead_id='41', channel_id=CA, conversation_id='client',
+                 compact_history='1', defer_delivery_status='1')
+
+    async def read(headers):
+        identity = {'X-Tenant-Id': A, 'X-User-Id': '11'}
+        response = await history(SimpleNamespace(method='GET', query=query, headers={**identity, **headers}))
+        assert response.status == 200
+        return json.loads(response.body)['result']
+
+    async def compare():
+        legacy = await read({})
+        targets.assert_called_once()
+        compact = await read({'X-Dialog-Defer-Transfer-Targets':'1'})
+        targets.assert_called_once()
+        assert legacy['dialog']['lifecycle'].pop('transfer_targets') == [
+            {'employee_id':33, 'name':'Employee'}]
+        assert compact == legacy
+        assert compact['dialog']['lifecycle']['can_transfer'] is True
+
+    asyncio.run(compare())
+    recipients = lifecycle.transfer_candidates(PROFILE, {**query, 'expected_revision':'1'})
+    assert recipients['targets'] == [{'employee_id':33, 'name':'Employee'}]
+    assert recipients.get('allow_offline', False) == (role in {'owner', 'admin'})
+    episodes.execute("UPDATE saas_tenant_members SET active=FALSE WHERE tenant_id=%s::uuid AND telegram_id=33", (A,))
+    episodes.commit()
+    assert lifecycle.transfer_candidates(PROFILE, {**query, 'expected_revision':'1'})['targets'] == []
+    with pytest.raises(TenantLinearError) as revoked:
+        command('transfer', 1, target_employee_id=33, online_only=True)
+    assert revoked.value.status == 403
+    assert state(episodes)['operator_id'] == 11
+    episodes.execute("UPDATE saas_tenant_members SET active=TRUE WHERE tenant_id=%s::uuid AND telegram_id=33", (A,))
+    episodes.commit()
+    assert command('transfer', 1, target_employee_id=33, online_only=True)['lifecycle']['operator_id'] == 33
+    with pytest.raises(TenantLinearError):
+        lifecycle.transfer_candidates(PROFILE, {**query, 'expected_revision':'1'})
+
+
 @pytest.mark.parametrize('role', ['owner','admin'])
 def test_privileged_sidebar_transfer_allows_unavailable_staff_with_source_access(episodes, role):
     from tenant_dialog_presence import set_status
