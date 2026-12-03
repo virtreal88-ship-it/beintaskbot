@@ -14,6 +14,9 @@ const crypto=require('node:crypto');
 let referencedRows=0;
 const leaseTest=process.env.DIALOG_LEASE_TEST==='1';
 if(leaseTest)dialogs[2].conversation_id=dialogs[1].conversation_id;
+if(process.env.DIALOG_DISK_TEST==='1')Object.assign(dialogs[0],{
+  lifecycle_enabled:true,lifecycle:{revision:1,state:'accepted',can_close:true,can_dismiss:true},
+});
 const leaseServer=leaseTest||process.env.DIALOG_DISK_TEST==='1'||process.env.DIALOG_SYNC_TEST==='1'||process.env.DIALOG_HISTORY_BENCH==='1';
 function pageResponse(route,payload,field){
   const headers=route.request().headers();
@@ -192,6 +195,8 @@ function percentile(values,p){const sorted=[...values].sort((a,b)=>a-b);return s
             window.__firstRestoredFrame={
               named:document.querySelector('#operatorConversationHeader').textContent.includes(name),
               preview:!!rows[0].closest('[data-cache-provisional="true"]'),
+              controls:[...document.querySelectorAll('#operatorActiveLifecycleActions [data-operator-lifecycle]')]
+                .map(button=>[button.dataset.operatorLifecycle,button.disabled]),
             };
           }else requestAnimationFrame(frame);
         }
@@ -202,8 +207,10 @@ function percentile(values,p){const sorted=[...values].sort((a,b)=>a-b);return s
       assert.equal(await page.locator('#chatRows .operator-message').count(),0,'F5 waits for fresh route authorization');
       reauthorize.release();
       await waitForFull(dialogs[0]);await preview.waitFor();
-      assert.deepEqual(await page.evaluate(()=>window.__firstRestoredFrame),{named:true,preview:true},
-        'F5 paints the verified title and ten saved rows together before building controls');
+      assert.deepEqual(await page.evaluate(()=>window.__firstRestoredFrame),
+        {named:true,preview:true,controls:[['dismiss',true],['close',true]]},
+        'F5 paints the verified title, ten saved rows and guarded actions together');
+      assert.equal(await page.locator('#operatorActiveLifecycleActions [data-operator-lifecycle=close]').isEnabled(),true);
       assert.equal(mediaDownloads,1,'reload transferred no media bytes');
       assert.ok(mediaValidations>0,'server verified current file access after reload');
       assert.ok(referencedRows>=10,'disk history survived reload');

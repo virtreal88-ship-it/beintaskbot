@@ -69,6 +69,11 @@ function gate(){
     const templates=page.locator('#operatorReplyTemplatesOpen');
     const input=page.locator('#operatorConversationContent #chatText');
     const companyPanel=page.locator('#operatorCompanyPanelOpen');
+    async function openPanel(){
+      await companyPanel.waitFor();
+      if(await companyPanel.getAttribute('aria-expanded')!=='true')await companyPanel.click();
+      await company.waitFor();
+    }
     const more=page.locator('#operatorMoreActions > summary');
     async function expectTemplatesAvailable(){
       // Templates now live in the actions menu, not directly in the header.
@@ -77,10 +82,11 @@ function gate(){
       await templates.waitFor({state:'visible'});
       if(!wasOpen)await more.click();
     }
-    await company.waitFor();await expectTemplatesAvailable();
+    assert.equal(await companyPanel.getAttribute('aria-expanded'),'false');
+    await openPanel();await expectTemplatesAvailable();
     await input.fill('Unsaved reply');
     assert.equal(await companyPanel.getAttribute('aria-expanded'),'true');
-    assert.deepEqual(preferenceWrites,[],'desktop opens the details panel automatically without a saved preference');
+    assert.deepEqual(preferenceWrites,[],'opening the panel is local to this dialog');
     await page.evaluate(()=>{
       window.initialNodes=['#operatorDialogs','#chatRows','#chatText','.operator-company-unlink','#operatorReplyTemplatesOpen']
         .map(selector=>document.querySelector(selector));
@@ -111,8 +117,7 @@ function gate(){
     // App navigation retains the chat body but must restore controls removed by view exit.
     await page.evaluate(()=>window.tenantAppNavigate('tasks',false));
     await page.evaluate(()=>window.tenantAppNavigate('dialogs',false));
-    await company.waitFor();await expectTemplatesAvailable();
-    assert.equal(await companyPanel.getAttribute('aria-expanded'),'true','desktop details panel stays open on return');
+    await openPanel();await expectTemplatesAvailable();
     assert.equal(await input.inputValue(),'Unsaved reply');
     historyGate.release();historyGate=null;
     await page.waitForFunction(()=>document.getElementById('operatorConversationContent').getAttribute('aria-busy')!=='true');
@@ -131,16 +136,16 @@ function gate(){
     dialogDenied=false;featuresDenied=false;
     await tab(true);await tab(false);
     await page.locator('.operator-row').first().click();
-    await input.waitFor();await company.waitFor();await expectTemplatesAvailable();
-    assert.equal(await companyPanel.getAttribute('aria-expanded'),'true','panel is already restored after authorized reopening');
+    await input.waitFor();await openPanel();await expectTemplatesAvailable();
     assert.deepEqual(preferenceWrites,[],'desktop access loss and recovery are not preference writes');
     // Desktop visibility is determined by the viewport and does not require
     // a saved open preference.
     const readsBeforeReload=preferenceReads;
     await page.reload();
     await page.locator('.operator-row').first().click();
-    await company.waitFor();await expectTemplatesAvailable();await input.waitFor();
-    assert.equal(await companyPanel.getAttribute('aria-expanded'),'true','desktop details panel opens after reload');
+    await input.waitFor();
+    assert.equal(await companyPanel.getAttribute('aria-expanded'),'false','desktop details start closed after reload');
+    await openPanel();await expectTemplatesAvailable();
     assert.equal(preferenceReads,readsBeforeReload);
     assert.deepEqual(preferenceWrites,[]);
     // A revoked browser session clears the actual chat because old data is no longer authorized.
