@@ -3,7 +3,7 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
 const {chromium}=require(process.env.PLAYWRIGHT_MODULE||'../.support-test-deps/node_modules/playwright');
 const docs=path.resolve(__dirname,'../docs'),tenant='00000000-0000-4000-8000-000000000101';
 const channel='00000000-0000-4000-8000-000000000201',scope='a'.repeat(64);
-const wa={provider:'connect',channel_id:channel,conversation_id:'994100000778@s.whatsapp.net',lead_id:102,
+const globalWa={provider:'connect',channel_id:channel,conversation_id:'994100000778@s.whatsapp.net',lead_id:102,
   customer_name:'Synthetic WA',channel_name:'WhatsApp',customer_kind:'contact',state:'human',can_send:true,
   controls_allowed:true,lifecycle_enabled:true,lifecycle:{revision:1,state:'accepted',operator_id:33,can_close:true}};
 const thread='synthetic-tiktok-thread',work={state:'accepted',operator:'33',revision:1};
@@ -11,7 +11,9 @@ const tt={thread,title:'Synthetic TikTok',can_reply:true,state:'accepted',crm_op
 const delay=(ms)=>new Promise(resolve=>setTimeout(resolve,ms));
 function hold(){let seen,release;const waiting=new Promise(resolve=>seen=resolve),held=new Promise(resolve=>release=resolve);return{waiting,release,block:async()=>{seen();await held;}};}
 async function observed(promise,label){let timer;try{return await Promise.race([promise,new Promise((_,reject)=>timer=setTimeout(()=>reject(Error(label)),8000))]);}finally{clearTimeout(timer);}}
-async function scenario(browser,provider){
+async function scenario(browser,kind){
+ const group=kind==='connect-group',provider=group?'connect':kind;
+ const wa=group?{...globalWa,conversation_id:'1234567890-123456@g.us',customer_kind:'group',customer_name:'Synthetic group'}:globalWa;
  const page=await browser.newPage({viewport:{width:1280,height:780}}),tik=provider==='tiktok';
  const editor=tik?'[data-tiktok-chat] .operator-composer textarea':'#chatText',log=tik?'[data-tiktok-chat] [data-message-id]':'#chatRows [data-message-id]';
  const earlier=tik?page.getByRole('button',{name:'Загрузить раньше',exact:true}):page.locator('#operatorEarlier');
@@ -19,7 +21,7 @@ async function scenario(browser,provider){
  let head=50,historyGate=null,accessGate=null,denied=false,checks=0,checkFlight=0,maxFlight=0,revision=1;
  const errors=[];page.on('pageerror',error=>errors.push(error.message));
  const profile={success:true,member:{tenant_id:tenant,telegram_id:33,role:'operator',active:true,permissions:['dialogs']},
-   capabilities:{modules:{dialogs:true},dialog_read_access_providers:[provider],...(tik?{tiktok_inbox:channel}:{})}};
+   capabilities:{modules:{dialogs:true},dialog_read_access_providers:[provider],...(group?{dialog_read_access_groups:true}:{}),...(tik?{tiktok_inbox:channel}:{})}};
  await page.clock.install();
  await page.route('**/*',async route=>{
    const job=route.request(),{pathname:name,searchParams:q}=new URL(job.url());
@@ -69,7 +71,7 @@ async function scenario(browser,provider){
  const waitText=id=>row(id).waitFor({timeout:7000});
  try{
    await page.goto('https://crm.test/app?view=dialogs');
-   if(!tik)await page.getByText('Synthetic WA',{exact:true}).first().waitFor();
+   if(!tik)await page.getByText(wa.customer_name,{exact:true}).first().waitFor();
    const pending=hold();pending.allow=true;accessGate=pending;
    await open();await observed(pending.waiting,'expected a first independent access check');
    await advance(2000);assert.equal(await row(50).count(),0,'a ready history response cannot paint before authorization');
@@ -113,7 +115,7 @@ async function scenario(browser,provider){
      await advance(ms);await stable();assert.equal(await row(head).count(),0);
      if(ms>=15000)assert.ok(checks>before,'authorization renewed while history was held');
      historyGate=null;held.release();await waitText(head);assert.equal(await row(head).count(),1);await stable();
-     console.log(provider+' '+ms+' ms history: composer, focus, cursor, scroll, prior page and one new row retained');
+     console.log(kind+' '+ms+' ms history: composer, focus, cursor, scroll, prior page and one new row retained');
    }
    assert.equal(maxFlight,1,'one access check in flight for the exact route before timeout');
    const delayed=hold(),stale=hold();accessGate=delayed;stale.once=true;historyGate=stale;
@@ -131,9 +133,9 @@ async function scenario(browser,provider){
    historyGate=null;revoked.release();await advance(2000);
    assert.equal(await row(50).count(),0,'a stale success cannot resurrect revoked transcript');
    assert.equal(errors.length,0,errors.join('\n'));
-   console.log(provider+' delayed check, hard expiry, recovery, dedup and revocation verified');
+   console.log(kind+' delayed check, hard expiry, recovery, dedup and revocation verified');
  }finally{historyGate?.release();accessGate?.release();await page.close();}
 }
-(async()=>{const browser=await chromium.launch({args:['--no-sandbox']});try{
- for(const provider of (process.env.DIALOG_TEST_PROVIDER?[process.env.DIALOG_TEST_PROVIDER]:['connect','tiktok']))await scenario(browser,provider);
+(async()=>{const browser=await chromium.launch({args:['--no-sandbox'],...(process.env.PLAYWRIGHT_CHROME_PATH?{executablePath:process.env.PLAYWRIGHT_CHROME_PATH}:{})});try{
+ for(const provider of (process.env.DIALOG_TEST_PROVIDER?[process.env.DIALOG_TEST_PROVIDER]:['connect','connect-group','tiktok']))await scenario(browser,provider);
 }finally{await browser.close();}})().catch(error=>{console.error(error);process.exitCode=1;});

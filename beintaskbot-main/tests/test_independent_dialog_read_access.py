@@ -1,5 +1,6 @@
 """Exact read proof shares normal authorization without projecting a chat."""
 import asyncio
+import uuid
 from unittest.mock import AsyncMock
 
 import pytest
@@ -11,7 +12,8 @@ import tenant_operator_dialogs as dialogs
 import tenant_platform_core as platform
 from tenant_linear_policy import TenantLinearError
 from test_dialog_contact_display_name_pglite import EMPLOYEE, JID, scoped
-from test_tenant_support_inbox import A, CA, CB, database, db
+from test_dialog_lifecycle_pglite import episodes
+from test_tenant_support_inbox import A, B, CA, CB, database, db
 
 ORIGIN = 'https://crm.example.test'
 ROUTE = dict(provider='connect', channel_id=CA, conversation_id=JID, lead_id=251)
@@ -40,6 +42,65 @@ def test_current_employee_authorization_matches_history_but_does_not_project_it(
     with pytest.raises(TenantLinearError) as revoked:
         access.connect_confirmation(PROFILE, ROUTE)
     assert revoked.value.status in (403, 404)
+
+
+def test_group_history_scope_tracks_authorized_sources(scoped, monkeypatch):
+    """A group preview from two numbers cannot survive revoking either number."""
+    enable(monkeypatch)
+    monkeypatch.setenv('DIALOG_READ_ACCESS_GROUP_TENANTS', A)
+    monkeypatch.setattr(platform, '_connect', lambda: scoped)
+    group = '1234567890-123456@g.us'
+    route = dict(ROUTE, conversation_id=group)
+    for channel, lead in ((CA, 251), (CB, 252)):
+        scoped.execute("UPDATE saas_connect_conversations SET conversation_id=%s, conversation_kind='group' WHERE tenant_id=%s::uuid AND connect_channel_id=%s::uuid AND lead_id=%s", (group, A, channel, lead))
+        scoped.execute("INSERT INTO saas_crm_messages(id,tenant_id,kommo_lead_id,external_id,channel,direction,body) VALUES(%s::uuid,%s::uuid,%s,%s,%s,'incoming',%s)", (str(uuid.uuid4()), A, lead, 'test-'+str(lead), 'connect:'+channel, 'source-'+str(lead)))
+    scoped.execute("UPDATE saas_connect_conversations SET conversation_id=%s, conversation_kind='group' WHERE tenant_id=%s::uuid AND connect_channel_id=%s::uuid AND lead_id=253", (group, B, CB))
+    scoped.execute("INSERT INTO saas_crm_messages(id,tenant_id,kommo_lead_id,external_id,channel,direction,body) VALUES(%s::uuid,%s::uuid,253,'other-tenant',%s,'incoming','other-tenant-secret')", (str(uuid.uuid4()), B, 'connect:'+CB))
+    scoped.execute("INSERT INTO saas_dialog_source_members(tenant_id,source_id,employee_id,updated_by) VALUES(%s::uuid,%s::uuid,33,11)", (A, CB))
+    scoped.commit()
+    both = access.connect_confirmation(PROFILE, route)
+    page = dialogs.history(PROFILE, 'connect', 251, CA, group)
+    assert page['independent_read_scope'] == both
+    assert {m['body'] for m in page['messages']} == {'source-251','source-252'}
+    scoped.execute("DELETE FROM saas_dialog_source_members WHERE tenant_id=%s::uuid AND source_id=%s::uuid AND employee_id=33", (A, CB))
+    scoped.commit()
+    one = access.connect_confirmation(PROFILE, route)
+    assert one != both
+    page = dialogs.history(PROFILE, 'connect', 251, CA, group)
+    assert page['independent_read_scope'] == one
+    assert {m['body'] for m in page['messages']} == {'source-251'}
+    with pytest.raises(TenantLinearError):
+        access.connect_confirmation(PROFILE, dict(route, channel_id=CB, lead_id=252))
+    monkeypatch.delenv('DIALOG_READ_ACCESS_GROUP_TENANTS')
+    with pytest.raises(TenantLinearError) as disabled:
+        access.connect_confirmation(PROFILE, route)
+    assert disabled.value.status == 409
+    assert 'independent_read_scope' not in dialogs.history(PROFILE, 'connect', 251, CA, group)
+
+
+def test_malformed_group_jid_never_gets_direct_chat_proof(scoped, monkeypatch):
+    enable(monkeypatch)
+    monkeypatch.setenv('DIALOG_READ_ACCESS_GROUP_TENANTS', A)
+    monkeypatch.setattr(platform, '_connect', lambda: scoped)
+    malformed='invalid@g.us'
+    scoped.execute("UPDATE saas_connect_conversations SET conversation_id=%s WHERE tenant_id=%s::uuid AND connect_channel_id=%s::uuid AND lead_id=251", (malformed,A,CA))
+    scoped.commit()
+    with pytest.raises(TenantLinearError) as refused:
+        access.connect_confirmation(PROFILE, dict(ROUTE, conversation_id=malformed))
+    assert refused.value.status == 409
+
+
+def test_group_proof_matches_history_with_active_lifecycle(episodes, monkeypatch):
+    enable(monkeypatch)
+    monkeypatch.setenv('DIALOG_READ_ACCESS_GROUP_TENANTS', A)
+    monkeypatch.setattr(platform, '_connect', lambda: episodes)
+    monkeypatch.setattr(dialogs, '_connect', lambda: episodes)
+    group='120363000000700000@g.us'
+    episodes.execute("UPDATE saas_connect_conversations SET conversation_id=%s, conversation_kind='group' WHERE tenant_id=%s::uuid AND connect_channel_id=%s::uuid AND lead_id=41", (group, A, CA))
+    episodes.commit()
+    profile={'tenant_id':A,'telegram_id':11}
+    route=dict(ROUTE, conversation_id=group, lead_id=41)
+    assert access.connect_confirmation(profile, route) == dialogs.history(profile, 'connect', 41, CA, group)['independent_read_scope']
 
 
 def test_endpoint_origin_session_route_and_flags(monkeypatch):
