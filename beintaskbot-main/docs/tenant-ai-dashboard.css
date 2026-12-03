@@ -83,3 +83,36 @@ html[data-app-theme="dark"] .ai-dashboard-checklist,html[data-app-theme="dark"] 
   #aiAgentEditor .ai-main-block-heading,#aiAgentEditor .ai-main-block-body,#aiAgentEditor .ai-pipeline-body{padding:12px}
   #aiAgentEditor .ai-pipeline-switches{grid-template-columns:minmax(0,1fr)}
 }
+
+.ai-trigger-semantic {
+  display: grid;
+  gap: .65rem;
+}
+.ai-trigger-semantic > label,
+.ai-trigger-semantic textarea {
+  display: block;
+  width: 100%;
+}
+.ai-trigger-action-order {
+  display: grid;
+  gap: .35rem;
+  margin-block: .35rem;
+  padding-inline-start: 1.5rem;
+}
+.ai-trigger-action-order li > div {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: .5rem;
+}
+.ai-trigger-action-order li button {
+  min-width: 2.5rem;
+  padding: .25rem;
+}
+.ai-trigger-action-picker > label {
+  display: block;
+}
+
+.ai-trigger-semantic[hidden] {
+  display: none;
+}

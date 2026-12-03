@@ -37,6 +37,7 @@ function asset(name,before){
     ]){
       const page=await browser.newPage({viewport:{width,height}});
       const errors=[];
+      let savedRule=null;
       page.on('pageerror',error=>errors.push(error.stack));
       await page.route('**/*',async route=>{
         const {pathname}=new URL(route.request().url());
@@ -52,7 +53,13 @@ function asset(name,before){
         }
         if(pathname==='/api/platform/me')return route.fulfill({json:profile});
         let result={};
-        if(pathname.endsWith('/agents/options'))result=options;
+        if(pathname.endsWith('/agents/agent-1/triggers')){
+          if(route.request().method()==='POST'){
+            savedRule=JSON.parse(route.request().postData());
+            result={...savedRule,id:'trigger-fixture',version:1};
+          }else{result=savedRule?[{...savedRule,id:'trigger-fixture',version:1}]:[];}
+        }
+        else if(pathname.endsWith('/agents/options'))result=options;
         else if(pathname.endsWith('/agents'))result=[agent,tiktok];
         else if(pathname.endsWith('/agents/settings'))result={enabled:true};
         else if(pathname.endsWith('/dialogs'))result={dialogs:[],channels:[],agents:[],next_offset:null};
@@ -97,6 +104,27 @@ function asset(name,before){
         assert.equal(await pipeline.locator('textarea:visible').count(),1);
         assert.equal(await editor.locator('[data-pipeline="native_stage"]').count(),1);
         assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+        await editor.locator('[data-ai-section-nav="triggers"]').click();
+        await page.locator('#aiTriggerCreate').click();
+        assert.equal(await page.locator('#aiTriggerType').inputValue(),'semantic');
+        await page.locator('#aiTriggerName').fill('Renewal draft');
+        await page.locator('#aiSemanticText').fill('Customer wants to extend the agreement');
+        await page.locator('#aiSemanticReply').fill('Offer renewal options');
+        await page.locator('.ai-trigger-action-picker > summary').click();
+        await page.locator('[name=aiTriggerAction][value=handoff]').check();
+        await page.locator('[name=aiTriggerAction][value=call_expert]').check();
+        await page.locator('#aiTriggerOrder [data-trigger-index="1"][data-trigger-move="-1"]').click();
+        await page.locator('#aiAddTrigger').click();
+        await page.locator('[data-trigger-test=trigger-fixture]').waitFor({timeout:8000});
+        assert.equal(savedRule.enabled,false);
+        assert.deepEqual(savedRule.actions,['call_expert','handoff']);
+        assert.equal(savedRule.condition.semantic.limit,1);
+        assert.equal(savedRule.condition.semantic.text,'Customer wants to extend the agreement');
+        assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+        await page.locator('[data-trigger-test=trigger-fixture]').click();
+        await page.locator('#testingTriggerTarget').waitFor({timeout:8000});
+        assert.equal(await page.locator('#testingVirtualAgent').inputValue(),'agent-1');
+
       }
       assert.deepEqual(errors,[]);
       if(screenshotDir&&locale==='ru'){

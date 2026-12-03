@@ -1585,6 +1585,8 @@ def save_trigger(profile,agent_id,data,*,trigger_id=None,connection=None):
                 require_trigger_write(cur, profile, agent, previous)
                 merged={key:previous[key] for key in ('name','trigger_type','condition','actions','enabled')};merged.update(patch)
                 require_trigger_write(cur, profile, agent, merged)
+                if (previous['condition'].get('semantic') or merged['condition'].get('semantic')):
+                    validate_trigger(merged)
                 if merged['enabled'] and any(action in merged['actions'] for action in ('create_task','update_phone','move_stage')):
                     cur.execute('SELECT crm_actions_enabled FROM saas_ai_agent_settings WHERE tenant_id=%s::uuid',(tenant,))
                     if (cur.fetchone() or {}).get('crm_actions_enabled') is not True:raise TenantLinearError('AI CRM əməliyyatları söndürülüb.',409)
