@@ -157,6 +157,7 @@ def test_semantic_rule_uses_saved_arguments_and_rechecks_changed_message(workspa
         assert runtime.propose(cur,A,11,{'id':AGENT,'version':1},plan,{trigger})==[]
     workspace.commit()
     assert task_count(workspace)==0
+
     if not edited:
         result=runtime.resolve(PROFILE,proposed[0]['id'],{'decision':'approve'})
         assert result['state']=='applied' and task_count(workspace)==1
@@ -167,3 +168,44 @@ def test_semantic_rule_uses_saved_arguments_and_rechecks_changed_message(workspa
     with pytest.raises(TenantLinearError,match='ai_tool_context_changed'):
         runtime.resolve(PROFILE,proposed[0]['id'],{'decision':'approve'})
     assert task_count(workspace)==0
+
+
+def test_model_draft_suggests_one_tool_and_keeps_cached_reply_separate_from_approval(workspace,monkeypatch):
+    from unittest.mock import Mock
+
+    from cryptography.fernet import Fernet
+    import tenant_tiktok_ai_draft as drafts
+    from tenant_dialog_reply_draft import _route_context
+
+    grant()
+    trigger=str(uuid4())
+    workspace.execute("""INSERT INTO saas_ai_agent_triggers(tenant_id,id,agent_id,trigger_type,name,condition,actions,enabled)
+        VALUES(%s,%s,%s,'phrase','Request support',%s::jsonb,'["crm_create_task"]',TRUE)""",
+        (A,trigger,AGENT,runtime._json({'native_task_text':'Review support issue',
+            'semantic':{'text':'Support is requested','instructions':'','priority':50,'limit':1,
+                        'channel':'connect:'+CA,'pipeline':'','stage':'','dialog_state':''}})))
+    cipher=Fernet(Fernet.generate_key())
+    secret=cipher.encrypt(runtime._json({'tenant_id':A,'provider':'chat_ai','api_key':'synthetic'}).encode())
+    workspace.execute("""INSERT INTO saas_tenant_integrations(tenant_id,provider,status,secrets,metadata)
+        VALUES(%s,'chat_ai','connected',%s,'{"enabled":true,"consent":true}')""", (A,secret))
+    workspace.commit()
+    monkeypatch.setattr(drafts,'_connect',lambda:workspace)
+    monkeypatch.setattr(drafts,'_fernet',lambda:cipher)
+    model=Mock(return_value=(runtime._json({'reply':'Tell me what you see','matched':[trigger]}),
+                             {'input_tokens':20,'output_tokens':10,'total_tokens':30}))
+    monkeypatch.setattr('tenant_chat_ai_provider.generate',model)
+
+    def draft():
+        return drafts.generate_for_route(PROFILE,'connect',CA,'client',None,
+            [{'external_id':'m1','direction':'incoming','body':'Internet is down'}],
+            lambda cur:_route_context(cur,PROFILE,('connect',CA,'client',41)),review=True,tool_route=ROUTE)
+
+    value=draft()
+    assert value['text']=='Tell me what you see'
+    proposal,=value['tool_operations']
+    assert proposal['text']=='Review support issue'
+    assert draft()==value
+    model.assert_called_once()
+    assert task_count(workspace)==0
+    assert runtime.resolve(PROFILE,proposal['id'],{'decision':'approve'})['state']=='applied'
+    assert task_count(workspace)==1
