@@ -374,6 +374,13 @@ def resolve(profile, operation_id, data, *, evidence=None,automatic=False,source
         current = cur.fetchone()
         if not current:
             raise TenantLinearError('ai_tool_operation_unavailable',404)
+        # A receipt can contain a document ID, and cancellation mutates the
+        # operation. Pending approvals use the regular authorization path,
+        # where a denial can be recorded in the operation journal.
+        if current['state']!='pending' or data['decision']=='cancel':
+            from tenant_scoped_access_store import read_access_profile
+            if not read_access_profile(cur,tenant,actor,lock=True):
+                raise TenantLinearError('ai_tool_operation_unavailable',404)
         if current['state']!='pending':
             return {'state':current['state'],'result':current['result']}
         mode=context.get('mode','approval')
