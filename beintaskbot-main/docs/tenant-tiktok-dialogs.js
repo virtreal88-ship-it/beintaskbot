@@ -668,10 +668,10 @@
       const related=node('div','','operator-actions');
       const current=view.isCurrent;
       const loadTasks=async()=>{
-        if(!current())return;
+        if(!current()||!view.panel?.open)return;
         try{
           const result=await flow.readLinkedTasks(source);
-          if(!current())return;
+          if(!current()||!view.panel?.open)return;
           related.replaceChildren();
           flow.renderRelated(related,result.tasks,source);
         }catch{}
@@ -741,14 +741,14 @@
       if(!view.companyHost||!view.panel?.open||!view.isCurrent())return;
       void view.loadLinkedTasks?.();
       window.tenantDialogueCompany?.mount({
-      host:view.companyHost,nameHost:companyName,route:{...route,lead_id:'0'},
-      member:context.member,isCurrent:()=>view.isCurrent()&&view.panel.open,multiCompany:true,crmEnabled:context.documents===true,
-      onCrmOpen:view.openDocuments,
-      onCompanySetChanged:name=>{
-        if(!view.isCurrent())return;
-        context.companyNames.set(view.id,name||'');draw();
-      },
-      onCrmClear:()=>view.records?.abort()
+        host:view.companyHost,nameHost:companyName,route:{...route,lead_id:'0'},
+        member:context.member,isCurrent:()=>view.isCurrent()&&view.panel.open,multiCompany:true,crmEnabled:context.documents===true,
+        onCrmOpen:view.openDocuments,
+        onCompanySetChanged:name=>{
+          if(!view.isCurrent())return;
+          context.companyNames.set(view.id,name||'');draw();
+        },
+        onCrmClear:()=>view.records?.abort()
       });
     };
     reconcileCommands(view);
