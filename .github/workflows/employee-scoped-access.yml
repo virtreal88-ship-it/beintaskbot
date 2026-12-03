@@ -229,6 +229,7 @@ jobs:
           node tests/employee_scope_matrix_browser.cjs || status=1
           node tests/test_ai_scoped_layout_browser.cjs || status=1
           node tests/test_ai_agent_editor_workspace_browser.cjs || status=1
+          node tests/test_tiktok_ai_review_browser.cjs || status=1
           python -m pytest -q -rs tests/test_ai_scoped_documents_browser.py || status=1
           node tests/test_native_company_deal_source_browser.cjs || status=1
           node tests/test_crm_sync_history_browser.cjs || status=1

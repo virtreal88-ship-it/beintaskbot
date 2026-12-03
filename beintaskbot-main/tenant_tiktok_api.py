@@ -204,10 +204,10 @@ def handler(member, origin, logger):
                     available = await session_io.run(availability,profile,source)
                     if not available["available"]:
                         return error(available["reason"],403)
-                    history = await read_exact_thread(tenant, source, data["thread"], actor=profile["telegram_id"], limit=16)
                     review=data.get("review") is True
                     if review and not available.get("review"):
                         return web.json_response({"available":False},headers=HEADERS)
+                    history = await read_exact_thread(tenant, source, data["thread"], actor=profile["telegram_id"], limit=16)
                     result = await asyncio.to_thread(generate_draft,profile,source,data["thread"],data.get("request"),history,review=review)
                     return web.json_response(result,headers=HEADERS)
                 if params=={"transfer_targets":"1"} and request.method=="GET":

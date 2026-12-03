@@ -608,12 +608,12 @@
       view.offerReview=async()=>{
         const source=view.messages.at(-1);
         if(!view.isCurrent()||!view.allowed||view.aiBusy||!view.aiCapability?.review||
-           !source?.message||source.outgoing||view.lastReview===source.message||view.input.value.trim())return;
+           !source?.message||source.outgoing||view.lastReview===source.message||view.attachment||view.input.value.trim())return;
         view.lastReview=source.message;
         view.aiBusy=true;updateComposer(view,view.allowed);
         try{
           const result=await chatApi(context,{ai:'1'},{thread:view.id,review:true},view.abort.signal);
-          if(view.isCurrent()&&view.allowed&&!view.input.value.trim()&&result.available&&result.source_message_id===source.message&&
+          if(view.isCurrent()&&view.allowed&&!view.attachment&&!view.input.value.trim()&&result.available&&result.source_message_id===source.message&&
              view.messages.at(-1)?.message===source.message){
             view.input.value=result.text;view.input.oninput();
           }
