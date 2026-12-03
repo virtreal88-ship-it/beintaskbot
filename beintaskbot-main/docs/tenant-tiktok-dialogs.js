@@ -330,7 +330,7 @@
       for(const row of latest){
         if(!seen.has(row.message))continue;
         const prior=view.messages.find(item=>item.message===row.message);
-        if((row.media_ready&&!prior.media_ready)||(prior.media_kind==='unsupported'&&row.media_kind!=='unsupported')){
+        if((row.media_ready&&!prior.media_ready)||(row.media_kind&&row.media_kind!==prior.media_kind)){
           Object.assign(prior,row);
           view.log.querySelector('[data-message-id="'+CSS.escape(row.message)+'"]')?.replaceWith(renderMessage(row));
         }

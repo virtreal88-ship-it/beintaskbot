@@ -63,7 +63,7 @@ class TransportTests(Store,unittest.IsolatedAsyncioTestCase):
         self.assertEqual((await self.get({"thread":"thread","generation":self.gen}))[0],404)
 
     async def test_unknown_attachment_survives_refresh_with_neutral_ai_metadata(self):
-        self.journal.page(*self.scope,"thread",[row(12),{**row(13,"Unsupported attachment"),"kind":"unsupported"}],previous="12")
+        self.journal.page(*self.scope,"thread",[row(12),{**row(13,"[Audio]"),"kind":"audio"}],previous="12")
         reopened=Journal(self.journal.path)
         reopened.page(*self.scope,"thread",[{**row(13,"Unavailable in web"),"kind":"unsupported"}],previous="13")
         for _ in range(2):
