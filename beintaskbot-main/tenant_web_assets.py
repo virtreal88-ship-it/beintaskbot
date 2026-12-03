@@ -44,6 +44,7 @@ ASSETS = (
     ('/assets/tenant-deal-dialogue.js', 'tenant-deal-dialogue.js', 'no-store'),
     ('/assets/tenant-chat-attachments.js', 'tenant-chat-attachments.js', 'no-cache'),
     ('/assets/tenant-dialog-online-cache.js', 'tenant-dialog-online-cache.js', 'no-cache'),
+    ('/assets/tenant-dialog-read-access.js', 'tenant-dialog-read-access.js', 'no-cache'),
     ('/assets/tenant-chat-review.js', 'tenant-chat-review.js', 'no-cache'),
     ('/assets/tenant-chat-ai.js', 'tenant-chat-ai.js', 'no-cache'),
     ('/assets/tenant-chat-ai-settings.js', 'tenant-chat-ai-settings.js', 'no-cache'),

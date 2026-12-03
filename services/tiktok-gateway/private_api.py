@@ -195,7 +195,7 @@ def application(journal, tenant, account, token, *, test_thread=None, transport=
             limit = int(query.get("limit", "50"))
             if not 1 <= limit <= 100:
                 raise ValueError()
-            if "thread" in query and set(query) <= {"thread", "limit", "before", "after", "check_earlier"}:
+            if "thread" in query and set(query) <= {"thread", "limit", "before", "after", "check_earlier", "read_scope"}:
                 # By default open the latest page for a chat.
                 if not await asyncio.to_thread(journal.checkpoint, *scope, query["thread"]):
                     if (runtime and runtime.state in ("connected","sync_error","resuming")
@@ -206,8 +206,16 @@ def application(journal, tenant, account, token, *, test_thread=None, transport=
                     return float(value) if "." in str(value) else int(value)
                 before = position(query.get("before", 2**63 - 1)) if "after" not in query or "before" in query else None
                 after = position(query["after"]) if "after" in query else None
-                rows = await asyncio.to_thread(journal.history, *scope, query["thread"], after, limit, before=before)
+                include_scope = bool(operator and query.get("read_scope") == "1")
+                if "read_scope" in query and not include_scope:
+                    raise ValueError()
+                rows = await asyncio.to_thread(journal.history, *scope, query["thread"], after, limit,
+                                               before=before, include_scope=include_scope)
+                if include_scope:
+                    rows, read_proof = rows
                 result = {"messages":rows}
+                if include_scope:
+                    result["read_proof"] = read_proof
                 if operator and "before" not in query and "after" not in query:
                     result["commands"] = await asyncio.to_thread(journal.unresolved_commands, *scope, query["thread"], operator)
                 if runtime and hasattr(runtime,"older_requests"):

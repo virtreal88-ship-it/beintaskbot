@@ -226,6 +226,13 @@ def handler(member, origin, logger):
                     return error("invalid_request",400)
             elif "workspace" in params or "work" in params:
                 return error("unavailable",404)
+            scoped_history = params.pop("read_scope", None)
+            if scoped_history is not None:
+                from tenant_dialog_read_access import enabled_providers
+                if (scoped_history!="1" or not workspace or request.method!="GET" or "thread" not in params
+                        or "tiktok" not in enabled_providers(profile)):
+                    return error("read_access_disabled",409)
+                params["read_scope"]="1"
             url, headers = gateway_target(tenant, profile["telegram_id"] if workspace else None)
             async with ClientSession(timeout=ClientTimeout(total=85 if phone else 6)) as client:
                 async with client.request(request.method, url,
@@ -255,6 +262,17 @@ def handler(member, origin, logger):
                         return error("gateway_unavailable", 503)
                     if not isinstance(response, dict):
                         return error("gateway_unavailable", 503)
+                    proof=response.pop("read_proof",None)
+                    if scoped_history and result.status==200:
+                        from tenant_external_dialog_route import attest, route_key
+                        from tenant_dialog_read_access import scope_key
+                        route=route_key(dict(provider="tiktok",channel_id=headers["X-Account-Id"],
+                                             conversation_id=params["thread"],lead_id=0))
+                        try:
+                            exact=attest(route,proof)
+                        except TenantLinearError:
+                            return error("read_scope_unavailable",503)
+                        response["independent_read_scope"]=scope_key(tenant,route,exact["source_revision"])
                     if phone:
                         current=await session_io.run(member,request,owner_only=False)
                         if (not source_access(current) or current["tenant_id"]!=profile["tenant_id"]
