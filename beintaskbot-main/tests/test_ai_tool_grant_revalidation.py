@@ -22,9 +22,12 @@ def pending_task(workspace):
 def test_revoked_tool_grant_cannot_be_approved(workspace):
     operation = pending_task(workspace)
     tools.settings(PROFILE, AGENT, {'expected_version':1,'grants':{'task.create':'denied'}})
-    with pytest.raises(TenantLinearError, match='ai_follow_up'):
+    with pytest.raises(TenantLinearError, match='ai_follow_up') as error:
         runtime.resolve(PROFILE, operation, {'decision':'approve'})
+    assert error.value.status==403
     assert task_count(workspace) == 0
+    assert runtime.resolve(PROFILE,operation,{'decision':'approve'})=={
+        'state':'cancelled','result':{'reason':'permission_or_context_changed'}}
 
 
 def test_deactivated_employee_cannot_approve_a_pending_task(workspace):

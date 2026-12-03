@@ -155,6 +155,10 @@ def _check(cur, row, profile, *, at_approval=False,evidence=None):
     cur.execute("""SELECT version,config FROM saas_ai_follow_up_scenarios
       WHERE tenant_id=%s AND agent_id=%s AND id=%s FOR SHARE""", (tenant,row['agent_id'],row['scenario_id']))
     scenario=cur.fetchone()
+    if at_approval and scenario and scenario['version']==row['scenario_version']:
+        steps=scenario['config']['steps']
+        if row['step_index']<len(steps) and grants['grants'].get(steps[row['step_index']]['kind'],'denied')=='denied':
+            raise TenantLinearError('ai_follow_up_permission_required',403)
     if (agent['id']!=str(row['agent_id']) or agent['version']!=route['agent_version']
             or grants['version']!=route['grants_version'] or revision!=route['ai_revision']
             or not scenario or scenario['version']!=row['scenario_version']):

@@ -193,6 +193,81 @@ def test_an_existing_open_task_on_the_same_route_is_not_duplicated(workspace):
     assert task_count(workspace)==1
 
 
+def test_duplicates_are_rejected_and_recorded_without_disclosing_documents(workspace):
+    workspace.execute("""INSERT INTO saas_tenant_pipelines(tenant_id,pipeline_id,settings)
+        VALUES(%s,'native:sales','{"provider":"beintaskbot"}')""",(A,))
+    workspace.execute("""INSERT INTO saas_tenant_pipeline_stages(tenant_id,pipeline_id,stage_id)
+        VALUES(%s,'native:sales','open')""",(A,))
+    workspace.commit()
+    tools.settings(PROFILE,AGENT,{'expected_version':0,'grants':dict.fromkeys(
+        ('case.create','deal.create'),'approval')})
+    fields={'native_deal_title':'Test sale','native_pipeline_id':'native:sales','native_stage_id':'open',
+            'crm_case_title':'Connection down','crm_case_description':'Test customer reported no network',
+            'crm_case_steps':'Check the connection'}
+    for action,table,error in (
+        ('crm_create_deal','saas_crm_native_deals','ai_tool_existing_deal'),
+        ('crm_create_case','saas_support_tickets','ai_tool_existing_case'),
+    ):
+        trigger=seed_trigger(workspace,[action],**fields)
+        workspace.commit()
+        first,=proposals(workspace,ROUTE,'m1',trigger)
+        assert runtime.resolve(PROFILE,first['id'],{'decision':'approve'})['state']=='applied'
+        repeat=seed_trigger(workspace,[action],**fields)
+        workspace.commit()
+        operation,=proposals(workspace,ROUTE,'m1',repeat)
+        with pytest.raises(TenantLinearError,match=error):
+            runtime.resolve(PROFILE,operation['id'],{'decision':'approve'})
+        receipt=workspace.execute("SELECT state,result FROM saas_ai_tool_operations WHERE id=%s",(operation['id'],))[0]
+        assert receipt=={'state':'cancelled','result':{'reason':error}}
+        assert workspace.execute(f'SELECT count(*) AS n FROM {table} WHERE tenant_id=%s',(A,))==[{'n':1}]
+        workspace.execute('UPDATE saas_ai_agent_triggers SET enabled=FALSE WHERE id=%s',(repeat,))
+        workspace.commit()
+    distinct=seed_trigger(workspace,['crm_create_case'],**{**fields,'crm_case_description':'A separate incident'})
+    workspace.commit()
+    operation,=proposals(workspace,ROUTE,'m1',distinct)
+    assert runtime.resolve(PROFILE,operation['id'],{'decision':'approve'})['state']=='applied'
+    assert workspace.execute('SELECT count(*) AS n FROM saas_support_tickets WHERE tenant_id=%s',(A,))==[{'n':2}]
+
+
+def test_direct_document_read_obeys_grants_and_journals_only_count(workspace,monkeypatch):
+    from tenant_ai_related_documents import read
+    from tenant_crm_native_tasks import create_task
+
+    create_task(A,None,'Internal task title',11,created_by=11,actor_id=11,
+                idempotency_key=str(uuid4()),origin=ROUTE)
+    create_task(A,None,'Unlinked task',11,created_by=11,actor_id=11,idempotency_key=str(uuid4()))
+    with workspace.cursor() as cur:
+        assert runtime.automatic_documents(cur,A,11,AGENT,ROUTE,'m1',None) is None
+    tools.settings(PROFILE,AGENT,{'expected_version':0,'grants':{'crm.documents':'approval'}})
+    trigger=seed_trigger(workspace,['crm_read_documents'])
+    workspace.commit()
+    with workspace.cursor() as cur:
+        assert runtime.automatic_documents(cur,A,11,AGENT,ROUTE,'m1',None) is None
+    op,=proposals(workspace,ROUTE,'m1',trigger)
+    response=runtime.resolve(PROFILE,op['id'],{'decision':'approve'})
+    assert response['result']=={'documents':[{'kind':'task','text':'Internal task title','status':'open'}]}
+    assert workspace.execute("SELECT result FROM saas_ai_tool_operations WHERE id=%s",(op['id'],))==[
+        {'result':{'document_count':1}}]
+    tools.settings(PROFILE,AGENT,{'expected_version':1,'grants':{'crm.documents':'automatic'}})
+    request=str(uuid4())
+    with workspace.cursor() as cur:
+        assert runtime.automatic_documents(cur,A,11,AGENT,ROUTE,'m1',None)==response['result']['documents']
+        for _ in range(2):
+            runtime.audit_documents(cur,A,11,AGENT,ROUTE,request,1)
+    workspace.commit()
+    assert workspace.execute("SELECT count(*) AS n FROM saas_ai_tool_operations WHERE tool_id='crm.documents'")==[{'n':2}]
+
+    monkeypatch.setenv('TENANT_SCOPED_ACCESS_ENABLED','true')
+    workspace.execute("""INSERT INTO saas_tenant_members(tenant_id,telegram_id,role,permissions)
+         VALUES(%s,33,'operator','["dialogs"]'::jsonb)""",(A,))
+    workspace.execute("""INSERT INTO saas_tenant_workflow_policies(tenant_id,policy_key,value)
+        VALUES(%s,'members','{"33":{"access_scopes":{"dialogs":{"view":"all"},"tasks":{"view":"none"}}}}'::jsonb)
+        ON CONFLICT(tenant_id,policy_key) DO UPDATE SET value=saas_tenant_workflow_policies.value||EXCLUDED.value""",(A,))
+    workspace.commit()
+    with workspace.cursor() as cur:
+        assert read(cur,A,33,ROUTE,None)==[]
+
+
 def test_due_automatic_follow_up_waits_if_working_hours_end_before_execution(workspace,monkeypatch):
     from datetime import timedelta
     from test_internal_ai_tools import schedule
@@ -259,6 +334,8 @@ def test_widget_task_keeps_exact_origin_and_checks_assignment(workspace,monkeypa
     assert native['deal_id'] is None and native['origin']==route
     with workspace.cursor() as cur:
         visible_context(cur,PROFILE,native)
+        from tenant_ai_related_documents import read
+        assert read(cur,A,11,route,None)==[{'kind':'task','text':'Review the support request','status':'open'}]
     assert native['ordinary_dialog_read']
     workspace.commit()
 
@@ -294,3 +371,8 @@ def test_tiktok_task_uses_current_account_thread_and_work_proof(workspace,monkey
     assert workspace.execute("SELECT provider,thread_id FROM saas_external_dialog_routes WHERE tenant_id=%s",(A,))==[
         {'provider':'tiktok','thread_id':'test.thread'}]
     assert workspace.execute("SELECT origin,deal_id FROM saas_crm_native_tasks")[0]=={'origin':route,'deal_id':None}
+    from tenant_ai_related_documents import read
+    with workspace.cursor() as cur:
+        assert read(cur,A,11,route,evidence)==[{'kind':'task','text':'Review the support request','status':'open'}]
+        altered={**evidence,'proof':{**proof,'source_revision':'new-generation'}}
+        assert read(cur,A,11,route,altered)==[]

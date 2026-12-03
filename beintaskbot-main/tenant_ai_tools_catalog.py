@@ -4,6 +4,7 @@ Definitions do not grant access or register an executor. A tool must have an
 implemented adapter and a server-authorized agent policy before it is exposed.
 """
 _TOOLS = (
+    ('crm.documents', 'Read a limited summary of directly related CRM documents visible to the employee.', 'dialogs:view', 'read', ()),
     ('dialog.history', 'Read the source dialogue history and its status, source and assignee.', 'dialogs:view', 'read', ('before',)),
     ('dialog.events', 'Read system events and internal comments visible in the source dialogue.', 'dialogs:view', 'read', ('before',)),
     ('dialog.related', 'Find authorized dialogues linked to the confirmed customer.', 'dialogs:view', 'read', ()),
@@ -60,7 +61,7 @@ _ARGUMENTS = {
 
 
 def catalog():
-    """Stable metadata for configuration clients; all adapters are pending."""
+    """Stable metadata before the runtime applies grants and adapter availability."""
     return [dict(id=ident, model_name=ident.replace('.', '_'), description=description,
                  permission=permission, kind=kind, input_schema={
                      'type': 'object', 'additionalProperties': False,

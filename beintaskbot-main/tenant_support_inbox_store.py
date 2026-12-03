@@ -79,7 +79,7 @@ def route(cur, tenant, channel, conversation, lead_id=None):
     return dict(value)
 
 
-def create_in_transaction(cur, tenant, channel, conversation, reason, event_key, *, actor=None, title='', description='', source='ai_handoff', lead_id=None, message_ids=None, bounded_episode=False, episode_id=None, expected_revision=None, priority='normal', next_steps='', original_description=None, employee_request='', manual_input_hash=None):
+def create_in_transaction(cur, tenant, channel, conversation, reason, event_key, *, actor=None, title='', description='', source='ai_handoff', lead_id=None, message_ids=None, bounded_episode=False, episode_id=None, expected_revision=None, priority='normal', next_steps='', original_description=None, employee_request='', manual_input_hash=None, reject_duplicate=False):
     """Caller initializes schema first; ticket and handoff commit together. No provider calls."""
     from tenant_dialog_lifecycle import enabled as lifecycle_enabled
     lifecycle = lifecycle_enabled(cur, tenant)
@@ -187,6 +187,10 @@ def create_in_transaction(cur, tenant, channel, conversation, reason, event_key,
     ticket_id = str(uuid.uuid4())
     initial_description = str(description or reason or 'Требуется помощь сотрудника')[:1000]
     case_title = str(title or reason or initial_description or 'Обращение').strip()[:160]
+    if reject_duplicate:
+        from tenant_connect_dialog_equivalence import members
+        _reject_duplicate_case(cur,tenant,case_title,initial_description,channel=channel,
+                               conversations=list(members(cur,tenant,channel,conversation)))
     scope_kind = 'selected' if bounded_episode or message_ids is not None else 'snapshot'
     from tenant_support_customer_identity import snapshot
     customer_name, customer_phone = snapshot(cur, tenant, channel, conversation)
@@ -588,7 +592,18 @@ def _focused_case_attachment(cur, profile, tenant, ticket, material_scope, messa
     return public(focus_message)
 
 
-def create_external_in_transaction(cur, profile, route_id, data, request_id):
+def _reject_duplicate_case(cur,tenant,title,description,*,route_id=None,channel=None,conversations=None):
+    route_condition = 'external_route_id=%s' if route_id else 'channel_id=%s AND conversation_id=ANY(%s::text[])'
+    route_args = (route_id,) if route_id else (channel,conversations)
+    cur.execute("""SELECT 1 FROM saas_support_tickets WHERE tenant_id=%s AND deleted_at IS NULL
+        AND status<>'resolved' AND lower(btrim(title))=lower(btrim(%s))
+        AND lower(btrim(COALESCE(NULLIF(original_description,''),description)))=lower(btrim(%s))
+        AND """ + route_condition + " LIMIT 1",(tenant,title,description,*route_args))
+    if cur.fetchone():
+        raise TenantLinearError('ai_tool_existing_case',409)
+
+
+def create_external_in_transaction(cur, profile, route_id, data, request_id, *, reject_duplicate=False):
     """Native support ticket with a real external origin, no Connect/AI state."""
     tenant,actor,_=require_create(cur,profile)
     if set(data)-{'title','description','next_steps','priority'}:
@@ -599,6 +614,8 @@ def create_external_in_transaction(cur, profile, route_id, data, request_id):
             or not title.strip() or not description.strip() or len(title)>160
             or len(description)>1000 or len(steps)>1000 or priority not in PRIORITIES):
         raise TenantLinearError('invalid_external_case_fields',400)
+    if reject_duplicate:
+        _reject_duplicate_case(cur,tenant,title,description,route_id=route_id)
     ident=str(uuid.uuid4())
     cur.execute('''INSERT INTO saas_support_tickets
       (tenant_id,id,external_route_id,channel_id,conversation_id,source,title,description,

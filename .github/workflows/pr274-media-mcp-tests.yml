@@ -100,6 +100,8 @@ jobs:
           tests/test_tenant_ai_follow_up_policy.py
           tests/test_tenant_ai_follow_up_store.py
           tests/test_internal_ai_tools.py
+          tests/test_ai_tool_grant_revalidation.py
+          tests/test_ai_tool_approval_postgres.py
           tests/test_ai_crm_tools_sources.py
           tests/test_tenant_ai_testing_api.py
           tests/test_media_spend_budget.py

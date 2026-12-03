@@ -67,7 +67,7 @@ def require_trigger_grants(cur,tenant,agent,actions):
 
 def _read_operations(cur, tenant, agent):
     cur.execute("""SELECT id,tool_id,state,context->>'mode' AS mode,context ? 'sequence_id' AS follow_up,
-          created_at,resolved_at,result->>'reason' AS reason
+          created_at,resolved_at,result->>'reason' AS reason,result->'document_count' AS document_count
       FROM saas_ai_tool_operations WHERE tenant_id=%s AND agent_id=%s
       ORDER BY (state='pending') DESC,created_at DESC,id LIMIT 25""", (tenant,agent))
     return [dict(row) for row in cur.fetchall()]

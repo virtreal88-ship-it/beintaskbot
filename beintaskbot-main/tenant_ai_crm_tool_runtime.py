@@ -17,6 +17,8 @@ from tenant_platform import _connect, _json
 
 _TASK = 'task.create'
 _MODES = {'approval','automatic'}
+_READ = 'crm.documents'
+_DUPLICATES = {'ai_tool_existing_task','ai_tool_existing_deal','ai_tool_existing_case'}
 
 
 def _message(cur, tenant, route, evidence=None):
@@ -208,6 +210,30 @@ def _reserve(cur,tenant,agent,actor,key,context,args,*,tool=_TASK):
         return {'id':op,'tool_id':tool,'text':args.get('text') or args.get('name') or args.get('title','')}
 
 
+def automatic_documents(cur,tenant,actor,agent,route,source_id,evidence):
+    if not enabled('AI_AGENTS_ENABLED') or not route:
+        return None
+    from tenant_ai_group_coordination import group_jid
+    if route['provider']=='connect' and group_jid(route['conversation_id']):
+        return None
+    if _allowed_tools(cur,tenant,agent)['grants'].get(_READ)!='automatic':
+        return None
+    message=_message(cur,tenant,route,evidence)
+    if not message or message['direction']!='incoming' or source_id not in (message['id'],message['external']):
+        return None
+    if not _actor_policy(cur,tenant,actor).allows_action(*PERMISSIONS[_READ]):
+        return None
+    from tenant_ai_related_documents import read
+    return read(cur,tenant,actor,route,evidence)
+
+
+def audit_documents(cur,tenant,actor,agent,route,request_id,count):
+    key=_operation_key('draft-read',route,actor,request_id)
+    receipt=_reserve(cur,tenant,agent,actor,key,{**route,'mode':'automatic'}, {},tool=_READ)
+    if receipt:
+        _finish(cur,tenant,receipt['id'],'applied',{'document_count':count})
+
+
 def active_agent(cur,profile,context,*,respect_schedule=True):
     from tenant_dialog_reply_draft import _route_context
     from tenant_ai_group_coordination import group_jid
@@ -230,6 +256,8 @@ def _authorize_operation(cur,profile,agent,context,tool,evidence=None):
     if current['id']!=agent or current['version']!=context['agent_version']:
         raise TenantLinearError('ai_tool_context_changed',409)
     grants = _allowed_tools(cur,tenant,agent)
+    if grants['grants'].get(tool,'denied')=='denied':
+        raise TenantLinearError('ai_tool_permission_required',403)
     if grants['version']!=context['grants_version'] or grants['grants'].get(tool)!=context.get('mode','approval'):
         raise TenantLinearError('ai_tool_context_changed',409)
     if (_message(cur,tenant,context,evidence)!=context['source']
@@ -265,20 +293,69 @@ async def resolve_request(profile,operation,data,*,automatic=False):
     import asyncio
     from tenant_ai_tool_source import read_remote_source
     evidence=None
+    source_denied=None
     if data=={'decision':'approve'}:
         row=await asyncio.to_thread(_operation_route,profile,operation)
         if row and row['state']=='pending' and row['context']['provider']=='tiktok':
-            evidence=await read_remote_source(row['profile'],row['context'])
-    return await asyncio.to_thread(resolve,profile,operation,data,evidence=evidence,automatic=automatic)
+            try:
+                evidence=await read_remote_source(row['profile'],row['context'])
+            except TenantLinearError as error:
+                if error.status not in (403,404):
+                    raise
+                source_denied=error
+    return await asyncio.to_thread(resolve,profile,operation,data,evidence=evidence,
+                                   automatic=automatic,source_denied=source_denied)
 
 
-def resolve(profile, operation_id, data, *, evidence=None,automatic=False):
+def _finish(cur,tenant,operation,state,result):
+    cur.execute("""UPDATE saas_ai_tool_operations SET state=%s,result=%s::jsonb,resolved_at=now()
+                WHERE tenant_id=%s AND id=%s""",(state,_json(result),tenant,operation))
+
+
+def _execute_approved(conn,cur,profile,tenant,actor,operation,row,evidence):
     from tenant_crm_native_tasks import NativeTaskAccessError
     from tenant_crm_native_access import CRMAccessError
+    context,tool=row['context'],row['tool_id']
+    predecessor=context.get('previous_operation')
+    previous=None
+    if predecessor:
+        cur.execute("""SELECT state,result FROM saas_ai_tool_operations
+          WHERE tenant_id=%s AND agent_id=%s AND id=%s""",(tenant,row['agent_id'],predecessor))
+        prior=cur.fetchone() or {}
+        if prior.get('state')!='applied':
+            raise TenantLinearError('ai_tool_previous_step_required',409)
+        previous=prior['result']
+    if tool in ('deal.create','deal.move','contact.create'):
+        from tenant_crm_scalar_store import lock_admission
+        lock_admission(cur,tenant,actor)
+    if 'sequence_id' in context:
+        from tenant_ai_follow_up_live import authorize_operation
+        authorize_operation(cur,profile,context,operation,evidence=evidence)
+    else:
+        _authorize_operation(cur,profile,row['agent_id'],context,tool,evidence)
+    if not _actor_policy(cur,tenant,actor).allows_action(*PERMISSIONS[tool]):
+        raise TenantLinearError('ai_tool_permission_required',403)
+    try:
+        result=apply(conn,cur,tenant,actor,operation,tool,context,row['arguments'],evidence,
+                     reason='AI Follow-up' if 'sequence_id' in context else 'AI semantic trigger',previous=previous)
+    except (NativeTaskAccessError,CRMAccessError) as error:
+        raise TenantLinearError(error.code,error.status) from None
+    except TenantLinearError:
+        raise
+    except ValueError:
+        raise TenantLinearError('ai_tool_crm_conflict',409) from None
+    if 'sequence_id' in context and tool in ('deal.create','deal.move'):
+        from tenant_ai_follow_up_live import record_deal_effect
+        record_deal_effect(cur,tenant,row['agent_id'],context,operation,result,row['arguments'],evidence)
+    return result
+
+
+def resolve(profile, operation_id, data, *, evidence=None,automatic=False,source_denied=None):
     operation = identifier(operation_id)
     if set(data)!={'decision'} or data['decision'] not in ('approve','cancel'):
         raise TenantLinearError('ai_tool_invalid_decision',400)
     tenant,actor = identifier(profile.get('tenant_id')),int(profile['telegram_id'])
+    rejected=None
     with _connect() as conn, conn.cursor() as cur:
         cur.execute("""SELECT agent_id::text,tool_id,state,context,result,arguments,expires_at>now() AS fresh
           FROM saas_ai_tool_operations WHERE tenant_id=%s AND id=%s AND actor_id=%s""",
@@ -287,6 +364,9 @@ def resolve(profile, operation_id, data, *, evidence=None,automatic=False):
         if not row:
             raise TenantLinearError('ai_tool_operation_unavailable',404)
         context = row['context']
+        if row['tool_id'] in ('deal.create','case.create') and context['provider']=='connect':
+            from tenant_ai_related_documents import lock_related_write
+            lock_related_write(cur,tenant,context,row['tool_id'])
         lock_source(cur,tenant,context)
         cur.execute("""SELECT state,result,expires_at>now() AS fresh
           FROM saas_ai_tool_operations WHERE tenant_id=%s AND id=%s AND actor_id=%s FOR UPDATE""",
@@ -298,44 +378,30 @@ def resolve(profile, operation_id, data, *, evidence=None,automatic=False):
             return {'state':current['state'],'result':current['result']}
         mode=context.get('mode','approval')
         if data['decision']=='cancel':
-            state,result = 'cancelled',{'reason':'cancelled_by_staff'}
-        else:
-            if ((mode=='automatic')!=automatic or not current['fresh'] or not enabled('AI_AGENTS_ENABLED')):
+            result={'reason':'cancelled_by_staff'}
+            _finish(cur,tenant,operation,'cancelled',result)
+            return {'state':'cancelled','result':result}
+        if (mode=='automatic')!=automatic:
+            raise TenantLinearError('ai_tool_context_changed',409)
+        cur.execute('SAVEPOINT ai_tool_approval')
+        try:
+            if source_denied:
+                raise source_denied
+            if not current['fresh'] or not enabled('AI_AGENTS_ENABLED'):
                 raise TenantLinearError('ai_tool_context_changed',409)
-            predecessor=context.get('previous_operation')
-            previous=None
-            if predecessor:
-                cur.execute("""SELECT state,result FROM saas_ai_tool_operations
-                  WHERE tenant_id=%s AND agent_id=%s AND id=%s""",(tenant,row['agent_id'],predecessor))
-                prior=cur.fetchone() or {}
-                if prior.get('state')!='applied':
-                    raise TenantLinearError('ai_tool_previous_step_required',409)
-                previous=prior['result']
-            if 'sequence_id' in context:
-                from tenant_ai_follow_up_live import authorize_operation
-                authorize_operation(cur,profile,context,operation,evidence=evidence)
-            else:
-                _authorize_operation(cur,profile,row['agent_id'],context,row['tool_id'],evidence)
-            if not _actor_policy(cur,tenant,actor).allows_action(*PERMISSIONS[row['tool_id']]):
-                raise TenantLinearError('ai_tool_permission_required',403)
-            try:
-                result=apply(conn,cur,tenant,actor,operation,row['tool_id'],context,row['arguments'],evidence,
-                             reason='AI Follow-up' if 'sequence_id' in context else 'AI semantic trigger',
-                             previous=previous)
-            except (NativeTaskAccessError,CRMAccessError) as error:
-                raise TenantLinearError(error.code,error.status) from None
-            except TenantLinearError:
+            result=_execute_approved(conn,cur,profile,tenant,actor,operation,row,evidence)
+        except TenantLinearError as error:
+            if error.status not in (403,404) and str(error) not in _DUPLICATES:
                 raise
-            except ValueError:
-                raise TenantLinearError('ai_tool_crm_conflict',409) from None
-            if 'sequence_id' in context and row['tool_id'] in ('deal.create','deal.move'):
-                from tenant_ai_follow_up_live import record_deal_effect
-                record_deal_effect(cur,tenant,row['agent_id'],context,operation,result,row['arguments'],evidence)
-            state='applied'
-        cur.execute("""UPDATE saas_ai_tool_operations SET state=%s,result=%s::jsonb,resolved_at=now()
-                    WHERE tenant_id=%s AND id=%s""",
-                    (state,_json(result),tenant,operation))
-        return {'state':state,'result':result}
+            cur.execute('ROLLBACK TO SAVEPOINT ai_tool_approval')
+            reason=str(error) if str(error) in _DUPLICATES else 'permission_or_context_changed'
+            _finish(cur,tenant,operation,'cancelled',{'reason':reason})
+            rejected=error
+        else:
+            receipt={'document_count':len(result['documents'])} if row['tool_id']==_READ else result
+            _finish(cur,tenant,operation,'applied',receipt)
+            return {'state':'applied','result':result}
+    raise rejected
 
 
 def _automatic_due():

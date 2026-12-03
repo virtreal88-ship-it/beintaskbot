@@ -14,6 +14,7 @@ TRIGGER_TOOLS = {
     'crm_comment':'dialog.comment',
     'crm_assign_task':'task.assign',
     'crm_set_task_status':'task.set_status',
+    'crm_read_documents':'crm.documents',
 }
 FIELD_LIMITS = {'crm_contact_name':180,'crm_case_title':160,
                 'crm_case_description':1000,'crm_case_steps':1000,
@@ -29,12 +30,14 @@ TOOL_FIELDS = {
     'dialog.comment': {'text':'crm_comment_text'},
     'task.assign': {},
     'task.set_status': {'status':'crm_task_status'},
+    'crm.documents': {},
 }
 PERMISSIONS = {
     'task.create':('tasks','create'),'contact.create':('customers','create'),
     'company.create':('companies','create'),'deal.create':('deals','create'),'deal.move':('deals','update'),
     'case.create':('support','create'),'case.assign':('support','update'),'dialog.comment':('dialogs','update'),
     'task.assign':('tasks','assign'),'task.set_status':('tasks','update'),
+    'crm.documents':('dialogs','view'),
 }
 PREDECESSORS = {
     'task.assign': {'task.create','task.assign','task.set_status'},
@@ -75,7 +78,7 @@ def _create_case(cur,tenant,actor,operation,route,args,evidence):
     if route['provider']=='tiktok':
         from tenant_external_dialog_documents import _link,admit_task_route
         route_id=admit_task_route(cur,tenant,actor,(evidence or {})['proof'])
-        case=create_external_in_transaction(cur,profile,route_id,args,operation)
+        case=create_external_in_transaction(cur,profile,route_id,args,operation,reject_duplicate=True)
         _link(cur,tenant,actor,route_id,('ticket',case['id']))
         return case['id']
     if route['provider']=='operator_widget':
@@ -92,10 +95,35 @@ def _create_case(cur,tenant,actor,operation,route,args,evidence):
     case=create_in_transaction(cur,tenant,route['channel_id'],route['conversation_id'],
         'AI CRM','ai-crm:'+operation,actor=actor,source='manual',lead_id=route['lead_id'],
         original_description=args['description'],employee_request=args['next_steps'],
-        manual_input_hash=operation,**args,**episode)
+        manual_input_hash=operation,reject_duplicate=True,**args,**episode)
     if case['created']:
         _audit(cur,tenant,actor,'support_create','support_ticket',case['id'],{'operation_id':operation})
     return case['id']
+
+
+def _reject_existing_deal(cur,tenant,actor,route,args,evidence):
+    from tenant_ai_related_documents import connect_members,widget_deals
+    from tenant_crm_native_access import authorize_create,current_access
+    profile=current_access(cur,tenant,actor,'deals','create')
+    authorize_create(cur,profile,'deals',tenant,actor)
+    if route['provider']=='operator_widget':
+        if widget_deals(cur,tenant,route,title=args['title'],pipeline=args['pipeline_id']):
+            raise TenantLinearError('ai_tool_existing_deal',409)
+        return
+    if route['provider']=='connect':
+        cur.execute("""SELECT 1 FROM saas_crm_native_deals
+            WHERE tenant_id=%s AND channel_id=%s AND conversation_id=ANY(%s::text[])
+              AND archived_at IS NULL LIMIT 1""",(tenant,route['channel_id'],connect_members(cur,tenant,route)))
+    else:
+        from tenant_external_dialog_documents import admit_task_route
+        origin=admit_task_route(cur,tenant,actor,(evidence or {})['proof'])
+        cur.execute("""SELECT 1 FROM saas_external_dialog_documents r
+            JOIN saas_crm_native_deals d ON (d.tenant_id,d.id)=(r.tenant_id,r.id)
+            WHERE r.tenant_id=%s AND r.route_id=%s AND r.kind='deal' AND d.archived_at IS NULL
+              AND lower(btrim(d.title))=lower(btrim(%s)) AND d.pipeline_id=%s LIMIT 1""",
+            (tenant,origin,args['title'],args['pipeline_id']))
+    if cur.fetchone():
+        raise TenantLinearError('ai_tool_existing_deal',409)
 
 
 def _comment(cur,tenant,actor,operation,route,text,evidence):
@@ -131,6 +159,9 @@ def _move_deal(conn,cur,tenant,actor,previous,stage):
 
 def apply(conn,cur,tenant,actor,operation,tool,route,args,evidence,*,reason,previous=None):
     from tenant_ai_tool_source import route_key
+    if tool=='crm.documents':
+        from tenant_ai_related_documents import read
+        return {'documents':read(cur,tenant,actor,route,evidence)}
     if tool=='task.create':
         from tenant_crm_native_tasks import create_task,_tenant,_profiles
         from tenant_platform import _json
@@ -186,13 +217,24 @@ def apply(conn,cur,tenant,actor,operation,tool,route,args,evidence,*,reason,prev
         from tenant_crm_native_companies import create_company
         document=create_company(tenant,args['name'],company_id=ident,actor_id=actor,connection=conn)
     elif tool=='deal.create':
+        from psycopg.errors import UniqueViolation
         from tenant_crm_native_deals import create_deal
         cur.execute("""SELECT 1 FROM saas_tenant_pipelines WHERE tenant_id=%s AND pipeline_id=%s
             AND active AND settings->>'provider' IN ('beintaskbot','native')""",(tenant,args['pipeline_id']))
         if not cur.fetchone():
             raise TenantLinearError('ai_tool_native_pipeline_required',409)
+        _reject_existing_deal(cur,tenant,actor,route,args,evidence)
         link={'channel_id':route['channel_id'],'conversation_id':route['conversation_id']} if route['provider']=='connect' else {}
-        document=create_deal(tenant,**args,responsible_id=actor,deal_id=ident,actor_id=actor,connection=conn,**link)
+        try:
+            document=create_deal(tenant,**args,responsible_id=actor,deal_id=ident,actor_id=actor,connection=conn,**link)
+        except UniqueViolation as error:
+            if error.diag.constraint_name!='saas_crm_native_deals_chat_unique':
+                raise
+            raise TenantLinearError('ai_tool_existing_deal',409) from None
+        except ValueError as error:
+            if str(error)!='conversation already linked to another deal':
+                raise
+            raise TenantLinearError('ai_tool_existing_deal',409) from None
     else:
         raise TenantLinearError('ai_tool_unavailable',409)
     ident=str(document['id'])

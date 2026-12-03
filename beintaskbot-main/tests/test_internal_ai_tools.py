@@ -209,3 +209,34 @@ def test_model_draft_suggests_one_tool_and_keeps_cached_reply_separate_from_appr
     assert task_count(workspace)==0
     assert runtime.resolve(PROFILE,proposal['id'],{'decision':'approve'})['state']=='applied'
     assert task_count(workspace)==1
+
+
+def test_review_draft_consumes_scoped_documents_and_rechecks_grant_before_return(workspace,monkeypatch):
+    from cryptography.fernet import Fernet
+    import tenant_tiktok_ai_draft as drafts
+    from tenant_dialog_reply_draft import _route_context
+
+    tools.settings(PROFILE,AGENT,{'expected_version':0,'grants':{'crm.documents':'automatic'}})
+    tasks.create_task(A,None,'Synthetic linked task',11,created_by=11,actor_id=11,
+                      idempotency_key=str(uuid4()),origin=ROUTE)
+    cipher=Fernet(Fernet.generate_key())
+    secret=cipher.encrypt(runtime._json({'tenant_id':A,'provider':'chat_ai','api_key':'synthetic'}).encode())
+    workspace.execute("""INSERT INTO saas_tenant_integrations(tenant_id,provider,status,secrets,metadata)
+        VALUES(%s,'chat_ai','connected',%s,'{"enabled":true,"consent":true}')""",(A,secret))
+    workspace.commit()
+    monkeypatch.setattr(drafts,'_connect',lambda:workspace)
+    monkeypatch.setattr(drafts,'_fernet',lambda:cipher)
+
+    def revoke_during_generation(*args,**kwargs):
+        assert kwargs['extra_context']['related_crm_documents']==[
+            {'kind':'task','text':'Synthetic linked task','status':'open'}]
+        tools.settings(PROFILE,AGENT,{'expected_version':1,'grants':{'crm.documents':'denied'}})
+        return 'Synthetic draft',{'input_tokens':20,'output_tokens':10,'total_tokens':30}
+
+    monkeypatch.setattr('tenant_chat_ai_provider.generate',revoke_during_generation)
+    with pytest.raises(TenantLinearError,match='ai_configuration_changed'):
+        drafts.generate_for_route(PROFILE,'connect',CA,'client',None,
+            [{'external_id':'m1','direction':'incoming','body':'Internet is down'}],
+            lambda cur:_route_context(cur,PROFILE,('connect',CA,'client',41)),review=True,tool_route=ROUTE)
+    assert workspace.execute("""SELECT state,result FROM saas_ai_tool_operations WHERE tool_id='crm.documents'""")==[
+        {'state':'applied','result':{'document_count':1}}]
