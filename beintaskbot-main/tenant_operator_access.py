@@ -5,7 +5,9 @@ from tenant_platform import _read_tenant_workflow
 from tenant_policy import TenantPolicy
 
 
-def access(cur, profile, permission='dialogs',action='view'):
+def access(cur, profile, permission='dialogs',action='view', *, snapshot_view=False):
+    if snapshot_view and (permission!='dialogs' or action!='view'):
+        raise ValueError('Read-only snapshot is for dialog viewing only')
     if not isinstance(profile,dict): raise TenantLinearError('Нет доступа.',403)
     tenant=identifier(profile.get('tenant_id'))
     try: actor=int(profile.get('telegram_id'))
@@ -13,7 +15,7 @@ def access(cur, profile, permission='dialogs',action='view'):
     from tenant_dialog_rollout import guard
     guard(cur, tenant)
     from tenant_scoped_access_store import read_access_profile
-    row=read_access_profile(cur,tenant,actor,lock=True)
+    row=read_access_profile(cur,tenant,actor,lock=not snapshot_view)
     if not row or row.get('active') is not True or not tenant_status_allows_management(row.get('tenant_status')):
         raise TenantLinearError('Нет доступа к активной компании.',403)
     policy=TenantPolicy({**row,'tenant_id':tenant})

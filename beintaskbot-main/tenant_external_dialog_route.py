@@ -42,12 +42,12 @@ def require_source(profile, route):
         raise TenantLinearError('external_source_forbidden',403)
 
 
-async def verify(profile, data):
+async def verify(profile, data, *, timeout=5):
     route=route_key(data);require_source(profile,route)
     from tenant_tiktok_api import gateway_target
     url,headers=gateway_target(profile['tenant_id'],profile['telegram_id'])
     try:
-        async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=5),trust_env=False) as client:
+        async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=timeout),trust_env=False) as client:
             async with client.get(url,params={'known':route['conversation_id'],'proof':'1'},headers=headers,allow_redirects=False) as response:
                 if response.status!=200:raise TenantLinearError('external_route_unavailable',404 if response.status==404 else 503)
                 raw=await response.content.read(8193)

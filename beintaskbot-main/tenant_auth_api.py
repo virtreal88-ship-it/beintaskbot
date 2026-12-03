@@ -366,6 +366,9 @@ def handlers(context: AuthApiContext) -> dict[str, Callable]:
                 context.list_integrations, tenant_id=profile["tenant_id"], telegram_id=telegram_id)
             companies = await session_io.run(context.tenants_for_user, telegram_id)
             capabilities = await session_io.run(context.capabilities, profile)
+            from tenant_dialog_read_access import enabled_providers as dialog_read_access_providers
+            if providers := dialog_read_access_providers(profile):
+                capabilities["dialog_read_access_providers"] = providers
             from tenant_tiktok_api import pilot_owner
             from tenant_tiktok_source import source_access, source_for
             if source_access(profile):

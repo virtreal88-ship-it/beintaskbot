@@ -242,7 +242,9 @@ def visibility_sql(cur, policy, provider_expr='routes.provider', channel_expr='r
     return f"({visible} OR {search_visible})" if search_overview else visible
 
 
-def require_access(cur, tenant, actor, provider, channel, conversation, action='view', *, allow_closed_archive=False, owner_overview=False, search_overview=False, owner=False, observed_operator_id=None):
+def require_access(cur, tenant, actor, provider, channel, conversation, action='view', *, allow_closed_archive=False, owner_overview=False, search_overview=False, owner=False, observed_operator_id=None, snapshot_view=False):
+    if snapshot_view and (action!='view' or owner_overview or search_overview or observed_operator_id is not None):
+        raise ValueError('Invalid dialog snapshot access mode')
     if not enabled(cur, tenant) or provider != 'connect':
         if observed_operator_id is not None:
             raise TenantLinearError('Диалог недоступен.',404)
@@ -253,7 +255,8 @@ def require_access(cur, tenant, actor, provider, channel, conversation, action='
     from tenant_connect_dialog_equivalence import canonical
     original_conversation = conversation
     conversation=canonical(cur,tenant,channel,conversation)
-    lock_dialog(cur, tenant, provider, channel, conversation)
+    if not snapshot_view:
+        lock_dialog(cur, tenant, provider, channel, conversation)
     # A merge may have won while we waited for this lock. Never follow the
     # new route while retaining a lock on the old one: restart authorization.
     if canonical(cur,tenant,channel,original_conversation) != conversation:

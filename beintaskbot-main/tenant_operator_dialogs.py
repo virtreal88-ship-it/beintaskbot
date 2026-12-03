@@ -2307,7 +2307,15 @@ def history(profile,provider,lead_id,channel='',conversation='',before=None,anch
     dialog['test_recording_import_allowed']=not shared_archive and offer_import({**profile,'role':policy.profile.get('role')},dialog)
     from tenant_browser_calls import offer as offer_browser_call
     dialog['browser_call_available']=not shared_archive and offer_browser_call(profile,dialog)
-    return {**operator_timeline,**shared_reminder_timeline,**internal_comment_timeline,**case_timeline,
+    fast_scope = {}
+    if (provider=='connect' and not anchor and not shared_archive and not owner_overview and not search_overview
+            and not history_merge and not paired_history and len(history_members)==1
+            and not group_jid(conversation) and dialog.get('customer_kind') in ('contact','')
+            and requested_route==history_scope['canonical_route']):
+        from tenant_dialog_read_access import enabled_providers, scope_key
+        if 'connect' in enabled_providers(profile):
+            fast_scope['independent_read_scope']=scope_key(tenant,requested_route)
+    return {**fast_scope,**operator_timeline,**shared_reminder_timeline,**internal_comment_timeline,**case_timeline,
             **({'group_read_targets':group_read_targets} if group_read_targets else {}),
             'dialog':dialog,'history_scope':history_scope,'anchor_message_id':anchor_target,'read_through_message_id':str(read_through['id']) if read_through else None,'messages':[_message(r, group=dialog.get('customer_kind') == 'group', participant_names=participant_names,employee_participants=employee_participants,
                                          contact_name=dialog.get('customer_name') if dialog.get('customer_kind') == 'contact' else '',

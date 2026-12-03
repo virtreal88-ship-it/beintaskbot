@@ -319,6 +319,7 @@ class Journal:
 
     def thread_proof(self, tenant, account, thread):
         with closing(self.connection()) as db:
+            db.execute("BEGIN")
             self.active(db,tenant,account)
             row=db.execute("""SELECT p.peer,v.phone FROM threads t LEFT JOIN thread_peers p USING(tenant,account,thread)
                 LEFT JOIN verified_phones v USING(tenant,account,thread,peer)
@@ -682,7 +683,7 @@ class Journal:
                     self.work_change(db, scope, "waiting", "", work["revision"] + 1)
             self._reconcile(db, scope)
 
-    def history(self, tenant, account, thread, after=None, limit=100, *, before=None):
+    def history(self, tenant, account, thread, after=None, limit=100, *, before=None, include_scope=False):
         if (type(limit) is not int or not 1 <= limit <= 500 or
                 any(type(n) not in (int,float) or not -(2**63) <= n < 2**63 for n in (after,before) if n is not None)
                 or (before is not None and after is not None)):
@@ -693,6 +694,8 @@ class Journal:
         elif after is not None:
             predicate, params = " AND position>?", (after,)
         with closing(self.connection()) as db:
+            if include_scope:
+                db.execute("BEGIN")
             self.active(db, tenant, account)
             rows = [dict(r) for r in db.execute("""SELECT position AS sequence,message,sender,outgoing,m.body,sent_at,
                     (SELECT o.operator FROM outbox o WHERE (o.tenant,o.account,o.thread,o.receipt)=
@@ -702,7 +705,14 @@ class Journal:
                       (m.tenant,m.account,m.thread,m.position)) AS new_incoming
                     FROM messages m LEFT JOIN message_media a USING(tenant,account,thread,message) LEFT JOIN message_quotes q USING(tenant,account,thread,message) WHERE tenant=? AND account=? AND thread=?""" + predicate +
                     " ORDER BY position " + order + " LIMIT ?", (tenant, account, identifier(thread), *params, limit))]
-            return rows if before is None else rows[::-1]
+            rows = rows if before is None else rows[::-1]
+            if include_scope:
+                gen = db.execute("SELECT generation FROM account_generations WHERE tenant=? AND account=?",
+                                 (tenant,account)).fetchone()
+                peer = db.execute("SELECT peer FROM thread_peers WHERE tenant=? AND account=? AND thread=?",
+                                  (tenant,account,identifier(thread))).fetchone()
+                return rows, {"thread":thread,"generation":gen["generation"],"peer":peer["peer"]} if gen and peer else None
+            return rows
 
     def mark_read(self, tenant, account, thread, actor, message):
         scope = tenant, account, identifier(thread)

@@ -1,0 +1,40 @@
+# Independent dialog read access (pilot)
+
+## Contracts
+
+A short same-origin `POST /api/platform/dialogs/read-access` confirms the exact
+provider, source, thread and lead for the current tenant/member. It returns an opaque
+scope and a 15-second window measured from the **start** of the request. It does
+not return a transcript or CRM data. The Worker uses a separately bounded pool;
+the TikTok adapter queries the private gateway journal without opening Chromium
+or calling TikTok. The scope on a TikTok history page comes from the same journal
+snapshot as the messages. Send endpoints and permissions are unchanged.
+
+The page stores up to ten messages in the existing IndexedDB, scoped to the
+user, tenant, exact route and opaque scope. It stores no read permission on disk.
+An open route uses one authorization request in flight per tab, starts renewal
+at 7 seconds and never extends the last confirmation on a network failure.
+Expiry, logout or a permissions signal closes the read window; a late history
+response cannot reopen it. Existing message updates/pagination append or patch
+rows without recreating the composer. Cold history, the list and CRM side panels
+do not determine the lifetime of an authorized open transcript.
+
+## Rollout and rollback
+
+- Both `DIALOG_READ_ACCESS_TENANTS` (tenant IDs) and `DIALOG_READ_ACCESS_PROVIDERS`
+  (`connect`, `tiktok`) are CSV allowlists. Both must include the route; unset
+  by default. No new database migration or change to employee rights.
+- Start with a staging tenant and ordinary direct WhatsApp chats. Group,
+  merged/aliased routes, archive views, case-scoped access and read-only overview
+  paths keep the existing checks. For TikTok, deploy the compatible gateway
+  before including `tiktok`; both the private proof and scoped history must be
+  available. Verify the pilot on an operator account, not only owner overview.
+- Record access and history latency separately: p50/p95 time to access
+  confirmation and first message paint; 401/403/404/409/503 and pool queue
+  saturation; unexpected expiry while an eligible chat is visible. Do not log
+  message contents, customer identifiers or tokens. Check both desktop and mobile.
+- For rollback, remove the provider or tenant from the Worker flags. Once the
+  flag change takes effect, the next proof returns `disabled`, and the browser
+  switches to the existing guarded flow; new profiles omit the capability.
+  If the Worker cannot answer, the old proof still expires at its original
+  deadline. Leave the gateway upgrade in place; the scoped path is opt-in.
