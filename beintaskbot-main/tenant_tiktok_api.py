@@ -138,6 +138,9 @@ def handler(member, origin, logger):
 
         if os.getenv("TIKTOK_PILOT_ENABLED") != "1":
             return error("unavailable", 404)
+        if "ai_dispatch_access" in request.query:
+            # Sol owns company and agent policy. Until its callback is installed, deny at both boundaries.
+            return web.Response(status=403)
         if "dispatch_access" in request.query:
             return await dispatch_access(request)
         workspace = request.query.get("inbox") == "1"
@@ -147,7 +150,8 @@ def handler(member, origin, logger):
         lookup = workspace and request.query.get("contacts")=="1" and request.method=="POST"
         read = workspace and request.query.get("read")=="1" and request.method=="POST"
         draft = workspace and request.query.get("ai")=="1" and request.method=="POST"
-        action = "update" if request.method == "POST" and not (phone or lookup or read) else "view"
+        seen_comments=workspace and request.query.get("comments")=="seen"
+        action = "update" if request.method == "POST" and not (phone or lookup or read or seen_comments) else "view"
         if (workspace and not source_access(profile, action)) or (not workspace and not pilot_owner(profile)):
             return error("unavailable", 404)
         try:
@@ -157,8 +161,17 @@ def handler(member, origin, logger):
                 _origin(request, origin)
                 if request.content_type != "application/json":
                     return error("invalid_request", 400)
-                data = json.loads(await body(request, 32 * 1024))
+                media_upload=workspace and request.query.get("upload")=="1"
+                data = json.loads(await body(request,12*1024*1024 if media_upload else 32*1024))
                 fields = {"action"} if request.query.get("account") == "1" else {"thread", "request", "text"}
+                if media_upload:
+                    fields={"thread","request","text","attachment"}
+                if workspace and request.query.get("comments")=="refresh":
+                    fields={"video"}
+                if seen_comments:
+                    fields={"generation","through"}
+                if workspace and request.query.get("comments")=="reply":
+                    fields={"generation","video","comment","text","request"}
                 if phone:
                     fields = {"thread"}
                 if workspace and request.query.get("manual_phone")=="1":
@@ -179,6 +192,8 @@ def handler(member, origin, logger):
             params = {k: v for k, v in request.query.items() if k not in {"expected_tenant_id", "expected_user_id"}}
             if workspace:
                 params.pop("inbox")
+                if request.method=="POST" and params=={"upload":"1"}:
+                    params={}
                 if params == {"ai":"1"}:
                     import asyncio
                     from tenant_tiktok_ai_draft import availability, generate_draft
@@ -207,7 +222,7 @@ def handler(member, origin, logger):
                     result = await session_io.run(contact_choices, tenant, profile["telegram_id"], data["phone"], data["search"])
                     return web.json_response(result, headers=HEADERS)
                 if ("account" in params or "card" in params or
-                        request.method=="POST" and "work" not in params and not phone and not read and params and params!={"manual_phone":"1"}):
+                        request.method=="POST" and "work" not in params and not phone and not read and params and params not in ({"manual_phone":"1"},{"comments":"seen"},{"comments":"reply"},{"comments":"refresh"})):
                     return error("invalid_request",400)
             elif "workspace" in params or "work" in params:
                 return error("unavailable",404)

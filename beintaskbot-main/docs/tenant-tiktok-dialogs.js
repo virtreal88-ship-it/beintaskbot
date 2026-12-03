@@ -49,7 +49,7 @@
     cancelled:'Не отправлено', missing:'Команда не зарегистрирована'};
   const otherStatuses={
     az:{posting:'Göndərilir',queued:'Növbədə',sending:'Göndərilir',submitted:'TikTok təsdiqi gözlənilir',accepted:'Çatdırılıb',unknown:'Nəticə naməlumdur',cancelled:'Göndərilmədi',missing:'Sorğu qeydə alınmayıb'},
-    en:{posting:'Sending',queued:'Queued',sending:'Sending',submitted:'Awaiting TikTok confirmation',accepted:'Delivered',unknown:'Outcome unknown',cancelled:'Not sent',missing:'Request not registered'}
+    en:{posting:'Sending',queued:'Queued',sending:'Sending',submitted:'Awaiting TikTok confirmation',accepted:'Accepted by TikTok',unknown:'Outcome unknown',cancelled:'Not sent',missing:'Request not registered'}
   };
   const sendStages={
     ru:{session:'Сессия шлюза',owner:'Проверка аккаунта',history:'Загрузка переписки',assignment:'Назначение диалога',composer:'Поле отправки TikTok',access:'Проверка прав сотрудника',target:'Проверка получателя'},
@@ -163,6 +163,18 @@
   }
   function draw() {
     if (!context) return;
+    const comments=window.tenantTikTokComments;
+    if(comments&&context.commentSummary){
+      let button=host.querySelector('[data-tiktok-comments]');
+      if(!button){
+        button=node('button','','outline');button.type='button';button.dataset.tiktokComments='';
+        button.onclick=()=>{const ctx=context;comments.open({request:(q,data,signal)=>chatApi(ctx,q,data,signal),
+          signal:ctx.abort.signal,readOnly:ctx.readOnly,statusText,openThread:id=>{
+            const row=ctx.rows.find(r=>r.thread===id);if(row&&ctx===context)open(row);
+          }});};host.prepend(button);
+      }
+      button.textContent=comments.copy()[0]+(context.commentSummary.unread?' ('+context.commentSummary.unread+')':'');
+    }
     const stamp=JSON.stringify([context.rows,[...context.companyNames],context.error,context.search,context.own,context.queue,chat?.id,window.tenantI18n?.language]);
     const nativeFirst=host.parentElement?.querySelector('[data-open-operator]');
     if(context.drawStamp===stamp&&nativeFirst===context.nativeFirst)return;
@@ -203,7 +215,7 @@
     if(context.error){const hint=node('small',context.error);hint.dataset.listError='';host.append(hint);}
   }
   function updateUnreadCount(){
-    window.tenantOperator?.setTikTokUnread?.(context?.rows.reduce((total,row)=>total+(row.unread||0),0)||0);
+    window.tenantOperator?.setTikTokUnread?.((context?.rows.reduce((total,row)=>total+(row.unread||0),0)||0)+(context?.commentSummary?.unread||0));
   }
   const atBottom=log=>log.scrollTop+log.clientHeight>=log.scrollHeight-20;
   async function markVisibleRead(view) {
@@ -362,7 +374,8 @@
     if(view.phoneButton)view.phoneButton.disabled=!allowed;
     view.input.disabled=!allowed;
     view.emoji?.setDisabled(!allowed);
-    view.send.disabled=!allowed||!view.input.value.trim();
+    if(view.attachButton)view.attachButton.disabled=!allowed||!!view.input.value.trim();
+    view.send.disabled=!allowed||(!view.input.value.trim()&&!view.attachment);
     if(view.ai)view.ai.disabled=!allowed||!view.aiCapability?.available||!!view.aiBusy;
   }
   function reconcileCommands(view){
@@ -395,7 +408,7 @@
       const meta=node('small',(unconfirmed?(copy[window.tenantI18n?.language]||copy.en):statusText(command.status))+(stage?' · '+stage:''),'operator-message-meta');
       meta.setAttribute('role','status');
       bubble.append(meta);
-      if(command.status==='missing'&&view.allowed){
+      if(command.status==='missing'&&view.allowed&&!command.isFile){
         const retry=node('button',labels().retry,'outline');retry.type='button';
         retry.onclick=()=>queueCommand(view,command);
         bubble.append(retry);
@@ -406,22 +419,23 @@
   async function receipt(view) {
     const checks=view.commands.filter(c=>!c.posting&&!['accepted','cancelled','missing'].includes(c.status)
       && (!c.checkedAt||Date.now()-c.checkedAt>(['unknown','submitted'].includes(c.status)?15000:2000)));
-    for(const command of checks){
+    checks.sort((a,b)=>(a.checkedAt||0)-(b.checkedAt||0));
+    await Promise.all(checks.slice(0,4).map(async command=>{
       if(!view.isCurrent())return;
       command.checkedAt=Date.now();
       try {
         const result=await chatApi(context,{request:command.id},null,view.abort.signal);
-        if(command.posting)continue;
+        if(command.posting)return;
         command.status=result.status;
         command.receipt=result.receipt;
         command.failureStage=result.failure_stage;
       }catch(e){
         if(e.status===404&&!command.posting)command.status='missing';
       }
-    }
+    }));
     if(view.isCurrent()&&checks.length)reconcileCommands(view);
   }
-  function queueCommand(view,command) {
+  function queueCommand(view,command,file=null) {
     if(!view.isCurrent()||command.posting)return;
     command.status='posting';command.posting=true;
     reconcileCommands(view);
@@ -431,7 +445,13 @@
         // The command already belongs to this workspace, even if the operator
         // navigated away. Its server authorization is still checked at enqueue.
         if(ctx!==context||ctx.abort.signal.aborted)return;
-        const result=await chatApi(ctx,{}, {thread:view.id,request:command.id,text:command.text},ctx.abort.signal);
+        const data={thread:view.id,request:command.id,text:command.text};
+        if(file){
+          const reader=new FileReader();
+          const encoded=await new Promise((resolve,reject)=>{reader.onload=()=>resolve(reader.result.split(',')[1]);reader.onerror=reject;reader.readAsDataURL(file);});
+          data.attachment={mime:file.type,data:encoded};
+        }
+        const result=await chatApi(ctx,file?{upload:'1'}:{},data,ctx.abort.signal);
         command.status=result.status;
       }catch(e){
         command.status=[400,403,404,409].includes(e.status)?'cancelled':'unknown';
@@ -442,14 +462,16 @@
     });
   }
   function send(view) {
-    const text=view.input.value.trim();
+    const file=view.attachment;
+    const text=file?({image:'[Photo]',video:'[Video]',audio:'[Audio]'}[file.type.split('/')[0]]):view.input.value.trim();
     if(!view.isCurrent()||!view.allowed||!text)return;
     const command={id:crypto.randomUUID(),text,status:'posting',after:view.messages.at(-1)?.sequence??null,queuedAt:Date.now()};
+    if(file){command.isFile=true;view.attachment=null;view.fileInfo.hidden=true;view.input.readOnly=false;}
     view.commands.push(command);
     view.input.value='';
     try{sessionStorage.removeItem(pendingKey(view)+'-draft');}catch{}
     updateComposer(view,view.allowed);
-    queueCommand(view,command);
+    queueCommand(view,command,file);
     view.log.scrollTop=view.log.scrollHeight;
     view.input.focus({preventScroll:true});
   }
@@ -625,6 +647,19 @@
       view.input.value=sessionStorage.getItem(pendingKey(view)+'-draft')||'';
     }catch{}
     const actions=form.querySelector('.operator-composer-actions');
+    if(context.upload && window.tenantTikTokComments){
+      const copy=window.tenantTikTokComments.copy(),picker=node('input');picker.type='file';picker.hidden=true;
+      picker.accept='image/png,image/jpeg,image/gif,image/webp,audio/ogg,audio/mpeg,audio/webm,audio/wav,audio/mp4,video/mp4,video/webm';
+      const attach=node('button','+','outline operator-icon-action');attach.type='button';attach.title=copy[8];attach.setAttribute('aria-label',copy[8]);
+      view.attachButton=attach;attach.onclick=()=>picker.click();
+      const info=node('button','','outline');info.type='button';info.hidden=true;view.fileInfo=info;
+      info.onclick=()=>{view.attachment=null;info.hidden=true;view.input.readOnly=false;updateComposer(view,view.allowed);};
+      picker.onchange=()=>{const file=picker.files[0];picker.value='';if(!file)return;
+        if(file.size>8*1024*1024||!file.size||!picker.accept.split(',').includes(file.type)){view.error.textContent=copy[9];return;}
+        view.attachment=file;view.input.readOnly=true;info.textContent=file.name+' \u00d7';info.hidden=false;updateComposer(view,view.allowed);
+      };
+      actions.prepend(attach);form.prepend(picker,info);
+    }
     view.work=form.querySelector('.operator-active-lifecycle-actions');
     window.tenantDialogComposer?.setSendIcon?.(view.send);
     view.emoji=window.tenantDialogComposer?.mountEmoji(view.input,actions,'tiktokComposer',view.send,view.ai);
@@ -794,6 +829,13 @@
           if(row.last_incoming_id&&previous.get(row.thread)!==row.last_incoming_id)
             window.tenantOperator?.soundTikTokIncoming?.(ctx.source,row.thread,row.last_incoming_id);
         }
+        if(state.comments_summary){
+          const latest=state.comments_summary.newest;
+          if(ctx.hasSnapshot&&latest&&latest!==(ctx.commentSummary?.newest||0)&&state.comments_summary.unread>(ctx.commentSummary?.unread||0))
+            window.tenantOperator?.soundTikTokIncoming?.(ctx.source,'video-comments',String(latest));
+          ctx.commentSummary=state.comments_summary;
+        }
+        ctx.upload=state.supports_upload===true;
         ctx.hasSnapshot=true;
         ctx.companyNames.clear();ctx.rows=rows;ctx.error=state.state==='sync_error'?'TikTok · часть истории пока недоступна':'';
         if(chat) {

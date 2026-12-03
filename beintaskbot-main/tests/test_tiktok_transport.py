@@ -722,7 +722,7 @@ class TransportTests(unittest.IsolatedAsyncioTestCase):
                             self.assertTrue(runtime.status()["last_pairing"]["scan_reported"])
                             self.assertEqual(await page.get_by_alt_text("QR-код входа в TikTok").count(),0)
                             await page.goto(origin+"/app?view=dialogs")
-                            for script in ("tenant-operator-i18n.js","tenant-dialog-company.js","tenant-tiktok-dialogs.js","tenant-operator-dialogs.js"):
+                            for script in ("tenant-operator-i18n.js","tenant-dialog-company.js","tenant-tiktok-comments.js","tenant-tiktok-dialogs.js","tenant-operator-dialogs.js"):
                                 await page.add_script_tag(path=str(docs/script))
                             row = page.locator("[data-tiktok-dialogs] button").filter(has_text="Pilot Peer").filter(has_text="Same")
                             await row.click(timeout=45000)
@@ -743,9 +743,13 @@ class TransportTests(unittest.IsolatedAsyncioTestCase):
                                 return job["operator"]=="33" and source_access(profile["member"],"update")
                             runtime.dispatch_access=verify
                             await page.reload()
-                            for script in ("tenant-operator-i18n.js","tenant-dialog-company.js","tenant-tiktok-dialogs.js","tenant-operator-dialogs.js"):
+                            for script in ("tenant-operator-i18n.js","tenant-dialog-company.js","tenant-tiktok-comments.js","tenant-tiktok-dialogs.js","tenant-operator-dialogs.js"):
                                 await page.add_script_tag(path=str(docs/script))
                             await page.locator("[data-tiktok-dialogs] button").filter(has_text="Pilot Peer").click(timeout=30000)
+                            await page.locator("[data-tiktok-comments]").click()
+                            comment_dialog=page.get_by_role("dialog").filter(has=page.locator('input[type="url"]'))
+                            await comment_dialog.wait_for()
+                            await comment_dialog.press("Escape")
                             panel=page.locator("[data-tiktok-company]")
                             await panel.get_by_role("tab",name="CRM").click()
                             await panel.get_by_role("tab").first.click()
@@ -793,7 +797,7 @@ class TransportTests(unittest.IsolatedAsyncioTestCase):
                                     lastSubmittedAt:Date.now()-60000,checkedAt:Date.now()}]));
                             }""",tenant)
                             await page.reload()
-                            for script in ("tenant-operator-i18n.js","tenant-dialog-company.js","tenant-tiktok-dialogs.js","tenant-operator-dialogs.js"):
+                            for script in ("tenant-operator-i18n.js","tenant-dialog-company.js","tenant-tiktok-comments.js","tenant-tiktok-dialogs.js","tenant-operator-dialogs.js"):
                                 await page.add_script_tag(path=str(docs/script))
                             await page.locator("[data-tiktok-dialogs] button").filter(has_text="Pilot Peer").click()
                             await panel.locator("[data-company-choice][aria-pressed=true]").filter(has_text="Test company").wait_for()

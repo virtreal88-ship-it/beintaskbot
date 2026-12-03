@@ -191,6 +191,9 @@ class RailwayBrowser:
         self.window_opened = False
         self.login_deadline = 0
         self.slot = asyncio.Lock()
+        self.job_lock = asyncio.Lock()
+        self.job_context = self.job_tab = self.idle_close = None
+        self.job_opened = 0
         self.pairing = None
         self.qr = None
         self.qr_expiry = None
@@ -298,6 +301,47 @@ class RailwayBrowser:
             if not opened:
                 self.state = "browser_unavailable"
             raise
+
+    async def _release_job_page(self):
+        if self.idle_close is not None:
+            self.idle_close.cancel()
+            self.idle_close = None
+        context, self.job_context = self.job_context, None
+        self.job_tab = None
+        if context is not None:
+            await context.__aexit__(None, None, None)
+
+    async def close_job_page(self):
+        async with self.job_lock:
+            await self._release_job_page()
+
+    @asynccontextmanager
+    async def job_page(self):
+        # Keep the one existing slot just long enough to hand it to a pending job.
+        # Pairing and phone reads use the original, exclusive page context.
+        async with self.job_lock:
+            if self.idle_close is not None:
+                self.idle_close.cancel()
+                self.idle_close = None
+            if self.job_tab is not None and (self.job_tab.is_closed() or time.monotonic()-self.job_opened > 90):
+                await self._release_job_page()
+            if self.job_tab is None:
+                context = self.page()
+                self.job_tab = await context.__aenter__()
+                self.job_context = context
+                self.job_opened = time.monotonic()
+            try:
+                yield self.job_tab
+            except asyncio.CancelledError:
+                # A preempted sync is read-only. The next send verifies owner, thread and peer again.
+                raise
+            except Exception:
+                await self._release_job_page()
+                raise
+            finally:
+                if self.job_context is not None:
+                    self.idle_close = asyncio.get_running_loop().call_later(
+                        4, lambda: asyncio.create_task(self.close_job_page()))
 
     def connect(self, card):
         if self.closed_cards.get(card, 0) > time.monotonic():
@@ -529,6 +573,7 @@ class RailwayBrowser:
             await observation.close()
 
     async def stop(self):
+        await self.close_job_page()
         if self.pairing and not self.pairing.done():
             self.pairing.cancel()
             await asyncio.gather(self.pairing, return_exceptions=True)
@@ -616,7 +661,10 @@ class RailwayBrowser:
         deadline = time.monotonic() + 18
         pending=self.journal.pending_threads(*self.scope,limit=4)
         deferred=self.journal.deferred_threads(*self.scope)
-        for thread in ([requested] if requested else [])+pending+head[:3]+rotating:
+        hot = [thread for thread in pending if thread in self.inbox_order]
+        archive = [thread for thread in pending if thread not in self.inbox_order]
+        # A changed inbox row must never wait behind a slow historical scroll.
+        for thread in hot+([requested] if requested else [])+head[:3]+rotating+archive:
             if thread in deferred and thread!=requested:
                 continue
             if time.monotonic() >= deadline or await asyncio.to_thread(self.journal.has_queued_send,*self.scope):
@@ -654,6 +702,9 @@ class RailwayBrowser:
         try:
             return await self._run(job)
         finally:
+            if job["kind"] == "comment_reply":
+                from comments import finish
+                finish(self.journal,job,"cancelled")
             if job["kind"] == "send" and not job.get("_click_attempted"):
                 self.journal.cancel_before_dispatch(job)
 
@@ -692,8 +743,9 @@ class RailwayBrowser:
         job["_stage"]="session"
         if self.state not in ("resuming","connected","sync_error"):
             return
-        async with self.page() as page:
-            await page.goto(INBOX, wait_until="domcontentloaded")
+        async with self.job_page() as page:
+            if not on_inbox(page):
+                await page.goto(INBOX, wait_until="domcontentloaded")
             job["_stage"]="owner"
             try:
                 if await inbox_identity(page, self.owner) != self.owner:
@@ -709,6 +761,9 @@ class RailwayBrowser:
             try:
                 job["_stage"]="history"
                 frame = await inbox_frame(page)
+                if job["kind"] == "comment_reply":
+                    from comments import publish
+                    return await publish(self,page,job)
                 if job["kind"] == "send":
                     target = job["thread"]
                     try:
@@ -730,7 +785,7 @@ class RailwayBrowser:
                         completed = work["state"]=="closed" and revision==work["revision"]-1
                         if work["operator"]!=operator or not (accepted or completed):
                             raise Conflict("Conversation assignment changed")
-                    if not verified or (not operator and verified != self.peer):
+                    if not verified or (not operator and not job.get("agent_id") and verified != self.peer):
                         raise Conflict("Unapproved recipient")
                     job["_stage"]="composer"
                     editor, send = frame.locator(EDITOR), frame.locator(SEND)
@@ -744,6 +799,9 @@ class RailwayBrowser:
                     if await inbox_identity(page, self.owner) != self.owner:
                         raise Conflict("Account changed")
                     job["_stage"]="composer"
+                    if job.get("file_digest"):
+                        from outgoing_media import upload
+                        return await upload(self,page,frame,job,previous,verified)
                     await editor.click(timeout=5000)
                     await editor.fill(job["body"])
                     await send.first.wait_for(state="visible", timeout=8000)
@@ -752,6 +810,8 @@ class RailwayBrowser:
                     if operator and (not self.dispatch_access or not await self.dispatch_access(job)):
                         self.journal.cancel_before_dispatch(job)
                         raise PermissionError("Operator no longer has source access")
+                    if job.get("agent_id") and (not self.dispatch_access or not await self.dispatch_access(job,phase="dispatch")):
+                        raise PermissionError("AI policy no longer allows dispatch")
                     # From here to the single send click, inspect the current page without
                     # moving focus or reopening the account menu.
                     job["_stage"]="target"
@@ -769,6 +829,8 @@ class RailwayBrowser:
                         el.matches('.public-DraftEditor-content'), el === el.ownerDocument.activeElement]""")
                     if rich and not focused:
                         raise Conflict("Composer lost focus")
+                    if job.get("agent_id") and not self.journal.can_dispatch_ai(job):
+                        raise Conflict("AI reply superseded")
                     job["_click_attempted"] = True
                     if rich:
                         await editor.press("Enter", timeout=5000)
@@ -788,7 +850,13 @@ class RailwayBrowser:
                     if await frame.locator(EMPTY).first.is_visible() and not await frame.locator(THREAD).first.is_visible():
                         self.state = "connected"
                         return
-                    if not await self.sync_inbox(frame):
+                    synced = await self.sync_inbox(frame)
+                    try:
+                        from comments import scan
+                        await scan(self,page)
+                    except (LookupError,ValueError,TimeoutError,BrowserError):
+                        log.info("TikTok comments temporarily unavailable")
+                    if not synced:
                         self.state = "sync_error"
                         return
                 if job["kind"] != "send" or self.state == "resuming":
@@ -871,12 +939,20 @@ def worker_authorization(env):
             and not parts.query and not parts.fragment):
         raise ValueError("A private CRM origin is required")
     target=url.rstrip("/")+"/api/platform/integrations/tiktok/dialogs?dispatch_access=1"
-    async def verify(job):
-        data=json.dumps({"tenant":job["tenant"],"account":job["account"],"actor":job["operator"],
+    async def verify(job, *, phase=None):
+        if phase:
+            payload={k:job[k] for k in ("tenant","account","request","thread","generation","agent_id","policy_revision")}
+            payload.update(phase=phase,time=int(time.time()),incoming_message_id=job.get("incoming_id") or job["incoming_message_id"])
+            data=json.dumps(payload).encode()
+            address=target.replace("?dispatch_access=1","?ai_dispatch_access=1")
+            domain=b"tiktok-ai-dispatch-v1:"
+        else:
+            address,domain=target,b"tiktok-dispatch-v1:"
+            data=json.dumps({"tenant":job["tenant"],"account":job["account"],"actor":job["operator"],
                          "request":job["request"],"time":int(time.time())}).encode()
-        proof=hmac.digest(env["TIKTOK_GATEWAY_TOKEN"].encode(),b"tiktok-dispatch-v1:"+data,"sha256").hex()
+        proof=hmac.digest(env["TIKTOK_GATEWAY_TOKEN"].encode(),domain+data,"sha256").hex()
         async with ClientSession(timeout=ClientTimeout(total=4)) as client:
-            async with client.post(target,data=data,allow_redirects=False,
+            async with client.post(address,data=data,allow_redirects=False,
                                    headers={"Content-Type":"application/json","X-TikTok-Proof":proof}) as response:
                 return response.status==204
     return verify
@@ -889,7 +965,7 @@ def configured_application(env):
         scope = env["TIKTOK_PILOT_TENANT_ID"], env["TIKTOK_PILOT_ACCOUNT_ID"]
         path = Path(env.get("TIKTOK_GATEWAY_JOURNAL", "/data/tiktok.sqlite"))
         journal = Journal(path)
-        journal.configure(*scope, int(env.get("TIKTOK_SYNC_INTERVAL", "30")))
+        journal.configure(*scope, int(env.get("TIKTOK_SYNC_INTERVAL", "15")))
         runtime = None
         if env.get("TIKTOK_AUTOMATION_APPROVED") == "1":
             key = base64.b64decode(env["TIKTOK_PROFILE_KEY"], validate=True)
