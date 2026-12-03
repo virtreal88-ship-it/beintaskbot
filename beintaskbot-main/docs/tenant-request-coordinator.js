@@ -98,6 +98,16 @@
     const url=new URL(typeof input==='string'?input:input?.url||String(input),location.href);
     const method=String(options.method||input?.method||'GET').toUpperCase();
     if(url.origin!==location.origin||!url.pathname.startsWith('/api/platform/'))return nativeFetch(input,options);
+    // This same-origin POST is only a read confirmation. It must not
+    // invalidate unrelated history/list flights or extend another session.
+    if(method==='POST'&&url.pathname==='/api/platform/dialogs/read-access'){
+      const version=generation;
+      return nativeFetch(input,options).then(response=>{
+        if(version!==generation)throw new Error('Request scope changed');
+        if(isTenantAuthFailure(response,url)){invalidateAuth();return response;}
+        return scopedResponse(response,version);
+      });
+    }
     if(method!=='GET'){
       const changesAccount=['/api/platform/logout','/api/platform/workspace/switch'].includes(url.pathname);
       if(changesAccount)invalidateAuth();else clearReads();

@@ -149,7 +149,7 @@
     if (chat) {
       if(chat.companyHost?.querySelector('[data-operator-dialog-company]'))window.tenantDialogueCompany?.clear();
       window.tenantContactsDirectory?.closeInline(chat.isCurrent);
-      chat.emoji?.dispose();chat.records?.abort();
+      clearTimeout(chat.historyTimer);chat.readAccess?.close();chat.emoji?.dispose();chat.records?.abort();
       chat.panel?.remove();chat.abort.abort();
     }
     chat = null;
@@ -159,6 +159,7 @@
     context?.abort.abort();
     const opened = !!chat;
     context=null; loading=false; close(); host.replaceChildren(); host.remove();
+    document.dispatchEvent(new Event('tenant-tiktok-comments-change'));
     if (opened) window.tenantOperator?.closeDialog(false,true,true);
   }
   function avatar(row){
@@ -183,7 +184,7 @@
           }});};host.prepend(button);
       }
       const title=comments.copy()[0]+(context.commentSummary.unread?' ('+context.commentSummary.unread+')':'');
-      if(button.textContent!==title)button.textContent=title;
+      if(button.textContent!==title){button.textContent=title;document.dispatchEvent(new Event('tenant-tiktok-comments-change'));}
     }
     const stamp=JSON.stringify([context.rows,[...context.companyNames],context.error,context.search,context.own,context.queue,chat?.id,window.tenantI18n?.language]);
     const nativeFirst=host.parentElement?.querySelector('[data-open-operator]');
@@ -296,7 +297,9 @@
     if (view.busy) return;
     view.busy=true;
     try {
-      const params={thread:view.id,limit:'50'};
+      const access=view.readAccess;
+      const params={thread:view.id,limit:access&&!older&&!view.messages.length?'10':'50'};
+      if(access)params.read_scope='1';
       if (older) params.before=view.messages[0].sequence;
       if (older && view.awaitingEarlier)params.check_earlier='1';
       const pendingMedia=view.messages.slice(-50).some(row=>row.media_kind&&!['share','unsupported'].includes(row.media_kind)&&!row.media_ready);
@@ -304,7 +307,11 @@
       if(checkMedia)view.lastMediaCheck=Date.now();
       if (!older && view.messages.length && !checkMedia) params.after=view.messages.at(-1).sequence;
       const result=await chatApi(context,params,null,view.abort.signal);
-      if (view!==chat) return;
+      if (view!==chat || access!==view.readAccess) return;
+      if(access){
+        if(!result.independent_read_scope || await access.ready()!=='allowed' || view!==chat
+            || access!==view.readAccess || !access.allows(result.independent_read_scope))return;
+      }
       if(Array.isArray(result.commands)){
         const existing=new Map(view.commands.map(c=>[c.id,c]));
         for(const saved of result.commands){
@@ -324,13 +331,14 @@
       }
       view.readThrough=Math.max(view.readThrough,result.read_through||0);
       const latest=result.messages;
-      if (older || !view.messages.length) view.earlier.hidden=latest.length<50 && !result.earlier_available;
+      if (older || !view.historyLoaded) view.earlier.hidden=latest.length<Number(params.limit) && !result.earlier_available;
+      view.historyLoaded=true;
       if(older)view.awaitingEarlier=result.earlier_pending===true;
       const seen=new Set(view.messages.map(row=>row.message));
       for(const row of latest){
         if(!seen.has(row.message))continue;
         const prior=view.messages.find(item=>item.message===row.message);
-        if((row.media_ready&&!prior.media_ready)||(prior.media_kind==='unsupported'&&row.media_kind!=='unsupported')){
+        if((row.media_ready&&!prior.media_ready)||(row.media_kind&&row.media_kind!==prior.media_kind)){
           Object.assign(prior,row);
           view.log.querySelector('[data-message-id="'+CSS.escape(row.message)+'"]')?.replaceWith(renderMessage(row));
         }
@@ -375,6 +383,8 @@
         if(follow)log.scrollTop=log.scrollHeight;
         void markVisibleRead(view);
       }
+      if(access&&!older&&access.allows(result.independent_read_scope))
+        void access.save({independent_read_scope:result.independent_read_scope,messages:view.messages.slice(-10)});
       view.lastHistoryRevision=result.work?.revision;
       view.error.textContent='';
       if(older && view.awaitingEarlier)view.error.textContent='Запрошена более ранняя история TikTok.';
@@ -756,7 +766,7 @@
     const actions=form.querySelector('.operator-composer-actions');
     if(context.upload && window.tenantTikTokComments){
       const copy=window.tenantTikTokComments.copy(),picker=node('input');picker.type='file';picker.hidden=true;
-      picker.accept='image/png,image/jpeg,image/gif,image/webp,audio/ogg,audio/mpeg,audio/webm,audio/wav,audio/mp4,video/mp4,video/webm';
+      picker.accept='image/png,image/jpeg,video/mp4';
       const attach=node('button','+','outline operator-icon-action');attach.type='button';attach.title=copy[8];attach.setAttribute('aria-label',copy[8]);
       view.attachButton=attach;attach.onclick=()=>picker.click();
       const info=node('button','','outline');info.type='button';info.hidden=true;view.fileInfo=info;
@@ -910,7 +920,86 @@
       });
     };
     reconcileCommands(view);
-    draw();void refreshHistory(view);void receipt(view);
+    if(context.source&&window.tenantDialogReadAccess?.eligible(context.member,route)){
+      const wait=node('p',labels().loading||'…','operator-conversation-placeholder');
+      const host=byId('operatorConversationContent');
+      let suspendedFocus=null,scrollTop=0,loadedCache=false;
+      const withhold=()=>{
+        if(!view.isCurrent()||!shell.isConnected)return;
+        scrollTop=view.log.scrollTop;
+        if(shell.contains(document.activeElement))suspendedFocus=document.activeElement;
+        for(const item of view.log.querySelectorAll('audio,video'))item.pause();
+        if(view.panel?.open)view.panel.close();
+        host.replaceChildren(wait);
+      };
+      const reveal=()=>{
+        if(!view.isCurrent()||!view.readAccess?.allows())return;
+        if(!shell.isConnected){host.replaceChildren(shell);view.log.scrollTop=scrollTop;
+          suspendedFocus?.focus({preventScroll:true});suspendedFocus=null;}
+      };
+      const install=()=>{
+        if(!view.isCurrent())return;
+        if(!window.tenantDialogReadAccess.eligible(context.member,route)){
+          view.readAccess=null;host.replaceChildren(shell);void refreshHistory(view);return;
+        }
+        const access=window.tenantDialogReadAccess.start(context.member,route,{
+          onGrant(){if(view.readAccess===access)show(access);},
+          onLost(reason){
+            if(view.readAccess!==access||!view.isCurrent())return;
+            withhold();
+            if(reason==='legacy'){
+              view.readAccess=null;host.replaceChildren(shell);void refreshHistory(view);
+            }else if(reason!=='expired'){window.tenantOperator.closeDialog(false,true);}
+          }
+        });
+        view.readAccess=access;
+        if(access?.allows())show(access);
+      };
+      async function show(access){
+        if(!view.isCurrent()||view.readAccess!==access||!access.allows())return;
+        reveal();
+        if(!loadedCache&&!view.messages.length){
+          loadedCache=true;
+          const cached=await access.cached();
+          if(view.isCurrent()&&view.readAccess===access&&!view.messages.length&&cached?.messages?.length
+              &&access.allows(cached.independent_read_scope)){
+            view.messages.push(...cached.messages);
+            for(const message of cached.messages)view.log.insertBefore(renderMessage(message),view.pendingHost);
+            view.log.scrollTop=view.log.scrollHeight;
+          }
+        }
+        if(view.isCurrent()&&view.readAccess===access&&access.allows()){
+          void refreshHistory(view);void receipt(view);
+        }
+      }
+      document.addEventListener('tenant-dialog-read-window-ended',event=>{
+        if(!view.isCurrent()||!view.readAccess)return;
+        withhold();
+        if(['revoked','sources','profile'].includes(event.detail?.reason))
+          window.tenantOperator.closeDialog(false,true);
+      },{signal:view.abort.signal});
+      document.addEventListener('tenant-dialog-reauthorized',()=>{
+        if(view.isCurrent()&&view.readAccess&&!view.readAccess.allows())install();
+      },{signal:view.abort.signal});
+      withhold();install();
+      // The inbox poll and its snapshot can wait independently of this chat.
+      function tickHistory(){
+        if(!view.isCurrent()||!view.readAccess)return;
+        view.historyTimer=setTimeout(tickHistory,context.sendBlocked?15000:5000);
+        if(document.hidden||!view.readAccess.allows())return;
+        if(!context.sendBlocked||!view.messages.length||view.lastHistoryRevision!==view.workState?.revision){
+          void receipt(view);
+          void refreshHistory(view).then(()=>{
+            if(view.isCurrent()&&!context.sendBlocked&&view.awaitingEarlier)void refreshHistory(view,true);
+          });
+        }
+      }
+      view.historyTimer=setTimeout(tickHistory,5000);
+      // The data request is allowed to run in parallel, but it cannot paint
+      // before its route generation matches an independently confirmed grant.
+      void refreshHistory(view);
+    }else{void refreshHistory(view);void receipt(view);}
+    draw();
   }
   async function poll() {
     const ctx=context;
@@ -961,8 +1050,8 @@
         ctx.companyNames.clear();ctx.rows=rows;ctx.error=state.state==='sync_error'?'TikTok · часть истории пока недоступна':'';
         if(chat) {
           const current=rows.find(row=>row.thread===chat.id);
-          if(!current) window.tenantOperator.closeDialog(false,true);
-          else if(!chat.transitioning&&(!chat.workState||current.revision>=chat.workState.revision)){
+          if(!current&&!chat.readAccess) window.tenantOperator.closeDialog(false,true);
+          else if(current&&!chat.transitioning&&(!chat.workState||current.revision>=chat.workState.revision)){
             const phone=current.manual_phone||current.confirmed_phone||current.shared_phone||'';
             if(chat.phoneSubtitle.textContent!==phone)chat.phoneSubtitle.textContent=phone;
             workControls(chat,current,ctx.readOnly);
@@ -973,11 +1062,11 @@
         }
         draw();updateUnreadCount();
       } catch(e) {if(ctx===context){
-        if([401,403,404].includes(e.status)){reset();return;}
+        if(e.status===401||[403,404].includes(e.status)&&!chat?.readAccess){reset();return;}
         ctx.error='Список TikTok временно недоступен';draw();
       }}
       finally {if(ctx===context)loading=false;}
-      if(ctx===context&&chat){
+      if(ctx===context&&chat&&!chat.readAccess){
         const view=chat,rev=view.workState?.revision;
         if(!ctx.sendBlocked||!view.messages.length||view.lastHistoryRevision!==rev){
           await Promise.all([receipt(view),refreshHistory(view)]);

@@ -82,6 +82,7 @@ class TenantWebContext:
 def feature_routes(context: TenantWebContext) -> list[tuple[str, str, Handler]]:
     """Build before mounting so a factory error cannot leave a partial group."""
     member, origin, logger = context.member, context.origin, context.logger
+    from tenant_dialog_read_access import handler as dialog_read_access_handler
     message_updates = GroupWorkUpdates(timeout=15, reject_when_full=True)
     bindings = [
         ('/api/platform/operator/dialog-company',
@@ -91,6 +92,7 @@ def feature_routes(context: TenantWebContext) -> list[tuple[str, str, Handler]]:
         ('/api/platform/call-sources/{channel_id:[0-9a-fA-F-]{36}}', call_sources_handler(member,origin,logger), ('GET','POST')),
         ('/api/platform/integrations/whatsapp', whatsapp_integration_handler(member,origin,logger), ('GET','POST')),
         ('/api/platform/integrations/tiktok/dialogs', tiktok_handler(member,origin,logger), ('GET','POST')),
+        ('/api/platform/dialogs/read-access', dialog_read_access_handler(member,origin,logger), ('POST',)),
         ('/api/platform/dialog-documents', external_documents_handler(member,origin,logger), ('POST',)),
         ('/api/platform/browser-calls/{call_id:[0-9a-fA-F-]{36}}/audio', call_sources_handler(member,origin,logger,'audio'), ('GET',)),
         ('/api/platform/call-gateway/sync', browser_calls_handler(member,origin,logger,'sync'), ('POST',)),

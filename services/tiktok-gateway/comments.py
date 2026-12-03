@@ -1,5 +1,6 @@
 """Comments shown on the account's own videos in the ordinary Business Suite."""
 import asyncio
+import json
 import re
 import time
 from contextlib import closing
@@ -122,15 +123,18 @@ def verified_rows(video, visible, native):
         except ValueError:
             continue
         mapped.setdefault((author,text.strip()),{})[cid]=dict(id=cid,uid=uid,author=author,text=text,posted=posted)
-    matches=[]
+    links={}
     for link,body in visible:
         try:
             key=(handle(link),body.strip())
         except (ValueError,AttributeError):
             continue
+        links.setdefault(key,[]).append(link)
+    matches=[]
+    for key,hrefs in links.items():
         options=mapped.get(key,{})
-        if len(options)==1 and visible.count([link,body])==1:
-            matches.extend(options.values())
+        if len(options)==1 and len(hrefs)==1:
+            matches.append({**next(iter(options.values())), "author_href":hrefs[0]})
     return matches
 
 
@@ -160,7 +164,6 @@ class NativeComments:
             if size>2_000_000:return
             raw=await res.body()
             if len(raw)>2_000_000:return
-            import json
             payload=json.loads(raw)
             if not isinstance(payload,dict) or payload.get("status_code",0)!=0:
                 return
@@ -181,7 +184,7 @@ class NativeComments:
             task.cancel()
         await asyncio.gather(*self.tasks,return_exceptions=True)
 
-    async def open(self,owner,index=0,target=None):
+    async def open(self,owner,index=0,target=None,find_comment=None):
         self.page.on("response",self.response)
         video=target
         if video is None:
@@ -217,6 +220,30 @@ class NativeComments:
                     return frame,video
                 await asyncio.sleep(.15)
         await self.read(frame,video)
+        found={row["id"]:row for row in self.rows}
+        # Scroll only the normal comment panel. A partial page cannot invalidate
+        # previously saved rows. A reply needs its parent mounted in the DOM.
+        for _ in range(3):
+            if find_comment in found:
+                break
+            moved=await level.last.evaluate("""el=>{
+                for(let box=el.parentElement;box && box!==document.body;box=box.parentElement){
+                    if(box.scrollHeight<=box.clientHeight || !/(auto|scroll)/.test(getComputedStyle(box).overflowY))continue;
+                    const top=box.scrollTop;
+                    box.scrollBy({top:box.clientHeight*0.8,behavior:'instant'});
+                    return box.scrollTop>top;
+                }
+                return false;
+            }""",timeout=1200)
+            if not moved:
+                break
+            await asyncio.sleep(.25)
+            try:
+                await self.read(frame,video)
+            except LookupError:
+                break
+            found.update((row["id"],row) for row in self.rows)
+        self.rows=list(found.values())
         return frame,video
 
     async def read(self,frame,video):
@@ -279,18 +306,31 @@ async def scan(runtime,page):
     index=getattr(runtime,"comments_index",0)
     comment_page=await page.context.new_page()
     reader=NativeComments(comment_page)
+    target=getattr(runtime,"requested_video",None)
     try:
         async with asyncio.timeout(24):
-            target=getattr(runtime,"requested_video",None)
-            runtime.requested_video=None
             _,video=await reader.open(runtime.owner,index,target=target)
             save(runtime.journal,runtime.scope,gen,runtime.owner,video,reader.title,reader.rows)
             runtime.comment_state="available"
+            runtime.retry_comment_video=None
+            if getattr(runtime,"requested_video",None) == target:
+                runtime.requested_video=None
+    except asyncio.CancelledError:
+        runtime.comments_due=0
+        raise
     except (LookupError,ValueError,TimeoutError,BrowserTimeout):
         runtime.comment_state="partial"
+        if target and getattr(runtime,"requested_video",None) == target:
+            if getattr(runtime,"retry_comment_video",None) == target:
+                runtime.requested_video=None
+                runtime.retry_comment_video=None
+            else:
+                runtime.retry_comment_video=target
+                runtime.comments_due=time.monotonic()+15
         raise
     finally:
-        runtime.comments_index=index+1
+        if not target and runtime.comments_due:
+            runtime.comments_index=index+1
         await reader.close()
         await comment_page.close()
 
@@ -304,10 +344,11 @@ async def publish(runtime,page,job):
     attempted=False
     try:
         async with asyncio.timeout(35):
-            frame,_=await reader.open(runtime.owner,target=video)
+            frame,_=await reader.open(runtime.owner,target=video,find_comment=comment)
             item=next((r for r in reader.rows if r["id"]==comment),None)
             if not item:raise LookupError("Original comment unavailable")
-            row=frame.locator(ROW).filter(has=frame.locator(AUTHOR+f'[href^="/@{item["author"]}"]')).filter(
+            author = AUTHOR + "[href=" + json.dumps(item["author_href"]) + "]"
+            row=frame.locator(ROW).filter(has=frame.locator(author)).filter(
                 has=frame.get_by_text(item["text"].strip(),exact=True))
             if await row.count()!=1:raise Conflict("Ambiguous comment")
             await row.locator('[data-e2e="comment-reply-1"]').click(timeout=4000)
@@ -319,7 +360,8 @@ async def publish(runtime,page,job):
             if (await post.count()!=1 or not await post.is_enabled() or not runtime.dispatch_access
                     or not await runtime.dispatch_access(job) or await inbox_identity(page,runtime.owner)!=runtime.owner):
                 raise Conflict("Comment posting unavailable")
-            if (urlsplit(frame.url).path!=f"/@{runtime.owner}/video/{video}" or await row.count()!=1
+            await reader.read(frame,video)
+            if (item not in reader.rows or urlsplit(frame.url).path!=f"/@{runtime.owner}/video/{video}" or await row.count()!=1
                     or (await editor.inner_text()).strip()!=job["body"].strip()
                     or await frame.locator(VERIFICATION).first.is_visible()):raise Conflict("Composer changed")
             def published(res):

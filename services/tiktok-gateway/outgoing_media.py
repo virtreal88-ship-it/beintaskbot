@@ -41,6 +41,28 @@ def accepts(accept,mime):
     return bool(tokens & {mime,mime.split("/")[0]+"/*","."+TYPES[mime],"*/*"})
 
 
+async def preview_digest(submit, kind):
+    """A native preview can already contain TikTok's re-encoded upload."""
+    if kind not in ("image", "video"):
+        return None
+    return await submit.evaluate("""async (button, kind) => {
+        const modal=button.closest('[role="dialog"],[data-e2e="dm-new-select-media-modal"]');
+        const media=modal?.querySelectorAll(kind==='image'?'img':'video');
+        if(media?.length!==1)return null;
+        const url=media[0].currentSrc||media[0].src;
+        if(!url || !url.startsWith('blob:'+location.origin+'/'))return null;
+        try{
+            const response=await fetch(url,{signal:AbortSignal.timeout(1500)});
+            const size=Number(response.headers.get('Content-Length'));
+            if(!response.ok || !size || size>12*1024*1024)return null;
+            const bytes=await response.arrayBuffer();
+            if(bytes.byteLength!==size)return null;
+            const hash=await crypto.subtle.digest('SHA-256',bytes);
+            return Array.from(new Uint8Array(hash),b=>b.toString(16).padStart(2,'0')).join('');
+        }catch{return null;}
+    }""",kind,timeout=2500)
+
+
 async def upload(runtime,page,frame,job,previous,peer):
     from railway_runtime import on_inbox, VERIFICATION
     journal=runtime.journal
@@ -62,6 +84,8 @@ async def upload(runtime,page,frame,job,previous,peer):
         await button.click(timeout=3000)
     picker=await event.value
     mime=file["mime"]
+    kind=mime.split("/")[0]
+    preview_hash=None
     if not accepts(await picker.element.get_attribute("accept"),mime):raise Conflict("Format unavailable in this conversation")
 
     async def authorized():
@@ -82,7 +106,9 @@ async def upload(runtime,page,frame,job,previous,peer):
     except BrowserTimeout:
         pass
     else:
-        if await submit.count()!=1 or not await authorized():return
+        if await submit.count()!=1:return
+        preview_hash=await preview_digest(submit,kind)
+        if not await authorized():return
         await submit.click(timeout=3000)
         journal.submitted(job)
     try:
@@ -99,12 +125,12 @@ async def upload(runtime,page,frame,job,previous,peer):
                     await asyncio.sleep(.75)
                     continue
                 with closing(journal.connection()) as db:
-                    rows=db.execute("""SELECT m.message,x.content FROM messages m JOIN message_media x USING(tenant,account,thread,message)
+                    hits=db.execute("""SELECT m.message FROM messages m JOIN message_media x USING(tenant,account,thread,message)
                         JOIN messages p USING(tenant,account,thread) WHERE m.tenant=? AND m.account=? AND m.thread=?
-                        AND p.message=? AND m.position>p.position AND m.outgoing=1 AND x.mime=?
-                        AND x.content IS NOT NULL LIMIT 3""",(*runtime.scope,job["thread"],previous,mime)).fetchall()
-                hits=[r["message"] for r in rows if hashlib.sha256(r["content"]).hexdigest()==job["file_digest"]]
-                if len(hits)==1:return SendReceipt(*runtime.scope,job["thread"],job["request"],hits[0])
+                        AND p.message=? AND m.position>p.position AND m.outgoing=1 AND x.kind=?
+                        AND x.content_sha256 IN (?,?) LIMIT 2""",
+                        (*runtime.scope,job["thread"],previous,kind,job["file_digest"],preview_hash)).fetchall()
+                if len(hits)==1:return SendReceipt(*runtime.scope,job["thread"],job["request"],hits[0]["message"])
                 await asyncio.sleep(.5)
     except TimeoutError:
         return None

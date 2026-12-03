@@ -95,6 +95,36 @@ class NativeActions(Store,unittest.IsolatedAsyncioTestCase):
         self.assertEqual((selected,reader.title,[r["id"] for r in reader.rows]),(video,"Selected video",["110"]))
         self.assertNotIn("/@owner/video/1111",visited)
 
+    async def test_scroll_collects_verified_comments_from_second_panel_page(self):
+        video="54321"
+        native=[{"cid":str(i),"aweme_id":video,"text":f"Body {i}","create_time":int(time.time()),
+                 "user":{"unique_id":"peer","uid":"4"}} for i in (110,111)]
+        async def route(req):
+            if "/api/comment/list/" in req.request.url:
+                return await req.fulfill(json={"status_code":0,"comments":native})
+            await req.fulfill(content_type="text/html",body="""
+                <div id="box" style="height:60px;overflow-y:auto"><div class="DivCommentItemWrapper" style="height:120px">
+                <span data-e2e="comment-username-1"><a href="/@peer">Peer</a></span>
+                <span data-e2e="comment-level-1">Body 110</span></div></div>
+                <script>fetch('/api/comment/list/?aweme_id=54321');
+                box.onscroll=()=>{if(box.children.length===1){const r=box.firstElementChild.cloneNode(true);
+                r.querySelector('[data-e2e=comment-level-1]').textContent='Body 111';box.append(r)}}</script>""")
+        await self.page.context.route("**/*",route)
+        reader=NativeComments(self.page)
+        self.addAsyncCleanup(reader.close)
+        await reader.open("owner",target=video,find_comment="111")
+        self.assertEqual([item["id"] for item in reader.rows],["110","111"])
+
+    async def test_comment_refresh_preempted_by_send_keeps_exact_target(self):
+        import asyncio
+        from comments import scan
+        self.runtime.requested_video="333"
+        with patch.object(NativeComments,"open",AsyncMock(side_effect=asyncio.CancelledError)):
+            with self.assertRaises(asyncio.CancelledError):
+                await scan(self.runtime,self.page)
+        self.assertEqual(self.runtime.requested_video,"333")
+        self.assertEqual(self.runtime.comments_due,0)
+
     async def test_empty_result_is_confirmed_for_exact_video(self):
         async def route(r):
             if "/api/comment/list/" in r.request.url:
@@ -151,6 +181,54 @@ class NativeActions(Store,unittest.IsolatedAsyncioTestCase):
         self.assertEqual(await self.page.evaluate("window.confirms"),1)
         self.assertEqual(history_reads,2)
         self.assertEqual(self.journal.command(*self.scope,request),{"status":"accepted","receipt":"13"})
+
+    async def test_preview_reencoded_photo_and_mp4_have_one_exact_echo(self):
+        picture=await self.page.evaluate("""()=>{
+            const canvas=document.createElement('canvas');canvas.width=canvas.height=16;
+            const ctx=canvas.getContext('2d');ctx.fillStyle='red';ctx.fillRect(0,0,16,16);
+            return ['image/png','image/webp'].map(m=>canvas.toDataURL(m).split(',')[1]);
+        }""")
+        png,webp=map(base64.b64decode,picture)
+        mp4=(Path(__file__).parent/'fixtures'/'red-16px.mp4').read_bytes()
+        for mime,kind,label,sample in (("image/png","image","[Photo]",png),("video/mp4","video","[Video]",mp4)):
+            with self.subTest(kind=kind):
+                # Use a new thread so that a previous image cannot serve as a receipt.
+                thread="thread-"+kind
+                self.journal.page(*self.scope,thread,[row(12)],previous=None)
+                self.journal.bind_peer(*self.scope,thread,"peer")
+                self.journal.transition(*self.scope,thread,"7","accept",0)
+                request=str(uuid4())
+                self.journal.queue(*self.scope,request,thread,label,operator="7",attachment={
+                    "mime":mime,"data":base64.b64encode(sample).decode()})
+                job=self.journal.claim(set(),time.time(),scope=self.scope)
+                # The site's own preview exposes the exact bytes later rendered by TikTok.
+                rendered=webp if kind=="image" else sample
+                result_mime="image/webp" if kind=="image" else mime
+                tag="img" if kind=="image" else "video"
+                await self.page.route("**/business-suite/messages", lambda r:r.fulfill(content_type="text/html",body=f"""
+                    <div data-e2e="dm-new-conversation-item" aria-selected="true" data-conv-id="{thread}"></div>
+                    <div data-e2e="dm-new-media-btn"><label for="f">Attach</label></div>
+                    <section role="log" data-e2e="dm-new-message-list"><div data-e2e="dm-new-chat-item">
+                    <a href="/@peer">Peer</a><i id="more-action-icon-msg-12"></i><span data-e2e="dm-new-message-text">same incoming text</span></div></section>
+                    <input type="file" id="f" accept="image/png,video/mp4"><div role="dialog" hidden>
+                    <{tag}></{tag}><button data-e2e="dm-new-send-media-btn">Send</button></div>
+                    <script>const modal=document.querySelector('[role=dialog]');
+                    f.onchange=()=>{{modal.hidden=false;modal.querySelector('{tag}').src=URL.createObjectURL(
+                    new Blob([Uint8Array.from(atob('{base64.b64encode(rendered).decode()}'), c=>c.charCodeAt(0))],{{type:'{result_mime}'}}))}};
+                    modal.querySelector('button').onclick=()=>{{
+                        const item=document.createElement('div');item.dataset.e2e='dm-new-chat-item';
+                        item.innerHTML='<a href="/@owner">Owner</a><i id="more-action-icon-msg-13"></i><div data-e2e="dm-new-image-card"></div>';
+                        item.lastChild.append(modal.querySelector('{tag}').cloneNode());
+                        document.querySelector('[role=log]').append(item);
+                        modal.hidden=true;window.sent=(window.sent||0)+1;
+                    }};</script>"""))
+                await self.page.goto("https://www.tiktok.com/business-suite/messages")
+                receipt=await upload(self.runtime,self.page,self.page,job,"12","peer")
+                self.assertEqual(self.journal.media(*self.scope,thread,"13"),(result_mime,rendered))
+                self.journal.complete_send(job,receipt)
+                self.assertEqual(await self.page.evaluate("window.sent"),1)
+                self.assertEqual(self.journal.command(*self.scope,request),{"status":"accepted","receipt":"13"})
+                await self.page.unroute("**/business-suite/messages")
 
     async def test_unmarked_native_preview_with_icon_only_send(self):
         _,request,job=await self.photo_job("""

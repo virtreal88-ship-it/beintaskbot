@@ -444,6 +444,33 @@ class WorkerTests(Store, unittest.IsolatedAsyncioTestCase):
 
 
 class MarkupTests(Store, unittest.IsolatedAsyncioTestCase):
+    async def test_temporary_read_failure_retries_only_before_dispatch(self):
+        vault = ProfileVault(self.root/"vault", self.root/"scratch", os.urandom(32))
+        runtime = RailwayBrowser(self.journal,self.scope,vault,"owner","peer")
+        for stage, state, clicked, attempts in (("history","sync_error",False,2),("history","login_required",False,1),
+                                                ("composer","connected",False,1),("history","connected",True,1)):
+            with self.subTest(stage=stage,state=state,clicked=clicked):
+                runtime.state=state
+                job=dict(kind="send",tenant=self.scope[0],account=self.scope[1],request=str(uuid4()),_stage=stage,
+                         _click_attempted=clicked)
+                runtime._run=AsyncMock(side_effect=[TimeoutError(),None])
+                if attempts==2:
+                    await runtime.run(job)
+                else:
+                    with self.assertRaises(TimeoutError):
+                        await runtime.run(job)
+                self.assertEqual(runtime._run.await_count,attempts)
+
+    async def test_preempted_requested_history_is_resumed(self):
+        vault = ProfileVault(self.root/"vault", self.root/"scratch", os.urandom(32))
+        runtime = RailwayBrowser(self.journal,self.scope,vault,"owner","peer")
+        runtime.requested_history="requested"
+        runtime.sync_thread=AsyncMock(side_effect=asyncio.CancelledError())
+        with patch("railway_runtime.inbox_head",AsyncMock(return_value=[])):
+            with self.assertRaises(asyncio.CancelledError):
+                await runtime.sync_inbox(None)
+        self.assertEqual(runtime.requested_history,"requested")
+
     async def test_directory_timeout_keeps_confirmed_recent_messages_available(self):
         vault = ProfileVault(self.root/"vault", self.root/"scratch", os.urandom(32))
         runtime = RailwayBrowser(self.journal, self.scope, vault, "owner", "peer")
@@ -498,6 +525,33 @@ class MarkupTests(Store, unittest.IsolatedAsyncioTestCase):
                 rows=self.journal.history(*self.scope,"media")
                 self.assertEqual([(r["media_kind"],r["media_ready"]) for r in rows],[("audio",1),("unsupported",0)])
                 self.assertEqual(self.journal.media(*self.scope,"media","11"),("audio/ogg",b"OggS-test"))
+            finally:
+                await browser.close()
+
+    async def test_decoded_video_and_neutral_placeholder_survive_reread(self):
+        from playwright.async_api import async_playwright
+        from web_history import capture_media
+        # A single 16x16 VP8 frame. The rendered video has an untyped local blob.
+        encoded="GkXfo59ChoEBQveBAULygQRC84EIQoKEd2VibUKHgQJChYECGFOAZwH/////////EU2bdKtNu4tTq4QVSalmU6yBoU27i1OrhBZUrmtTrIHLTbuMU6uEElTDZ1OsggEY7AEAAAAAAABoAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAVSalmpSrXsYMPQkBNgIxMYXZmNjMuMS4xMDFXQYxMYXZmNjMuMS4xMDEWVK5ryK4BAAAAAAAAP9eBAXPFiJfnksqx3jnCnIEAIrWcg3VuZIiBAIaFVl9WUDiDgQEj44OEAmJaAOCQsIEQuoEQmoECVbCEVbmBARJUw2fWc3OfY8CAZ8iZRaOHRU5DT0RFUkSHjExhdmY2My4xLjEwMXNzsWPAi2PFiJfnksqx3jnCZ8igRaOHRU5DT0RFUkSHk0xhdmM2My4xLjEwMSBsaWJ2cHgfQ7Z1wueBAKO9gQAAgPACAJ0BKhAAEAAARwiFhYiFhIgCAgJ1qgP4A/oCDU0YAP79bvP/45k3MMT/jm3/8WE8DijI//FRAA=="
+        async with async_playwright() as api:
+            browser=await api.chromium.launch(channel=os.getenv("TIKTOK_TEST_BROWSER","chrome"))
+            try:
+                page=await browser.new_page()
+                await page.set_content("""<button data-e2e="dm-new-conversation-item" aria-selected="true" data-conv-id="media">Test</button>
+                    <section role="log" data-e2e="dm-new-message-list">
+                    <div data-e2e="dm-new-chat-item"><a href="/@peer">Peer</a><i id="more-action-icon-msg-21"></i><video muted preload="auto"></video></div>
+                    <div data-e2e="dm-new-chat-item"><a href="/@peer">Peer</a><i id="more-action-icon-msg-22"></i>
+                    <div data-e2e="voice-placeholder">This message type is not supported here.</div></div></section>""")
+                await page.evaluate("""b=>{const el=document.querySelector('video');el.src=URL.createObjectURL(
+                    new Blob([Uint8Array.from(atob(b),c=>c.charCodeAt(0))]));}""",encoded)
+                await page.wait_for_function("document.querySelector('video').videoWidth===16")
+                for _ in range(2):
+                    await sync_open_thread(page,self.journal,*self.scope,"owner","media","peer",latest_first=True)
+                    await capture_media(page,self.journal,*self.scope,"media")
+                rows=Journal(self.journal.path).history(*self.scope,"media")
+                self.assertEqual([(r["media_kind"],r["media_ready"]) for r in rows],[("video",1),("unsupported",0)])
+                import base64
+                self.assertEqual(self.journal.media(*self.scope,"media","21"),("video/webm",base64.b64decode(encoded)))
             finally:
                 await browser.close()
 

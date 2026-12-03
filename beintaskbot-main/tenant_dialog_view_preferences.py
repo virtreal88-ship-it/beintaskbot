@@ -19,7 +19,7 @@ def validate(value):
         raise TenantLinearError('Некорректные фильтры диалогов.', 400)
     channel = value['channel']
     if (len(channel) > 250 or any(ord(c) < 32 for c in channel)
-            or (channel and not channel.startswith(('connect:', 'kommo:', 'tiktok:')))
+            or (channel and not channel.startswith(('connect:', 'kommo:', 'tiktok:', 'operator_widget:')))
             or (value['agent'] and not _AGENT.fullmatch(value['agent']))
             or value['state'] not in STATES or value['lifecycle'] not in LIFECYCLES):
         raise TenantLinearError('Некорректные фильтры диалогов.', 400)
@@ -33,13 +33,16 @@ def _available(cur, tenant, policy, value):
         from tenant_tiktok_source import source_access, source_for
         if not source_access(policy.profile) or result['channel'] != 'tiktok:'+str(source_for(tenant)):
             result['channel'] = ''
+    elif result['channel'].startswith('operator_widget:'):
+        # The list endpoint enforces widget access independently of this display preference.
+        pass
     elif result['channel']:
         # Exact list source/route visibility, but no history, enrichment or locks
         # on individual conversations. A preference never bypasses list guards.
         sql, scopes = projection(cur, policy)
         cur.execute(sql + ''' SELECT EXISTS(SELECT 1 FROM visible
-          WHERE provider||':'||channel_id=%s) AS allowed''',
-          (tenant, tenant, *scopes, runtime_flag('AI_AGENTS_ENABLED'), result['channel']))
+          WHERE (provider||':'||channel_id=%s OR (%s='connect:*' AND provider='connect'))) AS allowed''',
+          (tenant, tenant, *scopes, runtime_flag('AI_AGENTS_ENABLED'), result['channel'], result['channel']))
         if not cur.fetchone()['allowed']:
             result['channel'] = ''
     if _scoped_ai_documents(policy):

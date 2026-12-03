@@ -1263,6 +1263,7 @@ def colleague_options(profile):
 
 
 def _colleague_listing(cur,tenant,policy,target,search,channel,lifecycle,offset):
+    if channel=='connect:*':channel=''
     from tenant_operator_access import authorize_observer
     from tenant_dialog_access import sql_filter
     from tenant_dialog_lifecycle import enabled
@@ -1637,7 +1638,9 @@ def listing(profile,search='',channel='',agent='',state='',offset=0,*,all_rows=F
                     [r for r,match in search_rows if not match],query_text,
                     show_archive_labels=show_archive_labels) if interactive else set()
                 rows=[r for r,match in search_rows if match or (company_matches and list_route_key(r) in company_matches)]
-            if channel:rows=[r for r in rows if str(r.get('provider') or '')+':'+str(r.get('channel_id') or '')==str(channel)[:250]]
+            if channel:
+                rows=[r for r in rows if (r.get('provider')=='connect' if channel=='connect:*' else
+                      str(r.get('provider') or '')+':'+str(r.get('channel_id') or '')==str(channel)[:250])]
             if agent or state:
                 # Agent metadata is intentionally redacted on passive rows.
                 # Do not misclassify those dialogs as unassigned or infer
@@ -1656,7 +1659,7 @@ def listing(profile,search='',channel='',agent='',state='',offset=0,*,all_rows=F
                 # Fold only two original visible physical routes, after filtering and
                 # before pagination. Keep counters and controls independent.
                 from tenant_dialog_history_merge_cards import fold_completed
-                merge_channel=str(channel).removeprefix('connect:') if str(channel).startswith('connect:') else None
+                merge_channel=str(channel).removeprefix('connect:') if str(channel).startswith('connect:') and channel!='connect:*' else None
                 rows=fold_completed(cur,tenant,policy,rows,history_companions,channel=merge_channel,
                     allow_mixed=bool(allow_mixed_history_card and lifecycle=='all' and rollout.enforced))
             # Adding a read-only sibling must not replace an actionable route.
@@ -2307,7 +2310,15 @@ def history(profile,provider,lead_id,channel='',conversation='',before=None,anch
     dialog['test_recording_import_allowed']=not shared_archive and offer_import({**profile,'role':policy.profile.get('role')},dialog)
     from tenant_browser_calls import offer as offer_browser_call
     dialog['browser_call_available']=not shared_archive and offer_browser_call(profile,dialog)
-    return {**operator_timeline,**shared_reminder_timeline,**internal_comment_timeline,**case_timeline,
+    fast_scope = {}
+    if (provider=='connect' and not anchor and not shared_archive and not owner_overview and not search_overview
+            and not history_merge and not paired_history and len(history_members)==1
+            and not group_jid(conversation) and dialog.get('customer_kind') in ('contact','')
+            and requested_route==history_scope['canonical_route']):
+        from tenant_dialog_read_access import enabled_providers, scope_key
+        if 'connect' in enabled_providers(profile):
+            fast_scope['independent_read_scope']=scope_key(tenant,requested_route)
+    return {**fast_scope,**operator_timeline,**shared_reminder_timeline,**internal_comment_timeline,**case_timeline,
             **({'group_read_targets':group_read_targets} if group_read_targets else {}),
             'dialog':dialog,'history_scope':history_scope,'anchor_message_id':anchor_target,'read_through_message_id':str(read_through['id']) if read_through else None,'messages':[_message(r, group=dialog.get('customer_kind') == 'group', participant_names=participant_names,employee_participants=employee_participants,
                                          contact_name=dialog.get('customer_name') if dialog.get('customer_kind') == 'contact' else '',

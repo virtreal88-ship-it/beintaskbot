@@ -105,6 +105,9 @@ def test_real_projection_resets_foreign_sources_and_revoked_member(operator_db, 
     from test_tenant_operator_workspace import employee
     monkeypatch.setattr(store,'_connect',lambda:operator_db)
     chosen={**store.DEFAULTS,'channel':'connect:'+CA}
+    whatsapp={**store.DEFAULTS,'channel':'connect:*'}
+    assert store.preferences(owner,whatsapp)==whatsapp
+    assert store.preferences(owner)==whatsapp
     assert store.preferences(owner,chosen)==chosen
     assert store.preferences(owner)==chosen
     assert store.preferences(owner,{**chosen,'channel':'connect:'+CB})==store.DEFAULTS
@@ -115,6 +118,29 @@ def test_real_projection_resets_foreign_sources_and_revoked_member(operator_db, 
     operator_db.commit()
     with pytest.raises(TenantLinearError) as error: store.preferences(person)
     assert error.value.status==403
+
+
+def test_employee_switches_whatsapp_lines_and_restores_the_choice(operator_db, monkeypatch):
+    import uuid
+    import tenant_operator_dialogs as dialogs
+    from test_tenant_support_inbox import A, CA
+    from test_tenant_operator_workspace import employee
+    monkeypatch.setattr(store,'_connect',lambda:operator_db)
+    second=str(uuid.uuid4())
+    operator_db.execute("INSERT INTO saas_connect_channels(tenant_id,connect_channel_id,name) VALUES(%s::uuid,%s::uuid,'Second')",(A,second))
+    operator_db.execute("INSERT INTO saas_connect_conversations(tenant_id,connect_channel_id,conversation_id,lead_id,contact_name,last_message_at) VALUES(%s::uuid,%s::uuid,'peer-b',43,'Peer B',now())",(A,second))
+    operator_db.commit()
+    person=employee(operator_db,['dialogs'])
+    first={**store.DEFAULTS,'channel':'connect:'+CA}
+    both={**store.DEFAULTS,'channel':'connect:*'}
+    last={**store.DEFAULTS,'channel':'connect:'+second}
+    for choice in (first,both,last):
+        assert store.preferences(person,choice)==choice
+        result=dialogs.listing(person,channel=choice['channel'])
+        assert {item['id'] for item in result['channels']} >= {'connect:'+CA,'connect:'+second}
+        assert {row['channel_id'] for row in result['dialogs']} == (
+            {CA,second} if choice==both else {choice['channel'].removeprefix('connect:')})
+    assert store.preferences(person)==last
 
 
 def test_company_panel_member_tenant_preference_and_independent_filter(operator_db, monkeypatch):

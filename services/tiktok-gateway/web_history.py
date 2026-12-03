@@ -68,12 +68,15 @@ async def visible_messages(history, thread, account_handle):
       return { thread: selected.length === 1 ? selected[0].getAttribute('data-conv-id') : null,
         rows: entries.flatMap(item => {
           const body = item.querySelector('[data-e2e="dm-new-message-text"]');
-          const audio=item.querySelector('audio,[data-e2e*="voice"],[data-e2e*="audio-message"]');
+          const audio=item.querySelector('audio');
           const video=item.querySelector('video');
           const photo=Array.from(item.querySelectorAll('img')).find(img=>!img.closest('a[href*="/@"],[class*="avatar" i]') && (img.closest('[data-e2e*="image"],[data-e2e*="photo"],[data-e2e*="sticker"]')||img.naturalWidth>=100));
           const share=Array.from(item.querySelectorAll('a[href*="/video/"]')).find(a=>a.hostname==='www.tiktok.com'||a.hostname==='tiktok.com');
-          const unsupported=(!body || /^\s*\[/.test(body.innerText)) && /not supported|isn.t supported|unsupported|mobile app|не поддержив|мобильн|dəstəklənmir/i.test(item.innerText);
-          const kind=audio?'audio':video?'video':share?'share':photo?'image':unsupported?'unsupported':null;
+          const unavailable=/not supported|isn.t supported|unsupported|mobile app|не поддержив|мобильн|dəstəklənmir/i;
+          const placeholder=(!body || /^\s*\[/.test(body.innerText) ||
+              /^\s*(этот тип сообщения|this (type of )?message (type )?is)/i.test(body.innerText)) && unavailable.test(item.innerText);
+          const attachment=item.querySelector('[data-e2e*="attachment"],[data-e2e*="media-card"],[data-e2e*="voice"],[data-e2e*="audio-message"]');
+          const kind=audio?'audio':video?'video':share?'share':placeholder?'unsupported':photo?'image':attachment?'unsupported':null;
           if (!body && !kind) return [];
           // Missing identity on a transient bubble must never advance the cursor.
           const author=item.querySelector('a[href*="/@"]:not([href*="/video/"])');
@@ -116,13 +119,17 @@ async def capture_media(frame, journal, tenant, account, thread):
           if(!res.ok||!res.body)continue;
           let mime=(res.headers.get('Content-Type')||'').split(';')[0].trim().toLowerCase();
           // Business Suite can render a decoded photo from an untyped local Blob.
-          const untypedImage=url.protocol==='blob:' && el.tagName==='IMG' && el.naturalWidth>0 &&
-            (!mime || mime==='application/octet-stream');
-          if(!untypedImage && !['audio/mpeg','audio/mp4','audio/ogg','audio/wav','audio/webm','video/mp4','video/webm','image/jpeg','image/png','image/webp','image/gif'].includes(mime))continue;
+          const untyped=url.protocol==='blob:' && (!mime || mime==='application/octet-stream');
+          const untypedImage=untyped && el.tagName==='IMG' && el.naturalWidth>0;
+          const untypedVideo=untyped && el.tagName==='VIDEO' && el.videoWidth>0 && el.readyState>=1;
+          const maxBytes=12*1024*1024;
+          if(Number(res.headers.get('content-length'))>maxBytes) {await res.body.cancel();continue;}
+          if(!untypedImage && !untypedVideo && !['audio/mpeg','audio/mp4','audio/ogg','audio/wav','audio/webm','video/mp4','video/webm','image/jpeg','image/png','image/webp','image/gif'].includes(mime))continue;
           const reader=res.body.getReader(),chunks=[];let size=0;
           for(;;){const {done,value}=await reader.read();if(done)break;size+=value.length;
-            if(size>12*1024*1024){await reader.cancel();return null;}chunks.push(value);}
-          if(!selected()||!size)return null;
+            if(size>maxBytes){await reader.cancel();break;}chunks.push(value);}
+          if(!selected())return null;
+          if(!size || size>maxBytes)continue;
           const blob=new Blob(chunks);
           if(untypedImage){
             const magic=String.fromCharCode(...new Uint8Array(await blob.slice(0,12).arrayBuffer()));
@@ -130,6 +137,12 @@ async def capture_media(frame, journal, tenant, account, thread):
             else if(magic.startsWith('\x89PNG\r\n\x1a\n'))mime='image/png';
             else if(magic.startsWith('\xff\xd8\xff'))mime='image/jpeg';
             else if(magic.startsWith('GIF87a') || magic.startsWith('GIF89a'))mime='image/gif';
+            else continue;
+          }
+          if(untypedVideo){
+            const magic=new Uint8Array(await blob.slice(0,12).arrayBuffer());
+            if(String.fromCharCode(...magic.slice(4,8))==='ftyp')mime='video/mp4';
+            else if(magic[0]===0x1a && magic[1]===0x45 && magic[2]===0xdf && magic[3]===0xa3)mime='video/webm';
             else continue;
           }
           const data=await new Promise((ok,fail)=>{const r=new FileReader();r.onload=()=>ok(r.result.split(',')[1]);r.onerror=fail;r.readAsDataURL(blob);});
@@ -276,7 +289,8 @@ async def open_thread(frame, thread, *, max_windows=80):
     target = frame.locator(THREAD + f'[data-conv-id="{escaped}"]')
     nodes = frame.locator(THREAD)
     await nodes.first.wait_for(state="visible", timeout=10000)
-    await scroll(nodes.first, "first")
+    if not await target.is_visible():
+        await scroll(nodes.first, "first")
     async with asyncio.timeout(30):
         for _ in range(max_windows):
             if await target.count() == 1:
