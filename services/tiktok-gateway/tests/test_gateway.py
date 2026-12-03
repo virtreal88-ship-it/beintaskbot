@@ -192,6 +192,21 @@ class HistoryTests(Store, unittest.TestCase):
         self.assertEqual((inbox("41")["unread"], inbox("42")["unread"]), (1, 2))
         self.assertEqual([r["message"] for r in j.history(*sc, "thread") if r["new_incoming"]], ["13", "15"])
 
+    def test_operator_reopens_submitted_command_after_restart(self):
+        self.seed()
+        j, sc = self.journal, self.scope
+        j.bind_peer(*sc, "thread", "peer")
+        j.transition(*sc, "thread", "41", "accept", 0)
+        key=str(uuid4())
+        j.queue(*sc,key,"thread","Pending reply",operator="41")
+        job=j.claim(set(),time.time(),scope=sc)
+        j.submitted(job)
+        j.complete_send(job)
+        reopened=Journal(j.path)
+        self.assertEqual([(r["id"],r["text"],r["status"]) for r in reopened.unresolved_commands(*sc,"thread","41")],[(key,"Pending reply","submitted")])
+        self.assertEqual(reopened.unresolved_commands(*sc,"thread","42"),[])
+        self.assertFalse(reopened.has_queued_send(*sc))
+
     def test_manual_dialog_phone_does_not_become_verified_proof(self):
         self.seed()
         j, sc = self.journal, self.scope
