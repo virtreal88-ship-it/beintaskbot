@@ -35,6 +35,8 @@ class Cursor:
 
     def fetchone(self):
         sql = self.current_sql
+        if 'pg_try_advisory_xact_lock_shared' in sql:
+            return {'acquired': True}
         if 'FROM saas_ai_agent_settings' in sql:
             return self.settings
         if 'saas_connect_identity_conflicts' in sql:

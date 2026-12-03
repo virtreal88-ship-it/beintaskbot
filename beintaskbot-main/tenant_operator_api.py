@@ -104,7 +104,7 @@ class DialogListObserver:
 _dialog_list_observer = DialogListObserver()
 
 
-def handler(member_from_request,origin,logger,resource, *, group_work_updates=None,message_updates=None):
+def handler(member_from_request,origin,logger,resource, *, group_work_updates=None,message_updates=None,crm_request=None):
     async def handle(request):
         headers={'Cache-Control':'no-store'}
         scope_verified=False
@@ -378,6 +378,13 @@ def handler(member_from_request,origin,logger,resource, *, group_work_updates=No
                     enriched=await enrich_history(profile,prepared)
                     result={'statuses':{str(message['id']):message['delivery_state']
                         for message in enriched['messages'] if message.get('delivery_state')}}
+                    return web.json_response({'success':True,'result':result},headers=headers)
+                if resource=='copilot' and payload.get('action')=='reply_draft':
+                    from tenant_dialog_reply_draft import draft, kommo_draft
+                    if payload.get('provider')=='kommo' and crm_request is not None:
+                        result=await kommo_draft(profile,payload,crm_request)
+                    else:
+                        result=await asyncio.to_thread(draft,profile,payload)
                     return web.json_response({'success':True,'result':result},headers=headers)
                 if resource=='quick_replies':
                     from tenant_dialog_quick_replies import quick_replies

@@ -1,0 +1,196 @@
+"""Editable, staffing-authorized draft suggestions for CRM dialog routes."""
+import json
+from uuid import UUID
+
+from tenant_linear_policy import TenantLinearError
+
+
+def _route_context(cur, profile, route, *, kommo_deal=None):
+    from tenant_ai_agent_schedule import is_open
+    from tenant_ai_source_scope import matching_scope
+    from tenant_dialog_access import require_independent_ai
+    from tenant_operator_access import access, assert_route
+
+    provider, channel, conversation, lead = route
+    tenant, actor, policy = access(cur, profile, 'dialogs', 'update')
+    require_independent_ai(policy)
+    if not policy.can_use_chat_ai():
+        raise TenantLinearError('ai_permission_required',403)
+    state = {}
+    if provider=='operator_widget':
+        from tenant_operator_widget_queue import authorized
+        request={'provider':provider,'channel_id':channel,'conversation_id':conversation,'lead_id':lead}
+        row, _, _ = authorized(cur, profile, request, update=True)
+        if row['state']!='accepted' or row['operator_id']!=actor:
+            raise TenantLinearError('ai_dialog_assignment_required', 409)
+        pipeline = stage = ''
+    else:
+        row = assert_route(cur, tenant, policy, provider, conversation, channel, lead, action='update')
+        deal = (kommo_deal if kommo_deal is not None else row) if provider=='kommo' else {}
+        pipeline = str(deal.get('pipeline_id') or '')
+        stage = str(deal.get('status_id') or '')
+        if provider=='kommo' and kommo_deal is None:
+            cur.execute("""SELECT 1 FROM saas_ai_agent_jobs WHERE tenant_id=%s::uuid
+              AND provider='kommo' AND lead_id=%s AND channel_id=%s AND conversation_id=%s LIMIT 1""",
+              (tenant,lead,channel,conversation))
+            if not cur.fetchone():
+                raise TenantLinearError('ai_permission_required',403)
+        elif provider=='connect':
+            from tenant_ai_group_coordination import group_jid
+            if group_jid(conversation):
+                from tenant_dialog_ai_context import require_assignment
+                state = require_assignment(cur, tenant, channel, conversation)
+            from tenant_connect_identity import conflicted
+            if conflicted(cur,tenant,channel,conversation):
+                raise TenantLinearError('ai_permission_required',403)
+        if not state:
+            cur.execute("""SELECT agent_id::text,state,reason FROM saas_ai_conversation_state
+              WHERE tenant_id=%s::uuid AND provider=%s AND channel_id=%s AND conversation_id=%s""",
+              (tenant,provider,channel if provider=='connect' else '',conversation))
+            state=cur.fetchone() or {}
+    cur.execute("""SELECT s.enabled,s.emergency_stop,s.company_instructions,i.secrets,i.metadata,i.updated_at
+        FROM saas_ai_agent_settings s LEFT JOIN saas_tenant_integrations i
+          ON i.tenant_id=s.tenant_id AND i.provider='chat_ai'
+        WHERE s.tenant_id=%s::uuid FOR SHARE OF s""", (tenant,))
+    config=cur.fetchone() or {}
+    if (config.get('enabled') is not True or config.get('emergency_stop')
+            or (config.get('metadata') or {}).get('copilot_enabled') is False):
+        raise TenantLinearError('ai_company_not_ready',409)
+    cur.execute("""SELECT id::text,version,model,name,instructions,schedule,language,mode,scopes
+        FROM saas_ai_agents WHERE tenant_id=%s::uuid AND enabled AND archived_at IS NULL AND role='primary'
+          AND (%s::uuid IS NULL OR id=%s::uuid) AND
+          (scopes @> %s::jsonb OR scopes @> '[{"provider":"all_channels"}]'::jsonb)
+        ORDER BY id FOR SHARE""", (tenant,state.get('agent_id'),state.get('agent_id'), json.dumps([{'provider':provider}])))
+    agents=[]
+    for agent in cur.fetchall():
+        match=matching_scope(agent['scopes'],provider,channel,pipeline=pipeline,stage=stage,
+                             group=provider=='connect' and conversation.endswith('@g.us'))
+        if match and is_open(agent.get('schedule') or {}):
+            instructions=match.get('instructions') or ''
+            if provider=='connect':
+                from tenant_ai_agent_run_store import _native_stage_instructions
+                instructions='\n'.join(filter(None,(instructions,_native_stage_instructions(cur,tenant,
+                    {'provider':provider,'channel_id':channel,'conversation_id':conversation},agent['scopes']))))
+            agents.append({**agent,'instructions':'\n\n'.join(filter(None,(
+                config.get('company_instructions'),agent.get('instructions'),instructions)))})
+    if len(agents)!=1 or not agents[0].get('model'):
+        raise TenantLinearError('ai_agent_required',409)
+    return tenant,actor,config,agents[0]
+
+
+def _command(command, *, require_route=True):
+    if not isinstance(command,dict) or set(command)-{'action','provider','channel_id','conversation_id','lead_id','request_id','review'}:
+        raise TenantLinearError('invalid_request',400)
+    provider=command.get('provider')
+    channel=command.get('channel_id')
+    conversation=command.get('conversation_id')
+    lead=command.get('lead_id')
+    review=command.get('review',False)
+    if (provider not in {'connect','kommo','operator_widget'} or type(lead) is not int or lead<=0
+            or type(review) is not bool or not isinstance(channel,str) or len(channel)>120
+            or not isinstance(conversation,str) or len(conversation)>180
+            or (require_route and not (channel and conversation))):
+        raise TenantLinearError('invalid_request',400)
+    if not review:
+        try:
+            UUID(command.get('request_id'))
+        except (ValueError,TypeError,AttributeError):
+            raise TenantLinearError('invalid_request',400) from None
+    return provider,channel,conversation,lead,review
+
+
+def draft(profile, command):
+    from tenant_operator_dialogs import history
+    from tenant_tiktok_ai_draft import generate_for_route
+    provider,channel,conversation,lead,review=_command(command)
+    if review:
+        from tenant_platform import _connect
+        try:
+            with _connect() as conn, conn.cursor() as cur:
+                if _route_context(cur,profile,(provider,channel,conversation,lead))[3]['mode']!='review':
+                    return {'available':False}
+        except TenantLinearError as error:
+            if error.status in {403,404,409}:
+                return {'available':False}
+            raise
+    page=history(profile,provider,lead,channel,conversation,message_limit=16)
+    dialog=page.get('dialog') or {}
+    if not dialog.get('can_send') or (str(dialog.get('channel_id')),str(dialog.get('conversation_id')),int(dialog.get('lead_id') or 0))!=(channel,conversation,lead):
+        raise TenantLinearError('ai_permission_required',403)
+    if review and (dialog.get('state') in {'human','paused'} and dialog.get('reason') not in
+                   {'manual_mode','operator_agent_assigned','automatic_assignment_pending'}):
+        return {'available':False}
+    return generate_for_route(profile,provider,channel,conversation,command.get('request_id'),page['messages'],
+                              lambda cur:_route_context(cur,profile,(provider,channel,conversation,lead)),review=review)
+
+
+def _require_kommo_deal(profile, channel, conversation, lead, review=False):
+    from tenant_dialog_access import require_independent_ai
+    from tenant_operator_access import access, assert_route
+    from tenant_platform import _connect
+    with _connect() as conn, conn.cursor() as cur:
+        tenant, _, policy=access(cur,profile,'dialogs','update')
+        require_independent_ai(policy)
+        deal=assert_route(cur,tenant,policy,'kommo',conversation,channel,lead,action='update')
+        if not policy.can_use_chat_ai() or not policy.can_read_kommo_chat(deal):
+            raise TenantLinearError('ai_permission_required',403)
+        # The dedicated Connect route always takes precedence.
+        cur.execute("SELECT 1 FROM saas_connect_conversations WHERE tenant_id=%s::uuid AND lead_id=%s",
+                    (tenant,lead))
+        if cur.fetchone():
+            raise TenantLinearError('ai_permission_required',403)
+        if review:
+            cur.execute('''SELECT 1 FROM saas_ai_agents a JOIN saas_ai_agent_settings s USING (tenant_id)
+                WHERE a.tenant_id=%s::uuid AND a.enabled AND a.archived_at IS NULL AND a.role='primary'
+                  AND a.mode='review' AND s.enabled AND NOT s.emergency_stop
+                  AND (a.scopes @> '[{"provider":"kommo"}]'::jsonb
+                    OR a.scopes @> '[{"provider":"all_channels"}]'::jsonb) LIMIT 1''',(tenant,))
+            if not cur.fetchone():
+                return None
+        return tenant
+
+
+async def kommo_draft(profile, command, request):
+    """Resolve an exact authenticated Talk, including previously untracked deals."""
+    import asyncio
+    from tenant_ai_agent_worker import _history_row
+    from tenant_chat_reader import read_talks, rows
+    from tenant_tiktok_ai_draft import generate_for_route
+
+    provider,channel,conversation,lead,review=_command(command,require_route=False)
+    if provider!='kommo':
+        raise TenantLinearError('invalid_request',400)
+    tenant=await asyncio.to_thread(_require_kommo_deal,profile,channel,conversation,lead,review)
+    if not tenant:
+        return {'available':False}
+    async with asyncio.timeout(12):
+        talks=await read_talks(tenant,lead,request)
+        matches=[talk for talk in talks if (not conversation or str(talk['chat_id'])==conversation)
+                 and (not channel or str(talk.get('origin') or '').casefold()==channel.casefold())]
+        if len(matches)!=1:
+            raise TenantLinearError('ai_permission_required',403)
+        talk=matches[0]
+        conversation=str(talk['chat_id'])
+        channel=str(talk.get('origin') or '').strip().casefold()
+        if not channel:
+            raise TenantLinearError('ai_permission_required',403)
+        talk_id=int(talk.get('talk_id') or talk.get('id'))
+        payload=await request(tenant,'GET',f'talks/{talk_id}/messages',params={'page':1,'limit':16})
+        source=rows(payload,'messages')
+        if len(source)>16 or any(str(row.get('chat_id'))!=conversation or not row.get('id')
+                                 or str(row.get('origin') or '').casefold()!=channel for row in source):
+            raise TenantLinearError('ai_permission_required',403)
+        messages=sorted((_history_row(row,channel) for row in source),key=lambda item:item['happened_at'])
+        deal=await request(tenant,'GET',f'leads/{lead}')
+    if int(deal.get('id') or 0)!=lead:
+        raise TenantLinearError('ai_permission_required',403)
+
+    def current(cur):
+        from tenant_operator_access import access
+        current_tenant,_,policy=access(cur,profile,'dialogs','update')
+        if current_tenant!=tenant or not policy.can_read_kommo_chat({**deal,'tenant_id':tenant}):
+            raise TenantLinearError('ai_permission_required',403)
+        return _route_context(cur,profile,(provider,channel,conversation,lead),kommo_deal=deal)
+
+    return await asyncio.to_thread(generate_for_route,profile,provider,channel,conversation,command.get('request_id'),
+                                   messages,current,review=review)

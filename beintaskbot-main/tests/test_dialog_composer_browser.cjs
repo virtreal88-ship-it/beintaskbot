@@ -9,9 +9,11 @@ const profile={success:true,member:{tenant_id:tenant,telegram_id:33,role:'worker
 (async()=>{
  const browser=await chromium.launch({executablePath:process.env.CHROMIUM_EXECUTABLE_PATH||(fs.existsSync('/usr/bin/chromium')?'/usr/bin/chromium':chromium.executablePath()),args:['--no-sandbox']});
  try{
-  for(const [width,height,language] of [[320,760,'ru'],[320,760,'az'],[360,800,'ru'],[360,800,'az'],[390,844,'ru'],[390,844,'az'],[430,900,'ru'],[430,900,'az'],[1280,900,'ru'],[1280,900,'az']]){
+  for(const [width,height,language] of [[320,760,'ru'],[320,760,'az'],[360,800,'ru'],[360,800,'az'],[390,844,'ru'],[390,844,'az'],[430,900,'ru'],[430,900,'az'],[1280,900,'ru'],[1280,900,'az'],[390,844,'en']]){
    const page=await browser.newPage({viewport:{width,height}}),errors=[],calls=[];let attachmentPosts=0,mediaRequests=0,mediaStatus=503,mediaGate=null,releaseMedia=null;
    const testsEnter=language==='ru'&&(width===390||width===1280);
+   const testsReview=language==='en';
+   const activeDialog=testsReview?{...dialog,agent_mode:'review'}:dialog;
    let finishSend,accepted=false;
    const sendGate=new Promise(resolve=>{finishSend=resolve;});
    const sendCalls=()=>calls.filter(call=>call.path==='/api/platform/crm/chat/send'&&call.method==='POST');
@@ -31,6 +33,10 @@ const profile={success:true,member:{tenant_id:tenant,telegram_id:33,role:'worker
      accepted=true;
      return route.fulfill({json:{success:true,state:'accepted',message_id:'confirmed-reply'}});
     }
+    if(testsReview&&name.endsWith('/dialogs/copilot')){
+     assert.equal(request.postDataJSON().review,true);
+     return route.fulfill({json:{success:true,result:{available:true,text:'AI suggestion',source_message_id:'after'}}});
+    }
     if(name.endsWith('/crm/chat/media-capability'))return route.fulfill({json:{success:true,enabled:width===1280&&language==='ru'}});
     if(name.endsWith('/crm/chat/send-media')){
      attachmentPosts++;
@@ -40,8 +46,8 @@ const profile={success:true,member:{tenant_id:tenant,telegram_id:33,role:'worker
     }
     if(name.endsWith('/crm/chat/voice-capability'))return route.fulfill({json:{success:true,enabled:true,recovery_enabled:true}});
     let result={};
-    if(name.endsWith('/dialogs/history'))result={dialog,messages:[{id:'voice-row',external_id:'voice-1',source:'connect',source_lead_id:41,source_channel_id:channel,source_conversation_id:dialog.conversation_id,direction:'incoming',message_type:'audio',body:'',media_version:'a'.repeat(64),duration_seconds:2,media_size_bytes:0,analysis_state:'failed',happened_at:'2026-10-21T10:00:00Z'},{id:'after-voice',external_id:'after',direction:'incoming',message_type:'text',body:'Message below the voice',happened_at:'2026-10-21T10:01:00Z'}],next_before:null};
-    else if(name.endsWith('/dialogs'))result={dialogs:[{...dialog,last_message_id:'m1',last_message_direction:'incoming',last_message_text:'Customer question',last_message_at:'2026-10-21T10:00:00Z'}],channels:[{id:'connect:'+channel,name:'WhatsApp'}],agents:[],next_offset:null};
+    if(name.endsWith('/dialogs/history'))result={dialog:activeDialog,messages:[{id:'voice-row',external_id:'voice-1',source:'connect',source_lead_id:41,source_channel_id:channel,source_conversation_id:dialog.conversation_id,direction:'incoming',message_type:'audio',body:'',media_version:'a'.repeat(64),duration_seconds:2,media_size_bytes:0,analysis_state:'failed',happened_at:'2026-10-21T10:00:00Z'},{id:'after-voice',external_id:'after',direction:'incoming',message_type:'text',body:'Message below the voice',happened_at:'2026-10-21T10:01:00Z'}],next_before:null};
+    else if(name.endsWith('/dialogs'))result={dialogs:[{...activeDialog,last_message_id:'m1',last_message_direction:'incoming',last_message_text:'Customer question',last_message_at:'2026-10-21T10:00:00Z'}],channels:[{id:'connect:'+channel,name:'WhatsApp'}],agents:[],next_offset:null};
     else if(name.endsWith('/developer-marker'))result={enabled:false};
     else if(name.endsWith('/replies'))result={replies:[],consultations:[]};
     if(name.endsWith('/dialogs/history')&&accepted)result.messages.push({id:'sent-row',external_id:'connect:confirmed-reply',direction:'outgoing',message_type:'text',body:'First line\nSecond line',happened_at:'2026-10-21T10:02:00Z'});
@@ -52,6 +58,18 @@ const profile={success:true,member:{tenant_id:tenant,telegram_id:33,role:'worker
     await page.locator('.operator-row').first().click();
     const primary=page.locator('#operatorComposerPrimary'),ai=page.locator('#operatorAIActionMenu'),input=page.locator('#chatText');
     await primary.waitFor();assert.equal(await page.locator('#sendChat').isVisible(),false);
+    if(testsReview){
+      await page.waitForFunction(()=>document.querySelector('#chatText')?.value==='AI suggestion');
+      assert.equal(sendCalls().length,0);
+      await input.fill('Agent approved this edit');
+      await primary.click();
+      await page.waitForFunction(()=>document.querySelector('#chatRows [data-message-id="sent-row"]'));
+      assert.equal(sendCalls().length,1);
+      assert.equal(JSON.parse(sendCalls()[0].body).text,'Agent approved this edit');
+      assert.deepEqual(errors,[]);
+      console.log('PASS review draft is editable and requires a single explicit send');
+      continue;
+    }
     const fieldStyle=()=>input.evaluate(el=>{
       const css=getComputedStyle(el);return [css.borderTopWidth,css.backgroundColor,css.boxShadow];
     });
