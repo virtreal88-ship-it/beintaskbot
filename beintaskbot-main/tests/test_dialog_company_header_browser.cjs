@@ -142,6 +142,14 @@ async function assertArchivedHeader(browser){
   await page.locator('.operator-row').first().click();
   const name=page.locator('#operatorDialogCompanyName'),head=page.locator('#operatorConversationHeader');
   const partner=head.locator('#operatorDialogPartnerName');
+  const panel=page.locator('#operatorCompanyPanel'),toggle=page.locator('#operatorCompanyPanelOpen');
+  const pane=page.locator('#operatorConversationPane');
+  const corners=el=>{const c=getComputedStyle(el);return [c.borderTopLeftRadius,c.borderTopRightRadius,c.borderBottomLeftRadius,c.borderBottomRightRadius];};
+  const originalPaneCorners=await pane.evaluate(corners);
+  assert.equal(await panel.isVisible(),false,'the sidebar starts closed at every viewport width');
+  assert.deepEqual(await page.evaluate(()=>window.bindingGets),[],'a closed sidebar does not read company data');
+  const transcript=await page.locator('#chatRows').elementHandle();
+  await toggle.click();
   await page.waitForFunction(()=>Boolean(window.releases.a));
   assert(!await name.isVisible());
   assert(!await partner.isVisible(),'partner requires a confirmed binding');
@@ -180,18 +188,14 @@ async function assertArchivedHeader(browser){
   assert.deepEqual(await page.evaluate(()=>window.caseGets),[],'no case query while Information is closed');
   assert.deepEqual(await page.evaluate(()=>window.bindingGets),['a'],'header and side panel reuse one exact GET');
   assert.equal(await page.locator('#operatorClientCompanyHost [data-company-value]').textContent(),alpha);
-  const card=page.locator('#operatorClientCard'),panel=page.locator('#operatorCompanyPanel');
+  const card=page.locator('#operatorClientCard');
   assert.equal(await head.locator('.operator-client-source').innerText(),'Source a');
   const transferSection=panel.locator('#operatorSidebarTransfer');
   assert.equal(await transferSection.count(),1,'removing the source row preserves the transfer controls');
   assert.equal(await transferSection.getByText('Source',{exact:true}).count(),0,'the transfer section does not repeat the header source');
   assert.equal(await transferSection.getByText('Source a',{exact:true}).count(),0);
-  assert.equal(await panel.isVisible(),width>900,'desktop details stay open; mobile starts with the overlay closed');
-  assert.deepEqual(await page.evaluate(()=>window.profilePosts),width<=900?[]:['a'],'a closed mobile panel does not read the profile');
-  const pane=page.locator('#operatorConversationPane');
-  const corners=el=>{const c=getComputedStyle(el);return [c.borderTopLeftRadius,c.borderTopRightRadius,c.borderBottomLeftRadius,c.borderBottomRightRadius];};
-  const originalPaneCorners=await pane.evaluate(corners);
-  const toggle=page.locator('#operatorCompanyPanelOpen');
+  assert.equal(await panel.isVisible(),true);
+  assert(await transcript.evaluate(node=>node===document.querySelector('#chatRows')),'opening sidebar preserves the transcript');
   const hitTarget=el=>{
     const a=el.getBoundingClientRect();
     const target=document.elementFromPoint(a.left+a.width/2,a.top+a.height/2);
@@ -199,13 +203,6 @@ async function assertArchivedHeader(browser){
   };
   assert.equal(await page.locator('#operatorConversationHeader #operatorCompanyPanelOpen').count(),0);
   assert.equal(await page.locator('.operator-history-tools #operatorCompanyPanelOpen').count(),1);
-  if(width<=900){
-    await toggle.scrollIntoViewIfNeeded();
-    assert(await toggle.evaluate(hitTarget),'closed mobile sidebar has a real toggle in the previous history toolbar');
-    await toggle.click();
-  }else{
-    assert(await panel.isVisible(),'desktop details do not depend on a toggle');
-  }
   await panel.locator('[data-company-profile]').getByText('+994501234567',{exact:true}).waitFor();
   const panelPartner=panel.locator('[data-company-partner]');
   assert.equal(await panelPartner.isVisible(),width<=900,'the partner belongs to the details panel on mobile');
@@ -216,7 +213,7 @@ async function assertArchivedHeader(browser){
   const companyHeader=panel.locator('.operator-client-panel-header');
   assert.deepEqual(await companyHeader.getByRole('tab').allTextContents(),['Main','Tasks','Modules','Payments','CRM']);
   const panelClose=panel.locator('#operatorCompanyPanelClose');
-  assert.equal(await panelClose.isVisible(),width<=900,'only mobile has a visible in-panel close');
+  assert.equal(await panelClose.isVisible(),true,'both layouts expose a close control');
   assert.equal(await panel.getAttribute('aria-label'),'Company details');
   assert.equal(await companyHeader.getByRole('tablist',{name:'Company',exact:true}).count(),1);
   assert.equal(await companyHeader.getByRole('heading').count(),0,'remove only the visual company title');
@@ -242,10 +239,8 @@ async function assertArchivedHeader(browser){
     assert(await toggle.evaluate(el=>!!el.closest('[inert]')),'the covered toolbar is not keyboard-accessible');
     assert(await page.locator('#chatRows').evaluate(el=>!!el.closest('[inert]')),'behind the panel the chat is inert');
   }else{
-    assert.equal(await toggle.isVisible(),false,'desktop details stay open without an open-panel icon');
+    assert.equal(await toggle.getAttribute('aria-expanded'),'true','desktop toggle reflects the open panel');
   }
-  if(width<=900)await page.waitForFunction(()=>window.savedOpen===true);
-  else assert.equal(await page.evaluate(()=>window.savedOpen),false,'desktop auto-open does not persist a manual preference');
   const transfer=transferSection.locator('summary');
   if(width<=900)await transfer.tap();else await transfer.click();
   await panel.getByRole('button',{name:'Synthetic online operator',exact:true}).waitFor();
@@ -350,12 +345,12 @@ async function assertArchivedHeader(browser){
       viewport.dispatchEvent(new Event('resize'));
     });
     await page.waitForFunction(()=>document.activeElement?.id==='operatorCompanyPanelOpen');
-  }else assert(await panel.isVisible(),'desktop details remain open beside the chat');
-  if(width<=900){
-    await page.waitForFunction(()=>window.savedOpen===false);
+  }else await panelClose.click();
+  {
     await panel.waitFor({state:'hidden'});
     assert.deepEqual(await pane.evaluate(corners),originalPaneCorners,'closing restores the pane corners');
     assert(!await page.locator('#chatRows').evaluate(el=>!!el.closest('[inert]')),'closing makes history interactive again');
+    assert(await transcript.evaluate(node=>node===document.querySelector('#chatRows')),'closing sidebar preserves the transcript');
   }
   await page.locator('#operatorClientCardOpen').click();
   assert.equal(await card.locator('#operatorSharedReminderCreate').count(),0,'the avatar modal has no reminder action');
@@ -398,6 +393,8 @@ async function assertArchivedHeader(browser){
    window.mode[channel]=mode;
    document.dispatchEvent(new Event('tenant-dialog-reauthorized'));
   },{mode,channel});
+  await toggle.click();
+  await name.waitFor();
   await reauthorize('offline');
   await page.waitForFunction(()=>window.bindingGets.length>=2);
   assert.equal(await name.textContent(),alpha,'transient failure retains the same authorized route label');
@@ -408,14 +405,16 @@ async function assertArchivedHeader(browser){
   await page.waitForFunction(()=>Boolean(window.releases.a));
   assert.equal(await name.textContent(),alpha,'refreshing the same route keeps its last authorized label visible');
   const picker=page.locator('#operatorComposerSourceSelect');
+  if(width<=900)await panelClose.click();
   await picker.selectOption('1');
-  await page.waitForFunction(()=>window.bindingGets.at(-1)==='b');
+  await toggle.waitFor();
   await page.evaluate(()=>window.releases.a());
   assert(!await name.isVisible()&&await name.textContent()==='','masked source and delayed previous source cannot populate the header');
   assert(!await partner.isVisible()&&await partner.textContent()==='','the old partner name clears when the source changes');
   assert.equal(await card.locator('[data-client-case-field]').count(),0,'old case does not cross source');
   assert(!((await head.textContent())+(await card.textContent())).includes('Other chat-only person'));
   await reauthorize('visible','b');
+  await toggle.click();
   await name.waitFor();
   assert.equal(await name.textContent(),beta,'visible company does not require edit permission');
   if(width>900){
@@ -432,6 +431,7 @@ async function assertArchivedHeader(browser){
   assert(Math.abs(badge.width-badge.text-badge.padding)<=1&&badge.background!=='rgba(0, 0, 0, 0)',
     'the badge background fits the text plus its padding: '+JSON.stringify(badge));
   assert.equal(await head.locator('.operator-client-source').innerText(),'Source b','switching the physical source updates the header');
+  if(width<=900)await panelClose.click();
   await page.locator('#operatorClientCardOpen').click();
   assert(!await acceptedBy.isVisible(),'a source without a verified acceptance must not borrow another source’s name');
   assert.equal(await acceptedBy.locator('span').textContent(),'');
@@ -439,7 +439,7 @@ async function assertArchivedHeader(browser){
   if(width<=900){
     await toggle.click();
     await panelPartner.getByText('Rasim',{exact:true}).waitFor();
-  }else assert(await panel.isVisible(),'desktop read-only details remain visible without a toggle');
+  }else assert(await panel.isVisible(),'desktop read-only details are visible once opened');
   assert(!await search.isEditable(),'read access does not enable changing the bound company');
   assert.equal(await search.getAttribute('placeholder'),'Company selection requires access');
   if(width<=900){
@@ -451,10 +451,11 @@ async function assertArchivedHeader(browser){
   if(width>900)await panel.waitFor({state:'hidden'});
   assert(!await name.isVisible()&&!(await name.textContent()),'leaving Dialogs clears company name');
   await page.evaluate(()=>{window.mode.b='denied';document.dispatchEvent(new CustomEvent('tenant-view',{detail:{view:'dialogs'}}));});
-  await page.waitForFunction(()=>window.bindingGets.filter(c=>c==='b').length>=3);
+  await toggle.click();
   assert(!await name.isVisible());
   await reauthorize('visible','b');
   await name.waitFor();
+  if(width<=900)await panelClose.click();
   await picker.selectOption('0');
   await page.evaluate(()=>{window.holdCaseRead=true;});
   await page.locator('#operatorClientCardOpen').click();

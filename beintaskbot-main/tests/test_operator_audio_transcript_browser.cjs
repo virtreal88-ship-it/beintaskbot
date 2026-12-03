@@ -35,7 +35,7 @@ async function checkReplyControls(browser,width,role){
   },{role,mobile});
   for(const file of ['docs/tenant-operator-i18n.js','docs/tenant-chat-send.js','docs/tenant-operator-dialogs.js','docs/tenant-dialog-composer.js'])await page.addScriptTag({path:path.join(root,file)});
   await page.evaluate(()=>window.tenantOperator.openDialog(window.testRoute));
-  if(!mobile)await page.locator('#operatorCompanyPanel[open]').waitFor();
+  if(!mobile)await page.locator('#operatorCompanyPanelOpen').click();
   await page.locator('[data-reply-message]').focus();
   await page.keyboard.press('Enter');
   const quote=page.locator('#operatorReplyQuote');
