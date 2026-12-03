@@ -114,13 +114,25 @@ async def capture_media(frame, journal, tenant, account, thread):
         try{
           const res=await fetch(url,{signal:controller.signal,redirect:'error'});
           if(!res.ok||!res.body)continue;
-          const mime=(res.headers.get('Content-Type')||'').split(';')[0].toLowerCase();
-          if(!['audio/mpeg','audio/mp4','audio/ogg','audio/wav','audio/webm','video/mp4','video/webm','image/jpeg','image/png','image/webp','image/gif'].includes(mime))continue;
+          let mime=(res.headers.get('Content-Type')||'').split(';')[0].trim().toLowerCase();
+          // Business Suite can render a decoded photo from an untyped local Blob.
+          const untypedImage=url.protocol==='blob:' && el.tagName==='IMG' && el.naturalWidth>0 &&
+            (!mime || mime==='application/octet-stream');
+          if(!untypedImage && !['audio/mpeg','audio/mp4','audio/ogg','audio/wav','audio/webm','video/mp4','video/webm','image/jpeg','image/png','image/webp','image/gif'].includes(mime))continue;
           const reader=res.body.getReader(),chunks=[];let size=0;
           for(;;){const {done,value}=await reader.read();if(done)break;size+=value.length;
             if(size>12*1024*1024){await reader.cancel();return null;}chunks.push(value);}
           if(!selected()||!size)return null;
-          const data=await new Promise((ok,fail)=>{const r=new FileReader();r.onload=()=>ok(r.result.split(',')[1]);r.onerror=fail;r.readAsDataURL(new Blob(chunks));});
+          const blob=new Blob(chunks);
+          if(untypedImage){
+            const magic=String.fromCharCode(...new Uint8Array(await blob.slice(0,12).arrayBuffer()));
+            if(magic.startsWith('RIFF') && magic.slice(8,12)==='WEBP')mime='image/webp';
+            else if(magic.startsWith('\x89PNG\r\n\x1a\n'))mime='image/png';
+            else if(magic.startsWith('\xff\xd8\xff'))mime='image/jpeg';
+            else if(magic.startsWith('GIF87a') || magic.startsWith('GIF89a'))mime='image/gif';
+            else continue;
+          }
+          const data=await new Promise((ok,fail)=>{const r=new FileReader();r.onload=()=>ok(r.result.split(',')[1]);r.onerror=fail;r.readAsDataURL(blob);});
           return {id,mime,data};
         }catch{continue;}finally{clearTimeout(timer);}
       }
