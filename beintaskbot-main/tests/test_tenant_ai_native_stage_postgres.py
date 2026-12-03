@@ -46,3 +46,29 @@ def test_native_stage_rule_uses_the_linked_deal_and_current_stage(database):
         assert _native_stage_instructions(cur,tenant,job,scopes)==''
         assert scope_matches(scopes,source), 'a deal is optional for this same admitted channel'
     db.rollback()
+
+
+def test_review_mode_migration_preserves_existing_agent_modes(database):
+    import tenant_ai_agents_schema as schema
+    db=database
+    tenant=str(uuid4())
+    with db.cursor() as cur:
+        cur.execute("""INSERT INTO saas_tenants(id,slug,name,status,owner_telegram_id)
+                       VALUES(%s,%s,'Test','active',900001)""",(tenant,tenant))
+        cur.execute("""INSERT INTO saas_tenant_members(tenant_id,telegram_id,role,display_name)
+                       VALUES(%s,900001,'owner','Synthetic owner')""",(tenant,))
+        cur.execute("ALTER TABLE saas_ai_agents DROP CONSTRAINT saas_ai_agents_mode_check")
+        cur.execute("""ALTER TABLE saas_ai_agents ADD CONSTRAINT saas_ai_agents_mode_check
+                       CHECK(mode IN ('manual','automatic'))""")
+        for mode in ('manual','automatic'):
+            cur.execute("""INSERT INTO saas_ai_agents(id,tenant_id,created_by,name,mode)
+                           VALUES(%s,%s,900001,%s,%s)""",(uuid4(),tenant,mode,mode))
+    db.commit()
+    schema.ensure_schema(db)
+    with db.cursor() as cur:
+        cur.execute("""INSERT INTO saas_ai_agents(id,tenant_id,created_by,name,mode)
+                       VALUES(%s,%s,900001,'review','review')""",(uuid4(),tenant))
+        cur.execute("SELECT name,mode FROM saas_ai_agents WHERE tenant_id=%s ORDER BY name",(tenant,))
+        assert [tuple(row.values()) for row in cur.fetchall()]==[
+            ('automatic','automatic'),('manual','manual'),('review','review')]
+    db.rollback()

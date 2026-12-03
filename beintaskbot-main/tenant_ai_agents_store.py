@@ -85,11 +85,15 @@ def _scopes_overlap(left, right):
         for b in right if isinstance(right, list) else []:
             if not isinstance(a,dict) or not isinstance(b,dict):
                 continue
-            if a.get('provider') == 'native_stage' or b.get('provider') == 'native_stage':
+            if {a.get('provider'),b.get('provider')} & {'native_stage','kommo_stage'}:
                 continue
-            if (str(a.get('provider') or 'kommo')==str(b.get('provider') or 'kommo')
-                    and str(a.get('pipeline_id') or '')==str(b.get('pipeline_id') or '')
-                    and str(a.get('stage_id') or '')==str(b.get('stage_id') or '')):
+            provider_a, provider_b = a.get('provider', 'kommo'), b.get('provider', 'kommo')
+            if 'all_channels' in {provider_a, provider_b}:
+                return True
+            if (provider_a == provider_b
+                    and (not a.get('pipeline_id') or not b.get('pipeline_id')
+                         or (str(a['pipeline_id'])==str(b['pipeline_id'])
+                             and str(a.get('stage_id') or '')==str(b.get('stage_id') or '')))):
                 channel_a=str(a.get('channel_id') or '').casefold()
                 channel_b=str(b.get('channel_id') or '').casefold()
                 if not channel_a or not channel_b or channel_a==channel_b:
@@ -374,8 +378,13 @@ def configuration_options(profile):
                 connect_channels=[{'id':str(row['id']),'name':str(row.get('name') or row['id'])} for row in cur.fetchall()]
                 from tenant_tiktok_source import card_source
                 tiktok = card_source({**profile, 'tenant_id':tenant})
+                external = [{'id':tiktok['source_id'],'provider':'tiktok','name':tiktok['name']}] if tiktok else []
+                from tenant_operator_widget_queue import source as widget_source
+                widget = widget_source(cur, {**profile,'tenant_id':tenant}, 'update')
+                if widget:
+                    external.append({'id':str(widget[0]),'provider':'operator_widget','name':'BeinSystems'})
                 options = {'pipelines':pipelines,'stages':stages,'channels':channels,'connect_channels':connect_channels,
-                           'external_channels':[{'id':tiktok['source_id'],'provider':'tiktok','name':tiktok['name']}] if tiktok else []}
+                           'external_channels':external}
             cur.execute("SELECT metadata,secrets FROM saas_tenant_integrations WHERE tenant_id=%s::uuid AND provider='chat_ai'", (tenant,))
             chat = cur.fetchone() or {}
     from tenant_ai_agent_models import company_catalog, company_ready, legacy
@@ -541,6 +550,18 @@ def save_agent(profile, data, *, agent_id=None, connection=None):
                                               or config.get('consent') is not True or not company_selected):
                     raise TenantLinearError('Model yalnız aktiv mövcud Chat AI provayderindən seçilə bilər.', 409)
             for scope in patch.get('scopes', []):
+                if scope.get('provider') == 'all_channels':
+                    cur.execute('''SELECT 1 FROM saas_tenant_members WHERE tenant_id=%s::uuid
+                      AND telegram_id=%s AND active AND role='owner' FOR SHARE''', (tenant,actor))
+                    if not cur.fetchone():
+                        raise TenantLinearError('ai_all_channels_owner_required',403)
+                    continue
+                if scope.get('provider') == 'operator_widget':
+                    from tenant_operator_widget_queue import source as widget_source
+                    binding = widget_source(cur, {**profile,'tenant_id':tenant}, 'update')
+                    if not binding or str(binding[0]) != scope['channel_id']:
+                        raise TenantLinearError('Widget source is unavailable.',409)
+                    continue
                 if scope.get('provider') == 'tiktok':
                     from tenant_tiktok_source import source_for
                     if scope['channel_id'] != source_for(tenant):
@@ -557,6 +578,9 @@ def save_agent(profile, data, *, agent_id=None, connection=None):
                     cur.execute('''SELECT 1 FROM saas_connect_channels
                       WHERE tenant_id=%s::uuid AND connect_channel_id=%s::uuid AND active=TRUE''',
                                 (tenant, scope['channel_id']))
+                elif not scope['pipeline_id']:
+                    cur.execute('''SELECT 1 FROM saas_ai_agent_jobs WHERE tenant_id=%s::uuid
+                      AND provider='kommo' AND channel_id=%s LIMIT 1''', (tenant,scope['channel_id']))
                 else:
                     cur.execute('''SELECT 1 FROM saas_tenant_pipelines p
                       JOIN saas_tenant_pipeline_stages s ON s.tenant_id=p.tenant_id AND s.pipeline_id=p.pipeline_id

@@ -111,7 +111,7 @@
   modal.querySelector('.close').focus();
 }
 
-  function renderAgents(){const host=$('aiAgentList'),canArchive=profile?.role==='owner';if(!host)return;host.setAttribute('aria-busy',String(aiLoadState==='loading'));if(aiLoadState!=='ready'&&!agents.length){host.textContent=aiLoadState==='error'?t('error'):t('loading');return;}host.innerHTML=agents.length?agents.map(agent=>`<article class="ai-company-agent"><div><b data-user-content>${esc(agent.name)}</b><small>${t(agent.enabled?'on':'off')} · ${agent.mode==='automatic'?'Automatic':'Manual'} · ${esc(agent.model||'AI')}</small><small>${agent.role==='expert'?esc(window.aiExpertEditor?.typeLabel('expert')||'Internal agent'):(agent.scopes||[]).some(scope=>scope.provider==='connect')?'Connect WhatsApp':'Kommo'}</small></div><div><button type="button" class="${agent.enabled?'outline danger':'primary'}" data-toggle-agent="${esc(agent.id)}">${t(agent.enabled?'disableAgent':'enableAgent')}</button><button type="button" class="outline" data-edit-agent="${esc(agent.id)}">${t('editAgent')}</button>${canArchive?`<button type="button" class="outline danger" data-delete-agent="${esc(agent.id)}">${t('delete')}</button>`:''}</div></article>`).join(''):`<p>${t('noAgents')}</p>`;host.querySelectorAll('[data-toggle-agent]').forEach(button=>button.onclick=async()=>{const agent=agents.find(item=>item.id===button.dataset.toggleAgent);if(!agent)return;button.disabled=true;try{const saved=await api('agents/'+agent.id,'PATCH',{enabled:!agent.enabled,expected_version:Number(agent.version)});agents=agents.map(item=>item.id===saved.id?saved:item);if(selected?.id===saved.id)selected=saved;renderAgents();notice(`${saved.name}: ${t(saved.enabled?'on':'off')}`)}catch(error){await load();notice(window.aiExpertEditor?.error(error.message)||error.message)}});host.querySelectorAll('[data-edit-agent]').forEach(button=>button.onclick=()=>editAgent(agents.find(agent=>agent.id===button.dataset.editAgent)));host.querySelectorAll('[data-delete-agent]').forEach(button=>button.onclick=()=>{const agent=agents.find(item=>item.id===button.dataset.deleteAgent);if(agent)openDeleteDialog(agent);});}
+  function renderAgents(){const host=$('aiAgentList'),canArchive=profile?.role==='owner';if(!host)return;host.setAttribute('aria-busy',String(aiLoadState==='loading'));if(aiLoadState!=='ready'&&!agents.length){host.textContent=aiLoadState==='error'?t('error'):t('loading');return;}host.innerHTML=agents.length?agents.map(agent=>`<article class="ai-company-agent"><div><b data-user-content>${esc(agent.name)}</b><small>${t(agent.enabled?'on':'off')} · ${agent.mode==='automatic'?'Automatic':agent.mode==='review'?t('agentReviewMode'):'Manual'} · ${esc(agent.model||'AI')}</small><small>${agent.role==='expert'?esc(window.aiExpertEditor?.typeLabel('expert')||'Internal agent'):(agent.scopes||[]).some(scope=>scope.provider==='connect')?'Connect WhatsApp':'Kommo'}</small></div><div><button type="button" class="${agent.enabled?'outline danger':'primary'}" data-toggle-agent="${esc(agent.id)}">${t(agent.enabled?'disableAgent':'enableAgent')}</button><button type="button" class="outline" data-edit-agent="${esc(agent.id)}">${t('editAgent')}</button>${canArchive?`<button type="button" class="outline danger" data-delete-agent="${esc(agent.id)}">${t('delete')}</button>`:''}</div></article>`).join(''):`<p>${t('noAgents')}</p>`;host.querySelectorAll('[data-toggle-agent]').forEach(button=>button.onclick=async()=>{const agent=agents.find(item=>item.id===button.dataset.toggleAgent);if(!agent)return;button.disabled=true;try{const saved=await api('agents/'+agent.id,'PATCH',{enabled:!agent.enabled,expected_version:Number(agent.version)});agents=agents.map(item=>item.id===saved.id?saved:item);if(selected?.id===saved.id)selected=saved;renderAgents();notice(`${saved.name}: ${t(saved.enabled?'on':'off')}`)}catch(error){await load();notice(window.aiExpertEditor?.error(error.message)||error.message)}});host.querySelectorAll('[data-edit-agent]').forEach(button=>button.onclick=()=>editAgent(agents.find(agent=>agent.id===button.dataset.editAgent)));host.querySelectorAll('[data-delete-agent]').forEach(button=>button.onclick=()=>{const agent=agents.find(item=>item.id===button.dataset.deleteAgent);if(agent)openDeleteDialog(agent);});}
 
  function selectValues(id){return [...$(id).selectedOptions].map(option=>option.value)} function enableMultiClick(id){const box=$(id);if(!box||box.dataset.multiClick)return;box.dataset.multiClick='true';box.addEventListener('mousedown',event=>{const option=event.target;if(option?.tagName!=='OPTION')return;event.preventDefault();option.selected=!option.selected;box.dispatchEvent(new Event('change',{bubbles:true}))})}
  function setOptions(id,rows,selectedValues,placeholder){const box=$(id),chosen=new Set((selectedValues||[]).map(String));box.innerHTML=(placeholder?`<option value="">${esc(placeholder)}</option>`:'')+rows.map(row=>`<option value="${esc(row.value)}" ${chosen.has(String(row.value))?'selected':''}>${esc(row.label)}</option>`).join('')}
@@ -120,13 +120,14 @@
   function syncScheduleUi(){const enabled=$('aiScheduleEnabled').checked,fields=$('aiScheduleFields'),status=$('aiScheduleStatus');fields.hidden=!enabled;if(!enabled){status.textContent=t('scheduleAlways');status.dataset.state='good';return;}const zone=$('aiScheduleTimezone').value.trim(),days=[...document.querySelectorAll('[name=aiScheduleDay]:checked')],start=$('aiScheduleStart').value,end=$('aiScheduleEnd').value;if(!zone||!days.length||!start||!end){status.textContent=t('scheduleIncomplete');status.dataset.state='warn';return;}if(end===start){status.textContent=t('scheduleSame');status.dataset.state='warn';return;}status.textContent=t('scheduleValue',{days:days.length,start,end,zone,overnight:end<start?t('nextDay'):''});status.dataset.state='good';}
 
   function readSchedule(){if(!$('aiScheduleEnabled').checked)return{};return{timezone:$('aiScheduleTimezone').value.trim(),days:[...document.querySelectorAll('[name=aiScheduleDay]:checked')].map(box=>Number(box.value)),start:$('aiScheduleStart').value,end:$('aiScheduleEnd').value}}
-  function renderEffectiveAutoSend(){const manual=$('aiGenerateManually');if(manual)manual.checked=$('aiAgentMode').value==='manual';const status=$('aiEffectiveAutoSend');if(!status)return;const reasons=[];if(!$('aiAgentEnabled').checked)reasons.push(t('agent_disabled'));if($('aiAgentMode').value!=='automatic')reasons.push(t('manualHelp'));if(!settings?.enabled)reasons.push(t('company_ai_disabled'));if(settings?.emergency_stop)reasons.push(t('emergency_stop'));if(!settings?.auto_send_enabled||settings?.server_auto_send_enabled===false)reasons.push(t('companyAutoSend')+': '+t('denied'));status.textContent=reasons.length?t('autoBlocked')+' '+reasons.join('; '):t('autoAllowed');status.dataset.state=reasons.length?'warn':'good';if($('aiStoppingStatus'))$('aiStoppingStatus').textContent=t('noAutoResume');}
+  function renderEffectiveAutoSend(){const manual=$('aiGenerateManually');if(manual)manual.checked=$('aiAgentMode').value==='manual';const review=$('aiReviewBeforeSend');if(review)review.checked=$('aiAgentMode').value==='review';const status=$('aiEffectiveAutoSend');if(!status)return;const reasons=[];if(!$('aiAgentEnabled').checked)reasons.push(t('agent_disabled'));if($('aiAgentMode').value!=='automatic')reasons.push(t($('aiAgentMode').value==='review'?'agentReviewMode':'manualHelp'));if(!settings?.enabled)reasons.push(t('company_ai_disabled'));if(settings?.emergency_stop)reasons.push(t('emergency_stop'));if(!settings?.auto_send_enabled||settings?.server_auto_send_enabled===false)reasons.push(t('companyAutoSend')+': '+t('denied'));status.textContent=reasons.length?t('autoBlocked')+' '+reasons.join('; '):t('autoAllowed');status.dataset.state=reasons.length?'warn':'good';if($('aiStoppingStatus'))$('aiStoppingStatus').textContent=t('noAutoResume');}
 
  const channelKey=(provider,channel)=>JSON.stringify([provider,String(channel||'')]);
  const kommoKey=channelKey('kommo','');
- const stageKey=scope=>JSON.stringify([scope.provider||'kommo',String(scope.pipeline_id||''),String(scope.stage_id||'')]);
+ const stageKey=scope=>JSON.stringify([scope.provider==='kommo_stage'?'kommo':scope.provider||'kommo',String(scope.pipeline_id||''),String(scope.stage_id||'')]);
  const scopeKey=scope=>JSON.stringify([channelKey(scope.provider||'kommo',scope.channel_id),stageKey(scope)]);
- const scopeProviders=()=>new Set(selectValues('aiChannelId').map(value=>JSON.parse(value)[0]));
+ const scopeProviders=()=>new Set($('aiAllChannelsEnabled').checked?['connect','kommo','tiktok','operator_widget']:
+  selectValues('aiChannelId').map(value=>JSON.parse(value)[0]));
  let scopeDraft=null;
  function syncTriggerProviderControls(){
   const providers=scopeProviders(),hint=$('aiTriggerProviderHint');
@@ -142,17 +143,20 @@
    const options=card.querySelector('[data-pipeline-all]').checked?select.options:select.selectedOptions;
    return [...options].map(option=>JSON.parse(option.value));
   });
-  return {channels,stages};
+  return {channels,stages,all:$('aiAllChannelsEnabled').checked};
  }
  function renderScopeStatus(){
-  const {channels,stages}=readScopeSelections(),providers=new Set(channels.map(([provider])=>provider));
+  const {channels,stages,all}=readScopeSelections(),providers=scopeProviders();
+  $('aiChannelPickerArea').hidden=all;
+  $('aiChannelId').disabled=all;
   $('aiKommoScope').hidden=!providers.has('kommo')&&!providers.has('connect');
   for(const card of $('aiPipelineCards').querySelectorAll('[data-pipeline]')){
    card.hidden=!providers.has(card.dataset.pipeline==='native_stage'?'connect':'kommo');
   }
-  $('aiGroupMessagesOption').hidden=!providers.has('connect');
+  $('aiGroupMessagesOption').hidden=!channels.some(([provider])=>provider==='connect');
   const status=$('aiScopeStatus');
-  const error=!channels.length?'agentMissingChannel':providers.has('kommo')&&!stages.some(([provider])=>provider==='kommo')?'agentMissingStages':'';
+  const error=!all&&!channels.length?'agentMissingChannel':
+   channels.some(([provider,id])=>provider==='kommo'&&!id)&&!stages.some(([provider])=>provider==='kommo')?'agentMissingStages':'';
   status.textContent=error?t(error):'';
   status.dataset.state=error?'warn':'';
   syncTriggerProviderControls();
@@ -161,7 +165,7 @@
   const host=$('aiPipelineCards');
   const stageRows=agentOptions.stages||[];
   const original=new Map();
-  for(const scope of scopes.filter(row=>['kommo','native_stage'].includes(row.provider||'kommo'))){
+  for(const scope of scopes.filter(row=>['kommo','native_stage','kommo_stage'].includes(row.provider||'kommo'))){
    const key=stageKey(scope);
    if(!original.has(key))original.set(key,new Set());
    original.get(key).add(scope.instructions||'');
@@ -226,10 +230,14 @@
   const scopes=agent?.scopes||[];
   const preserved=refresh&&scopeDraft?readScopeSelections():null;
   const group=$('aiAllowGroupMessages'),changedGroup=refresh&&scopeDraft?.groupChanged===true;
+  const all=$('aiAllChannelsEnabled');
+  all.checked=preserved?.all??scopes.some(scope=>scope.provider==='all_channels');
+  all.disabled=profile?.role!=='owner'||agentOptions.scoped===true;
+  all.onchange=renderScopeStatus;
   if(!refresh||!scopeDraft)scopeDraft={instructions:{},groupChanged:false};
   const rows=new Map();
   const addChannel=(provider,row)=>{
-   const label=provider==='connect'?'WhatsApp · WeCall':provider==='kommo'?'Kommo':provider==='tiktok'?'TikTok':provider;
+   const label=provider==='connect'?'WhatsApp · WeCall':provider==='kommo'?'Kommo':provider==='tiktok'?'TikTok':provider==='operator_widget'?t('agentSiteWidget'):provider;
    const value=channelKey(provider,row.id);
    rows.set(value,{value,label:row.name===label?label:`${label} · ${row.name||row.id}`});
   };
@@ -238,7 +246,7 @@
   for(const row of agentOptions.external_channels||[])addChannel(row.provider,row);
   if((agentOptions.pipelines||[]).some(pipe=>pipe.provider!=='native_stage')&&!agentOptions.scoped)rows.set(kommoKey,{value:kommoKey,label:t('agentLegacyKommo')});
   const chosen=preserved?preserved.channels.map(([provider,id])=>channelKey(provider,id))
-   :scopes.filter(scope=>scope.provider!=='native_stage').map(scope=>channelKey(scope.provider||'kommo',scope.channel_id));
+   :scopes.filter(scope=>!['native_stage','all_channels','kommo_stage'].includes(scope.provider)).map(scope=>channelKey(scope.provider||'kommo',scope.channel_id));
   for(const value of chosen){
    const [provider,id]=JSON.parse(value);
    if(!rows.has(value))addChannel(provider,{id,name:id||t('agentLegacyKommo')});
@@ -257,7 +265,7 @@
   };
   box.onchange=refreshChannels;
   const selectedStages=new Set(preserved?preserved.stages.map(pair=>JSON.stringify(pair)):
-   scopes.filter(row=>['kommo','native_stage'].includes(row.provider||'kommo')).map(stageKey));
+   scopes.filter(row=>['kommo','native_stage','kommo_stage'].includes(row.provider||'kommo')).map(stageKey));
   renderPipelineCards(scopes,selectedStages,scopeDraft.instructions);
   refreshChannels();
   if(!preserved)scopeDraft.initial=readScopeSelections();
@@ -268,14 +276,23 @@
   setOptions('aiAgentModel',models,[agent?current:models[0]?.value||'']);
   $('aiAgentModel').disabled=!models.length;
  }
- function serializeAgentScopes({channels,stages},existingScopes,instructions,groupOverride){
+ function serializeAgentScopes({channels,stages,all},existingScopes,instructions,groupOverride){
   const existing=new Map(existingScopes.map(scope=>[scopeKey(scope),scope]));
   const oldKommo=existingScopes.filter(scope=>(scope.provider||'kommo')==='kommo');
   const previousStages=new Set(oldKommo.map(stageKey));
   const previousChannels=new Set(oldKommo.map(scope=>String(scope.channel_id||'')));
-  const result=[];
+  const kommoStages=stages.filter(([kind])=>kind==='kommo').map(([,pipeline,stage])=>[pipeline,stage]);
+  const result=all?[{provider:'all_channels'}]:[];
+  if(all&&!channels.some(([provider])=>provider==='kommo')){
+   for(const [pipeline_id,stage_id] of kommoStages){
+    const rule={provider:'kommo_stage',pipeline_id,stage_id,channel_id:'',allow_group_messages:false};
+    const key=stageKey(rule);
+    result.push({...rule,instructions:instructions[key]??existing.get(scopeKey(rule))?.instructions??''});
+   }
+  }
   for(const [provider,channel_id] of channels){
-   const keys=provider==='kommo'?stages.filter(([kind])=>kind==='kommo').map(([,pipeline,stage])=>[pipeline,stage]):[['','']];
+   const keys=provider==='kommo'&&kommoStages.length?kommoStages:channel_id?[['','']]:[];
+   if(all&&provider==='connect'&&!channel_id)continue;
    for(const [pipeline_id,stage_id] of keys){
     const candidate={provider,pipeline_id,stage_id,channel_id};
     const old=existing.get(scopeKey(candidate)),key=stageKey(candidate);
@@ -284,7 +301,7 @@
      allow_group_messages:provider==='connect'&&(groupOverride??(old?.allow_group_messages===true))});
    }
   }
-  if(channels.some(([provider])=>provider==='connect')){
+  if(all||channels.some(([provider])=>provider==='connect')){
    for(const [provider,pipeline_id,stage_id] of stages.filter(([kind])=>kind==='native_stage')){
     const scope={provider,pipeline_id,stage_id,channel_id:'',allow_group_messages:false};
     const key=stageKey(scope),old=existing.get(scopeKey(scope));
@@ -299,8 +316,8 @@
   const edited=Object.keys(scopeDraft.instructions).length>0;
   if(existing&&existing.role!=='expert'&&!scopeDraft.groupChanged&&!edited&&JSON.stringify(selected)===JSON.stringify(initial))
    return undefined;
-  if(!selected.channels.length)throw new Error(t('agentMissingChannel'));
-  if(selected.channels.some(([provider])=>provider==='kommo')&&!selected.stages.some(([provider])=>provider==='kommo'))throw new Error(t('agentMissingStages'));
+  if(!selected.all&&!selected.channels.length)throw new Error(t('agentMissingChannel'));
+  if(selected.channels.some(([provider,id])=>provider==='kommo'&&!id)&&!selected.stages.some(([provider])=>provider==='kommo'))throw new Error(t('agentMissingStages'));
   const effective=serializeAgentScopes(selected,previous,scopeDraft.instructions,
    scopeDraft.groupChanged?$('aiAllowGroupMessages').checked:null);
   const visibleStages=new Set([...$('aiPipelineCards').querySelectorAll('[data-pipeline-stages] option')].map(option=>option.value));
@@ -309,7 +326,8 @@
    if(visibleStages.has(stageKey(scope)))continue;
    const provider=scope.provider||'kommo';
    if((provider==='kommo'&&retainedChannels.has(channelKey('kommo',scope.channel_id)))
-      ||(provider==='native_stage'&&selected.channels.some(([kind])=>kind==='connect')))
+      ||(provider==='native_stage'&&(selected.all||selected.channels.some(([kind])=>kind==='connect')))
+      ||(provider==='kommo_stage'&&selected.all))
     effective.push(scope);
   }
   return effective;
@@ -333,7 +351,7 @@
     const error=blocked.length?'Отправка заблокирована: проверьте недоступных разработчиков.':reserve.value&&reserve.value===picker.value?'Основной и резервный разработчики должны отличаться.':reserve.value&&!picker.value?'Сначала выберите основного разработчика.':picker.dataset.legacyMultiple==='true'&&!picker.value&&!stopping?'Ранее было несколько получателей. Выберите основного перед сохранением; прежняя настройка пока не изменена.':toggle.checked&&!manual&&!picker.value?'Выберите основного разработчика.':'';
     picker.setCustomValidity(error);reserve.setCustomValidity(error);status.textContent=error||(manual?'Manual Mode: отправку подтверждает сотрудник.':toggle.checked?'Автоматически отправляем только основному разработчику.':'Автоматическая отправка выключена.')+' Резервный не получает сообщения автоматически.';status.dataset.state=error?'warn':'';
   }
-  function editAgent(agent,pane='basics'){enableMultiClick('aiChannelId');stashKnowledgeDraft();knowledgeEditorRevision++;selected=agent||null;restoreKnowledgeDraft();$('aiEditorTitle').textContent=t(agent?'editAgent':'newAgent');$('aiAgentId').value=agent?.id||'';$('aiAgentVersion').value=agent?.version||'';$('aiAgentName').value=agent?.name||'';$('aiAgentMode').value=agent?.mode||'manual';$('aiAgentLanguage').value=agent?.language||'auto';$('aiAgentStyle').value=agent?.style||'balanced';$('aiAgentEnabled').checked=!!agent?.enabled;$('aiAgentDelay').value=Number.isInteger(agent?.delay_seconds)?agent.delay_seconds:40;$('aiAgentInstructions').value=agent?.instructions||'';const responsePolicy=agent?.response_policy||{};const actionBox=$('aiNoAnswerAction');actionBox.querySelector('[data-legacy-action]')?.remove();if(responsePolicy.action==='consult_developer'){const option=new Option(t('agentLegacyConsultation'),'consult_developer');option.dataset.legacyAction='';actionBox.add(option);}$('aiNoAnswerEnabled').checked=responsePolicy.enabled===true;$('aiNoAnswerAction').value=responsePolicy.action||'stop';$('aiNoAnswerFallback').value=responsePolicy.fallback_action||'stop';$('aiNoAnswerLimit').value=String(responsePolicy.max_clarifications||1);$('aiNoAnswerStopReply').value=responsePolicy.stop_reply||'';$('aiNoAnswerEnabled').onchange=translateNoAnswerPolicy;$('aiNoAnswerAction').onchange=translateNoAnswerPolicy;translateNoAnswerPolicy();renderCaseDispatch(agent);renderSchedule(agent);renderScopeOptions(agent);window.aiExpertEditor?.render(agent,agents);renderEffectiveAutoSend();$('aiAgentMode').onchange=()=>{renderEffectiveAutoSend();refreshEditorStatus();renderCaseDispatchStatus();};$('aiGenerateManually').onchange=event=>{$('aiAgentMode').value=event.target.checked?'manual':'automatic';$('aiAgentMode').dispatchEvent(new Event('change'));};$('aiAgentEnabled').onchange=()=>{renderEffectiveAutoSend();refreshEditorStatus();};$('aiScheduleEnabled').onchange=syncScheduleUi;$('aiScheduleTimezone').oninput=syncScheduleUi;$('aiScheduleStart').onchange=syncScheduleUi;$('aiScheduleEnd').onchange=syncScheduleUi;document.querySelectorAll('[name=aiScheduleDay]').forEach(box=>box.onchange=syncScheduleUi);$('aiTriggerList').innerHTML='';agentTriggers=[];resetTriggerForm();$('aiTriggerEditorDetails').open=false;showEditorSection(pane);markEditorClean();}
+  function editAgent(agent,pane='basics'){enableMultiClick('aiChannelId');stashKnowledgeDraft();knowledgeEditorRevision++;selected=agent||null;restoreKnowledgeDraft();$('aiEditorTitle').textContent=t(agent?'editAgent':'newAgent');$('aiAgentId').value=agent?.id||'';$('aiAgentVersion').value=agent?.version||'';$('aiAgentName').value=agent?.name||'';$('aiAgentMode').value=agent?.mode||'manual';$('aiAgentLanguage').value=agent?.language||'auto';$('aiAgentStyle').value=agent?.style||'balanced';$('aiAgentEnabled').checked=!!agent?.enabled;$('aiAgentDelay').value=Number.isInteger(agent?.delay_seconds)?agent.delay_seconds:40;$('aiAgentInstructions').value=agent?.instructions||'';const responsePolicy=agent?.response_policy||{};const actionBox=$('aiNoAnswerAction');actionBox.querySelector('[data-legacy-action]')?.remove();if(responsePolicy.action==='consult_developer'){const option=new Option(t('agentLegacyConsultation'),'consult_developer');option.dataset.legacyAction='';actionBox.add(option);}$('aiNoAnswerEnabled').checked=responsePolicy.enabled===true;$('aiNoAnswerAction').value=responsePolicy.action||'stop';$('aiNoAnswerFallback').value=responsePolicy.fallback_action||'stop';$('aiNoAnswerLimit').value=String(responsePolicy.max_clarifications||1);$('aiNoAnswerStopReply').value=responsePolicy.stop_reply||'';$('aiNoAnswerEnabled').onchange=translateNoAnswerPolicy;$('aiNoAnswerAction').onchange=translateNoAnswerPolicy;translateNoAnswerPolicy();renderCaseDispatch(agent);renderSchedule(agent);renderScopeOptions(agent);window.aiExpertEditor?.render(agent,agents);renderEffectiveAutoSend();$('aiAgentMode').onchange=()=>{renderEffectiveAutoSend();refreshEditorStatus();renderCaseDispatchStatus();};$('aiGenerateManually').onchange=event=>{$('aiAgentMode').value=event.target.checked?'manual':'automatic';$('aiAgentMode').dispatchEvent(new Event('change'));};$('aiReviewBeforeSend').onchange=event=>{$('aiAgentMode').value=event.target.checked?'review':'manual';$('aiAgentMode').dispatchEvent(new Event('change'));};$('aiAgentEnabled').onchange=()=>{renderEffectiveAutoSend();refreshEditorStatus();};$('aiScheduleEnabled').onchange=syncScheduleUi;$('aiScheduleTimezone').oninput=syncScheduleUi;$('aiScheduleStart').onchange=syncScheduleUi;$('aiScheduleEnd').onchange=syncScheduleUi;document.querySelectorAll('[name=aiScheduleDay]').forEach(box=>box.onchange=syncScheduleUi);$('aiTriggerList').innerHTML='';agentTriggers=[];resetTriggerForm();$('aiTriggerEditorDetails').open=false;showEditorSection(pane);markEditorClean();}
  function triggerCopy(){const lang=window.tenantI18n?.language||'az';return({ru:{create:'Создать',edit:'Изменить',copy:'Копировать',enable:'Включить',disable:'Выключить',remove:'Удалить',name:'Название',status:'Активность',condition:'Условие',actions:'Действия',expert:'Связанный Expert',management:'Управление',search:'Поиск по триггерам',allStatus:'Все статусы',active:'Включён',inactive:'Выключен',allActions:'Все действия',empty:'Триггеры не найдены.',confirmDelete:'Удалить этот триггер? Это действие нельзя отменить.',copySuffix:'(копия)',saved:'Триггер сохранён.',copied:'Создана выключенная копия триггера.',deleted:'Триггер удалён.',updated:'Статус триггера обновлён.',previous:'Назад',next:'Далее',of:'из',editSummary:'Создать или изменить триггер',expertOnly:'Внутренние эксперты не запускают клиентские триггеры.',newInquiry:'Новое обращение',phone:'Получен телефон',phrase:'Ключевая фраза',allTeam:'Вся команда',blocked:'Недоступен',noExpert:'Эксперт не привязан',blocked:'Эксперт недоступен для этого агента',load:'Загрузка триггеров…',loadFailed:'Не удалось загрузить триггеры. Повторите попытку.',save:'Сохранить триггер'},az:{create:'Yarat',edit:'Dəyiş',copy:'Kopyala',enable:'Aktiv et',disable:'Söndür',remove:'Sil',name:'Ad',status:'Aktivlik',condition:'Şərt',actions:'Əməliyyatlar',expert:'Bağlı ekspert',management:'İdarəetmə',search:'Triggerlərdə axtar',allStatus:'Bütün statuslar',active:'Aktivdir',inactive:'Söndürülüb',allActions:'Bütün əməliyyatlar',empty:'Trigger tapılmadı.',confirmDelete:'Bu trigger silinsin? Bu əməliyyat geri qaytarılmır.',copySuffix:'(surət)',saved:'Trigger saxlanıldı.',copied:'Trigger söndürülmüş surət kimi yaradıldı.',deleted:'Trigger silindi.',updated:'Trigger statusu yeniləndi.',previous:'Əvvəlki',next:'Növbəti',of:'/',editSummary:'Trigger yarat və ya dəyiş',expertOnly:'Daxili ekspertlər müştəri triggerlərini icra etmir.',newInquiry:'Yeni müraciət',phone:'Telefon alındı',phrase:'Açar ifadə',allTeam:'Bütün komanda',blocked:'Əlçatan deyil',noExpert:'Ekspert qoşulmayıb',blocked:'Ekspert bu agent üçün əlçatan deyil',load:'Triggerlər yüklənir…',loadFailed:'Triggerləri yükləmək olmadı. Yenidən cəhd edin.',save:'Triggeri saxla'},en:{create:'Create',edit:'Edit',copy:'Copy',enable:'Enable',disable:'Disable',remove:'Delete',name:'Name',status:'Status',condition:'Condition',actions:'Actions',expert:'Linked Expert',management:'Manage',search:'Search triggers',allStatus:'All statuses',active:'Enabled',inactive:'Disabled',allActions:'All actions',empty:'No triggers found.',confirmDelete:'Delete this trigger? This cannot be undone.',copySuffix:'(copy)',saved:'Trigger saved.',copied:'A disabled copy of the trigger was created.',deleted:'Trigger deleted.',updated:'Trigger status updated.',previous:'Previous',next:'Next',of:'of',editSummary:'Create or edit trigger',expertOnly:'Internal Experts do not run customer triggers.',newInquiry:'New inquiry',phone:'Phone received',phrase:'Keyword phrase',allTeam:'Whole team',blocked:'Unavailable',noExpert:'No Expert is linked',blocked:'Expert is unavailable for this agent',load:'Loading triggers…',loadFailed:'Could not load triggers. Please try again.',save:'Save trigger'}})[lang]||{};}
  function triggerTypeLabel(type){const c=triggerCopy();return type==='phone_received'?c.phone:type==='phrase'?c.phrase:c.newInquiry;}
  function triggerActionLabel(action){const lang=window.tenantI18n?.language||'az',labels={ru:{call_expert:'Вызвать AI-эксперта',handoff:'Передать менеджеру',handoff_after_reply:'Ответить и передать менеджеру',update_phone:'Записать проверенный телефон в Kommo',move_stage:'Изменить этап Kommo',create_task:'Создать задачу Kommo',native_find_create_contact:'Найти native-контакт',native_find_create_company:'Найти/создать компанию',native_find_create_deal:'Найти/создать сделку',native_move_stage:'Изменить этап native-сделки',native_assign_responsible:'Назначить ответственного',native_create_task:'Создать native-задачу',native_get_deal_status:'Получить статус сделки',native_get_task_status:'Получить статус задачи'},az:{call_expert:'AI ekspertinə müraciət et',handoff:'Əməkdaşa yönləndir',handoff_after_reply:'Cavab ver və əməkdaşa yönləndir',update_phone:'Yoxlanmış telefonu Kommo-da qeyd et',move_stage:'Kommo mərhələsini dəyiş',create_task:'Kommo tapşırığı yarat',native_find_create_contact:'Native kontaktı tap',native_find_create_company:'Şirkəti tap və ya yarat',native_find_create_deal:'Sövdələşməni tap və ya yarat',native_move_stage:'Native sövdələşmənin mərhələsini dəyiş',native_assign_responsible:'Məsul əməkdaşı təyin et',native_create_task:'Native tapşırıq yarat',native_get_deal_status:'Sövdələşmənin statusunu al',native_get_task_status:'Tapşırığın statusunu al'},en:{call_expert:'Ask AI Expert',handoff:'Hand off to manager',handoff_after_reply:'Reply and hand off to manager',update_phone:'Save verified phone in Kommo',move_stage:'Change Kommo stage',create_task:'Create Kommo task',native_find_create_contact:'Find native contact',native_find_create_company:'Find or create company',native_find_create_deal:'Find or create deal',native_move_stage:'Change native deal stage',native_assign_responsible:'Assign responsible employee',native_create_task:'Create native task',native_get_deal_status:'Get deal status',native_get_task_status:'Get task status'}};return labels[lang]?.[action]||labels.az[action]||triggerCopy().allActions;}

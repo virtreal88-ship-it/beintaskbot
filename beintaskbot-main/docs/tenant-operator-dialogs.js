@@ -4991,6 +4991,35 @@
     document.dispatchEvent(new CustomEvent('tenant-chat-attachments-ready'));
     return true;
   }
+  const reviewAttempts=new Set(),draftFlights=new Set();
+  function existingDraftReview(route,page,same,{manual=false}={}){
+    const input=$('chatText'),status=$('operatorAIReplyStatus');
+    if(!input||!same()||!route.can_send||route.colleague_read_only||route.case_attachment||route.owner_overview_read_only)return;
+    const latest=messages=>[...(messages||[])].reverse().find(row=>['incoming','outgoing'].includes(row.direction));
+    const anchor=row=>String(row?.external_id||row?.id||'');
+    const source=latest(page.messages),sourceId=anchor(source);
+    if(!manual&&(!sourceId||source.direction!=='incoming'||input.value.trim()))return;
+    const before=input.value;
+    if(manual&&before.trim()&&!window.confirm(t('replaceDraftConfirm')))return;
+    const key=JSON.stringify([identity(member),route.provider,route.channel_id,route.conversation_id,sourceId]);
+    if(draftFlights.has(key)||(!manual&&reviewAttempts.has(key)))return;
+    draftFlights.add(key);
+    reviewAttempts.add(key);
+    if(reviewAttempts.size>128)reviewAttempts.delete(reviewAttempts.values().next().value);
+    const payload={action:'reply_draft',provider:route.provider,lead_id:Number(route.lead_id),
+      channel_id:route.channel_id,conversation_id:route.conversation_id,
+      ...(manual?{request_id:crypto.randomUUID()}:{review:true})};
+    api('dialogs/copilot','POST',payload).then(result=>{
+      if(!same()||input.value!==before||!result?.text)return;
+      if(!manual&&(result.source_message_id!==sourceId||anchor(latest(currentPage?.messages))!==sourceId))return;
+      input.value=result.text;input.dispatchEvent(new Event('input',{bubbles:true}));
+      if(status)status.textContent=t('aiReplyReady');
+      if(manual)input.focus();
+    }).catch(error=>{
+      if(manual&&same()&&status)status.textContent=error.message||t('aiReplyError');
+    }).finally(()=>draftFlights.delete(key));
+  }
+
   function renderDialog(page,{suppressRead=false,replaceMergedHistory=false,firstMarkup}={}){
     const route=page.dialog,host=$('operatorConversationContent');if(!host)return;
     if(!route.colleague_read_only)refreshDeliveryStatuses(page,route);
@@ -5126,7 +5155,14 @@
       onIdle:()=>{const deferred=copilotDeferredPage;if(deferred&&version===epoch&&identity(member)===who&&currentPage===deferred&&sameDialog(deferred.dialog,route)&&sameDialog(currentDialog,route)){copilotDeferredPage=null;renderDialog(deferred);}},
     });
     copilotAsk.onclick=()=>submitCopilot(copilotMode==='instruction'?'instruction':'chat');
-    $('operatorAIReply').onclick=()=>{if(copilotBusy)return;submitCopilot('reply');};
+    const externalDraft=websiteChat||route.provider==='kommo';
+    if(sendAllowed&&(externalDraft||route.agent_mode==='review')){
+      queueMicrotask(()=>existingDraftReview(route,page,same));
+    }
+    if(externalDraft&&sendAllowed){
+      $('operatorAIReply').disabled=false;$('operatorAIReply').title=t('aiReply');
+      $('operatorAIReply').onclick=()=>existingDraftReview(route,page,same,{manual:true});
+    }else $('operatorAIReply').onclick=()=>{if(copilotBusy)return;submitCopilot('reply');};
     $('operatorCopilotVoiceToggle').onclick=()=>{if(copilotBusy||!dialogAiAllowed)return;void voiceSection?.startVoice?.();};
     $('operatorCopilotClear').onclick=async()=>{if(copilotBusy)return;const button=$('operatorCopilotClear');button.disabled=true;try{await api('dialogs/copilot','POST',{provider:'connect',lead_id:route.lead_id,channel_id:route.channel_id,conversation_id:route.conversation_id,mode:'clear'});if(!same())return;copilotAnswer='';copilotResult.hidden=true;copilotInsert.hidden=true;copilotInsert.dataset.contextSignature='';copilotStatus.textContent=copilotText('cleared');}catch(error){if(same())copilotStatus.textContent=error.message;}finally{if(button.isConnected)button.disabled=false;}};
     let draftQuote=null,pendingReply=null;const replyBox=$('operatorReplyQuote');
@@ -5410,9 +5446,13 @@
       const surface=message.closest('.operator-composer');
       surface.dataset.widgetReply='true';
       const suggestionScope=window.tenantDialogQuickReplies?.scope(message);
-      for(const control of surface.querySelectorAll('.operator-composer-actions button')){
-        if(control!==button&&!control.closest('#operatorActiveLifecycleActions'))control.hidden=true;
+      const ai=$('operatorAIReply');
+      ai.hidden=!sendAllowed;
+      for(const control of surface.querySelectorAll('.operator-composer-actions > button')){
+        if(control!==button&&control!==ai)control.hidden=true;
       }
+      window.tenantDialogComposer?.mountEmoji(message,surface.querySelector('.operator-composer-actions'),
+        'operatorWidgetComposer',button,ai);
       const copy=({ru:['Operator отклонил авторизацию чата. Отправка из CRM недоступна.','Operator сохранил ответ.','Отправка не подтверждена. Проверьте историю перед повтором.','Operator отклонил ответ.','Ответ доставлен. Operator сохраняет его в истории.','Диалог ведёт другой оператор'],
         az:['Operator çat avtorizasiyasını qəbul etmədi. CRM-dən göndəriş bağlıdır.','Operator cavabı saxladı.','Göndəriş təsdiqlənməyib. Tarixçəni yoxlayın.','Operator cavabı rədd etdi.','Cavab çatdırıldı. Operator onu tarixçədə saxlayır.','Söhbəti başqa operator aparır'],
         en:['Operator rejected chat authentication. Sending from CRM is unavailable.','Operator saved the reply.','Delivery is uncertain. Check history before retrying.','Operator rejected the reply.','Reply delivered. Operator is saving it to history.','Another operator is handling this chat']})[i18n.language]||[];

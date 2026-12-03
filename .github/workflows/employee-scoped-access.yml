@@ -90,6 +90,8 @@ jobs:
           tests/test_dialog_source_locks_postgres.py
           tests/test_ai_access_ownership_postgres.py
           tests/test_tenant_ai_native_stage_postgres.py
+          tests/test_tenant_dialog_reply_review.py
+          tests/test_tenant_tiktok_ai_draft_access.py
           tests/test_ai_integration_access_preparation.py
           tests/test_analytics_scoped_dialog_guard.py
           tests/test_business_analyst_scoped_boundary.py

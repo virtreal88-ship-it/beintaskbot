@@ -352,7 +352,7 @@ def _schema_current(conn, *, include_support_sla=True, include_support_episode=T
               AND conname='saas_ai_expert_tasks_tenant_id_parent_run_id_key')
           AND NOT EXISTS (
             SELECT 1 FROM (VALUES
-              ('saas_ai_agents','saas_ai_agents_mode_check','automatic'),
+              ('saas_ai_agents','saas_ai_agents_mode_check','review'),
               ('saas_ai_agent_jobs','saas_ai_agent_jobs_state_check','sent'),
               ('saas_ai_agent_drafts','saas_ai_agent_drafts_state_check','sending'),
               ('saas_ai_agent_settings','saas_ai_agent_settings_operating_mode_check','simulation'),
@@ -539,7 +539,7 @@ def ensure_schema(conn):
             from tenant_scoped_access_schema import migrate_resource_ownership
             migrate_resource_ownership(cur, ('saas_ai_agents',))
             cur.execute('ALTER TABLE saas_ai_agents DROP CONSTRAINT IF EXISTS saas_ai_agents_mode_check')
-            cur.execute("ALTER TABLE saas_ai_agents ADD CONSTRAINT saas_ai_agents_mode_check CHECK(mode IN ('manual','automatic'))")
+            cur.execute("ALTER TABLE saas_ai_agents ADD CONSTRAINT saas_ai_agents_mode_check CHECK(mode IN ('manual','review','automatic'))")
             # This is deliberately additive: existing agents receive the
             # server-enforced default policy on their next read.
             cur.execute("ALTER TABLE saas_ai_agents ADD COLUMN IF NOT EXISTS safety JSONB NOT NULL DEFAULT '{}'::jsonb")

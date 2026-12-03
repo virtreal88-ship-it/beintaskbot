@@ -365,11 +365,11 @@
             <section class="ai-main-block" aria-labelledby="aiAgentInteractionTitle">
               <header class="ai-main-block-heading"><h3 id="aiAgentInteractionTitle" data-i18n="agentInteractionSection">Взаимодействие</h3></header>
               <div class="ai-main-block-body">
-                <div><label class="ai-reference-switch"><input type="checkbox" role="switch" id="aiReviewBeforeSend" disabled aria-describedby="aiReviewBeforeSendHelp"><b data-i18n="agentReviewBeforeSend">Проверять перед отправкой</b></label>
-                <small id="aiReviewBeforeSendHelp" data-i18n="agentReviewBeforeSendHelp">Фоновая подготовка ответов на проверку пока недоступна.</small></div>
+                <div><label class="ai-reference-switch"><input type="checkbox" role="switch" id="aiReviewBeforeSend" aria-describedby="aiReviewBeforeSendHelp"><b data-i18n="agentReviewBeforeSend">Проверять перед отправкой</b></label>
+                <small id="aiReviewBeforeSendHelp" data-i18n="agentReviewBeforeSendHelp">При открытии диалога AI предложит черновик. Сотрудник проверяет текст и нажимает «Отправить».</small></div>
                 <div><label class="ai-reference-switch"><input type="checkbox" role="switch" id="aiGenerateManually" aria-describedby="aiGenerateManuallyHelp"><b data-i18n="agentGenerateManually">Генерировать ответ вручную</b></label>
                 <small id="aiGenerateManuallyHelp" data-i18n="agentGenerateManuallyHelp">Ответ готовится после нажатия кнопки AI в диалоге.</small></div>
-                <select id="aiAgentMode" hidden aria-hidden="true" tabindex="-1"><option value="manual">Manual</option><option value="automatic">Automatic</option></select>
+                <select id="aiAgentMode" hidden aria-hidden="true" tabindex="-1"><option value="manual">Manual</option><option value="review">Review</option><option value="automatic">Automatic</option></select>
                 <p class="ai-effective-status" id="aiEffectiveAutoSend" role="status" aria-live="polite"></p>
               </div>
             </section>
@@ -384,8 +384,8 @@
               <header class="ai-main-block-heading"><h3 id="aiChannelScopeTitle" data-i18n="agentChannelsSection">Каналы</h3></header>
               <div class="ai-main-block-body">
                 <div class="ai-pipeline-switches">
-                  <div><label class="ai-reference-switch"><input type="checkbox" role="switch" disabled aria-describedby="aiAllChannelsHelp"><b data-i18n="allChannels">Все каналы</b></label><small id="aiAllChannelsHelp" data-i18n="agentAllChannelsUnavailable">Автоматическое подключение новых каналов пока недоступно.</small></div>
-                  <div><label for="aiChannelId" data-i18n="agentSelectChannels">Выбрать каналы</label>
+                  <div><label class="ai-reference-switch"><input id="aiAllChannelsEnabled" type="checkbox" role="switch" aria-describedby="aiAllChannelsHelp"><b data-i18n="allChannels">Все каналы</b></label><small id="aiAllChannelsHelp" data-i18n="agentAllChannelsHelp">Включает доступные каналы, в том числе подключённые позже.</small></div>
+                  <div id="aiChannelPickerArea"><label for="aiChannelId" data-i18n="agentSelectChannels">Выбрать каналы</label>
                   <select id="aiChannelId" multiple size="5" aria-labelledby="aiChannelScopeTitle"></select>
                   <div class="ai-scope-selected" id="aiChannelSelected"></div></div>
                 </div>
