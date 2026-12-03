@@ -889,7 +889,7 @@ def decorate(row):
     # Manual is an assigned operating mode, not an error state. Keep its blue
     # identity even when a stop rule, handoff, schedule, or admission gate
     # currently prevents automatic processing; those details stay in reason.
-    elif item.get('agent_id') and item.get('agent_enabled') is True and item.get('agent_mode')=='manual':
+    elif item.get('agent_id') and item.get('agent_enabled') is True and item.get('agent_mode') in {'manual','review'}:
         item['agent_status']='manual'
     elif item.get('agent_id') and item.get('agent_mode')=='automatic' and operational and schedule_open and item.get('state')=='active' and item.get('display_state')=='active':
         item['agent_status']='automatic'
@@ -1871,7 +1871,8 @@ def _linked_support_case(cur, tenant, policy, channel, conversation_ids):
 def history(profile,provider,lead_id,channel='',conversation='',before=None,anchor=None,
             *,support_case_only=False,include_operator_events=False,operator_events_revision=None,
             include_shared_reminder_events=False,include_internal_comments=False,combine_history=False,redirect_paired_history=False,
-            owner_overview=False,search_overview=False,search='',observed_operator_id=None,message_limit=50):
+            owner_overview=False,search_overview=False,search='',observed_operator_id=None,message_limit=50,
+            include_transfer_targets=True):
     if provider == 'operator_widget':
         if observed_operator_id is not None or support_case_only or anchor:
             raise TenantLinearError('Диалог недоступен в этом режиме.',403)
@@ -1909,7 +1910,7 @@ def history(profile,provider,lead_id,channel='',conversation='',before=None,anch
                 raise TenantLinearError('Диалог недоступен.',404)
             transfer_targets=[]
             from tenant_dialog_lifecycle import enabled as lifecycle_enabled, acceptance_enabled, _targets, _row, is_shared_archive, is_owner_observer
-            if not (support_case_only or colleague) and provider=='connect' and lifecycle_enabled(cur,tenant):
+            if include_transfer_targets and not (support_case_only or colleague) and provider=='connect' and lifecycle_enabled(cur,tenant):
                 from tenant_operator_access import _resolve_connect_route
                 candidate=_resolve_connect_route(cur,tenant,conversation,str(channel),lead_id,allow_merged=True)
                 transfer_targets=_targets(cur,tenant,policy,str(candidate['connect_channel_id']),int(profile['telegram_id']))
@@ -2221,7 +2222,7 @@ def history(profile,provider,lead_id,channel='',conversation='',before=None,anch
                 if exact_messages:
                     from tenant_whatsapp_native_reactions import attach as attach_reactions
                     attach_reactions(cur,tenant,exact_messages)
-            if (dialog.get('lifecycle') or {}).get('can_transfer'):
+            if include_transfer_targets and (dialog.get('lifecycle') or {}).get('can_transfer'):
                 dialog['lifecycle']['transfer_targets']=transfer_targets
             if not (before or anchor or shared_archive or group_dialog) and provider == 'connect':
                 from tenant_deal_dialog_links import enabled as deal_links_enabled, proposal

@@ -123,6 +123,8 @@ def require_sources(cur, current, scopes, *, write=False):
     policy = TenantPolicy(current)
     for source in scopes:
         provider = source.get('provider', 'kommo')
+        if provider in {'all_channels', 'native_stage', 'operator_widget','kommo_stage'}:
+            raise TenantLinearError('ai_source_access_denied', 403)
         if provider == 'tiktok':
             from tenant_tiktok_source import source_access, source_for
             if source.get('channel_id') != source_for(current['tenant_id']) or not source_access(current, 'update' if write else 'view'):

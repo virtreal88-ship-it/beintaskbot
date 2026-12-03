@@ -50,6 +50,11 @@ const wait = async predicate => {
       removed=true;
       result={removed, provider:data.provider,channel_id:data.channel_id,conversation_id:data.conversation_id,lead_id:String(data.lead_id)};
     }
+    else if(url.endsWith('/dialogs/copilot')){
+      assert.deepEqual([data.provider,data.channel_id,data.conversation_id,data.review],
+        ['operator_widget','instance','verified-route',true]);
+      result={available:true,text:'Editable widget suggestion',source_message_id:'2'};
+    }
     else if(url.includes('dialogs/read'))result={updated:true};
     else if(url.includes('dialogs/internal-comments'))result={comment:{id:'n',note:data.note,at:new Date().toISOString(),employee_name:'Tester'}};
     else if(url.includes('dialogs/reply-templates'))result={available:true,templates:[
@@ -132,7 +137,10 @@ const wait = async predicate => {
   site.can_send=true;site.send_block_reason='';
   await w.tenantOperator.openDialog(site);
   d.querySelector('.dialog-source-tabs button').click();
-  const input=d.getElementById('chatText');input.value='salam';
+  const input=d.getElementById('chatText');
+  await wait(()=>input.value==='Editable widget suggestion');
+  assert.equal(calls.filter(c=>c.url.endsWith('/operator/widget')).length,0);
+  input.value='salam';
   input.dispatchEvent(new w.Event('input',{bubbles:true}));
   const suggestions=()=>d.querySelector('.operator-reply-template-suggestions');
   await wait(()=>suggestions()&&!suggestions().hidden);

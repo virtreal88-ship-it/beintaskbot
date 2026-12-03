@@ -7,6 +7,9 @@
   <link rel="icon" type="image/png" sizes="192x192" href="/app/pwa-icon-192.png">
   <link rel="apple-touch-icon" href="/app/apple-touch-icon.png">
   <title>CRM Smart Assistant</title>
+  <link rel="preload" as="script" fetchpriority="high" href="/assets/tenant-request-coordinator.js">
+  <link rel="preload" as="script" fetchpriority="high" href="/assets/tenant-dialog-online-cache.js">
+  <link rel="preload" as="script" fetchpriority="high" href="/assets/tenant-operator-dialogs.js">
   <link rel="modulepreload" href="/assets/tenant-chakra-ui.js">
   <script src="/assets/tenant-search-inputs.js"></script>
   <link rel="stylesheet" href="/assets/tenant-agent-library.css">
@@ -293,7 +296,8 @@
   function reveal() {
     if (!viewReady || !documentReady) return;
     const uiModule = document.querySelector('script[type="module"][src="' + uiModulePath + '"]');
-    if (uiModule && root.dataset.chakraUi !== 'ready') return;
+    const nativeDialogsReady = document.querySelector('#view-dialogs.active #operatorWorkspace');
+    if (!nativeDialogsReady && uiModule && root.dataset.chakraUi !== 'ready') return;
     clearTimeout(wait);
     delete root.dataset.appStartup;
   }
@@ -344,34 +348,65 @@
 
       <article class="panel" id="aiAgentEditor" hidden style="margin-top:16px"><h2 class="ai-editor-heading" id="aiEditorTitle">Новый агент</h2><input id="aiAgentId" type="hidden"><input id="aiAgentVersion" type="hidden">
         <nav class="ai-editor-section-nav" aria-label="Разделы настроек агента">
-          <button type="button" class="is-active" data-ai-section-nav="basics"><b data-i18n="behavior">Поведение агента</b></button>
-          <button type="button" data-ai-section-nav="scope"><b data-i18n="scope">Каналы и источники</b></button>
-          <button type="button" data-ai-section-nav="schedule"><b data-i18n="schedule">График работы</b></button>
-          <button type="button" data-ai-section-nav="triggers"><b data-i18n="triggers">Триггеры</b></button>
+          <button type="button" class="is-active" data-ai-section-nav="basics"><b data-i18n="agentMainTab">Главная</b></button>
           <button type="button" data-ai-section-nav="knowledge"><b data-i18n="knowledge">База знаний</b></button>
+          <button type="button" data-ai-section-nav="triggers"><b data-i18n="triggers">Триггеры</b></button>
+          <button type="button" data-ai-section-nav="follow-ups"><b id="aiFollowUpsTabLabel">Повторный контакт</b></button>
+          <button type="button" data-ai-section-nav="schedule"><b data-i18n="schedule">График работы</b></button>
+          <button type="button" data-ai-section-nav="advanced"><b data-i18n="agentAdvancedTab">Дополнительно</b></button>
         </nav>
         <p data-i18n="agentScope">Изменения здесь действуют только на этого агента.</p>
 
-        <section class="ai-agent-pane ai-agent-section" data-ai-editor-section="basics"><h3>Основные настройки</h3><p class="sub">Сначала настройте поведение агента, затем ограничьте каналы и условия его работы.</p>
-          <div class="ai-mode-explainer" role="note"><div><b>Manual</b><small>AI работает только по запросу сотрудника.</small></div><div><b>Automatic</b><small>AI обрабатывает разрешённые обращения только при выполнении настроек компании, расписания и серверных ограничений.</small></div></div>
-          <div class="grid"><label>Имя агента<input id="aiAgentName" maxlength="120" placeholder="Например, AI Sales Manager"></label><label>Модель<select id="aiAgentModel"></select><small>Доступны только модели, сохранённые для действующего AI-провайдера.</small><small id="aiAgentModelStatus" class="ai-effective-status" role="status" aria-live="polite"></small><button type="button" class="outline" id="aiAgentModelRetry" data-i18n="modelsRetry">Повторить загрузку</button></label><label>Язык ответа<select id="aiAgentLanguage"><option value="auto">Определять по клиенту</option><option value="az">Азербайджанский</option><option value="ru">Русский</option><option value="en">Английский</option><option value="tr">Турецкий</option></select></label><label>Стиль общения<select id="aiAgentStyle"><option value="balanced">Сбалансированный</option><option value="precise">Точный и деловой</option><option value="creative">Дружелюбный</option></select></label></div>
-          <div class="grid"><label>Режим ответа<select id="aiAgentMode"><option value="manual">Manual — AI только по запросу сотрудника</option><option value="automatic">Automatic — самостоятельная отправка</option></select><small>Manual Mode не запускает фоновую генерацию. Automatic требует разрешения компании и сервера.</small></label><label>Задержка перед ответом, секунд<input id="aiAgentDelay" type="number" min="0" max="300" step="1" inputmode="numeric"><small>Допустимо от 0 до 300 секунд. Новый ответ отменяется, если сотрудник вмешается.</small></label></div>
-          <p class="ai-effective-status" id="aiEffectiveAutoSend" role="status" aria-live="polite"></p>
-          <label>Инструкции агента<textarea id="aiAgentInstructions" rows="7" placeholder="Что агент может и не может обещать клиентам"></textarea></label>
-          <label class="ai-switch-row"><input id="aiAgentEnabled" type="checkbox"><span><b>Агент включён</b><small>Новые сообщения обрабатываются только в выбранной области работы.</small></span></label>
-          <button type="button" class="outline" data-ai-open-knowledge>База знаний агента</button>
+        <section class="ai-agent-pane ai-agent-section" data-ai-editor-section="basics">
+          <section class="ai-main-block" aria-labelledby="aiAgentProfileTitle">
+            <header class="ai-main-block-heading"><h3 id="aiAgentProfileTitle" data-i18n="agentProfileSection">Профиль агента</h3></header>
+            <div class="ai-main-block-body">
+              <label><span data-i18n="agentProfileName">Название</span><input id="aiAgentName" maxlength="120"></label>
+              <label class="ai-reference-switch"><input id="aiAgentEnabled" type="checkbox" role="switch"><b data-i18n="agentActiveSwitch">Активно</b></label>
+              <label><span data-i18n="agentProfileInstructions">Инструкции для агента</span><textarea id="aiAgentInstructions" rows="5"></textarea></label>
+            </div>
+          </section>
+          <section id="aiAgentScopeControls" aria-label="Каналы и воронки агента">
+            <section class="ai-main-block" aria-labelledby="aiAgentInteractionTitle">
+              <header class="ai-main-block-heading"><h3 id="aiAgentInteractionTitle" data-i18n="agentInteractionSection">Взаимодействие</h3></header>
+              <div class="ai-main-block-body">
+                <div><label class="ai-reference-switch"><input type="checkbox" role="switch" id="aiReviewBeforeSend" aria-describedby="aiReviewBeforeSendHelp"><b data-i18n="agentReviewBeforeSend">Проверять перед отправкой</b></label>
+                <small id="aiReviewBeforeSendHelp" data-i18n="agentReviewBeforeSendHelp">При открытии диалога AI предложит черновик. Сотрудник проверяет текст и нажимает «Отправить».</small></div>
+                <div><label class="ai-reference-switch"><input type="checkbox" role="switch" id="aiGenerateManually" aria-describedby="aiGenerateManuallyHelp"><b data-i18n="agentGenerateManually">Генерировать ответ вручную</b></label>
+                <small id="aiGenerateManuallyHelp" data-i18n="agentGenerateManuallyHelp">Ответ готовится после нажатия кнопки AI в диалоге.</small></div>
+                <select id="aiAgentMode" hidden aria-hidden="true" tabindex="-1"><option value="manual">Manual</option><option value="review">Review</option><option value="automatic">Automatic</option></select>
+                <p class="ai-effective-status" id="aiEffectiveAutoSend" role="status" aria-live="polite"></p>
+              </div>
+            </section>
+            <section class="ai-main-block" id="aiKommoScope" aria-labelledby="aiAgentPipelinesTitle">
+              <header class="ai-main-block-heading">
+                <h3 id="aiAgentPipelinesTitle" data-i18n="agentPipelinesSection">Настройки воронок</h3>
+                <button type="button" class="outline" id="aiRefreshKommoCatalog" data-i18n="agentSyncCatalog">Синхронизировать настройки CRM</button>
+              </header>
+              <div class="ai-main-block-body" id="aiPipelineCards"></div>
+            </section>
+            <section class="ai-main-block" id="aiChannelScope" aria-labelledby="aiChannelScopeTitle">
+              <header class="ai-main-block-heading"><h3 id="aiChannelScopeTitle" data-i18n="agentChannelsSection">Каналы</h3></header>
+              <div class="ai-main-block-body">
+                <div class="ai-pipeline-switches">
+                  <div><label class="ai-reference-switch"><input id="aiAllChannelsEnabled" type="checkbox" role="switch" aria-describedby="aiAllChannelsHelp"><b data-i18n="allChannels">Все каналы</b></label><small id="aiAllChannelsHelp" data-i18n="agentAllChannelsHelp">Включает доступные каналы, в том числе подключённые позже.</small></div>
+                  <div id="aiChannelPickerArea"><label for="aiChannelId" data-i18n="agentSelectChannels">Выбрать каналы</label>
+                  <select id="aiChannelId" multiple size="5" aria-labelledby="aiChannelScopeTitle"></select>
+                  <div class="ai-scope-selected" id="aiChannelSelected"></div></div>
+                </div>
+                <label class="ai-reference-switch" id="aiGroupMessagesOption" hidden><input id="aiAllowGroupMessages" type="checkbox" role="switch"><b data-i18n="agentGroupOptIn">Разрешить ответы в выбранных WhatsApp-группах</b></label>
+                <p class="ai-effective-status" id="aiScopeStatus" role="status" aria-live="polite"></p>
+              </div>
+            </section>
+          </section>
         </section>
 
-        <section class="ai-agent-pane ai-agent-section" data-ai-editor-section="scope"><h3>Где работает агент</h3><p class="sub">Один агент работает с одним источником. Сначала выберите источник, затем только применимые к нему ограничения.</p>
-          <label>Источник сообщений<select id="aiAgentProvider"><option value="kommo">Kommo</option><option value="connect">WhatsApp · WeCall</option><option value="tiktok">TikTok</option></select><small id="aiProviderHint">Connect работает независимо от Kommo и использует выбранные WhatsApp-каналы.</small></label>
-          <div class="ai-scope" id="aiConnectScopeIntro" hidden><div><b>WhatsApp через Beintaskbot Connect</b><small>Выберите хотя бы один активный канал ниже. Без канала Connect-агент не получает сообщения.</small></div></div>
-          <label class="ai-switch-row" id="aiGroupMessagesOption" hidden><input id="aiAllowGroupMessages" type="checkbox"><span><b>Разрешить AI отвечать в WhatsApp-группах</b><small>Требует явного согласия администратора. Без него AI не получает и не отвечает на сообщения групп.</small></span></label>
-          <div class="ai-scope" id="aiKommoScope"><div><b>Рабочие воронки</b><small>Выберите воронки, в которых агент может работать. Нажимайте несколько строк: каждый клик добавляет или снимает выбор.</small></div><button type="button" class="outline" id="aiRefreshKommoCatalog">Обновить каталог Kommo</button><select id="aiPipelineId" multiple size="6" aria-label="Рабочие воронки"></select><div class="ai-scope-selected" id="aiPipelineSelected"></div></div>
-          <div class="ai-scope" id="aiKommoStages"><div><b>Этапы выбранных воронок</b><small>Сначала выберите воронки, затем этапы. Выбор сохраняется метками ниже.</small></div><select id="aiStageId" multiple size="8" aria-label="Этапы выбранных воронок"></select><div class="ai-scope-selected" id="aiStageSelected"></div></div>
-          <div class="ai-scope" id="aiChannelScope"><div><b id="aiChannelScopeTitle">Каналы сообщений</b><small id="aiChannelScopeHint">При необходимости ограничьте сообщения конкретными каналами.</small></div><select id="aiChannelId" multiple size="5" aria-label="Каналы сообщений"></select><div class="ai-scope-selected" id="aiChannelSelected"></div></div>
-          <p class="ai-effective-status" id="aiScopeStatus" role="status" aria-live="polite"></p>
+        <section class="ai-agent-pane ai-agent-section" data-ai-editor-section="advanced">
+          <div class="grid"><label>Модель<select id="aiAgentModel"></select><small>Доступны только модели, сохранённые для действующего AI-провайдера.</small><small id="aiAgentModelStatus" class="ai-effective-status" role="status" aria-live="polite"></small><button type="button" class="outline" id="aiAgentModelRetry" data-i18n="modelsRetry">Повторить загрузку</button></label><label>Язык ответа<select id="aiAgentLanguage"><option value="auto">Определять по клиенту</option><option value="az">Азербайджанский</option><option value="ru">Русский</option><option value="en">Английский</option><option value="tr">Турецкий</option></select></label><label>Стиль общения<select id="aiAgentStyle"><option value="balanced">Сбалансированный</option><option value="precise">Точный и деловой</option><option value="creative">Дружелюбный</option></select></label></div>
+          <label>Задержка перед ответом, секунд<input id="aiAgentDelay" type="number" min="0" max="300" step="1" inputmode="numeric"><small>Допустимо от 0 до 300 секунд. Новый ответ отменяется, если сотрудник вмешается.</small></label>
         </section>
 
+        <section class="ai-agent-pane ai-agent-section" data-ai-editor-section="follow-ups"><div id="aiFollowUps"></div></section>
         <section class="ai-agent-pane ai-agent-section" data-ai-editor-section="schedule"><h3>График работы</h3><p class="sub">Вне графика сообщения остаются в очереди до следующего рабочего окна. Передача человеку в конце смены автоматически не выполняется.</p>
           <label class="ai-switch-row"><input id="aiScheduleEnabled" type="checkbox"><span><b>Работать по графику</b><small>Если выключено, агент доступен круглосуточно при остальных разрешениях.</small></span></label>
           <div id="aiScheduleFields" class="ai-schedule-fields"><label>Часовой пояс<input id="aiScheduleTimezone" list="aiScheduleTimezoneList" placeholder="Asia/Baku"><datalist id="aiScheduleTimezoneList"><option value="Asia/Baku"><option value="Europe/Moscow"><option value="Europe/Istanbul"><option value="UTC"></datalist><small>Используйте IANA-идентификатор, например Asia/Baku.</small></label><fieldset class="ai-weekdays"><legend>Рабочие дни</legend><label><input type="checkbox" name="aiScheduleDay" value="0"> Пн</label><label><input type="checkbox" name="aiScheduleDay" value="1"> Вт</label><label><input type="checkbox" name="aiScheduleDay" value="2"> Ср</label><label><input type="checkbox" name="aiScheduleDay" value="3"> Чт</label><label><input type="checkbox" name="aiScheduleDay" value="4"> Пт</label><label><input type="checkbox" name="aiScheduleDay" value="5"> Сб</label><label><input type="checkbox" name="aiScheduleDay" value="6"> Вс</label></fieldset><div class="grid"><label>Начало<input id="aiScheduleStart" type="time" value="09:00"></label><label>Окончание<input id="aiScheduleEnd" type="time" value="18:00"></label></div><p class="ai-effective-status" id="aiScheduleStatus" role="status" aria-live="polite"></p></div>
@@ -392,7 +427,31 @@
 
         <section class="ai-agent-pane ai-agent-section" data-ai-editor-section="knowledge"><a class="outline knowledge-center-inline-link" href="/app?view=knowledge_center" data-knowledge-center-link>Открыть Центр знаний</a><p class="sub" data-i18n="companyKnowledge">Эти знания компании доступны всем её агентам.</p><h3>База знаний агента</h3><p class="sub">Добавляйте FAQ и документы отдельно от инструкций. Изменения применяются к знаниям компании и не меняют основной промпт.</p><label>Название источника<input id="aiKnowledgeTitle"></label><label>Текст<textarea id="aiKnowledgeContent" rows="5" style="width:100%;border:1px solid var(--line);border-radius:9px;padding:10px"></textarea></label><button class="outline" id="aiAddKnowledge">Добавить текст</button><label>TXT / PDF / DOCX<input id="aiKnowledgeFile" type="file" accept=".txt,.pdf,.docx"></label><label>Название файла<input id="aiKnowledgeFileTitle" maxlength="180"></label><button class="outline" id="aiUploadKnowledge">Загрузить файл</button><div id="aiKnowledgeList"></div><button type="button" class="outline" data-ai-back-to-basics>Вернуться к настройкам агента</button></section>
 
-        <section class="ai-agent-pane ai-agent-section" data-ai-editor-section="triggers"><header class="ai-trigger-page-head"><div><h3 id="aiTriggerManagementTitle">Триггеры</h3><p class="sub" id="aiTriggerManagementDescription">Условия, при которых AI выполняет определённые действия.</p></div><button type="button" class="primary" id="aiTriggerCreate">Создать</button></header><div class="ai-trigger-filters"><input id="aiTriggerSearch" type="search" placeholder="Поиск по триггерам" aria-label="Поиск по триггерам"><select id="aiTriggerStatusFilter" aria-label="Фильтр по статусу"><option value="">Все статусы</option><option value="active">Включён</option><option value="inactive">Выключен</option></select><select id="aiTriggerActionFilter" aria-label="Фильтр по действию"><option value="">Все действия</option></select></div><div id="aiTriggerList" class="ai-trigger-list"></div><div class="ai-trigger-pagination"><span id="aiTriggerCount" aria-live="polite"></span><button type="button" class="outline" id="aiTriggerPrevious">Назад</button><button type="button" class="outline" id="aiTriggerNext">Далее</button></div><p id="aiTriggerExpertNote" class="sub" hidden></p><details id="aiTriggerEditorDetails" class="ai-trigger-editor"><summary id="aiTriggerEditorSummary">Создать или изменить триггер</summary><div class="ai-trigger-editor-form"><p class="sub" id="aiTriggerProviderHint">Список действий меняется в зависимости от источника сообщений.</p><p class="sub" id="aiHandoffCapabilityNote" role="note">Система распознаёт явное недовольство на AZ/RU/EN без отдельного AI-запроса и передаёт диалог сотруднику. Нейтральное сообщение, цитата или пересказ чужой жалобы сами по себе не запускают передачу. Прямая просьба о человеке и настроенные триггеры продолжают работать.</p><div class="grid"><label>Название триггера<input id="aiTriggerName"></label><label>Условие<select id="aiTriggerType"><option value="new_inquiry">Новое обращение</option><option value="phone_received">Получен телефон</option><option value="phrase">Ключевая фраза</option></select></label><label>Ключевая фраза<input id="aiTriggerPhrase" placeholder="Например: оператор | менеджер"></label><label data-ai-trigger-kommo-only>Целевой Stage ID<input id="aiTriggerStage"></label><label data-ai-trigger-kommo-only>Текст задачи<input id="aiTriggerTask"></label><label data-ai-trigger-native-only>Название подтверждённой компании<input id="aiNativeCompanyName"></label><label data-ai-trigger-native-only>Название сделки<input id="aiNativeDealTitle"></label><label data-ai-trigger-native-only>Pipeline UUID/ID<input id="aiNativePipelineId"></label><label data-ai-trigger-native-only>Stage UUID/ID<input id="aiNativeStageId"></label><label data-ai-trigger-native-only>Масъул əməkdaş ID<input id="aiNativeResponsibleId" type="number" min="1"></label><label data-ai-trigger-native-only>Mətn tapşırığı<input id="aiNativeTaskText"></label><label data-ai-trigger-native-only>Task UUID (status üçün)<input id="aiNativeTaskId"></label></div><p>Действие после срабатывания:</p><label><input type="checkbox" name="aiTriggerAction" value="call_expert"> Вызвать AI-эксперта</label><label><input type="checkbox" name="aiTriggerAction" value="handoff"> Передать менеджеру</label><label><input type="checkbox" name="aiTriggerAction" value="handoff_after_reply"> Ответить и передать менеджеру</label><label data-ai-trigger-kommo-only><input type="checkbox" name="aiTriggerAction" value="update_phone"> Записать проверенный телефон Kommo</label><label data-ai-trigger-kommo-only><input type="checkbox" name="aiTriggerAction" value="move_stage"> Изменить этап Kommo</label><label data-ai-trigger-kommo-only><input type="checkbox" name="aiTriggerAction" value="create_task"> Создать задачу Kommo</label><label data-ai-trigger-native-only><input type="checkbox" name="aiTriggerAction" value="native_find_create_contact"> Найти native-контакт</label><label data-ai-trigger-native-only><input type="checkbox" name="aiTriggerAction" value="native_find_create_company"> Найти/создать компанию (имя должно быть в сообщении клиента)</label><label data-ai-trigger-native-only><input type="checkbox" name="aiTriggerAction" value="native_find_create_deal"> Найти/создать сделку</label><label data-ai-trigger-native-only><input type="checkbox" name="aiTriggerAction" value="native_move_stage"> Изменить этап native-сделки</label><label data-ai-trigger-native-only><input type="checkbox" name="aiTriggerAction" value="native_assign_responsible"> Назначить ответственного</label><label data-ai-trigger-native-only><input type="checkbox" name="aiTriggerAction" value="native_create_task"> Создать native-задачу</label><label data-ai-trigger-native-only><input type="checkbox" name="aiTriggerAction" value="native_get_deal_status"> Получить статус сделки</label><label data-ai-trigger-native-only><input type="checkbox" name="aiTriggerAction" value="native_get_task_status"> Получить статус задачи</label><label><input id="aiTriggerEnabled" type="checkbox"> Триггер включён</label><button class="outline" id="aiAddTrigger">Сохранить триггер</button></div></details></section>
+        <section class="ai-agent-pane ai-agent-section" data-ai-editor-section="triggers"><header class="ai-trigger-page-head"><div><h3 id="aiTriggerManagementTitle">Триггеры</h3><p class="sub" id="aiTriggerManagementDescription">Условия, при которых AI выполняет определённые действия.</p></div><button type="button" class="primary" id="aiTriggerCreate">Создать</button></header><div class="ai-trigger-filters"><input id="aiTriggerSearch" type="search" placeholder="Поиск по триггерам" aria-label="Поиск по триггерам"><select id="aiTriggerStatusFilter" aria-label="Фильтр по статусу"><option value="">Все статусы</option><option value="active">Включён</option><option value="inactive">Выключен</option></select><select id="aiTriggerActionFilter" aria-label="Фильтр по действию"><option value="">Все действия</option></select></div><div id="aiTriggerList" class="ai-trigger-list"></div><div class="ai-trigger-pagination"><span id="aiTriggerCount" aria-live="polite"></span><button type="button" class="outline" id="aiTriggerPrevious">Назад</button><button type="button" class="outline" id="aiTriggerNext">Далее</button></div><p id="aiTriggerExpertNote" class="sub" hidden></p><details id="aiTriggerEditorDetails" class="ai-trigger-editor"><summary id="aiTriggerEditorSummary">Создать или изменить триггер</summary><div class="ai-trigger-editor-form"><p class="sub" id="aiTriggerProviderHint">Список действий меняется в зависимости от источника сообщений.</p><p class="sub" id="aiHandoffCapabilityNote" role="note">Система распознаёт явное недовольство на AZ/RU/EN без отдельного AI-запроса и передаёт диалог сотруднику. Нейтральное сообщение, цитата или пересказ чужой жалобы сами по себе не запускают передачу. Прямая просьба о человеке и настроенные триггеры продолжают работать.</p><div class="grid"><label>Название триггера<input id="aiTriggerName"></label><label>Условие<select id="aiTriggerType"><option value="semantic">Условие по смыслу</option><option value="new_inquiry">Новое обращение</option><option value="phone_received">Получен телефон</option><option value="phrase">Ключевая фраза</option></select></label><label id="aiTriggerPhraseField">Ключевая фраза<input id="aiTriggerPhrase" placeholder="Например: оператор | менеджер"></label></div>
+          <div id="aiSemanticFields" class="ai-trigger-semantic" hidden>
+            <label><span data-trigger-copy="semanticText">Когда должно сработать правило?</span><textarea id="aiSemanticText" rows="3" maxlength="700"></textarea></label>
+            <label><span data-trigger-copy="responseInstructions">Инструкция для ответа AI</span><textarea id="aiSemanticReply" rows="2" maxlength="700"></textarea></label>
+            <div class="grid">
+              <label><span data-trigger-copy="priority">Приоритет (больше — раньше)</span><input type="number" id="aiSemanticPriority" min="0" max="100" value="50"></label>
+              <label><span data-trigger-copy="limit">Лимит на чат (0 — без лимита)</span><input type="number" id="aiSemanticLimit" min="0" max="100" value="1"></label>
+            </div>
+            <details>
+              <summary data-trigger-copy="filters">Дополнительные условия</summary>
+              <div class="grid">
+                <label><span data-trigger-copy="channel">Канал</span><select id="aiSemanticChannel"></select></label>
+                <label><span data-trigger-copy="pipeline">Воронка</span><select id="aiSemanticPipeline"></select></label>
+                <label><span data-trigger-copy="stage">Этап сделки</span><select id="aiSemanticStage"></select></label>
+                <label><span data-trigger-copy="dialogState">Состояние диалога</span><select id="aiSemanticState"></select></label>
+              </div>
+            </details>
+            <p class="sub" data-trigger-copy="previewOnly">Смысловые триггеры доступны для тестирования. Действия в CRM подключаются отдельным этапом.</p>
+          </div>
+          <div class="grid"><label data-ai-trigger-kommo-only>Целевой Stage ID<input id="aiTriggerStage"></label><label data-ai-trigger-kommo-only>Текст задачи<input id="aiTriggerTask"></label><label data-ai-trigger-native-only>Название подтверждённой компании<input id="aiNativeCompanyName"></label><label data-ai-trigger-native-only>Название сделки<input id="aiNativeDealTitle"></label><label data-ai-trigger-native-only>Pipeline UUID/ID<input id="aiNativePipelineId"></label><label data-ai-trigger-native-only>Stage UUID/ID<input id="aiNativeStageId"></label><label data-ai-trigger-native-only>Масъул əməkdaş ID<input id="aiNativeResponsibleId" type="number" min="1"></label><label data-ai-trigger-native-only>Mətn tapşırığı<input id="aiNativeTaskText"></label><label data-ai-trigger-native-only>Task UUID (status üçün)<input id="aiNativeTaskId"></label></div><div id="aiTriggerOrderPanel" hidden>
+              <h4 data-trigger-copy="actionSequence">Порядок действий</h4>
+              <ol id="aiTriggerOrder" class="ai-trigger-action-order"></ol>
+            </div>
+            <details class="ai-trigger-action-picker"><summary data-trigger-copy="chooseActions">Выбрать действия</summary><label><input type="checkbox" name="aiTriggerAction" value="call_expert"> Вызвать AI-эксперта</label><label><input type="checkbox" name="aiTriggerAction" value="handoff"> Передать менеджеру</label><label><input type="checkbox" name="aiTriggerAction" value="handoff_after_reply"> Ответить и передать менеджеру</label><label data-ai-trigger-kommo-only><input type="checkbox" name="aiTriggerAction" value="update_phone"> Записать проверенный телефон Kommo</label><label data-ai-trigger-kommo-only><input type="checkbox" name="aiTriggerAction" value="move_stage"> Изменить этап Kommo</label><label data-ai-trigger-kommo-only><input type="checkbox" name="aiTriggerAction" value="create_task"> Создать задачу Kommo</label><label data-ai-trigger-native-only><input type="checkbox" name="aiTriggerAction" value="native_find_create_contact"> Найти native-контакт</label><label data-ai-trigger-native-only><input type="checkbox" name="aiTriggerAction" value="native_find_create_company"> Найти/создать компанию (имя должно быть в сообщении клиента)</label><label data-ai-trigger-native-only><input type="checkbox" name="aiTriggerAction" value="native_find_create_deal"> Найти/создать сделку</label><label data-ai-trigger-native-only><input type="checkbox" name="aiTriggerAction" value="native_move_stage"> Изменить этап native-сделки</label><label data-ai-trigger-native-only><input type="checkbox" name="aiTriggerAction" value="native_assign_responsible"> Назначить ответственного</label><label data-ai-trigger-native-only><input type="checkbox" name="aiTriggerAction" value="native_create_task"> Создать native-задачу</label><label data-ai-trigger-native-only><input type="checkbox" name="aiTriggerAction" value="native_get_deal_status"> Получить статус сделки</label><label data-ai-trigger-native-only><input type="checkbox" name="aiTriggerAction" value="native_get_task_status"> Получить статус задачи</label></details>
+            <label><input id="aiTriggerEnabled" type="checkbox" role="switch"> <span data-trigger-copy="enabled">Триггер включён</span></label><button class="outline" id="aiAddTrigger">Сохранить триггер</button></div></details></section>
 
         <footer class="ai-editor-footer"><button class="primary" id="aiSaveAgent">Сохранить изменения</button><button class="outline" id="aiCancelAgent">Отмена</button></footer>
       </article>
@@ -1534,11 +1593,13 @@ body[data-app-ui=kwid] .app-avatar-button{position:relative;border-radius:50%}
     renderProfile(state.me);
     document.dispatchEvent(new Event('tenant-app-first-view'));
     const bootstrap=[];
-    if(nativeAction('tasks','view')||state.capabilities.modules?.tasks)bootstrap.push(new Promise(resolve=>{const start=()=>resolve(window.tenantTaskFlow?window.tenantTaskFlow.start():Promise.all([state.capabilities.modules?.tasks?loadTasks(false):null,nativeAction('tasks','view')?loadNativeTasks():null,(nativeAction('tasks','create')||nativeAction('tasks','update'))?loadNativeTaskOptions():null]));if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',start,{once:true});else start();}));
-    if(canLoadKommoDeals())bootstrap.push(loadDeals(false));
-    if(nativeAction('deals','view'))bootstrap.push(loadNativeDeals());
-    if(nativeCompanyAction('view'))bootstrap.push(loadNativeCompanies());
-    if(nativeAction('customers','view'))bootstrap.push(loadNativeContacts());
+    if(state.view!=='dialogs'){
+      if(nativeAction('tasks','view')||state.capabilities.modules?.tasks)bootstrap.push(new Promise(resolve=>{const start=()=>resolve(state.view==='dialogs'?null:window.tenantTaskFlow?window.tenantTaskFlow.start():Promise.all([state.capabilities.modules?.tasks?loadTasks(false):null,nativeAction('tasks','view')?loadNativeTasks():null,(nativeAction('tasks','create')||nativeAction('tasks','update'))?loadNativeTaskOptions():null]));if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',start,{once:true});else start();}));
+      if(canLoadKommoDeals())bootstrap.push(loadDeals(false));
+      if(nativeAction('deals','view'))bootstrap.push(loadNativeDeals());
+      if(nativeCompanyAction('view'))bootstrap.push(loadNativeCompanies());
+      if(nativeAction('customers','view'))bootstrap.push(loadNativeContacts());
+    }
     await Promise.allSettled(bootstrap)})();
 })();
 </script>
@@ -1574,6 +1635,7 @@ body[data-app-ui=kwid] .app-avatar-button{position:relative;border-radius:50%}
 <script src="/assets/tenant-ai-state.js"></script>
 <script src="/assets/tenant-ai-expert-editor.js"></script>
 <script src="/assets/tenant-ai-agents.js"></script>
+<script src="/assets/tenant-ai-follow-ups.js"></script>
 <script src="/assets/tenant-ai-business-analyst.js"></script>
 <script src="/assets/tenant-ai-analytics.js"></script>
 <script src="/assets/tenant-ai-testing.js"></script>
@@ -1584,6 +1646,7 @@ body[data-app-ui=kwid] .app-avatar-button{position:relative;border-radius:50%}
 <script src="/assets/tenant-agent-library.js"></script>
 <script src="/assets/tenant-dialog-source-tabs.js"></script>
 <script src="/assets/tenant-whatsapp-message-actions.js"></script>
+<script src="/assets/tenant-tiktok-comments.js"></script>
 <script src="/assets/tenant-tiktok-dialogs.js"></script>
 <script src="/assets/tenant-operator-dialogs.js"></script>
 <script src="/assets/tenant-dialog-new-chat.js"></script>

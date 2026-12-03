@@ -312,6 +312,23 @@ def video_reserved_calls(base_calls, *, response_policy_enabled, audio_enabled,
     return calls
 
 
+def _native_stage_instructions(cur, tenant, job, scopes):
+    rules = {(scope['pipeline_id'], scope['stage_id']): scope.get('instructions') or ''
+             for scope in scopes if isinstance(scope, dict) and scope.get('provider') == 'native_stage'}
+    if not any(rules.values()) or job['provider'] != 'connect':
+        return ''
+    if '@g.us' in job['conversation_id']:
+        return ''
+    cur.execute('''SELECT d.pipeline_id,d.stage_id FROM saas_crm_native_deals d
+      JOIN saas_tenant_pipelines p USING (tenant_id,pipeline_id)
+      JOIN saas_tenant_pipeline_stages s USING (tenant_id,pipeline_id,stage_id)
+      WHERE d.tenant_id=%s::uuid AND d.channel_id=%s::uuid AND d.conversation_id=%s
+        AND d.archived_at IS NULL AND p.active
+      ORDER BY d.id LIMIT 2''', (tenant, job['channel_id'], job['conversation_id']))
+    rows = cur.fetchall()
+    return rules.get((rows[0]['pipeline_id'], rows[0]['stage_id']), '') if len(rows) == 1 else ''
+
+
 def reserve_run(job, *, pipeline_id, stage_id, model, reserved_calls=1, video_requested=False):
     """Reserve shared Chat AI calls before contacting the provider."""
     if type(reserved_calls) is not int or not 1 <= reserved_calls <= 4:
@@ -401,13 +418,16 @@ def reserve_run(job, *, pipeline_id, stage_id, model, reserved_calls=1, video_re
                 raise TenantLinearError('Agent modeli Chat AI ayarları ilə uyğun deyil.', 409)
             scopes = row['scopes'] if isinstance(row['scopes'], list) else []
             provider = str(job.get('provider') or 'kommo')
-            scope = next((item for item in scopes if isinstance(item, dict)
-                and str(item.get('provider') or 'kommo') == provider
-                and (provider == 'connect' or (str(item.get('pipeline_id')) == str(pipeline_id)
-                    and str(item.get('stage_id')) == str(stage_id)))
-                and (not item.get('channel_id') or str(item['channel_id']).casefold()==str(job.get('channel_id') or '').casefold())), None)
+            from tenant_ai_source_scope import matching_scope
+            from tenant_ai_group_coordination import group_jid
+            scope = matching_scope(scopes, provider, job.get('channel_id'), pipeline=pipeline_id,
+                                   stage=stage_id, group=provider=='connect' and bool(group_jid(job['conversation_id'])))
             if not scope:
                 raise TenantLinearError('Deal artıq agentin əhatə dairəsində deyil.', 409)
+            stage_instructions = str(scope.get('instructions') or '')
+            native_instructions = _native_stage_instructions(cur, tenant, job, scopes)
+            if native_instructions:
+                stage_instructions = '\n'.join(text for text in (stage_instructions, native_instructions) if text)
             cur.execute('''SELECT id FROM saas_ai_agent_runs WHERE tenant_id=%s::uuid AND agent_id=%s::uuid
               AND event_fingerprint=%s AND revision=%s''', (tenant,job['agent_id'],job['event_fingerprint'],job['revision']))
             if cur.fetchone():
@@ -455,7 +475,7 @@ def reserve_run(job, *, pipeline_id, stage_id, model, reserved_calls=1, video_re
               'settings_version':str(row['settings_version']),
               'agent_name':row['name'],'agent_instructions':row['instructions'],'agent_language':row['language'],
               'response_policy':row.get('response_policy') or {},
-              'agent_style':row['style'],'agent_safety':row.get('safety') or {},'scope_instructions':str(scope.get('instructions') or ''),
+              'agent_style':row['style'],'agent_safety':row.get('safety') or {},'scope_instructions':stage_instructions,
               'agent_version':row['agent_version'],'conversation_revision':conversation.get('revision') if conversation else row.get('conversation_revision'),
               'mode':'automatic' if pilot_live else row['mode'],
               'auto_send_enabled':True if pilot_live else row['auto_send_enabled'],'crm_actions_enabled':row['crm_actions_enabled'],

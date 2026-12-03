@@ -124,6 +124,20 @@ class OwnerPilotTests(unittest.IsolatedAsyncioTestCase):
             profile,source,thread,request,history=draft.call_args.args
             self.assertEqual((profile["telegram_id"],source,thread,request),(100,self.scope[1],"peer",payload["request"]))
             self.assertEqual([row["body"] for row in history["messages"]],["hello"])
+        review={"thread":"peer","review":True}
+        with patch("tenant_tiktok_ai_draft.availability",return_value={"available":True}), \
+             patch("tenant_tiktok_api.read_exact_thread") as history:
+            response=await self.crm.post(self.path,params=params,headers={"Origin":self.origin},json=review)
+            self.assertEqual((response.status,await response.json()),(200,{"available":False}))
+            history.assert_not_called()
+        with patch("tenant_tiktok_ai_draft.availability",return_value={"available":True,"review":True}), \
+             patch("tenant_tiktok_ai_draft.generate_draft",return_value={"available":True,"text":"Review draft","source_message_id":"11"}) as draft:
+            response=await self.crm.post(self.path,params=params,headers={"Origin":self.origin},json=review)
+            self.assertEqual((response.status,await response.json()),
+                             (200,{"available":True,"text":"Review draft","source_message_id":"11"}))
+            self.assertEqual(draft.call_args.kwargs,{"review":True})
+            self.assertIsNone(draft.call_args.args[3])
+            self.assertEqual(draft.call_args.args[4]["messages"][0]["message"],"11")
         self.assertEqual(self.dispatches,[])
 
     async def test_assigned_staff_cannot_manage_login_or_act_as_another_operator(self):

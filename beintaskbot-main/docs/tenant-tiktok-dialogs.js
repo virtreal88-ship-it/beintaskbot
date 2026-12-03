@@ -22,7 +22,10 @@
       if(stored)return stored;
       response=await request();
     }
-    if(!response.ok)throw Object.assign(Error('TikTok · '+response.status),{status:response.status});
+    if(!response.ok){
+      const issue=await response.json().catch(()=>null);
+      throw Object.assign(Error('TikTok · '+response.status),{status:response.status,code:issue?.error});
+    }
     const payload=await response.json(),tag=hit&&response.headers.get('ETag');
     if(tag&&!signal?.aborted)void cache.write(hit,tag,structuredClone(payload),new Blob([JSON.stringify(payload)]).size);
     return payload;
@@ -36,20 +39,20 @@
     #operatorRows:has([data-tiktok-dialogs] .operator-row)>.operator-row,[data-tiktok-dialogs]>.operator-row{flex:none}
     [data-tiktok-dialogs]{display:contents}
     [data-tiktok-chat] [data-tiktok-pending]{display:contents}
+    [data-tiktok-chat] .operator-message:has([data-tiktok-command]) [data-tiktok-native-status]{display:none}
     [data-tiktok-chat] .operator-composer .operator-accept-action{margin:0}
 
 
     [data-tiktok-chat] .operator-error:empty,[data-tiktok-chat] [data-tiktok-entry]:empty{display:none}
-    [data-tiktok-chat] [data-tiktok-command-status]{max-height:5.5rem;overflow:auto}
     [data-tiktok-new-marker]{text-align:center;color:var(--brand);font-size:.82rem}
   `);
   document.head.append(style);
   const statuses = {posting:'Отправляется', queued:'В очереди', sending:'Отправляется',
-    submitted:'Ожидает подтверждения TikTok', accepted:'Доставлено', unknown:'Результат неизвестен',
+    submitted:'Отправка не подтверждена TikTok', accepted:'Принято TikTok', unknown:'Результат неизвестен',
     cancelled:'Не отправлено', missing:'Команда не зарегистрирована'};
   const otherStatuses={
-    az:{posting:'Göndərilir',queued:'Növbədə',sending:'Göndərilir',submitted:'TikTok təsdiqi gözlənilir',accepted:'Çatdırılıb',unknown:'Nəticə naməlumdur',cancelled:'Göndərilmədi',missing:'Sorğu qeydə alınmayıb'},
-    en:{posting:'Sending',queued:'Queued',sending:'Sending',submitted:'Awaiting TikTok confirmation',accepted:'Delivered',unknown:'Outcome unknown',cancelled:'Not sent',missing:'Request not registered'}
+    az:{posting:'Göndərilir',queued:'Növbədə',sending:'Göndərilir',submitted:'Göndərmə TikTok tərəfindən təsdiqlənməyib',accepted:'TikTok qəbul edib',unknown:'Nəticə naməlumdur',cancelled:'Göndərilmədi',missing:'Sorğu qeydə alınmayıb'},
+    en:{posting:'Sending',queued:'Queued',sending:'Sending',submitted:'Send not confirmed by TikTok',accepted:'Accepted by TikTok',unknown:'Outcome unknown',cancelled:'Not sent',missing:'Request not registered'}
   };
   const sendStages={
     ru:{session:'Сессия шлюза',owner:'Проверка аккаунта',history:'Загрузка переписки',assignment:'Назначение диалога',composer:'Поле отправки TikTok',access:'Проверка прав сотрудника',target:'Проверка получателя'},
@@ -57,6 +60,12 @@
     en:{session:'Gateway session',owner:'Account verification',history:'Conversation history',assignment:'Conversation assignment',composer:'TikTok composer',access:'Staff permission check',target:'Recipient check'}
   };
   const statusText=key=>(otherStatuses[window.tenantI18n?.language]||statuses)[key]||statuses.unknown;
+  const transportCopy={
+    ru:{login_required:'Для отправки владелец должен снова войти в TikTok в разделе «Интеграции».',transport_unavailable:'Отправка в TikTok временно недоступна.'},
+    az:{login_required:'Göndərmək üçün sahib «İnteqrasiyalar» bölməsində TikTok hesabına yenidən daxil olmalıdır.',transport_unavailable:'TikTok-a göndərmək müvəqqəti mümkün deyil.'},
+    en:{login_required:'The owner must sign into TikTok again in Integrations to send messages.',transport_unavailable:'Sending to TikTok is temporarily unavailable.'}
+  };
+  const transportNotice=reason=>(transportCopy[window.tenantI18n?.language]||transportCopy.ru)[reason]||'';
   const chatCopy={
     ru:{back:'Назад к диалогам',new:'Новые сообщения',unread:'непрочитанных',write:'Сообщение клиенту',send:'Отправить',company:'Компания',retry:'Повторить'},
     az:{back:'Dialoqlara qayıt',new:'Yeni mesajlar',unread:'oxunmamış',write:'Müştəriyə mesaj',send:'Göndər',company:'Şirkət',retry:'Yenidən cəhd et'},
@@ -163,6 +172,19 @@
   }
   function draw() {
     if (!context) return;
+    const comments=window.tenantTikTokComments;
+    if(comments&&context.commentSummary){
+      let button=host.querySelector('[data-tiktok-comments]');
+      if(!button){
+        button=node('button','','outline');button.type='button';button.dataset.tiktokComments='';
+        button.onclick=()=>{const ctx=context;comments.open({request:(q,data,signal)=>chatApi(ctx,q,data,signal),
+          signal:ctx.abort.signal,readOnly:ctx.readOnly,statusText,openThread:id=>{
+            const row=ctx.rows.find(r=>r.thread===id);if(row&&ctx===context)open(row);
+          }});};host.prepend(button);
+      }
+      const title=comments.copy()[0]+(context.commentSummary.unread?' ('+context.commentSummary.unread+')':'');
+      if(button.textContent!==title)button.textContent=title;
+    }
     const stamp=JSON.stringify([context.rows,[...context.companyNames],context.error,context.search,context.own,context.queue,chat?.id,window.tenantI18n?.language]);
     const nativeFirst=host.parentElement?.querySelector('[data-open-operator]');
     if(context.drawStamp===stamp&&nativeFirst===context.nativeFirst)return;
@@ -203,13 +225,16 @@
     if(context.error){const hint=node('small',context.error);hint.dataset.listError='';host.append(hint);}
   }
   function updateUnreadCount(){
-    window.tenantOperator?.setTikTokUnread?.(context?.rows.reduce((total,row)=>total+(row.unread||0),0)||0);
+    window.tenantOperator?.setTikTokUnread?.((context?.rows.reduce((total,row)=>total+(row.unread||0),0)||0)+(context?.commentSummary?.unread||0));
   }
   const atBottom=log=>log.scrollTop+log.clientHeight>=log.scrollHeight-20;
   async function markVisibleRead(view) {
     if(!view.isCurrent()||view.reading||document.hidden||!document.hasFocus()||!atBottom(view.log))return;
     const last=view.messages.findLast(row=>row.new_incoming&&row.sequence>view.readThrough);
     if(!last)return;
+    const bubble=view.log.querySelector('[data-message-id="'+CSS.escape(last.message)+'"]');
+    const rect=bubble?.getBoundingClientRect(),viewport=view.log.getBoundingClientRect();
+    if(!rect||rect.bottom<=viewport.top||rect.top>=viewport.bottom)return;
     view.reading=true;
     try {
       const result=await chatApi(context,{read:'1'},{thread:view.id,message:last.message},view.abort.signal);
@@ -260,7 +285,11 @@
       }
       bubble.querySelector('footer')?.before(box);
     }
-    if(row.outgoing)bubble.querySelector('[data-message-footer-actions]')?.append(node('small',statusText('accepted')));
+    if(row.outgoing){
+      const status=node('small',statusText('accepted'));
+      status.dataset.tiktokNativeStatus='';
+      bubble.querySelector('[data-message-footer-actions]')?.append(status);
+    }
     return bubble;
   }
   async function refreshHistory(view, older=false) {
@@ -288,7 +317,8 @@
       if(result.work){
         workControls(view,result.work,result.read_only);
         if(result.work.revision===view.workState.revision){
-          view.canReplyKnown=result.can_reply===true||view.canReplyKnown;
+          if(result.send_unavailable_reason)context.sendBlocked=result.send_unavailable_reason;
+          view.canReplyKnown=result.can_reply===true;
           updateComposer(view,result.can_reply===true);
         }
       }
@@ -321,12 +351,13 @@
         }
         fragment.append(bubble);
       }
-      const log=view.log, height=log.scrollHeight, follow=atBottom(log);
+      const log=view.log, height=log.scrollHeight;
+      // Restored commands may already fill the viewport before the first page of history arrives.
+      const follow=!view.messages.length||atBottom(log);
       if (older) { view.messages.unshift(...fresh);log.prepend(fragment); }
       else {
         view.messages.push(...fresh);log.insertBefore(fragment,view.pendingHost);
         if(!follow&&newIncoming.length)view.jump.hidden=false;
-        reconcileCommands(view);
       }
       const savedEvents=Array.isArray(result.operator_events)?result.operator_events:view.operatorEvents;
       const eventKey=JSON.stringify(savedEvents||[]);
@@ -335,11 +366,14 @@
         const messages=view.messages.map(row=>({id:row.message,happened_at:row.sent_at?new Date(row.sent_at*1000).toISOString():null}));
         window.tenantOperator.placeOperatorEvents(log,{messages,operator_events:savedEvents,showOperatorEventActors:true});
       }
+      reconcileCommands(view);
+      if(!older)view.offerReview?.();
       if(older)log.scrollTop+=log.scrollHeight-height;
       else{
         if(follow)log.scrollTop=log.scrollHeight;
         void markVisibleRead(view);
       }
+      view.lastHistoryRevision=result.work?.revision;
       view.error.textContent='';
       if(older && view.awaitingEarlier)view.error.textContent='Запрошена более ранняя история TikTok.';
       else if(older && !latest.length && result.earlier_available)view.error.textContent='Более ранняя история пока недоступна.';
@@ -357,12 +391,22 @@
     try{sessionStorage.setItem(pendingKey(view),JSON.stringify(view.commands.slice(-40).map(({posting,...command})=>command)));}catch{}
   }
   function updateComposer(view,allowed){
+    allowed=!!allowed&&!context?.sendBlocked;
+    if(view.connectionNotice){
+      const text=transportNotice(context?.sendBlocked);
+      if(view.connectionNotice.textContent!==text)view.connectionNotice.textContent=text;
+      if(view.connectionNotice.hidden!==!text)view.connectionNotice.hidden=!text;
+    }
+    const setDisabled=(el,value)=>{if(el&&el.disabled!==value)el.disabled=value;};
+    if(view.emoji&&view.emojiDisabled!==!allowed){
+      view.emojiDisabled=!allowed;view.emoji.setDisabled(!allowed);
+    }
     view.allowed=allowed;
-    if(view.phoneButton)view.phoneButton.disabled=!allowed;
-    view.input.disabled=!allowed;
-    view.emoji?.setDisabled(!allowed);
-    view.send.disabled=!allowed||!view.input.value.trim();
-    if(view.ai)view.ai.disabled=!allowed||!view.aiCapability?.available||!!view.aiBusy;
+    setDisabled(view.phoneButton,!allowed);
+    setDisabled(view.input,!allowed);
+    setDisabled(view.attachButton,!allowed||!!view.input.value.trim());
+    setDisabled(view.send,!allowed||(!view.input.value.trim()&&!view.attachment));
+    setDisabled(view.ai,!allowed||!view.aiCapability?.available||!!view.aiBusy);
   }
   function reconcileCommands(view){
     const known=new Set(view.messages.map(row=>row.message));
@@ -371,58 +415,98 @@
     const displayed=new Set(view.receipts);
     view.commands=view.commands.filter(command=>!command.receipt||!known.has(command.receipt));
     saveCommands(view);
-    view.pendingHost.replaceChildren();
-    view.commandStatus.replaceChildren();
+    const previous=new Map([...view.log.querySelectorAll('[data-tiktok-command]')].map(el=>[el.dataset.tiktokCommand,el]));
+    const byId=new Map(view.messages.map(row=>[row.message,row]));
+    const anchors=[...view.log.children].filter(el=>el.dataset.messageId||el.dataset.operatorTimelineEvent).map(el=>{
+      const row=byId.get(el.dataset.messageId);
+      return {el,sequence:row?.sequence,at:row?.sent_at?row.sent_at*1000:Date.parse(el.querySelector(':scope > time')?.dateTime)};
+    });
+    const matches=(row,command)=>!command.receipt&&!command.isFile&&!row.media_kind&&command.status!=='cancelled'&&row.outgoing&&row.body===command.text&&
+      !displayed.has(row.message)&&(command.after!=null?row.sequence>command.after:
+        row.sent_at&&command.queuedAt&&row.sent_at*1000>=command.queuedAt-1000);
+    const pendingGroups=new Map();
     for(const command of view.commands){
-      // History and the correlated acknowledgement are separate requests. When a
-      // plausible new native bubble is already visible, keep only a neutral
-      // command status until the actual receipt arrives. Never infer delivery.
-      const echo=command.status!=='cancelled'&&view.messages.find(row=>row.outgoing&&row.body===command.text&&!displayed.has(row.message)&&
-        (command.after!=null?row.sequence>command.after:row.sent_at&&command.queuedAt&&row.sent_at*1000>=command.queuedAt-1000));
+      // A single plausible echo can host the pending status. Ambiguous copies keep their own rows.
+      const candidates=view.messages.filter(row=>matches(row,command));
+      const echo=candidates.length===1&&!view.commands.some(other=>other!==command&&matches(candidates[0],other))?candidates[0]:null;
       if(echo)displayed.add(echo.message);
-      const target=echo?view.commandStatus:view.pendingHost;
-      const bubble=node(echo?'div':'article');
-      if(target===view.pendingHost){
+      const queuedAt=command.queuedAt||command.lastSubmittedAt;
+      const anchor=anchors.find(item=>Number.isFinite(queuedAt)&&Number.isFinite(item.at)
+        ?item.at>queuedAt:command.after!=null&&item.sequence>command.after)?.el;
+      const before=anchor?.previousElementSibling===view.marker&&view.marker?view.marker:anchor||view.pendingHost;
+      const destination=echo&&view.log.querySelector('[data-message-id="'+CSS.escape(echo.message)+'"]');
+      const signature=JSON.stringify([command.status,command.text,command.failureStage,command.rejectedReason,view.retryFile?.id===command.id,echo?.message,queuedAt,view.allowed,window.tenantI18n?.language]);
+      let bubble=previous.get(command.id);
+      previous.delete(command.id);
+      if(!destination&&!pendingGroups.has(before))pendingGroups.set(before,[]);
+      if(bubble?.dataset.commandVersion===signature){
+        if(destination){if(bubble.parentElement!==destination)destination.append(bubble);}
+        else pendingGroups.get(before).push(bubble);
+        continue;
+      }
+      bubble?.remove();
+      bubble=node(destination?'div':'article');
+      bubble.dataset.tiktokCommand=command.id;
+      bubble.dataset.commandVersion=signature;
+      if(!destination){
         bubble.className='operator-message';
         bubble.dataset.direction='outgoing';
+        if(queuedAt&&Number.isFinite(new Date(queuedAt).getTime()))bubble.dataset.messageAt=new Date(queuedAt).toISOString();
+        bubble.append(node('div',command.text,'operator-message-body'));
       }
-      bubble.dataset.tiktokCommand=command.id;
-      if(!echo)bubble.append(node('div',command.text,'operator-message-body'));
       const stage=command.status==='cancelled'&&(sendStages[window.tenantI18n?.language]||sendStages.ru)[command.failureStage];
-      const unconfirmed=command.status==='submitted'&&!command.receipt&&command.observation;
-      const copy={ru:'Отправка не подтверждена TikTok',az:'Göndərmə TikTok tərəfindən təsdiqlənməyib',en:'Send not confirmed by TikTok'};
-      const meta=node('small',(unconfirmed?(copy[window.tenantI18n?.language]||copy.en):statusText(command.status))+(stage?' · '+stage:''),'operator-message-meta');
+      const refused=transportNotice(command.rejectedReason);
+      const meta=node('small',statusText(command.status)+(refused?' · '+refused:stage?' · '+stage:''),'operator-message-meta');
       meta.setAttribute('role','status');
       bubble.append(meta);
-      if(command.status==='missing'&&view.allowed){
+      if(command.status==='missing'&&view.allowed&&(!command.isFile||view.retryFile?.id===command.id)){
         const retry=node('button',labels().retry,'outline');retry.type='button';
-        retry.onclick=()=>queueCommand(view,command);
+        retry.onclick=()=>queueCommand(view,command,command.isFile?view.retryFile?.file:null);
         bubble.append(retry);
       }
-      target.append(bubble);
+      if(command.status==='missing'&&command.isFile&&view.retryFile?.id!==command.id){
+        bubble.append(node('small',({ru:'Для новой попытки прикрепите файл заново.',az:'Yenidən cəhd etmək üçün faylı təkrar əlavə edin.',en:'Attach the file again for a new attempt.'})[window.tenantI18n?.language]||'Attach the file again.'));
+      }
+      if(destination)destination.append(bubble);else pendingGroups.get(before).push(bubble);
     }
+    previous.forEach(el=>el.remove());
+    for(const [anchor,group] of pendingGroups){
+      let before=anchor;
+      for(const bubble of group.reverse()){
+        let next=bubble.nextElementSibling;
+        while(next?.hasAttribute('data-message-day'))next=next.nextElementSibling;
+        if(next!==before)before.before(bubble);
+        before=bubble;
+      }
+    }
+    window.tenantOperator.syncMessageDays(view.log);
   }
   async function receipt(view) {
+    if(context?.sendBlocked)return;
+    const head=view.messages.at(-1)?.message;
     const checks=view.commands.filter(c=>!c.posting&&!['accepted','cancelled','missing'].includes(c.status)
+      && (!['submitted','unknown'].includes(c.status)||!c.observedHead||c.observedHead!==head||Date.now()-c.queuedAt<60000||Date.now()-c.checkedAt>300000)
       && (!c.checkedAt||Date.now()-c.checkedAt>(['unknown','submitted'].includes(c.status)?15000:2000)));
-    for(const command of checks){
+    checks.sort((a,b)=>(a.checkedAt||0)-(b.checkedAt||0));
+    await Promise.all(checks.slice(0,4).map(async command=>{
       if(!view.isCurrent())return;
       command.checkedAt=Date.now();
       try {
         const result=await chatApi(context,{request:command.id},null,view.abort.signal);
-        if(command.posting)continue;
+        if(command.posting)return;
         command.status=result.status;
+        command.observedHead=head;
         command.receipt=result.receipt;
         command.failureStage=result.failure_stage;
       }catch(e){
-        if(e.status===404&&!command.posting)command.status='missing';
+        if(e.status===404&&e.code==='command_not_found'&&!command.posting)command.status='missing';
       }
-    }
+    }));
     if(view.isCurrent()&&checks.length)reconcileCommands(view);
   }
-  function queueCommand(view,command) {
-    if(!view.isCurrent()||command.posting)return;
-    command.status='posting';command.posting=true;
+  function queueCommand(view,command,file=null) {
+    if(!view.isCurrent()||!view.allowed||command.posting||(command.isFile&&!file))return;
+    command.status='posting';command.posting=true;delete command.rejectedReason;delete command.observedHead;
     reconcileCommands(view);
     const ctx=context;
     view.submissions=view.submissions.then(async()=>{
@@ -430,10 +514,21 @@
         // The command already belongs to this workspace, even if the operator
         // navigated away. Its server authorization is still checked at enqueue.
         if(ctx!==context||ctx.abort.signal.aborted)return;
-        const result=await chatApi(ctx,{}, {thread:view.id,request:command.id,text:command.text},ctx.abort.signal);
+        const data={thread:view.id,request:command.id,text:command.text};
+        if(file){
+          const reader=new FileReader();
+          const encoded=await new Promise((resolve,reject)=>{reader.onload=()=>resolve(reader.result.split(',')[1]);reader.onerror=reject;reader.readAsDataURL(file);});
+          data.attachment={mime:file.type,data:encoded};
+        }
+        const result=await chatApi(ctx,file?{upload:'1'}:{},data,ctx.abort.signal);
         command.status=result.status;
+        if(view.retryFile?.id===command.id)view.retryFile=null;
       }catch(e){
-        command.status=[400,403,404,409].includes(e.status)?'cancelled':'unknown';
+        if(e.status===503&&['login_required','transport_unavailable'].includes(e.code)){
+          command.status='missing';command.rejectedReason=e.code;
+          if(file)view.retryFile={id:command.id,file};
+          if(e.code==='login_required'&&view.isCurrent()){ctx.sendBlocked=e.code;updateComposer(view,false);}
+        }else command.status=[400,403,404,409,413].includes(e.status)?'cancelled':'unknown';
       }finally{
         command.posting=false;
         if(view.isCurrent())reconcileCommands(view);
@@ -441,14 +536,16 @@
     });
   }
   function send(view) {
-    const text=view.input.value.trim();
+    const file=view.attachment;
+    const text=file?({image:'[Photo]',video:'[Video]',audio:'[Audio]'}[file.type.split('/')[0]]):view.input.value.trim();
     if(!view.isCurrent()||!view.allowed||!text)return;
     const command={id:crypto.randomUUID(),text,status:'posting',after:view.messages.at(-1)?.sequence??null,queuedAt:Date.now()};
+    if(file){command.isFile=true;view.attachment=null;view.fileInfo.hidden=true;view.input.readOnly=false;}
     view.commands.push(command);
     view.input.value='';
     try{sessionStorage.removeItem(pendingKey(view)+'-draft');}catch{}
     updateComposer(view,view.allowed);
-    queueCommand(view,command);
+    queueCommand(view,command,file);
     view.log.scrollTop=view.log.scrollHeight;
     view.input.focus({preventScroll:true});
   }
@@ -547,9 +644,8 @@
     view.jump.onclick=()=>{view.log.scrollTop=view.log.scrollHeight;view.jump.hidden=true;void markVisibleRead(view);};
     view.log.onscroll=()=>{if(atBottom(view.log)){view.jump.hidden=true;void markVisibleRead(view);}};
     tools.append(view.earlier);scroll.append(tools,view.log,view.jump);
+    view.connectionNotice=node('p','','operator-error');view.connectionNotice.hidden=true;view.connectionNotice.dataset.tiktokConnectionNotice='';
     view.error=node('p','','operator-error');view.error.setAttribute('role','alert');
-    view.commandStatus=node('div');
-    view.commandStatus.dataset.tiktokCommandStatus='';
     const form=node('form','','operator-composer');
     view.entry=node('div','','operator-accept-action');view.entry.dataset.tiktokEntry='';
     const aiPreview=node('div');
@@ -580,7 +676,22 @@
         const label=capability.available?aiCopy.title:aiCopy[capability.reason]||reason;
         view.ai.title=label;view.ai.setAttribute('aria-label',label);
         updateComposer(view,view.allowed);
+        view.offerReview?.();
       }).catch(()=>{if(view.isCurrent())view.ai.title=aiCopy.ai_draft_unavailable;});
+      view.offerReview=async()=>{
+        const source=view.messages.at(-1);
+        if(!view.isCurrent()||!view.allowed||view.aiBusy||!view.aiCapability?.review||
+           !source?.message||source.outgoing||view.lastReview===source.message||view.attachment||view.input.value.trim())return;
+        view.lastReview=source.message;
+        view.aiBusy=true;updateComposer(view,view.allowed);
+        try{
+          const result=await chatApi(context,{ai:'1'},{thread:view.id,review:true},view.abort.signal);
+          if(view.isCurrent()&&view.allowed&&!view.attachment&&!view.input.value.trim()&&result.available&&result.source_message_id===source.message&&
+             view.messages.at(-1)?.message===source.message){
+            view.input.value=result.text;view.input.oninput();
+          }
+        }catch{}finally{view.aiBusy=false;if(view.isCurrent())updateComposer(view,view.allowed);}
+      };
       view.ai.onclick=async()=>{
         if(view.ai.disabled||!view.isCurrent())return;
         const before=view.input.value;
@@ -609,9 +720,22 @@
       view.input.value=sessionStorage.getItem(pendingKey(view)+'-draft')||'';
     }catch{}
     const actions=form.querySelector('.operator-composer-actions');
+    if(context.upload && window.tenantTikTokComments){
+      const copy=window.tenantTikTokComments.copy(),picker=node('input');picker.type='file';picker.hidden=true;
+      picker.accept='image/png,image/jpeg,image/gif,image/webp,audio/ogg,audio/mpeg,audio/webm,audio/wav,audio/mp4,video/mp4,video/webm';
+      const attach=node('button','+','outline operator-icon-action');attach.type='button';attach.title=copy[8];attach.setAttribute('aria-label',copy[8]);
+      view.attachButton=attach;attach.onclick=()=>picker.click();
+      const info=node('button','','outline');info.type='button';info.hidden=true;view.fileInfo=info;
+      info.onclick=()=>{view.attachment=null;info.hidden=true;view.input.readOnly=false;updateComposer(view,view.allowed);};
+      picker.onchange=()=>{const file=picker.files[0];picker.value='';if(!file)return;
+        if(file.size>8*1024*1024||!file.size||!picker.accept.split(',').includes(file.type)){view.error.textContent=copy[9];return;}
+        view.attachment=file;view.input.readOnly=true;info.textContent=file.name+' \u00d7';info.hidden=false;updateComposer(view,view.allowed);
+      };
+      actions.prepend(attach);form.prepend(picker,info);
+    }
     view.work=form.querySelector('.operator-active-lifecycle-actions');
     window.tenantDialogComposer?.setSendIcon?.(view.send);
-    view.emoji=window.tenantDialogComposer?.mountEmoji(view.input,actions,'tiktokComposer',view.send);
+    view.emoji=window.tenantDialogComposer?.mountEmoji(view.input,actions,'tiktokComposer',view.send,view.ai);
     form.onsubmit=event=>{event.preventDefault();send(view);};
     view.canReplyKnown=row.can_reply===true;
     updateComposer(view,view.canReplyKnown);
@@ -646,16 +770,21 @@
       const trigger=tools.querySelector('#operatorCompanyPanelOpen');
       const mobile=window.matchMedia('(max-width:900px)');
       const toggle=value=>{
-        if(value&&!panel.open){if(mobile.matches)panel.showModal();else panel.show();}
-        else if(!value&&panel.open)panel.close();
+        if(value&&!panel.open){
+          if(mobile.matches)panel.showModal();else panel.show();
+          view.openCompany?.();
+        }else if(!value&&panel.open)panel.close();
         trigger.setAttribute('aria-expanded',String(panel.open));
       };
       tools.append(trigger);byId('operatorConversationLayout').append(panel);
       trigger.onclick=()=>toggle(!panel.open);
       panel.querySelector('#operatorCompanyPanelClose').onclick=()=>toggle(false);
-      panel.onclose=()=>trigger.setAttribute('aria-expanded','false');
-      mobile.addEventListener('change',()=>{toggle(false);toggle(!mobile.matches);},{signal:view.abort.signal});
-      toggle(!mobile.matches);
+      panel.onclose=()=>{
+        trigger.setAttribute('aria-expanded','false');
+        view.records?.abort();
+        if(view.isCurrent()&&!panel.open)window.tenantDialogueCompany?.clear();
+      };
+      mobile.addEventListener('change',()=>toggle(false),{signal:view.abort.signal});
     }
     if(context.source&&window.tenantTaskFlow){
       const flow=window.tenantTaskFlow;
@@ -663,10 +792,10 @@
       const related=node('div','','operator-actions');
       const current=view.isCurrent;
       const loadTasks=async()=>{
-        if(!current())return;
+        if(!current()||!view.panel?.open)return;
         try{
           const result=await flow.readLinkedTasks(source);
-          if(!current())return;
+          if(!current()||!view.panel?.open)return;
           related.replaceChildren();
           flow.renderRelated(related,result.tasks,source);
         }catch{}
@@ -688,10 +817,13 @@
         };
         view.createTask=()=>create.click();menu.append(create);
       }
-      body.append(related);void loadTasks();
+      if(view.panel){
+        view.panel.querySelector('.operator-client-panel-content').append(related);
+        view.loadLinkedTasks=loadTasks;
+      }
     }
     workControls(view,row,context.readOnly);
-    body.append(scroll,view.error,aiPreview,view.commandStatus,view.entry,form);
+    body.append(scroll,view.error,view.connectionNotice,aiPreview,view.entry,form);
     if(!layout.contains(body))layout.append(body);
     shell.append(layout);
     byId('operatorConversationContent').replaceChildren(shell);
@@ -729,16 +861,20 @@
       view.documentsHost=host;
       view.records=window.tenantDialogCrm?.mountDocuments({host,route,member:context.member,isCurrent:view.isCurrent,onTask:view.createTask,title:row.title});
     };
-    if(view.companyHost)window.tenantDialogueCompany?.mount({
-      host:view.companyHost,nameHost:companyName,route:{...route,lead_id:'0'},
-      member:context.member,isCurrent:view.isCurrent,multiCompany:true,crmEnabled:context.documents===true,
-      onCrmOpen:view.openDocuments,
-      onCompanySetChanged:name=>{
-        if(!view.isCurrent())return;
-        context.companyNames.set(view.id,name||'');draw();
-      },
-      onCrmClear:()=>view.records?.abort()
-    });
+    view.openCompany=()=>{
+      if(!view.companyHost||!view.panel?.open||!view.isCurrent())return;
+      void view.loadLinkedTasks?.();
+      window.tenantDialogueCompany?.mount({
+        host:view.companyHost,nameHost:companyName,route:{...route,lead_id:'0'},
+        member:context.member,isCurrent:()=>view.isCurrent()&&view.panel.open,multiCompany:true,crmEnabled:context.documents===true,
+        onCrmOpen:view.openDocuments,
+        onCompanySetChanged:name=>{
+          if(!view.isCurrent())return;
+          context.companyNames.set(view.id,name||'');draw();
+        },
+        onCrmClear:()=>view.records?.abort()
+      });
+    };
     reconcileCommands(view);
     draw();void refreshHistory(view);void receipt(view);
   }
@@ -778,16 +914,27 @@
           if(row.last_incoming_id&&previous.get(row.thread)!==row.last_incoming_id)
             window.tenantOperator?.soundTikTokIncoming?.(ctx.source,row.thread,row.last_incoming_id);
         }
+        if(state.comments_summary){
+          const latest=state.comments_summary.newest;
+          if(ctx.hasSnapshot&&latest&&latest!==(ctx.commentSummary?.newest||0)&&state.comments_summary.unread>(ctx.commentSummary?.unread||0))
+            window.tenantOperator?.soundTikTokIncoming?.(ctx.source,'video-comments',String(latest));
+          ctx.commentSummary=state.comments_summary;
+        }
+        const previousBlock=ctx.sendBlocked;
+        ctx.sendBlocked=state.send_unavailable_reason||(state.state==='login_required'?'login_required':null);
+        ctx.upload=state.supports_upload===true;
         ctx.hasSnapshot=true;
         ctx.companyNames.clear();ctx.rows=rows;ctx.error=state.state==='sync_error'?'TikTok · часть истории пока недоступна':'';
         if(chat) {
           const current=rows.find(row=>row.thread===chat.id);
           if(!current) window.tenantOperator.closeDialog(false,true);
           else if(!chat.transitioning&&(!chat.workState||current.revision>=chat.workState.revision)){
-            chat.phoneSubtitle.textContent=current.manual_phone||current.confirmed_phone||current.shared_phone||'';
+            const phone=current.manual_phone||current.confirmed_phone||current.shared_phone||'';
+            if(chat.phoneSubtitle.textContent!==phone)chat.phoneSubtitle.textContent=phone;
             workControls(chat,current,ctx.readOnly);
-            chat.canReplyKnown=current.can_reply===true||chat.canReplyKnown;
+            chat.canReplyKnown=current.can_reply===true;
             updateComposer(chat,current.can_reply===true);
+            if(previousBlock!==ctx.sendBlocked)reconcileCommands(chat);
           }
         }
         draw();updateUnreadCount();
@@ -796,16 +943,22 @@
         ctx.error='Список TikTok временно недоступен';draw();
       }}
       finally {if(ctx===context)loading=false;}
-      if(ctx===context && chat) {const view=chat;await Promise.all([receipt(view),refreshHistory(view)]);
-        if(view===chat && view.awaitingEarlier)await refreshHistory(view,true);}
+      if(ctx===context&&chat){
+        const view=chat,rev=view.workState?.revision;
+        if(!ctx.sendBlocked||!view.messages.length||view.lastHistoryRevision!==rev){
+          await Promise.all([receipt(view),refreshHistory(view)]);
+        }
+        if(!ctx.sendBlocked&&view===chat&&view.awaitingEarlier)await refreshHistory(view,true);
+      }
     }
-    if(ctx===context){clearTimeout(timer);timer=setTimeout(poll,5000);}
+    if(ctx===context){clearTimeout(timer);timer=setTimeout(poll,ctx.sendBlocked?15000:5000);}
   }
   function mount(member, allowed, search, source=null, queue="all", own=false) {
     if(!allowed || !member || !byId('view-dialogs')?.classList.contains('active')) {if(context)reset();return;}
     const key=JSON.stringify([member.tenant_id,member.telegram_id,source]);
     if(context?.key!==key){reset();context={key,member,source,queue,own,rows:[],companyNames:new Map(),search:'',abort:new AbortController()};void poll();}
-    context.queue=queue;context.own=own;context.search=search.toLowerCase();byId('operatorRows')?.append(host);draw();
+    context.queue=queue;context.own=own;context.search=search.toLowerCase();
+    const list=byId('operatorRows');if(list&&host.parentElement!==list)list.append(host);draw();
   }
   for(const name of ['tenant-auth-invalid','tenant-auth-pending'])document.addEventListener(name,()=>{reset();updateUnreadCount();});
   document.addEventListener('tenant-view',e=>{if(e.detail?.view!=='dialogs')reset();});

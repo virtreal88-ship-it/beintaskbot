@@ -62,6 +62,13 @@
     };
     return {trigger,panel,close};
   }
+  function placeTrailingTools(primary, emoji, ai){
+    primary.before(emoji);
+    if(ai){
+      ai.classList.add('operator-composer-ai-trailing');
+      emoji.before(ai);
+    }
+  }
   let active=null;
   // The existing send control owns recovery. Preserve its visible check action;
   // never inspect, mutate, or reimplement its durable receipt state.
@@ -74,17 +81,17 @@
     if(active?.actions===actions){active.refresh();return;}
     clear();
     const composer=actions.closest('.operator-composer');
-    const ai=document.createElement('button');ai.type='button';ai.id='operatorAIActionMenu';ai.className='outline operator-composer-ai';ai.textContent='AI';ai.title=copy('ai');ai.setAttribute('aria-label',copy('ai'));ai.setAttribute('aria-expanded','false');ai.setAttribute('aria-controls','operatorAIActionChoices');
+    const ai=document.createElement('button');ai.type='button';ai.id='operatorAIActionMenu';ai.className='outline operator-icon-action operator-composer-ai';ai.innerHTML='<svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 3.5 13.8 9l5.7 1.8-5.7 1.8L12 18.3l-1.8-5.7-5.7-1.8L10.2 9 12 3.5Zm7.2 11.8.9 2.6 2.4.8-2.4.8-.9 2.5-.8-2.5-2.5-.8 2.5-.8.8-2.6Z"/></svg>';ai.title=copy('ai');ai.setAttribute('aria-label',copy('ai'));ai.setAttribute('aria-expanded','false');ai.setAttribute('aria-controls','operatorAIActionChoices');
     const menu=document.createElement('div');menu.id='operatorAIActionChoices';menu.className='operator-composer-ai-menu';menu.hidden=true;menu.setAttribute('role','group');menu.setAttribute('aria-label',copy('ai'));
     for(const id of ['operatorAIReply','operatorCopilotToggle','operatorCopilotVoiceToggle']){
       const item=document.getElementById(id);if(!item)continue;
       const label=document.createElement('span');label.textContent=item.getAttribute('aria-label')||item.title;label.className='operator-ai-action-caption';item.append(label);menu.append(item);
       item.addEventListener('click',()=>close(false));
     }
-    actions.prepend(ai);actions.append(menu);
+    actions.append(menu);
     const primary=document.createElement('button');primary.type='button';primary.id='operatorComposerPrimary';primary.className='primary';actions.append(primary);
     const emoji=createEmojiPicker(input,()=>close(false));
-    primary.before(emoji.trigger);
+    placeTrailingTools(primary,emoji.trigger,ai);
     actions.append(emoji.panel);
     function setPrimary(action,label,disabled,icon=action==='voice'?'voice':'send'){
       if(primary.dataset.icon!==icon){primary.dataset.icon=icon;primary.innerHTML=icons[icon];}
@@ -158,6 +165,8 @@
 .operator-composer-actions :is(#operatorComposerPrimary,.operator-composer-primary) svg{width:22px;height:22px;pointer-events:none}
 .operator-composer-actions :is(#operatorComposerPrimary,.operator-composer-primary):focus-visible{outline:2px solid var(--brand);outline-offset:2px}.operator-composer-actions #operatorAIActionMenu{min-width:44px;min-height:44px;font-weight:700}.operator-composer-ai-menu{position:absolute;z-index:25;left:8px;bottom:calc(100% + 6px);max-width:calc(100% - 16px);padding:6px;border:1px solid var(--line);border-radius:12px;background:var(--card);box-shadow:0 8px 24px #0003;display:grid;gap:3px}.operator-composer-ai-menu[hidden]{display:none!important}.operator-composer-actions .operator-composer-ai-menu button.operator-icon-action{display:flex;width:auto;max-width:100%;min-height:44px;height:auto;text-align:left;gap:9px;padding:9px 12px;white-space:normal}.operator-composer-ai-menu svg,.operator-composer-ai-menu .operator-voice-wave{flex:none}.operator-ai-action-caption{font-size:14px}.operator-composer-actions :is(#operatorComposerPrimary,.operator-composer-primary):disabled{opacity:.5}
 .operator-composer-actions :is(#operatorComposerEmoji,[data-composer-emoji]){margin-left:auto}
+.operator-composer-actions .operator-composer-ai-trailing{margin-left:auto}
+.operator-composer-actions .operator-composer-ai-trailing + :is(#operatorComposerEmoji,[data-composer-emoji]){margin-left:0}
 .operator-composer-actions :is(#operatorComposerEmoji,[data-composer-emoji]) svg{fill:none}
 .operator-composer-actions :is(#operatorComposerEmoji,[data-composer-emoji]) + :is(#operatorComposerPrimary,.operator-composer-primary){margin-left:0}
 .operator-emoji-panel{position:absolute;right:6px;bottom:calc(100% + 6px);z-index:25;display:grid;width:min(410px,calc(100% - 12px));box-sizing:border-box;border:1px solid var(--line);border-radius:12px;background:var(--card);color:var(--ink);box-shadow:0 8px 24px #0003}
@@ -188,10 +197,12 @@
       event.preventDefault();event.stopImmediatePropagation();close(true);
     }
   },true);
-  window.tenantDialogComposer={setSendIcon(button){button.innerHTML=icons.send;},mountEmoji(input,actions,prefix,before){
+  window.tenantDialogComposer={setSendIcon(button){button.innerHTML=icons.send;},mountEmoji(input,actions,prefix,before,ai){
     const picker=createEmojiPicker(input,()=>{},prefix);
     picker.trigger.dataset.composerEmoji='';
-    actions.insertBefore(picker.trigger,before||null);actions.append(picker.panel);
+    if(before)placeTrailingTools(before,picker.trigger,ai);
+    else actions.append(picker.trigger);
+    actions.append(picker.panel);
     const outside=event=>{if(!picker.panel.contains(event.target)&&!picker.trigger.contains(event.target))picker.close(false);};
     const escape=event=>{
       if(event.key==='Escape'&&!picker.panel.hidden){

@@ -47,10 +47,18 @@ def _agent_state(agent, channels, system, chat, worker_alive, tenant, now):
     if not worker_alive: common.append('worker_unavailable')
     if not scheduled: common.append('outside_schedule')
     selected = []
-    scopes = agent.get('scopes') if isinstance(agent.get('scopes'), list) else []
+    from tenant_ai_source_scope import all_channels, matching_scope, rows
+    scopes = rows(agent.get('scopes'))
+    if all_channels(scopes):
+        explicit = {(row.get('provider', 'kommo'), str(row.get('channel_id') or '')) for row in scopes}
+        scopes += [{'provider':channel['provider'], 'channel_id':channel['channel_id']}
+                   for channel in channels.values() if (channel['provider'], channel['channel_id']) not in explicit
+                   and matching_scope(scopes, channel['provider'], channel['channel_id'])]
     for scope in scopes:
         if not isinstance(scope, dict): continue
         provider = scope.get('provider', 'kommo')
+        if provider in {'native_stage', 'all_channels','kommo_stage'}:
+            continue
         cid = str(scope.get('channel_id') or '')
         key = channel_key(provider, cid)
         channel = channels.get(key)
@@ -64,7 +72,7 @@ def _agent_state(agent, channels, system, chat, worker_alive, tenant, now):
             codes.append('channel_not_in_catalog')
         else:
             codes.extend(channel['ai']['reason_codes'])
-        if provider == 'kommo' and (not scope.get('pipeline_id') or not scope.get('stage_id')):
+        if provider == 'kommo' and (bool(scope.get('pipeline_id')) != bool(scope.get('stage_id'))):
             codes.append('kommo_scope_incomplete')
         model = agent.get('model') or (platform_model() if platform_service_ready() else '') or chat.get('model') or ''
         use_platform = platform_key_ready(tenant, agent['id'], provider) and (not chat.get('has_key') or platform_model_allowed(model))
@@ -91,7 +99,7 @@ def _agent_state(agent, channels, system, chat, worker_alive, tenant, now):
               'ready' if 'ready' in states else 'manual' if 'manual' in states else
               'outside_schedule' if states == {'outside_schedule'} else 'blocked')
     return {'id': str(agent['id']), 'name': str(agent.get('name') or 'AI Agent'),
-            'enabled': bool(agent.get('enabled')), 'mode': 'automatic' if agent.get('mode') == 'automatic' else 'manual',
+            'enabled': bool(agent.get('enabled')), 'mode': agent.get('mode') if agent.get('mode') in {'automatic','review'} else 'manual',
             'state': status, 'schedule': schedule, 'schedule_open': scheduled,
             'next_shift_at': next_start.isoformat() if next_start else None,
             'channels': selected, 'recent_events': []}

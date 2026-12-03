@@ -1,7 +1,7 @@
 const fs=require('node:fs'),path=require('node:path'),assert=require('node:assert/strict');
 const root=path.join(__dirname,'..'),html=fs.readFileSync(path.join(root,'docs/tenant-app.html'),'utf8'),agents=fs.readFileSync(path.join(root,'docs/tenant-ai-agents.js'),'utf8'),expert=fs.readFileSync(path.join(root,'docs/tenant-ai-expert-editor.js'),'utf8'),knowledge=fs.readFileSync(path.join(root,'docs/tenant-knowledge-center.js'),'utf8');
 const editorTabs=[...html.matchAll(/data-ai-section-nav="([^"]+)"/g)].map(x=>x[1]);
-assert.deepEqual(editorTabs,['basics','scope','schedule','triggers','knowledge']);
+assert.deepEqual(editorTabs,['basics','knowledge','triggers','follow-ups','schedule','advanced']);
 assert.ok(!html.includes('data-ai-editor-section="stopping"'),'Stop settings are no longer a separate editor tab');
 assert.match(html,/id="aiStoppingPolicy"[\s\S]*?id="aiResponseManagementDescription"/);
 assert.ok(!expert.includes('id="aiNewExpert"'),'Expert creation is not duplicated inside the editor');
@@ -11,4 +11,4 @@ assert.match(agents,/data-delete-status/,'delete dialog exposes server validatio
 assert.match(agents,/confirm_agent_id:agent\.id/,'the exact selected agent ID is repeated as confirmation');
 assert.match(agents,/opener\?\.focus/,'delete dialog restores focus after close');
 assert.match(knowledge,/String\(x\.agentId\)===agentFilter/,'Knowledge Center honors the selected-agent filter');
-console.log('PASS: full-page editor contract, five tabs, stop policy placement, safe leave guard, no duplicate Expert create, agent-filtered knowledge link');
+console.log('PASS: full-page editor contract, six tabs, stop policy placement, safe leave guard, no duplicate Expert create, agent-filtered knowledge link');

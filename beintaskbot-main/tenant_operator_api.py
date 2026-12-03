@@ -104,7 +104,7 @@ class DialogListObserver:
 _dialog_list_observer = DialogListObserver()
 
 
-def handler(member_from_request,origin,logger,resource, *, group_work_updates=None,message_updates=None):
+def handler(member_from_request,origin,logger,resource, *, group_work_updates=None,message_updates=None,crm_request=None):
     async def handle(request):
         headers={'Cache-Control':'no-store'}
         scope_verified=False
@@ -284,6 +284,10 @@ def handler(member_from_request,origin,logger,resource, *, group_work_updates=No
                     options={'combine_history':True} if query.get('paired_history')=='1' else {}
                     if not case_only and query.get('compact_history')=='1':
                         options['message_limit']=10
+                        # Older clients may still consume the embedded recipient list.
+                        if (query.get('provider')=='connect' and not (query.get('before') or query.get('anchor'))
+                                and request.headers.get('X-Dialog-Defer-Transfer-Targets')=='1'):
+                            options['include_transfer_targets']=False
                     # The compact right-panel read never enriches messages or
                     # selects staff timeline metadata, even with both flags.
                     if case_only:
@@ -379,6 +383,13 @@ def handler(member_from_request,origin,logger,resource, *, group_work_updates=No
                     result={'statuses':{str(message['id']):message['delivery_state']
                         for message in enriched['messages'] if message.get('delivery_state')}}
                     return web.json_response({'success':True,'result':result},headers=headers)
+                if resource=='copilot' and payload.get('action')=='reply_draft':
+                    from tenant_dialog_reply_draft import draft, kommo_draft
+                    if payload.get('provider')=='kommo' and crm_request is not None:
+                        result=await kommo_draft(profile,payload,crm_request)
+                    else:
+                        result=await asyncio.to_thread(draft,profile,payload)
+                    return web.json_response({'success':True,'result':result},headers=headers)
                 if resource=='quick_replies':
                     from tenant_dialog_quick_replies import quick_replies
                     result=await asyncio.to_thread(quick_replies,profile,payload)
@@ -399,6 +410,8 @@ def handler(member_from_request,origin,logger,resource, *, group_work_updates=No
                 if resource=='history' and 'cache_page' in payload and permits_read_window(query,result):
                     payload['cache_page']['read_window_ms']=15000
             response=web.json_response(payload,headers=headers)
+            if timing:
+                response.headers['Server-Timing'] = timing.response_header()
             if dialog_list_attempt:
                 _dialog_list_observer.submit(profile['tenant_id'], False, logger)
             if dialog_history_attempt:

@@ -2,7 +2,7 @@ const fs=require('node:fs'),assert=require('node:assert/strict');
 const {JSDOM}=require(process.env.SUPPORT_CASES_JSDOM||'jsdom');
 const read=p=>fs.readFileSync(p,'utf8'),tick=()=>new Promise(r=>setTimeout(r,0));
 (async()=>{
- await verifyInternalComment();await verifyInternalComment(false);await verifyImmediateListState(false);await verifyImmediateListState(true);await verifyOwnerOverview();await verifySidebarTransfer();await verifySidebarTransfer('admin');
+ await verifyInternalComment();await verifyInternalComment(false);await verifyImmediateListState(false);await verifyImmediateListState(true);await verifyOwnerOverview();await verifySidebarTransfer();await verifySidebarTransfer('admin');await verifySidebarTransfer('owner');
  const dom=new JSDOM(read('docs/tenant-app.html'),{url:'https://example.test/app?view=dialogs',runScripts:'outside-only'}),w=dom.window,d=w.document;
  const profile={member:{tenant_id:'tenant',telegram_id:33,role:'owner',active:true},capabilities:{modules:{dialogs:true,support:true}}};
  let route={provider:'connect',lead_id:41,channel_id:'channel',conversation_id:'client',agent_id:'agent',agent_name:'Agent',state:'human',can_send:false,send_block_reason:'dialog_accept_required',controls_allowed:true,available_actions:['resume'],lifecycle_enabled:true,lifecycle:{id:'episode',state:'waiting',revision:1,can_accept:true,last_inbound_id:'latest-inbound'}};
@@ -305,20 +305,25 @@ async function verifySidebarTransfer(role='operator'){
  const own={provider:'connect',lead_id:41,channel_id:'exact-source',conversation_id:'client',can_send:true,lifecycle_enabled:true,
   lifecycle:{state:'accepted',operator_id:33,revision:3,can_transfer:true}};
  const passive={...own,channel_id:'passive',lead_id:42,archive_read_only:true};
- const recipientName=role==='admin'?'Away employee':'Online operator';
- let mode='empty',failed=false,release;const requests=[];
+ const privileged=role==='admin'||role==='owner';
+ const recipientName=privileged?'Away employee':'Online operator';
+ let mode='empty',failed=false,release,candidateReads=0;const requests=[];
  w.tenantProfileSnapshot=profile;w.matchMedia=()=>({matches:true,addListener(){},removeListener(){}});w.alert=()=>{};
  w.confirm=()=>{throw Error('transfer must not ask for a second confirmation');};
  w.fetch=async(url,opt={})=>{
    const path=new URL(url,w.location.origin),body=opt.body?JSON.parse(opt.body):null;
    const ok=result=>({ok:true,status:200,json:async()=>({success:true,result})});
-   if(path.pathname.endsWith('/dialogs/history'))return ok({dialog:path.searchParams.get('channel_id')==='passive'?passive:own,
-     messages:[{id:'handoff-private-message',direction:'incoming',body:'Private conversation'}]});
+   if(path.pathname.endsWith('/dialogs/history')){
+     assert.equal(opt.headers['X-Dialog-Defer-Transfer-Targets'],'1');
+     return ok({dialog:path.searchParams.get('channel_id')==='passive'?passive:own,
+       messages:[{id:'handoff-private-message',direction:'incoming',body:'Private conversation'}]});
+   }
    if(path.pathname.endsWith('/dialogs/transfer-candidates')){
+     candidateReads++;
      assert.equal(path.searchParams.get('channel_id'),'exact-source');assert.equal(path.searchParams.get('expected_revision'),'3');
      assert.equal(path.searchParams.get('expected_user_id'),'33');
      if(mode==='delay')await new Promise(r=>release=r);
-     return ok({allow_offline:role==='admin',targets:mode==='empty'?[]:[{employee_id:33,name:'Self'},{employee_id:44,name:recipientName}]});
+     return ok({allow_offline:privileged,targets:mode==='empty'?[]:[{employee_id:33,name:'Self'},{employee_id:44,name:recipientName}]});
    }
    if(path.pathname.endsWith('/dialogs_lifecycle')){
      requests.push(body);
@@ -345,9 +350,11 @@ async function verifySidebarTransfer(role='operator'){
  assert(!mobilePanel.open&&!workspace.inert,'closing the sheet re-enables the conversation');
  assert.equal(d.activeElement.id,'operatorCompanyPanelOpen','focus returns to the original trigger');
  d.querySelector('#operatorCompanyPanelOpen').click();
+ assert.equal(candidateReads,0,'opening the dialog or side panel never fetches transfer candidates');
  const menu=d.querySelector('#operatorSidebarTransfer details');menu.open=true;
  await tick();await tick();
- assert.match(menu.textContent,role==='admin'?/No employees have access to this source/:/No eligible employees online/);
+ assert.equal(candidateReads,1);
+ assert.match(menu.textContent,privileged?/No employees have access to this source/:/No eligible employees online/);
  const refresh=()=>{menu.open=false;return tick().then(()=>{menu.open=true;return tick();}).then(tick);};
  mode='online';await refresh();
  assert.deepEqual([...menu.querySelectorAll('[data-transfer-targets] button')].map(b=>b.textContent),[recipientName]);
@@ -366,8 +373,8 @@ async function verifySidebarTransfer(role='operator'){
  const next=d.querySelector('#operatorSidebarTransfer details');next.open=true;await tick();await tick();
  failed=false;const target=next.querySelector('[data-transfer-targets] button');target.click();target.click();await tick();await tick();
  assert.equal(requests.length,2,'one POST per confirmed choice, even with rapid repeated click');
- assert.equal(requests[1].online_only,role==='admin'?undefined:true);
- assert.equal(requests[1].allow_offline,role==='admin'?true:undefined);
+ assert.equal(requests[1].online_only,privileged?undefined:true);
+ assert.equal(requests[1].allow_offline,privileged?true:undefined);
  assert.equal(requests[1].target_employee_id,44);assert.equal(requests[1].expected_revision,3);
  assert.equal(requests[1].channel_id,'exact-source');assert(!d.querySelector('#operatorLifecycleModal'));
  const confirmation=d.querySelector('#chatRows [data-operator-timeline-event="confirmed-transfer"]');

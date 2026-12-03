@@ -60,7 +60,7 @@ EXPECTED_ASSETS += ['/assets/tenant-dialog-quick-replies.js', '/assets/tenant-di
 EXPECTED_ASSETS += ['/assets/tenant-personal-dialog-reminders.js']
 EXPECTED_ASSETS += ['/assets/tenant-shared-dialog-reminders.js']
 EXPECTED_ASSETS += ['/assets/tenant-dialog-company.js']
-EXPECTED_ASSETS += ['/assets/tenant-dialogue-crm-panel.js']
+EXPECTED_ASSETS += ['/assets/tenant-dialogue-crm-panel.js','/assets/tenant-ai-follow-ups.js']
 
 AI_API = tuple((method, '/api/platform/ai/' + path) for path, methods in [
     ('dialogs/updates', ('GET',)),
@@ -145,6 +145,7 @@ AI_API = tuple((method, '/api/platform/ai/' + path) for path, methods in [
     ('reliability', ('GET',)), ('handoffs', ('GET',)), ('diagnostics', ('GET',)), ('agents/{agent_id}', ('PATCH','DELETE')),
     ('agents/{agent_id}/delete-preview', ('GET',)),
     ('agents/{agent_id}/archive-unused', ('POST',)),
+    ('agents/{agent_id}/follow-ups', ('GET','POST')),
     ('agents/{agent_id}/triggers', ('GET','POST')),
     ('agents/{agent_id}/triggers/{trigger_id}', ('PATCH','DELETE')),
     ('conversations/{conversation_id}/state', ('GET',)),
@@ -196,6 +197,7 @@ EXPECTED_API += (('POST','/api/platform/dialog-documents'),)
 EXPECTED_API += (('GET','/api/platform/integrations/tiktok/dialogs'),('POST','/api/platform/integrations/tiktok/dialogs'))
 EXPECTED_API += (('GET','/api/platform/integrations/whatsapp'),('POST','/api/platform/integrations/whatsapp'))
 FACTORIES += ('native_whatsapp_handler','dialog_compose_handler','whatsapp_message_actions_handler')
+EXPECTED_ASSETS += ['/assets/tenant-tiktok-comments.js']
 EXPECTED_ASSETS += ['/assets/tenant-dialog-new-chat.js','/assets/tenant-whatsapp-message-actions.js']
 EXPECTED_API += tuple((method,path) for method in ('GET','POST') for path in (
     '/api/platform/ai/dialogs/new','/api/platform/crm/chat/edit-message','/api/platform/crm/chat/delete-message'))

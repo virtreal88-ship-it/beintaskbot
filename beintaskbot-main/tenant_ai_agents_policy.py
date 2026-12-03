@@ -78,7 +78,7 @@ def agent(data, *, creating=False):
         result['enabled'] = enabled
     if creating or 'mode' in data:
         mode = data.get('mode', 'manual')
-        if mode not in {'manual', 'automatic'}:
+        if mode not in {'manual', 'review', 'automatic'}:
             raise TenantLinearError('Agent rejimi düzgün deyil.')
         result['mode'] = mode
     if creating or 'language' in data:
@@ -132,7 +132,7 @@ def agent(data, *, creating=False):
             if not isinstance(scope, dict) or set(scope) - {'provider', 'pipeline_id', 'stage_id', 'channel_id', 'instructions', 'allow_group_messages'}:
                 raise TenantLinearError('Agent əhatə dairəsi düzgün deyil.')
             provider = _text(scope.get('provider', 'kommo'), 'provider', 20) or 'kommo'
-            if provider not in {'kommo', 'connect', 'tiktok'}:
+            if provider not in {'kommo', 'connect', 'tiktok', 'native_stage', 'operator_widget', 'all_channels', 'kommo_stage'}:
                 raise TenantLinearError('Mesaj mənbəyi düzgün deyil.')
             row = {key: _text(scope.get(key, ''), key, 120)
                    for key in ('pipeline_id', 'stage_id', 'channel_id')}
@@ -143,16 +143,26 @@ def agent(data, *, creating=False):
             # Existing scopes remain safe by default. A group needs an
             # intentional per-channel opt-in from an AI Agent administrator.
             row['allow_group_messages'] = scope.get('allow_group_messages') is True
-            if provider == 'kommo' and (not row['pipeline_id'] or not row['stage_id']):
+            if provider == 'all_channels' and (any(row[key] for key in ('pipeline_id', 'stage_id', 'channel_id', 'instructions'))
+                                              or row['allow_group_messages']):
+                raise TenantLinearError('All channels do not grant WhatsApp group access.')
+            if provider == 'kommo' and (bool(row['pipeline_id']) != bool(row['stage_id'])
+                                       or not (row['pipeline_id'] or row['channel_id'])):
                 raise TenantLinearError('Vərəq və mərhələ seçilməlidir.')
-            if provider == 'tiktok' and (not row['channel_id'] or row['pipeline_id'] or row['stage_id'] or row['allow_group_messages']):
-                raise TenantLinearError('An exact TikTok source is required.')
+            if provider in {'tiktok', 'operator_widget'} and (not row['channel_id'] or row['pipeline_id'] or row['stage_id'] or row['allow_group_messages']):
+                raise TenantLinearError('An exact source is required.')
+            if provider in {'native_stage','kommo_stage'} and (row['channel_id'] or not row['pipeline_id']
+                                                or not row['stage_id'] or row['allow_group_messages']):
+                raise TenantLinearError('An exact pipeline and stage are required.')
             if provider == 'connect' and not row['channel_id']:
                 raise TenantLinearError('Connect üçün WhatsApp kanalı seçilməlidir.')
             identity = tuple(row[key] for key in ('provider', 'pipeline_id', 'stage_id', 'channel_id'))
             if identity not in seen:
                 seen.add(identity)
                 normalized.append(row)
+        providers={row['provider'] for row in normalized}
+        if 'kommo_stage' in providers and 'all_channels' not in providers:
+            raise TenantLinearError('Kommo stage defaults require all channels.')
         result['scopes'] = normalized
     if creating or 'model' in data:
         result['model'] = _text(data.get('model', ''), 'Model', 100)
@@ -223,14 +233,23 @@ def trigger(data, *, creating=False):
     if creating or 'condition' in data:
         condition = data.get('condition', {})
         native_fields={'native_company_name','native_deal_title','native_pipeline_id','native_stage_id','native_responsible_id','native_task_text','native_task_id'}
-        if not isinstance(condition, dict) or set(condition) - ({'phrase','target_stage_id','task_text','expert_agent_ids'}|native_fields):
+        if not isinstance(condition, dict) or set(condition) - ({'phrase','target_stage_id','task_text','expert_agent_ids','semantic'}|native_fields):
             raise TenantLinearError('Trigger şərti düzgün deyil.')
         phrase = _text(condition.get('phrase',''), 'Açar ifadə', 200)
-        if data.get('trigger_type', '') == 'phrase' and not phrase:
+        if 'semantic' in condition:
+            from tenant_ai_semantic_triggers import validate
+            condition_semantic = validate(condition['semantic'])
+            if data.get('trigger_type', 'phrase') != 'phrase':
+                raise TenantLinearError('Invalid semantic trigger type.')
+        else:
+            condition_semantic = None
+        if data.get('trigger_type', '') == 'phrase' and not phrase and not condition_semantic:
             raise TenantLinearError('Açar ifadə tələb olunur.')
         target_stage=_text(condition.get('target_stage_id',''),'Hədəf mərhələ',120)
         task_text=_text(condition.get('task_text',''),'Tapşırıq mətni',500)
         out['condition'] = {'phrase': phrase,'target_stage_id':target_stage,'task_text':task_text}
+        if condition_semantic:
+            out['condition']['semantic'] = condition_semantic
         for field,limit in (('native_company_name',240),('native_deal_title',240),('native_pipeline_id',120),('native_stage_id',120),('native_task_text',500),('native_task_id',36)):
             if field in condition: out['condition'][field]=_text(condition[field],field,limit)
         if 'native_responsible_id' in condition:

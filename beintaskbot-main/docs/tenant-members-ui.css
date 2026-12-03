@@ -115,3 +115,6 @@
 .staff-source-picker .staff-source-option input[type=checkbox]{width:16px;height:16px;margin:0;flex:none;accent-color:var(--brand)}
 .staff-source-option span{overflow-wrap:anywhere}
 .staff-source-save{margin-top:9px}
+
+.staff-source-picker label.staff-source-option[hidden]{display:none}
+.staff-source-options input[type=search]{width:100%;min-width:0;margin-bottom:4px}

@@ -14,6 +14,9 @@ const crypto=require('node:crypto');
 let referencedRows=0;
 const leaseTest=process.env.DIALOG_LEASE_TEST==='1';
 if(leaseTest)dialogs[2].conversation_id=dialogs[1].conversation_id;
+if(process.env.DIALOG_DISK_TEST==='1')Object.assign(dialogs[0],{
+  lifecycle_enabled:true,lifecycle:{revision:1,state:'accepted',can_close:true,can_dismiss:true},
+});
 const leaseServer=leaseTest||process.env.DIALOG_DISK_TEST==='1'||process.env.DIALOG_SYNC_TEST==='1'||process.env.DIALOG_HISTORY_BENCH==='1';
 function pageResponse(route,payload,field){
   const headers=route.request().headers();
@@ -41,7 +44,8 @@ function percentile(values,p){const sorted=[...values].sort((a,b)=>a-b);return s
   const browser=await chromium.launch({args:['--no-sandbox']});
   let historyGate=null;
   try{
-    const context=await browser.newContext({viewport:{width:1280,height:840}}),page=await context.newPage();
+    const syncMobile=process.env.DIALOG_SYNC_MOBILE==='1';
+    const context=await browser.newContext({viewport:syncMobile?{width:390,height:780}:{width:1280,height:840}}),page=await context.newPage();
     const errors=[];page.on('pageerror',error=>errors.push(error.message));
     const baseAssets=new Map(),baseline=process.env.DIALOG_BENCH_BASE;
     if(baseline){
@@ -91,7 +95,13 @@ function percentile(values,p){const sorted=[...values].sort((a,b)=>a-b);return s
         return pageResponse(route,history(row,url.searchParams,syncTest&&row===dialogs[1]?head:50),'messages');
       }
       if(/\/messages\/send$/.test(name)||/\/dialogs\/send$/.test(name)){sendCalls++;return fulfill({success:true});}
-      if(name.endsWith('/dialogs'))return pageResponse(route,{success:true,result:{dialogs,channels:[],agents:[],next_offset:null,...(syncTest?{message_revision:String(head)}:{})}},'dialogs');
+      if(name.endsWith('/dialogs')){
+        const offset=Number(url.searchParams.get('offset'))||0;
+        const rows=syncTest?dialogs.slice(offset,offset+10):dialogs;
+        const next=syncTest&&offset+rows.length<dialogs.length?offset+rows.length:null;
+        return pageResponse(route,{success:true,result:{dialogs:rows,channels:[],agents:[],next_offset:next,
+          ...(syncTest?{message_revision:String(head)}:{})}},'dialogs');
+      }
       return fulfill({success:true,result:{}});
     });
     await page.goto('https://crm.test/app?view=dialogs');
@@ -109,6 +119,25 @@ function percentile(values,p){const sorted=[...values].sort((a,b)=>a-b);return s
       const visible=()=>page.locator('#chatRows').filter({hasText:last}).count();
       await rowFor(a).waitFor();
       await openAndWait(a);await settled();
+      await openAndWait(a);await settled();
+      const slowRenewal=gate();
+      historyGate={channel_id:a.channel_id,gate:slowRenewal};
+      const expiring=[];
+      await page.exposeFunction('recordUnexpectedReadExpiry',reason=>expiring.push(reason));
+      await page.evaluate(()=>{
+        window.__slowRenewalComposer=document.querySelector('#chatText');
+        document.addEventListener('tenant-dialog-read-window-ended',event=>{
+          if(event.detail?.reason==='expired')void window.recordUnexpectedReadExpiry('expired');
+        });
+      });
+      await Promise.race([slowRenewal.waiting,new Promise((_,reject)=>setTimeout(()=>reject(Error('Refresh did not leave time for a slow history response')),10000))]);
+      await new Promise(resolve=>setTimeout(resolve,5500));
+      assert.equal(await visible(),1,'a slow authorized refresh must not blank the open chat');
+      assert.equal(await page.evaluate(()=>window.__slowRenewalComposer===document.querySelector('#chatText')),true,
+        'background renewal must keep the same composer');
+      slowRenewal.release();
+      await waitForFull(a);
+      assert.deepEqual(expiring,[],'no access-expiry event during a valid slow response');
       const otherNumber=gate();historyGate={channel_id:b.channel_id,gate:otherNumber};
       await openRoute(b);await otherNumber.waiting;
       assert.equal(await visible(),0,'same WhatsApp client on a different source cannot use this grant');
@@ -120,20 +149,48 @@ function percentile(values,p){const sorted=[...values].sort((a,b)=>a-b);return s
       assert.equal(await page.locator('#chatRows .operator-message').count(),10);
       await page.waitForFunction(text=>!document.querySelector('#chatRows')?.textContent.includes(text),last,{timeout:17000});
       historyGate=null;held.release();await waitForFull(a);
+      for(const count of [20,30]){
+        await page.locator('#operatorEarlier').click();
+        await page.waitForFunction(count=>document.querySelectorAll('#chatRows article[data-message-id]').length===count,count);
+      }
+      await page.evaluate(id=>{
+        const chat=document.getElementById('chatRows'),row=chat.querySelector('[data-message-id="'+id+'"]');
+        chat.scrollTop+=row.getBoundingClientRect().top-chat.getBoundingClientRect().top-25;
+      },a.suffix+'-27');
+      const {id:readingId,offset:readingOffset}=await page.locator('#chatRows').evaluate(chat=>new Promise(resolve=>
+        requestAnimationFrame(()=>requestAnimationFrame(()=>{
+          const top=chat.getBoundingClientRect().top;
+          const row=[...chat.querySelectorAll('article[data-message-id]')].find(node=>node.getBoundingClientRect().bottom>top+1);
+          resolve({id:row.dataset.messageId,offset:row.getBoundingClientRect().top-top});
+        }))));
+      const assertReadingWindow=async()=>{
+        const restored=await page.evaluate(id=>{
+          const chat=document.getElementById('chatRows'),row=chat.querySelector('[data-message-id="'+id+'"]');
+          return {count:chat.querySelectorAll('article[data-message-id]').length,
+            offset:row?row.getBoundingClientRect().top-chat.getBoundingClientRect().top:null};
+        },readingId);
+        assert.equal(restored.count,30,'reauthorization restores the same loaded pages');
+        assert(restored.offset!==null&&Math.abs(restored.offset-readingOffset)<2,
+          `reauthorization keeps the visible message in place (expected ${readingOffset}, observed ${restored.offset})`);
+      };
+      const renewal=gate();historyGate={channel_id:a.channel_id,gate:renewal,persistent:true};
+      await renewal.waiting;
+      await page.waitForFunction(text=>!document.querySelector('#chatRows')?.textContent.includes(text),last,{timeout:17000});
+      historyGate=null;renewal.release();await waitForFull(a);await assertReadingWindow();
       await page.evaluate(()=>{Object.defineProperty(navigator,'onLine',{configurable:true,value:false});window.dispatchEvent(new Event('offline'));});
       assert.equal(await visible(),0,'offline hides the granted history');
       const reconnect=gate();historyGate={channel_id:a.channel_id,gate:reconnect,persistent:true};
       await page.evaluate(()=>{Object.defineProperty(navigator,'onLine',{configurable:true,value:true});window.dispatchEvent(new Event('online'));});
       await Promise.race([reconnect.waiting,new Promise((_,reject)=>setTimeout(()=>reject(Error('Reconnect did not reauthorize')),6000))]);
       assert.equal(await visible(),0,'reconnect must wait for a new server confirmation');
-      historyGate=null;reconnect.release();await waitForFull(a);
+      historyGate=null;reconnect.release();await waitForFull(a);await assertReadingWindow();
       await page.evaluate(()=>{Object.defineProperty(document,'hidden',{configurable:true,value:true});document.dispatchEvent(new Event('visibilitychange'));});
       assert.equal(await visible(),0,'a sleeping tab drops its transcript');
       const wake=gate();historyGate={channel_id:a.channel_id,gate:wake,persistent:true};
       await page.evaluate(()=>{Object.defineProperty(document,'hidden',{configurable:true,value:false});document.dispatchEvent(new Event('visibilitychange'));});
       await Promise.race([wake.waiting,new Promise((_,reject)=>setTimeout(()=>reject(Error('Resume did not reauthorize')),6000))]);
       assert.equal(await visible(),0,'wake waits for authorization even inside the old window');
-      historyGate=null;wake.release();await waitForFull(a);
+      historyGate=null;wake.release();await waitForFull(a);await assertReadingWindow();
       await openAndWait(b);await settled();
       const denial=gate();historyGate={channel_id:a.channel_id,gate:denial};deniedChannel=a.channel_id;
       await openRoute(a);await denial.waiting;assert.equal(await visible(),1);denial.release();
@@ -153,7 +210,13 @@ function percentile(values,p){const sorted=[...values].sort((a,b)=>a-b);return s
       console.log('15s read grant: warm transcript, expiry, offline, fresh reconnect and 403 verified');return;
     }
     if(syncTest){
-      const selected=dialogs[1];await openAndWait(selected);
+      const selected=dialogs[1];
+      selected.lifecycle_enabled=true;
+      selected.lifecycle={revision:1,state:'accepted',operator_id:33,can_close:true};
+      await page.locator('#operatorMore').click();
+      const extraRow=rowFor(dialogs[15]);
+      await extraRow.waitFor();
+      await openAndWait(selected);
       const cdp=await context.newCDPSession(page);await cdp.send('Emulation.setCPUThrottlingRate',{rate:6});
       const samples=[];
       const commit=n=>{
@@ -165,6 +228,38 @@ function percentile(values,p){const sorted=[...values].sort((a,b)=>a-b);return s
         return document.querySelector('#chatRows [data-message-id="'+id+'"]')&&
           document.querySelector('#operatorRows')?.textContent.includes(last)?Date.now():false;
       },{id:selected.last_message_id,last:selected.last_message_preview},{timeout:15000})).jsonValue();
+      const history=page.locator('#chatRows');
+      for(const oldest of [31,21]){
+        await page.locator('#operatorEarlier').click();
+        await history.locator('[data-message-id="'+selected.suffix+'-'+oldest+'"]').waitFor();
+      }
+      const readingMessage=selected.suffix+'-25';
+      const position=()=>page.evaluate(id=>{
+        const chat=document.getElementById('chatRows'),message=chat?.querySelector('[data-message-id="'+id+'"]');
+        return message?{offset:message.getBoundingClientRect().top-chat.getBoundingClientRect().top,
+          gap:chat.scrollHeight-chat.scrollTop-chat.clientHeight}:null;
+      },readingMessage);
+      await page.evaluate(id=>{
+        const chat=document.getElementById('chatRows'),message=chat.querySelector('[data-message-id="'+id+'"]');
+        chat.scrollTop+=message.getBoundingClientRect().top-chat.getBoundingClientRect().top-24;
+      },readingMessage);
+      const readingPosition=await position();
+      assert(readingPosition.gap>100,'the test is reading an older page');
+      commit(1);await visible();
+      await page.locator('#operatorNewMessages').waitFor();
+      assert.equal(await extraRow.count(),1,'a live list update keeps the already loaded page');
+      assert(Math.abs((await position()).offset-readingPosition.offset)<2,'an incremental update keeps the same message at the same position');
+      // A change to dialog controls forces the full render path while reading.
+      await history.evaluate(chat=>{window.readingHistoryBeforeRefresh=chat;});
+      selected.lifecycle={...selected.lifecycle,revision:2,can_dismiss:true};
+      commit(1);await visible();
+      await page.waitForFunction(()=>document.getElementById('chatRows')!==window.readingHistoryBeforeRefresh);
+      const afterRedraw=await position();
+      assert(afterRedraw&&Math.abs(afterRedraw.offset-readingPosition.offset)<2,'a permission-checked redraw restores the older visible message');
+      await page.locator('#operatorNewMessages').click();
+      await page.waitForFunction(()=>{
+        const chat=document.getElementById('chatRows');return chat.scrollHeight-chat.scrollTop-chat.clientHeight<28;
+      });
       for(let i=0;i<20;i++){const at=commit(1);samples.push(await visible()-at);}
       for(const gap of [19,111]){
         await page.evaluate(()=>{Object.defineProperty(navigator,'onLine',{configurable:true,value:false});window.dispatchEvent(new Event('offline'));});
@@ -192,6 +287,8 @@ function percentile(values,p){const sorted=[...values].sort((a,b)=>a-b);return s
             window.__firstRestoredFrame={
               named:document.querySelector('#operatorConversationHeader').textContent.includes(name),
               preview:!!rows[0].closest('[data-cache-provisional="true"]'),
+              controls:[...document.querySelectorAll('#operatorActiveLifecycleActions [data-operator-lifecycle]')]
+                .map(button=>[button.dataset.operatorLifecycle,button.disabled]),
             };
           }else requestAnimationFrame(frame);
         }
@@ -202,8 +299,10 @@ function percentile(values,p){const sorted=[...values].sort((a,b)=>a-b);return s
       assert.equal(await page.locator('#chatRows .operator-message').count(),0,'F5 waits for fresh route authorization');
       reauthorize.release();
       await waitForFull(dialogs[0]);await preview.waitFor();
-      assert.deepEqual(await page.evaluate(()=>window.__firstRestoredFrame),{named:true,preview:true},
-        'F5 paints the verified title and ten saved rows together before building controls');
+      assert.deepEqual(await page.evaluate(()=>window.__firstRestoredFrame),
+        {named:true,preview:true,controls:[['dismiss',true],['close',true]]},
+        'F5 paints the verified title, ten saved rows and guarded actions together');
+      assert.equal(await page.locator('#operatorActiveLifecycleActions [data-operator-lifecycle=close]').isEnabled(),true);
       assert.equal(mediaDownloads,1,'reload transferred no media bytes');
       assert.ok(mediaValidations>0,'server verified current file access after reload');
       assert.ok(referencedRows>=10,'disk history survived reload');

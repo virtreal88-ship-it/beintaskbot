@@ -48,6 +48,8 @@ def normalize(raw, account_handle):
             link=msg.get("share_url")
             if link and re.fullmatch(r"https://(?:www\.)?tiktok\.com/@[\w.-]+/video/[0-9]+",link):
                 row["share_url"]=link
+        if re.fullmatch(r"[0-9]{1,30}",msg.get("sender_uid") or ""):
+            row["sender_uid"]=msg["sender_uid"]
         if msg.get("stamp"):
             row["stamp"] = msg["stamp"]
         if row["id"] in observed:
@@ -60,7 +62,7 @@ def normalize(raw, account_handle):
 
 
 async def visible_messages(history, thread, account_handle):
-    data = await history.evaluate("""(log, selectors) => {
+    data = await history.evaluate(r"""(log, selectors) => {
       const selected = log.ownerDocument.querySelectorAll(selectors.thread + '[aria-selected="true"]');
       const entries = Array.from(log.querySelectorAll(selectors.item));
       return { thread: selected.length === 1 ? selected[0].getAttribute('data-conv-id') : null,
@@ -70,16 +72,15 @@ async def visible_messages(history, thread, account_handle):
           const video=item.querySelector('video');
           const photo=Array.from(item.querySelectorAll('img')).find(img=>!img.closest('a[href*="/@"],[class*="avatar" i]') && (img.closest('[data-e2e*="image"],[data-e2e*="photo"],[data-e2e*="sticker"]')||img.naturalWidth>=100));
           const share=Array.from(item.querySelectorAll('a[href*="/video/"]')).find(a=>a.hostname==='www.tiktok.com'||a.hostname==='tiktok.com');
-          const unsupported=!body && /not supported|isn.t supported|unsupported|mobile app|не поддержив|мобильн|dəstəklənmir/i.test(item.innerText);
+          const unsupported=(!body || /^\s*\[/.test(body.innerText)) && /not supported|isn.t supported|unsupported|mobile app|не поддержив|мобильн|dəstəklənmir/i.test(item.innerText);
           const kind=audio?'audio':video?'video':share?'share':photo?'image':unsupported?'unsupported':null;
           if (!body && !kind) return [];
           // Missing identity on a transient bubble must never advance the cursor.
           const author=item.querySelector('a[href*="/@"]:not([href*="/video/"])');
           const marker=item.querySelector('[id^="more-action-icon-msg-"]')?.id;
-          if(!author||!marker){if(!body)return []; }
           const quote=item.querySelector('[data-e2e="dm-quoted-message"],[data-e2e="reply-message-content"],blockquote');
           const sharedUrl=share?share.origin+share.pathname:null;
-          return [{marker,kind,quote:quote?.innerText,quoted_id:quote?.getAttribute("data-message-id"),share_url:sharedUrl,sender:author?.getAttribute('href'),
+          return [{marker,kind,quote:quote?.innerText,quoted_id:quote?.getAttribute("data-message-id"),share_url:sharedUrl,sender:author?.getAttribute('href'),sender_uid:author?.getAttribute("data-user-id"),
                    stamp:item.querySelector("time[datetime]")?.dateTime, body:body?.innerText?.trim()?body.innerText:({audio:"[Audio]",video:"[Video]",image:"[Photo]",share:"[TikTok]",unsupported:"[TikTok: unsupported attachment]"}[kind])}];
         })};
     }""", {"thread": THREAD, "item": ITEM})
@@ -113,13 +114,25 @@ async def capture_media(frame, journal, tenant, account, thread):
         try{
           const res=await fetch(url,{signal:controller.signal,redirect:'error'});
           if(!res.ok||!res.body)continue;
-          const mime=(res.headers.get('Content-Type')||'').split(';')[0].toLowerCase();
-          if(!['audio/mpeg','audio/mp4','audio/ogg','audio/wav','audio/webm','video/mp4','video/webm','image/jpeg','image/png','image/webp','image/gif'].includes(mime))continue;
+          let mime=(res.headers.get('Content-Type')||'').split(';')[0].trim().toLowerCase();
+          // Business Suite can render a decoded photo from an untyped local Blob.
+          const untypedImage=url.protocol==='blob:' && el.tagName==='IMG' && el.naturalWidth>0 &&
+            (!mime || mime==='application/octet-stream');
+          if(!untypedImage && !['audio/mpeg','audio/mp4','audio/ogg','audio/wav','audio/webm','video/mp4','video/webm','image/jpeg','image/png','image/webp','image/gif'].includes(mime))continue;
           const reader=res.body.getReader(),chunks=[];let size=0;
           for(;;){const {done,value}=await reader.read();if(done)break;size+=value.length;
             if(size>12*1024*1024){await reader.cancel();return null;}chunks.push(value);}
           if(!selected()||!size)return null;
-          const data=await new Promise((ok,fail)=>{const r=new FileReader();r.onload=()=>ok(r.result.split(',')[1]);r.onerror=fail;r.readAsDataURL(new Blob(chunks));});
+          const blob=new Blob(chunks);
+          if(untypedImage){
+            const magic=String.fromCharCode(...new Uint8Array(await blob.slice(0,12).arrayBuffer()));
+            if(magic.startsWith('RIFF') && magic.slice(8,12)==='WEBP')mime='image/webp';
+            else if(magic.startsWith('\x89PNG\r\n\x1a\n'))mime='image/png';
+            else if(magic.startsWith('\xff\xd8\xff'))mime='image/jpeg';
+            else if(magic.startsWith('GIF87a') || magic.startsWith('GIF89a'))mime='image/gif';
+            else continue;
+          }
+          const data=await new Promise((ok,fail)=>{const r=new FileReader();r.onload=()=>ok(r.result.split(',')[1]);r.onerror=fail;r.readAsDataURL(blob);});
           return {id,mime,data};
         }catch{continue;}finally{clearTimeout(timer);}
       }

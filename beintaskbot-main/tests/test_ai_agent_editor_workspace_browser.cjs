@@ -1,0 +1,144 @@
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const { execFileSync } = require('node:child_process');
+const { chromium } = require(process.env.PLAYWRIGHT_PATH || '../.support-test-deps/node_modules/playwright');
+const { selectAppLanguage } = require('./account_controls_browser.cjs');
+
+const root=path.resolve(__dirname,'..');
+const tenant='00000000-0000-0000-0000-000000000101';
+const profile={success:true,member:{tenant_id:tenant,telegram_id:11,role:'owner',active:true},capabilities:{modules:{ai_agents:true}}};
+const scope=(provider,channel_id,pipeline_id='',stage_id='',instructions='')=>({provider,channel_id,pipeline_id,stage_id,instructions});
+const agent={id:'agent-1',name:'Support AI',instructions:'Отвечай на вопросы по настройке кассы. Сначала уточни, в каком разделе появилась ошибка.',role:'primary',version:1,enabled:true,mode:'manual',model:'test-model',scopes:[scope('connect','wa-01'),scope('connect','wa-03'),scope('kommo','kommo-01','1','open','Уточни задачу клиента и ожидаемый результат.')]};
+const tiktok={...agent,id:'agent-tiktok',name:'TikTok AI',mode:'review',scopes:[scope('tiktok','tiktok')]};
+const options={models:['test-model'],connect_channels:[{id:'wa-01',name:'Support 01 · +994 10 000 01 01'},{id:'wa-03',name:'Support 03 · +994 10 000 01 03'}],external_channels:[{id:'tiktok',provider:'tiktok',name:'TikTok'}],
+  channels:[{id:'kommo-01',name:'Sales chat'}],
+  pipelines:[{pipeline_id:'1',name:'Продажи',provider:'kommo'},{pipeline_id:'native:support',name:'Поддержка',provider:'native_stage'}],
+  stages:[{pipeline_id:'1',stage_id:'open',name:'Первичное обращение'},{pipeline_id:'1',stage_id:'review',name:'Уточнение'},
+    {pipeline_id:'native:support',stage_id:'start',name:'Новая задача'}]};
+const screenshotDir=process.env.AI_EDITOR_SCREENSHOT_DIR;
+const baseline=process.env.AI_EDITOR_BASELINE;
+const oldAssets=new Map();
+const changedDocs=new Set(baseline?execFileSync('git',['diff','--name-only',baseline,'--','.'],{cwd:root,encoding:'utf8'})
+  .split(/\r?\n/).filter(name=>name.includes('/docs/')).map(name=>path.basename(name)):[]);
+function asset(name,before){
+  if(!before||!changedDocs.has(name))return fs.readFileSync(path.join(root,'docs',name));
+  if(!oldAssets.has(name))oldAssets.set(name,execFileSync('git',['show',baseline+':beintaskbot-main/docs/'+name],{cwd:root}));
+  return oldAssets.get(name);
+}
+
+(async()=>{
+  const browser=await chromium.launch({executablePath:process.env.CHROMIUM_EXECUTABLE_PATH||(fs.existsSync('/usr/bin/chromium')?'/usr/bin/chromium':chromium.executablePath()),args:['--no-sandbox']});
+  try{
+    for(const {width,height,locale,before} of [
+      {width:1366,height:1000,locale:'ru'},{width:390,height:844,locale:'ru'},
+      {width:390,height:844,locale:'az'},{width:1366,height:1000,locale:'en'},
+      ...(screenshotDir&&baseline?[{width:1366,height:1000,locale:'ru',before:true},{width:390,height:844,locale:'ru',before:true}]:[])
+    ]){
+      const page=await browser.newPage({viewport:{width,height}});
+      const errors=[];
+      let savedRule=null;
+      page.on('pageerror',error=>errors.push(error.stack));
+      await page.route('**/*',async route=>{
+        const {pathname}=new URL(route.request().url());
+        if(pathname==='/app')return route.fulfill({contentType:'text/html',body:asset('tenant-app.html',before)});
+        if(pathname.startsWith('/assets/')){
+          const name=path.basename(pathname),file=path.join(root,'docs',name);
+          if(!fs.existsSync(file))return route.fulfill({status:404,body:''});
+          if(before&&changedDocs.has(name)){
+            const contentType=name.endsWith('.css')?'text/css':'application/javascript';
+            return route.fulfill({body:asset(name,true),contentType});
+          }
+          return route.fulfill({path:file});
+        }
+        if(pathname==='/api/platform/me')return route.fulfill({json:profile});
+        let result={};
+        if(pathname.endsWith('/agents/agent-1/triggers')){
+          if(route.request().method()==='POST'){
+            savedRule=JSON.parse(route.request().postData());
+            result={...savedRule,id:'trigger-fixture',version:1};
+          }else{result=savedRule?[{...savedRule,id:'trigger-fixture',version:1}]:[];}
+        }
+        else if(pathname.endsWith('/agents/options'))result=options;
+        else if(pathname.endsWith('/agents'))result=[agent,tiktok];
+        else if(pathname.endsWith('/agents/settings'))result={enabled:true};
+        else if(pathname.endsWith('/dialogs'))result={dialogs:[],channels:[],agents:[],next_offset:null};
+        else if(pathname.endsWith('/support-tickets'))result={tickets:[],channels:[],members:[],next_offset:null};
+        else if(pathname.endsWith('/dialog-consultations/destinations'))result={destinations:[]};
+        return route.fulfill({json:{success:true,result}});
+      });
+      await page.goto('https://crm.test/app?view=ai_agents');
+      await selectAppLanguage(page,locale);
+      if(!before){
+        const tiktokCard=page.locator('.ai-company-agent').filter({has:page.locator('[data-edit-agent=agent-tiktok]')});
+        await tiktokCard.waitFor({timeout:8000});
+        assert.equal(await tiktokCard.locator('small').last().textContent(),'TikTok');
+      }
+      await page.locator('[data-edit-agent=agent-1]').click({timeout:8000});
+      const editor=page.locator('#aiAgentEditor');
+      await editor.waitFor({timeout:8000});
+      if(!before){
+        const manual=page.locator('#aiGenerateManually');
+        assert(await manual.isChecked());
+        assert.equal(await page.locator('#aiAgentMode').inputValue(),'manual');
+        const track=await manual.evaluate(node=>getComputedStyle(node).backgroundColor);
+        await manual.uncheck();
+        assert.notEqual(await manual.evaluate(node=>getComputedStyle(node).backgroundColor),track);
+        assert.equal(await page.locator('#aiAgentMode').inputValue(),'automatic');
+        await manual.check();
+        const picker=page.locator('#aiChannelSelected');
+        assert.equal(await picker.locator('.staff-source-chip').count(),3);
+        await picker.locator('.staff-source-toggle').click();
+        const search=picker.locator('input[type=search]');
+        await search.fill('TikTok');
+        const choices=picker.locator('.staff-source-option:visible');
+        assert.equal(await choices.count(),1);
+        await choices.first().locator('input').check();
+        assert.equal(await picker.locator('.staff-source-chip').count(),4);
+        await search.press('Escape');
+        assert.equal(await search.isVisible(),false);
+        const pipeline=editor.locator('[data-pipeline="kommo"]');
+        await pipeline.locator('[data-pipeline-instructions] > summary').click();
+        await pipeline.locator('[data-stage-rule]:visible > summary').click();
+        await pipeline.locator('textarea:visible').fill('Проверь текущий этап сделки.');
+        assert.equal(await pipeline.locator('textarea:visible').count(),1);
+        assert.equal(await editor.locator('[data-pipeline="native_stage"]').count(),1);
+        assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+        await editor.locator('[data-ai-section-nav="triggers"]').click();
+        await page.locator('#aiTriggerCreate').click();
+        assert.equal(await page.locator('#aiTriggerType').inputValue(),'semantic');
+        await page.locator('#aiTriggerName').fill('Renewal draft');
+        await page.locator('#aiSemanticText').fill('Customer wants to extend the agreement');
+        await page.locator('#aiSemanticReply').fill('Offer renewal options');
+        await page.locator('.ai-trigger-action-picker > summary').click();
+        await page.locator('[name=aiTriggerAction][value=handoff]').check();
+        await page.locator('[name=aiTriggerAction][value=call_expert]').check();
+        await page.locator('#aiTriggerOrder [data-trigger-index="1"][data-trigger-move="-1"]').click();
+        await page.locator('#aiAddTrigger').click();
+        await page.locator('[data-trigger-test=trigger-fixture]').waitFor({timeout:8000});
+        assert.equal(savedRule.enabled,false);
+        assert.deepEqual(savedRule.actions,['call_expert','handoff']);
+        assert.equal(savedRule.condition.semantic.limit,1);
+        assert.equal(savedRule.condition.semantic.text,'Customer wants to extend the agreement');
+        assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+        await page.locator('[data-trigger-test=trigger-fixture]').click();
+        await page.locator('#testingTriggerTarget').waitFor({timeout:8000});
+        assert.equal(await page.locator('#testingVirtualAgent').inputValue(),'agent-1');
+
+      }
+      assert.deepEqual(errors,[]);
+      if(screenshotDir&&locale==='ru'){
+        fs.mkdirSync(screenshotDir,{recursive:true});
+        await editor.evaluate(node=>node.scrollIntoView({block:'start'}));
+        await page.screenshot({path:path.join(screenshotDir,`ai-editor-${before?'before':'after'}-${width}.png`)});
+        if(!before){
+          for(const [section,key] of [['#aiKommoScope','pipelines'],['#aiChannelScope','channels']]){
+            await page.locator(section).screenshot({path:path.join(screenshotDir,`ai-editor-${key}-${width}.png`)});
+          }
+        }
+      }
+      console.log(`PASS ${before?'before':'after'} ${width}px ${locale}`);
+      await page.close();
+    }
+  }finally{await browser.close();}
+})().catch(error=>{console.error(error);process.exitCode=1;});

@@ -165,6 +165,9 @@ def handler(member_from_request, canonical_origin, logger, resource, request_pro
                             )
                 elif resource == 'handoffs':
                     result = await asyncio.to_thread(list_handoffs, profile, request.query.get('limit', 50))
+                elif resource == 'follow_ups':
+                    from tenant_ai_follow_up_store import execute
+                    result = await asyncio.to_thread(execute, profile, request.match_info['agent_id'])
                 elif resource == 'triggers':
                     result = await asyncio.to_thread(list_triggers,profile,request.match_info['agent_id'])
                 elif resource == 'conversation_state':
@@ -271,6 +274,9 @@ def handler(member_from_request, canonical_origin, logger, resource, request_pro
                         permanently_delete_agent, profile, request.match_info['agent_id'],
                         confirm_agent_id=payload.get('confirm_agent_id'),
                         expected_version=payload.get('expected_version'))
+                elif resource == 'follow_ups' and method == 'POST':
+                    from tenant_ai_follow_up_store import execute
+                    result = await asyncio.to_thread(execute, profile, request.match_info['agent_id'], payload)
                 elif resource == 'triggers' and method == 'POST':
                     result = await asyncio.to_thread(save_trigger,profile,request.match_info['agent_id'],payload)
                 elif resource == 'trigger' and method == 'PATCH':

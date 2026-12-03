@@ -501,6 +501,32 @@ class MarkupTests(Store, unittest.IsolatedAsyncioTestCase):
             finally:
                 await browser.close()
 
+    async def test_decoded_photo_from_untyped_native_blob(self):
+        from playwright.async_api import async_playwright
+        from web_history import capture_media
+        async with async_playwright() as api:
+            browser=await api.chromium.launch(channel=os.getenv("TIKTOK_TEST_BROWSER","chrome"))
+            try:
+                page=await browser.new_page()
+                await page.set_content("""<button data-e2e="dm-new-conversation-item" aria-selected="true" data-conv-id="media">Test</button>
+                    <section role="log" data-e2e="dm-new-message-list">
+                    <div data-e2e="dm-new-chat-item"><a href="/@peer">Peer</a><i id="more-action-icon-msg-11"></i>
+                    <div data-e2e="dm-new-image-card"><img></div></div></section>""")
+                await page.evaluate("""async()=>{
+                    const canvas=document.createElement('canvas');canvas.width=8;canvas.height=8;
+                    canvas.getContext('2d').fillRect(0,0,8,8);
+                    const encoded=await new Promise(resolve=>canvas.toBlob(resolve,'image/webp'));
+                    const img=document.querySelector('img');
+                    img.src=URL.createObjectURL(new Blob([await encoded.arrayBuffer()]));
+                    await img.decode();
+                }""")
+                await sync_open_thread(page,self.journal,*self.scope,"owner","media","peer",latest_first=True)
+                await capture_media(page,self.journal,*self.scope,"media")
+                mime,data=self.journal.media(*self.scope,"media","11")
+                self.assertEqual((mime,data[:4],data[8:12]),("image/webp",b"RIFF",b"WEBP"))
+            finally:
+                await browser.close()
+
     async def test_virtualized_lists_and_history(self):
         from playwright.async_api import async_playwright
 
