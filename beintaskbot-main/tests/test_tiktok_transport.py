@@ -746,7 +746,8 @@ class TransportTests(unittest.IsolatedAsyncioTestCase):
                             for script in ("tenant-operator-i18n.js","tenant-dialog-company.js","tenant-tiktok-comments.js","tenant-tiktok-dialogs.js","tenant-operator-dialogs.js"):
                                 await page.add_script_tag(path=str(docs/script))
                             await page.locator("[data-tiktok-dialogs] button").filter(has_text="Pilot Peer").click(timeout=30000)
-                            await page.locator("[data-tiktok-comments]").click()
+                            await page.locator("#operatorSourceOverflow summary").click()
+                            await page.locator("#operatorSourceMenu").get_by_role("button",name="Комментарии TikTok").click()
                             comment_dialog=page.get_by_role("dialog").filter(has=page.locator('input[type="url"]'))
                             await comment_dialog.wait_for()
                             await comment_dialog.press("Escape")

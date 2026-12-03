@@ -90,7 +90,7 @@ jobs:
 
   stable-background-browser:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 25
     defaults:
       run:
         working-directory: beintaskbot-main

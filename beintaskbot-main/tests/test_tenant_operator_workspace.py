@@ -156,6 +156,7 @@ def test_dialog_filters_counters_and_ticket_search(operator_db):
     result=dialogs.listing(PROFILE,agent=AGENT,state='manual')
     assert result['dialogs'][0]['agent_id']==AGENT and result['total_count']==1
     assert dialogs.listing(PROFILE,channel='connect:'+CB)['dialogs']==[]
+    assert dialogs.listing(PROFILE,channel='connect:*')['dialogs']
     assert dialogs.listing(PROFILE,search='CLIENT')['dialogs']
     agents.set_conversation_state(PROFILE,'client','paused',provider='connect',channel_id=CA)
     assert dialogs.listing(PROFILE,state='manual')['total_count']==1

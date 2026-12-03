@@ -159,6 +159,7 @@
     context?.abort.abort();
     const opened = !!chat;
     context=null; loading=false; close(); host.replaceChildren(); host.remove();
+    document.dispatchEvent(new Event('tenant-tiktok-comments-change'));
     if (opened) window.tenantOperator?.closeDialog(false,true,true);
   }
   function avatar(row){
@@ -183,7 +184,7 @@
           }});};host.prepend(button);
       }
       const title=comments.copy()[0]+(context.commentSummary.unread?' ('+context.commentSummary.unread+')':'');
-      if(button.textContent!==title)button.textContent=title;
+      if(button.textContent!==title){button.textContent=title;document.dispatchEvent(new Event('tenant-tiktok-comments-change'));}
     }
     const stamp=JSON.stringify([context.rows,[...context.companyNames],context.error,context.search,context.own,context.queue,chat?.id,window.tenantI18n?.language]);
     const nativeFirst=host.parentElement?.querySelector('[data-open-operator]');

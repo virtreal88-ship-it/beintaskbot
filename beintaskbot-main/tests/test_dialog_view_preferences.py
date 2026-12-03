@@ -105,6 +105,9 @@ def test_real_projection_resets_foreign_sources_and_revoked_member(operator_db, 
     from test_tenant_operator_workspace import employee
     monkeypatch.setattr(store,'_connect',lambda:operator_db)
     chosen={**store.DEFAULTS,'channel':'connect:'+CA}
+    whatsapp={**store.DEFAULTS,'channel':'connect:*'}
+    assert store.preferences(owner,whatsapp)==whatsapp
+    assert store.preferences(owner)==whatsapp
     assert store.preferences(owner,chosen)==chosen
     assert store.preferences(owner)==chosen
     assert store.preferences(owner,{**chosen,'channel':'connect:'+CB})==store.DEFAULTS
