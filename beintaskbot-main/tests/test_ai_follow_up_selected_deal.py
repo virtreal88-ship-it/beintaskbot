@@ -7,7 +7,7 @@ from test_ai_existing_deal_selection import setup
 from test_ai_crm_tools_sources import configure
 
 
-@pytest.mark.parametrize('effect',['selected','other','unlink','rights','failed_pin'])
+@pytest.mark.parametrize('effect',['selected','other','unlink','rights','failed_pin','own_move'])
 def test_selected_deal_stage_change_stops_followup_when_multiple_linked(workspace,monkeypatch,effect):
     from tenant_external_dialog_schema import migrate
     from tenant_external_dialog_documents import admit_task_route,_link
@@ -37,6 +37,9 @@ def test_selected_deal_stage_change_stops_followup_when_multiple_linked(workspac
     config={'name':'Existing deal follow-up','condition':'Client waiting','enabled':True,'steps':[
         {'kind':'deal.assign','delay':1,'unit':'minutes','content':'','parameters':{'responsible_id':33,'target':'existing'}},
         {'kind':'dialog.comment','delay':1,'unit':'minutes','content':'Check the deal'}]}
+    if effect=='own_move':
+        tools.settings(PROFILE,AGENT,{'expected_version':2,'grants':{'deal.assign':'approval','deal.move':'approval','dialog.comment':'approval'}})
+        config['steps'].insert(1,{'kind':'deal.move','delay':1,'unit':'minutes','content':'','parameters':{'stage_id':'other'}})
     save_scenario(PROFILE,AGENT,{'action':'save','id':scenario,'expected_version':0,'config':config})
     sequence=live.execute(PROFILE,{**request,'action':'start','scenario_id':scenario,'scenario_version':1},evidence=evidence)['sequences'][0]['id']
     workspace.execute("UPDATE saas_ai_follow_up_live SET check_at=now(),last_step_at=now()-interval '2 minutes'");workspace.commit()
@@ -54,7 +57,18 @@ def test_selected_deal_stage_change_stops_followup_when_multiple_linked(workspac
     runtime.resolve(PROFILE,operation,{'decision':'approve','deal_id':str(two['id']),'selection_token':choices['selection_token']},evidence=evidence)
     workspace.execute('UPDATE saas_ai_follow_up_live SET check_at=now()');workspace.commit()
     live._due_row(workspace,(A,AGENT,sequence,route),evidence=evidence);workspace.commit()
-    if effect=='rights':
+    if effect=='own_move':
+        workspace.execute("UPDATE saas_ai_follow_up_live SET check_at=now(),last_step_at=now()-interval '2 minutes'");workspace.commit()
+        live._due_row(workspace,(A,AGENT,sequence,route),evidence=evidence);workspace.commit()
+        pending=live.execute(PROFILE,{**request,'action':'list'},evidence=evidence)['sequences'][0]
+        assert pending['state']=='active' and pending['tool_id']=='deal.move'
+        moved=runtime.resolve(PROFILE,pending['operation_id'],{'decision':'approve'},evidence=evidence)
+        assert moved['result']['deal_id']==str(two['id'])
+        workspace.execute('UPDATE saas_ai_follow_up_live SET check_at=now()');workspace.commit()
+        live._due_row(workspace,(A,AGENT,sequence,route),evidence=evidence);workspace.commit()
+        assert live.execute(PROFILE,{**request,'action':'list'},evidence=evidence)['sequences'][0]['state']=='active'
+        workspace.execute("UPDATE saas_crm_native_deals SET stage_id='open' WHERE id=%s",(two['id'],))
+    elif effect=='rights':
         from tenant_tiktok_source import policy_key
         monkeypatch.setenv('TENANT_SCOPED_ACCESS_ENABLED','true')
         workspace.execute("UPDATE saas_tenant_members SET role='admin' WHERE tenant_id=%s AND telegram_id=11",(A,))
