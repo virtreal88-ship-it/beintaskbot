@@ -1125,6 +1125,20 @@
       setTimelineScroll(chat,follow?chat.scrollHeight:timelineScrollTop(top,anchor),true);
     }
   }
+  function decorateLifecycleAction(button,action){
+    button.dataset.operatorLifecycle=action;
+  if(action==='dismiss'||action==='close'){
+    const label=button.textContent;
+    button.setAttribute('aria-label',label);button.title=label;
+    const path=action==='dismiss'?'M20 11.5a8 8 0 0 1-8 8 9 9 0 0 1-3-.5l-5 1 1.2-4.2A8 8 0 1 1 20 11.5ZM9.8 9a2.2 2.2 0 0 1 4.4 0c0 1.5-2.2 1.7-2.2 3m0 3h.01':'M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0Zm-13 0 2.5 2.5L16 9';
+    button.innerHTML=`<svg class="operator-lifecycle-icon" aria-hidden="true" viewBox="0 0 24 24"><path d="${path}"/></svg>`;
+    if(action==='dismiss')button.classList.add('operator-icon-action');
+    else{
+      const text=document.createElement('span');text.className='operator-lifecycle-label';text.textContent=label;button.append(text);
+    }
+  }
+  }
+
   function renderLifecycleActions(route,host,only=null){
     const state=route.lifecycle||{};
     if(!only&&route.provider==='operator_widget'&&['waiting','closed'].includes(state.state)&&
@@ -1146,16 +1160,7 @@
         button.dataset.groupClose='';
         button.textContent=groupWorkText('close');
       }else button.textContent=lifecycleText(action);
-      if(action==='dismiss'||action==='close'){
-        const label=button.textContent;
-        button.setAttribute('aria-label',label);button.title=label;
-        const path=action==='dismiss'?'M20 11.5a8 8 0 0 1-8 8 9 9 0 0 1-3-.5l-5 1 1.2-4.2A8 8 0 1 1 20 11.5ZM9.8 9a2.2 2.2 0 0 1 4.4 0c0 1.5-2.2 1.7-2.2 3m0 3h.01':'M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0Zm-13 0 2.5 2.5L16 9';
-        button.innerHTML=`<svg class="operator-lifecycle-icon" aria-hidden="true" viewBox="0 0 24 24"><path d="${path}"/></svg>`;
-        if(action==='dismiss')button.classList.add('operator-icon-action');
-        else{
-          const text=document.createElement('span');text.className='operator-lifecycle-label';text.textContent=label;button.append(text);
-        }
-      }
+      decorateLifecycleAction(button,action);
       if(action==='dismiss'){const marked=state.no_reply_needed===true;button.setAttribute('aria-pressed',String(marked));button.disabled=marked;}
       if(action==='case')button.title=lifecycleText('caseBudget');
       button.onclick=()=>{
@@ -2737,7 +2742,7 @@
     return query;
   }
   const timelineStamp=value=>Date.parse(value||'');
-  const validOperatorEvent=event=>typeof event?.id==='string'&&!!event.id&&['accept','start','transfer','takeover','no_reply','close','join_group','leave_group','transfer_group','case_created'].includes(event.kind)&&typeof event.at==='string'&&Number.isFinite(timelineStamp(event.at));
+  const validOperatorEvent=event=>typeof event?.id==='string'&&!!event.id&&['accept','start','reopen','transfer','takeover','no_reply','close','join_group','leave_group','transfer_group','case_created'].includes(event.kind)&&typeof event.at==='string'&&Number.isFinite(timelineStamp(event.at));
   const operatorEventOrder=(a,b)=>timelineStamp(a.at)-timelineStamp(b.at)||a.at.localeCompare(b.at)||a.id.localeCompare(b.id);
   const OPERATOR_TIMELINE_LIMIT=180;
   function noteOperatorEventOmission(page,at){
@@ -2863,7 +2868,7 @@
     let omitted=chat.querySelector('[data-operator-timeline-omissions]');
     if(!Number.isFinite(omission))omitted?.remove();
     const messages=[...chat.children].filter(node=>node.dataset.messageId);
-    const pending=chat.querySelector('[data-pending-text-send]');
+    const pending=chat.querySelector('[data-pending-text-send],[data-tiktok-pending]');
     if(!messages.length)for(const child of [...chat.childNodes])if(child.nodeType===3&&child.textContent.trim()===t('emptyHistory'))child.remove();
     for(const event of events){
       const at=timelineStamp(event.at);
@@ -2872,6 +2877,7 @@
       const name=typeof event.employee_name==='string'?event.employee_name.trim():'';
       const reminderLabel=({ru:'Напоминание',az:'Xatırlatma',en:'Reminder'})[i18n.language]||'Reminder';
       const statusLabel={
+        reopen:{ru:'Диалог открыт повторно',az:'Dialoq yenidən açıldı',en:'Dialog reopened'},
         no_reply:{ru:'Ответ риторический',az:'Cavab ritorikdir',en:'Rhetorical reply'},
         close:{ru:'Диалог завершён',az:'Dialoq tamamlandı',en:'Dialog completed'},
         case_created:{ru:'Создано обращение',az:'Müraciət yaradıldı',en:'Support case created'}
@@ -2883,7 +2889,8 @@
         if(!body){body=document.createElement('p');body.dataset.internalCommentBody='';node.insertBefore(body,node.lastElementChild);}
         body.textContent=event.note;
       }else node.firstElementChild.textContent=event.kind==='shared_reminder'?reminderLabel+': '+event.note:
-        statusLabel?(statusLabel[i18n.language]||statusLabel.en)+(event.kind==='case_created'&&/^support-case:[0-9a-f-]{36}$/i.test(event.id)?' #'+event.id.slice(13,21).toUpperCase():''):
+        event.kind==='transfer'&&event.target_name?[name,text.transfer,event.target_name].filter(Boolean).join(' · '):
+        statusLabel?(statusLabel[i18n.language]||statusLabel.en)+(event.kind==='case_created'&&/^support-case:[0-9a-f-]{36}$/i.test(event.id)?' #'+event.id.slice(13,21).toUpperCase():'')+(page.showOperatorEventActors&&name?' · '+name:''):
         event.kind.endsWith('_group')?[groupWorkText(event.kind),name].filter(Boolean).join(' · '):
         name?[name,text[event.kind]].join(' · '):text[event.kind+'Unknown'];
       node.lastElementChild.dateTime=event.at;node.lastElementChild.title=i18n.date(event.at);node.lastElementChild.textContent=messageClock(event.at);existing.set(event.id,node);
@@ -4225,7 +4232,7 @@
     return `${nativeTools?'<div id="operatorComposerSource" hidden></div><div id="operatorReplyQuote" hidden></div>':''}
       <textarea ${nativeTools?'id="chatText" data-operator-composer':'maxlength="6000"'} rows="1" aria-label="${message}" placeholder="${message}"></textarea>
       <div class="operator-composer-actions">
-        <button type="button" class="outline operator-icon-action" ${nativeTools?'id="operatorCopilotToggle"':'disabled'} aria-label="${assistant}" title="${assistant}"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="m12 3 1.5 6.5L20 11l-6.5 1.5L12 19l-1.5-6.5L4 11l6.5-1.5L12 3Zm7 11 .8 3.2L23 18l-3.2.8L19 22l-.8-3.2L15 18l3.2-.8L19 14Z"/></svg></button>
+        <button type="button" class="outline operator-icon-action" ${nativeTools?'id="operatorCopilotToggle"':'data-external-draft disabled'} aria-label="${assistant}" title="${assistant}"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="m12 3 1.5 6.5L20 11l-6.5 1.5L12 19l-1.5-6.5L4 11l6.5-1.5L12 3Zm7 11 .8 3.2L23 18l-3.2.8L19 22l-.8-3.2L15 18l3.2-.8L19 14Z"/></svg></button>
         <div ${nativeTools?'id="operatorActiveLifecycleActions"':''} class="operator-active-lifecycle-actions"></div>
         ${extraActions}
         <button type="${nativeTools?'button':'submit'}" class="primary" ${nativeTools?'id="sendChat"':''} aria-label="${send}" title="${send}">↑</button>
@@ -5749,7 +5756,7 @@ if(changed){colleagueChoicesFlight=null;if($('operatorColleague')){$('operatorCo
     const article=[...document.querySelectorAll('#chatRows [data-message-id]')].find(node=>node.dataset.messageId===String(id));
     const footer=article?.querySelector('[data-message-footer-actions]');if(footer)footer.innerHTML=deliveryMarkup(message)+copyControlMarkup(message);
   }
-  window.tenantOperator={canCreateSupport,composerContents,companyPanelFrame,companyPanelButton,headerActionMenu,dialogRowContent,cardLifecycleBadge,formatDialogListTime,messageMarkup,attachmentLabel,bindHistoryMessages,syncMessageDays,renderHistoryHeader,openDialog,openManualCaseCreate,showReplyContext,openCaseLink,openLearningReviewLink,openLocationCaseLink,closeDialog,changeState,refresh,refreshSentAttachment:refreshSentMessage,hasRight,updateCustomerVoiceDelivery,mountConversation,parkConversation,inDialogsView,setTikTokUnread,soundTikTokIncoming,get resolvingCaseLink(){return caseLinkPending},get dialogRevision(){return openRevision},get member(){return member},get currentDialog(){return currentDialog?{...currentDialog}:null}};
+  window.tenantOperator={canCreateSupport,composerContents,companyPanelFrame,companyPanelButton,headerActionMenu,dialogRowContent,cardLifecycleBadge,formatDialogListTime,messageMarkup,attachmentLabel,decorateLifecycleAction,placeOperatorEvents,bindHistoryMessages,syncMessageDays,renderHistoryHeader,openDialog,openManualCaseCreate,showReplyContext,openCaseLink,openLearningReviewLink,openLocationCaseLink,closeDialog,changeState,refresh,refreshSentAttachment:refreshSentMessage,hasRight,updateCustomerVoiceDelivery,mountConversation,parkConversation,inDialogsView,setTikTokUnread,soundTikTokIncoming,get resolvingCaseLink(){return caseLinkPending},get dialogRevision(){return openRevision},get member(){return member},get currentDialog(){return currentDialog?{...currentDialog}:null}};
   if(window.tenantProfileSnapshot){profileChanged(window.tenantProfileSnapshot);scheduleMessageUpdates();}else fetch(window.TENANT_AI_AGENTS_CONFIG?.profileUrl||'/api/platform/me',{credentials:'same-origin',cache:'no-store'}).then(r=>r.ok?r.json():null).then(data=>{if(!member&&data?.member){profileChanged(data);scheduleMessageUpdates();}}).catch(()=>{});
 document.addEventListener('click',event=>{if(event.target?.closest?.('#operatorNotificationToggle'))void requestBrowserNoticePermission();if(event.target?.closest?.('#operatorSoundToggle'))void (async()=>{if(!soundEnabled){soundEnabled=true;await unlockMessageSound();}else if(!soundUnlocked){await unlockMessageSound();}else soundEnabled=false;try{localStorage.setItem(soundPrefKey(),soundEnabled?'on':'off');}catch{}updateSoundButton();})();});document.addEventListener('tenant-view',()=>{if(document.getElementById('view-profile')?.classList.contains('active')){loadSoundPreference();updateBrowserNoticeButton();}});})();
 

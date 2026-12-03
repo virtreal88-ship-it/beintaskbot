@@ -123,6 +123,11 @@ def require_sources(cur, current, scopes, *, write=False):
     policy = TenantPolicy(current)
     for source in scopes:
         provider = source.get('provider', 'kommo')
+        if provider == 'tiktok':
+            from tenant_tiktok_source import source_access, source_for
+            if source.get('channel_id') != source_for(current['tenant_id']) or not source_access(current, 'update' if write else 'view'):
+                raise TenantLinearError('ai_source_access_denied',403)
+            continue
         for action in (('view', 'update') if write else ('view',)):
             if policy.action_scope('dialogs', action) is None and not policy.legacy_allows('dialogs'):
                 raise TenantLinearError('ai_source_access_denied', 403)
@@ -175,7 +180,6 @@ def mutation_receipt(cur, profile, row):
 
 def configuration_options(cur, current):
     """Local, source-bound editor catalog. Never refresh providers or list jobs."""
-    import tenant_ai_agents_store as store
     caps = capabilities(TenantPolicy(current)) or {}
     if not any(caps.get(action) for action in ('view', 'create', 'update')):
         raise TenantLinearError('İcazə yoxdur.', 403)
@@ -200,19 +204,11 @@ def configuration_options(cur, current):
             continue
         pipelines[row['pipeline_id']] = {'pipeline_id':row['pipeline_id'],'name':row['pipeline_name']}
         stages.append({'pipeline_id':row['pipeline_id'],'stage_id':row['stage_id'],'name':row['name']})
-    cur.execute("SELECT metadata,secrets IS NOT NULL AS has_secret FROM saas_tenant_integrations WHERE tenant_id=%s::uuid AND provider='chat_ai'", (tenant,))
-    provider = cur.fetchone() or {}
-    meta = provider.get('metadata') or {}
-    models = store.platform_model_choices() if store.platform_service_ready() else []
-    if provider.get('has_secret') and meta.get('enabled') is True and meta.get('consent') is True:
-        ids = {item['id'] for item in models}
-        for name in [meta.get('model'), *(meta.get('models') or [])]:
-            if isinstance(name, str) and name.strip() and name not in ids:
-                models.append({'id':name,'label':name,'source':'company'})
-                ids.add(name)
+    from tenant_tiktok_source import source_access, source_for
+    account = source_for(tenant)
+    external = [{'id':account,'provider':'tiktok','name':'TikTok'}] if account and source_access(current,'update') else []
     return {'scoped':True,'pipelines':list(pipelines.values()),'stages':stages,
-            'channels':[],'connect_channels':channels,'models':models,
-            'model_catalog':{'state':'ready' if models else 'unavailable'}}
+            'channels':[],'connect_channels':channels,'external_channels':external}
 
 
 def require_trigger_write(cur, profile, agent_id, config):

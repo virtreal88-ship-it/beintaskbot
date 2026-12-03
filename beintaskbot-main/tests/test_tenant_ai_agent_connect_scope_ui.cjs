@@ -33,6 +33,7 @@ function editor(savedAgent) {
       element.options = rows.map(row => ({ value: String(row.value), label: row.label, selected: values.has(String(row.value)) }));
     },
     renderSelected() {},
+    window: {},
   };
   for (const id of ['aiPipelineId', 'aiStageId', 'aiChannelId']) {
     Object.defineProperty(elements.get(id), 'selectedOptions', { get() { return this.options.filter(option => option.selected); } });
@@ -68,8 +69,8 @@ const reloaded = editor(databaseRow);
 assert.equal(reloaded.elements.get('aiAgentProvider').value, 'connect');
 assert.deepEqual(JSON.parse(JSON.stringify(reloaded.context.selectValues('aiChannelId'))), ['wa-channel-42']);
 
-assert.match(source, /provider==='connect'&&!channels\.length/,
-  'the editor must refuse to save a Connect agent without an explicit WhatsApp channel');
+assert.match(source, /provider!=='kommo'&&!channels\.length/,
+  'the editor must refuse to save a direct source agent without an explicit channel');
 assert.match(source, /aiScheduleEnabled/,
   'the editor must expose the durable schedule rather than a hidden fixed window');
 assert.match(appSource, /id="aiStoppingPolicy"[\s\S]*Управление ответами/,
@@ -82,3 +83,7 @@ assert.match(appSource, /id="aiAllowGroupMessages"/,
   'the administrator must explicitly opt in before an AI Agent can handle group messages');
 
 console.log('PASS: Connect provider and selected WhatsApp channel survive editor save/reload flow.');
+
+const tikTok = JSON.parse(JSON.stringify(first.serialize('tiktok',['tiktok-account'],[],submittedScopes,true)));
+assert.deepEqual(tikTok[2],{provider:'tiktok',pipeline_id:'',stage_id:'',channel_id:'tiktok-account',instructions:'',allow_group_messages:false});
+assert.equal(tikTok.length,3);

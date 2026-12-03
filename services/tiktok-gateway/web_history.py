@@ -71,7 +71,7 @@ async def visible_messages(history, thread, account_handle):
           const photo=Array.from(item.querySelectorAll('img')).find(img=>!img.closest('a[href*="/@"],[class*="avatar" i]') && (img.closest('[data-e2e*="image"],[data-e2e*="photo"],[data-e2e*="sticker"]')||img.naturalWidth>=100));
           const share=Array.from(item.querySelectorAll('a[href*="/video/"]')).find(a=>a.hostname==='www.tiktok.com'||a.hostname==='tiktok.com');
           const unsupported=!body && /not supported|isn.t supported|unsupported|mobile app|не поддержив|мобильн|dəstəklənmir/i.test(item.innerText);
-          const kind=unsupported?'unsupported':share?'share':audio?'audio':video?'video':photo?'image':null;
+          const kind=audio?'audio':video?'video':share?'share':photo?'image':unsupported?'unsupported':null;
           if (!body && !kind) return [];
           // Missing identity on a transient bubble must never advance the cursor.
           const author=item.querySelector('a[href*="/@"]:not([href*="/video/"])');

@@ -9,6 +9,65 @@ const pickerWords={
  az:{choose:'Mənbələri seçin',remove:'Sil'},
  en:{choose:'Choose sources',remove:'Remove'}
 };
+// The agent and employee editors share the same chip and checkbox control.
+function sourcePicker(title,onChange){
+ const t=pickerWords[window.tenantI18n?.language]||pickerWords.ru;
+ const picker=element('div'),field=element('div'),chips=element('div'),list=element('div');
+ const toggle=element('button'),arrow=element('span');
+ picker.className='staff-source-picker';field.className='staff-source-field';
+ chips.className='staff-source-chips';list.className='staff-source-options';
+ list.id='staff-source-options-'+(++nextPicker);
+ list.setAttribute('role','group');list.setAttribute('aria-label',title);
+ toggle.type='button';toggle.disabled=true;toggle.className='staff-source-toggle';toggle.setAttribute('aria-controls',list.id);
+ arrow.className='staff-source-chevron';arrow.setAttribute('aria-hidden','true');
+ toggle.append(element('span',t.choose),arrow);field.append(chips,toggle);picker.append(field,list);
+ function setOpen(open){list.hidden=!open;toggle.setAttribute('aria-expanded',String(open));}
+ setOpen(false);
+ toggle.onclick=()=>setOpen(list.hidden);
+ picker.onkeydown=e=>{if(e.key==='Escape'&&!list.hidden){e.preventDefault();e.stopPropagation();setOpen(false);toggle.focus();}};
+ picker.onfocusout=e=>{if(e.relatedTarget&&!picker.contains(e.relatedTarget))setOpen(false);};
+ function render(rows,selected,busy=false){
+  toggle.disabled=busy||!rows.length;chips.replaceChildren();
+  const current=new Map([...list.querySelectorAll('input')].map(input=>[input.dataset.source,input]));
+  const same=rows.length===current.size&&rows.every(row=>current.get(row.id)?.parentElement.lastChild.textContent===row.name);
+  if(!same)list.replaceChildren();
+  for(const row of rows){
+   let input=same&&current.get(row.id);
+   if(!input){
+    const label=element('label');label.className='staff-source-option';
+    input=element('input');input.type='checkbox';input.dataset.source=row.id;
+    input.onchange=()=>onChange(row.id,input.checked);
+    label.append(input,element('span',row.name));list.append(label);
+   }
+   input.checked=selected.has(row.id);input.disabled=busy;
+   if(!input.checked)continue;
+   const chip=element('span');chip.className='staff-source-chip';
+   const remove=element('button','×');remove.type='button';remove.disabled=busy;
+   remove.setAttribute('aria-label',t.remove+': '+row.name);
+   remove.onclick=()=>{toggle.focus();onChange(row.id,false);};
+   chip.append(element('span',row.name),remove);chips.append(chip);
+  }
+ }
+ return {element:picker,render,close:()=>setOpen(false)};
+}
+ const sourcePickers=new WeakMap();
+ function renderSourcePicker(box,host,title){
+  if(!box||!host)return;
+  let picker=sourcePickers.get(box);
+  if(!picker){
+   picker=sourcePicker(title,(id,on)=>{
+    const option=[...box.options].find(row=>row.value===id);
+    if(option){option.selected=on;box.dispatchEvent(new Event('change',{bubbles:true}));}
+   });
+   sourcePickers.set(box,picker);
+   box.hidden=true;host.replaceChildren(picker.element);
+  }
+  picker.render([...box.options].map(row=>({id:row.value,name:row.textContent})),
+    new Set([...box.selectedOptions].map(row=>row.value)));
+ }
+
+sourcePicker.attachSelect=renderSourcePicker;
+window.tenantDialogSourcePicker=sourcePicker;
 document.addEventListener('tenant-member-card-open',event=>{
  const {member,profile,container,isCurrent}=event.detail||{};
  if(!container||profile?.role!=='owner'||typeof isCurrent!=='function')return;
@@ -17,37 +76,16 @@ document.addEventListener('tenant-member-card-open',event=>{
  const actor=Number(member.telegram_id);
  let busy=false,rows=[],selected=new Set();
  const heading=element('h3',t.title),help=element('p',t.help),status=element('p',t.loading);
- const picker=element('div'), field=element('div'), chips=element('div'), list=element('div');
- const toggle=element('button'), save=element('button',t.save);
- picker.className='staff-source-picker';
- field.className='staff-source-field';
- chips.className='staff-source-chips';
- list.className='staff-source-options';
- list.id='staff-source-options-'+(++nextPicker);
- list.setAttribute('role','group');
- list.setAttribute('aria-label',t.title);
- toggle.className='staff-source-toggle';
- toggle.type='button';toggle.disabled=true;
- toggle.setAttribute('aria-controls',list.id);
- const arrow=element('span');arrow.className='staff-source-chevron';arrow.setAttribute('aria-hidden','true');
- toggle.append(element('span',t.choose),arrow);
- field.append(chips,toggle);
- picker.append(field,list);
+ const save=element('button',t.save);
+ const picker=sourcePicker(t.title,(id,checked)=>{
+  if(busy)return;
+  if(checked)selected.add(id);else selected.delete(id);
+  buttons();
+ });
  status.setAttribute('role','status');save.type='button';save.disabled=true;save.className='btn staff-source-save';
- container.replaceChildren(heading,help,status,picker,save);
+ container.replaceChildren(heading,help,status,picker.element,save);
  const valid=()=>isCurrent()&&container.isConnected;
  const identity={expected_tenant_id:String(profile.tenant_id),expected_user_id:String(profile.telegram_id)};
- function setOpen(open){
-  list.hidden=!open;toggle.setAttribute('aria-expanded',String(open));
- }
- setOpen(false);
- toggle.addEventListener('click',()=>setOpen(list.hidden));
- picker.addEventListener('keydown',e=>{
-  if(e.key==='Escape'&&!list.hidden){e.preventDefault();e.stopPropagation();setOpen(false);toggle.focus();}
- });
- picker.addEventListener('focusout',e=>{
-  if(e.relatedTarget&&!picker.contains(e.relatedTarget))setOpen(false);
- });
  async function request(body){
   const response=await fetch(endpoint,{method:body?'POST':'GET',credentials:'same-origin',
    headers:{...(body?{'Content-Type':'application/json'}:{}),'X-Tenant-Id':identity.expected_tenant_id,'X-User-Id':identity.expected_user_id},
@@ -59,46 +97,13 @@ document.addEventListener('tenant-member-card-open',event=>{
  const assigned=source=>source.employee_ids.map(Number).includes(actor);
  const changed=()=>rows.some(s=>selected.has(s.source_id)!==assigned(s));
  function buttons(){
-  toggle.disabled=busy||!rows.length;
   save.disabled=busy||!changed();
-  for(const box of list.querySelectorAll('input'))box.disabled=busy;
-  for(const remove of chips.querySelectorAll('button'))remove.disabled=busy;
- }
- function renderChips(){
-  chips.replaceChildren();
-  for(const source of rows){
-   if(!selected.has(source.source_id))continue;
-   const chip=element('span');chip.className='staff-source-chip';
-   const remove=element('button','×');remove.type='button';
-   remove.setAttribute('aria-label',t.remove+': '+source.name);
-   remove.addEventListener('click',()=>{
-    if(busy)return;
-    toggle.focus();
-    selected.delete(source.source_id);
-    const box=Array.from(list.querySelectorAll('input')).find(x=>x.dataset.source===source.source_id);
-    if(box)box.checked=false;
-    renderChips();buttons();
-   });
-   chip.append(element('span',source.name),remove);chips.append(chip);
-  }
+  picker.render(rows.map(source=>({id:source.source_id,name:source.name})),selected,busy);
  }
  function render(result){
-  // An archived/stopped source may still back old conversations and grants.
-  // It never participates in this picker or the set of assignment writes.
   rows=(result.sources||[]).filter(source=>source.active===true&&source.removed!==true);
   selected=new Set(rows.filter(assigned).map(source=>source.source_id));
-  list.replaceChildren();
-  for(const source of rows){
-   const label=element('label');label.className='staff-source-option';
-   const box=element('input');box.type='checkbox';box.dataset.source=source.source_id;
-   box.checked=selected.has(source.source_id);
-   box.addEventListener('change',()=>{
-    if(box.checked)selected.add(source.source_id);else selected.delete(source.source_id);
-    renderChips();buttons();
-   });
-   label.append(box,element('span',source.name));list.append(label);
-  }
-  setOpen(false);renderChips();buttons();
+  picker.close();buttons();
   const check=result.preflight||{};
   const visible=new Set(rows.map(source=>source.source_id));
   status.textContent=!rows.length?t.empty:check.kommo_source_mapping_required?t.kommo:
@@ -107,7 +112,7 @@ document.addEventListener('tenant-member-card-open',event=>{
  request().then(result=>{if(valid())render(result)}).catch(error=>{if(valid())status.textContent=error.message||t.error});
  save.addEventListener('click',async()=>{
   if(busy||!valid()||!changed())return;
-  busy=true;setOpen(false);buttons();
+  busy=true;picker.close();buttons();
   try{
    const changes=rows.filter(source=>selected.has(source.source_id)!==assigned(source));
    for(const source of changes){

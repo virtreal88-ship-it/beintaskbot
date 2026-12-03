@@ -110,6 +110,8 @@ jobs:
           tests/test_support_inbox_scopes_postgres.py
           tests/test_instruction_member_access_postgres.py
           tests/test_ai_scoped_documents.py
+          tests/test_tenant_ai_agent_models.py
+          tests/test_tenant_tiktok_ai_draft_access.py
           tests/test_ai_scoped_documents_browser_bootstrap.py
           tests/test_ai_scoped_documents_postgres.py
           tests/test_ai_unused_archive.py
