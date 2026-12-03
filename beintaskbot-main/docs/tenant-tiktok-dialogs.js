@@ -36,6 +36,7 @@
     #operatorRows:has([data-tiktok-dialogs] .operator-row)>.operator-row,[data-tiktok-dialogs]>.operator-row{flex:none}
     [data-tiktok-dialogs]{display:contents}
     [data-tiktok-chat] [data-tiktok-pending]{display:contents}
+    [data-tiktok-chat] .operator-message:has([data-tiktok-command]) [data-tiktok-native-status]{display:none}
     [data-tiktok-chat] .operator-composer .operator-accept-action{margin:0}
 
 
@@ -44,10 +45,10 @@
   `);
   document.head.append(style);
   const statuses = {posting:'Отправляется', queued:'В очереди', sending:'Отправляется',
-    submitted:'Ожидает подтверждения TikTok', accepted:'Доставлено', unknown:'Результат неизвестен',
+    submitted:'Ожидает подтверждения TikTok', accepted:'Принято TikTok', unknown:'Результат неизвестен',
     cancelled:'Не отправлено', missing:'Команда не зарегистрирована'};
   const otherStatuses={
-    az:{posting:'Göndərilir',queued:'Növbədə',sending:'Göndərilir',submitted:'TikTok təsdiqi gözlənilir',accepted:'Çatdırılıb',unknown:'Nəticə naməlumdur',cancelled:'Göndərilmədi',missing:'Sorğu qeydə alınmayıb'},
+    az:{posting:'Göndərilir',queued:'Növbədə',sending:'Göndərilir',submitted:'TikTok təsdiqi gözlənilir',accepted:'TikTok qəbul edib',unknown:'Nəticə naməlumdur',cancelled:'Göndərilmədi',missing:'Sorğu qeydə alınmayıb'},
     en:{posting:'Sending',queued:'Queued',sending:'Sending',submitted:'Awaiting TikTok confirmation',accepted:'Accepted by TikTok',unknown:'Outcome unknown',cancelled:'Not sent',missing:'Request not registered'}
   };
   const sendStages={
@@ -274,7 +275,11 @@
       }
       bubble.querySelector('footer')?.before(box);
     }
-    if(row.outgoing)bubble.querySelector('[data-message-footer-actions]')?.append(node('small',statusText('accepted')));
+    if(row.outgoing){
+      const status=node('small',statusText('accepted'));
+      status.dataset.tiktokNativeStatus='';
+      bubble.querySelector('[data-message-footer-actions]')?.append(status);
+    }
     return bubble;
   }
   async function refreshHistory(view, older=false) {
@@ -393,20 +398,20 @@
       const row=byId.get(el.dataset.messageId);
       return {el,sequence:row?.sequence,at:row?.sent_at?row.sent_at*1000:Date.parse(el.querySelector(':scope > time')?.dateTime)};
     });
+    const matches=(row,command)=>!command.receipt&&!command.isFile&&!row.media_kind&&command.status!=='cancelled'&&row.outgoing&&row.body===command.text&&
+      !displayed.has(row.message)&&(command.after!=null?row.sequence>command.after:
+        row.sent_at&&command.queuedAt&&row.sent_at*1000>=command.queuedAt-1000);
     const pendingGroups=new Map();
     for(const command of view.commands){
-      // History and the correlated acknowledgement are separate requests. When a
-      // plausible new native bubble is already visible, keep only a neutral
-      // command status until the actual receipt arrives. Never infer delivery.
-      const echo=command.status!=='cancelled'&&view.messages.find(row=>row.outgoing&&row.body===command.text&&!displayed.has(row.message)&&
-        (command.after!=null?row.sequence>command.after:row.sent_at&&command.queuedAt&&row.sent_at*1000>=command.queuedAt-1000));
+      // A single plausible echo can host the pending status. Ambiguous copies keep their own rows.
+      const candidates=view.messages.filter(row=>matches(row,command));
+      const echo=candidates.length===1&&!view.commands.some(other=>other!==command&&matches(candidates[0],other))?candidates[0]:null;
       if(echo)displayed.add(echo.message);
       const queuedAt=command.queuedAt||command.lastSubmittedAt;
       const anchor=anchors.find(item=>Number.isFinite(queuedAt)&&Number.isFinite(item.at)
         ?item.at>queuedAt:command.after!=null&&item.sequence>command.after)?.el;
       const before=anchor?.previousElementSibling===view.marker&&view.marker?view.marker:anchor||view.pendingHost;
-      const native=echo&&view.log.querySelector('[data-message-id="'+CSS.escape(echo.message)+'"]');
-      const destination=native&& (native.querySelector('footer')||native);
+      const destination=echo&&view.log.querySelector('[data-message-id="'+CSS.escape(echo.message)+'"]');
       const signature=JSON.stringify([command.status,command.text,command.failureStage,command.observation,echo?.message,queuedAt,view.allowed,window.tenantI18n?.language]);
       let bubble=previous.get(command.id);
       previous.delete(command.id);
@@ -417,12 +422,10 @@
         continue;
       }
       bubble?.remove();
-      bubble=node(echo?'details':'article');
+      bubble=node(destination?'div':'article');
       bubble.dataset.tiktokCommand=command.id;
       bubble.dataset.commandVersion=signature;
-      if(echo){
-        bubble.append(node('summary',({ru:'Статус команды CRM',az:'CRM əmrinin statusu',en:'CRM command status'})[window.tenantI18n?.language]||'CRM'));
-      }else{
+      if(!destination){
         bubble.className='operator-message';
         bubble.dataset.direction='outgoing';
         if(queuedAt&&Number.isFinite(new Date(queuedAt).getTime()))bubble.dataset.messageAt=new Date(queuedAt).toISOString();

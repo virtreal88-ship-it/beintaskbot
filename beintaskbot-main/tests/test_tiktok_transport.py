@@ -819,6 +819,19 @@ class TransportTests(unittest.IsolatedAsyncioTestCase):
                                     && button.getAttribute('aria-label')==='Завершить диалог';
                             }""",timeout=10000)
                             self.assertEqual(await pending.count(),1)
+                            self.assertTrue(await pending.get_by_role("status").is_visible())
+                            for width in (1280,390):
+                                await page.set_viewport_size({"width":width,"height":844})
+                                self.assertTrue(await page.locator('[data-tiktok-chat] .operator-chat-main').evaluate("""main=>{
+                                    const log=main.querySelector('[role=log]');
+                                    const scrolling=[main,...main.querySelectorAll('*')].filter(el=>
+                                        el.clientHeight>0 && el.scrollHeight>el.clientHeight+1 &&
+                                        /^(auto|scroll|overlay)$/.test(getComputedStyle(el).overflowY));
+                                    const statuses=[...main.querySelectorAll('[data-tiktok-command] [role=status]')];
+                                    return scrolling.length===1 && scrolling[0]===log && statuses.length>0 &&
+                                        statuses.every(el=>log.contains(el)&&el.closest('article.operator-message')&&
+                                           !el.closest('details:not([open])')) && !main.querySelector('[data-tiktok-command-status]');
+                                }"""),f"Expected only the message history to scroll at {width}px")
                             await page.locator('[data-tiktok-chat] [role=log]').evaluate("el=>el.scrollTop=el.scrollHeight")
                             journal.page(tenant,account,"peer-id",[
                                 {"id":"56","sender":"peer","outgoing":False,"text":"New incoming after completion"},
