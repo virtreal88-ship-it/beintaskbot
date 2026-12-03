@@ -489,9 +489,6 @@ def _execute_approved(conn,cur,profile,tenant,actor,operation,row,evidence):
     if (tool==_READ and context.get('requested_documents_digest')
             and _documents_digest(result['documents'])!=context['requested_documents_digest']):
         raise TenantLinearError('ai_tool_read_approval_changed',409)
-    if 'sequence_id' in context and tool in ('deal.create','deal.move'):
-        from tenant_ai_follow_up_live import record_deal_effect
-        record_deal_effect(cur,tenant,actor,row['agent_id'],context,operation,result,row['arguments'],evidence)
     return result
 
 
@@ -557,6 +554,9 @@ def resolve(profile, operation_id, data, *, evidence=None,automatic=False,source
                             (_json({'approved_documents_digest':_documents_digest(result['documents'])}),tenant,operation))
             receipt={'document_count':len(result['documents'])} if row['tool_id']==_READ else result
             _finish(cur,tenant,operation,'applied',receipt)
+            if 'sequence_id' in context and row['tool_id'] in ('deal.create','deal.move'):
+                from tenant_ai_follow_up_live import record_deal_effect
+                record_deal_effect(cur,tenant,actor,row['agent_id'],context,operation,result,row['arguments'],evidence)
             return {'state':'applied','result':result}
     raise rejected
 
