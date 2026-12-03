@@ -2,6 +2,7 @@
 import asyncio
 import base64
 import hashlib
+import re
 from contextlib import closing
 
 from playwright.async_api import TimeoutError as BrowserTimeout
@@ -67,17 +68,19 @@ async def upload(runtime,page,frame,job,previous,peer):
     if not await authorized():raise Conflict("Target or access changed")
     job["_click_attempted"]=True
     await picker.set_files({"name":"attachment."+TYPES[mime],"mimeType":mime,"buffer":file["content"]})
-    journal.submitted(job)
     modal=frame.locator('[data-e2e="dm-new-select-media-modal"]')
-    submit=modal.locator('[data-e2e*="send"]:visible,button[type=submit]:visible')
+    send_label=re.compile(r"^(?:Send|Отправить|Göndər)$",re.IGNORECASE)
+    submit=modal.locator('[data-e2e*="send"]:visible,button[type=submit]:visible').or_(
+        modal.get_by_role("button",name=send_label))
     # Some releases submit the file on selection; only a distinct native preview may be confirmed.
     try:
-        await submit.first.wait_for(state="visible",timeout=2000)
+        await submit.first.wait_for(state="visible",timeout=5000)
     except BrowserTimeout:
         pass
     else:
         if await submit.count()!=1 or not await authorized():return
         await submit.click(timeout=3000)
+        journal.submitted(job)
     try:
         async with asyncio.timeout(12):
             while True:

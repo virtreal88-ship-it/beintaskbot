@@ -62,7 +62,52 @@ class NativeActions(Store,unittest.IsolatedAsyncioTestCase):
         self.assertEqual(published,["Public test"])
         self.assertEqual(command_status(self.journal,self.scope,"7",data["request"]),{"status":"accepted","receipt":"789"})
 
-    async def test_photo_native_filechooser_and_exact_echo(self):
+    async def test_delayed_comment_panel_on_selected_suite_video(self):
+        video="54321"
+        data={"cid":"110","aweme_id":video,"text":"Visible comment","create_time":int(time.time()),
+              "user":{"unique_id":"peer","uid":"4"}}
+        visited=[]
+        async def route(r):
+            from urllib.parse import urlsplit
+            path=urlsplit(r.request.url).path
+            visited.append(path)
+            if path=="/business-suite/comments":
+                return await r.fulfill(content_type="text/html",body="""
+                    <div data-testid="video-list-index-x-1111">First video</div>
+                    <div data-testid="video-list-index-x-54321">Selected video</div>""")
+            if path=="/@owner/video/"+video:
+                return await r.fulfill(content_type="text/html",body="""
+                    <button hidden data-e2e="comment-icon">Comments</button>
+                    <div id="list" hidden class="DivCommentItemWrapper">
+                      <div data-e2e="comment-username-1"><a href="/@peer">Peer</a></div>
+                      <span data-e2e="comment-level-1">Visible comment</span></div>
+                    <script>const button=document.querySelector('button');
+                    setTimeout(()=>button.hidden=false,350);
+                    button.onclick=async()=>{await fetch('/api/comment/list/?aweme_id=54321');list.hidden=false}</script>""")
+            if path=="/api/comment/list/":
+                return await r.fulfill(json={"status_code":0,"comments":[data]})
+            return await r.abort()
+        await self.page.context.route("**/*",route)
+        reader=NativeComments(self.page)
+        self.addAsyncCleanup(reader.close)
+        _,selected=await reader.open("owner",index=1)
+        self.assertEqual((selected,reader.title,[r["id"] for r in reader.rows]),(video,"Selected video",["110"]))
+        self.assertNotIn("/@owner/video/1111",visited)
+
+    async def test_empty_result_is_confirmed_for_exact_video(self):
+        async def route(r):
+            if "/api/comment/list/" in r.request.url:
+                return await r.fulfill(json={"status_code":0,"comments":[],"total":0,"has_more":0})
+            return await r.fulfill(content_type="text/html",body="""
+                <button data-e2e="comment-icon" onclick="fetch('/api/comment/list/?aweme_id=333')">Comments</button>""")
+        await self.page.context.route("**/*",route)
+        reader=NativeComments(self.page)
+        self.addAsyncCleanup(reader.close)
+        _,video=await reader.open("owner",target="333")
+        self.assertEqual((video,reader.rows,reader.empty_videos),("333",[],{"333"}))
+
+    async def photo_job(self, onchange):
+        """Exercise the shipped picker and journal without contacting TikTok."""
         png=b"\x89PNG\r\n\x1a\nfixture"
         file={"mime":"image/png","data":base64.b64encode(png).decode()}
         request=str(uuid4())
@@ -73,9 +118,21 @@ class NativeActions(Store,unittest.IsolatedAsyncioTestCase):
           <div data-e2e="dm-new-conversation-item" aria-selected="true" data-conv-id="thread"></div>
           <div data-e2e="dm-new-media-btn"><label for="file">Attach</label></div><input id="file" type="file" accept="image/*">
           <div data-e2e="dm-new-select-media-modal"></div><output></output>
-          <script>file.onchange=()=>document.querySelector('output').textContent=file.files[0].type</script>"""))
+          <script>file.onchange=()=>{document.querySelector('output').textContent=file.files[0].type;ON_CHANGE}</script>""".replace("ON_CHANGE",onchange)))
         await self.page.goto("https://www.tiktok.com/business-suite/messages")
+        return png,request,job
+
+    async def test_photo_native_filechooser_and_exact_echo(self):
+        png,request,job=await self.photo_job("""
+            setTimeout(()=>{
+              const button=document.createElement('button');
+              button.type='button';button.textContent='Send';
+              button.onclick=()=>window.confirms=(window.confirms||0)+1;
+              document.querySelector('[data-e2e="dm-new-select-media-modal"]').append(button);
+            },250)
+        """)
         def sync(*args,**kwargs):
+            self.assertEqual(self.journal.command(*self.scope,request)["status"],"submitted")
             if self.journal.checkpoint(*self.scope,"thread")=="12":
                 self.journal.page(*self.scope,"thread",[row(12),{**row(13,"[Photo]","owner"),"kind":"image"}],previous="12")
         async def capture(*args):
@@ -84,4 +141,16 @@ class NativeActions(Store,unittest.IsolatedAsyncioTestCase):
             receipt=await upload(self.runtime,self.page,self.page,job,"12","peer")
         self.journal.complete_send(job,receipt)
         self.assertEqual(await self.page.locator("output").inner_text(),"image/png")
+        self.assertEqual(await self.page.evaluate("window.confirms"),1)
         self.assertEqual(self.journal.command(*self.scope,request),{"status":"accepted","receipt":"13"})
+
+    async def test_file_selected_without_confirmation_or_echo_remains_unknown(self):
+        _,request,job=await self.photo_job("")
+        with patch("outgoing_media.sync_open_thread",AsyncMock(side_effect=TimeoutError)):
+            receipt=await upload(self.runtime,self.page,self.page,job,"12","peer")
+        self.assertIsNone(receipt)
+        self.assertTrue(job["_click_attempted"])
+        self.assertEqual(self.journal.command(*self.scope,request)["status"],"sending")
+        self.journal.complete_send(job,receipt)
+        self.assertEqual(self.journal.command(*self.scope,request)["status"],"unknown")
+        self.assertIsNone(self.journal.claim(set(),time.time(),scope=self.scope))
