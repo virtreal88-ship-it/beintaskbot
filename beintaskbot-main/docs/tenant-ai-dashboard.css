@@ -116,3 +116,27 @@ html[data-app-theme="dark"] .ai-dashboard-checklist,html[data-app-theme="dark"] 
 .ai-trigger-semantic[hidden] {
   display: none;
 }
+
+#aiFollowUps .fu-workspace {display:grid;grid-template-columns:minmax(0,1.12fr) minmax(0,1fr);gap:18px}
+#aiFollowUps .fu-heading,#aiFollowUps .fu-inline {display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+#aiFollowUps .fu-heading {justify-content:space-between}
+#aiFollowUps .fu-heading h3,#aiFollowUps .fu-heading p,#aiFollowUps li p {margin:.3rem 0}
+#aiFollowUps .fu-grid {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+#aiFollowUps .fu-card {border:1px solid var(--line);border-radius:12px;background:var(--card);padding:12px;min-width:0;overflow-wrap:anywhere}
+#aiFollowUps form.fu-card {display:grid;gap:9px;margin-top:8px}
+#aiFollowUps .fu-list {list-style:none;margin:0;padding:0;display:grid;gap:6px}
+#aiFollowUps .fu-steps,#aiFollowUps .fu-history {margin:.3rem 0;padding-inline-start:1.5rem}
+#aiFollowUps .fu-steps li,#aiFollowUps .fu-history li {padding:5px 3px;margin-bottom:4px}
+#aiFollowUps .fu-history small {color:var(--muted)}
+#aiFollowUps .fu-chip {margin-inline-start:6px;padding:3px 6px;border-radius:9px;background:var(--paper);font-size:.8em}
+#aiFollowUps .fu-step-top {display:grid;grid-template-columns:minmax(0,1.5fr) minmax(0,.7fr) minmax(0,1fr) auto;gap:6px;align-items:end;margin-bottom:5px}
+#aiFollowUps select,#aiFollowUps textarea,#aiFollowUps input:not([type="checkbox"]) {display:block;width:100%;min-width:0;box-sizing:border-box}
+#aiFollowUps .fu-step-top button {min-width:2.1rem;padding:6px}
+#aiFollowUps .fu-check {display:inline-flex;align-items:center;gap:4px}
+#aiFollowUps .fu-check input {width:auto}
+@media(max-width:860px){#aiFollowUps .fu-workspace{grid-template-columns:minmax(0,1fr)}}
+@media(max-width:520px){#aiFollowUps .fu-step-top{grid-template-columns:repeat(2,minmax(0,1fr))}#aiFollowUps .fu-step-top button{min-height:40px}}
+#aiFollowUps label {margin:0}
+#aiFollowUps textarea {margin-top:3px}
+#aiFollowUps .fu-steps li {border-top:1px solid var(--line);padding-top:9px}
+#aiFollowUps .fu-steps li::marker {color:var(--muted);font-weight:600}

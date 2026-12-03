@@ -351,6 +351,7 @@
           <button type="button" class="is-active" data-ai-section-nav="basics"><b data-i18n="agentMainTab">Главная</b></button>
           <button type="button" data-ai-section-nav="knowledge"><b data-i18n="knowledge">База знаний</b></button>
           <button type="button" data-ai-section-nav="triggers"><b data-i18n="triggers">Триггеры</b></button>
+          <button type="button" data-ai-section-nav="follow-ups"><b id="aiFollowUpsTabLabel">Повторный контакт</b></button>
           <button type="button" data-ai-section-nav="schedule"><b data-i18n="schedule">График работы</b></button>
           <button type="button" data-ai-section-nav="advanced"><b data-i18n="agentAdvancedTab">Дополнительно</b></button>
         </nav>
@@ -405,6 +406,7 @@
           <label>Задержка перед ответом, секунд<input id="aiAgentDelay" type="number" min="0" max="300" step="1" inputmode="numeric"><small>Допустимо от 0 до 300 секунд. Новый ответ отменяется, если сотрудник вмешается.</small></label>
         </section>
 
+        <section class="ai-agent-pane ai-agent-section" data-ai-editor-section="follow-ups"><div id="aiFollowUps"></div></section>
         <section class="ai-agent-pane ai-agent-section" data-ai-editor-section="schedule"><h3>График работы</h3><p class="sub">Вне графика сообщения остаются в очереди до следующего рабочего окна. Передача человеку в конце смены автоматически не выполняется.</p>
           <label class="ai-switch-row"><input id="aiScheduleEnabled" type="checkbox"><span><b>Работать по графику</b><small>Если выключено, агент доступен круглосуточно при остальных разрешениях.</small></span></label>
           <div id="aiScheduleFields" class="ai-schedule-fields"><label>Часовой пояс<input id="aiScheduleTimezone" list="aiScheduleTimezoneList" placeholder="Asia/Baku"><datalist id="aiScheduleTimezoneList"><option value="Asia/Baku"><option value="Europe/Moscow"><option value="Europe/Istanbul"><option value="UTC"></datalist><small>Используйте IANA-идентификатор, например Asia/Baku.</small></label><fieldset class="ai-weekdays"><legend>Рабочие дни</legend><label><input type="checkbox" name="aiScheduleDay" value="0"> Пн</label><label><input type="checkbox" name="aiScheduleDay" value="1"> Вт</label><label><input type="checkbox" name="aiScheduleDay" value="2"> Ср</label><label><input type="checkbox" name="aiScheduleDay" value="3"> Чт</label><label><input type="checkbox" name="aiScheduleDay" value="4"> Пт</label><label><input type="checkbox" name="aiScheduleDay" value="5"> Сб</label><label><input type="checkbox" name="aiScheduleDay" value="6"> Вс</label></fieldset><div class="grid"><label>Начало<input id="aiScheduleStart" type="time" value="09:00"></label><label>Окончание<input id="aiScheduleEnd" type="time" value="18:00"></label></div><p class="ai-effective-status" id="aiScheduleStatus" role="status" aria-live="polite"></p></div>
@@ -1633,6 +1635,7 @@ body[data-app-ui=kwid] .app-avatar-button{position:relative;border-radius:50%}
 <script src="/assets/tenant-ai-state.js"></script>
 <script src="/assets/tenant-ai-expert-editor.js"></script>
 <script src="/assets/tenant-ai-agents.js"></script>
+<script src="/assets/tenant-ai-follow-ups.js"></script>
 <script src="/assets/tenant-ai-business-analyst.js"></script>
 <script src="/assets/tenant-ai-analytics.js"></script>
 <script src="/assets/tenant-ai-testing.js"></script>
