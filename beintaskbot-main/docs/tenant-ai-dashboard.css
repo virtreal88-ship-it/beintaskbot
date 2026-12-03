@@ -55,3 +55,31 @@ html[data-app-theme="dark"] .ai-dashboard-checklist,html[data-app-theme="dark"] 
 .ai-scoped-editor label:has(input[type=checkbox]){flex-direction:row;align-items:center;grid-column:1/-1}
 .ai-scoped-editor input[type=checkbox]{width:18px;height:18px}
 @media(max-width:640px){.ai-scoped-header{flex-direction:column}.ai-scoped-header>.ai-scoped-actions{width:100%}.ai-scoped-header button{flex:1}.ai-scoped-list{grid-template-columns:minmax(0,1fr);gap:12px;margin-top:20px}.ai-scoped-card{padding:16px}.ai-scoped-editor:not(:empty){padding:16px}.ai-scoped-editor form{grid-template-columns:minmax(0,1fr)}.ai-scoped-documents h2{font-size:22px}}
+
+
+
+#aiAgentEditor [data-ai-editor-section="basics"],#aiAgentScopeControls{display:grid;gap:20px;min-width:0}
+#aiAgentEditor [data-ai-editor-section="basics"]{padding:0;border:0;background:none}
+#aiAgentEditor .ai-main-block,#aiAgentEditor .ai-pipeline-card{min-width:0;border:1px solid var(--line);border-radius:14px;background:var(--card)}
+#aiAgentEditor .ai-main-block-heading{display:flex;flex-wrap:wrap;gap:10px 16px;align-items:center;justify-content:space-between;padding:16px 20px;border-bottom:1px solid var(--line)}
+#aiAgentEditor .ai-main-block-heading h3,#aiAgentEditor .ai-main-block-body p{margin:0}
+#aiAgentEditor .ai-main-block-body,#aiAgentEditor .ai-pipeline-body{display:grid;gap:16px;padding:16px 20px;min-width:0}
+#aiAgentEditor .ai-main-block-body label{margin:0}
+#aiAgentEditor .ai-main-block-body small{color:var(--muted);display:block;margin-top:5px}
+#aiAgentEditor .ai-reference-switch{display:flex;align-items:center;gap:12px;min-height:36px;margin:0}
+#aiAgentEditor .ai-reference-switch input[type=checkbox]{appearance:none;display:inline-grid;align-items:center;flex:0 0 42px;width:42px;height:24px;padding:0;margin:0;border:0;border-radius:20px;background:color-mix(in srgb,var(--muted) 28%,var(--card))!important;cursor:pointer}
+#aiAgentEditor .ai-reference-switch input[type=checkbox]::after{content:"";width:18px;height:18px;margin-left:3px;border-radius:50%;background:white;box-shadow:0 1px 4px #0002;transition:transform .15s ease}
+#aiAgentEditor .ai-reference-switch input[type=checkbox]:checked{background:var(--app-accent,var(--brand))!important}
+#aiAgentEditor .ai-reference-switch input[type=checkbox]:checked::after{transform:translateX(18px)}
+#aiAgentEditor .ai-reference-switch input[type=checkbox]:disabled{cursor:default;opacity:.6}
+#aiAgentEditor .ai-reference-switch input[type=checkbox]:focus-visible{outline:2px solid var(--brand);outline-offset:3px}
+#aiAgentEditor .ai-pipeline-switches{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px 20px}
+#aiAgentEditor .ai-pipeline-card > summary{cursor:pointer;overflow-wrap:anywhere;padding:14px 16px;font-weight:600}
+#aiAgentEditor .ai-pipeline-card[open] > summary{border-bottom:1px solid var(--line)}
+#aiAgentEditor [data-stage-instruction]{width:100%;min-width:0}
+#aiAgentEditor #aiAgentInstructions{min-height:110px}
+#aiAgentEditor .ai-main-block .ai-effective-status:empty,#aiAgentEditor [hidden]{display:none!important}
+@media(max-width:650px){
+  #aiAgentEditor .ai-main-block-heading,#aiAgentEditor .ai-main-block-body,#aiAgentEditor .ai-pipeline-body{padding:12px}
+  #aiAgentEditor .ai-pipeline-switches{grid-template-columns:minmax(0,1fr)}
+}

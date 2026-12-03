@@ -15,7 +15,7 @@ def test_tiktok_draft_binds_agent_source_assignee_and_request(db, monkeypatch):
     source, other = str(uuid4()), str(uuid4())
     profile = {'tenant_id':A, 'telegram_id':11, 'role':'owner'}
     for key,value in {'TIKTOK_PILOT_ENABLED':'1','TIKTOK_PILOT_TENANT_ID':A,
-                      'TIKTOK_PILOT_ACCOUNT_ID':source}.items():
+                      'TIKTOK_PILOT_ACCOUNT_ID':source,'AI_AGENTS_ENABLED':'true'}.items():
         monkeypatch.setenv(key,value)
     cipher=Fernet(Fernet.generate_key())
     key=cipher.encrypt(json.dumps({'tenant_id':A,'provider':'chat_ai','api_key':'test-only'}).encode())
@@ -44,6 +44,17 @@ def test_tiktok_draft_binds_agent_source_assignee_and_request(db, monkeypatch):
         assert drafts.generate_draft(profile,source,'thread',request,history)['text']=='Draft to review'
     provider.assert_called_once()
     assert provider.call_args.args[1]=='gpt-6-luna'
+    db.execute("UPDATE saas_ai_agents SET mode='review',scopes='[{\"provider\":\"all_channels\"}]'::jsonb WHERE id=%s",(agent,))
+    db.commit()
+    assert drafts.availability(profile,source)['review'] is True
+    history['messages']=[{'message':'new-incoming','body':'Synthetic upcoming source','outgoing':False}]
+    provider.reset_mock()
+    first=drafts.generate_draft(profile,source,'thread',None,history,review=True)
+    assert first['source_message_id']=='new-incoming'
+    assert first==drafts.generate_draft(profile,source,'thread',None,history,review=True)
+    provider.assert_called_once()
+    history['messages'].append({'message':'operator','outgoing':True,'body':'Already sent'})
+    assert drafts.generate_draft(profile,source,'thread',None,history,review=True)=={'available':False}
     db.execute('UPDATE saas_ai_agents SET enabled=FALSE WHERE id=%s',(agent,))
     db.commit()
     assert not drafts.availability(profile,source)['available']

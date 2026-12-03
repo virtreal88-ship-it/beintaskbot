@@ -348,17 +348,9 @@ def _auto_assign_group_from_inbound(cur, tenant, channel_id, conversation_id):
 
 
 def scope_matches(scopes, channel_id: str, *, is_group=False) -> bool:
-    """A Connect scope is explicit; legacy Kommo scopes never bleed across."""
-    for scope in scopes if isinstance(scopes, list) else []:
-        if not isinstance(scope, dict):
-            continue
-        if str(scope.get('provider') or '').casefold() != 'connect':
-            continue
-        selected = str(scope.get('channel_id') or '').casefold()
-        if (not selected or selected == str(channel_id or '').casefold()) and (
-                not is_group or scope.get('allow_group_messages') is True):
-            return True
-    return False
+    """Check configured eligibility after the Connect adapter resolves the route."""
+    from tenant_ai_source_scope import matching_scope
+    return matching_scope(scopes, 'connect', channel_id, group=is_group) is not None
 
 
 def allowed(job: dict, connection=None, *, require_assignment=True) -> bool:

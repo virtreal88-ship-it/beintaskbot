@@ -889,7 +889,7 @@ def decorate(row):
     # Manual is an assigned operating mode, not an error state. Keep its blue
     # identity even when a stop rule, handoff, schedule, or admission gate
     # currently prevents automatic processing; those details stay in reason.
-    elif item.get('agent_id') and item.get('agent_enabled') is True and item.get('agent_mode')=='manual':
+    elif item.get('agent_id') and item.get('agent_enabled') is True and item.get('agent_mode') in {'manual','review'}:
         item['agent_status']='manual'
     elif item.get('agent_id') and item.get('agent_mode')=='automatic' and operational and schedule_open and item.get('state')=='active' and item.get('display_state')=='active':
         item['agent_status']='automatic'

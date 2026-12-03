@@ -339,6 +339,7 @@
         view.messages.push(...fresh);log.insertBefore(fragment,view.pendingHost);
         if(!follow&&newIncoming.length)view.jump.hidden=false;
         reconcileCommands(view);
+        view.offerReview?.();
       }
       const savedEvents=Array.isArray(result.operator_events)?result.operator_events:view.operatorEvents;
       const eventKey=JSON.stringify(savedEvents||[]);
@@ -602,7 +603,22 @@
         const label=capability.available?aiCopy.title:aiCopy[capability.reason]||reason;
         view.ai.title=label;view.ai.setAttribute('aria-label',label);
         updateComposer(view,view.allowed);
+        view.offerReview?.();
       }).catch(()=>{if(view.isCurrent())view.ai.title=aiCopy.ai_draft_unavailable;});
+      view.offerReview=async()=>{
+        const source=view.messages.at(-1);
+        if(!view.isCurrent()||!view.allowed||view.aiBusy||!view.aiCapability?.review||
+           !source?.message||source.outgoing||view.lastReview===source.message||view.attachment||view.input.value.trim())return;
+        view.lastReview=source.message;
+        view.aiBusy=true;updateComposer(view,view.allowed);
+        try{
+          const result=await chatApi(context,{ai:'1'},{thread:view.id,review:true},view.abort.signal);
+          if(view.isCurrent()&&view.allowed&&!view.attachment&&!view.input.value.trim()&&result.available&&result.source_message_id===source.message&&
+             view.messages.at(-1)?.message===source.message){
+            view.input.value=result.text;view.input.oninput();
+          }
+        }catch{}finally{view.aiBusy=false;if(view.isCurrent())updateComposer(view,view.allowed);}
+      };
       view.ai.onclick=async()=>{
         if(view.ai.disabled||!view.isCurrent())return;
         const before=view.input.value;
@@ -646,7 +662,7 @@
     }
     view.work=form.querySelector('.operator-active-lifecycle-actions');
     window.tenantDialogComposer?.setSendIcon?.(view.send);
-    view.emoji=window.tenantDialogComposer?.mountEmoji(view.input,actions,'tiktokComposer',view.send);
+    view.emoji=window.tenantDialogComposer?.mountEmoji(view.input,actions,'tiktokComposer',view.send,view.ai);
     form.onsubmit=event=>{event.preventDefault();send(view);};
     view.canReplyKnown=row.can_reply===true;
     updateComposer(view,view.canReplyKnown);
