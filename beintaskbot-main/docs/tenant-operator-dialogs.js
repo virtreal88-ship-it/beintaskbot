@@ -1188,7 +1188,18 @@
   }
   async function rawApi(url,options={}, {optionalScopedRead=false}={}){
     const version=epoch,who=identity(member);
-    const response=await fetch(url,{...options,credentials:'same-origin',cache:'no-store',headers:{...(options.body?{'Content-Type':'application/json'}:{}),...((options.method||'GET')==='GET'?{'X-Tenant-Id':String(member?.tenant_id||''),'X-User-Id':String(member?.telegram_id||'')}:{ }),...options.headers}});
+    const isRead=(options.method||'GET')==='GET',headers={};
+    if(options.body)headers['Content-Type']='application/json';
+    if(isRead){
+      headers['X-Tenant-Id']=String(member?.tenant_id||'');
+      headers['X-User-Id']=String(member?.telegram_id||'');
+      if(url.startsWith(endpoint+'dialogs/history?')){
+        const query=new URLSearchParams(url.slice(url.indexOf('?')+1));
+        if(query.get('provider')==='connect'&&query.get('compact_history')==='1'&&!query.has('before')&&!query.has('anchor'))
+          headers['X-Dialog-Defer-Transfer-Targets']='1';
+      }
+    }
+    const response=await fetch(url,{...options,credentials:'same-origin',cache:'no-store',headers:{...headers,...options.headers}});
     const payload=await response.json();
     if(!document?.body||version!==epoch||who!==identity(member))throw new Error(t('companyChanged'));
     const unverifiedScope=payload.scope_verified!==true;
