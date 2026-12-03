@@ -868,7 +868,25 @@ class TransportTests(unittest.IsolatedAsyncioTestCase):
                             self.assertTrue(await panel.evaluate("element=>element.matches(':modal')"))
                             await panel.locator('#operatorCompanyPanelClose').click()
                             self.assertTrue(await pending.is_visible())
-                            self.assertEqual(received,["One CRM reply","Synthetic staff reply","Second staff reply"])
+                            sent_before=list(received)
+                            runtime.state="login_required"
+                            await page.locator('[data-tiktok-connection-notice]').filter(has_text='снова войти').wait_for(timeout=18000)
+                            self.assertTrue(await page.locator('[data-tiktok-chat] textarea').first.is_disabled())
+                            traffic=[]
+                            def requests(req):
+                                if '/integrations/tiktok/dialogs?' in req.url:traffic.append(req.url.split('?',1)[1])
+                            page.on('request',requests)
+                            try:
+                                await page.wait_for_timeout(16500)
+                                self.assertTrue(any('snapshot=1' in url for url in traffic))
+                                self.assertFalse(any('request=' in url or 'thread=peer-id' in url for url in traffic))
+                                self.assertTrue(await page.locator('[data-tiktok-send]').is_disabled())
+                                runtime.state="connected"
+                                await page.wait_for_function("""()=>!document.querySelector('[data-tiktok-chat] textarea').disabled &&
+                                     document.querySelector('[data-tiktok-connection-notice]').hidden""",timeout=20000)
+                                self.assertEqual(received,sent_before)
+                            finally:
+                                page.remove_listener('request',requests)
                         finally:
                             scan.set()
                             await browser.close()
