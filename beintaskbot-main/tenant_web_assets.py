@@ -70,6 +70,7 @@ ASSETS = (
     ('/assets/tenant-request-coordinator.js', 'tenant-request-coordinator.js', 'no-store'),
     ('/assets/tenant-view-demand.js', 'tenant-view-demand.js', 'no-store'),
     ('/assets/tenant-dialog-source-tabs.js', 'tenant-dialog-source-tabs.js', 'no-store'),
+    ('/assets/tenant-tiktok-comments.js', 'tenant-tiktok-comments.js', 'no-store'),
     ('/assets/tenant-tiktok-dialogs.js', 'tenant-tiktok-dialogs.js', 'no-store'),
     ('/assets/tenant-operator-dialogs.js', 'tenant-operator-dialogs.js', 'no-store'),
     ('/assets/tenant-dialog-new-chat.js', 'tenant-dialog-new-chat.js', 'no-store'),

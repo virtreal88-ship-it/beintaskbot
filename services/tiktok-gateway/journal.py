@@ -170,6 +170,8 @@ class Journal:
             db.execute("PRAGMA journal_mode=WAL")
             db.executescript(SCHEMA)
         with self.transaction() as db:
+            from comments import install
+            install(db)
             db.execute("INSERT OR IGNORE INTO account_generations SELECT tenant,account,lower(hex(randomblob(16))) FROM accounts")
             if "position" not in {r["name"] for r in db.execute("PRAGMA table_info(messages)")}:
                 db.execute("ALTER TABLE messages ADD COLUMN position INTEGER")
@@ -183,6 +185,8 @@ class Journal:
                 db.execute("ALTER TABLE inbox_activity ADD COLUMN changed INTEGER NOT NULL DEFAULT 0")
                 db.execute("""INSERT OR IGNORE INTO threads(tenant,account,thread,title)
                               SELECT DISTINCT tenant,account,thread,'' FROM messages""")
+            if "failures" not in {r["name"] for r in db.execute("PRAGMA table_info(inbox_activity)")}:
+                db.execute("ALTER TABLE inbox_activity ADD COLUMN failures INTEGER NOT NULL DEFAULT 0")
             if "list_at" not in {r["name"] for r in db.execute("PRAGMA table_info(inbox_activity)")}:
                 db.execute("ALTER TABLE inbox_activity ADD COLUMN list_at REAL")
             if "dispatch_position" not in {r["name"] for r in db.execute("PRAGMA table_info(outbox)")}:
@@ -204,6 +208,38 @@ class Journal:
                 db.execute("ALTER TABLE outbox ADD COLUMN claimed_at REAL")
             if "candidate" not in {r["name"] for r in db.execute("PRAGMA table_info(outbox)")}:
                 db.execute("ALTER TABLE outbox ADD COLUMN candidate TEXT")
+            if "dispatch_started" not in {r["name"] for r in db.execute("PRAGMA table_info(outbox)")}:
+                db.execute("ALTER TABLE outbox ADD COLUMN dispatch_started REAL")
+            if "file_digest" not in {r["name"] for r in db.execute("PRAGMA table_info(outbox)")}:
+                db.execute("ALTER TABLE outbox ADD COLUMN file_digest TEXT")
+            db.execute("""CREATE TABLE IF NOT EXISTS outgoing_files(tenant TEXT,account TEXT,request TEXT,mime TEXT,
+                content BLOB NOT NULL,PRIMARY KEY(tenant,account,request))""")
+            db.execute("""CREATE TRIGGER IF NOT EXISTS release_outgoing_file AFTER UPDATE OF status ON outbox
+                WHEN NEW.status IN ('unknown','submitted','cancelled','accepted') AND NEW.file_digest IS NOT NULL BEGIN
+                DELETE FROM outgoing_files WHERE tenant=NEW.tenant AND account=NEW.account AND request=NEW.request; END""")
+            if "agent_id" not in {r["name"] for r in db.execute("PRAGMA table_info(outbox)")}:
+                for field in ("agent_id","generation","incoming_id","policy_revision"):
+                    db.execute("ALTER TABLE outbox ADD COLUMN "+field+" TEXT")
+            db.execute("""CREATE TABLE IF NOT EXISTS reply_claims(tenant TEXT,account TEXT,generation TEXT,
+                thread TEXT,incoming_id TEXT,request TEXT NOT NULL,PRIMARY KEY(tenant,account,generation,thread,incoming_id))""")
+            db.execute("""CREATE TABLE IF NOT EXISTS transport_start(tenant TEXT,account TEXT,generation TEXT,
+                seq INTEGER NOT NULL,PRIMARY KEY(tenant,account,generation))""")
+            db.execute("""CREATE TABLE IF NOT EXISTS transport_events(seq INTEGER PRIMARY KEY AUTOINCREMENT,
+                tenant TEXT NOT NULL,account TEXT NOT NULL,generation TEXT NOT NULL,thread TEXT NOT NULL,
+                kind TEXT NOT NULL, reference TEXT NOT NULL, state TEXT,receipt TEXT)""")
+            db.execute("""CREATE INDEX IF NOT EXISTS transport_event_page ON transport_events(tenant,account,generation,seq)""")
+            db.execute("""CREATE TRIGGER IF NOT EXISTS transport_incoming AFTER INSERT ON dialog_incoming BEGIN
+                INSERT INTO transport_events(tenant,account,generation,thread,kind,reference)
+                SELECT m.tenant,m.account,g.generation,m.thread,'incoming',m.message FROM messages m
+                JOIN account_generations g USING(tenant,account) WHERE m.tenant=NEW.tenant AND m.account=NEW.account
+                AND m.thread=NEW.thread AND m.position=NEW.position; END""")
+            db.execute("""CREATE INDEX IF NOT EXISTS transport_incoming_key ON transport_events(tenant,account,generation,
+                thread,reference) WHERE kind='incoming'""")
+            for name,event in (("queued","INSERT"),("status","UPDATE OF status")):
+                condition="NEW.generation IS NOT NULL" + (" AND NEW.status<>OLD.status" if name=="status" else "")
+                db.execute(f"""CREATE TRIGGER IF NOT EXISTS transport_{name} AFTER {event} ON outbox WHEN {condition} BEGIN
+                    INSERT INTO transport_events(tenant,account,generation,thread,kind,reference,state,receipt)
+                    VALUES(NEW.tenant,NEW.account,NEW.generation,NEW.thread,'command',NEW.request,NEW.status,NEW.receipt); END""")
             db.execute("""CREATE UNIQUE INDEX IF NOT EXISTS thread_position
                           ON messages(tenant,account,thread,position)""")
             db.execute("""CREATE UNIQUE INDEX IF NOT EXISTS confirmed_receipt
@@ -235,7 +271,7 @@ class Journal:
                     observation=db.execute("""INSERT INTO inbox_activity(tenant,account,thread,signature,pending_since,changed)
                           VALUES(?,?,?,?,?,?) ON CONFLICT(tenant,account,thread) DO UPDATE SET
                           signature=excluded.signature, pending_since=coalesce(inbox_activity.pending_since,?),
-                          retry_at=0,changed=1 WHERE inbox_activity.signature<>excluded.signature""",
+                          retry_at=0,failures=0,changed=1 WHERE inbox_activity.signature<>excluded.signature""",
                           (tenant,account,thread,signature,now if enqueue_new else None,int(track_new),now))
                     changed+=observation.rowcount
                     if len(item)>3 and (reported:=message_time("",item[3])):
@@ -251,7 +287,7 @@ class Journal:
         with closing(self.connection()) as db:
             return [row["thread"] for row in db.execute("""SELECT thread FROM inbox_activity
                     WHERE tenant=? AND account=? AND pending_since IS NOT NULL AND retry_at<=?
-                    ORDER BY changed DESC,head_rank IS NULL,pending_since,head_rank,rowid LIMIT ?""",(tenant,account,time.time(),limit))]
+                    ORDER BY head_rank IS NULL,changed DESC,head_rank,pending_since,rowid LIMIT ?""",(tenant,account,time.time(),limit))]
 
     def set_manual_phone(self, tenant, account, thread, operator, phone, previous):
         if not isinstance(phone,str) or (phone and not re.fullmatch(r"\+[1-9][0-9]{6,14}",phone)):
@@ -388,11 +424,12 @@ class Journal:
     def resolve_activity(self, tenant, account, thread, success):
         with self.transaction() as db:
             if success:
-                db.execute("UPDATE inbox_activity SET pending_since=NULL,retry_at=0 WHERE tenant=? AND account=? AND thread=?",
+                db.execute("UPDATE inbox_activity SET pending_since=NULL,retry_at=0,failures=0 WHERE tenant=? AND account=? AND thread=?",
                            (tenant,account,thread))
             else:
-                db.execute("""UPDATE inbox_activity SET pending_since=coalesce(pending_since,?),retry_at=?
-                    WHERE tenant=? AND account=? AND thread=?""",(time.time(),time.time()+180,tenant,account,thread))
+                db.execute("""UPDATE inbox_activity SET pending_since=coalesce(pending_since,?),
+                    retry_at=?+min(180,8*(1 << min(5,failures))),failures=min(failures+1,6)
+                    WHERE tenant=? AND account=? AND thread=?""",(time.time(),time.time(),tenant,account,thread))
 
     def threads(self, tenant, account, after="", limit=100, *, reply_peer=None, operator=None, snapshot=False):
         if type(limit) is not int or not 1 <= limit <= (500 if snapshot else 100):
@@ -501,6 +538,8 @@ class Journal:
     def disconnect(self, tenant, account):
         with self.transaction() as db:
             self.active(db, tenant, account)
+            db.execute("""UPDATE comment_outbox SET status=CASE status WHEN 'queued' THEN 'cancelled' ELSE 'unknown' END
+                    WHERE tenant=? AND account=? AND status IN ('queued','sending','submitted')""",(tenant,account))
             db.execute("UPDATE account_generations SET generation=lower(hex(randomblob(16))) WHERE tenant=? AND account=?",(tenant,account))
             db.execute("DELETE FROM manual_dialog_phones WHERE tenant=? AND account=?",(tenant,account))
             db.execute("DELETE FROM verified_phones WHERE tenant=? AND account=?",(tenant,account))
@@ -565,6 +604,12 @@ class Journal:
                 facts = (identifier(row["sender"]), row["outgoing"], text_body(row["text"]))
                 if type(facts[1]) is not bool:
                     raise ValueError("Missing direction")
+                uid=row.get("sender_uid")
+                if not facts[1] and isinstance(uid,str) and re.fullmatch(r"[0-9]{1,30}",uid):
+                    db.execute("""INSERT INTO dm_peer_identity SELECT ?,?,generation,?,?,? FROM account_generations
+                        WHERE tenant=? AND account=? ON CONFLICT(tenant,account,generation,thread) DO UPDATE
+                        SET uid=CASE WHEN uid=excluded.uid AND peer=excluded.peer THEN uid ELSE '' END""",
+                        (tenant,account,thread,facts[0],uid,tenant,account))
                 existing = db.execute("""SELECT m.sender,m.outgoing,m.body,m.position,x.kind FROM messages m
                     LEFT JOIN message_media x USING(tenant,account,thread,message)
                     WHERE m.tenant=? AND m.account=? AND m.thread=? AND m.message=?""", key).fetchone()
@@ -728,6 +773,12 @@ class Journal:
                 if (action == "start" and row and state not in ("closed", "dismissed")) or state == "accepted":
                     raise Conflict("The conversation state changed")
                 next_state = "accepted"
+            db.execute("""UPDATE outbox SET status='cancelled',failure_stage='assignment'
+                WHERE tenant=? AND account=? AND thread=? AND agent_id IS NOT NULL
+                AND status IN ('queued','sending') AND dispatch_started IS NULL""",scope)
+            db.execute("""DELETE FROM reply_claims WHERE tenant=? AND account=? AND thread=? AND EXISTS (
+                SELECT 1 FROM outbox o WHERE o.tenant=reply_claims.tenant AND o.account=reply_claims.account
+                AND o.request=reply_claims.request AND o.status='cancelled')""",scope)
             self.work_change(db, scope, next_state, actor, revision + 1)
             return {"state":next_state,"operator":actor,"revision":revision+1}
 
@@ -768,15 +819,23 @@ class Journal:
             previous = row
         return events
 
-    def queue(self, tenant, account, request, thread, body, *, allow_new=True, operator=None):
+    def queue(self, tenant, account, request, thread, body, *, allow_new=True, operator=None, ai=None, attachment=None):
         key = (tenant, account, str(UUID(request)))
         identifier(thread)
+        digest=None
+        if attachment is not None:
+            from outgoing_media import decode,LABEL
+            mime,digest,content=decode(attachment)
+            if not operator or body!=LABEL[mime.split("/")[0]]:raise ValueError("Invalid media command")
         text_body(body)
         with self.transaction() as db:
             self.active(db, tenant, account)
-            previous = db.execute("SELECT thread,body,status,operator FROM outbox WHERE tenant=? AND account=? AND request=?", key).fetchone()
+            previous = db.execute("SELECT * FROM outbox WHERE tenant=? AND account=? AND request=?", key).fetchone()
             if previous:
-                if (previous["thread"],previous["body"],previous["operator"]) != (thread,body,operator):
+                fingerprint = (previous["agent_id"], previous["generation"],previous["incoming_id"],previous["policy_revision"])
+                if ((previous["thread"],previous["body"],previous["operator"]) != (thread,body,operator)
+                        or (ai and fingerprint != (ai["agent_id"],ai["generation"],ai["incoming_message_id"],ai["policy_revision"]))
+                        or previous["file_digest"]!=digest or (not ai and previous["agent_id"])):
                     raise Conflict("Command key already belongs to another message")
                 return previous["status"]
             work = db.execute("""SELECT revision FROM dialog_work WHERE tenant=? AND account=?
@@ -786,14 +845,62 @@ class Journal:
             if not allow_new:
                 raise TransportUnavailable("Sending is unavailable")
             if db.execute("""SELECT 1 FROM outbox WHERE tenant=? AND account=? AND thread=? AND body=?
-                             AND status='unknown' LIMIT 1""", (tenant, account, thread, body)).fetchone():
+                             AND file_digest IS ? AND status IN ('unknown','submitted') LIMIT 1""", (tenant, account, thread, body,digest)).fetchone():
                 raise Conflict("An indistinguishable send still has an unknown outcome")
             if not db.execute("SELECT 1 FROM messages WHERE tenant=? AND account=? AND thread=? LIMIT 1",
                               (tenant,account,thread)).fetchone():
                 raise LookupError("Unknown conversation")
-            db.execute("""INSERT INTO outbox(tenant,account,request,thread,body,status,created,operator,work_revision)
-                       VALUES(?,?,?,?,?,'queued',?,?,?)""", (*key, thread, body, time.time(),operator,work["revision"] if work else None))
+            generation = db.execute("SELECT generation FROM account_generations WHERE tenant=? AND account=?",key[:2]).fetchone()[0]
+            latest = db.execute("""SELECT message,outgoing FROM messages WHERE tenant=? AND account=? AND thread=?
+                      ORDER BY position DESC LIMIT 1""",(tenant,account,thread)).fetchone()
+            incoming = latest["message"] if not latest["outgoing"] else None
+            if ai:
+                work = db.execute("SELECT revision FROM dialog_work WHERE tenant=? AND account=? AND thread=?",
+                                  (tenant,account,thread)).fetchone()
+                if (operator or ai["generation"] != generation or not incoming or ai["incoming_message_id"] != incoming
+                        or not self.ai_waiting(db,tenant,account,thread)
+                        or not db.execute("""SELECT 1 FROM transport_events WHERE tenant=? AND account=? AND generation=?
+                              AND thread=? AND kind='incoming' AND reference=?""",(tenant,account,generation,thread,incoming)).fetchone()):
+                    raise Conflict("Source, conversation or incoming message changed")
+            if incoming and (operator or ai):
+                claim = db.execute("""SELECT o.agent_id,o.status FROM reply_claims c JOIN outbox o
+                         USING(tenant,account,request) WHERE c.tenant=? AND c.account=? AND c.generation=?
+                         AND c.thread=? AND c.incoming_id=?""",(tenant,account,generation,thread,incoming)).fetchone()
+                if claim and (ai or claim["agent_id"]):
+                    raise Conflict("An answer for this incoming message already exists")
+                db.execute("INSERT OR IGNORE INTO reply_claims VALUES(?,?,?,?,?,?)",
+                           (tenant,account,generation,thread,incoming,key[-1]))
+            db.execute("""INSERT INTO outbox(tenant,account,request,thread,body,status,created,operator,work_revision,generation,incoming_id,agent_id,policy_revision)
+                       VALUES(?,?,?,?,?,'queued',?,?,?,?,?,?,?)""", (*key, thread, body, time.time(),operator,work["revision"] if work else None,
+                         generation,incoming,ai["agent_id"] if ai else None,ai["policy_revision"] if ai else None))
+            if attachment is not None:
+                if (not self.media_capacity() or db.execute("SELECT coalesce(sum(length(content)),0) FROM outgoing_files").fetchone()[0]+len(content)>64*1024*1024):
+                    raise TransportUnavailable("Media queue is full")
+                db.execute("INSERT INTO outgoing_files VALUES(?,?,?,?,?)",(*key,mime,content))
+                db.execute("UPDATE outbox SET file_digest=? WHERE tenant=? AND account=? AND request=?",(digest,*key))
             return "queued"
+
+    @staticmethod
+    def ai_waiting(db, tenant, account, thread):
+        row = db.execute("SELECT state FROM dialog_work WHERE tenant=? AND account=? AND thread=?",
+                         (tenant,account,thread)).fetchone()
+        return not row or row["state"] == "waiting"
+
+    def can_dispatch_ai(self, job):
+        scope = job["tenant"], job["account"], job["thread"]
+        with self.transaction() as db:
+            row = db.execute("""SELECT o.status FROM outbox o JOIN accounts a USING(tenant,account)
+                JOIN account_generations g USING(tenant,account,generation) WHERE o.tenant=? AND o.account=?
+                AND o.thread=? AND o.request=? AND a.enabled=1 AND o.agent_id IS NOT NULL
+                AND coalesce(o.work_revision,0)=coalesce((SELECT w.revision FROM dialog_work w WHERE
+                    w.tenant=o.tenant AND w.account=o.account AND w.thread=o.thread),0)
+                AND o.incoming_id=(SELECT m.message FROM messages m WHERE m.tenant=o.tenant
+                AND m.account=o.account AND m.thread=o.thread ORDER BY m.position DESC LIMIT 1)""",
+                (*scope,job["request"])).fetchone()
+            if not row or row["status"]!="sending" or not self.ai_waiting(db,*scope):
+                return False
+            return bool(db.execute("""UPDATE outbox SET dispatch_started=? WHERE tenant=? AND account=?
+                    AND request=? AND dispatch_started IS NULL""",(time.time(),*scope[:2],job["request"])).rowcount)
 
     def unresolved_commands(self, tenant, account, thread, operator):
         with closing(self.connection()) as db:
@@ -819,7 +926,7 @@ class Journal:
         with closing(self.connection()) as db:
             return bool(db.execute("""SELECT 1 FROM outbox o WHERE o.tenant=? AND o.account=? AND o.status='queued'
                 AND NOT EXISTS (SELECT 1 FROM outbox u WHERE (u.tenant,u.account,u.thread,u.body)=
-                  (o.tenant,o.account,o.thread,o.body) AND u.status='unknown') LIMIT 1""", (tenant, account)).fetchone())
+                  (o.tenant,o.account,o.thread,o.body) AND u.file_digest IS o.file_digest AND u.status IN ('unknown','submitted')) LIMIT 1""", (tenant, account)).fetchone())
 
     def claim(self, exclude, now, *, scope=None):
         """Called by the process holding the gateway lock. No two slots share an account."""
@@ -827,7 +934,7 @@ class Journal:
             for row in db.execute("""SELECT o.* FROM outbox o JOIN accounts a USING(tenant,account)
                                    WHERE o.status='queued' AND a.enabled=1 AND NOT EXISTS (
                                      SELECT 1 FROM outbox u WHERE u.tenant=o.tenant AND u.account=o.account
-                                     AND u.thread=o.thread AND u.body=o.body AND u.status='unknown')
+                                     AND u.thread=o.thread AND u.body=o.body AND u.file_digest IS o.file_digest AND u.status IN ('unknown','submitted'))
                                    ORDER BY o.created,o.rowid"""):
                 row_scope = (row["tenant"], row["account"])
                 if row_scope in exclude or scope is not None and row_scope != scope:
@@ -837,6 +944,15 @@ class Journal:
                               WHERE tenant=? AND account=? AND request=?""",
                            (now,*row_scope, row["thread"], *row_scope, row["request"]))
                 return {"kind":"send", **dict(row)}
+            for row in db.execute("""SELECT c.* FROM comment_outbox c JOIN accounts a USING(tenant,account)
+                    JOIN account_generations g USING(tenant,account,generation) WHERE c.status='queued' AND a.enabled=1
+                    ORDER BY c.created,c.rowid"""):
+                route=(row["tenant"],row["account"])
+                if route in exclude or scope is not None and scope!=route:
+                    continue
+                db.execute("UPDATE comment_outbox SET status='sending' WHERE tenant=? AND account=? AND request=?",
+                           (*route,row["request"]))
+                return {"kind":"comment_reply",**dict(row)}
             for row in db.execute("SELECT * FROM accounts WHERE enabled=1 AND due<=? ORDER BY due,rowid", (now,)):
                 row_scope = (row["tenant"], row["account"])
                 if row_scope in exclude or scope is not None and row_scope != scope:
@@ -853,6 +969,11 @@ class Journal:
         with self.transaction() as db:
             db.execute("""UPDATE outbox SET status='cancelled',failure_stage=? WHERE tenant=? AND account=? AND request=?
                           AND status='sending'""",(stage,job["tenant"],job["account"],job["request"]))
+
+            db.execute("""DELETE FROM reply_claims WHERE tenant=? AND account=? AND request=? AND EXISTS (
+                      SELECT 1 FROM outbox o WHERE o.tenant=reply_claims.tenant AND o.account=reply_claims.account
+                      AND o.request=reply_claims.request AND o.status='cancelled')""",
+                      (job["tenant"],job["account"],job["request"]))
 
     def submitted(self, job):
         """One completed web submission; recipient delivery is unknown."""
@@ -908,4 +1029,5 @@ class Journal:
         with self.transaction() as db:
             predicate = " AND tenant=? AND account=?" if scope is not None else ""
             db.execute("UPDATE outbox SET status='unknown' WHERE status='sending'" + predicate, scope or ())
+            db.execute("UPDATE comment_outbox SET status='unknown' WHERE status IN ('sending','submitted')" + predicate, scope or ())
             db.execute("UPDATE accounts SET due=0 WHERE enabled=1" + predicate, scope or ())
