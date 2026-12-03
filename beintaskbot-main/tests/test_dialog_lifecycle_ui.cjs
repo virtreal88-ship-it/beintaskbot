@@ -118,7 +118,7 @@ async function verifyOwnerOverview(){
  w.tenantProfileSnapshot=profile;w.matchMedia=()=>({matches:false,addListener(){},removeListener(){}});
  w.tenantSharedReminders={markRows(){},dialogOpened(){acks++;}};
  w.fetch=async(value,opt={})=>{
-   const url=new URL(String(value),w.location.origin);calls.push({url,method:opt.method||'GET'});
+   const url=new URL(String(value),w.location.origin);calls.push({url,method:opt.method||'GET',body:opt.body?JSON.parse(opt.body):null});
    const success=result=>({ok:true,status:200,json:async()=>({success:true,result})});
    if(url.pathname.endsWith('/dialogs/preferences'))return success({lifecycle:'all'});
    if(url.pathname.endsWith('/dialogs')){
@@ -147,18 +147,23 @@ async function verifyOwnerOverview(){
  d.dispatchEvent(new w.CustomEvent('tenant-profile',{detail:profile}));
  await w.tenantOperator.refresh();
  const lifecycle=d.querySelector('#operatorLifecycle');
- assert.equal(d.querySelectorAll('#operatorAdvanced select').length,4);
+ assert.equal(d.querySelectorAll('#operatorAdvanced select').length,3);
  assert.deepEqual([...lifecycle.options].map(option=>option.value),['all','active','completed']);
- const channel=d.querySelector('#operatorChannel');channel.value='connect:a';channel.dispatchEvent(new w.Event('change'));await tick();
+ const channel=d.querySelector('#operatorChannel');
+ assert.equal(channel.closest('#operatorAdvanced'),null,'channel moved out of advanced filters');
+ const whatsapp=[...d.querySelectorAll('#operatorSourceItems button')].find(button=>button.textContent==='WhatsApp');
+ assert(whatsapp&&!whatsapp.disabled);whatsapp.click();await tick();await tick();
+ assert.equal(channel.value,'connect:*');
+ assert(calls.some(call=>call.url.pathname.endsWith('/dialogs/preferences')&&call.body?.channel==='connect:*'),'selection is saved on the server');
  const list=calls.filter(c=>c.url.pathname.endsWith('/dialogs')).at(-1).url.searchParams;
- assert.equal(list.get('lifecycle'),'all');assert(!list.has('lifecycle_state'));assert.equal(list.get('channel'),'connect:a');
+ assert.equal(list.get('lifecycle'),'all');assert(!list.has('lifecycle_state'));assert.equal(list.get('channel'),'connect:*');
  d.querySelector('#operatorFiltersToggle').click();await tick();
  const mine=d.querySelector('#operatorColleague');
  assert.deepEqual([...mine.options].map(option=>option.value),['','own-work']);
  assert.equal(mine.options[1].textContent,'Administrator');
  mine.value='own-work';mine.onchange();await tick();await tick();
  const mineQuery=calls.filter(c=>c.url.pathname.endsWith('/dialogs')).at(-1).url.searchParams;
- assert.equal(mineQuery.get('own_work'),'1');assert.equal(mineQuery.get('channel'),'connect:a');
+ assert.equal(mineQuery.get('own_work'),'1');assert.equal(mineQuery.get('channel'),'connect:*');
  assert(!mineQuery.has('observed_operator_id'));assert(!mineQuery.has('paired_history'));
  assert.equal(d.querySelector('#operatorCompleteAll'),null);assert.equal(d.querySelector('#operatorMarkAllRead'),null);
  mine.value='';mine.onchange();await tick();await tick();
@@ -194,7 +199,7 @@ async function verifyOwnerOverview(){
  assert(!d.querySelector('#sendChat').disabled);
  d.dispatchEvent(new w.CustomEvent('tenant-profile',{detail:{...profile,member:{...profile.member,role:'operator'}}}));
  await tick();
- assert.equal(d.querySelectorAll('#operatorAdvanced select').length,4);
+ assert.equal(d.querySelectorAll('#operatorAdvanced select').length,3);
  assert(!calls.filter(c=>c.url.pathname.endsWith('/dialogs')).at(-1).url.searchParams.has('owner_overview'));
  dom.window.close();
 }

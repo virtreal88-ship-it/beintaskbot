@@ -1263,6 +1263,7 @@ def colleague_options(profile):
 
 
 def _colleague_listing(cur,tenant,policy,target,search,channel,lifecycle,offset):
+    if channel=='connect:*':channel=''
     from tenant_operator_access import authorize_observer
     from tenant_dialog_access import sql_filter
     from tenant_dialog_lifecycle import enabled
@@ -1637,7 +1638,9 @@ def listing(profile,search='',channel='',agent='',state='',offset=0,*,all_rows=F
                     [r for r,match in search_rows if not match],query_text,
                     show_archive_labels=show_archive_labels) if interactive else set()
                 rows=[r for r,match in search_rows if match or (company_matches and list_route_key(r) in company_matches)]
-            if channel:rows=[r for r in rows if str(r.get('provider') or '')+':'+str(r.get('channel_id') or '')==str(channel)[:250]]
+            if channel:
+                rows=[r for r in rows if (r.get('provider')=='connect' if channel=='connect:*' else
+                      str(r.get('provider') or '')+':'+str(r.get('channel_id') or '')==str(channel)[:250])]
             if agent or state:
                 # Agent metadata is intentionally redacted on passive rows.
                 # Do not misclassify those dialogs as unassigned or infer
@@ -1656,7 +1659,7 @@ def listing(profile,search='',channel='',agent='',state='',offset=0,*,all_rows=F
                 # Fold only two original visible physical routes, after filtering and
                 # before pagination. Keep counters and controls independent.
                 from tenant_dialog_history_merge_cards import fold_completed
-                merge_channel=str(channel).removeprefix('connect:') if str(channel).startswith('connect:') else None
+                merge_channel=str(channel).removeprefix('connect:') if str(channel).startswith('connect:') and channel!='connect:*' else None
                 rows=fold_completed(cur,tenant,policy,rows,history_companions,channel=merge_channel,
                     allow_mixed=bool(allow_mixed_history_card and lifecycle=='all' and rollout.enforced))
             # Adding a read-only sibling must not replace an actionable route.
