@@ -201,6 +201,21 @@ def authorize_operation(cur,profile,row_context,operation,*,evidence=None):
     _check(cur,row,profile,at_approval=True,evidence=evidence)
 
 
+def record_selected_deal(cur,tenant,actor,agent,context,operation,result,evidence):
+    """Pin a staff-selected deal only while exact-source and independent access hold."""
+    deal=result['deal_id']
+    facts=_facts(cur,tenant,{**context,'selected_deal_id':deal},evidence,actor=actor)
+    if facts.get('deal_id')!=deal:
+        raise TenantLinearError('ai_tool_context_changed',409)
+    changes={key:facts[key] for key in ('deal_id','pipeline','stage')}
+    cur.execute("""UPDATE saas_ai_follow_up_live
+      SET context=jsonb_set(context || %s::jsonb,'{facts}',(context->'facts') || %s::jsonb)
+      WHERE tenant_id=%s AND agent_id=%s AND id=%s AND operation_id=%s AND state='active' RETURNING id""",
+      (_json({'selected_deal_id':deal}),_json(changes),tenant,agent,context['sequence_id'],operation))
+    if not cur.fetchone():
+        raise TenantLinearError('ai_follow_up_changed',409)
+
+
 def record_deal_effect(cur,tenant,actor,agent,context,operation,result,args,evidence):
     """Accept the sequence's own confirmed stage change as its next baseline."""
     facts=_facts(cur,tenant,context,evidence,actor=actor)

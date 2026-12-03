@@ -63,6 +63,9 @@ def _facts(cur,tenant,route,evidence=None,*,actor=None):
             WHERE tenant_id=%s AND channel_id=%s AND conversation_id=%s AND archived_at IS NULL
             ORDER BY id LIMIT 2""",(tenant,route['channel_id'],route['conversation_id']))
         ids=[row['id'] for row in cur.fetchall()]
+        if actor is not None and route.get('selected_deal_id'):
+            from tenant_ai_related_documents import _refs
+            ids=list(dict.fromkeys(ident for kind,ident in _refs(cur,tenant,actor,route,evidence) if kind=='deal'))
     else:
         state=route_state(cur,tenant,route,evidence).get('state') or ''
         ids=[]
@@ -71,6 +74,9 @@ def _facts(cur,tenant,route,evidence=None,*,actor=None):
             # Exact source proof plus independent document access are both
             # required; an ambiguous set never supplies a deal-stage fact.
             ids=list(dict.fromkeys(ident for kind,ident in _refs(cur,tenant,actor,route,evidence) if kind=='deal'))
+    selected=route.get('selected_deal_id')
+    if selected:
+        ids=[selected] if selected in ids else []
     deal={}
     if actor is not None and len(ids)==1:
         from tenant_external_dialog_documents import _independent
@@ -660,6 +666,9 @@ def resolve(profile, operation_id, data, *, evidence=None,automatic=False,source
                             (_json({'approved_documents_digest':_documents_digest(result['documents'])}),tenant,operation))
             receipt={'document_count':len(result['documents'])} if row['tool_id']==_READ else result
             _finish(cur,tenant,operation,'applied',receipt)
+            if 'sequence_id' in context and row['tool_id']=='deal.assign' and selection:
+                from tenant_ai_follow_up_live import record_selected_deal
+                record_selected_deal(cur,tenant,actor,row['agent_id'],context,operation,result,evidence)
             if 'sequence_id' in context and row['tool_id'] in ('deal.create','deal.move'):
                 from tenant_ai_follow_up_live import record_deal_effect
                 record_deal_effect(cur,tenant,actor,row['agent_id'],context,operation,result,row['arguments'],evidence)
