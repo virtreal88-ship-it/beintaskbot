@@ -39,7 +39,10 @@
   })[window.tenantI18n?.language||'az'];
   function fieldsForStep(step,i) {
     const fields=parameterFields[step.kind];
-    if(!fields)return `<textarea name="content${i}" aria-label="${t('content')}" placeholder="${t('content')}" maxlength="4000" rows="2" required>${esc(step.content)}</textarea>`;
+    if(!fields){
+      const taskHint=step.kind==='task.create'?({ru:'Самостоятельная задача: сделка не требуется. Выполнение зависит от разрешения инструмента.',az:'Müstəqil tapşırıq: sövdələşmə tələb olunmur. İcra alətin icazəsindən asılıdır.',en:'Standalone task: no deal is required. Execution depends on the tool permission.'})[window.tenantI18n?.language||'az']:'';
+      return `<textarea name="content${i}" aria-label="${t('content')}" placeholder="${t('content')}" maxlength="4000" rows="2" required>${esc(step.content)}</textarea>${taskHint?`<p class="sub">${esc(taskHint)}</p>`:''}`;
+    }
     const labels=parameterLabels();
     return `<div class="fu-grid">${fields.map(key=>{
       const name='parameter'+i+'_'+key,value=step.parameters?.[key]??'';

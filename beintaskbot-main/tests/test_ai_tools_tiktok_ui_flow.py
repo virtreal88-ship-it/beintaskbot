@@ -1,0 +1,102 @@
+"""Real browser -> ordinary approval API -> synthetic SQL; no provider/AI calls."""
+import asyncio
+import json
+import logging
+import os
+from pathlib import Path
+from uuid import uuid4
+
+import pytest
+from aiohttp import web
+from aiohttp.test_utils import TestServer
+from test_internal_ai_tools import database, db, workspace, A, AGENT, PROFILE, runtime, live, grant, task_count
+from test_ai_crm_tools_sources import configure, seed_trigger, proposals
+from tenant_ai_tool_source import tiktok_evidence
+
+ROOT=Path(__file__).resolve().parents[1]
+
+
+@pytest.mark.parametrize('mode',['proposal','follow-up','reply'])
+def test_tiktok_ui_approval_without_deal_and_customer_reply(workspace,monkeypatch,mode):
+    from tenant_external_dialog_schema import migrate
+    import tenant_ai_agents_api as api
+    import tenant_ai_follow_up_store as scenarios
+    source=str(uuid4())
+    for key,value in {'TIKTOK_PILOT_ENABLED':'1','TIKTOK_PILOT_TENANT_ID':A,'TIKTOK_PILOT_ACCOUNT_ID':source}.items():
+        monkeypatch.setenv(key,value)
+    with workspace.cursor() as cur:migrate(cur)
+    configure(workspace,'tiktok',source)
+    grant()
+    route={'kind':'dialog','provider':'tiktok','channel_id':source,'conversation_id':'synthetic.thread'}
+    proof={**route,'lead_id':0,'peer_id':'synthetic-peer','source_revision':'synthetic-generation','confirmed_phone':''}
+    history={'work':{'state':'accepted','operator':11,'revision':4},
+             'messages':[{'message':'m1','body':'Synthetic support request','outgoing':False}]}
+    remote={'value':tiktok_evidence(PROFILE,route,history,proof)}
+    async def attest(profile,current):
+        assert profile['tenant_id']==A and current['conversation_id']==route['conversation_id']
+        return remote['value']
+    monkeypatch.setattr('tenant_ai_tool_source.read_remote_source',attest)
+    monkeypatch.setattr(live,'read_remote_source',attest)
+    request_route={**route,'lead_id':0};request_route.pop('kind')
+    sequence=None
+    if mode=='proposal':
+        trigger=seed_trigger(workspace,['crm_create_task'])
+        workspace.commit()
+        operations=proposals(workspace,route,'m1',trigger,remote['value'])
+    else:
+        scenario=str(uuid4())
+        scenarios.execute(PROFILE,AGENT,{'action':'save','id':scenario,'expected_version':0,'config':{
+            'name':'Synthetic reminder','condition':'Client still waiting','enabled':True,
+            'steps':[{'kind':'task.create','delay':1,'unit':'minutes','content':'Synthetic support task'}]}})
+        sequence=live.execute(PROFILE,{**request_route,'action':'start','scenario_id':scenario,'scenario_version':1},evidence=remote['value'])['sequences'][0]['id']
+        workspace.execute("UPDATE saas_ai_follow_up_live SET last_step_at=now()-interval '2 minutes'")
+        workspace.commit()
+        live._due_row(workspace,(A,AGENT,sequence,route),evidence=remote['value']);workspace.commit()
+        operations=[]
+    assert task_count(workspace)==0
+    workspace.commit()
+
+    async def run():
+        origin={}
+        app=web.Application()
+        async def resource(request):
+            kind='tool_operation' if 'operation_id' in request.match_info else 'live_follow_ups'
+            return await api.handler(lambda _:PROFILE,origin['url'],logging.getLogger(__name__),kind)(request)
+        async def page(_):
+            data=json.dumps({'member':PROFILE,'route':request_route,'operations':operations,'mode':mode})
+            return web.Response(text='''<!doctype html><html lang="ru"><meta charset="utf-8"><meta name="viewport" content="width=device-width"><style>body{max-width:700px;margin:12px;overflow-wrap:anywhere}button,select{min-height:40px;max-width:100%}</style><div id="anchor"></div><button id="reply">Ответ клиента</button><script>window.tenantI18n={language:'ru'};</script><script src="/tools.js"></script><script>
+const fixture='''+data+''';const anchor=document.getElementById('anchor');
+const request=(path,method,data)=>tenantAITools.dialogRequest(fixture.member,path,method,data);
+if(fixture.mode==='proposal')tenantAITools.showOperations(anchor,fixture.operations,request,()=>true);
+else tenantAITools.showFollowUps(anchor,fixture.route,request,()=>true);
+document.getElementById('reply').onclick=async()=>{await fetch('/fixture/reply',{method:'POST'});tenantAITools.dialogChanged(anchor);};
+</script></html>''',content_type='text/html')
+        async def reply(_):
+            history['messages'].append({'message':'m2','body':'Synthetic reply','outgoing':False})
+            remote['value']=tiktok_evidence(PROFILE,route,history,proof)
+            workspace.execute('UPDATE saas_ai_follow_up_live SET check_at=now()');workspace.commit()
+            live._due_row(workspace,(A,AGENT,sequence,route),evidence=remote['value']);workspace.commit()
+            return web.json_response({'success':True})
+        app.router.add_get('/',page)
+        app.router.add_get('/tools.js',lambda _:web.FileResponse(ROOT/'docs/tenant-ai-tools.js'))
+        app.router.add_post('/api/platform/ai/tool-operations/{operation_id}',resource)
+        app.router.add_post('/api/platform/ai/dialogs/follow-ups',resource)
+        app.router.add_post('/fixture/reply',reply)
+        async with TestServer(app) as server:
+            origin['url']=str(server.make_url('/')).rstrip('/')
+            env={**os.environ,'AI_TOOLS_FLOW_URL':origin['url'],'AI_TOOLS_FLOW_MODE':mode}
+            process=await asyncio.create_subprocess_exec('node',str(ROOT/'tests/ai_tools_tiktok_ui_flow.cjs'),
+                cwd=ROOT,env=env,stdout=asyncio.subprocess.PIPE,stderr=asyncio.subprocess.PIPE)
+            stdout,stderr=await asyncio.wait_for(process.communicate(),90)
+            assert process.returncode==0,(stdout+stderr).decode(errors='replace')
+    asyncio.run(run())
+    if mode!='reply':
+        row,=workspace.execute('SELECT origin,deal_id FROM saas_crm_native_tasks')
+        assert row['origin']==route and row['deal_id'] is None
+        assert task_count(workspace)==1
+    else:
+        assert task_count(workspace)==0
+        row,=workspace.execute('SELECT state,reason FROM saas_ai_follow_up_live')
+        assert row=={'state':'stopped','reason':'customer_replied'}
+        assert workspace.execute('SELECT state FROM saas_ai_tool_operations')==[{'state':'cancelled'}]
+

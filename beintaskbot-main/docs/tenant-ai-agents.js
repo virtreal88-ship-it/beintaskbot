@@ -406,7 +406,7 @@
      const choice=label.querySelector('input');
      label.hidden=!semantic||!hasNativeSource;
      choice.disabled=label.hidden;
-     if(!semantic){choice.checked=false;triggerOrder=triggerOrder.filter(action=>action!==choice.value);}
+     if(label.hidden){choice.checked=false;triggerOrder=triggerOrder.filter(action=>action!==choice.value);}
    });
    $('aiSemanticFields').hidden=!semantic;
    $('aiTriggerPhraseField').hidden=kind!=='phrase';

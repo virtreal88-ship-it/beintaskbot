@@ -68,7 +68,8 @@ function asset(name,before){
             toolGrant=body.grants['task.create'];
             toolVersion++;
           }
-          result={available:true,catalog:[{id:'task.create',modes:['denied','approval','automatic']}],
+          result={available:true,catalog:[{id:'task.create',available:true,modes:['denied','approval','automatic']},
+            {id:'not.connected',available:false,modes:['denied']}],
             grants:{'task.create':toolGrant},version:toolVersion};
         }
         else if(pathname.endsWith('/agents/options'))result=options;

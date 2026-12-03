@@ -5052,6 +5052,7 @@
     }
     const byId=new Map((old.messages||[]).map(m=>[String(m.id),m]));
     const newIncoming=(latest.messages||[]).some(message=>message.direction==='incoming'&&!byId.has(String(message.id)));
+    if(newIncoming&&!latest.anchor_message_id)window.tenantAITools?.dialogChanged($('operatorAIReplyStatus'));
     updateDeliveryEvidence(latest,latest.dialog);updateAudioEvidence(latest,latest.dialog);updateVisualEvidence(latest,latest.dialog);
     for(const message of latest.messages||[]){
       const prior=byId.get(String(message.id));

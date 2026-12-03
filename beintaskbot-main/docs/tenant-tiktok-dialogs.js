@@ -336,6 +336,8 @@
         }
       }
       const fresh=latest.filter(row=>!seen.has(row.message));
+      const previousSequence=view.messages.reduce((max,row)=>Math.max(max,Number(row.sequence)||0),0);
+      if(!older&&fresh.some(row=>!row.outgoing&&Number(row.sequence)>previousSequence))window.tenantAITools?.dialogChanged(view.aiPreview);
       const newIncoming=older?[]:fresh.filter(row=>row.new_incoming&&row.sequence>view.readThrough);
       if(newIncoming.length&&view.marker&&view.markerThrough<=view.readThrough){
         view.marker.remove();view.marker=null;
@@ -649,6 +651,7 @@
     const form=node('form','','operator-composer');
     view.entry=node('div','','operator-accept-action');view.entry.dataset.tiktokEntry='';
     const aiPreview=node('div');
+    view.aiPreview=aiPreview;
     const followTools=window.tenantAITools;
     if(context.source&&followTools){
       const follow=node('button',followTools.followLabel(),'outline');

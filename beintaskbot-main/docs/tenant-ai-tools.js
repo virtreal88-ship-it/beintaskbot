@@ -25,9 +25,18 @@
     az:{'task.create':'Müstəqil tapşırıq yarat','contact.create':'Kontakt yarat','company.create':'Şirkət yarat','deal.create':'Sövdələşmə yarat','case.create':'Müraciət yarat','case.assign':'Müraciəti təyin et','deal.move':'Sövdələşmənin mərhələsini dəyiş','dialog.comment':'Daxili şərh əlavə et','task.assign':'Tapşırığı təyin et','task.set_status':'Tapşırığın statusunu dəyiş',automatic:'Avtomatik',journal:'Əməliyyat jurnalı',pending:'İcranı gözləyir',done:'Tamamlandı',stopped:'Ləğv edildi',execute:'Əməliyyatı təsdiqlə'},
     en:{'task.create':'Create standalone task','contact.create':'Create contact','company.create':'Create company','deal.create':'Create deal','case.create':'Create case','case.assign':'Assign case','deal.move':'Change deal stage','dialog.comment':'Add internal comment','task.assign':'Assign task','task.set_status':'Change task status',automatic:'Automatic',journal:'Action journal',pending:'Awaiting execution',done:'Completed',stopped:'Cancelled',execute:'Approve action'}
   };
-  const names=()=>toolNames[window.tenantI18n?.language || document.documentElement.lang]||toolNames.en;
+  const names=()=>({...toolNames[window.tenantI18n?.language || document.documentElement.lang]||toolNames.en,
+    'crm.documents':({ru:'Читать связанные CRM-документы',az:'Əlaqəli CRM sənədlərini oxu',en:'Read related CRM documents'})[window.tenantI18n?.language||document.documentElement.lang]||'Read related CRM documents'});
   const toolLabel=id=>names()[id]||id;
   const root = () => document.getElementById('aiTools');
+  const dialogViews=new WeakMap();
+  const contextChanged=()=>({ru:'Клиент ответил. Ожидающее действие больше нельзя подтвердить.',az:'Müştəri cavab verdi. Gözləyən əməliyyatı artıq təsdiqləmək olmaz.',en:'The customer replied. The pending action can no longer be approved.'})[window.tenantI18n?.language||document.documentElement.lang]||'The customer replied. Refresh the pending action.';
+  const errorCode=error=>error?.errorCode||error?.code||error?.message;
+  const duplicateCodes=new Set(['ai_tool_existing_task','ai_tool_existing_deal','ai_tool_existing_case']);
+  const duplicateText=code=>code==='ai_tool_existing_task'?copy().duplicate:({ru:'Такая открытая запись уже существует. Новая запись не создана.',az:'Belə açıq qeyd artıq mövcuddur. Yeni qeyd yaradılmadı.',en:'A matching open record already exists. No new record was created.'})[window.tenantI18n?.language||document.documentElement.lang]||copy().duplicate;
+  const staleError=error=>['ai_tool_context_changed','ai_follow_up_changed','ai_tool_operation_expired'].includes(errorCode(error));
+  const terminalError=error=>staleError(error)||[403,404].includes(error?.status);
+  const unavailableAction=()=>({ru:'Действие недоступно или устарело. Обновите диалог и проверьте права.',az:'Əməliyyat əlçatan deyil və ya köhnəlib. Dialoqu yeniləyin və icazələri yoxlayın.',en:'The action is unavailable or outdated. Refresh the dialogue and check your access.'})[window.tenantI18n?.language||document.documentElement.lang]||copy().failed;
   let agentId, api, model, selection, epoch=0, busy=false, statusKey='';
   const dirty = () => Boolean(model?.available && model.catalog.some(tool=>mode(model.grants,tool.id)!==mode(selection,tool.id)));
   const mode = (grants,id) => grants?.[id] || 'denied';
@@ -62,7 +71,7 @@
     }
     const save=button(c.save,savePermissions);
     save.disabled=busy||!dirty();
-    const controls=model.catalog.map(tool=>{
+    const controls=model.catalog.filter(tool=>tool.available===true).map(tool=>{
       const picker=element('select'),label=element('label',toolLabel(tool.id));
       const modes={denied:c.off,approval:c.approval,automatic:names().automatic};
       for(const value of tool.modes)picker.add(new Option(modes[value],value));
@@ -152,30 +161,49 @@
     statusKey='';
   }
   function showOperations(anchor, operations, request, current) {
-    if(!anchor||!Array.isArray(operations)||!operations.length)return;
+    if(!anchor)return;
+    anchor.parentElement?.querySelector('#operatorAIToolOperations')?.remove();
+    if(!Array.isArray(operations)||!operations.length)return;
     const container=element('div');
     container.id='operatorAIToolOperations';
-    anchor.parentElement?.querySelector('#operatorAIToolOperations')?.remove();
     const c=copy();
+    let sourceChanged=false;
+    const view=dialogViews.get(anchor)||{};
+    view.invalidateOperations=()=>{
+      if(!current()||!container.isConnected)return;
+      sourceChanged=true;
+      for(const row of container.children){
+        row.querySelectorAll('button').forEach(control=>control.disabled=true);
+        row.querySelector('[role=status]').textContent=contextChanged();
+      }
+    };
+    dialogViews.set(anchor,view);
     for(const operation of operations) {
       if(!names()[operation.tool_id])continue;
       const row=element('div');
       const message=element('p',toolLabel(operation.tool_id)+' · '+operation.text);
       message.setAttribute('role','status');
+      let deciding=false,invalidated=false;
       async function decide(decision) {
+        if(deciding||invalidated||sourceChanged||(decision==='approve'&&yes.disabled)||!current()||!container.isConnected)return;
+        deciding=true;
         yes.disabled=no.disabled=true;
         try{
           const result=await request('tool-operations/'+encodeURIComponent(operation.id),'POST',{decision});
           if(!current()||!container.isConnected)return;
-          message.textContent=result.state==='applied'?names().done:names().stopped;
+          if(!['applied','cancelled'].includes(result.state))throw Error('unconfirmed_result');
+          message.textContent=result.state==='applied'?(operation.tool_id==='task.create'?c.applied:names().done):duplicateCodes.has(result.result?.reason)?duplicateText(result.result.reason):names().stopped;
           yes.remove();
           no.remove();
         }catch(error){
           if(!current()||!container.isConnected)return;
-          const duplicate=error?.message==='ai_tool_existing_task'||error?.errorCode==='ai_tool_existing_task'||error?.code==='ai_tool_existing_task';
-          message.textContent=duplicate?c.duplicate:c.failed;
-          yes.disabled=duplicate;
-          no.disabled=false;
+          const duplicate=duplicateCodes.has(errorCode(error));
+          invalidated=sourceChanged||terminalError(error);
+          message.textContent=duplicate?duplicateText(errorCode(error)):sourceChanged?contextChanged():invalidated?unavailableAction():c.failed;
+          yes.disabled=duplicate||invalidated;
+          no.disabled=invalidated;
+        }finally{
+          deciding=false;
         }
       }
       const yes=button(operation.tool_id==='task.create'?c.approve:names().execute,()=>decide('approve'));
@@ -190,7 +218,7 @@
       cache:'no-store',headers:{'Content-Type':'application/json'},
       body:JSON.stringify({...data,expected_tenant_id:member.tenant_id,expected_user_id:member.telegram_id})});
     const payload=await response.json();
-    if(!response.ok||!payload.success)throw Object.assign(Error(payload.error||copy().failed),{status:response.status});
+    if(!response.ok||!payload.success)throw Object.assign(Error(payload.error||copy().failed),{status:response.status,errorCode:payload.error});
     return payload.result;
   }
   const followCopy = () => ({
@@ -219,12 +247,22 @@
     box.id='operatorLiveFollowUps';
     box.className='operator-ai-context';
     status.setAttribute('role','status');
-    const close=button(c.close,()=>box.remove());
+    let refreshTimer;
+    const close=button(c.close,()=>{clearTimeout(refreshTimer);box.remove();});
     box.append(element('strong',c.title),close,status,body);
     anchor.after(box);
     close.focus();
     const identity={provider:route.provider,channel_id:route.channel_id,conversation_id:route.conversation_id,lead_id:Number(route.lead_id)};
-    let inFlight=false;
+    let inFlight=false,lastValue,staleOperations=new Set(),blockedOperations=new Map();
+    const view=dialogViews.get(anchor)||{};
+    view.invalidateFollowUps=()=>{
+      if(!current()||!box.isConnected)return;
+      for(const sequence of lastValue?.sequences||[])if(sequence.operation_id)staleOperations.add(sequence.operation_id);
+      body.querySelectorAll('button').forEach(control=>control.disabled=true);
+      status.textContent=contextChanged();
+      if(!inFlight)void submit('list');
+    };
+    dialogViews.set(anchor,view);
     async function submit(action, extra={}) {
       if(inFlight||!current()||!box.isConnected)return;
       inFlight=true;
@@ -236,14 +274,19 @@
         if(!current()||!box.isConnected)return;
         status.textContent='';
         renderLive(value);
-      }catch{
-        if(current()&&box.isConnected)status.textContent=c.error;
+      }catch(error){
+        if(current()&&box.isConnected){
+          status.textContent=terminalError(error)?unavailableAction():c.error;
+          if(terminalError(error))body.replaceChildren(button(c.refresh,()=>submit('list')));
+        }
       }finally{
         inFlight=false;
         controls.forEach(node=>node.disabled=false);
       }
     }
     function renderLive(value) {
+      lastValue=value;
+      clearTimeout(refreshTimer);
       body.replaceChildren();
       const refresh=button(c.refresh,()=>submit('list'));
       body.append(refresh);
@@ -267,26 +310,43 @@
       for(const sequence of value.sequences) {
         const line=element('div');
         line.append(element('p',sequence.name+' · '+(c.states[sequence.state]||sequence.state)));
+        if(sequence.tool_id)line.append(element('p',toolLabel(sequence.tool_id)+' · '+(sequence.operation_mode==='automatic'?names().automatic:copy().approval)));
         if(sequence.state==='active') {
           line.append(button(c.cancel,()=>submit('cancel',{sequence_id:sequence.id})));
-          if(sequence.operation_state==='pending'&&sequence.operation_mode!=='automatic') {
+          if(sequence.operation_state==='pending'&&staleOperations.has(sequence.operation_id)){
+            line.append(element('p',contextChanged()));
+            refreshTimer=setTimeout(()=>{if(current()&&box.isConnected)void submit('list');},3000);
+          }else if(sequence.operation_state==='pending'&&blockedOperations.has(sequence.operation_id)){
+            line.append(element('p',blockedOperations.get(sequence.operation_id)));
+          }else if(sequence.operation_state==='pending'&&sequence.operation_mode!=='automatic') {
             const approve=button(sequence.tool_id==='task.create'?c.confirm:names().execute,async()=>{
               if(inFlight||!current()||!box.isConnected)return;
-              approve.disabled=true;
+              inFlight=true;
+              const controls=[...body.querySelectorAll('button,select')].filter(node=>!node.disabled);
+              controls.forEach(node=>node.disabled=true);
               try{
-                await request('tool-operations/'+encodeURIComponent(sequence.operation_id),'POST',{decision:'approve'});
+                const result=await request('tool-operations/'+encodeURIComponent(sequence.operation_id),'POST',{decision:'approve'});
+                if(!current()||!box.isConnected)return;
+                if(!['applied','cancelled'].includes(result.state))throw Error('unconfirmed_result');
+                const outcome=result.state==='applied'?(sequence.tool_id==='task.create'?copy().applied:names().done):names().stopped;
+                inFlight=false;
                 await submit('list');
+                if(current()&&box.isConnected)status.textContent=outcome;
               }catch(error){
                 if(current()&&box.isConnected){
-                  const duplicate=error?.message==='ai_tool_existing_task'||error?.errorCode==='ai_tool_existing_task'||error?.code==='ai_tool_existing_task';
-                  status.textContent=duplicate?copy().duplicate:c.error;
-                  if(duplicate)approve.remove();
+                  const duplicate=duplicateCodes.has(errorCode(error)),stale=terminalError(error);
+                  status.textContent=duplicate?duplicateText(errorCode(error)):staleOperations.has(sequence.operation_id)?contextChanged():stale?unavailableAction():c.error;
+                  if(duplicate||stale){blockedOperations.set(sequence.operation_id,status.textContent);approve.remove();}
                 }
-              }finally{approve.disabled=false;}
+              }finally{
+                inFlight=false;controls.forEach(node=>node.disabled=false);
+                if(staleOperations.has(sequence.operation_id)&&current()&&box.isConnected)refreshTimer=setTimeout(()=>submit('list'),3000);
+              }
             });
             line.append(element('p',sequence.task_text),approve);
           }
         }
+        if(sequence.reason==='customer_replied')line.append(element('p',contextChanged()));
         body.append(line);
       }
     }
@@ -299,5 +359,6 @@
     if(title)title.textContent=copy().tab;
   });
   if(document.getElementById('aiToolsTabLabel'))document.getElementById('aiToolsTabLabel').textContent=copy().tab;
-  window.tenantAITools={open,close,dirty,showOperations,showFollowUps,dialogRequest,toolLabel,followLabel:()=>followCopy().title};
+  function dialogChanged(anchor){const view=anchor&&dialogViews.get(anchor);view?.invalidateOperations?.();view?.invalidateFollowUps?.();}
+  window.tenantAITools={open,close,dirty,showOperations,showFollowUps,dialogChanged,dialogRequest,toolLabel,followLabel:()=>followCopy().title};
 })();
