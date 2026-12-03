@@ -86,10 +86,18 @@ async def upload(runtime,page,frame,job,previous,peer):
         await submit.click(timeout=3000)
         journal.submitted(job)
     try:
-        async with asyncio.timeout(12):
+        # Closing the tab can cancel the native upload. As with text, the freshly
+        # rendered bubble may not have its permanent ID or author link yet.
+        async with asyncio.timeout(45):
             while True:
-                await sync_open_thread(frame,journal,*runtime.scope,runtime.owner,job["thread"],peer,latest_first=True)
-                await capture_media(frame,journal,*runtime.scope,job["thread"])
+                try:
+                    await sync_open_thread(frame,journal,*runtime.scope,runtime.owner,job["thread"],peer,latest_first=True)
+                    await capture_media(frame,journal,*runtime.scope,job["thread"])
+                except Conflict:
+                    return None
+                except (LookupError,ValueError,BrowserTimeout):
+                    await asyncio.sleep(.75)
+                    continue
                 with closing(journal.connection()) as db:
                     rows=db.execute("""SELECT m.message,x.content FROM messages m JOIN message_media x USING(tenant,account,thread,message)
                         JOIN messages p USING(tenant,account,thread) WHERE m.tenant=? AND m.account=? AND m.thread=?

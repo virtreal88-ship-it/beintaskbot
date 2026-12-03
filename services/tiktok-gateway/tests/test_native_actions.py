@@ -132,8 +132,14 @@ class NativeActions(Store,unittest.IsolatedAsyncioTestCase):
               document.querySelector('[data-e2e="dm-new-select-media-modal"]').append(button);
             },250)
         """)
+        history_reads=0
         def sync(*args,**kwargs):
+            nonlocal history_reads
+            history_reads+=1
             self.assertEqual(self.journal.command(*self.scope,request)["status"],"submitted")
+            if history_reads==1:
+                from web_history import PendingMessageIdentity
+                raise PendingMessageIdentity("Uploading photo has no permanent ID")
             if self.journal.checkpoint(*self.scope,"thread")=="12":
                 self.journal.page(*self.scope,"thread",[row(12),{**row(13,"[Photo]","owner"),"kind":"image"}],previous="12")
         async def capture(*args):
@@ -143,6 +149,7 @@ class NativeActions(Store,unittest.IsolatedAsyncioTestCase):
         self.journal.complete_send(job,receipt)
         self.assertEqual(await self.page.locator("output").inner_text(),"image/png")
         self.assertEqual(await self.page.evaluate("window.confirms"),1)
+        self.assertEqual(history_reads,2)
         self.assertEqual(self.journal.command(*self.scope,request),{"status":"accepted","receipt":"13"})
 
     async def test_unmarked_native_preview_with_icon_only_send(self):
