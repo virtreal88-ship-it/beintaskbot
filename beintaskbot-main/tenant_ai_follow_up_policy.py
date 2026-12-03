@@ -11,10 +11,11 @@ from tenant_linear_policy import TenantLinearError
 _UNITS = {'minutes': 60, 'hours': 3600, 'days': 86400}
 _MAX_DELAY = 30 * _UNITS['days']
 CRM_STEPS = ('task.create','contact.create','company.create','dialog.comment',
-             'deal.create','deal.move','case.create','case.assign','task.assign','task.set_status')
+             'deal.create','deal.move','deal.assign','case.create','case.assign','task.assign','task.set_status')
 PARAMETERS = {
     'deal.create':{'title':240,'pipeline_id':120,'stage_id':120},
     'deal.move':{'stage_id':120},
+    'deal.assign':{'responsible_id':None},
     'case.create':{'title':160,'description':1000,'next_steps':1000},
     'case.assign':{'responsible_id':None},
     'task.assign':{'responsible_id':None},

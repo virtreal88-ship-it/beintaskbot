@@ -453,7 +453,7 @@ def _execute_approved(conn,cur,profile,tenant,actor,operation,row,evidence):
         if prior.get('state')!='applied':
             raise TenantLinearError('ai_tool_previous_step_required',409)
         previous=prior['result']
-    if tool in ('deal.create','deal.move','contact.create'):
+    if tool in ('deal.create','deal.move','deal.assign','contact.create'):
         from tenant_crm_scalar_store import lock_admission
         lock_admission(cur,tenant,actor)
     if 'sequence_id' in context:

@@ -9,6 +9,7 @@ TRIGGER_TOOLS = {
     'crm_create_company':'company.create',
     'crm_create_deal':'deal.create',
     'crm_move_deal':'deal.move',
+    'crm_assign_deal':'deal.assign',
     'crm_create_case':'case.create',
     'crm_assign_case':'case.assign',
     'crm_comment':'dialog.comment',
@@ -26,6 +27,7 @@ TOOL_FIELDS = {
     'company.create': {'name':'native_company_name'},
     'deal.create': {'title':'native_deal_title','pipeline_id':'native_pipeline_id','stage_id':'native_stage_id'},
     'deal.move': {'stage_id':'crm_deal_stage_id'},
+    'deal.assign': {},
     'case.create': {'title':'crm_case_title','description':'crm_case_description','next_steps':'crm_case_steps'},
     'case.assign': {},
     'dialog.comment': {'text':'crm_comment_text'},
@@ -36,7 +38,7 @@ TOOL_FIELDS = {
 }
 PERMISSIONS = {
     'task.create':('tasks','create'),'contact.create':('customers','create'),
-    'company.create':('companies','create'),'deal.create':('deals','create'),'deal.move':('deals','update'),
+    'company.create':('companies','create'),'deal.create':('deals','create'),'deal.move':('deals','update'),'deal.assign':('deals','update'),
     'case.create':('support','create'),'case.assign':('support','update'),'dialog.comment':('dialogs','update'),
     'task.assign':('tasks','assign'),'task.set_status':('tasks','update'),
     'crm.documents':('dialogs','view'),
@@ -45,7 +47,8 @@ PERMISSIONS = {
 PREDECESSORS = {
     'task.assign': {'task.create','task.assign','task.set_status'},
     'task.set_status': {'task.create','task.assign','task.set_status'},
-    'deal.move': {'deal.create'},
+    'deal.move': {'deal.create','deal.assign'},
+    'deal.assign': {'deal.create','deal.move'},
     'case.assign': {'case.create'},
 }
 
@@ -56,7 +59,7 @@ def arguments(tool, condition, actor):
         raise TenantLinearError('ai_tool_arguments_required',400)
     if tool=='task.create':
         args['responsible_id']=condition.get('native_responsible_id') or actor
-    if tool in ('task.assign','case.assign'):
+    if tool in ('task.assign','case.assign','deal.assign'):
         responsible=condition.get('native_responsible_id')
         if type(responsible) is not int or responsible<=0:
             raise TenantLinearError('ai_tool_arguments_required',400)
@@ -160,6 +163,35 @@ def _move_deal(conn,cur,tenant,actor,previous,stage):
     return {'deal_id':deal}
 
 
+def _assign_deal(conn,cur,tenant,actor,previous,responsible):
+    from tenant_crm_native_deals import update_deal
+    from tenant_crm_native_access import current_access,locked_resource
+    from tenant_crm_scalar_store import lock_admission
+    from tenant_crm_writer_fence import lock_card
+    from tenant_scoped_access import scoped_access_enabled
+    deal=(previous or {}).get('deal_id')
+    if not deal:
+        raise TenantLinearError('ai_tool_previous_document_required',409)
+    if scoped_access_enabled():
+        lock_card(cur,tenant,'deal',deal)
+    lock_admission(cur,tenant,actor)
+    profile=current_access(cur,tenant,actor,'deals','update')
+    row=locked_resource(cur,profile,'deals','update','saas_crm_native_deals',tenant,deal)
+    if not row:
+        raise TenantLinearError('ai_tool_previous_document_required',409)
+    cur.execute("""SELECT 1 FROM saas_tenant_pipelines WHERE tenant_id=%s AND pipeline_id=%s
+        AND active AND settings->>'provider' IN ('beintaskbot','native') FOR SHARE""",(tenant,row['pipeline_id']))
+    if not cur.fetchone():
+        raise TenantLinearError('ai_tool_native_pipeline_required',409)
+    result=update_deal(tenant,deal,row['title'],row['pipeline_id'],row['stage_id'],
+        contact_id=row.get('contact_id'),responsible_id=responsible,channel_id=row.get('channel_id'),
+        conversation_id=row.get('conversation_id') or '',description=row.get('description') or '',
+        actor_id=actor,connection=conn)
+    if not result:
+        raise TenantLinearError('ai_tool_previous_document_required',409)
+    return {'deal_id':str(result['id'])}
+
+
 def apply(conn,cur,tenant,actor,operation,tool,route,args,evidence,*,reason,previous=None):
     from tenant_ai_tool_source import route_key
     if tool=='crm.documents':
@@ -218,6 +250,8 @@ def apply(conn,cur,tenant,actor,operation,tool,route,args,evidence,*,reason,prev
         return {'case_id':case}
     if tool=='deal.move':
         return _move_deal(conn,cur,tenant,actor,previous,args['stage_id'])
+    if tool=='deal.assign':
+        return _assign_deal(conn,cur,tenant,actor,previous,args['responsible_id'])
     ident=str(uuid5(NAMESPACE_URL,'ai-crm:'+tool+':'+operation))
     if tool=='contact.create':
         from tenant_crm_native_contacts import create_contact

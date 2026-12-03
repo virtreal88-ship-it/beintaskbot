@@ -65,7 +65,7 @@ def _related(cur, tenant_id, values, *, profile=None, previous=None, from_dialog
         cur.execute("SELECT 1 FROM saas_crm_native_contacts WHERE tenant_id=%s::uuid AND id=%s::uuid AND archived_at IS NULL", (tenant_id, contact))
         if not cur.fetchone(): raise ValueError('contact unavailable')
     if responsible:
-        cur.execute("SELECT 1 FROM saas_tenant_members WHERE tenant_id=%s::uuid AND telegram_id=%s AND active=TRUE", (tenant_id, responsible))
+        cur.execute("SELECT 1 FROM saas_tenant_members WHERE tenant_id=%s::uuid AND telegram_id=%s AND active=TRUE FOR SHARE", (tenant_id, responsible))
         if not cur.fetchone(): raise ValueError('responsible unavailable')
     if channel:
         cur.execute("SELECT 1 FROM saas_connect_conversations WHERE tenant_id=%s::uuid AND connect_channel_id=%s::uuid AND conversation_id=%s", (tenant_id, channel, conversation))
@@ -312,12 +312,14 @@ def search_create_contacts(tenant_id, search, *, actor_id):
 
 
 def update_deal(tenant_id, deal_id, title, pipeline_id, stage_id, *, contact_id=None, responsible_id=None,
-                channel_id=None, conversation_id='', description='', actor_id=None):
+                channel_id=None, conversation_id='', description='', actor_id=None, connection=None):
     ident = _uuid(deal_id, 'deal id')
     fields = _fields(title,pipeline_id,stage_id,contact_id=contact_id,responsible_id=responsible_id,
                      channel_id=channel_id,conversation_id=conversation_id,description=description)
-    with _connect() as conn:
-        _ensure_schema(conn)
+    from tenant_crm_transaction import transaction_connection
+    with transaction_connection(_connect,connection) as conn:
+        if connection is None:
+            _ensure_schema(conn)
         with conn.cursor() as cur:
             from tenant_crm_writer_fence import lock_card
             from tenant_scoped_access import scoped_access_enabled

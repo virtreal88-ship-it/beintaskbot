@@ -109,6 +109,8 @@ jobs:
           tests/test_ai_tool_read_renewal_postgres.py
           tests/test_ai_unverified_phone.py
           tests/test_ai_unverified_phone_postgres.py
+          tests/test_ai_deal_assignment.py
+          tests/test_ai_deal_assignment_postgres.py
           tests/test_ai_crm_tools_sources.py
           tests/test_tenant_ai_testing_api.py
           tests/test_media_spend_budget.py
