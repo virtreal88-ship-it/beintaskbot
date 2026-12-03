@@ -112,6 +112,7 @@
     .operator-source-bar{position:relative;display:flex;flex:none;align-items:center;gap:6px;min-width:0;margin:0 0 8px}
     .operator-source-items{display:flex;flex:1;min-width:0;gap:6px;overflow:hidden}
     .operator-source-items button,.operator-source-overflow summary{flex:none;box-sizing:border-box;min-height:34px;padding:6px 12px;border:1px solid var(--line);border-radius:999px;background:var(--card);color:var(--ink);font:inherit;white-space:nowrap;cursor:pointer}
+    .operator-source-items button{min-width:0;padding-inline:6px;font-size:12px}
     .operator-source-items button[hidden],.operator-source-overflow[hidden]{display:none}
     .operator-source-items button[aria-pressed=true],#operatorSourceMenu button[aria-pressed=true]{background:var(--paper);font-weight:600}
     .operator-source-overflow{flex:none;position:relative}
@@ -2030,11 +2031,12 @@
   }[key]?.[i18n.language]||key);
   function sourceOrder(value,name){
     if(!value)return 0;
-    if(value.startsWith('connect:'))return 1;
-    if(value.startsWith('tiktok:')||/tiktok/i.test(name))return 2;
-    if(/instagram/i.test(name))return 3;
-    if(value.startsWith('operator_widget:')||/chat|чат|çat/i.test(name))return 4;
-    return 5;
+    if(value==='connect:*')return 1;
+    if(capabilities.tiktok_inbox&&value==='tiktok:'+capabilities.tiktok_inbox)return 2;
+    if(value.startsWith('tiktok:')||/tiktok/i.test(name))return 3;
+    if(/instagram/i.test(name))return 4;
+    if(value.startsWith('operator_widget:')||/chat|чат|çat/i.test(name))return 5;
+    return 6;
   }
   function chooseSource(value){
     const select=$('operatorChannel');

@@ -20,7 +20,7 @@ const html=fs.readFileSync(path.join(root,'docs/tenant-app.html'),'utf8').replac
     }
     if(url.pathname.endsWith('/dialogs'))return ok({dialogs:[],agents:[],channels:[
       {id:'connect:a',name:'Texniki'},{id:'connect:b',name:'Other'},
-      {id:'kommo:ig',name:'Instagram'},{id:'operator_widget:chat',name:'Chat'}
+      {id:'kommo:tt',name:'Kommo TikTok'},{id:'kommo:ig',name:'Instagram'},{id:'operator_widget:chat',name:'Chat'}
     ],total_count:0,unread_count:0,next_offset:null});
     return ok({});
    });
@@ -28,9 +28,10 @@ const html=fs.readFileSync(path.join(root,'docs/tenant-app.html'),'utf8').replac
    await page.evaluate(()=>{const view=document.querySelector('#view-dialogs');view.classList.add('active');view.style.display='block';document.querySelectorAll('aside').forEach(node=>node.style.display='none');});
    await page.addScriptTag({path:path.join(root,'docs/tenant-operator-i18n.js')});
    await page.addScriptTag({path:path.join(root,'docs/tenant-operator-dialogs.js')});
-   await page.waitForFunction(()=>document.querySelectorAll('#operatorSourceItems button').length===5);
+   await page.waitForFunction(()=>document.querySelectorAll('#operatorSourceItems button').length===6);
    const labels=await page.locator('#operatorSourceItems button').allTextContents();
-   assert.deepEqual(labels.slice(0,4),['Hamısı','WhatsApp','TikTok','Instagram']);
+   assert.deepEqual(labels,['Hamısı','WhatsApp','TikTok','Kommo TikTok','Instagram','Chat']);
+   assert(await page.locator('#operatorSourceItems').getByRole('button',{name:'TikTok',exact:true}).isVisible());
    const filterToggle=page.locator('#operatorFiltersToggle');
    const filterChannel=page.locator('#operatorAdvanced #operatorChannel');
    assert.equal(await page.locator('#operatorChannel').count(),1);
@@ -41,7 +42,7 @@ const html=fs.readFileSync(path.join(root,'docs/tenant-app.html'),'utf8').replac
    assert.equal(await page.locator(':focus').getAttribute('id'),'operatorChannel');
    assert.equal(await filterChannel.locator('..').locator('span').textContent(),'Kanal');
    assert.deepEqual(await filterChannel.locator('option').evaluateAll(options=>options.map(o=>o.value)),
-     ['', 'connect:*', 'connect:a', 'connect:b', 'kommo:ig', 'operator_widget:chat', 'tiktok:tt']);
+     ['', 'connect:*', 'connect:a', 'connect:b', 'kommo:tt', 'kommo:ig', 'operator_widget:chat', 'tiktok:tt']);
    await filterChannel.selectOption('connect:a');
    await page.waitForFunction(()=>window.savedSource==='connect:a');
    await filterChannel.press('Escape');
@@ -60,12 +61,14 @@ const html=fs.readFileSync(path.join(root,'docs/tenant-app.html'),'utf8').replac
      await page.waitForFunction(value=>document.querySelector('#operatorChannel').value===value,value);
      await page.waitForFunction(value=>window.savedSource===value,value);
    }
+   await selectSource('TikTok','tiktok:tt');
+   await selectSource('Kommo TikTok','kommo:tt');
    await selectSource('WhatsApp','connect:*');
    await selectSource('Other','connect:b');
    await filterToggle.click();
    assert.equal(await filterChannel.inputValue(),'connect:b');
    await filterChannel.press('Escape');
-   assert.deepEqual(posts.map(value=>value.channel),['connect:a','connect:*','connect:b']);
+   assert.deepEqual(posts.map(value=>value.channel),['connect:a','tiktok:tt','kommo:tt','connect:*','connect:b']);
    const hidden=await page.locator('#operatorSourceItems button[hidden]').count();
    assert(await page.locator('#operatorSourceOverflow summary').isVisible());
    await page.locator('#operatorSourceOverflow summary').click();
