@@ -22,7 +22,10 @@
       if(stored)return stored;
       response=await request();
     }
-    if(!response.ok)throw Object.assign(Error('TikTok · '+response.status),{status:response.status});
+    if(!response.ok){
+      const issue=await response.json().catch(()=>null);
+      throw Object.assign(Error('TikTok · '+response.status),{status:response.status,code:issue?.error});
+    }
     const payload=await response.json(),tag=hit&&response.headers.get('ETag');
     if(tag&&!signal?.aborted)void cache.write(hit,tag,structuredClone(payload),new Blob([JSON.stringify(payload)]).size);
     return payload;
@@ -57,6 +60,12 @@
     en:{session:'Gateway session',owner:'Account verification',history:'Conversation history',assignment:'Conversation assignment',composer:'TikTok composer',access:'Staff permission check',target:'Recipient check'}
   };
   const statusText=key=>(otherStatuses[window.tenantI18n?.language]||statuses)[key]||statuses.unknown;
+  const transportCopy={
+    ru:{login_required:'Для отправки владелец должен снова войти в TikTok в разделе «Интеграции».',transport_unavailable:'Отправка в TikTok временно недоступна.'},
+    az:{login_required:'Göndərmək üçün sahib «İnteqrasiyalar» bölməsində TikTok hesabına yenidən daxil olmalıdır.',transport_unavailable:'TikTok-a göndərmək müvəqqəti mümkün deyil.'},
+    en:{login_required:'The owner must sign into TikTok again in Integrations to send messages.',transport_unavailable:'Sending to TikTok is temporarily unavailable.'}
+  };
+  const transportNotice=reason=>(transportCopy[window.tenantI18n?.language]||transportCopy.ru)[reason]||'';
   const chatCopy={
     ru:{back:'Назад к диалогам',new:'Новые сообщения',unread:'непрочитанных',write:'Сообщение клиенту',send:'Отправить',company:'Компания',retry:'Повторить'},
     az:{back:'Dialoqlara qayıt',new:'Yeni mesajlar',unread:'oxunmamış',write:'Müştəriyə mesaj',send:'Göndər',company:'Şirkət',retry:'Yenidən cəhd et'},
@@ -173,7 +182,8 @@
             const row=ctx.rows.find(r=>r.thread===id);if(row&&ctx===context)open(row);
           }});};host.prepend(button);
       }
-      button.textContent=comments.copy()[0]+(context.commentSummary.unread?' ('+context.commentSummary.unread+')':'');
+      const title=comments.copy()[0]+(context.commentSummary.unread?' ('+context.commentSummary.unread+')':'');
+      if(button.textContent!==title)button.textContent=title;
     }
     const stamp=JSON.stringify([context.rows,[...context.companyNames],context.error,context.search,context.own,context.queue,chat?.id,window.tenantI18n?.language]);
     const nativeFirst=host.parentElement?.querySelector('[data-open-operator]');
@@ -307,7 +317,8 @@
       if(result.work){
         workControls(view,result.work,result.read_only);
         if(result.work.revision===view.workState.revision){
-          view.canReplyKnown=result.can_reply===true||view.canReplyKnown;
+          if(result.send_unavailable_reason)context.sendBlocked=result.send_unavailable_reason;
+          view.canReplyKnown=result.can_reply===true;
           updateComposer(view,result.can_reply===true);
         }
       }
@@ -362,6 +373,7 @@
         if(follow)log.scrollTop=log.scrollHeight;
         void markVisibleRead(view);
       }
+      view.lastHistoryRevision=result.work?.revision;
       view.error.textContent='';
       if(older && view.awaitingEarlier)view.error.textContent='Запрошена более ранняя история TikTok.';
       else if(older && !latest.length && result.earlier_available)view.error.textContent='Более ранняя история пока недоступна.';
@@ -379,13 +391,22 @@
     try{sessionStorage.setItem(pendingKey(view),JSON.stringify(view.commands.slice(-40).map(({posting,...command})=>command)));}catch{}
   }
   function updateComposer(view,allowed){
+    allowed=!!allowed&&!context?.sendBlocked;
+    if(view.connectionNotice){
+      const text=transportNotice(context?.sendBlocked);
+      if(view.connectionNotice.textContent!==text)view.connectionNotice.textContent=text;
+      if(view.connectionNotice.hidden!==!text)view.connectionNotice.hidden=!text;
+    }
+    const setDisabled=(el,value)=>{if(el&&el.disabled!==value)el.disabled=value;};
+    if(view.emoji&&view.emojiDisabled!==!allowed){
+      view.emojiDisabled=!allowed;view.emoji.setDisabled(!allowed);
+    }
     view.allowed=allowed;
-    if(view.phoneButton)view.phoneButton.disabled=!allowed;
-    view.input.disabled=!allowed;
-    view.emoji?.setDisabled(!allowed);
-    if(view.attachButton)view.attachButton.disabled=!allowed||!!view.input.value.trim();
-    view.send.disabled=!allowed||(!view.input.value.trim()&&!view.attachment);
-    if(view.ai)view.ai.disabled=!allowed||!view.aiCapability?.available||!!view.aiBusy;
+    setDisabled(view.phoneButton,!allowed);
+    setDisabled(view.input,!allowed);
+    setDisabled(view.attachButton,!allowed||!!view.input.value.trim());
+    setDisabled(view.send,!allowed||(!view.input.value.trim()&&!view.attachment));
+    setDisabled(view.ai,!allowed||!view.aiCapability?.available||!!view.aiBusy);
   }
   function reconcileCommands(view){
     const known=new Set(view.messages.map(row=>row.message));
@@ -414,7 +435,7 @@
         ?item.at>queuedAt:command.after!=null&&item.sequence>command.after)?.el;
       const before=anchor?.previousElementSibling===view.marker&&view.marker?view.marker:anchor||view.pendingHost;
       const destination=echo&&view.log.querySelector('[data-message-id="'+CSS.escape(echo.message)+'"]');
-      const signature=JSON.stringify([command.status,command.text,command.failureStage,echo?.message,queuedAt,view.allowed,window.tenantI18n?.language]);
+      const signature=JSON.stringify([command.status,command.text,command.failureStage,command.rejectedReason,view.retryFile?.id===command.id,echo?.message,queuedAt,view.allowed,window.tenantI18n?.language]);
       let bubble=previous.get(command.id);
       previous.delete(command.id);
       if(!destination&&!pendingGroups.has(before))pendingGroups.set(before,[]);
@@ -434,13 +455,17 @@
         bubble.append(node('div',command.text,'operator-message-body'));
       }
       const stage=command.status==='cancelled'&&(sendStages[window.tenantI18n?.language]||sendStages.ru)[command.failureStage];
-      const meta=node('small',statusText(command.status)+(stage?' · '+stage:''),'operator-message-meta');
+      const refused=transportNotice(command.rejectedReason);
+      const meta=node('small',statusText(command.status)+(refused?' · '+refused:stage?' · '+stage:''),'operator-message-meta');
       meta.setAttribute('role','status');
       bubble.append(meta);
-      if(command.status==='missing'&&view.allowed&&!command.isFile){
+      if(command.status==='missing'&&view.allowed&&(!command.isFile||view.retryFile?.id===command.id)){
         const retry=node('button',labels().retry,'outline');retry.type='button';
-        retry.onclick=()=>queueCommand(view,command);
+        retry.onclick=()=>queueCommand(view,command,command.isFile?view.retryFile?.file:null);
         bubble.append(retry);
+      }
+      if(command.status==='missing'&&command.isFile&&view.retryFile?.id!==command.id){
+        bubble.append(node('small',({ru:'Для новой попытки прикрепите файл заново.',az:'Yenidən cəhd etmək üçün faylı təkrar əlavə edin.',en:'Attach the file again for a new attempt.'})[window.tenantI18n?.language]||'Attach the file again.'));
       }
       if(destination)destination.append(bubble);else pendingGroups.get(before).push(bubble);
     }
@@ -457,7 +482,10 @@
     window.tenantOperator.syncMessageDays(view.log);
   }
   async function receipt(view) {
+    if(context?.sendBlocked)return;
+    const head=view.messages.at(-1)?.message;
     const checks=view.commands.filter(c=>!c.posting&&!['accepted','cancelled','missing'].includes(c.status)
+      && (!['submitted','unknown'].includes(c.status)||!c.observedHead||c.observedHead!==head||Date.now()-c.queuedAt<60000||Date.now()-c.checkedAt>300000)
       && (!c.checkedAt||Date.now()-c.checkedAt>(['unknown','submitted'].includes(c.status)?15000:2000)));
     checks.sort((a,b)=>(a.checkedAt||0)-(b.checkedAt||0));
     await Promise.all(checks.slice(0,4).map(async command=>{
@@ -467,17 +495,18 @@
         const result=await chatApi(context,{request:command.id},null,view.abort.signal);
         if(command.posting)return;
         command.status=result.status;
+        command.observedHead=head;
         command.receipt=result.receipt;
         command.failureStage=result.failure_stage;
       }catch(e){
-        if(e.status===404&&!command.posting)command.status='missing';
+        if(e.status===404&&e.code==='command_not_found'&&!command.posting)command.status='missing';
       }
     }));
     if(view.isCurrent()&&checks.length)reconcileCommands(view);
   }
   function queueCommand(view,command,file=null) {
-    if(!view.isCurrent()||command.posting)return;
-    command.status='posting';command.posting=true;
+    if(!view.isCurrent()||!view.allowed||command.posting||(command.isFile&&!file))return;
+    command.status='posting';command.posting=true;delete command.rejectedReason;delete command.observedHead;
     reconcileCommands(view);
     const ctx=context;
     view.submissions=view.submissions.then(async()=>{
@@ -493,8 +522,13 @@
         }
         const result=await chatApi(ctx,file?{upload:'1'}:{},data,ctx.abort.signal);
         command.status=result.status;
+        if(view.retryFile?.id===command.id)view.retryFile=null;
       }catch(e){
-        command.status=[400,403,404,409].includes(e.status)?'cancelled':'unknown';
+        if(e.status===503&&['login_required','transport_unavailable'].includes(e.code)){
+          command.status='missing';command.rejectedReason=e.code;
+          if(file)view.retryFile={id:command.id,file};
+          if(e.code==='login_required'&&view.isCurrent()){ctx.sendBlocked=e.code;updateComposer(view,false);}
+        }else command.status=[400,403,404,409,413].includes(e.status)?'cancelled':'unknown';
       }finally{
         command.posting=false;
         if(view.isCurrent())reconcileCommands(view);
@@ -610,6 +644,7 @@
     view.jump.onclick=()=>{view.log.scrollTop=view.log.scrollHeight;view.jump.hidden=true;void markVisibleRead(view);};
     view.log.onscroll=()=>{if(atBottom(view.log)){view.jump.hidden=true;void markVisibleRead(view);}};
     tools.append(view.earlier);scroll.append(tools,view.log,view.jump);
+    view.connectionNotice=node('p','','operator-error');view.connectionNotice.hidden=true;view.connectionNotice.dataset.tiktokConnectionNotice='';
     view.error=node('p','','operator-error');view.error.setAttribute('role','alert');
     const form=node('form','','operator-composer');
     view.entry=node('div','','operator-accept-action');view.entry.dataset.tiktokEntry='';
@@ -788,7 +823,7 @@
       }
     }
     workControls(view,row,context.readOnly);
-    body.append(scroll,view.error,aiPreview,view.entry,form);
+    body.append(scroll,view.error,view.connectionNotice,aiPreview,view.entry,form);
     if(!layout.contains(body))layout.append(body);
     shell.append(layout);
     byId('operatorConversationContent').replaceChildren(shell);
@@ -885,6 +920,8 @@
             window.tenantOperator?.soundTikTokIncoming?.(ctx.source,'video-comments',String(latest));
           ctx.commentSummary=state.comments_summary;
         }
+        const previousBlock=ctx.sendBlocked;
+        ctx.sendBlocked=state.send_unavailable_reason||(state.state==='login_required'?'login_required':null);
         ctx.upload=state.supports_upload===true;
         ctx.hasSnapshot=true;
         ctx.companyNames.clear();ctx.rows=rows;ctx.error=state.state==='sync_error'?'TikTok · часть истории пока недоступна':'';
@@ -892,10 +929,12 @@
           const current=rows.find(row=>row.thread===chat.id);
           if(!current) window.tenantOperator.closeDialog(false,true);
           else if(!chat.transitioning&&(!chat.workState||current.revision>=chat.workState.revision)){
-            chat.phoneSubtitle.textContent=current.manual_phone||current.confirmed_phone||current.shared_phone||'';
+            const phone=current.manual_phone||current.confirmed_phone||current.shared_phone||'';
+            if(chat.phoneSubtitle.textContent!==phone)chat.phoneSubtitle.textContent=phone;
             workControls(chat,current,ctx.readOnly);
-            chat.canReplyKnown=current.can_reply===true||chat.canReplyKnown;
+            chat.canReplyKnown=current.can_reply===true;
             updateComposer(chat,current.can_reply===true);
+            if(previousBlock!==ctx.sendBlocked)reconcileCommands(chat);
           }
         }
         draw();updateUnreadCount();
@@ -904,16 +943,22 @@
         ctx.error='Список TikTok временно недоступен';draw();
       }}
       finally {if(ctx===context)loading=false;}
-      if(ctx===context && chat) {const view=chat;await Promise.all([receipt(view),refreshHistory(view)]);
-        if(view===chat && view.awaitingEarlier)await refreshHistory(view,true);}
+      if(ctx===context&&chat){
+        const view=chat,rev=view.workState?.revision;
+        if(!ctx.sendBlocked||!view.messages.length||view.lastHistoryRevision!==rev){
+          await Promise.all([receipt(view),refreshHistory(view)]);
+        }
+        if(!ctx.sendBlocked&&view===chat&&view.awaitingEarlier)await refreshHistory(view,true);
+      }
     }
-    if(ctx===context){clearTimeout(timer);timer=setTimeout(poll,5000);}
+    if(ctx===context){clearTimeout(timer);timer=setTimeout(poll,ctx.sendBlocked?15000:5000);}
   }
   function mount(member, allowed, search, source=null, queue="all", own=false) {
     if(!allowed || !member || !byId('view-dialogs')?.classList.contains('active')) {if(context)reset();return;}
     const key=JSON.stringify([member.tenant_id,member.telegram_id,source]);
     if(context?.key!==key){reset();context={key,member,source,queue,own,rows:[],companyNames:new Map(),search:'',abort:new AbortController()};void poll();}
-    context.queue=queue;context.own=own;context.search=search.toLowerCase();byId('operatorRows')?.append(host);draw();
+    context.queue=queue;context.own=own;context.search=search.toLowerCase();
+    const list=byId('operatorRows');if(list&&host.parentElement!==list)list.append(host);draw();
   }
   for(const name of ['tenant-auth-invalid','tenant-auth-pending'])document.addEventListener(name,()=>{reset();updateUnreadCount();});
   document.addEventListener('tenant-view',e=>{if(e.detail?.view!=='dialogs')reset();});

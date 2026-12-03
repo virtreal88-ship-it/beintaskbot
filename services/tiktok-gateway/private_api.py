@@ -27,6 +27,14 @@ def application(journal, tenant, account, token, *, test_thread=None, transport=
             return journal.peer(*scope, thread) == runtime.peer
         return test_thread is not None and thread == test_thread
 
+    def send_block_reason():
+        if runtime and runtime.state == "login_required":
+            return "login_required"
+        if (not send_enabled or runner is None or runner.done()
+                or runtime and runtime.state not in ("connected", "sync_error")):
+            return "transport_unavailable"
+        return None
+
     async def request_handler(request):
         def reply(data, status=200):
             return web.json_response(data, status=status, headers={"Cache-Control": "no-store"})
@@ -151,32 +159,38 @@ def application(journal, tenant, account, token, *, test_thread=None, transport=
                 if not isinstance(body,dict) or set(body) not in ({"thread","request","text"},{"thread","request","text","attachment"}) or ("attachment" in body and not operator):
                     raise ValueError()
                 target = identifier(body["thread"])
-                if runtime and runtime.state not in ("connected","sync_error"):
-                    return reply({"error":"transport_unavailable"}, 503)
                 if not allowed(target, operator):
                     return reply({"error": "test_recipient_required"}, 403)
-                ready = send_enabled and runner is not None and not runner.done()
-                status = await asyncio.to_thread(journal.queue, *scope, body["request"], target, body["text"],
-                                                 allow_new=ready, operator=operator,attachment=body.get("attachment"))
-                if ready:
-                    if status=="queued":
-                        scheduler.prioritize_send(scope)
+                blocked = send_block_reason()
+                try:
+                    # An already admitted UUID remains queryable during an outage. Never queue a new send offline.
+                    status = await asyncio.to_thread(journal.queue, *scope, body["request"], target, body["text"],
+                                                     allow_new=not blocked, operator=operator,attachment=body.get("attachment"))
+                except TransportUnavailable:
+                    return reply({"error": blocked or "transport_unavailable"}, 503)
+                if not blocked and status == "queued":
+                    scheduler.prioritize_send(scope)
                 return reply({"status": status}, 202)
             query = request.query
             if len(query) != len(set(query)):
                 raise ValueError()
             if set(query) == {"request"}:
-                return reply(await asyncio.to_thread(journal.command, *scope, query["request"], operator=operator))
+                try:
+                    command=await asyncio.to_thread(journal.command, *scope, query["request"], operator=operator)
+                except LookupError:
+                    return reply({"error":"command_not_found"},404)
+                return reply(command)
             if operator and set(query) <= {"snapshot","after"} and query.get("snapshot")=="1":
                 rows=await asyncio.to_thread(journal.threads,*scope,query.get("after",""),500,operator=operator,snapshot=True)
                 rank=getattr(runtime,"inbox_order",{})
+                blocked=send_block_reason()
                 for row in rows:
                     if row["thread"] in rank:row["inbox_rank"]=rank[row["thread"]]
-                    if not runtime or runtime.state not in ("connected","sync_error"):row["can_reply"]=False
+                    if blocked:row["can_reply"]=False
                 from comments import summary
                 extra={} if query.get("after") else {"comments_summary":await asyncio.to_thread(summary,journal,scope,operator),
                     "supports_upload":send_enabled and runtime is not None}
-                return reply({"state":runtime.state if runtime else "disabled","dialogs":rows,**extra,
+                return reply({"state":runtime.state if runtime else "disabled","send_unavailable_reason":blocked,"dialogs":rows,**extra,
                               "next":rows[-1]["thread"] if len(rows)==500 else None})
             limit = int(query.get("limit", "50"))
             if not 1 <= limit <= 100:
@@ -208,14 +222,18 @@ def application(journal, tenant, account, token, *, test_thread=None, transport=
                     result["work"] = await asyncio.to_thread(journal.work_state, *scope, query["thread"])
                     if "before" not in query:
                         result["operator_events"] = await asyncio.to_thread(journal.work_events, *scope, query["thread"])
-                    result["can_reply"] = bool(journal.peer(*scope,query["thread"]) and result["work"]["state"]=="accepted"
+                    blocked=send_block_reason()
+                    result["send_unavailable_reason"]=blocked
+                    result["can_reply"] = bool(not blocked and journal.peer(*scope,query["thread"]) and result["work"]["state"]=="accepted"
                                                and result["work"]["operator"]==operator)
                 return reply(result)
             if set(query) <= {"limit", "after"}:
                 peer = (runtime.peer if runtime.state in ("connected","sync_error") else "") if runtime else None
                 rows = await asyncio.to_thread(journal.threads, *scope, query.get("after", ""), limit, reply_peer=peer, operator=operator)
                 order = getattr(runtime, "inbox_order", {})
+                blocked=send_block_reason()
                 for row in rows:
+                    if operator and blocked:row["can_reply"]=False
                     if row["thread"] in order:
                         row["inbox_rank"] = order[row["thread"]]
                 if not rows and not query.get("after") and not (runtime and runtime.state=="connected"):

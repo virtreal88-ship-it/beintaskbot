@@ -96,6 +96,49 @@ class TransportTests(Store,unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(Conflict):
             self.journal.queue(*self.scope,str(uuid4()),"thread","Human reply",operator="7")
 
+    async def test_send_readiness_agrees_across_history_list_and_file_admission(self):
+        from private_api import application
+        self.journal.transition(*self.scope,"thread","7","accept",0)
+        token="synthetic-local-token"*3
+        headers={**self.headers,"X-TikTok-Operator":"7"}
+        self.runtime.state="login_required"
+        self.runtime.stop=AsyncMock()
+        self.runtime.peer="peer"
+        delivered=[]
+        async def transport(job):
+            if job["kind"]=="send":delivered.append(job["request"])
+        async with TestClient(TestServer(application(self.journal,*self.scope,token,runtime=self.runtime,
+                                                    transport=transport,send_enabled=True))) as api:
+            async def projection(expected):
+                for query in ({"snapshot":"1"},{},{"thread":"thread","limit":"50"},{"thread":"thread","after":"12"}):
+                    resp=await api.get("/v1/dialogs",params=query,headers=headers)
+                    self.assertEqual(resp.status,200)
+                    data=await resp.json()
+                    record=data["dialogs"][0] if "dialogs" in data else data
+                    self.assertEqual(record["can_reply"],expected)
+                    if query:self.assertEqual(data["send_unavailable_reason"],None if expected else "login_required")
+            await projection(False)
+            photo={"mime":"image/png","data":base64.b64encode(b"\x89PNG\r\n\x1a\nfixture").decode()}
+            attempts=[dict(thread="thread",request=str(uuid4()),text="Hello"),
+                      dict(thread="thread",request=str(uuid4()),text="[Photo]",attachment=photo)]
+            for data in attempts:
+                response=await api.post("/v1/dialogs",headers=headers,json=data)
+                self.assertEqual((response.status,await response.json()),(503,{"error":"login_required"}))
+                status=await api.get("/v1/dialogs",headers=headers,params={"request":data["request"]})
+                self.assertEqual((status.status,await status.json()),(404,{"error":"command_not_found"}))
+            self.assertEqual(delivered,[])
+            self.runtime.state="connected"
+            await projection(True)
+            for data in attempts:
+                response=await api.post("/v1/dialogs",headers=headers,json=data)
+                self.assertEqual(response.status,202)
+            async with asyncio.timeout(4):
+                while len(delivered)<2:await asyncio.sleep(.02)
+            self.runtime.state="login_required"
+            # Reading the same admitted command after expiry must not create another job.
+            self.assertEqual((await api.post("/v1/dialogs",headers=headers,json=attempts[0])).status,202)
+            self.assertEqual(delivered,[d["request"] for d in attempts])
+
     async def test_deny_ai_without_policy_even_for_known_route(self):
         self.incoming()
         self.runtime.dispatch_access=AsyncMock(return_value=False)
