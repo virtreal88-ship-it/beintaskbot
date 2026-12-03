@@ -212,27 +212,130 @@ def _reserve(cur,tenant,agent,actor,key,context,args,*,tool=_TASK):
         return {'id':op,'tool_id':tool,'text':args.get('text') or args.get('name') or args.get('title','')}
 
 
-def automatic_documents(cur,tenant,actor,agent,route,source_id,evidence):
+def _documents_digest(documents):
+    encoded=json.dumps(documents,sort_keys=True,ensure_ascii=False,separators=(',',':')).encode()
+    return hashlib.sha256(encoded).hexdigest()
+
+
+def _renew_document_approval(cur,tenant,actor,agent,route,previous,documents):
+    # A new proposal is safe to reserve without sending data to a model.
+    # Its key makes repeated clicks idempotent for the same changed snapshot.
+    key=_operation_key('read-renewal',route,previous['id'],_documents_digest(documents))
+    context=dict(previous['context'])
+    context.pop('approved_documents_digest',None)
+    context.pop('consumed_by_request',None)
+    context['renewal_of']=previous['id']
+    context['requested_documents_digest']=_documents_digest(documents)
+    receipt=_reserve(cur,tenant,agent,actor,key,context,{},tool=_READ)
+    if receipt:
+        return receipt
+    cur.execute("""SELECT id::text AS id,state,expires_at>now() AS fresh
+        FROM saas_ai_tool_operations WHERE tenant_id=%s AND agent_id=%s AND actor_id=%s
+          AND operation_key=%s AND tool_id=%s""",(tenant,agent,actor,key,_READ))
+    row=cur.fetchone()
+    if row and row['state']=='pending' and row['fresh']:
+        return {'id':row['id'],'tool_id':_READ,'text':''}
+    return None
+
+
+def automatic_documents(cur,tenant,actor,agent,route,source_id,evidence,*,metadata=None,strict_stale=False,expected_request=None):
     if not enabled('AI_AGENTS_ENABLED') or not route:
         return None
     from tenant_ai_group_coordination import group_jid
     if route['provider']=='connect' and group_jid(route['conversation_id']):
         return None
-    if _allowed_tools(cur,tenant,agent)['grants'].get(_READ)!='automatic':
+    mode=_allowed_tools(cur,tenant,agent)['grants'].get(_READ)
+    if mode not in ('approval','automatic'):
         return None
     message=_message(cur,tenant,route,evidence)
     if not message or message['direction']!='incoming' or source_id not in (message['id'],message['external']):
         return None
     if not _actor_policy(cur,tenant,actor).allows_action(*PERMISSIONS[_READ]):
         return None
+    if mode=='approval':
+        # Only an approved read for this precise message, employee and route
+        # authorizes a fresh read; document contents never live in the receipt.
+        cur.execute("""SELECT id::text AS id,context FROM saas_ai_tool_operations
+          WHERE tenant_id=%s AND agent_id=%s AND actor_id=%s AND tool_id=%s
+            AND state='applied' AND expires_at>now() AND context->>'mode'='approval'
+            AND context ? 'trigger_id' AND context->'source'=%s::jsonb
+            AND context->>'provider'=%s AND context->>'channel_id'=%s
+            AND context->>'conversation_id'=%s AND COALESCE(context->>'lead_id','')=%s
+          ORDER BY resolved_at DESC,id DESC LIMIT 10""",
+          (tenant,agent,actor,_READ,_json(message),route['provider'],route['channel_id'],
+           route['conversation_id'],str(route.get('lead_id') or '')))
+        approved_hashes={}
+        valid_receipts=[]
+        for receipt in cur.fetchall():
+            try:
+                _authorize_operation(cur,{'tenant_id':tenant,'telegram_id':actor},agent,
+                                     receipt['context'],_READ,evidence)
+            except TenantLinearError as error:
+                if error.status not in (403,404,409):
+                    raise
+            else:
+                digest=receipt['context'].get('approved_documents_digest')
+                consumed=receipt['context'].get('consumed_by_request')
+                if expected_request is not None and consumed!=expected_request:
+                    continue
+                if isinstance(digest,str) and len(digest)==64:
+                    previous=approved_hashes.get(digest)
+                    if not previous or (previous['context'].get('consumed_by_request') and not consumed):
+                        approved_hashes[digest]=receipt
+                    valid_receipts.append(receipt)
+        if not approved_hashes:
+            return None
     from tenant_ai_related_documents import read
-    return read(cur,tenant,actor,route,evidence)
+    documents=read(cur,tenant,actor,route,evidence)
+    if mode=='approval' and _documents_digest(documents) not in approved_hashes:
+        if strict_stale and metadata is not None:
+            proposal=_renew_document_approval(cur,tenant,actor,agent,route,valid_receipts[0],documents)
+            if proposal:
+                metadata['renewal']=proposal
+                return None
+        if strict_stale:
+            raise TenantLinearError('ai_tool_read_approval_changed',409)
+        return None
+    if metadata is not None:
+        metadata['mode']=mode
+        if mode=='approval':
+            metadata['approved_operation']=approved_hashes[_documents_digest(documents)]['id']
+    return documents
 
 
-def audit_documents(cur,tenant,actor,agent,route,request_id,count):
+def claim_document_approval(cur,tenant,actor,agent,route,evidence,documents,operation,request):
+    # One confirmed read may feed one model request. Locking the receipt makes
+    # concurrent requests share neither consent nor an external model call.
+    cur.execute("""SELECT id::text AS id,state,expires_at>now() AS fresh,context
+      FROM saas_ai_tool_operations WHERE tenant_id=%s AND agent_id=%s AND actor_id=%s
+        AND id=%s AND tool_id=%s FOR UPDATE""",(tenant,agent,actor,operation,_READ))
+    row=cur.fetchone()
+    if not row or row['state']!='applied' or not row['fresh']:
+        raise TenantLinearError('ai_tool_read_approval_changed',409)
+    context=row['context']
+    _authorize_operation(cur,{'tenant_id':tenant,'telegram_id':actor},agent,context,_READ,evidence)
+    from tenant_ai_related_documents import read
+    current=read(cur,tenant,actor,route,evidence)
+    consumed=context.get('consumed_by_request')
+    if (_documents_digest(current)!=context.get('approved_documents_digest')
+            or _documents_digest(current)!=_documents_digest(documents)
+            or (consumed and consumed!=request)):
+        proposal=_renew_document_approval(cur,tenant,actor,agent,route,row,current)
+        if not proposal:
+            raise TenantLinearError('ai_tool_read_approval_changed',409)
+        return proposal
+    if not consumed:
+        cur.execute('UPDATE saas_ai_tool_operations SET context=context || %s::jsonb WHERE tenant_id=%s AND id=%s',
+                    (_json({'consumed_by_request':request}),tenant,operation))
+    return None
+
+
+def audit_documents(cur,tenant,actor,agent,route,request_id,count,*,mode='automatic',approved_operation=None):
     key=_operation_key('draft-read',route,actor,request_id)
-    receipt=_reserve(cur,tenant,agent,actor,key,{**route,'mode':'automatic',
-        'audit_reason':{'kind':'reply_context'}}, {},tool=_READ)
+    context={**route,'mode':mode,'audit_reason':{'kind':'reply_context'}}
+    if mode=='approval' and approved_operation:
+        context['approved_operation']=approved_operation
+    receipt=_reserve(cur,tenant,agent,actor,key,context, {},tool=_READ)
     if receipt:
         _finish(cur,tenant,receipt['id'],'applied',{'document_count':count})
 
@@ -347,6 +450,9 @@ def _execute_approved(conn,cur,profile,tenant,actor,operation,row,evidence):
         raise
     except ValueError:
         raise TenantLinearError('ai_tool_crm_conflict',409) from None
+    if (tool==_READ and context.get('requested_documents_digest')
+            and _documents_digest(result['documents'])!=context['requested_documents_digest']):
+        raise TenantLinearError('ai_tool_read_approval_changed',409)
     if 'sequence_id' in context and tool in ('deal.create','deal.move'):
         from tenant_ai_follow_up_live import record_deal_effect
         record_deal_effect(cur,tenant,row['agent_id'],context,operation,result,row['arguments'],evidence)
@@ -408,6 +514,11 @@ def resolve(profile, operation_id, data, *, evidence=None,automatic=False,source
             _finish(cur,tenant,operation,'cancelled',{'reason':reason})
             rejected=error
         else:
+            if row['tool_id']==_READ and mode=='approval':
+                # Retain only a digest, so later reuse cannot expand the
+                # approved document contents or disclose them from the journal.
+                cur.execute('UPDATE saas_ai_tool_operations SET context=context || %s::jsonb WHERE tenant_id=%s AND id=%s',
+                            (_json({'approved_documents_digest':_documents_digest(result['documents'])}),tenant,operation))
             receipt={'document_count':len(result['documents'])} if row['tool_id']==_READ else result
             _finish(cur,tenant,operation,'applied',receipt)
             return {'state':'applied','result':result}
