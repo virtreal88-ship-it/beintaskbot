@@ -5,7 +5,7 @@ from uuid import UUID
 from tenant_linear_policy import TenantLinearError
 
 
-def _route_context(cur, profile, route, *, verified_kommo=False):
+def _route_context(cur, profile, route, *, kommo_deal=None):
     from tenant_ai_agent_schedule import is_open
     from tenant_ai_source_scope import matching_scope
     from tenant_dialog_access import require_independent_ai
@@ -26,9 +26,10 @@ def _route_context(cur, profile, route, *, verified_kommo=False):
         pipeline = stage = ''
     else:
         row = assert_route(cur, tenant, policy, provider, conversation, channel, lead, action='update')
-        pipeline = str(row.get('pipeline_id') or '') if provider=='kommo' else ''
-        stage = str(row.get('status_id') or '') if provider=='kommo' else ''
-        if provider=='kommo' and not verified_kommo:
+        deal = (kommo_deal if kommo_deal is not None else row) if provider=='kommo' else {}
+        pipeline = str(deal.get('pipeline_id') or '')
+        stage = str(deal.get('status_id') or '')
+        if provider=='kommo' and kommo_deal is None:
             cur.execute("""SELECT 1 FROM saas_ai_agent_jobs WHERE tenant_id=%s::uuid
               AND provider='kommo' AND lead_id=%s AND channel_id=%s AND conversation_id=%s LIMIT 1""",
               (tenant,lead,channel,conversation))
@@ -189,7 +190,7 @@ async def kommo_draft(profile, command, request):
         current_tenant,_,policy=access(cur,profile,'dialogs','update')
         if current_tenant!=tenant or not policy.can_read_kommo_chat({**deal,'tenant_id':tenant}):
             raise TenantLinearError('ai_permission_required',403)
-        return _route_context(cur,profile,(provider,channel,conversation,lead),verified_kommo=True)
+        return _route_context(cur,profile,(provider,channel,conversation,lead),kommo_deal=deal)
 
     return await asyncio.to_thread(generate_for_route,profile,provider,channel,conversation,command.get('request_id'),
                                    messages,current,review=review)
