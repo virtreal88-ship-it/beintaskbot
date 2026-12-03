@@ -340,7 +340,9 @@
         }
         fragment.append(bubble);
       }
-      const log=view.log, height=log.scrollHeight, follow=atBottom(log);
+      const log=view.log, height=log.scrollHeight;
+      // Restored commands may already fill the viewport before the first page of history arrives.
+      const follow=!view.messages.length||atBottom(log);
       if (older) { view.messages.unshift(...fresh);log.prepend(fragment); }
       else {
         view.messages.push(...fresh);log.insertBefore(fragment,view.pendingHost);

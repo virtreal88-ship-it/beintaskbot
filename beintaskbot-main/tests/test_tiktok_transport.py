@@ -800,9 +800,11 @@ class TransportTests(unittest.IsolatedAsyncioTestCase):
                             # Restore an older submitted command for which no native echo exists.
                             await page.evaluate("""tenant=>{
                                 const key=JSON.stringify(['tiktok-command',tenant,33,'peer-id']);
-                                sessionStorage.setItem(key,JSON.stringify([{id:crypto.randomUUID(),
-                                    status:'submitted',text:'Still waiting for native echo',after:55,
-                                    queuedAt:Date.now()-60000,checkedAt:Date.now()}]));
+                                // Restore enough unresolved attempts to fill the viewport before history arrives.
+                                const commands=Array.from({length:18},(_,i)=>({id:crypto.randomUUID(),
+                                    status:'submitted',text:i===0?'Still waiting for native echo':'Older attempt '+i,after:55,
+                                    queuedAt:Date.now()-60000+i,checkedAt:Date.now()}));
+                                sessionStorage.setItem(key,JSON.stringify(commands));
                             }""",tenant)
                             await page.reload()
                             for script in ("tenant-operator-i18n.js","tenant-dialog-company.js","tenant-tiktok-comments.js","tenant-tiktok-dialogs.js","tenant-operator-dialogs.js"):
@@ -812,6 +814,13 @@ class TransportTests(unittest.IsolatedAsyncioTestCase):
                             await toggle.click()
                             await panel.locator("[data-company-choice][aria-pressed=true]").filter(has_text="Test company").wait_for()
                             await panel.locator('#operatorCompanyPanelClose').click()
+                            await page.wait_for_function("""() => {
+                                const log=document.querySelector('[data-tiktok-chat] [role=log]');
+                                const item=log?.querySelector('[data-message-id="56"]');
+                                if(!item||log.scrollHeight<=log.clientHeight)return false;
+                                const box=log.getBoundingClientRect(),rect=item.getBoundingClientRect();
+                                return rect.top>=box.top-1 && rect.bottom<=box.bottom+1;
+                            }""",timeout=7000)
                             pending=page.locator('article[data-tiktok-command]').filter(has_text="Still waiting for native echo")
                             await pending.wait_for()
                             self.assertEqual(await pending.get_by_role("status").inner_text(),"Отправка не подтверждена TikTok")
