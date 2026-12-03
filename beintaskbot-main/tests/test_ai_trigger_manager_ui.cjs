@@ -32,3 +32,6 @@ assert.match(script,/aria-live="polite"/,'loading feedback is announced accessib
 assert.ok(script.includes("aiAgentsModalClose')?.addEventListener"),'full-page editor does not require a detached legacy modal close control');
 assert.equal((section.match(/data-knowledge-center-link/g)||[]).length,0,'trigger pane contains no unrelated knowledge links');
 console.log('PASS: trigger manager structure, action coverage, safe Expert names, disabled copies, versioned toggles, confirmed delete, stale-load guard');
+
+assert.equal(triggerActionLabel('crm_assign_deal'),'deal.assign');
+assert.match(section,/name="aiTriggerAction" value="crm_assign_deal"/);

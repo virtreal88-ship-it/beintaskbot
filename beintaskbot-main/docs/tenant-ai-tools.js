@@ -21,9 +21,9 @@
   };
   const copy = () => labels[window.tenantI18n?.language || document.documentElement.lang] || labels.en;
   const toolNames={
-    ru:{'task.create':'Создать самостоятельную задачу','contact.create':'Создать контакт','company.create':'Создать компанию','deal.create':'Создать сделку','case.create':'Создать обращение','case.assign':'Назначить обращение','deal.move':'Сменить этап сделки','dialog.comment':'Добавить внутренний комментарий','task.assign':'Назначить задачу','task.set_status':'Изменить статус задачи',automatic:'Автоматически',journal:'Журнал действий',pending:'Ожидает выполнения',done:'Выполнено',stopped:'Отменено',execute:'Подтвердить действие'},
-    az:{'task.create':'Müstəqil tapşırıq yarat','contact.create':'Kontakt yarat','company.create':'Şirkət yarat','deal.create':'Sövdələşmə yarat','case.create':'Müraciət yarat','case.assign':'Müraciəti təyin et','deal.move':'Sövdələşmənin mərhələsini dəyiş','dialog.comment':'Daxili şərh əlavə et','task.assign':'Tapşırığı təyin et','task.set_status':'Tapşırığın statusunu dəyiş',automatic:'Avtomatik',journal:'Əməliyyat jurnalı',pending:'İcranı gözləyir',done:'Tamamlandı',stopped:'Ləğv edildi',execute:'Əməliyyatı təsdiqlə'},
-    en:{'task.create':'Create standalone task','contact.create':'Create contact','company.create':'Create company','deal.create':'Create deal','case.create':'Create case','case.assign':'Assign case','deal.move':'Change deal stage','dialog.comment':'Add internal comment','task.assign':'Assign task','task.set_status':'Change task status',automatic:'Automatic',journal:'Action journal',pending:'Awaiting execution',done:'Completed',stopped:'Cancelled',execute:'Approve action'}
+    ru:{'task.create':'Создать самостоятельную задачу','contact.create':'Создать контакт','company.create':'Создать компанию','deal.create':'Создать сделку','case.create':'Создать обращение','case.assign':'Назначить обращение','deal.assign':'Назначить сделку','deal.move':'Сменить этап сделки','dialog.comment':'Добавить внутренний комментарий','task.assign':'Назначить задачу','task.set_status':'Изменить статус задачи',automatic:'Автоматически',journal:'Журнал действий',pending:'Ожидает выполнения',done:'Выполнено',stopped:'Отменено',execute:'Подтвердить действие'},
+    az:{'task.create':'Müstəqil tapşırıq yarat','contact.create':'Kontakt yarat','company.create':'Şirkət yarat','deal.create':'Sövdələşmə yarat','case.create':'Müraciət yarat','case.assign':'Müraciəti təyin et','deal.assign':'Sövdələşməyə məsul təyin et','deal.move':'Sövdələşmənin mərhələsini dəyiş','dialog.comment':'Daxili şərh əlavə et','task.assign':'Tapşırığı təyin et','task.set_status':'Tapşırığın statusunu dəyiş',automatic:'Avtomatik',journal:'Əməliyyat jurnalı',pending:'İcranı gözləyir',done:'Tamamlandı',stopped:'Ləğv edildi',execute:'Əməliyyatı təsdiqlə'},
+    en:{'task.create':'Create standalone task','contact.create':'Create contact','company.create':'Create company','deal.create':'Create deal','case.create':'Create case','case.assign':'Assign case','deal.assign':'Assign deal','deal.move':'Change deal stage','dialog.comment':'Add internal comment','task.assign':'Assign task','task.set_status':'Change task status',automatic:'Automatic',journal:'Action journal',pending:'Awaiting execution',done:'Completed',stopped:'Cancelled',execute:'Approve action'}
   };
   const phoneCopy=()=>({
     ru:{name:'Записать номер со слов клиента',hint:'Будет добавлена внутренняя заметка. Номер не подтверждён и не устанавливает связь с контактом или WhatsApp.',approve:'Добавить внутреннюю заметку',saved:'Добавлена заметка с неподтверждённым номером',failed:'Запись номера не подтверждена. Обновите диалог и проверьте источник и права.'},
@@ -204,6 +204,7 @@
           const result=await request('tool-operations/'+encodeURIComponent(operation.id),'POST',{decision});
           if(!current()||!container.isConnected)return;
           if(!['applied','cancelled'].includes(result.state))throw Error('unconfirmed_result');
+          if(operation.tool_id==='deal.assign'&&result.state==='applied'&&!/^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(String(result.result?.deal_id||'')))throw Error('unconfirmed_result');
           if(phone&&result.state==='applied'&&!/^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(String(result.result?.comment_id||'')))throw Error('unconfirmed_result');
           message.textContent=result.state==='applied'?(phone?phoneCopy().saved:operation.tool_id==='crm.documents'?readApprovalNotice():operation.tool_id==='task.create'?c.applied:names().done):duplicateCodes.has(result.result?.reason)?duplicateText(result.result.reason):names().stopped;
           yes.remove();
@@ -342,6 +343,7 @@
                 const result=await request('tool-operations/'+encodeURIComponent(sequence.operation_id),'POST',{decision:'approve'});
                 if(!current()||!box.isConnected)return;
                 if(!['applied','cancelled'].includes(result.state))throw Error('unconfirmed_result');
+                if(sequence.tool_id==='deal.assign'&&result.state==='applied'&&!/^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(String(result.result?.deal_id||'')))throw Error('unconfirmed_result');
                 if(phone&&result.state==='applied'&&!/^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(String(result.result?.comment_id||'')))throw Error('unconfirmed_result');
                 const outcome=result.state==='applied'?(sequence.tool_id==='customer.save_phone'?phoneCopy().saved:sequence.tool_id==='task.create'?copy().applied:names().done):names().stopped;
                 inFlight=false;

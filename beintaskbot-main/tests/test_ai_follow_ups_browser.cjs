@@ -117,6 +117,33 @@ function startApi(){
       await page.locator('[data-fu-cancel]').click();
       await page.locator('[data-fu-run]').waitFor({state:'hidden'});
       assert.equal(commands[3].action,'cancel');
+      for(const order of [['deal.create','deal.assign','deal.move'],['deal.create','deal.move','deal.assign']]){
+        await page.locator('[data-fu-new]').click();
+        await page.locator('[data-fu-editor] [name="name"]').fill('Deal assignment '+order.join('-'));
+        await page.locator('[data-fu-editor] [name="condition"]').fill('Synthetic customer asks for a deal');
+        for(let i=0;i<order.length;i++){
+          if(i)await page.locator('[data-fu-add]').click();
+          await page.locator('[name="kind'+i+'"]').selectOption(order[i]);
+          for(const input of await page.locator('[name^="parameter'+i+'_"]').all()){
+            const name=await input.getAttribute('name');
+            await input.fill(name.endsWith('responsible_id')?'11':name.endsWith('title')?'Synthetic deal':'00000000-0000-0000-0000-000000000001');
+          }
+        }
+        const assign=order.indexOf('deal.assign');
+        for(let i=assign;i>0;i--)await page.locator('[data-fu-move="-1"][data-index="'+i+'"]').click();
+        const before=commands.length;
+        await page.locator('[data-fu-editor] button[type="submit"]').click();
+        assert.equal(commands.length,before,'invalid predecessor must not reach the API');
+        for(let i=0;i<assign;i++)await page.locator('[data-fu-move="1"][data-index="'+i+'"]').click();
+        await page.locator('[name="parameter'+assign+'_responsible_id"]').fill('');
+        await page.locator('[data-fu-editor] button[type="submit"]').click();
+        assert.equal(commands.length,before,'missing responsible must not reach the API');
+        await page.locator('[name="parameter'+assign+'_responsible_id"]').fill('11');
+        await page.locator('[data-fu-editor] button[type="submit"]').click();
+        await page.locator('[data-fu-editor]').waitFor({state:'hidden'});
+        assert.deepEqual(commands.at(-1).config.steps.map(s=>s.kind),order);
+        assert.equal(commands.at(-1).config.steps[assign].parameters.responsible_id,11);
+      }
       assert.deepEqual(outbound,[]);
       assert.deepEqual(errors,[]);
       console.log(`PASS Follow-ups ${width}px ${locale}: edit, order, simulate without deal, history, cancel`);

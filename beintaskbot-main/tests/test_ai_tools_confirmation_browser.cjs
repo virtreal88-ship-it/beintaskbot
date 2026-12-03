@@ -39,6 +39,15 @@ const {chromium}=require(process.env.PLAYWRIGHT_PATH||'../.support-test-deps/nod
    await page.getByRole('button',{name:'Создать задачу',exact:true}).click();
    await page.evaluate(()=>{window.isCurrent=false;finish({state:'applied',result:{task_id:'private'}})});
    assert.equal(await page.getByText('Задача создана',{exact:true}).count(),0);
+   for(const receipt of [{}, {deal_id:'invalid'}, {deal_id:'00000000-0000-0000-0000-000000000001'}]){
+    await page.evaluate(receipt=>{
+     document.body.innerHTML='<div id="anchor"></div>';
+     tenantAITools.showOperations(document.getElementById('anchor'),[{id:'assign',tool_id:'deal.assign',text:''}],async()=>({state:'applied',result:receipt}),()=>true);
+    },receipt);
+    await page.getByRole('button',{name:'Подтвердить действие',exact:true}).click();
+    if(receipt.deal_id?.startsWith('00000000'))await page.getByText('Выполнено',{exact:true}).waitFor();
+    else {await page.waitForTimeout(30);assert.equal(await page.getByText('Выполнено',{exact:true}).count(),0);}
+   }
    await page.close();console.log('PASS approval guards',width);
   }
  }finally{await browser.close();}

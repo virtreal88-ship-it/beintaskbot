@@ -53,8 +53,8 @@ function asset(name,before){
         }
         if(pathname==='/api/platform/me')return route.fulfill({json:profile});
         let result={};
-        if(pathname.endsWith('/agents/agent-1/triggers')){
-          if(route.request().method()==='POST'){
+        if(/\/agents\/agent-1\/triggers(?:\/trigger-fixture)?$/.test(pathname)){
+          if(['POST','PATCH'].includes(route.request().method())){
             savedRule=JSON.parse(route.request().postData());
             result={...savedRule,id:'trigger-fixture',version:1};
           }else{result=savedRule?[{...savedRule,id:'trigger-fixture',version:1}]:[];}
@@ -164,6 +164,20 @@ function asset(name,before){
         assert.equal(savedRule.condition.semantic.limit,1);
         assert.equal(savedRule.condition.semantic.text,'Customer wants to extend the agreement');
         assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+        await page.locator('[data-trigger-edit=trigger-fixture]').click();
+        for(const action of ['crm_create_task','crm_read_documents','crm_capture_phone'])await page.locator('[name=aiTriggerAction][value='+action+']').uncheck();
+        for(const action of ['crm_create_deal','crm_assign_deal','crm_move_deal'])await page.locator('[name=aiTriggerAction][value='+action+']').check();
+        await page.locator('#aiAddTrigger').click();
+        assert.deepEqual(savedRule.actions,['crm_create_task','crm_read_documents','crm_capture_phone'],'missing responsible blocks saving');
+        await page.locator('#aiNativeResponsibleId').fill('11');
+        await page.locator('#aiTriggerOrder [data-trigger-index="1"][data-trigger-move="-1"]').click();
+        await page.locator('#aiAddTrigger').click();
+        assert.deepEqual(savedRule.actions,['crm_create_task','crm_read_documents','crm_capture_phone'],'reordering assignment before creation blocks saving');
+        await page.locator('#aiTriggerOrder [data-trigger-index="1"][data-trigger-move="-1"]').click();
+        await page.locator('#aiAddTrigger').click();
+        await page.locator('[data-trigger-test=trigger-fixture]').waitFor();
+        assert.deepEqual(savedRule.actions,['crm_create_deal','crm_assign_deal','crm_move_deal']);
+        assert.equal(savedRule.condition.native_responsible_id,11);
         await page.locator('[data-trigger-test=trigger-fixture]').click();
         await page.locator('#testingTriggerTarget').waitFor({timeout:8000});
         assert.equal(await page.locator('#testingVirtualAgent').inputValue(),'agent-1');
