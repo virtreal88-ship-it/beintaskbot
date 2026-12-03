@@ -206,7 +206,7 @@ def _reserve(cur,tenant,agent,actor,key,context,args,*,tool=_TASK):
     cur.execute("""INSERT INTO saas_ai_tool_operations
         (tenant_id,agent_id,id,operation_key,tool_id,actor_id,state,context,arguments,expires_at)
         VALUES (%s,%s,%s,%s,%s,%s,'pending',%s::jsonb,%s::jsonb,now()+interval '24 hours')
-        ON CONFLICT (tenant_id,agent_id,operation_key) DO NOTHING RETURNING id::text""",
+        ON CONFLICT DO NOTHING RETURNING id::text""",
         (tenant,agent,op,key,tool,actor,_json(context),_json(args)))
     if cur.fetchone():
         return {'id':op,'tool_id':tool,'text':args.get('text') or args.get('name') or args.get('title','')}
@@ -220,21 +220,27 @@ def _documents_digest(documents):
 def _renew_document_approval(cur,tenant,actor,agent,route,previous,documents):
     # A new proposal is safe to reserve without sending data to a model.
     # Its key makes repeated clicks idempotent for the same changed snapshot.
-    key=_operation_key('read-renewal',route,previous['id'],_documents_digest(documents))
     context=dict(previous['context'])
     context.pop('approved_documents_digest',None)
     context.pop('consumed_by_request',None)
-    context['renewal_of']=previous['id']
-    context['requested_documents_digest']=_documents_digest(documents)
-    receipt=_reserve(cur,tenant,agent,actor,key,context,{},tool=_READ)
-    if receipt:
-        return receipt
-    cur.execute("""SELECT id::text AS id,state,expires_at>now() AS fresh
-        FROM saas_ai_tool_operations WHERE tenant_id=%s AND agent_id=%s AND actor_id=%s
-          AND operation_key=%s AND tool_id=%s""",(tenant,agent,actor,key,_READ))
-    row=cur.fetchone()
-    if row and row['state']=='pending' and row['fresh']:
-        return {'id':row['id'],'tool_id':_READ,'text':''}
+    digest=_documents_digest(documents)
+    context['requested_documents_digest']=digest
+    parent=previous['id']
+    for _ in range(10):
+        key=_operation_key('read-renewal',route,parent,digest)
+        context['renewal_of']=parent
+        receipt=_reserve(cur,tenant,agent,actor,key,context,{},tool=_READ)
+        if receipt:
+            return receipt
+        cur.execute("""SELECT id::text AS id,state,expires_at>now() AS fresh
+            FROM saas_ai_tool_operations WHERE tenant_id=%s AND agent_id=%s AND actor_id=%s
+              AND operation_key=%s AND tool_id=%s""",(tenant,agent,actor,key,_READ))
+        row=cur.fetchone()
+        if not row or row['state']!='pending':
+            return None
+        if row['fresh']:
+            return {'id':row['id'],'tool_id':_READ,'text':''}
+        parent=row['id']
     return None
 
 
@@ -255,9 +261,9 @@ def automatic_documents(cur,tenant,actor,agent,route,source_id,evidence,*,metada
     if mode=='approval':
         # Only an approved read for this precise message, employee and route
         # authorizes a fresh read; document contents never live in the receipt.
-        cur.execute("""SELECT id::text AS id,context FROM saas_ai_tool_operations
+        cur.execute("""SELECT id::text AS id,context,expires_at>now() AS fresh FROM saas_ai_tool_operations
           WHERE tenant_id=%s AND agent_id=%s AND actor_id=%s AND tool_id=%s
-            AND state='applied' AND expires_at>now() AND context->>'mode'='approval'
+            AND state='applied' AND context->>'mode'='approval'
             AND context ? 'trigger_id' AND context->'source'=%s::jsonb
             AND context->>'provider'=%s AND context->>'channel_id'=%s
             AND context->>'conversation_id'=%s AND COALESCE(context->>'lead_id','')=%s
@@ -279,11 +285,12 @@ def automatic_documents(cur,tenant,actor,agent,route,source_id,evidence,*,metada
                 if expected_request is not None and consumed!=expected_request:
                     continue
                 if isinstance(digest,str) and len(digest)==64:
-                    previous=approved_hashes.get(digest)
-                    if not previous or (previous['context'].get('consumed_by_request') and not consumed):
-                        approved_hashes[digest]=receipt
                     valid_receipts.append(receipt)
-        if not approved_hashes:
+                    if receipt['fresh']:
+                        previous=approved_hashes.get(digest)
+                        if not previous or (previous['context'].get('consumed_by_request') and not consumed):
+                            approved_hashes[digest]=receipt
+        if not valid_receipts:
             return None
     from tenant_ai_related_documents import read
     documents=read(cur,tenant,actor,route,evidence)

@@ -254,3 +254,28 @@ def test_changed_documents_cannot_be_approved_under_old_renewal(workspace):
     assert first['id']!=second['id']
     approved=runtime.resolve(PROFILE,second['id'],{'decision':'approve'})
     assert approved['result']['documents']==[{'kind':'task','text':'Second change','status':'open'}]
+
+
+def test_expired_confirmation_can_be_renewed_without_using_stale_data(workspace):
+    trigger=setup_approval(workspace)
+    original,=proposals(workspace,ROUTE,'m1',trigger)
+    runtime.resolve(PROFILE,original['id'],{'decision':'approve'})
+    workspace.execute("UPDATE saas_ai_tool_operations SET expires_at=now()-interval '1 second' WHERE id=%s",(original['id'],))
+    workspace.commit()
+    assert read_context(workspace) is None
+    metadata={}
+    with workspace.cursor() as cur:
+        assert runtime.automatic_documents(cur,A,11,AGENT,ROUTE,'m1',None,metadata=metadata,strict_stale=True) is None
+    workspace.commit()
+    first=metadata['renewal']
+    assert first['id']!=original['id']
+    workspace.execute("UPDATE saas_ai_tool_operations SET expires_at=now()-interval '1 second' WHERE id=%s",(first['id'],))
+    workspace.commit()
+    metadata={}
+    with workspace.cursor() as cur:
+        runtime.automatic_documents(cur,A,11,AGENT,ROUTE,'m1',None,metadata=metadata,strict_stale=True)
+    workspace.commit()
+    second=metadata['renewal']
+    assert second['id'] not in (first['id'],original['id'])
+    assert runtime.resolve(PROFILE,second['id'],{'decision':'approve'})['state']=='applied'
+    assert read_context(workspace)
