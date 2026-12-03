@@ -267,7 +267,22 @@
     }
   }
   function stopAutoRefresh(){clearTimeout(autoRefreshTimer);autoRefreshTimer=null;}
-  function scheduleAutoRefresh(delay=AUTO_REFRESH_MS){stopAutoRefresh();const backgroundNoticePolling=document.hidden&&window.Notification?.permission==='granted'&&!pushDeviceConnected;if((document.hidden&&!backgroundNoticePolling)||!hasRight('dialogs'))return;autoRefreshTimer=setTimeout(async()=>{if(autoRefreshBusy){scheduleAutoRefresh();return;}autoRefreshBusy=true;void refreshClientSupportCase();try{await refresh();if(!document.hidden)window.tenantDialogueCompany?.refreshActiveCompany?.();}finally{autoRefreshBusy=false;scheduleAutoRefresh();}},delay);}
+  function scheduleAutoRefresh(delay=AUTO_REFRESH_MS){
+    stopAutoRefresh();
+    const backgroundNoticePolling=document.hidden&&window.Notification?.permission==='granted'&&!pushDeviceConnected;
+    if((document.hidden&&!backgroundNoticePolling)||!hasRight('dialogs'))return;
+    autoRefreshTimer=setTimeout(async()=>{
+      if(autoRefreshBusy||listFlight){scheduleAutoRefresh();return;}
+      autoRefreshBusy=true;
+      void refreshClientSupportCase();
+      try{
+        // Confirmed histories already renew their own access. Older clients
+        // still need the periodic revalidation of the selected conversation.
+        await refresh(false,false,{messageChangeOnly:!!activeReadWindow,keepPages:true});
+        if(!document.hidden)window.tenantDialogueCompany?.refreshActiveCompany?.();
+      }finally{autoRefreshBusy=false;scheduleAutoRefresh();}
+    },delay);
+  }
   let messageRevision='',companyRevision='',messageUpdateTimer=null,messageUpdateRequest=null;
   const canWatchMessages=()=>navigator.onLine!==false&&!document.hidden&&inDialogsView()&&!embeddedConversation&&
     member?.active===true&&hasRight('dialogs')&&!colleagueId();
@@ -315,7 +330,7 @@
         else await listFlight?.promise;
         if(!current())return;
         const companyOnly=companyChanged&&!messagesChanged;
-        const list=refresh(false,false,{messageChangeOnly:true,liveHistory,keepPages:companyChanged,listOnly:companyOnly});
+        const list=refresh(false,false,{messageChangeOnly:true,liveHistory,keepPages:true,listOnly:companyOnly});
         const panel=companyChanged?window.tenantDialogueCompany?.refreshActiveCompany?.(true)?.then(updated=>{
           if(companyOnly&&updated&&current()&&listFlight?.promise===list)updateOpenCompanyLabel(updated);
           return updated;
@@ -1469,6 +1484,42 @@
     latest.next_before=page.next_before;
     for(const older of pages)retainOperatorEvents(latest,older,{older:true});
     return latest;
+  }
+  async function restoreReadingWindow(route,page,id,loadedCount,stillCurrent){
+    const contains=part=>part.messages?.some(message=>String(message.id)===id);
+    if(!id||contains(page)||!page.next_before||page.anchor_message_id)return;
+    const previous=[],cursors=new Set();
+    let part=page;
+    // Re-read the older window using the new permissions before a redraw.
+    // Do not bring older rows from the previous permission scope into it.
+    const maxPages=Math.ceil(loadedCount/50)+1;
+    while(part.next_before&&previous.length<maxPages&&!contains(part)&&stillCurrent()){
+      const cursor=part.next_before;
+      if(cursors.has(cursor))break;
+      cursors.add(cursor);
+      const query=timelineHistoryQuery(route);
+      query.delete('compact_history');
+      query.set('before',cursor);
+      const older=await api('dialogs/history?'+query);
+      if(!stillCurrent()||!Array.isArray(older?.messages)||!sameDialog(older.dialog,page.dialog)||
+          historyMergeChanged(page,older)||older.dialog.history_pair_id!==page.dialog.history_pair_id||
+          older.dialog.archive_read_only!==page.dialog.archive_read_only||
+          older.dialog.owner_overview_read_only!==page.dialog.owner_overview_read_only||
+          older.dialog.search_overview_read_only!==page.dialog.search_overview_read_only)return;
+      previous.unshift(older);
+      part=older;
+    }
+    if(!contains(part)||!stillCurrent())return;
+    const seen=new Set();
+    page.messages=previous.concat(page).flatMap(segment=>segment.messages).filter(message=>{
+      const key=String(message.id);
+      if(seen.has(key))return false;
+      seen.add(key);
+      return true;
+    });
+    page.next_before=part.next_before;
+    for(const older of previous)retainOperatorEvents(page,older,{older:true});
+    return true;
   }
   async function readDialogHistory(route,page,groupWorkRefresh,optionalGroupSource=false){
     const path='dialogs/history?'+timelineHistoryQuery(route,page,groupWorkRefresh);
@@ -3853,7 +3904,17 @@
         rememberDialogHistory(route);
       }
     }
+    const retainedHistory=retained&&!options.userOpened&&sameDialog(displayedPage?.dialog,page.dialog)
+      &&!historyMergeChanged(displayedPage,page)?$('chatRows'):null;
+    if(retainedHistory&&!atBottom(retainedHistory)&&(resetHistoryWindows.has(page)||
+        displayedRouteScope!==dialogRenderScope(page.dialog))){
+      const readingId=timelineViewportAnchor(retainedHistory)?.node.dataset.messageId;
+      const stillCurrent=()=>version===epoch&&revision===openRevision&&readSerial===dialogReadSerial;
+      if(await restoreReadingWindow(route,page,readingId,displayedPage.messages?.length||0,stillCurrent))resetHistoryWindows.delete(page);
+      if(!stillCurrent())return false;
+    }
     flushDeferredChatCleanup(route,revision);pendingDialogRoute=null;const replaceMergedHistory=resetHistoryWindows.has(page)||historyMergeChanged(displayedPage,page);if(replaceMergedHistory)discardHistoryMergeWindow(route);const lifecycleFloor=lifecycleListStates.get(contextKey('lifecycle-list',route)),incomingRevision=page.dialog.lifecycle?.revision,validRevision=Number.isSafeInteger(incomingRevision)&&incomingRevision>=0;if(lifecycleFloor&&validRevision&&incomingRevision<lifecycleFloor.revision){if(replaceMergedHistory)discardHistoryMergeWindow(route,{wipe:true});const staleMessage=({ru:'Состояние диалога изменилось. Обновите список и откройте его снова.',az:'Dialoqun vəziyyəti dəyişib. Siyahını yeniləyib yenidən açın.',en:'Conversation state changed. Refresh the list and open it again.'})[i18n.language]||'Conversation state changed.';const staleStatus=$('operatorChatError');if(staleStatus)staleStatus.textContent=staleMessage;else notice(staleMessage);return false;}if(page.dialog.lifecycle_enabled&&!validRevision){const state=page.dialog.lifecycle?.state;page.dialog={...page.dialog,can_send:false,lifecycle:{state}};}if(!Object.prototype.hasOwnProperty.call(page.dialog,'phone')&&sameDialog(currentDialog,page.dialog)&&page.dialog.customer_kind!=='group'&&page.dialog.conversation_kind!=='group'&&verifiedDialogPhone(currentDialog))page.dialog.phone=currentDialog.phone;if(route.search_overview_read_only===true)page.dialog.search_overview_query=route.search_overview_query;currentDialog={...page.dialog,...(route.case_attachment?{case_attachment:route.case_attachment}:{})};page.dialog=currentDialog;updateLifecycleList(currentDialog,currentDialog.lifecycle,true);if(caseLocationKey)consumeCaseLocation(caseLocationKey);selectedDialog=page.dialog;selectedDialogOwner=identity(member);if(!replaceMergedHistory)restoreOperatorEventsWindow(page,knownTimeline);else currentPage=null;retainDeliveryEvidence(currentPage,page);currentPage=page;page.scroll_to_latest=Number(route.unread_count)>0&&!page.anchor_message_id;let firstMarkup;
+    if(retained&&!options.userOpened)page.scroll_to_latest=false;
     if(!retained&&!embeddedConversation&&restoredTranscripts.has(page)&&!page.anchor_message_id&&!replaceMergedHistory){
       const placeholder=content?.querySelector('.operator-dialog-loading-history');
       if(placeholder){
@@ -4848,7 +4909,7 @@
   // same route and permissions. Mutate the page object captured by handlers.
   const dialogRenderScope=route=>JSON.stringify([route?.shared_reminder?.can_schedule===true,Object.entries(route||{}).filter(([key])=>!(key==='customer_name'&&isDirectConnectDialog(route))&&!['unread_count','last_message_id','last_message_direction','last_message_type','last_message_text','last_message_preview','last_message_at','company_binding','dialog_company_name','shared_reminder'].includes(key)).map(([key,value])=>{
     if(key!=='lifecycle'||!value)return [key,value];
-    const {accepted_by_name,company_completion,...lifecycle}=value;
+    const {accepted_by_name,company_completion,transfer_targets,...lifecycle}=value;
     return [key,Object.entries(lifecycle).sort(([a],[b])=>a.localeCompare(b))];
   }).sort(([a],[b])=>a.localeCompare(b))]);
   function updateDialogueAcceptor(route,card=$('operatorClientCard')){
@@ -4959,7 +5020,7 @@
     if(!old||!chat||displayedLanguage!==i18n.language||displayedRouteScope!==dialogRenderScope(latest.dialog)||latest.anchor_message_id&&latest.anchor_message_id!==old.anchor_message_id)return false;
     historyRefreshError();
     currentPage=old;old.messages ||= [];
-    const follow=atBottom(chat),top=chat.scrollTop,anchor=follow?null:timelineViewportAnchor(chat);
+    const follow=atBottom(chat),anchor=follow?null:timelineViewportAnchor(chat);
     reconcileGroupCopies(old,latest,chat,latest.dialog);
     patchDirectDialogNames(latest,old,chat);
     // Only a complete, unanchored history proves absence. A newest-page read
@@ -4970,6 +5031,7 @@
       old.next_before=null;if($('operatorEarlier'))$('operatorEarlier').hidden=true;
     }
     const byId=new Map((old.messages||[]).map(m=>[String(m.id),m]));
+    const newIncoming=(latest.messages||[]).some(message=>message.direction==='incoming'&&!byId.has(String(message.id)));
     updateDeliveryEvidence(latest,latest.dialog);updateAudioEvidence(latest,latest.dialog);updateVisualEvidence(latest,latest.dialog);
     for(const message of latest.messages||[]){
       const prior=byId.get(String(message.id));
@@ -4990,7 +5052,11 @@
     updateLatestIncomingShortcut(chat,old);
     currentDialog=old.dialog;displayedPage=old;renderHistoryMergeReadPicker();if(historyMergeId(old)||$('operatorComposerSource')?.dataset.mergeActionScope)renderComposerSourcePicker();updateDialogueAcceptor(currentDialog);mountDialogCompany(currentDialog);rememberDialogPage(old.dialog,old);restoreCaseDraft(old.dialog,$('chatText'));
     renderDealProposal(currentDialog);
-    setTimelineScroll(chat,follow?chat.scrollHeight:timelineScrollTop(top,anchor),timelinePlaced||suppressRead);
+    const anchorNode=anchor?.node.isConnected?anchor.node:
+      anchor&&[...chat.querySelectorAll('[data-message-id]')].find(node=>node.dataset.messageId===anchor.node.dataset.messageId);
+    setTimelineScroll(chat,follow?chat.scrollHeight:
+      chat.scrollTop+(anchorNode?anchorNode.getBoundingClientRect().top-anchor.top:0),timelinePlaced||suppressRead);
+    if(!follow&&newIncoming){const jump=$('operatorNewMessages');if(jump)jump.hidden=false;}
     document.dispatchEvent(new CustomEvent('tenant-chat-attachments-ready'));
     return true;
   }
@@ -5044,6 +5110,10 @@
     const helperKey=contextKey('helper',route),savedHelper=helperDrafts.get(helperKey),liveInteraction=captureDialogInteractionState(route,host,!cacheProvisional);
     const captured=cacheProvisional&&savedHelper?{...liveInteraction,...savedHelper,draft:liveInteraction?.draft??savedHelper.draft,focus:liveInteraction?.focus||savedHelper.focus,selection:liveInteraction?.focus?liveInteraction.selection:savedHelper.selection}:liveInteraction||savedHelper;
     const interactionState=replaceMergedHistory&&captured?{draft:captured.draft,focus:captured.focus==='composer'?'composer':'',selection:captured.selection}:captured;
+    const wasReading=!!liveInteraction?.scrollAnchor&&!liveInteraction.scrollAnchor.atBottom;
+    const newest=page.messages?.at(-1);
+    const showNewMessages=wasReading&&($('operatorNewMessages')?.hidden===false||
+      newest?.direction==='incoming'&&String(newest.id)!==String(displayedPage?.messages?.at(-1)?.id));
     if(replaceMergedHistory)helperDrafts.delete(contextKey('helper',route));
     cachedComposer?._dialogCacheDraftController?.abort();
     const companyToggleFocused=document.activeElement?.id==='operatorCompanyPanelOpen';
@@ -5553,6 +5623,7 @@
     if(replyDiagnostics){replyDiagnostics.replaceChildren();window.tenantChatSend?.renderDiagnostics?.(replyDiagnostics);}
     renderHistoryMergeReadPicker();renderComposerSourcePicker();
     const chat=$('chatRows'),timelinePlaced=placeOperatorEvents(chat,page);
+    if(showNewMessages)$('operatorNewMessages').hidden=false;
     updateLatestIncomingShortcut(chat,page);
     const draftKey=contextKey('draft',route),composer=$('chatText'),composerSurface=composer.closest('.operator-composer'),dialogBody=$('operatorDialogBody'),newMessages=$('operatorNewMessages');composer.dataset.draftStorageKey=draftKey;const scrollKey=contextKey('scroll',route),savedScroll=sessionStorage.getItem(scrollKey);setTimelineScroll(chat,savedScroll===null||page.scroll_to_latest?chat.scrollHeight:Number(savedScroll),timelinePlaced||suppressRead);if(interactionState?.scrollAnchor){const anchor=[...chat.querySelectorAll('[data-message-id]')].find(node=>node.dataset.messageId===String(interactionState.scrollAnchor.messageId));if(anchor){if(interactionState.scrollAnchor.atBottom)chat.scrollTop=chat.scrollHeight;else{const delta=anchor.getBoundingClientRect().top-chat.getBoundingClientRect().top-interactionState.scrollAnchor.offset;if(Math.abs(delta)>0.5)chat.scrollTop+=delta;}}}chat.dataset.dialogScrollBound='true';chat.dataset.scrollStorageKey=scrollKey;chat.addEventListener('scroll',()=>{if(chat.dataset.dialogScrollRestoring==='true')return;sessionStorage.setItem(chat.dataset.scrollStorageKey||scrollKey,String(chat.scrollTop));if(!timelineOnlyScroll(chat)&&atBottom(chat))void markDialogReadIfVisible(currentPage);});composer.value=route.compose_draft??interactionState?.draft??sessionStorage.getItem(draftKey)??'';const updateComposerHeight=()=>{const rect=composerSurface.getBoundingClientRect(),style=window.getComputedStyle(composerSurface),marginBottom=parseFloat(style.marginBottom)||0;dialogBody.style.setProperty('--operator-composer-height',`${Math.ceil(rect.height+marginBottom)}px`);};const autosize=()=>{composer.style.height='auto';const height=Math.max(40,Math.min(180,composer.scrollHeight||40));composer.style.height=height+'px';composer.style.overflowY=composer.scrollHeight>composer.clientHeight?'auto':'hidden';updateComposerHeight();};composer._dialogAutosize=autosize;autosize();composer.addEventListener('input',()=>{sessionStorage.setItem(composer.dataset.draftStorageKey||draftKey,composer.value);autosize();});newMessages.onclick=()=>{const behavior=window.matchMedia?.('(prefers-reduced-motion: reduce)').matches?'auto':'smooth';if(typeof chat.scrollTo==='function')chat.scrollTo({top:chat.scrollHeight,behavior});else chat.scrollTop=chat.scrollHeight;newMessages.hidden=true;if(behavior==='auto')void markDialogReadIfVisible(currentPage);};
     $('operatorEarlier').onclick=async()=>{
