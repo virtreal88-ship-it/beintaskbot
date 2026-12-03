@@ -17,10 +17,11 @@ const ids=['00000000-0000-0000-0000-000000000001','00000000-0000-0000-0000-00000
       calls.push({path,data});
       if(path==='dialogs/follow-ups')return {scenarios:[],sequences:[sequence]};
       if(data.decision==='list_deals'){
-       if(deferred)await new Promise(resolve=>window.finishList=resolve);
+       if(deferred===true)await new Promise(resolve=>window.finishList=resolve);
        if(failure<0)throw Object.assign(Error('denied'),{status:-failure});
        return {state:'selection_required',deals:ids.slice(0,count).map((id,i)=>({id,title:i?'Second <img src=x> deal':'First synthetic deal'})),selection_token:'opaque-synthetic-token'};
       }
+      if(deferred==='approve')await new Promise(resolve=>window.finishApprove=resolve);
       if(failure===999)return {state:'applied',result:{deal_id:ids[0]}};
       if(failure>0)throw Object.assign(Error('stale'),{status:failure});
       return {state:'applied',result:{deal_id:data.deal_id}};
@@ -68,6 +69,13 @@ const ids=['00000000-0000-0000-0000-000000000001','00000000-0000-0000-0000-00000
     await page.evaluate(()=>tenantAITools.dialogChanged(document.getElementById('anchor')));
     assert.equal(await host(kind).locator('select:enabled').count(),0);
     assert.equal(await page.evaluate(()=>calls.filter(x=>x.data.decision==='approve').length),0,'new incoming clears authority to approve the selected deal');
+
+    await setup(kind,2,0,'approve');await choiceButton(kind).click();
+    await host(kind).locator('select').last().selectOption('2');
+    await host(kind).getByRole('button',{name:/Second <img src=x> deal/}).click();
+    await page.evaluate(()=>tenantAITools.dialogChanged(document.getElementById('anchor')));
+    await page.evaluate(()=>finishApprove());await page.waitForTimeout(30);
+    assert.equal(await host(kind).getByText(/^(Выполнено|Tamamlandı|Completed)$/).count(),0,'late success must not replace stale-context notice');
     await setup(kind,2,0,true);await choiceButton(kind).click();
     await page.evaluate(()=>tenantAITools.dialogChanged(document.getElementById('anchor')));
     await page.evaluate(()=>finishList());await page.waitForTimeout(30);

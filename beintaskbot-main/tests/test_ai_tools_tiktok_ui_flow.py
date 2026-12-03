@@ -16,7 +16,7 @@ from tenant_ai_tool_source import tiktok_evidence
 ROOT=Path(__file__).resolve().parents[1]
 
 
-@pytest.mark.parametrize('mode',['proposal','follow-up','reply','phone'])
+@pytest.mark.parametrize('mode',['proposal','follow-up','reply','phone','existing-deal','existing-deal-stale','existing-deal-denied'])
 def test_tiktok_ui_approval_without_deal_and_customer_reply(workspace,monkeypatch,mode):
     from tenant_external_dialog_schema import migrate
     import tenant_ai_agents_api as api
@@ -26,7 +26,14 @@ def test_tiktok_ui_approval_without_deal_and_customer_reply(workspace,monkeypatc
         monkeypatch.setenv(key,value)
     with workspace.cursor() as cur:migrate(cur)
     configure(workspace,'tiktok',source)
-    if mode=='phone':
+    existing=mode.startswith('existing-deal')
+    if existing:
+        from tenant_ai_tool_grants import settings
+        settings(PROFILE,AGENT,{'expected_version':0,'grants':{'deal.assign':'approval'}})
+        workspace.execute("INSERT INTO saas_tenant_members(tenant_id,telegram_id,role,display_name) VALUES(%s,33,'manager','Synthetic assignee')",(A,))
+        workspace.execute("INSERT INTO saas_tenant_pipelines(tenant_id,pipeline_id,settings) VALUES(%s,'native:sales','{\"provider\":\"beintaskbot\"}')",(A,))
+        workspace.execute("INSERT INTO saas_tenant_pipeline_stages(tenant_id,pipeline_id,stage_id) VALUES(%s,'native:sales','open')",(A,))
+    elif mode=='phone':
         from tenant_dialog_internal_comments import provision_schema
         from tenant_ai_tool_grants import settings
         with workspace.cursor() as cur:provision_schema(cur)
@@ -45,8 +52,20 @@ def test_tiktok_ui_approval_without_deal_and_customer_reply(workspace,monkeypatc
     monkeypatch.setattr(live,'read_remote_source',attest)
     request_route={**route,'lead_id':0};request_route.pop('kind')
     sequence=None
-    if mode in ('proposal','phone'):
-        trigger=seed_trigger(workspace,['crm_capture_phone' if mode=='phone' else 'crm_create_task'])
+    deals=[]
+    if existing:
+        from tenant_crm_native_deals import create_deal
+        from tenant_external_dialog_documents import admit_task_route,_link
+        for title in ('Synthetic first deal','Synthetic second deal'):
+            deal=create_deal(A,title,'native:sales','open',responsible_id=11,actor_id=11,connection=workspace)
+            deals.append(str(deal['id']))
+            with workspace.cursor() as cur:
+                route_row=admit_task_route(cur,A,11,proof)
+                _link(cur,A,11,route_row,('deal',str(deal['id'])))
+        workspace.commit()
+    if mode in ('proposal','phone') or existing:
+        trigger=seed_trigger(workspace,['crm_assign_deal' if existing else 'crm_capture_phone' if mode=='phone' else 'crm_create_task'],
+                             **({'native_responsible_id':33,'crm_deal_target':'existing'} if existing else {}))
         workspace.commit()
         operations=proposals(workspace,route,'m1',trigger,remote['value'])
         if mode=='phone':assert len(operations)==1 and operations[0]['tool_id']=='customer.save_phone'
@@ -76,7 +95,7 @@ def test_tiktok_ui_approval_without_deal_and_customer_reply(workspace,monkeypatc
             return web.Response(text='''<!doctype html><html lang="ru"><meta charset="utf-8"><meta name="viewport" content="width=device-width"><style>body{max-width:700px;margin:12px;overflow-wrap:anywhere}button,select{min-height:40px;max-width:100%}</style><div id="anchor"></div><button id="reply">Ответ клиента</button><script>window.tenantI18n={language:'ru'};</script><script src="/tools.js"></script><script>
 const fixture='''+data+''';const anchor=document.getElementById('anchor');
 const request=(path,method,data)=>tenantAITools.dialogRequest(fixture.member,path,method,data);
-if(['proposal','phone'].includes(fixture.mode))tenantAITools.showOperations(anchor,fixture.operations,request,()=>true);
+if(['proposal','phone'].includes(fixture.mode)||fixture.mode.startsWith('existing-deal'))tenantAITools.showOperations(anchor,fixture.operations,request,()=>true);
 else tenantAITools.showFollowUps(anchor,fixture.route,request,()=>true);
 document.getElementById('reply').onclick=async()=>{await fetch('/fixture/reply',{method:'POST'});tenantAITools.dialogChanged(anchor);};
 </script></html>''',content_type='text/html')
@@ -86,6 +105,15 @@ document.getElementById('reply').onclick=async()=>{await fetch('/fixture/reply',
             workspace.execute('UPDATE saas_ai_follow_up_live SET check_at=now()');workspace.commit()
             live._due_row(workspace,(A,AGENT,sequence,route),evidence=remote['value']);workspace.commit()
             return web.json_response({'success':True})
+        async def change_deal(_):
+            if mode=='existing-deal-denied':
+                from tenant_ai_tool_grants import settings
+                settings(PROFILE,AGENT,{'expected_version':1,'grants':{'deal.assign':'denied'}})
+            else:
+                workspace.execute('UPDATE saas_crm_native_deals SET title=%s WHERE tenant_id=%s AND id=%s',('Synthetic changed deal',A,deals[1]))
+                workspace.commit()
+            return web.json_response({'success':True})
+        app.router.add_post('/fixture/change-deal',change_deal)
         app.router.add_get('/',page)
         app.router.add_get('/tools.js',lambda _:web.FileResponse(ROOT/'docs/tenant-ai-tools.js'))
         app.router.add_post('/api/platform/ai/tool-operations/{operation_id}',resource)
@@ -99,7 +127,13 @@ document.getElementById('reply').onclick=async()=>{await fetch('/fixture/reply',
             stdout,stderr=await asyncio.wait_for(process.communicate(),90)
             assert process.returncode==0,(stdout+stderr).decode(errors='replace')
     asyncio.run(run())
-    if mode=='phone':
+    if existing:
+        assert task_count(workspace)==0
+        saved=workspace.execute('SELECT id::text,responsible_id FROM saas_crm_native_deals')
+        assert len(saved)==2
+        assert {row['id']:row['responsible_id'] for row in saved}=={deals[0]:11,deals[1]:33 if mode=='existing-deal' else 11}
+        assert workspace.execute('SELECT id,phone FROM saas_crm_native_contacts ORDER BY id')==contacts_before
+    elif mode=='phone':
         assert task_count(workspace)==0
         # TikTok notes use the generation-bound external route ID as their
         # internal channel key, rather than pretending the account is Connect.

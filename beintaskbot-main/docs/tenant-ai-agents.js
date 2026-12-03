@@ -414,6 +414,7 @@
    const target=$('aiCrmDealTarget'),targetLabel=$('aiCrmDealTargetField');
    targetLabel.hidden=!triggerOrder.includes('crm_assign_deal')||$('aiTriggerType').value!=='semantic';
    const targetCopy=({ru:['Источник сделки','Из предыдущего шага','Существующая сделка — явный выбор сотрудником'],az:['Sövdələşmə mənbəyi','Əvvəlki addımdan','Mövcud sövdələşmə — əməkdaşın açıq seçimi'],en:['Deal source','From previous step','Existing deal — explicit staff selection']})[window.tenantI18n?.language||'az'];
+   $('aiCrmDealTargetHint').textContent=window.tenantAITools?.existingDealHint?.()||'';
    targetLabel.querySelector('span').textContent=targetCopy[0];[...target.options].forEach((option,i)=>option.textContent=targetCopy[i+1]);
 
    const values={

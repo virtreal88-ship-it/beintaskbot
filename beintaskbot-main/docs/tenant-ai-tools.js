@@ -176,6 +176,7 @@
     az:{pick:'Mövcud sövdələşməni seçin',empty:'Bu dialoqda əlçatan sövdələşmə yoxdur.',confirm:'Sövdələşmə üçün əməliyyatı təsdiqlə',hint:'Seçim əməliyyatı icra etmir. Təsdiqdən əvvəl seçilmiş sövdələşməni yoxlayın.',stale:'Sövdələşmə, kontekst və ya icazələr dəyişib. Təklifi yeniləyib sövdələşməni yenidən seçin.'},
     en:{pick:'Select an existing deal',empty:'No accessible deals in this conversation.',confirm:'Confirm action for deal',hint:'Selecting a deal does not execute the action. Check the selected deal before confirming.',stale:'The deal, context or access changed. Refresh the proposal and select the deal again.'}
   })[window.tenantI18n?.language||document.documentElement.lang]||{pick:'Select an existing deal',empty:'No accessible deals.',confirm:'Confirm action for deal',hint:'Check the selected deal before confirming.',stale:'Refresh the proposal and select the deal again.'};
+  const existingDealHint=()=>({ru:'Для существующей сделки требуется разрешение «После подтверждения». Automatic недоступен. Сделку сотрудник выбирает при выполнении действия.',az:'Mövcud sövdələşmə üçün «Təsdiqdən sonra» icazəsi tələb olunur. Automatic əlçatan deyil. Konkret sövdələşməni əməkdaş icra zamanı seçir.',en:'Existing deals require the After approval permission. Automatic is unavailable. Staff select the specific deal when executing the action.'})[window.tenantI18n?.language||document.documentElement.lang]||'Existing deals require After approval; Automatic is unavailable.';
   const dealChoiceLabel=row=>row.title+' · #'+row.id.slice(-8);
   // A choice is intentionally empty even when the server returns a single deal.
   function dealChoice(rows,onChange) {
@@ -202,7 +203,7 @@
         if(!valid()||!box.isConnected)return;
         if(value.state!=='selection_required'||!Array.isArray(value.deals)||typeof value.selection_token!=='string'||!value.selection_token)throw Error('invalid_selection');
         token=value.selection_token;
-        const picker=dealChoice(value.deals.filter(row=>typeof row.title==='string'&&/^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(String(row.id))),row=>{
+        const picker=dealChoice(value.deals.filter(row=>typeof row.title==='string'&&typeof row.id==='string'&&/^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(String(row.id))),row=>{
           if(blocked||!valid())return;
           selected=row;onChange(row);
         });
@@ -252,7 +253,7 @@
         yes.disabled=no.disabled=true;
         try{
           const result=await request('tool-operations/'+encodeURIComponent(operation.id),'POST',{decision,...(selectedDeal||{})});
-          if(!current()||!container.isConnected)return;
+          if(!current()||!container.isConnected||(requiresDeal&&sourceChanged))return;
           if(!['applied','cancelled'].includes(result.state))throw Error('unconfirmed_result');
           if(operation.tool_id==='deal.assign'&&result.state==='applied'&&!/^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(String(result.result?.deal_id||'')))throw Error('unconfirmed_result');
           if(selectedDeal&&result.state==='applied'&&result.result?.deal_id!==selectedDeal.deal_id)throw Error('unconfirmed_result');
@@ -402,7 +403,7 @@
               controls.forEach(node=>node.disabled=true);
               try{
                 const result=await request('tool-operations/'+encodeURIComponent(sequence.operation_id),'POST',{decision:'approve',...(selectedDeal||{})});
-                if(!current()||!box.isConnected)return;
+                if(!current()||!box.isConnected||(requiresDeal&&staleOperations.has(sequence.operation_id)))return;
                 if(!['applied','cancelled'].includes(result.state))throw Error('unconfirmed_result');
                 if(sequence.tool_id==='deal.assign'&&result.state==='applied'&&!/^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(String(result.result?.deal_id||'')))throw Error('unconfirmed_result');
                 if(selectedDeal&&result.state==='applied'&&result.result?.deal_id!==selectedDeal.deal_id)throw Error('unconfirmed_result');
@@ -454,5 +455,5 @@
     showOperations(anchor,operations,request,current);
     return true;
   }
-  window.tenantAITools={open,close,dirty,showOperations,showFollowUps,dialogChanged,dialogRequest,toolLabel,draftError,showReadApprovalRequired,followLabel:()=>followCopy().title};
+  window.tenantAITools={open,close,dirty,showOperations,showFollowUps,dialogChanged,dialogRequest,toolLabel,draftError,showReadApprovalRequired,existingDealHint,followLabel:()=>followCopy().title};
 })();

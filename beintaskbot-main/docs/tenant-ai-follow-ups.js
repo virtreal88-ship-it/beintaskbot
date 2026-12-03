@@ -49,7 +49,7 @@
       const input=key==='target'?`<select name="${name}">${options([['previous',labels.previous],['existing',labels.existing]],value||'previous')}</select>`:key==='status'
         ?`<select name="${name}" required>${options([['',''],['open',labels.open],['completed',labels.completed]],value)}</select>`
         :`<input name="${name}" ${key==='responsible_id'?'type="number" min="1"':'maxlength="1000"'} value="${esc(value)}" required>`;
-      return `<label>${labels[key]}${input}</label>`;
+      return `<label>${labels[key]}${input}${key==='target'?`<small class="sub">${esc(window.tenantAITools?.existingDealHint?.()||'')}</small>`:''}</label>`;
     }).join('')}</div>`;
   }
 
