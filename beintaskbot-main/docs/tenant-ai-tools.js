@@ -25,7 +25,13 @@
     az:{'task.create':'Müstəqil tapşırıq yarat','contact.create':'Kontakt yarat','company.create':'Şirkət yarat','deal.create':'Sövdələşmə yarat','case.create':'Müraciət yarat','case.assign':'Müraciəti təyin et','deal.move':'Sövdələşmənin mərhələsini dəyiş','dialog.comment':'Daxili şərh əlavə et','task.assign':'Tapşırığı təyin et','task.set_status':'Tapşırığın statusunu dəyiş',automatic:'Avtomatik',journal:'Əməliyyat jurnalı',pending:'İcranı gözləyir',done:'Tamamlandı',stopped:'Ləğv edildi',execute:'Əməliyyatı təsdiqlə'},
     en:{'task.create':'Create standalone task','contact.create':'Create contact','company.create':'Create company','deal.create':'Create deal','case.create':'Create case','case.assign':'Assign case','deal.move':'Change deal stage','dialog.comment':'Add internal comment','task.assign':'Assign task','task.set_status':'Change task status',automatic:'Automatic',journal:'Action journal',pending:'Awaiting execution',done:'Completed',stopped:'Cancelled',execute:'Approve action'}
   };
+  const phoneCopy=()=>({
+    ru:{name:'Записать номер со слов клиента',hint:'Будет добавлена внутренняя заметка. Номер не подтверждён и не устанавливает связь с контактом или WhatsApp.',approve:'Добавить внутреннюю заметку',saved:'Добавлена заметка с неподтверждённым номером',failed:'Запись номера не подтверждена. Обновите диалог и проверьте источник и права.'},
+    az:{name:'Müştərinin yazdığı nömrəni qeyd et',hint:'Daxili qeyd əlavə ediləcək. Nömrə təsdiqlənməyib və kontakt və ya WhatsApp ilə əlaqə yaratmır.',approve:'Daxili qeyd əlavə et',saved:'Təsdiqlənməmiş nömrə ilə qeyd əlavə edildi',failed:'Nömrənin qeydi təsdiqlənmədi. Dialoqu yeniləyin, mənbəni və icazələri yoxlayın.'},
+    en:{name:'Record a customer-stated number',hint:'An internal note will be added. The number is unverified and does not establish a contact or WhatsApp link.',approve:'Add internal note',saved:'Added a note with an unverified number',failed:'Recording the number was not confirmed. Refresh the dialogue and check the source and access.'}
+  })[window.tenantI18n?.language||document.documentElement.lang]||{name:'Record a customer-stated number',hint:'Internal note only. Unverified number; no identity or WhatsApp link.',approve:'Add internal note',saved:'Added a note with an unverified number',failed:'Recording the number was not confirmed.'};
   const names=()=>({...toolNames[window.tenantI18n?.language || document.documentElement.lang]||toolNames.en,
+    'customer.save_phone':phoneCopy().name,
     'crm.documents':({ru:'Читать связанные CRM-документы',az:'Əlaqəli CRM sənədlərini oxu',en:'Read related CRM documents'})[window.tenantI18n?.language||document.documentElement.lang]||'Read related CRM documents'});
   const toolLabel=id=>names()[id]||id;
   const root = () => document.getElementById('aiTools');
@@ -91,6 +97,7 @@
       };
       label.className='ai-tool-mode';
       label.append(picker);
+      if(tool.id==='customer.save_phone')label.append(element('p',phoneCopy().hint));
       return label;
     });
     host.replaceChildren(...controls,element('p',c.hint),save,status);
@@ -185,7 +192,8 @@
     for(const operation of operations) {
       if(!names()[operation.tool_id])continue;
       const row=element('div');
-      const message=element('p',toolLabel(operation.tool_id)+' · '+operation.text);
+      const phone=operation.tool_id==='customer.save_phone';
+      const message=element('p',phone?phoneCopy().hint:toolLabel(operation.tool_id)+' · '+operation.text);
       message.setAttribute('role','status');
       let deciding=false,invalidated=false;
       async function decide(decision) {
@@ -196,21 +204,22 @@
           const result=await request('tool-operations/'+encodeURIComponent(operation.id),'POST',{decision});
           if(!current()||!container.isConnected)return;
           if(!['applied','cancelled'].includes(result.state))throw Error('unconfirmed_result');
-          message.textContent=result.state==='applied'?(operation.tool_id==='crm.documents'?readApprovalNotice():operation.tool_id==='task.create'?c.applied:names().done):duplicateCodes.has(result.result?.reason)?duplicateText(result.result.reason):names().stopped;
+          if(phone&&result.state==='applied'&&!/^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(String(result.result?.comment_id||'')))throw Error('unconfirmed_result');
+          message.textContent=result.state==='applied'?(phone?phoneCopy().saved:operation.tool_id==='crm.documents'?readApprovalNotice():operation.tool_id==='task.create'?c.applied:names().done):duplicateCodes.has(result.result?.reason)?duplicateText(result.result.reason):names().stopped;
           yes.remove();
           no.remove();
         }catch(error){
           if(!current()||!container.isConnected)return;
           const duplicate=duplicateCodes.has(errorCode(error));
-          invalidated=sourceChanged||terminalError(error);
-          message.textContent=duplicate?duplicateText(errorCode(error)):sourceChanged?contextChanged():draftError(error)||(invalidated?unavailableAction():c.failed);
+          invalidated=sourceChanged||terminalError(error)||(phone&&[400,409].includes(error?.status));
+          message.textContent=duplicate?duplicateText(errorCode(error)):sourceChanged?contextChanged():phone?phoneCopy().failed:draftError(error)||(invalidated?unavailableAction():c.failed);
           yes.disabled=duplicate||invalidated;
           no.disabled=invalidated;
         }finally{
           deciding=false;
         }
       }
-      const yes=button(operation.tool_id==='task.create'?c.approve:names().execute,()=>decide('approve'));
+      const yes=button(phone?phoneCopy().approve:operation.tool_id==='task.create'?c.approve:names().execute,()=>decide('approve'));
       const no=button(c.cancel,()=>decide('cancel'));
       row.append(message,yes,no);
       container.append(row);
@@ -323,7 +332,8 @@
           }else if(sequence.operation_state==='pending'&&blockedOperations.has(sequence.operation_id)){
             line.append(element('p',blockedOperations.get(sequence.operation_id)));
           }else if(sequence.operation_state==='pending'&&sequence.operation_mode!=='automatic') {
-            const approve=button(sequence.tool_id==='task.create'?c.confirm:names().execute,async()=>{
+            const phone=sequence.tool_id==='customer.save_phone';
+            const approve=button(phone?phoneCopy().approve:sequence.tool_id==='task.create'?c.confirm:names().execute,async()=>{
               if(inFlight||!current()||!box.isConnected)return;
               inFlight=true;
               const controls=[...body.querySelectorAll('button,select')].filter(node=>!node.disabled);
@@ -332,14 +342,15 @@
                 const result=await request('tool-operations/'+encodeURIComponent(sequence.operation_id),'POST',{decision:'approve'});
                 if(!current()||!box.isConnected)return;
                 if(!['applied','cancelled'].includes(result.state))throw Error('unconfirmed_result');
-                const outcome=result.state==='applied'?(sequence.tool_id==='task.create'?copy().applied:names().done):names().stopped;
+                if(phone&&result.state==='applied'&&!/^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(String(result.result?.comment_id||'')))throw Error('unconfirmed_result');
+                const outcome=result.state==='applied'?(sequence.tool_id==='customer.save_phone'?phoneCopy().saved:sequence.tool_id==='task.create'?copy().applied:names().done):names().stopped;
                 inFlight=false;
                 await submit('list');
                 if(current()&&box.isConnected)status.textContent=outcome;
               }catch(error){
                 if(current()&&box.isConnected){
-                  const duplicate=duplicateCodes.has(errorCode(error)),stale=terminalError(error);
-                  status.textContent=duplicate?duplicateText(errorCode(error)):staleOperations.has(sequence.operation_id)?contextChanged():stale?unavailableAction():c.error;
+                  const duplicate=duplicateCodes.has(errorCode(error)),stale=terminalError(error)||(phone&&[400,409].includes(error?.status));
+                  status.textContent=duplicate?duplicateText(errorCode(error)):staleOperations.has(sequence.operation_id)?contextChanged():phone?phoneCopy().failed:stale?unavailableAction():c.error;
                   if(duplicate||stale){blockedOperations.set(sequence.operation_id,status.textContent);approve.remove();}
                 }
               }finally{
@@ -347,7 +358,7 @@
                 if(staleOperations.has(sequence.operation_id)&&current()&&box.isConnected)refreshTimer=setTimeout(()=>submit('list'),3000);
               }
             });
-            line.append(element('p',sequence.task_text),approve);
+            line.append(element('p',sequence.tool_id==='customer.save_phone'?phoneCopy().hint:sequence.task_text),approve);
           }
         }
         if(sequence.reason==='customer_replied')line.append(element('p',contextChanged()));

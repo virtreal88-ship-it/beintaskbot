@@ -22,6 +22,8 @@ assert.equal(triggerActionLabel('call_expert'),'Ask AI Expert');sandbox.window.t
 assert.equal(triggerActionLabel('crm_create_task'),'task.create','CRM actions use the shared tool label contract');
 assert.equal(triggerActionLabel('crm_read_documents'),'crm.documents');
 assert.match(section,/name="aiTriggerAction" value="crm_read_documents"/,'employees can select approval reading in the rule editor');
+assert.equal(triggerActionLabel('crm_capture_phone'),'customer.save_phone');
+assert.match(section,/name="aiTriggerAction" value="crm_capture_phone"/,'phone capture uses the existing source message, not a manual number input');
 assert.match(script,/enabled:false\}\);await loadTriggers\(\)/,'copy creates a disabled trigger');
 assert.match(script,/expected_version:Number\(row\.version\)/,'toggle uses optimistic version checks');
 assert.match(script,/confirm\(c\.confirmDelete\)/,'delete is confirmed');

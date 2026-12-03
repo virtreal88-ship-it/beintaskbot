@@ -7,15 +7,19 @@ const {chromium}=require(process.env.PLAYWRIGHT_PATH||'../.support-test-deps/nod
     const page=await browser.newPage({viewport:{width:390,height:844}}),errors=[];
     page.on('pageerror',e=>errors.push(e.message));
     await page.goto(process.env.AI_TOOLS_FLOW_URL);
-    const approve=page.getByRole('button',{name:'Создать задачу',exact:true});
+    const phone=process.env.AI_TOOLS_FLOW_MODE==='phone';
+    const approve=page.getByRole('button',{name:phone?'Добавить внутреннюю заметку':'Создать задачу',exact:true});
     await approve.waitFor();
+    if(phone){assert(!(await page.locator('body').innerText()).includes('+994700000001'));assert(!(await page.locator('#operatorAIToolOperations').innerText()).includes('0001'));}
     if(process.env.AI_TOOLS_FLOW_MODE!=='reply'){
       const response=page.waitForResponse(r=>r.url().includes('/tool-operations/'));
       await approve.click();
       const result=await (await response).json();
       assert.equal(result.result.state,'applied');
-      await page.getByText('Задача создана',{exact:true}).waitFor();
+      if(phone)assert.match(result.result.result.comment_id,/^[0-9a-f-]{36}$/i);
+      await page.getByText(phone?'Добавлена заметка с неподтверждённым номером':'Задача создана',{exact:true}).waitFor();
       assert.equal(await approve.count(),0);
+      if(phone){assert(!(await page.locator('body').innerText()).includes('+994700000001'));assert(!(await page.locator('#operatorAIToolOperations').innerText()).includes('0001'));}
     }else{
       await page.getByRole('button',{name:'Ответ клиента',exact:true}).click();
       await page.getByText('Клиент ответил. Ожидающее действие больше нельзя подтвердить.',{exact:true}).first().waitFor();
