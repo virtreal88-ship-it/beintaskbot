@@ -8,6 +8,7 @@ from playwright.async_api import Error as BrowserError
 
 from journal import Conflict, Journal, TransportUnavailable, identifier
 from scheduler import Scheduler
+from transport_api import transport_endpoint
 
 
 def application(journal, tenant, account, token, *, test_thread=None, transport=None, send_enabled=False, runtime=None):
@@ -39,6 +40,37 @@ def application(journal, tenant, account, token, *, test_thread=None, transport=
         if operator is not None and (not operator.isascii() or not operator.isdecimal() or not 0 < len(operator) <= 19):
             return reply({"error":"invalid_operator"},403)
         try:
+            if operator and "comments" in request.query:
+                from comments import inbox,seen,queue_reply,command_status
+                q=dict(request.query)
+                if request.method=="GET" and q.get("comments")=="1" and set(q)<={"comments","before"}:
+                    page=await asyncio.to_thread(inbox,journal,scope,operator,q.get("before"))
+                    page["sync_state"]=getattr(runtime,"comment_state","pending")
+                    return reply(page)
+                if request.method=="GET" and q.get("comments")=="1" and set(q)=={"comments","request"}:
+                    return reply(await asyncio.to_thread(command_status,journal,scope,operator,q["request"]))
+                if request.method=="POST" and request.content_type=="application/json":
+                    data=await request.json()
+                    if q=={"comments":"refresh"} and set(data)=={"video"} and runtime:
+                        video=identifier(data["video"])
+                        if not video.isascii() or not video.isdigit() or len(video)>30:raise ValueError()
+                        import time
+                        now=time.monotonic()
+                        if now<getattr(runtime,"next_video_request",0):raise Conflict("Refresh pending")
+                        runtime.requested_video=video
+                        runtime.next_video_request=now+20
+                        runtime.comments_due=0
+                        return reply({"status":"queued"},202)
+                    if q=={"comments":"seen"} and set(data)=={"generation","through"}:
+                        await asyncio.to_thread(seen,journal,scope,operator,data["generation"],data["through"])
+                        return reply({"ok":True})
+                    if q=={"comments":"reply"} and set(data)=={"generation","video","comment","text","request"}:
+                        if not send_enabled or not runner or runner.done() or not runtime or runtime.state not in ("connected","sync_error"):
+                            raise TransportUnavailable()
+                        status=await asyncio.to_thread(queue_reply,journal,scope,operator,data)
+                        if status=="queued":scheduler.prioritize_send(scope)
+                        return reply({"status":status},202)
+                raise ValueError()
             if operator and request.query.get("account") is not None:
                 return reply({"error":"forbidden"},403)
             if operator and request.method=="GET" and dict(request.query)=={"workspace":"1"}:
@@ -116,7 +148,7 @@ def application(journal, tenant, account, token, *, test_thread=None, transport=
                 if request.content_type != "application/json" or request.query:
                     raise ValueError()
                 body = await request.json()
-                if not isinstance(body, dict) or set(body) != {"thread", "request", "text"}:
+                if not isinstance(body,dict) or set(body) not in ({"thread","request","text"},{"thread","request","text","attachment"}) or ("attachment" in body and not operator):
                     raise ValueError()
                 target = identifier(body["thread"])
                 if runtime and runtime.state not in ("connected","sync_error"):
@@ -125,7 +157,7 @@ def application(journal, tenant, account, token, *, test_thread=None, transport=
                     return reply({"error": "test_recipient_required"}, 403)
                 ready = send_enabled and runner is not None and not runner.done()
                 status = await asyncio.to_thread(journal.queue, *scope, body["request"], target, body["text"],
-                                                 allow_new=ready, operator=operator)
+                                                 allow_new=ready, operator=operator,attachment=body.get("attachment"))
                 if ready:
                     if status=="queued":
                         scheduler.prioritize_send(scope)
@@ -141,7 +173,10 @@ def application(journal, tenant, account, token, *, test_thread=None, transport=
                 for row in rows:
                     if row["thread"] in rank:row["inbox_rank"]=rank[row["thread"]]
                     if not runtime or runtime.state not in ("connected","sync_error"):row["can_reply"]=False
-                return reply({"state":runtime.state if runtime else "disabled","dialogs":rows,
+                from comments import summary
+                extra={} if query.get("after") else {"comments_summary":await asyncio.to_thread(summary,journal,scope,operator),
+                    "supports_upload":send_enabled and runtime is not None}
+                return reply({"state":runtime.state if runtime else "disabled","dialogs":rows,**extra,
                               "next":rows[-1]["thread"] if len(rows)==500 else None})
             limit = int(query.get("limit", "50"))
             if not 1 <= limit <= 100:
@@ -198,11 +233,11 @@ def application(journal, tenant, account, token, *, test_thread=None, transport=
         except (ValueError, TypeError, AttributeError):
             return reply({"error": "invalid_request"}, 400)
 
-    app = web.Application(client_max_size=32 * 1024)
-    runner = None
+    app = web.Application(client_max_size=12 * 1024 * 1024)
+    runner = scheduler = None
     if transport is not None:
         async def scoped_transport(job):
-            if (job["tenant"], job["account"]) != scope or (job["kind"] == "send" and not allowed(job["thread"],job.get("operator"))):
+            if (job["tenant"], job["account"]) != scope or (job["kind"] == "send" and not allowed(job["thread"],job.get("operator") or job.get("agent_id"))):
                 raise LookupError("Outside the pilot scope")
             return await transport(job)
 
@@ -217,12 +252,15 @@ def application(journal, tenant, account, token, *, test_thread=None, transport=
                     runner.result()
                 yield
             finally:
-                if runtime:
-                    await runtime.stop()
                 runner.cancel()
                 await asyncio.gather(runner, return_exceptions=True)
+                if runtime:
+                    await runtime.stop()
 
         app.cleanup_ctx.append(worker_lifespan)
+    internal = transport_endpoint(journal,scope,token,runtime,scheduler,send_enabled)
+    app.router.add_get("/v1/transport",internal)
+    app.router.add_post("/v1/transport",internal)
     app.router.add_get("/v1/dialogs", request_handler)
     app.router.add_post("/v1/dialogs", request_handler)
     return app
