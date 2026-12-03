@@ -21,7 +21,7 @@ _TOOLS = (
     ('contact.create', 'Create a contact without assuming identity from an unverified number.', 'customers:create', 'write', ('name',)),
     ('company.create', 'Create a company using the native CRM permissions.', 'companies:create', 'write', ('name',)),
     ('contact.update', 'Update a contact within the granted customer scope.', 'customers:update', 'write', ('contact_id', 'fields')),
-    ('customer.save_phone', 'Save a customer-provided phone as an unverified value.', 'customers:update', 'write', ('phone',)),
+    ('customer.save_phone', 'Record the single phone in the admitted customer message as an unverified staff-only note; never change identity links. Requires customer and dialogue update access.', 'customers:update', 'write', ()),
     ('task.create', 'Create a standalone task linked to the originating dialogue.', 'tasks:create', 'write', ('text', 'responsible_id')),
     ('task.assign', 'Assign the task returned by the previous rule step.', 'tasks:assign', 'write', ('responsible_id',)),
     ('task.set_status', 'Change the status of the task returned by the previous rule step.', 'tasks:update', 'write', ('status',)),

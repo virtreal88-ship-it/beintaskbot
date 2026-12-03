@@ -181,11 +181,23 @@ def propose(cur,tenant,actor,agent,prepared,matched):
                                    'condition':current['condition']['semantic']['text']},
                    'source':prepared['message'],'agent_version':agent['version'],
                    'ai_revision':prepared['revision'],'grants_version':grants['version']}
-        previous=None
-        for index,action in enumerate(current['actions']):
+        # Validate all dynamic inputs before reserving any part of a chain.
+        prepared_actions=[]
+        for action in current['actions']:
             tool=TRIGGER_TOOLS[action]
-            mode=grants['grants'][tool]
             args=arguments(tool,current['condition'],actor)
+            if tool=='customer.save_phone':
+                from tenant_ai_unverified_phone import extract,incoming_text,masked
+                phone=extract(incoming_text(cur,tenant,route,prepared['message'],evidence))
+                if not phone:
+                    break
+                args={'phone_mask':masked(phone)}
+            prepared_actions.append((tool,args))
+        if len(prepared_actions)!=len(current['actions']):
+            continue
+        previous=None
+        for index,(tool,args) in enumerate(prepared_actions):
+            mode=grants['grants'][tool]
             key=_operation_key('trigger',route,context['source']['id'],rule['id'],index,tool)
             receipt=_reserve(cur,tenant,agent['id'],actor,key,
                 {**context,'mode':mode,'previous_operation':previous},args,tool=tool)
@@ -209,7 +221,10 @@ def _reserve(cur,tenant,agent,actor,key,context,args,*,tool=_TASK):
         ON CONFLICT DO NOTHING RETURNING id::text""",
         (tenant,agent,op,key,tool,actor,_json(context),_json(args)))
     if cur.fetchone():
-        return {'id':op,'tool_id':tool,'text':args.get('text') or args.get('name') or args.get('title','')}
+        label=args.get('text') or args.get('name') or args.get('title','')
+        if tool=='customer.save_phone':
+            label=args.get('phone_mask','')
+        return {'id':op,'tool_id':tool,'text':label}
 
 
 def _documents_digest(documents):

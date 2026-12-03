@@ -15,6 +15,7 @@ TRIGGER_TOOLS = {
     'crm_assign_task':'task.assign',
     'crm_set_task_status':'task.set_status',
     'crm_read_documents':'crm.documents',
+    'crm_capture_phone':'customer.save_phone',
 }
 FIELD_LIMITS = {'crm_contact_name':180,'crm_case_title':160,
                 'crm_case_description':1000,'crm_case_steps':1000,
@@ -31,6 +32,7 @@ TOOL_FIELDS = {
     'task.assign': {},
     'task.set_status': {'status':'crm_task_status'},
     'crm.documents': {},
+    'customer.save_phone': {},
 }
 PERMISSIONS = {
     'task.create':('tasks','create'),'contact.create':('customers','create'),
@@ -38,6 +40,7 @@ PERMISSIONS = {
     'case.create':('support','create'),'case.assign':('support','update'),'dialog.comment':('dialogs','update'),
     'task.assign':('tasks','assign'),'task.set_status':('tasks','update'),
     'crm.documents':('dialogs','view'),
+    'customer.save_phone':('customers','update'),
 }
 PREDECESSORS = {
     'task.assign': {'task.create','task.assign','task.set_status'},
@@ -198,6 +201,12 @@ def apply(conn,cur,tenant,actor,operation,tool,route,args,evidence,*,reason,prev
         return {'task_id':str(row['id'])}
     if tool=='dialog.comment':
         return _comment(cur,tenant,actor,operation,route,args['text'],evidence)
+    if tool=='customer.save_phone':
+        from tenant_ai_unverified_phone import extract,incoming_text,masked,note
+        phone=extract(incoming_text(cur,tenant,route,route.get('source'),evidence))
+        if not phone or masked(phone)!=args.get('phone_mask'):
+            raise TenantLinearError('ai_tool_phone_unavailable',409)
+        return _comment(cur,tenant,actor,operation,route,note(phone),evidence)
     if tool=='case.create':
         return {'case_id':str(_create_case(cur,tenant,actor,operation,route,args,evidence))}
     if tool=='case.assign':

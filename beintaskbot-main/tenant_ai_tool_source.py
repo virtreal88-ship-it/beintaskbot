@@ -95,7 +95,8 @@ def tiktok_evidence(profile,route,history,proof):
         raise TenantLinearError('ai_tool_context_changed',409)
     messages=history.get('messages') or []
     message=message_identity(messages[-1]) if messages else None
-    return {'message':message,'state':'accepted',
+    body=messages[-1].get('body') if messages and isinstance(messages[-1],dict) else None
+    return {'message':message,'state':'accepted','incoming_body':body if isinstance(body,str) else None,
             'revision':proof['source_revision']+':'+str(work['revision']),'proof':proof}
 
 
