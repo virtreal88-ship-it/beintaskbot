@@ -34,9 +34,12 @@
   const errorCode=error=>error?.errorCode||error?.code||error?.message;
   const duplicateCodes=new Set(['ai_tool_existing_task','ai_tool_existing_deal','ai_tool_existing_case']);
   const duplicateText=code=>code==='ai_tool_existing_task'?copy().duplicate:({ru:'Такая открытая запись уже существует. Новая запись не создана.',az:'Belə açıq qeyd artıq mövcuddur. Yeni qeyd yaradılmadı.',en:'A matching open record already exists. No new record was created.'})[window.tenantI18n?.language||document.documentElement.lang]||copy().duplicate;
-  const staleError=error=>['ai_tool_context_changed','ai_follow_up_changed','ai_tool_operation_expired'].includes(errorCode(error));
+  const staleError=error=>['ai_tool_context_changed','ai_follow_up_changed','ai_tool_operation_expired','ai_tool_read_approval_changed'].includes(errorCode(error));
   const terminalError=error=>staleError(error)||[403,404].includes(error?.status);
   const unavailableAction=()=>({ru:'Действие недоступно или устарело. Обновите диалог и проверьте права.',az:'Əməliyyat əlçatan deyil və ya köhnəlib. Dialoqu yeniləyin və icazələri yoxlayın.',en:'The action is unavailable or outdated. Refresh the dialogue and check your access.'})[window.tenantI18n?.language||document.documentElement.lang]||copy().failed;
+  const readApprovalNotice=()=>({ru:'Чтение подтверждено. Повторно запросите черновик AI: доступ к документам будет проверен заново. Содержимое документов здесь не показывается.',az:'Oxuma təsdiqləndi. AI qaralamasını yenidən sorğulayın: sənədlərə giriş yenidən yoxlanacaq. Sənədlərin məzmunu burada göstərilmir.',en:'Reading approved. Request a new AI draft: document access will be checked again. Document contents are not displayed here.'})[window.tenantI18n?.language||document.documentElement.lang]||'Reading approved. Request a new AI draft; access will be checked again.';
+  const draftError=error=>errorCode(error)==='ai_tool_read_approval_changed'?({ru:'Связанные данные или доступ изменились. Требуется новое подтверждение чтения. Автоматический повтор AI-запроса не выполняется.',az:'Əlaqəli məlumatlar və ya giriş dəyişib. Oxuma üçün yeni təsdiq tələb olunur. AI sorğusu avtomatik təkrarlanmır.',en:'Related data or access changed. Reading requires new approval. The AI request is not retried automatically.'})[window.tenantI18n?.language||document.documentElement.lang]||'Reading requires new approval. No automatic AI retry.':'';
+  const renewedReadNotice=()=>({ru:'Для текущего запроса требуется подтверждение чтения. Подтвердите его, затем запросите черновик AI. Сейчас модель не вызывалась.',az:'Cari sorğu üçün oxumanın təsdiqi tələb olunur. Oxumanı təsdiqləyin, sonra AI qaralamasını sorğulayın. Hazırda model çağırılmayıb.',en:'This request requires reading approval. Approve it, then request an AI draft. The model has not been called yet.'})[window.tenantI18n?.language||document.documentElement.lang]||'Approve reading again, then request an AI draft. The model has not been called.';
   let agentId, api, model, selection, epoch=0, busy=false, statusKey='';
   const dirty = () => Boolean(model?.available && model.catalog.some(tool=>mode(model.grants,tool.id)!==mode(selection,tool.id)));
   const mode = (grants,id) => grants?.[id] || 'denied';
@@ -75,6 +78,7 @@
       const picker=element('select'),label=element('label',toolLabel(tool.id));
       const modes={denied:c.off,approval:c.approval,automatic:names().automatic};
       for(const value of tool.modes)picker.add(new Option(modes[value],value));
+      picker.dataset.aiTool=tool.id;
       picker.value=mode(selection,tool.id);
       picker.disabled=busy;
       picker.onchange=()=>{
@@ -192,14 +196,14 @@
           const result=await request('tool-operations/'+encodeURIComponent(operation.id),'POST',{decision});
           if(!current()||!container.isConnected)return;
           if(!['applied','cancelled'].includes(result.state))throw Error('unconfirmed_result');
-          message.textContent=result.state==='applied'?(operation.tool_id==='task.create'?c.applied:names().done):duplicateCodes.has(result.result?.reason)?duplicateText(result.result.reason):names().stopped;
+          message.textContent=result.state==='applied'?(operation.tool_id==='crm.documents'?readApprovalNotice():operation.tool_id==='task.create'?c.applied:names().done):duplicateCodes.has(result.result?.reason)?duplicateText(result.result.reason):names().stopped;
           yes.remove();
           no.remove();
         }catch(error){
           if(!current()||!container.isConnected)return;
           const duplicate=duplicateCodes.has(errorCode(error));
           invalidated=sourceChanged||terminalError(error);
-          message.textContent=duplicate?duplicateText(errorCode(error)):sourceChanged?contextChanged():invalidated?unavailableAction():c.failed;
+          message.textContent=duplicate?duplicateText(errorCode(error)):sourceChanged?contextChanged():draftError(error)||(invalidated?unavailableAction():c.failed);
           yes.disabled=duplicate||invalidated;
           no.disabled=invalidated;
         }finally{
@@ -360,5 +364,13 @@
   });
   if(document.getElementById('aiToolsTabLabel'))document.getElementById('aiToolsTabLabel').textContent=copy().tab;
   function dialogChanged(anchor){const view=anchor&&dialogViews.get(anchor);view?.invalidateOperations?.();view?.invalidateFollowUps?.();}
-  window.tenantAITools={open,close,dirty,showOperations,showFollowUps,dialogChanged,dialogRequest,toolLabel,followLabel:()=>followCopy().title};
+  function showReadApprovalRequired(anchor,result,request,current){
+    if(result?.approval_required!==true)return false;
+    if(!anchor||!current()||!anchor.isConnected)return true;
+    const operations=(Array.isArray(result.tool_operations)?result.tool_operations:[]).filter(row=>row.tool_id==='crm.documents');
+    anchor.textContent=operations.length?renewedReadNotice():unavailableAction();
+    showOperations(anchor,operations,request,current);
+    return true;
+  }
+  window.tenantAITools={open,close,dirty,showOperations,showFollowUps,dialogChanged,dialogRequest,toolLabel,draftError,showReadApprovalRequired,followLabel:()=>followCopy().title};
 })();

@@ -37,7 +37,7 @@ function asset(name,before){
     ]){
       const page=await browser.newPage({viewport:{width,height}});
       const errors=[];
-      let savedRule=null, toolGrant='denied', toolVersion=0;
+      let savedRule=null, toolGrant='denied', readToolGrant='denied', toolVersion=0;
       page.on('pageerror',error=>errors.push(error.stack));
       await page.route('**/*',async route=>{
         const {pathname}=new URL(route.request().url());
@@ -66,11 +66,13 @@ function asset(name,before){
             assert.equal(body.expected_tenant_id,tenant);
             assert.equal(body.expected_user_id,11);
             toolGrant=body.grants['task.create'];
+            readToolGrant=body.grants['crm.documents'];
             toolVersion++;
           }
           result={available:true,catalog:[{id:'task.create',available:true,modes:['denied','approval','automatic']},
+            {id:'crm.documents',available:true,modes:['denied','approval','automatic']},
             {id:'not.connected',available:false,modes:['denied']}],
-            grants:{'task.create':toolGrant},version:toolVersion};
+            grants:{'task.create':toolGrant,'crm.documents':readToolGrant},version:toolVersion};
         }
         else if(pathname.endsWith('/agents/options'))result=options;
         else if(pathname.endsWith('/agents'))result=[agent,tiktok];
@@ -118,16 +120,18 @@ function asset(name,before){
         assert.equal(await editor.locator('[data-pipeline="native_stage"]').count(),1);
         assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
         await editor.locator('[data-ai-section-nav="tools"]').click();
-        const tools=editor.locator('#aiTools'), mode=tools.locator('select');
+        const tools=editor.locator('#aiTools'), mode=tools.locator('[data-ai-tool="task.create"]');
         await mode.waitFor();
         assert.deepEqual(await mode.locator('option').evaluateAll(items=>items.map(item=>item.value)),['denied','approval','automatic']);
         assert.equal(await mode.inputValue(),'denied');
         await mode.selectOption('approval');
+        await tools.locator('[data-ai-tool="crm.documents"]').selectOption('approval');
         await Promise.all([
           page.waitForResponse(response=>response.url().endsWith('/agents/agent-1/tools')&&response.request().method()==='PATCH'),
           tools.locator('button').click()
         ]);
         assert.equal(toolGrant,'approval');
+        assert.equal(readToolGrant,'approval');
         assert.equal(toolVersion,1);
         assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
         await editor.locator('[data-ai-section-nav="triggers"]').click();
@@ -140,12 +144,16 @@ function asset(name,before){
         await page.locator('[name=aiTriggerAction][value=handoff]').check();
         await page.locator('[name=aiTriggerAction][value=call_expert]').check();
         await page.locator('#aiTriggerOrder [data-trigger-index="1"][data-trigger-move="-1"]').click();
+        // The CRM executor rejects mixing its actions with legacy handoff/expert actions.
+        await page.locator('[name=aiTriggerAction][value=handoff]').uncheck();
+        await page.locator('[name=aiTriggerAction][value=call_expert]').uncheck();
         await page.locator('[name=aiTriggerAction][value=crm_create_task]').check();
+        await page.locator('[name=aiTriggerAction][value=crm_read_documents]').check();
         await page.locator('#aiNativeTaskText').fill('Проверить условия продления');
         await page.locator('#aiAddTrigger').click();
         await page.locator('[data-trigger-test=trigger-fixture]').waitFor({timeout:8000});
         assert.equal(savedRule.enabled,false);
-        assert.deepEqual(savedRule.actions,['call_expert','handoff','crm_create_task']);
+        assert.deepEqual(savedRule.actions,['crm_create_task','crm_read_documents']);
         assert.equal(savedRule.condition.semantic.limit,1);
         assert.equal(savedRule.condition.semantic.text,'Customer wants to extend the agreement');
         assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));

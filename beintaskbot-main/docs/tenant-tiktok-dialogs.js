@@ -704,12 +704,21 @@
         view.aiBusy=true;updateComposer(view,view.allowed);
         try{
           const result=await chatApi(context,{ai:'1'},{thread:view.id,review:true},view.abort.signal);
+          if(result?.approval_required===true){
+            if(view.isCurrent()&&view.allowed&&result.source_message_id===source.message&&view.messages.at(-1)?.message===source.message)
+              window.tenantAITools?.showReadApprovalRequired?.(aiPreview,result,
+                (path,method,data)=>window.tenantAITools.dialogRequest(context.member,path,method,data,view.abort.signal),()=>view.isCurrent()&&view.allowed);
+            return;
+          }
           if(view.isCurrent()&&view.allowed&&!view.attachment&&!view.input.value.trim()&&result.available&&result.source_message_id===source.message&&
              view.messages.at(-1)?.message===source.message){
             view.input.value=result.text;view.input.oninput();
             showTools(result);
           }
-        }catch{}finally{view.aiBusy=false;if(view.isCurrent())updateComposer(view,view.allowed);}
+        }catch(error){
+          const issue=window.tenantAITools?.draftError?.(error);
+          if(issue&&view.isCurrent())view.error.textContent=issue;
+        }finally{view.aiBusy=false;if(view.isCurrent())updateComposer(view,view.allowed);}
       };
       view.ai.onclick=async()=>{
         if(view.ai.disabled||!view.isCurrent())return;
@@ -718,6 +727,11 @@
         try{
           const result=await chatApi(context,{ai:'1'},{thread:view.id,request:crypto.randomUUID()},view.abort.signal);
           if(!view.isCurrent()||!view.allowed)return;
+          if(result?.approval_required===true){
+            if(result.source_message_id===view.messages.at(-1)?.message)window.tenantAITools?.showReadApprovalRequired?.(aiPreview,result,
+              (path,method,data)=>window.tenantAITools.dialogRequest(context.member,path,method,data,view.abort.signal),()=>view.isCurrent()&&view.allowed);
+            return;
+          }
           showTools(result);
           if(view.input.value!==before||before.trim()){
             const draft=node('p',result.text);
@@ -727,7 +741,7 @@
           }else{
             view.input.value=result.text;view.input.oninput();view.input.focus();
           }
-        }catch{if(view.isCurrent())view.error.textContent=aiCopy.ai_draft_unavailable;}
+        }catch(error){if(view.isCurrent())view.error.textContent=window.tenantAITools?.draftError?.(error)||aiCopy.ai_draft_unavailable;}
         finally{view.aiBusy=false;if(view.isCurrent())updateComposer(view,view.allowed);}
       };
     }

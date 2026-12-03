@@ -20,6 +20,8 @@ assert.equal(triggerExpertSummary({actions:['call_expert'],condition:{}}),'No Ex
 assert.equal(triggerExpertSummary({actions:['handoff']}),'—');
 assert.equal(triggerActionLabel('call_expert'),'Ask AI Expert');sandbox.window.tenantI18n.language='ru';assert.equal(triggerActionLabel('handoff'),'Передать менеджеру');sandbox.window.tenantI18n.language='az';assert.equal(triggerActionLabel('native_get_task_status'),'Tapşırığın statusunu al');
 assert.equal(triggerActionLabel('crm_create_task'),'task.create','CRM actions use the shared tool label contract');
+assert.equal(triggerActionLabel('crm_read_documents'),'crm.documents');
+assert.match(section,/name="aiTriggerAction" value="crm_read_documents"/,'employees can select approval reading in the rule editor');
 assert.match(script,/enabled:false\}\);await loadTriggers\(\)/,'copy creates a disabled trigger');
 assert.match(script,/expected_version:Number\(row\.version\)/,'toggle uses optimistic version checks');
 assert.match(script,/confirm\(c\.confirmDelete\)/,'delete is confirmed');

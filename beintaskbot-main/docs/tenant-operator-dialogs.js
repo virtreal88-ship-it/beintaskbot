@@ -5100,14 +5100,20 @@
       channel_id:route.channel_id,conversation_id:route.conversation_id,
       ...(manual?{request_id:crypto.randomUUID()}:{review:true})};
     api('dialogs/copilot','POST',payload).then(result=>{
-      if(!same()||input.value!==before||!result?.text)return;
+      if(!same()||input.value!==before)return;
       if(!manual&&(result.source_message_id!==sourceId||anchor(latest(currentPage?.messages))!==sourceId))return;
+      if(result?.approval_required===true){
+        if(result.source_message_id===sourceId&&anchor(latest(currentPage?.messages))===sourceId)window.tenantAITools?.showReadApprovalRequired?.(status,result,api,same);
+        return;
+      }
+      if(!result?.text)return;
       input.value=result.text;input.dispatchEvent(new Event('input',{bubbles:true}));
       if(status)status.textContent=t('aiReplyReady');
       window.tenantAITools?.showOperations(status,result.tool_operations,api,same);
       if(manual)input.focus();
     }).catch(error=>{
-      if(manual&&same()&&status)status.textContent=error.message||t('aiReplyError');
+      const issue=window.tenantAITools?.draftError?.(error);
+      if((manual||issue)&&same()&&status)status.textContent=issue||error.message||t('aiReplyError');
     }).finally(()=>draftFlights.delete(key));
   }
 
