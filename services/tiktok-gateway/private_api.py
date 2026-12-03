@@ -159,6 +159,8 @@ def application(journal, tenant, account, token, *, test_thread=None, transport=
                 after = position(query["after"]) if "after" in query else None
                 rows = await asyncio.to_thread(journal.history, *scope, query["thread"], after, limit, before=before)
                 result = {"messages":rows}
+                if operator and "before" not in query and "after" not in query:
+                    result["commands"] = await asyncio.to_thread(journal.unresolved_commands, *scope, query["thread"], operator)
                 if runtime and hasattr(runtime,"older_requests"):
                     target=query["thread"]
                     result["earlier_available"]=target not in runtime.older_complete

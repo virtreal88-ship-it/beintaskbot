@@ -275,6 +275,15 @@
       if (!older && view.messages.length && !checkMedia) params.after=view.messages.at(-1).sequence;
       const result=await chatApi(context,params,null,view.abort.signal);
       if (view!==chat) return;
+      if(Array.isArray(result.commands)){
+        const existing=new Map(view.commands.map(c=>[c.id,c]));
+        for(const saved of result.commands){
+          const local=existing.get(saved.id);
+          if(!local)existing.set(saved.id,{...saved,checkedAt:Date.now()});
+          else if(!local.posting && local.status!=='accepted')Object.assign(local,saved);
+        }
+        view.commands=[...existing.values()].sort((a,b)=>(a.queuedAt||0)-(b.queuedAt||0));
+      }
       if(result.work){
         workControls(view,result.work,result.read_only);
         if(result.work.revision===view.workState.revision){
@@ -357,7 +366,7 @@
       // History and the correlated acknowledgement are separate requests. When a
       // plausible new native bubble is already visible, keep only a neutral
       // command status until the actual receipt arrives. Never infer delivery.
-      const echo=view.messages.find(row=>row.outgoing&&row.body===command.text&&!displayed.has(row.message)&&
+      const echo=command.status!=='cancelled'&&view.messages.find(row=>row.outgoing&&row.body===command.text&&!displayed.has(row.message)&&
         (command.after!=null?row.sequence>command.after:row.sent_at&&command.queuedAt&&row.sent_at*1000>=command.queuedAt-1000));
       if(echo)displayed.add(echo.message);
       const target=echo?view.commandStatus:view.pendingHost;
@@ -369,7 +378,9 @@
       bubble.dataset.tiktokCommand=command.id;
       if(!echo)bubble.append(node('div',command.text,'operator-message-body'));
       const stage=command.status==='cancelled'&&(sendStages[window.tenantI18n?.language]||sendStages.ru)[command.failureStage];
-      const meta=node('small',statusText(command.status)+(stage?' · '+stage:''),'operator-message-meta');
+      const unconfirmed=command.status==='submitted'&&!command.receipt&&command.observation;
+      const copy={ru:'Отправка не подтверждена TikTok',az:'Göndərmə TikTok tərəfindən təsdiqlənməyib',en:'Send not confirmed by TikTok'};
+      const meta=node('small',(unconfirmed?(copy[window.tenantI18n?.language]||copy.en):statusText(command.status))+(stage?' · '+stage:''),'operator-message-meta');
       meta.setAttribute('role','status');
       bubble.append(meta);
       if(command.status==='missing'&&view.allowed){

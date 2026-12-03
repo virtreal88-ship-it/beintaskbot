@@ -808,7 +808,8 @@ async def submission_observation(editor, job):
             const matching = rows.filter(row =>
                 row.querySelector('[data-e2e="dm-new-message-text"]')?.innerText?.trim() === body.trim());
             const alerts = [...doc.querySelectorAll('[role="alert"],[role="dialog"],[data-e2e*="toast"]')]
-                .filter(n => n.getClientRects().length).map(n => n.innerText || '').join(' ');
+                .concat(matching.flatMap(row=>Array.from(row.querySelectorAll('[data-e2e="dm-warning"]'))))
+                .filter(n => n.getClientRects().length).map(n => n.innerText || n.getAttribute('aria-label') || '').join(' ');
             const reason = /privacy|конфиденц/i.test(alerts) ? 'privacy'
                 : /verification|captcha|проверку/i.test(alerts) ? 'verification'
                 : /network|сеть|соединен/i.test(alerts) ? 'network'

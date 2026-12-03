@@ -194,6 +194,7 @@ class Journal:
             if "operator" not in {r["name"] for r in db.execute("PRAGMA table_info(outbox)")}:
                 db.execute("ALTER TABLE outbox ADD COLUMN operator TEXT")
             db.execute("CREATE INDEX IF NOT EXISTS outbox_confirmed_receipt ON outbox(tenant,account,thread,receipt) WHERE status='accepted'")
+            db.execute("CREATE INDEX IF NOT EXISTS outbox_dialog_operator ON outbox(tenant,account,thread,operator,created DESC) WHERE status!='accepted'")
             if "submission_observation" not in {r["name"] for r in db.execute("PRAGMA table_info(outbox)")}:
                 db.execute("ALTER TABLE outbox ADD COLUMN submission_observation TEXT")
             if "failure_stage" not in {r["name"] for r in db.execute("PRAGMA table_info(outbox)")}:
@@ -754,6 +755,17 @@ class Journal:
             db.execute("""INSERT INTO outbox(tenant,account,request,thread,body,status,created,operator,work_revision)
                        VALUES(?,?,?,?,?,'queued',?,?,?)""", (*key, thread, body, time.time(),operator,work["revision"] if work else None))
             return "queued"
+
+    def unresolved_commands(self, tenant, account, thread, operator):
+        with closing(self.connection()) as db:
+            self.active(db, tenant, account)
+            rows = db.execute("""SELECT request AS id, body AS text, status, failure_stage AS failureStage,
+                        submission_observation AS observation, dispatch_position AS after,
+                        CAST(created*1000 AS INTEGER) AS queuedAt
+                    FROM outbox WHERE tenant=? AND account=? AND thread=? AND operator=?
+                      AND status!='accepted' ORDER BY created DESC,request DESC LIMIT 50""",
+                    (tenant, account, identifier(thread), operator)).fetchall()
+            return [dict(row) for row in reversed(rows)]
 
     def command(self, tenant, account, request, *, operator=None):
         with closing(self.connection()) as db:
