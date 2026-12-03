@@ -58,6 +58,48 @@ async def read_talks(tenant: str, lead_id: int, request: KommoRequest) -> list[d
     return talks
 
 
+async def read_unlinked_talk(tenant: str, talk_id: int, chat_id: str, origin: str,
+                             request: KommoRequest, authorize) -> tuple[dict, list[dict]]:
+    """Read one verified Talk without deriving any permission from a deal.
+
+    `authorize` is the caller's current actor check for this exact source
+    and conversation. It must raise or return False to deny access.
+    """
+    if (type(talk_id) is not int or not 0 < talk_id <= 2147483647
+            or not isinstance(chat_id, str) or not 0 < len(chat_id) <= 180
+            or not isinstance(origin, str) or not 0 < len(origin) <= 120):
+        raise fail()
+    source = origin.strip().casefold()
+    if not source:
+        raise fail()
+    async with asyncio.timeout(12):
+        talk = await request(tenant, 'GET', f'talks/{talk_id}')
+        if (not isinstance(talk, dict) or str(talk.get('talk_id')) != str(talk_id)
+                or talk.get('chat_id') != chat_id
+                or str(talk.get('origin') or '').strip().casefold() != source
+                or 'entity_id' not in talk or talk['entity_id'] is not None
+                or talk.get('entity_type') is not None):
+            raise fail()
+        if not await authorize(tenant, talk):
+            raise TenantLinearError('Диалог недоступен.', 403)
+        payload = await request(tenant, 'GET', f'talks/{talk_id}/messages',
+                                params={'limit': 20, 'page': 1})
+        messages = rows(payload, 'messages')
+        if len(messages) > 20:
+            raise fail()
+        seen = set()
+        for message in messages:
+            identity = message.get('id')
+            if (not isinstance(identity, str) or not identity or identity in seen
+                    or message.get('chat_id') != chat_id
+                    or str(message.get('origin') or '').strip().casefold() != source):
+                raise fail()
+            seen.add(identity)
+        if not await authorize(tenant, talk):
+            raise TenantLinearError('Диалог недоступен.', 403)
+    return talk, messages
+
+
 async def read_messages(tenant: str, talk: dict, request: KommoRequest) -> list[dict]:
     talk_id = int(talk.get('talk_id') or talk.get('id'))
     chat_id = str(talk['chat_id'])
