@@ -99,6 +99,7 @@ jobs:
           tests/test_tenant_ai_testing.py
           tests/test_tenant_ai_follow_up_policy.py
           tests/test_tenant_ai_follow_up_store.py
+          tests/test_internal_ai_tools.py
           tests/test_tenant_ai_testing_api.py
           tests/test_media_spend_budget.py
           tests/test_media_spend_grant_postgres.py

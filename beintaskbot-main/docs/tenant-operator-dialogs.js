@@ -5103,6 +5103,7 @@
       if(!manual&&(result.source_message_id!==sourceId||anchor(latest(currentPage?.messages))!==sourceId))return;
       input.value=result.text;input.dispatchEvent(new Event('input',{bubbles:true}));
       if(status)status.textContent=t('aiReplyReady');
+      window.tenantAITools?.showOperations(status,result.tool_operations,api,same);
       if(manual)input.focus();
     }).catch(error=>{
       if(manual&&same()&&status)status.textContent=error.message||t('aiReplyError');
@@ -5165,6 +5166,17 @@
     if(route.provider==='connect'&&!route.archive_read_only){const configure=document.createElement('button');configure.type='button';configure.className='outline';configure.textContent=t('groupSettingsTitle');configure.dataset.operatorGroupSettings='true';configure.onclick=()=>openGroupSettings(route);primaryHost.append(configure);}
     const menu=$('operatorMoreActions'),menuList=moreHost;
     const appendMenu=button=>{button.setAttribute('role','menuitem');menuList.append(button);};
+    if(route.provider==='connect'&&route.can_send&&!isDialogGroup(route)&&!embeddedConversation&&window.tenantAITools){
+      const follow=document.createElement('button');
+      follow.type='button';
+      follow.textContent=window.tenantAITools.followLabel();
+      follow.onclick=()=>{
+        if(!same())return;
+        menu.open=false;
+        window.tenantAITools.showFollowUps($('operatorAIReplyStatus'),route,api,same);
+      };
+      appendMenu(follow);
+    }
     if(route.test_recording_import_allowed){
       const upload=document.createElement('button');upload.type='button';upload.textContent='Добавить тестовую запись звонка';
       upload.onclick=()=>{const file=document.createElement('input');file.type='file';file.accept='.beincall.zip,application/zip';

@@ -37,7 +37,7 @@ function asset(name,before){
     ]){
       const page=await browser.newPage({viewport:{width,height}});
       const errors=[];
-      let savedRule=null;
+      let savedRule=null, toolGrant='denied', toolVersion=0;
       page.on('pageerror',error=>errors.push(error.stack));
       await page.route('**/*',async route=>{
         const {pathname}=new URL(route.request().url());
@@ -58,6 +58,18 @@ function asset(name,before){
             savedRule=JSON.parse(route.request().postData());
             result={...savedRule,id:'trigger-fixture',version:1};
           }else{result=savedRule?[{...savedRule,id:'trigger-fixture',version:1}]:[];}
+        }
+        else if(pathname.endsWith('/agents/agent-1/tools')){
+          if(route.request().method()==='PATCH'){
+            const body=route.request().postDataJSON();
+            assert.equal(body.expected_version,toolVersion);
+            assert.equal(body.expected_tenant_id,tenant);
+            assert.equal(body.expected_user_id,11);
+            toolGrant=body.grants['task.create'];
+            toolVersion++;
+          }
+          result={available:true,catalog:[{id:'task.create',modes:['denied','approval']}],
+            grants:{'task.create':toolGrant},version:toolVersion};
         }
         else if(pathname.endsWith('/agents/options'))result=options;
         else if(pathname.endsWith('/agents'))result=[agent,tiktok];
@@ -104,6 +116,19 @@ function asset(name,before){
         assert.equal(await pipeline.locator('textarea:visible').count(),1);
         assert.equal(await editor.locator('[data-pipeline="native_stage"]').count(),1);
         assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+        await editor.locator('[data-ai-section-nav="tools"]').click();
+        const tools=editor.locator('#aiTools'), mode=tools.locator('select');
+        await mode.waitFor();
+        assert.deepEqual(await mode.locator('option').evaluateAll(items=>items.map(item=>item.value)),['denied','approval']);
+        assert.equal(await mode.inputValue(),'denied');
+        await mode.selectOption('approval');
+        await Promise.all([
+          page.waitForResponse(response=>response.url().endsWith('/agents/agent-1/tools')&&response.request().method()==='PATCH'),
+          tools.locator('button').click()
+        ]);
+        assert.equal(toolGrant,'approval');
+        assert.equal(toolVersion,1);
+        assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
         await editor.locator('[data-ai-section-nav="triggers"]').click();
         await page.locator('#aiTriggerCreate').click();
         assert.equal(await page.locator('#aiTriggerType').inputValue(),'semantic');
@@ -114,10 +139,12 @@ function asset(name,before){
         await page.locator('[name=aiTriggerAction][value=handoff]').check();
         await page.locator('[name=aiTriggerAction][value=call_expert]').check();
         await page.locator('#aiTriggerOrder [data-trigger-index="1"][data-trigger-move="-1"]').click();
+        await page.locator('[name=aiTriggerAction][value=crm_create_task]').check();
+        await page.locator('#aiNativeTaskText').fill('Проверить условия продления');
         await page.locator('#aiAddTrigger').click();
         await page.locator('[data-trigger-test=trigger-fixture]').waitFor({timeout:8000});
         assert.equal(savedRule.enabled,false);
-        assert.deepEqual(savedRule.actions,['call_expert','handoff']);
+        assert.deepEqual(savedRule.actions,['call_expert','handoff','crm_create_task']);
         assert.equal(savedRule.condition.semantic.limit,1);
         assert.equal(savedRule.condition.semantic.text,'Customer wants to extend the agreement');
         assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));

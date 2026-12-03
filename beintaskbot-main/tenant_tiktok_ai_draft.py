@@ -67,7 +67,7 @@ def generate_draft(profile, source, thread, request, history, *, review=False):
                               lambda cur: _context(cur, profile, source), review=review)
 
 
-def generate_for_route(profile, provider, source, thread, request, messages, context, *, review=False):
+def generate_for_route(profile, provider, source, thread, request, messages, context, *, review=False, tool_route=None):
     # The caller supplies a server-verified route/history and an access check
     # that is rerun before publishing a draft. This code cannot send messages.
     from tenant_ai_agent_safety import sanitize_draft, server_instructions
@@ -76,6 +76,8 @@ def generate_for_route(profile, provider, source, thread, request, messages, con
     from tenant_ai_spend_budget import ensure_schema as ensure_spend, reserve, settle
     from tenant_chat_ai_provider import request_payload, generate
     from tenant_chat_ai_schema import ensure_schema
+    from tenant_ai_crm_tool_runtime import CONDITION_INSTRUCTIONS, model_rules, prepare, propose
+    from tenant_ai_semantic_triggers import interpret
 
     if review:
         from tenant_ai_agent_runtime_flags import enabled
@@ -154,14 +156,26 @@ def generate_for_route(profile, provider, source, thread, request, messages, con
                 cur.execute(TOKEN_USAGE_SQL,(tenant,tenant))
                 if int((cur.fetchone() or {}).get('tokens') or 0)>=token_limit:
                     raise TenantLinearError('ai_daily_limit',429)
-            reserved = reserve(cur,tenant,call_key,'operator_copilot',model,len(encoded)+4096,cap)
+            tool_plan = prepare(cur,tenant,actor,agent['id'],tool_route,latest_id) if tool_route else None
+            extra = {'semantic_trigger_candidates':model_rules(tool_plan)} if tool_plan else {}
+            extra_size = 0
+            if tool_plan:
+                instructions += CONDITION_INSTRUCTIONS
+                extra_size = len(json.dumps(extra).encode())+len(CONDITION_INSTRUCTIONS)
+            reserved = reserve(cur,tenant,call_key,'operator_copilot',model,len(encoded)+4096+extra_size,cap)
             cur.execute("""INSERT INTO saas_chat_ai_runs(tenant_id,request_id,requested_by,lead_id,input_hash,
               config_version,status,reserved_calls,provider,channel_id,conversation_id)
               VALUES(%s::uuid,%s::uuid,%s,0,%s,%s,'sending',1,%s,%s,%s)""",
                         (tenant,request,actor,digest,version,provider,source,thread))
     try:
         draft, usage = generate(api_key, model, 'reply', lines, '', instructions=instructions,
-                                max_output_tokens=cap, request_timeout=35, with_usage=True, strict_usage=True)
+                                max_output_tokens=cap, request_timeout=35, with_usage=True, strict_usage=True,
+                                **({'extra_context':extra} if extra else {}))
+        matched = None
+        if tool_plan:
+            draft,matched = interpret(draft,tool_plan['candidates'])
+            if draft is None:
+                raise ValueError('Invalid semantic trigger result')
         result = {'text':sanitize_draft(draft,agent['language'])[:6000], 'agent_name':agent['name']}
         if review:
             result.update({'available':True, 'source_message_id':latest_id})
@@ -175,6 +189,9 @@ def generate_for_route(profile, provider, source, thread, request, messages, con
     if reserved:
         settle(tenant,call_key,usage,unknown=usage is None)
     with _connect() as conn, conn.cursor() as cur:
+        if matched:
+            from tenant_ai_dialog_scope import lock_dialog
+            lock_dialog(cur,tenant,'connect',source,thread)
         _, _, current, current_agent = context(cur)
         if (str(current['updated_at']) != version or (current_agent['id'],current_agent['version']) != (agent['id'],agent['version'])
                 or current_agent.get('instructions')!=agent.get('instructions') or current_agent.get('mode')!=agent.get('mode')):
@@ -182,6 +199,8 @@ def generate_for_route(profile, provider, source, thread, request, messages, con
                 WHERE tenant_id=%s::uuid AND request_id=%s::uuid''', (tenant,request))
             conn.commit()
             raise TenantLinearError('ai_configuration_changed', 409)
+        if matched:
+            result['tool_operations'] = propose(cur,tenant,actor,current_agent,tool_plan,matched)
         cur.execute("""UPDATE saas_chat_ai_runs SET status='completed',result=%s::jsonb,updated_at=now()
             WHERE tenant_id=%s::uuid AND request_id=%s::uuid""", (json.dumps(result),tenant,request))
     return result

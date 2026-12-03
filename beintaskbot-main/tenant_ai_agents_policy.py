@@ -262,7 +262,7 @@ def trigger(data, *, creating=False):
             out['condition']['expert_agent_ids']=ids(condition['expert_agent_ids'])
     if creating or 'actions' in data:
         actions = data.get('actions', [])
-        allowed = {'handoff','handoff_after_reply','call_expert','create_task','update_phone','move_stage',
+        allowed = {'handoff','handoff_after_reply','call_expert','create_task','update_phone','move_stage','crm_create_task',
             'native_find_create_contact','native_find_create_company','native_find_create_deal','native_move_stage',
             'native_assign_responsible','native_create_task','native_get_deal_status','native_get_task_status'}
         if not isinstance(actions, list) or len(actions) > 4 or any(action not in allowed for action in actions):
@@ -276,7 +276,9 @@ def trigger(data, *, creating=False):
         raise TenantLinearError('Tapşırıq yaratmaq üçün tapşırıq mətnini daxil edin.')
     required_native={'native_find_create_company':'native_company_name','native_find_create_deal':'native_deal_title',
         'native_move_stage':'native_stage_id','native_assign_responsible':'native_responsible_id','native_create_task':'native_task_text',
-        'native_get_task_status':'native_task_id'}
+        'native_get_task_status':'native_task_id','crm_create_task':'native_task_text'}
+    if 'crm_create_task' in actions and not condition.get('semantic'):
+        raise TenantLinearError('ai_tool_requires_semantic_trigger',400)
     for action,field in required_native.items():
         if action in actions and not condition.get(field):raise TenantLinearError(f'{field} tələb olunur.')
     if ('native_find_create_deal' in actions or 'native_move_stage' in actions) and not (condition.get('native_pipeline_id') and condition.get('native_stage_id')):
