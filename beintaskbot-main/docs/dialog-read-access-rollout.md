@@ -24,8 +24,11 @@ do not determine the lifetime of an authorized open transcript.
 - Both `DIALOG_READ_ACCESS_TENANTS` (tenant IDs) and `DIALOG_READ_ACCESS_PROVIDERS`
   (`connect`, `tiktok`) are CSV allowlists. Both must include the route; unset
   by default. No new database migration or change to employee rights.
-- Start with a staging tenant and ordinary direct WhatsApp chats. Group,
-  merged/aliased routes, archive views, case-scoped access and read-only overview
+- Group routes are separately enabled by `DIALOG_READ_ACCESS_GROUP_TENANTS`.
+  The proof and history bind their scope to the exact currently authorized set
+  of group sources. A changed set invalidates the old preview; absent explicit
+  source enumeration or on a failed check, the group stays on the legacy path.
+  Start with a staging tenant. Merged/aliased routes, archive views, case-scoped access and read-only overview
   paths keep the existing checks. For TikTok, deploy the compatible gateway
   before including `tiktok`; both the private proof and scoped history must be
   available. Verify the pilot on an operator account, not only owner overview.

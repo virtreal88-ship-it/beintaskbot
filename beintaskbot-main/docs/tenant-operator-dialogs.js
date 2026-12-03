@@ -3964,7 +3964,8 @@
     if(route.search_overview_read_only===true&&!route.search_overview_query)route.search_overview_query=String(searchValue($('operatorSearch'))).trim();
     const separateMode=!options.legacyAccess&&!embeddedConversation&&!caseLocationKey&&!ownerOverviewMode()
       &&!route.case_attachment&&!route.source_message_id&&!route.search_overview_read_only&&!route.owner_overview_read_only
-      &&!route.archive_read_only&&!historyMergeId(route)&&!route.history_pair_id&&!isDialogGroup(route)
+      &&!route.archive_read_only&&!historyMergeId(route)&&!route.history_pair_id
+      &&(!isDialogGroup(route)||window.tenantProfileSnapshot?.capabilities?.dialog_read_access_groups===true)
       &&route.provider==='connect'&&window.tenantDialogReadAccess?.eligible(member,route);
     if(!separateMode&&separateRead){separateRead.close();separateRead=null;}
     const previousRoute=currentDialog,routeChanged=!sameDialog(currentDialog,route),hadPrevious=!!currentDialog;

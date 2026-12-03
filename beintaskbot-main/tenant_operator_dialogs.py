@@ -2313,10 +2313,13 @@ def history(profile,provider,lead_id,channel='',conversation='',before=None,anch
     fast_scope = {}
     if (provider=='connect' and not anchor and not shared_archive and not owner_overview and not search_overview
             and not history_merge and not paired_history and len(history_members)==1
-            and not group_jid(conversation) and dialog.get('customer_kind') in ('contact','')
+            and (group_jid(conversation) or dialog.get('customer_kind') in ('contact',''))
             and requested_route==history_scope['canonical_route']):
-        from tenant_dialog_read_access import enabled_providers, scope_key
-        if 'connect' in enabled_providers(profile):
+        from tenant_dialog_read_access import enabled_providers, groups_enabled, group_scope_key, scope_key
+        if group_jid(conversation):
+            if groups_enabled(profile) and dialog.get('customer_kind')=='group' and group_channels is not None:
+                fast_scope['independent_read_scope']=group_scope_key(tenant,requested_route,group_channels)
+        elif 'connect' in enabled_providers(profile):
             fast_scope['independent_read_scope']=scope_key(tenant,requested_route)
     return {**fast_scope,**operator_timeline,**shared_reminder_timeline,**internal_comment_timeline,**case_timeline,
             **({'group_read_targets':group_read_targets} if group_read_targets else {}),
