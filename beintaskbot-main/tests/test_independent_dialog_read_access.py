@@ -78,6 +78,18 @@ def test_group_history_scope_tracks_authorized_sources(scoped, monkeypatch):
     assert 'independent_read_scope' not in dialogs.history(PROFILE, 'connect', 251, CA, group)
 
 
+def test_malformed_group_jid_never_gets_direct_chat_proof(scoped, monkeypatch):
+    enable(monkeypatch)
+    monkeypatch.setenv('DIALOG_READ_ACCESS_GROUP_TENANTS', A)
+    monkeypatch.setattr(platform, '_connect', lambda: scoped)
+    malformed='invalid@g.us'
+    scoped.execute("UPDATE saas_connect_conversations SET conversation_id=%s WHERE tenant_id=%s::uuid AND connect_channel_id=%s::uuid AND lead_id=251", (malformed,A,CA))
+    scoped.commit()
+    with pytest.raises(TenantLinearError) as refused:
+        access.connect_confirmation(PROFILE, dict(ROUTE, conversation_id=malformed))
+    assert refused.value.status == 409
+
+
 def test_group_proof_matches_history_with_active_lifecycle(episodes, monkeypatch):
     enable(monkeypatch)
     monkeypatch.setenv('DIALOG_READ_ACCESS_GROUP_TENANTS', A)

@@ -79,7 +79,8 @@ def connect_confirmation(profile, route):
             raise TenantLinearError("dialog_unavailable", 404)
         from tenant_ai_group_coordination import group_jid
         is_group=bool(group_jid(route['conversation_id']))
-        if (row['linked'] or (is_group and (not groups_enabled(profile) or row['conversation_kind'] != 'group'))
+        if (row['linked'] or (not is_group and route['conversation_id'].endswith('@g.us'))
+                or (is_group and (not groups_enabled(profile) or row['conversation_kind'] != 'group'))
                 or (not is_group and row['conversation_kind'] not in ('', 'contact'))):
             raise TenantLinearError("legacy_route", 409)
         require_access(cur,tenant,actor,"connect",route["channel_id"],route["conversation_id"],

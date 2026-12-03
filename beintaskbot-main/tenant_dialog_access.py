@@ -52,7 +52,7 @@ def sql_filter(policy, provider='provider', source='channel_id', action='view'):
 
 
 def require_source(cur, tenant, policy, provider, source='', action='view', *, snapshot_view=False):
-    """Hold source/membership grants through the caller's transaction."""
+    """Check source grants; hold them unless using an isolated read snapshot."""
     if snapshot_view and action != 'view':
         raise ValueError('Read-only snapshot is for dialog viewing only')
     selected=scope(policy,action)
@@ -69,8 +69,8 @@ def require_source(cur, tenant, policy, provider, source='', action='view', *, s
       WHERE tenant_id=%s::uuid AND connect_channel_id=%s::uuid''' + ('' if snapshot_view else ' FOR SHARE'),(tenant,source))
     if not cur.fetchone():raise TenantLinearError('Источник недоступен.',404)
     if selected=='all':return
-    # Lock all existing source bindings and active employees. Changing or
-    # removing a binding or department waits until an authorized send finishes.
+    # Regular reads and sends hold source bindings through their transaction.
+    # Snapshot-only proofs instead see a consistent repeatable-read view.
     cur.execute('''SELECT m.telegram_id,m.department_id,m.active FROM saas_dialog_source_members ds
       JOIN saas_tenant_members m ON m.tenant_id=ds.tenant_id AND m.telegram_id=ds.employee_id
       WHERE ds.tenant_id=%s::uuid AND ds.provider='connect' AND ds.source_id=%s::uuid
