@@ -20,7 +20,8 @@ const row={thread,title:'Synthetic customer',can_reply:true,state:'accepted',crm
   for(const width of [1366,390]){
    const page=await browser.newPage({viewport:{width,height:900}});
    const sends=[],requests=[],errors=[];
-   let messages=[incoming],deliveries=[];
+   let messages=[incoming],deliveries=[],approvalRequired=false;
+   const readApprovals=[];
    page.on('pageerror',error=>errors.push(error.message));
    await page.route('**/*',async route=>{
     const job=route.request(),url=new URL(job.url()),name=url.pathname,query=url.searchParams;
@@ -30,6 +31,12 @@ const row={thread,title:'Synthetic customer',can_reply:true,state:'accepted',crm
      return fs.existsSync(file)?route.fulfill({path:file}):route.fulfill({status:404,body:''});
     }
     if(name==='/api/platform/me')return route.fulfill({json:profile});
+    if(name==='/api/platform/ai/tool-operations/00000000-0000-0000-0000-000000000301'){
+      const command=job.postDataJSON();
+      assert.equal(command.expected_tenant_id,tenant);assert.equal(command.expected_user_id,33);
+      readApprovals.push(command.decision);
+      return route.fulfill({json:{success:true,result:{state:'applied',result:{document_count:1}}}});
+    }
     if(name==='/api/platform/integrations/tiktok/dialogs'){
      assert.equal(query.get('inbox'),'1');
      if(query.has('ai')){
@@ -37,6 +44,8 @@ const row={thread,title:'Synthetic customer',can_reply:true,state:'accepted',crm
       const command=job.postDataJSON();
       requests.push(command);
       const latest=messages.at(-1);
+      if(approvalRequired)return route.fulfill({json:{available:true,approval_required:true,source_message_id:latest.message,
+        tool_operations:[{id:'00000000-0000-0000-0000-000000000301',tool_id:'crm.documents',text:''}]}});
       return route.fulfill({json:{available:true,text:command.review?'Review this reply':'Manual AI draft',source_message_id:latest.message}});
      }
      if(job.method()==='POST'&&!query.has('read')&&!query.has('work')){
@@ -70,6 +79,18 @@ const row={thread,title:'Synthetic customer',can_reply:true,state:'accepted',crm
    assert.ok(requests[1].request);
    assert.equal(sends.length,0);
    await editor.fill('The employee edited this draft');
+   approvalRequired=true;
+   await page.locator('[data-external-draft]').click();
+   await page.locator('#operatorAIToolOperations button').first().waitFor();
+   assert.equal(await editor.inputValue(),'The employee edited this draft');
+   assert.equal(requests.length,3);
+   await page.locator('#operatorAIToolOperations button').first().click();
+   await page.waitForFunction(()=>!document.querySelector('#operatorAIToolOperations button'));
+   assert.deepEqual(readApprovals,['approve']);
+   assert.equal(requests.length,3,'read approval never automatically requests another AI draft');
+   assert.equal(sends.length,0);
+   assert.equal(await editor.inputValue(),'The employee edited this draft');
+   approvalRequired=false;
    await page.locator('[data-tiktok-send]').click();
    await page.waitForFunction(()=>document.querySelector('[data-message-id="outgoing"]'));
    assert.equal(sends.length,1);

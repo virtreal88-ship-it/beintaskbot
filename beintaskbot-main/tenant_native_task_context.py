@@ -23,14 +23,14 @@ def normalize_origin(value, deal_id):
             raise ValueError('invalid task origin')
         return {**value,'channel_id':str(uuid.UUID(value['channel_id']))}
     if kind == 'dialog' and set(value) == {'kind','provider','lead_id','channel_id','conversation_id'}:
-        if value['provider'] not in ('connect','kommo'):
+        if value['provider'] not in ('connect','kommo','operator_widget'):
             raise ValueError('invalid task origin')
         lead = int(value['lead_id'])
         channel, conversation = value['channel_id'], value['conversation_id']
         if (not 0 < lead < 2**63 or not isinstance(channel,str) or len(channel)>256
                 or not isinstance(conversation,str) or len(conversation)>256):
             raise ValueError('invalid task origin')
-        if value['provider']=='connect':
+        if value['provider'] in ('connect','operator_widget'):
             channel = str(uuid.UUID(channel))
         return {**value, 'lead_id': lead, 'channel_id': channel}
     raise ValueError('invalid task origin')
@@ -50,6 +50,10 @@ def _case_route(cur, profile, case_id, action):
 
 
 def authorized_route(cur, profile, source):
+    if source.get('provider')=='operator_widget':
+        from tenant_ai_tool_source import widget_authority
+        row,actor,policy=widget_authority(cur,profile,source,write=False)
+        return str(profile['tenant_id']),actor,policy,{**source,'widget_row':row}
     from tenant_dialog_crm_relations import _route
     return _route(cur, profile, source)
 
@@ -93,6 +97,13 @@ def inherit(cur, tenant, actor, origin, deal, *, tiktok_thread=None):
     if source.get('provider')=='tiktok':
         from tenant_native_task_links import proof
         proof(cur,profile,source,tiktok_thread=tiktok_thread)
+        return context
+    if source.get('provider')=='operator_widget':
+        from tenant_ai_tool_source import widget_authority
+        from tenant_operator_widget_queue import attach_companies
+        row,_,policy=widget_authority(cur,profile,source)
+        attach_companies(cur,policy,source['channel_id'],[row])
+        context['company_id']=row.get('crm_company_id')
         return context
     _, _, policy, route = authorized_route(cur, profile, source)
     if source.get('provider')=='kommo':
@@ -187,6 +198,8 @@ def visible_context(cur, profile, task):
             except TenantLinearError as error:
                 if error.status not in (403,404,409):
                     raise
+                if source['provider']=='operator_widget':
+                    task.pop('related_dialog',None)
             else:
                 task['ordinary_dialog_read']=True
     if task.get('deal_id'):

@@ -168,6 +168,9 @@ def handler(member_from_request, canonical_origin, logger, resource, request_pro
                 elif resource == 'follow_ups':
                     from tenant_ai_follow_up_store import execute
                     result = await asyncio.to_thread(execute, profile, request.match_info['agent_id'])
+                elif resource == 'tools':
+                    from tenant_ai_tool_grants import settings
+                    result = await asyncio.to_thread(settings, profile, request.match_info['agent_id'])
                 elif resource == 'triggers':
                     result = await asyncio.to_thread(list_triggers,profile,request.match_info['agent_id'])
                 elif resource == 'conversation_state':
@@ -277,6 +280,15 @@ def handler(member_from_request, canonical_origin, logger, resource, request_pro
                 elif resource == 'follow_ups' and method == 'POST':
                     from tenant_ai_follow_up_store import execute
                     result = await asyncio.to_thread(execute, profile, request.match_info['agent_id'], payload)
+                elif resource == 'tools' and method == 'PATCH':
+                    from tenant_ai_tool_grants import settings
+                    result = await asyncio.to_thread(settings, profile, request.match_info['agent_id'], payload)
+                elif resource == 'tool_operation' and method == 'POST':
+                    from tenant_ai_crm_tool_runtime import resolve_request
+                    result = await resolve_request(profile, request.match_info['operation_id'], payload)
+                elif resource == 'live_follow_ups' and method == 'POST':
+                    from tenant_ai_follow_up_live import execute_request
+                    result = await execute_request(profile, payload)
                 elif resource == 'triggers' and method == 'POST':
                     result = await asyncio.to_thread(save_trigger,profile,request.match_info['agent_id'],payload)
                 elif resource == 'trigger' and method == 'PATCH':

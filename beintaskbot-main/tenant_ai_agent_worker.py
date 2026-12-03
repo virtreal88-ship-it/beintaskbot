@@ -1485,6 +1485,8 @@ async def run_worker(kommo_request, logger, wait_slot):
     campaigns = asyncio.create_task(run_campaigns(logger), name='knowledge-campaigns')
     from tenant_knowledge_live_queue import run as run_live_cases
     live_cases = asyncio.create_task(run_live_cases(logger), name='knowledge-live-cases')
+    from tenant_ai_follow_up_live import run as run_follow_ups
+    follow_ups = asyncio.create_task(run_follow_ups(logger), name='ai-follow-ups')
     try:
         while True:
             try:
@@ -1499,6 +1501,11 @@ async def run_worker(kommo_request, logger, wait_slot):
                 logger.warning('AI agent queue polling failed')
                 await asyncio.sleep(2)
     finally:
+        follow_ups.cancel()
+        try:
+            await follow_ups
+        except asyncio.CancelledError:
+            pass
         campaigns.cancel()
         try:
             await campaigns

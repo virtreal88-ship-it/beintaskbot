@@ -5223,6 +5223,7 @@
     }
     const byId=new Map((old.messages||[]).map(m=>[String(m.id),m]));
     const newIncoming=(latest.messages||[]).some(message=>message.direction==='incoming'&&!byId.has(String(message.id)));
+    if(newIncoming&&!latest.anchor_message_id)window.tenantAITools?.dialogChanged($('operatorAIReplyStatus'));
     updateDeliveryEvidence(latest,latest.dialog);updateAudioEvidence(latest,latest.dialog);updateVisualEvidence(latest,latest.dialog);
     for(const message of latest.messages||[]){
       const prior=byId.get(String(message.id));
@@ -5270,13 +5271,20 @@
       channel_id:route.channel_id,conversation_id:route.conversation_id,
       ...(manual?{request_id:crypto.randomUUID()}:{review:true})};
     api('dialogs/copilot','POST',payload).then(result=>{
-      if(!same()||input.value!==before||!result?.text)return;
+      if(!same()||input.value!==before)return;
       if(!manual&&(result.source_message_id!==sourceId||anchor(latest(currentPage?.messages))!==sourceId))return;
+      if(result?.approval_required===true){
+        if(result.source_message_id===sourceId&&anchor(latest(currentPage?.messages))===sourceId)window.tenantAITools?.showReadApprovalRequired?.(status,result,api,same);
+        return;
+      }
+      if(!result?.text)return;
       input.value=result.text;input.dispatchEvent(new Event('input',{bubbles:true}));
       if(status)status.textContent=t('aiReplyReady');
+      window.tenantAITools?.showOperations(status,result.tool_operations,api,same);
       if(manual)input.focus();
     }).catch(error=>{
-      if(manual&&same()&&status)status.textContent=error.message||t('aiReplyError');
+      const issue=window.tenantAITools?.draftError?.(error);
+      if((manual||issue)&&same()&&status)status.textContent=issue||error.message||t('aiReplyError');
     }).finally(()=>draftFlights.delete(key));
   }
 
@@ -5336,6 +5344,17 @@
     if(route.provider==='connect'&&!route.archive_read_only){const configure=document.createElement('button');configure.type='button';configure.className='outline';configure.textContent=t('groupSettingsTitle');configure.dataset.operatorGroupSettings='true';configure.onclick=()=>openGroupSettings(route);primaryHost.append(configure);}
     const menu=$('operatorMoreActions'),menuList=moreHost;
     const appendMenu=button=>{button.setAttribute('role','menuitem');menuList.append(button);};
+    if(['connect','operator_widget'].includes(route.provider)&&route.can_send&&!isDialogGroup(route)&&!embeddedConversation&&window.tenantAITools){
+      const follow=document.createElement('button');
+      follow.type='button';
+      follow.textContent=window.tenantAITools.followLabel();
+      follow.onclick=()=>{
+        if(!same())return;
+        menu.open=false;
+        window.tenantAITools.showFollowUps($('operatorAIReplyStatus'),route,api,same);
+      };
+      appendMenu(follow);
+    }
     if(route.test_recording_import_allowed){
       const upload=document.createElement('button');upload.type='button';upload.textContent='Добавить тестовую запись звонка';
       upload.onclick=()=>{const file=document.createElement('input');file.type='file';file.accept='.beincall.zip,application/zip';

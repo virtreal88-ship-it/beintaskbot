@@ -99,6 +99,28 @@ jobs:
           tests/test_tenant_ai_testing.py
           tests/test_tenant_ai_follow_up_policy.py
           tests/test_tenant_ai_follow_up_store.py
+          tests/test_internal_ai_tools.py
+          tests/test_ai_tool_grant_revalidation.py
+          tests/test_ai_tool_receipt_access.py
+          tests/test_ai_tool_audit_reason.py
+          tests/test_ai_tools_tiktok_ui_flow.py
+          tests/test_ai_tool_approval_postgres.py
+          tests/test_ai_tool_approved_documents.py
+          tests/test_ai_tool_read_renewal_postgres.py
+          tests/test_ai_unverified_phone.py
+          tests/test_ai_unverified_phone_postgres.py
+          tests/test_ai_deal_assignment.py
+          tests/test_ai_deal_assignment_postgres.py
+          tests/test_ai_existing_deal_selection.py
+          tests/test_ai_existing_deal_selection_postgres.py
+          tests/test_ai_tiktok_support.py
+          tests/test_ai_tiktok_deal_stage_followup.py
+          tests/test_ai_tiktok_deal_stage_followup_postgres.py
+          tests/test_ai_follow_up_selected_deal.py
+          tests/test_ai_follow_up_selected_deal_postgres.py
+          tests/test_ai_widget_deal_stage_followup.py
+          tests/test_ai_widget_deal_stage_followup_postgres.py
+          tests/test_ai_crm_tools_sources.py
           tests/test_tenant_ai_testing_api.py
           tests/test_media_spend_budget.py
           tests/test_media_spend_grant_postgres.py
