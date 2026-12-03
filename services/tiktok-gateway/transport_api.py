@@ -77,8 +77,10 @@ def transport_endpoint(journal, scope, token, runtime, scheduler, send_enabled):
                                 (*scope,identifier(q["thread"]),q["generation"])).fetchone():
                                 raise LookupError()
                             before=float(q.get("before",2**63-1))
-                            rows=db.execute("""SELECT position AS sequence,message,sender,outgoing,body,sent_at
-                                FROM messages WHERE tenant=? AND account=? AND thread=? AND position<?
+                            rows=db.execute("""SELECT m.position AS sequence,m.message,m.sender,m.outgoing,m.body,m.sent_at,
+                                       x.kind AS media_kind,x.content IS NOT NULL AS media_ready
+                                FROM messages m LEFT JOIN message_media x USING(tenant,account,thread,message)
+                                WHERE m.tenant=? AND m.account=? AND m.thread=? AND m.position<?
                                 ORDER BY position DESC LIMIT 100""",(*scope,q["thread"],before)).fetchall()
                             return {"generation":q["generation"],"messages":[dict(r) for r in reversed(rows)]}
                     return response(await asyncio.to_thread(history))

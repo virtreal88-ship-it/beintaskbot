@@ -311,9 +311,10 @@ class RailwayBrowser:
         if context is not None:
             await context.__aexit__(None, None, None)
 
-    async def close_job_page(self):
+    async def close_job_page(self, idle_handle=None):
         async with self.job_lock:
-            await self._release_job_page()
+            if idle_handle is None or idle_handle is self.idle_close:
+                await self._release_job_page()
 
     @asynccontextmanager
     async def job_page(self):
@@ -340,8 +341,11 @@ class RailwayBrowser:
                 raise
             finally:
                 if self.job_context is not None:
-                    self.idle_close = asyncio.get_running_loop().call_later(
-                        4, lambda: asyncio.create_task(self.close_job_page()))
+                    # Cover a normal 15s poll without launching Chrome again. The
+                    # profile still closes after idle time or 90s of continuous use.
+                    handle = asyncio.get_running_loop().call_later(
+                        18, lambda: asyncio.create_task(self.close_job_page(handle)))
+                    self.idle_close = handle
 
     def connect(self, card):
         if self.closed_cards.get(card, 0) > time.monotonic():
@@ -359,6 +363,7 @@ class RailwayBrowser:
 
     async def pair(self):
         try:
+            await self.close_job_page()
             try:
                 await self.timed_login()
             except PairingPostponed:
@@ -590,7 +595,7 @@ class RailwayBrowser:
         if (self.state not in ("connected","sync_error")
                 or not self.journal.knows_thread(*self.scope,thread)):
             raise Conflict("Conversation unavailable")
-        async with asyncio.timeout(80), self.page() as page:
+        async with asyncio.timeout(80), self.job_page() as page:
             if self.state not in ("connected","sync_error"):
                 raise Conflict("Account state changed")
             await page.goto(INBOX,wait_until="domcontentloaded",timeout=12000)
@@ -623,7 +628,6 @@ class RailwayBrowser:
         self.inbox_order = {thread: rank for rank, thread in enumerate(head)}
         requested = self.requested_history
         older = next(iter(self.older_requests),None)
-        self.requested_history = None
         visited = set()
         failed = 0
 
@@ -665,7 +669,7 @@ class RailwayBrowser:
         archive = [thread for thread in pending if thread not in self.inbox_order]
         # A changed inbox row must never wait behind a slow historical scroll.
         for thread in hot+([requested] if requested else [])+head[:3]+rotating+archive:
-            if thread in deferred and thread!=requested:
+            if thread in visited or (thread in deferred and thread!=requested):
                 continue
             if time.monotonic() >= deadline or await asyncio.to_thread(self.journal.has_queued_send,*self.scope):
                 if requested and requested not in visited and self.requested_history is None:
@@ -673,6 +677,8 @@ class RailwayBrowser:
                 self.last_history_batch={"checked":len(visited),"unavailable":failed}
                 return failed == 0
             await sync_once(thread)
+            if thread == requested and self.requested_history == requested:
+                self.requested_history = None
         self.last_history_batch = {"checked":len(visited),"unavailable":failed}
         if await asyncio.to_thread(self.journal.has_queued_send,*self.scope):
             return failed == 0
@@ -682,25 +688,37 @@ class RailwayBrowser:
                 self.older_complete.add(older)
             except (LookupError,ValueError,TimeoutError,BrowserTimeout):
                 pass
-            finally:
-                self.older_requests.pop(older,None)
+            self.older_requests.pop(older,None)
         now=time.monotonic()
         full=now>=self.next_full_list_scan
         if not full and not older:
             return failed == 0
-        if full:
-            self.next_full_list_scan=now+1800
         try:
             await sync_thread_list(frame, self.journal, *self.scope, enqueue_new=primed, recent_only=not full)
         except (LookupError, Conflict, TimeoutError, BrowserTimeout):
             # The recent histories above have already been committed. A partial
             # directory scan has its own status and never invalidates those reads.
             self.last_history_batch["directory_incomplete"] = True
+            if full:
+                self.next_full_list_scan = now + 60
+        else:
+            if full:
+                self.next_full_list_scan = now + 1800
         return failed == 0
 
     async def run(self, job):
         try:
-            return await self._run(job)
+            try:
+                return await self._run(job)
+            except (BrowserTimeout, TimeoutError, BrowserError):
+                # Only initial read operations can be retried. All live access,
+                # recipient and ownership checks run again in the new page.
+                if (job["kind"] != "send" or job.get("_click_attempted")
+                        or job.get("_stage") not in {"session", "owner", "history"}
+                        or self.state not in {"connected", "sync_error", "resuming"}
+                        or self.card is not None):
+                    raise
+                return await self._run(job)
         finally:
             if job["kind"] == "comment_reply":
                 from comments import finish
@@ -847,10 +865,8 @@ class RailwayBrowser:
                             self.journal.note_submission(job, observation)
                 else:
                     self.last_history_batch = None
-                    if await frame.locator(EMPTY).first.is_visible() and not await frame.locator(THREAD).first.is_visible():
-                        self.state = "connected"
-                        return
-                    synced = await self.sync_inbox(frame)
+                    empty = await frame.locator(EMPTY).first.is_visible() and not await frame.locator(THREAD).first.is_visible()
+                    synced = empty or await self.sync_inbox(frame)
                     try:
                         from comments import scan
                         await scan(self,page)

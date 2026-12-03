@@ -210,6 +210,8 @@ class Journal:
                 db.execute("ALTER TABLE outbox ADD COLUMN candidate TEXT")
             if "dispatch_started" not in {r["name"] for r in db.execute("PRAGMA table_info(outbox)")}:
                 db.execute("ALTER TABLE outbox ADD COLUMN dispatch_started REAL")
+            if "content_sha256" not in {r["name"] for r in db.execute("PRAGMA table_info(message_media)")}:
+                db.execute("ALTER TABLE message_media ADD COLUMN content_sha256 TEXT")
             if "file_digest" not in {r["name"] for r in db.execute("PRAGMA table_info(outbox)")}:
                 db.execute("ALTER TABLE outbox ADD COLUMN file_digest TEXT")
             db.execute("""CREATE TABLE IF NOT EXISTS outgoing_files(tenant TEXT,account TEXT,request TEXT,mime TEXT,
@@ -400,8 +402,9 @@ class Journal:
                             (tenant,account)).fetchone()[0]
             if used+len(content)>256*1024*1024:
                 return
-            db.execute("""UPDATE message_media SET mime=?,content=? WHERE tenant=? AND account=? AND thread=?
-                          AND message=? AND kind=? AND content IS NULL""",(mime,content,tenant,account,thread,message,kind))
+            db.execute("""UPDATE message_media SET mime=?,content=?,content_sha256=?
+                          WHERE tenant=? AND account=? AND thread=? AND message=? AND kind=? AND content IS NULL""",
+                       (mime,content,hashlib.sha256(content).hexdigest(),tenant,account,thread,message,kind))
 
     def missing_media(self, tenant, account, thread):
         if not self.media_capacity():return set()
@@ -588,7 +591,12 @@ class Journal:
             # the gap without invalidating any saved read position or dispatch boundary.
             inside = {}
             if previous and any(r.get("kind") for r in rows[:first_new]):
-                known = {r[0]:r[1] for r in db.execute("SELECT message,position FROM messages WHERE tenant=? AND account=? AND thread=?",scope)}
+                known = {}
+                for start in range(0, first_new, 500):
+                    window = ids[start:min(start + 500, first_new)]
+                    marks = ",".join("?" for _ in window)
+                    known.update(db.execute(f"""SELECT message,position FROM messages
+                        WHERE tenant=? AND account=? AND thread=? AND message IN ({marks})""", (*scope, *window)))
                 left=None
                 for i in range(first_new):
                     if ids[i] not in known:
@@ -611,7 +619,7 @@ class Journal:
                         WHERE tenant=? AND account=? ON CONFLICT(tenant,account,generation,thread) DO UPDATE
                         SET uid=CASE WHEN uid=excluded.uid AND peer=excluded.peer THEN uid ELSE '' END""",
                         (tenant,account,thread,facts[0],uid,tenant,account))
-                existing = db.execute("""SELECT m.sender,m.outgoing,m.body,m.position,x.kind FROM messages m
+                existing = db.execute("""SELECT m.sender,m.outgoing,m.body,m.position,x.kind,x.content IS NOT NULL AS media_ready FROM messages m
                     LEFT JOIN message_media x USING(tenant,account,thread,message)
                     WHERE m.tenant=? AND m.account=? AND m.thread=? AND m.message=?""", key).fetchone()
                 if existing is not None:
@@ -620,16 +628,20 @@ class Journal:
                     upgrade = existing["kind"] == "unsupported" and kind in playable
                     placeholder = existing["kind"] in playable and kind == "unsupported"
                     if (tuple(existing)[:2] != facts[:2] or index >= first_new
-                            or (existing["body"] != facts[2] and not (upgrade or placeholder))):
+                            or (existing["body"] != facts[2] and not (upgrade or placeholder
+                                or existing["kind"] == kind == "unsupported"))):
                         raise Conflict("Existing message has different facts")
                     if last_position is not None and existing["position"] <= last_position:
                         raise Conflict("Overlapping history changed order or has a gap")
-                    if upgrade:
+                    # Older builds inferred audio from a placeholder's CSS marker.
+                    # Keep a saved playable file, but correct an unverified label on reread.
+                    unverified_audio = existing["kind"] == "audio" and not existing["media_ready"] and kind == "unsupported"
+                    if upgrade or unverified_audio:
                         db.execute("UPDATE messages SET body=? WHERE tenant=? AND account=? AND thread=? AND message=?",
                                    (facts[2], *key))
                         db.execute("""UPDATE message_media SET kind=?,share_url=?
-                            WHERE tenant=? AND account=? AND thread=? AND message=? AND kind='unsupported'""",
-                                   (kind,row.get("share_url"),*key))
+                            WHERE tenant=? AND account=? AND thread=? AND message=? AND kind=?""",
+                                   (kind,row.get("share_url"),*key,existing["kind"]))
                     if row.get("quote"):
                         db.execute("INSERT OR IGNORE INTO message_quotes VALUES(?,?,?,?,?,?)",(*key,row["quote"][:6000],row.get("quoted_id")))
                     if row.get("kind"):

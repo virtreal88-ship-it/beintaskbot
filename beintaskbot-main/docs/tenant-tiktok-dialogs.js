@@ -337,7 +337,7 @@
       for(const row of latest){
         if(!seen.has(row.message))continue;
         const prior=view.messages.find(item=>item.message===row.message);
-        if((row.media_ready&&!prior.media_ready)||(prior.media_kind==='unsupported'&&row.media_kind!=='unsupported')){
+        if((row.media_ready&&!prior.media_ready)||(row.media_kind&&row.media_kind!==prior.media_kind)){
           Object.assign(prior,row);
           view.log.querySelector('[data-message-id="'+CSS.escape(row.message)+'"]')?.replaceWith(renderMessage(row));
         }
@@ -731,7 +731,7 @@
     const actions=form.querySelector('.operator-composer-actions');
     if(context.upload && window.tenantTikTokComments){
       const copy=window.tenantTikTokComments.copy(),picker=node('input');picker.type='file';picker.hidden=true;
-      picker.accept='image/png,image/jpeg,image/gif,image/webp,audio/ogg,audio/mpeg,audio/webm,audio/wav,audio/mp4,video/mp4,video/webm';
+      picker.accept='image/png,image/jpeg,video/mp4';
       const attach=node('button','+','outline operator-icon-action');attach.type='button';attach.title=copy[8];attach.setAttribute('aria-label',copy[8]);
       view.attachButton=attach;attach.onclick=()=>picker.click();
       const info=node('button','','outline');info.type='button';info.hidden=true;view.fileInfo=info;
