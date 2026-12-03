@@ -196,6 +196,7 @@ EXPECTED_API += (('POST','/api/platform/dialog-documents'),)
 EXPECTED_API += (('GET','/api/platform/integrations/tiktok/dialogs'),('POST','/api/platform/integrations/tiktok/dialogs'))
 EXPECTED_API += (('GET','/api/platform/integrations/whatsapp'),('POST','/api/platform/integrations/whatsapp'))
 FACTORIES += ('native_whatsapp_handler','dialog_compose_handler','whatsapp_message_actions_handler')
+EXPECTED_ASSETS += ['/assets/tenant-tiktok-comments.js']
 EXPECTED_ASSETS += ['/assets/tenant-dialog-new-chat.js','/assets/tenant-whatsapp-message-actions.js']
 EXPECTED_API += tuple((method,path) for method in ('GET','POST') for path in (
     '/api/platform/ai/dialogs/new','/api/platform/crm/chat/edit-message','/api/platform/crm/chat/delete-message'))
