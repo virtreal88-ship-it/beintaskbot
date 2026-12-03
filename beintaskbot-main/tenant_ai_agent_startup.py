@@ -81,6 +81,12 @@ def prepare_database() -> None:
         conn.commit()
         _provision_dialog_duplicates(conn)
         try:
+            from tenant_ai_follow_up_store import provision_schema as provision_follow_ups
+            with conn.transaction(), conn.cursor() as cur:
+                provision_follow_ups(cur)
+        except Exception:
+            logging.getLogger(__name__).warning('AI Follow-ups schema unavailable')
+        try:
             from tenant_dialog_internal_comments import provision_schema as provision_comments
             with conn.transaction(), conn.cursor() as cur:
                 provision_comments(cur)

@@ -110,6 +110,7 @@ ASSETS = (
     ('/assets/tenant-night-l10n.js', 'tenant-night-l10n.js', 'no-store'),
     ('/assets/tenant-ai-expert-editor.js', 'tenant-ai-expert-editor.js', 'no-store'),
     ('/assets/tenant-ai-agents.js', 'tenant-ai-agents.js', 'no-cache, max-age=0, must-revalidate'),
+    ('/assets/tenant-ai-follow-ups.js', 'tenant-ai-follow-ups.js', 'no-cache, max-age=0, must-revalidate'),
     ('/assets/tenant-ai-business-analyst.js', 'tenant-ai-business-analyst.js', 'no-cache, max-age=0, must-revalidate'),
     ('/assets/tenant-ai-analytics.js', 'tenant-ai-analytics.js', 'no-cache, max-age=0, must-revalidate'),
     ('/assets/tenant-ai-dashboard.css', 'tenant-ai-dashboard.css', 'no-cache, max-age=0, must-revalidate'),

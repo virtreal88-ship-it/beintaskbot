@@ -60,7 +60,7 @@ EXPECTED_ASSETS += ['/assets/tenant-dialog-quick-replies.js', '/assets/tenant-di
 EXPECTED_ASSETS += ['/assets/tenant-personal-dialog-reminders.js']
 EXPECTED_ASSETS += ['/assets/tenant-shared-dialog-reminders.js']
 EXPECTED_ASSETS += ['/assets/tenant-dialog-company.js']
-EXPECTED_ASSETS += ['/assets/tenant-dialogue-crm-panel.js']
+EXPECTED_ASSETS += ['/assets/tenant-dialogue-crm-panel.js','/assets/tenant-ai-follow-ups.js']
 
 AI_API = tuple((method, '/api/platform/ai/' + path) for path, methods in [
     ('dialogs/updates', ('GET',)),
@@ -145,6 +145,7 @@ AI_API = tuple((method, '/api/platform/ai/' + path) for path, methods in [
     ('reliability', ('GET',)), ('handoffs', ('GET',)), ('diagnostics', ('GET',)), ('agents/{agent_id}', ('PATCH','DELETE')),
     ('agents/{agent_id}/delete-preview', ('GET',)),
     ('agents/{agent_id}/archive-unused', ('POST',)),
+    ('agents/{agent_id}/follow-ups', ('GET','POST')),
     ('agents/{agent_id}/triggers', ('GET','POST')),
     ('agents/{agent_id}/triggers/{trigger_id}', ('PATCH','DELETE')),
     ('conversations/{conversation_id}/state', ('GET',)),
