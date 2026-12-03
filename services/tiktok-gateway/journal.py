@@ -565,13 +565,25 @@ class Journal:
                 facts = (identifier(row["sender"]), row["outgoing"], text_body(row["text"]))
                 if type(facts[1]) is not bool:
                     raise ValueError("Missing direction")
-                existing = db.execute("""SELECT sender,outgoing,body,position FROM messages
-                                      WHERE tenant=? AND account=? AND thread=? AND message=?""", key).fetchone()
+                existing = db.execute("""SELECT m.sender,m.outgoing,m.body,m.position,x.kind FROM messages m
+                    LEFT JOIN message_media x USING(tenant,account,thread,message)
+                    WHERE m.tenant=? AND m.account=? AND m.thread=? AND m.message=?""", key).fetchone()
                 if existing is not None:
-                    if tuple(existing)[:3] != facts or index >= first_new:
+                    kind = row.get("kind")
+                    playable = ("audio","video","image","share")
+                    upgrade = existing["kind"] == "unsupported" and kind in playable
+                    placeholder = existing["kind"] in playable and kind == "unsupported"
+                    if (tuple(existing)[:2] != facts[:2] or index >= first_new
+                            or (existing["body"] != facts[2] and not (upgrade or placeholder))):
                         raise Conflict("Existing message has different facts")
                     if last_position is not None and existing["position"] <= last_position:
                         raise Conflict("Overlapping history changed order or has a gap")
+                    if upgrade:
+                        db.execute("UPDATE messages SET body=? WHERE tenant=? AND account=? AND thread=? AND message=?",
+                                   (facts[2], *key))
+                        db.execute("""UPDATE message_media SET kind=?,share_url=?
+                            WHERE tenant=? AND account=? AND thread=? AND message=? AND kind='unsupported'""",
+                                   (kind,row.get("share_url"),*key))
                     if row.get("quote"):
                         db.execute("INSERT OR IGNORE INTO message_quotes VALUES(?,?,?,?,?,?)",(*key,row["quote"][:6000],row.get("quoted_id")))
                     if row.get("kind"):
@@ -728,6 +740,33 @@ class Journal:
             live = db.execute("SELECT 1 FROM dialog_incoming WHERE tenant=? AND account=? AND thread=? LIMIT 1",
                               (tenant,account,thread)).fetchone()
             return {"state":"waiting" if live else "idle","operator":None,"revision":0}
+
+    def work_events(self, tenant, account, thread):
+        scope = tenant, account, identifier(thread)
+        with closing(self.connection()) as db:
+            rows = db.execute("""SELECT revision,state,operator,occurred FROM dialog_work_events
+                WHERE tenant=? AND account=? AND thread=? ORDER BY revision DESC LIMIT 61""", scope).fetchall()
+        events = []
+        previous = rows.pop() if len(rows) == 61 else None
+        for row in reversed(rows):
+            state = row['state']
+            prior = previous['state'] if previous else None
+            kind, actor = None, row['operator']
+            target = None
+            if state == 'accepted':
+                if prior == 'accepted':
+                    kind, actor, target = 'transfer', previous['operator'], actor
+                else:
+                    kind = 'reopen' if prior in ('closed', 'dismissed') else 'accept'
+            elif state in ('closed', 'dismissed'):
+                kind = 'close' if state == 'closed' else 'no_reply'
+            elif state == 'waiting' and prior in ('closed', 'dismissed'):
+                kind = 'reopen'
+            if kind:
+                events.append({'id':f'tiktok-work:{row["revision"]:020d}', 'kind':kind,
+                    'at':row['occurred'], 'operator':actor, 'target':target})
+            previous = row
+        return events
 
     def queue(self, tenant, account, request, thread, body, *, allow_new=True, operator=None):
         key = (tenant, account, str(UUID(request)))

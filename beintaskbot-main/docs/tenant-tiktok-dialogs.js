@@ -63,7 +63,7 @@
     en:{back:'Back to dialogues',new:'New messages',unread:'unread',write:'Message to customer',send:'Send',company:'Company',retry:'Retry'}
   };
   const workCopy = {
-    ru:{idle:'',waiting:'Ожидает',accepted:'В работе',closed:'Завершён',dismissed:'Не требует ответа',accept:'Принять диалог',start:'Начать диалог',close:'Завершить',dismiss:'Не требует ответа',changed:'Состояние диалога изменилось. Обновите историю.'},
+    ru:{idle:'',waiting:'Ожидает',accepted:'В работе',closed:'Завершён',dismissed:'Не требует ответа',accept:'Принять диалог',start:'Начать диалог',close:'Завершить диалог',dismiss:'Не требует ответа',changed:'Состояние диалога изменилось. Обновите историю.'},
     az:{idle:'',waiting:'Gözləyir',accepted:'İşdədir',closed:'Tamamlanıb',dismissed:'Cavab tələb etmir',accept:'Dialoqu qəbul et',start:'Dialoqa başla',close:'Tamamla',dismiss:'Cavab tələb etmir',changed:'Dialoqun vəziyyəti dəyişdi. Tarixçəni yeniləyin.'},
     en:{idle:'',waiting:'Waiting',accepted:'In progress',closed:'Completed',dismissed:'No reply needed',accept:'Accept dialogue',start:'Start dialogue',close:'Complete',dismiss:'No reply needed',changed:'Conversation changed. Refresh its history.'}
   };
@@ -94,6 +94,7 @@
       const button=node('button',words()[action],entry?'primary':'outline'); button.type='button';
       button.dataset.tiktokWork=action;
       if(action==='transfer')button.textContent=({ru:'Передать',az:'Ötür',en:'Transfer'})[window.tenantI18n?.language]||'Передать';
+      window.tenantOperator.decorateLifecycleAction(button,action);
       button.disabled=!!view.transitioning;
       button.onclick=async()=>{
         if(view.transitioning||chat!==view)return;
@@ -297,9 +298,9 @@
       if(older)view.awaitingEarlier=result.earlier_pending===true;
       const seen=new Set(view.messages.map(row=>row.message));
       for(const row of latest){
-        if(!row.media_ready||!seen.has(row.message))continue;
+        if(!seen.has(row.message))continue;
         const prior=view.messages.find(item=>item.message===row.message);
-        if(!prior.media_ready){
+        if((row.media_ready&&!prior.media_ready)||(prior.media_kind==='unsupported'&&row.media_kind!=='unsupported')){
           Object.assign(prior,row);
           view.log.querySelector('[data-message-id="'+CSS.escape(row.message)+'"]')?.replaceWith(renderMessage(row));
         }
@@ -321,15 +322,24 @@
         fragment.append(bubble);
       }
       const log=view.log, height=log.scrollHeight, follow=atBottom(log);
-      if (older) { view.messages.unshift(...fresh);log.prepend(fragment);log.scrollTop+=log.scrollHeight-height; }
+      if (older) { view.messages.unshift(...fresh);log.prepend(fragment); }
       else {
         view.messages.push(...fresh);log.insertBefore(fragment,view.pendingHost);
-        if(follow)log.scrollTop=log.scrollHeight;
-        else if(newIncoming.length)view.jump.hidden=false;
+        if(!follow&&newIncoming.length)view.jump.hidden=false;
         reconcileCommands(view);
+      }
+      const savedEvents=Array.isArray(result.operator_events)?result.operator_events:view.operatorEvents;
+      const eventKey=JSON.stringify(savedEvents||[]);
+      if(fresh.length||eventKey!==view.operatorEventKey){
+        view.operatorEvents=savedEvents;view.operatorEventKey=eventKey;
+        const messages=view.messages.map(row=>({id:row.message,happened_at:row.sent_at?new Date(row.sent_at*1000).toISOString():null}));
+        window.tenantOperator.placeOperatorEvents(log,{messages,operator_events:savedEvents,showOperatorEventActors:true});
+      }
+      if(older)log.scrollTop+=log.scrollHeight-height;
+      else{
+        if(follow)log.scrollTop=log.scrollHeight;
         void markVisibleRead(view);
       }
-      if(fresh.length)window.tenantOperator.syncMessageDays(view.log);
       view.error.textContent='';
       if(older && view.awaitingEarlier)view.error.textContent='Запрошена более ранняя история TikTok.';
       else if(older && !latest.length && result.earlier_available)view.error.textContent='Более ранняя история пока недоступна.';
@@ -352,6 +362,7 @@
     view.input.disabled=!allowed;
     view.emoji?.setDisabled(!allowed);
     view.send.disabled=!allowed||!view.input.value.trim();
+    if(view.ai)view.ai.disabled=!allowed||!view.aiCapability?.available||!!view.aiBusy;
   }
   function reconcileCommands(view){
     const known=new Set(view.messages.map(row=>row.message));
@@ -541,7 +552,8 @@
     view.commandStatus.dataset.tiktokCommandStatus='';
     const form=node('form','','operator-composer');
     view.entry=node('div','','operator-accept-action');view.entry.dataset.tiktokEntry='';
-    const reason=({ru:'Для этого источника не назначен AI-помощник.',en:'No AI assistant is assigned to this source.',az:'Bu mənbəyə AI köməkçisi təyin edilməyib.'})[window.tenantI18n?.language]||'Для этого источника не назначен AI-помощник.';
+    const aiPreview=node('div');
+    const reason=({ru:'AI для TikTok',en:'AI for TikTok',az:'TikTok üçün AI'})[window.tenantI18n?.language]||'Для этого источника не назначен AI-помощник.';
     form.innerHTML=window.tenantOperator.composerContents({
       messageLabel:labels().write,sendLabel:labels().send,nativeTools:false,assistantReason:reason
     });
@@ -555,6 +567,39 @@
         event.preventDefault();send(view);
       }
     };
+    view.ai=form.querySelector('[data-external-draft]');
+    const aiCopy={
+      ru:{title:'Подготовить черновик AI',ai_agent_required:'Для TikTok нужен включённый агент с моделью и действующим расписанием.',ai_company_not_ready:'Проверьте подключение Chat AI и настройки AI-агентов компании.',ai_permission_required:'У сотрудника нет доступа к AI для этого источника.',ai_draft_unavailable:'Не удалось подготовить черновик AI.'},
+      az:{title:'AI qaralaması hazırla',ai_agent_required:'TikTok üçün aktiv AI agenti seçin.',ai_company_not_ready:'Şirkətin Chat AI ayarlarını yoxlayın.',ai_permission_required:'Bu mənbə üçün AI icazəsi yoxdur.',ai_draft_unavailable:'AI qaralaması hazırlanmadı.'},
+      en:{title:'Draft with AI',ai_agent_required:'Assign one enabled agent with a model and open schedule to TikTok.',ai_company_not_ready:'Check company Chat AI and agent settings.',ai_permission_required:'AI access is unavailable for this source.',ai_draft_unavailable:'Could not generate an AI draft.'}
+    }[window.tenantI18n?.language]||{title:'Draft with AI',ai_draft_unavailable:'Could not generate an AI draft.'};
+    if(context.source&&view.ai){
+      chatApi(context,{ai:'1'},null,view.abort.signal).then(capability=>{
+        if(!view.isCurrent())return;
+        view.aiCapability=capability;
+        const label=capability.available?aiCopy.title:aiCopy[capability.reason]||reason;
+        view.ai.title=label;view.ai.setAttribute('aria-label',label);
+        updateComposer(view,view.allowed);
+      }).catch(()=>{if(view.isCurrent())view.ai.title=aiCopy.ai_draft_unavailable;});
+      view.ai.onclick=async()=>{
+        if(view.ai.disabled||!view.isCurrent())return;
+        const before=view.input.value;
+        view.aiBusy=true;updateComposer(view,view.allowed);
+        try{
+          const result=await chatApi(context,{ai:'1'},{thread:view.id,request:crypto.randomUUID()},view.abort.signal);
+          if(!view.isCurrent()||!view.allowed)return;
+          if(view.input.value!==before||before.trim()){
+            const draft=node('p',result.text);
+            const use=node('button',labels().write,'outline');use.type='button';
+            use.onclick=()=>{if(view.isCurrent()&&view.allowed){view.input.value=result.text;view.input.oninput();view.input.focus();draft.remove();use.remove();}};
+            aiPreview.replaceChildren(draft,use);
+          }else{
+            view.input.value=result.text;view.input.oninput();view.input.focus();
+          }
+        }catch{if(view.isCurrent())view.error.textContent=aiCopy.ai_draft_unavailable;}
+        finally{view.aiBusy=false;if(view.isCurrent())updateComposer(view,view.allowed);}
+      };
+    }
     view.send=form.querySelector('[type="submit"]');
     view.send.dataset.tiktokSend='';view.send.classList.add('operator-composer-primary');
     try{
@@ -646,7 +691,7 @@
       body.append(related);void loadTasks();
     }
     workControls(view,row,context.readOnly);
-    body.append(scroll,view.error,view.commandStatus,view.entry,form);
+    body.append(scroll,view.error,aiPreview,view.commandStatus,view.entry,form);
     if(!layout.contains(body))layout.append(body);
     shell.append(layout);
     byId('operatorConversationContent').replaceChildren(shell);

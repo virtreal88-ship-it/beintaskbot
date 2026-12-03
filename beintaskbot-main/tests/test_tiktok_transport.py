@@ -555,8 +555,10 @@ class TransportTests(unittest.IsolatedAsyncioTestCase):
             finally:
                 await browser.close()
 
+    @patch("tenant_tiktok_ai_draft.availability", return_value={"available":False,"reason":"ai_agent_required"})
+    @patch("tenant_tiktok_api._employee_names", return_value={31:"Previous operator",33:"Test operator"})
     @patch("qr_login.DEFAULT_QR_PAUSE_SECONDS", 7)
-    async def test_shipped_dialogs_to_browser_and_recipient(self):
+    async def test_shipped_dialogs_to_browser_and_recipient(self, _employee_names, _ai_availability):
         tenant, account = str(uuid4()), str(uuid4())
         token="fixture-token-"*4
         received=[]
@@ -764,7 +766,9 @@ class TransportTests(unittest.IsolatedAsyncioTestCase):
                             self.assertEqual(await page.locator("[data-tiktok-chat]").get_by_text("Synthetic staff reply",exact=True).count(),1)
                             self.assertEqual(await page.locator("[data-tiktok-chat]").get_by_text("Second staff reply",exact=True).count(),1)
                             self.assertEqual(await page.get_by_role("button",name="Закрыть",exact=True).count(),0)
-                            await page.locator('.operator-composer [data-tiktok-work="close"]').click()
+                            close=page.locator('.operator-composer [data-tiktok-work="close"]')
+                            await close.click()
+                            await page.locator('[data-operator-timeline-event]').filter(has_text='Диалог завершён').wait_for(timeout=15000)
                             await page.locator('[data-tiktok-work="start"]').wait_for(timeout=15000)
                             self.assertTrue(await page.locator(".operator-message[data-message-id='55']").is_visible())
                             self.assertEqual(journal.work_state(tenant,account,"peer-id")["state"],"closed")
@@ -789,6 +793,14 @@ class TransportTests(unittest.IsolatedAsyncioTestCase):
                             await panel.locator("[data-company-choice][aria-pressed=true]").filter(has_text="Test company").wait_for()
                             pending=page.locator('[data-tiktok-pending] article').filter(has_text="Still waiting for native echo")
                             await pending.wait_for()
+                            await page.locator('[data-operator-timeline-event]').filter(has_text='Диалог открыт повторно').wait_for()
+                            await page.locator('[data-tiktok-work=accept]').click()
+                            await page.set_viewport_size({'width':390,'height':844})
+                            compact=page.locator('[data-tiktok-work=close]')
+                            await compact.wait_for(state='visible')
+                            self.assertEqual(await compact.get_attribute('aria-label'),'Завершить диалог')
+                            box=await compact.bounding_box()
+                            self.assertLessEqual(box['x']+box['width'],390)
                             self.assertEqual(await pending.count(),1)
                             self.assertEqual(received,["One CRM reply","Synthetic staff reply","Second staff reply"])
                         finally:

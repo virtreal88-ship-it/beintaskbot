@@ -103,9 +103,29 @@ class HistoryTests(Store, unittest.TestCase):
             j.transition(*sc,"thread","99","transfer",1,target="42")
         j.transition(*sc,"thread","41","transfer",1,target="42")
         self.assertEqual(j.work_state(*sc,"thread")["operator"],"42")
+        with self.assertRaises(Conflict):
+            j.transition(*sc,"thread","41","close",2)
+        j.transition(*sc,"thread","42","close",2)
+        j.transition(*sc,"thread","41","start",3)
+        events=Journal(j.path).work_events(*sc,"thread")
+        self.assertEqual([(e["kind"],e["operator"],e["target"]) for e in events],
+                         [("accept","41",None),("transfer","41","42"),("close","42",None),("reopen","41",None)])
+        self.assertEqual(j.work_events(*sc,"other"),[])
         self.assertEqual(j.thread_proof(*sc,"thread")["generation"],generation)
         j.disconnect(*sc);j.enable(*sc)
         self.assertNotEqual(j.thread_proof(*sc,"thread")["generation"],generation)
+
+    def test_rendered_audio_upgrades_exact_placeholder_without_duplicating_it(self):
+        j,sc=self.journal,self.scope
+        j.observe_threads(*sc,[("voice","Contact")])
+        before=dict(row("9","[TikTok: unsupported attachment]"),kind="unsupported")
+        playable=dict(row("9","[Audio]"),kind="audio")
+        j.page(*sc,"voice",[before],previous=None)
+        j.page(*sc,"voice",[playable],previous="9")
+        j.save_media(*sc,"voice","9","audio/ogg",b"OggS")
+        j.page(*sc,"voice",[before],previous="9")
+        messages=j.history(*sc,"voice")
+        self.assertEqual([(msg["message"],msg["media_kind"],msg["media_ready"]) for msg in messages],[("9","audio",1)])
 
     def test_pending_recent_chats_precede_previously_discovered_archive(self):
         self.journal.observe_threads(*self.scope, [("old", "Archive", "old")], enqueue_new=True)

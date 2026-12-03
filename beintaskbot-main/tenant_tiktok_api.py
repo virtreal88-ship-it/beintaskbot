@@ -146,6 +146,7 @@ def handler(member, origin, logger):
         phone = workspace and request.query.get("phone")=="1" and request.method=="POST"
         lookup = workspace and request.query.get("contacts")=="1" and request.method=="POST"
         read = workspace and request.query.get("read")=="1" and request.method=="POST"
+        draft = workspace and request.query.get("ai")=="1" and request.method=="POST"
         action = "update" if request.method == "POST" and not (phone or lookup or read) else "view"
         if (workspace and not source_access(profile, action)) or (not workspace and not pilot_owner(profile)):
             return error("unavailable", 404)
@@ -166,6 +167,8 @@ def handler(member, origin, logger):
                     fields = {"phone","search"}
                 if read:
                     fields = {"thread","message"}
+                if draft:
+                    fields = {"thread","request"}
                 if workspace and request.query.get("work") == "1":
                     fields = {"thread","action","revision"}
                     if isinstance(data,dict) and data.get("action")=="transfer":fields.add("target")
@@ -176,6 +179,19 @@ def handler(member, origin, logger):
             params = {k: v for k, v in request.query.items() if k not in {"expected_tenant_id", "expected_user_id"}}
             if workspace:
                 params.pop("inbox")
+                if params == {"ai":"1"}:
+                    import asyncio
+                    from tenant_tiktok_ai_draft import availability, generate_draft
+                    from tenant_tiktok_source import source_for
+                    source = source_for(tenant)
+                    if request.method == "GET":
+                        return web.json_response(await session_io.run(availability,profile,source),headers=HEADERS)
+                    available = await session_io.run(availability,profile,source)
+                    if not available["available"]:
+                        return error(available["reason"],403)
+                    history = await read_exact_thread(tenant, source, data["thread"], actor=profile["telegram_id"], limit=16)
+                    result = await asyncio.to_thread(generate_draft,profile,source,data["thread"],data["request"],history)
+                    return web.json_response(result,headers=HEADERS)
                 if params=={"transfer_targets":"1"} and request.method=="GET":
                     from tenant_tiktok_source import transfer_targets
                     return web.json_response({"targets":await session_io.run(transfer_targets,profile)},headers=HEADERS)
@@ -230,7 +246,18 @@ def handler(member, origin, logger):
                         response["can_save_contact"] = TenantPolicy(current).allows_action("customers","view") and any(
                             TenantPolicy(current).allows_action("customers", permission) for permission in ("create","update"))
                     if workspace and result.status==200:
-                        await _label_employees(profile,response.get("dialogs",[])+response.get("messages",[]))
+                        from datetime import datetime, timezone
+                        events = response.get('operator_events', [])
+                        targets = [{'operator':event.get('target')} for event in events]
+                        work = response.get('work')
+                        await _label_employees(profile, response.get('dialogs', []) + response.get('messages', [])
+                                               + ([work] if work else []) + events + targets)
+                        for event, target in zip(events, targets):
+                            event['at'] = datetime.fromtimestamp(event['at'], timezone.utc).isoformat()
+                            if target.get('employee_name'):
+                                event['target_name'] = target['employee_name']
+                            event.pop('operator', None)
+                            event.pop('target', None)
                     if workspace and "dialogs" in response:
                         names=await session_io.run(_company_labels,profile,response["dialogs"])
                         for row in response["dialogs"]:

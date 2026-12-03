@@ -348,42 +348,40 @@ def configuration_options(profile):
             from tenant_ai_scoped_access import document_profile, configuration_options as scoped_options
             current = document_profile(cur, profile)
             if current is not None:
-                return scoped_options(cur, current)
-            tenant, _ = _authorize(cur, profile)
-            cur.execute("SELECT pipeline_id,name FROM saas_tenant_pipelines WHERE tenant_id=%s::uuid AND active=TRUE ORDER BY name,pipeline_id",(tenant,))
-            pipelines=[dict(r) for r in cur.fetchall()]
-            cur.execute("SELECT pipeline_id,stage_id,name FROM saas_tenant_pipeline_stages WHERE tenant_id=%s::uuid ORDER BY pipeline_id,sort_order,stage_id",(tenant,))
-            stages=[dict(r) for r in cur.fetchall()]
-            cur.execute("SELECT metadata,secrets FROM saas_tenant_integrations WHERE tenant_id=%s::uuid AND provider='chat_ai'",(tenant,))
-            chat=cur.fetchone() or {}; meta=chat.get('metadata') or {}
-            # Kommo channel machine IDs are discovered from tenant-owned
-            # inbound jobs only.  We never accept a browser-supplied channel.
-            cur.execute('''SELECT DISTINCT channel_id AS id,channel_id AS name
-              FROM saas_ai_agent_jobs WHERE tenant_id=%s::uuid AND provider='kommo' AND channel_id<>''
-              ORDER BY channel_id''', (tenant,))
-            channels=[dict(row) for row in cur.fetchall()]
-            cur.execute('''SELECT connect_channel_id AS id,name FROM saas_connect_channels
-              WHERE tenant_id=%s::uuid AND active=TRUE ORDER BY name,connect_channel_id''', (tenant,))
-            connect_channels=[{'id':str(row['id']),'name':str(row.get('name') or row['id'])} for row in cur.fetchall()]
-            platform_available=platform_service_ready()
-    configured=str(meta.get('model') or '').strip()
-    company_models=meta.get('models') if isinstance(meta.get('models'),list) else []
-    company_models=[str(x).strip() for x in company_models if isinstance(x,str) and x.strip()]
-    if configured and configured not in company_models: company_models.insert(0,configured)
-    models = platform_model_choices() if platform_available else []
-    model_ids = {item['id'] for item in models}
-    for item in company_models:
-        if item not in model_ids:
-            models.append({'id':item,'label':item,'source':'company'})
-            model_ids.add(item)
-    company_ready=bool(chat.get('secrets') and meta.get('enabled') is True and meta.get('consent') is True)
-    permitted=bool(platform_available or company_ready)
-    visible_models=models if permitted else []
-    return {'pipelines':pipelines,'stages':stages,'channels':channels,'connect_channels':connect_channels,
-            'models':visible_models,
-            'model_catalog':{'state':'ready' if visible_models else 'unavailable',
-              'source':'platform' if platform_available else ('company' if company_ready else ''),
-              'reason':'' if visible_models else ('no_models_configured' if permitted else 'chat_ai_provider_not_ready')}}
+                tenant = str(current['tenant_id'])
+                options = scoped_options(cur, current)
+            else:
+                tenant, _ = _authorize(cur, profile)
+                cur.execute("SELECT pipeline_id,name FROM saas_tenant_pipelines WHERE tenant_id=%s::uuid AND active=TRUE ORDER BY name,pipeline_id",(tenant,))
+                pipelines=[dict(r) for r in cur.fetchall()]
+                cur.execute("SELECT pipeline_id,stage_id,name FROM saas_tenant_pipeline_stages WHERE tenant_id=%s::uuid ORDER BY pipeline_id,sort_order,stage_id",(tenant,))
+                stages=[dict(r) for r in cur.fetchall()]
+                # Kommo channel machine IDs are discovered from tenant-owned
+                # inbound jobs only.  We never accept a browser-supplied channel.
+                cur.execute('''SELECT DISTINCT channel_id AS id,channel_id AS name
+                  FROM saas_ai_agent_jobs WHERE tenant_id=%s::uuid AND provider='kommo' AND channel_id<>''
+                  ORDER BY channel_id''', (tenant,))
+                channels=[dict(row) for row in cur.fetchall()]
+                cur.execute('''SELECT connect_channel_id AS id,name FROM saas_connect_channels
+                  WHERE tenant_id=%s::uuid AND active=TRUE ORDER BY name,connect_channel_id''', (tenant,))
+                connect_channels=[{'id':str(row['id']),'name':str(row.get('name') or row['id'])} for row in cur.fetchall()]
+                from tenant_tiktok_source import card_source
+                tiktok = card_source({**profile, 'tenant_id':tenant})
+                options = {'pipelines':pipelines,'stages':stages,'channels':channels,'connect_channels':connect_channels,
+                           'external_channels':[{'id':tiktok['source_id'],'provider':'tiktok','name':tiktok['name']}] if tiktok else []}
+            cur.execute("SELECT metadata,secrets FROM saas_tenant_integrations WHERE tenant_id=%s::uuid AND provider='chat_ai'", (tenant,))
+            chat = cur.fetchone() or {}
+    from tenant_ai_agent_models import company_catalog, company_ready, legacy
+    company = company_catalog(tenant, chat)
+    platform = platform_service_ready()
+    configured = [row for row in platform_model_choices() if row['id'] and not legacy(row['id'])] if platform else []
+    models = {row['id']:row for row in company}
+    for row in configured:
+        models.setdefault(row['id'], row)
+    return {**options, 'models':list(models.values()),
+            'model_catalog':{'state':'ready' if models else 'unavailable',
+              'source':'company' if company else ('platform' if platform else ''),
+              'reason':'' if models else ('no_models_configured' if platform or company_ready(chat) else 'chat_ai_provider_not_ready')}}
 
 
 def refresh_configuration_catalog(profile, remote_pipelines):
@@ -435,6 +433,20 @@ def save_agent(profile, data, *, agent_id=None, connection=None):
         raise TenantLinearError('Dəyişdiriləcək agent ayarı yoxdur.')
     if not creating and type(data.get('expected_version')) is not int:
         raise TenantLinearError('Agent versiyası yoxdur.', 409)
+    # Refresh a new selection outside the mutation transaction. The write
+    # rechecks membership and validates the catalogue for the still-current key.
+    requested_model = patch.get('model')
+    if connection is None and requested_model and not platform_model_allowed(requested_model):
+        from tenant_ai_agent_models import company_catalog, legacy
+        if not legacy(requested_model):
+            with _connect() as catalog_conn:
+                ensure_schema(catalog_conn)
+                with catalog_conn.cursor() as catalog_cur:
+                    tenant, _ = _authorize(catalog_cur, profile, action='create' if creating else 'update', agent_id=agent_id)
+                    catalog_cur.execute("SELECT metadata,secrets FROM saas_tenant_integrations WHERE tenant_id=%s::uuid AND provider='chat_ai'", (tenant,))
+                    current_integration = catalog_cur.fetchone() or {}
+            if requested_model not in (current_integration.get('metadata') or {}).get('models', []):
+                company_catalog(tenant, current_integration)
     from contextlib import nullcontext
     with (nullcontext(connection) if connection is not None else _connect()) as conn:
         ensure_schema(conn)
@@ -507,11 +519,23 @@ def save_agent(profile, data, *, agent_id=None, connection=None):
                     allowed_models.append(configured)
                 requested = str(patch.get('model') or '')
                 platform_selected = platform_service_ready() and (not requested or platform_model_allowed(requested))
-                company_selected = requested in allowed_models
+                from tenant_ai_agent_models import validate_cached
+                company_selected = requested in allowed_models or validate_cached(tenant, integration, requested)
+                if not creating:
+                    cur.execute('SELECT model FROM saas_ai_agents WHERE tenant_id=%s::uuid AND id=%s::uuid', (tenant, identifier(agent_id)))
+                    current_model = cur.fetchone()
+                    if current_model and requested == current_model['model']:
+                        company_selected = True
+                        platform_selected = True
                 if not platform_selected and (not integration.get('secrets') or config.get('enabled') is not True
                                               or config.get('consent') is not True or not company_selected):
                     raise TenantLinearError('Model yalnız aktiv mövcud Chat AI provayderindən seçilə bilər.', 409)
             for scope in patch.get('scopes', []):
+                if scope.get('provider') == 'tiktok':
+                    from tenant_tiktok_source import source_for
+                    if scope['channel_id'] != source_for(tenant):
+                        raise TenantLinearError('TikTok source is unavailable.', 409)
+                    continue
                 if scope.get('provider', 'kommo') == 'connect':
                     cur.execute('''SELECT 1 FROM saas_connect_channels
                       WHERE tenant_id=%s::uuid AND connect_channel_id=%s::uuid AND active=TRUE''',

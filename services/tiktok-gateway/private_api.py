@@ -171,6 +171,8 @@ def application(journal, tenant, account, token, *, test_thread=None, transport=
                 if operator:
                     result["read_through"] = await asyncio.to_thread(journal.read_position,*scope,query["thread"],operator)
                     result["work"] = await asyncio.to_thread(journal.work_state, *scope, query["thread"])
+                    if "before" not in query:
+                        result["operator_events"] = await asyncio.to_thread(journal.work_events, *scope, query["thread"])
                     result["can_reply"] = bool(journal.peer(*scope,query["thread"]) and result["work"]["state"]=="accepted"
                                                and result["work"]["operator"]==operator)
                 return reply(result)

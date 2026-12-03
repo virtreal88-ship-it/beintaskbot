@@ -132,7 +132,7 @@ def agent(data, *, creating=False):
             if not isinstance(scope, dict) or set(scope) - {'provider', 'pipeline_id', 'stage_id', 'channel_id', 'instructions', 'allow_group_messages'}:
                 raise TenantLinearError('Agent əhatə dairəsi düzgün deyil.')
             provider = _text(scope.get('provider', 'kommo'), 'provider', 20) or 'kommo'
-            if provider not in {'kommo', 'connect'}:
+            if provider not in {'kommo', 'connect', 'tiktok'}:
                 raise TenantLinearError('Mesaj mənbəyi düzgün deyil.')
             row = {key: _text(scope.get(key, ''), key, 120)
                    for key in ('pipeline_id', 'stage_id', 'channel_id')}
@@ -145,6 +145,8 @@ def agent(data, *, creating=False):
             row['allow_group_messages'] = scope.get('allow_group_messages') is True
             if provider == 'kommo' and (not row['pipeline_id'] or not row['stage_id']):
                 raise TenantLinearError('Vərəq və mərhələ seçilməlidir.')
+            if provider == 'tiktok' and (not row['channel_id'] or row['pipeline_id'] or row['stage_id'] or row['allow_group_messages']):
+                raise TenantLinearError('An exact TikTok source is required.')
             if provider == 'connect' and not row['channel_id']:
                 raise TenantLinearError('Connect üçün WhatsApp kanalı seçilməlidir.')
             identity = tuple(row[key] for key in ('provider', 'pipeline_id', 'stage_id', 'channel_id'))
