@@ -117,6 +117,7 @@
     .operator-source-overflow{flex:none;position:relative}
     .operator-source-overflow summary{display:grid;place-items:center;min-width:34px;padding:4px;list-style:none}
     .operator-source-overflow summary::-webkit-details-marker{display:none}
+    .operator-source-overflow:has(#operatorSourceMenu button[aria-pressed=true]) summary{border-color:var(--brand);color:var(--brand)}
     #operatorSourceMenu{position:absolute;right:0;top:calc(100% + 4px);z-index:20;min-width:160px;max-width:min(300px,80vw);max-height:50vh;overflow:auto;padding:5px;border:1px solid var(--line);border-radius:10px;background:var(--card);box-shadow:0 8px 24px #0003}
     #operatorSourceMenu button{display:block;width:100%;padding:9px 10px;border:0;border-radius:7px;background:transparent;color:var(--ink);text-align:left;white-space:normal}
     [data-tiktok-dialogs]>[data-tiktok-comments]{display:none!important}
@@ -2045,8 +2046,8 @@
   function renderSourceBar(){
     const select=$('operatorChannel'),items=$('operatorSourceItems'),menu=$('operatorSourceMenu');
     if(!select||!items||!menu)return;
-    const choices=[...select.options].map(option=>({value:option.value,
-      label:option.value?option.textContent:sourceBarText('all')}));
+    const choices=[...select.options].filter(option=>!option.value.startsWith('connect:')||option.value==='connect:*')
+      .map(option=>({value:option.value,label:option.value?option.textContent:sourceBarText('all')}));
     choices.sort((a,b)=>sourceOrder(a.value,a.label)-sourceOrder(b.value,b.label));
     items.replaceChildren();menu.replaceChildren();
     for(const choice of choices){
@@ -2057,7 +2058,10 @@
       items.append(button);
     }
     const summary=$('operatorSourceOverflow').querySelector('summary');
-    summary.setAttribute('aria-label',sourceBarText('more'));summary.title=sourceBarText('more');
+    const selectedLine=select.value.startsWith('connect:')&&select.value!=='connect:*'
+      ?select.selectedOptions[0]?.textContent:'';
+    const moreLabel=selectedLine?sourceBarText('more')+' · '+selectedLine:sourceBarText('more');
+    summary.setAttribute('aria-label',moreLabel);summary.title=moreLabel;
     layoutSourceBar();
   }
   function layoutSourceBar(){
@@ -2066,9 +2070,10 @@
     const buttons=[...items.children];buttons.forEach(button=>button.hidden=false);
     menu.replaceChildren();
     const comments=$('operatorRows')?.querySelector('[data-tiktok-comments]');
+    const lines=[...$('operatorChannel').options].filter(option=>option.value.startsWith('connect:')&&option.value!=='connect:*');
     const moreNeeded=()=>items.scrollWidth>items.clientWidth+1;
     overflow.hidden=true;
-    if(moreNeeded()||comments){
+    if(moreNeeded()||comments||lines.length){
       overflow.hidden=false;
       while(buttons.some(button=>!button.hidden)&&moreNeeded()){
         const button=[...buttons].reverse().find(item=>!item.hidden);
@@ -2079,6 +2084,11 @@
       const option=document.createElement('button');option.type='button';option.textContent=button.textContent;
       option.setAttribute('aria-pressed',button.getAttribute('aria-pressed'));option.disabled=button.disabled;
       option.onclick=()=>button.click();menu.append(option);
+    }
+    for(const line of lines){
+      const option=document.createElement('button');option.type='button';option.textContent=line.textContent;
+      option.setAttribute('aria-pressed',String(line.value===$('operatorChannel').value));
+      option.disabled=$('operatorChannel').disabled;option.onclick=()=>chooseSource(line.value);menu.append(option);
     }
     if(comments){
       const action=document.createElement('button');action.type='button';action.textContent=comments.textContent;
@@ -2092,7 +2102,6 @@
     if(id==='operatorChannel'&&items.some(item=>String(item.id).startsWith('connect:')))entries.push(['connect:*',sourceBarText('whatsapp')]);
     if(id==='operatorAgent')entries.push(['unassigned',t('noAgent')]);
     for(const item of items){
-      if(id==='operatorChannel'&&String(item.id).startsWith('connect:')&&String(item.id)!==value)continue;
       entries.push([String(item.id),String(item.name||item.id)]);
     }
     if(id==='operatorChannel'&&capabilities.tiktok_inbox)entries.push(['tiktok:'+capabilities.tiktok_inbox,'TikTok']);

@@ -8,14 +8,14 @@ const html=fs.readFileSync(path.join(root,'docs/tenant-app.html'),'utf8').replac
   for(const width of [1440,390]){
    const page=await browser.newPage({viewport:{width,height:800}});
    let preference={channel:'',agent:'',state:'',lifecycle:'all'},posts=[];
-   const profile={member:{tenant_id:'tenant',telegram_id:33,role:'owner',active:true},capabilities:{modules:{dialogs:true},tiktok_inbox:'tt'}};
+   const profile={member:{tenant_id:'tenant',telegram_id:33,role:'operator',active:true},capabilities:{modules:{dialogs:true},tiktok_inbox:'tt'}};
    await page.route('**/*',async route=>{
     const request=route.request(),url=new URL(request.url());
     if(request.isNavigationRequest())return route.fulfill({contentType:'text/html',body:html});
     if(url.pathname.endsWith('/me'))return route.fulfill({json:profile});
     const ok=result=>route.fulfill({json:{success:true,result}});
     if(url.pathname.endsWith('/dialogs/preferences')){
-      if(request.method()==='POST'){preference=request.postDataJSON();posts.push(preference);}
+      if(request.method()==='POST'){preference=request.postDataJSON();posts.push(preference);await page.evaluate(value=>{window.savedSource=value;},preference.channel);}
       return ok(preference);
     }
     if(url.pathname.endsWith('/dialogs'))return ok({dialogs:[],agents:[],channels:[
@@ -34,14 +34,25 @@ const html=fs.readFileSync(path.join(root,'docs/tenant-app.html'),'utf8').replac
    assert.equal(await page.locator('#operatorAdvanced #operatorChannel').count(),0);
    const all=page.locator('#operatorSourceItems button').first();
    assert(await all.isVisible());
-   const wa=page.getByRole('button',{name:'WhatsApp',exact:true});
-   if(await wa.isVisible())await wa.click();
-   else {await page.locator('#operatorSourceOverflow summary').click();await page.locator('#operatorSourceMenu').getByRole('button',{name:'WhatsApp',exact:true}).click();}
-   await page.waitForFunction(()=>document.querySelector('#operatorChannel').value==='connect:*');
-   await page.waitForTimeout(100);
-   assert(posts.some(v=>v.channel==='connect:*'));
+   async function selectSource(label,value){
+     let button=page.locator('#operatorSourceItems').getByRole('button',{name:label,exact:true});
+     if(!await button.isVisible()){
+       if(!await page.locator('#operatorSourceOverflow').evaluate(node=>node.open))
+         await page.locator('#operatorSourceOverflow summary').click();
+       button=page.locator('#operatorSourceMenu').getByRole('button',{name:label,exact:true});
+     }
+     await button.click();
+     await page.waitForFunction(value=>document.querySelector('#operatorChannel').value===value,value);
+     await page.waitForFunction(value=>window.savedSource===value,value);
+   }
+   await selectSource('Texniki','connect:a');
+   await selectSource('WhatsApp','connect:*');
+   await selectSource('Other','connect:b');
+   assert.deepEqual(posts.map(value=>value.channel),['connect:a','connect:*','connect:b']);
    const hidden=await page.locator('#operatorSourceItems button[hidden]').count();
-   if(hidden){assert(await page.locator('#operatorSourceOverflow summary').isVisible());await page.locator('#operatorSourceOverflow summary').click();assert.equal(await page.locator('#operatorSourceMenu button').count(),hidden);}
+   assert(await page.locator('#operatorSourceOverflow summary').isVisible());
+   await page.locator('#operatorSourceOverflow summary').click();
+   assert.equal(await page.locator('#operatorSourceMenu button').count(),hidden+2);
    await page.evaluate(()=>{
      const button=document.createElement('button');button.dataset.tiktokComments='';button.textContent='Комментарии TikTok';
      button.onclick=()=>{document.body.dataset.commentOpened='yes';};
@@ -55,8 +66,9 @@ const html=fs.readFileSync(path.join(root,'docs/tenant-app.html'),'utf8').replac
    await page.evaluate(()=>{const view=document.querySelector('#view-dialogs');view.classList.add('active');view.style.display='block';document.querySelectorAll('aside').forEach(node=>node.style.display='none');});
    await page.addScriptTag({path:path.join(root,'docs/tenant-operator-i18n.js')});
    await page.addScriptTag({path:path.join(root,'docs/tenant-operator-dialogs.js')});
-   await page.waitForFunction(()=>document.querySelector('#operatorChannel')?.value==='connect:*');
-   assert.equal(await page.locator('#operatorSourceItems button[aria-pressed=true]').textContent(),'WhatsApp');
+   await page.waitForFunction(()=>document.querySelector('#operatorChannel')?.value==='connect:b');
+   await page.locator('#operatorSourceOverflow summary').click();
+   assert.equal(await page.locator('#operatorSourceMenu button[aria-pressed=true]').textContent(),'Other');
    await page.close();
   }
   console.log('PASS source button ordering, saved selection and responsive overflow');
