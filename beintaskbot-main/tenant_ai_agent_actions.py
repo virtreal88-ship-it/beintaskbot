@@ -91,6 +91,8 @@ def matching_triggers(triggers,text,*,first_inquiry=False,phone=''):
     matches=[]
     for trigger in triggers:
         kind=trigger.get('trigger_type');condition=trigger.get('condition') or {}
+        if condition.get('semantic'):
+            continue
         if kind=='new_inquiry' and first_inquiry:matches.append(trigger)
         elif kind=='phone_received' and phone:matches.append(trigger)
         elif kind=='phrase' and any(phrase.strip().casefold() in body for phrase in

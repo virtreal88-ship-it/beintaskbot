@@ -233,14 +233,23 @@ def trigger(data, *, creating=False):
     if creating or 'condition' in data:
         condition = data.get('condition', {})
         native_fields={'native_company_name','native_deal_title','native_pipeline_id','native_stage_id','native_responsible_id','native_task_text','native_task_id'}
-        if not isinstance(condition, dict) or set(condition) - ({'phrase','target_stage_id','task_text','expert_agent_ids'}|native_fields):
+        if not isinstance(condition, dict) or set(condition) - ({'phrase','target_stage_id','task_text','expert_agent_ids','semantic'}|native_fields):
             raise TenantLinearError('Trigger şərti düzgün deyil.')
         phrase = _text(condition.get('phrase',''), 'Açar ifadə', 200)
-        if data.get('trigger_type', '') == 'phrase' and not phrase:
+        if 'semantic' in condition:
+            from tenant_ai_semantic_triggers import validate
+            condition_semantic = validate(condition['semantic'])
+            if data.get('trigger_type', 'phrase') != 'phrase':
+                raise TenantLinearError('Invalid semantic trigger type.')
+        else:
+            condition_semantic = None
+        if data.get('trigger_type', '') == 'phrase' and not phrase and not condition_semantic:
             raise TenantLinearError('Açar ifadə tələb olunur.')
         target_stage=_text(condition.get('target_stage_id',''),'Hədəf mərhələ',120)
         task_text=_text(condition.get('task_text',''),'Tapşırıq mətni',500)
         out['condition'] = {'phrase': phrase,'target_stage_id':target_stage,'task_text':task_text}
+        if condition_semantic:
+            out['condition']['semantic'] = condition_semantic
         for field,limit in (('native_company_name',240),('native_deal_title',240),('native_pipeline_id',120),('native_stage_id',120),('native_task_text',500),('native_task_id',36)):
             if field in condition: out['condition'][field]=_text(condition[field],field,limit)
         if 'native_responsible_id' in condition:

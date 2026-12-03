@@ -419,3 +419,64 @@ def test_schema_repeat_preserves_virtual_chat_and_does_not_create_company_test_m
     assert not sandbox.execute("SELECT 1 FROM information_schema.tables WHERE table_name='saas_ai_agent_test_mode'")
     constraints=sandbox.execute("SELECT conname FROM pg_constraint WHERE conrelid='saas_ai_test_sessions'::regclass AND contype='f'")
     assert len(constraints)==2
+
+
+def semantic_rule(db, name, rule, *, enabled=True, actions=()):
+    from tenant_ai_agents_policy import trigger
+    config = trigger({'name':name,'trigger_type':'phrase','enabled':enabled,
+                      'condition':{'semantic':rule},'actions':list(actions)},creating=True)
+    key = uid()
+    db.execute('''INSERT INTO saas_ai_agent_triggers
+        (tenant_id,id,agent_id,name,trigger_type,condition,actions,enabled)
+        VALUES(%s::uuid,%s::uuid,%s::uuid,%s,'phrase',%s::jsonb,%s::jsonb,%s)''',
+        (A,key,AGENT,name,json.dumps(config['condition']),json.dumps(config['actions']),enabled))
+    db.commit()
+    return key
+
+
+def test_semantic_preview_orders_actions_filters_and_limits_in_private_history(sandbox,monkeypatch):
+    high = semantic_rule(sandbox,'Renewal',{'text':'Customer wants to extend their subscription',
+        'instructions':'Explain the renewal options.', 'priority':90, 'channel':'connect:'+CA,
+        'dialog_state':'accepted'},actions=('call_expert','handoff'))
+    low = semantic_rule(sandbox,'Pricing',{'text':'Customer asks about price','priority':20})
+    semantic_rule(sandbox,'Other source',{'text':'Customer asks for help','channel':'connect:'+CB})
+    semantic_rule(sandbox,'Other stage',{'text':'Customer asks for help','pipeline':'sales','stage':'open'})
+    seen = []
+
+    def generate(*args, **kwargs):
+        candidates = kwargs['extra_context'].get('semantic_trigger_candidates',[])
+        seen.append(candidates)
+        return (json.dumps({'reply':'Options are available','matched':[high]})
+                if len(seen)==1 else json.dumps({'reply':'I can clarify','matched':[]}),{'total_tokens':30})
+
+    monkeypatch.setattr(service,'generate',generate)
+    before = production(sandbox)
+    session_id = store.create(PROFILE,{'id':uid(),'agent_id':AGENT,'scope_index':0,
+        'dialog_state':'accepted'})['session']['id']
+    first = run(session_id,message('Can we keep the service for another year?'))['turns'][0]
+    assert [row['id'] for row in seen[0]] == [high,low]
+    assert seen[0][0]['response_instructions'] == 'Explain the renewal options.'
+    assert first['trace']['semantic_matches'] == [high]
+    assert [a['action'] for a in first['trace']['actions']] == ['call_expert','handoff']
+    assert {d['reason'] for d in first['trace']['semantic_decisions']} == {
+        'trigger_filter_channel','trigger_filter_pipeline','trigger_matched','trigger_no_match'}
+    second = run(session_id,message('And what about another year?'))['turns'][-1]
+    assert [row['id'] for row in seen[1]] == [low]
+    assert any(d['reason']=='trigger_limit' for d in second['trace']['semantic_decisions'])
+    assert production(sandbox) == before
+
+
+def test_semantic_target_is_agent_bound_and_invalid_model_result_never_adds_actions(sandbox,monkeypatch):
+    from tenant_ai_agent_actions import matching_triggers
+    selected = semantic_rule(sandbox,'Disabled rule',{'text':'Needs a task'},enabled=False)
+    with pytest.raises(TenantLinearError):
+        store.create(PROFILE,{'id':uid(),'agent_id':AGENT,'trigger_id':uid()})
+    session_id = store.create(PROFILE,{'id':uid(),'agent_id':AGENT,'trigger_id':selected})['session']['id']
+    monkeypatch.setattr(service,'generate',Mock(return_value=(
+        json.dumps({'reply':'A task was made','matched':[uid()]}),{'total_tokens':30})))
+    turn = run(session_id)['turns'][0]
+    assert turn['state']=='unknown' and not turn['response']
+    assert turn['trace']['actions']==[] and turn['trace']['semantic_matches']==[]
+    assert turn['trace']['semantic_decisions'][0]['reason']=='trigger_invalid_model_result'
+    assert matching_triggers([{'trigger_type':'phrase','condition':{'phrase':'internet',
+        'semantic':{'text':'Some meaning'}}}], 'internet') == []
