@@ -128,3 +128,20 @@ def test_lost_employee_permission_blocks_assignment(workspace):
     with pytest.raises(TenantLinearError):
         runtime.resolve(PROFILE,assign['id'],{'decision':'approve'})
     assert workspace.execute('SELECT responsible_id FROM saas_crm_native_deals')==[{'responsible_id':11}]
+
+
+def test_assignment_after_stage_change_keeps_the_same_confirmed_deal(workspace):
+    old=setup(workspace)
+    workspace.execute('UPDATE saas_ai_agent_triggers SET enabled=FALSE WHERE id=%s',(old,))
+    workspace.execute("INSERT INTO saas_tenant_pipeline_stages(tenant_id,pipeline_id,stage_id) VALUES(%s,'native:sales','qualified')",(A,))
+    tools.settings(PROFILE,AGENT,{'expected_version':1,'grants':{'deal.create':'approval','deal.move':'approval','deal.assign':'approval'}})
+    trigger=seed_trigger(workspace,['crm_create_deal','crm_move_deal','crm_assign_deal'],
+        native_deal_title='Synthetic deal',native_pipeline_id='native:sales',native_stage_id='open',
+        crm_deal_stage_id='qualified',native_responsible_id=33)
+    workspace.commit()
+    operations=proposals(workspace,ROUTE,'m1',trigger)
+    assert len(operations)==3
+    ids=[runtime.resolve(PROFILE,op['id'],{'decision':'approve'})['result']['deal_id'] for op in operations]
+    assert len(set(ids))==1
+    assert workspace.execute('SELECT stage_id,responsible_id FROM saas_crm_native_deals')==[
+        {'stage_id':'qualified','responsible_id':33}]
