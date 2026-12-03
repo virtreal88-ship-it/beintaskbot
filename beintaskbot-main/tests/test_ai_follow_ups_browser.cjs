@@ -126,6 +126,7 @@ function startApi(){
           await page.locator('[name="kind'+i+'"]').selectOption(order[i]);
           for(const input of await page.locator('[name^="parameter'+i+'_"]').all()){
             const name=await input.getAttribute('name');
+            if(name.endsWith('_target')){await input.selectOption('previous');continue;}
             await input.fill(name.endsWith('responsible_id')?'11':name.endsWith('title')?'Synthetic deal':'00000000-0000-0000-0000-000000000001');
           }
         }
@@ -144,6 +145,20 @@ function startApi(){
         assert.deepEqual(commands.at(-1).config.steps.map(s=>s.kind),order);
         assert.equal(commands.at(-1).config.steps[assign].parameters.responsible_id,11);
       }
+
+      await page.locator('[data-fu-new]').click();
+      await page.locator('[data-fu-editor] [name="name"]').fill('Explicit existing deal');
+      await page.locator('[data-fu-editor] [name="condition"]').fill('Synthetic assignment request');
+      await page.locator('[name="kind0"]').selectOption('deal.assign');
+      assert.equal(await page.locator('[name="parameter0_target"]').inputValue(),'previous');
+      await page.locator('[name="parameter0_responsible_id"]').fill('11');
+      const noTarget=commands.length;
+      await page.locator('[data-fu-editor] button[type="submit"]').click();
+      assert.equal(commands.length,noTarget,'default previous cannot silently select an existing deal');
+      await page.locator('[name="parameter0_target"]').selectOption('existing');
+      await page.locator('[data-fu-editor] button[type="submit"]').click();
+      await page.locator('[data-fu-editor]').waitFor({state:'hidden'});
+      assert.deepEqual(commands.at(-1).config.steps[0].parameters,{responsible_id:11,target:'existing'});
       assert.deepEqual(outbound,[]);
       assert.deepEqual(errors,[]);
       console.log(`PASS Follow-ups ${width}px ${locale}: edit, order, simulate without deal, history, cancel`);

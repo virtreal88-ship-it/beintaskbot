@@ -178,6 +178,16 @@ function asset(name,before){
         await page.locator('[data-trigger-test=trigger-fixture]').waitFor();
         assert.deepEqual(savedRule.actions,['crm_create_deal','crm_assign_deal','crm_move_deal']);
         assert.equal(savedRule.condition.native_responsible_id,11);
+        await page.locator('[data-trigger-edit=trigger-fixture]').click();
+        for(const action of ['crm_create_deal','crm_move_deal'])await page.locator('[name=aiTriggerAction][value='+action+']').uncheck();
+        await page.locator('#aiCrmDealTarget').selectOption('existing');
+        await page.locator('#aiAddTrigger').click();
+        await page.locator('[data-trigger-test=trigger-fixture]').waitFor();
+        assert.deepEqual(savedRule.actions,['crm_assign_deal']);
+        assert.equal(savedRule.condition.crm_deal_target,'existing');
+        assert.equal(savedRule.condition.native_responsible_id,11);
+        assert.equal(savedRule.condition.deal_id,undefined,'configuration never preselects a document');
+
         await page.locator('[data-trigger-test=trigger-fixture]').click();
         await page.locator('#testingTriggerTarget').waitFor({timeout:8000});
         assert.equal(await page.locator('#testingVirtualAgent').inputValue(),'agent-1');

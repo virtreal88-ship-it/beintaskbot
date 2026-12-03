@@ -29,13 +29,13 @@
 
   const parameterFields={
     'deal.create':['title','pipeline_id','stage_id'],'case.create':['title','description','next_steps'],
-    'deal.assign':['responsible_id'],'deal.move':['stage_id'],'case.assign':['responsible_id'],
+    'deal.assign':['responsible_id','target'],'deal.move':['stage_id'],'case.assign':['responsible_id'],
     'task.assign':['responsible_id'],'task.set_status':['status']
   };
   const parameterLabels=()=>({
-    ru:{title:'Название',pipeline_id:'ID воронки',stage_id:'ID этапа',description:'Описание проблемы',next_steps:'Что требуется сделать',responsible_id:'ID сотрудника',status:'Статус задачи',open:'Открыта',completed:'Выполнена'},
-    az:{title:'Ad',pipeline_id:'Mərhələlər qrupunun ID-si',stage_id:'Mərhələ ID-si',description:'Problemin təsviri',next_steps:'Nə etmək lazımdır',responsible_id:'Əməkdaş ID-si',status:'Tapşırığın statusu',open:'Açıq',completed:'Tamamlanıb'},
-    en:{title:'Title',pipeline_id:'Pipeline ID',stage_id:'Stage ID',description:'Problem description',next_steps:'Next steps',responsible_id:'Employee ID',status:'Task status',open:'Open',completed:'Completed'}
+    ru:{target:'Источник сделки',previous:'Из предыдущего шага',existing:'Существующая сделка — явный выбор сотрудником',title:'Название',pipeline_id:'ID воронки',stage_id:'ID этапа',description:'Описание проблемы',next_steps:'Что требуется сделать',responsible_id:'ID сотрудника',status:'Статус задачи',open:'Открыта',completed:'Выполнена'},
+    az:{target:'Sövdələşmə mənbəyi',previous:'Əvvəlki addımdan',existing:'Mövcud sövdələşmə — əməkdaşın açıq seçimi',title:'Ad',pipeline_id:'Mərhələlər qrupunun ID-si',stage_id:'Mərhələ ID-si',description:'Problemin təsviri',next_steps:'Nə etmək lazımdır',responsible_id:'Əməkdaş ID-si',status:'Tapşırığın statusu',open:'Açıq',completed:'Tamamlanıb'},
+    en:{target:'Deal source',previous:'From previous step',existing:'Existing deal — explicit staff selection',title:'Title',pipeline_id:'Pipeline ID',stage_id:'Stage ID',description:'Problem description',next_steps:'Next steps',responsible_id:'Employee ID',status:'Task status',open:'Open',completed:'Completed'}
   })[window.tenantI18n?.language||'az'];
   function fieldsForStep(step,i) {
     const fields=parameterFields[step.kind];
@@ -46,7 +46,7 @@
     const labels=parameterLabels();
     return `<div class="fu-grid">${fields.map(key=>{
       const name='parameter'+i+'_'+key,value=step.parameters?.[key]??'';
-      const input=key==='status'
+      const input=key==='target'?`<select name="${name}">${options([['previous',labels.previous],['existing',labels.existing]],value||'previous')}</select>`:key==='status'
         ?`<select name="${name}" required>${options([['',''],['open',labels.open],['completed',labels.completed]],value)}</select>`
         :`<input name="${name}" ${key==='responsible_id'?'type="number" min="1"':'maxlength="1000"'} value="${esc(value)}" required>`;
       return `<label>${labels[key]}${input}</label>`;
@@ -63,7 +63,7 @@
     config.steps=config.steps.map((_,i)=>{
       const kind=data.get('kind'+i),fields=parameterFields[kind];
       const step={kind,delay:Number(data.get('delay'+i)),unit:data.get('unit'+i),content:fields?'':data.get('content'+i)||''};
-      if(fields)step.parameters=Object.fromEntries(fields.map(key=>{
+      if(fields)step.parameters=Object.fromEntries(fields.filter(key=>key!=='target'||data.get('parameter'+i+'_'+key)==='existing').map(key=>{
         const value=data.get('parameter'+i+'_'+key)||'';
         return [key,key==='responsible_id'?Number(value):value];
       }));
@@ -209,7 +209,7 @@
     const form=e.target,data=new FormData(form);
     readDraft();
     if(form.hasAttribute('data-fu-editor')&&draft){
-      if(draft.config.steps.some((step,i)=>step.kind==='deal.assign'&&(!['deal.create','deal.move'].includes(draft.config.steps[i-1]?.kind)||!Number.isSafeInteger(step.parameters?.responsible_id)||step.parameters.responsible_id<1))){error=({ru:'Назначение сделки должно идти сразу после создания или смены этапа. Укажите ID ответственного.',az:'Məsul təyinatı yaratma və ya mərhələ dəyişikliyindən dərhal sonra olmalıdır. Əməkdaş ID-sini göstərin.',en:'Deal assignment must immediately follow creation or stage change. Enter a responsible employee ID.'})[window.tenantI18n?.language||'az'];render();return;}
+      if(draft.config.steps.some((step,i)=>step.kind==='deal.assign'&&(!(step.parameters?.target==='existing'?i===0:['deal.create','deal.move'].includes(draft.config.steps[i-1]?.kind))||!Number.isSafeInteger(step.parameters?.responsible_id)||step.parameters.responsible_id<1))){error=({ru:'Для первого шага явно выберите существующую сделку. Иначе назначение должно идти после создания или смены этапа. Укажите ID ответственного.',az:'İlk addım üçün mövcud sövdələşməni açıq seçin. Digər hallarda təyinat yaratma və ya mərhələ dəyişikliyindən sonra olmalıdır. Əməkdaş ID-sini göstərin.',en:'Explicitly choose an existing deal for the first step; otherwise assignment must follow creation or stage change. Enter a responsible employee ID.'})[window.tenantI18n?.language||'az'];render();return;}
       load({action:'save',id:draft.id,expected_version:draft.version,config:draft.config},()=>{draft=null;baseline='';root.dispatchEvent(new Event('change',{bubbles:true}));});
     }else if(form.hasAttribute('data-fu-start')&&simulation){
       load({action:'start',id:simulation.runId,scenario_id:simulation.id,expected_version:simulation.version,

@@ -171,6 +171,51 @@
     busy=false;
     statusKey='';
   }
+  const dealChoiceCopy=()=>({
+    ru:{pick:'Выберите существующую сделку',empty:'Нет доступных сделок в этом диалоге.',confirm:'Подтвердить действие для сделки',hint:'Выбор сделки не выполняет действие. Проверьте выбранную сделку перед подтверждением.',stale:'Сделка, контекст или права изменились. Обновите предложение и выберите сделку заново.'},
+    az:{pick:'Mövcud sövdələşməni seçin',empty:'Bu dialoqda əlçatan sövdələşmə yoxdur.',confirm:'Sövdələşmə üçün əməliyyatı təsdiqlə',hint:'Seçim əməliyyatı icra etmir. Təsdiqdən əvvəl seçilmiş sövdələşməni yoxlayın.',stale:'Sövdələşmə, kontekst və ya icazələr dəyişib. Təklifi yeniləyib sövdələşməni yenidən seçin.'},
+    en:{pick:'Select an existing deal',empty:'No accessible deals in this conversation.',confirm:'Confirm action for deal',hint:'Selecting a deal does not execute the action. Check the selected deal before confirming.',stale:'The deal, context or access changed. Refresh the proposal and select the deal again.'}
+  })[window.tenantI18n?.language||document.documentElement.lang]||{pick:'Select an existing deal',empty:'No accessible deals.',confirm:'Confirm action for deal',hint:'Check the selected deal before confirming.',stale:'Refresh the proposal and select the deal again.'};
+  const dealChoiceLabel=row=>row.title+' · #'+row.id.slice(-8);
+  // A choice is intentionally empty even when the server returns a single deal.
+  function dealChoice(rows,onChange) {
+    const c=dealChoiceCopy(),box=element('div'),label=element('label',c.pick),select=element('select');
+    select.setAttribute('aria-label',c.pick);
+    select.style.cssText='display:block;max-width:100%;width:100%;min-width:0';
+    select.add(new Option(c.pick,''));
+    const candidates=Array.isArray(rows)?rows:[];
+    candidates.forEach((row,index)=>select.add(new Option(dealChoiceLabel(row),String(index+1))));
+    select.disabled=!candidates.length;
+    select.onchange=()=>onChange(candidates[Number(select.value)-1]||null);
+    label.append(select);box.append(label,element('p',candidates.length?c.hint:c.empty));
+    return {box,select};
+  }
+  function operationDealChoice(id,request,valid,onChange) {
+    const box=element('div'),status=element('p'),c=dealChoiceCopy();
+    status.setAttribute('role','status');
+    let selected=null,token='',loading=false,blocked=false;
+    const load=button(c.pick,async()=>{
+      if(loading||blocked||!valid())return;
+      loading=true;load.disabled=true;status.textContent=copy().loading;
+      try{
+        const value=await request('tool-operations/'+encodeURIComponent(id),'POST',{decision:'list_deals'});
+        if(!valid()||!box.isConnected)return;
+        if(value.state!=='selection_required'||!Array.isArray(value.deals)||typeof value.selection_token!=='string'||!value.selection_token)throw Error('invalid_selection');
+        token=value.selection_token;
+        const picker=dealChoice(value.deals.filter(row=>typeof row.title==='string'&&/^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(String(row.id))),row=>{
+          if(blocked||!valid())return;
+          selected=row;onChange(row);
+        });
+        box.replaceChildren(picker.box,status);status.textContent='';
+      }catch(error){
+        if(!valid()||!box.isConnected)return;
+        blocked=true;status.textContent=c.stale;onChange(null);
+      }finally{loading=false;}
+    });
+    box.append(load,status);
+    return {box,payload:()=>!blocked&&valid()&&selected&&token?{deal_id:selected.id,selection_token:token}:null,
+      stop(){blocked=true;selected=null;box.querySelectorAll('button,select').forEach(node=>node.disabled=true);}};
+  }
   function showOperations(anchor, operations, request, current) {
     if(!anchor)return;
     anchor.parentElement?.querySelector('#operatorAIToolOperations')?.remove();
@@ -184,7 +229,7 @@
       if(!current()||!container.isConnected)return;
       sourceChanged=true;
       for(const row of container.children){
-        row.querySelectorAll('button').forEach(control=>control.disabled=true);
+        row.querySelectorAll('button,select').forEach(control=>control.disabled=true);
         row.querySelector('[role=status]').textContent=contextChanged();
       }
     };
@@ -196,24 +241,31 @@
       const message=element('p',phone?phoneCopy().hint:toolLabel(operation.tool_id)+' · '+operation.text);
       message.setAttribute('role','status');
       let deciding=false,invalidated=false;
+      const requiresDeal=operation.requires_deal_selection===true;
+      let choice;
       async function decide(decision) {
         if(deciding||invalidated||sourceChanged||(decision==='approve'&&yes.disabled)||!current()||!container.isConnected)return;
+        const selectedDeal=decision==='approve'&&requiresDeal?choice?.payload():null;
+        if(decision==='approve'&&requiresDeal&&!selectedDeal)return;
         deciding=true;
+        choice?.box.querySelectorAll('button,select').forEach(node=>node.disabled=true);
         yes.disabled=no.disabled=true;
         try{
-          const result=await request('tool-operations/'+encodeURIComponent(operation.id),'POST',{decision});
+          const result=await request('tool-operations/'+encodeURIComponent(operation.id),'POST',{decision,...(selectedDeal||{})});
           if(!current()||!container.isConnected)return;
           if(!['applied','cancelled'].includes(result.state))throw Error('unconfirmed_result');
           if(operation.tool_id==='deal.assign'&&result.state==='applied'&&!/^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(String(result.result?.deal_id||'')))throw Error('unconfirmed_result');
+          if(selectedDeal&&result.state==='applied'&&result.result?.deal_id!==selectedDeal.deal_id)throw Error('unconfirmed_result');
           if(phone&&result.state==='applied'&&!/^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(String(result.result?.comment_id||'')))throw Error('unconfirmed_result');
           message.textContent=result.state==='applied'?(phone?phoneCopy().saved:operation.tool_id==='crm.documents'?readApprovalNotice():operation.tool_id==='task.create'?c.applied:names().done):duplicateCodes.has(result.result?.reason)?duplicateText(result.result.reason):names().stopped;
-          yes.remove();
+          choice?.stop();yes.remove();
           no.remove();
         }catch(error){
           if(!current()||!container.isConnected)return;
           const duplicate=duplicateCodes.has(errorCode(error));
-          invalidated=sourceChanged||terminalError(error)||(phone&&[400,409].includes(error?.status));
-          message.textContent=duplicate?duplicateText(errorCode(error)):sourceChanged?contextChanged():phone?phoneCopy().failed:draftError(error)||(invalidated?unavailableAction():c.failed);
+          invalidated=sourceChanged||terminalError(error)||((phone||requiresDeal)&&[400,409].includes(error?.status));
+          if(requiresDeal){choice?.stop();invalidated=true;}
+          message.textContent=duplicate?duplicateText(errorCode(error)):sourceChanged?contextChanged():requiresDeal?dealChoiceCopy().stale:phone?phoneCopy().failed:draftError(error)||(invalidated?unavailableAction():c.failed);
           yes.disabled=duplicate||invalidated;
           no.disabled=invalidated;
         }finally{
@@ -222,7 +274,13 @@
       }
       const yes=button(phone?phoneCopy().approve:operation.tool_id==='task.create'?c.approve:names().execute,()=>decide('approve'));
       const no=button(c.cancel,()=>decide('cancel'));
-      row.append(message,yes,no);
+      row.append(message);
+      if(requiresDeal){
+        yes.disabled=true;yes.style.cssText='max-width:100%;white-space:normal;overflow-wrap:anywhere';
+        choice=operationDealChoice(operation.id,request,()=>current()&&container.isConnected&&!sourceChanged&&!invalidated&&!deciding,deal=>{yes.disabled=!deal;yes.textContent=deal?dealChoiceCopy().confirm+' · '+dealChoiceLabel(deal):names().execute;});
+        row.append(choice.box);
+      }
+      row.append(yes,no);
       container.append(row);
     }
     if(container.childElementCount)anchor.after(container);
@@ -272,7 +330,7 @@
     view.invalidateFollowUps=()=>{
       if(!current()||!box.isConnected)return;
       for(const sequence of lastValue?.sequences||[])if(sequence.operation_id)staleOperations.add(sequence.operation_id);
-      body.querySelectorAll('button').forEach(control=>control.disabled=true);
+      body.querySelectorAll('button,select').forEach(control=>control.disabled=true);
       status.textContent=contextChanged();
       if(!inFlight)void submit('list');
     };
@@ -333,17 +391,21 @@
           }else if(sequence.operation_state==='pending'&&blockedOperations.has(sequence.operation_id)){
             line.append(element('p',blockedOperations.get(sequence.operation_id)));
           }else if(sequence.operation_state==='pending'&&sequence.operation_mode!=='automatic') {
-            const phone=sequence.tool_id==='customer.save_phone';
+            const phone=sequence.tool_id==='customer.save_phone',requiresDeal=sequence.requires_deal_selection===true;
+            let choice;
             const approve=button(phone?phoneCopy().approve:sequence.tool_id==='task.create'?c.confirm:names().execute,async()=>{
               if(inFlight||!current()||!box.isConnected)return;
+              const selectedDeal=requiresDeal?choice?.payload():null;
+              if(requiresDeal&&!selectedDeal)return;
               inFlight=true;
               const controls=[...body.querySelectorAll('button,select')].filter(node=>!node.disabled);
               controls.forEach(node=>node.disabled=true);
               try{
-                const result=await request('tool-operations/'+encodeURIComponent(sequence.operation_id),'POST',{decision:'approve'});
+                const result=await request('tool-operations/'+encodeURIComponent(sequence.operation_id),'POST',{decision:'approve',...(selectedDeal||{})});
                 if(!current()||!box.isConnected)return;
                 if(!['applied','cancelled'].includes(result.state))throw Error('unconfirmed_result');
                 if(sequence.tool_id==='deal.assign'&&result.state==='applied'&&!/^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(String(result.result?.deal_id||'')))throw Error('unconfirmed_result');
+                if(selectedDeal&&result.state==='applied'&&result.result?.deal_id!==selectedDeal.deal_id)throw Error('unconfirmed_result');
                 if(phone&&result.state==='applied'&&!/^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(String(result.result?.comment_id||'')))throw Error('unconfirmed_result');
                 const outcome=result.state==='applied'?(sequence.tool_id==='customer.save_phone'?phoneCopy().saved:sequence.tool_id==='task.create'?copy().applied:names().done):names().stopped;
                 inFlight=false;
@@ -351,16 +413,23 @@
                 if(current()&&box.isConnected)status.textContent=outcome;
               }catch(error){
                 if(current()&&box.isConnected){
-                  const duplicate=duplicateCodes.has(errorCode(error)),stale=terminalError(error)||(phone&&[400,409].includes(error?.status));
-                  status.textContent=duplicate?duplicateText(errorCode(error)):staleOperations.has(sequence.operation_id)?contextChanged():phone?phoneCopy().failed:stale?unavailableAction():c.error;
+                  const duplicate=duplicateCodes.has(errorCode(error)),stale=requiresDeal||terminalError(error)||(phone&&[400,409].includes(error?.status));
+                  if(requiresDeal)choice?.stop();
+                  status.textContent=duplicate?duplicateText(errorCode(error)):staleOperations.has(sequence.operation_id)?contextChanged():requiresDeal?dealChoiceCopy().stale:phone?phoneCopy().failed:stale?unavailableAction():c.error;
                   if(duplicate||stale){blockedOperations.set(sequence.operation_id,status.textContent);approve.remove();}
                 }
               }finally{
-                inFlight=false;controls.forEach(node=>node.disabled=false);
+                inFlight=false;controls.forEach(node=>{if(!line.contains(node)||(!blockedOperations.has(sequence.operation_id)&&!staleOperations.has(sequence.operation_id)))node.disabled=false;});
                 if(staleOperations.has(sequence.operation_id)&&current()&&box.isConnected)refreshTimer=setTimeout(()=>submit('list'),3000);
               }
             });
-            line.append(element('p',sequence.tool_id==='customer.save_phone'?phoneCopy().hint:sequence.task_text),approve);
+            line.append(element('p',sequence.tool_id==='customer.save_phone'?phoneCopy().hint:sequence.task_text));
+            if(requiresDeal){
+              approve.disabled=true;approve.style.cssText='max-width:100%;white-space:normal;overflow-wrap:anywhere';
+              choice=operationDealChoice(sequence.operation_id,request,()=>current()&&box.isConnected&&line.isConnected&&!staleOperations.has(sequence.operation_id)&&!blockedOperations.has(sequence.operation_id)&&!inFlight,deal=>{approve.disabled=!deal;approve.textContent=deal?dealChoiceCopy().confirm+' · '+dealChoiceLabel(deal):names().execute;});
+              line.append(choice.box);
+            }
+            line.append(approve);
           }
         }
         if(sequence.reason==='customer_replied')line.append(element('p',contextChanged()));
