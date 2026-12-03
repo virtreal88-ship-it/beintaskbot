@@ -31,7 +31,22 @@ const html=fs.readFileSync(path.join(root,'docs/tenant-app.html'),'utf8').replac
    await page.waitForFunction(()=>document.querySelectorAll('#operatorSourceItems button').length===5);
    const labels=await page.locator('#operatorSourceItems button').allTextContents();
    assert.deepEqual(labels.slice(0,4),['Hamısı','WhatsApp','TikTok','Instagram']);
-   assert.equal(await page.locator('#operatorAdvanced #operatorChannel').count(),0);
+   const filterToggle=page.locator('#operatorFiltersToggle');
+   const filterChannel=page.locator('#operatorAdvanced #operatorChannel');
+   assert.equal(await page.locator('#operatorChannel').count(),1);
+   assert(!await filterChannel.isVisible());
+   await filterToggle.focus();
+   await filterToggle.press('ArrowDown');
+   assert(await filterChannel.isVisible());
+   assert.equal(await page.locator(':focus').getAttribute('id'),'operatorChannel');
+   assert.equal(await filterChannel.locator('..').locator('span').textContent(),'Kanal');
+   assert.deepEqual(await filterChannel.locator('option').evaluateAll(options=>options.map(o=>o.value)),
+     ['', 'connect:*', 'connect:a', 'connect:b', 'kommo:ig', 'operator_widget:chat', 'tiktok:tt']);
+   await filterChannel.selectOption('connect:a');
+   await page.waitForFunction(()=>window.savedSource==='connect:a');
+   await filterChannel.press('Escape');
+   assert(!await filterChannel.isVisible());
+   assert.equal(await page.locator(':focus').getAttribute('id'),'operatorFiltersToggle');
    const all=page.locator('#operatorSourceItems button').first();
    assert(await all.isVisible());
    async function selectSource(label,value){
@@ -45,9 +60,11 @@ const html=fs.readFileSync(path.join(root,'docs/tenant-app.html'),'utf8').replac
      await page.waitForFunction(value=>document.querySelector('#operatorChannel').value===value,value);
      await page.waitForFunction(value=>window.savedSource===value,value);
    }
-   await selectSource('Texniki','connect:a');
    await selectSource('WhatsApp','connect:*');
    await selectSource('Other','connect:b');
+   await filterToggle.click();
+   assert.equal(await filterChannel.inputValue(),'connect:b');
+   await filterChannel.press('Escape');
    assert.deepEqual(posts.map(value=>value.channel),['connect:a','connect:*','connect:b']);
    const hidden=await page.locator('#operatorSourceItems button[hidden]').count();
    assert(await page.locator('#operatorSourceOverflow summary').isVisible());
@@ -69,8 +86,11 @@ const html=fs.readFileSync(path.join(root,'docs/tenant-app.html'),'utf8').replac
    await page.waitForFunction(()=>document.querySelector('#operatorChannel')?.value==='connect:b');
    await page.locator('#operatorSourceOverflow summary').click();
    assert.equal(await page.locator('#operatorSourceMenu button[aria-pressed=true]').textContent(),'Other');
+   await filterToggle.click();
+   assert(await filterChannel.isVisible());
+   assert.equal(await filterChannel.inputValue(),'connect:b');
    await page.close();
   }
-  console.log('PASS source button ordering, saved selection and responsive overflow');
+  console.log('PASS Channel filter, keyboard, synchronized source buttons, saved selection and responsive overflow');
  }finally{await browser.close();}
 })().catch(e=>{console.error(e);process.exitCode=1;});
