@@ -13,6 +13,7 @@ from uuid import uuid4
 from playwright.async_api import async_playwright
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
 from comments import NativeComments,command_status,publish,queue_reply,save
+from journal import Conflict
 from outgoing_media import upload
 from test_gateway import Store,row
 
@@ -143,6 +144,35 @@ class NativeActions(Store,unittest.IsolatedAsyncioTestCase):
         self.assertEqual(await self.page.locator("output").inner_text(),"image/png")
         self.assertEqual(await self.page.evaluate("window.confirms"),1)
         self.assertEqual(self.journal.command(*self.scope,request),{"status":"accepted","receipt":"13"})
+
+    async def test_unmarked_native_preview_with_icon_only_send(self):
+        _,request,job=await self.photo_job("""
+            const dialog=document.createElement('div');
+            dialog.setAttribute('role','dialog');
+            dialog.innerHTML='<img alt="preview"><button data-e2e="dm-new-send-media-btn"><svg></svg></button>';
+            dialog.querySelector('button').onclick=()=>{window.confirms=(window.confirms||0)+1;dialog.remove()};
+            document.body.append(dialog);
+        """)
+        await self.page.evaluate("""()=>{const button=document.createElement('button');
+            button.dataset.e2e='dm-new-send-media-btn';button.textContent='Send';
+            button.onclick=()=>window.otherClicked=true;document.body.append(button)}""")
+        with patch("outgoing_media.sync_open_thread",AsyncMock(side_effect=TimeoutError)):
+            result=await upload(self.runtime,self.page,self.page,job,"12","peer")
+        self.journal.complete_send(job,result)
+        self.assertEqual(await self.page.evaluate("window.confirms"),1)
+        self.assertFalse(await self.page.evaluate("!!window.otherClicked"))
+        self.assertEqual(self.journal.command(*self.scope,request)["status"],"submitted")
+
+    async def test_preexisting_media_preview_does_not_submit_or_replace_file(self):
+        _,_,job=await self.photo_job("")
+        await self.page.evaluate("""()=>{const d=document.createElement('div');d.setAttribute('role','dialog');
+            d.innerHTML='<button data-e2e="dm-new-send-media-btn">Send</button>';
+            d.querySelector('button').onclick=()=>window.clicked=true;document.body.append(d)}""")
+        with self.assertRaises(Conflict):
+            await upload(self.runtime,self.page,self.page,job,"12","peer")
+        self.assertFalse(job.get("_click_attempted"))
+        self.assertFalse(await self.page.evaluate("!!window.clicked"))
+        self.assertEqual(await self.page.locator('output').inner_text(),"")
 
     async def test_file_selected_without_confirmation_or_echo_remains_unknown(self):
         _,request,job=await self.photo_job("")
