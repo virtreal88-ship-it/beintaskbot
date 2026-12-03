@@ -1315,10 +1315,14 @@
     const left=cache.remaining(receipt);
     if(left<=0){hideReadWindow('expired');return;}
     expireReadTimer=setTimeout(()=>{if(activeReadWindow===receipt)hideReadWindow('expired');},Math.ceil(left));
+    // Start one renewal halfway through the existing grant. In production a
+    // valid history read can take over six seconds. Waiting until the last
+    // 3.5 seconds makes an otherwise healthy open chat expire and reopen.
+    // Neither a pending request nor its failure extends the current grant.
     renewReadTimer=setTimeout(()=>{
       if(activeReadWindow!==receipt||document.hidden||!inDialogsView()||pendingDialogRoute||navigator.onLine===false)return;
       void openDialog(currentDialog,true,'',{renewReadWindow:true,suppressRead:true,keepGroupSource:true});
-    },Math.max(0,left-3500));
+    },Math.max(0,left-7500));
   }
   document.addEventListener('tenant-dialog-read-window-ended',event=>{
     hideReadWindow(event.detail?.reason);
@@ -1375,17 +1379,19 @@
     const hit=cache.peek('page',key,member?.tenant_id,member?.telegram_id)||
       await cache.lookup('page',key,member?.tenant_id,member?.telegram_id);
     if(version!==epoch||who!==identity(member))throw new Error(t('companyChanged'));
-    if(!hit)return (await rawApi(endpoint+path)).result;
+    const firstHistoryPage=resource==='dialogs/history'&&params.get('compact_history')==='1'&&
+      !params.has('before')&&!params.has('anchor');
+    const selectedHistory=firstHistoryPage&&sameDialog(currentDialog,Object.fromEntries(params));
+    const requestOptions=selectedHistory?{priority:'high'}:{};
+    if(!hit)return (await rawApi(endpoint+path,requestOptions)).result;
     const proof=full?null:hit.meta?.proof,hashes=proof?.rows||[];
     const ownCheck=cache.startCheck(),check={...ownCheck};
     // Read a small disk baseline concurrently. Only the authorized server
     // manifest below determines which bytes, if any, may enter the view.
-    const firstHistoryPage=resource==='dialogs/history'&&params.get('compact_history')==='1'&&
-      !params.has('before')&&!params.has('anchor');
     const eagerReadLimit=firstHistoryPage?1024*1024:65536;
     const diskBaseline=proof&&!hit.rows&&hit.meta.bytes<=eagerReadLimit?cache.read(hit):null;
     const payload=await rawApi(endpoint+path,{headers:{'X-Dialog-Cache':'1','X-Dialog-Rows':hashes.join(','),'X-Dialog-Context':proof?.context||''},
-      ...(firstHistoryPage&&sameDialog(currentDialog,Object.fromEntries(params))?{priority:'high'}:{})});
+      ...requestOptions});
     const issued=historyResponseStarts.get(payload);
     if(issued){check.start=Math.min(check.start,issued.start);check.wall=Math.min(check.wall,issued.wall);}
     const result=payload.result, manifest=payload.cache_page;

@@ -119,6 +119,25 @@ function percentile(values,p){const sorted=[...values].sort((a,b)=>a-b);return s
       const visible=()=>page.locator('#chatRows').filter({hasText:last}).count();
       await rowFor(a).waitFor();
       await openAndWait(a);await settled();
+      await openAndWait(a);await settled();
+      const slowRenewal=gate();
+      historyGate={channel_id:a.channel_id,gate:slowRenewal};
+      const expiring=[];
+      await page.exposeFunction('recordUnexpectedReadExpiry',reason=>expiring.push(reason));
+      await page.evaluate(()=>{
+        window.__slowRenewalComposer=document.querySelector('#chatText');
+        document.addEventListener('tenant-dialog-read-window-ended',event=>{
+          if(event.detail?.reason==='expired')void window.recordUnexpectedReadExpiry('expired');
+        });
+      });
+      await Promise.race([slowRenewal.waiting,new Promise((_,reject)=>setTimeout(()=>reject(Error('Refresh did not leave time for a slow history response')),10000))]);
+      await new Promise(resolve=>setTimeout(resolve,5500));
+      assert.equal(await visible(),1,'a slow authorized refresh must not blank the open chat');
+      assert.equal(await page.evaluate(()=>window.__slowRenewalComposer===document.querySelector('#chatText')),true,
+        'background renewal must keep the same composer');
+      slowRenewal.release();
+      await waitForFull(a);
+      assert.deepEqual(expiring,[],'no access-expiry event during a valid slow response');
       const otherNumber=gate();historyGate={channel_id:b.channel_id,gate:otherNumber};
       await openRoute(b);await otherNumber.waiting;
       assert.equal(await visible(),0,'same WhatsApp client on a different source cannot use this grant');
