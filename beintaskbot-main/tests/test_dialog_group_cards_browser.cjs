@@ -199,6 +199,7 @@ const html=fs.readFileSync(path.join(docs,'tenant-app.html'),'utf8').replace(/<s
   await search.click();
   assert(await page.locator('#operatorDialogueCompanyPicker').isVisible(),'default-off still offers the inline CRM company picker');
   await page.keyboard.press('Escape');
+  if(!await panel.isVisible())await page.locator('#operatorCompanyPanelOpen').click();
   const priorReads=await page.evaluate(()=>window.companyReads.length);
   await page.evaluate(()=>{window.offerOperatorPicker='on';document.dispatchEvent(new Event('tenant-dialog-reauthorized'));});
   await page.waitForFunction(n=>window.companyReads.length>n,priorReads);
