@@ -5,10 +5,22 @@ from datetime import datetime, timedelta
 from uuid import UUID
 
 from tenant_ai_agent_schedule import next_open
+from tenant_ai_crm_adapters import PREDECESSORS
 from tenant_linear_policy import TenantLinearError
 
 _UNITS = {'minutes': 60, 'hours': 3600, 'days': 86400}
 _MAX_DELAY = 30 * _UNITS['days']
+CRM_STEPS = ('task.create','contact.create','company.create','dialog.comment',
+             'deal.create','deal.move','deal.assign','case.create','case.assign','task.assign','task.set_status')
+PARAMETERS = {
+    'deal.create':{'title':240,'pipeline_id':120,'stage_id':120},
+    'deal.move':{'stage_id':120},
+    'deal.assign':{'responsible_id':None},
+    'case.create':{'title':160,'description':1000,'next_steps':1000},
+    'case.assign':{'responsible_id':None},
+    'task.assign':{'responsible_id':None},
+    'task.set_status':{'status':15},
+}
 
 
 def _text(value, length):
@@ -18,18 +30,44 @@ def _text(value, length):
 
 
 def _step(value):
-    if not isinstance(value, dict) or set(value) != {'kind','delay','unit','content'}:
+    if not isinstance(value,dict) or not {'kind','delay','unit','content'}<=set(value):
         raise TenantLinearError('invalid_follow_up_step', 400)
     kind, delay, unit = value['kind'], value['delay'], value['unit']
-    if kind not in ('fixed_message', 'generated_message', 'task.create'):
+    if kind not in ('fixed_message','generated_message',*CRM_STEPS):
         raise TenantLinearError('invalid_follow_up_step_kind', 400)
     if not isinstance(unit, str) or unit not in _UNITS or type(delay) is not int:
         raise TenantLinearError('invalid_follow_up_delay', 400)
     seconds = delay * _UNITS[unit]
     if not 60 <= seconds <= _MAX_DELAY:
         raise TenantLinearError('invalid_follow_up_delay', 400)
-    return {'kind': kind, 'delay': delay, 'unit': unit,
-            'content': _text(value['content'], 4000 if kind == 'fixed_message' else 1500)}
+    base={'kind':kind,'delay':delay,'unit':unit}
+    if kind in PARAMETERS:
+        fields=PARAMETERS[kind]
+        values=value.get('parameters')
+        if kind=='deal.assign' and isinstance(values,dict) and 'target' in values:
+            if values['target'] not in ('previous','existing'):
+                raise TenantLinearError('invalid_follow_up_step',400)
+            fields={**fields,'target':8}
+        if (set(value)!={*base,'content','parameters'} or value['content']!=''
+                or not isinstance(values,dict) or set(values)!=set(fields)):
+            raise TenantLinearError('invalid_follow_up_step',400)
+        params={}
+        for key,limit in fields.items():
+            param=values[key]
+            if limit is None:
+                if type(param) is not int or not 0<param<2**63:
+                    raise TenantLinearError('invalid_follow_up_step',400)
+                params[key]=param
+            else:
+                params[key]=_text(param,limit)
+        if kind=='task.set_status' and params['status'] not in ('open','completed'):
+            raise TenantLinearError('invalid_follow_up_step',400)
+        return {**base,'content':'','parameters':params}
+    if set(value)!={*base,'content'}:
+        raise TenantLinearError('invalid_follow_up_step',400)
+    limits={'fixed_message':4000,'generated_message':1500,'task.create':1500,
+            'contact.create':180,'company.create':240,'dialog.comment':2000}
+    return {'kind':kind,'delay':delay,'unit':unit,'content':_text(value['content'],limits[kind])}
 
 
 def scenario(value):
@@ -50,8 +88,17 @@ def scenario(value):
     limit = value.get('message_limit', 1)
     if type(limit) is not int or not 0 <= limit <= 10:
         raise TenantLinearError('invalid_follow_up_limit', 400)
+    steps=[_step(step) for step in steps]
+    for index,step in enumerate(steps):
+        tool=step['kind']
+        standalone=tool=='deal.assign' and index==0 and step['parameters'].get('target')=='existing'
+        if tool=='deal.assign' and index>0 and step['parameters'].get('target')=='existing':
+            raise TenantLinearError('invalid_follow_up_step',400)
+        if tool in PREDECESSORS and not standalone and (index==0 or steps[index-1]['kind'] not in PREDECESSORS[tool]):
+            error='ai_tool_previous_task_required' if tool.startswith('task.') else 'ai_tool_previous_document_required'
+            raise TenantLinearError(error,409)
     return {'name': _text(value.get('name'), 120), 'condition': _text(value.get('condition'), 700),
-            'steps': [_step(step) for step in steps], 'message_limit': limit, **flags}
+            'steps':steps, 'message_limit': limit, **flags}
 
 
 @dataclass(frozen=True)
@@ -110,7 +157,7 @@ def decide(config, progress, facts, schedule, *, now):
     if progress.step_index >= len(config['steps']):
         return Decision('complete')
     step = config['steps'][progress.step_index]
-    if step['kind'] != 'task.create' and progress.messages_sent >= config['message_limit']:
+    if step['kind'] not in CRM_STEPS and progress.messages_sent >= config['message_limit']:
         return Decision('skip', 'message_limit')
     earliest = progress.last_confirmed_at + timedelta(seconds=step['delay'] * _UNITS[step['unit']])
     if config['respect_schedule']:

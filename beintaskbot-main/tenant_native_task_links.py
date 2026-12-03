@@ -125,6 +125,8 @@ def linked_tasks(profile,ref,*,target_id=None,tiktok_thread=None):
 
 def exact_dialog(cur,tenant,task):
     origin=task.get('origin') or {}
+    if origin.get('kind')=='dialog' and origin.get('provider')=='operator_widget':
+        return {key:origin[key] for key in ('provider','lead_id','channel_id','conversation_id')}
     if origin.get('kind')=='dialog' and origin.get('provider')=='tiktok':
         from tenant_tiktok_source import source_for
         if origin.get('channel_id')==source_for(tenant):

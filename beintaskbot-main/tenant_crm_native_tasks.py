@@ -214,7 +214,7 @@ def _note(value):
 
 
 def create_task(tenant_id,deal_id,text,responsible_id,*,due_at=None,created_by=None,idempotency_key=None,
-                actor_id=None,origin=None,creation_reason='',priority='normal',tiktok_thread=None,connection=None,route_proof=None):
+                actor_id=None,origin=None,creation_reason='',priority='normal',tiktok_thread=None,connection=None,route_proof=None, reject_existing=False):
     deal_id=_id(deal_id,'deal id') if deal_id else None
     origin=normalize_origin(origin,deal_id)
     reason,priority=_note(creation_reason),_priority(priority)
@@ -240,6 +240,9 @@ def create_task(tenant_id,deal_id,text,responsible_id,*,due_at=None,created_by=N
                 route_id=admit_task_route(cur,tenant_id,actor_id,route_proof)
             company=_tenant(cur,tenant_id,lock=True)
             deal=_deal(cur,tenant_id,deal_id)
+            if origin.get('kind') == 'dialog':
+                scope=json.dumps([str(tenant_id),origin],sort_keys=True)
+                cur.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s,0))",('native-task-dialog:'+scope,))
             cur.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s,0))",(f'{tenant_id}:native-task:{key}',))
             assignee=_admit(cur,tenant_id,company,deal,responsible_id,actor_id)
             cur.execute("SELECT * FROM saas_crm_native_tasks WHERE tenant_id=%s::uuid AND idempotency_key=%s",(tenant_id,key))
@@ -254,6 +257,11 @@ def create_task(tenant_id,deal_id,text,responsible_id,*,due_at=None,created_by=N
                 if previous['archived_at'] is not None:raise NativeTaskAccessError('task_request_conflict',409)
                 task_id=str(previous['id'])
             else:
+                if reject_existing and origin.get('kind') == 'dialog':
+                    cur.execute("""SELECT 1 FROM saas_crm_native_tasks WHERE tenant_id=%s::uuid
+                        AND archived_at IS NULL AND status='open' AND origin=%s::jsonb
+                        AND lower(btrim(text))=lower(btrim(%s)) LIMIT 1""",(tenant_id,json.dumps(origin),text))
+                    if cur.fetchone(): raise NativeTaskAccessError('ai_tool_existing_task',409)
                 context=inherit(cur,tenant_id,actor_id,origin,deal,tiktok_thread=tiktok_thread)
                 task_id=str(uuid.uuid4())
                 cur.execute("""INSERT INTO saas_crm_native_tasks
@@ -457,11 +465,13 @@ def _task_actor(cur,tenant_id,company,task,deal,actor_id,action,*,completion=Fal
         raise NativeTaskAccessError('approval_required')
 
 
-def update_task(tenant_id,task_id,text,responsible_id,*,due_at=None,priority=None,actor_id=None,expected_updated_at=None):
+def update_task(tenant_id,task_id,text,responsible_id,*,due_at=None,priority=None,actor_id=None,expected_updated_at=None,
+                connection=None):
     task_id=_id(task_id,'task id'); text=_text(text)
     if not text:raise ValueError('invalid task text')
     due=_due(due_at)
-    with _connect() as conn:
+    from tenant_crm_transaction import transaction_connection
+    with transaction_connection(_connect,connection) as conn:
         _require_schema(conn)
         with conn.cursor() as cur:
             company=_tenant(cur,tenant_id,lock=True)
@@ -478,9 +488,10 @@ def update_task(tenant_id,task_id,text,responsible_id,*,due_at=None,priority=Non
         conn.commit()
     return row
 
-def set_task_state(tenant_id,task_id,status,*,resolution=None,actor_id=None,expected_updated_at=None):
+def set_task_state(tenant_id,task_id,status,*,resolution=None,actor_id=None,expected_updated_at=None,connection=None):
     if status not in {'open','completed'}:raise ValueError('invalid task status')
-    with _connect() as conn:
+    from tenant_crm_transaction import transaction_connection
+    with transaction_connection(_connect,connection) as conn:
         _require_schema(conn)
         with conn.cursor() as cur:
             company=_tenant(cur,tenant_id,lock=True)

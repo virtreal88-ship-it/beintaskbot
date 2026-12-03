@@ -5,7 +5,7 @@ from uuid import UUID
 from tenant_linear_policy import TenantLinearError
 
 
-def _route_context(cur, profile, route, *, kommo_deal=None):
+def _route_context(cur, profile, route, *, kommo_deal=None, respect_schedule=True, local_crm=False):
     from tenant_ai_agent_schedule import is_open
     from tenant_ai_source_scope import matching_scope
     from tenant_dialog_access import require_independent_ai
@@ -18,9 +18,13 @@ def _route_context(cur, profile, route, *, kommo_deal=None):
         raise TenantLinearError('ai_permission_required',403)
     state = {}
     if provider=='operator_widget':
-        from tenant_operator_widget_queue import authorized
         request={'provider':provider,'channel_id':channel,'conversation_id':conversation,'lead_id':lead}
-        row, _, _ = authorized(cur, profile, request, update=True)
+        if local_crm:
+            from tenant_ai_tool_source import widget_authority
+            row, _, _ = widget_authority(cur,profile,request)
+        else:
+            from tenant_operator_widget_queue import authorized
+            row, _, _ = authorized(cur,profile,request,update=True)
         if row['state']!='accepted' or row['operator_id']!=actor:
             raise TenantLinearError('ai_dialog_assignment_required', 409)
         pipeline = stage = ''
@@ -65,7 +69,7 @@ def _route_context(cur, profile, route, *, kommo_deal=None):
     for agent in cur.fetchall():
         match=matching_scope(agent['scopes'],provider,channel,pipeline=pipeline,stage=stage,
                              group=provider=='connect' and conversation.endswith('@g.us'))
-        if match and is_open(agent.get('schedule') or {}):
+        if match and (not respect_schedule or is_open(agent.get('schedule') or {})):
             instructions=match.get('instructions') or ''
             if provider=='connect':
                 from tenant_ai_agent_run_store import _native_stage_instructions
@@ -121,7 +125,9 @@ def draft(profile, command):
                    {'manual_mode','operator_agent_assigned','automatic_assignment_pending'}):
         return {'available':False}
     return generate_for_route(profile,provider,channel,conversation,command.get('request_id'),page['messages'],
-                              lambda cur:_route_context(cur,profile,(provider,channel,conversation,lead)),review=review)
+                              lambda cur:_route_context(cur,profile,(provider,channel,conversation,lead)),review=review,
+                              tool_route={'kind':'dialog','provider':provider,'channel_id':channel,
+                                          'conversation_id':conversation,'lead_id':lead} if provider in ('connect','operator_widget') else None)
 
 
 def _require_kommo_deal(profile, channel, conversation, lead, review=False):

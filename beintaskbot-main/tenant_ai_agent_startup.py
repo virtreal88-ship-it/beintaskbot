@@ -82,10 +82,18 @@ def prepare_database() -> None:
         _provision_dialog_duplicates(conn)
         try:
             from tenant_ai_follow_up_store import provision_schema as provision_follow_ups
+            from tenant_ai_follow_up_live import provision as provision_live_follow_ups
             with conn.transaction(), conn.cursor() as cur:
                 provision_follow_ups(cur)
+                provision_live_follow_ups(cur)
         except Exception:
             logging.getLogger(__name__).warning('AI Follow-ups schema unavailable')
+        try:
+            from tenant_ai_tool_grants import provision_schema as provision_tools
+            with conn.transaction(), conn.cursor() as cur:
+                provision_tools(cur)
+        except Exception:
+            logging.getLogger(__name__).warning('AI CRM tools schema unavailable')
         try:
             from tenant_dialog_internal_comments import provision_schema as provision_comments
             with conn.transaction(), conn.cursor() as cur:

@@ -8,6 +8,7 @@ assert.match(section,/data-ai-trigger-native-only/);
 assert.match(section,/<details id="aiTriggerEditorDetails"/,'trigger editor form stays collapsed until requested');
 const lineFn=name=>{const line=script.split(/\r?\n/).find(x=>x.trimStart().startsWith(`function ${name}(`));assert.ok(line,`missing ${name}`);return line.trim();};
 const sandbox={window:{tenantI18n:{language:'en'}},selected:{id:'primary-private-id',expert_policy:{}},agents:[]};
+vm.runInNewContext(script.split(/\r?\n/).find(line=>line.trimStart().startsWith('const crmTriggerTools=')),sandbox);
 const triggerCopy=vm.runInNewContext(`(${lineFn('triggerCopy')})`,sandbox);sandbox.triggerCopy=triggerCopy;const triggerExpertSummary=vm.runInNewContext(`(${lineFn('triggerExpertSummary')})`,sandbox);const triggerActionLabel=vm.runInNewContext(`(${lineFn('triggerActionLabel')})`,sandbox);
 const t={actions:['call_expert'],condition:{expert_agent_ids:['private-expert-id']}};
 assert.equal(triggerExpertSummary(t),'Expert is unavailable for this agent','unavailable Expert must never leak an internal UUID');
@@ -18,6 +19,11 @@ assert.equal(triggerExpertSummary(t),'Expert is unavailable for this agent','an 
 assert.equal(triggerExpertSummary({actions:['call_expert'],condition:{}}),'No Expert is linked');
 assert.equal(triggerExpertSummary({actions:['handoff']}),'—');
 assert.equal(triggerActionLabel('call_expert'),'Ask AI Expert');sandbox.window.tenantI18n.language='ru';assert.equal(triggerActionLabel('handoff'),'Передать менеджеру');sandbox.window.tenantI18n.language='az';assert.equal(triggerActionLabel('native_get_task_status'),'Tapşırığın statusunu al');
+assert.equal(triggerActionLabel('crm_create_task'),'task.create','CRM actions use the shared tool label contract');
+assert.equal(triggerActionLabel('crm_read_documents'),'crm.documents');
+assert.match(section,/name="aiTriggerAction" value="crm_read_documents"/,'employees can select approval reading in the rule editor');
+assert.equal(triggerActionLabel('crm_capture_phone'),'customer.save_phone');
+assert.match(section,/name="aiTriggerAction" value="crm_capture_phone"/,'phone capture uses the existing source message, not a manual number input');
 assert.match(script,/enabled:false\}\);await loadTriggers\(\)/,'copy creates a disabled trigger');
 assert.match(script,/expected_version:Number\(row\.version\)/,'toggle uses optimistic version checks');
 assert.match(script,/confirm\(c\.confirmDelete\)/,'delete is confirmed');
@@ -26,3 +32,6 @@ assert.match(script,/aria-live="polite"/,'loading feedback is announced accessib
 assert.ok(script.includes("aiAgentsModalClose')?.addEventListener"),'full-page editor does not require a detached legacy modal close control');
 assert.equal((section.match(/data-knowledge-center-link/g)||[]).length,0,'trigger pane contains no unrelated knowledge links');
 console.log('PASS: trigger manager structure, action coverage, safe Expert names, disabled copies, versioned toggles, confirmed delete, stale-load guard');
+
+assert.equal(triggerActionLabel('crm_assign_deal'),'deal.assign');
+assert.match(section,/name="aiTriggerAction" value="crm_assign_deal"/);

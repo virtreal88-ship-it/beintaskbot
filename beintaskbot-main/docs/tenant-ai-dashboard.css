@@ -140,3 +140,7 @@ html[data-app-theme="dark"] .ai-dashboard-checklist,html[data-app-theme="dark"] 
 #aiFollowUps textarea {margin-top:3px}
 #aiFollowUps .fu-steps li {border-top:1px solid var(--line);padding-top:9px}
 #aiFollowUps .fu-steps li::marker {color:var(--muted);font-weight:600}
+#aiTools .ai-tool-mode {display:grid;grid-template-columns:minmax(0,1fr) minmax(10rem,15rem);align-items:center;gap:8px;padding:8px 0;border-bottom:1px solid var(--line)}
+#aiTools .ai-tool-mode select {width:100%;min-width:0}
+#aiTools details {margin-top:12px}
+@media(max-width:520px){#aiTools .ai-tool-mode {grid-template-columns:minmax(0,1fr);gap:4px}}
