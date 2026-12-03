@@ -36,20 +36,20 @@
     #operatorRows:has([data-tiktok-dialogs] .operator-row)>.operator-row,[data-tiktok-dialogs]>.operator-row{flex:none}
     [data-tiktok-dialogs]{display:contents}
     [data-tiktok-chat] [data-tiktok-pending]{display:contents}
+    [data-tiktok-chat] .operator-message:has([data-tiktok-command]) [data-tiktok-native-status]{display:none}
     [data-tiktok-chat] .operator-composer .operator-accept-action{margin:0}
 
 
     [data-tiktok-chat] .operator-error:empty,[data-tiktok-chat] [data-tiktok-entry]:empty{display:none}
-    [data-tiktok-chat] [data-tiktok-command-status]{max-height:5.5rem;overflow:auto}
     [data-tiktok-new-marker]{text-align:center;color:var(--brand);font-size:.82rem}
   `);
   document.head.append(style);
   const statuses = {posting:'Отправляется', queued:'В очереди', sending:'Отправляется',
-    submitted:'Ожидает подтверждения TikTok', accepted:'Доставлено', unknown:'Результат неизвестен',
+    submitted:'Отправка не подтверждена TikTok', accepted:'Принято TikTok', unknown:'Результат неизвестен',
     cancelled:'Не отправлено', missing:'Команда не зарегистрирована'};
   const otherStatuses={
-    az:{posting:'Göndərilir',queued:'Növbədə',sending:'Göndərilir',submitted:'TikTok təsdiqi gözlənilir',accepted:'Çatdırılıb',unknown:'Nəticə naməlumdur',cancelled:'Göndərilmədi',missing:'Sorğu qeydə alınmayıb'},
-    en:{posting:'Sending',queued:'Queued',sending:'Sending',submitted:'Awaiting TikTok confirmation',accepted:'Accepted by TikTok',unknown:'Outcome unknown',cancelled:'Not sent',missing:'Request not registered'}
+    az:{posting:'Göndərilir',queued:'Növbədə',sending:'Göndərilir',submitted:'Göndərmə TikTok tərəfindən təsdiqlənməyib',accepted:'TikTok qəbul edib',unknown:'Nəticə naməlumdur',cancelled:'Göndərilmədi',missing:'Sorğu qeydə alınmayıb'},
+    en:{posting:'Sending',queued:'Queued',sending:'Sending',submitted:'Send not confirmed by TikTok',accepted:'Accepted by TikTok',unknown:'Outcome unknown',cancelled:'Not sent',missing:'Request not registered'}
   };
   const sendStages={
     ru:{session:'Сессия шлюза',owner:'Проверка аккаунта',history:'Загрузка переписки',assignment:'Назначение диалога',composer:'Поле отправки TikTok',access:'Проверка прав сотрудника',target:'Проверка получателя'},
@@ -222,6 +222,9 @@
     if(!view.isCurrent()||view.reading||document.hidden||!document.hasFocus()||!atBottom(view.log))return;
     const last=view.messages.findLast(row=>row.new_incoming&&row.sequence>view.readThrough);
     if(!last)return;
+    const bubble=view.log.querySelector('[data-message-id="'+CSS.escape(last.message)+'"]');
+    const rect=bubble?.getBoundingClientRect(),viewport=view.log.getBoundingClientRect();
+    if(!rect||rect.bottom<=viewport.top||rect.top>=viewport.bottom)return;
     view.reading=true;
     try {
       const result=await chatApi(context,{read:'1'},{thread:view.id,message:last.message},view.abort.signal);
@@ -272,7 +275,11 @@
       }
       bubble.querySelector('footer')?.before(box);
     }
-    if(row.outgoing)bubble.querySelector('[data-message-footer-actions]')?.append(node('small',statusText('accepted')));
+    if(row.outgoing){
+      const status=node('small',statusText('accepted'));
+      status.dataset.tiktokNativeStatus='';
+      bubble.querySelector('[data-message-footer-actions]')?.append(status);
+    }
     return bubble;
   }
   async function refreshHistory(view, older=false) {
@@ -338,8 +345,6 @@
       else {
         view.messages.push(...fresh);log.insertBefore(fragment,view.pendingHost);
         if(!follow&&newIncoming.length)view.jump.hidden=false;
-        reconcileCommands(view);
-        view.offerReview?.();
       }
       const savedEvents=Array.isArray(result.operator_events)?result.operator_events:view.operatorEvents;
       const eventKey=JSON.stringify(savedEvents||[]);
@@ -348,6 +353,8 @@
         const messages=view.messages.map(row=>({id:row.message,happened_at:row.sent_at?new Date(row.sent_at*1000).toISOString():null}));
         window.tenantOperator.placeOperatorEvents(log,{messages,operator_events:savedEvents,showOperatorEventActors:true});
       }
+      reconcileCommands(view);
+      if(!older)view.offerReview?.();
       if(older)log.scrollTop+=log.scrollHeight-height;
       else{
         if(follow)log.scrollTop=log.scrollHeight;
@@ -385,27 +392,47 @@
     const displayed=new Set(view.receipts);
     view.commands=view.commands.filter(command=>!command.receipt||!known.has(command.receipt));
     saveCommands(view);
-    view.pendingHost.replaceChildren();
-    view.commandStatus.replaceChildren();
+    const previous=new Map([...view.log.querySelectorAll('[data-tiktok-command]')].map(el=>[el.dataset.tiktokCommand,el]));
+    const byId=new Map(view.messages.map(row=>[row.message,row]));
+    const anchors=[...view.log.children].filter(el=>el.dataset.messageId||el.dataset.operatorTimelineEvent).map(el=>{
+      const row=byId.get(el.dataset.messageId);
+      return {el,sequence:row?.sequence,at:row?.sent_at?row.sent_at*1000:Date.parse(el.querySelector(':scope > time')?.dateTime)};
+    });
+    const matches=(row,command)=>!command.receipt&&!command.isFile&&!row.media_kind&&command.status!=='cancelled'&&row.outgoing&&row.body===command.text&&
+      !displayed.has(row.message)&&(command.after!=null?row.sequence>command.after:
+        row.sent_at&&command.queuedAt&&row.sent_at*1000>=command.queuedAt-1000);
+    const pendingGroups=new Map();
     for(const command of view.commands){
-      // History and the correlated acknowledgement are separate requests. When a
-      // plausible new native bubble is already visible, keep only a neutral
-      // command status until the actual receipt arrives. Never infer delivery.
-      const echo=command.status!=='cancelled'&&view.messages.find(row=>row.outgoing&&row.body===command.text&&!displayed.has(row.message)&&
-        (command.after!=null?row.sequence>command.after:row.sent_at&&command.queuedAt&&row.sent_at*1000>=command.queuedAt-1000));
+      // A single plausible echo can host the pending status. Ambiguous copies keep their own rows.
+      const candidates=view.messages.filter(row=>matches(row,command));
+      const echo=candidates.length===1&&!view.commands.some(other=>other!==command&&matches(candidates[0],other))?candidates[0]:null;
       if(echo)displayed.add(echo.message);
-      const target=echo?view.commandStatus:view.pendingHost;
-      const bubble=node(echo?'div':'article');
-      if(target===view.pendingHost){
+      const queuedAt=command.queuedAt||command.lastSubmittedAt;
+      const anchor=anchors.find(item=>Number.isFinite(queuedAt)&&Number.isFinite(item.at)
+        ?item.at>queuedAt:command.after!=null&&item.sequence>command.after)?.el;
+      const before=anchor?.previousElementSibling===view.marker&&view.marker?view.marker:anchor||view.pendingHost;
+      const destination=echo&&view.log.querySelector('[data-message-id="'+CSS.escape(echo.message)+'"]');
+      const signature=JSON.stringify([command.status,command.text,command.failureStage,echo?.message,queuedAt,view.allowed,window.tenantI18n?.language]);
+      let bubble=previous.get(command.id);
+      previous.delete(command.id);
+      if(!destination&&!pendingGroups.has(before))pendingGroups.set(before,[]);
+      if(bubble?.dataset.commandVersion===signature){
+        if(destination){if(bubble.parentElement!==destination)destination.append(bubble);}
+        else pendingGroups.get(before).push(bubble);
+        continue;
+      }
+      bubble?.remove();
+      bubble=node(destination?'div':'article');
+      bubble.dataset.tiktokCommand=command.id;
+      bubble.dataset.commandVersion=signature;
+      if(!destination){
         bubble.className='operator-message';
         bubble.dataset.direction='outgoing';
+        if(queuedAt&&Number.isFinite(new Date(queuedAt).getTime()))bubble.dataset.messageAt=new Date(queuedAt).toISOString();
+        bubble.append(node('div',command.text,'operator-message-body'));
       }
-      bubble.dataset.tiktokCommand=command.id;
-      if(!echo)bubble.append(node('div',command.text,'operator-message-body'));
       const stage=command.status==='cancelled'&&(sendStages[window.tenantI18n?.language]||sendStages.ru)[command.failureStage];
-      const unconfirmed=command.status==='submitted'&&!command.receipt&&command.observation;
-      const copy={ru:'Отправка не подтверждена TikTok',az:'Göndərmə TikTok tərəfindən təsdiqlənməyib',en:'Send not confirmed by TikTok'};
-      const meta=node('small',(unconfirmed?(copy[window.tenantI18n?.language]||copy.en):statusText(command.status))+(stage?' · '+stage:''),'operator-message-meta');
+      const meta=node('small',statusText(command.status)+(stage?' · '+stage:''),'operator-message-meta');
       meta.setAttribute('role','status');
       bubble.append(meta);
       if(command.status==='missing'&&view.allowed&&!command.isFile){
@@ -413,8 +440,19 @@
         retry.onclick=()=>queueCommand(view,command);
         bubble.append(retry);
       }
-      target.append(bubble);
+      if(destination)destination.append(bubble);else pendingGroups.get(before).push(bubble);
     }
+    previous.forEach(el=>el.remove());
+    for(const [anchor,group] of pendingGroups){
+      let before=anchor;
+      for(const bubble of group.reverse()){
+        let next=bubble.nextElementSibling;
+        while(next?.hasAttribute('data-message-day'))next=next.nextElementSibling;
+        if(next!==before)before.before(bubble);
+        before=bubble;
+      }
+    }
+    window.tenantOperator.syncMessageDays(view.log);
   }
   async function receipt(view) {
     const checks=view.commands.filter(c=>!c.posting&&!['accepted','cancelled','missing'].includes(c.status)
@@ -571,8 +609,6 @@
     view.log.onscroll=()=>{if(atBottom(view.log)){view.jump.hidden=true;void markVisibleRead(view);}};
     tools.append(view.earlier);scroll.append(tools,view.log,view.jump);
     view.error=node('p','','operator-error');view.error.setAttribute('role','alert');
-    view.commandStatus=node('div');
-    view.commandStatus.dataset.tiktokCommandStatus='';
     const form=node('form','','operator-composer');
     view.entry=node('div','','operator-accept-action');view.entry.dataset.tiktokEntry='';
     const aiPreview=node('div');
@@ -750,7 +786,7 @@
       }
     }
     workControls(view,row,context.readOnly);
-    body.append(scroll,view.error,aiPreview,view.commandStatus,view.entry,form);
+    body.append(scroll,view.error,aiPreview,view.entry,form);
     if(!layout.contains(body))layout.append(body);
     shell.append(layout);
     byId('operatorConversationContent').replaceChildren(shell);

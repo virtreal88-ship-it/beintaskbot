@@ -3,7 +3,9 @@ import asyncio
 import re
 import time
 from contextlib import closing
-from urllib.parse import urlsplit
+from urllib.parse import parse_qs, urlsplit
+
+from playwright.async_api import TimeoutError as BrowserTimeout
 
 from journal import Conflict, identifier, text_body
 from web_history import handle
@@ -137,6 +139,7 @@ class NativeComments:
     def __init__(self,page):
         self.page=page
         self.native={}
+        self.empty_videos=set()
         self.tasks=set()
         self.rows=[]
         self.title=""
@@ -158,7 +161,14 @@ class NativeComments:
             raw=await res.body()
             if len(raw)>2_000_000:return
             import json
-            items=json.loads(raw).get("comments") or []
+            payload=json.loads(raw)
+            if not isinstance(payload,dict) or payload.get("status_code",0)!=0:
+                return
+            items=payload.get("comments") or []
+            video_ids=parse_qs(urlsplit(res.url).query).get("aweme_id",[])
+            if (len(video_ids)==1 and not items and payload.get("total")==0
+                    and payload.get("has_more")==0 and payload.get("status_code")==0):
+                self.empty_videos.add(video_ids[0])
             for data in items[:100]:
                 if isinstance(data,dict) and len(self.native)<600:
                     self.native[str(data.get("cid"))]=data
@@ -173,42 +183,41 @@ class NativeComments:
 
     async def open(self,owner,index=0,target=None):
         self.page.on("response",self.response)
-        if target:
-            if not re.fullmatch(r"[0-9]{1,30}",target):raise ValueError("Video ID")
-            address=f"https://www.tiktok.com/@{owner}/video/{target}"
-            await self.page.goto(address,wait_until="domcontentloaded",timeout=10000)
-            if urlsplit(self.page.url)._replace(query="",fragment="").geturl()!=address:raise Conflict("Different video")
-            frame=self.page.main_frame
-            if not await frame.locator(LEVEL).first.is_visible():
-                # Only the active video's comment control. A recommendation is another video.
-                action=frame.locator('[data-e2e="comment-icon"]').first
-                if not await action.count():
-                    action=frame.get_by_role("button",name=re.compile(r"^(Comments|Комментарии|Şərhlər)$"))
-                if await action.count()!=1:raise LookupError("Comment panel unavailable")
-                await action.click(timeout=3500)
-            await frame.locator(LEVEL).first.wait_for(timeout=5000)
+        video=target
+        if video is None:
+            await self.page.goto(SUITE,wait_until="domcontentloaded",timeout=10000)
+            videos=self.page.locator(VIDEOS)
+            await videos.first.wait_for(timeout=7000)
+            tile=videos.nth(index % await videos.count())
+            video=(await tile.get_attribute("data-testid")).rsplit("-",1)[-1]
+            self.title=(await tile.inner_text()).splitlines()[0][:500]
+        if not re.fullmatch(r"[0-9]{1,30}",video):
+            raise ValueError("Video ID")
+        address=f"https://www.tiktok.com/@{owner}/video/{video}"
+        await self.page.goto(address,wait_until="domcontentloaded",timeout=10000)
+        if urlsplit(self.page.url)._replace(query="",fragment="").geturl()!=address:
+            raise Conflict("Different video")
+        frame=self.page.main_frame
+        # The video shell arrives before the comment control or the already-open panel.
+        # Navigating to the selected tile's own permalink also avoids a stale Suite iframe.
+        level=frame.locator(LEVEL+":visible")
+        action=frame.locator('[data-e2e="comment-icon"]:visible')
+        panel=frame.locator('[data-e2e="comment-post"]:visible')
+        await level.or_(action).or_(panel).first.wait_for(timeout=7500)
+        if not await level.count() and not await panel.count():
+            if await action.count()!=1:
+                raise LookupError("Comment panel unavailable")
+            await action.click(timeout=3500)
+        if not self.title:
             self.title=(await self.page.title())[:500]
-            await self.read(frame,target)
-            return frame,target
-        await self.page.goto(SUITE,wait_until="domcontentloaded",timeout=10000)
-        videos=self.page.locator(VIDEOS)
-        await videos.first.wait_for(timeout=7000)
-        tile=videos.nth(index%await videos.count())
-        if await tile.count()!=1:
-            raise LookupError("Video is not in the owner's comment inbox")
-        video=(await tile.get_attribute("data-testid")).split("-")[-1]
-        if not re.fullmatch(r"[0-9]{1,30}",video):raise ValueError("Video ID")
-        self.title=(await tile.inner_text()).splitlines()[0][:500]
-        await tile.click(timeout=4000)
-        async with asyncio.timeout(8):
-            while True:
-                for frame in self.page.frames:
-                    url=urlsplit(frame.url)
-                    if (url.scheme=="https" and url.netloc=="www.tiktok.com" and url.path==f"/@{owner}/video/{video}"):
-                        if await frame.locator(LEVEL).first.is_visible():
-                            await self.read(frame,video)
-                            return frame,video
-                await asyncio.sleep(.2)
+        async with asyncio.timeout(7):
+            while not await level.count():
+                if video in self.empty_videos:
+                    self.rows=[]
+                    return frame,video
+                await asyncio.sleep(.15)
+        await self.read(frame,video)
+        return frame,video
 
     async def read(self,frame,video):
         entries=await frame.locator(ROW).evaluate_all("""(items,args)=>items.map(item=>[
@@ -271,13 +280,13 @@ async def scan(runtime,page):
     comment_page=await page.context.new_page()
     reader=NativeComments(comment_page)
     try:
-        async with asyncio.timeout(12):
+        async with asyncio.timeout(24):
             target=getattr(runtime,"requested_video",None)
             runtime.requested_video=None
             _,video=await reader.open(runtime.owner,index,target=target)
             save(runtime.journal,runtime.scope,gen,runtime.owner,video,reader.title,reader.rows)
             runtime.comment_state="available"
-    except (LookupError,ValueError,TimeoutError):
+    except (LookupError,ValueError,TimeoutError,BrowserTimeout):
         runtime.comment_state="partial"
         raise
     finally:

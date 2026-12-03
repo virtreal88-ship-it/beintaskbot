@@ -792,7 +792,8 @@ class TransportTests(unittest.IsolatedAsyncioTestCase):
                             self.assertEqual(received,["One CRM reply","Synthetic staff reply","Second staff reply"])
                             journal.page(tenant,account,"peer-id",[
                                 {"id":"55","sender":"owner","outgoing":True,"text":"Second staff reply"},
-                                {"id":"56","sender":"peer","outgoing":False,"text":"New incoming after completion"}],previous="55")
+                                {"id":"56","sender":"peer","outgoing":False,"text":"New incoming after completion",
+                                 "stamp":time.strftime("%Y-%m-%dT%H:%M:%SZ",time.gmtime())}],previous="55")
                             await page.locator("[data-tiktok-new-marker]").wait_for(timeout=15000)
                             await page.locator(".operator-message[data-message-id='56']").wait_for()
                             await page.locator('[data-tiktok-work="accept"]').wait_for(timeout=15000)
@@ -801,7 +802,7 @@ class TransportTests(unittest.IsolatedAsyncioTestCase):
                                 const key=JSON.stringify(['tiktok-command',tenant,33,'peer-id']);
                                 sessionStorage.setItem(key,JSON.stringify([{id:crypto.randomUUID(),
                                     status:'submitted',text:'Still waiting for native echo',after:55,
-                                    lastSubmittedAt:Date.now()-60000,checkedAt:Date.now()}]));
+                                    queuedAt:Date.now()-60000,checkedAt:Date.now()}]));
                             }""",tenant)
                             await page.reload()
                             for script in ("tenant-operator-i18n.js","tenant-dialog-company.js","tenant-tiktok-comments.js","tenant-tiktok-dialogs.js","tenant-operator-dialogs.js"):
@@ -811,8 +812,14 @@ class TransportTests(unittest.IsolatedAsyncioTestCase):
                             await toggle.click()
                             await panel.locator("[data-company-choice][aria-pressed=true]").filter(has_text="Test company").wait_for()
                             await panel.locator('#operatorCompanyPanelClose').click()
-                            pending=page.locator('[data-tiktok-pending] article').filter(has_text="Still waiting for native echo")
+                            pending=page.locator('article[data-tiktok-command]').filter(has_text="Still waiting for native echo")
                             await pending.wait_for()
+                            self.assertEqual(await pending.get_by_role("status").inner_text(),"Отправка не подтверждена TikTok")
+                            await page.wait_for_function("""() => {
+                                const old=[...document.querySelectorAll('article[data-tiktok-command]')].find(e=>e.textContent.includes('Still waiting for native echo'));
+                                const newest=document.querySelector('[data-message-id="56"]');
+                                return old&&newest&&!!(old.compareDocumentPosition(newest)&Node.DOCUMENT_POSITION_FOLLOWING);
+                            }""")
                             await page.locator('[data-operator-timeline-event]').filter(has_text='Диалог открыт повторно').wait_for()
                             await page.locator('[data-tiktok-work=accept]').click()
                             await page.set_viewport_size({'width':390,'height':844})
@@ -823,6 +830,31 @@ class TransportTests(unittest.IsolatedAsyncioTestCase):
                                     && button.getAttribute('aria-label')==='Завершить диалог';
                             }""",timeout=10000)
                             self.assertEqual(await pending.count(),1)
+                            self.assertTrue(await pending.get_by_role("status").is_visible())
+                            for width in (1280,390):
+                                await page.set_viewport_size({"width":width,"height":844})
+                                self.assertTrue(await page.locator('[data-tiktok-chat] .operator-chat-main').evaluate("""main=>{
+                                    const log=main.querySelector('[role=log]');
+                                    const scrolling=[main,...main.querySelectorAll('*')].filter(el=>
+                                        el.clientHeight>0 && el.scrollHeight>el.clientHeight+1 &&
+                                        /^(auto|scroll|overlay)$/.test(getComputedStyle(el).overflowY));
+                                    const statuses=[...main.querySelectorAll('[data-tiktok-command] [role=status]')];
+                                    return scrolling.length===1 && scrolling[0]===log && statuses.length>0 &&
+                                        statuses.every(el=>log.contains(el)&&el.closest('article.operator-message')&&
+                                           !el.closest('details:not([open])')) && !main.querySelector('[data-tiktok-command-status]');
+                                }"""),f"Expected only the message history to scroll at {width}px")
+                            await page.locator('[data-tiktok-chat] [role=log]').evaluate("el=>el.scrollTop=el.scrollHeight")
+                            journal.page(tenant,account,"peer-id",[
+                                {"id":"56","sender":"peer","outgoing":False,"text":"New incoming after completion"},
+                                {"id":"57","sender":"peer","outgoing":False,"text":"Live incoming with older pending commands",
+                                 "stamp":time.strftime("%Y-%m-%dT%H:%M:%SZ",time.gmtime())}],previous="56")
+                            await page.wait_for_function("""() => {
+                                const log=document.querySelector('[data-tiktok-chat] [role=log]');
+                                const rows=log?.querySelectorAll('[data-message-id="57"]');
+                                if(rows?.length!==1)return false;
+                                const item=rows[0].getBoundingClientRect(), box=log.getBoundingClientRect();
+                                return item.top>=box.top-1 && item.bottom<=box.bottom+1;
+                            }""",timeout=18000)
                             await toggle.click()
                             self.assertTrue(await panel.evaluate("element=>element.matches(':modal')"))
                             await panel.locator('#operatorCompanyPanelClose').click()
