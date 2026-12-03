@@ -28,7 +28,7 @@ def _context(cur, profile, source):
     if config.get('enabled') is not True or config.get('emergency_stop') or not company_ready(config) or meta.get('copilot_enabled') is False:
         raise TenantLinearError('ai_company_not_ready', 409)
     scope = json.dumps([{'provider':'tiktok','channel_id':source}])
-    cur.execute("""SELECT id::text,version,model,name,instructions,schedule FROM saas_ai_agents
+    cur.execute("""SELECT id::text,version,model,name,instructions,schedule,language FROM saas_ai_agents
         WHERE tenant_id=%s::uuid AND enabled AND role='primary' AND scopes @> %s::jsonb
         ORDER BY id FOR SHARE""", (tenant, scope))
     agents = [row for row in cur.fetchall() if is_open(row.get('schedule') or {})]
@@ -52,6 +52,7 @@ def _assigned(history, actor):
 
 
 def generate_draft(profile, source, thread, request, history):
+    from tenant_ai_agent_safety import sanitize_draft
     from tenant_ai_spend_budget import ensure_schema as ensure_spend, reserve, settle
     from tenant_chat_ai_provider import request_payload, generate
     from tenant_chat_ai_schema import ensure_schema
@@ -107,7 +108,7 @@ def generate_draft(profile, source, thread, request, history):
     try:
         draft, usage = generate(secret['api_key'], model, 'reply', lines, '', instructions=instructions,
                                 max_output_tokens=cap, request_timeout=35, with_usage=True, strict_usage=True)
-        result = {'text':draft[:6000], 'agent_name':agent['name']}
+        result = {'text':sanitize_draft(draft,agent['language'])[:6000], 'agent_name':agent['name']}
     except Exception:
         with _connect() as conn, conn.cursor() as cur:
             cur.execute("""UPDATE saas_chat_ai_runs SET status='unknown',updated_at=now()

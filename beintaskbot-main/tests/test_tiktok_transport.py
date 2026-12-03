@@ -635,7 +635,7 @@ class TransportTests(unittest.IsolatedAsyncioTestCase):
             async with TestClient(TestServer(service)) as gateway:
                 port=unused_port()
                 origin="http://127.0.0.1:"+str(port)
-                profile={"member":{"role":"owner","tenant_id":tenant,"telegram_id":33,"active":True,"permissions":["dialogs"]},
+                profile={"member":{"role":"owner","tenant_id":tenant,"telegram_id":33,"display_name":"Test operator","active":True,"permissions":["dialogs"]},
                          "capabilities":{"tiktok_gateway":True,"modules":{"dialogs":True}},
                          "integrations":[{"provider":"local","management_actions":{"view":True}}]}
                 settings={"TIKTOK_PILOT_ENABLED":"1","TIKTOK_PILOT_TENANT_ID":tenant,"TIKTOK_PILOT_ACCOUNT_ID":account,
@@ -674,7 +674,7 @@ class TransportTests(unittest.IsolatedAsyncioTestCase):
                                 return await route.fulfill(content_type="text/html",body='<div id="view-integrations" class="active"><div id="chakra-integrations-root"></div></div>')
                             if url==origin+"/app?view=dialogs":
                                 html=re.sub(r'<script\b[^>]*>[\s\S]*?</script>','',(docs/'tenant-app.html').read_text('utf8'))
-                                boot=BOOT.replace("window.tenantProfileSnapshot=profile","Object.assign(profile,"+json.dumps(profile)+");window.tenantProfileSnapshot=profile")
+                                boot="document.documentElement.lang='ru';"+BOOT.replace("window.tenantProfileSnapshot=profile","Object.assign(profile,"+json.dumps(profile)+");window.tenantProfileSnapshot=profile")
                                 boot=boot.replace("window.fetch=async(target,options={})=>{","const original=window.fetch.bind(window);window.fetch=async(target,options={})=>{if(/\\/(?:integrations\\/tiktok\\/dialogs|operator\\/dialog-company)/.test(String(target)))return original(target,options);")
                                 return await route.fulfill(content_type="text/html",body=html.replace('</body>','<script>'+boot+'</script></body>'))
                             return await route.abort()
@@ -768,7 +768,13 @@ class TransportTests(unittest.IsolatedAsyncioTestCase):
                             self.assertEqual(await page.get_by_role("button",name="Закрыть",exact=True).count(),0)
                             close=page.locator('.operator-composer [data-tiktok-work="close"]')
                             await close.click()
-                            await page.locator('[data-operator-timeline-event]').filter(has_text='Диалог завершён').wait_for(timeout=15000)
+                            try:
+                                await page.locator('[data-operator-timeline-event]').filter(has_text='Диалог завершён · Test operator').wait_for(timeout=12000)
+                            except Exception:
+                                events=await page.locator('[data-operator-timeline-event]').all_text_contents()
+                                errors=await page.locator('[data-tiktok-chat] .operator-error').all_text_contents()
+                                work=journal.work_events(tenant,account,'peer-id')
+                                self.fail(f'Timeline not rendered. Events={events!r} errors={errors!r} journal={work!r}')
                             await page.locator('[data-tiktok-work="start"]').wait_for(timeout=15000)
                             self.assertTrue(await page.locator(".operator-message[data-message-id='55']").is_visible())
                             self.assertEqual(journal.work_state(tenant,account,"peer-id")["state"],"closed")
@@ -796,11 +802,12 @@ class TransportTests(unittest.IsolatedAsyncioTestCase):
                             await page.locator('[data-operator-timeline-event]').filter(has_text='Диалог открыт повторно').wait_for()
                             await page.locator('[data-tiktok-work=accept]').click()
                             await page.set_viewport_size({'width':390,'height':844})
-                            compact=page.locator('[data-tiktok-work=close]')
-                            await compact.wait_for(state='visible')
-                            self.assertEqual(await compact.get_attribute('aria-label'),'Завершить диалог')
-                            box=await compact.bounding_box()
-                            self.assertLessEqual(box['x']+box['width'],390)
+                            await page.wait_for_function("""() => {
+                                const button=document.querySelector('[data-tiktok-work=close]');
+                                const box=button?.getBoundingClientRect();
+                                return box?.width>=40 && box.left>=0 && box.right<=innerWidth
+                                    && button.getAttribute('aria-label')==='Завершить диалог';
+                            }""",timeout=10000)
                             self.assertEqual(await pending.count(),1)
                             self.assertEqual(received,["One CRM reply","Synthetic staff reply","Second staff reply"])
                         finally:
