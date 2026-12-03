@@ -4,6 +4,7 @@ import json
 from typing import Callable, ContextManager, Protocol
 
 from tenant_push_payload import payload_for
+from tenant_push_binding import audience_key
 
 
 class PushResponse(Protocol):
@@ -25,6 +26,8 @@ def send(item: dict, private_key: str, claims: dict, *,
         raise ValueError('Push device identity mismatch')
     payload = payload_for(item.get('event'),item.get('target_url') or '',
                           item.get('notification_context'),item.get('notification_id'))
+    if item.get('tenant_id') and item.get('recipient_id'):
+        payload['audience'] = audience_key(item['tenant_id'], item['recipient_id'], item['endpoint_hash'])
     with session_factory() as session:
         result = webpush(subscription_info=subscription, data=json.dumps(payload),
                          vapid_private_key=private_key, vapid_claims=dict(claims),

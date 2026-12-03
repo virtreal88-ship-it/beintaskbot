@@ -7,6 +7,7 @@ from dataclasses import dataclass
 from urllib.parse import quote, urlsplit
 
 from aiohttp import web
+from tenant_push_binding import BINDING_COOKIE, DEVICE_COOKIE
 from worker_crm_capacity import session_io, CapacityUnavailable, with_capacity_response
 
 
@@ -45,6 +46,9 @@ class AuthApiContext:
     accept_email_invite: Callable[..., dict] | None = None
     source_session: Callable[..., dict | None] | None = None
     dialog_reply_templates_ready: Callable[[dict], bool] | None = None
+    signed_session: Callable[..., dict | None] | None = None
+    logout_browser: Callable[..., None] | None = None
+    push_binding: Callable[..., dict | None] | None = None
 
 
 def _credential_fingerprint(context: AuthApiContext, credentials: dict) -> str:
@@ -56,13 +60,27 @@ def _credential_fingerprint(context: AuthApiContext, credentials: dict) -> str:
 
 async def _set_session(response: web.Response, context: AuthApiContext, tenant_id: str, chat_id: int,
                  *, credentials: dict | None = None, source_session: dict | None = None,
-                 revoke_source: bool = False) -> None:
+                 revoke_source: bool = False, request: web.Request | None = None,
+                 work_login: bool = False) -> None:
     session_options = ({'credential_fingerprint': _credential_fingerprint(context, credentials)}
                        if credentials is not None else {})
     if source_session is not None:
         session_options['source_session'] = source_session
     if revoke_source:
         session_options['revoke_source'] = True
+    if request is not None and context.signed_session:
+        if work_login:
+            session_options['work_login'] = True
+        previous = context.signed_session(request)
+        if previous and (work_login or previous['actor_id'] != int(chat_id)):
+            session_options['previous_browser'] = {**previous, 'device_id': request.cookies.get(DEVICE_COOKIE)}
+        binding = context.push_binding(request) if context.push_binding else None
+        if binding and binding['actor_id'] != int(chat_id):
+            session_options['previous_device'] = binding
+        if 'previous_device' in session_options or (previous and previous['actor_id'] != int(chat_id)):
+            response.del_cookie(DEVICE_COOKIE, path='/')
+            response.del_cookie(BINDING_COOKIE, path='/')
+            response.headers['X-CRM-Push-Reset'] = '1'
     response.set_cookie(
         context.cookie_name, await session_io.run(context.issue_session, str(tenant_id), chat_id, **session_options),
         max_age=context.cookie_ttl, httponly=True, secure=True, samesite="Lax", path="/",
@@ -181,7 +199,7 @@ def handlers(context: AuthApiContext) -> dict[str, Callable]:
         try:
             data = await request.json(); result = await asyncio.to_thread(context.email_auth.complete_confirmation, token=(data or {}).get('token'), password=(data or {}).get('password'))
             response = web.json_response({'success': True, 'redirect': _product_destination(result.get('destination_product'))})
-            await _set_session(response, context, result['tenant_id'], result['actor_id'], credentials=result)
+            await _set_session(response, context, result['tenant_id'], result['actor_id'], credentials=result, request=request)
             return response
         except context.platform_error as exc:
             return web.json_response({'success': False, 'error': str(exc)}, status=400)
@@ -218,7 +236,8 @@ def handlers(context: AuthApiContext) -> dict[str, Callable]:
                 'password_change_required': password_change_required,
                 'invite_accepted': invite_accepted})
             if context.record_login: await session_io.run(context.record_login, tenant_id=str(tenant['id']), actor_id=int(result['actor_id']))
-            await _set_session(response, context, str(tenant['id']), result['actor_id'], credentials=result)
+            await _set_session(response, context, str(tenant['id']), result['actor_id'],
+                               credentials=result, request=request, work_login=True)
             return response
         except context.platform_error as exc:
             return web.json_response({'success': False, 'error': str(exc)}, status=400)
@@ -324,7 +343,7 @@ def handlers(context: AuthApiContext) -> dict[str, Callable]:
             result = await asyncio.to_thread(context.email_auth.complete_email_link,
                 token=(data or {}).get('token'), password=(data or {}).get('password'))
             response = web.json_response({'success': True, 'redirect': '/app'})
-            await _set_session(response, context, result['tenant_id'], result['actor_id'], credentials=result)
+            await _set_session(response, context, result['tenant_id'], result['actor_id'], credentials=result, request=request)
             return response
         except context.platform_error as exc:
             return web.json_response({'success': False, 'error': str(exc)}, status=400)
@@ -353,7 +372,7 @@ def handlers(context: AuthApiContext) -> dict[str, Callable]:
             context.logger.exception("Platform tenant registration failed")
             return web.json_response({"success": False, "error": "Qeydiyyat zamanı xəta baş verdi."}, status=500)
         response = web.json_response({"success": True, "tenant": tenant, "redirect": "/setup"})
-        await _set_session(response, context, tenant["id"], chat_id)
+        await _set_session(response, context, tenant["id"], chat_id, request=request)
         return response
 
     async def me(request: web.Request) -> web.Response:
@@ -451,12 +470,29 @@ def handlers(context: AuthApiContext) -> dict[str, Callable]:
         response = web.json_response({"success": True, "redirect": destination,
                                       "tenant": {"id": tenant["id"], "name": tenant["name"]}})
         if context.record_login: await session_io.run(context.record_login, tenant_id=str(tenant['id']), actor_id=chat_id)
-        await _set_session(response, context, tenant["id"], chat_id)
+        await _set_session(response, context, tenant["id"], chat_id, request=request, work_login=True)
         return response
 
     async def logout(request: web.Request) -> web.Response:
         if request.headers.get("Origin", "").rstrip("/") != context.origin.rstrip("/"):
             return web.json_response({"success": False, "error": "Sorğunun mənbəyi düzgün deyil."}, status=403)
+        if context.signed_session and context.logout_browser:
+            source = context.signed_session(request)
+            binding = context.push_binding(request) if context.push_binding else None
+            if source or binding:
+                try:
+                    await session_io.run(context.logout_browser, source_session=source,
+                                         device_id=request.cookies.get(DEVICE_COOKIE), push_binding=binding)
+                except CapacityUnavailable:
+                    raise
+                except Exception:
+                    context.logger.exception("Tenant browser logout failed")
+                    return web.json_response({"success": False, "error": "Sessiya bağlanmadı. Yenidən cəhd edin."}, status=503)
+            response = web.json_response({"success": True}, headers={"Cache-Control": "no-store"})
+            response.del_cookie(DEVICE_COOKIE, path="/")
+            response.del_cookie(BINDING_COOKIE, path="/")
+            response.del_cookie(context.cookie_name, path="/")
+            return response
         profile = await session_io.run(context.member, request)
         if profile and context.revoke_session and context.session_id:
             sid = await session_io.run(context.session_id, request)

@@ -400,7 +400,18 @@ def _persist_status(cur, tenant, employee, status, *, preserve_hidden_offline=Fa
          json.dumps({"previous_status": old, "status": status})))
 
 
-def set_status(profile, payload, *, profile_only=False):
+def auth_status(cur, tenant, employee, status):
+    """Project a browser login/logout onto the provisioned work-status table."""
+    if not _work_ready(cur, profile_only=True):
+        return
+    try:
+        _active_member(cur, tenant, employee)
+    except TenantLinearError:
+        return  # Inactive memberships and demo identities have no work status.
+    _persist_status(cur, tenant, employee, status)
+
+
+def set_status(profile, payload, *, profile_only=False, browser_session=...):
     if not isinstance(payload, dict) or set(payload) != {"status"}:
         raise TenantLinearError("Некорректный запрос.")
     status = payload.get("status")
@@ -416,6 +427,10 @@ def set_status(profile, payload, *, profile_only=False):
             if not work and (profile_only or not is_operator_workspace(tenant)
                              or not status_schema_ready(cur) or status not in LEGACY_STATUSES):
                 raise TenantLinearError("Статусы сотрудников ещё недоступны.", 409)
+            if browser_session is not ...:
+                from tenant_account_store import lock_browser_session
+                if not lock_browser_session(cur, browser_session, tenant, employee):
+                    raise TenantLinearError("Сессия завершена. Войдите снова.", 403)
             enforced = False if profile_only else _routing_enforced(cur, tenant)
             _acquire_status_lock(cur, tenant, employee)
             if not profile_only:

@@ -9,6 +9,10 @@ from tenant_proactive_risk_policy import crm_scope_from_connection
 
 class StoreTests(unittest.TestCase):
     def setUp(self):
+        from tenant_dialog_rollout import RolloutState
+        guard = patch('tenant_dialog_rollout.guard', return_value=RolloutState())
+        guard.start()
+        self.addCleanup(guard.stop)
         self.connect=MagicMock();self.conn=self.connect.return_value.__enter__.return_value
         self.cur=self.conn.cursor.return_value.__enter__.return_value
         self.module=load('tenant_crm_notice_store',{'_connect':self.connect,'_read_tenant_workflow':Mock(),'ensure_schema':Mock(),

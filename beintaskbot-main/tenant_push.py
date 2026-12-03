@@ -59,7 +59,7 @@ def _identity(profile: dict) -> tuple[str, int]:
     return str(profile['tenant_id']), user
 
 
-def register_device(profile: dict, subscription: object, label: str = '') -> dict:
+def register_device(profile: dict, subscription: object, label: str = '', *, browser_session=...) -> dict:
     tenant, user = _identity(profile)
     normalized = normalize_subscription(subscription)
     digest = hashlib.sha256(normalized['endpoint'].encode()).hexdigest()
@@ -69,6 +69,10 @@ def register_device(profile: dict, subscription: object, label: str = '') -> dic
     with _connect() as conn:
         _ensure_schema(conn)
         with conn.cursor() as cur:
+            if browser_session is not ...:
+                from tenant_account_store import lock_browser_session
+                if not lock_browser_session(cur, browser_session, tenant, user):
+                    raise TenantPlatformError('Sessiya etibarlı deyil. Yenidən daxil olun.')
             # Membership row serializes device limits for this company/user.
             cur.execute('''SELECT active FROM saas_tenant_members
                            WHERE tenant_id=%s::uuid AND telegram_id=%s FOR UPDATE''', (tenant, user))

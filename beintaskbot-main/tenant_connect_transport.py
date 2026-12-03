@@ -1486,8 +1486,11 @@ def _ingest_once(raw: bytes, signature: str, event: dict, *, _native_reference=N
                 # delayed history and duplicate webhooks are not new enquiries.
                 note_inbound(cur, tenant, channel_id, conversation,
                              str(source_message['id']), event.get('occurred_at'))
+            from tenant_crm_notice_policy import timestamp as notice_timestamp
+            notice_age = datetime.now(timezone.utc).timestamp() - notice_timestamp(event.get('occurred_at'))
             if (not outbound and message_inserted and not ai_origin and employee is None
-                    and not uncertain_origin and not control_replayed):
+                    and not uncertain_origin and not control_replayed and not identity_conflict
+                    and not role_override and -60 <= notice_age <= 600):
                 # Reuse the existing SaaS CRM notice outbox, push subscriptions and worker.
                 # Its schema was prepared before the dialogue transaction;
                 # webhook delivery remains idempotent by persisted message ID.

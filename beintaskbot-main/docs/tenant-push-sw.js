@@ -14,42 +14,139 @@ function allowedTarget(value){
       return '/app';
     }
     if(['tasks','customers','hot_orders','approvals'].includes(view))return url.pathname+url.search;
+    const provider=url.searchParams.get('provider')||'';
     const channel=url.searchParams.get('channel_id')||'',lead=url.searchParams.get('lead_id')||'',conversation=url.searchParams.get('conversation_id')||'';
-    if(view==='dialogs'&&url.searchParams.get('open_dialog')==='1'&&url.searchParams.get('provider')==='connect'
-      &&/^[0-9a-f-]{36}$/i.test(channel)&&/^\d{1,20}$/.test(lead)&&conversation.length>0&&conversation.length<=220&&!/[\u0000-\u001f\u007f]/.test(conversation))return url.pathname+url.search;
+    if(view==='dialogs'&&url.searchParams.get('open_dialog')==='1'&&/^\d{1,20}$/.test(lead)
+      &&(provider==='connect'&&/^[0-9a-f-]{36}$/i.test(channel)&&conversation
+        ||provider==='kommo'&&channel&&channel.length<=160)
+      &&conversation.length<=220&&!/[\u0000-\u001f\u007f]/.test(channel+conversation)){
+      const query=new URLSearchParams({view,open_dialog:'1',provider,channel_id:channel,lead_id:lead,conversation_id:conversation});
+      return '/app?'+query;
+    }
   }catch{}
   return '/app';
 }
-function dialogNoticeTag(target,notificationId){
-  if(typeof notificationId==='string'&&/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(notificationId))return 'crm-message-'+notificationId.toLowerCase();
+
+const messageId=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const audienceKey=/^[0-9a-f]{64}$/;
+const receiptLifetime=15*60*1000;
+let audienceVersion=0;
+
+async function resolveNotice(data){
   try{
-    const url=new URL(target||'/app',self.location.origin),seed=['channel_id','lead_id','conversation_id'].map(key=>url.searchParams.get(key)||'').join('|');
-    let hash=2166136261;for(let i=0;i<seed.length;i++){hash^=seed.charCodeAt(i);hash=Math.imul(hash,16777619);}
-    return 'crm-dialog-'+(hash>>>0).toString(16);
-  }catch{return 'crm-notice';}
+    const response=await fetch('/api/platform/push/notice',{
+      method:'POST',credentials:'same-origin',cache:'no-store',
+      headers:{'Content-Type':'application/json'},body:JSON.stringify(data)
+    });
+    return response.ok?(await response.json()).notice:null;
+  }catch{return null;}
 }
-function safeMessageText(value,limit){
-  if(typeof value!=='string')return '';
-  return value.replace(/[\u0000-\u001f\u007f]+/g,' ').replace(/\S+@(?:g\.us|s\.whatsapp\.net|c\.us|lid)\b/ig,'').replace(/\s+/g,' ').trim().slice(0,limit);
+
+function incomingReceipts(id,release=false){
+  // A transaction shared by every tab and service worker instance elects one
+  // display attempt for each saved message. Keep only a bounded recent set.
+  return new Promise((resolve,reject)=>{
+    const open=indexedDB.open('beintaskbot-push-receipts',1);
+    open.onupgradeneeded=()=>open.result.createObjectStore('recent');
+    open.onerror=()=>reject(open.error);
+    open.onsuccess=()=>{
+      const db=open.result,tx=db.transaction('recent','readwrite'),store=tx.objectStore('recent'),read=store.get('receipts');
+      let claimed=false;
+      read.onsuccess=()=>{
+        const now=Date.now(),recent=(read.result||[]).filter(item=>item.at>now-receiptLifetime);
+        if(release){
+          store.put(recent.filter(item=>item.id!==id),'receipts');
+        }else if(!recent.some(item=>item.id===id)){
+          claimed=true;
+          store.put([...recent.slice(-999),{id,at:now}],'receipts');
+        }
+      };
+      tx.oncomplete=()=>{db.close();resolve(claimed);};
+      tx.onabort=()=>{db.close();reject(tx.error);};
+    };
+  });
 }
-self.addEventListener('push',event=>{
-  let kind='';try{kind=event.data?.json()?.kind || '';}catch{}
+
+async function displayIncoming(id,proof){
+  if(!messageId.test(id||''))return;
+  id=id.toLowerCase();
+  const version=audienceVersion,notice=await resolveNotice({message_id:id,...proof});
+  if(!notice?.scope||version!==audienceVersion)return;
+  if(!await incomingReceipts(id).catch(()=>false))return;
+  if(version!==audienceVersion){
+    await incomingReceipts(id,true).catch(()=>{});
+    return;
+  }
+  try{
+    await self.registration.showNotification('CRM Smart Assistant',{
+      body:'Yeni mesaj var. Kabinetdə yoxlayın.',tag:'crm-message-'+id,renotify:false,
+      data:{message_id:id,scope:notice.scope}
+    });
+  }catch{await incomingReceipts(id,true).catch(()=>{});}
+}
+
+self.addEventListener('message',event=>{
+  let path;
+  try{
+    const client=new URL(event.source.url);
+    if(client.origin!==self.location.origin)return;
+    path=client.pathname;
+  }catch{return;}
+  const data=event.data||{},app=['/app','/app/'].includes(path);
+  if(data.type==='crm-incoming-check'&&app&&typeof data.scope==='string'){
+    event.waitUntil(displayIncoming(data.message_id,{scope:data.scope}));
+  }else if(data.type==='crm-push-signout'&&(app||['/login','/connector/login','/register'].includes(path))){
+    audienceVersion++;
+    event.waitUntil(self.registration.getNotifications().then(items=>items.forEach(item=>item.close())));
+  }
+});
+
+async function displayPush(payload){
+  if(!audienceKey.test(payload?.audience||''))return;
+  const version=audienceVersion;
+  const {kind,event: eventKey,audience}=payload;
+  if(kind==='crm_notice'&&eventKey==='incoming_message'){
+    await displayIncoming(payload.notification_id,{audience});
+    return;
+  }
+  const notice=await resolveNotice({audience});
+  if(!notice||version!==audienceVersion)return;
+  const data={scope:notice.scope,audience};
   if(kind==='crm_notice'){
-    let eventKey='',target='/app',title='CRM Smart Assistant',body='',notificationId='';try{const payload=event.data.json();eventKey=payload.event||'';target=allowedTarget(payload.url);if(eventKey==='incoming_message'){title=safeMessageText(payload.title,120)||title;body=safeMessageText(payload.body,180);notificationId=payload.notification_id||'';}}catch{}
     const task=['task_assigned','task_overdue'].includes(eventKey);
-    event.waitUntil(self.registration.showNotification(title,{
-      body:task?'Tapşırıq üzrə yenilik var. Kabinetdə yoxlayın.':eventKey==='incoming_message'?(body||'Yeni mesaj var. Kabinetdə yoxlayın.'):'Yeni mesaj və ya sövdələşmə var. Kabinetdə yoxlayın.',
-      tag:task?'crm-task-notice':eventKey==='incoming_message'?dialogNoticeTag(target,notificationId):'crm-notice',data:{url:task?'/app?view=tasks':target}
-    }));return;
+    await self.registration.showNotification('CRM Smart Assistant',{
+      body:task?'Tapşırıq üzrə yenilik var. Kabinetdə yoxlayın.':'Yeni mesaj və ya sövdələşmə var. Kabinetdə yoxlayın.',
+      tag:task?'crm-task-notice':'crm-notice',data:{...data,url:task?'/app?view=tasks':allowedTarget(payload.url)}
+    });
+    return;
   }
   const linear=kind==='linear',risk=kind==='risk_alert',hot=kind==='hot_order',review=['hot_order_review','hot_order_decided'].includes(kind);
-  let target='/app?view=linear';try{const payload=event.data.json();if(risk)target=allowedTarget(payload.url);}catch{}
-  event.waitUntil(self.registration.showNotification('CRM Smart Assistant',{
+  const task=kind==='task_decided',deal=kind==='deal_approval';
+  await self.registration.showNotification('CRM Smart Assistant',{
     body:risk ? 'Tapşırıq üzrə yoxlanmalı siqnal var. Kabinetdə yoxlayın.' : linear ? 'Linear tapşırığının statusu dəyişib. Kabinetdə yoxlayın.' : review ? 'İsti sifariş üzrə yenilik var. Kabinetdə yoxlayın.' : hot ? 'Yeni isti sifariş var. Kabinetdə yoxlayın.' : 'Yeni tapşırıq təsdiq sorğusu. Kabinetdə yoxlayın.',
-    tag:risk ? 'crm-proactive-risk' : linear ? 'crm-linear' : hot||review ? 'crm-hot-order' : 'crm-task-approval',data:{url:risk ? target : linear ? '/app?view=linear' : kind==='hot_order_review' ? '/app?view=approvals' : hot||review ? '/app?view=hot_orders' : '/app'}
-  }));
+    tag:risk ? 'crm-proactive-risk' : linear ? 'crm-linear' : hot||review ? 'crm-hot-order' : 'crm-task-approval',
+    data:{...data,url:risk ? allowedTarget(payload.url) : linear ? '/app?view=linear' : kind==='hot_order_review' ? '/app?view=approvals' : hot||review ? '/app?view=hot_orders' : task||deal ? allowedTarget(payload.url) : '/app'}
+  });
+}
+
+self.addEventListener('push',event=>{
+  let payload;try{payload=event.data?.json();}catch{return;}
+  if(payload)event.waitUntil(displayPush(payload).catch(()=>{}));
 });
+
 self.addEventListener('notificationclick',event=>{
-  const url=allowedTarget(event.notification.data?.url);
-  event.notification.close();event.waitUntil(self.clients.openWindow(url));
+  const data=event.notification.data||{};
+  event.notification.close();
+  event.waitUntil((async()=>{
+    if(data.message_id&&data.scope){
+      const notice=await resolveNotice({message_id:data.message_id,scope:data.scope,click:true});
+      if(notice?.url)await self.clients.openWindow(allowedTarget(notice.url));
+    }else if(data.audience&&data.scope){
+      const notice=await resolveNotice({audience:data.audience,scope:data.scope,click:true});
+      if(notice)await self.clients.openWindow(allowedTarget(data.url));
+    }else{
+      // An existing notice from an older worker can only open the CRM shell.
+      await self.clients.openWindow('/app');
+    }
+  })());
 });

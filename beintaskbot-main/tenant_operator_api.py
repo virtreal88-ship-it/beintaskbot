@@ -104,7 +104,7 @@ class DialogListObserver:
 _dialog_list_observer = DialogListObserver()
 
 
-def handler(member_from_request,origin,logger,resource, *, group_work_updates=None,message_updates=None):
+def handler(member_from_request,origin,logger,resource, *, group_work_updates=None,message_updates=None,signed_session=None):
     async def handle(request):
         headers={'Cache-Control':'no-store'}
         scope_verified=False
@@ -385,7 +385,11 @@ def handler(member_from_request,origin,logger,resource, *, group_work_updates=No
                     return web.json_response({'success':True,'result':result},headers=headers)
                 if resource=='dialogs_lifecycle' and payload.get('action') in {'accept','start','close'}:
                     dialog_operation_attempt='dialog_'+payload['action']
-                result=await asyncio.to_thread(presence_set_status if resource=='presence' else dialog_view_preferences if resource=='view_preferences' else company_panel_preferences if resource=='company_panel_preferences' else dialog_lifecycle if resource=='dialogs_lifecycle' else dialog_sources if resource=='sources' else mark_read if resource=='dialogs_read' else mark_all_read if resource=='dialogs_read_all' else run_copilot if resource=='copilot' else assignment_bulk_apply if resource=='agent_assignment_bulk' else grant_continuation if resource=='legacy_continuation' else recover_legacy if resource=='legacy_recovery' else register_employee if resource=='group_staff' else configure_group if resource=='group_coordination' else assign_agent if resource=='agent_assignment' else save_display_name,profile,payload)
+                if resource=='presence':
+                    options={'browser_session':signed_session(request)} if signed_session else {}
+                    result=await session_io.run(presence_set_status,profile,payload,**options)
+                else:
+                    result=await asyncio.to_thread(dialog_view_preferences if resource=='view_preferences' else company_panel_preferences if resource=='company_panel_preferences' else dialog_lifecycle if resource=='dialogs_lifecycle' else dialog_sources if resource=='sources' else mark_read if resource=='dialogs_read' else mark_all_read if resource=='dialogs_read_all' else run_copilot if resource=='copilot' else assignment_bulk_apply if resource=='agent_assignment_bulk' else grant_continuation if resource=='legacy_continuation' else recover_legacy if resource=='legacy_recovery' else register_employee if resource=='group_staff' else configure_group if resource=='group_coordination' else assign_agent if resource=='agent_assignment' else save_display_name,profile,payload)
                 if group_work_updates and resource=='dialogs_lifecycle' and result.get('group_changed'):
                     group_work_updates.publish(profile,payload.get('conversation_id'))
             payload={'success':True,'result':result}
