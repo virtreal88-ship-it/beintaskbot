@@ -1569,7 +1569,7 @@ def save_trigger(profile,agent_id,data,*,trigger_id=None,connection=None):
             if creating:
                 if patch.get('enabled'):
                     from tenant_ai_tool_grants import require_trigger_grants
-                    require_trigger_grants(cur,tenant,agent,patch.get('actions',[]))
+                    require_trigger_grants(cur,tenant,agent,patch.get('actions',[]),patch.get('condition'))
                 if not existing:
                     trigger_uuid=uuid.uuid4()
                     cur.execute('''INSERT INTO saas_ai_agent_triggers(tenant_id,id,agent_id,name,trigger_type,condition,actions,enabled,setup_key)
@@ -1592,7 +1592,7 @@ def save_trigger(profile,agent_id,data,*,trigger_id=None,connection=None):
                     validate_trigger(merged)
                 if merged['enabled']:
                     from tenant_ai_tool_grants import require_trigger_grants
-                    require_trigger_grants(cur,tenant,agent,merged['actions'])
+                    require_trigger_grants(cur,tenant,agent,merged['actions'],merged['condition'])
                 if merged['enabled'] and any(action in merged['actions'] for action in ('create_task','update_phone','move_stage')):
                     cur.execute('SELECT crm_actions_enabled FROM saas_ai_agent_settings WHERE tenant_id=%s::uuid',(tenant,))
                     if (cur.fetchone() or {}).get('crm_actions_enabled') is not True:raise TenantLinearError('AI CRM əməliyyatları söndürülüb.',409)

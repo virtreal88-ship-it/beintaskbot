@@ -31,11 +31,11 @@ def assignment(workspace,monkeypatch):
 def test_two_assignment_approvals_share_one_receipt(assignment,monkeypatch):
     assign,connect=assignment
     barrier=Barrier(2)
-    original=runtime.lock_source
-    def enter(cur,tenant,route):
+    def connect_together():
+        connection=connect()
         barrier.wait(6)
-        original(cur,tenant,route)
-    monkeypatch.setattr(runtime,'lock_source',enter)
+        return connection
+    monkeypatch.setattr(runtime,'_connect',connect_together)
     with ThreadPoolExecutor(max_workers=2) as pool:
         attempts=[pool.submit(runtime.resolve,PROFILE,assign['id'],{'decision':'approve'}) for _ in range(2)]
         first,second=[attempt.result(timeout=12) for attempt in attempts]

@@ -44,6 +44,10 @@ def _step(value):
     if kind in PARAMETERS:
         fields=PARAMETERS[kind]
         values=value.get('parameters')
+        if kind=='deal.assign' and isinstance(values,dict) and 'target' in values:
+            if values['target'] not in ('previous','existing'):
+                raise TenantLinearError('invalid_follow_up_step',400)
+            fields={**fields,'target':8}
         if (set(value)!={*base,'content','parameters'} or value['content']!=''
                 or not isinstance(values,dict) or set(values)!=set(fields)):
             raise TenantLinearError('invalid_follow_up_step',400)
@@ -87,7 +91,10 @@ def scenario(value):
     steps=[_step(step) for step in steps]
     for index,step in enumerate(steps):
         tool=step['kind']
-        if tool in PREDECESSORS and (index==0 or steps[index-1]['kind'] not in PREDECESSORS[tool]):
+        standalone=tool=='deal.assign' and index==0 and step['parameters'].get('target')=='existing'
+        if tool=='deal.assign' and index>0 and step['parameters'].get('target')=='existing':
+            raise TenantLinearError('invalid_follow_up_step',400)
+        if tool in PREDECESSORS and not standalone and (index==0 or steps[index-1]['kind'] not in PREDECESSORS[tool]):
             error='ai_tool_previous_task_required' if tool.startswith('task.') else 'ai_tool_previous_document_required'
             raise TenantLinearError(error,409)
     return {'name': _text(value.get('name'), 120), 'condition': _text(value.get('condition'), 700),

@@ -4,6 +4,7 @@ The language model selects from server-owned trigger IDs. Each operation
 contains only saved rule arguments and inherits its exact source dialogue.
 """
 import hashlib
+import hmac
 import json
 from uuid import NAMESPACE_URL, uuid5
 
@@ -123,7 +124,9 @@ def _can_create_task(cur,tenant,actor):
 
 def _eligible_rules(cur,tenant,agent,actor,route,grants):
     policy=_actor_policy(cur,tenant,actor)
-    return [rule for rule in _rules(cur,tenant,agent) if rule['actions'] and all(
+    return [rule for rule in _rules(cur,tenant,agent) if rule['actions']
+        and not (rule['actions'][0]=='crm_assign_deal' and (grants.get('deal.assign')!='approval'
+                 or rule['condition'].get('crm_deal_target')!='existing')) and all(
         (tool:=TRIGGER_TOOLS.get(action)) is not None and grants.get(tool) in _MODES
         and policy.allows_action(*PERMISSIONS[tool])
         and (tool!='case.create' or route['provider']!='operator_widget')
@@ -238,7 +241,8 @@ def _reserve(cur,tenant,agent,actor,key,context,args,*,tool=_TASK):
         label=args.get('text') or args.get('name') or args.get('title','')
         if tool=='customer.save_phone':
             label=args.get('phone_mask','')
-        return {'id':op,'tool_id':tool,'text':label}
+        return {'id':op,'tool_id':tool,'text':label,
+                **({'requires_deal_selection':True} if tool=='deal.assign' and not context.get('previous_operation') else {})}
 
 
 def _documents_digest(documents):
@@ -436,7 +440,7 @@ async def resolve_request(profile,operation,data,*,automatic=False):
     from tenant_ai_tool_source import read_remote_source
     evidence=None
     source_denied=None
-    if data=={'decision':'approve'}:
+    if isinstance(data,dict) and data.get('decision') in ('approve','list_deals'):
         row=await asyncio.to_thread(_operation_route,profile,operation)
         if row and row['state']=='pending' and row['context']['provider']=='tiktok':
             try:
@@ -454,7 +458,67 @@ def _finish(cur,tenant,operation,state,result):
                 WHERE tenant_id=%s AND id=%s""",(state,_json(result),tenant,operation))
 
 
-def _execute_approved(conn,cur,profile,tenant,actor,operation,row,evidence):
+def _selection_authority(cur,profile,tenant,actor,operation,row,evidence):
+    context=row['context']
+    if row['tool_id']!='deal.assign' or context.get('previous_operation') or context.get('mode')!='approval':
+        raise TenantLinearError('ai_tool_deal_selection_unavailable',409)
+    if 'sequence_id' in context:
+        from tenant_ai_follow_up_live import authorize_operation
+        authorize_operation(cur,profile,context,operation,evidence=evidence)
+    else:
+        _authorize_operation(cur,profile,row['agent_id'],context,row['tool_id'],evidence)
+    if not _actor_policy(cur,tenant,actor).allows_action(*PERMISSIONS['deal.assign']):
+        raise TenantLinearError('ai_tool_permission_required',403)
+
+
+def _deal_choices(cur,tenant,actor,operation,row,evidence):
+    from tenant_ai_related_documents import _refs
+    from tenant_crm_native_access import CRMAccessError,current_access,scoped_sql
+    from tenant_external_dialog_documents import _independent
+    from tenant_policy import TenantPolicy
+    try:
+        view=current_access(cur,tenant,actor,'deals','view')
+        update=current_access(cur,tenant,actor,'deals','update')
+        ids=sorted({ident for kind,ident in _refs(cur,tenant,actor,row['context'],evidence) if kind=='deal'})
+        options=[]
+        for ident in ids:
+            try:
+                editable=_independent(cur,tenant,actor,'deal',ident)
+            except (TenantLinearError,CRMAccessError) as error:
+                if error.status in (403,404):
+                    continue
+                raise
+            if view is not None and TenantPolicy(view).action_scope('deals','view')=='department':
+                from tenant_scoped_access_store import owned_resource_metadata
+                resource=owned_resource_metadata(cur,tenant,editable,lock=True)
+                if not TenantPolicy(view).allows_resource('deals','view',resource):
+                    continue
+            predicate,values=scoped_sql(update,'deals','update','r')
+            cur.execute(f"""SELECT 1 FROM saas_crm_native_deals r WHERE r.tenant_id=%s AND r.id=%s
+                AND r.archived_at IS NULL AND ({predicate})""",[tenant,ident,*values])
+            if not cur.fetchone():
+                continue
+            if update is not None and TenantPolicy(update).action_scope('deals','update')=='department':
+                from tenant_scoped_access_store import owned_resource_metadata
+                resource=owned_resource_metadata(cur,tenant,editable,lock=True)
+                if not TenantPolicy(update).allows_resource('deals','update',resource):
+                    continue
+            cur.execute("""SELECT 1 FROM saas_tenant_pipelines WHERE tenant_id=%s AND pipeline_id=%s
+                AND active AND settings->>'provider' IN ('beintaskbot','native') FOR SHARE""",
+                (tenant,editable['pipeline_id']))
+            if not cur.fetchone():
+                continue
+            options.append({'id':str(editable['id']),'title':str(editable['title']),
+                'pipeline_id':str(editable['pipeline_id']),'stage_id':str(editable['stage_id']),
+                'updated_at':str(editable['updated_at'])})
+    except CRMAccessError as error:
+        raise TenantLinearError(error.code,error.status) from None
+    token=hashlib.sha256(_json([tenant,actor,operation,row['context'],row['arguments'],options]).encode()).hexdigest()
+    return {'state':'selection_required','deals':[{k:v for k,v in option.items() if k!='updated_at'} for option in options],
+            'selection_token':token}
+
+
+def _execute_approved(conn,cur,profile,tenant,actor,operation,row,evidence,selection=None):
     from tenant_crm_native_tasks import NativeTaskAccessError
     from tenant_crm_native_access import CRMAccessError
     context,tool=row['context'],row['tool_id']
@@ -477,6 +541,16 @@ def _execute_approved(conn,cur,profile,tenant,actor,operation,row,evidence):
         _authorize_operation(cur,profile,row['agent_id'],context,tool,evidence)
     if not _actor_policy(cur,tenant,actor).allows_action(*PERMISSIONS[tool]):
         raise TenantLinearError('ai_tool_permission_required',403)
+    if tool=='deal.assign' and not predecessor:
+        if context.get('mode')!='approval' or not selection:
+            raise TenantLinearError('ai_tool_deal_selection_required',409)
+        choices=_deal_choices(cur,tenant,actor,operation,row,evidence)
+        if (not hmac.compare_digest(choices['selection_token'],selection['selection_token'])
+                or selection['deal_id'] not in {deal['id'] for deal in choices['deals']}):
+            raise TenantLinearError('ai_tool_deal_selection_changed',409)
+        previous={'deal_id':selection['deal_id']}
+    elif selection:
+        raise TenantLinearError('ai_tool_deal_selection_unavailable',409)
     try:
         result=apply(conn,cur,tenant,actor,operation,tool,context,row['arguments'],evidence,
                      reason='AI Follow-up' if 'sequence_id' in context else 'AI semantic trigger',previous=previous)
@@ -494,7 +568,15 @@ def _execute_approved(conn,cur,profile,tenant,actor,operation,row,evidence):
 
 def resolve(profile, operation_id, data, *, evidence=None,automatic=False,source_denied=None):
     operation = identifier(operation_id)
-    if set(data)!={'decision'} or data['decision'] not in ('approve','cancel'):
+    if not isinstance(data,dict) or data.get('decision') not in ('approve','cancel','list_deals'):
+        raise TenantLinearError('ai_tool_invalid_decision',400)
+    selection=None
+    if set(data)=={'decision','deal_id','selection_token'} and data['decision']=='approve':
+        token=data['selection_token']
+        if not isinstance(token,str) or len(token)!=64 or any(c not in '0123456789abcdef' for c in token):
+            raise TenantLinearError('ai_tool_invalid_decision',400)
+        selection={'deal_id':identifier(data['deal_id']),'selection_token':token}
+    elif set(data)!={'decision'}:
         raise TenantLinearError('ai_tool_invalid_decision',400)
     tenant,actor = identifier(profile.get('tenant_id')),int(profile['telegram_id'])
     rejected=None
@@ -506,6 +588,21 @@ def resolve(profile, operation_id, data, *, evidence=None,automatic=False,source
         if not row:
             raise TenantLinearError('ai_tool_operation_unavailable',404)
         context = row['context']
+        card_id=selection['deal_id'] if (selection and row['tool_id']=='deal.assign'
+                                         and not context.get('previous_operation')) else None
+        if (row['state']=='pending' and data['decision']=='approve'
+                and row['tool_id'] in ('deal.assign','deal.move') and context.get('previous_operation')):
+            cur.execute("SELECT state,result FROM saas_ai_tool_operations WHERE tenant_id=%s AND agent_id=%s AND id=%s",
+                        (tenant,row['agent_id'],context['previous_operation']))
+            prior=cur.fetchone() or {}
+            if prior.get('state')!='applied' or not (prior.get('result') or {}).get('deal_id'):
+                raise TenantLinearError('ai_tool_previous_step_required',409)
+            card_id=identifier(prior['result']['deal_id'])
+        if card_id:
+            # Claim the card before source/member/row locks for both chosen
+            # and prior-step deals, matching the native CRM writer order.
+            from tenant_crm_writer_fence import lock_card
+            lock_card(cur,tenant,'deal',card_id)
         if row['tool_id'] in ('deal.create','case.create') and context['provider']=='connect':
             from tenant_ai_related_documents import lock_related_write
             lock_related_write(cur,tenant,context,row['tool_id'])
@@ -524,6 +621,8 @@ def resolve(profile, operation_id, data, *, evidence=None,automatic=False,source
             if not read_access_profile(cur,tenant,actor,lock=True):
                 raise TenantLinearError('ai_tool_operation_unavailable',404)
         if current['state']!='pending':
+            if data['decision']=='list_deals' or (selection and str((current['result'] or {}).get('deal_id'))!=selection['deal_id']):
+                raise TenantLinearError('ai_tool_deal_selection_changed',409)
             return {'state':current['state'],'result':current['result']}
         mode=context.get('mode','approval')
         if data['decision']=='cancel':
@@ -532,13 +631,20 @@ def resolve(profile, operation_id, data, *, evidence=None,automatic=False,source
             return {'state':'cancelled','result':result}
         if (mode=='automatic')!=automatic:
             raise TenantLinearError('ai_tool_context_changed',409)
+        if data['decision']=='list_deals':
+            if source_denied:
+                raise source_denied
+            if not current['fresh'] or not enabled('AI_AGENTS_ENABLED'):
+                raise TenantLinearError('ai_tool_context_changed',409)
+            _selection_authority(cur,profile,tenant,actor,operation,row,evidence)
+            return _deal_choices(cur,tenant,actor,operation,row,evidence)
         cur.execute('SAVEPOINT ai_tool_approval')
         try:
             if source_denied:
                 raise source_denied
             if not current['fresh'] or not enabled('AI_AGENTS_ENABLED'):
                 raise TenantLinearError('ai_tool_context_changed',409)
-            result=_execute_approved(conn,cur,profile,tenant,actor,operation,row,evidence)
+            result=_execute_approved(conn,cur,profile,tenant,actor,operation,row,evidence,selection)
         except TenantLinearError as error:
             if error.status not in (403,404) and str(error) not in _DUPLICATES:
                 raise

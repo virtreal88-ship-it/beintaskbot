@@ -233,7 +233,7 @@ def trigger(data, *, creating=False):
         out['trigger_type'] = kind
     if creating or 'condition' in data:
         condition = data.get('condition', {})
-        native_fields={'native_company_name','native_deal_title','native_pipeline_id','native_stage_id','native_responsible_id','native_task_text','native_task_id',*FIELD_LIMITS}
+        native_fields={'native_company_name','native_deal_title','native_pipeline_id','native_stage_id','native_responsible_id','native_task_text','native_task_id','crm_deal_target',*FIELD_LIMITS}
         if not isinstance(condition, dict) or set(condition) - ({'phrase','target_stage_id','task_text','expert_agent_ids','semantic'}|native_fields):
             raise TenantLinearError('Trigger şərti düzgün deyil.')
         phrase = _text(condition.get('phrase',''), 'Açar ifadə', 200)
@@ -261,6 +261,10 @@ def trigger(data, *, creating=False):
             if value in ('',None):out['condition']['native_responsible_id']=''
             elif type(value) is int and value>0:out['condition']['native_responsible_id']=value
             else:raise TenantLinearError('Native CRM məsul əməkdaşı düzgün deyil.')
+        if 'crm_deal_target' in condition:
+            if condition['crm_deal_target'] not in ('existing','previous'):
+                raise TenantLinearError('ai_tool_invalid_deal_target',400)
+            out['condition']['crm_deal_target']=condition['crm_deal_target']
         if 'expert_agent_ids' in condition:
             from tenant_ai_expert_policy import ids
             out['condition']['expert_agent_ids']=ids(condition['expert_agent_ids'])

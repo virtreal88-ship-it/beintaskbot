@@ -50,15 +50,19 @@ def _read_grants(cur, tenant, agent):
     return dict(row) if row else {'version':0,'grants':{}}
 
 
-def require_trigger_grants(cur,tenant,agent,actions):
+def require_trigger_grants(cur,tenant,agent,actions,condition=None):
     if not set(actions).intersection(TRIGGER_TOOLS):
         return
     grants=_read_grants(cur,tenant,agent)['grants']
     if any(action not in TRIGGER_TOOLS for action in actions):
         raise TenantLinearError('ai_tool_trigger_mixed_actions',409)
     tools=[TRIGGER_TOOLS[action] for action in actions]
+    if (condition or {}).get('crm_deal_target')=='existing' and (not tools or tools[0]!='deal.assign'):
+        raise TenantLinearError('ai_tool_invalid_deal_target',409)
     for index,tool in enumerate(tools):
-        if tool in PREDECESSORS and (index==0 or tools[index-1] not in PREDECESSORS[tool]):
+        standalone=(tool=='deal.assign' and index==0 and grants.get(tool)=='approval'
+                    and (condition or {}).get('crm_deal_target')=='existing')
+        if tool in PREDECESSORS and not standalone and (index==0 or tools[index-1] not in PREDECESSORS[tool]):
             error='ai_tool_previous_task_required' if tool.startswith('task.') else 'ai_tool_previous_document_required'
             raise TenantLinearError(error,409)
     if any(grants.get(TRIGGER_TOOLS[action],'denied')=='denied' for action in actions):

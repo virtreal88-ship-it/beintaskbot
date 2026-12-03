@@ -69,7 +69,8 @@ def _task_scenarios(cur,tenant,agent,actor,grants,provider):
         ORDER BY updated_at DESC,id LIMIT 50""", (tenant,agent))
     rows=cur.fetchall()
     policy=_actor_policy(cur,tenant,actor)
-    return [row for row in rows if all(
+    return [row for row in rows if not (row['config']['steps'][0]['kind']=='deal.assign'
+        and (grants.get('deal.assign')!='approval' or row['config']['steps'][0]['parameters'].get('target')!='existing')) and all(
         (kind:=step['kind']) in CRM_STEPS and grants.get(kind) in ('approval','automatic')
         and (kind!='case.create' or provider!='operator_widget')
         and policy.allows_action(*PERMISSIONS[kind])
@@ -79,6 +80,7 @@ def _task_scenarios(cur,tenant,agent,actor,grants,provider):
 def _dialog_rows(cur,tenant,agent,actor,route):
     cur.execute("""SELECT f.id::text,f.state,f.reason,f.step_index,f.check_at,f.operation_id::text,
           s.config->>'name' AS name,o.state AS operation_state,o.tool_id,o.context->>'mode' AS operation_mode,
+          (o.tool_id='deal.assign' AND o.context->>'previous_operation' IS NULL) AS requires_deal_selection,
           COALESCE(o.arguments->>'text',o.arguments->>'name',o.arguments->>'title',o.arguments->>'status') AS task_text
         FROM saas_ai_follow_up_live f JOIN saas_ai_follow_up_scenarios s
           ON (s.tenant_id,s.agent_id,s.id)=(f.tenant_id,f.agent_id,f.scenario_id)

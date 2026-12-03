@@ -111,6 +111,8 @@ jobs:
           tests/test_ai_unverified_phone_postgres.py
           tests/test_ai_deal_assignment.py
           tests/test_ai_deal_assignment_postgres.py
+          tests/test_ai_existing_deal_selection.py
+          tests/test_ai_existing_deal_selection_postgres.py
           tests/test_ai_tiktok_support.py
           tests/test_ai_tiktok_deal_stage_followup.py
           tests/test_ai_tiktok_deal_stage_followup_postgres.py
