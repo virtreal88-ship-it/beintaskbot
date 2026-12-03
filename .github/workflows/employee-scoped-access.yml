@@ -89,6 +89,7 @@ jobs:
           tests/test_dialog_mutation_source_scopes.py
           tests/test_dialog_source_locks_postgres.py
           tests/test_ai_access_ownership_postgres.py
+          tests/test_tenant_ai_native_stage_postgres.py
           tests/test_ai_integration_access_preparation.py
           tests/test_analytics_scoped_dialog_guard.py
           tests/test_business_analyst_scoped_boundary.py
@@ -225,6 +226,7 @@ jobs:
           status=0
           node tests/employee_scope_matrix_browser.cjs || status=1
           node tests/test_ai_scoped_layout_browser.cjs || status=1
+          node tests/test_ai_agent_editor_workspace_browser.cjs || status=1
           python -m pytest -q -rs tests/test_ai_scoped_documents_browser.py || status=1
           node tests/test_native_company_deal_source_browser.cjs || status=1
           node tests/test_crm_sync_history_browser.cjs || status=1

@@ -67,9 +67,9 @@ html[data-app-theme="dark"] .ai-dashboard-checklist,html[data-app-theme="dark"] 
 #aiAgentEditor .ai-main-block-body label{margin:0}
 #aiAgentEditor .ai-main-block-body small{color:var(--muted);display:block;margin-top:5px}
 #aiAgentEditor .ai-reference-switch{display:flex;align-items:center;gap:12px;min-height:36px;margin:0}
-#aiAgentEditor .ai-reference-switch input[type=checkbox]{appearance:none;display:inline-grid;align-items:center;flex:0 0 42px;width:42px;height:24px;padding:0;margin:0;border:0;border-radius:20px;background:color-mix(in srgb,var(--muted) 30%,var(--card));cursor:pointer}
+#aiAgentEditor .ai-reference-switch input[type=checkbox]{appearance:none;display:inline-grid;align-items:center;flex:0 0 42px;width:42px;height:24px;padding:0;margin:0;border:0;border-radius:20px;background:color-mix(in srgb,var(--muted) 28%,var(--card))!important;cursor:pointer}
 #aiAgentEditor .ai-reference-switch input[type=checkbox]::after{content:"";width:18px;height:18px;margin-left:3px;border-radius:50%;background:white;box-shadow:0 1px 4px #0002;transition:transform .15s ease}
-#aiAgentEditor .ai-reference-switch input[type=checkbox]:checked{background:var(--brand)}
+#aiAgentEditor .ai-reference-switch input[type=checkbox]:checked{background:var(--app-accent,var(--brand))!important}
 #aiAgentEditor .ai-reference-switch input[type=checkbox]:checked::after{transform:translateX(18px)}
 #aiAgentEditor .ai-reference-switch input[type=checkbox]:disabled{cursor:default;opacity:.6}
 #aiAgentEditor .ai-reference-switch input[type=checkbox]:focus-visible{outline:2px solid var(--brand);outline-offset:3px}
@@ -78,7 +78,7 @@ html[data-app-theme="dark"] .ai-dashboard-checklist,html[data-app-theme="dark"] 
 #aiAgentEditor .ai-pipeline-card[open] > summary{border-bottom:1px solid var(--line)}
 #aiAgentEditor [data-stage-instruction]{width:100%;min-width:0}
 #aiAgentEditor #aiAgentInstructions{min-height:110px}
-#aiAgentEditor [hidden]{display:none!important}
+#aiAgentEditor .ai-main-block .ai-effective-status:empty,#aiAgentEditor [hidden]{display:none!important}
 @media(max-width:650px){
   #aiAgentEditor .ai-main-block-heading,#aiAgentEditor .ai-main-block-body,#aiAgentEditor .ai-pipeline-body{padding:12px}
   #aiAgentEditor .ai-pipeline-switches{grid-template-columns:minmax(0,1fr)}

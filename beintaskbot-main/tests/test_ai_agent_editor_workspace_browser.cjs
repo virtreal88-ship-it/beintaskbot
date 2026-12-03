@@ -68,7 +68,9 @@ function asset(name,before){
         const manual=page.locator('#aiGenerateManually');
         assert(await manual.isChecked());
         assert.equal(await page.locator('#aiAgentMode').inputValue(),'manual');
+        const track=await manual.evaluate(node=>getComputedStyle(node).backgroundColor);
         await manual.uncheck();
+        assert.notEqual(await manual.evaluate(node=>getComputedStyle(node).backgroundColor),track);
         assert.equal(await page.locator('#aiAgentMode').inputValue(),'automatic');
         await manual.check();
         const picker=page.locator('#aiChannelSelected');

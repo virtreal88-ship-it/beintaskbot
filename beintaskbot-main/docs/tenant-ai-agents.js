@@ -215,7 +215,7 @@
      input.closest('[data-stage-rule]').hidden=!(all.checked||options[i].selected);
      input.oninput=()=>{scopeDraft.instructions[input.dataset.stageInstruction]=input.value;};
     });
-    window.tenantDialogSourcePicker?.attachSelect(stages,container,stages.getAttribute('aria-label'));
+    window.tenantDialogSourcePicker?.attachSelect(stages,container,stages.getAttribute('aria-label'),{chooseLabel:t('agentSelectStages')});
     renderScopeStatus();
    };
    active.onchange=all.onchange=stages.onchange=sync;
@@ -252,7 +252,7 @@
   group.onchange=()=>{scopeDraft.groupChanged=true;};
   const box=$('aiChannelId');
   const refreshChannels=()=>{
-   window.tenantDialogSourcePicker?.attachSelect(box,$('aiChannelSelected'),t('agentChannelsSection'),{searchable:true});
+   window.tenantDialogSourcePicker?.attachSelect(box,$('aiChannelSelected'),t('agentChannelsSection'),{searchable:true,chooseLabel:t('agentSelectChannels')});
    renderScopeStatus();
   };
   box.onchange=refreshChannels;

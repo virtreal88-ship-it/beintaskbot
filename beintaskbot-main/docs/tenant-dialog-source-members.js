@@ -10,7 +10,7 @@ const pickerWords={
  en:{choose:'Choose sources',remove:'Remove',search:'Search by name'}
 };
 // The agent and employee editors share the same chip and checkbox control.
-function sourcePicker(title,onChange,{searchable=false}={}){
+function sourcePicker(title,onChange,{searchable=false,chooseLabel}={}){
  const t=pickerWords[window.tenantI18n?.language]||pickerWords.ru;
  const picker=element('div'),field=element('div'),chips=element('div'),list=element('div');
  const toggle=element('button'),arrow=element('span'),options=element('div');
@@ -20,7 +20,7 @@ function sourcePicker(title,onChange,{searchable=false}={}){
  list.setAttribute('role','group');list.setAttribute('aria-label',title);
  toggle.type='button';toggle.disabled=true;toggle.className='staff-source-toggle';toggle.setAttribute('aria-controls',list.id);
  arrow.className='staff-source-chevron';arrow.setAttribute('aria-hidden','true');
- toggle.append(element('span',t.choose),arrow);field.append(chips,toggle);picker.append(field,list);
+ toggle.append(element('span',chooseLabel||t.choose),arrow);field.append(chips,toggle);picker.append(field,list);
  const search=searchable?element('input'):null;
  if(search){
   search.type='search';search.placeholder=t.search;search.setAttribute('aria-label',t.search);
