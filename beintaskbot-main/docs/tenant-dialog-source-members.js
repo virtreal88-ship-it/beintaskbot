@@ -18,7 +18,7 @@ function sourcePicker(title,onChange){
  chips.className='staff-source-chips';list.className='staff-source-options';
  list.id='staff-source-options-'+(++nextPicker);
  list.setAttribute('role','group');list.setAttribute('aria-label',title);
- toggle.type='button';toggle.className='staff-source-toggle';toggle.setAttribute('aria-controls',list.id);
+ toggle.type='button';toggle.disabled=true;toggle.className='staff-source-toggle';toggle.setAttribute('aria-controls',list.id);
  arrow.className='staff-source-chevron';arrow.setAttribute('aria-hidden','true');
  toggle.append(element('span',t.choose),arrow);field.append(chips,toggle);picker.append(field,list);
  function setOpen(open){list.hidden=!open;toggle.setAttribute('aria-expanded',String(open));}

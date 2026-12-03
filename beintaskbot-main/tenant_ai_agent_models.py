@@ -7,6 +7,7 @@ from threading import Lock
 from time import monotonic
 
 import requests
+from cryptography.fernet import InvalidToken
 
 from tenant_chat_ai_provider import ChatAIProviderError, list_models
 from tenant_platform import _fernet
@@ -69,10 +70,7 @@ def company_catalog(tenant, integration):
             raise ValueError('Wrong integration identity')
         models = tuple(model for model in list_models(secret['api_key']) if _supported(model))
         ttl = _TTL
-    except (requests.RequestException, ChatAIProviderError, ValueError, KeyError):
-        models, ttl = (), _RETRY
-    except Exception:
-        # Invalid or no longer decryptable stored credentials.
+    except (requests.RequestException, ChatAIProviderError, InvalidToken, ValueError, KeyError):
         models, ttl = (), _RETRY
     with _lock:
         if identity in _cache:

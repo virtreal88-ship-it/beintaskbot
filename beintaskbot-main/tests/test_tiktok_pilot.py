@@ -109,6 +109,23 @@ class OwnerPilotTests(unittest.IsolatedAsyncioTestCase):
                 await read_linked_task_thread(transfer,task)
         self.assertEqual(self.dispatches,[])
 
+    async def test_tiktok_ai_draft_needs_authorized_source_and_exact_server_history(self):
+        params={**self.query,"inbox":"1","ai":"1"}
+        payload={"thread":"peer","request":str(uuid4())}
+        with patch("tenant_tiktok_ai_draft.availability",return_value={"available":False,"reason":"ai_agent_required"}), \
+             patch("tenant_tiktok_api.read_exact_thread") as history:
+            response=await self.crm.post(self.path,params=params,headers={"Origin":self.origin},json=payload)
+            self.assertEqual((response.status,await response.json()),(403,{"error":"ai_agent_required"}))
+            history.assert_not_called()
+        with patch("tenant_tiktok_ai_draft.availability",return_value={"available":True}), \
+             patch("tenant_tiktok_ai_draft.generate_draft",return_value={"text":"Synthetic draft"}) as draft:
+            response=await self.crm.post(self.path,params=params,headers={"Origin":self.origin},json=payload)
+            self.assertEqual((response.status,await response.json()),(200,{"text":"Synthetic draft"}))
+            profile,source,thread,request,history=draft.call_args.args
+            self.assertEqual((profile["telegram_id"],source,thread,request),(100,self.scope[1],"peer",payload["request"]))
+            self.assertEqual([row["body"] for row in history["messages"]],["hello"])
+        self.assertEqual(self.dispatches,[])
+
     async def test_assigned_staff_cannot_manage_login_or_act_as_another_operator(self):
         from tenant_tiktok_source import policy_key
         key=policy_key(self.scope[1])

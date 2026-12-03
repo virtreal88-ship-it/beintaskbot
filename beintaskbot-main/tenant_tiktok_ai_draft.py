@@ -2,6 +2,7 @@
 import hashlib
 import json
 from uuid import UUID
+from cryptography.fernet import InvalidToken
 
 from tenant_linear_policy import TenantLinearError
 from tenant_platform import _connect, _fernet
@@ -92,7 +93,10 @@ def generate_draft(profile, source, thread, request, history):
             meta = config['metadata']
             if usage['total'] >= int(meta.get('daily_limit') or 50) or usage['copilot'] >= int(meta.get('copilot_daily_limit') or 50):
                 raise TenantLinearError('ai_daily_limit', 429)
-            secret = json.loads(_fernet().decrypt(bytes(config['secrets'])))
+            try:
+                secret = json.loads(_fernet().decrypt(bytes(config['secrets'])))
+            except (InvalidToken, ValueError):
+                raise TenantLinearError('ai_company_not_ready', 409) from None
             if secret.get('tenant_id') != tenant or secret.get('provider') != 'chat_ai' or not secret.get('api_key'):
                 raise TenantLinearError('ai_company_not_ready', 409)
             reserved = reserve(cur,tenant,call_key,'operator_copilot',model,len(encoded)+4096,cap)
@@ -114,7 +118,9 @@ def generate_draft(profile, source, thread, request, history):
     if reserved:
         settle(tenant,call_key,usage,unknown=usage is None)
     with _connect() as conn, conn.cursor() as cur:
-        _context(cur, profile, source)
+        _, _, current, current_agent = _context(cur, profile, source)
+        if str(current['updated_at']) != version or (current_agent['id'],current_agent['version']) != (agent['id'],agent['version']):
+            raise TenantLinearError('ai_configuration_changed', 409)
         cur.execute("""UPDATE saas_chat_ai_runs SET status='completed',result=%s::jsonb,updated_at=now()
             WHERE tenant_id=%s::uuid AND request_id=%s::uuid""", (json.dumps(result),tenant,request))
     return result
