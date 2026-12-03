@@ -7,7 +7,7 @@ from hashlib import sha256
 from uuid import UUID
 
 from tenant_ai_agents_store import _audit, _authorize
-from tenant_ai_follow_up_policy import FollowUpFacts, FollowUpProgress, decide, scenario
+from tenant_ai_follow_up_policy import CRM_STEPS, FollowUpFacts, FollowUpProgress, decide, scenario
 from tenant_linear_policy import TenantLinearError, identifier
 from tenant_platform import _connect, _json
 
@@ -202,7 +202,7 @@ def _update(cur,tenant,agent,actor,data):
         if decision.state in {'ready','skip'}:
             kind = config['steps'][step]['kind']
             detail.update(state='simulated' if decision.state=='ready' else 'skipped',kind=kind,step=step+1)
-            sent += int(decision.state=='ready' and kind!='task.create')
+            sent += int(decision.state=='ready' and kind not in CRM_STEPS)
             step += 1
             last_step = at
             if step == len(config['steps']):

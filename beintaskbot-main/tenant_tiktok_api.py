@@ -208,7 +208,16 @@ def handler(member, origin, logger):
                     if review and not available.get("review"):
                         return web.json_response({"available":False},headers=HEADERS)
                     history = await read_exact_thread(tenant, source, data["thread"], actor=profile["telegram_id"], limit=16)
-                    result = await asyncio.to_thread(generate_draft,profile,source,data["thread"],data.get("request"),history,review=review)
+                    evidence=None
+                    if available.get('crm_tools'):
+                        from tenant_ai_tool_source import make_route,read_remote_source
+                        try:
+                            evidence=await read_remote_source(profile,make_route('tiktok',source,data['thread']),history)
+                        except TenantLinearError:
+                            # The ordinary editable answer remains available if only tool authority is stale.
+                            pass
+                    result = await asyncio.to_thread(generate_draft,profile,source,data["thread"],data.get("request"),
+                                                     history,review=review,**({'evidence':evidence} if evidence else {}))
                     return web.json_response(result,headers=HEADERS)
                 if params=={"transfer_targets":"1"} and request.method=="GET":
                     from tenant_tiktok_source import transfer_targets

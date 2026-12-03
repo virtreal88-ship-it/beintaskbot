@@ -47,11 +47,11 @@ def task_count(db):
 
 
 def test_tool_policy_denies_default_and_keeps_company_and_member_isolation(workspace):
-    assert tools.settings(PROFILE,AGENT)['grants']=={'task.create':'denied'}
+    assert set(tools.settings(PROFILE,AGENT)['grants'].values())=={'denied'}
     with pytest.raises(TenantLinearError,match='ai_tool_agent_unavailable'):
         tools.settings({'tenant_id':B,'telegram_id':22},AGENT)
     with pytest.raises(TenantLinearError,match='ai_tool_invalid_grant'):
-        tools.settings(PROFILE,AGENT,{'expected_version':0,'grants':{'task.create':'automatic'}})
+        tools.settings(PROFILE,AGENT,{'expected_version':0,'grants':{'task.create':'invalid'}})
     assert grant()['version']==1
     assert grant()['version']==1
     with pytest.raises(TenantLinearError,match='ai_tool_grants_changed'):

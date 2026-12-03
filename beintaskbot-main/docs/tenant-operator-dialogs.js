@@ -5166,7 +5166,7 @@
     if(route.provider==='connect'&&!route.archive_read_only){const configure=document.createElement('button');configure.type='button';configure.className='outline';configure.textContent=t('groupSettingsTitle');configure.dataset.operatorGroupSettings='true';configure.onclick=()=>openGroupSettings(route);primaryHost.append(configure);}
     const menu=$('operatorMoreActions'),menuList=moreHost;
     const appendMenu=button=>{button.setAttribute('role','menuitem');menuList.append(button);};
-    if(route.provider==='connect'&&route.can_send&&!isDialogGroup(route)&&!embeddedConversation&&window.tenantAITools){
+    if(['connect','operator_widget'].includes(route.provider)&&route.can_send&&!isDialogGroup(route)&&!embeddedConversation&&window.tenantAITools){
       const follow=document.createElement('button');
       follow.type='button';
       follow.textContent=window.tenantAITools.followLabel();

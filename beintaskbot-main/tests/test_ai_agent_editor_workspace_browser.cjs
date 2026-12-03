@@ -68,7 +68,7 @@ function asset(name,before){
             toolGrant=body.grants['task.create'];
             toolVersion++;
           }
-          result={available:true,catalog:[{id:'task.create',modes:['denied','approval']}],
+          result={available:true,catalog:[{id:'task.create',modes:['denied','approval','automatic']}],
             grants:{'task.create':toolGrant},version:toolVersion};
         }
         else if(pathname.endsWith('/agents/options'))result=options;
@@ -119,7 +119,7 @@ function asset(name,before){
         await editor.locator('[data-ai-section-nav="tools"]').click();
         const tools=editor.locator('#aiTools'), mode=tools.locator('select');
         await mode.waitFor();
-        assert.deepEqual(await mode.locator('option').evaluateAll(items=>items.map(item=>item.value)),['denied','approval']);
+        assert.deepEqual(await mode.locator('option').evaluateAll(items=>items.map(item=>item.value)),['denied','approval','automatic']);
         assert.equal(await mode.inputValue(),'denied');
         await mode.selectOption('approval');
         await Promise.all([

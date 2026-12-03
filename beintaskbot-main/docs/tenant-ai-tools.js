@@ -1,28 +1,36 @@
 (() => {
   const labels = {
     ru:{tab:'Инструменты',task:'Создавать самостоятельную задачу',off:'Запрещено',approval:'После подтверждения',
-        hint:'Сотрудник проверяет предложение в диалоге. Подтверждение создаёт задачу в CRM.',
+        hint:'Разрешения действуют в рамках прав сотрудника и доступа к источнику.',
         unavailable:'Разрешения настраиваются у сохранённого основного агента.',save:'Сохранить разрешения',
         saved:'Разрешения сохранены',loading:'Загрузка…',error:'Не удалось загрузить инструменты.',retry:'Обновить',
         conflict:'Разрешения изменились. Обновите список и повторите выбор.',approve:'Создать задачу',cancel:'Отклонить',
         applied:'Задача создана',cancelled:'Предложение отклонено',failed:'Задачу не удалось создать. Обновите диалог и проверьте права.'},
     az:{tab:'Alətlər',task:'Müstəqil tapşırıq yaratmaq',off:'Qadağandır',approval:'Təsdiqdən sonra',
-        hint:'Əməkdaş təklifi dialoqda yoxlayır. Təsdiq CRM-də tapşırıq yaradır.',
+        hint:'İcazələr əməkdaşın hüquqları və mənbəyə girişlə məhdudlaşır.',
         unavailable:'İcazələr saxlanmış əsas agent üçün tənzimlənir.',save:'İcazələri saxla',
         saved:'İcazələr saxlanıldı',loading:'Yüklənir…',error:'Alətlər yüklənmədi.',retry:'Yenilə',
         conflict:'İcazələr dəyişib. Siyahını yeniləyib yenidən seçin.',approve:'Tapşırıq yarat',cancel:'Rədd et',
         applied:'Tapşırıq yaradıldı',cancelled:'Təklif rədd edildi',failed:'Tapşırıq yaradılmadı. Dialoqu yeniləyib icazələri yoxlayın.'},
     en:{tab:'Tools',task:'Create a standalone task',off:'Denied',approval:'After approval',
-        hint:'Staff review the proposal in the conversation. Approval creates a task in the CRM.',
+        hint:'Tool grants work within staff permissions and access to the dialogue source.',
         unavailable:'Tool permissions are configured on a saved primary agent.',save:'Save permissions',
         saved:'Permissions saved',loading:'Loading…',error:'Could not load the tools.',retry:'Refresh',
         conflict:'Permissions changed. Refresh the list and repeat your selection.',approve:'Create task',cancel:'Dismiss',
         applied:'Task created',cancelled:'Proposal dismissed',failed:'Could not create the task. Refresh the conversation and check your access.'}
   };
   const copy = () => labels[window.tenantI18n?.language || document.documentElement.lang] || labels.en;
+  const toolNames={
+    ru:{'task.create':'Создать самостоятельную задачу','contact.create':'Создать контакт','company.create':'Создать компанию','deal.create':'Создать сделку','case.create':'Создать обращение','dialog.comment':'Добавить внутренний комментарий','task.assign':'Назначить задачу','task.set_status':'Изменить статус задачи',automatic:'Автоматически',journal:'Журнал действий',pending:'Ожидает выполнения',done:'Выполнено',stopped:'Отменено',execute:'Подтвердить действие'},
+    az:{'task.create':'Müstəqil tapşırıq yarat','contact.create':'Kontakt yarat','company.create':'Şirkət yarat','deal.create':'Sövdələşmə yarat','case.create':'Müraciət yarat','dialog.comment':'Daxili şərh əlavə et','task.assign':'Tapşırığı təyin et','task.set_status':'Tapşırığın statusunu dəyiş',automatic:'Avtomatik',journal:'Əməliyyat jurnalı',pending:'İcranı gözləyir',done:'Tamamlandı',stopped:'Ləğv edildi',execute:'Əməliyyatı təsdiqlə'},
+    en:{'task.create':'Create standalone task','contact.create':'Create contact','company.create':'Create company','deal.create':'Create deal','case.create':'Create case','dialog.comment':'Add internal comment','task.assign':'Assign task','task.set_status':'Change task status',automatic:'Automatic',journal:'Action journal',pending:'Awaiting execution',done:'Completed',stopped:'Cancelled',execute:'Approve action'}
+  };
+  const names=()=>toolNames[window.tenantI18n?.language || document.documentElement.lang]||toolNames.en;
+  const toolLabel=id=>names()[id]||id;
   const root = () => document.getElementById('aiTools');
   let agentId, api, model, selection, epoch=0, busy=false, statusKey='';
-  const dirty = () => Boolean(model?.available && (model.grants['task.create'] || 'denied') !== selection);
+  const dirty = () => Boolean(model?.available && model.catalog.some(tool=>mode(model.grants,tool.id)!==mode(selection,tool.id)));
+  const mode = (grants,id) => grants?.[id] || 'denied';
 
   function element(tag,text) {
     const node=document.createElement(tag);
@@ -52,26 +60,39 @@
       if(!busy)host.append(button(c.retry,refresh));
       return;
     }
-    const picker=element('select');
-    const label=element('label',c.task);
-    picker.add(new Option(c.off,'denied'));
-    if(model.catalog.some(tool=>tool.id==='task.create'&&tool.modes.includes('approval'))) {
-      picker.add(new Option(c.approval,'approval'));
-    }
-    picker.value=selection;
-    picker.disabled=busy;
     const save=button(c.save,savePermissions);
     save.disabled=busy||!dirty();
-    picker.onchange=()=>{
-      selection=picker.value;
-      save.disabled=!dirty();
-      if(statusKey==='saved') {
-        statusKey='';
-        status.textContent='';
+    const controls=model.catalog.map(tool=>{
+      const picker=element('select'),label=element('label',toolLabel(tool.id));
+      const modes={denied:c.off,approval:c.approval,automatic:names().automatic};
+      for(const value of tool.modes)picker.add(new Option(modes[value],value));
+      picker.value=mode(selection,tool.id);
+      picker.disabled=busy;
+      picker.onchange=()=>{
+        selection[tool.id]=picker.value;
+        save.disabled=!dirty();
+        if(statusKey==='saved'){
+          statusKey='';
+          status.textContent='';
+        }
+      };
+      label.className='ai-tool-mode';
+      label.append(picker);
+      return label;
+    });
+    host.replaceChildren(...controls,element('p',c.hint),save,status);
+    if(model.operations?.length) {
+      const journal=element('details');
+      journal.append(element('summary',names().journal));
+      const list=element('ul');
+      for(const row of model.operations) {
+        const state={pending:names().pending,applied:names().done,cancelled:names().stopped}[row.state];
+        list.append(element('li',[toolLabel(row.tool_id),state,
+          new Date(row.resolved_at||row.created_at).toLocaleString()].join(' · ')));
       }
-    };
-    label.append(picker);
-    host.replaceChildren(label,element('p',c.hint),save,status);
+      journal.append(list);
+      host.append(journal);
+    }
     if(statusKey==='conflict')host.append(button(c.retry,refresh));
   }
   async function refresh() {
@@ -83,7 +104,7 @@
       const result=await api('agents/'+encodeURIComponent(selected)+'/tools');
       if(run!==epoch)return;
       model=result;
-      selection=result.grants['task.create']||'denied';
+      selection={...result.grants};
       statusKey='';
     }catch{
       if(run===epoch)statusKey='error';
@@ -98,10 +119,10 @@
     render();
     try{
       const result=await api('agents/'+encodeURIComponent(selected)+'/tools','PATCH',
-        {expected_version:model.version,grants:{'task.create':selection}});
+        {expected_version:model.version,grants:selection});
       if(run!==epoch)return;
       model=result;
-      selection=result.grants['task.create'];
+      selection={...result.grants};
       statusKey='saved';
     }catch(error){
       if(run===epoch)statusKey=error.status===409?'conflict':'error';
@@ -137,16 +158,16 @@
     anchor.parentElement?.querySelector('#operatorAIToolOperations')?.remove();
     const c=copy();
     for(const operation of operations) {
-      if(operation.tool_id!=='task.create')continue;
+      if(!names()[operation.tool_id])continue;
       const row=element('div');
-      const message=element('p',c.task+' · '+operation.text);
+      const message=element('p',toolLabel(operation.tool_id)+' · '+operation.text);
       message.setAttribute('role','status');
       async function decide(decision) {
         yes.disabled=no.disabled=true;
         try{
           const result=await request('tool-operations/'+encodeURIComponent(operation.id),'POST',{decision});
           if(!current()||!container.isConnected)return;
-          message.textContent=result.state==='applied'?c.applied:c.cancelled;
+          message.textContent=result.state==='applied'?names().done:names().stopped;
           yes.remove();
           no.remove();
         }catch{
@@ -155,28 +176,36 @@
           yes.disabled=no.disabled=false;
         }
       }
-      const yes=button(c.approve,()=>decide('approve'));
+      const yes=button(operation.tool_id==='task.create'?c.approve:names().execute,()=>decide('approve'));
       const no=button(c.cancel,()=>decide('cancel'));
       row.append(message,yes,no);
       container.append(row);
     }
     if(container.childElementCount)anchor.after(container);
   }
+  async function dialogRequest(member,path,method,data,signal) {
+    const response=await fetch('/api/platform/ai/'+path,{method,signal,credentials:'same-origin',
+      cache:'no-store',headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({...data,expected_tenant_id:member.tenant_id,expected_user_id:member.telegram_id})});
+    const payload=await response.json();
+    if(!response.ok||!payload.success)throw Object.assign(Error(payload.error||copy().failed),{status:response.status});
+    return payload.result;
+  }
   const followCopy = () => ({
-    ru:{title:'Повторный контакт',pick:'Выберите сценарий',empty:'Нет активных сценариев с шагами создания задач.',
+    ru:{title:'Повторный контакт',pick:'Выберите сценарий',empty:'Нет активных сценариев с доступными CRM-действиями.',
         start:'Запустить',refresh:'Обновить',cancel:'Остановить',confirm:'Создать задачу',close:'Закрыть',
         states:{active:'В работе',complete:'Завершён',stopped:'Остановлен',cancelled:'Отменён'},
         error:'Повторный контакт недоступен. Проверьте права, назначение агента и разрешение на создание задач.'},
-    az:{title:'Təkrar əlaqə',pick:'Ssenarini seçin',empty:'Tapşırıq yaratma addımı olan aktiv ssenari yoxdur.',
+    az:{title:'Təkrar əlaqə',pick:'Ssenarini seçin',empty:'Əlçatan CRM əməliyyatları olan aktiv ssenari yoxdur.',
         start:'Başlat',refresh:'Yenilə',cancel:'Dayandır',confirm:'Tapşırıq yarat',close:'Bağla',
         states:{active:'İcradadır',complete:'Tamamlanıb',stopped:'Dayanıb',cancelled:'Ləğv edilib'},
         error:'Təkrar əlaqə əlçatan deyil. Agent təyinatını və tapşırıq yaratma icazəsini yoxlayın.'},
-    en:{title:'Follow-ups',pick:'Select a scenario',empty:'There are no enabled task-only scenarios.',
+    en:{title:'Follow-ups',pick:'Select a scenario',empty:'There are no enabled scenarios with permitted CRM actions.',
         start:'Start',refresh:'Refresh',cancel:'Cancel sequence',confirm:'Create task',close:'Close',
         states:{active:'Active',complete:'Completed',stopped:'Stopped',cancelled:'Cancelled'},
         error:'Follow-ups are unavailable. Check the agent assignment and task creation permission.'}
   })[window.tenantI18n?.language || document.documentElement.lang] || {
-    title:'Follow-ups',pick:'Select a scenario',empty:'There are no enabled task-only scenarios.',
+    title:'Follow-ups',pick:'Select a scenario',empty:'There are no enabled scenarios with permitted CRM actions.',
     start:'Start',refresh:'Refresh',cancel:'Cancel sequence',confirm:'Create task',close:'Close',
     states:{active:'Active',complete:'Completed',stopped:'Stopped',cancelled:'Cancelled'},error:'Follow-ups are unavailable.'
   };
@@ -192,7 +221,7 @@
     box.append(element('strong',c.title),close,status,body);
     anchor.after(box);
     close.focus();
-    const identity={provider:'connect',channel_id:route.channel_id,conversation_id:route.conversation_id,lead_id:Number(route.lead_id)};
+    const identity={provider:route.provider,channel_id:route.channel_id,conversation_id:route.conversation_id,lead_id:Number(route.lead_id)};
     let inFlight=false;
     async function submit(action, extra={}) {
       if(inFlight||!current()||!box.isConnected)return;
@@ -238,8 +267,8 @@
         line.append(element('p',sequence.name+' · '+(c.states[sequence.state]||sequence.state)));
         if(sequence.state==='active') {
           line.append(button(c.cancel,()=>submit('cancel',{sequence_id:sequence.id})));
-          if(sequence.operation_state==='pending') {
-            const approve=button(c.confirm,async()=>{
+          if(sequence.operation_state==='pending'&&sequence.operation_mode!=='automatic') {
+            const approve=button(sequence.tool_id==='task.create'?c.confirm:names().execute,async()=>{
               if(inFlight||!current()||!box.isConnected)return;
               approve.disabled=true;
               try{
@@ -264,5 +293,5 @@
     if(title)title.textContent=copy().tab;
   });
   if(document.getElementById('aiToolsTabLabel'))document.getElementById('aiToolsTabLabel').textContent=copy().tab;
-  window.tenantAITools={open,close,dirty,showOperations,showFollowUps,followLabel:()=>followCopy().title};
+  window.tenantAITools={open,close,dirty,showOperations,showFollowUps,dialogRequest,toolLabel,followLabel:()=>followCopy().title};
 })();

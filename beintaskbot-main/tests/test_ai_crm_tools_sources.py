@@ -1,0 +1,201 @@
+import asyncio
+import logging
+from uuid import uuid4
+
+from tenant_ai_tool_source import tiktok_evidence
+from test_internal_ai_tools import (A,AGENT,PROFILE,ROUTE,runtime,tools,live,grant,workspace,task_count)
+from test_tenant_support_inbox import database,db
+
+import pytest
+from tenant_linear_policy import TenantLinearError
+
+
+def seed_trigger(db,actions,**condition):
+    trigger=str(uuid4())
+    rule={'semantic':{'text':'Support is requested','instructions':'','priority':50,
+                     'limit':1,'channel':'','pipeline':'','stage':'','dialog_state':''},
+          'native_task_text':'Review the support request',**condition}
+    db.execute("""INSERT INTO saas_ai_agent_triggers(tenant_id,id,agent_id,trigger_type,name,condition,actions,enabled)
+        VALUES(%s,%s,%s,'phrase','Support request',%s::jsonb,%s::jsonb,TRUE)""",
+        (A,trigger,AGENT,runtime._json(rule),runtime._json(actions)))
+    return trigger
+
+
+def proposals(db,route,source,trigger,remote=None):
+    with db.cursor() as cur:
+        plan=runtime.prepare(cur,A,11,AGENT,route,source,remote)
+        assert plan and [row['id'] for row in plan['candidates']]==[trigger]
+        answer=runtime.propose(cur,A,11,{'id':AGENT,'version':1},plan,{trigger})
+    db.commit()
+    return answer
+
+
+def test_multiple_steps_wait_for_approval_then_automatic_runs_once(workspace):
+    grants=tools.settings(PROFILE,AGENT,{'expected_version':0,'grants':{
+        'contact.create':'approval','task.create':'automatic','task.set_status':'automatic'}})
+    assert grants['grants']['deal.create']=='denied'
+    trigger=seed_trigger(workspace,['crm_create_contact','crm_create_task','crm_set_task_status'],
+                         crm_contact_name='Synthetic contact',crm_task_status='completed')
+    workspace.commit()
+    first,=proposals(workspace,ROUTE,'m1',trigger)
+    logger=logging.getLogger(__name__)
+    assert first['tool_id']=='contact.create'
+    assert not runtime._automatic_due()
+    assert task_count(workspace)==0
+    assert runtime.resolve(PROFILE,first['id'],{'decision':'approve'})['state']=='applied'
+    automatic,=runtime._automatic_due()
+    assert automatic['prior_state']=='applied'
+    with pytest.raises(TenantLinearError,match='ai_tool_context_changed'):
+        runtime.resolve(PROFILE,automatic['id'],{'decision':'approve'})
+    for _ in range(3):
+        asyncio.run(runtime.run_automatic_tick(logger))
+    assert task_count(workspace)==1
+    assert workspace.execute('SELECT status FROM saas_crm_native_tasks')[0]['status']=='completed'
+    assert workspace.execute('SELECT count(*) AS n FROM saas_crm_native_contacts')[0]['n']==1
+    assert [row['state'] for row in tools.settings(PROFILE,AGENT)['operations']]==['applied']*3
+
+
+def test_follow_up_uses_typed_steps_and_the_same_operation_receipts(workspace):
+    from tenant_ai_follow_up_store import execute as save_scenario
+    tools.settings(PROFILE,AGENT,{'expected_version':0,'grants':{
+        'task.create':'approval','task.set_status':'automatic'}})
+    scenario=str(uuid4())
+    config={'name':'Internal reminder','condition':'Still waiting','enabled':True,'steps':[
+        {'kind':'task.create','delay':1,'unit':'minutes','content':'Review the support request'},
+        {'kind':'task.set_status','delay':1,'unit':'minutes','content':'','parameters':{'status':'completed'}}
+    ]}
+    save_scenario(PROFILE,AGENT,{'action':'save','id':scenario,'expected_version':0,'config':config})
+    route={key:value for key,value in ROUTE.items() if key!='kind'}
+    live.execute(PROFILE,{**route,'action':'start','scenario_id':scenario,'scenario_version':1})
+    workspace.execute("UPDATE saas_ai_follow_up_live SET last_step_at=now()-interval '2 minutes'")
+    workspace.commit()
+    live.tick()
+    operation=live.execute(PROFILE,{**route,'action':'list'})['sequences'][0]['operation_id']
+    assert runtime.resolve(PROFILE,operation,{'decision':'approve'})['state']=='applied'
+    workspace.execute("UPDATE saas_ai_follow_up_live SET check_at=now()")
+    workspace.commit()
+    live.tick()
+    workspace.execute("UPDATE saas_ai_follow_up_live SET last_step_at=now()-interval '2 minutes'")
+    workspace.commit()
+    live.tick()
+    asyncio.run(runtime.run_automatic_tick(logging.getLogger(__name__)))
+    assert task_count(workspace)==1
+    assert workspace.execute('SELECT status FROM saas_crm_native_tasks')[0]['status']=='completed'
+
+
+def test_creates_native_company_deal_case_and_comment_with_one_receipt_each(workspace):
+    from tenant_dialog_internal_comments import provision_schema
+    with workspace.cursor() as cur:
+        provision_schema(cur)
+    workspace.execute("""INSERT INTO saas_tenant_pipelines(tenant_id,pipeline_id,settings)
+        VALUES(%s,'native:sales','{"provider":"beintaskbot"}')""",(A,))
+    workspace.execute("""INSERT INTO saas_tenant_pipeline_stages(tenant_id,pipeline_id,stage_id)
+        VALUES(%s,'native:sales','open')""",(A,))
+    tools.settings(PROFILE,AGENT,{'expected_version':0,'grants':dict.fromkeys(
+        ('company.create','deal.create','case.create','dialog.comment'),'approval')})
+    trigger=seed_trigger(workspace,['crm_create_company','crm_create_deal','crm_create_case','crm_comment'],
+        native_company_name='Synthetic company',native_deal_title='Synthetic deal',
+        native_pipeline_id='native:sales',native_stage_id='open',crm_case_title='Synthetic case',
+        crm_case_description='The test client needs support',crm_case_steps='Review the test case',
+        crm_comment_text='Internal operation only')
+    workspace.commit()
+    operations=proposals(workspace,ROUTE,'m1',trigger)
+    assert len(operations)==4
+    with pytest.raises(TenantLinearError,match='ai_tool_previous_step_required'):
+        runtime.resolve(PROFILE,operations[1]['id'],{'decision':'approve'})
+    for operation in operations:
+        first=runtime.resolve(PROFILE,operation['id'],{'decision':'approve'})
+        assert first['state']=='applied'
+        assert runtime.resolve(PROFILE,operation['id'],{'decision':'approve'})==first
+    for table in ('saas_crm_native_companies','saas_crm_native_deals','saas_support_tickets','saas_dialog_internal_comments'):
+        assert workspace.execute(f'SELECT count(*) AS n FROM {table} WHERE tenant_id=%s',(A,))[0]['n']==1
+    assert task_count(workspace)==0
+
+
+def test_an_existing_open_task_on_the_same_route_is_not_duplicated(workspace):
+    from tenant_crm_native_tasks import create_task
+    grant()
+    create_task(A,None,'Review the support request',11,created_by=11,actor_id=11,
+                idempotency_key=str(uuid4()),origin=ROUTE)
+    trigger=seed_trigger(workspace,['crm_create_task'])
+    workspace.commit()
+    op,=proposals(workspace,ROUTE,'m1',trigger)
+    with pytest.raises(TenantLinearError,match='ai_tool_existing_task'):
+        runtime.resolve(PROFILE,op['id'],{'decision':'approve'})
+    assert task_count(workspace)==1
+
+
+def configure(workspace,provider,source):
+    workspace.execute("""UPDATE saas_ai_agents SET scopes=%s::jsonb WHERE tenant_id=%s AND id=%s""",
+        (runtime._json([{'provider':provider,'channel_id':source}]),A,AGENT))
+    workspace.commit()
+
+
+def test_widget_task_keeps_exact_origin_and_checks_assignment(workspace,monkeypatch):
+    from tenant_beinsystems_operator_schema import migrate_widget_queue
+    from test_operator_widget import CREDENTIALS
+    from tenant_native_task_context import visible_context
+
+    monkeypatch.setenv('BEINSYSTEMS_OPERATOR_TENANT_ID',A)
+    monkeypatch.setenv('BEINSYSTEMS_WIDGET_QUEUE_ENABLED','true')
+    source=CREDENTIALS['connection_instance_id']
+    with workspace.cursor() as cur:
+        migrate_widget_queue(cur)
+    workspace.execute("""INSERT INTO saas_dialog_rollout(tenant_id,mode,activated_at,admission_enabled,generation)
+        VALUES(%s,'active',now(),true,1)""",(A,))
+    workspace.execute("""INSERT INTO saas_tenant_integrations(tenant_id,provider,status,metadata)
+        VALUES(%s,'beinsystems_operator','connected',%s::jsonb)""",
+        (A,runtime._json({key:value for key,value in CREDENTIALS.items() if key!='token'})))
+    workspace.execute("""INSERT INTO saas_widget_sources(tenant_id,instance,generation,refreshed_at)
+        VALUES(%s,%s,'one',now())""",(A,source))
+    workspace.execute("""INSERT INTO saas_widget_dialogs(tenant_id,instance,chat_id,identity,revision,title,
+        upstream_at,visible,writable,latest_in,state,operator_id,upstream_status)
+        VALUES(%s,%s,15,'site-client','site-rev','Test','',true,true,1,'accepted',11,'open')""",(A,source))
+    workspace.execute("""INSERT INTO saas_widget_messages(tenant_id,instance,chat_id,identity,mid,sender,author,body,attachment,at,fresh)
+        VALUES(%s,%s,15,'site-client',1,'client','Test','Need help',false,now(),true)""",(A,source))
+    configure(workspace,'operator_widget',source)
+    grant()
+    trigger=seed_trigger(workspace,['crm_create_task'])
+    workspace.commit()
+    route={'kind':'dialog','provider':'operator_widget','channel_id':source,'conversation_id':'site-client','lead_id':15}
+    op,=proposals(workspace,route,'1',trigger)
+    assert runtime.resolve(PROFILE,op['id'],{'decision':'approve'})['state']=='applied'
+    native=workspace.execute("SELECT *,id::text FROM saas_crm_native_tasks")[0]
+    assert native['deal_id'] is None and native['origin']==route
+    with workspace.cursor() as cur:
+        visible_context(cur,PROFILE,native)
+    assert native['ordinary_dialog_read']
+    workspace.commit()
+
+
+def test_tiktok_task_uses_current_account_thread_and_work_proof(workspace,monkeypatch):
+    from tenant_external_dialog_schema import migrate
+    source=str(uuid4())
+    for key,value in {'TIKTOK_PILOT_ENABLED':'1','TIKTOK_PILOT_TENANT_ID':A,'TIKTOK_PILOT_ACCOUNT_ID':source}.items():
+        monkeypatch.setenv(key,value)
+    with workspace.cursor() as cur:
+        migrate(cur)
+    configure(workspace,'tiktok',source)
+    grant()
+    trigger=seed_trigger(workspace,['crm_create_task'])
+    workspace.commit()
+    route={'kind':'dialog','provider':'tiktok','channel_id':source,'conversation_id':'test.thread'}
+    work={'state':'accepted','operator':11,'revision':4}
+    history={'work':work,'messages':[{'message':'tiktok-m1','body':'Resolve the issue','outgoing':False}]}
+    proof={**route,'lead_id':0,'peer_id':'test-peer','source_revision':'reconnect-fence','confirmed_phone':''}
+    evidence=tiktok_evidence(PROFILE,route,history,proof)
+    op,=proposals(workspace,route,'tiktok-m1',trigger,evidence)
+    with pytest.raises(TenantLinearError,match='ai_tool_context_changed'):
+        runtime.resolve(PROFILE,op['id'],{'decision':'approve'},evidence={**evidence,'revision':'changed'})
+    seen=[]
+    async def attest(profile,route):
+        assert profile['role']=='owner' and route['channel_id']==source
+        seen.append(route['conversation_id'])
+        return evidence
+    monkeypatch.setattr('tenant_ai_tool_source.read_remote_source',attest)
+    assert asyncio.run(runtime.resolve_request(PROFILE,op['id'],{'decision':'approve'}))['state']=='applied'
+    assert asyncio.run(runtime.resolve_request(PROFILE,op['id'],{'decision':'approve'}))['state']=='applied'
+    assert seen==['test.thread'] and task_count(workspace)==1
+    assert workspace.execute("SELECT provider,thread_id FROM saas_external_dialog_routes WHERE tenant_id=%s",(A,))==[
+        {'provider':'tiktok','thread_id':'test.thread'}]
+    assert workspace.execute("SELECT origin,deal_id FROM saas_crm_native_tasks")[0]=={'origin':route,'deal_id':None}

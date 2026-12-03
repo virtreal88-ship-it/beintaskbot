@@ -649,6 +649,18 @@
     const form=node('form','','operator-composer');
     view.entry=node('div','','operator-accept-action');view.entry.dataset.tiktokEntry='';
     const aiPreview=node('div');
+    const followTools=window.tenantAITools;
+    if(context.source&&followTools){
+      const follow=node('button',followTools.followLabel(),'outline');
+      follow.type='button';
+      follow.onclick=()=>{
+        if(!view.isCurrent()||!view.allowed)return;
+        followTools.showFollowUps(aiPreview,{provider:'tiktok',channel_id:context.source,conversation_id:view.id,lead_id:0},
+          (path,method,data)=>followTools.dialogRequest(context.member,path,method,data,view.abort.signal),
+          ()=>view.isCurrent()&&view.allowed);
+      };
+      secondary.append(follow);
+    }
     const reason=({ru:'AI для TikTok',en:'AI for TikTok',az:'TikTok üçün AI'})[window.tenantI18n?.language]||'Для этого источника не назначен AI-помощник.';
     form.innerHTML=window.tenantOperator.composerContents({
       messageLabel:labels().write,sendLabel:labels().send,nativeTools:false,assistantReason:reason
@@ -670,6 +682,9 @@
       en:{title:'Draft with AI',ai_agent_required:'Assign one enabled agent with a model and open schedule to TikTok.',ai_company_not_ready:'Check company Chat AI and agent settings.',ai_permission_required:'AI access is unavailable for this source.',ai_draft_unavailable:'Could not generate an AI draft.'}
     }[window.tenantI18n?.language]||{title:'Draft with AI',ai_draft_unavailable:'Could not generate an AI draft.'};
     if(context.source&&view.ai){
+      const showTools=result=>window.tenantAITools?.showOperations(aiPreview,result.tool_operations,
+        (path,method,data)=>window.tenantAITools.dialogRequest(context.member,path,method,data,view.abort.signal),
+        ()=>view.isCurrent()&&view.allowed);
       chatApi(context,{ai:'1'},null,view.abort.signal).then(capability=>{
         if(!view.isCurrent())return;
         view.aiCapability=capability;
@@ -689,6 +704,7 @@
           if(view.isCurrent()&&view.allowed&&!view.attachment&&!view.input.value.trim()&&result.available&&result.source_message_id===source.message&&
              view.messages.at(-1)?.message===source.message){
             view.input.value=result.text;view.input.oninput();
+            showTools(result);
           }
         }catch{}finally{view.aiBusy=false;if(view.isCurrent())updateComposer(view,view.allowed);}
       };
@@ -699,6 +715,7 @@
         try{
           const result=await chatApi(context,{ai:'1'},{thread:view.id,request:crypto.randomUUID()},view.abort.signal);
           if(!view.isCurrent()||!view.allowed)return;
+          showTools(result);
           if(view.input.value!==before||before.trim()){
             const draft=node('p',result.text);
             const use=node('button',labels().write,'outline');use.type='button';

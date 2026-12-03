@@ -20,12 +20,34 @@
   const esc = value => String(value ?? '').replace(/[&<>"']/g, ch => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'})[ch]);
   const options = (rows,selected) => rows.map(([value,label]) => `<option value="${esc(value)}" ${value===selected?'selected':''}>${esc(label)}</option>`).join('');
   const check = (field, label, value) => `<label class="fu-check"><input type="checkbox" name="${field}" ${value?'checked':''}> ${esc(t(label))}</label>`;
-  const kinds = () => [['fixed_message',t('fixed')],['generated_message',t('generated')],['task.create',t('task')]];
+  const kinds = () => [['fixed_message',t('fixed')],['generated_message',t('generated')],['task.create',t('task')],...['contact.create','company.create','dialog.comment','deal.create','case.create','task.assign','task.set_status'].map(id=>[id,window.tenantAITools?.toolLabel(id)||id])];
   const sources = () => [['beintaskbot',t('native')],['whatsapp','WhatsApp'],['tiktok','TikTok'],['widget','Widget'],['kommo','Kommo']];
   const blank = () => ({kind:'fixed_message',delay:1,unit:'hours',content:''});
   const fields = () => ({name:'',condition:'',enabled:false,respect_schedule:true,message_limit:1,stop_on_dialog_change:true,stop_on_deal_change:true,steps:[blank()]});
   let agent, request, epoch=0, busy=false, result, draft, simulation, baseline='', error='';
   const date = value => new Date(value).toLocaleString(document.documentElement.lang || 'az');
+
+  const parameterFields={
+    'deal.create':['title','pipeline_id','stage_id'],'case.create':['title','description','next_steps'],
+    'task.assign':['responsible_id'],'task.set_status':['status']
+  };
+  const parameterLabels=()=>({
+    ru:{title:'Название',pipeline_id:'ID воронки',stage_id:'ID этапа',description:'Описание проблемы',next_steps:'Что требуется сделать',responsible_id:'ID сотрудника',status:'Статус задачи',open:'Открыта',completed:'Выполнена'},
+    az:{title:'Ad',pipeline_id:'Mərhələlər qrupunun ID-si',stage_id:'Mərhələ ID-si',description:'Problemin təsviri',next_steps:'Nə etmək lazımdır',responsible_id:'Əməkdaş ID-si',status:'Tapşırığın statusu',open:'Açıq',completed:'Tamamlanıb'},
+    en:{title:'Title',pipeline_id:'Pipeline ID',stage_id:'Stage ID',description:'Problem description',next_steps:'Next steps',responsible_id:'Employee ID',status:'Task status',open:'Open',completed:'Completed'}
+  })[window.tenantI18n?.language||'az'];
+  function fieldsForStep(step,i) {
+    const fields=parameterFields[step.kind];
+    if(!fields)return `<textarea name="content${i}" aria-label="${t('content')}" placeholder="${t('content')}" maxlength="4000" rows="2" required>${esc(step.content)}</textarea>`;
+    const labels=parameterLabels();
+    return `<div class="fu-grid">${fields.map(key=>{
+      const name='parameter'+i+'_'+key,value=step.parameters?.[key]??'';
+      const input=key==='status'
+        ?`<select name="${name}" required>${options([['',''],['open',labels.open],['completed',labels.completed]],value)}</select>`
+        :`<input name="${name}" ${key==='responsible_id'?'type="number" min="1"':'maxlength="1000"'} value="${esc(value)}" required>`;
+      return `<label>${labels[key]}${input}</label>`;
+    }).join('')}</div>`;
+  }
 
   function readDraft() {
     const form=root.querySelector('[data-fu-editor]');
@@ -34,12 +56,20 @@
     for(const key of ['name','condition'])config[key]=data.get(key);
     for(const key of ['enabled','respect_schedule','stop_on_dialog_change','stop_on_deal_change'])config[key]=data.has(key);
     config.message_limit=Number(data.get('message_limit'));
-    config.steps=config.steps.map((_,i)=>({kind:data.get('kind'+i),delay:Number(data.get('delay'+i)),unit:data.get('unit'+i),content:data.get('content'+i)}));
+    config.steps=config.steps.map((_,i)=>{
+      const kind=data.get('kind'+i),fields=parameterFields[kind];
+      const step={kind,delay:Number(data.get('delay'+i)),unit:data.get('unit'+i),content:fields?'':data.get('content'+i)||''};
+      if(fields)step.parameters=Object.fromEntries(fields.map(key=>{
+        const value=data.get('parameter'+i+'_'+key)||'';
+        return [key,key==='responsible_id'?Number(value):value];
+      }));
+      return step;
+    });
   }
 
   const signature = config => JSON.stringify([
     ...['name','condition','enabled','respect_schedule','stop_on_dialog_change','stop_on_deal_change','message_limit'].map(key=>config[key]),
-    config.steps.map(step=>[step.kind,step.delay,step.unit,step.content])
+    config.steps.map(step=>[step.kind,step.delay,step.unit,step.content,step.parameters])
   ]);
 
   function dirty(){
@@ -73,7 +103,7 @@
       <div class="fu-inline fu-reorder"><button type="button" class="outline" aria-label="${t('up')}" data-fu-move="-1" data-index="${i}" ${i?'':'disabled'}>↑</button>
       <button type="button" class="outline" aria-label="${t('down')}" data-fu-move="1" data-index="${i}" ${i<c.steps.length-1?'':'disabled'}>↓</button>
       <button type="button" class="outline" aria-label="${t('remove')}" data-fu-remove="${i}" ${c.steps.length>1?'':'disabled'}>×</button></div>
-      </div><textarea name="content${i}" aria-label="${t('content')}" placeholder="${t('content')}" maxlength="4000" rows="2" required>${esc(s.content)}</textarea></li>`).join('')}</ol>
+      </div>${fieldsForStep(s,i)}</li>`).join('')}</ol>
     <div class="fu-inline"><button type="button" class="outline" data-fu-add ${c.steps.length>=10?'disabled':''}>${t('add')}</button><button class="primary" type="submit">${t('save')}</button></div></form>`;
   }
 
@@ -157,6 +187,17 @@
     }else return;
     render();
     root.dispatchEvent(new Event('change',{bubbles:true}));
+  });
+
+  root.addEventListener('change',e=>{
+    const field=e.target,match=/^kind(\d+)$/.exec(field.name||'');
+    if(!draft||busy||!match)return;
+    const index=Number(match[1]),before=draft.config.steps[index]?.kind;
+    if(!parameterFields[before]&&!parameterFields[field.value])return;
+    const name=field.name;
+    readDraft();
+    render();
+    root.querySelector('[name="'+name+'"]')?.focus();
   });
 
   root.addEventListener('submit',e=>{

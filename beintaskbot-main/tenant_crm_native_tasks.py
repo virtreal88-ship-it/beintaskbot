@@ -457,11 +457,13 @@ def _task_actor(cur,tenant_id,company,task,deal,actor_id,action,*,completion=Fal
         raise NativeTaskAccessError('approval_required')
 
 
-def update_task(tenant_id,task_id,text,responsible_id,*,due_at=None,priority=None,actor_id=None,expected_updated_at=None):
+def update_task(tenant_id,task_id,text,responsible_id,*,due_at=None,priority=None,actor_id=None,expected_updated_at=None,
+                connection=None):
     task_id=_id(task_id,'task id'); text=_text(text)
     if not text:raise ValueError('invalid task text')
     due=_due(due_at)
-    with _connect() as conn:
+    from tenant_crm_transaction import transaction_connection
+    with transaction_connection(_connect,connection) as conn:
         _require_schema(conn)
         with conn.cursor() as cur:
             company=_tenant(cur,tenant_id,lock=True)
@@ -478,9 +480,10 @@ def update_task(tenant_id,task_id,text,responsible_id,*,due_at=None,priority=Non
         conn.commit()
     return row
 
-def set_task_state(tenant_id,task_id,status,*,resolution=None,actor_id=None,expected_updated_at=None):
+def set_task_state(tenant_id,task_id,status,*,resolution=None,actor_id=None,expected_updated_at=None,connection=None):
     if status not in {'open','completed'}:raise ValueError('invalid task status')
-    with _connect() as conn:
+    from tenant_crm_transaction import transaction_connection
+    with transaction_connection(_connect,connection) as conn:
         _require_schema(conn)
         with conn.cursor() as cur:
             company=_tenant(cur,tenant_id,lock=True)

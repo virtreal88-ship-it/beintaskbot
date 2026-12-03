@@ -1,0 +1,167 @@
+"""Adapters over existing CRM writers. All effects borrow the journal transaction."""
+from uuid import NAMESPACE_URL, uuid5
+
+from tenant_linear_policy import TenantLinearError
+
+TRIGGER_TOOLS = {
+    'crm_create_task':'task.create',
+    'crm_create_contact':'contact.create',
+    'crm_create_company':'company.create',
+    'crm_create_deal':'deal.create',
+    'crm_create_case':'case.create',
+    'crm_comment':'dialog.comment',
+    'crm_assign_task':'task.assign',
+    'crm_set_task_status':'task.set_status',
+}
+FIELD_LIMITS = {'crm_contact_name':180,'crm_case_title':160,
+                'crm_case_description':1000,'crm_case_steps':1000,
+                'crm_comment_text':2000,'crm_task_status':15}
+TOOL_FIELDS = {
+    'task.create': {'text':'native_task_text'},
+    'contact.create': {'name':'crm_contact_name'},
+    'company.create': {'name':'native_company_name'},
+    'deal.create': {'title':'native_deal_title','pipeline_id':'native_pipeline_id','stage_id':'native_stage_id'},
+    'case.create': {'title':'crm_case_title','description':'crm_case_description','next_steps':'crm_case_steps'},
+    'dialog.comment': {'text':'crm_comment_text'},
+    'task.assign': {},
+    'task.set_status': {'status':'crm_task_status'},
+}
+PERMISSIONS = {
+    'task.create':('tasks','create'),'contact.create':('customers','create'),
+    'company.create':('companies','create'),'deal.create':('deals','create'),
+    'case.create':('support','create'),'dialog.comment':('dialogs','update'),
+    'task.assign':('tasks','assign'),'task.set_status':('tasks','update'),
+}
+
+
+def arguments(tool, condition, actor):
+    args={key:str(condition.get(field) or '').strip() for key,field in TOOL_FIELDS[tool].items()}
+    if not all(args.values()):
+        raise TenantLinearError('ai_tool_arguments_required',400)
+    if tool=='task.create':
+        args['responsible_id']=condition.get('native_responsible_id') or actor
+    if tool=='task.assign':
+        responsible=condition.get('native_responsible_id')
+        if type(responsible) is not int or responsible<=0:
+            raise TenantLinearError('ai_tool_arguments_required',400)
+        args['responsible_id']=responsible
+    if tool=='task.set_status' and args['status'] not in ('open','completed'):
+        raise TenantLinearError('ai_tool_invalid_task_status',400)
+    return args
+
+
+def _link_external(cur, tenant, actor, tool, document, route, evidence):
+    if route['provider']=='tiktok':
+        from tenant_external_dialog_documents import _link,admit_task_route
+        route_id=admit_task_route(cur,tenant,actor,(evidence or {})['proof'])
+        _link(cur,tenant,actor,route_id,(tool.split('.')[0],document))
+
+
+def _create_case(cur,tenant,actor,operation,route,args,evidence):
+    from tenant_support_access import require_create
+    from tenant_support_inbox_store import _audit,create_external_in_transaction,create_in_transaction
+    profile={'tenant_id':tenant,'telegram_id':actor}
+    require_create(cur,profile)
+    if route['provider']=='tiktok':
+        from tenant_external_dialog_documents import _link,admit_task_route
+        route_id=admit_task_route(cur,tenant,actor,(evidence or {})['proof'])
+        case=create_external_in_transaction(cur,profile,route_id,args,operation)
+        _link(cur,tenant,actor,route_id,('ticket',case['id']))
+        return case['id']
+    if route['provider']=='operator_widget':
+        # Tickets currently have a native Connect or an attested external origin.
+        # A widget-specific ticket origin must be supported before invoking this writer.
+        raise TenantLinearError('ai_tool_source_not_supported',409)
+    from tenant_dialog_lifecycle import enabled,_row
+    episode={}
+    if enabled(cur,tenant):
+        work=_row(cur,tenant,route['channel_id'],route['conversation_id']) or {}
+        if work.get('state')!='accepted' or work.get('operator_id')!=actor:
+            raise TenantLinearError('ai_dialog_assignment_required',409)
+        episode={'episode_id':str(work['id']),'expected_revision':work['revision']}
+    case=create_in_transaction(cur,tenant,route['channel_id'],route['conversation_id'],
+        'AI CRM','ai-crm:'+operation,actor=actor,source='manual',lead_id=route['lead_id'],
+        original_description=args['description'],employee_request=args['next_steps'],
+        manual_input_hash=operation,**args,**episode)
+    if case['created']:
+        _audit(cur,tenant,actor,'support_create','support_ticket',case['id'],{'operation_id':operation})
+    return case['id']
+
+
+def _comment(cur,tenant,actor,operation,route,text,evidence):
+    from tenant_dialog_internal_comments import save_authorized
+    from tenant_operator_access import access
+    if len(text)>2000 or any(ord(char)==0 or 0xD800<=ord(char)<=0xDFFF for char in text):
+        raise TenantLinearError('invalid_comment',400)
+    profile={'tenant_id':tenant,'telegram_id':actor}
+    _,_,policy=access(cur,profile,'dialogs','update')
+    provider=route['provider']
+    channel=route['channel_id']
+    if provider=='tiktok':
+        from tenant_external_dialog_documents import admit_task_route
+        channel=admit_task_route(cur,tenant,actor,(evidence or {})['proof'])
+    result=save_authorized(cur,(tenant,provider,channel,route['conversation_id'],route.get('lead_id',0)),
+                           operation,actor,str(policy.profile.get('display_name') or '')[:120],text)
+    return {'comment_id':result['id']}
+
+
+def apply(conn,cur,tenant,actor,operation,tool,route,args,evidence,*,reason,previous=None):
+    from tenant_ai_tool_source import route_key
+    if tool=='task.create':
+        from tenant_crm_native_tasks import create_task,_tenant,_profiles
+        from tenant_platform import _json
+        from tenant_policy import TenantPolicy
+        policy=TenantPolicy(_profiles(cur,tenant,_tenant(cur,tenant),[actor],lock=True).get(actor,{}))
+        responsible=args['responsible_id']
+        if ((not policy.privileged and responsible!=actor)
+                or (not policy.privileged and policy.requires_task_approval(creator_id=actor,executor_id=responsible))):
+            raise TenantLinearError('ai_tool_task_assignment_forbidden',403)
+        origin=route_key(route)
+        cur.execute("""SELECT 1 FROM saas_crm_native_tasks
+          WHERE tenant_id=%s AND created_by=%s AND responsible_id=%s AND origin=%s::jsonb
+            AND archived_at IS NULL AND status='open' AND text=%s LIMIT 1""",
+          (tenant,actor,responsible,_json(origin),args['text']))
+        if cur.fetchone():
+            raise TenantLinearError('ai_tool_existing_task',409)
+        task=create_task(tenant,None,args['text'],responsible,created_by=actor,actor_id=actor,
+            idempotency_key=operation,origin=origin,route_proof=(evidence or {}).get('proof'),
+            creation_reason=reason,connection=conn)
+        return {'task_id':str(task['id'])}
+    if tool in ('task.assign','task.set_status'):
+        from tenant_crm_native_tasks import _locked_task,_tenant,update_task,set_task_state
+        task_id=(previous or {}).get('task_id')
+        _tenant(cur,tenant,lock=True)
+        if not task_id or not (task:=_locked_task(cur,tenant,task_id)):
+            raise TenantLinearError('ai_tool_previous_task_required',409)
+        if tool=='task.assign':
+            row=update_task(tenant,task_id,task['text'],args['responsible_id'],due_at=task['due_at'],
+                            actor_id=actor,connection=conn)
+        else:
+            row=set_task_state(tenant,task_id,args['status'],actor_id=actor,connection=conn)
+        if not row:
+            raise TenantLinearError('ai_tool_previous_task_required',409)
+        return {'task_id':str(row['id'])}
+    if tool=='dialog.comment':
+        return _comment(cur,tenant,actor,operation,route,args['text'],evidence)
+    if tool=='case.create':
+        return {'case_id':str(_create_case(cur,tenant,actor,operation,route,args,evidence))}
+    ident=str(uuid5(NAMESPACE_URL,'ai-crm:'+tool+':'+operation))
+    if tool=='contact.create':
+        from tenant_crm_native_contacts import create_contact
+        document=create_contact(tenant,args['name'],contact_id=ident,actor_id=actor,connection=conn)
+    elif tool=='company.create':
+        from tenant_crm_native_companies import create_company
+        document=create_company(tenant,args['name'],company_id=ident,actor_id=actor,connection=conn)
+    elif tool=='deal.create':
+        from tenant_crm_native_deals import create_deal
+        cur.execute("""SELECT 1 FROM saas_tenant_pipelines WHERE tenant_id=%s AND pipeline_id=%s
+            AND active AND settings->>'provider' IN ('beintaskbot','native')""",(tenant,args['pipeline_id']))
+        if not cur.fetchone():
+            raise TenantLinearError('ai_tool_native_pipeline_required',409)
+        link={'channel_id':route['channel_id'],'conversation_id':route['conversation_id']} if route['provider']=='connect' else {}
+        document=create_deal(tenant,**args,responsible_id=actor,deal_id=ident,actor_id=actor,connection=conn,**link)
+    else:
+        raise TenantLinearError('ai_tool_unavailable',409)
+    ident=str(document['id'])
+    _link_external(cur,tenant,actor,tool,ident,route,evidence)
+    return {tool.split('.')[0]+'_id':ident}

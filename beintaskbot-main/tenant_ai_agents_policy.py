@@ -220,6 +220,7 @@ def company_settings(data):
 
 
 def trigger(data, *, creating=False):
+    from tenant_ai_crm_adapters import FIELD_LIMITS, TRIGGER_TOOLS, arguments
     if not isinstance(data, dict) or set(data) - {'name','trigger_type','condition','actions','enabled','expected_version','setup_key'}:
         raise TenantLinearError('Trigger ayarları düzgün deyil.')
     out = {}
@@ -232,7 +233,7 @@ def trigger(data, *, creating=False):
         out['trigger_type'] = kind
     if creating or 'condition' in data:
         condition = data.get('condition', {})
-        native_fields={'native_company_name','native_deal_title','native_pipeline_id','native_stage_id','native_responsible_id','native_task_text','native_task_id'}
+        native_fields={'native_company_name','native_deal_title','native_pipeline_id','native_stage_id','native_responsible_id','native_task_text','native_task_id',*FIELD_LIMITS}
         if not isinstance(condition, dict) or set(condition) - ({'phrase','target_stage_id','task_text','expert_agent_ids','semantic'}|native_fields):
             raise TenantLinearError('Trigger şərti düzgün deyil.')
         phrase = _text(condition.get('phrase',''), 'Açar ifadə', 200)
@@ -252,6 +253,9 @@ def trigger(data, *, creating=False):
             out['condition']['semantic'] = condition_semantic
         for field,limit in (('native_company_name',240),('native_deal_title',240),('native_pipeline_id',120),('native_stage_id',120),('native_task_text',500),('native_task_id',36)):
             if field in condition: out['condition'][field]=_text(condition[field],field,limit)
+        for field,limit in FIELD_LIMITS.items():
+            if field in condition:
+                out['condition'][field]=_text(condition[field],field,limit)
         if 'native_responsible_id' in condition:
             value=condition['native_responsible_id']
             if value in ('',None):out['condition']['native_responsible_id']=''
@@ -262,7 +266,7 @@ def trigger(data, *, creating=False):
             out['condition']['expert_agent_ids']=ids(condition['expert_agent_ids'])
     if creating or 'actions' in data:
         actions = data.get('actions', [])
-        allowed = {'handoff','handoff_after_reply','call_expert','create_task','update_phone','move_stage','crm_create_task',
+        allowed = {'handoff','handoff_after_reply','call_expert','create_task','update_phone','move_stage',*TRIGGER_TOOLS,
             'native_find_create_contact','native_find_create_company','native_find_create_deal','native_move_stage',
             'native_assign_responsible','native_create_task','native_get_deal_status','native_get_task_status'}
         if not isinstance(actions, list) or len(actions) > 4 or any(action not in allowed for action in actions):
@@ -276,9 +280,12 @@ def trigger(data, *, creating=False):
         raise TenantLinearError('Tapşırıq yaratmaq üçün tapşırıq mətnini daxil edin.')
     required_native={'native_find_create_company':'native_company_name','native_find_create_deal':'native_deal_title',
         'native_move_stage':'native_stage_id','native_assign_responsible':'native_responsible_id','native_create_task':'native_task_text',
-        'native_get_task_status':'native_task_id','crm_create_task':'native_task_text'}
-    if 'crm_create_task' in actions and not condition.get('semantic'):
-        raise TenantLinearError('ai_tool_requires_semantic_trigger',400)
+        'native_get_task_status':'native_task_id'}
+    for action in actions:
+        if action in TRIGGER_TOOLS:
+            if not condition.get('semantic'):
+                raise TenantLinearError('ai_tool_requires_semantic_trigger',400)
+            arguments(TRIGGER_TOOLS[action],condition,None)
     for action,field in required_native.items():
         if action in actions and not condition.get(field):raise TenantLinearError(f'{field} tələb olunur.')
     if ('native_find_create_deal' in actions or 'native_move_stage' in actions) and not (condition.get('native_pipeline_id') and condition.get('native_stage_id')):

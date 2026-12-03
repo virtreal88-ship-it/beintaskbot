@@ -8,7 +8,7 @@ from tenant_linear_policy import TenantLinearError
 from tenant_platform import _connect, _fernet
 
 
-def _context(cur, profile, source):
+def _context(cur, profile, source, *, respect_schedule=True):
     from tenant_ai_agent_schedule import is_open
     from tenant_dialog_access import require_independent_ai
     from tenant_operator_access import access
@@ -31,7 +31,7 @@ def _context(cur, profile, source):
         WHERE tenant_id=%s::uuid AND enabled AND archived_at IS NULL AND role='primary'
           AND (scopes @> %s::jsonb OR scopes @> '[{"provider":"all_channels"}]'::jsonb)
         ORDER BY id FOR SHARE""", (tenant, scope))
-    agents = [row for row in cur.fetchall() if is_open(row.get('schedule') or {})]
+    agents = [row for row in cur.fetchall() if not respect_schedule or is_open(row.get('schedule') or {})]
     if len(agents) != 1 or not agents[0].get('model'):
         raise TenantLinearError('ai_agent_required', 409)
     return tenant, actor, config, agents[0]
@@ -50,7 +50,10 @@ def availability(profile, source):
             tenant, _, config, agent = _context(cur, profile, source)
             if not _credential_ready(tenant,'tiktok',config,agent):
                 return {'available':False,'reason':'ai_company_not_ready'}
-            return {'available':True,'agent_name':agent['name'],**({'review':True} if agent.get('mode')=='review' else {})}
+            from tenant_ai_crm_tool_runtime import plans_enabled
+            return {'available':True,'agent_name':agent['name'],
+                    **({'review':True} if agent.get('mode')=='review' else {}),
+                    **({'crm_tools':True} if plans_enabled(cur,tenant,agent['id']) else {})}
     except TenantLinearError as exc:
         return {'available':False, 'reason':str(exc) if str(exc).startswith('ai_') else 'ai_permission_required'}
 
@@ -60,14 +63,17 @@ def _assigned(history, actor):
     return work.get('state') == 'accepted' and str(work.get('operator')) == str(actor)
 
 
-def generate_draft(profile, source, thread, request, history, *, review=False):
+def generate_draft(profile, source, thread, request, history, *, review=False, evidence=None):
     if not _assigned(history, profile['telegram_id']):
         raise TenantLinearError('ai_dialog_assignment_required', 409)
-    return generate_for_route(profile, 'tiktok', source, thread, request, history['messages'],
-                              lambda cur: _context(cur, profile, source), review=review)
+    route={'kind':'dialog','provider':'tiktok','channel_id':source,'conversation_id':thread}
+    return generate_for_route(profile,'tiktok',source,thread,request,history['messages'],
+                              lambda cur:_context(cur,profile,source),review=review,
+                              tool_route=route if evidence else None,tool_evidence=evidence)
 
 
-def generate_for_route(profile, provider, source, thread, request, messages, context, *, review=False, tool_route=None):
+def generate_for_route(profile, provider, source, thread, request, messages, context, *,
+                       review=False,tool_route=None,tool_evidence=None):
     # The caller supplies a server-verified route/history and an access check
     # that is rerun before publishing a draft. This code cannot send messages.
     from tenant_ai_agent_safety import sanitize_draft, server_instructions
@@ -156,7 +162,7 @@ def generate_for_route(profile, provider, source, thread, request, messages, con
                 cur.execute(TOKEN_USAGE_SQL,(tenant,tenant))
                 if int((cur.fetchone() or {}).get('tokens') or 0)>=token_limit:
                     raise TenantLinearError('ai_daily_limit',429)
-            tool_plan = prepare(cur,tenant,actor,agent['id'],tool_route,latest_id) if tool_route else None
+            tool_plan = prepare(cur,tenant,actor,agent['id'],tool_route,latest_id,tool_evidence) if tool_route else None
             extra = {'semantic_trigger_candidates':model_rules(tool_plan)} if tool_plan else {}
             extra_size = 0
             if tool_plan:
@@ -190,8 +196,8 @@ def generate_for_route(profile, provider, source, thread, request, messages, con
         settle(tenant,call_key,usage,unknown=usage is None)
     with _connect() as conn, conn.cursor() as cur:
         if matched:
-            from tenant_ai_dialog_scope import lock_dialog
-            lock_dialog(cur,tenant,'connect',source,thread)
+            from tenant_ai_tool_source import lock_source
+            lock_source(cur,tenant,tool_route)
         _, _, current, current_agent = context(cur)
         if (str(current['updated_at']) != version or (current_agent['id'],current_agent['version']) != (agent['id'],agent['version'])
                 or current_agent.get('instructions')!=agent.get('instructions') or current_agent.get('mode')!=agent.get('mode')):

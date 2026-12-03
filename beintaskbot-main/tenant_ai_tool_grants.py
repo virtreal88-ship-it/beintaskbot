@@ -1,12 +1,13 @@
 """Tenant-owned grants for the universal CRM tools catalog."""
 from tenant_ai_agents_store import _audit, _authorize
+from tenant_ai_crm_adapters import TRIGGER_TOOLS
 from tenant_ai_tools_catalog import catalog
 from tenant_linear_policy import TenantLinearError, identifier
 from tenant_platform import _connect, _json
 
 
 # Expose only implemented adapters. Do not let a catalog entry grant access.
-_MODES = {'task.create': ('denied', 'approval')}
+_MODES = {tool: ('denied','approval','automatic') for tool in TRIGGER_TOOLS.values()}
 
 
 def provision_schema(cur):
@@ -24,6 +25,9 @@ def provision_schema(cur):
       PRIMARY KEY (tenant_id,id), UNIQUE (tenant_id,agent_id,operation_key),
       FOREIGN KEY (tenant_id,agent_id) REFERENCES saas_ai_agents(tenant_id,id) ON DELETE CASCADE)''')
     cur.execute('ALTER TABLE saas_ai_tool_operations ADD COLUMN IF NOT EXISTS resolved_at TIMESTAMPTZ')
+    cur.execute('ALTER TABLE saas_ai_tool_operations ADD COLUMN IF NOT EXISTS check_at TIMESTAMPTZ NOT NULL DEFAULT now()')
+    cur.execute("""CREATE INDEX IF NOT EXISTS saas_ai_tool_operations_auto_idx
+      ON saas_ai_tool_operations(check_at,id) WHERE state='pending' AND context->>'mode'='automatic'""")
     cur.execute('''CREATE INDEX IF NOT EXISTS saas_ai_tool_operations_actor_idx
       ON saas_ai_tool_operations (tenant_id,agent_id,actor_id,created_at DESC)''')
     cur.execute('''CREATE INDEX IF NOT EXISTS saas_ai_tool_operations_source_idx
@@ -46,16 +50,25 @@ def _read_grants(cur, tenant, agent):
     return dict(row) if row else {'version':0,'grants':{}}
 
 
-def require_task_grant(cur,tenant,agent):
-    if _read_grants(cur,tenant,agent)['grants'].get('task.create')!='approval':
-        raise TenantLinearError('ai_tool_task_grant_required',409)
+def require_trigger_grants(cur,tenant,agent,actions):
+    if not set(actions).intersection(TRIGGER_TOOLS):
+        return
+    grants=_read_grants(cur,tenant,agent)['grants']
+    if any(action not in TRIGGER_TOOLS for action in actions):
+        raise TenantLinearError('ai_tool_trigger_mixed_actions',409)
+    task_chain={'crm_create_task','crm_assign_task','crm_set_task_status'}
+    if any(action in task_chain-{'crm_create_task'} and (index==0 or actions[index-1] not in task_chain)
+           for index,action in enumerate(actions)):
+        raise TenantLinearError('ai_tool_previous_task_required',409)
+    if any(grants.get(TRIGGER_TOOLS[action],'denied')=='denied' for action in actions):
+        raise TenantLinearError('ai_tool_grant_required',409)
 
 
-def _read_operations(cur, tenant, agent, actor):
-    cur.execute("""SELECT id,tool_id,state,arguments,result,created_at,expires_at
-      FROM saas_ai_tool_operations WHERE tenant_id=%s AND agent_id=%s AND actor_id=%s
-      AND (state <> 'pending' OR expires_at > now())
-      ORDER BY (state='pending') DESC,created_at DESC,id LIMIT 25""", (tenant,agent,actor))
+def _read_operations(cur, tenant, agent):
+    cur.execute("""SELECT id,tool_id,state,context->>'mode' AS mode,context ? 'sequence_id' AS follow_up,
+          created_at,resolved_at,result->>'reason' AS reason
+      FROM saas_ai_tool_operations WHERE tenant_id=%s AND agent_id=%s
+      ORDER BY (state='pending') DESC,created_at DESC,id LIMIT 25""", (tenant,agent))
     return [dict(row) for row in cur.fetchall()]
 
 
@@ -79,7 +92,7 @@ def settings(profile, agent_id, data=None):
             grants = validate_grants(data['grants'])
             version = data['expected_version']
             if previous['version']!=version and not (
-                previous['version']==version+1 and grants==previous['grants']
+                previous['version']==version+1 and grants==validate_grants(previous['grants'])
             ):
                 raise TenantLinearError('ai_tool_grants_changed',409)
             if previous['version']==version and grants!=validate_grants(previous['grants']):
@@ -93,4 +106,4 @@ def settings(profile, agent_id, data=None):
                 'catalog':[{**tool,'available':True,'modes':list(_MODES[tool['id']])}
                            for tool in catalog() if tool['id'] in _MODES],
                 'grants':validate_grants(previous['grants']),'version':previous['version'],
-                'operations':_read_operations(cur,tenant,agent,actor)}
+                'operations':_read_operations(cur,tenant,agent)}
