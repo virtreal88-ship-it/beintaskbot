@@ -50,6 +50,14 @@ async def upload(runtime,page,frame,job,previous,peer):
     if not file:raise LookupError("Attachment unavailable")
     button=frame.locator('[data-e2e="dm-new-media-btn"]:visible label')
     if await button.count()!=1:raise Conflict("Native media picker unavailable")
+    modal=frame.locator('[data-e2e="dm-new-select-media-modal"]:visible')
+    send_label=re.compile(r"^(?:Send|Отправить|Göndər)$",re.IGNORECASE)
+    legacy_submit=modal.locator('[data-e2e*="send"]:visible,button[type=submit]:visible').or_(
+        modal.get_by_role("button",name=send_label))
+    # The current Business Suite preview has an unmarked dialog and an icon-only send button.
+    native_submit=frame.get_by_role("dialog").locator('button[data-e2e="dm-new-send-media-btn"]:visible')
+    submit=native_submit.or_(legacy_submit)
+    if await submit.count():raise Conflict("Another native media preview is open")
     async with page.expect_file_chooser(timeout=4000) as event:
         await button.click(timeout=3000)
     picker=await event.value
@@ -68,10 +76,6 @@ async def upload(runtime,page,frame,job,previous,peer):
     if not await authorized():raise Conflict("Target or access changed")
     job["_click_attempted"]=True
     await picker.set_files({"name":"attachment."+TYPES[mime],"mimeType":mime,"buffer":file["content"]})
-    modal=frame.locator('[data-e2e="dm-new-select-media-modal"]')
-    send_label=re.compile(r"^(?:Send|Отправить|Göndər)$",re.IGNORECASE)
-    submit=modal.locator('[data-e2e*="send"]:visible,button[type=submit]:visible').or_(
-        modal.get_by_role("button",name=send_label))
     # Some releases submit the file on selection; only a distinct native preview may be confirmed.
     try:
         await submit.first.wait_for(state="visible",timeout=5000)
