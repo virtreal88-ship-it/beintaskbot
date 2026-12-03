@@ -444,13 +444,15 @@ def set_deal_company_link(tenant_id, deal_id, company_id, *, unlink=False, actor
     return {'id': deal, 'company_id': company, 'linked': not unlink}
 
 
-def move_deal_stage(tenant_id, deal_id, stage_id, *, expected_updated_at, actor_id):
+def move_deal_stage(tenant_id, deal_id, stage_id, *, expected_updated_at, actor_id,
+                    connection=None, native_only=False):
     """Narrow user stage edit, with row-level update authority and CAS.
 
     Never accepts a pipeline/relationship or replays a stale full-record form.
     Existing stage-entry automation and scoped scalar export remain authoritative.
     """
     from datetime import datetime, timezone
+    from tenant_crm_transaction import transaction_connection
     from tenant_crm_writer_fence import lock_card
     from tenant_scoped_access import scoped_access_enabled
     ident = _uuid(deal_id, 'deal id')
@@ -463,8 +465,9 @@ def move_deal_stage(tenant_id, deal_id, stage_id, *, expected_updated_at, actor_
             raise ValueError
     except (ValueError, TypeError):
         raise ValueError('invalid deal revision') from None
-    with _connect() as conn:
-        _ensure_schema(conn)
+    with transaction_connection(_connect, connection) as conn:
+        if connection is None:
+            _ensure_schema(conn)
         with conn.cursor() as cur:
             if scoped_access_enabled():
                 lock_card(cur, tenant_id, 'deal', ident)
@@ -474,11 +477,13 @@ def move_deal_stage(tenant_id, deal_id, stage_id, *, expected_updated_at, actor_
                 'saas_crm_native_deals', tenant_id, ident)
             if not previous:
                 return None
-            if previous['updated_at'].astimezone(timezone.utc) != expected.astimezone(timezone.utc):
+            current=datetime.fromisoformat(str(previous['updated_at']).replace('Z','+00:00'))
+            if current.astimezone(timezone.utc) != expected.astimezone(timezone.utc):
                 raise CRMAccessError('deal_changed', 409)
+            native_predicate = " AND p.settings->>'provider' IN ('beintaskbot','native') FOR SHARE OF p" if native_only else ''
             cur.execute('''SELECT 1 FROM saas_tenant_pipeline_stages s JOIN saas_tenant_pipelines p
                 USING(tenant_id,pipeline_id) WHERE s.tenant_id=%s::uuid AND s.pipeline_id=%s
-                AND s.stage_id=%s AND p.active=TRUE''', (tenant_id, previous['pipeline_id'], stage))
+                AND s.stage_id=%s AND p.active=TRUE''' + native_predicate, (tenant_id, previous['pipeline_id'], stage))
             if not cur.fetchone():
                 raise ValueError('stage outside deal pipeline')
             if str(previous['stage_id']) == stage:

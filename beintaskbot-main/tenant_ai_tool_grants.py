@@ -1,6 +1,6 @@
 """Tenant-owned grants for the universal CRM tools catalog."""
 from tenant_ai_agents_store import _audit, _authorize
-from tenant_ai_crm_adapters import TRIGGER_TOOLS
+from tenant_ai_crm_adapters import PREDECESSORS, TRIGGER_TOOLS
 from tenant_ai_tools_catalog import catalog
 from tenant_linear_policy import TenantLinearError, identifier
 from tenant_platform import _connect, _json
@@ -56,10 +56,11 @@ def require_trigger_grants(cur,tenant,agent,actions):
     grants=_read_grants(cur,tenant,agent)['grants']
     if any(action not in TRIGGER_TOOLS for action in actions):
         raise TenantLinearError('ai_tool_trigger_mixed_actions',409)
-    task_chain={'crm_create_task','crm_assign_task','crm_set_task_status'}
-    if any(action in task_chain-{'crm_create_task'} and (index==0 or actions[index-1] not in task_chain)
-           for index,action in enumerate(actions)):
-        raise TenantLinearError('ai_tool_previous_task_required',409)
+    tools=[TRIGGER_TOOLS[action] for action in actions]
+    for index,tool in enumerate(tools):
+        if tool in PREDECESSORS and (index==0 or tools[index-1] not in PREDECESSORS[tool]):
+            error='ai_tool_previous_task_required' if tool.startswith('task.') else 'ai_tool_previous_document_required'
+            raise TenantLinearError(error,409)
     if any(grants.get(TRIGGER_TOOLS[action],'denied')=='denied' for action in actions):
         raise TenantLinearError('ai_tool_grant_required',409)
 

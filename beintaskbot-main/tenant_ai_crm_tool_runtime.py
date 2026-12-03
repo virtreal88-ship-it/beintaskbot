@@ -1,6 +1,6 @@
-"""Execution and receipts for the first internal CRM tool.
+"""Execution and receipts for internal CRM tools.
 
-The language model selects from server-owned trigger IDs. A task request
+The language model selects from server-owned trigger IDs. Each operation
 contains only saved rule arguments and inherits its exact source dialogue.
 """
 import hashlib
@@ -58,13 +58,14 @@ def _facts(cur,tenant,route,evidence=None):
     from tenant_dialog_lifecycle import enabled as workflow_enabled, _row
     work = _row(cur,tenant,route['channel_id'],route['conversation_id']) if workflow_enabled(cur,tenant) else {}
     # Native CRM deals are optional. Ambiguous bindings never satisfy a stage filter.
-    cur.execute("""SELECT pipeline_id::text,stage_id::text FROM saas_crm_native_deals
+    cur.execute("""SELECT id::text,pipeline_id::text,stage_id::text FROM saas_crm_native_deals
         WHERE tenant_id=%s AND channel_id=%s AND conversation_id=%s AND archived_at IS NULL
         ORDER BY id LIMIT 2""", (tenant,route['channel_id'],route['conversation_id']))
     deals = cur.fetchall()
     deal = deals[0] if len(deals)==1 else {}
     return {'channel':'connect:'+route['channel_id'],'pipeline':deal.get('pipeline_id') or '',
-            'stage':deal.get('stage_id') or '', 'dialog_state':(work or {}).get('state') or ''}
+            'stage':deal.get('stage_id') or '', 'deal_id':deal.get('id'),
+            'dialog_state':(work or {}).get('state') or ''}
 
 
 def _rules(cur,tenant,agent):
@@ -327,6 +328,9 @@ def resolve(profile, operation_id, data, *, evidence=None,automatic=False):
                 raise
             except ValueError:
                 raise TenantLinearError('ai_tool_crm_conflict',409) from None
+            if 'sequence_id' in context and row['tool_id'] in ('deal.create','deal.move'):
+                from tenant_ai_follow_up_live import record_deal_effect
+                record_deal_effect(cur,tenant,row['agent_id'],context,operation,result,row['arguments'],evidence)
             state='applied'
         cur.execute("""UPDATE saas_ai_tool_operations SET state=%s,result=%s::jsonb,resolved_at=now()
                     WHERE tenant_id=%s AND id=%s""",

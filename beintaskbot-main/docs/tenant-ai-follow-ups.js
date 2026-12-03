@@ -20,7 +20,7 @@
   const esc = value => String(value ?? '').replace(/[&<>"']/g, ch => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'})[ch]);
   const options = (rows,selected) => rows.map(([value,label]) => `<option value="${esc(value)}" ${value===selected?'selected':''}>${esc(label)}</option>`).join('');
   const check = (field, label, value) => `<label class="fu-check"><input type="checkbox" name="${field}" ${value?'checked':''}> ${esc(t(label))}</label>`;
-  const kinds = () => [['fixed_message',t('fixed')],['generated_message',t('generated')],['task.create',t('task')],...['contact.create','company.create','dialog.comment','deal.create','case.create','task.assign','task.set_status'].map(id=>[id,window.tenantAITools?.toolLabel(id)||id])];
+  const kinds = () => [['fixed_message',t('fixed')],['generated_message',t('generated')],['task.create',t('task')],...['contact.create','company.create','dialog.comment','deal.create','deal.move','case.create','case.assign','task.assign','task.set_status'].map(id=>[id,window.tenantAITools?.toolLabel(id)||id])];
   const sources = () => [['beintaskbot',t('native')],['whatsapp','WhatsApp'],['tiktok','TikTok'],['widget','Widget'],['kommo','Kommo']];
   const blank = () => ({kind:'fixed_message',delay:1,unit:'hours',content:''});
   const fields = () => ({name:'',condition:'',enabled:false,respect_schedule:true,message_limit:1,stop_on_dialog_change:true,stop_on_deal_change:true,steps:[blank()]});
@@ -29,6 +29,7 @@
 
   const parameterFields={
     'deal.create':['title','pipeline_id','stage_id'],'case.create':['title','description','next_steps'],
+    'deal.move':['stage_id'],'case.assign':['responsible_id'],
     'task.assign':['responsible_id'],'task.set_status':['status']
   };
   const parameterLabels=()=>({

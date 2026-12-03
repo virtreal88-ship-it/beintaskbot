@@ -1004,7 +1004,7 @@ def delete(profile, ticket_id):
     return {'id': ticket_id, 'deleted': True}
 
 
-def update(profile, ticket_id, data):
+def update(profile, ticket_id, data, *, connection=None):
     take = set(data) == {'action'} and data['action'] == 'take'
     if not take and set(data)-{'status','assigned_to','description','next_steps','suggestions','risk_assessment','priority','response_due_at','assigned_developer_channel_id','assigned_developer_conversation_id'}:
         raise TenantLinearError('Некорректные поля обращения.')
@@ -1014,8 +1014,10 @@ def update(profile, ticket_id, data):
         raise TenantLinearError('Укажите описание обращения.',400)
     if 'priority' in data and (not isinstance(data['priority'], str) or data['priority'] not in PRIORITIES):
         raise TenantLinearError('Некорректный приоритет.')
-    with _connect() as conn:
-        ensure_schema(conn)
+    from tenant_crm_transaction import transaction_connection
+    with transaction_connection(_connect, connection) as conn:
+        if connection is None:
+            ensure_schema(conn)
         with conn.cursor() as cur:
             tenant, actor, policy = policy_access(cur, profile, 'update')
             ticket_id = identifier(ticket_id)
@@ -1088,7 +1090,7 @@ def update(profile, ticket_id, data):
             audit_data={**data,'case_progress_take':True} if take and current['status']!='in_progress' else data
             _audit(cur,tenant,actor,'support_update','support_ticket',ticket_id,audit_data)
         conn.commit()
-    return mutation_result(profile,ticket_id)
+    return mutation_result(profile,ticket_id) if connection is None else {'id':ticket_id}
 
 
 def complete(profile, data):

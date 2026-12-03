@@ -8,29 +8,39 @@ TRIGGER_TOOLS = {
     'crm_create_contact':'contact.create',
     'crm_create_company':'company.create',
     'crm_create_deal':'deal.create',
+    'crm_move_deal':'deal.move',
     'crm_create_case':'case.create',
+    'crm_assign_case':'case.assign',
     'crm_comment':'dialog.comment',
     'crm_assign_task':'task.assign',
     'crm_set_task_status':'task.set_status',
 }
 FIELD_LIMITS = {'crm_contact_name':180,'crm_case_title':160,
                 'crm_case_description':1000,'crm_case_steps':1000,
-                'crm_comment_text':2000,'crm_task_status':15}
+                'crm_comment_text':2000,'crm_task_status':15,'crm_deal_stage_id':120}
 TOOL_FIELDS = {
     'task.create': {'text':'native_task_text'},
     'contact.create': {'name':'crm_contact_name'},
     'company.create': {'name':'native_company_name'},
     'deal.create': {'title':'native_deal_title','pipeline_id':'native_pipeline_id','stage_id':'native_stage_id'},
+    'deal.move': {'stage_id':'crm_deal_stage_id'},
     'case.create': {'title':'crm_case_title','description':'crm_case_description','next_steps':'crm_case_steps'},
+    'case.assign': {},
     'dialog.comment': {'text':'crm_comment_text'},
     'task.assign': {},
     'task.set_status': {'status':'crm_task_status'},
 }
 PERMISSIONS = {
     'task.create':('tasks','create'),'contact.create':('customers','create'),
-    'company.create':('companies','create'),'deal.create':('deals','create'),
-    'case.create':('support','create'),'dialog.comment':('dialogs','update'),
+    'company.create':('companies','create'),'deal.create':('deals','create'),'deal.move':('deals','update'),
+    'case.create':('support','create'),'case.assign':('support','update'),'dialog.comment':('dialogs','update'),
     'task.assign':('tasks','assign'),'task.set_status':('tasks','update'),
+}
+PREDECESSORS = {
+    'task.assign': {'task.create','task.assign','task.set_status'},
+    'task.set_status': {'task.create','task.assign','task.set_status'},
+    'deal.move': {'deal.create'},
+    'case.assign': {'case.create'},
 }
 
 
@@ -40,7 +50,7 @@ def arguments(tool, condition, actor):
         raise TenantLinearError('ai_tool_arguments_required',400)
     if tool=='task.create':
         args['responsible_id']=condition.get('native_responsible_id') or actor
-    if tool=='task.assign':
+    if tool in ('task.assign','case.assign'):
         responsible=condition.get('native_responsible_id')
         if type(responsible) is not int or responsible<=0:
             raise TenantLinearError('ai_tool_arguments_required',400)
@@ -105,6 +115,20 @@ def _comment(cur,tenant,actor,operation,route,text,evidence):
     return {'comment_id':result['id']}
 
 
+def _move_deal(conn,cur,tenant,actor,previous,stage):
+    from tenant_crm_native_deals import move_deal_stage
+    deal=(previous or {}).get('deal_id')
+    if not deal:
+        raise TenantLinearError('ai_tool_previous_document_required',409)
+    cur.execute("""SELECT updated_at FROM saas_crm_native_deals
+        WHERE tenant_id=%s AND id=%s AND archived_at IS NULL""",(tenant,deal))
+    current=cur.fetchone()
+    if not current or not move_deal_stage(tenant,deal,stage,expected_updated_at=current['updated_at'],
+                                           actor_id=actor,connection=conn,native_only=True):
+        raise TenantLinearError('ai_tool_previous_document_required',409)
+    return {'deal_id':deal}
+
+
 def apply(conn,cur,tenant,actor,operation,tool,route,args,evidence,*,reason,previous=None):
     from tenant_ai_tool_source import route_key
     if tool=='task.create':
@@ -145,6 +169,15 @@ def apply(conn,cur,tenant,actor,operation,tool,route,args,evidence,*,reason,prev
         return _comment(cur,tenant,actor,operation,route,args['text'],evidence)
     if tool=='case.create':
         return {'case_id':str(_create_case(cur,tenant,actor,operation,route,args,evidence))}
+    if tool=='case.assign':
+        from tenant_support_inbox_store import update
+        case=(previous or {}).get('case_id')
+        if not case:
+            raise TenantLinearError('ai_tool_previous_document_required',409)
+        update({'tenant_id':tenant,'telegram_id':actor},case,{'assigned_to':args['responsible_id']},connection=conn)
+        return {'case_id':case}
+    if tool=='deal.move':
+        return _move_deal(conn,cur,tenant,actor,previous,args['stage_id'])
     ident=str(uuid5(NAMESPACE_URL,'ai-crm:'+tool+':'+operation))
     if tool=='contact.create':
         from tenant_crm_native_contacts import create_contact

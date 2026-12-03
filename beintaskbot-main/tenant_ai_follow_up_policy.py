@@ -5,15 +5,18 @@ from datetime import datetime, timedelta
 from uuid import UUID
 
 from tenant_ai_agent_schedule import next_open
+from tenant_ai_crm_adapters import PREDECESSORS
 from tenant_linear_policy import TenantLinearError
 
 _UNITS = {'minutes': 60, 'hours': 3600, 'days': 86400}
 _MAX_DELAY = 30 * _UNITS['days']
 CRM_STEPS = ('task.create','contact.create','company.create','dialog.comment',
-             'deal.create','case.create','task.assign','task.set_status')
+             'deal.create','deal.move','case.create','case.assign','task.assign','task.set_status')
 PARAMETERS = {
     'deal.create':{'title':240,'pipeline_id':120,'stage_id':120},
+    'deal.move':{'stage_id':120},
     'case.create':{'title':160,'description':1000,'next_steps':1000},
+    'case.assign':{'responsible_id':None},
     'task.assign':{'responsible_id':None},
     'task.set_status':{'status':15},
 }
@@ -81,10 +84,11 @@ def scenario(value):
     if type(limit) is not int or not 0 <= limit <= 10:
         raise TenantLinearError('invalid_follow_up_limit', 400)
     steps=[_step(step) for step in steps]
-    edits={'task.assign','task.set_status'}
-    if any(step['kind'] in edits and (i==0 or steps[i-1]['kind'] not in edits|{'task.create'})
-           for i,step in enumerate(steps)):
-        raise TenantLinearError('ai_tool_previous_task_required',409)
+    for index,step in enumerate(steps):
+        tool=step['kind']
+        if tool in PREDECESSORS and (index==0 or steps[index-1]['kind'] not in PREDECESSORS[tool]):
+            error='ai_tool_previous_task_required' if tool.startswith('task.') else 'ai_tool_previous_document_required'
+            raise TenantLinearError(error,409)
     return {'name': _text(value.get('name'), 120), 'condition': _text(value.get('condition'), 700),
             'steps':steps, 'message_limit': limit, **flags}
 

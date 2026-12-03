@@ -112,6 +112,74 @@ def test_creates_native_company_deal_case_and_comment_with_one_receipt_each(work
     assert task_count(workspace)==0
 
 
+def test_deal_move_and_case_assignment_use_only_previous_confirmed_documents(workspace):
+    workspace.execute("""INSERT INTO saas_tenant_members(tenant_id,telegram_id,role,display_name,permissions)
+        VALUES(%s,33,'admin','Test assignee','["support"]'::jsonb)""",(A,))
+    workspace.execute("""INSERT INTO saas_tenant_pipelines(tenant_id,pipeline_id,settings)
+        VALUES(%s,'native:sales','{"provider":"beintaskbot"}')""",(A,))
+    workspace.execute("""INSERT INTO saas_tenant_pipeline_stages(tenant_id,pipeline_id,stage_id)
+        VALUES(%s,'native:sales','open'),(%s,'native:sales','qualified')""",(A,A))
+    workspace.commit()
+    tools.settings(PROFILE,AGENT,{'expected_version':0,'grants':dict.fromkeys(
+        ('deal.create','deal.move','case.create','case.assign'),'approval')})
+    with workspace.cursor() as cur:
+        for action in ('crm_move_deal','crm_assign_case'):
+            with pytest.raises(TenantLinearError,match='ai_tool_previous_document_required'):
+                tools.require_trigger_grants(cur,A,AGENT,[action])
+    trigger=seed_trigger(workspace,['crm_create_deal','crm_move_deal','crm_create_case','crm_assign_case'],
+        native_deal_title='Synthetic deal',native_pipeline_id='native:sales',native_stage_id='open',
+        crm_deal_stage_id='qualified',crm_case_title='Synthetic case',crm_case_description='Support requested',
+        crm_case_steps='Investigate',native_responsible_id=33)
+    workspace.commit()
+    create,move,open_case,assign=proposals(workspace,ROUTE,'m1',trigger)
+    approve={'decision':'approve'}
+    with pytest.raises(TenantLinearError,match='ai_tool_previous_step_required'):
+        runtime.resolve(PROFILE,move['id'],approve)
+    deal=runtime.resolve(PROFILE,create['id'],approve)['result']['deal_id']
+    assert runtime.resolve(PROFILE,move['id'],approve)['result']=={'deal_id':deal}
+    assert workspace.execute('SELECT stage_id FROM saas_crm_native_deals WHERE id=%s',(deal,))==[{'stage_id':'qualified'}]
+    case=runtime.resolve(PROFILE,open_case['id'],approve)['result']['case_id']
+    status=workspace.execute('SELECT status FROM saas_support_tickets WHERE id=%s',(case,))[0]['status']
+    assigned=runtime.resolve(PROFILE,assign['id'],approve)
+    assert assigned['result']=={'case_id':case}
+    assert runtime.resolve(PROFILE,assign['id'],approve)==assigned
+    assert workspace.execute('SELECT status,assigned_to FROM saas_support_tickets WHERE id=%s',(case,))==[
+        {'status':status,'assigned_to':33}]
+
+
+def test_follow_up_uses_its_own_confirmed_deal_stage_as_the_baseline(workspace):
+    from tenant_ai_follow_up_store import execute as save_scenario
+
+    workspace.execute("""INSERT INTO saas_tenant_pipelines(tenant_id,pipeline_id,settings)
+        VALUES(%s,'native:sales','{"provider":"beintaskbot"}')""",(A,))
+    workspace.execute("""INSERT INTO saas_tenant_pipeline_stages(tenant_id,pipeline_id,stage_id)
+        VALUES(%s,'native:sales','open'),(%s,'native:sales','qualified')""",(A,A))
+    workspace.commit()
+    tools.settings(PROFILE,AGENT,{'expected_version':0,'grants':dict.fromkeys(
+        ('deal.create','deal.move'),'approval')})
+    config={'name':'Sales follow-up','condition':'Client is waiting','enabled':True,'steps':[
+        {'kind':'deal.create','delay':1,'unit':'minutes','content':'',
+         'parameters':{'title':'Synthetic deal','pipeline_id':'native:sales','stage_id':'open'}},
+        {'kind':'deal.move','delay':1,'unit':'minutes','content':'','parameters':{'stage_id':'qualified'}},
+    ]}
+    scenario=str(uuid4())
+    save_scenario(PROFILE,AGENT,{'action':'save','id':scenario,'expected_version':0,'config':config})
+    route={key:value for key,value in ROUTE.items() if key!='kind'}
+    live.execute(PROFILE,{**route,'action':'start','scenario_id':scenario,'scenario_version':1})
+    for tool in ('deal.create','deal.move'):
+        workspace.execute("UPDATE saas_ai_follow_up_live SET check_at=now(),last_step_at=now()-interval '2 minutes'")
+        workspace.commit()
+        live.tick()
+        state=live.execute(PROFILE,{**route,'action':'list'})['sequences'][0]
+        assert state['tool_id']==tool and state['operation_state']=='pending'
+        assert runtime.resolve(PROFILE,state['operation_id'],{'decision':'approve'})['state']=='applied'
+        workspace.execute("UPDATE saas_ai_follow_up_live SET check_at=now()")
+        workspace.commit()
+        live.tick()
+    assert live.execute(PROFILE,{**route,'action':'list'})['sequences'][0]['state']=='complete'
+    assert workspace.execute('SELECT stage_id FROM saas_crm_native_deals')==[{'stage_id':'qualified'}]
+
+
 def test_an_existing_open_task_on_the_same_route_is_not_duplicated(workspace):
     from tenant_crm_native_tasks import create_task
     grant()

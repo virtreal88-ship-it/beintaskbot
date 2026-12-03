@@ -1,4 +1,4 @@
-"""Opt-in task Follow-ups for live personal WhatsApp dialogues.
+"""Opt-in CRM Follow-ups for live dialogues.
 
 Scheduling uses the same policy as simulation. A due step offers the ordinary
 CRM tool approval, and advances only from that tool's durable receipt.
@@ -193,6 +193,18 @@ def authorize_operation(cur,profile,row_context,operation,*,evidence=None):
     if not row:
         raise TenantLinearError('ai_follow_up_changed',409)
     _check(cur,row,profile,at_approval=True,evidence=evidence)
+
+
+def record_deal_effect(cur,tenant,agent,context,operation,result,args,evidence):
+    """Accept the sequence's own confirmed stage change as its next baseline."""
+    facts=_facts(cur,tenant,context,evidence)
+    if facts.get('deal_id')!=result['deal_id'] or facts['stage']!=args['stage_id']:
+        return
+    changes={key:facts[key] for key in ('deal_id','pipeline','stage')}
+    cur.execute("""UPDATE saas_ai_follow_up_live
+      SET context=jsonb_set(context,'{facts}',(context->'facts') || %s::jsonb)
+      WHERE tenant_id=%s AND agent_id=%s AND id=%s AND operation_id=%s AND state='active'""",
+      (_json(changes),tenant,agent,context['sequence_id'],operation))
 
 
 def _due_row(conn,identity,*,evidence=None):
