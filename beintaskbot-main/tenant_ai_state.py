@@ -51,6 +51,8 @@ def _agent_state(agent, channels, system, chat, worker_alive, tenant, now):
     for scope in scopes:
         if not isinstance(scope, dict): continue
         provider = scope.get('provider', 'kommo')
+        if provider == 'native_stage':
+            continue
         cid = str(scope.get('channel_id') or '')
         key = channel_key(provider, cid)
         channel = channels.get(key)

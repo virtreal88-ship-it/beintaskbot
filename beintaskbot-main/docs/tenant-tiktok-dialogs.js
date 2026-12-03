@@ -611,7 +611,7 @@
     const actions=form.querySelector('.operator-composer-actions');
     view.work=form.querySelector('.operator-active-lifecycle-actions');
     window.tenantDialogComposer?.setSendIcon?.(view.send);
-    view.emoji=window.tenantDialogComposer?.mountEmoji(view.input,actions,'tiktokComposer',view.send);
+    view.emoji=window.tenantDialogComposer?.mountEmoji(view.input,actions,'tiktokComposer',view.send,view.ai);
     form.onsubmit=event=>{event.preventDefault();send(view);};
     view.canReplyKnown=row.can_reply===true;
     updateComposer(view,view.canReplyKnown);

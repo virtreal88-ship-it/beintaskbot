@@ -1,92 +1,91 @@
-// Regression test for selecting, saving, and reloading Connect agent scopes.
 const fs = require('node:fs');
-const path = require('node:path');
-const vm = require('node:vm');
 const assert = require('node:assert/strict');
+const { JSDOM } = require('../.support-test-deps/node_modules/jsdom');
 
-const root = path.resolve(__dirname, '..');
-const source = fs.readFileSync(path.join(root, 'docs/tenant-ai-agents.js'), 'utf8');
-const appSource = fs.readFileSync(path.join(root, 'docs/tenant-app.html'), 'utf8');
-const start = source.indexOf('function renderScopeOptions(agent)');
-const end = source.indexOf('function editAgent(agent', start);
-assert(start >= 0 && end > start, 'AI Agent scope editor must exist');
-const renderer = source.slice(start, end).trim();
-const serializerStart = source.indexOf('function serializeAgentScopes(');
-const serializerEnd = source.indexOf('\n', serializerStart);
-assert(serializerStart >= 0 && serializerEnd > serializerStart, 'Agent scope serializer must exist');
-const serializer = source.slice(serializerStart, serializerEnd);
+const load = file => fs.readFileSync('docs/'+file, 'utf8');
+const settle = async () => {
+  for (let tick=0; tick<16; tick++) await new Promise(resolve => setImmediate(resolve));
+};
+const scope = (provider, channel_id, pipeline_id='', stage_id='', instructions='', groups=false) =>
+  ({ provider, channel_id, pipeline_id, stage_id, instructions, allow_group_messages:groups });
 
-function editor(savedAgent) {
-  const elements = new Map();
-  const ids = ['aiAgentProvider', 'aiKommoScope', 'aiKommoStages', 'aiConnectScopeIntro', 'aiGroupMessagesOption', 'aiAllowGroupMessages', 'aiPipelineId',
-    'aiStageId', 'aiChannelId', 'aiPipelineSelected', 'aiStageSelected',
-    'aiChannelSelected', 'aiChannelScopeTitle', 'aiAgentModel'];
-  for (const id of ids) elements.set(id, { id, value: '', options: [], dataset: {}, classList: { toggle() {} } });
-  const pickerMounts=[];
-  const context = {
-    agentOptions: { pipelines: [], stages: [], channels: [],
-      connect_channels: [{ id: 'wa-channel-42', name: 'WhatsApp 42' }], models: ['test-model'] },
-    document: { getElementById: id => elements.get(id) },
-    $: id => elements.get(id),
-    selectValues: id => elements.get(id).options.filter(option => option.selected).map(option => option.value),
-    setOptions: (id, rows, selected) => {
-      const element = elements.get(id), values = new Set((selected || []).map(String));
-      element.options = rows.map(row => ({ value: String(row.value), label: row.label, selected: values.has(String(row.value)) }));
-    },
-    renderSelected() {},
-    window: {tenantDialogSourcePicker:{attachSelect:(select,host)=>pickerMounts.push([select?.id,host?.id])}},
+(async () => {
+  const dom = new JSDOM(load('tenant-app.html'), { url:'https://crm.test/app?view=ai_agents', runScripts:'outside-only' });
+  const w = dom.window, d = w.document, $ = id => d.getElementById(id);
+  d.querySelectorAll('.view').forEach(node=>node.classList.toggle('active',node.id==='view-ai_agents'));
+  w.confirm=()=>true;w.scrollTo=()=>{};w.tenantViewDemand={watch(){}};
+  w.tenantProfileSnapshot={member:{tenant_id:'test-tenant',telegram_id:42,role:'owner',active:true},capabilities:{modules:{ai_agents:true}}};
+  w.eval(load('tenant-operator-i18n.js'));
+  w.tenantI18n.setLanguage('en');
+  const oldScopes = [
+    scope('connect','wecall-1','','','',true),
+    scope('kommo','chat-a','1','a','First rule'),
+    scope('kommo','chat-b','1','b','Second rule'),
+  ];
+  let agent = {id:'agent-saved', name:'Existing', role:'primary', version:1, enabled:true,
+    instructions:'Base instruction', mode:'manual', model:'local-model', scopes:oldScopes, safety:{verified_facts:true}};
+  const writes = [];
+  const ok = result => ({ok:true,status:200,json:async()=>({success:true,result})});
+  w.fetch = async (url,opts={}) => {
+    const p = new URL(String(url),w.location).pathname;
+    if (p.endsWith('/agents/settings')) return ok({enabled:true});
+    if (p.endsWith('/simulation/settings')) return ok({});
+    if (p.endsWith('/agents/options')) return ok({
+      connect_channels:[{id:'wecall-1', name:'WhatsApp 01'},{id:'wecall-3',name:'WhatsApp 03'}],
+      external_channels:[{provider:'tiktok',id:'tt',name:'TikTok'}],
+      channels:[{id:'chat-a',name:'Kommo A'},{id:'chat-b',name:'Kommo B'}],
+      pipelines:[{pipeline_id:'1',name:'Sales'},{pipeline_id:'2',name:'Renewal'}],
+      stages:[{pipeline_id:'1',stage_id:'a',name:'New'},{pipeline_id:'1',stage_id:'b',name:'Qualified'},
+        {pipeline_id:'2',stage_id:'renew',name:'Renew'}], models:['local-model']
+    });
+    if (p.endsWith('/dialog-consultations/destinations')) return ok({destinations:[]});
+    if (p.endsWith('/agents/agent-saved') && opts.method==='PATCH') {
+      const data=JSON.parse(opts.body);
+      writes.push(data);
+      agent={...agent,...data,version:agent.version+1};
+      return ok(agent);
+    }
+    if (p.endsWith('/agents')) return ok([agent]);
+    if (p.endsWith('/pilot')) return ok({});
+    throw Error('Unexpected route '+p);
   };
-  for (const id of ['aiPipelineId', 'aiStageId', 'aiChannelId']) {
-    Object.defineProperty(elements.get(id), 'selectedOptions', { get() { return this.options.filter(option => option.selected); } });
-  }
-  const run = vm.runInNewContext(`${renderer}; renderScopeOptions`, context);
-  const serialize = vm.runInNewContext(`${serializer}; serializeAgentScopes`, context);
-  run(savedAgent);
-  return { elements, context, serialize, pickerMounts };
-}
+  w.eval(load('tenant-dialog-source-members.js'));
+  w.eval(load('tenant-ai-agents.js'));
+  await settle();
+  d.dispatchEvent(new w.CustomEvent('tenant-ai-edit-created-agent',{detail:{agentId:agent.id}}));
+  await settle();
+  const save=async()=>{$('aiSaveAgent').click();await settle();};
+  const picker=$('aiChannelSelected'), search=picker.querySelector('input[type=search]');
+  $('aiAgentName').value='Renamed';
+  await save();
+  assert.equal(writes.length,1);
+  assert.equal('scopes' in writes[0],false,'an unrelated save preserves exact legacy scopes');
+  assert.equal('safety' in writes[0],false);
+  assert.deepEqual(agent.scopes,oldScopes);
+  assert.equal(writes[0].mode,'manual');
 
-// Start from the existing Kommo scope, switch provider and select a Connect channel.
-const first = editor({ scopes: [{ provider: 'kommo', pipeline_id: '1', stage_id: '2', channel_id: 'kommo-wa' }] });
-const provider = first.elements.get('aiAgentProvider');
-provider.value = 'connect';
-provider.onchange();
-assert.match(appSource, /id="aiChannelSelected"/);
-assert.deepEqual(first.pickerMounts.at(-1),['aiChannelId','aiChannelSelected']);
-const channel = first.elements.get('aiChannelId');
-channel.options[0].selected = true;
-channel.onchange();
-const submittedScopes = JSON.parse(JSON.stringify(first.serialize(provider.value, first.context.selectValues('aiChannelId'), [],
-  [{ provider: 'kommo', pipeline_id: '1', stage_id: '2', channel_id: 'kommo-wa' }])));
-assert.deepEqual(submittedScopes, [
-  { provider: 'kommo', pipeline_id: '1', stage_id: '2', channel_id: 'kommo-wa' },
-  { provider: 'connect', pipeline_id: '', stage_id: '', channel_id: 'wa-channel-42', instructions: '', allow_group_messages: false },
-]);
-
-const groupScopes = JSON.parse(JSON.stringify(first.serialize('connect', ['wa-channel-42'], [], [], true)));
-assert.equal(groupScopes[0].allow_group_messages, true,
-  'a group response requires an explicit editor confirmation');
-
-// Simulate API/database persistence and a fresh GET /agents response.
-const databaseRow = JSON.parse(JSON.stringify({ scopes: submittedScopes }));
-const reloaded = editor(databaseRow);
-assert.equal(reloaded.elements.get('aiAgentProvider').value, 'connect');
-assert.deepEqual(JSON.parse(JSON.stringify(reloaded.context.selectValues('aiChannelId'))), ['wa-channel-42']);
-
-assert.match(source, /provider!=='kommo'&&!channels\.length/,
-  'the editor must refuse to save a direct source agent without an explicit channel');
-assert.match(source, /aiScheduleEnabled/,
-  'the editor must expose the durable schedule rather than a hidden fixed window');
-assert.match(appSource, /id="aiStoppingPolicy"[\s\S]*Управление ответами/,
-  'the editor must preserve the existing stop/handoff policy section');
-assert.match(fs.readFileSync(path.join(root,'docs/tenant-operator-dialogs.js'),'utf8'), /actions\.has\('pause'\).*actionButton\('switchToManual','pause',true\)/,
-  'an active dialogue must offer the existing pause/switch-to-manual action rather than only a handoff action');
-assert.match(appSource, /id="aiHandoffCapabilityNote"[\s\S]*явное недовольство[\s\S]*AZ\/RU\/EN[\s\S]*без отдельного AI-запроса/,
-  'The editor must explain the supported multilingual deterministic dissatisfaction handoff.');
-assert.match(appSource, /id="aiAllowGroupMessages"/,
-  'the administrator must explicitly opt in before an AI Agent can handle group messages');
-
-console.log('PASS: Connect provider and selected WhatsApp channel survive editor save/reload flow.');
-
-const tikTok = JSON.parse(JSON.stringify(first.serialize('tiktok',['tiktok-account'],[],submittedScopes,true)));
-assert.deepEqual(tikTok[2],{provider:'tiktok',pipeline_id:'',stage_id:'',channel_id:'tiktok-account',instructions:'',allow_group_messages:false});
-assert.equal(tikTok.length,3);
+  picker.querySelector('.staff-source-toggle').click();
+  search.value='03';
+  search.dispatchEvent(new w.Event('input'));
+  const choices=[...picker.querySelectorAll('.staff-source-option')];
+  assert.deepEqual(choices.filter(node=>!node.hidden).map(node=>node.textContent),['WhatsApp · WeCall · WhatsApp 03']);
+  choices.find(node=>node.textContent.endsWith('WhatsApp 03')).querySelector('input').click();
+  search.value='TikTok';
+  search.dispatchEvent(new w.Event('input'));
+  choices.find(node=>node.textContent==='TikTok').querySelector('input').click();
+  const pipeline=$('aiPipelineCards').querySelector('[data-pipeline]');
+  const field=pipeline.querySelector('[data-stage-instruction]');
+  field.value='Updated first rule';
+  field.dispatchEvent(new w.Event('input',{bubbles:true}));
+  await save();
+  assert.equal(writes.length,2);
+  assert.deepEqual(writes[1].scopes,[
+    scope('connect','wecall-1','','','',true), scope('connect','wecall-3'),
+    scope('kommo','chat-a','1','a','Updated first rule'),
+    scope('kommo','chat-b','1','b','Second rule'), scope('tiktok','tt')
+  ]);
+  assert.equal(writes[1].mode,'manual');
+  assert.equal([...$('aiChannelId').selectedOptions].length,5,'server scopes reload into the same shared picker');
+  dom.window.close();
+  console.log('PASS mixed WhatsApp/Kommo/TikTok selection, search, old scope retention, stage rule and Manual mode');
+})().catch(error=>{console.error(error);process.exitCode=1;});

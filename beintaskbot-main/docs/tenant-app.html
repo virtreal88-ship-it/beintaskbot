@@ -344,32 +344,61 @@
 
       <article class="panel" id="aiAgentEditor" hidden style="margin-top:16px"><h2 class="ai-editor-heading" id="aiEditorTitle">Новый агент</h2><input id="aiAgentId" type="hidden"><input id="aiAgentVersion" type="hidden">
         <nav class="ai-editor-section-nav" aria-label="Разделы настроек агента">
-          <button type="button" class="is-active" data-ai-section-nav="basics"><b data-i18n="behavior">Поведение агента</b></button>
-          <button type="button" data-ai-section-nav="scope"><b data-i18n="scope">Каналы и источники</b></button>
+          <button type="button" class="is-active" data-ai-section-nav="basics"><b data-i18n="agentMainTab">Главная</b></button>
           <button type="button" data-ai-section-nav="schedule"><b data-i18n="schedule">График работы</b></button>
           <button type="button" data-ai-section-nav="triggers"><b data-i18n="triggers">Триггеры</b></button>
           <button type="button" data-ai-section-nav="knowledge"><b data-i18n="knowledge">База знаний</b></button>
+          <button type="button" data-ai-section-nav="advanced"><b data-i18n="agentAdvancedTab">Дополнительно</b></button>
         </nav>
         <p data-i18n="agentScope">Изменения здесь действуют только на этого агента.</p>
 
-        <section class="ai-agent-pane ai-agent-section" data-ai-editor-section="basics"><h3>Основные настройки</h3><p class="sub">Сначала настройте поведение агента, затем ограничьте каналы и условия его работы.</p>
-          <div class="ai-mode-explainer" role="note"><div><b>Manual</b><small>AI работает только по запросу сотрудника.</small></div><div><b>Automatic</b><small>AI обрабатывает разрешённые обращения только при выполнении настроек компании, расписания и серверных ограничений.</small></div></div>
-          <div class="grid"><label>Имя агента<input id="aiAgentName" maxlength="120" placeholder="Например, AI Sales Manager"></label><label>Модель<select id="aiAgentModel"></select><small>Доступны только модели, сохранённые для действующего AI-провайдера.</small><small id="aiAgentModelStatus" class="ai-effective-status" role="status" aria-live="polite"></small><button type="button" class="outline" id="aiAgentModelRetry" data-i18n="modelsRetry">Повторить загрузку</button></label><label>Язык ответа<select id="aiAgentLanguage"><option value="auto">Определять по клиенту</option><option value="az">Азербайджанский</option><option value="ru">Русский</option><option value="en">Английский</option><option value="tr">Турецкий</option></select></label><label>Стиль общения<select id="aiAgentStyle"><option value="balanced">Сбалансированный</option><option value="precise">Точный и деловой</option><option value="creative">Дружелюбный</option></select></label></div>
-          <div class="grid"><label>Режим ответа<select id="aiAgentMode"><option value="manual">Manual — AI только по запросу сотрудника</option><option value="automatic">Automatic — самостоятельная отправка</option></select><small>Manual Mode не запускает фоновую генерацию. Automatic требует разрешения компании и сервера.</small></label><label>Задержка перед ответом, секунд<input id="aiAgentDelay" type="number" min="0" max="300" step="1" inputmode="numeric"><small>Допустимо от 0 до 300 секунд. Новый ответ отменяется, если сотрудник вмешается.</small></label></div>
-          <p class="ai-effective-status" id="aiEffectiveAutoSend" role="status" aria-live="polite"></p>
-          <label>Инструкции агента<textarea id="aiAgentInstructions" rows="7" placeholder="Что агент может и не может обещать клиентам"></textarea></label>
-          <label class="ai-switch-row"><input id="aiAgentEnabled" type="checkbox"><span><b>Агент включён</b><small>Новые сообщения обрабатываются только в выбранной области работы.</small></span></label>
-          <button type="button" class="outline" data-ai-open-knowledge>База знаний агента</button>
+        <section class="ai-agent-pane ai-agent-section" data-ai-editor-section="basics">
+          <section class="ai-main-block" aria-labelledby="aiAgentProfileTitle">
+            <header class="ai-main-block-heading"><h3 id="aiAgentProfileTitle" data-i18n="agentProfileSection">Профиль агента</h3></header>
+            <div class="ai-main-block-body">
+              <label><span data-i18n="agentProfileName">Название</span><input id="aiAgentName" maxlength="120"></label>
+              <label class="ai-reference-switch"><input id="aiAgentEnabled" type="checkbox" role="switch"><b data-i18n="agentActiveSwitch">Активно</b></label>
+              <label><span data-i18n="agentProfileInstructions">Инструкции для агента</span><textarea id="aiAgentInstructions" rows="5"></textarea></label>
+            </div>
+          </section>
+          <section id="aiAgentScopeControls" aria-label="Каналы и воронки агента">
+            <section class="ai-main-block" aria-labelledby="aiAgentInteractionTitle">
+              <header class="ai-main-block-heading"><h3 id="aiAgentInteractionTitle" data-i18n="agentInteractionSection">Взаимодействие</h3></header>
+              <div class="ai-main-block-body">
+                <div><label class="ai-reference-switch"><input type="checkbox" role="switch" id="aiReviewBeforeSend" disabled aria-describedby="aiReviewBeforeSendHelp"><b data-i18n="agentReviewBeforeSend">Проверять перед отправкой</b></label>
+                <small id="aiReviewBeforeSendHelp" data-i18n="agentReviewBeforeSendHelp">Фоновая подготовка ответов на проверку пока недоступна.</small></div>
+                <div><label class="ai-reference-switch"><input type="checkbox" role="switch" id="aiGenerateManually" aria-describedby="aiGenerateManuallyHelp"><b data-i18n="agentGenerateManually">Генерировать ответ вручную</b></label>
+                <small id="aiGenerateManuallyHelp" data-i18n="agentGenerateManuallyHelp">Ответ готовится после нажатия кнопки AI в диалоге.</small></div>
+                <select id="aiAgentMode" hidden aria-hidden="true" tabindex="-1"><option value="manual">Manual</option><option value="automatic">Automatic</option></select>
+                <p class="ai-effective-status" id="aiEffectiveAutoSend" role="status" aria-live="polite"></p>
+              </div>
+            </section>
+            <section class="ai-main-block" id="aiKommoScope" aria-labelledby="aiAgentPipelinesTitle">
+              <header class="ai-main-block-heading">
+                <h3 id="aiAgentPipelinesTitle" data-i18n="agentPipelinesSection">Настройки воронок</h3>
+                <button type="button" class="outline" id="aiRefreshKommoCatalog" data-i18n="agentSyncCatalog">Синхронизировать настройки CRM</button>
+              </header>
+              <div class="ai-main-block-body" id="aiPipelineCards"></div>
+            </section>
+            <section class="ai-main-block" id="aiChannelScope" aria-labelledby="aiChannelScopeTitle">
+              <header class="ai-main-block-heading"><h3 id="aiChannelScopeTitle" data-i18n="agentChannelsSection">Каналы</h3></header>
+              <div class="ai-main-block-body">
+                <div class="ai-pipeline-switches">
+                  <div><label class="ai-reference-switch"><input type="checkbox" role="switch" disabled aria-describedby="aiAllChannelsHelp"><b data-i18n="allChannels">Все каналы</b></label><small id="aiAllChannelsHelp" data-i18n="agentAllChannelsUnavailable">Автоматическое подключение новых каналов пока недоступно.</small></div>
+                  <div><label for="aiChannelId" data-i18n="agentSelectChannels">Выбрать каналы</label>
+                  <select id="aiChannelId" multiple size="5" aria-labelledby="aiChannelScopeTitle"></select>
+                  <div class="ai-scope-selected" id="aiChannelSelected"></div></div>
+                </div>
+                <label class="ai-reference-switch" id="aiGroupMessagesOption" hidden><input id="aiAllowGroupMessages" type="checkbox" role="switch"><b data-i18n="agentGroupOptIn">Разрешить ответы в выбранных WhatsApp-группах</b></label>
+                <p class="ai-effective-status" id="aiScopeStatus" role="status" aria-live="polite"></p>
+              </div>
+            </section>
+          </section>
         </section>
 
-        <section class="ai-agent-pane ai-agent-section" data-ai-editor-section="scope"><h3>Где работает агент</h3><p class="sub">Один агент работает с одним источником. Сначала выберите источник, затем только применимые к нему ограничения.</p>
-          <label>Источник сообщений<select id="aiAgentProvider"><option value="kommo">Kommo</option><option value="connect">WhatsApp · WeCall</option><option value="tiktok">TikTok</option></select><small id="aiProviderHint">Connect работает независимо от Kommo и использует выбранные WhatsApp-каналы.</small></label>
-          <div class="ai-scope" id="aiConnectScopeIntro" hidden><div><b>WhatsApp через Beintaskbot Connect</b><small>Выберите хотя бы один активный канал ниже. Без канала Connect-агент не получает сообщения.</small></div></div>
-          <label class="ai-switch-row" id="aiGroupMessagesOption" hidden><input id="aiAllowGroupMessages" type="checkbox"><span><b>Разрешить AI отвечать в WhatsApp-группах</b><small>Требует явного согласия администратора. Без него AI не получает и не отвечает на сообщения групп.</small></span></label>
-          <div class="ai-scope" id="aiKommoScope"><div><b>Рабочие воронки</b><small>Выберите воронки, в которых агент может работать. Нажимайте несколько строк: каждый клик добавляет или снимает выбор.</small></div><button type="button" class="outline" id="aiRefreshKommoCatalog">Обновить каталог Kommo</button><select id="aiPipelineId" multiple size="6" aria-label="Рабочие воронки"></select><div class="ai-scope-selected" id="aiPipelineSelected"></div></div>
-          <div class="ai-scope" id="aiKommoStages"><div><b>Этапы выбранных воронок</b><small>Сначала выберите воронки, затем этапы. Выбор сохраняется метками ниже.</small></div><select id="aiStageId" multiple size="8" aria-label="Этапы выбранных воронок"></select><div class="ai-scope-selected" id="aiStageSelected"></div></div>
-          <div class="ai-scope" id="aiChannelScope"><div><b id="aiChannelScopeTitle">Каналы сообщений</b><small id="aiChannelScopeHint">При необходимости ограничьте сообщения конкретными каналами.</small></div><select id="aiChannelId" multiple size="5" aria-label="Каналы сообщений"></select><div class="ai-scope-selected" id="aiChannelSelected"></div></div>
-          <p class="ai-effective-status" id="aiScopeStatus" role="status" aria-live="polite"></p>
+        <section class="ai-agent-pane ai-agent-section" data-ai-editor-section="advanced">
+          <div class="grid"><label>Модель<select id="aiAgentModel"></select><small>Доступны только модели, сохранённые для действующего AI-провайдера.</small><small id="aiAgentModelStatus" class="ai-effective-status" role="status" aria-live="polite"></small><button type="button" class="outline" id="aiAgentModelRetry" data-i18n="modelsRetry">Повторить загрузку</button></label><label>Язык ответа<select id="aiAgentLanguage"><option value="auto">Определять по клиенту</option><option value="az">Азербайджанский</option><option value="ru">Русский</option><option value="en">Английский</option><option value="tr">Турецкий</option></select></label><label>Стиль общения<select id="aiAgentStyle"><option value="balanced">Сбалансированный</option><option value="precise">Точный и деловой</option><option value="creative">Дружелюбный</option></select></label></div>
+          <label>Задержка перед ответом, секунд<input id="aiAgentDelay" type="number" min="0" max="300" step="1" inputmode="numeric"><small>Допустимо от 0 до 300 секунд. Новый ответ отменяется, если сотрудник вмешается.</small></label>
         </section>
 
         <section class="ai-agent-pane ai-agent-section" data-ai-editor-section="schedule"><h3>График работы</h3><p class="sub">Вне графика сообщения остаются в очереди до следующего рабочего окна. Передача человеку в конце смены автоматически не выполняется.</p>

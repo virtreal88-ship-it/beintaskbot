@@ -85,6 +85,8 @@ def _scopes_overlap(left, right):
         for b in right if isinstance(right, list) else []:
             if not isinstance(a,dict) or not isinstance(b,dict):
                 continue
+            if a.get('provider') == 'native_stage' or b.get('provider') == 'native_stage':
+                continue
             if (str(a.get('provider') or 'kommo')==str(b.get('provider') or 'kommo')
                     and str(a.get('pipeline_id') or '')==str(b.get('pipeline_id') or '')
                     and str(a.get('stage_id') or '')==str(b.get('stage_id') or '')):
@@ -352,7 +354,12 @@ def configuration_options(profile):
                 options = scoped_options(cur, current)
             else:
                 tenant, _ = _authorize(cur, profile)
-                cur.execute("SELECT pipeline_id,name FROM saas_tenant_pipelines WHERE tenant_id=%s::uuid AND active=TRUE ORDER BY name,pipeline_id",(tenant,))
+                cur.execute('''SELECT pipeline_id,name,
+                    CASE WHEN settings->>'provider'='beintaskbot'
+                      OR (COALESCE(settings->>'provider','')='' AND pipeline_id !~ '^[1-9][0-9]*$')
+                      THEN 'native_stage' ELSE 'kommo' END AS provider
+                    FROM saas_tenant_pipelines WHERE tenant_id=%s::uuid AND active=TRUE
+                    ORDER BY name,pipeline_id''', (tenant,))
                 pipelines=[dict(r) for r in cur.fetchall()]
                 cur.execute("SELECT pipeline_id,stage_id,name FROM saas_tenant_pipeline_stages WHERE tenant_id=%s::uuid ORDER BY pipeline_id,sort_order,stage_id",(tenant,))
                 stages=[dict(r) for r in cur.fetchall()]
@@ -419,7 +426,10 @@ def refresh_configuration_catalog(profile, remote_pipelines):
                                 (tenant, pipeline_id, stage_id, str((stage or {}).get('name') or stage_id)[:180],
                                  int((stage or {}).get('sort') or position), str((stage or {}).get('type') or 'open')[:40]))
             if current_ids:
-                cur.execute('UPDATE saas_tenant_pipelines SET active=FALSE,updated_at=now() WHERE tenant_id=%s::uuid AND NOT (pipeline_id=ANY(%s))',
+                cur.execute('''UPDATE saas_tenant_pipelines SET active=FALSE,updated_at=now()
+                  WHERE tenant_id=%s::uuid AND NOT (pipeline_id=ANY(%s))
+                    AND COALESCE(settings->>'provider','')<>'beintaskbot'
+                    AND pipeline_id ~ '^[1-9][0-9]*$' ''',
                             (tenant, list(current_ids)))
         conn.commit()
     return configuration_options(profile)
@@ -536,7 +546,14 @@ def save_agent(profile, data, *, agent_id=None, connection=None):
                     if scope['channel_id'] != source_for(tenant):
                         raise TenantLinearError('TikTok source is unavailable.', 409)
                     continue
-                if scope.get('provider', 'kommo') == 'connect':
+                if scope.get('provider') == 'native_stage':
+                    cur.execute('''SELECT 1 FROM saas_tenant_pipelines p
+                      JOIN saas_tenant_pipeline_stages s USING (tenant_id,pipeline_id)
+                      WHERE p.tenant_id=%s::uuid AND p.pipeline_id=%s AND s.stage_id=%s AND p.active
+                        AND (p.settings->>'provider'='beintaskbot'
+                          OR (COALESCE(p.settings->>'provider','')='' AND p.pipeline_id !~ '^[1-9][0-9]*$'))''',
+                      (tenant, scope['pipeline_id'], scope['stage_id']))
+                elif scope.get('provider', 'kommo') == 'connect':
                     cur.execute('''SELECT 1 FROM saas_connect_channels
                       WHERE tenant_id=%s::uuid AND connect_channel_id=%s::uuid AND active=TRUE''',
                                 (tenant, scope['channel_id']))

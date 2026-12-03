@@ -5,15 +5,15 @@ const words={ru:{title:'Источники диалогов',help:'Выбери�
 const element=(tag,text)=>{const node=document.createElement(tag);if(text!==undefined)node.textContent=text;return node};
 let nextPicker=0;
 const pickerWords={
- ru:{choose:'Выбрать источники',remove:'Убрать'},
- az:{choose:'Mənbələri seçin',remove:'Sil'},
- en:{choose:'Choose sources',remove:'Remove'}
+ ru:{choose:'Выбрать источники',remove:'Убрать',search:'Поиск по названию'},
+ az:{choose:'Mənbələri seçin',remove:'Sil',search:'Ad üzrə axtarış'},
+ en:{choose:'Choose sources',remove:'Remove',search:'Search by name'}
 };
 // The agent and employee editors share the same chip and checkbox control.
-function sourcePicker(title,onChange){
+function sourcePicker(title,onChange,{searchable=false}={}){
  const t=pickerWords[window.tenantI18n?.language]||pickerWords.ru;
  const picker=element('div'),field=element('div'),chips=element('div'),list=element('div');
- const toggle=element('button'),arrow=element('span');
+ const toggle=element('button'),arrow=element('span'),options=element('div');
  picker.className='staff-source-picker';field.className='staff-source-field';
  chips.className='staff-source-chips';list.className='staff-source-options';
  list.id='staff-source-options-'+(++nextPicker);
@@ -21,23 +21,34 @@ function sourcePicker(title,onChange){
  toggle.type='button';toggle.disabled=true;toggle.className='staff-source-toggle';toggle.setAttribute('aria-controls',list.id);
  arrow.className='staff-source-chevron';arrow.setAttribute('aria-hidden','true');
  toggle.append(element('span',t.choose),arrow);field.append(chips,toggle);picker.append(field,list);
+ const search=searchable?element('input'):null;
+ if(search){
+  search.type='search';search.placeholder=t.search;search.setAttribute('aria-label',t.search);
+  list.append(search);
+  search.oninput=filter;
+ }
+ list.append(options);
+ function filter(){
+  const query=search?.value.trim().toLocaleLowerCase()||'';
+  for(const label of options.children)label.hidden=!label.textContent.toLocaleLowerCase().includes(query);
+ }
  function setOpen(open){list.hidden=!open;toggle.setAttribute('aria-expanded',String(open));}
  setOpen(false);
- toggle.onclick=()=>setOpen(list.hidden);
+ toggle.onclick=()=>{setOpen(list.hidden);if(!list.hidden)search?.focus();};
  picker.onkeydown=e=>{if(e.key==='Escape'&&!list.hidden){e.preventDefault();e.stopPropagation();setOpen(false);toggle.focus();}};
  picker.onfocusout=e=>{if(e.relatedTarget&&!picker.contains(e.relatedTarget))setOpen(false);};
  function render(rows,selected,busy=false){
   toggle.disabled=busy||!rows.length;chips.replaceChildren();
-  const current=new Map([...list.querySelectorAll('input')].map(input=>[input.dataset.source,input]));
+  const current=new Map([...options.querySelectorAll('input')].map(input=>[input.dataset.source,input]));
   const same=rows.length===current.size&&rows.every(row=>current.get(row.id)?.parentElement.lastChild.textContent===row.name);
-  if(!same)list.replaceChildren();
+  if(!same)options.replaceChildren();
   for(const row of rows){
    let input=same&&current.get(row.id);
    if(!input){
     const label=element('label');label.className='staff-source-option';
     input=element('input');input.type='checkbox';input.dataset.source=row.id;
     input.onchange=()=>onChange(row.id,input.checked);
-    label.append(input,element('span',row.name));list.append(label);
+    label.append(input,element('span',row.name));options.append(label);
    }
    input.checked=selected.has(row.id);input.disabled=busy;
    if(!input.checked)continue;
@@ -47,18 +58,19 @@ function sourcePicker(title,onChange){
    remove.onclick=()=>{toggle.focus();onChange(row.id,false);};
    chip.append(element('span',row.name),remove);chips.append(chip);
   }
+  filter();
  }
  return {element:picker,render,close:()=>setOpen(false)};
 }
  const sourcePickers=new WeakMap();
- function renderSourcePicker(box,host,title){
+ function renderSourcePicker(box,host,title,settings){
   if(!box||!host)return;
   let picker=sourcePickers.get(box);
   if(!picker){
    picker=sourcePicker(title,(id,on)=>{
     const option=[...box.options].find(row=>row.value===id);
     if(option){option.selected=on;box.dispatchEvent(new Event('change',{bubbles:true}));}
-   });
+   },settings);
    sourcePickers.set(box,picker);
    box.hidden=true;host.replaceChildren(picker.element);
   }

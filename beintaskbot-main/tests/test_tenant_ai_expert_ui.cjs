@@ -8,7 +8,8 @@ const primary={id:'p',role:'primary',expert_policy:{expert_agent_ids:['e1','e2']
 w.aiExpertEditor.render(primary,agents,()=>{});
 assert.equal($('aiExpertAgent').selectedOptions.length,2);
 assert.deepEqual(Array.from(w.aiExpertEditor.read().expert_policy.expert_agent_ids),['e1','e2']);
-assert.equal(w.aiExpertEditor.read().expert_policy.max_calls,3);assert.match($('aiExpertModel').textContent,/m1.*m2/);
+assert.equal(w.aiExpertEditor.read().expert_policy.max_calls,3);assert.equal($('aiExpertLimits').hidden,true);assert.equal($('aiTeamEnabled').checked,true);
+$('aiTeamEnabled').click();assert.equal($('aiExpertTeamMembers').hidden,true);assert.deepEqual(JSON.parse(JSON.stringify(w.aiExpertEditor.read().expert_policy)),{});$('aiTeamEnabled').click();
 w.aiExpertEditor.teams([primary,...agents.filter(a=>a.id!=='p')]);assert.equal(w.document.querySelector('img'),null);assert.match($('aiTeams').textContent,/Training/);assert.doesNotMatch($('aiTeams').textContent,/e1|e2/);
 $('aiAgentRole').value='expert';$('aiAgentRole').dispatchEvent(new w.Event('change'));
 assert.equal($('aiAgentMode').value,'manual');assert.equal($('aiAgentMode').disabled,true);assert.equal($('aiExpertBinding').hidden,true);
