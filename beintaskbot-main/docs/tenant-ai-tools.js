@@ -5,19 +5,19 @@
         unavailable:'Разрешения настраиваются у сохранённого основного агента.',save:'Сохранить разрешения',
         saved:'Разрешения сохранены',loading:'Загрузка…',error:'Не удалось загрузить инструменты.',retry:'Обновить',
         conflict:'Разрешения изменились. Обновите список и повторите выбор.',approve:'Создать задачу',cancel:'Отклонить',
-        applied:'Задача создана',cancelled:'Предложение отклонено',failed:'Задачу не удалось создать. Обновите диалог и проверьте права.'},
+        duplicate:'Такая открытая задача уже существует. Новая задача не создана.',applied:'Задача создана',cancelled:'Предложение отклонено',failed:'Задачу не удалось создать. Обновите диалог и проверьте права.'},
     az:{tab:'Alətlər',task:'Müstəqil tapşırıq yaratmaq',off:'Qadağandır',approval:'Təsdiqdən sonra',
         hint:'İcazələr əməkdaşın hüquqları və mənbəyə girişlə məhdudlaşır.',
         unavailable:'İcazələr saxlanmış əsas agent üçün tənzimlənir.',save:'İcazələri saxla',
         saved:'İcazələr saxlanıldı',loading:'Yüklənir…',error:'Alətlər yüklənmədi.',retry:'Yenilə',
         conflict:'İcazələr dəyişib. Siyahını yeniləyib yenidən seçin.',approve:'Tapşırıq yarat',cancel:'Rədd et',
-        applied:'Tapşırıq yaradıldı',cancelled:'Təklif rədd edildi',failed:'Tapşırıq yaradılmadı. Dialoqu yeniləyib icazələri yoxlayın.'},
+        duplicate:'Belə açıq tapşırıq artıq mövcuddur. Yeni tapşırıq yaradılmadı.',applied:'Tapşırıq yaradıldı',cancelled:'Təklif rədd edildi',failed:'Tapşırıq yaradılmadı. Dialoqu yeniləyib icazələri yoxlayın.'},
     en:{tab:'Tools',task:'Create a standalone task',off:'Denied',approval:'After approval',
         hint:'Tool grants work within staff permissions and access to the dialogue source.',
         unavailable:'Tool permissions are configured on a saved primary agent.',save:'Save permissions',
         saved:'Permissions saved',loading:'Loading…',error:'Could not load the tools.',retry:'Refresh',
         conflict:'Permissions changed. Refresh the list and repeat your selection.',approve:'Create task',cancel:'Dismiss',
-        applied:'Task created',cancelled:'Proposal dismissed',failed:'Could not create the task. Refresh the conversation and check your access.'}
+        duplicate:'A matching open task already exists. No new task was created.',applied:'Task created',cancelled:'Proposal dismissed',failed:'Could not create the task. Refresh the conversation and check your access.'}
   };
   const copy = () => labels[window.tenantI18n?.language || document.documentElement.lang] || labels.en;
   const toolNames={
@@ -170,10 +170,12 @@
           message.textContent=result.state==='applied'?names().done:names().stopped;
           yes.remove();
           no.remove();
-        }catch{
+        }catch(error){
           if(!current()||!container.isConnected)return;
-          message.textContent=c.failed;
-          yes.disabled=no.disabled=false;
+          const duplicate=error?.message==='ai_tool_existing_task'||error?.errorCode==='ai_tool_existing_task'||error?.code==='ai_tool_existing_task';
+          message.textContent=duplicate?c.duplicate:c.failed;
+          yes.disabled=duplicate;
+          no.disabled=false;
         }
       }
       const yes=button(operation.tool_id==='task.create'?c.approve:names().execute,()=>decide('approve'));
@@ -274,8 +276,12 @@
               try{
                 await request('tool-operations/'+encodeURIComponent(sequence.operation_id),'POST',{decision:'approve'});
                 await submit('list');
-              }catch{
-                if(current()&&box.isConnected)status.textContent=c.error;
+              }catch(error){
+                if(current()&&box.isConnected){
+                  const duplicate=error?.message==='ai_tool_existing_task'||error?.errorCode==='ai_tool_existing_task'||error?.code==='ai_tool_existing_task';
+                  status.textContent=duplicate?copy().duplicate:c.error;
+                  if(duplicate)approve.remove();
+                }
               }finally{approve.disabled=false;}
             });
             line.append(element('p',sequence.task_text),approve);
