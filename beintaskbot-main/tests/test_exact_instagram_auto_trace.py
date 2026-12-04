@@ -23,7 +23,7 @@ class Cursor:
     def fetchall(self):
         if 'jsonb_build_object' in self.calls[-1][0]:
             return [{'item':dict(STATE)}]
-        return [{'status':'skipped','ts_us':42,'seen_us':55,'model_started':False,'message_id':'not-returned'}]
+        return [{'status':'skipped','ts_us':42,'seen_us':55,'model_started':False,'stop_reason':'history_incoming_changed','message_id':'not-returned'}]
 
 def test_exact_owner_projection(monkeypatch):
     monkeypatch.setattr(queue,'scope',lambda:(TENANT,SOURCE,EPOCH))
@@ -37,7 +37,8 @@ def test_exact_owner_projection(monkeypatch):
     assert len(cur.calls)==2
     out=admin.read(cur,cfg,'conversation_states_read',{'id':'exact-thread','channel_id':'exact-revision'})['items'][0]['instagram_automatic_trace']
     assert cur.calls[-2][1]==(TENANT,SOURCE,EPOCH,'exact-thread','exact-revision')
-    assert out=={'queue_status':'found','arrivals':[{'status':'skipped','ts_us':42,'seen_us':55,'model_started':False}],
+    assert out=={'queue_status':'found','arrivals':[{'status':'skipped','ts_us':42,'seen_us':55,'model_started':False,
+                                               'stop_reason':'history_incoming_changed'}],
                  'current_platform_cap_blocks_worker':True}
     assert admin._instagram_automatic_trace(Cursor(),'another-tenant',11,STATE)=={'queue_status':'worker_inactive'}
 

@@ -274,3 +274,46 @@ def test_worker_does_not_generate_for_an_old_gateway(pilot,db,monkeypatch):
     model.assert_not_called();send.assert_not_called()
     assert db.execute('SELECT count(*) AS n FROM saas_instagram_automatic_arrivals')[0]['n']==0
     db.commit()
+
+
+@pytest.mark.parametrize(('cause','code'),[
+    ('company','company_policy_blocks'),
+    ('rules','agent_no_answer_policy'),
+    ('history','history_incoming_changed'),
+    ('credential','model_credential_unavailable'),
+])
+def test_persist_exact_pre_model_skip_without_replaying(pilot,db,monkeypatch,cause,code):
+    page,payload,model,send=pilot
+    if cause=='company':
+        db.execute("UPDATE saas_ai_agent_settings SET emergency_stop=TRUE WHERE tenant_id=%s",(A,))
+    if cause=='rules':
+        db.execute("UPDATE saas_ai_agents SET response_policy='{\"enabled\":true}' WHERE tenant_id=%s",(A,))
+    if cause=='history':
+        page['dialog']['incoming_first_seen_us']+=1
+    if cause=='credential':
+        monkeypatch.setattr(worker,'choose_api_credential',lambda *args:('','company'))
+    db.commit()
+    for _ in range(3):asyncio.run(worker.deliver())
+    assert db.execute("""SELECT status,stop_reason,model_started_us FROM saas_instagram_automatic_arrivals
+                          WHERE message_id='fresh'""")==[
+        {'status':'skipped','stop_reason':code,'model_started_us':None}]
+    model.assert_not_called()
+    send.assert_not_called()
+
+
+def test_diagnostic_schema_upgrade_preserves_prior_terminal_rows(pilot,db):
+    _,_,model,send=pilot
+    active=worker.scope()
+    worker._poll(active)
+    db.execute("ALTER TABLE saas_instagram_automatic_arrivals DROP COLUMN stop_reason")
+    db.execute("""INSERT INTO saas_instagram_automatic_arrivals
+      (tenant_id,source_id,epoch,generation,peer,thread,source_revision,fingerprint,message_id,ts_us,seen_us,status)
+      VALUES(%s,%s,%s,%s,%s,%s,'saved-revision','saved-fingerprint','prior-disabled',1,2,'skipped')""",
+               (*active,GENERATION,PEER,THREAD))
+    db.commit()
+    worker._poll(active)
+    assert db.execute("""SELECT status,stop_reason,model_started_us FROM saas_instagram_automatic_arrivals
+                         WHERE message_id='prior-disabled'""")==[
+        {'status':'skipped','stop_reason':None,'model_started_us':None}]
+    model.assert_not_called()
+    send.assert_not_called()

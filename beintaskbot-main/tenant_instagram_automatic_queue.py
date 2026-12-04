@@ -42,6 +42,7 @@ def provision(cur):
         not_before_us bigint NOT NULL DEFAULT 0, model_started_us bigint,
         status text NOT NULL DEFAULT 'queued' CHECK(status IN ('queued','processing','sent','skipped','unknown')),
         PRIMARY KEY(tenant_id,source_id,fingerprint))""")
+    cur.execute("ALTER TABLE saas_instagram_automatic_arrivals ADD COLUMN IF NOT EXISTS stop_reason text")
 
 
 
@@ -71,7 +72,7 @@ def admit_page(cur, active, previous, page, *, now_us):
     if fresh_cursor:
         # A reset deliberately abandons waiting work, even when the generation
         # is identical to a previous activation of the same connected account.
-        cur.execute("""UPDATE saas_instagram_automatic_arrivals SET status='skipped'
+        cur.execute("""UPDATE saas_instagram_automatic_arrivals SET status='skipped',stop_reason='cursor_reset'
                     WHERE tenant_id=%s AND source_id=%s AND status='queued'""",(tenant,source))
     cur.execute("""INSERT INTO saas_instagram_automatic_cursor
         VALUES(%s,%s,%s,%s,%s,%s) ON CONFLICT(tenant_id,source_id) DO UPDATE SET
