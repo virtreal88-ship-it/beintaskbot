@@ -14,3 +14,5 @@ html[data-app-theme=dark] .kc-status-pending_review,html[data-app-theme=dark] .k
 .knowledge-center-inline-link{margin:0 0 12px}
 @media(max-width:760px){.kc-toolbar{grid-template-columns:1fr 1fr}.kc-toolbar .search{grid-column:1/-1}.kc-card{align-items:flex-start;flex-direction:column}.kc-actions{width:100%}.kc-actions>*{flex:1}.kc-meta{display:grid;gap:5px}}
 @media(max-width:430px){.kc-toolbar{grid-template-columns:1fr}.kc-toolbar .search{grid-column:auto}.kc-card{padding:13px}.kc-card-title{align-items:flex-start;flex-direction:column;gap:6px}}
+
+.kc-card [data-kc-source-content]{max-height:20rem;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;font:inherit;margin:9px 0;padding:10px;border:1px solid var(--line);border-radius:8px;background:var(--paper);color:var(--ink)}

@@ -36,6 +36,9 @@ assert.equal(disabled.auto_send_enabled, undefined, 'The template must not enabl
 const confirmedAutomatic = helpers.nightAgentPayload({...base, mode: 'automatic', confirmedLaunch: true, model: 'gpt-5.6'});
 assert.equal(confirmedAutomatic.mode, 'automatic');
 assert.equal(confirmedAutomatic.enabled, true, 'Automatic can only be enabled after an explicit confirmation.');
+const review = helpers.nightAgentPayload({...base, mode:'review'});
+assert.equal(review.mode,'review','The current review-before-sending mode survives template creation.');
+assert.equal(review.enabled,false,'Review mode cannot activate a newly created agent without confirmation.');
 const internal = helpers.nightAgentPayload({...base, role: 'expert', scopes: [], mode: 'automatic'});
 assert.equal(internal.role, 'expert', 'The internal wizard path must use the existing server-supported expert role.');
 assert.equal(internal.mode, 'manual', 'An internal agent must not acquire external automatic sending.');

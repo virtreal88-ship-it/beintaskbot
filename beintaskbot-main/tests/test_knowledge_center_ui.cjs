@@ -14,11 +14,17 @@ const data={
  '/api/platform/ai/knowledge-candidates':{candidates:[{id:CASE,title:'Неправильный размер',problem:'Клиент получил другой размер.',status:'pending_review',updated_at:'2026-10-22T08:00:00Z'}],next_before:null},
  '/api/platform/ai/agents':[{id:AGENT,name:'AI продавец'}]
 };
-w.fetch=async input=>{const url=new URL(input,w.location.href);const key=url.pathname;assert.equal(url.searchParams.get('expected_tenant_id'),A);assert.equal(url.searchParams.get('expected_user_id'),String(U));const result=data[key];if(result===undefined)throw Error(`Unexpected request ${key}`);return {ok:true,status:200,json:async()=>({success:true,result})};};
+const detailCalls=[];
+w.fetch=async input=>{const url=new URL(input,w.location.href);const key=url.pathname;assert.equal(url.searchParams.get('expected_tenant_id'),A);assert.equal(url.searchParams.get('expected_user_id'),String(U));const id=url.searchParams.get('id');if(id)detailCalls.push(id);const result=id?{id,content:'Plain source text <img onerror=alert(1)>'}:data[key];if(result===undefined)throw Error(`Unexpected request ${key}`);return {ok:true,status:200,json:async()=>({success:true,result})};};
 w.eval(fs.readFileSync(path.join(__dirname,'../docs/tenant-knowledge-center.js'),'utf8'));
 const tick=()=>new Promise(resolve=>setTimeout(resolve,0));
 (async()=>{for(let i=0;i<20&&!w.document.querySelectorAll('.kc-card').length;i++)await tick();
  let cards=[...w.document.querySelectorAll('.kc-card')];assert.equal(cards.length,1);assert.ok(!w.document.querySelector('#kcList').textContent.includes('Private agent note'),'agent filter excludes other agents while retaining shared knowledge');assert.match(cards[0].textContent,/Вся компания/);assert.match(w.document.querySelector('#kcList').textContent,/Возможно, дубликат/);
+ const reveal=cards[0].querySelector('[data-kc-source]'),preview=cards[0].querySelector('[data-kc-source-content]');
+ assert.deepEqual(detailCalls,[]);
+ await reveal.onclick();assert.equal(preview.hidden,false);assert.equal(reveal.getAttribute('aria-expanded'),'true');
+ assert.match(preview.textContent,/<img/);assert.equal(preview.querySelector('img'),null);
+ await reveal.onclick();assert.equal(preview.hidden,true);assert.deepEqual(detailCalls,['source-general']);
  assert.ok(!w.document.querySelector('#kcList').textContent.includes('Removed duplicate'),'trash is excluded from ordinary lists');
  const sourceStatus=w.document.getElementById('kcStatus');sourceStatus.value='trash';sourceStatus.dispatchEvent(new w.Event('change'));assert.match(w.document.querySelector('#kcList').textContent,/Removed duplicate/);assert.match(w.document.querySelector('#kcList').textContent,/Корзина/);sourceStatus.value='';sourceStatus.dispatchEvent(new w.Event('change'));
  const instruction=w.document.querySelector('[data-kc-tab="instruction"]');instruction.click();await tick();cards=[...w.document.querySelectorAll('.kc-card')];assert.equal(cards.length,1);assert.ok(w.document.querySelector('a[href="/app/instructions?lesson=lesson-1"]'));assert.match(w.document.querySelector('#kcList').textContent,/AI продавец/);

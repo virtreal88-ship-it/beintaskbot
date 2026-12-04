@@ -38,8 +38,16 @@ function asset(name,before){
     ]){
       const page=await browser.newPage({viewport:{width,height}});
       const errors=[];
+      let currentAgent={...agent}, agentPatchCount=0, failAgentSave=true, releaseAgentSave, notifyAgentSave;
+      let knowledgeListCount=0, knowledgeDetailCount=0;
+      const kbFixtures=[
+        {id:'common-source',agent_id:null,title:'Shared instructions',active:true,origin_type:'knowledge_source'},
+        {id:'own-source',agent_id:'agent-1',title:'Agent own source',active:true,origin_type:'knowledge_source'},
+        {id:'other-source',agent_id:'other',title:'Different agent source',active:true,origin_type:'knowledge_source'}
+      ];
       let savedRule=null, toolGrant='denied', readToolGrant='denied', phoneToolGrant='denied', toolVersion=0;
       page.on('pageerror',error=>errors.push(error.stack));
+      page.on('dialog',dialog=>dialog.accept());
       await page.route('**/*',async route=>{
         const {pathname}=new URL(route.request().url());
         if(pathname==='/app')return route.fulfill({contentType:'text/html',body:asset('tenant-app.html',before)});
@@ -81,7 +89,18 @@ function asset(name,before){
             grants:{'task.create':toolGrant,'crm.documents':readToolGrant,'customer.save_phone':phoneToolGrant},version:toolVersion};
         }
         else if(pathname.endsWith('/agents/options'))result=options;
-        else if(pathname.endsWith('/agents'))result=[agent,tiktok,instagram];
+        else if(pathname.endsWith('/agents/agent-1')&&route.request().method()==='PATCH'){
+          agentPatchCount++;await new Promise(resolve=>{releaseAgentSave=resolve;notifyAgentSave?.();});
+          if(failAgentSave)return route.fulfill({status:503,json:{success:false,error:'Synthetic save failed'}});
+          currentAgent={...currentAgent,...route.request().postDataJSON(),version:currentAgent.version+1};
+          result=currentAgent;
+        }
+        else if(pathname.endsWith('/agents'))result=[currentAgent,tiktok,instagram];
+        else if(pathname.endsWith('/knowledge')){
+          const id=new URL(route.request().url()).searchParams.get('id');
+          if(id){knowledgeDetailCount++;result={id,content:'Verified plain text <example>.'};}
+          else{knowledgeListCount++;result=kbFixtures;}
+        }
         else if(pathname.endsWith('/agents/settings'))result={enabled:true};
         else if(pathname.endsWith('/dialogs'))result={dialogs:[],channels:[],agents:[],next_offset:null};
         else if(pathname.endsWith('/support-tickets'))result={tickets:[],channels:[],members:[],next_offset:null};
@@ -231,6 +250,53 @@ function asset(name,before){
             await page.locator(section).screenshot({path:path.join(screenshotDir,`ai-editor-${key}-${width}.png`)});
           }
         }
+      }
+      if(!before){
+        const nav=pane=>page.locator('[data-ai-section-nav="'+pane+'"]');
+        await page.goto('https://crm.test/app?view=ai_agents');
+        await selectAppLanguage(page,locale);
+        await page.locator('[data-edit-agent="agent-1"]').click();
+        await nav('basics').click();
+        const editName=page.locator('#aiAgentName'),save=page.locator('#aiSaveAgent');
+        await editName.fill('Updated synthetic agent');
+        const checkSaving=async expected=>{
+          const dispatched=new Promise(resolve=>{notifyAgentSave=resolve;});
+          await save.click();
+          await dispatched;
+          await page.waitForFunction(()=>document.getElementById('aiSaveAgent').getAttribute('aria-busy')==='true');
+          assert.equal(await save.isDisabled(),true);
+          assert.equal(await save.evaluate(node=>getComputedStyle(node,'::before').display),'inline-block');
+          assert.equal(await page.locator('#aiCancelAgent').isDisabled(),true);
+          await save.evaluate(node=>node.onclick()); // Also exercise the handler's own duplicate guard.
+          assert.equal(agentPatchCount,expected);
+          releaseAgentSave();
+          await page.waitForFunction(()=>document.getElementById('aiSaveAgent').getAttribute('aria-busy')==='false');
+        };
+        await checkSaving(1);
+        assert.match(await page.locator('#aiEditorNotice').textContent(),/Synthetic save failed/);
+        assert.equal(await editName.inputValue(),'Updated synthetic agent');
+        failAgentSave=false;
+        await checkSaving(2);
+        assert.equal(currentAgent.name,'Updated synthetic agent');
+        assert.equal(await page.locator('#aiEditorPageTitle').textContent(),'Updated synthetic agent');
+        await nav('knowledge').click();
+        assert.equal(knowledgeListCount,0,'agent card must not fetch the company catalog');
+        const link=page.locator('a[data-knowledge-center-link]');
+        assert.equal(await link.getAttribute('href'),'/app?view=knowledge_center&agent_id=agent-1');
+        assert.equal(await page.locator('#aiKnowledgeEntry').getAttribute('open'),null);
+        await page.locator('#aiKnowledgeEntry summary').click();
+        assert(await page.locator('#aiKnowledgeContent').isVisible(),'source upload stays available on demand');
+        await link.click();
+        const card=page.locator('.kc-card').filter({hasText:'Agent own source'});
+        await card.waitFor();
+        assert.equal(await page.locator('.kc-card').count(),2);
+        assert.equal(knowledgeDetailCount,0);
+        await card.locator('[data-kc-source]').click();
+        const text=card.locator('[data-kc-source-content]');
+        await text.waitFor();
+        assert.equal(await text.textContent(),'Verified plain text <example>.');
+        assert.equal(knowledgeDetailCount,1);
+        assert.deepEqual(errors,[]);
       }
       console.log(`PASS ${before?'before':'after'} ${width}px ${locale}`);
       await page.close();
