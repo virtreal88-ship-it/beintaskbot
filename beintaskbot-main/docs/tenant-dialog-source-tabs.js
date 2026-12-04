@@ -64,9 +64,9 @@
     const noteActions=actionsHome?document.createElement('div'):null;
     if(noteActions){noteActions.className='dialog-note-lifecycle-actions';form.append(noteActions);}
     let allowed = canComment;
-    const kinds = ['widget',source==='tiktok'?'tiktok':'whatsapp','comment'];
+    const kinds = source==='instagram' ? ['instagram','comment'] : ['widget',source==='tiktok'?'tiktok':'whatsapp','comment'];
     const buttons = kinds.map((kind,i) => {
-      const btn = document.createElement('button'); btn.type = 'button'; btn.textContent = kind==='tiktok'?'TikTok':labels[i];
+      const btn = document.createElement('button'); btn.type = 'button'; btn.textContent = kind==='instagram'?'Instagram':kind==='comment'?labels[2]:kind==='tiktok'?'TikTok':labels[i];
       if (kind !== source && kind !== 'comment') {btn.disabled = true; btn.title = labels[4];}
       btn.onclick = () => {
         if (btn.disabled) return;
@@ -84,7 +84,7 @@
         const destination=comment?noteActions:actionsHome;
         if(lifecycleActions.parentNode!==destination)destination.insertBefore(lifecycleActions,comment?null:actionsNext);
       }
-      buttons[2].disabled = !allowed;
+      buttons[kinds.indexOf('comment')].disabled = !allowed;
       buttons.forEach((btn,i) => btn.setAttribute('aria-pressed',String(kinds[i] === state.active)));
       field.readOnly = !allowed || !!state.busy; submit.disabled = field.readOnly || !field.value.trim();
     }
