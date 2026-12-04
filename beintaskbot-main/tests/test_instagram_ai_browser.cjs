@@ -1,0 +1,103 @@
+const assert=require('node:assert/strict');
+const fs=require('node:fs'),path=require('node:path');
+const {chromium}=require(process.env.PLAYWRIGHT_PATH||'../.support-test-deps/node_modules/playwright');
+const docs=path.resolve(__dirname,'../docs'),source='00000000-0000-0000-0000-000000000101',tenant='00000000-0000-0000-0000-000000000102';
+const route={provider:'instagram',channel_id:source,conversation_id:'300',source_revision:'exact-source-generation'};
+const refresh=page=>page.evaluate(identity=>window.tenantInstagramDialogs.openRoute(identity),route);
+(async()=>{
+  const browser=await chromium.launch({executablePath:process.env.CHROMIUM_EXECUTABLE_PATH||chromium.executablePath()});
+  try{
+    for(const [width,lang] of [[1280,'ru'],[390,'az'],[390,'en']]){
+      const page=await browser.newPage({viewport:{width,height:850}});
+      const errors=[];page.on('pageerror',error=>errors.push(error.message));
+      const work={state:'accepted',operator:'123',revision:3,source_revision:route.source_revision,last_incoming:'mid1',available_actions:[]};
+      const messages=[{id:'mid1',kind:'text',body:'Need help',direction:'incoming',ts:1800000000000000}];
+      const agents=[{id:'00000000-0000-0000-0000-000000000113',name:'Manual',mode:'manual'},{id:'00000000-0000-0000-0000-000000000114',name:'Reviewer',mode:'review'}];
+      const ai={available:true,review:false,crm_tools:true,agent_name:'Manual',assignment:{agents,revision:0,current_agent_id:agents[0].id}};
+      const scenario={id:'follow',name:'Call customer',condition:'Call requested',version:2};
+      const calls=[],staffNotes=[],sends=[],follow=[],decisions=[];
+      let response='draft',canReply=true,resume,historyCount=0,active=false;
+      await page.route('**/*',async request=>{
+        const req=request.request(),url=new URL(req.url()),p=url.pathname,q=url.searchParams;
+        const reply=(json,status=200)=>request.fulfill({json,status});
+        if(p==='/app')return request.fulfill({path:path.join(docs,'tenant-app.html')});
+        if(p.startsWith('/assets/')){
+          const file=path.join(docs,path.basename(p));
+          return fs.existsSync(file)?request.fulfill({path:file}):reply({},404);
+        }
+        if(p==='/api/platform/me')return reply({success:true,member:{tenant_id:tenant,telegram_id:123,role:'employee',active:true},
+          capabilities:{instagram_inbox:source,modules:{dialogs:true}}});
+        if(p.endsWith('/instagram/dialogs')){
+          assert.equal(q.get('expected_tenant_id'),tenant);assert.equal(q.get('expected_user_id'),'123');
+          if(req.method()==='GET'&&!q.has('thread'))return reply({dialogs:[{id:'300',title:'Test customer',username:'customer',updated:messages.at(-1).ts,work}]});
+          if(req.method()==='GET'){
+            assert.equal(q.get('source_revision'),route.source_revision);historyCount++;
+            return reply({messages,work,ai,account_username:'company',can_reply:canReply,can_comment:canReply});
+          }
+          if(q.has('read'))return reply({state:'read'});
+          const mode=q.get('ai'),data=req.postDataJSON();
+          if(!mode){(q.has('comment')?staffNotes:sends).push(data);return reply({state:'accepted',provider_id:'unexpected'});}
+          assert.equal(data.revision,work.revision);assert.equal(data.thread,route.conversation_id);
+          assert.equal(data.source_revision,route.source_revision);assert.equal(data.source_message_id,work.last_incoming);
+          assert.match(data.request,/^[0-9a-f-]{36}$/);calls.push(mode);
+          if(mode==='assign'){
+            assert.equal(data.assignment_revision,ai.assignment.revision);assert.equal(data.agent_id,agents[1].id);
+            ai.assignment.current_agent_id=agents[1].id;ai.assignment.revision++;ai.agent_name='Reviewer';ai.review=true;
+            return reply({state:'applied',assignment_revision:ai.assignment.revision});
+          }
+          if(response==='wait')await new Promise(resolve=>{resume=resolve;});
+          if(response==='approval')return reply({approval_required:true,source_message_id:data.source_message_id,tool_operations:[{id:'r',tool_id:'crm.documents',text:'Read'}]});
+          return reply({available:true,source_message_id:data.source_message_id,text:'AI proposal',tool_operations:[{id:'t',tool_id:'task.create',text:'Call customer'}]});
+        }
+        if(p.startsWith('/api/platform/ai/tool-operations/')){
+          const data=req.postDataJSON();assert.equal(data.expected_user_id,123);decisions.push([p.split('/').at(-1),data.decision]);
+          return reply({success:true,result:{state:'applied',result:{private_document:'PRIVATE_DOCUMENT_SENTINEL'}}});
+        }
+        if(p==='/api/platform/ai/dialogs/follow-ups'){
+          const data=req.postDataJSON();assert.equal(data.provider,'instagram');assert.equal(data.channel_id,source);assert.equal(data.conversation_id,'300');
+          assert.equal(data.lead_id,0);assert.equal(data.source_revision,route.source_revision);follow.push(data.action);
+          if(data.action==='start'){assert.equal(data.revision,work.revision);assert.equal(data.source_message_id,messages.at(-1).id);active=true;}
+          else {assert.equal(data.revision,undefined);if(data.action==='cancel')active=false;}
+          return reply({success:true,result:{scenarios:[scenario],sequences:active?[{id:'seq',name:'Sequence',state:'active'}]:[]}});
+        }
+        return reply({success:true,result:p.endsWith('/dialogs')?{dialogs:[],channels:[],agents:[],next_offset:null}:{}});
+      });
+      await page.goto('https://crm.test/app?view=dialogs&site_lang='+lang);
+      await page.locator('[data-thread-key*="instagram"]').click();
+      const draft=page.locator('[data-ig-draft]'),text=page.locator('#operatorConversationContent .operator-composer textarea');
+      await draft.waitFor();await text.fill('Staff draft');
+      await draft.click();await page.locator('#operatorAIToolOperations').getByText(/Call customer/).waitFor();
+      assert.equal(await text.inputValue(),'Staff draft');assert.deepEqual(decisions,[]);
+      await page.locator('#operatorAIToolOperations button').first().click();
+      assert.deepEqual(decisions,[['t','approve']]);
+      await page.locator('[data-ig-follow]').click();
+      const live=page.locator('#operatorLiveFollowUps');await live.getByRole('combobox').selectOption('follow');
+      await live.getByRole('button',{name:/Запустить|Başlat|^Start$/}).click();
+      await live.getByRole('button',{name:/Остановить|Ardıcıllığı dayandır|Cancel sequence|Dayandır/}).click();
+      await page.waitForFunction(()=>!document.querySelector('#operatorLiveFollowUps')?.textContent.includes('Sequence'));
+      assert.deepEqual(follow,['list','start','cancel']);
+      response='approval';await draft.click();await page.locator('#operatorAIToolOperations button').first().click();
+      assert.deepEqual(decisions.at(-1),['r','approve']);assert.equal(await text.inputValue(),'Staff draft');
+      assert(!(await page.locator('#operatorConversationContent').innerText()).includes('PRIVATE_DOCUMENT_SENTINEL'));
+      await page.locator('#operatorMoreActions summary').click();const save=page.locator('[data-ig-agent-save]');
+      await save.locator('..').getByRole('combobox').selectOption(agents[1].id);await save.click();
+      await page.waitForFunction(()=>Array.from(document.querySelectorAll('.operator-agent-label')).some(n=>n.textContent.includes('Reviewer')));
+      assert.deepEqual(calls,['reply','reply','assign']);
+      await page.locator('#operatorMoreActions summary').click();
+      await text.fill('');response='draft';
+      const incoming=id=>{messages.push({id,kind:'text',body:'New customer question',direction:'incoming',ts:messages.at(-1).ts+10});work.last_incoming=id;};
+      incoming('mid2');await refresh(page);
+      await page.waitForFunction(()=>document.querySelector('#operatorConversationContent .operator-composer textarea').value==='AI proposal');
+      await refresh(page);assert.equal(calls.filter(v=>v==='review').length,1);
+      await text.fill('Keep this');response='wait';
+      const flight=page.waitForRequest(req=>req.url().includes('ai=reply'));await draft.click();await flight;
+      incoming('mid3');await refresh(page);resume();
+      await page.waitForFunction(()=>!document.querySelector('[data-ig-draft]').disabled);
+      assert.equal(await text.inputValue(),'Keep this');assert.equal(await page.locator('#operatorAIToolOperations').count(),0);
+      canReply=false;await refresh(page);assert(await draft.isDisabled());assert(await page.locator('[data-ig-follow]').isHidden());
+      assert(historyCount>=4);assert.deepEqual(sends,[]);assert.deepEqual(staffNotes,[]);assert.deepEqual(errors,[]);
+      await page.close();
+    }
+    console.log('PASS Instagram AI drafts, approval, assignment, stale responses and Follow-ups in RU/AZ/EN');
+  }finally{await browser.close();}
+})().catch(error=>{console.error(error);process.exitCode=1;});

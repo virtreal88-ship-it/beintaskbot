@@ -40,6 +40,7 @@ EXPECTED_ASSETS += ['/assets/tenant-kommo-settings.js', '/assets/tenant-shared-i
 EXPECTED_ASSETS += ['/assets/tenant-dialog-online-cache.js']
 EXPECTED_ASSETS += ['/assets/tenant-dialog-read-access.js']
 EXPECTED_ASSETS += ['/assets/tenant-instagram-dialogs.js']
+EXPECTED_ASSETS += ['/assets/tenant-instagram-ai.js']
 EXPECTED_ASSETS += ['/assets/tenant-beinsystems-operator-settings.js']
 EXPECTED_ASSETS += ['/assets/tenant-operator-company-import.js']
 EXPECTED_ASSETS += ['/assets/tenant-ai-business-analyst.js']
@@ -204,7 +205,8 @@ EXPECTED_API += (('POST','/api/platform/dialog-documents'),)
 EXPECTED_API += (('GET','/api/platform/integrations/tiktok/dialogs'),('POST','/api/platform/integrations/tiktok/dialogs'))
 EXPECTED_API += (('GET','/api/platform/integrations/instagram/account'),('POST','/api/platform/integrations/instagram/account'))
 EXPECTED_API += (('GET','/api/platform/integrations/instagram/dialogs'),('POST','/api/platform/integrations/instagram/dialogs'))
-FACTORIES += ('instagram_attachment_handler',)
+FACTORIES += ('instagram_attachment_handler','instagram_transcription_handler')
+EXPECTED_API += (('POST','/api/platform/integrations/instagram/transcription'),)
 EXPECTED_API += (('GET','/api/platform/integrations/instagram/webhook'),('POST','/api/platform/integrations/instagram/webhook'))
 EXPECTED_API += (('GET','/api/platform/integrations/instagram/attachment'),('POST','/api/platform/integrations/instagram/attachment'),
                  ('POST','/api/platform/integrations/instagram/message-action'))

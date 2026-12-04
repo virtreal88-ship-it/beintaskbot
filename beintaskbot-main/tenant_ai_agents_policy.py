@@ -132,7 +132,7 @@ def agent(data, *, creating=False):
             if not isinstance(scope, dict) or set(scope) - {'provider', 'pipeline_id', 'stage_id', 'channel_id', 'instructions', 'allow_group_messages'}:
                 raise TenantLinearError('Agent əhatə dairəsi düzgün deyil.')
             provider = _text(scope.get('provider', 'kommo'), 'provider', 20) or 'kommo'
-            if provider not in {'kommo', 'connect', 'tiktok', 'native_stage', 'operator_widget', 'all_channels', 'kommo_stage'}:
+            if provider not in {'kommo', 'connect', 'tiktok', 'instagram', 'native_stage', 'operator_widget', 'all_channels', 'kommo_stage'}:
                 raise TenantLinearError('Mesaj mənbəyi düzgün deyil.')
             row = {key: _text(scope.get(key, ''), key, 120)
                    for key in ('pipeline_id', 'stage_id', 'channel_id')}
@@ -149,7 +149,7 @@ def agent(data, *, creating=False):
             if provider == 'kommo' and (bool(row['pipeline_id']) != bool(row['stage_id'])
                                        or not (row['pipeline_id'] or row['channel_id'])):
                 raise TenantLinearError('Vərəq və mərhələ seçilməlidir.')
-            if provider in {'tiktok', 'operator_widget'} and (not row['channel_id'] or row['pipeline_id'] or row['stage_id'] or row['allow_group_messages']):
+            if provider in {'tiktok', 'instagram', 'operator_widget'} and (not row['channel_id'] or row['pipeline_id'] or row['stage_id'] or row['allow_group_messages']):
                 raise TenantLinearError('An exact source is required.')
             if provider in {'native_stage','kommo_stage'} and (row['channel_id'] or not row['pipeline_id']
                                                 or not row['stage_id'] or row['allow_group_messages']):

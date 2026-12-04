@@ -107,7 +107,7 @@
 }
 
   function channelLabel(provider){
-    return {connect:'WhatsApp · WeCall',kommo:'Kommo',tiktok:'TikTok',operator_widget:t('agentSiteWidget')}[provider];
+    return {connect:'WhatsApp · WeCall',kommo:'Kommo',tiktok:'TikTok',instagram:'Instagram',operator_widget:t('agentSiteWidget')}[provider];
   }
   function agentScopeLabel(agent){
     if(agent.role==='expert')return window.aiExpertEditor?.typeLabel('expert')||'Internal agent';
@@ -130,14 +130,14 @@
  const kommoKey=channelKey('kommo','');
  const stageKey=scope=>JSON.stringify([scope.provider==='kommo_stage'?'kommo':scope.provider||'kommo',String(scope.pipeline_id||''),String(scope.stage_id||'')]);
  const scopeKey=scope=>JSON.stringify([channelKey(scope.provider||'kommo',scope.channel_id),stageKey(scope)]);
- const scopeProviders=()=>new Set($('aiAllChannelsEnabled').checked?['connect','kommo','tiktok','operator_widget']:
+ const scopeProviders=()=>new Set($('aiAllChannelsEnabled').checked?['connect','kommo','tiktok','instagram','operator_widget']:
   selectValues('aiChannelId').map(value=>JSON.parse(value)[0]));
  let scopeDraft=null;
  function syncTriggerProviderControls(){
   const providers=scopeProviders(),hint=$('aiTriggerProviderHint');
   document.querySelectorAll('[data-ai-trigger-kommo-only]').forEach(node=>node.hidden=!providers.has('kommo'));
   document.querySelectorAll('[data-ai-trigger-native-only]').forEach(node=>node.hidden=!providers.has('connect'));
-  const nativeSource=['connect','tiktok','operator_widget'].some(provider=>providers.has(provider));
+  const nativeSource=['connect','tiktok','instagram','operator_widget'].some(provider=>providers.has(provider));
   document.querySelectorAll('[data-ai-trigger-crm-field]').forEach(node=>node.hidden=!nativeSource);
   hint.textContent='';hint.dataset.state='';
  }
@@ -415,7 +415,7 @@
    if(target&&!Array.from(employee.options).some(option=>option.value===target))employee.add(new Option(c.assignee,target));
    employee.value=target;
    $('aiNativeResponsibleId').closest('label').hidden=Boolean(choice)||
-     !['connect','tiktok','operator_widget'].some(provider=>scopeProviders().has(provider));
+     !['connect','tiktok','instagram','operator_widget'].some(provider=>scopeProviders().has(provider));
  }
  const crmTriggerFields={crm_contact_name:'aiCrmContactName',crm_case_title:'aiCrmCaseTitle',crm_case_description:'aiCrmCaseDescription',crm_case_steps:'aiCrmCaseSteps',crm_comment_text:'aiCrmCommentText',crm_deal_stage_id:'aiCrmDealStageId',crm_task_status:'aiCrmTaskStatus'};
  function triggerActionLabel(action){if(crmTriggerTools[action])return window.tenantAITools?.toolLabel(crmTriggerTools[action])||crmTriggerTools[action];const lang=window.tenantI18n?.language||'az',labels={ru:{call_expert:'Вызвать AI-эксперта',handoff:'Передать менеджеру',handoff_after_reply:'Ответить и передать менеджеру',update_phone:'Записать проверенный телефон в Kommo',move_stage:'Изменить этап Kommo',create_task:'Создать задачу Kommo',native_find_create_contact:'Найти native-контакт',native_find_create_company:'Найти/создать компанию',native_find_create_deal:'Найти/создать сделку',native_move_stage:'Изменить этап native-сделки',native_assign_responsible:'Назначить ответственного',native_create_task:'Создать native-задачу',native_get_deal_status:'Получить статус сделки',native_get_task_status:'Получить статус задачи'},az:{call_expert:'AI ekspertinə müraciət et',handoff:'Əməkdaşa yönləndir',handoff_after_reply:'Cavab ver və əməkdaşa yönləndir',update_phone:'Yoxlanmış telefonu Kommo-da qeyd et',move_stage:'Kommo mərhələsini dəyiş',create_task:'Kommo tapşırığı yarat',native_find_create_contact:'Native kontaktı tap',native_find_create_company:'Şirkəti tap və ya yarat',native_find_create_deal:'Sövdələşməni tap və ya yarat',native_move_stage:'Native sövdələşmənin mərhələsini dəyiş',native_assign_responsible:'Məsul əməkdaşı təyin et',native_create_task:'Native tapşırıq yarat',native_get_deal_status:'Sövdələşmənin statusunu al',native_get_task_status:'Tapşırığın statusunu al'},en:{call_expert:'Ask AI Expert',handoff:'Hand off to manager',handoff_after_reply:'Reply and hand off to manager',update_phone:'Save verified phone in Kommo',move_stage:'Change Kommo stage',create_task:'Create Kommo task',native_find_create_contact:'Find native contact',native_find_create_company:'Find or create company',native_find_create_deal:'Find or create deal',native_move_stage:'Change native deal stage',native_assign_responsible:'Assign responsible employee',native_create_task:'Create native task',native_get_deal_status:'Get deal status',native_get_task_status:'Get task status'}};return labels[lang]?.[action]||labels.az[action]||triggerCopy().allActions;}
@@ -453,7 +453,7 @@
  function renderTriggerEditor(){
    const kind=$('aiTriggerType').value,semantic=kind==='semantic';
    const intake=$('aiIntakeIntent').value;
-   const hasNativeSource=['connect','tiktok','operator_widget'].some(provider=>scopeProviders().has(provider));
+   const hasNativeSource=['connect','tiktok','instagram','operator_widget'].some(provider=>scopeProviders().has(provider));
    document.querySelectorAll('[data-ai-trigger-crm-tool]').forEach(label=>{
      const choice=label.querySelector('input');
      label.hidden=!semantic||!hasNativeSource||(intake?!intakeActions[intake].includes(choice.value):choice.value==='crm_transfer_dialog');

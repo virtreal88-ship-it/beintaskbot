@@ -56,7 +56,7 @@ def widget_deals(cur,tenant,route,*,title=None,pipeline=None):
 
 def _refs(cur,tenant,actor,route,evidence):
     provider=route['provider']
-    if provider=='tiktok':
+    if provider in ('tiktok','instagram'):
         from tenant_external_dialog_documents import _principal
         proof=(evidence or {}).get('proof')
         identity=external_route_id(cur,tenant,route,evidence)

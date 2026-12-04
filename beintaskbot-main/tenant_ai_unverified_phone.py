@@ -36,7 +36,7 @@ def incoming_text(cur,tenant,route,message,evidence):
     if not message or message.get('direction')!='incoming':
         return None
     provider=route['provider']
-    if provider=='tiktok':
+    if provider in ('tiktok','instagram'):
         text=(evidence or {}).get('incoming_body')
     elif provider=='operator_widget':
         from tenant_operator_widget_sync import KEY

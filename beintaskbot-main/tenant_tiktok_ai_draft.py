@@ -8,11 +8,14 @@ from tenant_linear_policy import TenantLinearError
 from tenant_platform import _connect, _fernet
 
 
-def _context(cur, profile, source, *, respect_schedule=True):
+def candidates(cur, profile, source, *, respect_schedule=True, provider='tiktok'):
     from tenant_ai_agent_schedule import is_open
     from tenant_dialog_access import require_independent_ai
     from tenant_operator_access import access
-    from tenant_tiktok_source import source_access, source_for
+    if provider=='instagram':
+        from tenant_instagram_source import allowed as source_access, source_for
+    else:
+        from tenant_tiktok_source import source_access, source_for
 
     tenant, actor, policy = access(cur, profile, 'dialogs', 'update')
     require_independent_ai(policy)
@@ -26,12 +29,22 @@ def _context(cur, profile, source, *, respect_schedule=True):
     meta = config.get('metadata') or {}
     if config.get('enabled') is not True or config.get('emergency_stop') or meta.get('copilot_enabled') is False:
         raise TenantLinearError('ai_company_not_ready', 409)
-    scope = json.dumps([{'provider':'tiktok','channel_id':source}])
+    scope = json.dumps([{'provider':provider,'channel_id':source}])
     cur.execute("""SELECT id::text,version,model,name,instructions,schedule,language,mode FROM saas_ai_agents
         WHERE tenant_id=%s::uuid AND enabled AND archived_at IS NULL AND role='primary'
           AND (scopes @> %s::jsonb OR scopes @> '[{"provider":"all_channels"}]'::jsonb)
         ORDER BY id FOR SHARE""", (tenant, scope))
     agents = [row for row in cur.fetchall() if not respect_schedule or is_open(row.get('schedule') or {})]
+    return tenant,actor,config,agents
+
+
+def _context(cur,profile,source,*,respect_schedule=True,provider='tiktok',route=None):
+    tenant,actor,config,agents=candidates(cur,profile,source,respect_schedule=respect_schedule,provider=provider)
+    if provider=='instagram':
+        from tenant_instagram_ai import binding
+        selected=binding(cur,tenant,route)
+        if selected:
+            agents=[agent for agent in agents if agent['id']==selected.get('agent_id')]
     if len(agents) != 1 or not agents[0].get('model'):
         raise TenantLinearError('ai_agent_required', 409)
     return tenant, actor, config, agents[0]
@@ -44,16 +57,20 @@ def _credential_ready(tenant, provider, config, agent):
                                       and platform_model_allowed(agent['model']))
 
 
+def agent_status(cur,tenant,provider,config,agent):
+    from tenant_ai_crm_tool_runtime import plans_enabled
+    if not _credential_ready(tenant,provider,config,agent):
+        return {'available':False,'reason':'ai_company_not_ready'}
+    return {'available':True,'agent_name':agent['name'],
+            **({'review':True} if agent.get('mode')=='review' else {}),
+            **({'crm_tools':True} if plans_enabled(cur,tenant,agent['id']) else {})}
+
+
 def availability(profile, source):
     try:
         with _connect() as conn, conn.cursor() as cur:
-            tenant, _, config, agent = _context(cur, profile, source)
-            if not _credential_ready(tenant,'tiktok',config,agent):
-                return {'available':False,'reason':'ai_company_not_ready'}
-            from tenant_ai_crm_tool_runtime import plans_enabled
-            return {'available':True,'agent_name':agent['name'],
-                    **({'review':True} if agent.get('mode')=='review' else {}),
-                    **({'crm_tools':True} if plans_enabled(cur,tenant,agent['id']) else {})}
+            tenant, _, config, agent = _context(cur,profile,source)
+            return agent_status(cur,tenant,'tiktok',config,agent)
     except TenantLinearError as exc:
         return {'available':False, 'reason':str(exc) if str(exc).startswith('ai_') else 'ai_permission_required'}
 
@@ -73,7 +90,7 @@ def generate_draft(profile, source, thread, request, history, *, review=False, e
 
 
 def generate_for_route(profile, provider, source, thread, request, messages, context, *,
-                       review=False,tool_route=None,tool_evidence=None):
+                       review=False,tool_route=None,tool_evidence=None,recheck=None):
     # The caller supplies a server-verified route/history and an access check
     # that is rerun before publishing a draft. This code cannot send messages.
     from tenant_ai_agent_safety import sanitize_draft, server_instructions
@@ -128,6 +145,8 @@ def generate_for_route(profile, provider, source, thread, request, messages, con
                 review_identity=[tenant,actor,provider,source,thread,latest_id,agent['id'],agent['version']]
                 if documents_hash:
                     review_identity.append(documents_hash)
+                if provider=='instagram':
+                    review_identity.append(tool_evidence['revision'])
                 if intake_enabled:
                     review_identity.extend([tool_plan['grants_version'],tool_plan['intake'],tool_plan['assignment'],
                                             [(rule['id'],rule['version']) for rule in tool_plan['candidates']]])
@@ -148,6 +167,8 @@ def generate_for_route(profile, provider, source, thread, request, messages, con
             identity = [source,thread,actor,agent['id'],agent['version'],version]
             if provider!='tiktok':
                 identity.insert(0,provider)
+            if provider=='instagram':
+                identity.extend((latest_id,tool_evidence['revision']))
             if documents_hash:
                 identity.append(documents_hash)
             digest = hashlib.sha256(json.dumps(identity).encode()+encoded).hexdigest()
@@ -164,7 +185,7 @@ def generate_for_route(profile, provider, source, thread, request, messages, con
                     return {'available':True,'approval_required':True,'source_message_id':latest_id,
                             'tool_operations':[renewal]}
             cur.execute("""SELECT COALESCE(sum(reserved_calls),0) AS total,
-                COALESCE(sum(reserved_calls) FILTER (WHERE provider IN ('connect','tiktok','operator_widget')),0) AS copilot
+                COALESCE(sum(reserved_calls) FILTER (WHERE provider IN ('connect','tiktok','instagram','operator_widget')),0) AS copilot
                 FROM saas_chat_ai_runs WHERE tenant_id=%s::uuid AND usage_day=(now() AT TIME ZONE 'UTC')::date""", (tenant,))
             usage = cur.fetchone()
             meta = config.get('metadata') or {}
@@ -238,6 +259,14 @@ def generate_for_route(profile, provider, source, thread, request, messages, con
         raise TenantLinearError('ai_draft_unavailable', 503) from None
     if reserved:
         settle(tenant,call_key,usage,unknown=usage is None)
+    if recheck:
+        try:
+            recheck()
+        except TenantLinearError:
+            with _connect() as conn, conn.cursor() as cur:
+                cur.execute("""UPDATE saas_chat_ai_runs SET status='skipped',updated_at=now()
+                    WHERE tenant_id=%s AND request_id=%s AND status='sending'""",(tenant,request))
+            raise
     with _connect() as conn, conn.cursor() as cur:
         if matched or intake is not None or documents is not None:
             from tenant_ai_tool_source import lock_source

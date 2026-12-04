@@ -23,7 +23,7 @@ _DUPLICATES = {'ai_tool_existing_task','ai_tool_existing_deal','ai_tool_existing
 
 
 def _message(cur, tenant, route, evidence=None):
-    if route['provider']=='tiktok':
+    if route['provider'] in ('tiktok','instagram'):
         return (evidence or {}).get('message')
     if route['provider']=='operator_widget':
         return widget_message(cur,tenant,route)
@@ -43,7 +43,10 @@ def _message(cur, tenant, route, evidence=None):
 
 
 def route_state(cur,tenant,route,evidence=None):
-    if route['provider']=='tiktok':
+    if route['provider']=='instagram':
+        from tenant_instagram_ai import require_live
+        require_live(cur,tenant,route,evidence)
+    if route['provider'] in ('tiktok','instagram'):
         return {key:evidence[key] for key in ('revision','state')} if evidence else {}
     if route['provider']=='operator_widget':
         return widget_state(cur,tenant,route)
@@ -69,7 +72,7 @@ def _facts(cur,tenant,route,evidence=None,*,actor=None):
     else:
         state=route_state(cur,tenant,route,evidence).get('state') or ''
         ids=[]
-        if actor is not None and provider in ('tiktok','operator_widget'):
+        if actor is not None and provider in ('tiktok','instagram','operator_widget'):
             from tenant_ai_related_documents import _refs
             # Exact source proof plus independent document access are both
             # required; an ambiguous set never supplies a deal-stage fact.
@@ -105,7 +108,9 @@ def _counts(cur,tenant,agent,route):
         AND context->>'provider'=%s AND context->>'channel_id'=%s
         AND context->>'conversation_id'=%s AND context ? 'trigger_id' AND NOT (context ? 'intake_read')
         AND (state='applied' OR (state='pending' AND expires_at>now()))
-      GROUP BY context->>'trigger_id'""", (tenant,agent,route['provider'],route['channel_id'],route['conversation_id']))
+        AND (%s!='instagram' OR context->>'source_revision'=%s)
+      GROUP BY context->>'trigger_id'""",
+        (tenant,agent,route['provider'],route['channel_id'],route['conversation_id'],route['provider'],route.get('source_revision')))
     return {row['id']:row['total'] for row in cur.fetchall()}
 
 
@@ -161,6 +166,8 @@ def prepare(cur, tenant, actor, agent, route, source_id, evidence=None, *, intak
     if not message or message['direction']!='incoming' or source_id not in {message['id'],message['external']}:
         return None
     state = route_state(cur,tenant,route,evidence)
+    if route['provider']=='instagram':
+        route={**route,'source_revision':evidence['proof']['source_revision']}
     if state.get('state')=='paused':
         return None
     rules = _eligible_rules(cur,tenant,agent,actor,route['provider'],grants['grants'],intake=intake)
@@ -521,6 +528,9 @@ def active_agent(cur,profile,context,*,respect_schedule=True):
     from tenant_ai_group_coordination import group_jid
     from tenant_connect_identity import conflicted
     provider=context['provider']
+    if provider=='instagram':
+        from tenant_tiktok_ai_draft import _context
+        return _context(cur,profile,context['channel_id'],provider=provider,respect_schedule=respect_schedule,route=context)
     if provider=='tiktok':
         from tenant_tiktok_ai_draft import _context
         return _context(cur,profile,context['channel_id'],respect_schedule=respect_schedule)
@@ -534,6 +544,7 @@ def active_agent(cur,profile,context,*,respect_schedule=True):
 
 
 def _authorize_operation(cur,profile,agent,context,tool,evidence=None):
+    state=route_state(cur,profile['tenant_id'],context,evidence) if context['provider']=='instagram' else None
     tenant,actor,_,current = active_agent(cur,profile,context)
     if current['id']!=agent or current['version']!=context['agent_version']:
         raise TenantLinearError('ai_tool_context_changed',409)
@@ -545,8 +556,9 @@ def _authorize_operation(cur,profile,agent,context,tool,evidence=None):
                       grants['grants'].get(tool)==context.get('mode','approval'))
     if grants['version']!=context['grants_version'] or not valid_mode:
         raise TenantLinearError('ai_tool_context_changed',409)
-    if (_message(cur,tenant,context,evidence)!=context['source']
-            or route_state(cur,tenant,context,evidence).get('revision')!=context['ai_revision']):
+    if state is None:
+        state=route_state(cur,tenant,context,evidence)
+    if _message(cur,tenant,context,evidence)!=context['source'] or state.get('revision')!=context['ai_revision']:
         raise TenantLinearError('ai_tool_context_changed',409)
     cur.execute("""SELECT condition FROM saas_ai_agent_triggers WHERE tenant_id=%s
         AND agent_id=%s AND id=%s AND version=%s AND enabled FOR SHARE""",
@@ -586,10 +598,11 @@ async def resolve_request(profile,operation,data,*,automatic=False):
     evidence=None
     source_denied=None
     remote=False
-    if isinstance(data,dict) and data.get('decision') in ('approve','list_deals'):
+    if isinstance(data,dict) and data.get('decision') in ('approve','list_deals','cancel'):
         row=await asyncio.to_thread(_operation_route,profile,operation)
-        if row and row['state']=='pending' and row['context']['provider']=='tiktok':
-            remote=row['tool_id']=='dialog.transfer' and data=={'decision':'approve'} and not automatic
+        if row and (row['context']['provider']=='instagram' or row['state']=='pending'
+                    and row['context']['provider']=='tiktok' and data['decision']!='cancel'):
+            remote=row['context']['provider']=='tiktok' and row['tool_id']=='dialog.transfer' and data=={'decision':'approve'} and not automatic
             try:
                 evidence=await read_remote_source(row['profile'],row['context'])
             except TenantLinearError as error:
@@ -797,6 +810,11 @@ def resolve(profile, operation_id, data, *, evidence=None,automatic=False,source
             from tenant_scoped_access_store import read_access_profile
             if not read_access_profile(cur,tenant,actor,lock=True):
                 raise TenantLinearError('ai_tool_operation_unavailable',404)
+            if context['provider']=='instagram':
+                if source_denied or not evidence or evidence.get('actor')!=actor:
+                    raise TenantLinearError('ai_tool_operation_unavailable',404)
+                if route_state(cur,tenant,context,evidence).get('revision')!=context['ai_revision']:
+                    raise TenantLinearError('ai_tool_context_changed',409)
         if current['state']!='pending':
             if data['decision']=='list_deals' or (selection and str((current['result'] or {}).get('deal_id'))!=selection['deal_id']):
                 raise TenantLinearError('ai_tool_deal_selection_changed',409)

@@ -125,6 +125,11 @@ def require_sources(cur, current, scopes, *, write=False):
         provider = source.get('provider', 'kommo')
         if provider in {'all_channels', 'native_stage', 'operator_widget','kommo_stage'}:
             raise TenantLinearError('ai_source_access_denied', 403)
+        if provider == 'instagram':
+            from tenant_instagram_source import allowed, source_for
+            if source.get('channel_id') != source_for(current['tenant_id']) or not allowed(current,'update' if write else 'view'):
+                raise TenantLinearError('ai_source_access_denied',403)
+            continue
         if provider == 'tiktok':
             from tenant_tiktok_source import source_access, source_for
             if source.get('channel_id') != source_for(current['tenant_id']) or not source_access(current, 'update' if write else 'view'):
@@ -209,6 +214,9 @@ def configuration_options(cur, current):
     from tenant_tiktok_source import source_access, source_for
     account = source_for(tenant)
     external = [{'id':account,'provider':'tiktok','name':'TikTok'}] if account and source_access(current,'update') else []
+    from tenant_instagram_source import allowed, source_for as instagram_source
+    if (instagram := instagram_source(tenant)) and allowed(current,'update'):
+        external.append({'id':instagram,'provider':'instagram','name':'Instagram'})
     return {'scoped':True,'pipelines':list(pipelines.values()),'stages':stages,
             'channels':[],'connect_channels':channels,'external_channels':external}
 

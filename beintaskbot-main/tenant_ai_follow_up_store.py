@@ -11,7 +11,7 @@ from tenant_ai_follow_up_policy import CRM_STEPS, FollowUpFacts, FollowUpProgres
 from tenant_linear_policy import TenantLinearError, identifier
 from tenant_platform import _connect, _json
 
-_SOURCES = ('beintaskbot', 'whatsapp', 'tiktok', 'widget', 'kommo')
+_SOURCES = ('beintaskbot', 'whatsapp', 'tiktok', 'instagram', 'widget', 'kommo')
 _EVENTS = ('none', 'customer_replied', 'staff_replied', 'customer_opted_out',
            'dialog_changed', 'deal_changed', 'irrelevant', 'ai_disabled', 'permission_revoked')
 _TABLES = ('saas_ai_follow_up_scenarios', 'saas_ai_follow_up_simulations', 'saas_ai_follow_up_events')

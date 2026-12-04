@@ -75,7 +75,7 @@ def arguments(tool, condition, actor):
 
 
 def _link_external(cur, tenant, actor, tool, document, route, evidence):
-    if route['provider']=='tiktok':
+    if route['provider'] in ('tiktok','instagram'):
         from tenant_external_dialog_documents import _link,admit_task_route
         route_id=admit_task_route(cur,tenant,actor,(evidence or {})['proof'])
         _link(cur,tenant,actor,route_id,(tool.split('.')[0],document))
@@ -86,7 +86,7 @@ def _create_case(cur,tenant,actor,operation,route,args,evidence):
     from tenant_support_inbox_store import _audit,create_external_in_transaction,create_in_transaction
     profile={'tenant_id':tenant,'telegram_id':actor}
     require_create(cur,profile)
-    if route['provider']=='tiktok':
+    if route['provider'] in ('tiktok','instagram'):
         from tenant_external_dialog_documents import _link,admit_task_route
         route_id=admit_task_route(cur,tenant,actor,(evidence or {})['proof'])
         case=create_external_in_transaction(cur,profile,route_id,args,operation,reject_duplicate=True)
@@ -150,7 +150,10 @@ def _comment(cur,tenant,actor,operation,route,text,evidence):
     _,_,policy=access(cur,profile,'dialogs','update')
     provider=route['provider']
     channel=route['channel_id']
-    if provider=='tiktok':
+    if provider=='instagram':
+        # The ordinary internal comment timeline is keyed by this exact source generation and peer.
+        channel=evidence['proof']['source_revision']
+    elif provider=='tiktok':
         from tenant_external_dialog_documents import admit_task_route
         channel=admit_task_route(cur,tenant,actor,(evidence or {})['proof'])
     result=save_authorized(cur,(tenant,provider,channel,route['conversation_id'],route.get('lead_id',0)),
@@ -218,6 +221,8 @@ def apply(conn,cur,tenant,actor,operation,tool,route,args,evidence,*,reason,prev
                 or (not policy.privileged and policy.requires_task_approval(creator_id=actor,executor_id=responsible))):
             raise TenantLinearError('ai_tool_task_assignment_forbidden',403)
         origin=route_key(route)
+        if route['provider']=='instagram':
+            origin['source_revision']=evidence['proof']['source_revision']
         if route.get('intake_intent')=='manager_request':
             cur.execute("""SELECT 1 FROM saas_ai_tool_operations o JOIN saas_crm_native_tasks t
                 ON t.tenant_id=o.tenant_id AND t.id::text=o.result->>'task_id'
@@ -274,7 +279,7 @@ def apply(conn,cur,tenant,actor,operation,tool,route,args,evidence,*,reason,prev
         return {'case_id':case}
     if tool=='dialog.transfer':
         from tenant_ai_intake_transfer import local_transfer
-        return local_transfer(conn,cur,tenant,actor,operation,route,args['responsible_id'])
+        return local_transfer(conn,cur,tenant,actor,operation,route,args['responsible_id'],evidence=evidence)
     if tool=='deal.move':
         return _move_deal(conn,cur,tenant,actor,previous,args['stage_id'])
     if tool=='deal.assign':

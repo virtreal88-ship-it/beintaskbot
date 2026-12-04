@@ -34,6 +34,7 @@ from tenant_whatsapp_integration_api import handler as whatsapp_integration_hand
 from tenant_tiktok_api import handler as tiktok_handler
 from tenant_instagram_api import handler as instagram_handler, inbox_handler as instagram_inbox_handler
 from tenant_instagram_attachments import handler as instagram_attachment_handler
+from tenant_instagram_transcription import handler as instagram_transcription_handler
 from tenant_instagram_webhook import webhook as instagram_webhook
 from tenant_instagram_comments import handler as instagram_comments_handler
 from tenant_external_dialog_documents_api import handler as external_documents_handler
@@ -99,6 +100,7 @@ def feature_routes(context: TenantWebContext) -> list[tuple[str, str, Handler]]:
         ('/api/platform/integrations/instagram/account', instagram_handler(member,origin), ('GET','POST')),
         ('/api/platform/integrations/instagram/dialogs', instagram_inbox_handler(member,origin), ('GET','POST')),
         ('/api/platform/integrations/instagram/attachment', instagram_attachment_handler(member,origin), ('GET','POST')),
+        ('/api/platform/integrations/instagram/transcription', instagram_transcription_handler(member,origin), ('POST',)),
         ('/api/platform/integrations/instagram/message-action', instagram_attachment_handler(member,origin,actions=True), ('POST',)),
         ('/api/platform/integrations/instagram/webhook',instagram_webhook,('GET','POST')),
         ('/api/platform/integrations/instagram/comments', instagram_comments_handler(member,origin), ('GET','POST')),

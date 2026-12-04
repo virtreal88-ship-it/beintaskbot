@@ -5,22 +5,22 @@ import hashlib
 from tenant_ai_dialog_scope import lock_dialog
 from tenant_linear_policy import TenantLinearError, identifier
 
-PROVIDERS = ('connect','operator_widget','tiktok')
+PROVIDERS = ('connect','operator_widget','tiktok','instagram')
 
 
 def route_key(route):
     origin = {key:route[key] for key in ('kind','provider','channel_id','conversation_id')}
-    if route['provider']!='tiktok':
+    if route['provider'] not in ('tiktok','instagram'):
         origin['lead_id']=route['lead_id']
     return origin
 
 
 def make_route(provider,channel,thread,lead=None):
-    if (provider not in PROVIDERS or not isinstance(thread,str) or not 1<=len(thread)<=200
+    if (provider not in PROVIDERS or not isinstance(thread,str) or not 1<=len(thread)<=(512 if provider=='instagram' else 200)
             or any(ord(char)<32 for char in thread)):
         raise TenantLinearError('ai_tool_invalid_route',400)
     origin={'kind':'dialog','provider':provider,'channel_id':identifier(channel),'conversation_id':thread}
-    if provider!='tiktok':
+    if provider not in ('tiktok','instagram'):
         if type(lead) is not int or not 0<lead<2**63:
             raise TenantLinearError('ai_tool_invalid_route',400)
         origin['lead_id']=lead
@@ -114,6 +114,9 @@ def tiktok_evidence(profile,route,history,proof):
 
 async def read_remote_source(profile,route,history=None):
     """Fresh attestations are taken by the server, outside database locks."""
+    if route['provider']=='instagram':
+        from tenant_instagram_ai import read_evidence
+        return await read_evidence(profile,route)
     from tenant_external_dialog_route import verify
     from tenant_tiktok_api import read_exact_thread
     external={**route_key(route),'lead_id':0}
