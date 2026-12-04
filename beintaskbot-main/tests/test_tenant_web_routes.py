@@ -40,6 +40,7 @@ EXPECTED_ASSETS += ['/assets/tenant-kommo-settings.js', '/assets/tenant-shared-i
 EXPECTED_ASSETS += ['/assets/tenant-dialog-online-cache.js']
 EXPECTED_ASSETS += ['/assets/tenant-dialog-read-access.js']
 EXPECTED_ASSETS += ['/assets/tenant-instagram-dialogs.js']
+EXPECTED_ASSETS += ['/assets/tenant-instagram-ai.js','/assets/tenant-instagram-crm.js']
 EXPECTED_ASSETS += ['/assets/tenant-beinsystems-operator-settings.js']
 EXPECTED_ASSETS += ['/assets/tenant-operator-company-import.js']
 EXPECTED_ASSETS += ['/assets/tenant-ai-business-analyst.js']

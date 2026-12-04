@@ -50,3 +50,6 @@ jobs:
       - run: node tests/test_instagram_comments_browser.cjs
         env:
           CHROMIUM_PATH: /usr/bin/google-chrome
+      - run: node tests/test_instagram_ai_browser.cjs
+        env:
+          CHROMIUM_EXECUTABLE_PATH: /usr/bin/google-chrome

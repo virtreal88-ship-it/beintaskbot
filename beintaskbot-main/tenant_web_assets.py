@@ -73,6 +73,7 @@ ASSETS = (
     ('/assets/tenant-dialog-source-tabs.js', 'tenant-dialog-source-tabs.js', 'no-store'),
     ('/assets/tenant-tiktok-comments.js', 'tenant-tiktok-comments.js', 'no-store'),
     ('/assets/tenant-tiktok-dialogs.js', 'tenant-tiktok-dialogs.js', 'no-store'),
+    ('/assets/tenant-instagram-ai.js', 'tenant-instagram-ai.js', 'no-store'),
     ('/assets/tenant-instagram-dialogs.js', 'tenant-instagram-dialogs.js', 'no-store'),
     ('/assets/tenant-instagram-crm.js', 'tenant-instagram-crm.js', 'no-store'),
     ('/assets/tenant-instagram-media.js', 'tenant-instagram-media.js', 'no-store'),
