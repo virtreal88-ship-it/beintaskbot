@@ -1,6 +1,7 @@
 """Bounded polling of inbox and requests, with durable message and send identities."""
 import asyncio
 from contextlib import suppress
+from time import monotonic
 from uuid import UUID
 
 from aiohttp import web
@@ -14,6 +15,8 @@ class Direct:
         self.lock = lock
         self.inbox = Inbox(provider.source)
         self.folder = 0
+        self.business_account = None
+        self.account_checked_at = 0
 
     def session(self):
         if self.provider.status()['state'] != 'connected':
@@ -30,10 +33,10 @@ class Direct:
     def sync(self):
         owner, client = self.session()
         # Alternate top pages (new leads) and continuation pages (older requests and history).
-        folders = ('inbox','requests')
+        folders = ('inbox', 'requests', 'general')
         slot = self.folder
-        self.folder = (slot + 1) % 5
-        if slot == 4:
+        self.folder = (slot + 1) % (2 * len(folders) + 1)
+        if slot == 2 * len(folders):
             gap = self.inbox.gap()
             if gap:
                 thread = client.direct_thread(int(gap['thread']), amount=gap['depth'])
@@ -42,13 +45,26 @@ class Direct:
                 self.inbox.save_page(None,[thread],None,owner)
                 self.inbox.advance_gap(gap,thread.messages)
             return
-        folder = folders[slot % 2]
-        continuation = slot >= 2
+        folder = folders[slot % len(folders)]
+        continuation = slot >= len(folders)
         cursor = self.inbox.cursor(folder)
         if continuation and not cursor:
             return
-        fetch = client.direct_pending_chunk if folder == 'requests' else client.direct_threads_chunk
-        threads, after = fetch(cursor=cursor if continuation else None)
+        page_cursor = cursor if continuation else None
+        if folder == 'requests':
+            threads, after = client.direct_pending_chunk(cursor=page_cursor)
+        elif folder == 'general':
+            if self.business_account is None or monotonic() - self.account_checked_at >= 86400:
+                account = client.account_info()
+                if str(account.pk) != owner:
+                    raise ValueError('account_mismatch')
+                self.business_account = account.is_business
+                self.account_checked_at = monotonic()
+            if not self.business_account:
+                return
+            threads, after = client.direct_threads_chunk(box='general', cursor=page_cursor)
+        else:
+            threads, after = client.direct_threads_chunk(cursor=page_cursor)
         # A head refresh must never overwrite a still-outstanding backfill cursor.
         advance = continuation or not cursor
         self.inbox.save_page(folder if advance else None, threads, after, owner)

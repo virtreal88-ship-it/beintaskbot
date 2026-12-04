@@ -40,6 +40,29 @@ def test_page_and_checkpoint_commit_together(direct):
     assert inbox.cursor('requests') == 'next'
 
 
+@pytest.mark.parametrize('business', [False, True])
+def test_independent_inbox_request_and_general_cursors(direct, business):
+    row = page()
+    provider = Mock()
+    provider.account_info.return_value = Record(pk=42, is_business=business)
+    calls = []
+
+    def fetch(folder, cursor):
+        calls.append((folder, cursor))
+        return [row], None if cursor else folder + '-next'
+
+    provider.direct_threads_chunk.side_effect = lambda cursor, box='inbox': fetch(box, cursor)
+    provider.direct_pending_chunk.side_effect = lambda cursor: fetch('requests', cursor)
+    direct.session = lambda: ('42', provider)
+    for _ in range(7):
+        direct.sync()
+
+    folders = ['inbox', 'requests', 'general'] if business else ['inbox', 'requests']
+    assert calls == [(folder, None) for folder in folders] + [(folder, folder + '-next') for folder in folders]
+    assert len(direct.inbox.history('100', 50)) == 1
+    provider.account_info.assert_called_once()
+
+
 def test_send_lost_ack_cannot_reach_provider_twice(direct):
     direct.inbox.save_page('requests',[page()],None,'42')
     request = str(uuid.uuid4())
