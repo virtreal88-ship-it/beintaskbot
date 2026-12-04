@@ -1,6 +1,7 @@
 """Operator API for the pinned Direct account and its permission-filtered CRM history."""
 import hashlib
 import json
+import logging
 import re
 from http.client import HTTPConnection, HTTPException
 from urllib.parse import urlsplit
@@ -8,7 +9,7 @@ from uuid import UUID
 
 from aiohttp import ClientError, ClientSession, ClientTimeout, web
 from psycopg import OperationalError
-from psycopg.errors import UndefinedColumn, UndefinedTable
+from psycopg.errors import UndefinedTable
 from tenant_ai_agents_api import _expected, _origin
 from tenant_browser_calls_api import HEADERS, body
 from tenant_instagram_api import target
@@ -20,7 +21,28 @@ from worker_crm_capacity import CapacityUnavailable, WorkPool, dialog_io, sessio
 # A bounded pool holds a route lock through one provider dispatch, independently
 # of request cancellation. Login and other channels retain their own capacity.
 dispatch_io = WorkPool('crm-instagram-dispatch',3,6,50,9000)
+capability_io = WorkPool('crm-instagram-ai-options',2,2,2,1000)
 COMMON = {'expected_tenant_id','expected_user_id','source_revision'}
+
+
+def _ai_capabilities(profile,page):
+    # The history already passed the mandatory route checks. Optional services
+    # may be off, still migrating, or temporarily unavailable independently.
+    result={'can_transcribe':False}
+    if page.get('can_reply'):
+        try:
+            from tenant_instagram_ai import options
+            result['ai']=options(profile,page)
+        except Exception as error:
+            logging.getLogger(__name__).warning('instagram_draft_options_unavailable type=%s',type(error).__name__)
+            result['ai']={'available':False,'reason':'ai_company_not_ready'}
+    if page.get('can_comment'):
+        try:
+            from tenant_instagram_transcription import can_transcribe
+            result['can_transcribe']=can_transcribe(profile,page)
+        except Exception as error:
+            logging.getLogger(__name__).warning('instagram_audio_options_unavailable type=%s',type(error).__name__)
+    return result
 
 
 def _mode(request):
@@ -139,12 +161,13 @@ async def handle(request,member,origin):
                 raise TenantLinearError('external_route_unproven',409)
             pool=dispatch_io if mode in {'send','read'} else dialog_io
             result=await pool.run(operate,profile,mode,page,revision,data,lambda payload:_forward(url,headers,payload))
-            if mode=='history' and not request.query.get('before') and result.get('can_reply'):
-                from tenant_instagram_ai import options
+            if mode=='history':
+                result['can_transcribe']=False
+            if mode=='history' and not request.query.get('before') and result.get('can_comment'):
                 try:
-                    result['ai']=await dialog_io.run(options,profile,result)
-                except (UndefinedTable,UndefinedColumn,OperationalError,CapacityUnavailable):
-                    result['ai']={'available':False,'reason':'ai_company_not_ready'}
+                    result.update(await capability_io.run(_ai_capabilities,profile,result))
+                except CapacityUnavailable:
+                    result.update(ai={'available':False,'reason':'ai_company_not_ready'},can_transcribe=False)
         if writing:
             return web.json_response(result,headers=HEADERS)
         raw=json.dumps(result,ensure_ascii=False,separators=(',',':')).encode()

@@ -1,6 +1,7 @@
 """Instagram uses real CRM approvals and receipts against the existing SQL fixture."""
 import asyncio
 import json
+import os
 import time
 from unittest.mock import Mock
 from uuid import uuid4
@@ -17,6 +18,11 @@ from tenant_external_dialog_schema import migrate
 from tenant_linear_policy import TenantLinearError
 from test_ai_crm_tools_sources import configure,proposals,seed_trigger
 from test_internal_ai_tools import A,AGENT,PROFILE,database,db,grant,live,runtime,scenario,simulations,task_count,tools,workspace
+
+# The shared CI job already supplies localhost PostgreSQL. Keep the existing
+# portable PGlite fixture for developer machines without a native test instance.
+if os.environ.get('BEINTASKBOT_TEST_POSTGRES_DSN'):
+    from test_connect_channel_multiprocess import database
 
 
 @pytest.fixture
@@ -111,7 +117,7 @@ def test_approval_creates_one_document_on_verified_route(direct,workspace,action
         ON (r.tenant_id,r.id)=(d.tenant_id,d.route_id) WHERE provider='instagram'""")[0]['source_revision']==cmd['source_revision']
 
 
-@pytest.mark.parametrize('event',['customer','operator','close','expired'])
+@pytest.mark.parametrize('event',['customer','operator','close','expired','transfer','internal_comment'])
 def test_followup_stops_before_effect(direct,workspace,event):
     profile,route,page,cmd=direct
     grant()
@@ -128,13 +134,31 @@ def test_followup_stops_before_effect(direct,workspace,event):
         if incoming:page['dialog']['last_incoming']='two'
     elif event=='close':
         work.operate(profile,'work',page,cmd['source_revision'],{'action':'close','revision':1,'request':str(uuid4())})
+    elif event=='transfer':
+        workspace.execute("""INSERT INTO saas_tenant_members(tenant_id,telegram_id,role,display_name,permissions)
+             VALUES(%s,33,'manager','Staff','["dialogs","operator_api"]')""",(A,))
+        workspace.execute("""INSERT INTO saas_tenant_workflow_policies(tenant_id,policy_key,value)
+             VALUES(%s,%s,'{"employee_ids":[33]}')""",(A,'instagram_dialog_source_'+route['channel_id']))
+        workspace.commit()
+        work.operate(profile,'work',page,cmd['source_revision'],
+                     {'action':'transfer','revision':1,'target':'33','request':str(uuid4())})
+    elif event=='internal_comment':
+        work.operate(profile,'comment',page,cmd['source_revision'],
+                     {'note':'Private note for staff','revision':1,'request':str(uuid4())})
     else:
         page['dialog']['incoming_at']-=90_000_000_000
     workspace.execute("UPDATE saas_ai_follow_up_live SET last_step_at=now()-interval '2 minutes' WHERE id=%s",(sequence['id'],))
     workspace.commit()
     import logging
     asyncio.run(live.tick_remote(logging.getLogger(__name__)))
-    assert workspace.execute("SELECT state FROM saas_ai_follow_up_live")[0]['state']=='stopped'
+    status=workspace.execute("SELECT state,reason FROM saas_ai_follow_up_live")[0]
+    if event=='internal_comment':
+        assert status['state']=='active'
+        assert workspace.execute("SELECT state FROM saas_ai_tool_operations WHERE tool_id='task.create'")[0]['state']=='pending'
+    else:
+        assert status['state']=='stopped'
+        if event in ('customer','operator'):
+            assert status['reason']==('customer_replied' if event=='customer' else 'staff_replied')
     assert task_count(workspace)==0
 
 

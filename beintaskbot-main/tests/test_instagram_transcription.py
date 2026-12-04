@@ -79,6 +79,35 @@ def test_http_post_reuses_exact_source_and_reconciles_cost(clip,workspace):
     assert model.call_count==1
 
 
+def test_history_exposes_asr_permission_and_survives_optional_ai_failure(clip,monkeypatch):
+    from aiohttp import web
+    from aiohttp.test_utils import TestClient,TestServer
+    import tenant_instagram_ai as draft
+    import tenant_instagram_inbox as inbox
+    profile,proof,data,_,provider,_=clip
+    monkeypatch.setattr(inbox,'target',lambda *args:('http://crm.test/v1/dialogs',{}))
+    async def history(request):return await inbox.handle(request,lambda _:profile,'https://crm.test')
+    app=web.Application()
+    app.router.add_get('/dialogs',history)
+    query={'expected_tenant_id':A,'expected_user_id':str(profile['telegram_id']),'thread':data['thread'],
+           'source_revision':data['source_revision'],'limit':'16'}
+    def unavailable(*args):
+        raise RuntimeError('synthetic optional failure')
+    async def exercise():
+        async with TestClient(TestServer(app)) as client:
+            response=await client.get('/dialogs',params=query)
+            first=await response.json()
+            assert response.status==200 and first['can_transcribe'] and first['ai']['available']
+            monkeypatch.setattr(asr,'can_transcribe',unavailable)
+            monkeypatch.setattr(draft,'options',unavailable)
+            response=await client.get('/dialogs',params=query,headers={'If-None-Match':response.headers['ETag']})
+            fallback=await response.json()
+            assert response.status==200 and not fallback['can_transcribe'] and not fallback['ai']['available']
+            assert fallback['messages']==first['messages'] and fallback['can_reply'] and fallback['work']==first['work']
+    asyncio.run(exercise())
+    provider.assert_not_called()
+
+
 def test_possible_provider_acceptance_does_not_retry(clip,workspace):
     profile,proof,data,state,model,_=clip
     model.side_effect=TimeoutError()
