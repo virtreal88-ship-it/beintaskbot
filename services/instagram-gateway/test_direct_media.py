@@ -1,15 +1,31 @@
 import asyncio
 import json
 import uuid
+from contextlib import closing
 
 import pytest
 from aiohttp import ClientSession, web
 from aiohttp.test_utils import TestClient,TestServer
-from direct_media import approved_url,fetch_cdn,verify_bytes
+from direct_media import approved_url,attachment,fetch_cdn,verify_bytes
 from gateway import create_app
 from test_direct import direct,page
 
 PNG=b'\x89PNG\r\n\x1a\n' + b'fixture'
+
+
+def single_page_pdf():
+    content = bytearray(b'%PDF-1.4\n')
+    offsets = []
+    for i, obj in enumerate((b'<< /Type /Catalog /Pages 2 0 R >>', b'<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
+                             b'<< /Type /Page /Parent 2 0 R /MediaBox [0 0 480 180] >>'),1):
+        offsets.append(len(content))
+        content.extend(f'{i} 0 obj\n'.encode()+obj+b'\nendobj\n')
+    xref = len(content)
+    content.extend(b'xref\n0 4\n0000000000 65535 f \n')
+    for offset in offsets:
+        content.extend(f'{offset:010d} 00000 n \n'.encode())
+    content.extend(f'trailer\n<< /Size 4 /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n'.encode())
+    return bytes(content)
 
 
 @pytest.mark.parametrize('declared,content,status,expected',[
@@ -47,6 +63,64 @@ def test_cdn_image_uses_verified_type_within_approved_headers(monkeypatch, decla
                 with pytest.raises(ValueError):
                     await fetch_cdn(signed_url, 'image')
 
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize('direction',['incoming','outgoing'])
+def test_official_file_url_recovers_on_history_sync_and_downloads_in_exact_dialog(direct,monkeypatch,direction):
+    signed = 'https://lookaside.fbsbx.com/ig_messaging_cdn/?asset_id=fixture'
+    row = page()
+    record = row['messages']['data'][0]
+    if direction=='outgoing':
+        record.update({'from':{'id':'42'},'to':{'data':[{'id':'7'}]}})
+    record.update({'message':'','attachments':{'data':[{'file_url':signed}]}})
+    inbox,thread = direct.inbox,row['id']
+    def refresh():
+        inbox.save_page(None,[row],None,{'42'})
+        return inbox.history(thread,10)[0]['attachments'][0]
+    refresh()
+    # Older releases persisted the URL with an opaque unsupported key.
+    with closing(direct.provider.source.connect()) as db, db:
+        db.execute("UPDATE direct_attachments SET kind='unsupported',key='old' WHERE thread=?",(thread,))
+    assert inbox.history(thread,10)[0]['attachments'][0]['available'] is False
+    file = refresh()
+    assert file['kind']=='file' and file['available'] and signed not in json.dumps(file)
+    assert file==refresh() and len(inbox.history(thread,10))==1
+    assert attachment({'file_url':signed,'mime_type':'text/html','name':'x.pdf'},0)[1]=='unsupported'
+    assert attachment({'file_url':'https://elsewhere.example/x.pdf'},0)[1]=='unsupported'
+    assert attachment({'type':'share','file_url':signed},0)[1]=='unsupported'
+
+    async def run():
+        pdf = single_page_pdf()
+        reply = {'mime':'application/pdf','data':pdf}
+        async def serve(request):
+            return web.Response(body=reply['data'],content_type=reply['mime'])
+        cdn_app = web.Application()
+        cdn_app.router.add_get('/download',serve)
+        async with TestServer(cdn_app) as cdn, TestClient(TestServer(create_app(direct.provider,'t'*48,'tenant','source'))) as client:
+            original = ClientSession.get
+            def local_get(session,url,**options):
+                if url==signed:
+                    assert options['allow_redirects'] is False
+                    return original(session,cdn.make_url('/download'),**options)
+                return original(session,url,**options)
+            monkeypatch.setattr(ClientSession,'get',local_get)
+            headers = {'Authorization':'Bearer '+'t'*48,'X-Tenant-Id':'tenant','X-Source-Id':'source','X-Operator-Id':'14'}
+            params={'thread':thread,'peer':'7','generation':inbox.page_identity()['generation'],
+                    'message':record['id'],'key':file['key']}
+            async def get(**change):
+                return await client.get('/v1/attachment',headers=headers,params={**params,**change})
+            response=await get()
+            assert response.status==200 and response.content_type=='application/pdf' and await response.read()==pdf
+            for change in ({'peer':'9'},{'thread':'other'},{'message':'other'}):
+                assert (await get(**change)).status==404
+            for mime,data in [('text/html',pdf),('application/octet-stream',pdf),('application/pdf',b'<html></html>'),
+                              ('application/pdf',b'%PDF-1.7\n<html></html>\nstartxref\n8\n%%EOF\n')]:
+                reply.update(mime=mime,data=data)
+                assert (await get()).status==404
+            reply.update(mime='application/pdf',data=pdf)
+            monkeypatch.setattr('direct_media.media_limits',lambda kind:len(pdf)-1)
+            assert (await get()).status==404
     asyncio.run(run())
 
 

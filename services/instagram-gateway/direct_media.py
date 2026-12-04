@@ -1,5 +1,6 @@
 """Convert official Graph message attachments into scoped, non-secret history entries."""
 import hashlib
+import re
 from urllib.parse import urlsplit
 
 MIB = 1024 * 1024
@@ -42,6 +43,10 @@ def attachment(record, position):
             break
     if kind is None:
         kind = record.get('type') if record.get('type') in FORMATS else 'unsupported'
+        # An official attachment can consist solely of file_url. This is a
+        # downloadable file candidate; the CDN response must still prove PDF.
+        if not mime and not record.get('type') and approved_url(record.get('file_url')):
+            kind = 'file'
     payload = record.get('payload')
     if isinstance(payload,dict):
         raw_url = raw_url or payload.get('url')
@@ -100,6 +105,22 @@ def media_limits(kind):
     return (8 if kind=='image' else 25) * MIB
 
 
+def _downloaded_pdf(blob):
+    if not re.match(rb'%PDF-(?:1\.[0-7]|2\.0)[\r\n]', blob):
+        return False
+    trailer = re.search(rb'(?:^|[\r\n])startxref\s+([0-9]{1,12})\s+%%EOF\s*\Z', blob[-4096:])
+    if not trailer:
+        return False
+    offset = int(trailer[1])
+    section = blob[offset:offset+8192]
+    if re.match(rb'xref\s+[0-9]+\s+[0-9]+\s',section):
+        return True
+    # PDF 1.5+ can use an indirect cross-reference stream instead of a table.
+    header, separator, _ = section.partition(b'stream')
+    return bool(separator and re.match(rb'[0-9]+\s+[0-9]+\s+obj\s*<<',header)
+                and re.search(rb'/Type\s*/XRef\b',header))
+
+
 def verify_bytes(content, mime):
     kind = next((key for key,types in FORMATS.items() if mime in types),None)
     if not kind or not content or len(content)>media_limits(kind):
@@ -148,5 +169,7 @@ async def fetch_cdn(url, kind):
                 # restricted to supported images; serve the verified format.
                 mime = next((image_type for image_type, signature in IMAGE_SIGNATURES.items()
                              if blob.startswith(signature)), None)
+            if kind == 'file' and not _downloaded_pdf(blob):
+                raise ValueError('invalid_attachment_type')
             verify_bytes(blob,mime)
             return bytes(blob),mime
