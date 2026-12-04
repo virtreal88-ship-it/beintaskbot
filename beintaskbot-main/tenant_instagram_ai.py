@@ -10,6 +10,8 @@ from worker_crm_capacity import WorkPool
 
 
 draft_io = WorkPool('crm-instagram-copilot',2,4,65,9000)
+# Match the gateway's opaque Instagram message ID bound (webhooks and replies).
+MESSAGE_ID_LIMIT = 1024
 
 
 def binding(cur,tenant,route):
@@ -67,14 +69,21 @@ def _snapshot(profile,route,page):
     external={'provider':'instagram','channel_id':route['channel_id'],'conversation_id':thread,'lead_id':0}
     proof=attest(external,{**dialog,'thread':thread})
     messages=[]
-    for item in page.get('messages') or []:
-        if (item.get('thread')!=thread or item.get('direction') not in ('incoming','outgoing')
-                or item['direction']=='incoming' and item.get('sender')!=proof['peer_id']):
+    rows=page.get('messages') or []
+    for item in rows:
+        direction=item.get('direction')
+        if (item.get('thread')!=thread or direction not in ('incoming','outgoing','unknown')
+                or direction=='incoming' and item.get('sender')!=proof['peer_id']):
             raise TenantLinearError('ai_tool_context_changed',409)
-        messages.append({'id':item['id'],'body':item.get('body') or '','direction':item['direction'],
+        # Gateway may retain history with an unidentified sender. Do not submit
+        # it to the model or let an older unknown row invalidate an attested reply.
+        if direction=='unknown':
+            continue
+        messages.append({'id':item['id'],'body':item.get('body') or '','direction':direction,
                          'message_type':item.get('kind') or 'attachment'})
-    latest=messages[-1] if messages else {}
-    evidence={'actor':int(profile['telegram_id']),'proof':proof,'message':message_identity(latest),
+    # Never draft against an earlier inbound when the newest gateway row was unverified.
+    latest=messages[-1] if messages and rows[-1].get('direction')!='unknown' else {}
+    evidence={'actor':int(profile['telegram_id']),'proof':proof,'message':message_identity(latest,max_id_length=MESSAGE_ID_LIMIT),
               'last_incoming':dialog.get('last_incoming'),'incoming_at':dialog.get('incoming_at'),
               'incoming_body':latest.get('body') if latest.get('direction')=='incoming' and latest.get('message_type')=='text' else None}
     return evidence,messages

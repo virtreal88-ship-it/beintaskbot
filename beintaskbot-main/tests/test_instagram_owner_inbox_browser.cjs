@@ -15,7 +15,7 @@ const row={id:'300',title:'Example Customer',username:'sample',pending:1,preview
       const owner=role==='owner',writes=[],comments=[],events=[],uploads=[],actions=[],receiptChecks=[],interactive=[];
       const noticeId='abcd0000-0000-4000-8000-000000000123';
       const work={state:'waiting',operator:null,revision:2,source_revision:'source-revision',last_incoming:'1',available_actions:editor?['accept']:[]};
-      let blocked=false,access=true,rich=true;
+      let blocked=false,access=true,rich=true,holdHistory=null;
       const messages=[
         {id:'1',body:'Hello',kind:'text',direction:'incoming',ts:row.updated,attachments:[{key:'photo-1',name:'picture.png',kind:'image',available:true},{key:'audio-1',name:'voice.m4a',kind:'audio',available:true},{key:'missing',kind:'unsupported',available:false}]},
         {id:'out',body:'Quoted reply',kind:'text',direction:'outgoing',ts:row.updated+1,reply_to:'1'},
@@ -121,10 +121,15 @@ const row={id:'300',title:'Example Customer',username:'sample',pending:1,preview
           if(searchParams.has('thread'))assert.equal(searchParams.get('source_revision'),work.source_revision);
           if(searchParams.has('transfer_targets'))return route.fulfill({json:{targets:[{id:'456',name:'Employee B'}]}});
           const canReply=editor&&work.operator==='123'&&!blocked;
-          return route.fulfill({json:searchParams.has('thread')?{work,account_username:'company',internal_comments:comments,operator_events:events,can_transcribe:canReply,
+          const history=searchParams.has('thread');
+          const reply=history?{work,account_username:'company',internal_comments:comments,operator_events:events,can_transcribe:canReply,
             can_send_templates:canReply&&rich,can_send_media:canReply&&rich,can_message_action:canReply&&rich,
             can_comment:editor&&work.operator==='123'&&work.state==='accepted',can_reply:canReply,send_block_reason:canReply?null:blocked?'outside_window':work.state==='closed'?'closed':editor?'accept_required':'source_readonly',
-            messages}:{dialogs:[{...row,work}]}});
+            messages}:{dialogs:[{...row,work}]};
+          if(history&&holdHistory){
+            const held=holdHistory;holdHistory=null;held.entered();await held.release;
+          }
+          return route.fulfill({json:reply});
         }
         return route.fulfill({json:{success:true,result:pathname.endsWith('/dialogs')?{dialogs:[],channels:[],agents:[],next_offset:null}:{}}});
       });
@@ -203,7 +208,19 @@ const row={id:'300',title:'Example Customer',username:'sample',pending:1,preview
         await choice.locator('[type=url]').fill('https://example.com/support');await text.fill('Open support');await sendDraft.click();
         await options.waitFor({state:'hidden'});await page.waitForFunction(()=>document.querySelector('#operatorConversationContent .operator-composer textarea').value==='');
         assert.deepEqual(interactive[1].template,{kind:'buttons',options:[{type:'web_url',title:'Support',url:'https://example.com/support'}]});
-        rich=false;await reopen();
+        // Have an older history request still delivering yesterday's capabilities.
+        let entered,release;
+        const sawOldHistory=new Promise(resolve=>{entered=resolve;});
+        holdHistory={entered,release:new Promise(resolve=>{release=resolve;})};
+        const oldRead=reopen();
+        await sawOldHistory;
+        rich=false;
+        await page.evaluate(route=>{
+          window.__pendingFreshInstagramRead=window.tenantInstagramDialogs.openRoute(route);
+        },{provider:'instagram',channel_id:source,conversation_id:row.id,source_revision:work.source_revision});
+        release();
+        await oldRead;
+        assert(await page.evaluate(()=>window.__pendingFreshInstagramRead));
         assert(await configure.isHidden());assert(await content.locator('[data-instagram-attach]').isDisabled());
         assert(await menu.isHidden());assert(await text.isEnabled());
         rich=true;await reopen();
