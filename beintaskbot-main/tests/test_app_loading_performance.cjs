@@ -93,6 +93,8 @@ async function dialogTests(){
  try{
   w.tenantProfileSnapshot=profile;w.eval(read('docs/tenant-operator-i18n.js'));w.eval(read('docs/tenant-operator-dialogs.js'));
   emit('tenant-profile',profile);emit('tenant-view',{view:'dialogs'});await settle();assert.equal(requests.length,1,'profile, initial install, view share one list');
+  assert.equal(w.document.getElementById('operatorRows').getAttribute('aria-busy'),'true','screen readers still know the list is loading');
+  assert.equal(w.document.getElementById('operatorNotice').textContent,'','no red status during ordinary startup');
   reply(requests[0],list([row(1)]));await settle();assert.match(w.document.getElementById('operatorRows').textContent,/Synthetic 1/);
   emit('tenant-view',{view:'tasks'});emit('tenant-view',{view:'dialogs'});await settle();assert.equal(requests.length,1,'same-scope recent navigation reuses memory');
   const slow=w.tenantOperator.refresh();assert.equal(requests.length,2,'explicit/poll refresh bypasses completed reuse');
@@ -100,6 +102,8 @@ async function dialogTests(){
   const a=w.tenantOperator.openDialog(row(1)),b=w.tenantOperator.openDialog(row(2));const historyRequests=requests.filter(r=>r.url.includes('/history?'));
   reply(historyRequests[1],{dialog:row(2),messages:[],has_more:false});await b;reply(historyRequests[0],{dialog:row(1),messages:[],has_more:false});await a;
   assert.match(w.document.getElementById('operatorConversationHeader').textContent,/Synthetic 2/);
+  const failedList=w.tenantOperator.refresh();reply(requests.at(-1),{},503);await failedList;
+  assert.match(w.document.getElementById('operatorNotice').textContent,/Synthetic failure/,'real list errors remain visible');
   const inflight=w.tenantOperator.refresh();emit('tenant-profile',{...profile,member:{...profile.member,permissions:[],role:'worker'},capabilities:{modules:{dialogs:false}}});reply(requests.at(-1),list([row(1)]));await inflight;
   assert.equal(w.document.getElementById('operatorRows').textContent,'');assert.doesNotMatch(w.document.getElementById('operatorConversationContent').textContent,/Synthetic/);
   const count=requests.length;emit('tenant-view',{view:'dialogs'});assert.equal(requests.length,count,'revoked scope cannot reuse or fetch dialogs');

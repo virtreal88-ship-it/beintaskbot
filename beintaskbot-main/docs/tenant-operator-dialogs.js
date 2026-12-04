@@ -2170,7 +2170,7 @@
     const revision=++listRevision,version=epoch;
     const loadedCount=options.keepPages&&!append?Math.max(rows.length,nextOffset||0):0;
     let retryBusyGroups=false;
-    $('operatorRows').setAttribute('aria-busy','true');if(!rows.length)notice(t('loading'));
+    $('operatorRows').setAttribute('aria-busy','true');
     const promise=(async()=>{try{
       const needsRevision=!observed&&!append&&!messageRevision;
       const result=await api(needsRevision?key+'&message_revision=1':key);
