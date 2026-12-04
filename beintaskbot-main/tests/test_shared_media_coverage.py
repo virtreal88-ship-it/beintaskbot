@@ -253,10 +253,25 @@ def test_unknown_media_hold_survives_known_main_coverage_stop_without_pause(flow
     f['inbound']('image','');f['inbound']('text','Current photo question');f['process']()
     f['generate'].assert_not_called();f['send'].assert_not_called();f['observation'].assert_called_once()
     entries=db.execute('SELECT kind,state,reserved_microusd,actual_microusd FROM saas_ai_spend_reservations WHERE tenant_id=%s::uuid ORDER BY kind',(A,))
-    assert any(row['kind']=='active_primary' and row['state']=='released' and row['actual_microusd']==0 for row in entries)
+    # Text admission occurs at the final provider dispatch, not before media
+    # evidence is ready. This failed coverage never reserves a text call.
+    assert not any(row['kind']=='active_primary' for row in entries)
     assert any(row['kind']=='episode_media' and row['state']=='unknown' and row['reserved_microusd']==1000 for row in entries)
     assert db.execute("SELECT state FROM saas_ai_conversation_state WHERE tenant_id=%s::uuid AND channel_id=%s",(A,CA))[0]['state']=='active'
     f['process']();f['observation'].assert_called_once()
+    db.commit()
+
+
+def test_unpriced_text_model_cannot_start_paid_photo_preparation(flow,monkeypatch):
+    f=flow;db=f['db']
+    monkeypatch.setattr(media,'supports_images',lambda _:True)
+    monkeypatch.setenv('AI_TENANT_SPEND_LIMITS_MICROUSD',json.dumps({A:1000000}))
+    monkeypatch.setenv('AI_MODEL_PRICES_MICROUSD_PER_MILLION','{}')
+    monkeypatch.setenv('AI_MEDIA_OPERATION_PRICES_MICROUSD',json.dumps({'test-model':{'vision_low':1000}}))
+    f['inbound']('image','');f['inbound']('text','Current photo question');f['process']()
+    for call in ('generate','send','observation'):
+        f[call].assert_not_called()
+    assert db.execute('SELECT count(*) AS n FROM saas_ai_spend_reservations WHERE tenant_id=%s::uuid',(A,))[0]['n']==0
     db.commit()
 
 
