@@ -7,7 +7,8 @@ from http.client import HTTPConnection
 from urllib.parse import urlsplit
 from uuid import NAMESPACE_URL, uuid5
 
-from tenant_ai_agent_actions import handoff_reason
+from tenant_ai_agent_actions import handoff_reason, matching_triggers
+from tenant_ai_agent_crm_actions import phone_candidate
 from tenant_ai_agent_key_policy import choose_api_credential,platform_model_allowed
 from tenant_ai_agent_models import company_ready
 from tenant_ai_agent_safety import sanitize_virtual_reply,server_instructions
@@ -95,7 +96,23 @@ def _history(item,page):
         return None
     lines=[{'speaker':'customer' if m['direction']=='incoming' else 'operator','text':m['body'][:1200]}
            for m in messages if m.get('direction') in ('incoming','outgoing') and m.get('kind')=='text' and m.get('body')]
-    return lines,hashlib.sha256(latest['body'].encode()).hexdigest(),handoff_reason(latest['body'])
+    return lines,hashlib.sha256(latest['body'].encode()).hexdigest(),latest['body']
+
+
+def _reply_rules(cur,tenant,agent_id):
+    cur.execute("""SELECT id::text,version,trigger_type,condition,actions,
+        (extract(epoch FROM updated_at)*1000000)::bigint AS changed_us
+        FROM saas_ai_agent_triggers WHERE tenant_id=%s AND agent_id=%s AND enabled
+        ORDER BY id FOR SHARE""",(tenant,agent_id))
+    rules=cur.fetchall()
+    for rule in rules:
+        condition=rule['condition']
+        if (rule['trigger_type'] not in {'phrase','phone_received'} or
+            rule['actions']!=['handoff_after_reply'] or not isinstance(condition,dict) or
+            any(value for key,value in condition.items() if key!='phrase') or
+            (rule['trigger_type']=='phrase' and not str(condition.get('phrase') or '').strip())):
+            return None
+    return rules
 
 
 def _authorise(cur,active,item):
@@ -140,9 +157,7 @@ def _authorise(cur,active,item):
         return None
     exact=json.dumps([{'provider':'instagram','channel_id':source}])
     cur.execute("""SELECT a.id::text,a.version,a.model,a.language,a.instructions,a.schedule,a.scopes,a.delay_seconds,
-            a.response_policy,a.updated_at,(extract(epoch FROM a.updated_at)*1000000)::bigint AS changed_us,
-            EXISTS(SELECT 1 FROM saas_ai_agent_triggers r WHERE r.tenant_id=a.tenant_id AND r.agent_id=a.id
-                AND r.enabled) AS has_triggers
+            a.response_policy,a.updated_at,(extract(epoch FROM a.updated_at)*1000000)::bigint AS changed_us
         FROM saas_ai_agents a WHERE a.tenant_id=%s AND a.role='primary' AND a.enabled AND a.archived_at IS NULL
             AND a.mode='automatic' AND a.scopes @> %s::jsonb
             AND (%s::uuid IS NULL OR a.id=%s::uuid) ORDER BY a.id FOR SHARE OF a""",
@@ -151,11 +166,15 @@ def _authorise(cur,active,item):
     if len(agents)!=1:return None
     agent=agents[0]
     if (not agent['model'] or not is_open(agent['schedule'])
-            or agent['has_triggers'] or agent['response_policy'].get('enabled') is True
+            or agent['response_policy'].get('enabled') is True
             or agent['changed_us']>item['seen_us']):
         # This first transport is reply-only. Do not bypass an agent's rule,
         # handoff, no-answer or explicit CRM operation to send anyway.
         return None
+    reply_rules=_reply_rules(cur,tenant,agent['id'])
+    if reply_rules is None or any(rule['changed_us']>item['seen_us'] for rule in reply_rules):
+        return None
+    agent['reply_rules']=reply_rules
     if item['seen_us']+agent['delay_seconds']*1_000_000>_NOW():
         return 'defer'
     rules=[row for row in agent['scopes'] if row.get('provider')=='instagram'
@@ -166,7 +185,8 @@ def _authorise(cur,active,item):
           AND source_revision=%s""",key)
     if cur.fetchone()['n']>=settings['max_replies_per_chat']:return None
     version=(settings['updated_at'],settings['credential_version'],agent['id'],agent['version'],
-             agent['updated_at'],(selected or {}).get('revision'))
+             agent['updated_at'],(selected or {}).get('revision'),
+             tuple((rule['id'],rule['version']) for rule in reply_rules))
     instructions='\n'.join((settings['company_instructions'],agent['instructions'],rules[0].get('instructions') or ''))
     return settings,agent,version,instructions
 
@@ -224,17 +244,21 @@ def _model(settings,agent,tenant,instructions,lines,item):
     return text.encode()[:1000].decode('utf-8','ignore').strip() or None
 
 
+def _mark_human(cur,active,item,agent_id,reason):
+    cur.execute("""INSERT INTO saas_ai_conversation_state AS s
+        (tenant_id,provider,channel_id,conversation_id,agent_id,state,reason)
+        VALUES(%s,'instagram',%s,%s,%s,'human',%s)
+        ON CONFLICT(tenant_id,provider,channel_id,conversation_id) DO UPDATE SET
+        state='human',reason=excluded.reason,revision=s.revision+1,updated_at=now()
+        WHERE s.state='active' OR s.reason='operator_agent_assigned'""",
+        (active[0],item['source_revision'],item['thread'],agent_id,reason))
+
+
 def _pause(active,item,version,reason):
     with _connect() as conn,conn.cursor() as cur:
         check=_authorise(cur,active,item)
         if check and check!='defer' and check[2]==version:
-            cur.execute("""INSERT INTO saas_ai_conversation_state AS s
-                (tenant_id,provider,channel_id,conversation_id,agent_id,state,reason)
-                VALUES(%s,'instagram',%s,%s,%s,'human',%s)
-                ON CONFLICT(tenant_id,provider,channel_id,conversation_id) DO UPDATE SET
-                state='human',reason=excluded.reason,revision=s.revision+1,updated_at=now()
-                WHERE s.state='active' OR s.reason='operator_agent_assigned'""",
-                (active[0],item['source_revision'],item['thread'],check[1]['id'],reason))
+            _mark_human(cur,active,item,check[1]['id'],reason)
         _finish(cur,item,'skipped')
 
 
@@ -254,7 +278,7 @@ def _dispatch(url,headers,body):
         connection.close()
 
 
-def _send(active,item,version,digest,text,url,headers):
+def _send(active,item,version,digest,text,url,headers,*,reply_then_handoff=False):
     with _connect() as conn,conn.cursor() as cur:
         cur.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s,0))",
                     ('instagram-automatic-cursor:'+active[0]+':'+active[1],))
@@ -274,7 +298,12 @@ def _send(active,item,version,digest,text,url,headers):
             'mid':mid,'ts':item['ts_us'],'seen':item['seen_us'],'digest':digest,'after':item['baseline']}}
         # Route/share locks are held through the provider exchange. A completed
         # transfer/takeover wins against any send which had not begun.
-        _finish(cur,item,_dispatch(url,headers,body))
+        status=_dispatch(url,headers,body)
+        if reply_then_handoff and status in {'sent','unknown'}:
+            # Do not send another automatic reply following an ambiguous receipt.
+            _mark_human(cur,active,item,check[1]['id'],
+                'trigger_reply_sent_then_handoff' if status=='sent' else 'instagram_automatic_send_unknown')
+        _finish(cur,item,status)
 
 
 async def deliver():
@@ -299,13 +328,15 @@ async def deliver():
                 await asyncio.to_thread(_complete,item,'skipped')
                 continue
             settings,agent,version,instructions=prepared
-            lines,digest,handoff=snapshot
+            lines,digest,latest=snapshot
+            handoff=handoff_reason(latest)
             if handoff:
                 await asyncio.to_thread(_pause,active,item,version,handoff)
                 continue
+            reply_then_handoff=bool(matching_triggers(agent['reply_rules'],latest,phone=phone_candidate(latest)))
             text=await asyncio.to_thread(_model,settings,agent,tenant,instructions,lines,item)
             if text:
-                await asyncio.to_thread(_send,active,item,version,digest,text,url,headers)
+                await asyncio.to_thread(_send,active,item,version,digest,text,url,headers,reply_then_handoff=reply_then_handoff)
             else:
                 await asyncio.to_thread(_complete,item,'skipped')
         except Exception:
