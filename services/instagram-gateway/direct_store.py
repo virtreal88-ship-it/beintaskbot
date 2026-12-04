@@ -102,7 +102,7 @@ class Inbox:
                     if direction=='incoming':
                         # Old rows have no arrival timestamp. Re-reading pre-upgrade history is not a new event.
                         db.execute("""INSERT OR IGNORE INTO incoming_receipts(thread,message,first_seen_us)
-                            SELECT ?,?,? WHERE NOT EXISTS(SELECT 1 FROM messages WHERE thread=? AND id=?)""",
+                            SELECT ?,?,? WHERE NOT EXISTS(SELECT 1 FROM messages WHERE thread=? AND id=? AND direction<>'unknown')""",
                             (thread_id,item['id'],observed_us,thread_id,item['id']))
                     db.execute("""INSERT INTO messages VALUES(?,?,?,?,?,?,?)
                         ON CONFLICT(thread,id) DO UPDATE SET ts=excluded.ts,body=excluded.body,
@@ -136,6 +136,23 @@ class Inbox:
     def page_identity(self):
         with closing(self.source.connect()) as db:
             return self.account_identity(db)
+
+    def notification_page(self, generation, after, since):
+        """Read immutable arrivals without turning historical imports into new leads."""
+        with closing(self.source.connect()) as db:
+            db.execute("BEGIN")
+            current = self.account_identity(db)['generation']
+            if current != generation:
+                high = db.execute('SELECT coalesce(max(rowid),0) FROM incoming_receipts').fetchone()[0]
+                return {'generation':current,'after':high,'since':time.time_ns()//1000,'events':[]}
+            rows = db.execute("""SELECT r.rowid AS seq,r.thread,r.message,r.first_seen_us,m.ts,t.peer,
+                    m.direction='incoming' AND m.sender=t.peer AND m.kind<>'deleted' AND
+                    NOT EXISTS(SELECT 1 FROM conflicting_threads c WHERE c.id=t.id) AS confirmed
+                FROM incoming_receipts r LEFT JOIN messages m ON m.thread=r.thread AND m.id=r.message
+                LEFT JOIN threads t ON t.id=r.thread WHERE r.rowid>? ORDER BY r.rowid LIMIT 100""",(after,)).fetchall()
+            events=[{'thread':r['thread'],'mid':r['message'],'peer':r['peer'],'ts':r['ts'],'seen':r['first_seen_us']}
+                    for r in rows if r['confirmed'] and r['first_seen_us']>=since and since<=r['ts']<=r['first_seen_us']+300_000_000]
+            return {'generation':current,'after':rows[-1]['seq'] if rows else after,'since':since,'events':events}
 
     def dialogs(self, offset, limit, actor='', thread=None):
         with closing(self.source.connect()) as db:

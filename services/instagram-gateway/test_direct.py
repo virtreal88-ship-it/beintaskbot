@@ -61,6 +61,33 @@ def test_reply_to_scoped_peer_once_and_merge_echo(direct):
     assert [item['direction'] for item in inbox.history(row['id'],10)] == ['incoming','outgoing']
 
 
+def test_staff_arrivals_exclude_history_echoes_conflicts_and_replays(direct,monkeypatch):
+    inbox=direct.inbox
+    now=int(time.time())
+    monkeypatch.setattr(time,'time_ns',lambda:now*10**9)
+    row=page(now-5)
+    inbox.save_page(None,[row],None,{'42'})
+    baseline=inbox.notification_page('',0,0)
+    assert not baseline['events'] and baseline['after']==1
+    monkeypatch.setattr(time,'time_ns',lambda:(now+2)*10**9)
+    sample=row['messages']['data'][0]
+    row['messages']['data'].extend([
+        {**sample,'id':'fresh','created_time':now+1},
+        {**sample,'id':'older-import','created_time':now-5},
+        {**sample,'id':'echo','from':{'id':'42'},'created_time':now+1}])
+    conflicting=page(now+1);conflicting['id']='different'
+    inbox.save_page(None,[row,conflicting],None,{'42'})
+    conflicting['participants']['data'][1]['id']='3'
+    inbox.save_page(None,[conflicting,row],None,{'42'})
+    def read(offset):
+        return inbox.notification_page(baseline['generation'],offset,baseline['since'])
+    items=read(baseline['after'])
+    assert [e['mid'] for e in items['events']]==['fresh']
+    assert set(items['events'][0])=={'thread','peer','mid','ts','seen'}
+    assert read(items['after'])['events']==[]
+    assert inbox.notification_page('x',0,baseline['since'])['events']==[]
+
+
 @pytest.mark.parametrize('reason', ['lost_ack','old','foreign','permission'])
 def test_reply_failure_cannot_send_again(direct, reason):
     row = page(int(time.time())-90000 if reason=='old' else None)

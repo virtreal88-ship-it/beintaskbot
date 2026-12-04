@@ -75,8 +75,12 @@ def _eligible(cur, tenant, actor, policy):
       to_regclass('saas_internal_consultations') IS NOT NULL AS consultations,
       to_regclass('saas_tenant_webhook_events') IS NOT NULL AS webhooks,
       to_regclass('saas_approval_notification_events') IS NOT NULL AS approval_events,
+      to_regclass('saas_instagram_notice_cursor') IS NOT NULL AND to_regclass('saas_instagram_dialog_work') IS NOT NULL
+        AND to_regclass('saas_crm_notice_events') IS NOT NULL AS instagram_notices,
       to_regclass('saas_task_commands') IS NOT NULL AS approval_commands""")
     ready = cur.fetchone() or {}
+    from tenant_instagram_notices import bell_guard
+    instagram_guard,instagram_args=bell_guard(policy,ready.get('instagram_notices'))
     consult_joins = ''
     consult_columns = 'NULL::text AS reply_id,NULL::text AS consultation_id,NULL::text AS source_channel,NULL::text AS source_conversation,NULL::bigint AS source_lead,NULL::text AS case_id'
     consult_guard = 'FALSE'
@@ -231,14 +235,15 @@ def _eligible(cur, tenant, actor, policy):
         WHEN event_key ~ '^(ai_handoff|new_lead):' THEN 'deals'
         ELSE 'account' END AS module FROM personal
     ), eligible AS NOT MATERIALIZED (
-      SELECT p.* FROM classified p WHERE (CASE WHEN p.is_reply THEN p.reply_allowed ELSE
+      SELECT p.* FROM classified p WHERE (CASE WHEN split_part(p.event_key,':',1)='instagram_incoming'
+        THEN (''' + instagram_guard + ''') WHEN p.is_reply THEN p.reply_allowed ELSE
         (p.target_url='' OR p.target_url ~ '^/app([?][^#[:cntrl:]]*)?$') AND (''' + module_case + ''')
         AND (p.target_state='case' OR (
         (p.target_view<>'support' OR (''' + ticket_guard + '''))
         AND (p.target_view<>'dialogs' OR (''' + dialog_guard + '''))
         AND (p.target_view NOT IN ('deals','customers') OR (''' + deal_guard + ''')))) END) AND (''' + support_guard + ''')
     ) '''
-    return sql, [*proof_params, tenant, actor, *deal_args, *support_args]
+    return sql, [*proof_params, tenant, actor, *instagram_args, *deal_args, *support_args]
 
 
 def _cursor(value, status):

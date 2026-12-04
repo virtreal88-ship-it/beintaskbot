@@ -2832,7 +2832,7 @@
     window.tenantInstagramDialogs?.mount(member,instagram && !embeddedConversation && !colleagueId() && (!workScope || workScope==='own-work')
       && (!tikTokChannel || tikTokChannel==='instagram:'+instagram)
       && !$('operatorAgent')?.value && !$('operatorState')?.value ? instagram : null,
-      searchValue($('operatorSearch')).trim(),queueMode(),workScope==='own-work');
+      searchValue($('operatorSearch')).trim(),queueMode(),workScope==='own-work',!embeddedConversation&&!colleagueId()&&instagram);
     window.tenantTikTokDialogs?.mount(member, (nativeTikTok || capabilities.tiktok_gateway === true && member?.role === 'owner')
       && !embeddedConversation && !colleagueId() && (!workScope || nativeTikTok && workScope==='own-work')
       && (!tikTokChannel || nativeTikTok && tikTokChannel==='tiktok:'+nativeTikTok)

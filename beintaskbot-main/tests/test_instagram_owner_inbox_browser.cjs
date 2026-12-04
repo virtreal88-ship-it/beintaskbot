@@ -13,6 +13,7 @@ const row={id:'300',title:'Example Customer',username:'sample',pending:1,preview
   try {
     for(const [role,width,editor,lang] of [['owner',1280,true,'ru'],['employee',390,true,'az'],['employee',390,false,'en']]){
       const owner=role==='owner',writes=[],comments=[],events=[],uploads=[],actions=[],receiptChecks=[],interactive=[];
+      const noticeId='abcd0000-0000-4000-8000-000000000123';
       const work={state:'waiting',operator:null,revision:2,source_revision:'source-revision',last_incoming:'1',available_actions:editor?['accept']:[]};
       let blocked=false,access=true,rich=true;
       const messages=[
@@ -82,6 +83,10 @@ const row={id:'300',title:'Example Customer',username:'sample',pending:1,preview
         if(pathname==='/api/platform/integrations/instagram/dialogs'){
           assert.equal(searchParams.get('expected_tenant_id'),tenant);
           if(!access)return route.fulfill({status:403,json:{error:'forbidden'}});
+          if(searchParams.has('notice')){
+            assert.equal(searchParams.get('notice'),noticeId);assert.equal(req.method(),'GET');
+            return route.fulfill({json:{route:{provider:'instagram',channel_id:source,conversation_id:row.id,source_revision:work.source_revision}}});
+          }
           if(req.method()==='POST'){
             const data=req.postDataJSON();
             assert.equal(data.source_revision,work.source_revision);
@@ -123,8 +128,8 @@ const row={id:'300',title:'Example Customer',username:'sample',pending:1,preview
         }
         return route.fulfill({json:{success:true,result:pathname.endsWith('/dialogs')?{dialogs:[],channels:[],agents:[],next_offset:null}:{}}});
       });
-      await page.goto('https://crm.test/app?view=dialogs&site_lang='+lang);
-      await page.locator('[data-thread-key*="instagram"]').click();
+      await page.goto('https://crm.test/app?view=dialogs&site_lang='+lang+(owner?'&instagram_notice='+noticeId:''));
+      if(!owner)await page.locator('[data-thread-key*="instagram"]').click();
       const text=page.locator('#operatorConversationContent .operator-composer textarea');
       await page.locator('#operatorConversationContent .operator-message').first().waitFor({timeout:8000}).catch(async error=>{
         throw new Error([error.message,...errors,await page.locator('#operatorConversationContent').innerText()].join('\n'));

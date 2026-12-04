@@ -49,7 +49,7 @@ def claim(channel: str) -> dict | None:
               LEFT JOIN saas_push_devices p ON p.endpoint_hash=d.endpoint_hash AND d.channel='push'
               LEFT JOIN saas_member_push_devices b ON b.tenant_id=d.tenant_id AND b.telegram_id=d.recipient_id
                 AND b.endpoint_hash=d.endpoint_hash AND d.channel='push'
-              WHERE d.channel=%s AND d.status='pending' ORDER BY d.updated_at,d.event_id
+              WHERE d.channel=%s AND d.status='pending' AND (e.kind<>'instagram' OR d.updated_at<=now()) ORDER BY d.updated_at,d.event_id
               LIMIT 1 FOR UPDATE OF d SKIP LOCKED''', (channel,))
             item = cur.fetchone()
             if not item:
@@ -58,6 +58,11 @@ def claim(channel: str) -> dict | None:
             from tenant_dialog_rollout import guard as rollout_guard
             rollout_guard(cur, tenant)
             member = next((m for m in profiles(cur, tenant) if m['telegram_id'] == item['recipient_id']), None)
+            if item['kind']=='instagram':
+                from tenant_instagram_notices import prepare_push
+                prepare_push(cur,member,item)
+                conn.commit()
+                return item
             row = resource(cur, tenant, item['kind'], item['source_key'])
             target_url=''
             connect_route=None
@@ -153,6 +158,9 @@ def dispatch_guarded(item, callback):
         with conn.cursor() as cur:
             from tenant_dialog_rollout import guard as rollout_guard
             rollout_guard(cur, tenant)
+            if item.get('kind')=='instagram':
+                from tenant_instagram_notices import dispatch_push
+                return dispatch_push(cur,item,callback)
             # Even legacy dispatch retains the barrier: activation cannot race
             # a notification already admitted before the mode transition.
             if not scoped_access_enabled() and not lifecycle_enabled(cur, tenant):
