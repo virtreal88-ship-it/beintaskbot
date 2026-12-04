@@ -3528,7 +3528,7 @@
     promotableDialogPreviews.delete(shell);
     patch(shell,template.content.firstElementChild);
   }
-  function renderDialogCachedPreview(route,page){
+  function renderDialogCachedPreview(route,page,{newShell=false}={}){
     const content=$('operatorConversationContent'),header=$('operatorConversationHeader');
     if(!content)return;
     const key=dialogKey(route),existing=content.querySelector('[data-operator-dialog]');
@@ -3538,7 +3538,7 @@
     }
     if(header){header.className='operator-conversation-header';header.innerHTML=`<button type="button" class="operator-back-to-list" data-operator-back aria-label="${esc(t('backToList'))}" title="${esc(t('backToList'))}">‹</button><div class="operator-conversation-head-copy">${dialogueHeaderIdentity(route,{interactive:false,showAvatar:false})}</div>`;}
     const cachedHistory=cachedDialogMessageMarkup(route,page);
-    if(existing?.querySelector('#chatRows')){
+    if(!newShell&&existing?.querySelector('#chatRows')){
       existing.dataset.dialogKey=key;existing.dataset.cacheProvisional='true';existing.classList.add('operator-dialog-cache-preview');existing.classList.remove('operator-dialog-loading');existing.setAttribute('aria-busy','true');
       const chat=existing.querySelector('#chatRows');chat.dataset.dialogScrollRestoring='true';chat.innerHTML=cachedHistory;chat.dataset.scrollStorageKey=contextKey('scroll',route);
       if(chat.dataset.dialogScrollBound!=='true'){chat.dataset.dialogScrollBound='true';chat.addEventListener('scroll',()=>{if(chat.dataset.dialogScrollRestoring==='true')return;try{sessionStorage.setItem(chat.dataset.scrollStorageKey||contextKey('scroll',currentDialog),String(chat.scrollTop));}catch{}});}
@@ -4099,9 +4099,6 @@
     const cachedPreview=!retained&&!embeddedConversation?cachedDialogPreview(route):null;if(!retained&&routeChanged){const scrollKey=contextKey('scroll',route);try{const saved=sessionStorage.getItem(scrollKey);if(cachedPreview||saved!==null&&Number(saved)===0)sessionStorage.removeItem(scrollKey);}catch{}}
     if(cached&&embeddedConversation){cached.dialog={...cached.dialog,dialog_company_name:route.dialog_company_name??cached.dialog.dialog_company_name,...(route.case_attachment?{case_attachment:route.case_attachment}:{})};delete cached.dialog.company_binding;currentDialog=cached.dialog;selectedDialog=cached.dialog;currentPage=cached;renderRows();renderDialog(cached,{suppressRead:true});}
     
-    else if(!retained){currentPage=null;updateSelectedDialogRows();renderDialogSkeleton(route,receipt);if(receipt)armReadWindow(route,receipt);}
-    if(routeChanged&&hadPrevious)deferChatCleanup(currentDialog,revision,true);
-    if(!renewal){content?.setAttribute('aria-busy','true');notice('');}
     let splitHistory=null,access=null;
     if(separateMode){
       serverWindows=true;
@@ -4121,7 +4118,21 @@
         onGrant(){if(separateRead===access&&access.allows()&&suspendedRoute)resumeSuspended();}
       });
       separateRead=access;
-      if(access){
+    }
+    if(!retained&&!(cached&&embeddedConversation)){
+      currentPage=null;
+      updateSelectedDialogRows();
+      const warm=options.readingPosition?null:access?.cachedNow?.();
+      const warmLegacy=receipt&&cachedPreview&&sameDialog(receipt.dialog,route)
+        &&window.tenantDialogOnlineCache.remaining(receipt)>0?cachedPreview:null;
+      const preview=warm&&sameDialog(warm.dialog,route)?warm:warmLegacy;
+      if(preview)renderDialogCachedPreview({...route,...preview.dialog},preview,{newShell:true});
+      else renderDialogSkeleton(route,receipt);
+      if(receipt)armReadWindow(route,receipt);
+    }
+    if(routeChanged&&hadPrevious)deferChatCleanup(currentDialog,revision,true);
+    if(!renewal){content?.setAttribute('aria-busy','true');notice('');}
+    if(access){
         splitHistory=readDialogHistory(route,knownTimeline,options.groupWorkRefresh);
         splitHistory.catch(()=>{});
         const state=await access.ready();
@@ -4132,7 +4143,6 @@
           if(access!==separateRead||version!==epoch||revision!==openRevision||readSerial!==dialogReadSerial||!access.allows())return false;
           if(warm&&sameDialog(warm.dialog,route))renderDialogCachedPreview({...route,...warm.dialog},warm);
         }
-      }
     }
     if(receipt?.transcript&&!retained){
       await new Promise(resolve=>afterLayout(()=>setTimeout(resolve,0)));
