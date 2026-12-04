@@ -198,7 +198,7 @@ FACTORIES += ('business_analyst_handler','business_analyst_preferences_handler',
 FACTORIES += ('reminders_handler','employee_work_status_handler')
 FACTORIES += ('call_recordings_handler','browser_calls_handler','call_sources_handler')
 FACTORIES += ('whatsapp_integration_handler',)
-FACTORIES += ('tiktok_handler','instagram_handler','instagram_inbox_handler')
+FACTORIES += ('tiktok_handler','instagram_handler','instagram_inbox_handler','instagram_comments_handler')
 FACTORIES += ('external_documents_handler',)
 EXPECTED_API += (('POST','/api/platform/dialog-documents'),)
 EXPECTED_API += (('GET','/api/platform/integrations/tiktok/dialogs'),('POST','/api/platform/integrations/tiktok/dialogs'))
@@ -209,9 +209,11 @@ EXPECTED_API += (('GET','/api/platform/integrations/instagram/webhook'),('POST',
 EXPECTED_API += (('GET','/api/platform/integrations/instagram/attachment'),('POST','/api/platform/integrations/instagram/attachment'),
                  ('POST','/api/platform/integrations/instagram/message-action'))
 EXPECTED_ASSETS += ['/assets/tenant-instagram-media.js','/assets/tenant-instagram-choices.js']
+EXPECTED_API += (('GET','/api/platform/integrations/instagram/comments'),('POST','/api/platform/integrations/instagram/comments'))
 EXPECTED_API += (('GET','/api/platform/integrations/whatsapp'),('POST','/api/platform/integrations/whatsapp'))
 FACTORIES += ('native_whatsapp_handler','dialog_compose_handler','whatsapp_message_actions_handler')
 EXPECTED_ASSETS += ['/assets/tenant-tiktok-comments.js']
+EXPECTED_ASSETS += ['/assets/tenant-instagram-comments.js']
 EXPECTED_ASSETS += ['/assets/tenant-dialog-new-chat.js','/assets/tenant-whatsapp-message-actions.js']
 EXPECTED_API += tuple((method,path) for method in ('GET','POST') for path in (
     '/api/platform/ai/dialogs/new','/api/platform/crm/chat/edit-message','/api/platform/crm/chat/delete-message'))

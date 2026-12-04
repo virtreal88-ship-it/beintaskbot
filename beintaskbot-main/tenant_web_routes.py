@@ -35,6 +35,7 @@ from tenant_tiktok_api import handler as tiktok_handler
 from tenant_instagram_api import handler as instagram_handler, inbox_handler as instagram_inbox_handler
 from tenant_instagram_attachments import handler as instagram_attachment_handler
 from tenant_instagram_webhook import webhook as instagram_webhook
+from tenant_instagram_comments import handler as instagram_comments_handler
 from tenant_external_dialog_documents_api import handler as external_documents_handler
 from tenant_chat_review_api import handler as chat_review_handler
 from tenant_diagnostics_api import handler as diagnostics_handler
@@ -100,6 +101,7 @@ def feature_routes(context: TenantWebContext) -> list[tuple[str, str, Handler]]:
         ('/api/platform/integrations/instagram/attachment', instagram_attachment_handler(member,origin), ('GET','POST')),
         ('/api/platform/integrations/instagram/message-action', instagram_attachment_handler(member,origin,actions=True), ('POST',)),
         ('/api/platform/integrations/instagram/webhook',instagram_webhook,('GET','POST')),
+        ('/api/platform/integrations/instagram/comments', instagram_comments_handler(member,origin), ('GET','POST')),
         ('/api/platform/dialogs/read-access', dialog_read_access_handler(member,origin,logger), ('POST',)),
         ('/api/platform/dialog-documents', external_documents_handler(member,origin,logger), ('POST',)),
         ('/api/platform/browser-calls/{call_id:[0-9a-fA-F-]{36}}/audio', call_sources_handler(member,origin,logger,'audio'), ('GET',)),

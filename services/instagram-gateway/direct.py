@@ -8,6 +8,7 @@ from contextlib import closing
 from aiohttp import ClientError
 import direct_media
 import direct_events
+import direct_comments
 from http.client import HTTPException
 from uuid import UUID
 
@@ -41,7 +42,7 @@ class Direct:
                 db.execute("BEGIN IMMEDIATE")
                 self.inbox.account_identity(db)
                 for group in groups:
-                    direct_events.ingest(db,group['entry'],owners)
+                    direct_events.ingest(db,group['entry'],owners,on_comments=direct_comments.ingest_changes,canonical_owner=owner)
         except (ValueError,TypeError,LookupError,AttributeError):
             raise web.HTTPBadRequest() from None
         return web.json_response({'received':True})
@@ -345,6 +346,9 @@ class Direct:
                 else:
                     offset = max(0,int(request.query.get('offset',0)))
                     result = {**identity, 'dialogs':self.inbox.dialogs(offset,limit,actor)}
+                    if offset==0:
+                        from direct_comments import inbox_summary
+                        result['comments_summary']=inbox_summary(self,identity['account_id'],actor)
             return web.json_response(result,headers={'Cache-Control':'no-store'})
         except LookupError:
             raise web.HTTPNotFound() from None

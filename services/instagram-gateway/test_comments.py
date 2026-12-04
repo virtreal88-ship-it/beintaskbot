@@ -1,0 +1,136 @@
+import time
+import uuid
+from contextlib import closing
+from datetime import datetime,timezone
+import pytest
+
+from direct_comments import command,ingest_changes,install,listing,mark_read,private_route,reconcile,replies,sync
+from test_direct import direct,page
+
+
+@pytest.fixture
+def lead(direct):
+    source=direct.provider.source
+    with closing(source.connect()) as db,db:
+        install(db)
+        change={'field':'comments','value':{'id':'120','from':{'id':'7','username':'client'},
+            'media':{'id':'301','media_product_type':'REELS','permalink':'https://www.instagram.com/reel/example/'},
+            'timestamp':datetime.now(timezone.utc).isoformat(),'text':'Is this available?'}}
+        ingest_changes(db,'42',[change,change,{'field':'messages','value':change['value']}])
+    direct.inbox.save_page(None,[page()],None,{'42'})
+    generation=direct.inbox.page_identity()['generation']
+    return direct,{'id':'120','request':str(uuid.uuid4()),'generation':generation}
+
+
+def test_public_reply_uses_exact_comment_and_safe_replay(lead):
+    direct,base=lead
+    rows=listing(direct)['items']
+    assert len(rows)==1 and rows[0]['thread']==page()['id']
+    assert rows[0]['permalink']=='https://www.instagram.com/reel/example/'
+    args={**base,'action':'public_reply','text':'Reply'}
+    graph=direct.provider.client.return_value
+    graph.request.return_value={'id':'552'}
+    assert command(direct,'10',args)==command(direct,'10',args)=={'state':'accepted','receipt':'552'}
+    graph.request.assert_called_once_with('/v27.0/120/replies',payload={'message':'Reply'})
+    assert [r['parent'] for r in listing(direct)['items']].count('120')==1
+    with pytest.raises(ValueError):command(direct,'11',args)
+
+
+def test_private_reply_one_per_comment_outcome_and_limits(lead):
+    direct,base=lead
+    graph=direct.provider.client.return_value
+    args={**base,'action':'private_reply','text':'Details?','proof':private_route(direct,base['id'])}
+    graph.request.side_effect=TimeoutError()
+    assert command(direct,'10',args)['state']=='unknown'
+    assert command(direct,'10',args)['state']=='unknown'
+    assert command(direct,'11',{**args,'request':str(uuid.uuid4())})['state']=='already_pending_or_sent'
+    graph.request.assert_called_once_with('/v27.0/me/messages',payload={'recipient':{'comment_id':'120'},'message':{'text':'Details?'}})
+    source=direct.provider.source
+    with closing(source.connect()) as db,db:
+        db.execute("DELETE FROM ig_comment_ops")
+        db.execute('UPDATE ig_comments SET created=?',(int(time.time())-7*86400,))
+    assert command(direct,'10',args)['state']=='private_reply_unavailable'
+    with closing(source.connect()) as db,db:
+        db.execute('UPDATE ig_comments SET created=?',(int(time.time()),))
+        db.execute("UPDATE ig_comment_media SET kind='LIVE'")
+    assert command(direct,'10',args)['state']=='private_reply_unavailable'
+    assert graph.request.call_count==2
+    assert graph.request.call_args.args[0]=='/v27.0/me/live_media'
+
+
+def test_moderation_receipts_and_route_guard(lead):
+    direct,base=lead
+    graph=direct.provider.client.return_value
+    graph.request.return_value={'success':True}
+    with pytest.raises(LookupError):command(direct,'10',{**base,'generation':'a'*32,'action':'delete'})
+    with pytest.raises(LookupError):command(direct,'10',{**base,'id':'555','action':'delete'})
+    graph.request.assert_not_called()
+    for action in ('hide','unhide','delete'):
+        args={**base,'request':str(uuid.uuid4()),'action':action}
+        assert command(direct,'10',args)['state']=='accepted'
+        if action!='delete':assert bool(listing(direct)['items'][0]['hidden'])==(action=='hide')
+    assert not listing(direct)['items']
+    assert graph.request.call_args_list[-1].args==('/v27.0/120',)
+    assert graph.request.call_args_list[-1].kwargs=={'method':'DELETE'}
+
+
+def test_comment_unread_is_actor_specific_and_new_arrivals_survive_old_read(lead):
+    direct,base=lead
+    first=listing(direct,actor='10')['summary']
+    assert first['unread']==1
+    args={'action':'mark_read','generation':base['generation'],'through':first['head']}
+    with closing(direct.provider.source.connect()) as db,db:
+        ingest_changes(db,'42',[{'field':'comments','value':{'id':'402','media':{'id':'301'},'text':'Second'}}])
+    assert mark_read(direct,'10',args)['summary']['unread']==1
+    assert mark_read(direct,'10',args)['summary']['unread']==1
+    assert listing(direct,actor='11')['summary']['unread']==2
+
+
+def test_verified_alias_event_indexes_to_pinned_owner_and_conflict_cannot_leak(lead):
+    import direct_events
+    direct,_=lead
+    with closing(direct.provider.source.connect()) as db,db:
+        entry={'id':'142','changes':[{'field':'comments','value':{'id':'611','media':{'id':'301'},'from':{'id':'7'},'text':'Lead'}}]}
+        direct_events.ingest(db,[entry,{**entry,'id':'555'}],{'42','142'},on_comments=ingest_changes,canonical_owner='42')
+        assert db.execute("SELECT count(*) FROM ig_comments WHERE owner='42' AND id='611'").fetchone()[0]==1
+        assert not db.execute("SELECT 1 FROM ig_comments WHERE owner='142'").fetchone()
+        db.execute("INSERT INTO conflicting_threads SELECT id FROM threads WHERE peer='7'")
+    assert listing(direct)['items'][0]['thread'] is None
+    with pytest.raises(LookupError):private_route(direct,'611')
+
+
+def test_private_reply_requires_live_broadcast_and_confirmed_recipient(lead):
+    direct,base=lead
+    with closing(direct.provider.source.connect()) as db,db:
+        db.execute("UPDATE ig_comment_media SET kind='LIVE'")
+    graph=direct.provider.client.return_value
+    graph.request.side_effect=[{'data':[{'id':'301'}]},{'message_id':'mid','recipient_id':'7'}]
+    result=command(direct,'10',{**base,'action':'private_reply','text':'Reply','proof':private_route(direct,base['id'])})
+    assert result=={'state':'accepted','receipt':'mid'}
+    assert graph.request.call_args_list[1].kwargs['payload']['recipient']=={'comment_id':'120'}
+
+
+def test_unknown_public_reply_is_reconciled_without_resending(lead):
+    direct,base=lead;graph=direct.provider.client.return_value
+    graph.request.side_effect=[TimeoutError(),{'data':[{'id':'991','from':{'id':'42'},
+        'text':'Reply','timestamp':datetime.now(timezone.utc).isoformat()}]}]
+    assert command(direct,'10',{**base,'action':'public_reply','text':'Reply'})['state']=='unknown'
+    check={**base,'action':'reconcile','target_action':'public_reply'}
+    with pytest.raises(LookupError):reconcile(direct,'11',check)
+    assert reconcile(direct,'10',check)=={'state':'unknown','matching_messages':1}
+    assert len([c for c in graph.request.call_args_list if 'payload' in c.kwargs])==1
+
+
+def test_official_poll_and_replies_bound_to_owned_media(lead):
+    direct,_=lead
+    graph=direct.provider.client.return_value
+    graph.request.side_effect=[
+        {'data':[{'id':'301','media_product_type':'REELS','permalink':'https://www.instagram.com/reel/example/'}]},
+        {'data':[{'id':'133','from':{'id':'93'},'timestamp':'2026-12-01T12:00:00+00:00','text':'New'}]},
+        {'data':[{'id':'134','parent_id':'133','text':'Thread reply'},{'id':'135','parent_id':'400','text':'Other thread'}]},
+    ]
+    sync(direct);sync(direct)
+    assert len(listing(direct)['items'])==2
+    with pytest.raises(LookupError):replies(direct,'555',None)
+    assert [(r['id'],r['parent']) for r in replies(direct,'133',None)['items']]==[('134','133')]
+    assert graph.request.call_count==3

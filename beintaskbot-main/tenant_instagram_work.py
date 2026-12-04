@@ -220,6 +220,7 @@ def project_list(profile,page,limit,offset):
                 visible.append({**d,**c,'unread':0 if w.get('state')=='closed' else d.get('unread',0)})
         order={d['id']:i for i,d in enumerate(dialogs)}
         return {'dialogs':sorted(visible,key=lambda d:order[d['id']]),'account_username':page.get('account_username'),
+                'comments_summary':page.get('comments_summary') if offset==0 else None,
                 'next_offset':offset+limit if len(dialogs)==limit else None}
 
 

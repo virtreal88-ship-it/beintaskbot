@@ -107,6 +107,8 @@ def create_app(provider, token, tenant, source):
     app.router.add_get('/v1/attachment', direct.attachment)
     app.router.add_post('/v1/attachment', direct.attachment)
     app.router.add_post('/v1/events',direct.events)
+    from comment_routes import register
+    register(app,direct)
     return app
 
 

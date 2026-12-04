@@ -55,12 +55,12 @@ def _items(event):
         yield msg.get('mid'),'delete',0,''
 
 
-def ingest(db, entries, owners, on_comments=None):
+def ingest(db, entries, owners, on_comments=None, *, canonical_owner=None):
     for entry in entries:
         if not isinstance(entry,dict) or str(entry.get('id') or '') not in owners: continue
         if on_comments:
             changes=entry.get('changes') or ([entry] if entry.get('field') in ('comments','live_comments') else [])
-            on_comments(db,str(entry['id']),changes)
+            on_comments(db,canonical_owner if canonical_owner in owners else str(entry['id']),changes)
         for event in entry.get('messaging') or ():
             if not isinstance(event,dict): continue
             sender=str((event.get('sender') or {}).get('id') or '')

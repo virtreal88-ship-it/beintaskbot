@@ -28,14 +28,14 @@ class Graph:
     def __init__(self, token):
         self.token = token
 
-    def request(self, path, params=None, payload=None, *, encoded=None, content_type='application/json'):
+    def request(self, path, params=None, payload=None, *, encoded=None, content_type='application/json',method=None):
         # Never follow a response URL or retry a POST with an ambiguous outcome.
         conn = http.client.HTTPSConnection('graph.instagram.com', timeout=12)
         query = '?' + urlencode(params) if params else ''
         headers = {'Authorization': 'Bearer ' + self.token, 'Content-Type': content_type}
         try:
             body = encoded if encoded is not None else None if payload is None else json.dumps(payload).encode()
-            conn.request('GET' if body is None else 'POST', path + query, body=body, headers=headers)
+            conn.request(method or ('GET' if body is None else 'POST'), path + query, body=body, headers=headers)
             response = conn.getresponse()
             raw = response.read(4_000_001)
             if len(raw) > 4_000_000:
