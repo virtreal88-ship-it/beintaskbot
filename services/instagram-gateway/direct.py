@@ -344,11 +344,14 @@ class Direct:
             else:
                 limit = max(1,min(100,int(request.query.get('limit',50))))
                 thread = request.query.get('thread')
-                identity = self.inbox.page_identity()
+                if set(request.query)=={'read_scope'}:
+                    result=await asyncio.to_thread(self.inbox.read_scope,request.query['read_scope'])
+                    return web.json_response(result,headers={'Cache-Control':'no-store'})
                 known = request.query.get('known')
                 if known is not None:
                     if not known or request.query.get('proof')!='1' or thread is not None:
                         raise ValueError('invalid_proof_request')
+                    identity = self.inbox.page_identity()
                     rows = self.inbox.dialogs(0,1,actor,thread=known)
                     if not rows or not rows[0]['peer']:
                         raise LookupError('unproven_thread')
@@ -360,12 +363,9 @@ class Direct:
                                              headers={'Cache-Control':'no-store'})
                 if thread:
                     before = request.query.get('before')
-                    rows = self.inbox.dialogs(0,1,actor,thread=thread)
-                    if not rows:
-                        raise LookupError('unknown_thread')
-                    messages = self.inbox.history(thread, limit+1, before)
-                    result = {'dialog':{**rows[0],**identity}, 'messages':messages[-limit:], 'more':len(messages)>limit}
+                    result = await asyncio.to_thread(self.inbox.history_page,thread,actor,limit,before)
                 else:
+                    identity = self.inbox.page_identity()
                     offset = max(0,int(request.query.get('offset',0)))
                     result = {**identity, 'dialogs':self.inbox.dialogs(offset,limit,actor)}
                     if offset==0:

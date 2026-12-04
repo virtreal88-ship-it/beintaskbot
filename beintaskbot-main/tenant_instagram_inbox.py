@@ -195,6 +195,10 @@ async def handle(request,member,origin):
                 updates.publish(profile,source_for(profile['tenant_id']))
             if mode=='history':
                 result['can_transcribe']=False
+                from tenant_dialog_read_access import enabled_providers, scope_key
+                if result.pop('read_scope_snapshot',False) is True and page['dialog'].get('peer') and 'instagram' in enabled_providers(profile):
+                    route=dict(provider='instagram',channel_id=headers['X-Source-Id'],conversation_id=thread,lead_id=0)
+                    result['independent_read_scope']=scope_key(profile['tenant_id'],route,revision)
             if mode=='history' and not request.query.get('before') and result.get('can_comment'):
                 try:
                     result.update(await capability_io.run(_ai_capabilities,profile,result))

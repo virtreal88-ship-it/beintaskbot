@@ -9,21 +9,39 @@
   const el=(tag,text,cls)=>{const node=document.createElement(tag);node.textContent=text||'';if(cls)node.className=cls;return node;};
   const button=(label,action)=>{const node=el('button',label,'outline');node.type='button';node.onclick=action;return node;};
   const title=()=>words()[0];
-  function open(member,signal){
+  function open(member,signal,panel){
     if(signal.aborted)return;
     const t=words(),box=el('dialog','','operator-new-chat-dialog'),heading=el('h2',t[0]),body=el('div'),status=el('p');
     box.setAttribute('aria-label',t[0]);status.setAttribute('role','status');
     const ctrl=new AbortController();let generation,next,head,version=0,loading=false;
-    const current=()=>!signal.aborted&&!ctrl.signal.aborted&&box.open;
-    const close=()=>box.close();box.onclose=()=>{ctrl.abort();signal.removeEventListener('abort',close);box.remove();};
+    let closed=false;
+    const current=()=>!closed&&!signal.aborted&&!ctrl.signal.aborted&&(panel?panel.detail.isConnected:box.open);
+    const dispose=()=>{closed=true;ctrl.abort();signal.removeEventListener('abort',close);box.remove();};
+    const close=()=>{if(panel)dispose();else box.close();};
+    box.onclose=dispose;
     signal.addEventListener('abort',close,{once:true});
     async function request(params,data){
       const query=new URLSearchParams({expected_tenant_id:member.tenant_id,expected_user_id:member.telegram_id,...params});
-      const res=await fetch('/api/platform/integrations/instagram/comments?'+query,{method:data?'POST':'GET',
+      const cache=!data&&window.tenantDialogOnlineCache;
+      const key=JSON.stringify(['instagram-comments',query.toString()]);
+      const hit=cache&&await cache.lookup('page',key,member.tenant_id,member.telegram_id);
+      const get=tag=>fetch('/api/platform/integrations/instagram/comments?'+query,{method:data?'POST':'GET',
         cache:'no-store',credentials:'same-origin',signal:ctrl.signal,
-        ...(data?{headers:{'Content-Type':'application/json'},body:JSON.stringify(data)}:{})});
-      if(!res.ok){if([401,403,404].includes(res.status)&&box.open)close();throw Error(t[19]);}
-      return res.json();
+        headers:data?{'Content-Type':'application/json'}:tag?{'If-None-Match':tag}:{},
+        ...(data?{body:JSON.stringify(data)}:{})});
+      let res=await get(hit?.meta?.proof);
+      if(res.status===304){
+        const saved=hit&&res.headers.get('ETag')===hit.meta.proof&&await cache.read(hit);
+        if(saved)return saved;
+        res=await get();
+      }
+      if(!res.ok){
+        if([401,403,404].includes(res.status)){if(panel){publications.clear();status.textContent=t[19];more.hidden=mark.hidden=true;}close();}
+        throw Error(t[19]);
+      }
+      const result=await res.json(),tag=res.headers.get('ETag');
+      if(hit&&tag&&!ctrl.signal.aborted)void cache.write(hit,tag,structuredClone(result),new Blob([JSON.stringify(result)]).size);
+      return result;
     }
     function card(row,page){
       const article=el('article','','operator-message'),controls=el('div'),form=el('div'),note=el('small');
@@ -38,7 +56,8 @@
       if(row.route){
         const open=async clientPanel=>{
           if(!current())return;
-          close();await window.tenantInstagramDialogs?.openRoute(row.route,{clientPanel});
+          if(panel)panel.openChat();else close();
+          await window.tenantInstagramDialogs?.openRoute(row.route,{clientPanel});
         };
         const customer=({ru:'Открыть клиента',az:'Müştərini aç',en:'Open customer'})[window.tenantI18n?.language]||'Müştərini aç';
         controls.append(button(t[5],()=>open(false)),button(customer,()=>open(true)));
@@ -128,17 +147,24 @@
       }));
       pendingChecks();article.append(controls,form,note,checks,responses);return article;
     }
+    let activePage;
+    const publications=panel&&window.tenantCommentPublications({panel,body,
+      identify:row=>({id:row.media,title:row.caption}),
+      render:row=>card(row,activePage)
+    });
     async function load(append=false){
       if(loading||!current())return;
       loading=true;more.disabled=true;reload.disabled=true;
       try{
         const page=await request(append&&next?{before:next}:{});
         if(!current())return;
-        if(append&&generation!==page.generation){body.replaceChildren();next=null;status.textContent=t[19];return;}
+        if(append&&generation!==page.generation){publications?.clear();body.replaceChildren();next=null;status.textContent=t[19];return;}
         if(!append){body.replaceChildren();version++;}
         generation=page.generation;next=page.next;
         head=page.summary?.head;mark.hidden=!page.summary?.unread;
-        for(const row of page.items)body.append(card(row,page));
+        activePage=page;
+        if(publications)publications.update(page.items,{append});
+        else for(const row of page.items)body.append(card(row,page));
         more.hidden=!next;status.textContent=page.sync_status==='permission_required'?t[18]:
           !['pending','ok'].includes(page.sync_status)?t[19]:body.childElementCount?'':t[14];
       }catch{if(current())status.textContent=t[19];}
@@ -153,7 +179,9 @@
         if(current()&&result.state==='read'){head=result.summary.head;mark.hidden=!result.summary.unread;}
       }catch{if(current())status.textContent=t[19];}finally{mark.disabled=false;}
     });mark.hidden=true;
-    box.append(heading,button(t[1],close),reload,mark,status,body,more);document.body.append(box);box.showModal();void load();
+    if(panel){panel.list.append(reload,mark,status,more);panel.detail.append(body);}
+    else{box.append(heading,button(t[1],close),reload,mark,status,body,more);document.body.append(box);box.showModal();}
+    void load();
   }
   window.tenantInstagramComments={open,title};
 })();

@@ -194,3 +194,22 @@ def test_gateway_returns_exact_proof_and_refuses_stale_mutations(direct):
             data['proof']['generation'] = proof['generation']
             assert (await client.post(path,json=data,headers=headers)).status==200
     asyncio.run(run())
+
+
+def test_exact_scope_reads_no_history_or_dialog_list(direct, monkeypatch):
+    inbox=direct.inbox
+    row=page()
+    inbox.save_page(None,[row],None,{'42'})
+    transcript=inbox.history_page(row['id'],'17',10)
+    assert transcript['read_scope_snapshot'] is True
+    assert [item['id'] for item in transcript['messages']]==['m_01']
+    def unwanted(*args,**kwargs):
+        pytest.fail('authorization must not query messages or list')
+    monkeypatch.setattr(inbox,'history',unwanted)
+    monkeypatch.setattr(inbox,'dialogs',unwanted)
+    proof=inbox.read_scope(row['id'])
+    assert proof['thread']==row['id'] and proof['peer']=='7'
+    assert proof['generation']==transcript['dialog']['generation']
+    assert 'messages' not in proof and 'preview' not in proof
+    with pytest.raises(LookupError):
+        inbox.read_scope('does-not-exist')

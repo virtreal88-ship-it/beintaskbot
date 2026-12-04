@@ -315,7 +315,8 @@ def handler(member, origin, logger):
                             row["can_reply"] = False
                         response["read_only"] = True
                     if workspace and request.method=="GET" and result.status==200 and (
-                            request.query.get("snapshot")=="1" or "messages" in response and not request.query.get("after")):
+                            request.query.get("snapshot")=="1" or request.query.get("comments")=="1" and "comments" in response
+                            or "messages" in response and not request.query.get("after")):
                         # Validate the entire current, permission-filtered projection before allowing reuse.
                         encoded=json.dumps(response,ensure_ascii=False,separators=(",",":")).encode()
                         tag='"'+hashlib.sha256(encoded).hexdigest()+'"'

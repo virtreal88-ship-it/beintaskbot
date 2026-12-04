@@ -44,6 +44,14 @@ class Store:
 
 
 class HistoryTests(Store, unittest.TestCase):
+    def test_profile_handle_comes_only_from_exact_verified_thread(self):
+        j,sc=self.journal,self.scope
+        j.observe_threads(*sc,[("linked","Display name"),("unlinked","@looks-like-a-handle")])
+        j.bind_peer(*sc,"linked","provider_handle")
+        rows={row["thread"]:row for row in j.threads(*sc,operator="41")}
+        self.assertEqual(rows["linked"]["verified_peer_handle"],"provider_handle")
+        self.assertNotIn("verified_peer_handle",rows["unlinked"])
+
     def test_inbox_changes_survive_restart_without_importing_old_histories(self):
         old=("archive","Archived chat","Old")
         first=("recent","Recent chat","Hello")

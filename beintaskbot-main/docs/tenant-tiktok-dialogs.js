@@ -10,7 +10,7 @@
   };
   async function api(member, params, data, signal, keepalive = false) {
     const query = new URLSearchParams({...params, expected_tenant_id:member.tenant_id, expected_user_id:member.telegram_id});
-    const cache=!data&&params.inbox==='1'&&(params.snapshot==='1'||params.thread&&params.limit&&!params.after&&!params.check_earlier)
+    const cache=!data&&params.inbox==='1'&&(params.snapshot==='1'||params.comments==='1'&&!params.request||params.thread&&params.limit&&!params.after&&!params.check_earlier)
       ?window.tenantDialogOnlineCache:null;
     const key=JSON.stringify(['tiktok',context?.source,query.toString()]);
     const hit=cache&&(cache.peek('page',key,member.tenant_id,member.telegram_id)||await cache.lookup('page',key,member.tenant_id,member.telegram_id));
@@ -178,19 +178,6 @@
   }
   function draw() {
     if (!context) return;
-    const comments=window.tenantTikTokComments;
-    if(comments&&context.commentSummary){
-      let button=host.querySelector('[data-tiktok-comments]');
-      if(!button){
-        button=node('button','','outline');button.type='button';button.dataset.tiktokComments='';
-        button.onclick=()=>{const ctx=context;comments.open({request:(q,data,signal)=>chatApi(ctx,q,data,signal),
-          signal:ctx.abort.signal,readOnly:ctx.readOnly,statusText,openThread:id=>{
-            const row=ctx.rows.find(r=>r.thread===id);if(row&&ctx===context)open(row);
-          }});};host.prepend(button);
-      }
-      const title=comments.copy()[0]+(context.commentSummary.unread?' ('+context.commentSummary.unread+')':'');
-      if(button.textContent!==title){button.textContent=title;document.dispatchEvent(new Event('tenant-tiktok-comments-change'));}
-    }
     const stamp=JSON.stringify([context.rows,[...context.companyNames],context.error,context.search,context.own,context.queue,chat?.id,window.tenantI18n?.language]);
     const nativeFirst=host.parentElement?.querySelector('[data-open-operator]');
     if(context.drawStamp===stamp&&nativeFirst===context.nativeFirst)return;
@@ -824,6 +811,7 @@
       const handler=node('div','','operator-client-panel-row');
       handler.append(node('small',({ru:'Ответственный',az:'Məsul şəxs',en:'Responsible employee'})[window.tenantI18n?.language]||'Ответственный'),view.handlerName);
       panel.querySelector('.operator-client-panel-content').append(handler);
+      window.tenantOperator.appendNativeProfile?.(panel.querySelector('.operator-client-panel-content'),'tiktok',row.verified_peer_handle);
       tools.insertAdjacentHTML('beforeend',window.tenantOperator.companyPanelButton(labels().company));
       const trigger=tools.querySelector('#operatorCompanyPanelOpen');
       const mobile=window.matchMedia('(max-width:900px)');
@@ -1118,5 +1106,14 @@
       open(row);return chat?.id===row.thread;
     }catch{return false;}
   }
-  window.tenantTikTokDialogs={api,mount,close,reset,openRoute,hasActiveChat:()=>!!chat};
+  function mountComments(member,source,signal,panel){
+    const readOnly=source?undefined:member.role!=='owner';
+    window.tenantTikTokComments?.open({
+      request:(params,data,abort)=>api(member,source?{...params,inbox:'1'}:params,data,abort),
+      signal,panel,readOnly,statusText,openThread:id=>{
+        const row=context?.rows.find(r=>r.thread===id);if(row)open(row);
+      },
+    });
+  }
+  window.tenantTikTokDialogs={api,mount,mountComments,close,reset,openRoute,hasActiveChat:()=>!!chat};
 })();

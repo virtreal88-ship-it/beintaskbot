@@ -8,7 +8,11 @@ scope and a 15-second window measured from the **start** of the request. It does
 not return a transcript or CRM data. The Worker uses a separately bounded pool;
 the TikTok adapter queries the private gateway journal without opening Chromium
 or calling TikTok. The scope on a TikTok history page comes from the same journal
-snapshot as the messages. Send endpoints and permissions are unchanged.
+snapshot as the messages. Instagram Direct checks its gateway journal's exact
+thread/peer and then the latest tenant/source/lifecycle visibility in a bounded
+read-only CRM snapshot; it performs no history, CRM link projection, or employee
+list query. Instagram history binds the transcript and gateway identity to one
+SQLite snapshot. Provider send endpoints and permissions are unchanged.
 
 The page stores up to ten messages in the existing IndexedDB, scoped to the
 user, tenant, exact route and opaque scope. It stores no read permission on disk.
@@ -22,7 +26,7 @@ do not determine the lifetime of an authorized open transcript.
 ## Rollout and rollback
 
 - Both `DIALOG_READ_ACCESS_TENANTS` (tenant IDs) and `DIALOG_READ_ACCESS_PROVIDERS`
-  (`connect`, `tiktok`) are CSV allowlists. Both must include the route; unset
+  (`connect`, `tiktok`, `instagram`) are CSV allowlists. Both must include the route; unset
   by default. No new database migration or change to employee rights.
 - Group routes are separately enabled by `DIALOG_READ_ACCESS_GROUP_TENANTS`.
   The proof and history bind their scope to the exact currently authorized set
@@ -31,7 +35,14 @@ do not determine the lifetime of an authorized open transcript.
   Start with a staging tenant. Merged/aliased routes, archive views, case-scoped access and read-only overview
   paths keep the existing checks. For TikTok, deploy the compatible gateway
   before including `tiktok`; both the private proof and scoped history must be
-  available. Verify the pilot on an operator account, not only owner overview.
+  available. For Instagram Direct, deploy the compatible Instagram Gateway
+  before including `instagram`. Threads without a confirmed peer use the existing
+  guarded history flow. Verify the pilot on an operator account, not only owner overview.
+- Public comments use a separate account/publication scope. Do not reuse Direct
+  confirmations for comments: both providers conditionally reuse fully authorized
+  projections only after a fresh server-side validation (`304`). Instagram uses
+  one batched lifecycle lookup for linked Direct routes and an isolated capacity
+  pool; comment mutation checks are unchanged.
 - Record access and history latency separately: p50/p95 time to access
   confirmation and first message paint; 401/403/404/409/503 and pool queue
   saturation; unexpected expiry while an eligible chat is visible. Do not log

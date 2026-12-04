@@ -151,8 +151,8 @@ async function verifyOwnerOverview(){
  assert.deepEqual([...lifecycle.options].map(option=>option.value),['all','active','completed']);
  const channel=d.querySelector('#operatorChannel');
  assert.equal(channel.closest('#operatorAdvanced'),d.querySelector('#operatorAdvanced'),'channel is available inside advanced filters');
- const whatsapp=[...d.querySelectorAll('#operatorSourceItems button')].find(button=>button.textContent==='WhatsApp');
- assert(whatsapp&&!whatsapp.disabled);whatsapp.click();await tick();await tick();
+ assert([...channel.options].some(option=>option.value==='connect:*'&&option.textContent==='WhatsApp'));
+ channel.value='connect:*';channel.onchange();await tick();await tick();
  assert.equal(channel.value,'connect:*');
  assert(calls.some(call=>call.url.pathname.endsWith('/dialogs/preferences')&&call.body?.channel==='connect:*'),'selection is saved on the server');
  const list=calls.filter(c=>c.url.pathname.endsWith('/dialogs')).at(-1).url.searchParams;
