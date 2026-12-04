@@ -8,6 +8,7 @@ from uuid import UUID
 from phone_evidence import install as install_phone_evidence, index_pending as index_phone_evidence
 import direct_media
 import direct_events
+import retained_voice
 
 
 class Inbox:
@@ -39,6 +40,7 @@ class Inbox:
             """)
             direct_media.provision(db)
             direct_events.provision(db)
+            retained_voice.provision(db)
             db.execute("""CREATE TABLE IF NOT EXISTS direct_history_pages(
                 thread TEXT NOT NULL, cursor TEXT NOT NULL, due INTEGER NOT NULL DEFAULT 0,
                 done INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(thread,cursor))""")
@@ -213,7 +215,9 @@ class Inbox:
                 args.extend(anchor)
             rows = [dict(row) for row in db.execute(f"""SELECT * FROM messages WHERE thread=? {boundary}
                 ORDER BY ts DESC,id DESC LIMIT ?""", (*args,limit))][::-1]
-            return direct_events.decorate(db,thread,direct_media.decorate(db,thread,rows))
+            direct_media.decorate(db,thread,rows)
+            retained_voice.decorate(db,thread,rows)
+            return direct_events.decorate(db,thread,rows)
 
     def receipt(self, request, actor, thread, proof):
         with closing(self.source.connect()) as db:

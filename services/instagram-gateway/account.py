@@ -4,12 +4,14 @@ import sqlite3
 import time
 from contextlib import closing
 from cryptography.fernet import Fernet
+import retained_voice
 
 
 class Source:
     def __init__(self, path, key, tenant, source):
         self.path = path
         self.cipher = Fernet(key)
+        self.voice_cipher = retained_voice.cipher(key)
         self.scope = [tenant, source]
         with closing(self.connect()) as db, db:
             db.execute("""CREATE TABLE IF NOT EXISTS account (
@@ -27,6 +29,7 @@ class Source:
     def connect(self):
         db = sqlite3.connect(self.path, timeout=3)
         db.row_factory = sqlite3.Row
+        db.execute('PRAGMA secure_delete=ON')
         return db
 
     def status(self):

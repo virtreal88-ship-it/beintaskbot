@@ -99,6 +99,8 @@ def create_app(provider, token, tenant, source):
 
     app = web.Application(client_max_size=4096, middlewares=[private_route])
     app.cleanup_ctx.append(direct.poll)
+    from retained_voice import cleanup
+    app.cleanup_ctx.append(cleanup(provider))
     app.router.add_get('/health', health)
     app.router.add_get('/v1/account', account)
     app.router.add_post('/v1/account', account)
