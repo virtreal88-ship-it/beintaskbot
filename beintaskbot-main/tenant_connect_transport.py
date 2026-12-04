@@ -1496,7 +1496,7 @@ def _ingest_once(raw: bytes, signature: str, event: dict, *, _native_reference=N
                                      'connect:'+queued_payload[4],data)
             if not coordinated and employee is not None:
                 from tenant_ai_agent_connect import mark_operator_reply
-                mark_operator_reply(tenant, queued_payload[3], channel_id, conversation, connection=conn, actor=employee)
+                mark_operator_reply(tenant, queued_payload[3], channel_id, conversation, connection=conn, actor=employee,provider_event_at=event.get('occurred_at'))
                 conn.commit()
                 return accepted
             if coordinated and (ai_origin or employee is not None or uncertain_origin or control_replayed):
@@ -1542,7 +1542,7 @@ def _ingest_once(raw: bytes, signature: str, event: dict, *, _native_reference=N
                         is_group=metadata.get('kind') == 'group', provider_message_id=data.get('externalMessageId'),
                         quoted_message_id=data.get('quotedExternalMessageId'),
                         source_role_override='test_client_override' if role_override else None,
-                        connection=conn)
+                        connection=conn,provider_event_at=event.get('occurred_at'))
             except Exception:
                 cur.execute('ROLLBACK TO SAVEPOINT connect_ai_admission')
                 ai_admission_failed = True
@@ -1819,8 +1819,8 @@ def send_ai_reply_if_active(tenant: str, lead_id: int, channel_id: str, conversa
             from tenant_dialog_rollout import guard as rollout_guard
             rollout_guard(cur, tenant)
             lock_dialog(cur, tenant, "connect", channel_id, conversation_id)
-            from tenant_dialog_lifecycle import ai_blocked
-            if ai_blocked(cur, tenant, 'connect', channel_id, conversation_id):
+            from tenant_dialog_lifecycle import ai_automatic_blocked
+            if ai_automatic_blocked(cur, tenant, 'connect', channel_id, conversation_id):
                 return None
             if case_followup_binding is not None:
                 from tenant_dialog_consultations import case_developer_followup_current

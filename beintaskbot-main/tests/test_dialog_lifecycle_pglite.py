@@ -1061,3 +1061,81 @@ def test_owner_explicit_takeover_keeps_episode_and_replays_receipt(episodes):
     assert audit[0]['created_at'].isoformat() == event['at']
     rows = episodes.execute('SELECT accepted_by,operator_id FROM saas_dialog_episodes WHERE tenant_id=%s::uuid AND id=%s::uuid', (A, initial['id']))
     assert (rows[0]['accepted_by'], rows[0]['operator_id']) == (33, 11)
+
+
+def test_ai_resume_authorizes_current_direct_episode_only(episodes,monkeypatch):
+    import json
+    from test_tenant_support_inbox import AGENT
+    episodes.execute("""INSERT INTO saas_ai_agents(tenant_id,id,name,enabled,mode,model,scopes,created_by)
+        VALUES(%s::uuid,%s::uuid,'Synthetic WhatsApp agent',true,'automatic','test-model',%s::jsonb,11)""",
+        (A,AGENT,json.dumps([{'provider':'connect','channel_id':CA}])))
+    episodes.execute("""INSERT INTO saas_ai_agent_settings
+        (tenant_id,enabled,operating_mode,auto_send_enabled)
+        VALUES(%s::uuid,true,'active',true)
+        ON CONFLICT(tenant_id) DO UPDATE SET enabled=true,operating_mode='active',auto_send_enabled=true""",(A,))
+    episodes.execute("INSERT INTO saas_tenant_integrations(tenant_id,provider,status,secrets) VALUES(%s::uuid,'connect','connected',%s) ON CONFLICT DO NOTHING",(A,b'synthetic'))
+    monkeypatch.setenv('AI_AGENTS_ENABLED','1')
+    monkeypatch.setenv('AI_AGENTS_AUTO_SEND_ENABLED','1')
+    import tenant_ai_agents_store as store
+    monkeypatch.setattr(store,'_connect',lambda:episodes)
+    episodes.commit()
+    result=command()
+    tin=result['lifecycle']
+    with episodes.cursor() as cur:
+        assert lifecycle.ai_automatic_blocked(cur,A,'connect',CA,'client')
+    record=episodes.execute("SELECT state,reason FROM saas_ai_conversation_state WHERE tenant_id=%s::uuid AND channel_id=%s",(A,CA))
+    assert record==[{'state':'human','reason':'operator_accepted'}]
+    episodes.execute("""UPDATE saas_ai_conversation_state SET state='active',resumed_at=clock_timestamp()-interval '1 hour'
+        WHERE tenant_id=%s::uuid AND channel_id=%s AND conversation_id='client'""",(A,CA))
+    with episodes.cursor() as cur:
+        assert lifecycle.ai_automatic_blocked(cur,A,'connect',CA,'client')
+    episodes.execute("""UPDATE saas_ai_conversation_state SET state='human' WHERE tenant_id=%s::uuid
+        AND channel_id=%s AND conversation_id='client'""",(A,CA))
+    episodes.commit()
+    with pytest.raises(TenantLinearError):
+        store.set_conversation_state({'tenant_id':A,'telegram_id':33},'client','active',provider='connect',channel_id=CA)
+    assert store.set_conversation_state(PROFILE,'client','active',provider='connect',channel_id=CA)['state']=='active'
+    with episodes.cursor() as cur:
+        assert not lifecycle.ai_automatic_blocked(cur,A,'connect',CA,'client')
+        assert lifecycle.ai_blocked(cur,A,'connect',CA,'client')  # CRM ownership is unchanged.
+    with episodes.cursor() as cur:
+        lifecycle.record_dispatch(cur,A,CA,'client',str(uuid.uuid4()),'synthetic-manual-reply')
+        assert lifecycle.ai_automatic_blocked(cur,A,'connect',CA,'client')
+    assert episodes.execute("SELECT state,reason FROM saas_ai_conversation_state WHERE tenant_id=%s::uuid AND channel_id=%s",(A,CA))==[{'state':'human','reason':'manager_replied'}]
+    episodes.commit()
+    command('close',tin['revision'])
+    with episodes.cursor() as cur:
+        assert lifecycle.ai_automatic_blocked(cur,A,'connect',CA,'client')
+    episodes.commit()
+
+
+def test_scoped_employee_can_resume_owned_chat_without_agent_management(episodes,monkeypatch):
+    import json
+    from test_tenant_support_inbox import AGENT
+    import tenant_ai_agents_store as store
+    monkeypatch.setenv('TENANT_SCOPED_ACCESS_ENABLED','true')
+    monkeypatch.setenv('AI_AGENTS_ENABLED','1')
+    monkeypatch.setenv('AI_AGENTS_AUTO_SEND_ENABLED','1')
+    monkeypatch.setattr(store,'_connect',lambda:episodes)
+    operator={'tenant_id':A,'telegram_id':33}
+    settings={'33':{'ai_enabled':True,'access_scopes':{'dialogs':{'view':'self','update':'self'},
+               'deals':{'view':'none'},'ai_agents':{'view':'none','update':'none'}}}}
+    episodes.execute("INSERT INTO saas_tenant_workflow_policies(tenant_id,policy_key,value) VALUES(%s::uuid,'members',%s::jsonb) ON CONFLICT(tenant_id,policy_key) DO UPDATE SET value=EXCLUDED.value",(A,json.dumps(settings)))
+    episodes.execute("INSERT INTO saas_dialog_source_members(tenant_id,provider,source_id,employee_id,updated_by) VALUES(%s::uuid,'connect',%s::uuid,33,11)",(A,CA))
+    episodes.execute("INSERT INTO saas_tenant_integrations(tenant_id,provider,status,secrets) VALUES(%s::uuid,'connect','connected',%s) ON CONFLICT DO NOTHING",(A,b'synthetic'))
+    episodes.execute("""INSERT INTO saas_ai_agents(tenant_id,id,name,enabled,mode,model,scopes,created_by)
+        VALUES(%s::uuid,%s::uuid,'Synthetic WhatsApp agent',true,'automatic','test-model',%s::jsonb,11)""",
+        (A,AGENT,json.dumps([{'provider':'connect','channel_id':CA}])))
+    episodes.execute("""INSERT INTO saas_ai_agent_settings(tenant_id,enabled,operating_mode,auto_send_enabled)
+        VALUES(%s::uuid,true,'active',true)
+        ON CONFLICT(tenant_id) DO UPDATE SET enabled=true,operating_mode='active',auto_send_enabled=true""",(A,))
+    episodes.commit()
+    command(actor=33)
+    assert store.set_conversation_state(operator,'client','active',provider='connect',channel_id=CA)['state']=='active'
+    with pytest.raises(TenantLinearError):
+        store.read_settings(operator)
+    with pytest.raises(TenantLinearError):
+        store.set_conversation_state(operator,'client','paused',provider='connect',channel_id=CA)
+    with pytest.raises(TenantLinearError):
+        store.set_conversation_state(operator,'client','active',provider='connect',channel_id=CB)
+    assert state(episodes)['operator_id']==33

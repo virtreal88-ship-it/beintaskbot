@@ -14,17 +14,32 @@ async function observed(promise,label){let timer;try{return await Promise.race([
 async function scenario(browser,kind,{mobileResume=false}={}){
  const group=kind==='connect-group',provider=group?'connect':kind;
  const wa=group?{...globalWa,conversation_id:'1234567890-123456@g.us',customer_kind:'group',customer_name:'Synthetic group'}:globalWa;
- const linked={...wa,conversation_id:'994100000779@s.whatsapp.net',lead_id:103,customer_name:'Explicit link fixture'};
+ const wa2={...wa,conversation_id:'994100000779@s.whatsapp.net',lead_id:103,customer_name:'Explicit link fixture'},secondScope='c'.repeat(64);
  const viewport={width:mobileResume?390:Number(process.env.DIALOG_TEST_WIDTH)||1280,height:780};
  const page=await browser.newPage({viewport,...(process.env.DIALOG_TEST_VIDEO?{recordVideo:{dir:process.env.DIALOG_TEST_VIDEO,size:viewport}}:{})}),tik=provider==='tiktok',ig=provider==='instagram';
  const igThread='instagram-synthetic',igWork={state:'accepted',operator:'33',revision:1,source_revision:'b'.repeat(64)};
  const editor=tik?'[data-tiktok-chat] .operator-composer textarea':ig?'#operatorConversationContent .operator-composer textarea':'#chatText',log=tik?'[data-tiktok-chat] [data-message-id]':ig?'#operatorConversationContent .operator-chat-history [data-message-id]':'#chatRows [data-message-id]';
  const earlier=tik?page.getByRole('button',{name:'Загрузить раньше',exact:true}):ig?page.locator('#operatorConversationContent .operator-history-tools button').first():page.locator('#operatorEarlier');
  const row=(id)=>page.locator(log+'[data-message-id="m'+id+'"]');
- let head=50,historyGate=null,accessGate=null,denied=false,checks=0,checkFlight=0,maxFlight=0,revision=1,delivery='sent',operatorEvent=false,openLinked=false,offlineProfile=false,changedIgRevision=false;
+ let head=50,historyGate=null,accessGate=null,denied=false,checks=0,checkFlight=0,maxFlight=0,revision=1,delivery='sent',operatorEvent=false,offlineProfile=false,changedIgRevision=false;
  const errors=[];page.on('pageerror',error=>errors.push(error.message));
  const profile={success:true,member:{tenant_id:tenant,telegram_id:33,role:ig?'employee':'operator',active:true,permissions:['dialogs']},
    capabilities:{modules:{dialogs:true},dialog_read_access_providers:[provider],...(group?{dialog_read_access_groups:true}:{}),...(tik?{tiktok_inbox:channel}:ig?{instagram_inbox:channel}:{})}};
+ // Mark the explicit-navigation document, not the whole test. The old
+ // document may have a valid renewal already in flight while navigation starts.
+ // Strictly require the new exact route for all requests from the new document.
+ if(mobileResume&&!ig)await page.addInitScript(()=>{
+   const explicit=new URLSearchParams(location.search).get('open_dialog')==='1';
+   if(!explicit)return;
+   const original=window.fetch;
+   window.fetch=function(input,init){
+     const href=typeof input==='string'?input:input?.url;
+     if(!href?.includes('/dialogs/read-access')&&!href?.includes('/dialogs/history'))return original.call(this,input,init);
+     const headers=new Headers(init?.headers||input?.headers);
+     headers.set('X-Synthetic-Explicit-Navigation','1');
+     return original.call(this,input,{...init,headers});
+   };
+ });
  await page.clock.install();
  await page.route('**/*',async route=>{
    const job=route.request(),{pathname:name,searchParams:q}=new URL(job.url());
@@ -33,14 +48,14 @@ async function scenario(browser,kind,{mobileResume=false}={}){
    if(name.startsWith('/assets/')){const file=path.join(docs,path.basename(name));return fs.existsSync(file)?route.fulfill({path:file}):route.fulfill({status:404,body:''});}
    if(name==='/api/platform/me')return offlineProfile?reply({error:'temporary'},503):reply(profile);
    if(name.endsWith('/dialogs/read-access')){
-     const data=job.postDataJSON();assert.deepEqual(data.route,tik?{provider,channel_id:channel,conversation_id:thread,lead_id:0}:ig?{provider,channel_id:channel,conversation_id:igThread,lead_id:0}:
-       {provider,channel_id:channel,conversation_id:(openLinked?linked:wa).conversation_id,lead_id:(openLinked?linked:wa).lead_id});
+     const data=job.postDataJSON(),target=data.route.lead_id===wa2.lead_id?wa2:wa;assert.deepEqual(data.route,tik?{provider,channel_id:channel,conversation_id:thread,lead_id:0}:ig?{provider,channel_id:channel,conversation_id:igThread,lead_id:0}:
+       {provider,channel_id:channel,conversation_id:target.conversation_id,lead_id:target.lead_id});
      checks++;checkFlight++;maxFlight=Math.max(maxFlight,checkFlight);
      try{
        const gate=accessGate;
        if(gate){await gate.block();if(!gate.allow)return reply({error:'access_unavailable'},503);}
        if(denied)return reply({error:'dialog_unavailable'},403);
-       return reply({scope,read_window_ms:15000});
+       return reply({scope:target===wa2?secondScope:scope,read_window_ms:15000});
      }finally{checkFlight--;}
    }
    if(name.endsWith('/dialogs/updates')){
@@ -55,12 +70,14 @@ async function scenario(browser,kind,{mobileResume=false}={}){
    if(igAPI&&!q.has('thread'))return reply({dialogs:[{id:igThread,title:'Synthetic Instagram',updated:1790000000000000,
      work:changedIgRevision?{...igWork,source_revision:'c'.repeat(64)}:igWork,can_reply:true,can_comment:true,unread:0,incoming_at:0}]});
    if(igAPI||ttAPI&&q.has('thread')||name.endsWith('/dialogs/history')){
-     const snapshot=head,end=q.has('before')?Number(q.get('before').replace(/^m/,''))-1:snapshot;
+     const alternate=!tik&&!ig&&q.get('lead_id')===String(wa2.lead_id),actual=alternate?wa2:wa;
+      if(mobileResume&&!ig&&job.headers()['x-synthetic-explicit-navigation']==='1')assert.equal(actual.lead_id,wa2.lead_id);
+     const snapshot=alternate?150:head,end=q.has('before')?Number(q.get('before').replace(/^m/,''))-1:snapshot;
      const limit=tik||ig?Number(q.get('limit')):q.get('compact_history')==='1'?10:50;
      const start=Math.max(1,end-limit+1,Number(q.get('after')||0)+1);
      const messages=Array.from({length:Math.max(0,end-start+1)},(_,k)=>{const i=k+start;return tik?
        {message:'m'+i,sequence:i,sender:'Synthetic',outgoing:false,body:'Synthetic text '+i,sent_at:1790000000+i,new_incoming:true}:
-       {id:(openLinked?'linked-':'m')+i,provider_message_id:'fixture-provider-'+i,ts:(1790000000+i)*1000000,direction:i===50&&!ig?'outgoing':'incoming',body:'Synthetic text '+i,
+       {id:'m'+i,provider_message_id:'fixture-provider-'+i,ts:(1790000000+i)*1000000,direction:i===50&&!ig?'outgoing':'incoming',body:'Synthetic text '+i,
         message_type:'text',created_at:new Date(1790000000000+i*1000).toISOString(),
         ...(i===50&&!ig?{source:'connect',external_id:'connect:synthetic-outgoing',delivery_state:delivery}:{})};});
      const gate=historyGate;
@@ -68,7 +85,7 @@ async function scenario(browser,kind,{mobileResume=false}={}){
      if(gate)await gate.block();
      if(ig)return reply({dialog:{last_incoming:'m'+snapshot},work:igWork,can_reply:true,can_comment:true,can_message_action:true,messages,more:start>1,independent_read_scope:scope});
      if(tik)return reply({title:tt.title,work,can_reply:true,messages,operator_events:[],commands:[],earlier_available:start>1,independent_read_scope:scope});
-     return reply({success:true,result:{dialog:{...(openLinked?linked:wa)},messages,next_before:start>1?'m'+start:null,independent_read_scope:scope,
+     return reply({success:true,result:{dialog:{...actual},messages,next_before:start>1?'m'+start:null,independent_read_scope:alternate?secondScope:scope,
        ...(operatorEvent?{operator_events:[{id:'synthetic-event',kind:'accept',at:'2026-09-21T14:14:10.500Z',employee_name:'Synthetic operator'}],operator_events_revision:revision}:{})}});
    }
    if(ttAPI)return reply({dialogs:[tt],commands:[]});
@@ -231,10 +248,9 @@ async function scenario(browser,kind,{mobileResume=false}={}){
      assert.equal(await page.locator(editor).inputValue(),draft);
 
      await page.evaluate(()=>sessionStorage.clear());
-     openLinked=true;
      await page.goto('https://crm.test/app?'+new URLSearchParams({view:'dialogs',open_dialog:'1',provider:'connect',
-       channel_id:channel,conversation_id:linked.conversation_id,lead_id:String(linked.lead_id)}));
-     await page.locator(log+'[data-message-id="linked-50"]').waitFor();
+       channel_id:channel,conversation_id:wa2.conversation_id,lead_id:String(wa2.lead_id)}));
+     await waitText(150);
      assert.equal(await row(50).count(),0,'explicit link beats last saved dialogue');
      assert.notEqual(await page.locator(editor).inputValue(),draft,'old draft stays on the old route');
 
@@ -247,12 +263,35 @@ async function scenario(browser,kind,{mobileResume=false}={}){
      console.log('PASS 390px reload, quoting, earlier pages, visible anchor, explicit link, transient failure and revoked access');
      return;
    }
+   if(provider==='connect'&&!group){
+     await page.evaluate(route=>void window.tenantOperator.openDialog(route,true),wa2);
+     await waitText(150);
+     assert.equal(await row(50).count(),0,'only the selected route may paint');
+     await page.waitForFunction(()=>new Promise(resolve=>{
+       const db=indexedDB.open('beintaskbot-dialogs-online-v1');
+       db.onerror=()=>resolve(false);
+       db.onsuccess=()=>{
+         const tx=db.result.transaction('keys'),keys=tx.objectStore('keys').getAllKeys();
+         keys.onsuccess=()=>resolve(keys.result.filter(id=>String(id).includes('independent-history-v1')).length===2);
+         tx.oncomplete=()=>db.result.close();
+       };
+     }));
+   }else await page.evaluate(()=>window.tenantOperator.closeDialog(false,true));
    const warm=hold();historyGate=warm;
-   await page.evaluate(()=>window.tenantOperator.closeDialog(false,true));
-   await open();await observed(warm.waiting,'expected background history during warm open');
+   if(!tik&&!ig){
+     const painted=await page.evaluate(route=>{
+       void window.tenantOperator.openDialog(route,true);
+       const pane=document.querySelector('#operatorConversationContent');
+       return {loading:!!pane.querySelector('.operator-dialog-loading-history,.operator-dialog-skeleton-label'),
+         newest:!!pane.querySelector('#chatRows [data-message-id="m50"]')};
+     },wa);
+     assert.deepEqual(painted,{loading:false,newest:true},
+       'on a repeated open with an exact live proof and warm history, show that history before the first await');
+   }else await open();
+   await observed(warm.waiting,'expected background history during warm open');
    await waitText(50);
    assert.equal(await row(40).count(),0,'warm open shows the latest ten messages, not older pages or raw history');
-   assert.equal(checks,1,'a still-valid exact read confirmation is reused');
+   assert.equal(checks,provider==='connect'&&!group?2:1,'a still-valid exact read confirmation is reused');
    if(!tik&&!ig){
      await page.locator('[data-cache-provisional="true"]').waitFor();
      if(process.env.DIALOG_TEST_VIDEO){

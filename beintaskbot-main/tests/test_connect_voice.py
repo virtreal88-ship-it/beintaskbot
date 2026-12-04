@@ -360,7 +360,7 @@ class VoiceBoundaries(unittest.TestCase):
         self.assertFalse(post.call_args.kwargs['allow_redirects'])
 
     def test_duplicate_signed_webhook_does_not_queue_again(self):
-        conn, cur = self.connection([{'auto_send_enabled':True}, None, {'payload':{'channel_id':CHANNEL,'conversation_id':JOB['conversation_id']}}])
+        conn, cur = self.connection([None, {'auto_send_enabled':True}, None, {'payload':{'channel_id':CHANNEL,'conversation_id':JOB['conversation_id']}}])
         with patch.object(adapter, '_connect', return_value=conn), patch.object(adapter, 'ensure_schema'), \
              patch.object(adapter, 'allowed') as allowed, \
              patch.object(adapter, 'reconcile_unassigned_connect_dialog') as reconcile:

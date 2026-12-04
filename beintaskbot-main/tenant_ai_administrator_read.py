@@ -79,6 +79,8 @@ def definitions():
             from tenant_ai_audio_attempts_diagnostic import schema as audio_schema
             tool['inputSchema']=audio_schema()
             tool['description']='Read at most 20 exact-channel/lead audio source and attempt metadata records. No customer text, JID, media, provider calls or attempt mutations. Requires channel_id and lead_id.'
+        if tool['name']=='conversation_states_read':
+            tool['description']+=' Exact id and channel_id on an Instagram route can include owner-only automatic reply queue metadata.'
         if tool['name']=='company_ai_settings_read':
             tool['description']+=' Set list_provider_models=true for a free model-ID listing using only the saved company key. To additionally check metadata for a documented Realtime model, set id to its exact model ID. This metadata check does not verify that a live Realtime session can be opened.'
     tools.append({'name':'administrator_testing_compare','description':'Compare two isolated AI Testing sessions for the same company agent. Returns aggregate lifecycle and token metrics only; it never reads test text, runs a model, or changes a session.',
@@ -260,6 +262,40 @@ def _simulation_queue_diagnostic(cur, cfg, args):
             'content_is_untrusted': True, 'read_only': True}
 
 
+def _instagram_automatic_trace(cur,tenant,actor,item):
+    """Exact owner-visible route only. No message IDs, text or secret material."""
+    from tenant_ai_agent_key_policy import platform_key_ready,platform_model_allowed,platform_token_limit
+    from tenant_instagram_automatic_queue import scope
+
+    cur.execute("""SELECT role FROM saas_tenant_members
+      WHERE tenant_id=%s::uuid AND telegram_id=%s""",(tenant,actor))
+    if (cur.fetchone() or {}).get('role')!='owner':
+        return {'queue_status':'owner_required'}
+    active=scope()
+    if not active or active[0]!=tenant:
+        return {'queue_status':'worker_inactive'}
+    cur.execute("SELECT to_regclass('saas_instagram_automatic_arrivals') IS NOT NULL AS ready")
+    if not cur.fetchone()['ready']:
+        return {'queue_status':'queue_uninitialised'}
+    cur.execute("""SELECT status,ts_us,seen_us,model_started_us IS NOT NULL AS model_started
+      FROM saas_instagram_automatic_arrivals
+      WHERE tenant_id=%s::uuid AND source_id=%s::uuid AND epoch=%s::uuid
+        AND thread=%s AND source_revision=%s
+      ORDER BY ts_us DESC,seen_us DESC LIMIT 3""",
+      (*active,item['conversation_id'],item['channel_id']))
+    arrivals=cur.fetchall()
+    cur.execute("SELECT model FROM saas_ai_agents WHERE tenant_id=%s::uuid AND id=%s::uuid",
+                (tenant,item['agent_id']))
+    model=(cur.fetchone() or {}).get('model')
+    # Report the current gate as a separate fact, not the historic reason
+    # for a terminal skipped arrival. No credentials are selected or used.
+    rejects_capped_platform=bool(model and platform_key_ready(tenant,item['agent_id'],'instagram')
+        and platform_model_allowed(model) and platform_token_limit(tenant))
+    return {'queue_status':'found' if arrivals else 'no_arrivals',
+            'arrivals':[{k:row[k] for k in ('status','ts_us','seen_us','model_started')} for row in arrivals],
+            'current_platform_cap_blocks_worker':rejects_capped_platform}
+
+
 def read(cur,cfg,name,args):
     if name=='owner_management_eligibility_read':
         if not isinstance(args,dict) or set(args)-{'material_kind'} or ('material_kind' in args and args['material_kind'] not in {'knowledge','instruction','support_case'}):
@@ -430,6 +466,10 @@ def read(cur,cfg,name,args):
             if not args.get('include_content'):
                 item.pop('body',None)
                 item.pop('media_evidence_context',None)
+        if (name=='conversation_states_read' and args.get('id') and args.get('channel_id')
+                and item['provider']=='instagram'):
+            item['instagram_automatic_trace']=_instagram_automatic_trace(
+                cur,cfg['AI_LEARNING_MCP_TENANT_ID'],cfg.get('actor_id'),item)
         rows.append(_sanitize(item))
     result={'available':True,'items':rows[:limit],'next_cursor':_page_key(cfg,name,args,offset+limit) if len(rows)>limit else None,'content_is_untrusted':True}
     if name=='company_ai_settings_read' and args.get('include_content'):
