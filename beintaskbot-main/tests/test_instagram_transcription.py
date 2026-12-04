@@ -2,31 +2,36 @@
 import asyncio
 import io
 import json
+import subprocess
 import wave
 from uuid import uuid4
 from unittest.mock import Mock
 
 import pytest
+from cryptography.fernet import Fernet
 
 from tenant_linear_policy import TenantLinearError
-from test_instagram_ai import A,db,database,workspace,direct,synthetic_model
+from test_instagram_ai import A,db,database,workspace,direct
+import tenant_chat_ai_settings as settings
 import tenant_instagram_transcription as asr
 
 
 @pytest.fixture
 def clip(direct,workspace,monkeypatch):
     profile,route,page,cmd=direct
-    synthetic_model(workspace,monkeypatch)
-    import tenant_tiktok_ai_draft
     import tenant_ai_spend_budget
-    monkeypatch.setattr(asr,'_fernet',tenant_tiktok_ai_draft._fernet)
+    cipher=Fernet(Fernet.generate_key())
+    monkeypatch.setattr(settings,'_connect',lambda:workspace)
+    monkeypatch.setattr(settings,'_fernet',lambda:cipher)
+    monkeypatch.setattr(asr,'_fernet',lambda:cipher)
     monkeypatch.setattr(asr,'_connect',lambda:workspace)
     monkeypatch.setattr(tenant_ai_spend_budget,'_connect',lambda:workspace)
     monkeypatch.setenv('AI_MEDIA_OPERATION_PRICES_MICROUSD','{"whisper-1":{"asr":30000}}')
     monkeypatch.setenv('AI_TENANT_SPEND_LIMITS_MICROUSD',json.dumps({A:60000}))
-    workspace.execute("""UPDATE saas_tenant_integrations SET metadata=metadata ||
-        '{"audio_enabled":true,"transcription_model":"whisper-1"}'::jsonb WHERE tenant_id=%s AND provider='chat_ai'""",(A,))
-    workspace.commit()
+    company_key='synthetic-company-asr-key'
+    settings.save(profile,{'api_key':company_key,'enabled':True,'consent':True,'audio_enabled':True,
+                           'model':'gpt-4.1','transcription_model':'whisper-1','daily_limit':30})
+    assert workspace.execute("SELECT status FROM saas_tenant_integrations WHERE tenant_id=%s AND provider='chat_ai'",(A,))[0]['status']=='configured'
     data={k:v for k,v in cmd.items() if k!='source_message_id'}
     data.update(message='audio-row',key='a'*32)
     dialog={**page['dialog'],'thread':cmd['thread']}
@@ -39,14 +44,14 @@ def clip(direct,workspace,monkeypatch):
     audio=io.BytesIO()
     with wave.open(audio,'wb') as wav:
         wav.setnchannels(1);wav.setsampwidth(2);wav.setframerate(16000);wav.writeframes(b'\0\0'*16000)
-    state={'kind':'audio','blob':audio.getvalue(),'reads':0}
+    state={'kind':'audio','mime':'audio/wav','blob':audio.getvalue(),'reads':0}
     def resource(url,headers,params):
         assert params['peer']==proof['peer_id'] and params['generation']==proof['generation']
         assert params['thread']==data['thread'] and params['message']==data['message'] and params['key']==data['key']
         if params.get('verify')=='1':
             return {**{k:params[k] for k in ('thread','message','key')},'kind':state['kind']}
         state['reads']+=1
-        return 'audio/wav',state['blob']
+        return state['mime'],state['blob']
     monkeypatch.setattr('tenant_instagram_attachments._resource',resource)
     model=Mock(return_value=('Synthetic transcript',{}))
     monkeypatch.setattr(asr,'transcribe',model)
@@ -117,17 +122,28 @@ def test_possible_provider_acceptance_does_not_retry(clip,workspace):
     assert workspace.execute("SELECT state FROM saas_ai_spend_reservations")[0]['state']=='unknown'
 
 
-@pytest.mark.parametrize('reason',['consent','budget','owner','agent','format','changed_during_download'])
+@pytest.mark.parametrize('reason',['consent','audio','settings_consent_off','copilot','disconnected','key_scope','budget','owner','agent','format','damaged_mp4','changed_during_download'])
 def test_authority_and_budget_precede_provider(clip,workspace,monkeypatch,reason):
     profile,proof,data,state,model,page=clip
     history={**page,'can_comment':True,'work':{'source_revision':data['source_revision'],'revision':1}}
     assert asr.can_transcribe(profile,history)
     if reason=='consent':
         workspace.execute("""UPDATE saas_tenant_integrations SET metadata=metadata || '{"consent":false}'::jsonb""")
+    elif reason in {'audio','copilot','settings_consent_off'}:
+        current=settings.read(profile)
+        settings.save(profile,{'enabled':reason!='settings_consent_off','consent':reason!='settings_consent_off',
+                               'audio_enabled':reason!='audio','copilot_enabled':reason!='copilot','daily_limit':30,
+                               'model':'gpt-4.1','transcription_model':'whisper-1','expected_updated_at':current['updated_at']})
+    elif reason=='disconnected':
+        workspace.execute("""UPDATE saas_tenant_integrations SET status='disconnected' WHERE provider='chat_ai'""")
+    elif reason=='key_scope':
+        wrong=asr._fernet().encrypt(json.dumps({'tenant_id':str(uuid4()),'provider':'chat_ai','api_key':'wrong-company'}).encode())
+        workspace.execute("UPDATE saas_tenant_integrations SET secrets=%s WHERE provider='chat_ai'",(wrong,))
     elif reason=='budget':monkeypatch.setenv('AI_TENANT_SPEND_LIMITS_MICROUSD',json.dumps({A:100}))
     elif reason=='owner':workspace.execute('UPDATE saas_tenant_members SET active=false WHERE tenant_id=%s AND telegram_id=11',(A,))
     elif reason=='agent':workspace.execute('UPDATE saas_ai_agents SET enabled=false WHERE tenant_id=%s',(A,))
     elif reason=='format':state['kind']='video'
+    elif reason=='damaged_mp4':state.update(mime='audio/mp4',blob=b'damaged mp4')
     else:
         read=asr._content
         def changed(*args,**kwargs):
@@ -138,9 +154,22 @@ def test_authority_and_budget_precede_provider(clip,workspace,monkeypatch,reason
             return result
         monkeypatch.setattr(asr,'_content',changed)
     workspace.commit()
+    if reason in {'consent','settings_consent_off','audio','copilot','disconnected','owner','agent'}:
+        assert not asr.can_transcribe(profile,history)
     with pytest.raises(TenantLinearError):asr.execute(profile,proof,data)
     model.assert_not_called()
     assert not workspace.execute("SELECT id FROM saas_ai_spend_reservations")
+
+
+@pytest.mark.parametrize('mime',['audio/mp4','audio/x-m4a'])
+def test_saved_company_key_and_model_receive_verified_mp4_audio(clip,tmp_path,mime):
+    profile,proof,data,state,provider,page=clip
+    output=tmp_path/'voice.m4a'
+    subprocess.run(['ffmpeg','-nostdin','-loglevel','error','-f','wav','-i','pipe:0','-c:a','aac',str(output)],
+                   input=state['blob'],check=True,timeout=15)
+    state.update(mime=mime,blob=output.read_bytes())
+    assert asr.execute(profile,proof,data)['state']=='ready'
+    provider.assert_called_once_with('synthetic-company-asr-key','whisper-1',state['blob'],'m4a','audio/mp4',with_usage=True)
 
 
 def test_revoked_before_return_hides_completed_transcript(clip,workspace):

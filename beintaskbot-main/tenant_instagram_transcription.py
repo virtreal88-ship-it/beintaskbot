@@ -54,8 +54,9 @@ def _authority(cur,profile,proof,revision):
                    WHERE tenant_id=%s AND provider='chat_ai' FOR SHARE""",(tenant,))
     integration=cur.fetchone() or {}
     config=integration.get('metadata') or {}
-    if (integration.get('status')!='connected' or not integration.get('secrets')
-            or any(config.get(k) is not True for k in ('enabled','consent','audio_enabled'))):
+    if (integration.get('status') not in {'configured','connected'} or not integration.get('secrets')
+            or any(config.get(k) is not True for k in ('enabled','consent','audio_enabled'))
+            or config.get('copilot_enabled',True) is not True):
         raise TenantLinearError('audio_ai_disabled',409)
     model=transcription_model({'credential_source':'company','config':config})
     tariff=quote(model)
