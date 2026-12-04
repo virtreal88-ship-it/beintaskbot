@@ -26,7 +26,7 @@ from browser_slot import open_browser
 from journal import Journal
 from profiles import ProfileVault
 from private_api import application
-from railway_runtime import INBOX, PairingPostponed, RailwayBrowser, configured_application, inbox_identity
+from railway_runtime import INBOX, PASSWORD_LOGIN, PairingPostponed, RailwayBrowser, configured_application, inbox_identity
 
 INBOX_HTML = """<a data-e2e="nav-profile" href="/@owner">Owner</a>
 <button data-e2e="dm-new-conversation-item" aria-selected="true" data-conv-id="peer-id"><i data-e2e="dm-new-conversation-nickname">Pilot Peer</i></button>
@@ -136,6 +136,44 @@ class TransportTests(unittest.IsolatedAsyncioTestCase):
                             self.assertEqual(private_requests, [])
                         finally:
                             await page.close()
+            finally:
+                await browser.close()
+
+    async def test_owner_card_offers_server_login_without_qr(self):
+        origin = "https://crm.test"
+        profile = {"member":{"role":"owner","active":True,"tenant_id":str(uuid4()),"telegram_id":77},
+                   "capabilities":{"tiktok_gateway":True},
+                   "integrations":[{"provider":"local","management_actions":{"view":True}}]}
+        state = {"state":"login_required","server_sign_in":True}
+
+        async def surface(route):
+            url = route.request.url
+            if url == origin + "/app?view=integrations":
+                return await route.fulfill(content_type="text/html",body='<div id="view-integrations" class="active"><div id="chakra-integrations-root"></div></div>')
+            if url == origin + "/api/platform/me":
+                return await route.fulfill(json={"success":True,**profile})
+            if url.startswith(origin + "/api/platform/integrations/tiktok/dialogs?"):
+                if route.request.method == "POST" and route.request.post_data_json == {"action":"connect"}:
+                    state.update(state="confirming",owner_window=True,window_remaining_ms=60_000,
+                                 last_pairing={"site_event":"server_sign_in"})
+                if route.request.method == "POST" and route.request.post_data_json == {"action":"window"}:
+                    return await route.fulfill(json={"window_key":"test-only"})
+                return await route.fulfill(json=state)
+            return await route.abort()
+
+        async with async_playwright() as playwright:
+            browser = await playwright.chromium.launch(channel="chrome")
+            try:
+                page = await browser.new_page(viewport={"width":390,"height":844})
+                await page.route("**/*",surface)
+                await open_tiktok_card(page,origin)
+                dialog = page.get_by_role("dialog")
+                await dialog.get_by_role("button",name="Войти в серверном браузере").click(timeout=10_000)
+                await dialog.get_by_role("button",name="Открыть окно входа").click(timeout=10_000)
+                await dialog.get_by_role("link",name="Открыть серверный браузер TikTok").wait_for(timeout=10_000)
+                self.assertEqual(await dialog.locator('img[alt*="QR"]').count(),0)
+                state.update(state="connected",owner_window=False)
+                await dialog.get_by_text("Аккаунт подключён.",exact=False).wait_for(timeout=10_000)
             finally:
                 await browser.close()
 
@@ -310,8 +348,7 @@ class TransportTests(unittest.IsolatedAsyncioTestCase):
             self.assertIsNone(runtime.card)
             self.assertFalse(vault.exists(*scope))
 
-    @patch("railway_runtime.POST_SCAN_HANDOFF_SECONDS", 1.5)
-    async def test_owner_verification_same_browser_and_cookie_restore(self):
+    async def test_server_sign_in_without_qr_preserves_verified_session_across_restart(self):
         from journal import Conflict
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -320,7 +357,7 @@ class TransportTests(unittest.IsolatedAsyncioTestCase):
             journal.configure(*scope,60)
             vault = ProfileVault(root/"vault",root/"scratch",os.urandom(32),cookies_only=True)
             pages = []
-            checks = []
+            login_pages = []
             profile_reads = []
 
             @asynccontextmanager
@@ -331,20 +368,13 @@ class TransportTests(unittest.IsolatedAsyncioTestCase):
             async def fixture(chromium,vault,tenant,account,**kwargs):
                 async with open_browser(chromium,vault,tenant,account,channel="chrome") as ctx:
                     async def site(route):
-                        if route.request.url.endswith("/login/qrcode"):
+                        if route.request.url == PASSWORD_LOGIN:
+                            login_pages.append(route.request.url)
                             await route.fulfill(content_type="text/html",body="""<input autocomplete="one-time-code" hidden>
-                                <button onclick="document.cookie='pilot=ok;Path=/;Max-Age=900';location.href='/business-suite/messages'">Continue</button>
-                                <script>(async()=>{
-                                  for(const url of ['get_qrcode','check_qrconnect','check_qrconnect']){
-                                    await (await fetch('/passport/web/'+url+'/')).json();
-                                  }
-                                })()</script>""")
-                        elif route.request.url.endswith("/get_qrcode/"):
-                            await route.fulfill(json={"data":{"expire_time":int(time.time())+60}})
-                        elif route.request.url.endswith("/check_qrconnect/"):
-                            checks.append(1)
-                            await route.fulfill(json={"data":{"status":"scanned"}} if len(checks)==1 else
-                                                {"message":"error","data":{"error_code":4242}})
+                                <button onclick="document.cookie='pilot=ok;Path=/;Max-Age=900';location.href='/business-suite/messages'">Continue</button>""")
+                        elif "/login/" in route.request.url or "/passport/" in route.request.url:
+                            login_pages.append(route.request.url)
+                            await route.abort()
                         elif route.request.url.endswith("/business-suite/messages"):
                             await route.fulfill(content_type="text/html",body='<header><button>Avatar</button></header>'
                                                 '<h2>Messages</h2><label>Unread only</label>'
@@ -367,12 +397,12 @@ class TransportTests(unittest.IsolatedAsyncioTestCase):
             runtime.connect(card)
             try:
                 async with asyncio.timeout(20):
-                    while (not runtime.touch(card).get("owner_window") or
-                           (runtime.last_pairing or {}).get("site_event") != "post_scan_check"):
+                    while not runtime.touch(card).get("owner_window"):
                         await asyncio.sleep(.1)
                 self.assertTrue(runtime.status(card)["owner_window"])
-                self.assertTrue(runtime.last_pairing["scan_reported"])
-                self.assertEqual(runtime.last_pairing["qr_error_code"],4242)
+                self.assertTrue(runtime.status(card)["server_sign_in"])
+                self.assertIsNone(runtime.status(card)["qr"])
+                self.assertEqual(runtime.last_pairing["site_event"],"server_sign_in")
                 with self.assertRaises(Conflict):
                     runtime.window_access(str(uuid4()))
                 self.assertNotIn("window_key",runtime.touch(card))
@@ -390,7 +420,7 @@ class TransportTests(unittest.IsolatedAsyncioTestCase):
                 await pages[0].get_by_role("button",name="Continue").click()
                 await asyncio.wait_for(runtime.pairing,15)
                 self.assertEqual(runtime.state,"connected")
-                self.assertEqual(len(checks),2)
+                self.assertEqual(login_pages,[PASSWORD_LOGIN])
                 self.assertTrue(pages[0].is_closed())
                 with self.assertRaises(Conflict):
                     runtime.window_access(card)
@@ -398,11 +428,15 @@ class TransportTests(unittest.IsolatedAsyncioTestCase):
                     self.assertTrue(any(v["name"]=="pilot" for v in await ctx.cookies("https://www.tiktok.com")))
                     with vault._scope(*scope)[0].open("rb") as saved:
                         self.assertNotIn(b'pilot=ok',saved.read())
-                runtime.state="resuming"
-                await runtime.run({"kind":"sync"})
-                self.assertEqual(runtime.state,"connected")
-                self.assertEqual(len(profile_reads),2)
-                self.assertEqual(len(checks),2)
+                restored = RailwayBrowser(Journal(root/"db"),scope,vault,"owner","peer",browser=fixture,desktop=display)
+                try:
+                    self.assertEqual(restored.state,"resuming")
+                    await restored.run({"kind":"sync"})
+                    self.assertEqual(restored.state,"connected")
+                    self.assertEqual(len(profile_reads),2)
+                    self.assertEqual(login_pages,[PASSWORD_LOGIN])
+                finally:
+                    await restored.stop()
             finally:
                 await runtime.stop()
 
@@ -423,7 +457,7 @@ class TransportTests(unittest.IsolatedAsyncioTestCase):
                 async def fixture(chromium, vault, tenant, account, **kwargs):
                     async with open_browser(chromium,vault,tenant,account,channel="chrome") as ctx:
                         async def site(route):
-                            if route.request.url.endswith("/login/qrcode"):
+                            if route.request.url == PASSWORD_LOGIN:
                                 login_requests.append(1)
                                 return await route.fulfill(content_type="text/html",
                                     body="<script>location.replace('/business-suite/messages')</script>")
@@ -519,15 +553,14 @@ class TransportTests(unittest.IsolatedAsyncioTestCase):
                 runtime.window_access(card)
             self.assertFalse(vault.exists(*scope))
 
-    @patch("railway_runtime.POST_SCAN_HANDOFF_SECONDS", .6)
-    async def test_phone_confirmation_alone_does_not_connect_or_save(self):
+    async def test_closing_server_login_without_verified_inbox_does_not_save(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             scope = str(uuid4()),str(uuid4())
             journal = Journal(root/"db")
             journal.configure(*scope,60)
             vault = ProfileVault(root/"vault",root/"scratch",os.urandom(32),cookies_only=True)
-            checks = []
+            pages = []
             @asynccontextmanager
             async def display():
                 yield {}, "fixture"
@@ -536,28 +569,32 @@ class TransportTests(unittest.IsolatedAsyncioTestCase):
                 async with open_browser(chromium,vault,tenant,account,channel="chrome") as ctx:
                     async def site(route):
                         url = route.request.url
-                        if url.endswith("/login/qrcode"):
-                            return await route.fulfill(content_type="text/html",body="""<script>(async()=>{
-                                for(const name of ['get_qrcode','check_qrconnect','check_qrconnect'])
-                                  await (await fetch('/passport/web/'+name+'/')).json();
-                            })()</script>""")
-                        if url.endswith("/get_qrcode/"):
-                            return await route.fulfill(json={"data":{"expire_time":int(time.time())+60}})
-                        if url.endswith("/check_qrconnect/"):
-                            checks.append(1)
-                            return await route.fulfill(json={"data":{"status":"scanned"}} if len(checks)==1 else
-                                                       {"message":"error","data":{"error_code":4242}})
+                        if url == PASSWORD_LOGIN:
+                            return await route.fulfill(content_type="text/html",body="""<button onclick="
+                                document.cookie='partial=ok;Path=/;Max-Age=900';
+                                this.textContent='Verification pending';
+                              ">Submit login</button>""")
                         await route.abort()
                     await ctx.route("**/*",site)
+                    pages.append(ctx.pages[0])
                     yield ctx
             runtime = RailwayBrowser(journal,scope,vault,"owner","peer",browser=fixture,desktop=display)
-            runtime.connect(str(uuid4()))
-            await asyncio.wait_for(runtime.pairing,20)
-            self.assertEqual(runtime.state,"login_required")
-            self.assertEqual(runtime.last_pairing["site_event"],"post_scan_unconfirmed")
-            self.assertEqual(runtime.last_pairing["qr_phase"],"check")
-            self.assertEqual(len(checks),2)
-            self.assertFalse(vault.exists(*scope))
+            card = str(uuid4())
+            runtime.connect(card)
+            try:
+                async with asyncio.timeout(15):
+                    while not runtime.touch(card).get("owner_window"):
+                        await asyncio.sleep(.1)
+                await pages[0].get_by_role("button",name="Submit login").click()
+                await pages[0].get_by_role("button",name="Verification pending").wait_for()
+                self.assertEqual(runtime.state,"confirming")
+                self.assertIsNone(runtime.status(card)["qr"])
+                await runtime.close_card(card)
+                self.assertEqual(runtime.state,"disconnected")
+                self.assertEqual(runtime.last_pairing["end"],"card_closed")
+                self.assertFalse(vault.exists(*scope))
+            finally:
+                await runtime.stop()
 
     async def test_phone_reveal_is_bound_to_current_peer(self):
         from railway_runtime import visible_phone

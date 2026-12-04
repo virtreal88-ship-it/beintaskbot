@@ -71,6 +71,12 @@
     en:{login_required:'Open the TikTok connection in Integrations. Keep it open until the account is confirmed as connected.',transport_unavailable:'Sending to TikTok is temporarily unavailable.'}
   };
   const transportNotice=reason=>(transportCopy[window.tenantI18n?.language]||transportCopy.ru)[reason]||'';
+  const sendConflicts={
+    ru:{same_message_pending:'Предыдущая отправка этого текста ещё не подтверждена. Проверьте переписку в TikTok.',dialog_not_assigned:'Сначала примите диалог.'},
+    az:{same_message_pending:'Bu mətnin əvvəlki göndərişi hələ təsdiqlənməyib. TikTok yazışmasını yoxlayın.',dialog_not_assigned:'Əvvəlcə dialoqu qəbul edin.'},
+    en:{same_message_pending:'The previous send of this text is still unconfirmed. Check the conversation in TikTok.',dialog_not_assigned:'Accept the conversation first.'}
+  };
+  const sendConflict=reason=>(sendConflicts[window.tenantI18n?.language]||sendConflicts.ru)[reason]||'';
   const chatCopy={
     ru:{back:'Назад к диалогам',new:'Новые сообщения',unread:'непрочитанных',write:'Сообщение клиенту',send:'Отправить',company:'Компания',retry:'Повторить'},
     az:{back:'Dialoqlara qayıt',new:'Yeni mesajlar',unread:'oxunmamış',write:'Müştəriyə mesaj',send:'Göndər',company:'Şirkət',retry:'Yenidən cəhd et'},
@@ -472,7 +478,7 @@
         bubble.append(node('div',command.text,'operator-message-body'));
       }
       const stage=command.status==='cancelled'&&(sendStages[window.tenantI18n?.language]||sendStages.ru)[command.failureStage];
-      const refused=transportNotice(command.rejectedReason);
+      const refused=transportNotice(command.rejectedReason)||sendConflict(command.rejectedReason);
       const observed=['submitted','unknown'].includes(command.status)&&
         (sendObservations[window.tenantI18n?.language]||sendObservations.ru)[command.observation];
       const meta=node('small',[statusText(command.status),refused||stage||observed].filter(Boolean).join(' · '),'operator-message-meta');
@@ -548,7 +554,10 @@
           command.status='missing';command.rejectedReason=e.code;
           if(file)view.retryFile={id:command.id,file};
           if(e.code==='login_required'&&view.isCurrent()){ctx.sendBlocked=e.code;updateComposer(view,false);}
-        }else command.status=[400,403,404,409,413].includes(e.status)?'cancelled':'unknown';
+        }else{
+          command.status=[400,403,404,409,413].includes(e.status)?'cancelled':'unknown';
+          if(e.status===409&&sendConflict(e.code))command.rejectedReason=e.code;
+        }
       }finally{
         command.posting=false;
         if(view.isCurrent())reconcileCommands(view);

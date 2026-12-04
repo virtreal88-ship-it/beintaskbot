@@ -112,14 +112,16 @@ export function TikTokConnection({profile}) {
   const nativeEvent=data?.owner_window && data.last_pairing?.site_event;
   const nativeLabel=nativeEvent==='inbox_owner_unverified'?qrReasons.inbox_owner_unverified:
     nativeEvent==='verification_required'?'TikTok ожидает подтверждение владельца в серверном браузере.':
+    nativeEvent==='server_sign_in'?'Войдите на странице TikTok в серверном браузере. Оставьте карточку открытой до подтверждения подключения.':
     nativeEvent==='post_scan_check'?'QR отсканирован. Для подтверждения на странице TikTok откройте серверный браузер.':
     nativeEvent==='native_wait'?'TikTok продолжает вход на своей странице. Можно открыть серверный браузер.':'';
   const act=action=>controls.current?.(action);
   const batch=data?.history_batch;
   const partial=data?.state==='sync_error'&&batch?.unavailable>0
     ? `Аккаунт подключён. За последнее обновление удалось прочитать историю ${batch.checked-batch.unavailable} из ${batch.checked} проверенных чатов.`:'';
+  const opening=data?.server_sign_in&&data.state==='confirming'&&!data.owner_window?'Открываем вход в серверном браузере…':'';
   return <Stack gap="3" data-tiktok-connection="">
-    <Text role="status">{nativeLabel||partial||qrReasons[reason]||labels[data?.state]||'Загрузка…'}</Text>
+    <Text role="status">{nativeLabel||opening||partial||qrReasons[reason]||labels[data?.state]||'Загрузка…'}</Text>
     {batch?.directory_incomplete&&<Text>Список остальных чатов обновлён частично.</Text>}
     {['post_scan_unconfirmed','provider_error','owner_window_expired'].includes(finalEvent) && Number.isInteger(data.last_pairing.qr_error_code) &&
       <Text>Код ответа TikTok: {data.last_pairing.qr_error_code}</Text>}
@@ -129,16 +131,16 @@ export function TikTokConnection({profile}) {
       <Text>Ключ временного окна: <strong>{windowKey}</strong></Text>
       <a href="http://127.0.0.1:16951/vnc.html#autoconnect=true&resize=scale&host=&path=websockify" target="_blank" rel="noopener noreferrer">Открыть серверный браузер TikTok</a>
       {data.window_remaining_ms!=null && <Text role="timer">До закрытия окна: {clockText(windowSeconds)}</Text>}
-      <Text>На компьютере владельца нужен туннель Railway. Введите ключ окна в запросе VNC. Почту, телефон и код подтверждайте на странице tiktok.com. Оставьте карточку CRM открытой.</Text>
-    </> : <Button variant="outline" disabled={busy} onClick={()=>act('window')}>Продолжить в серверном браузере</Button>)}
+      <Text>Откройте окно через туннель Railway и введите его ключ. Логин, пароль и код вводите на странице tiktok.com.</Text>
+    </> : <Button variant="outline" disabled={busy} onClick={()=>act('window')}>Открыть окно входа</Button>)}
     {paused&&<Text role="timer">{retrySeconds>0
       ? (data.retry_scheduled?'Оставьте карточку открытой. Шлюз повторит вход один раз через ':'Следующая попытка доступна через ')+clockText(retrySeconds)
       : 'Проверяем доступность следующей попытки…'}</Text>}
-    {data?.state==='pairing'&&!paused&&(data.qr && seconds>0 ? <>
+    {data?.state==='pairing'&&!data.server_sign_in&&!paused&&(data.qr && seconds>0 ? <>
       <img width="220" height="220" alt="QR-код входа в TikTok" src={'data:image/png;base64,'+data.qr}/>
       <Text role="timer">Срок действия QR-кода: {clockText(seconds)}</Text>
     </> : <Text>Получаем новый QR-код…</Text>)}
-    {['disconnected','login_required','browser_unavailable'].includes(data?.state)&&<Button disabled={busy||paused} onClick={()=>act('connect')}>Подключить аккаунт TikTok</Button>}
+    {['disconnected','login_required','browser_unavailable'].includes(data?.state)&&<Button disabled={busy||paused} onClick={()=>act('connect')}>{data.server_sign_in?'Войти в серверном браузере':'Подключить аккаунт TikTok'}</Button>}
     {data && ['connected','sync_error','resuming','login_required'].includes(data.state)&&<Button variant="outline" disabled={busy} onClick={()=>act('disconnect')}>Отключить</Button>}
   </Stack>;
 }
