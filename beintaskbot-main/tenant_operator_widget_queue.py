@@ -325,6 +325,9 @@ def history(profile, params, before=None):
         from tenant_operator_dialog_removal import can_remove
         dialog["can_remove_dialog"] = can_remove(policy, dialog)
         admission_preview = _unassigned(row) and not widget_allowed(policy.profile)
+        # This identifies the projection just authorized by the normal history path.
+        # It grants no access and is never accepted from the caller.
+        dialog["widget_history_scope"] = "admission_preview" if admission_preview else "full"
         cur.execute(
             "SELECT *,at AS message_at FROM saas_widget_messages WHERE "
             + KEY
