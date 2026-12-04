@@ -213,3 +213,112 @@ def test_exact_scope_reads_no_history_or_dialog_list(direct, monkeypatch):
     assert 'messages' not in proof and 'preview' not in proof
     with pytest.raises(LookupError):
         inbox.read_scope('does-not-exist')
+
+@pytest.mark.parametrize('change',['none','new-incoming','same-second-staff','prior-staff','edited','expired','pending','wrong-request','wrong-actor'])
+def test_automatic_send_guard_binds_exact_fresh_incoming_and_single_receipt(direct,monkeypatch,change):
+    import hashlib
+    now=int(time.time())
+    monkeypatch.setattr(time,'time_ns',lambda:(now+1)*10**9)
+    thread=page(now-(301 if change=='expired' else 0))
+    inbox=direct.inbox
+    sender=thread['messages']['data'][0]
+    inbox.save_page(None,[thread],None,{'42'})
+    snapshot=inbox.dialogs(0,1,thread=thread['id'])[0]
+    proof={'generation':inbox.page_identity()['generation'],'peer':'7'}
+    expected={'mid':sender['id'],'ts':snapshot['incoming_at'],'seen':snapshot['incoming_first_seen_us'],
+              'digest':hashlib.sha256(sender['message'].encode()).hexdigest(),'after':(now-400)*1_000_000}
+    if change=='new-incoming':
+        # Provider timestamp can tie, and opaque ID lexical order is not time order.
+        monkeypatch.setattr(time,'time_ns',lambda:(now+2)*10**9)
+        thread['messages']['data']=[{**sender,'id':'before-lexically'}]
+        inbox.save_page(None,[thread],None,{'42'})
+    elif change in ('same-second-staff','prior-staff'):
+        thread['messages']['data']=[{**sender,'id':'staff','from':{'id':'42'},
+                                      'created_time':now-(1 if change=='prior-staff' else 0)}]
+        inbox.save_page(None,[thread],None,{'42'})
+    elif change=='edited':
+        sender['message']='Changed'
+        inbox.save_page(None,[thread],None,{'42'})
+    elif change=='pending':
+        with inbox.source.connect() as db:
+            db.execute("INSERT INTO direct_pending_messages(peer,mid,stamp,item) VALUES(?,?,?,?)",
+                       ('7','webhook-known-but-not-projected',now*1000,'{}'))
+    request=inbox.automatic_request(thread['id'],proof,expected)
+    if change=='wrong-request':
+        request=str(uuid.uuid4())
+    actor='7' if change=='wrong-actor' else '0'
+    def reserve():
+        return inbox.reserve_send(request,actor,thread['id'],'Reply',proof,automatic_trigger=expected)
+    if change in ('wrong-request','wrong-actor'):
+        with pytest.raises(ValueError,match='invalid_automatic_send'):
+            reserve()
+    elif change=='none':
+        assert reserve()==(True,{'recipient':'7'})
+        # Crash/unknown acknowledgement is terminal and never retries delivery.
+        assert reserve()==(False,{'state':'unknown','provider_id':None})
+    else:
+        assert reserve()==(False,{'state':'stale_trigger'})
+
+
+def test_automatic_route_is_private_off_by_default_and_sends_only_once(direct,monkeypatch):
+    import asyncio
+    import hashlib
+    from aiohttp.test_utils import TestClient, TestServer
+    from gateway import create_app
+    now=int(time.time())
+    thread=page(now)
+    inbox=direct.inbox
+    inbox.save_page(None,[thread],None,{'42'})
+    snapshot=inbox.dialogs(0,1,thread=thread['id'])[0]
+    proof={'generation':inbox.page_identity()['generation'],'peer':'7'}
+    expected={'mid':'m_01','ts':snapshot['incoming_at'],'seen':snapshot['incoming_first_seen_us'],
+              'digest':hashlib.sha256(b'Hello').hexdigest(),'after':(now-400)*1_000_000}
+    packet={'request':inbox.automatic_request(thread['id'],proof,expected),'thread':thread['id'],
+            'text':'Synthetic response','proof':proof,'incoming':expected}
+    transport=direct.provider.client.return_value
+    transport.reply.return_value='out-1'
+    auth={'Authorization':'Bearer '+'t'*48,'X-Tenant-Id':'tenant','X-Source-Id':'source','X-Operator-Id':'0'}
+
+    async def exercise():
+        app=create_app(direct.provider,'t'*48,'tenant','source')
+        async with TestClient(TestServer(app)) as client:
+            path='/v1/dialogs?automatic=1'
+            assert (await client.post(path,headers=auth,json=packet)).status==404
+            monkeypatch.setenv('INSTAGRAM_AUTOMATIC_GATEWAY_ENABLED','1')
+            monkeypatch.setenv('STAGING_MODE','true')
+            assert (await client.post(path,headers=auth,json=packet)).status==404
+            monkeypatch.delenv('STAGING_MODE')
+            assert (await client.post(path,headers={**auth,'X-Operator-Id':'15'},json=packet)).status==404
+            assert (await client.post(path,headers={**auth,'X-Tenant-Id':'other'},json=packet)).status==403
+            assert (await client.post('/v1/dialogs',headers=auth,json=packet)).status==400
+            for _ in range(2):
+                response=await client.post(path,headers=auth,json=packet)
+                assert response.status==200 and (await response.json())['state']=='accepted'
+            transport.reply.assert_called_once_with('7','Synthetic response')
+    monkeypatch.delenv('INSTAGRAM_AUTOMATIC_GATEWAY_ENABLED',raising=False)
+    asyncio.run(exercise())
+
+
+def test_gateway_dispatch_cancel_does_not_free_send_lock(direct,monkeypatch):
+    import asyncio
+    import threading
+    from aiohttp import web
+    started,finish=threading.Event(),threading.Event()
+    def send(*args,**kwargs):
+        started.set()
+        assert finish.wait(2)
+        return {'state':'accepted'}
+    monkeypatch.setattr(direct,'send',send)
+    async def exercise():
+        direct.lock=asyncio.Lock()
+        task=asyncio.create_task(direct._locked_send())
+        assert await asyncio.to_thread(started.wait,2)
+        task.cancel()
+        with pytest.raises(web.HTTPTooManyRequests):
+            await direct._locked_send()
+        assert direct.lock.locked()
+        finish.set()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+        assert not direct.lock.locked()
+    asyncio.run(exercise())

@@ -4,7 +4,7 @@ from datetime import datetime
 import hashlib
 import json
 import time
-from uuid import UUID
+from uuid import UUID, NAMESPACE_URL, uuid5
 from phone_evidence import install as install_phone_evidence, index_pending as index_phone_evidence
 import direct_media
 import direct_events
@@ -249,17 +249,61 @@ class Inbox:
                 raise LookupError('unknown_receipt')
             return dict(row)
 
-    def reserve_send(self, request, actor, thread, text, proof=None, *, target=None, incoming_only=False):
+    def automatic_request(self, thread, proof, expected):
+        """Deterministic across leases, retries and agent reconfiguration."""
+        return str(uuid5(NAMESPACE_URL,json.dumps([
+            'instagram-direct-automatic',proof['generation'],proof['peer'],thread,expected['mid']
+        ],separators=(',',':'))))
+
+    def _current_automatic_trigger(self, db, thread, peer, expected):
+        """Final compare under the send transaction; one fresh, exact incoming text."""
+        if not isinstance(expected,dict) or set(expected)!={'mid','ts','seen','digest','after'}:
+            raise ValueError('invalid_automatic_trigger')
+        mid,stamp,seen,digest,after=(expected[k] for k in ('mid','ts','seen','digest','after'))
+        if (not isinstance(mid,str) or not 1<=len(mid)<=1024 or '\x00' in mid
+                or not isinstance(digest,str) or len(digest)!=64
+                or type(stamp) is not int or type(seen) is not int or type(after) is not int):
+            raise ValueError('invalid_automatic_trigger')
+        now=time.time_ns()//1000
+        if not 0<after<=min(stamp,seen) or not now-300_000_000<=min(stamp,seen)<=max(stamp,seen)<=now:
+            return False
+        # The notification proof and the latest incoming projection use the
+        # immutable first observation to order same-second inbound messages.
+        row=db.execute("""SELECT m.id,m.ts,m.kind,m.body,a.first_seen_us
+            FROM messages m LEFT JOIN incoming_receipts a ON a.thread=m.thread AND a.message=m.id
+            WHERE m.thread=? AND m.direction='incoming' AND m.sender=?
+            ORDER BY m.ts DESC,coalesce(a.first_seen_us,0) DESC,m.id DESC LIMIT 1""",(thread,peer)).fetchone()
+        if (not row or (row['id'],row['ts'],row['first_seen_us'])!=(mid,stamp,seen)
+                or row['kind']!='text' or not row['body'].strip()
+                or hashlib.sha256(row['body'].encode()).hexdigest()!=digest):
+            return False
+        # Whole-second Meta timestamps do not safely order a colliding
+        # outbound/unknown row against the triggering inbound.
+        blocked=db.execute("""SELECT 1 FROM messages WHERE thread=? AND direction<>'incoming' AND ts>=?
+            UNION ALL SELECT 1 FROM direct_pending_messages WHERE peer=? AND stamp>=?
+            UNION ALL SELECT 1 FROM messages h WHERE h.thread=? AND h.direction='outgoing' AND h.ts>=?
+            AND NOT EXISTS(SELECT 1 FROM sends s WHERE s.thread=h.thread AND s.provider_id=h.id AND s.actor='0')
+            LIMIT 1""",(thread,stamp,peer,stamp//1000,thread,after)).fetchone()
+        return not blocked
+
+    def reserve_send(self, request, actor, thread, text, proof=None, *, target=None, incoming_only=False,
+                     automatic_trigger=None):
         request = str(UUID(request))
         digest = hashlib.sha256(json.dumps([actor,thread,text],ensure_ascii=False).encode()).hexdigest()
         with closing(self.source.connect()) as db, db:
             db.execute("BEGIN IMMEDIATE")
             peer = self.check_route(db, thread, proof)
+            if automatic_trigger is not None and (actor!='0' or proof is None or target is not None
+                    or request!=self.automatic_request(thread,proof,automatic_trigger)):
+                raise ValueError('invalid_automatic_send')
             row = db.execute("SELECT fingerprint,state,provider_id FROM sends WHERE request=?", (request,)).fetchone()
             if row:
                 if row['fingerprint'] != digest:
                     raise ValueError('request_changed')
                 return False, {'state':row['state'], 'provider_id':row['provider_id']}
+            if automatic_trigger is not None:
+                if not self._current_automatic_trigger(db,thread,peer,automatic_trigger):
+                    return False, {'state':'stale_trigger'}
             if target is not None:
                 if not isinstance(target,str) or not 1<=len(target)<=1024:
                     raise ValueError('invalid_message')

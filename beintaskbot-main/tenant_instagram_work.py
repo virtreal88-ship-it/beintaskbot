@@ -349,7 +349,20 @@ def operate(profile,mode,page,expected_source,data,forward=None):
                 payload['reply_to']=data['reply_to']
             if 'template' in data:
                 payload['template']=data['template']
-            return forward(payload)
+            result=forward(payload)
+            if result.get('state') in ('accepted','unknown'):
+                # A staff reply during the explicit pilot is a human claim,
+                # not merely an acceptance or closure of the CRM card.
+                from tenant_instagram_automatic_queue import scope
+                active=scope()
+                if active and active[:2]==key[:2]:
+                    cur.execute("""INSERT INTO saas_ai_conversation_state AS s
+                      (tenant_id,provider,channel_id,conversation_id,state,reason)
+                      VALUES(%s,'instagram',%s,%s,'human','instagram_staff_replied')
+                      ON CONFLICT(tenant_id,provider,channel_id,conversation_id) DO UPDATE SET
+                      state='human',reason=excluded.reason,revision=s.revision+1,updated_at=now()
+                      WHERE s.state='active' OR s.reason='operator_agent_assigned'""",(key[0],key[3],key[2]))
+            return result
         action=data['action']
         if action not in work['available_actions']: raise TenantLinearError('action_unavailable',409)
         operator=actor
