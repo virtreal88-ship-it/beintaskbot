@@ -220,7 +220,14 @@ def listing(direct,before=None,*,only_ids=None,actor=None):
             FROM ig_comments c JOIN ig_comment_media m ON m.owner=c.owner AND m.id=c.media
             WHERE c.owner=? AND c.deleted=0 {term} ORDER BY c.created DESC,c.id DESC LIMIT 26""",params).fetchall()
         status=db.execute('SELECT status FROM ig_comment_sync WHERE owner=?',(owner,)).fetchone()
-        return {**identity,'items':[dict(r) for r in rows[:25]],'next':rows[24]['id'] if len(rows)>25 else None,
+        items=[dict(r) for r in rows[:25]]
+        if actor and items:
+            visible={item['id']:item for item in items}
+            marks=','.join('?' for _ in items)
+            for op in db.execute(f"""SELECT comment,request,action FROM ig_comment_ops WHERE owner=? AND actor=?
+                    AND state='unknown' AND comment IN ({marks})""",[owner,actor,*visible]):
+                visible[op['comment']].setdefault('pending_checks',{})[op['action']]=op['request']
+        return {**identity,'items':items,'next':rows[24]['id'] if len(rows)>25 else None,
                 'sync_status':status[0] if status else 'pending','summary':summary(db,owner,actor) if actor else None}
 
 

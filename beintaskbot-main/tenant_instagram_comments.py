@@ -54,7 +54,7 @@ def project(profile,page):
         source=source_for(tenant)
         rows=[]
         for item in page['items']:
-            row={k:item.get(k) for k in ('id','media','parent','username','body','created','hidden','kind','permalink','caption','private_used')}
+            row={k:item.get(k) for k in ('id','media','parent','username','body','created','hidden','kind','permalink','caption','private_used','pending_checks')}
             peer=item.get('peer');thread=item.get('thread')
             can_private=item.get('thread_count')==0
             if peer and thread:

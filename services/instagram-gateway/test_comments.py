@@ -115,6 +115,8 @@ def test_unknown_public_reply_is_reconciled_without_resending(lead):
     graph.request.side_effect=[TimeoutError(),{'data':[{'id':'991','from':{'id':'42'},
         'text':'Reply','timestamp':datetime.now(timezone.utc).isoformat()}]}]
     assert command(direct,'10',{**base,'action':'public_reply','text':'Reply'})['state']=='unknown'
+    assert listing(direct,actor='10')['items'][0]['pending_checks']=={'public_reply':base['request']}
+    assert 'pending_checks' not in listing(direct,actor='11')['items'][0]
     check={**base,'action':'reconcile','target_action':'public_reply'}
     with pytest.raises(LookupError):reconcile(direct,'11',check)
     assert reconcile(direct,'10',check)=={'state':'unknown','matching_messages':1}

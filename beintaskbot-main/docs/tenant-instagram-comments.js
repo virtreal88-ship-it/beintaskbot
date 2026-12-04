@@ -65,7 +65,8 @@
       function pendingChecks(){
         checks.replaceChildren();
         for(const action of ['public_reply','private_reply','hide','unhide','delete']){
-          const key=requestKey(action),pending=JSON.parse(sessionStorage.getItem(key)||'null');
+          const key=requestKey(action),pending=JSON.parse(sessionStorage.getItem(key)||'null')||
+            (row.pending_checks?.[action]&&{id:row.pending_checks[action]});
           if(!pending)continue;
           const captions={public_reply:t[6],private_reply:t[7],hide:t[10],unhide:t[11],delete:t[12]};
           const label=({ru:'Проверить результат',az:'Nəticəni yoxla',en:'Check outcome'})[window.tenantI18n?.language]||'Nəticəni yoxla';
@@ -76,7 +77,8 @@
               const result=await request({},{action:'reconcile',target_action:action,id:row.id,generation,request:pending.id});
               if(!active())return;
               if(['accepted','rejected','private_reply_unavailable'].includes(result.state)){
-                sessionStorage.removeItem(key);note.textContent=result.state==='accepted'?t[15]:t[16];pendingChecks();
+                sessionStorage.removeItem(key);if(row.pending_checks)delete row.pending_checks[action];
+                note.textContent=result.state==='accepted'?t[15]:t[16];pendingChecks();
               }else{
                 const similar=({ru:'Найдены похожие сообщения',az:'Oxşar mesajlar tapılıb',en:'Matching messages found'})[window.tenantI18n?.language]||'Oxşar mesajlar tapılıb';
                 note.textContent=t[17]+(result.matching_messages?' '+similar+' ('+result.matching_messages+')':'');
