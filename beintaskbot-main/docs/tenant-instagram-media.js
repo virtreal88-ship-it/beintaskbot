@@ -10,7 +10,7 @@
   const palette=['❤️','👍','😂','😮','😢','🙏'];
   const style=document.createElement('style');
   style.textContent=`
-    [data-ig-attachments] :is(img,video,iframe){display:block;max-width:100%;max-height:min(52vh,380px);object-fit:contain}
+    [data-ig-attachments] :is(img,video){display:block;max-width:100%;max-height:min(52vh,380px);object-fit:contain}
     [data-ig-attachments] .operator-actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
     [data-instagram-actions][open]{flex-basis:100%}
     [data-instagram-actions] .operator-action-menu{position:static;grid-template-columns:repeat(3,minmax(0,1fr));min-width:0;margin-top:4px}
@@ -204,7 +204,11 @@
       if(view.panelButton.disabled||!file.available||!file.key||!['image','video','audio','file'].includes(file.kind)){wrapper.append(create('small','sub',words().unavailable));return wrapper;}
       const params={message:row.id,key:file.key},status=create('small','sub'),controls=create('div','operator-actions');
       const link=create('a','outline',words().download);link.href=url('attachment',{...params,download:'1'});link.download=file.name||'instagram';
-      const show=create('button','outline',words().preview);controls.append(show,link);wrapper.append(controls,status);
+      const show=create(file.kind==='file'?'a':'button','outline',words().preview);controls.append(show,link);wrapper.append(controls,status);
+      if(file.kind==='file'){
+        show.href=url('attachment',{...params,preview:'1'});show.target='_blank';show.rel='noopener noreferrer';
+        return wrapper;
+      }
       if(file.kind==='audio'){
         const panel=create('div'),button=create('button','outline',transcribeLabel()),output=create('p');
         panel.dataset.igTranscription='';panel.hidden=!view.canTranscribe;
@@ -240,9 +244,7 @@
           if(files[blob.type.split(';')[0]]!==file.kind)throw Error();
           const src=objectUrl(urlKey,blob);
           if(file.kind==='audio'){wrapper.append(window.tenantAttachmentViewer.audioPlayer(src).node);}
-          else if(file.kind==='file'){
-            const frame=create('iframe');frame.title=title.textContent;frame.setAttribute('sandbox','');frame.src=src;wrapper.append(frame);
-          }else{
+          else{
             const media=create(file.kind==='image'?'img':'video');
             media.src=src;
             if(file.kind==='image'){
