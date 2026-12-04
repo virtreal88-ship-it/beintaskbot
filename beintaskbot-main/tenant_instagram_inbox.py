@@ -1,0 +1,132 @@
+"""Operator API for the pinned Direct account and its permission-filtered CRM history."""
+import hashlib
+import json
+import re
+from http.client import HTTPConnection, HTTPException
+from urllib.parse import urlsplit
+from uuid import UUID
+
+from aiohttp import ClientError, ClientSession, ClientTimeout, web
+from psycopg import OperationalError
+from psycopg.errors import UndefinedTable
+from tenant_ai_agents_api import _expected, _origin
+from tenant_browser_calls_api import HEADERS, body
+from tenant_instagram_api import target
+from tenant_instagram_source import allowed
+from tenant_instagram_work import operate, project_list
+from tenant_linear_policy import TenantLinearError
+from worker_crm_capacity import CapacityUnavailable, WorkPool, dialog_io, session_io
+
+# A bounded pool holds a route lock through one provider dispatch, independently
+# of request cancellation. Login and other channels retain their own capacity.
+dispatch_io = WorkPool('crm-instagram-dispatch',3,6,50,9000)
+COMMON = {'expected_tenant_id','expected_user_id','source_revision'}
+
+
+def _mode(request):
+    query=set(request.query)-COMMON
+    if request.method=='GET':
+        if query=={'transfer_targets','thread'} and request.query['transfer_targets']=='1': return 'targets'
+        if 'thread' in query and query<={'thread','before','limit'}: return 'history'
+        if query<={'limit','offset'}: return 'list'
+    if request.method=='POST':
+        for name in ('work','read','comment'):
+            if query=={name} and request.query[name]=='1': return name
+        if not query: return 'send'
+    raise TenantLinearError('invalid_request',400)
+
+
+def _body(mode,data):
+    fields={'send':{'thread','request','text','revision','source_revision'},
+            'work':{'thread','request','action','revision','source_revision'},
+            'comment':{'thread','request','note','revision','source_revision'},
+            'read':{'thread','read_through','source_revision'}}[mode]
+    if not isinstance(data,dict): raise ValueError
+    if mode=='work':
+        if data.get('action')=='transfer': fields.add('target')
+        if data.get('action')=='dismiss': fields.add('message')
+    if set(data)!=fields: raise ValueError
+    if mode!='read':
+        if type(data['revision']) is not int or not 0<=data['revision']<2**63: raise ValueError
+        data['request']=str(UUID(data['request']))
+    for name in fields-{'revision'}:
+        if not isinstance(data[name],str) or not data[name] or '\x00' in data[name]: raise ValueError
+    if mode=='work' and (data['action'] not in {'accept','start','close','transfer','dismiss','takeover'}
+            or 'target' in data and not re.fullmatch('[1-9][0-9]{0,17}',data['target'])):
+        raise ValueError
+    if mode=='send' and (not data['text'].strip() or len(data['text'].encode())>1000): raise ValueError
+    return data
+
+
+async def _fetch(url,headers,params):
+    async with ClientSession(timeout=ClientTimeout(total=8),trust_env=False) as client:
+        async with client.get(url,params=params,headers=headers,allow_redirects=False) as remote:
+            if remote.status!=200:
+                raise TenantLinearError('source_unavailable',remote.status if remote.status in {400,403,404,409,429} else 503)
+            return await remote.json()
+
+
+def _forward(url,headers,data):
+    address=urlsplit(url)
+    connection=HTTPConnection(address.hostname,address.port,timeout=36)
+    try:
+        connection.request('POST',address.path,body=json.dumps(data).encode(),
+                           headers={**headers,'Content-Type':'application/json'})
+        res=connection.getresponse()
+        if res.status!=200:
+            raise TenantLinearError('source_unavailable',res.status if res.status in {400,403,404,409,429} else 503)
+        return json.loads(res.read(16384))
+    finally:
+        connection.close()
+
+
+async def handle(request,member,origin):
+    try:
+        profile=await session_io.run(member,request)
+        mode=_mode(request)
+        writing=request.method=='POST'
+        if not allowed(profile,'view' if mode in {'read','history','list'} else 'update'):
+            raise TenantLinearError('source_unavailable',404)
+        _expected(request.query,profile)
+        url,headers=target(profile,'dialogs')
+        data={}
+        if writing:
+            _origin(request,origin)
+            if request.content_type!='application/json': raise TenantLinearError('invalid_request',415)
+            data=_body(mode,json.loads(await body(request,12288)))
+        if mode=='list':
+            limit=max(1,min(100,int(request.query.get('limit',50))))
+            offset=max(0,int(request.query.get('offset',0)))
+            page=await _fetch(url,headers,{'limit':str(limit),'offset':str(offset)})
+            if page.get('provider')!='instagram': raise TenantLinearError('external_route_unproven',503)
+            result=await dialog_io.run(project_list,profile,page,limit,offset)
+        else:
+            thread=data.get('thread') if writing else request.query['thread']
+            revision=data.get('source_revision') if writing else request.query.get('source_revision')
+            if not isinstance(thread,str) or not 1<=len(thread)<=512 or any(ord(ch)<33 for ch in thread):
+                raise ValueError
+            if not isinstance(revision,str) or not re.fullmatch(r'[0-9a-f]{64}',revision):
+                raise TenantLinearError('external_route_changed',409)
+            if mode=='history':
+                params={k:request.query[k] for k in ('thread','before','limit') if k in request.query}
+                page=await _fetch(url,headers,params)
+            else:
+                proof=await _fetch(url,headers,{'known':thread,'proof':'1'})
+                page={'dialog':{**proof,'id':proof.get('thread')}}
+            if page.get('dialog',{}).get('provider')!='instagram' or page['dialog'].get('id')!=thread:
+                raise TenantLinearError('external_route_unproven',409)
+            pool=dispatch_io if mode in {'send','read'} else dialog_io
+            result=await pool.run(operate,profile,mode,page,revision,data,lambda payload:_forward(url,headers,payload))
+        if writing:
+            return web.json_response(result,headers=HEADERS)
+        raw=json.dumps(result,ensure_ascii=False,separators=(',',':')).encode()
+        tag='"'+hashlib.sha256(raw).hexdigest()+'"'
+        if request.headers.get('If-None-Match')==tag:
+            return web.Response(status=304,headers={**HEADERS,'ETag':tag})
+        return web.Response(body=raw,content_type='application/json',headers={**HEADERS,'ETag':tag})
+    except TenantLinearError as exc:
+        return web.json_response({'error':str(exc)},status=exc.status,headers=HEADERS)
+    except (OSError,HTTPException,ClientError,CapacityUnavailable,OperationalError,UndefinedTable,KeyError):
+        return web.json_response({'error':'gateway_unavailable'},status=503,headers=HEADERS)
+    except (TypeError,ValueError,UnicodeError):
+        return web.json_response({'error':'invalid_request'},status=400,headers=HEADERS)

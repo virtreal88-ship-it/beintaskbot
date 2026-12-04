@@ -1,0 +1,205 @@
+"""A real isolated SQL transaction and local HTTP adapter, with synthetic Instagram events."""
+import asyncio
+import json
+import time
+from uuid import UUID, uuid4
+
+from aiohttp import web
+from aiohttp.test_utils import TestClient, TestServer
+import pytest
+
+from test_tenant_support_inbox import database, db, A, PROFILE
+from tenant_linear_policy import TenantLinearError
+import tenant_instagram_api as api
+import tenant_instagram_inbox as inbox
+import tenant_instagram_work as work
+
+SOURCE=str(UUID(int=5043))
+THREAD='thread-a'
+PEER='456'
+GENERATION='a'*32
+STAFF={'tenant_id':A,'telegram_id':37}
+OTHER={'tenant_id':A,'telegram_id':38}
+VIEWER={'tenant_id':A,'telegram_id':39}
+
+
+@pytest.fixture
+def workspace(db,monkeypatch):
+    monkeypatch.setenv('INSTAGRAM_TENANT_ID',A)
+    monkeypatch.setenv('INSTAGRAM_SOURCE_ID',SOURCE)
+    monkeypatch.setenv('INSTAGRAM_INBOX_ENABLED','1')
+    monkeypatch.setattr(work,'_connect',lambda:db)
+    with db.cursor() as cur:
+        work.provision_schema(cur)
+        work.provision_schema(cur)
+        for member in (37,38,39):
+            grants=['dialogs:view'] if member==39 else ['dialogs:view','dialogs:update']
+            cur.execute("""INSERT INTO saas_tenant_members(tenant_id,telegram_id,role,display_name,permissions)
+                VALUES(%s,%s,'manager',%s,%s::jsonb)""",(A,member,'Staff '+str(member),json.dumps(grants)))
+        cur.execute("""INSERT INTO saas_tenant_workflow_policies(tenant_id,policy_key,value,updated_by)
+            VALUES(%s,%s,'{"employee_ids":[37,38,39]}',11)""",(A,'instagram_dialog_source_'+SOURCE))
+    db.commit()
+    return {'dialog':{'id':THREAD,'peer':PEER,'generation':GENERATION,'account_username':'ours',
+                      'last_incoming':'m1','incoming_at':int(time.time()*1000000),'provider':'instagram'},
+            'messages':[],'more':False}
+
+
+def call(profile,mode,page,forward=None,**data):
+    dialog=page['dialog']
+    source=work.source_revision(SOURCE,dialog['generation'],dialog['peer'])
+    payload={'thread':dialog['id'],'source_revision':source,**data}
+    return work.operate(profile,mode,page,source,payload,forward)
+
+
+def change(profile,page,action,revision,**data):
+    data.setdefault('request',str(uuid4()))
+    return call(profile,'work',page,action=action,revision=revision,**data)
+
+
+def test_workflow_notes_retries_transfer_and_newer_inbound(workspace,db):
+    page=workspace
+    waiting=call(STAFF,'history',page)
+    assert waiting['work']['available_actions']==['accept']
+    assert not waiting['can_reply'] and not waiting['can_comment']
+    assert not call(VIEWER,'history',page)['work']['available_actions']
+    req=str(uuid4())
+    assert change(STAFF,page,'accept',0,request=req)==change(STAFF,page,'accept',0,request=req)
+    with pytest.raises(TenantLinearError):change(OTHER,page,'accept',0)
+    with pytest.raises(TenantLinearError):call(OTHER,'history',page)
+    owner=call(PROFILE,'history',page)
+    assert not owner['can_reply'] and not owner['can_comment'] and owner['work']['available_actions']==['takeover']
+    assert not call(PROFILE,'history',page)['can_comment']
+    note=dict(request=str(uuid4()),note='internal only',revision=1)
+    assert call(STAFF,'comment',page,**note)==call(STAFF,'comment',page,**note)
+    with pytest.raises(TenantLinearError):call(STAFF,'comment',page,**{**note,'note':'changed'})
+    assert change(STAFF,page,'dismiss',1,message='m1')['revision']==2
+    marked=call(STAFF,'history',page)
+    assert marked['work']['no_reply_marked'] and marked['work']['state']=='accepted'
+    assert marked['messages']==[] and len(marked['internal_comments'])==1
+    assert marked['internal_comments'][0]['employee_name']=='Staff 37'
+    assert [r['action'] for r in marked['operator_events']]==['accept','dismiss']
+    with pytest.raises(TenantLinearError):change(STAFF,page,'transfer',2,target='39')
+    # Existing shared roster validation also enforces presence for employee transfers.
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(work,'is_transfer_online',lambda *args,**kwargs:True)
+        change(STAFF,page,'transfer',2,target='38')
+    with pytest.raises(TenantLinearError):call(STAFF,'send',page,revision=3,request=str(uuid4()),text='forbidden')
+    seen=[]
+    sent=call(OTHER,'send',page,lambda p:seen.append(p) or {'state':'accepted'},revision=3,request=str(uuid4()),text='test')
+    assert sent['state']=='accepted' and seen[0]['proof']=={'peer':PEER,'generation':GENERATION}
+    change(OTHER,page,'close',3)
+    assert call(STAFF,'history',page)['send_block_reason']=='closed'
+    change(OTHER,page,'start',4)
+    expired={**page,'dialog':{**page['dialog'],'incoming_at':int((time.time()-90000)*1000000)}}
+    assert call(OTHER,'history',expired)['send_block_reason']=='outside_window'
+    assert call(OTHER,'history',expired)['can_comment']
+    with pytest.raises(TenantLinearError):call(OTHER,'send',expired,revision=5,request=str(uuid4()),text='expired')
+    change(OTHER,page,'close',5)
+    assert call(OTHER,'history',page)['work']['state']=='closed'
+    fresh={**page,'dialog':{**page['dialog'],'last_incoming':'m2','incoming_at':int((time.time()+1)*1000000)}}
+    for _ in range(2):
+        renewed=call(STAFF,'history',fresh)
+        assert renewed['work']['state']=='waiting' and renewed['work']['revision']==7
+    assert len(renewed['internal_comments'])==1
+    assert [e['action'] for e in renewed['operator_events']].count('reopen')==1
+    audit=db.execute("SELECT payload FROM saas_tenant_audit_events WHERE entity_type='instagram_dialog' AND action='dialog_no_reply'")
+    assert len(audit)==1 and audit[0]['payload']['counts_as_missed'] is False
+
+
+def test_exact_route_and_scope_revocation(workspace,db):
+    page=workspace
+    change(STAFF,page,'accept',0)
+    call(STAFF,'comment',page,request=str(uuid4()),note='private',revision=1)
+    for override in ({'generation':'b'*32},{'peer':'123'},{'id':'other'}):
+        other={**page,'dialog':{**page['dialog'],**override}}
+        result=call(PROFILE,'history',other)
+        assert result['work']['revision']==0 and result['internal_comments']==[]
+    snapshot={'generation':GENERATION,'provider':'instagram','account_username':'ours',
+              'dialogs':[page['dialog'],{**page['dialog'],'id':'other'}]}
+    assert [row['id'] for row in work.project_list(OTHER,snapshot,2,0)['dialogs']]==['other']
+    assert work.project_list(OTHER,snapshot,2,0)['next_offset']==2
+    db.execute('UPDATE saas_tenant_members SET active=false WHERE tenant_id=%s AND telegram_id=37',(A,))
+    db.commit()
+    with pytest.raises(TenantLinearError):call(STAFF,'history',page)
+    with pytest.raises(TenantLinearError):call(STAFF,'read',page,read_through='m1')
+
+
+def test_http_work_comment_and_send_cross_only_their_own_boundary(workspace,db,monkeypatch):
+    rev=work.source_revision(SOURCE,GENERATION,PEER)
+    profile={**PROFILE,'role':'owner','active':True}
+    meta_calls=[]
+    async def run():
+        async def gateway(request):
+            d=workspace['dialog']
+            if request.method=='POST':
+                meta_calls.append(await request.json())
+                return web.json_response({'state':'accepted','provider_id':'sent01'})
+            if request.query.get('known')==THREAD:return web.json_response({**d,'thread':THREAD})
+            return web.json_response(workspace)
+        private=web.Application()
+        private.router.add_route('*','/dialogs',gateway)
+        async with TestServer(private) as server:
+            monkeypatch.setattr(inbox,'target',lambda *args:(str(server.make_url('/dialogs')),{}))
+            app=web.Application()
+            app.router.add_route('*','/inbox',api.inbox_handler(lambda request:profile,'https://crm.test'))
+            async with TestClient(TestServer(app)) as client:
+                base='/inbox?expected_tenant_id='+A+'&expected_user_id=11'
+                headers={'Origin':'https://crm.test'}
+                def data(**v):return {'thread':THREAD,'request':str(uuid4()),'source_revision':rev,**v}
+                assert (await client.post(base+'&work=1',json=data(action='accept',revision=0))).status==403
+                assert (await client.post(base+'&work=1',headers=headers,json=data(action='accept',revision=0))).status==200
+                assert (await client.post(base+'&comment=1',headers=headers,json=data(note='internal',revision=1))).status==200
+                assert meta_calls==[]
+                row=await client.get(base+'&thread='+THREAD+'&source_revision='+rev)
+                assert row.status==200 and (await row.json())['can_reply']
+                assert (await client.get(base+'&thread='+THREAD+'&source_revision='+rev,headers={'If-None-Match':row.headers['ETag']})).status==304
+                assert (await client.post(base,headers=headers,json=data(text='reply',revision=0))).status==409
+                assert (await client.post(base,headers=headers,json=data(text='reply',revision=1))).status==200
+                assert len(meta_calls)==1 and meta_calls[0]['text']=='reply'
+                assert (await client.post(base,headers=headers,json=data(text='other',revision=1,thread='other'))).status!=200
+                db.execute('UPDATE saas_tenant_members SET active=false WHERE tenant_id=%s AND telegram_id=11',(A,))
+                db.commit()
+                revoked=await client.get(base+'&thread='+THREAD+'&source_revision='+rev,headers={'If-None-Match':row.headers['ETag']})
+                assert revoked.status==404 and len(meta_calls)==1
+    asyncio.run(run())
+
+
+def test_unidentified_owner_history_has_no_previous_work_or_staff_notes(workspace):
+    change(STAFF,workspace,'accept',0)
+    call(STAFF,'comment',workspace,request=str(uuid4()),note='confirmed peer only',revision=1)
+    unknown={**workspace,'dialog':{**workspace['dialog'],'peer':None}}
+    listing=dict(generation=GENERATION,dialogs=[unknown['dialog']])
+    assert work.project_list(STAFF,listing,50,0)['dialogs']==[]
+    row=work.project_list(PROFILE,listing,50,0)['dialogs'][0]
+    assert row['read_only'] and not row['can_comment'] and not row['work']['available_actions']
+    revision=row['work']['source_revision']
+    page=work.operate(PROFILE,'history',unknown,revision,{})
+    assert page['send_block_reason']=='no_recipient' and page['operator_events']==page['internal_comments']==[]
+    with pytest.raises(TenantLinearError):work.operate(STAFF,'history',unknown,revision,{})
+    for mode in ('send','read','comment'):
+        with pytest.raises(TenantLinearError):work.operate(PROFILE,mode,unknown,revision,{})
+
+
+def test_close_second_reopen_requires_distinct_newly_observed_event():
+    closed={'state':'closed','closed_us':50_800_000,'closed_message':'a'}
+    late={'incoming_at':50_000_000,'last_incoming':'b','incoming_first_seen_us':50_900_000}
+    assert work._should_reopen(closed,late)
+    assert not work._should_reopen(closed,{**late,'last_incoming':'a'})
+    assert not work._should_reopen(closed,{**late,'incoming_first_seen_us':50_100_000})
+    assert not work._should_reopen(closed,{**late,'incoming_at':49_000_000})
+    assert not work._should_reopen(closed,{k:v for k,v in late.items() if k!='incoming_first_seen_us'})
+
+
+def test_owner_takeover_and_closed_archive_transfer(workspace):
+    change(STAFF,workspace,'accept',0)
+    with pytest.raises(TenantLinearError):change(OTHER,workspace,'takeover',1)
+    change(PROFILE,workspace,'takeover',1)
+    assert call(PROFILE,'history',workspace)['can_reply']
+    with pytest.raises(TenantLinearError):call(STAFF,'history',workspace)
+    change(PROFILE,workspace,'close',2)
+    change(PROFILE,workspace,'transfer',3,target='38')
+    archive=call(OTHER,'history',workspace)
+    assert archive['work']['operator']=='38' and archive['work']['state']=='closed'
+    assert archive['send_block_reason']=='closed'
+    change(STAFF,workspace,'start',4)
+    assert call(STAFF,'history',workspace)['work']['operator']=='37'

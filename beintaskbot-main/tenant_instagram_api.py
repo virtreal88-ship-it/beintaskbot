@@ -1,6 +1,5 @@
 """Owner connection to one configured Instagram account over Railway private networking."""
 import json
-import hashlib
 import os
 from uuid import UUID
 
@@ -66,42 +65,8 @@ def handler(member, origin):
 
 
 def inbox_handler(member, origin):
-    from tenant_instagram_source import allowed
+    from tenant_instagram_inbox import handle
+
     async def inbox(request):
-        profile = await session_io.run(member, request)
-        writing = request.method == 'POST'
-        reading = writing and request.query.get('read') == '1'
-        if not allowed(profile,'update' if writing and not reading else 'view'):
-            return web.json_response({'error':'source_unavailable'},status=404,headers=HEADERS)
-        try:
-            _expected(request.query,profile)
-            url, headers = target(profile,'dialogs')
-            if writing:
-                _origin(request,origin)
-                if request.content_type != 'application/json':
-                    raise TenantLinearError('invalid_request',415)
-                data = json.loads(await body(request,4096))
-                fields = {'thread','read_through'} if reading else {'request','thread','text'}
-                if not isinstance(data,dict) or set(data) != fields:
-                    raise ValueError('invalid_send')
-                args = {'json':data}
-            else:
-                args = {'params':{k:request.query[k] for k in ('limit','offset','thread','before') if k in request.query}}
-            async with ClientSession(timeout=ClientTimeout(total=90 if writing else 6)) as client:
-                async with client.request(request.method,url,headers=headers,allow_redirects=False,**args) as remote:
-                    if remote.status != 200:
-                        raise TenantLinearError('source_unavailable',remote.status if remote.status in (400,403,404,409,429) else 503)
-                    data = await remote.json()
-            data['can_reply'] = allowed(profile,'update')
-            raw = json.dumps(data,ensure_ascii=False,separators=(',',':')).encode()
-            tag = '"'+hashlib.sha256(raw).hexdigest()+'"'
-            if not writing and request.headers.get('If-None-Match') == tag:
-                return web.Response(status=304,headers={**HEADERS,'ETag':tag})
-            return web.Response(body=raw,content_type='application/json',headers=HEADERS if writing else {**HEADERS,'ETag':tag})
-        except TenantLinearError as exc:
-            return web.json_response({'error':str(exc)},status=exc.status,headers=HEADERS)
-        except (ClientError, TimeoutError, KeyError):
-            return web.json_response({'error':'gateway_unavailable'},status=503,headers=HEADERS)
-        except (ValueError,TypeError):
-            return web.json_response({'error':'invalid_request'},status=400,headers=HEADERS)
+        return await handle(request, member, origin)
     return inbox
