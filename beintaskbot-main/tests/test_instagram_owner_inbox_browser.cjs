@@ -12,10 +12,15 @@ const row={id:'300',title:'Example Customer',username:'sample',pending:1,preview
   const browser=await chromium.launch({executablePath:process.env.CHROMIUM_EXECUTABLE_PATH||chromium.executablePath()});
   try {
     for(const [role,width,editor,lang] of [['owner',1280,true,'ru'],['employee',390,true,'az'],['employee',390,false,'en']]){
-      const owner=role==='owner',writes=[],comments=[],events=[];
+      const owner=role==='owner',writes=[],comments=[],events=[],uploads=[],actions=[],receiptChecks=[],interactive=[];
       const work={state:'waiting',operator:null,revision:2,source_revision:'source-revision',last_incoming:'1',available_actions:editor?['accept']:[]};
-      let blocked=false,access=true;
-      const messages=[{id:'1',body:'Hello',kind:'text',direction:'incoming',ts:row.updated}];
+      let blocked=false,access=true,rich=true;
+      const messages=[
+        {id:'1',body:'Hello',kind:'text',direction:'incoming',ts:row.updated,attachments:[{key:'photo-1',name:'picture.png',kind:'image',available:true},{key:'audio-1',name:'voice.m4a',kind:'audio',available:true},{key:'missing',kind:'unsupported',available:false}]},
+        {id:'out',body:'Quoted reply',kind:'text',direction:'outgoing',ts:row.updated+1,reply_to:'1'},
+        {id:'seen',body:'Previous reply',kind:'text',direction:'outgoing',ts:row.updated+2,seen_at:row.updated+3},
+      ];
+      const picture=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jH3kAAAAASUVORK5CYII=','base64');
       const page=await browser.newPage({viewport:{width,height:850}});
       const errors=[];page.on('pageerror',e=>errors.push(e.message));
       await page.route('**/*',async route=>{
@@ -36,6 +41,43 @@ const row={id:'300',title:'Example Customer',username:'sample',pending:1,preview
             return route.fulfill({json:{success:true,state:'connected',username:'example',retry_at:0}});
           }
           return route.fulfill({json:{success:true,state:'disconnected',retry_at:0}});
+        }
+        if(pathname==='/api/platform/integrations/instagram/attachment'){
+          assert.equal(searchParams.get('thread'),row.id);
+          assert.equal(searchParams.get('expected_user_id'),'123');
+          assert.equal(searchParams.get('expected_tenant_id'),tenant);
+          assert.equal(searchParams.get('source_revision'),work.source_revision);
+          if(searchParams.has('receipt')){
+            assert.equal(req.method(),'GET');
+            const id=searchParams.get('receipt');receiptChecks.push(id);
+            const upload=uploads.find(item=>item===id);
+            return route.fulfill({json:upload?{state:'accepted',provider_id:'uploaded'}:{state:'unknown'}});
+          }
+          if(req.method()==='POST'){
+            assert(editor&&!blocked&&work.operator==='123');
+            assert.equal(searchParams.get('revision'),String(work.revision));
+            assert.equal(searchParams.get('name'),'sample.png');assert.equal(searchParams.get('reply_to'),'1');
+            assert.equal(req.headers()['content-type'],'image/png');
+            assert.deepEqual(req.postDataBuffer(),picture);
+            const id=searchParams.get('request');assert.match(id,/^[0-9a-f-]{36}$/);
+            uploads.push(id);return route.fulfill({json:{state:'unknown'}});
+          }
+          assert.equal(searchParams.get('message'),'1');assert.equal(searchParams.get('key'),'photo-1');
+          return route.fulfill({contentType:'image/png',body:picture});
+        }
+        if(pathname==='/api/platform/integrations/instagram/transcription'){
+          assert(editor&&!blocked&&work.operator==='123');
+          assert.equal(searchParams.get('expected_tenant_id'),tenant);assert.equal(searchParams.get('expected_user_id'),'123');
+          const data=req.postDataJSON();assert.equal(data.message,'1');assert.equal(data.key,'audio-1');assert.match(data.request,/^[0-9a-f-]{36}$/);
+          assert.equal(data.thread,row.id);assert.equal(data.revision,work.revision);assert.equal(data.source_revision,work.source_revision);
+          return route.fulfill({json:{state:'ready',transcript:'Verified transcription'}});
+        }
+        if(pathname==='/api/platform/integrations/instagram/message-action'){
+          const data=req.postDataJSON();assert(editor&&!blocked&&work.operator==='123');
+          assert.equal(data.thread,row.id);assert.equal(data.revision,work.revision);assert.equal(data.source_revision,work.source_revision);
+          assert.equal(searchParams.get('expected_tenant_id'),tenant);assert.equal(searchParams.get('expected_user_id'),'123');
+          assert.match(data.request,/^[0-9a-f-]{36}$/);actions.push(data);
+          return route.fulfill({json:{state:'accepted'}});
         }
         if(pathname==='/api/platform/integrations/instagram/dialogs'){
           assert.equal(searchParams.get('expected_tenant_id'),tenant);
@@ -63,13 +105,19 @@ const row={id:'300',title:'Example Customer',username:'sample',pending:1,preview
               comments.push({id:'n1',note:data.note,employee_name:'Employee A',at:new Date().toISOString()});
               return route.fulfill({json:{state:'saved'}});
             }
-            assert.equal(work.operator,'123');assert(!blocked);writes.push(data);
+            assert.equal(work.operator,'123');assert(!blocked);
+            if(data.template){
+              assert.match(data.request,/^[0-9a-f-]{36}$/);assert(!data.reply_to);interactive.push(data);
+              return route.fulfill({json:{state:'accepted',provider_id:'accepted-choices-'+interactive.length}});
+            }
+            writes.push(data);
             return route.fulfill({json:{state:'unknown'}});
           }
           if(searchParams.has('thread'))assert.equal(searchParams.get('source_revision'),work.source_revision);
           if(searchParams.has('transfer_targets'))return route.fulfill({json:{targets:[{id:'456',name:'Employee B'}]}});
           const canReply=editor&&work.operator==='123'&&!blocked;
-          return route.fulfill({json:searchParams.has('thread')?{work,account_username:'company',internal_comments:comments,operator_events:events,
+          return route.fulfill({json:searchParams.has('thread')?{work,account_username:'company',internal_comments:comments,operator_events:events,can_transcribe:canReply,
+            can_send_templates:canReply&&rich,can_send_media:canReply&&rich,can_message_action:canReply&&rich,
             can_comment:editor&&work.operator==='123'&&work.state==='accepted',can_reply:canReply,send_block_reason:canReply?null:blocked?'outside_window':work.state==='closed'?'closed':editor?'accept_required':'source_readonly',
             messages}:{dialogs:[{...row,work}]}});
         }
@@ -86,8 +134,75 @@ const row={id:'300',title:'Example Customer',username:'sample',pending:1,preview
       const action=name=>page.locator('[data-operator-lifecycle="'+name+'"]');
       assert(await text.isDisabled());
       assert(await commentTab.isDisabled());
+      assert(await content.locator('[data-instagram-attach]').isDisabled());
+      assert.equal(await content.locator('[data-delivery-state=read]').count(),1);
+      assert.equal(await content.locator('[data-message-id="out"] [data-delivery-state]').count(),0);
+      assert.equal(await content.locator('[data-quote-jump="1"] .operator-quote-preview').innerText(),'Hello');
+      const received=content.locator('[data-message-id="1"]'),files=received.locator('[data-ig-attachments] section');
+      assert.equal(await files.count(),3);assert.equal(await files.last().locator('a').count(),0);
+      assert(await received.locator('[data-ig-transcription]').isHidden());
+      const download=new URL(await files.first().locator('a').getAttribute('href'),'https://crm.test');
+      assert.equal(download.origin,'https://crm.test');assert.equal(download.searchParams.get('download'),'1');
+      await files.first().getByRole('button').click();
+      await files.first().locator('img[src^="blob:"]').waitFor();
+      assert.equal(actions.length,0);
       if(editor){
         await action('accept').click();
+        const transcript=received.locator('[data-ig-transcription]');
+        await transcript.getByRole('button').click();
+        await transcript.getByText('Verified transcription').waitFor();
+        const menu=received.locator('[data-instagram-actions]');
+        await menu.locator('summary').click();await menu.locator('[data-emoji="👍"]').click();
+        await page.waitForFunction(()=>!document.querySelector('[data-instagram-actions]')?.open);
+        await menu.locator('summary').click();await menu.locator('[role=menuitem]').first().click();
+        await content.locator('[data-instagram-quote]:visible').waitFor();
+        assert.equal(actions[0].action,'react');assert.equal(actions[0].reaction,'👍');
+        assert.equal(await received.locator('.operator-reaction-row').count(),0);
+        await menu.locator('summary').click();await menu.locator('[role=menuitem]').last().click();
+        assert.equal(actions.at(-1).action,'mark_seen');
+        assert.equal(await content.locator('[data-message-id="out"] [data-delivery-state]').count(),0);
+        await text.pressSequentially('test');
+        await page.waitForRequest(request=>request.url().includes('/message-action?')&&request.postDataJSON().action==='typing_on');
+        await text.fill('');
+        const picker=content.locator('.operator-composer input[type=file]');
+        await picker.setInputFiles({name:'bad.exe',mimeType:'application/x-msdownload',buffer:picture});
+        assert.equal(await page.locator('.operator-media-preview[open]').count(),0);
+        await picker.setInputFiles({name:'sample.png',mimeType:'image/png',buffer:picture});
+        const preview=page.locator('.operator-media-preview[open]');
+        await preview.waitFor();assert.equal(await preview.locator('textarea,input').count(),0);
+        assert.equal(uploads.length,0);
+        blocked=true;
+        const reopen=()=>page.evaluate(route=>window.tenantInstagramDialogs.openRoute(route),{provider:'instagram',channel_id:source,conversation_id:row.id,source_revision:work.source_revision});
+        await reopen();await preview.waitFor({state:'detached'});
+        assert(await transcript.isHidden());assert.equal(await transcript.locator('p').textContent(),'');
+        assert.equal(uploads.length,0);
+        blocked=false;await reopen();
+        await picker.setInputFiles({name:'sample.png',mimeType:'image/png',buffer:picture});
+        await preview.locator('#operatorMediaPreviewSend').click();
+        await preview.waitFor({state:'detached'});
+        await content.locator('[data-instagram-check]').click();
+        await content.locator('[data-instagram-check]').waitFor({state:'hidden'});
+        assert.equal(uploads.length,1);assert.deepEqual(receiptChecks,[uploads[0]]);
+        await content.locator('[data-instagram-quote]').waitFor({state:'hidden'});
+        const configure=page.locator('[data-ig-choice-open]'),options=content.locator('[data-ig-choice-editor]');
+        const sendDraft=content.locator('.operator-composer [type=submit]');
+        await page.locator('#operatorMoreActions summary').click();await configure.click();
+        await text.fill('Choose an option');await options.locator('[data-option] input').fill('20'.repeat(11));
+        await sendDraft.click();assert.equal(interactive.length,0);assert.equal(writes.length,0);
+        await options.locator('[data-option] input').fill('Call');await sendDraft.click();
+        await options.waitFor({state:'hidden'});await page.waitForFunction(()=>document.querySelector('#operatorConversationContent .operator-composer textarea').value==='');
+        assert.deepEqual(interactive[0].template,{kind:'quick_replies',options:[{type:'reply',title:'Call'}]});
+        await page.locator('#operatorMoreActions summary').click();await configure.click();
+        await options.locator(':scope > select').selectOption('buttons');const choice=options.locator('[data-option]');
+        await choice.locator('select').selectOption('web_url');await choice.locator('input').first().fill('Support');
+        await choice.locator('[type=url]').fill('https://example.com/support');await text.fill('Open support');await sendDraft.click();
+        await options.waitFor({state:'hidden'});await page.waitForFunction(()=>document.querySelector('#operatorConversationContent .operator-composer textarea').value==='');
+        assert.deepEqual(interactive[1].template,{kind:'buttons',options:[{type:'web_url',title:'Support',url:'https://example.com/support'}]});
+        rich=false;await reopen();
+        assert(await configure.isHidden());assert(await content.locator('[data-instagram-attach]').isDisabled());
+        assert(await menu.isHidden());assert(await text.isEnabled());
+        rich=true;await reopen();
+        await menu.locator('summary').click();await menu.locator('[role=menuitem]').first().click();
         await page.locator('#operatorMoreActions summary').click();
         await page.locator('#operatorReplyTemplatesOpen').click();
         await page.locator('#operatorReplyTemplateModal [data-reply-template-insert]').click();
@@ -107,8 +222,8 @@ const row={id:'300',title:'Example Customer',username:'sample',pending:1,preview
         await page.waitForFunction(()=>!document.querySelector('#operatorConversationContent textarea').readOnly);
         await send.click();
         await page.waitForFunction(()=>!document.querySelector('#operatorConversationContent textarea').readOnly);
-        assert.equal(writes.length,2);
-        assert.equal(writes[0].request,writes[1].request);
+        assert.equal(writes.length,1);assert.equal(writes[0].reply_to,'1');
+        assert.equal(receiptChecks.at(-1),writes[0].request);
         await action('dismiss').click();await page.waitForFunction(()=>document.querySelector('[data-operator-lifecycle="dismiss"]')?.getAttribute('aria-pressed')==='true');
         await action('close').click();await action('start').waitFor();
         assert(await text.isDisabled());assert(await commentTab.isDisabled());
@@ -132,7 +247,7 @@ const row={id:'300',title:'Example Customer',username:'sample',pending:1,preview
         await action('transfer').click();
         await page.waitForFunction(()=>!document.querySelector('[data-operator-lifecycle="transfer"]'));
         assert.equal(work.operator,'456');
-        assert.equal(writes.length,2);
+        assert.equal(writes.length,1);
         if(owner){
           assert(await text.isDisabled());await action('takeover').click();
           await action('close').waitFor();assert.equal(work.operator,'123');

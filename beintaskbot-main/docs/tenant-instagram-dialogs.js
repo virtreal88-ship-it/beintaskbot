@@ -42,6 +42,7 @@
   function close(){
     if(!selected)return;
     selected.abort.abort();
+    selected.media?.dispose();
     selected.emoji?.dispose();
     selected.crmPanel?.abort?.();
     selected.panel.remove();
@@ -59,6 +60,14 @@
   function draw(ctx){
     if(context!==ctx)return;
     const op=window.tenantOperator,visible=new Set();
+    if(window.tenantInstagramComments&&ctx.comments&&!ctx.commentsButton){
+      const button=el('button','outline');button.type='button';button.textContent=window.tenantInstagramComments.title();
+      button.onclick=()=>window.tenantInstagramComments.open(ctx.member,ctx.abort.signal);host.prepend(button);ctx.commentsButton=button;
+    }
+    if(ctx.commentsButton){
+      ctx.commentsButton.hidden=!ctx.comments;
+      ctx.commentsButton.textContent=window.tenantInstagramComments.title()+(ctx.comments?.unread?' ('+ctx.comments.unread+')':'');
+    }
     for(const row of ctx.rows){
       if(!row.work?.source_revision)continue;
       if(ctx.search && ![row.title,row.username].some(v=>v?.toLowerCase().includes(ctx.search)))continue;
@@ -103,6 +112,8 @@
     view.input.disabled=!view.canReply;
     view.input.readOnly=view.sending;
     view.send.disabled=!view.canReply||view.sending||view.changing;
+    view.media?.update();
+    view.choices?.update();
     view.tabs?.setCommentAllowed(view.canComment&&!view.changing);
     const reason=view.sendReason;
     view.reason.textContent=view.canReply?'':reason==='outside_window'?labels()[7]:words()[reason==='closed'?'closed_reason':reason]||'';
@@ -170,16 +181,31 @@
     const oldTop=anchor?.getBoundingClientRect().top;
     const latest=view.items.at(-1)?.ts||0;
     let different=false;
+    const quotes=new Map(view.items.map(item=>[item.id,item]));
     for(const row of page.messages){
-      const signature=JSON.stringify(row);
-      if(view.nodes.get(row.id)?.signature===signature)continue;
       const item={id:row.id,ts:row.ts,provider_message_id:row.id,author_name:row.direction==='outgoing'?'Instagram':view.row.title,
         author_type:row.direction==='outgoing'?'operator':'customer',direction:row.direction,message_type:'text',
-        body:row.body||'['+row.kind+']',happened_at:new Date(row.ts/1000).toISOString()};
-      const tpl=document.createElement('template');tpl.innerHTML=window.tenantOperator.messageMarkup([item],view.route,{readOnly:true});
+        body:row.body||(row.attachments?.length?'':'['+row.kind+']'),happened_at:new Date(row.ts/1000).toISOString(),
+        quoted_provider_message_id:row.reply_to||null,message_deleted:row.deleted===true,message_edited:row.edited===true,
+        delivery_state:row.direction==='outgoing'&&Number.isFinite(row.seen_at)&&row.seen_at>0?'read':null,
+        own_reaction:row.reactions?.find(r=>r.sender==='operator')?.emoji,
+        peer_reactions:(row.reactions||[]).filter(r=>r.sender==='customer').map(r=>({emoji:r.emoji,count:1}))};
+      quotes.set(row.id,item);
+    }
+    const changed=new Map(page.messages.map(row=>[row.id,row]));
+    for(const entry of view.nodes.values()){
+      if(entry.row.reply_to&&changed.has(entry.row.reply_to)&&!changed.has(entry.row.id))changed.set(entry.row.id,entry.row);
+    }
+    for(const row of changed.values()){
+      const item=quotes.get(row.id),original=row.reply_to&&quotes.get(row.reply_to);
+      const signature=JSON.stringify([row,original?.body,original?.message_deleted]);
+      const old=view.nodes.get(row.id);
+      if(old?.signature===signature)continue;
+      const tpl=document.createElement('template');tpl.innerHTML=window.tenantOperator.messageMarkup([item],view.route,{readOnly:true,quoteItems:original?[original]:[]});
       const node=tpl.content.firstElementChild;
-      view.nodes.get(row.id)?.node.replaceWith(node);
-      view.nodes.set(row.id,{signature,node,item});different=true;
+      view.media?.render(node,row,old);
+      old?.node.replaceWith(node);
+      view.nodes.set(row.id,{signature,node,item,row});different=true;
       if(latest&&row.ts>latest&&!follow&&row.direction==='incoming')view.jump.hidden=false;
     }
     if(different){
@@ -201,6 +227,7 @@
       if(follow)log.scrollTop=log.scrollHeight;
       else if(anchor?.isConnected)log.scrollTop+=anchor.getBoundingClientRect().top-oldTop;
     }
+    view.media?.updateQuote();
   }
   function refresh(view,earlier=false,afterMutation=false){
     if(!current(view))return;
@@ -218,6 +245,12 @@
       view.panelButton.disabled=page.read_only===true;
       if(view.panelButton.disabled&&view.panel.open)view.panel.close();
       view.work=page.work;view.canReply=page.can_reply===true;view.canComment=page.can_comment===true;view.sendReason=page.send_block_reason;
+      if(!earlier){
+        view.canTranscribe=!page.read_only&&page.can_transcribe===true;
+        view.canSendTemplates=page.can_send_templates===true;
+        view.canSendMedia=page.can_send_media===true;
+        view.canMessageAction=page.can_message_action===true;
+      }
       const listRow=ctx.rows.find(r=>r.id===view.row.id);
       if(listRow)listRow.work=page.work;
       view.account.textContent=page.account_username?'@'+page.account_username:'Instagram';
@@ -236,7 +269,7 @@
     }catch(error){
       if(!current(view))return;
       if([401,403,404,409].includes(error.status)){removeStaleView(view);return;}
-      view.canReply=false;view.canComment=false;view.work=null;renderWork(view);paintPermissions(view);
+      view.canReply=false;view.canComment=false;view.canTranscribe=false;view.work=null;renderWork(view);paintPermissions(view);
       view.notice.textContent=labels()[4];
     }
   }
@@ -319,30 +352,64 @@
     view.input.maxLength=1000;window.tenantDialogComposer?.setSendIcon?.(view.send);
     view.emoji=window.tenantDialogComposer?.mountEmoji(view.input,form.querySelector('.operator-composer-actions'),'instagramComposer',view.send);
     const pendingKey=JSON.stringify(['instagram-pending',ctx.key,row.id,route.source_revision]);
+    view.textPendingKey=pendingKey;
+    const draftHash=async(text,quote,template)=>{
+      const bytes=new TextEncoder().encode(template?JSON.stringify(['template',text,template]):quote?JSON.stringify([quote,text]):text);
+      const hash=await crypto.subtle.digest('SHA-256',bytes);
+      return Array.from(new Uint8Array(hash),n=>n.toString(16).padStart(2,'0')).join('');
+    };
+    view.settleTextReceipt=async(id,receipt)=>{
+      const previous=JSON.parse(sessionStorage.getItem(pendingKey)||'null');
+      if(!current(view)||previous?.id!==id)return false;
+      const accepted=receipt.state==='accepted'&&!!receipt.provider_id;
+      if(!accepted&&receipt.state!=='rejected')return false;
+      const text=view.input.value,quote=view.media?.quoteId()||null,template=view.choices?.value()||null;
+      const selectedTemplate=JSON.stringify(template);
+      const fingerprint=await draftHash(text,quote,template);
+      if(!current(view)||JSON.parse(sessionStorage.getItem(pendingKey)||'null')?.id!==id)return false;
+      sessionStorage.removeItem(pendingKey);
+      if(accepted&&previous.fingerprint===fingerprint&&view.input.value===text&&quote===(view.media?.quoteId()||null)
+         &&selectedTemplate===JSON.stringify(view.choices?.value()||null)){
+        sessionStorage.removeItem(view.draftKey);view.input.value='';view.media?.clearQuote();view.choices?.clear();
+      }
+      return true;
+    };
     form.onsubmit=async event=>{
       event.preventDefault();
       if(!current(view)||!view.canReply||view.changing||view.sending||!view.input.value.trim()||!view.work)return;
-      const text=view.input.value;
+      if(view.media?.hasPendingUpload()){view.notice.textContent=labels()[3];return;}
+      const text=view.input.value,quote=view.media?.quoteId()||null;
       if(new TextEncoder().encode(text).length>1000){view.notice.textContent=words().too_long;return;}
+      let template;
+      try{template=view.choices?.validated(text,quote);}catch(error){view.notice.textContent=error.message;return;}
       const revision=view.work.revision;
-      view.sending=true;view.send.disabled=true;view.input.readOnly=true;
+      view.sending=true;view.send.disabled=true;view.input.readOnly=true;view.choices?.update();
       try{
-        const hash=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(text));
-        const fingerprint=Array.from(new Uint8Array(hash),n=>n.toString(16).padStart(2,'0')).join('');
+        const fingerprint=await draftHash(text,quote,template);
         const previous=JSON.parse(sessionStorage.getItem(pendingKey)||'null');
-        const requestId=previous?.fingerprint===fingerprint?previous.id:crypto.randomUUID();
-        if(!current(view)||!view.canReply||view.work?.revision!==revision)return;
+        if(!current(view)||!view.canReply||view.work?.revision!==revision||quote!==(view.media?.quoteId()||null))return;
+        if(previous&&view.media){
+          const receipt=await view.media.receipt(previous.id);
+          if(!current(view)||!view.canReply||view.work?.revision!==revision||quote!==(view.media?.quoteId()||null))return;
+          if(await view.settleTextReceipt(previous.id,receipt)){view.notice.textContent=receipt.state==='rejected'?labels()[8]:'';void refresh(view,false,true);}
+          else view.notice.textContent=labels()[3];
+          return;
+        }
+        const requestId=previous&&!view.media&&previous.fingerprint===fingerprint?previous.id:crypto.randomUUID();
         sessionStorage.setItem(pendingKey,JSON.stringify({id:requestId,fingerprint}));
-        const result=await request(ctx,{}, {request:requestId,thread:row.id,text,revision,source_revision:route.source_revision},view.abort.signal);
+        const result=await request(ctx,{}, {request:requestId,thread:row.id,text,revision,source_revision:route.source_revision,...(quote?{reply_to:quote}:{}),...(template?{template}:{})},view.abort.signal);
         if(selected!==view)return;
         if(result.state==='accepted'&&result.provider_id){
-          sessionStorage.removeItem(pendingKey);sessionStorage.removeItem(view.draftKey);view.input.value='';view.notice.textContent='';void refresh(view,false,true);
+          sessionStorage.removeItem(pendingKey);sessionStorage.removeItem(view.draftKey);view.input.value='';view.media?.clearQuote();view.choices?.clear();view.notice.textContent='';void refresh(view,false,true);
         }else if(['outside_window','rejected'].includes(result.state)){
           sessionStorage.removeItem(pendingKey);
           view.notice.textContent=labels()[result.state==='outside_window'?7:8];
         }else view.notice.textContent=labels()[3];
       }catch(error){
-        if(current(view)){view.notice.textContent=error.status===409?words().changed:labels()[3];void refresh(view,false,true);}
+        if(current(view)){
+          if([400,403,404,409,413,415,422].includes(error.status))sessionStorage.removeItem(pendingKey);
+          view.notice.textContent=error.status===409?words().changed:labels()[3];void refresh(view,false,true);
+        }
       }finally{view.sending=false;if(current(view))paintPermissions(view);}
     };
     scroll.append(tools,view.log,view.jump);main.append(scroll,view.notice,view.reason,view.entry,form);layout.append(main);shell.append(layout);
@@ -356,6 +423,8 @@
         if(current(view))await refresh(view,false,true);
       }});
     document.dispatchEvent(new CustomEvent('tenant-dialog-template-composer-ready'));
+    view.choices=window.tenantInstagramChoices?.mount({view,form,isCurrent:()=>current(view)});
+    view.media=window.tenantInstagramMedia?.mount({view,member:ctx.member,form,isCurrent:()=>current(view),refresh:()=>refresh(view,false,true)});
     draw(ctx);void refresh(view);
   }
   async function poll(ctx){
@@ -366,6 +435,14 @@
         const page=await request(ctx,{limit:'100',offset:String(offset)},null,ctx.abort.signal);
         if(context!==ctx)return;
         rows.push(...page.dialogs);
+        if(offset===0&&!page.comments_summary)ctx.comments=null;
+        if(offset===0&&page.comments_summary){
+          const summary=page.comments_summary;
+          if(ctx.loaded&&summary.unread>0&&summary.head>(ctx.comments?.head||0)&&ctx.comments?.head!==undefined){
+            window.tenantOperator.soundInstagramIncoming(ctx.source,'instagram-public-comments',String(summary.head));
+          }
+          ctx.comments=summary;
+        }
         if(!Number.isSafeInteger(page.next_offset)||page.next_offset<=offset)break;
         offset=page.next_offset;
       }
@@ -377,7 +454,7 @@
           }
         }
       }
-      window.tenantOperator.setInstagramUnread(rows.reduce((sum,r)=>sum+r.unread,0));
+      window.tenantOperator.setInstagramUnread(rows.reduce((sum,r)=>sum+r.unread,0)+(ctx.comments?.unread||0));
       ctx.loaded=true;ctx.rows=rows;draw(ctx);
       if(selected){
         const visible=rows.find(row=>row.id===selected.row.id);
@@ -403,7 +480,7 @@
   }
   document.addEventListener('tenant-view',event=>{if(event.detail?.view!=='dialogs')reset();});
   for(const name of ['tenant-auth-pending','tenant-auth-invalid'])document.addEventListener(name,reset);
-  async function openRoute(route){
+  async function openRoute(route,{clientPanel=false}={}){
     const ctx=context;
     if(!ctx||route?.provider!=='instagram'||ctx.source!==route.channel_id||!route.source_revision)return false;
     if(!ctx.loaded)await ctx.initialPoll;
@@ -413,7 +490,9 @@
     open(ctx,row);
     if(!selected)return false;
     const view=selected;await refresh(view);
-    return current(view)&&view.work?.source_revision===route.source_revision&&view.row.id===row.id;
+    if(!current(view)||view.work?.source_revision!==route.source_revision||view.row.id!==row.id)return false;
+    if(clientPanel&&!view.panel.open)view.panelButton.click();
+    return !clientPanel||view.panel.open;
   }
   window.tenantInstagramDialogs={mount,reset,close,openRoute};
 })();

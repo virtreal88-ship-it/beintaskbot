@@ -1,0 +1,159 @@
+/* Public comments on owned media use separate controls from Direct and private CRM notes. */
+(()=>{
+  const copy={
+    ru:['Комментарии Instagram','Закрыть','Обновить','Показать ещё','Открыть публикацию','Открыть диалог','Ответить публично','Ответить в Direct','Опубликовать ответ','Отправить личный ответ','Скрыть','Показать','Удалить','Удалить этот комментарий из Instagram?','Комментариев пока нет.','Действие подтверждено Instagram.','Instagram отклонил действие.','Результат неизвестен. Обновите список перед дальнейшими действиями.','Для комментариев требуется разрешение Meta.','Временно недоступно','Скрытый комментарий','Ответ на комментарий','Отмена'],
+    az:['Instagram şərhləri','Bağla','Yenilə','Daha çox','Paylaşımı aç','Dialoqu aç','Açıq cavab ver','Direct-də cavab ver','Cavabı paylaş','Şəxsi cavabı göndər','Gizlət','Göstər','Sil','Bu şərh Instagram-dan silinsin?','Hələ şərh yoxdur.','Instagram əməliyyatı təsdiqlədi.','Instagram əməliyyatı rədd etdi.','Nəticə məlum deyil. Davam etməzdən əvvəl siyahını yeniləyin.','Şərhlər üçün Meta icazəsi tələb olunur.','Müvəqqəti əlçatan deyil','Gizli şərh','Şərhə cavab','Ləğv et'],
+    en:['Instagram comments','Close','Refresh','Load more','Open post','Open conversation','Reply publicly','Reply in Direct','Publish reply','Send private reply','Hide','Unhide','Delete','Delete this comment from Instagram?','No comments yet.','Instagram confirmed the action.','Instagram rejected the action.','Outcome unknown. Refresh the list before continuing.','Meta permission is required for comments.','Temporarily unavailable','Hidden comment','Comment reply','Cancel']
+  };
+  const words=()=>copy[window.tenantI18n?.language]||copy.az;
+  const el=(tag,text,cls)=>{const node=document.createElement(tag);node.textContent=text||'';if(cls)node.className=cls;return node;};
+  const button=(label,action)=>{const node=el('button',label,'outline');node.type='button';node.onclick=action;return node;};
+  const title=()=>words()[0];
+  function open(member,signal){
+    if(signal.aborted)return;
+    const t=words(),box=el('dialog','','operator-new-chat-dialog'),heading=el('h2',t[0]),body=el('div'),status=el('p');
+    box.setAttribute('aria-label',t[0]);status.setAttribute('role','status');
+    const ctrl=new AbortController();let generation,next,head,version=0,loading=false;
+    const current=()=>!signal.aborted&&!ctrl.signal.aborted&&box.open;
+    const close=()=>box.close();box.onclose=()=>{ctrl.abort();signal.removeEventListener('abort',close);box.remove();};
+    signal.addEventListener('abort',close,{once:true});
+    async function request(params,data){
+      const query=new URLSearchParams({expected_tenant_id:member.tenant_id,expected_user_id:member.telegram_id,...params});
+      const res=await fetch('/api/platform/integrations/instagram/comments?'+query,{method:data?'POST':'GET',
+        cache:'no-store',credentials:'same-origin',signal:ctrl.signal,
+        ...(data?{headers:{'Content-Type':'application/json'},body:JSON.stringify(data)}:{})});
+      if(!res.ok){if([401,403,404].includes(res.status)&&box.open)close();throw Error(t[19]);}
+      return res.json();
+    }
+    function card(row,page){
+      const article=el('article','','operator-message'),controls=el('div'),form=el('div'),note=el('small');
+      note.setAttribute('role','status');
+      const header=el('strong',row.username?'@'+row.username:'Instagram');
+      article.append(header,el('p',row.body,'operator-message-body'));
+      const when=row.created?new Date(row.created*1000).toLocaleString():'';
+      article.append(el('small',[row.parent?t[21]:'',when,row.hidden?t[20]:''].filter(Boolean).join(' · ')));
+      if(row.permalink&&/^https:\/\/(?:www\.)?instagram\.com\/(?:p|reel|tv)\/[\w-]+\/?$/.test(row.permalink)){
+        const link=el('a',row.caption||t[4]);link.href=row.permalink;link.target='_blank';link.rel='noopener noreferrer';article.append(link);
+      }
+      if(row.route){
+        const open=async clientPanel=>{
+          if(!current())return;
+          close();await window.tenantInstagramDialogs?.openRoute(row.route,{clientPanel});
+        };
+        const customer=({ru:'Открыть клиента',az:'Müştərini aç',en:'Open customer'})[window.tenantI18n?.language]||'Müştərini aç';
+        controls.append(button(t[5],()=>open(false)),button(customer,()=>open(true)));
+      }
+      const epoch=version,active=()=>current()&&article.isConnected&&epoch===version;
+      const responses=el('div');
+      if(!row.parent){
+        const show=button(({ru:'Ответы на комментарий',az:'Şərhə cavablar',en:'View replies'})[window.tenantI18n?.language]||'Şərhə cavablar',async()=>{
+          if(!active()||show.disabled)return;show.disabled=true;
+          try{
+            const data=await request({parent:row.id,...(show.dataset.cursor&&{after:show.dataset.cursor})});
+            if(!active()||data.generation!==generation)return;
+            for(const reply of data.items)responses.append(card(reply,data));
+            if(!data.items.length&&!responses.childElementCount)responses.append(el('small',t[14]));
+            if(data.next_reply){show.dataset.cursor=data.next_reply;show.textContent=t[3];}
+            else show.hidden=true;
+          }catch{if(active())note.textContent=t[19];}
+          finally{show.disabled=false;}
+        });controls.append(show);
+      }
+      let busy=false;
+      const requestKey=action=>JSON.stringify(['ig-comment',member.tenant_id,member.telegram_id,generation,row.id,action]);
+      const checks=el('div');
+      function pendingChecks(){
+        checks.replaceChildren();
+        for(const action of ['public_reply','private_reply','hide','unhide','delete']){
+          const key=requestKey(action),pending=JSON.parse(sessionStorage.getItem(key)||'null')||
+            (row.pending_checks?.[action]&&{id:row.pending_checks[action]});
+          if(!pending)continue;
+          const captions={public_reply:t[6],private_reply:t[7],hide:t[10],unhide:t[11],delete:t[12]};
+          const label=({ru:'Проверить результат',az:'Nəticəni yoxla',en:'Check outcome'})[window.tenantI18n?.language]||'Nəticəni yoxla';
+          const check=button(label+' · '+captions[action],async()=>{
+            if(busy||!active())return;
+            check.disabled=true;busy=true;
+            try{
+              const result=await request({},{action:'reconcile',target_action:action,id:row.id,generation,request:pending.id});
+              if(!active())return;
+              if(['accepted','rejected','private_reply_unavailable'].includes(result.state)){
+                sessionStorage.removeItem(key);if(row.pending_checks)delete row.pending_checks[action];
+                note.textContent=result.state==='accepted'?t[15]:t[16];pendingChecks();
+              }else{
+                const similar=({ru:'Найдены похожие сообщения',az:'Oxşar mesajlar tapılıb',en:'Matching messages found'})[window.tenantI18n?.language]||'Oxşar mesajlar tapılıb';
+                note.textContent=t[17]+(result.matching_messages?' '+similar+' ('+result.matching_messages+')':'');
+              }
+            }catch{if(active())note.textContent=t[19];}finally{check.disabled=false;busy=false;}
+          });checks.append(check);
+        }
+      }
+      async function submit(action,text){
+        if(busy||!active())return;
+        busy=true;const buttons=Array.from(article.querySelectorAll('button,textarea'));
+        buttons.forEach(node=>node.disabled=true);
+        const key=requestKey(action);
+        try{
+          const prior=JSON.parse(sessionStorage.getItem(key)||'null');
+          const signature=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(text||'')))).join(',');
+          if(prior&&prior.signature!==signature){note.textContent=t[17];return;}
+          const requestId=prior?.id||crypto.randomUUID();
+          sessionStorage.setItem(key,JSON.stringify({id:requestId,signature}));
+          const result=await request({},{request:requestId,generation,id:row.id,action,...(text&&{text})});
+          if(['accepted','rejected','private_reply_unavailable'].includes(result.state))sessionStorage.removeItem(key);
+          if(!active())return;
+          note.textContent=result.state==='accepted'?t[15]:['rejected','private_reply_unavailable'].includes(result.state)?t[16]:t[17];
+          if(result.state==='accepted'){
+            if(action==='delete'){article.replaceChildren(note);return;}
+            await load();if(current())status.textContent=t[15];
+          }
+        }catch{if(active())note.textContent=t[17];}
+        finally{busy=false;if(active()){buttons.forEach(node=>node.disabled=false);pendingChecks();}}
+      }
+      function reply(action,label,send){
+        return button(label,()=>{
+          const edit=el('textarea');edit.placeholder=label;edit.setAttribute('aria-label',label);
+          form.replaceChildren(edit,button(send,()=>{if(edit.value.trim())void submit(action,edit.value.trim());}),
+            button(t[22],()=>form.replaceChildren()));edit.focus();
+        });
+      }
+      if(page.can_reply){
+        controls.append(reply('public_reply',t[6],t[8]));
+        if(row.private_available && (row.kind==='LIVE'||row.created>0 && Date.now()/1000-row.created<7*86400)){
+          controls.append(reply('private_reply',t[7],t[9]));
+        }
+        controls.append(button(row.hidden?t[11]:t[10],()=>submit(row.hidden?'unhide':'hide')));
+      }
+      if(page.can_delete)controls.append(button(t[12],()=>{
+        if(window.confirm(t[13]))void submit('delete');
+      }));
+      pendingChecks();article.append(controls,form,note,checks,responses);return article;
+    }
+    async function load(append=false){
+      if(loading||!current())return;
+      loading=true;more.disabled=true;reload.disabled=true;
+      try{
+        const page=await request(append&&next?{before:next}:{});
+        if(!current())return;
+        if(append&&generation!==page.generation){body.replaceChildren();next=null;status.textContent=t[19];return;}
+        if(!append){body.replaceChildren();version++;}
+        generation=page.generation;next=page.next;
+        head=page.summary?.head;mark.hidden=!page.summary?.unread;
+        for(const row of page.items)body.append(card(row,page));
+        more.hidden=!next;status.textContent=page.sync_status==='permission_required'?t[18]:
+          !['pending','ok'].includes(page.sync_status)?t[19]:body.childElementCount?'':t[14];
+      }catch{if(current())status.textContent=t[19];}
+      finally{loading=false;more.disabled=false;reload.disabled=false;}
+    }
+    const more=button(t[3],()=>load(true)),reload=button(t[2],()=>load());more.hidden=true;
+    const mark=button(({ru:'Отметить все прочитанными',az:'Hamısını oxunmuş kimi qeyd et',en:'Mark all as read'})[window.tenantI18n?.language]||'Hamısını oxunmuş kimi qeyd et',async()=>{
+      if(!current()||!head)return;
+      mark.disabled=true;
+      try{
+        const result=await request({},{action:'mark_read',generation,through:head});
+        if(current()&&result.state==='read'){head=result.summary.head;mark.hidden=!result.summary.unread;}
+      }catch{if(current())status.textContent=t[19];}finally{mark.disabled=false;}
+    });mark.hidden=true;
+    box.append(heading,button(t[1],close),reload,mark,status,body,more);document.body.append(box);box.showModal();void load();
+  }
+  window.tenantInstagramComments={open,title};
+})();

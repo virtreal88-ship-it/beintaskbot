@@ -39,9 +39,14 @@
 
   function openPreview(s){
     if(!same(s)||s.preview||s.busy||s.entry?.state!=='draft'||!previewable(s.entry))return;
-    const entry=s.entry,video=entry.mime==='video/mp4',picture=entry.mime?.startsWith('image/');
+    s.preview=createPreview(s.entry,{caption:s.caption,close:()=>closePreview(s,true),send:()=>void send(s),busy:()=>s.busy});
+    draw(s);
+    s.preview.dialog.showModal();
+  }
+  function createPreview(entry,actions){
+    const video=entry.mime?.startsWith('video/'),audio=entry.mime?.startsWith('audio/'),picture=entry.mime?.startsWith('image/');
     const dialog=node('dialog'),header=node('header'),title=node('h2');title.textContent=entry.name;title.title=entry.name;
-    const close=node('button'),stage=node('div'),media=video?node('video'):picture?node('img'):null,fallback=node('p','unavailable');
+    const close=node('button'),stage=node('div'),media=video?node('video'):audio?node('audio'):picture?node('img'):null,fallback=node('p','unavailable');
     const captionRow=node('div'),footer=node('footer'),fileDetails=node('div'),filename=node('strong'),sendButton=node('button');
     const status=node('p');
     dialog.className='operator-media-preview';
@@ -53,10 +58,10 @@
     close.title=t('close');
     close.setAttribute('aria-label',t('close'));
     close.autofocus=true;
-    close.onclick=()=>closePreview(s,true);
+    close.onclick=actions.close;
     dialog.addEventListener('cancel',event=>{
       event.preventDefault();
-      if(!s.busy)closePreview(s,true);
+      if(!actions.busy())actions.close();
     });
     header.append(close,title);
     stage.className='operator-media-preview__stage';
@@ -64,7 +69,7 @@
     if(media){
       fallback.hidden=true;
       media.addEventListener('error',()=>{media.hidden=true;fallback.hidden=false;},{once:true});
-      if(video){media.controls=true;media.playsInline=true;media.preload='metadata';}else media.alt=entry.name;
+      if(video||audio){media.controls=true;media.playsInline=true;media.preload='metadata';}else media.alt=entry.name;
       url=URL.createObjectURL(entry.blob);media.src=url;stage.append(media,fallback);
     }else{
       const placeholder=node('div'),icon=node('span'),details=node('small');
@@ -73,9 +78,10 @@
       placeholder.append(icon,fallback,details);stage.append(placeholder);
     }
     captionRow.className='operator-media-preview__caption';
-    s.caption.placeholder=t('addCaption');
-    s.caption.setAttribute('aria-label',t('addCaption'));
-    captionRow.append(s.caption);
+    if(actions.caption){
+      actions.caption.placeholder=t('addCaption');actions.caption.setAttribute('aria-label',t('addCaption'));
+      captionRow.append(actions.caption);
+    }else captionRow.hidden=true;
     footer.className='operator-media-preview__footer';
     fileDetails.className='operator-media-preview__file';
     filename.textContent=entry.name;
@@ -87,13 +93,11 @@
     sendButton.title=t('send');
     sendButton.setAttribute('aria-label',t('send'));
     sendButton.innerHTML='<svg aria-hidden="true" viewBox="0 0 24 24" fill="currentColor"><path d="m3.6 3.8 17.6 7.3a1 1 0 0 1 0 1.8L3.6 20.2a.9.9 0 0 1-1.2-1l1.3-5.4 9-1.8-9-1.8-1.3-5.4a.9.9 0 0 1 1.2-1Z"/></svg>';
-    sendButton.onclick=()=>void send(s);
+    sendButton.onclick=actions.send;
     footer.append(fileDetails,sendButton);
     dialog.append(header,stage,captionRow,footer);
-    s.preview={dialog,close,url,status,sendButton};
     document.body.append(dialog);
-    draw(s);
-    dialog.showModal();
+    return {dialog,close,url,status,sendButton};
   }
 
   function draw(s){
@@ -323,6 +327,7 @@
   }
 
   window.tenantCustomerMedia={
+    createPreview,
     action(){
       const s=active;
       if(!s||!same(s))return null;

@@ -222,6 +222,7 @@
     wrap.append(play,range,clock,audio);return {node:wrap,media:audio};
   }
   let photoViewer=null;
+  if(globalThis.window)window.tenantAttachmentViewer={audioPlayer,openPhotoViewer};
   function closePhotoViewer(fromNavigation=false){
     const viewer=photoViewer;if(!viewer)return;if(!fromNavigation&&history.state?.operatorPhotoViewer===viewer.token){history.back();return;}photoViewer=null;
     window.removeEventListener('popstate',viewer.pop);document.removeEventListener('keydown',viewer.key,true);

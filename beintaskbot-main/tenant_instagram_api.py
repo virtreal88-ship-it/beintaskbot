@@ -22,7 +22,7 @@ def target(profile, resource):
         raise TenantLinearError('gateway_unavailable',503)
     headers = {'Authorization':'Bearer '+token, 'X-Tenant-Id':str(profile['tenant_id']),
                'X-Source-Id':str(UUID(os.environ['INSTAGRAM_SOURCE_ID']))}
-    if resource == 'dialogs':
+    if resource in ('dialogs','comments'):
         headers['X-Operator-Id'] = str(profile['telegram_id'])
     return 'http://instagram-gateway.railway.internal:8080/v1/'+resource, headers
 

@@ -1,7 +1,14 @@
 """Bounded polling of inbox and requests, with durable message and send identities."""
 import asyncio
+import hashlib
+import json
 from contextlib import suppress
 import time
+from contextlib import closing
+from aiohttp import ClientError
+import direct_media
+import direct_events
+import direct_comments
 from http.client import HTTPException
 from uuid import UUID
 
@@ -16,6 +23,81 @@ class Direct:
         self.lock = lock
         self.inbox = Inbox(provider.source)
         self.backfill = False
+        self.media_slots = asyncio.Semaphore(3)
+
+    async def events(self,request):
+        if request.content_type!='application/json' or not request.content_length or request.content_length>512*1024:
+            raise web.HTTPBadRequest()
+        try:
+            payload=json.loads(await request.content.readexactly(request.content_length))
+            groups=payload if isinstance(payload,list) else [payload]
+            if not groups or len(groups)>100 or any(not isinstance(g,dict) or g.get('object')!='instagram'
+                    or not isinstance(g.get('entry'),list) for g in groups):
+                raise ValueError('invalid_event')
+            saved=self.provider.source.restore()
+            if not self.provider.enabled or not saved:raise web.HTTPConflict()
+            owner,settings=saved
+            owners={str(v) for v in (owner,settings.get('scoped_id')) if v}
+            with closing(self.provider.source.connect()) as db,db:
+                db.execute("BEGIN IMMEDIATE")
+                self.inbox.account_identity(db)
+                for group in groups:
+                    direct_events.ingest(db,group['entry'],owners,on_comments=direct_comments.ingest_changes,canonical_owner=owner)
+        except (ValueError,TypeError,LookupError,AttributeError):
+            raise web.HTTPBadRequest() from None
+        return web.json_response({'received':True})
+
+    async def attachment(self, request):
+        if self.media_slots.locked():
+            raise web.HTTPTooManyRequests()
+        params = request.query
+        actor = request.headers.get('X-Operator-Id','')
+        if not actor.isascii() or not actor.isdecimal() or len(actor)>20:
+            raise web.HTTPForbidden()
+        try:
+            thread = params['thread']
+            proof = {field:params[field] for field in ('peer','generation')}
+            if request.method=='POST':
+                mime = request.content_type
+                kind = next((k for k,types in direct_media.FORMATS.items() if mime in types),None)
+                if not kind:
+                    raise web.HTTPUnsupportedMediaType()
+                limit = direct_media.media_limits(kind)
+                if not request.content_length or request.content_length>limit:
+                    raise web.HTTPRequestEntityTooLarge(max_size=limit,actual_size=request.content_length or 0)
+                name = params['name']
+                if not 1<=len(name)<=255 or any(ord(c)<32 or c in '/\\' for c in name):
+                    raise ValueError('invalid_name')
+                if self.lock.locked():
+                    raise web.HTTPTooManyRequests()
+                async with self.media_slots:
+                    blob = await asyncio.wait_for(request.content.readexactly(request.content_length),30)
+                    if self.lock.locked():
+                        raise web.HTTPTooManyRequests()
+                    async with self.lock:
+                        result = await asyncio.to_thread(self.send,params['request'],actor,thread,proof=proof,
+                                            reply_to=params.get('reply_to'),file=(name,mime,blob))
+                return web.json_response(result,headers={'Cache-Control':'no-store'})
+            if 'receipt' in params:
+                result=self.inbox.receipt(params['receipt'],actor,thread,proof)
+                return web.json_response(result,headers={'Cache-Control':'no-store'})
+            message,key=params['message'],params['key']
+            with closing(self.provider.source.connect()) as db:
+                self.inbox.check_route(db,thread,proof)
+                record = db.execute("""SELECT url,kind FROM direct_attachments WHERE thread=? AND message=? AND key=?""",
+                                    (thread,message,key)).fetchone()
+            if not record or not record['url'] or record['kind'] not in direct_media.FORMATS:
+                raise LookupError()
+            if params.get('verify')=='1':
+                return web.json_response({'thread':thread,'message':message,'key':key,'kind':record['kind']},
+                                         headers={'Cache-Control':'no-store'})
+            async with self.media_slots:
+                data, mime = await direct_media.fetch_cdn(record['url'],record['kind'])
+            with closing(self.provider.source.connect()) as db:
+                self.inbox.check_route(db,thread,proof)
+            return web.Response(body=data,content_type=mime,headers={'Cache-Control':'no-store','X-Content-Type-Options':'nosniff'})
+        except (LookupError,ValueError,TimeoutError,ClientError):
+            raise web.HTTPNotFound() from None
 
     def session(self):
         state = self.provider.status()
@@ -55,6 +137,50 @@ class Direct:
         # Fresh pages never replace a pending continuation; commit messages and cursor together.
         self.inbox.save_page('graph_conversations' if after or not cursor else None, threads,
                              next_cursor, {x for x in (owner, settings.get('scoped_id')) if x})
+        if self.backfill:
+            self.supplement(client,{x for x in (owner,settings.get('scoped_id')) if x})
+
+    def supplement(self,client,owners):
+        # One bounded supplemental call. The regular inbox always runs first.
+        now=int(time.time())
+        with closing(self.provider.source.connect()) as db,db:
+            pending=db.execute('SELECT peer FROM direct_pending_messages WHERE due<=? ORDER BY stamp LIMIT 1',(now,)).fetchone()
+            if pending:
+                peer=pending['peer']
+                rows=db.execute('SELECT item FROM direct_pending_messages WHERE peer=? ORDER BY stamp LIMIT 50',(peer,)).fetchall()
+                db.execute('UPDATE direct_pending_messages SET due=? WHERE peer=?',(now+90,peer))
+            else:
+                older=db.execute("""SELECT p.thread,p.cursor,t.peer,t.updated,t.username,t.title FROM direct_history_pages p
+                        JOIN threads t ON t.id=p.thread AND t.peer IS NOT NULL
+                        WHERE p.done=0 AND p.due<=? AND NOT EXISTS (SELECT 1 FROM conflicting_threads c WHERE c.id=t.id)
+                        ORDER BY p.due,p.rowid LIMIT 1""",(now,)).fetchone()
+                if not older:return
+                db.execute('UPDATE direct_history_pages SET due=? WHERE thread=? AND cursor=?',
+                           (now+1800,older['thread'],older['cursor']))
+        try:
+            if pending:
+                route=client.for_peer(peer)
+                if not route:return
+                participants={str(p.get('id') or '') for p in (route.get('participants') or {}).get('data',[])}
+                if not participants.intersection(owners) or participants-owners!={peer}:return
+                self.inbox.save_page(None,[{**route,'messages':{'data':[json.loads(r['item']) for r in rows]}}],None,owners)
+            else:
+                result=client.earlier(older['thread'],older['cursor'])
+                if not isinstance(result.get('data'),list):return
+                with closing(self.provider.source.connect()) as db:
+                    proof={'generation':self.inbox.account_identity(db)['generation'],'peer':older['peer']}
+                    self.inbox.check_route(db,older['thread'],proof)
+                actors=[{'id':next(iter(owners))},{'id':older['peer'],'username':older['username'],'name':older['title']}]
+                self.inbox.save_page(None,[{'id':older['thread'],'updated_time':older['updated']/1000000,
+                        'participants':{'data':actors},'messages':result}],None,owners)
+                with closing(self.provider.source.connect()) as db,db:
+                    db.execute('UPDATE direct_history_pages SET done=1 WHERE thread=? AND cursor=?',(older['thread'],older['cursor']))
+        except GraphError as exc:
+            if exc.state in ('restricted','login_required'):raise
+            # An unavailable historical page must not take down the live text inbox.
+            if not pending and exc.code==100:
+                with closing(self.provider.source.connect()) as db,db:
+                    db.execute('UPDATE direct_history_pages SET done=1 WHERE thread=? AND cursor=?',(older['thread'],older['cursor']))
 
     async def poll(self, app):
         async def run():
@@ -91,17 +217,55 @@ class Direct:
             with suppress(asyncio.CancelledError):
                 await task
 
-    def send(self, request, actor, thread, text, proof=None):
+    def send(self, request, actor, thread, text=None, proof=None, *, reply_to=None, file=None, action=None,template=None):
         request = str(UUID(request))
-        if not isinstance(text, str) or not text.strip() or len(text.encode()) > 1000:
-            raise ValueError('invalid_text')
+        target = reply_to
+        if file is not None:
+            name,mime,blob = file
+            kind = direct_media.verify_bytes(blob,mime)
+            fingerprint = ['file',name,mime,hashlib.sha256(blob).hexdigest(),reply_to]
+        elif action is not None:
+            verb = action.get('action')
+            fields = {'action'} | ({'message'} if verb in ('react','unreact') else set()) | ({'reaction'} if verb=='react' else set())
+            if verb not in ('react','unreact','typing_on','typing_off','mark_seen') or set(action)!=fields:
+                raise ValueError('invalid_action')
+            if verb=='react' and action['reaction'] not in ('❤️','👍','😂','😮','😢','🙏'):
+                raise ValueError('invalid_reaction')
+            target = action.get('message')
+            fingerprint = ['action',verb,target,action.get('reaction')]
+        elif template is not None:
+            from direct_templates import graph_message
+            if reply_to is not None:raise ValueError('invalid_template_quote')
+            formatted=graph_message(text,template)
+            fingerprint=['template',formatted]
+        else:
+            if not isinstance(text,str) or not text.strip() or len(text.encode())>1000:
+                raise ValueError('invalid_text')
+            fingerprint = text if reply_to is None else ['text',text,reply_to]
         owner, _, client = self.session()
-        fresh, receipt = self.inbox.reserve_send(request, actor, thread, text, proof)
+        fresh, receipt = self.inbox.reserve_send(request,actor,thread,fingerprint,proof,
+                                                 target=target,incoming_only=action is not None)
         if not fresh:
             return receipt
         try:
-            message_id = client.reply(receipt['recipient'], text)
-            self.inbox.accepted(request, thread, message_id, owner, text)
+            peer = receipt['recipient']
+            if action is not None:
+                client.sender_action(peer,verb,target,action.get('reaction'))
+                self.inbox.action_accepted(request)
+                return {'state':'accepted'}
+            media = None
+            if file is not None:
+                attachment_id = client.upload(owner,kind,mime,blob)
+                message_id = client.send_message(peer,{'attachment':{'type':kind,
+                                    'payload':{'attachment_id':attachment_id}}},reply_to)
+                media = {'id':attachment_id,'name':name,'mime_type':mime,'size':len(blob)}
+            elif template is not None:
+                message_id=client.send_message(peer,formatted)
+            elif reply_to is not None:
+                message_id = client.reply(peer,text,reply_to)
+            else:
+                message_id = client.reply(peer,text)
+            self.inbox.accepted(request,thread,message_id,owner,text or '',media=media,reply_to=reply_to)
         except GraphError as exc:
             if 400 <= exc.status < 500:
                 if exc.state == 'restricted':
@@ -131,7 +295,8 @@ class Direct:
             if request.method == 'POST':
                 if request.content_type != 'application/json':
                     raise web.HTTPUnsupportedMediaType()
-                data = await request.json()
+                if not request.content_length or request.content_length>12288:raise ValueError('request_size_invalid')
+                data = json.loads(await request.content.readexactly(request.content_length))
                 if not isinstance(data,dict):
                     raise ValueError('invalid_direct_request')
                 proof = data.pop('proof', None)
@@ -140,12 +305,20 @@ class Direct:
                 if set(data)=={'thread','read_through'}:
                     self.inbox.read(actor,data['thread'],data['read_through'],proof)
                     return web.json_response({'state':'read'},headers={'Cache-Control':'no-store'})
-                if set(data) != {'request','thread','text'}:
+                action = {k:data[k] for k in ('action','message','reaction') if k in data}
+                fields = {'request','thread'} | (set(action) if action else {'text'})
+                if not action and 'reply_to' in data:
+                    fields.add('reply_to')
+                if not action and 'template' in data:
+                    if not isinstance(data['template'],dict) or proof is None:raise ValueError('invalid_template')
+                    fields.add('template')
+                if set(data)!=fields or (action and proof is None):
                     raise ValueError('invalid_send')
                 if self.lock.locked():
                     raise web.HTTPTooManyRequests()
                 async with self.lock:
-                    result = await asyncio.to_thread(self.send, data['request'], actor, data['thread'], data['text'], proof)
+                    result = await asyncio.to_thread(self.send,data['request'],actor,data['thread'],data.get('text'),
+                                                     proof,reply_to=data.get('reply_to'),action=action or None,template=data.get('template'))
             else:
                 limit = max(1,min(100,int(request.query.get('limit',50))))
                 thread = request.query.get('thread')
@@ -173,6 +346,9 @@ class Direct:
                 else:
                     offset = max(0,int(request.query.get('offset',0)))
                     result = {**identity, 'dialogs':self.inbox.dialogs(offset,limit,actor)}
+                    if offset==0:
+                        from direct_comments import inbox_summary
+                        result['comments_summary']=inbox_summary(self,identity['account_id'],actor)
             return web.json_response(result,headers={'Cache-Control':'no-store'})
         except LookupError:
             raise web.HTTPNotFound() from None

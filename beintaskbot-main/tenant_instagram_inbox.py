@@ -42,6 +42,14 @@ def _body(mode,data):
             'comment':{'thread','request','note','revision','source_revision'},
             'read':{'thread','read_through','source_revision'}}[mode]
     if not isinstance(data,dict): raise ValueError
+    if mode=='send' and 'reply_to' in data:
+        fields.add('reply_to')
+        if not isinstance(data['reply_to'],str) or not 1<=len(data['reply_to'])<=1024: raise ValueError
+    if mode=='send' and 'template' in data:
+        from tenant_instagram_templates import validate
+        if 'reply_to' in data:raise ValueError
+        validate(data.get('text'),data['template'])
+        fields.add('template')
     if mode=='work':
         if data.get('action')=='transfer': fields.add('target')
         if data.get('action')=='dismiss': fields.add('message')
@@ -49,7 +57,7 @@ def _body(mode,data):
     if mode!='read':
         if type(data['revision']) is not int or not 0<=data['revision']<2**63: raise ValueError
         data['request']=str(UUID(data['request']))
-    for name in fields-{'revision'}:
+    for name in fields-{'revision','template'}:
         if not isinstance(data[name],str) or not data[name] or '\x00' in data[name]: raise ValueError
     if mode=='work' and (data['action'] not in {'accept','start','close','transfer','dismiss','takeover'}
             or 'target' in data and not re.fullmatch('[1-9][0-9]{0,17}',data['target'])):
