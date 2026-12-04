@@ -95,10 +95,10 @@ def flow(db, monkeypatch):
     monkeypatch.setattr(transport,'send_ai_reply',send)
     def inbound(kind='text',text='Salam'):
         mid=str(uuid.uuid4())
-        db.execute("INSERT INTO saas_crm_messages(id,tenant_id,kommo_lead_id,external_id,channel,direction,body,message_type,happened_at) VALUES(%s::uuid,%s::uuid,41,%s,%s,'incoming',%s,%s,clock_timestamp())",
-                   (str(uuid.uuid4()),A,'connect:'+mid,'connect:'+CA,text,kind))
+        event_at=db.execute("INSERT INTO saas_crm_messages(id,tenant_id,kommo_lead_id,external_id,channel,direction,body,message_type,happened_at) VALUES(%s::uuid,%s::uuid,41,%s,%s,'incoming',%s,%s,clock_timestamp()) RETURNING happened_at",
+                           (str(uuid.uuid4()),A,'connect:'+mid,'connect:'+CA,text,kind))[0]['happened_at']
         db.commit()
-        count=connect_ai.enqueue(A,channel_id=CA,conversation_id='client',lead_id=41,message_id=mid,event_id=mid,text=text,message_type=kind)
+        count=connect_ai.enqueue(A,channel_id=CA,conversation_id='client',lead_id=41,message_id=mid,event_id=mid,text=text,message_type=kind,provider_event_at=event_at)
         return mid,count
     def process():
         job=runs.claim_next()
