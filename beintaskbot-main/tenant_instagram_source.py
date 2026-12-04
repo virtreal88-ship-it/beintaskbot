@@ -20,7 +20,8 @@ def card(profile):
         return None
     policy = TenantPolicy(profile).policies.get('instagram_dialog_source_'+source) or {}
     return {'provider':'instagram','name':'Instagram','source_id':source,'active':True,
-            'employee_ids':policy.get('employee_ids',[]),'revision':policy.get('revision',0)}
+            'employee_ids':policy.get('employee_ids',[]),'revision':policy.get('revision',0),
+            'assigned_direct_replies':policy.get('assigned_direct_replies') is True}
 
 
 def allowed(profile, action='view'):
@@ -32,15 +33,22 @@ def allowed(profile, action='view'):
     if profile.get('role') == 'owner':
         return True
     permissions = TenantPolicy(profile)
-    return (int(profile['telegram_id']) in row['employee_ids'] and permissions.allows_action('dialogs','view')
-            and permissions.allows_action('dialogs',action))
+    if int(profile['telegram_id']) not in row['employee_ids'] or not permissions.allows_action('dialogs','view'):
+        return False
+    if action=='direct_text':
+        if permissions.allows_action('dialogs','update'):
+            return True
+        from tenant_member_access import page_capabilities
+        return row['assigned_direct_replies'] and page_capabilities(profile)['dialogs']
+    return permissions.allows_action('dialogs',action)
 
 
-def set_members(cur,tenant,actor,source,ids,expected):
+def set_members(cur,tenant,actor,source,ids,expected,*,assigned_direct_replies=None):
     if source != source_for(tenant):
         raise TenantLinearError('instagram_source_unavailable',404)
     from tenant_tiktok_source import save_external_source_members
-    return save_external_source_members(cur,tenant,actor,'instagram_dialog_source_'+source,ids,expected)
+    return save_external_source_members(cur,tenant,actor,'instagram_dialog_source_'+source,ids,expected,
+        boolean_options={'assigned_direct_replies':assigned_direct_replies})
 
 
 def agent_channel(cur,tenant,actor):

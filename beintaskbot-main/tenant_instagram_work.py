@@ -158,15 +158,16 @@ def _observe(cur,key,w,dialog):
     return w
 
 
-def controls(current,w,dialog,online,can_update,now=None):
+def controls(current,w,dialog,online,can_update,now=None,*,direct_only=False):
     state=w.get('state','waiting')
     operator=w.get('operator_id')
     own=operator is not None and str(operator)==str(current['telegram_id'])
     inbound=dialog.get('last_incoming')
     marked=bool(inbound and w.get('marked_message')==inbound)
     actions=[]
+    if state=='waiting' and online and inbound and (can_update or direct_only and operator is None):
+        actions.append('accept')
     if can_update:
-        if state=='waiting' and online and inbound: actions.append('accept')
         if state=='closed' and online: actions.append('start')
         if state=='closed' and own: actions.append('transfer')
         if state=='accepted' and not own and current.get('role')=='owner': actions.append('takeover')
@@ -174,11 +175,11 @@ def controls(current,w,dialog,online,can_update,now=None):
             actions.extend(('close','transfer'))
             if inbound and not marked: actions.append('dismiss')
     reason=None
-    if not can_update: reason='source_readonly'
+    if not can_update and not direct_only: reason='source_readonly'
     elif state=='closed': reason='closed'
     elif state=='waiting': reason='accept_required' if online else 'offline'
     elif not own: reason='other_operator'
-    elif not dialog.get('peer'): reason='no_recipient'
+    elif not dialog.get('peer') or direct_only and not inbound: reason='no_recipient'
     elif (dialog.get('incoming_at') or 0)<=((time.time() if now is None else now)-86400)*1_000_000:
         reason='outside_window'
     return {'work':{'state':state,'operator':str(operator) if operator is not None else None,
@@ -189,9 +190,20 @@ def controls(current,w,dialog,online,can_update,now=None):
 
 
 def _flags(cur,current):
-    online=(current.get('role')=='owner' or is_online(cur,current['tenant_id'],current['telegram_id'],
-                                                     source_channel=source_for(current['tenant_id'])))
-    return online,allowed(current,'update')
+    from tenant_dialog_presence import DEFAULT_STATUS, status_schema_ready, work_status_routing_requested
+    tenant,actor=current['tenant_id'],current['telegram_id']
+    source=source_for(tenant)
+    can_update=allowed(current,'update')
+    direct_only=not can_update and allowed(current,'direct_text')
+    if direct_only and work_status_routing_requested(tenant,source):
+        # The source grant has already been verified. The shared status policy's
+        # Connect channel ACL cannot authorize an Instagram source.
+        if not status_schema_ready(cur,require_offline=True):
+            return False,False,True
+        cur.execute("SELECT status FROM saas_dialog_employee_presence WHERE tenant_id=%s AND employee_id=%s",(tenant,actor))
+        row=cur.fetchone()
+        return (row['status'] if row else DEFAULT_STATUS)==DEFAULT_STATUS,False,True
+    return (current.get('role')=='owner' or is_online(cur,tenant,actor,source_channel=source)),can_update,direct_only
 
 
 def project_list(profile,page,limit,offset):
@@ -203,7 +215,7 @@ def project_list(profile,page,limit,offset):
         cur.execute(WORK+""" WHERE w.tenant_id=%s AND w.source_id=%s AND w.thread=ANY(%s::text[])""",
                     (tenant,source,[row['id'] for row in dialogs]))
         rows={(r['thread'],r['source_revision']):r for r in cur.fetchall()}
-        flags=_flags(cur,current)
+        online,can_update,direct_only=_flags(cur,current)
         visible=[]
         # Lock potentially reopened routes in a stable order across concurrent pages.
         for d in sorted(dialogs,key=lambda row:row['id']):
@@ -215,7 +227,7 @@ def project_list(profile,page,limit,offset):
             w=rows.get(key[2:],{})
             if _should_reopen(w,d): w=_observe(cur,key,_read_locked(cur,key),d)
             if _visible(current,w):
-                c=controls(current,w,d,*flags)
+                c=controls(current,w,d,online,can_update,direct_only=direct_only)
                 c['work']['source_revision']=key[-1]
                 visible.append({**d,**c,'unread':0 if w.get('state')=='closed' else d.get('unread',0)})
         order={d['id']:i for i,d in enumerate(dialogs)}
@@ -257,11 +269,21 @@ def _timeline(cur,key):
     return {'operator_events':events,'internal_comments':[_event(r) for r in reversed(cur.fetchall())]}
 
 
+def required_action(mode,data=None):
+    if mode in {'history','read','list','notice','attachment','receipt'}:
+        return 'view'
+    if mode=='send' and (data is None or 'template' not in data):
+        return 'direct_text'
+    if mode=='work' and (data is None or data.get('action')=='accept'):
+        return 'direct_text'
+    return 'update'
+
+
 def operate(profile,mode,page,expected_source,data,forward=None):
     """A final send holds the same source/member and route locks as transfer and close."""
     dialog=page['dialog']
     with _connect() as conn,conn.cursor() as cur:
-        tenant,actor,current=principal(cur,profile,'view' if mode in {'history','read','attachment','receipt'} else 'update')
+        tenant,actor,current=principal(cur,profile,required_action(mode,data))
         if not dialog.get('peer') and mode=='history':
             controls_only=_unidentified(current,dialog.get('generation'))
             if expected_source!=controls_only['work']['source_revision']:
@@ -285,16 +307,16 @@ def operate(profile,mode,page,expected_source,data,forward=None):
                 return {'state':'applied','revision':replay['revision']}
         if not _visible(current,w):
             raise TenantLinearError('dialog_unavailable',404)
-        flags=_flags(cur,current)
-        c=controls(current,w,dialog,*flags)
+        online,can_update,direct_only=_flags(cur,current)
+        c=controls(current,w,dialog,online,can_update,direct_only=direct_only)
         work=c['work']
         work['source_revision']=key[-1]
         if mode=='history':
             capabilities=dialog.get('capabilities') or []
             return {**page,**c,**_timeline(cur,key),'account_username':dialog.get('account_username'),
-                    'can_send_templates':c['can_reply'] and 'templates' in capabilities,
-                    'can_message_action':c['can_reply'] and 'actions' in capabilities,
-                    'can_send_media':c['can_reply'] and 'media' in capabilities}
+                    'can_send_templates':can_update and c['can_reply'] and 'templates' in capabilities,
+                    'can_message_action':can_update and c['can_reply'] and 'actions' in capabilities,
+                    'can_send_media':can_update and c['can_reply'] and 'media' in capabilities}
         if mode=='targets':
             if 'transfer' not in work['available_actions']: raise TenantLinearError('transfer_forbidden',403)
             return {'targets':_targets(cur,current)}

@@ -14,7 +14,7 @@ from tenant_ai_agents_api import _expected, _origin
 from tenant_browser_calls_api import HEADERS, body
 from tenant_instagram_api import target
 from tenant_instagram_source import allowed
-from tenant_instagram_work import operate, project_list
+from tenant_instagram_work import operate, project_list, required_action
 from tenant_linear_policy import TenantLinearError
 from worker_crm_capacity import CapacityUnavailable, WorkPool, dialog_io, session_io
 
@@ -126,7 +126,7 @@ async def handle(request,member,origin):
         profile=await session_io.run(member,request)
         mode=_mode(request)
         writing=request.method=='POST'
-        if not allowed(profile,'view' if mode in {'read','history','list','notice'} else 'update'):
+        if not allowed(profile,required_action(mode)):
             raise TenantLinearError('source_unavailable',404)
         _expected(request.query,profile)
         url,headers=target(profile,'dialogs')
@@ -135,6 +135,8 @@ async def handle(request,member,origin):
             _origin(request,origin)
             if request.content_type!='application/json': raise TenantLinearError('invalid_request',415)
             data=_body(mode,json.loads(await body(request,12288)))
+            if not allowed(profile,required_action(mode,data)):
+                raise TenantLinearError('source_unavailable',404)
         if mode=='notice':
             from tenant_instagram_notices import resolve
             from tenant_instagram_work import source_revision

@@ -108,7 +108,7 @@ def set_members(cur, tenant, actor, source, ids, expected):
     return save_external_source_members(cur, tenant, actor, policy_key(source), ids, expected)
 
 
-def save_external_source_members(cur, tenant, actor, key, ids, expected):
+def save_external_source_members(cur, tenant, actor, key, ids, expected, *, boolean_options=None):
     cur.execute("""INSERT INTO saas_tenant_workflow_policies (tenant_id,policy_key,value,updated_by)
         VALUES (%s::uuid,%s,'{}'::jsonb,%s) ON CONFLICT (tenant_id,policy_key) DO NOTHING""", (tenant,key,actor))
     cur.execute("""SELECT value FROM saas_tenant_workflow_policies
@@ -121,6 +121,8 @@ def save_external_source_members(cur, tenant, actor, key, ids, expected):
     if {r["telegram_id"] for r in cur.fetchall()} != set(ids):
         raise TenantLinearError("Сотрудник недоступен в этой компании.",403)
     value = {"employee_ids":ids,"revision":expected+1}
+    for name,setting in (boolean_options or {}).items():
+        value[name]=old.get(name) is True if setting is None else setting
     cur.execute("""UPDATE saas_tenant_workflow_policies SET value=%s::jsonb,updated_by=%s,updated_at=now()
         WHERE tenant_id=%s::uuid AND policy_key=%s""",(json.dumps(value),actor,tenant,key))
     return value
