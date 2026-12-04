@@ -8,6 +8,7 @@ from tenant_platform import _connect, _json
 
 # Expose only implemented adapters. Do not let a catalog entry grant access.
 _MODES = {tool: ('denied','approval','automatic') for tool in TRIGGER_TOOLS.values()}
+_MODES['dialog.transfer'] = ('denied','approval')
 
 
 def provision_schema(cur):
@@ -70,10 +71,18 @@ def require_trigger_grants(cur,tenant,agent,actions,condition=None):
 
 
 def _read_operations(cur, tenant, agent):
-    cur.execute("""SELECT id,tool_id,state,context->>'mode' AS mode,context ? 'sequence_id' AS follow_up,
-          created_at,resolved_at,result->>'reason' AS reason,result->'document_count' AS document_count
-      FROM saas_ai_tool_operations WHERE tenant_id=%s AND agent_id=%s
-      ORDER BY (state='pending') DESC,created_at DESC,id LIMIT 25""", (tenant,agent))
+    cur.execute("""SELECT o.id,tool_id,o.state,context->>'mode' AS mode,context ? 'sequence_id' AS follow_up,
+          o.created_at,resolved_at,result->>'reason' AS reason,result->'document_count' AS document_count,
+          CASE WHEN o.tool_id='intake.classify' THEN result-'case_id' END AS intake,
+          CASE WHEN context ? 'intake_intent' AND o.state='applied' THEN approver.display_name END AS approver_name,
+          responsible.display_name AS responsible_name
+      FROM saas_ai_tool_operations o
+      LEFT JOIN saas_tenant_members approver ON approver.tenant_id=o.tenant_id AND approver.telegram_id=o.actor_id
+      LEFT JOIN saas_tenant_members responsible ON responsible.tenant_id=o.tenant_id
+        AND responsible.telegram_id::text=COALESCE(o.result->>'responsible_id',o.arguments->>'responsible_id')
+        AND o.context ? 'intake_intent'
+      WHERE o.tenant_id=%s AND o.agent_id=%s
+      ORDER BY (o.state='pending') DESC,o.created_at DESC,o.id LIMIT 25""", (tenant,agent))
     return [dict(row) for row in cur.fetchall()]
 
 

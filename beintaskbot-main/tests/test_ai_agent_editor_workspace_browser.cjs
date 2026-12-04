@@ -52,6 +52,9 @@ function asset(name,before){
           return route.fulfill({path:file});
         }
         if(pathname==='/api/platform/me')return route.fulfill({json:profile});
+        if(pathname==='/api/platform/members')return route.fulfill({json:{success:true,members:[
+          {telegram_id:33,display_name:'Synthetic manager',active:true}
+        ]}});
         let result={};
         if(/\/agents\/agent-1\/triggers(?:\/trigger-fixture)?$/.test(pathname)){
           if(['POST','PATCH'].includes(route.request().method())){
@@ -188,10 +191,29 @@ function asset(name,before){
         assert.equal(savedRule.condition.native_responsible_id,11);
         assert.equal(savedRule.condition.deal_id,undefined,'configuration never preselects a document');
 
+        await page.locator('#aiTriggerCreate').click();
+        await page.locator('#aiIntakeIntent').selectOption('manager_request');
+        await page.locator('#aiIntakeTemplate').click();
+        assert.equal(await page.locator('#aiTriggerEnabled').isChecked(),false);
+        assert.equal(await page.locator('[name=aiTriggerAction][value=crm_create_deal]').isVisible(),false);
+        await page.locator('#aiIntakeAssignee').selectOption({label:'Synthetic manager'});
+        await page.locator('#aiIntakeDueHours').fill('6');
+        await page.locator('#aiSemanticText').fill('Custom callback condition');
+        await page.locator('#aiAddTrigger').click();
+        await page.locator('[data-trigger-edit=trigger-fixture]').click();
+        assert.equal(await page.locator('#aiIntakeIntent').inputValue(),'manager_request');
+        assert.equal(await page.locator('#aiIntakeAssignee').inputValue(),'33');
+        assert.equal(await page.locator('#aiIntakeDueHours').inputValue(),'6');
+        assert.equal(savedRule.condition.semantic.text,'Custom callback condition');
+        assert.deepEqual(savedRule.actions,['crm_create_task']);
+        assert.equal(savedRule.enabled,false);
+        await page.locator('#aiIntakeIntent').selectOption('technical_issue');
+        await page.locator('#aiIntakeTemplate').click();
+        assert.deepEqual(await page.locator('#aiTriggerOrder li').count(),2);
+        assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
         await page.locator('[data-trigger-test=trigger-fixture]').click();
         await page.locator('#testingTriggerTarget').waitFor({timeout:8000});
         assert.equal(await page.locator('#testingVirtualAgent').inputValue(),'agent-1');
-
       }
       assert.deepEqual(errors,[]);
       if(screenshotDir&&locale==='ru'){

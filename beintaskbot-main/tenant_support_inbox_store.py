@@ -407,7 +407,7 @@ _CARD_SELECT = '''SELECT t.*,t.customer_display_name AS contact_name,t.customer_
  LEFT JOIN saas_tenant_members assignee ON assignee.tenant_id=t.tenant_id AND assignee.telegram_id=t.assigned_to'''
 
 
-_SELECT = '''SELECT t.*,t.customer_display_name AS contact_name,t.customer_phone AS phone,t.customer_phone AS customer_verified_phone,c.lead_id,COALESCE(lm.last_message_at,c.last_message_at) AS last_message_at,CASE WHEN origin.provider='tiktok' THEN 'TikTok' ELSE ch.name END AS channel_name,m.display_name AS assignee_name,creator.display_name AS creator_name,
+_SELECT = '''SELECT t.*,t.customer_display_name AS contact_name,t.customer_phone AS phone,t.customer_phone AS customer_verified_phone,c.lead_id,COALESCE(lm.last_message_at,c.last_message_at) AS last_message_at,CASE origin.provider WHEN 'tiktok' THEN 'TikTok' WHEN 'operator_widget' THEN 'Чат сайта' ELSE ch.name END AS channel_name,m.display_name AS assignee_name,creator.display_name AS creator_name,
  (SELECT substring(e.event_key from 8) FROM saas_support_events e WHERE e.tenant_id=t.tenant_id
    AND e.ticket_id=t.id AND e.event_key LIKE 'manual:%%' ORDER BY e.event_key LIMIT 1) AS create_request_id,
  cs.state AS ai_state,cs.reason AS ai_reason,a.name AS agent_name,cs.agent_id AS agent_id,
@@ -635,13 +635,29 @@ def detail(profile, ticket_id, before=None, message_id=None, *, notification_id=
         ensure_schema(conn)
         with conn.cursor() as cur:
             tenant, actor, policy = require(cur, profile, ticket_id)
-            cur.execute('SELECT external_route_id FROM saas_support_tickets WHERE tenant_id=%s::uuid AND id=%s::uuid',(tenant,ticket_id))
-            if (cur.fetchone() or {}).get('external_route_id'):
+            cur.execute("""SELECT o.provider,o.account_id::text,o.thread_id,o.peer_id,o.source_revision
+                FROM saas_support_tickets t JOIN saas_external_dialog_routes o
+                ON o.tenant_id=t.tenant_id AND o.id=t.external_route_id
+                WHERE t.tenant_id=%s AND t.id=%s""",(tenant,ticket_id))
+            if origin := cur.fetchone():
                 from tenant_external_dialog_documents import fetch_document,project_document
                 row=fetch_document(cur,tenant,'ticket',ticket_id)
                 ticket={**project_document('ticket',row),**{key:row.get(key) for key in (
                     'original_description','created_at','updated_at','created_by','history_scope','source')}}
-                ticket.update(channel_name='TikTok',support_update_allowed=False,controls_allowed=False,resume_allowed=False)
+                ticket.update(channel_name='TikTok' if origin['provider']=='tiktok' else 'Чат сайта',
+                              support_update_allowed=False,controls_allowed=False,resume_allowed=False)
+                if origin['provider']=='operator_widget':
+                    from tenant_ai_tool_source import widget_origin
+                    route={'kind':'dialog','provider':'operator_widget','channel_id':origin['account_id'],
+                           'conversation_id':origin['thread_id'],'lead_id':int(origin['peer_id'])}
+                    try:
+                        current=widget_origin(cur,tenant,actor,route,write=False)
+                    except TenantLinearError as error:
+                        if error.status not in (403,404,409):
+                            raise
+                    else:
+                        if current['source_revision']==origin['source_revision']:
+                            ticket['external_dialog']=route
                 return {'ticket':ticket,'messages':[],'next_before':None,'external_source':True}
             select = _CARD_SELECT if compact or case_activity else _SELECT
             cur.execute(select + ' WHERE t.tenant_id=%s::uuid AND t.id=%s::uuid AND t.deleted_at IS NULL', (tenant,ticket_id))
@@ -1041,7 +1057,8 @@ def update(profile, ticket_id, data, *, connection=None):
             cur.execute('SELECT channel_id::text,conversation_id FROM saas_support_tickets WHERE tenant_id=%s::uuid AND id=%s::uuid',(tenant,ticket_id))
             source_case=cur.fetchone()
             if not source_case:raise TenantLinearError('Обращение не найдено.',404)
-            lock_dialog(cur,tenant,'connect',source_case['channel_id'],source_case['conversation_id'])
+            if source_case['channel_id'] is not None:
+                lock_dialog(cur,tenant,'connect',source_case['channel_id'],source_case['conversation_id'])
             cur.execute('SELECT status,assigned_to FROM saas_support_tickets WHERE tenant_id=%s::uuid AND id=%s::uuid FOR UPDATE',(tenant,ticket_id))
             current=cur.fetchone()
             require(cur,profile,ticket_id,'update',lock=True)

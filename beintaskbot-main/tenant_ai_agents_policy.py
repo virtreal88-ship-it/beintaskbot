@@ -233,7 +233,7 @@ def trigger(data, *, creating=False):
         out['trigger_type'] = kind
     if creating or 'condition' in data:
         condition = data.get('condition', {})
-        native_fields={'native_company_name','native_deal_title','native_pipeline_id','native_stage_id','native_responsible_id','native_task_text','native_task_id','crm_deal_target',*FIELD_LIMITS}
+        native_fields={'native_company_name','native_deal_title','native_pipeline_id','native_stage_id','native_responsible_id','native_task_text','native_task_id','crm_deal_target','crm_task_due_hours',*FIELD_LIMITS}
         if not isinstance(condition, dict) or set(condition) - ({'phrase','target_stage_id','task_text','expert_agent_ids','semantic'}|native_fields):
             raise TenantLinearError('Trigger şərti düzgün deyil.')
         phrase = _text(condition.get('phrase',''), 'Açar ifadə', 200)
@@ -265,6 +265,11 @@ def trigger(data, *, creating=False):
             if condition['crm_deal_target'] not in ('existing','previous'):
                 raise TenantLinearError('ai_tool_invalid_deal_target',400)
             out['condition']['crm_deal_target']=condition['crm_deal_target']
+        if 'crm_task_due_hours' in condition:
+            hours = condition['crm_task_due_hours']
+            if type(hours) is not int or not 1 <= hours <= 720:
+                raise TenantLinearError('Invalid CRM task deadline.')
+            out['condition']['crm_task_due_hours'] = hours
         if 'expert_agent_ids' in condition:
             from tenant_ai_expert_policy import ids
             out['condition']['expert_agent_ids']=ids(condition['expert_agent_ids'])
@@ -278,6 +283,19 @@ def trigger(data, *, creating=False):
         out['actions'] = list(dict.fromkeys(actions))
     condition=out.get('condition',data.get('condition',{}))
     actions=out.get('actions',data.get('actions',[]))
+    if intent := (condition.get('semantic') or {}).get('intake'):
+        from tenant_ai_intake import INTENTS
+        _, allowed_tools = INTENTS[intent]
+        if any(TRIGGER_TOOLS.get(action) not in allowed_tools for action in actions):
+            raise TenantLinearError('Action is not available for this intake intent.')
+        if 'crm_create_task' in actions and (not condition.get('native_responsible_id') or not condition.get('crm_task_due_hours')):
+            raise TenantLinearError('Choose the employee and deadline for the intake task.')
+        if 'crm_assign_case' in actions and 'crm_create_case' not in actions:
+            raise TenantLinearError('Create the intake case before assigning it.')
+        if 'crm_transfer_dialog' in actions and actions[-1]!='crm_transfer_dialog':
+            raise TenantLinearError('Transfer must be the last intake action.')
+    elif 'crm_transfer_dialog' in actions:
+        raise TenantLinearError('Choose an intake intent for a dialogue transfer.')
     if 'move_stage' in actions and not condition.get('target_stage_id'):
         raise TenantLinearError('Mərhələ dəyişmək üçün hədəf mərhələni seçin.')
     if 'create_task' in actions and not condition.get('task_text'):

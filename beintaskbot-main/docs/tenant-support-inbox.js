@@ -376,8 +376,11 @@
   const editDescriptionText=()=>({ru:'Редактировать описание',az:'Təsviri redaktə et',en:'Edit description'}[i18n.language]||'Edit description');
   const desktopCase=()=>window.matchMedia?.('(min-width: 900px)').matches??window.innerWidth>=900;
   const scrollPanel=name=>$('supportPanel-'+(name==='history'||name==='activity'?'overview':name));
-  const caseRoute=ticket=>({provider:'connect',lead_id:ticket.lead_id,channel_id:ticket.channel_id,conversation_id:ticket.conversation_id});
-  const canOpenCaseDialog=ticket=>Boolean(ticket.lead_id&&ticket.channel_id&&ticket.conversation_id&&window.tenantOperator?.hasRight('dialogs'));
+  const caseRoute=ticket=>ticket.external_dialog||({provider:'connect',lead_id:ticket.lead_id,channel_id:ticket.channel_id,conversation_id:ticket.conversation_id});
+  const canOpenCaseDialog=ticket=>{
+    const route=caseRoute(ticket);
+    return Boolean(route.lead_id&&route.channel_id&&route.conversation_id&&window.tenantOperator?.hasRight('dialogs'));
+  };
   const ticketPath=(ticket,suffix='')=>'/'+encodeURIComponent(ticket.id)+suffix;
   const scopedParams=()=>new URLSearchParams({expected_tenant_id:String(member?.tenant_id||''),expected_user_id:String(member?.telegram_id||'')});
   const activeTicket=state=>Boolean(state)&&state===detailData&&modalOpen&&selected===state.ticket.id&&allowed();
@@ -569,6 +572,14 @@
     if(!routeAvailable){renderSources();message.textContent=tabText('noDialog');return;}
     message.textContent=t('loading');
     try{
+      if(state.ticket.external_dialog?.provider==='operator_widget'){
+        operator=await ensureManualCaseUI();
+        if(!current())return;
+        visit.rows=[original];
+        renderSources();
+        await choose(original);
+        return;
+      }
       const params=scopedParams();params.set('linked_dialogues','1');
       const pending=apiAt(endpoint,ticketPath(state.ticket)+'?'+params,'GET',undefined,visit.abort.signal).catch(()=>null);
       operator=await ensureManualCaseUI();

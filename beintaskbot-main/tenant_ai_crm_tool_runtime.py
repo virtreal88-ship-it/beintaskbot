@@ -94,7 +94,8 @@ def _facts(cur,tenant,route,evidence=None,*,actor=None):
 def _rules(cur,tenant,agent):
     cur.execute("""SELECT id,name,version,condition,actions FROM saas_ai_agent_triggers
       WHERE tenant_id=%s AND agent_id=%s AND enabled AND condition ? 'semantic'
-        AND actions ?| %s::text[] ORDER BY created_at,id LIMIT 80""", (tenant,agent,list(TRIGGER_TOOLS)))
+        AND (actions ?| %s::text[] OR condition->'semantic' ? 'intake')
+        ORDER BY (condition->'semantic' ? 'intake') DESC,created_at,id LIMIT 80""", (tenant,agent,list(TRIGGER_TOOLS)))
     return [dict(row) for row in cur.fetchall()]
 
 
@@ -102,7 +103,7 @@ def _counts(cur,tenant,agent,route):
     cur.execute("""SELECT context->>'trigger_id' AS id,count(DISTINCT context->'source'->>'id') AS total
       FROM saas_ai_tool_operations WHERE tenant_id=%s AND agent_id=%s
         AND context->>'provider'=%s AND context->>'channel_id'=%s
-        AND context->>'conversation_id'=%s AND context ? 'trigger_id'
+        AND context->>'conversation_id'=%s AND context ? 'trigger_id' AND NOT (context ? 'intake_read')
         AND (state='applied' OR (state='pending' AND expires_at>now()))
       GROUP BY context->>'trigger_id'""", (tenant,agent,route['provider'],route['channel_id'],route['conversation_id']))
     return {row['id']:row['total'] for row in cur.fetchall()}
@@ -128,25 +129,33 @@ def _can_create_task(cur,tenant,actor):
     return _actor_policy(cur,tenant,actor).allows_action('tasks','create')
 
 
-def _eligible_rules(cur,tenant,agent,actor,route,grants):
-    policy=_actor_policy(cur,tenant,actor)
-    return [rule for rule in _rules(cur,tenant,agent) if rule['actions']
-        and not (rule['actions'][0]=='crm_assign_deal' and (grants.get('deal.assign')!='approval'
-                 or rule['condition'].get('crm_deal_target')!='existing')) and all(
+def _actions_allowed(rule, policy, provider, grants):
+    intake=(rule['condition'].get('semantic') or {}).get('intake')
+    return all(
         (tool:=TRIGGER_TOOLS.get(action)) is not None and grants.get(tool) in _MODES
         and policy.allows_action(*PERMISSIONS[tool])
-        and (tool!='case.create' or route['provider']!='operator_widget')
-        for action in rule['actions'])]
+        and (provider!='operator_widget' or tool!='case.create' or intake=='technical_issue')
+        for action in rule['actions'])
 
 
-def prepare(cur, tenant, actor, agent, route, source_id, evidence=None):
+def _eligible_rules(cur,tenant,agent,actor,provider,grants,*,intake=False):
+    policy=_actor_policy(cur,tenant,actor)
+    return [rule for rule in _rules(cur,tenant,agent) if (
+        intake if rule['condition']['semantic'].get('intake') else
+        rule['actions']
+        and not (rule['actions'][0]=='crm_assign_deal' and (grants.get('deal.assign')!='approval'
+                 or rule['condition'].get('crm_deal_target')!='existing'))
+        and _actions_allowed(rule,policy,provider,grants))]
+
+
+def prepare(cur, tenant, actor, agent, route, source_id, evidence=None, *, intake=False):
     if not enabled('AI_AGENTS_ENABLED') or not route or not source_id:
         return None
     from tenant_ai_group_coordination import group_jid
     if route['provider']=='connect' and group_jid(route['conversation_id']):
         return None
     grants = _allowed_tools(cur,tenant,agent)
-    if not any(mode in _MODES for mode in grants['grants'].values()):
+    if not intake and not any(mode in _MODES for mode in grants['grants'].values()):
         return None
     message = _message(cur,tenant,route,evidence)
     if not message or message['direction']!='incoming' or source_id not in {message['id'],message['external']}:
@@ -154,12 +163,48 @@ def prepare(cur, tenant, actor, agent, route, source_id, evidence=None):
     state = route_state(cur,tenant,route,evidence)
     if state.get('state')=='paused':
         return None
-    rules = _eligible_rules(cur,tenant,agent,actor,route,grants['grants'])
-    candidates, _ = preview(rules,_facts(cur,tenant,route,evidence,actor=actor),_counts(cur,tenant,agent,route)) if rules else ([],[])
+    rules = _eligible_rules(cur,tenant,agent,actor,route['provider'],grants['grants'],intake=intake)
+    facts = _facts(cur,tenant,route,evidence,actor=actor) if rules else {}
+    counts = _counts(cur,tenant,agent,route) if rules else {}
+    intake_rules = [row for row in rules if row['condition']['semantic'].get('intake')]
+    intake_scope, _ = preview(intake_rules,facts,{})
+    # A limit applies to actions. Classification still runs on a subsequent message.
+    # Within an intake scope legacy actions cannot override the review-only rules.
+    in_scope = bool(intake_scope)
+    candidates, _ = preview(intake_rules if in_scope else rules,facts,{} if in_scope else counts)
     if not candidates:
         return None
+    context = intake_context(cur,tenant,actor,route,evidence) if in_scope else None
+    from tenant_ai_intake_transfer import connect_assignment
     return {'message':message,'route':route,'grants_version':grants['version'],
-            'revision':state.get('revision'),'candidates':candidates,'evidence':evidence}
+            'revision':state.get('revision'),'candidates':candidates,'evidence':evidence,'intake':context,
+            'assignment':connect_assignment(cur,tenant,route) if in_scope else None}
+
+
+def intake_context(cur,tenant,actor,route,evidence):
+    from tenant_ai_related_documents import _refs
+    from tenant_dialog_crm_relations import _verified_phone
+    provider = route['provider']
+    if provider == 'connect':
+        phone = _verified_phone(cur,tenant,route)
+    else:
+        phone = ((evidence or {}).get('proof') or {}).get('confirmed_phone')
+    refs = _refs(cur,tenant,actor,route,evidence)
+    from tenant_external_dialog_documents import _independent
+    from tenant_crm_native_access import CRMAccessError
+    confirmed = False
+    for kind, ident in refs:
+        if kind != 'contact':
+            continue
+        try:
+            _independent(cur,tenant,actor,kind,ident)
+        except (TenantLinearError,CRMAccessError) as error:
+            if error.status not in (403,404):
+                raise
+        else:
+            confirmed = True
+            break
+    return {'confirmed_phone':bool(phone),'customer_status':'existing' if confirmed else 'unknown'}
 
 
 CONDITION_INSTRUCTIONS = (
@@ -173,8 +218,8 @@ def model_rules(plan):
     return prompt_candidates(plan['candidates'])
 
 
-def propose(cur,tenant,actor,agent,prepared,matched):
-    if not matched:
+def propose(cur,tenant,actor,agent,prepared,matched,*,intake=None,documents=None):
+    if not matched and intake is None:
         return []
     route = prepared['route']
     evidence=prepared.get('evidence')
@@ -185,11 +230,22 @@ def propose(cur,tenant,actor,agent,prepared,matched):
     if (_message(cur,tenant,route,evidence)!=prepared['message']
             or route_state(cur,tenant,route,evidence).get('revision')!=prepared['revision']):
         return []
-    rules=_eligible_rules(cur,tenant,agent['id'],actor,route,grants['grants'])
+    rules=_eligible_rules(cur,tenant,agent['id'],actor,route['provider'],grants['grants'],intake=intake is not None)
     candidates,_ = preview(rules,_facts(cur,tenant,route,evidence,actor=actor),
                            _counts(cur,tenant,agent['id'],route))
     revisions = {item['id']:item['version'] for item in prepared['candidates']}
+    if intake is not None:
+        from tenant_ai_intake_transfer import connect_assignment
+        if agent.get('mode')!='review' or intake_context(cur,tenant,actor,route,evidence)!=prepared['intake']:
+            return []
+        if connect_assignment(cur,tenant,route)!=prepared['assignment']:
+            return []
+        incoming_candidates = [item for item in candidates if item['id'] in matched
+            and item['version']==revisions.get(item['id']) and item['rule'].get('intake')==intake['intent']]
+        candidates = incoming_candidates[:1]
     receipts = []
+    outcome = 'reply_only'
+    trigger_name = candidates[0]['name'] if intake is not None and candidates else ''
     for rule in candidates:
         if rule['id'] not in matched or rule['version']!=revisions.get(rule['id']):
             continue
@@ -199,16 +255,72 @@ def propose(cur,tenant,actor,agent,prepared,matched):
         current = cur.fetchone()
         if not current:
             continue
+        if intake is not None and not _actions_allowed(current,_actor_policy(cur,tenant,actor),route['provider'],grants['grants']):
+            outcome = 'permission_required'
+            continue
+        if intake and (assignment:=prepared['assignment']) is not None and (
+                assignment['state']!='accepted' or assignment['operator_id']!=actor):
+            outcome = 'permission_required'
+            continue
         context = {**route,'trigger_id':rule['id'],'trigger_version':rule['version'],
                    'audit_reason':{'kind':'semantic_trigger','name':rule['name'],
                                    'condition':current['condition']['semantic']['text']},
                    'source':prepared['message'],'agent_version':agent['version'],
                    'ai_revision':prepared['revision'],'grants_version':grants['version']}
+        cases = [document for document in documents or [] if document['kind']=='ticket']
+        matching_case = intake.get('related_case') if intake else None
+        if intake and intake['intent']=='technical_issue' and 'crm_create_case' in current['actions']:
+            from tenant_ai_related_documents import open_cases_count, read
+            if matching_case is not None:
+                outcome = 'case_unverified'
+                if 1 <= matching_case <= len(cases):
+                    identified = [document for document in read(cur,tenant,actor,route,evidence,identified=True)
+                                  if document['kind']=='ticket']
+                    if [{key:value for key,value in item.items() if key!='id'} for item in identified]==cases:
+                        intake['case_id'] = identified[matching_case-1]['id']
+                        outcome = 'existing_case'
+                continue
+            visible = sum(case.get('status')!='resolved' for case in cases)
+            case_count = open_cases_count(cur,tenant,actor,route,evidence)
+            if case_count>visible:
+                outcome = 'case_review_required'
+                if (documents is None and grants['grants'].get(_READ)=='approval'
+                        and _actor_policy(cur,tenant,actor).allows_action(*PERMISSIONS[_READ])):
+                    key = _operation_key('intake-read',route,context['source']['id'],rule['id'])
+                    read_receipt = _reserve(cur,tenant,agent['id'],actor,key,
+                        {**context,'mode':'approval','intake_read':True}, {},tool=_READ)
+                    if read_receipt:
+                        receipts.append(read_receipt)
+                continue
+            context['intake_case_count'] = case_count
         # Validate all dynamic inputs before reserving any part of a chain.
         prepared_actions=[]
         for action in current['actions']:
             tool=TRIGGER_TOOLS[action]
             args=arguments(tool,current['condition'],actor)
+            if intake is not None:
+                from tenant_ai_intake import INTENTS
+                if tool not in INTENTS[intake['intent']][1]:
+                    break
+                if tool in ('task.create','case.create') and not intake['need']:
+                    outcome = 'missing_details'
+                    break
+                if tool=='task.create':
+                    if (intake['intent']=='manager_request' and not prepared['intake']['confirmed_phone']
+                            and not prepared.get('phone_supplied')):
+                        outcome = 'callback_phone_required'
+                        break
+                    args['text'] = (args['text'][:190]+'\n'+intake['need'])[:500]
+                    args['due_hours'] = current['condition']['crm_task_due_hours']
+                if tool=='case.create':
+                    args['description'] = intake['need']
+                if tool=='dialog.transfer':
+                    cur.execute("""SELECT display_name FROM saas_tenant_members
+                        WHERE tenant_id=%s AND telegram_id=%s AND active""",(tenant,args['responsible_id']))
+                    if not (target:=cur.fetchone()):
+                        outcome = 'permission_required'
+                        break
+                    args['name'] = target['display_name']
             if tool=='customer.save_phone':
                 from tenant_ai_unverified_phone import extract,incoming_text,masked
                 phone=extract(incoming_text(cur,tenant,route,prepared['message'],evidence))
@@ -220,15 +332,32 @@ def propose(cur,tenant,actor,agent,prepared,matched):
             continue
         previous=None
         for index,(tool,args) in enumerate(prepared_actions):
-            mode=grants['grants'][tool]
+            mode='approval' if intake is not None else grants['grants'][tool]
             key=_operation_key('trigger',route,context['source']['id'],rule['id'],index,tool)
             receipt=_reserve(cur,tenant,agent['id'],actor,key,
-                {**context,'mode':mode,'previous_operation':previous},args,tool=tool)
+                {**context,'mode':mode,'previous_operation':previous,
+                 **({'intake_intent':intake['intent'],'intake_assignment':prepared['assignment']}
+                    if intake is not None else {})},args,tool=tool)
             if not receipt:
                 break
             previous=receipt['id']
             if mode=='approval':
                 receipts.append(receipt)
+    if intake is not None:
+        intake['outcome'] = 'awaiting_approval' if receipts and outcome=='reply_only' else outcome
+        customer_status = prepared['intake']['customer_status']
+        if customer_status=='unknown' and intake.get('customer_says_new'):
+            customer_status='self_reported_new'
+        result = {'direction':intake['direction'],'intent':intake['intent'],'rule':trigger_name,
+                  'reason':intake['reason'],'customer_status':customer_status,'product':intake['product'],
+                  'outcome':intake['outcome'],'actions':[item['tool_id'] for item in receipts],
+                  **({'case_id':intake['case_id']} if 'case_id' in intake else {})}
+        key = _operation_key('intake',route,prepared['message']['id'],actor,agent['version'],
+                             _documents_digest(documents))
+        audit = _reserve(cur,tenant,agent['id'],actor,key,
+            {**route,'source':prepared['message'],'mode':'review'}, {},tool='intake.classify')
+        if audit:
+            _finish(cur,tenant,audit['id'],'applied',result)
     return receipts
 
 
@@ -248,6 +377,7 @@ def _reserve(cur,tenant,agent,actor,key,context,args,*,tool=_TASK):
         if tool=='customer.save_phone':
             label=args.get('phone_mask','')
         return {'id':op,'tool_id':tool,'text':label,
+                **({'responsible_id':args['responsible_id']} if tool=='dialog.transfer' else {}),
                 **({'requires_deal_selection':True} if tool=='deal.assign' and not context.get('previous_operation') else {})}
 
 
@@ -410,7 +540,10 @@ def _authorize_operation(cur,profile,agent,context,tool,evidence=None):
     grants = _allowed_tools(cur,tenant,agent)
     if grants['grants'].get(tool,'denied')=='denied':
         raise TenantLinearError('ai_tool_permission_required',403)
-    if grants['version']!=context['grants_version'] or grants['grants'].get(tool)!=context.get('mode','approval'):
+    valid_mode = (context.get('mode')=='approval' and current.get('mode')=='review'
+                  and grants['grants'].get(tool) in _MODES) if context.get('intake_intent') else (
+                      grants['grants'].get(tool)==context.get('mode','approval'))
+    if grants['version']!=context['grants_version'] or not valid_mode:
         raise TenantLinearError('ai_tool_context_changed',409)
     if (_message(cur,tenant,context,evidence)!=context['source']
             or route_state(cur,tenant,context,evidence).get('revision')!=context['ai_revision']):
@@ -423,12 +556,18 @@ def _authorize_operation(cur,profile,agent,context,tool,evidence=None):
     if not current_rule or any(value and facts.get(key)!=value
         for key,value in current_rule['condition']['semantic'].items() if key in ('channel','pipeline','stage','dialog_state')):
         raise TenantLinearError('ai_tool_context_changed',409)
+    if context.get('intake_intent') and current_rule['condition']['semantic'].get('intake')!=context['intake_intent']:
+        raise TenantLinearError('ai_tool_context_changed',409)
+    if context.get('intake_intent'):
+        from tenant_ai_intake_transfer import connect_assignment
+        if connect_assignment(cur,tenant,context)!=context['intake_assignment']:
+            raise TenantLinearError('ai_tool_context_changed',409)
     return tenant,actor
 
 
 def _operation_route(profile,operation):
     with _connect() as conn,conn.cursor() as cur:
-        cur.execute("""SELECT state,context FROM saas_ai_tool_operations
+        cur.execute("""SELECT state,context,tool_id FROM saas_ai_tool_operations
           WHERE tenant_id=%s AND id=%s AND actor_id=%s""",
           (identifier(profile['tenant_id']),identifier(operation),int(profile['telegram_id'])))
         row=cur.fetchone()
@@ -446,17 +585,38 @@ async def resolve_request(profile,operation,data,*,automatic=False):
     from tenant_ai_tool_source import read_remote_source
     evidence=None
     source_denied=None
+    remote=False
     if isinstance(data,dict) and data.get('decision') in ('approve','list_deals'):
         row=await asyncio.to_thread(_operation_route,profile,operation)
         if row and row['state']=='pending' and row['context']['provider']=='tiktok':
+            remote=row['tool_id']=='dialog.transfer' and data=={'decision':'approve'} and not automatic
             try:
                 evidence=await read_remote_source(row['profile'],row['context'])
             except TenantLinearError as error:
                 if error.status not in (403,404):
                     raise
                 source_denied=error
-    return await asyncio.to_thread(resolve,profile,operation,data,evidence=evidence,
-                                   automatic=automatic,source_denied=source_denied)
+    result = await asyncio.to_thread(resolve,profile,operation,data,evidence=evidence,
+                                     automatic=automatic,source_denied=source_denied,remote_claim=remote)
+    if not remote or not result.get('dispatch'):
+        return result
+    from tenant_ai_intake_transfer import remote_transfer
+    target=result['responsible_id']
+    outcome=await remote_transfer(row['profile'],row['context'],result['revision'],target)
+    return await asyncio.to_thread(_complete_remote_transfer,profile,operation,outcome)
+
+
+def _complete_remote_transfer(profile,operation,outcome):
+    tenant,actor = identifier(profile['tenant_id']),int(profile['telegram_id'])
+    with _connect() as conn, conn.cursor() as cur:
+        cur.execute("""SELECT state,result FROM saas_ai_tool_operations WHERE tenant_id=%s AND id=%s
+            AND actor_id=%s AND tool_id='dialog.transfer' FOR UPDATE""",(tenant,operation,actor))
+        current=cur.fetchone()
+        if not current or current['state']!='pending' or current['result']!={'dispatching':True}:
+            raise TenantLinearError('ai_tool_transfer_unconfirmed',409)
+        state='applied' if 'responsible_id' in outcome else 'cancelled'
+        _finish(cur,tenant,operation,state,outcome)
+    return {'state':state,'result':outcome}
 
 
 def _finish(cur,tenant,operation,state,result):
@@ -524,7 +684,7 @@ def _deal_choices(cur,tenant,actor,operation,row,evidence):
             'selection_token':token}
 
 
-def _execute_approved(conn,cur,profile,tenant,actor,operation,row,evidence,selection=None):
+def _execute_approved(conn,cur,profile,tenant,actor,operation,row,evidence,selection=None,*,remote_claim=False):
     from tenant_crm_native_tasks import NativeTaskAccessError
     from tenant_crm_native_access import CRMAccessError
     context,tool=row['context'],row['tool_id']
@@ -547,6 +707,13 @@ def _execute_approved(conn,cur,profile,tenant,actor,operation,row,evidence,selec
         _authorize_operation(cur,profile,row['agent_id'],context,tool,evidence)
     if not _actor_policy(cur,tenant,actor).allows_action(*PERMISSIONS[tool]):
         raise TenantLinearError('ai_tool_permission_required',403)
+    if tool=='case.create' and 'intake_case_count' in context:
+        from tenant_ai_related_documents import open_cases_count
+        if open_cases_count(cur,tenant,actor,context,evidence)!=context['intake_case_count']:
+            raise TenantLinearError('ai_tool_context_changed',409)
+    if remote_claim:
+        from tenant_ai_intake_transfer import remote_authority
+        return remote_authority(cur,tenant,actor,context,row['arguments']['responsible_id'],evidence)
     if tool=='deal.assign' and not predecessor:
         if context.get('mode')!='approval' or not selection:
             raise TenantLinearError('ai_tool_deal_selection_required',409)
@@ -572,7 +739,7 @@ def _execute_approved(conn,cur,profile,tenant,actor,operation,row,evidence,selec
     return result
 
 
-def resolve(profile, operation_id, data, *, evidence=None,automatic=False,source_denied=None):
+def resolve(profile, operation_id, data, *, evidence=None,automatic=False,source_denied=None,remote_claim=False):
     operation = identifier(operation_id)
     if not isinstance(data,dict) or data.get('decision') not in ('approve','cancel','list_deals'):
         raise TenantLinearError('ai_tool_invalid_decision',400)
@@ -612,6 +779,10 @@ def resolve(profile, operation_id, data, *, evidence=None,automatic=False,source
         if row['tool_id'] in ('deal.create','case.create') and context['provider']=='connect':
             from tenant_ai_related_documents import lock_related_write
             lock_related_write(cur,tenant,context,row['tool_id'])
+        if (row['state']=='pending' and row['tool_id']=='dialog.transfer'
+                and context['provider']=='connect' and data['decision']=='approve'):
+            from tenant_ai_intake_transfer import lock_connect_transfer_target
+            lock_connect_transfer_target(cur,tenant,actor,context,row['arguments']['responsible_id'])
         lock_source(cur,tenant,context)
         cur.execute("""SELECT state,result,expires_at>now() AS fresh
           FROM saas_ai_tool_operations WHERE tenant_id=%s AND id=%s AND actor_id=%s FOR UPDATE""",
@@ -630,6 +801,8 @@ def resolve(profile, operation_id, data, *, evidence=None,automatic=False,source
             if data['decision']=='list_deals' or (selection and str((current['result'] or {}).get('deal_id'))!=selection['deal_id']):
                 raise TenantLinearError('ai_tool_deal_selection_changed',409)
             return {'state':current['state'],'result':current['result']}
+        if current['result']=={'dispatching':True}:
+            raise TenantLinearError('ai_tool_transfer_unconfirmed',409)
         mode=context.get('mode','approval')
         if data['decision']=='cancel':
             result={'reason':'cancelled_by_staff'}
@@ -650,7 +823,8 @@ def resolve(profile, operation_id, data, *, evidence=None,automatic=False,source
                 raise source_denied
             if not current['fresh'] or not enabled('AI_AGENTS_ENABLED'):
                 raise TenantLinearError('ai_tool_context_changed',409)
-            result=_execute_approved(conn,cur,profile,tenant,actor,operation,row,evidence,selection)
+            result=_execute_approved(conn,cur,profile,tenant,actor,operation,row,evidence,selection,
+                                     remote_claim=remote_claim)
         except TenantLinearError as error:
             if error.status not in (403,404) and str(error) not in _DUPLICATES:
                 raise
@@ -659,6 +833,10 @@ def resolve(profile, operation_id, data, *, evidence=None,automatic=False,source
             _finish(cur,tenant,operation,'cancelled',{'reason':reason})
             rejected=error
         else:
+            if remote_claim:
+                cur.execute("""UPDATE saas_ai_tool_operations SET result='{"dispatching":true}'
+                    WHERE tenant_id=%s AND id=%s""",(tenant,operation))
+                return result
             if row['tool_id']==_READ and mode=='approval':
                 # Retain only a digest, so later reuse cannot expand the
                 # approved document contents or disclose them from the journal.

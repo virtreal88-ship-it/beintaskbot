@@ -421,7 +421,7 @@ def targets(cur, tenant, actor, instance, *, online_only=False, allow_offline=Fa
         if not profile or not widget_allowed(profile, assigned=True) or not widget_allowed(profile, "update", assigned=True):
             continue
         check = is_sidebar_transfer_online if online_only else is_online
-        if allow_offline or check(cur, tenant, emp, source_channel=instance, lock=True):
+        if allow_offline or check(cur, tenant, emp, source_channel=None if online_only else instance, lock=True):
             result.append({"employee_id": emp, "name": profile.get("display_name") or str(emp)})
     return result
 
@@ -446,15 +446,16 @@ def event_key(key):
     return hashlib.sha256(json.dumps(key).encode()).hexdigest()
 
 
-def mutate(profile, params):
+def mutate(profile, params, *, connection=None):
     from tenant_dialog_lifecycle import allow_offline_transfer
+    from tenant_crm_transaction import transaction_connection
 
     action = params["action"]
     if action not in {"accept", "start", "transfer", "close", "dismiss"}:
         raise TenantLinearError("Действие недоступно.", 400)
     req = str(uuid.UUID(str(params["request_id"])))
     digest = hashlib.sha256(json.dumps(params, sort_keys=True).encode()).hexdigest()
-    with operator._connect() as db, db.cursor() as cur:
+    with transaction_connection(operator._connect, connection) as db, db.cursor() as cur:
         rollout = guard(cur, str(profile["tenant_id"]))
         row, actor, policy = authorized(
             cur, profile, params, update=True, lock=True, replay=True, waiting=action == "accept",

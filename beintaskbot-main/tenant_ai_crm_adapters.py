@@ -1,4 +1,5 @@
 """Adapters over existing CRM writers. All effects borrow the journal transaction."""
+from datetime import datetime, timedelta, timezone
 from uuid import NAMESPACE_URL, uuid5
 
 from tenant_linear_policy import TenantLinearError
@@ -17,6 +18,7 @@ TRIGGER_TOOLS = {
     'crm_set_task_status':'task.set_status',
     'crm_read_documents':'crm.documents',
     'crm_capture_phone':'customer.save_phone',
+    'crm_transfer_dialog':'dialog.transfer',
 }
 FIELD_LIMITS = {'crm_contact_name':180,'crm_case_title':160,
                 'crm_case_description':1000,'crm_case_steps':1000,
@@ -35,6 +37,7 @@ TOOL_FIELDS = {
     'task.set_status': {'status':'crm_task_status'},
     'crm.documents': {},
     'customer.save_phone': {},
+    'dialog.transfer': {},
 }
 PERMISSIONS = {
     'task.create':('tasks','create'),'contact.create':('customers','create'),
@@ -43,6 +46,7 @@ PERMISSIONS = {
     'task.assign':('tasks','assign'),'task.set_status':('tasks','update'),
     'crm.documents':('dialogs','view'),
     'customer.save_phone':('customers','update'),
+    'dialog.transfer':('dialogs','update'),
 }
 PREDECESSORS = {
     'task.assign': {'task.create','task.assign','task.set_status'},
@@ -55,11 +59,12 @@ PREDECESSORS = {
 
 def arguments(tool, condition, actor):
     args={key:str(condition.get(field) or '').strip() for key,field in TOOL_FIELDS[tool].items()}
-    if not all(args.values()):
+    dynamic_description = tool=='case.create' and (condition.get('semantic') or {}).get('intake')=='technical_issue'
+    if not all(value for key,value in args.items() if not (dynamic_description and key=='description')):
         raise TenantLinearError('ai_tool_arguments_required',400)
     if tool=='task.create':
         args['responsible_id']=condition.get('native_responsible_id') or actor
-    if tool in ('task.assign','case.assign','deal.assign'):
+    if tool in ('task.assign','case.assign','deal.assign','dialog.transfer'):
         responsible=condition.get('native_responsible_id')
         if type(responsible) is not int or responsible<=0:
             raise TenantLinearError('ai_tool_arguments_required',400)
@@ -88,9 +93,13 @@ def _create_case(cur,tenant,actor,operation,route,args,evidence):
         _link(cur,tenant,actor,route_id,('ticket',case['id']))
         return case['id']
     if route['provider']=='operator_widget':
-        # Tickets currently have a native Connect or an attested external origin.
-        # A widget-specific ticket origin must be supported before invoking this writer.
-        raise TenantLinearError('ai_tool_source_not_supported',409)
+        from tenant_ai_tool_source import widget_origin
+        from tenant_external_dialog_documents import _link,_route
+        proof = widget_origin(cur,tenant,actor,route,write=True)
+        route_id = _route(cur,tenant,proof)
+        case = create_external_in_transaction(cur,profile,route_id,args,operation,reject_duplicate=True)
+        _link(cur,tenant,actor,route_id,('ticket',case['id']))
+        return case['id']
     from tenant_dialog_lifecycle import enabled,_row
     episode={}
     if enabled(cur,tenant):
@@ -198,24 +207,39 @@ def apply(conn,cur,tenant,actor,operation,tool,route,args,evidence,*,reason,prev
         from tenant_ai_related_documents import read
         return {'documents':read(cur,tenant,actor,route,evidence)}
     if tool=='task.create':
-        from tenant_crm_native_tasks import create_task,_tenant,_profiles
+        from tenant_crm_native_tasks import can_transfer_to_manager,create_task,update_task,_tenant,_profiles
         from tenant_platform import _json
         from tenant_policy import TenantPolicy
         policy=TenantPolicy(_profiles(cur,tenant,_tenant(cur,tenant),[actor],lock=True).get(actor,{}))
         responsible=args['responsible_id']
-        if ((not policy.privileged and responsible!=actor)
+        transfer = bool(route.get('intake_intent') and responsible!=actor and not policy.privileged
+                        and can_transfer_to_manager(policy))
+        if ((not policy.privileged and responsible!=actor and not transfer)
                 or (not policy.privileged and policy.requires_task_approval(creator_id=actor,executor_id=responsible))):
             raise TenantLinearError('ai_tool_task_assignment_forbidden',403)
         origin=route_key(route)
+        if route.get('intake_intent')=='manager_request':
+            cur.execute("""SELECT 1 FROM saas_ai_tool_operations o JOIN saas_crm_native_tasks t
+                ON t.tenant_id=o.tenant_id AND t.id::text=o.result->>'task_id'
+              WHERE o.tenant_id=%s AND o.tool_id='task.create' AND o.state='applied'
+                AND o.context->>'trigger_id'=%s AND t.origin=%s::jsonb
+                AND t.status='open' AND t.archived_at IS NULL LIMIT 1""",
+              (tenant,route['trigger_id'],_json(origin)))
+            if cur.fetchone():
+                raise TenantLinearError('ai_tool_existing_task',409)
         cur.execute("""SELECT 1 FROM saas_crm_native_tasks
           WHERE tenant_id=%s AND created_by=%s AND responsible_id=%s AND origin=%s::jsonb
             AND archived_at IS NULL AND status='open' AND text=%s LIMIT 1""",
           (tenant,actor,responsible,_json(origin),args['text']))
         if cur.fetchone():
             raise TenantLinearError('ai_tool_existing_task',409)
-        task=create_task(tenant,None,args['text'],responsible,created_by=actor,actor_id=actor,
+        deadline = datetime.now(timezone.utc)+timedelta(hours=args['due_hours']) if args.get('due_hours') else None
+        task=create_task(tenant,None,args['text'],actor if transfer else responsible,
+            due_at=deadline,created_by=actor,actor_id=actor,
             idempotency_key=operation,origin=origin,route_proof=(evidence or {}).get('proof'),
             creation_reason=reason,connection=conn,reject_existing=True)
+        if transfer:
+            update_task(tenant,task['id'],args['text'],responsible,due_at=deadline,actor_id=actor,connection=conn)
         return {'task_id':str(task['id'])}
     if tool in ('task.assign','task.set_status'):
         from tenant_crm_native_tasks import _locked_task,_tenant,update_task,set_task_state
@@ -248,6 +272,9 @@ def apply(conn,cur,tenant,actor,operation,tool,route,args,evidence,*,reason,prev
             raise TenantLinearError('ai_tool_previous_document_required',409)
         update({'tenant_id':tenant,'telegram_id':actor},case,{'assigned_to':args['responsible_id']},connection=conn)
         return {'case_id':case}
+    if tool=='dialog.transfer':
+        from tenant_ai_intake_transfer import local_transfer
+        return local_transfer(conn,cur,tenant,actor,operation,route,args['responsible_id'])
     if tool=='deal.move':
         return _move_deal(conn,cur,tenant,actor,previous,args['stage_id'])
     if tool=='deal.assign':
