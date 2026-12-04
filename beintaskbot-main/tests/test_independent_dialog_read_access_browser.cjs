@@ -17,18 +17,19 @@ async function scenario(browser,kind,{mobileResume=false}={}){
  const wa2={...wa,conversation_id:'994100000779@s.whatsapp.net',lead_id:103,customer_name:'Explicit link fixture'},secondScope='c'.repeat(64);
  const viewport={width:mobileResume?390:Number(process.env.DIALOG_TEST_WIDTH)||1280,height:780};
  const page=await browser.newPage({viewport,...(process.env.DIALOG_TEST_VIDEO?{recordVideo:{dir:process.env.DIALOG_TEST_VIDEO,size:viewport}}:{})}),tik=provider==='tiktok',ig=provider==='instagram';
+ const oldTikRevision='d'.repeat(64),newTikRevision='e'.repeat(64),newTikScope='f'.repeat(64);
  const igThread='instagram-synthetic',igWork={state:'accepted',operator:'33',revision:1,source_revision:'b'.repeat(64)};
  const editor=tik?'[data-tiktok-chat] .operator-composer textarea':ig?'#operatorConversationContent .operator-composer textarea':'#chatText',log=tik?'[data-tiktok-chat] [data-message-id]':ig?'#operatorConversationContent .operator-chat-history [data-message-id]':'#chatRows [data-message-id]';
  const earlier=tik?page.getByRole('button',{name:'Загрузить раньше',exact:true}):ig?page.locator('#operatorConversationContent .operator-history-tools button').first():page.locator('#operatorEarlier');
  const row=(id)=>page.locator(log+'[data-message-id="m'+id+'"]');
- let head=50,historyGate=null,accessGate=null,denied=false,checks=0,checkFlight=0,maxFlight=0,revision=1,delivery='sent',operatorEvent=false,offlineProfile=false,changedIgRevision=false;
+ let head=50,historyGate=null,accessGate=null,denied=false,checks=0,checkFlight=0,maxFlight=0,revision=1,delivery='sent',operatorEvent=false,offlineProfile=false,changedIgRevision=false,changedTikRevision=false;
  const errors=[];page.on('pageerror',error=>errors.push(error.message));
  const profile={success:true,member:{tenant_id:tenant,telegram_id:33,role:ig?'employee':'operator',active:true,permissions:['dialogs']},
    capabilities:{modules:{dialogs:true},dialog_read_access_providers:[provider],...(group?{dialog_read_access_groups:true}:{}),...(tik?{tiktok_inbox:channel}:ig?{instagram_inbox:channel}:{})}};
  // Mark the explicit-navigation document, not the whole test. The old
  // document may have a valid renewal already in flight while navigation starts.
  // Strictly require the new exact route for all requests from the new document.
- if(mobileResume&&!ig)await page.addInitScript(()=>{
+ if(mobileResume&&!ig&&!tik)await page.addInitScript(()=>{
    const explicit=new URLSearchParams(location.search).get('open_dialog')==='1';
    if(!explicit)return;
    const original=window.fetch;
@@ -55,7 +56,8 @@ async function scenario(browser,kind,{mobileResume=false}={}){
        const gate=accessGate;
        if(gate){await gate.block();if(!gate.allow)return reply({error:'access_unavailable'},503);}
        if(denied)return reply({error:'dialog_unavailable'},403);
-       return reply({scope:target===wa2?secondScope:scope,read_window_ms:15000});
+       return reply({scope:tik&&changedTikRevision?newTikScope:target===wa2?secondScope:scope,read_window_ms:15000,
+         ...(tik&&{route_revision:changedTikRevision?newTikRevision:oldTikRevision})});
      }finally{checkFlight--;}
    }
    if(name.endsWith('/dialogs/updates')){
@@ -70,6 +72,7 @@ async function scenario(browser,kind,{mobileResume=false}={}){
    if(igAPI&&!q.has('thread'))return reply({dialogs:[{id:igThread,title:'Synthetic Instagram',updated:1790000000000000,
      work:changedIgRevision?{...igWork,source_revision:'c'.repeat(64)}:igWork,can_reply:true,can_comment:true,unread:0,incoming_at:0}]});
    if(igAPI||ttAPI&&q.has('thread')||name.endsWith('/dialogs/history')){
+     const snapshotTikScope=changedTikRevision?newTikScope:scope;
      const alternate=!tik&&!ig&&q.get('lead_id')===String(wa2.lead_id),actual=alternate?wa2:wa;
       if(mobileResume&&!ig&&job.headers()['x-synthetic-explicit-navigation']==='1')assert.equal(actual.lead_id,wa2.lead_id);
      const snapshot=alternate?150:head,end=q.has('before')?Number(q.get('before').replace(/^m/,''))-1:snapshot;
@@ -84,7 +87,7 @@ async function scenario(browser,kind,{mobileResume=false}={}){
      if(gate?.once)historyGate=null;
      if(gate)await gate.block();
      if(ig)return reply({dialog:{last_incoming:'m'+snapshot},work:igWork,can_reply:true,can_comment:true,can_message_action:true,messages,more:start>1,independent_read_scope:scope});
-     if(tik)return reply({title:tt.title,work,can_reply:true,messages,operator_events:[],commands:[],earlier_available:start>1,independent_read_scope:scope});
+     if(tik)return reply({title:tt.title,work,can_reply:true,messages,operator_events:[],commands:[],earlier_available:start>1,independent_read_scope:snapshotTikScope});
      return reply({success:true,result:{dialog:{...actual},messages,next_before:start>1?'m'+start:null,independent_read_scope:alternate?secondScope:scope,
        ...(operatorEvent?{operator_events:[{id:'synthetic-event',kind:'accept',at:'2026-09-21T14:14:10.500Z',employee_name:'Synthetic operator'}],operator_events_revision:revision}:{})}});
    }
@@ -115,6 +118,65 @@ async function scenario(browser,kind,{mobileResume=false}={}){
        tx.oncomplete=()=>db.result.close();
      };
    }));
+   if(mobileResume&&tik){
+     const draft='Synthetic TikTok mobile draft';
+     await earlier.click();await waitText(38);
+     await page.locator(editor).fill(draft);
+     const anchor=await page.evaluate(()=>{
+       const chat=document.querySelector('[data-tiktok-chat] .operator-chat-history'),row=chat.querySelector('[data-message-id="m38"]');
+       chat.scrollTop+=row.getBoundingClientRect().top-chat.getBoundingClientRect().top-10;
+       chat.dispatchEvent(new Event('scroll'));
+       return row.getBoundingClientRect().top-chat.getBoundingClientRect().top;
+     });
+     const stored=()=>page.evaluate(async tenant=>(await window.tenantDialogOnlineCache?.readWork(tenant,33))?.dialog,tenant);
+     for(let i=0;i<30&&(await stored())?.draft!==draft;i++)await advance(250);
+     assert.equal((await stored())?.draft,draft);
+     assert.equal((await stored())?.route.source_revision,oldTikRevision);
+     await page.evaluate(()=>sessionStorage.clear());
+     const proof=hold();proof.allow=true;accessGate=proof;
+     await page.goto('https://crm.test/app');
+     await observed(proof.waiting,'TikTok mobile resume must request a new exact proof');
+     assert.equal(await row(50).count(),0);
+     assert.equal(await page.locator(editor).count(),0);
+     accessGate=null;proof.release();
+     await waitText(38);
+     await page.waitForFunction(({editor,draft})=>document.querySelector(editor)?.value===draft,{editor,draft});
+     const offset=await page.evaluate(()=>{
+       const chat=document.querySelector('[data-tiktok-chat] .operator-chat-history'),row=chat.querySelector('[data-message-id="m38"]');
+       return row.getBoundingClientRect().top-chat.getBoundingClientRect().top;
+     });
+     assert.ok(Math.abs(offset-anchor)<3,`TikTok position: ${offset} vs ${anchor}`);
+     await page.context().setOffline(true);
+     await page.waitForFunction(()=>navigator.onLine===false);
+     assert.equal(await row(50).count(),0,'offline may not show TikTok transcript');
+     assert.equal((await stored())?.draft,draft);
+     await page.context().setOffline(false);
+     await page.waitForFunction(()=>navigator.onLine===true);
+     await page.evaluate(()=>window.dispatchEvent(new Event('focus')));
+     await advance(3500);await waitText(50);
+     assert.equal(await page.locator(editor).inputValue(),draft);
+     await page.evaluate(()=>sessionStorage.clear());
+     const beforeExplicit=checks;
+     await page.goto('https://crm.test/app?view=dialogs');
+     await page.locator('[data-tiktok-dialogs] button[data-thread-key]').waitFor();
+     assert.equal(checks,beforeExplicit,'explicit entry must win over TikTok saved route');
+     assert.equal(await row(50).count(),0);
+     const slow=hold();slow.once=true;historyGate=slow;
+     const rotated=hold();rotated.allow=true;accessGate=rotated;
+     await page.goto('https://crm.test/app');
+     await observed(slow.waiting,'old TikTok history in flight');
+     await observed(rotated.waiting,'new TikTok check in flight');
+     changedTikRevision=true;
+     accessGate=null;rotated.release();
+     await advance(500);
+     slow.release();
+     await advance(2500);
+     assert.equal(await row(50).count(),0,'changed provider generation must not paint an in-flight response');
+     assert.equal(await page.locator(editor).count(),0,'changed provider generation must not expose old draft');
+     assert.equal(errors.length,0,errors.join('\n'));
+     console.log('PASS 390px TikTok resume: exact fresh proof, draft, anchor, offline/reconnect, changed generation with late history');
+     return;
+   }
    if(mobileResume&&ig){
      const draft='Synthetic Instagram mobile draft';
      await earlier.click();await waitText(39);
@@ -407,6 +469,6 @@ async function scenario(browser,kind,{mobileResume=false}={}){
    for(const provider of (process.env.DIALOG_TEST_PROVIDER?[process.env.DIALOG_TEST_PROVIDER]:['connect','connect-group','tiktok','instagram']))await scenario(browser,provider);
  }
  if(process.env.DIALOG_TEST_MOBILE_RESUME==='1'||!process.env.DIALOG_TEST_PROVIDER)
-   for(const provider of (process.env.DIALOG_TEST_PROVIDER?[process.env.DIALOG_TEST_PROVIDER]:['connect','instagram']))
+   for(const provider of (process.env.DIALOG_TEST_PROVIDER?[process.env.DIALOG_TEST_PROVIDER]:['connect','instagram','tiktok']))
      await scenario(browser,provider,{mobileResume:true});
 }finally{await browser.close();}})().catch(error=>{console.error(error);process.exitCode=1;});

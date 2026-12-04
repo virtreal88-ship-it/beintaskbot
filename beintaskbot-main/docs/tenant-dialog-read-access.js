@@ -79,7 +79,7 @@
           }
           if(proof&&proof.scope!==data.scope)return terminal('denied');
           const wasVisible=valid();
-          proof={scope:data.scope,check};state='allowed';retry=0;proofs.set(key,proof);
+          proof={scope:data.scope,check,routeRevision:/^[a-f0-9]{64}$/.test(data.route_revision||'')?data.route_revision:null};state='allowed';retry=0;proofs.set(key,proof);
           while(proofs.size>24)proofs.delete(proofs.keys().next().value);
           if(!wasVisible)queueMicrotask(()=>{if(valid())callbacks.onGrant?.();});
           return state;
@@ -100,6 +100,7 @@
     }
     const view={key,route,
       allows:scope=>valid()&&(!scope||scope===proof.scope),
+      routeRevision:()=>valid()?proof.routeRevision:null,
       state:()=>state,
       ready:()=>valid()?Promise.resolve('allowed'):retry&&!flight?Promise.resolve(state):request(),
       cachedNow(){

@@ -100,7 +100,7 @@ def connect_confirmation(profile, route):
         return scope_key(tenant, route)
 
 
-async def tiktok_confirmation(profile, route):
+async def tiktok_confirmation(profile, route, *, include_revision=False):
     # The private proof route reads only the gateway journal; it does not
     # start Chromium, contact TikTok, read messages or trust a client-supplied generation.
     from tenant_external_dialog_route import verify
@@ -110,7 +110,9 @@ async def tiktok_confirmation(profile, route):
         if str(error) in ("external_route_unproven", "external_source_unproven"):
             raise TenantLinearError("legacy_route", 409) from error
         raise
-    return scope_key(profile["tenant_id"], route, proof["source_revision"])
+    revision=proof["source_revision"]
+    scope=scope_key(profile["tenant_id"],route,revision)
+    return (scope,revision) if include_revision else scope
 
 
 def instagram_work_confirmation(profile, route, proof):
@@ -173,12 +175,14 @@ def handler(member, origin, logger):
             _expected(data,profile)
             if route["provider"] not in enabled_providers(profile):
                 return answer("disabled",409)
+            extras={}
             if route["provider"]=="connect":
                 scope=await dialog_access_io.run(connect_confirmation,profile,route)
             elif route["provider"]=="instagram":
                 scope=await instagram_confirmation(profile,route)
             else:
-                scope=await tiktok_confirmation(profile,route)
+                scope,revision=await tiktok_confirmation(profile,route,include_revision=True)
+                extras["route_revision"]=revision
                 # Do not deliver a journal result after a membership/source change.
                 from tenant_tiktok_source import source_access, source_for
                 current=await dialog_access_io.run(member,request)
@@ -186,7 +190,7 @@ def handler(member, origin, logger):
                         or not source_access(current) or source_for(current["tenant_id"])!=route["channel_id"]):
                     return answer("dialog_unavailable",404)
                 _expected(data,current)
-            return answer(None,200,scope=scope,read_window_ms=WINDOW_MS)
+            return answer(None,200,scope=scope,read_window_ms=WINDOW_MS,**extras)
         except TenantLinearError as error:
             if error.status in (403,404):return answer("dialog_unavailable",error.status)
             if error.status==409 and str(error)=="legacy_route":return answer("legacy_route",409)

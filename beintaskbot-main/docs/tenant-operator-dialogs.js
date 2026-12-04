@@ -364,7 +364,7 @@
     const page=displayedPage,route=page?.dialog,chat=$('chatRows'),input=$('chatText'),quote=$('operatorReplyQuote');
     if(!window.matchMedia?.('(max-width:900px)').matches||!member||!inDialogsView()||
         embeddedConversation||!hasRight('dialogs'))return;
-    const external=window.tenantInstagramDialogs?.mobileWork?.(member);
+    const external=window.tenantInstagramDialogs?.mobileWork?.(member)||window.tenantTikTokDialogs?.mobileWork?.(member);
     if(external){
       void window.tenantDialogOnlineCache?.saveWork(member.tenant_id,member.telegram_id,{
         view:'dialogs',listScroll:operatorListScroller()?.scrollTop||0,dialog:external
@@ -388,6 +388,7 @@
     clearTimeout(mobileWorkTimer);mobileWorkTimer=setTimeout(storeMobileDialogWork,120);
   }
   document.addEventListener('tenant-instagram-work-changed',queueMobileWorkSave);
+  document.addEventListener('tenant-tiktok-work-changed',queueMobileWorkSave);
   window.addEventListener('pagehide',storeMobileDialogWork,{capture:true});
   document.addEventListener('visibilitychange',()=>{if(document.hidden)storeMobileDialogWork();},{capture:true});
   function restoreMobileDialogWork(work){
@@ -396,12 +397,16 @@
     if(Number.isFinite(work.listScroll)){listScrollTop=work.listScroll;const target=operatorListScroller();if(target)target.scrollTop=listScrollTop;}
     if(route?.provider==='connect')void openDialog(route,true,'',{keepGroupSource:true,suppressRead:true,
       readingPosition:dialog.position,workState:dialog});
-    else if(route?.provider==='instagram'&&route.channel_id===capabilities.instagram_inbox&&route.source_revision){
+    else if(route?.source_revision&&
+      (route.provider==='instagram'&&route.channel_id===capabilities.instagram_inbox||
+       route.provider==='tiktok'&&route.channel_id===capabilities.tiktok_inbox)){
       const version=epoch,opening=openRevision;
       const stillCurrent=()=>version===epoch&&opening===openRevision&&inDialogsView()&&hasRight('dialogs')&&
         !currentDialog&&!pendingDialogRoute&&!caseLinkPending&&$('operatorWorkspace')?.dataset.selected!=='true';
       if(stillCurrent())void refresh(false,true,{listOnly:true}).then(()=>{
-        if(stillCurrent())void window.tenantInstagramDialogs?.openRoute(route,{workState:dialog,stillCurrent});
+        if(!stillCurrent())return;
+        if(route.provider==='instagram')void window.tenantInstagramDialogs?.openRoute(route,{workState:dialog,stillCurrent});
+        else void window.tenantTikTokDialogs?.restoreMobileRoute?.(dialog,stillCurrent);
       });
     }
   }
