@@ -31,7 +31,7 @@ def pilot(workspace,db,monkeypatch):
         VALUES(%s,'chat_ai','connected',%s,'{"enabled":true,"consent":true}',now()-interval '1 hour')""",(A,secret))
     db.commit()
     now=time.time_ns()//1000
-    first={'generation':GENERATION,'after':5,'since':now-5_000_000,'events':[]}
+    first={'generation':GENERATION,'after':5,'since':now-5_000_000,'events':[],'automatic_protocol':2}
     item={'thread':THREAD,'peer':PEER,'mid':'fresh','ts':now-1_000_000,'seen':now-500_000}
     payload={**first,'after':6,'events':[item]}
     workspace['dialog'].update(account_id='999',last_incoming=item['mid'],incoming_at=item['ts'],incoming_first_seen_us=item['seen'])
@@ -57,11 +57,12 @@ def pilot(workspace,db,monkeypatch):
                                     'staff-reply','staff-unknown','customer-asks-human','unsupported-rules'])
 def test_worker_respects_explicit_handoff_and_does_not_change_crm_lifecycle(pilot,db,crm):
     page,payload,model,send=pilot
-    if crm!='waiting':
+    if crm in {'accepted','closed-before-fresh','closed-after-inbound','taken','transfer-during-model','staff-reply','staff-unknown'}:
         if crm=='closed-before-fresh':
             old={**page,'dialog':{**page['dialog'],'last_incoming':'older','incoming_at':page['dialog']['incoming_at']-10_000_000}}
             change(STAFF,old,'accept',0)
             change(STAFF,old,'close',1)
+            change(STAFF,old,'resume_ai',2)
             future=time.time_ns()//1000+1_000_000
             page['dialog'].update(incoming_at=future,incoming_first_seen_us=future+1)
             payload['events'][0].update(ts=future,seen=future+1)
@@ -70,6 +71,14 @@ def test_worker_respects_explicit_handoff_and_does_not_change_crm_lifecycle(pilo
             monkey.setattr(worker,'_NOW',lambda:now()+2_000_000)
         else:
             change(STAFF,page,'accept',0)
+            if crm=='transfer-during-model':
+                change(STAFF,page,'resume_ai',1)
+                future=time.time_ns()//1000+1_000_000
+                page['dialog'].update(incoming_at=future,incoming_first_seen_us=future+1)
+                payload['events'][0].update(ts=future,seen=future+1)
+                now=worker._NOW
+                monkey=pytest.MonkeyPatch()
+                monkey.setattr(worker,'_NOW',lambda:now()+2_000_000)
             if crm=='closed-after-inbound':
                 change(STAFF,page,'close',1)
             if crm=='taken':
@@ -92,7 +101,7 @@ def test_worker_respects_explicit_handoff_and_does_not_change_crm_lifecycle(pilo
         model.side_effect=stop
     if crm=='transfer-during-model':
         def takeover(*args,**kwargs):
-            change(PROFILE,page,'takeover',1)
+            change(PROFILE,page,'takeover',2)
             return 'Stale draft',{}
         model.side_effect=takeover
     if crm=='generation-changed':
@@ -104,7 +113,7 @@ def test_worker_respects_explicit_handoff_and_does_not_change_crm_lifecycle(pilo
         assert model.call_count==0 and send.call_count==0
         asyncio.run(worker.deliver())
         asyncio.run(worker.deliver())
-        if crm in ('waiting','accepted','closed-before-fresh'):
+        if crm in ('waiting','closed-before-fresh'):
             model.assert_called_once()
             send.assert_called_once()
             url,headers,body=send.call_args.args
@@ -115,13 +124,14 @@ def test_worker_respects_explicit_handoff_and_does_not_change_crm_lifecycle(pilo
             assert (row[0]['state'] if row else None)==expected
         else:
             send.assert_not_called()
+            if crm=='transfer-during-model':model.assert_called_once()
             if crm not in ('emergency-during-model','transfer-during-model','no-reply'):model.assert_not_called()
             if crm in ('staff-reply','staff-unknown','customer-asks-human'):
                 state=db.execute("SELECT state,reason FROM saas_ai_conversation_state WHERE provider='instagram'")
                 reason='customer_requested_manager' if crm=='customer-asks-human' else 'instagram_staff_replied'
                 assert state==[{'state':'human','reason':reason}]
     finally:
-        if crm=='closed-before-fresh':monkey.undo()
+        if crm in ('closed-before-fresh','transfer-during-model'):monkey.undo()
 
 
 @pytest.mark.parametrize(('kind','text','actions','status','changed','expected'),[
@@ -177,4 +187,53 @@ def test_configured_reply_then_handoff_stays_scoped_and_never_adds_crm_actions(
         model.assert_called_once()
         send.assert_called_once()
     assert db.execute("SELECT count(*) AS n FROM saas_instagram_dialog_work WHERE tenant_id=%s",(A,))[0]['n']==0
+    db.commit()
+
+
+def test_operator_reply_only_pauses_one_dialog_and_resume_waits_for_new_message(pilot,db):
+    from test_instagram_work import OTHER
+    from tenant_linear_policy import TenantLinearError
+    page,payload,model,send=pilot
+    change(STAFF,page,'accept',0)
+    assert 'resume_ai' in call(STAFF,'history',page)['work']['available_actions']
+    ack=call(STAFF,'send',page,lambda _: {'state':'accepted'},text='Synthetic staff answer',
+             revision=1,request=str(uuid4()))
+    assert ack['state']=='accepted'
+    assert 'resume_ai' in call(STAFF,'history',page)['work']['available_actions']
+    with pytest.raises(TenantLinearError):
+        change(OTHER,page,'resume_ai',1)
+    assert 'resume_ai' not in call(PROFILE,'history',page)['work']['available_actions']
+    resumed=change(STAFF,page,'resume_ai',1)
+    assert resumed['revision']==2
+    assert 'resume_ai' not in call(STAFF,'history',page)['work']['available_actions']
+    asyncio.run(worker.deliver())
+    asyncio.run(worker.deliver())
+    model.assert_not_called();send.assert_not_called()
+    assert db.execute("SELECT status FROM saas_instagram_automatic_arrivals WHERE message_id='fresh'")==[{'status':'skipped'}]
+    time.sleep(.02)
+    stamp=time.time_ns()//1000-1000
+    payload['after']+=1
+    payload['events'][0].update(mid='after-resume',ts=stamp,seen=stamp)
+    page['dialog'].update(last_incoming='after-resume',incoming_at=stamp,incoming_first_seen_us=stamp)
+    page['messages'][0].update(id='after-resume')
+    db.commit()
+    asyncio.run(worker.deliver())
+    model.assert_called_once();send.assert_called_once()
+    assert send.call_args.args[2]['incoming']['mid']=='after-resume'
+    assert send.call_args.args[2]['incoming']['after']>payload['since']
+    assert db.execute("SELECT state,operator_id FROM saas_instagram_dialog_work")==[{'state':'accepted','operator_id':37}]
+    db.commit()
+
+
+def test_worker_does_not_generate_for_an_old_gateway(pilot,db,monkeypatch):
+    page,payload,model,send=pilot
+    original=worker._fetch
+    async def old_gateway(*args,**kwargs):
+        raw=await original(*args,**kwargs)
+        return {key:value for key,value in raw.items() if key!='automatic_protocol'}
+    monkeypatch.setattr(worker,'_fetch',old_gateway)
+    asyncio.run(worker.deliver())
+    asyncio.run(worker.deliver())
+    model.assert_not_called();send.assert_not_called()
+    assert db.execute('SELECT count(*) AS n FROM saas_instagram_automatic_arrivals')[0]['n']==0
     db.commit()
