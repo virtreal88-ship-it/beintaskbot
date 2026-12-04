@@ -30,7 +30,7 @@
   const transcribeLabel=()=>({ru:'Расшифровать аудио',az:'Səsi mətnə çevir',en:'Transcribe audio'})[window.tenantI18n?.language]||'Transcribe audio';
   const base='/api/platform/integrations/instagram/';
   const create=(tag,cls,text)=>{const item=document.createElement(tag);if(cls)item.className=cls;if(text)item.textContent=text;if(tag==='button')item.type='button';return item;};
-  function mount({view,member,form,isCurrent,refresh}){
+  function mount({view,member,form,isCurrent,refresh,onWorkChanged}){
     const route=view.route,signal=view.abort.signal,actions=form.querySelector('.operator-composer-actions');
     const active=()=>isCurrent()&&view.canReply&&!view.changing&&!view.sending;
     const publicComposer=()=>active()&&!document.hidden&&!form.classList.contains('dialog-channel-muted');
@@ -45,7 +45,7 @@
     clearQuoteButton.title=words().cancel;clearQuoteButton.setAttribute('aria-label',words().cancel);
     quoteBox.hidden=true;quoteBox.append(quoteText,clearQuoteButton);form.prepend(quoteBox);
     function clearQuote(){quote=null;sessionStorage.removeItem(quoteKey);quoteBox.hidden=true;}
-    clearQuoteButton.onclick=clearQuote;
+    clearQuoteButton.onclick=()=>{clearQuote();onWorkChanged?.();};
     function updateQuote(){
       if(!view.work)return;
       if(!restored){restored=true;quote=sessionStorage.getItem(quoteKey);}
@@ -281,7 +281,7 @@
         };
         buttons.append(button);return button;
       }
-      option(words().reply,()=>{quote=row.id;sessionStorage.setItem(quoteKey,quote);updateQuote();view.input.focus();});
+      option(words().reply,()=>{quote=row.id;sessionStorage.setItem(quoteKey,quote);updateQuote();onWorkChanged?.();view.input.focus();});
       if(row.direction==='incoming'){
         for(const emoji of palette){const btn=option(emoji,()=>action('react',{message:row.id,reaction:emoji}));btn.dataset.emoji=emoji;btn.setAttribute('aria-label',words().react+' '+emoji);}
         if(row.reactions?.some(r=>r.sender==='operator'))option(words().remove,()=>action('unreact',{message:row.id}));
@@ -294,7 +294,12 @@
       for(const key of mediaUrls.keys())release(key);
     }
     update();
-    return {render,update,updateQuote,quoteId:()=>quote,hasPendingUpload:()=>uploading||!!sessionStorage.getItem(pendingKey),clearQuote,receipt,dispose};
+    function restoreQuote(id){
+      const row=view.nodes.get(id)?.row;
+      if(!active()||quote||!row||row.deleted)return;
+      quote=id;sessionStorage.setItem(quoteKey,id);updateQuote();onWorkChanged?.();
+    }
+    return {render,update,updateQuote,restoreQuote,quoteId:()=>quote,hasPendingUpload:()=>uploading||!!sessionStorage.getItem(pendingKey),clearQuote,receipt,dispose};
   }
   window.tenantInstagramMedia={mount};
 })();

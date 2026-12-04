@@ -363,9 +363,17 @@
     clearTimeout(mobileWorkTimer);mobileWorkTimer=0;
     const page=displayedPage,route=page?.dialog,chat=$('chatRows'),input=$('chatText'),quote=$('operatorReplyQuote');
     if(!window.matchMedia?.('(max-width:900px)').matches||!member||!inDialogsView()||
-        !route||route.provider!=='connect'||!sameDialog(route,currentDialog)||!chat||!input||
+        embeddedConversation||!hasRight('dialogs'))return;
+    const external=window.tenantInstagramDialogs?.mobileWork?.(member);
+    if(external){
+      void window.tenantDialogOnlineCache?.saveWork(member.tenant_id,member.telegram_id,{
+        view:'dialogs',listScroll:operatorListScroller()?.scrollTop||0,dialog:external
+      });
+      return;
+    }
+    if(!route||route.provider!=='connect'||!sameDialog(route,currentDialog)||!chat||!input||
         route.search_overview_read_only||route.owner_overview_read_only||route.archive_read_only||
-        route.colleague_read_only||route.case_attachment||embeddedConversation||!hasRight('dialogs'))return;
+        route.colleague_read_only||route.case_attachment)return;
     const access=separateFor(route);
     if(access&&!access.allows(page.independent_read_scope))return;
     void window.tenantDialogOnlineCache?.saveWork(member.tenant_id,member.telegram_id,{
@@ -379,6 +387,7 @@
     if(!window.matchMedia?.('(max-width:900px)').matches)return;
     clearTimeout(mobileWorkTimer);mobileWorkTimer=setTimeout(storeMobileDialogWork,120);
   }
+  document.addEventListener('tenant-instagram-work-changed',queueMobileWorkSave);
   window.addEventListener('pagehide',storeMobileDialogWork,{capture:true});
   document.addEventListener('visibilitychange',()=>{if(document.hidden)storeMobileDialogWork();},{capture:true});
   function restoreMobileDialogWork(work){
@@ -387,6 +396,14 @@
     if(Number.isFinite(work.listScroll)){listScrollTop=work.listScroll;const target=operatorListScroller();if(target)target.scrollTop=listScrollTop;}
     if(route?.provider==='connect')void openDialog(route,true,'',{keepGroupSource:true,suppressRead:true,
       readingPosition:dialog.position,workState:dialog});
+    else if(route?.provider==='instagram'&&route.channel_id===capabilities.instagram_inbox&&route.source_revision){
+      const version=epoch,opening=openRevision;
+      const stillCurrent=()=>version===epoch&&opening===openRevision&&inDialogsView()&&hasRight('dialogs')&&
+        !currentDialog&&!pendingDialogRoute&&!caseLinkPending&&$('operatorWorkspace')?.dataset.selected!=='true';
+      if(stillCurrent())void refresh(false,true,{listOnly:true}).then(()=>{
+        if(stillCurrent())void window.tenantInstagramDialogs?.openRoute(route,{workState:dialog,stillCurrent});
+      });
+    }
   }
   document.addEventListener('tenant-app-first-view',event=>restoreMobileDialogWork(event.detail?.mobileWork));
   document.addEventListener('tenant-mobile-page-restored',async()=>{

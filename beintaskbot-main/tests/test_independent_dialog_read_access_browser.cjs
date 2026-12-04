@@ -21,7 +21,7 @@ async function scenario(browser,kind,{mobileResume=false}={}){
  const editor=tik?'[data-tiktok-chat] .operator-composer textarea':ig?'#operatorConversationContent .operator-composer textarea':'#chatText',log=tik?'[data-tiktok-chat] [data-message-id]':ig?'#operatorConversationContent .operator-chat-history [data-message-id]':'#chatRows [data-message-id]';
  const earlier=tik?page.getByRole('button',{name:'Загрузить раньше',exact:true}):ig?page.locator('#operatorConversationContent .operator-history-tools button').first():page.locator('#operatorEarlier');
  const row=(id)=>page.locator(log+'[data-message-id="m'+id+'"]');
- let head=50,historyGate=null,accessGate=null,denied=false,checks=0,checkFlight=0,maxFlight=0,revision=1,delivery='sent',operatorEvent=false,openLinked=false,offlineProfile=false;
+ let head=50,historyGate=null,accessGate=null,denied=false,checks=0,checkFlight=0,maxFlight=0,revision=1,delivery='sent',operatorEvent=false,openLinked=false,offlineProfile=false,changedIgRevision=false;
  const errors=[];page.on('pageerror',error=>errors.push(error.message));
  const profile={success:true,member:{tenant_id:tenant,telegram_id:33,role:ig?'employee':'operator',active:true,permissions:['dialogs']},
    capabilities:{modules:{dialogs:true},dialog_read_access_providers:[provider],...(group?{dialog_read_access_groups:true}:{}),...(tik?{tiktok_inbox:channel}:ig?{instagram_inbox:channel}:{})}};
@@ -53,7 +53,7 @@ async function scenario(browser,kind,{mobileResume=false}={}){
    const igAPI=name==='/api/platform/integrations/instagram/dialogs';
    if(igAPI&&job.method()==='POST')return reply({state:'read'});
    if(igAPI&&!q.has('thread'))return reply({dialogs:[{id:igThread,title:'Synthetic Instagram',updated:1790000000000000,
-     work:igWork,can_reply:true,can_comment:true,unread:0,incoming_at:0}]});
+     work:changedIgRevision?{...igWork,source_revision:'c'.repeat(64)}:igWork,can_reply:true,can_comment:true,unread:0,incoming_at:0}]});
    if(igAPI||ttAPI&&q.has('thread')||name.endsWith('/dialogs/history')){
      const snapshot=head,end=q.has('before')?Number(q.get('before').replace(/^m/,''))-1:snapshot;
      const limit=tik||ig?Number(q.get('limit')):q.get('compact_history')==='1'?10:50;
@@ -66,7 +66,7 @@ async function scenario(browser,kind,{mobileResume=false}={}){
      const gate=historyGate;
      if(gate?.once)historyGate=null;
      if(gate)await gate.block();
-     if(ig)return reply({dialog:{last_incoming:'m'+snapshot},work:igWork,can_reply:true,can_comment:true,messages,more:start>1,independent_read_scope:scope});
+     if(ig)return reply({dialog:{last_incoming:'m'+snapshot},work:igWork,can_reply:true,can_comment:true,can_message_action:true,messages,more:start>1,independent_read_scope:scope});
      if(tik)return reply({title:tt.title,work,can_reply:true,messages,operator_events:[],commands:[],earlier_available:start>1,independent_read_scope:scope});
      return reply({success:true,result:{dialog:{...(openLinked?linked:wa)},messages,next_before:start>1?'m'+start:null,independent_read_scope:scope,
        ...(operatorEvent?{operator_events:[{id:'synthetic-event',kind:'accept',at:'2026-09-21T14:14:10.500Z',employee_name:'Synthetic operator'}],operator_events_revision:revision}:{})}});
@@ -98,6 +98,64 @@ async function scenario(browser,kind,{mobileResume=false}={}){
        tx.oncomplete=()=>db.result.close();
      };
    }));
+   if(mobileResume&&ig){
+     const draft='Synthetic Instagram mobile draft';
+     await earlier.click();await waitText(39);
+     const menu=row(39).locator('[data-instagram-actions]');
+     await menu.locator('summary').click();
+     await menu.locator('[role=menuitem]').first().click();
+     await page.locator('[data-instagram-quote]:visible').waitFor();
+     await page.locator(editor).fill(draft);
+     const anchor=await page.evaluate(()=>{
+       const chat=document.querySelector('#operatorConversationContent .operator-chat-history'),row=chat.querySelector('[data-message-id="m38"]');
+       chat.scrollTop+=row.getBoundingClientRect().top-chat.getBoundingClientRect().top-10;
+       chat.dispatchEvent(new Event('scroll'));
+       return row.getBoundingClientRect().top-chat.getBoundingClientRect().top;
+     });
+     const stored=()=>page.evaluate(async tenant=>(await window.tenantDialogOnlineCache?.readWork(tenant,33))?.dialog,tenant);
+     for(let i=0;i<30&&(await stored())?.draft!==draft;i++)await advance(250);
+     assert.equal((await stored())?.draft,draft);
+     assert.equal((await stored())?.route.source_revision,igWork.source_revision);
+     assert.equal((await stored())?.quote,'m39');
+     await page.evaluate(()=>sessionStorage.clear());
+     const igProof=hold();accessGate=igProof;
+     await page.goto('https://crm.test/app');
+     await observed(igProof.waiting,'Instagram mobile resume did not request fresh exact access');
+     assert.equal(await row(50).count(),0,'no Instagram history before fresh access');
+     accessGate=null;igProof.release();
+     await advance(3500);await waitText(50);
+     assert.ok(checks>=3,'temporary proof failure must retry before restoring');
+     await page.waitForFunction(({editor,draft})=>document.querySelector(editor)?.value===draft,{editor,draft});
+     await waitText(38);
+     await page.locator('[data-instagram-quote]:visible').getByText('Synthetic text 39').waitFor();
+     const offset=await page.evaluate(()=>{
+       const chat=document.querySelector('#operatorConversationContent .operator-chat-history'),row=chat.querySelector('[data-message-id="m38"]');
+       return row.getBoundingClientRect().top-chat.getBoundingClientRect().top;
+     });
+     assert.ok(Math.abs(offset-anchor)<3,`Instagram position: ${offset} vs ${anchor}`);
+     denied=true;
+     await page.evaluate(()=>sessionStorage.clear());
+     await page.goto('https://crm.test/app');
+     await advance(2000);
+     assert.equal(await row(50).count(),0,'revoked Instagram track concealed transcript');
+     assert.equal(await page.locator(editor).count(),0,'revoked Instagram track concealed the draft');
+
+     // Save only synthetic working metadata to test a stale revision independently.
+     denied=false;changedIgRevision=true;
+     await page.evaluate(async({tenant,channel,igThread,igWork,draft})=>{
+       await window.tenantDialogOnlineCache.saveWork(tenant,33,{view:'dialogs',dialog:{route:{
+         provider:'instagram',channel_id:channel,conversation_id:igThread,lead_id:0,source_revision:igWork.source_revision
+       },draft}});
+       sessionStorage.clear();
+     },{tenant,channel,igThread,igWork,draft});
+     const before=checks;
+     await page.goto('https://crm.test/app');await advance(2000);
+     assert.equal(checks,before,'stale Instagram revision must not start an automatic open');
+     assert.equal(await row(50).count(),0);
+     assert.equal(errors.length,0,errors.join('\n'));
+     console.log('PASS 390px Instagram resume: exact fresh proof, scoped draft, revoked access, changed source revision');
+     return;
+   }
    if(mobileResume){
      assert.equal(provider,'connect');
      const draft='Synthetic mobile draft';
@@ -309,5 +367,7 @@ async function scenario(browser,kind,{mobileResume=false}={}){
  if(process.env.DIALOG_TEST_MOBILE_RESUME!=='1'){
    for(const provider of (process.env.DIALOG_TEST_PROVIDER?[process.env.DIALOG_TEST_PROVIDER]:['connect','connect-group','tiktok','instagram']))await scenario(browser,provider);
  }
- if(process.env.DIALOG_TEST_MOBILE_RESUME==='1'||!process.env.DIALOG_TEST_PROVIDER)await scenario(browser,'connect',{mobileResume:true});
+ if(process.env.DIALOG_TEST_MOBILE_RESUME==='1'||!process.env.DIALOG_TEST_PROVIDER)
+   for(const provider of (process.env.DIALOG_TEST_PROVIDER?[process.env.DIALOG_TEST_PROVIDER]:['connect','instagram']))
+     await scenario(browser,provider,{mobileResume:true});
 }finally{await browser.close();}})().catch(error=>{console.error(error);process.exitCode=1;});
