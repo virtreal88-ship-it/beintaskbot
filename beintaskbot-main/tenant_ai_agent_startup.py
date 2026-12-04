@@ -100,6 +100,13 @@ def prepare_database() -> None:
                 provision_comments(cur)
         except Exception:
             logging.getLogger(__name__).warning('Internal dialogue comments schema unavailable')
+        if os.environ.get('INSTAGRAM_INBOX_ENABLED') == '1':
+            try:
+                from tenant_instagram_work import provision_schema as provision_instagram_work
+                with conn.transaction(), conn.cursor() as cur:
+                    provision_instagram_work(cur)
+            except Exception:
+                logging.getLogger(__name__).exception('Instagram dialogue workflow schema unavailable')
         if os.environ.get('DIALOG_HISTORY_MERGE_ENABLED') == '1':
             try:
                 from tenant_dialog_history_merge_jobs import enabled as history_merge_enabled, provision as provision_history_merge_jobs

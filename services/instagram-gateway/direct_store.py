@@ -20,6 +20,9 @@ class Inbox:
                     kind TEXT NOT NULL, body TEXT NOT NULL, ts INTEGER NOT NULL, PRIMARY KEY(thread,id));
                 CREATE INDEX IF NOT EXISTS messages_page ON messages(thread,ts,id);
                 CREATE TABLE IF NOT EXISTS conflicting_threads (id TEXT PRIMARY KEY);
+                CREATE TABLE IF NOT EXISTS incoming_receipts (
+                    thread TEXT NOT NULL, message TEXT NOT NULL, first_seen_us INTEGER NOT NULL,
+                    PRIMARY KEY(thread,message));
                 CREATE TABLE IF NOT EXISTS verified_participants (thread TEXT PRIMARY KEY, peer TEXT NOT NULL);
                 INSERT OR IGNORE INTO verified_participants SELECT id,peer FROM threads WHERE peer IS NOT NULL;
                 CREATE TABLE IF NOT EXISTS cursors (
@@ -47,6 +50,7 @@ class Inbox:
         return int(parsed.timestamp() * 1_000_000)
 
     def save_page(self, folder, threads, cursor, owners):
+        observed_us = time.time_ns() // 1000
         with closing(self.source.connect()) as db, db:
             for thread in threads:
                 thread_id = thread['id']
@@ -85,6 +89,11 @@ class Inbox:
                     if not isinstance(item.get('id'), str) or not item['id']:
                         raise ValueError('invalid_message_id')
                     body = item.get('message') or ''
+                    if direction=='incoming':
+                        # Old rows have no arrival timestamp. Re-reading pre-upgrade history is not a new event.
+                        db.execute("""INSERT OR IGNORE INTO incoming_receipts(thread,message,first_seen_us)
+                            SELECT ?,?,? WHERE NOT EXISTS(SELECT 1 FROM messages WHERE thread=? AND id=?)""",
+                            (thread_id,item['id'],observed_us,thread_id,item['id']))
                     db.execute("""INSERT INTO messages VALUES(?,?,?,?,?,?,?)
                         ON CONFLICT(thread,id) DO UPDATE SET ts=excluded.ts,body=excluded.body,
                         kind=excluded.kind,sender=excluded.sender,direction=excluded.direction""",
@@ -113,13 +122,19 @@ class Inbox:
             arguments = (actor,thread,limit,offset) if thread is not None else (actor,limit,offset)
             return [dict(row) for row in db.execute(f"""SELECT t.*, (SELECT body FROM messages m
                 WHERE m.thread=t.id ORDER BY ts DESC,id DESC LIMIT 1) AS preview,
-                (SELECT id FROM messages m WHERE m.thread=t.id AND direction='incoming' AND m.sender=t.peer
-                    ORDER BY ts DESC,id DESC LIMIT 1) AS last_incoming,
+                (SELECT m.id FROM messages m LEFT JOIN incoming_receipts a ON a.thread=m.thread AND a.message=m.id
+                    WHERE m.thread=t.id AND direction='incoming' AND m.sender=t.peer
+                    ORDER BY m.ts DESC,coalesce(a.first_seen_us,0) DESC,m.id DESC LIMIT 1) AS last_incoming,
+                (SELECT a.first_seen_us FROM messages m LEFT JOIN incoming_receipts a ON a.thread=m.thread AND a.message=m.id
+                    WHERE m.thread=t.id AND direction='incoming' AND m.sender=t.peer
+                    ORDER BY m.ts DESC,coalesce(a.first_seen_us,0) DESC,m.id DESC LIMIT 1) AS incoming_first_seen_us,
                 (SELECT max(ts) FROM messages m WHERE m.thread=t.id AND direction='incoming' AND m.sender=t.peer) AS incoming_at,
-                (SELECT count(*) FROM messages m WHERE m.thread=t.id AND direction='incoming'
+                (SELECT count(*) FROM messages m LEFT JOIN incoming_receipts a ON a.thread=m.thread AND a.message=m.id
+                    WHERE m.thread=t.id AND direction='incoming'
                     AND m.sender=t.peer AND m.ts>t.provider_seen
-                    AND (m.ts,m.id)>(coalesce(r.ts,0),coalesce(r.id,''))) AS unread
+                    AND (m.ts,coalesce(a.first_seen_us,0),m.id)>(coalesce(r.ts,0),coalesce(ra.first_seen_us,0),coalesce(r.id,''))) AS unread
                 FROM threads t LEFT JOIN reads r ON r.thread=t.id AND r.actor=?
+                LEFT JOIN incoming_receipts ra ON ra.thread=r.thread AND ra.message=r.id
                 WHERE NOT EXISTS(SELECT 1 FROM conflicting_threads c WHERE c.id=t.id) {conditions}
                 ORDER BY updated DESC,t.id LIMIT ? OFFSET ?""", arguments)]
 
@@ -142,7 +157,9 @@ class Inbox:
             if not row:
                 raise LookupError('unknown_message')
             db.execute("""INSERT INTO reads VALUES(?,?,?,?) ON CONFLICT(actor,thread) DO UPDATE
-                SET ts=excluded.ts,id=excluded.id WHERE (excluded.ts,excluded.id)>(reads.ts,reads.id)""",
+                SET ts=excluded.ts,id=excluded.id WHERE (excluded.ts,coalesce((
+                    SELECT first_seen_us FROM incoming_receipts WHERE thread=excluded.thread AND message=excluded.id),0),excluded.id)
+                    >(reads.ts,coalesce((SELECT first_seen_us FROM incoming_receipts WHERE thread=reads.thread AND message=reads.id),0),reads.id)""",
                 (actor,thread,*row))
 
     def history(self, thread, limit, before=None):
