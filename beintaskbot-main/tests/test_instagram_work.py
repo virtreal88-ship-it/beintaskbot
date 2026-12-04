@@ -1,6 +1,7 @@
 """A real isolated SQL transaction and local HTTP adapter, with synthetic Instagram events."""
 import asyncio
 import json
+import re
 import time
 from uuid import UUID, uuid4
 
@@ -298,3 +299,63 @@ def test_owner_takeover_and_closed_archive_transfer(workspace):
     assert archive['send_block_reason']=='closed'
     change(STAFF,workspace,'start',4)
     assert call(STAFF,'history',workspace)['work']['operator']=='37'
+
+
+def test_queue_revision_wakes_separate_session_and_never_widens_access(workspace,db,monkeypatch):
+    import tenant_instagram_queue as queue
+    from tenant_instagram_notices import provision
+
+    monkeypatch.setattr(queue,'_connect',lambda:db)
+    monkeypatch.setattr(queue,'updates',queue.GroupWorkUpdates(timeout=4))
+    monkeypatch.setattr(inbox,'target',lambda *_:('http://fixture',{}))
+    with db.cursor() as cur:provision(cur)
+    db.commit()
+    proof={**workspace['dialog'],'thread':THREAD}
+    async def fetch(_,__,params):
+        assert params=={'known':THREAD,'proof':'1'}
+        return proof
+    monkeypatch.setattr(inbox,'_fetch',fetch)
+
+    def member(request):
+        # Two independent authenticated identities; URL claims never set identity.
+        actor={'operator-a':STAFF,'operator-b':OTHER}.get(request.cookies.get('session'))
+        return {**actor,'active':True,'role':'owner'} if actor else None
+
+    async def run():
+        app=web.Application()
+        app.router.add_route('*','/inbox',api.inbox_handler(member,'https://crm.test'))
+        async with TestClient(TestServer(app)) as client:
+            base=lambda profile:'/inbox?expected_tenant_id='+A+'&expected_user_id='+str(profile['telegram_id'])
+            own={'Cookie':'session=operator-a','Origin':'https://crm.test'}
+            other={'Cookie':'session=operator-b'}
+            endpoint=base(OTHER)+'&queue_revision=1'
+            result=await client.get(endpoint,headers=other)
+            assert result.status==200
+            known=(await result.json())['revision']
+            assert re.fullmatch(r'[0-9a-f]{64}',known)
+            assert (await client.get(endpoint,headers=own)).status==409
+            assert (await client.get(endpoint+'&known_revision=bad',headers=other)).status==400
+            waiter=asyncio.create_task(client.get(endpoint+'&known_revision='+known,headers=other))
+            async def subscribed():
+                while not queue.updates.waiters:await asyncio.sleep(0.005)
+            await asyncio.wait_for(subscribed(),2)
+            assert not waiter.done()
+            route=work.source_revision(SOURCE,GENERATION,PEER)
+            result=await client.post(base(STAFF)+'&work=1',headers=own,
+                json={'action':'accept','revision':0,'thread':THREAD,'source_revision':route,'request':str(uuid4())})
+            assert result.status==200
+            result=await asyncio.wait_for(waiter,1)
+            changed=await result.json()
+            assert result.status==200 and set(changed)=={'revision'} and changed['revision']!=known
+            assert not work.project_list(OTHER,dict(generation=GENERATION,dialogs=[workspace['dialog']]),50,0)['dialogs']
+            with pytest.raises(TenantLinearError):change(OTHER,workspace,'accept',0)
+            rev=changed['revision']
+            db.execute("INSERT INTO saas_instagram_notice_cursor VALUES(%s,%s,%s,4,20)",(A,SOURCE,GENERATION))
+            db.commit()
+            future=await client.get(endpoint+'&known_revision='+rev,headers=other)
+            assert future.status==200 and (await future.json())['revision']!=rev
+            db.execute("UPDATE saas_tenant_members SET active=false WHERE tenant_id=%s AND telegram_id=%s",(A,OTHER['telegram_id']))
+            db.commit()
+            denied=await client.get(endpoint,headers=other)
+            assert denied.status==404
+    asyncio.run(run())

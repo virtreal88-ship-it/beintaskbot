@@ -36,6 +36,11 @@ def provision_schema(cur):
         FOREIGN KEY(tenant_id,source_id,thread,source_revision)
             REFERENCES saas_instagram_dialog_work(tenant_id,source_id,thread,source_revision)
     )""")
+    cur.execute("""CREATE TABLE IF NOT EXISTS saas_instagram_queue_revision (
+        tenant_id uuid NOT NULL REFERENCES saas_tenants(id) ON DELETE CASCADE,
+        source_id uuid NOT NULL, revision uuid NOT NULL,
+        PRIMARY KEY(tenant_id,source_id)
+    )""")
 
 
 def principal(cur, profile, action='view'):
@@ -270,7 +275,7 @@ def _timeline(cur,key):
 
 
 def required_action(mode,data=None):
-    if mode in {'history','read','list','notice','attachment','receipt'}:
+    if mode in {'history','read','list','notice','attachment','receipt','queue_revision'}:
         return 'view'
     if mode=='send' and (data is None or 'template' not in data):
         return 'direct_text'
@@ -354,4 +359,10 @@ def operate(profile,mode,page,expected_source,data,forward=None):
         if action=='dismiss' and data['message']!=dialog.get('last_incoming'):
             raise TenantLinearError('dialog_changed',409)
         updated=_change(cur,key,w,action,actor,operator,data['request'],digest,dialog.get('last_incoming'))
+        # Final operation: serialize source-level revisions only after all
+        # per-dialog and request locks. No later code may acquire route locks.
+        from uuid import uuid4
+        cur.execute("""INSERT INTO saas_instagram_queue_revision(tenant_id,source_id,revision)
+            VALUES(%s,%s,%s) ON CONFLICT(tenant_id,source_id)
+            DO UPDATE SET revision=excluded.revision""",(tenant,key[1],str(uuid4())))
         return {'state':'applied','revision':updated['revision']}

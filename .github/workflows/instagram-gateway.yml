@@ -40,8 +40,11 @@ jobs:
       - run: python -m pip install -r requirements.txt pytest
       - run: python -B -m pytest -q tests/test_instagram_account_access.py tests/test_instagram_webhook.py tests/test_tenant_web_routes.py
       - run: npm install --prefix .support-test-deps --no-save playwright@1.64.0 @electric-sql/pglite@0.5.11
-      - run: python -B -m pytest -q tests/test_instagram_crm_links.py tests/test_instagram_comments.py tests/test_instagram_attachments.py tests/test_instagram_notices.py
+      - run: python -B -m pytest -q tests/test_instagram_crm_links.py tests/test_instagram_comments.py tests/test_instagram_attachments.py tests/test_instagram_notices.py tests/test_instagram_work.py
       - run: python -B -m pytest -q tests/test_instagram_pdf_preview.py
+        env:
+          CHROMIUM_EXECUTABLE_PATH: /usr/bin/google-chrome
+      - run: node tests/test_instagram_queue_browser.cjs
         env:
           CHROMIUM_EXECUTABLE_PATH: /usr/bin/google-chrome
       - run: node tests/test_instagram_owner_inbox_browser.cjs
