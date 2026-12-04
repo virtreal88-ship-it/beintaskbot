@@ -37,6 +37,22 @@ def price(model):
         return None
 
 
+def instagram_manual_standard_price(model):
+    """Bound the exact missing Sol tariff only for a Standard Instagram draft."""
+    if model != 'gpt-6.2-sol':
+        return None
+    try:
+        configured = json.loads(os.getenv('AI_MODEL_PRICES_MICROUSD_PER_MILLION') or '{}')
+    except ValueError:
+        return None
+    if not isinstance(configured, dict) or model in configured:
+        return None  # Explicit rates or invalid/disabled entries still win.
+    # Published Standard long-context ceiling, including a possible 12h
+    # cache write. All input is conservatively counted at that ceiling.
+    # https://developers.openai.com/api/docs/models/gpt-6.2-sol
+    return (10_000_000, 15_000_000)
+
+
 def media_price(model, operation):
     """Return an allowlisted, fixed worst-case price for one media call.
 
