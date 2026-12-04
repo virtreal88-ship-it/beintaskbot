@@ -23,7 +23,8 @@ async def turn(profile,session_id,data,*,campaign_id=None):
             from tenant_knowledge_quality import check_active
             await asyncio.to_thread(check_active,profile,campaign_id)
         attempted=True
-        response,usage=await asyncio.to_thread(generate,item['api_key'],item['model'],'reply',item['lines'],'',instructions=item['instructions'],extra_context=item['extra'],images=[],with_usage=True)
+        response,usage=await asyncio.to_thread(generate,item['api_key'],item['model'],'reply',item['lines'],'',instructions=item['instructions'],extra_context=item['extra'],images=[],with_usage=True,
+                                              **({'service_tier':'default'} if item.get('standard_tier') else {}))
     except asyncio.CancelledError:
         await asyncio.shield(asyncio.to_thread(finish,item,attempted=attempted));raise
     except Exception:
