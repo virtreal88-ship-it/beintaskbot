@@ -449,6 +449,10 @@ def reserve_run(job, *, pipeline_id, stage_id, model, reserved_calls=1, video_re
             if existing + reserved_calls > limit:
                 raise TenantLinearError('Şirkətin gündəlik Chat AI limiti dolub.', 429)
             run_id = uuid.uuid4()
+            # Do not prepare separately paid media for an unpriced text route.
+            from tenant_ai_spend_budget import limit_microusd, price, standard_response_fallback
+            if limit_microusd(tenant) and not (price(selected_model) or standard_response_fallback(selected_model)):
+                raise TenantLinearError('ai_spend_price_unknown',409)
             # Monetary admission runs on the final request at dispatch, and
             # separately for each generation retry. Use a stable ledger key.
             spend_key='active:'+str(run_id)
