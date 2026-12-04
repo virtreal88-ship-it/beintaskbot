@@ -78,7 +78,25 @@ def read(session):
         with conn.cursor() as cur:
             tenant, _ = authorize(cur, session)
             cur.execute("SELECT secrets,metadata,updated_at FROM saas_tenant_integrations WHERE tenant_id=%s::uuid AND provider='chat_ai'", (tenant,))
-            return public(cur.fetchone(), tenant)
+            result = public(cur.fetchone(), tenant)
+            from tenant_ai_spend_budget import company_limit_status, ensure_schema as ensure_spend, limit_microusd
+            if limit_microusd(tenant):
+                ensure_spend(conn)
+                result['company_spend_limit'] = company_limit_status(cur, tenant)
+            return result
+
+
+@operation('chat_ai', 'update', data_arg='data')
+def save_company_limit(session, data):
+    from tenant_ai_spend_budget import ensure_schema as ensure_spend, set_company_limit
+    expected = {'action','cap_microusd','revision','expected_tenant_id','expected_user_id'}
+    if set(data) != expected or not isinstance(data['revision'], str) or len(data['revision']) > 36:
+        raise TenantLinearError('ai_spend_limit_invalid', 400)
+    with _connect() as conn:
+        ensure_spend(conn)
+        with conn.cursor() as cur:
+            tenant, actor = authorize(cur, session, owner_only=True)
+            return {'company_spend_limit':set_company_limit(cur, tenant, actor, data['cap_microusd'], data['revision'])}
 
 
 def _company_key(session, *, owner_only=False):

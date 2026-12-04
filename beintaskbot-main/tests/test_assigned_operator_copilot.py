@@ -267,6 +267,11 @@ def test_manual_reply_processes_current_media_then_auto_reuses_same_exact_receip
     monkeypatch.setattr(core,'video_audio',lambda *a:(b'audio','wav','audio/wav'))
     monkeypatch.setattr('tenant_ai_video_model.require_video_tariff',Mock())
     monkeypatch.setenv('AI_TENANT_SPEND_LIMITS_MICROUSD',json.dumps({A:1000000}))
+    # This legacy fixture model is explicitly priced for text; the media tariff
+    # below covers only the source evidence, not the actual reply.
+    monkeypatch.setenv('AI_MODEL_PRICES_MICROUSD_PER_MILLION',json.dumps({
+        'gpt-4o-mini': {'input':100000,'output':600000},
+    }))
     monkeypatch.setenv('AI_MEDIA_OPERATION_PRICES_MICROUSD',json.dumps({'gpt-4o-mini':{'vision_low':2},'whisper-1':{'asr':2}}))
     visual=Mock(return_value=('Visible E17',{}));speech=Mock(return_value=('Səs mənbəyi',{}))
     video_speech=Mock(return_value=('Video mənbəyi',{}, {'speech_state':'confident','language':'az'}))
@@ -333,6 +338,12 @@ def test_manual_reply_processes_current_media_then_auto_reuses_same_exact_receip
         assert db.execute('SELECT count(*) AS n FROM saas_chat_send_receipts')[0]['n']==0
         return
     first=copilot.run(PROFILE,data)
+    charge=db.execute('''SELECT kind,model,state,actual_microusd
+        FROM saas_ai_spend_reservations WHERE tenant_id=%s::uuid AND call_key=%s''',
+        (A,'operator-text:'+data['request_id']))
+    assert charge==[{'kind':'operator_copilot','model':'gpt-4o-mini',
+                     'state':'settled','actual_microusd':6}]
+    db.commit()
     if interrupt=='answered':
         assert copilot.run(PROFILE,data)==first
         generated.assert_called_once()

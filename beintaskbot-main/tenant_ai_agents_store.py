@@ -397,6 +397,10 @@ def configuration_options(profile):
     models = {row['id']:row for row in company}
     for row in configured:
         models.setdefault(row['id'], row)
+    from tenant_ai_spend_budget import limit_microusd, price, standard_response_fallback
+    if limit_microusd(tenant):
+        models = {key:{**row,'company_budget_supported':bool(price(key) or standard_response_fallback(key))}
+                  for key,row in models.items()}
     return {**options, 'models':list(models.values()),
             'model_catalog':{'state':'ready' if models else 'unavailable',
               'source':'company' if company else ('platform' if platform else ''),

@@ -683,9 +683,12 @@ def _safe_expert(cur, job, primary, trigger, problem, lines, primary_advisory, c
     if not _adjust_reservation(cur,job,call_no,expert_reservation):
         cur.execute("UPDATE saas_ai_simulation_usage SET state='released',actual_tokens=0,completed_at=now() WHERE tenant_id=%s::uuid AND queue_id=%s::uuid AND call_no=%s AND state='reserved'",(job['tenant_id'],job['id'],call_no))
         return None,'simulation_budget_exhausted',call_no
-    from tenant_ai_spend_budget import reserve as reserve_spend, release as release_spend, settle as settle_spend
+    from tenant_ai_spend_budget import reserve as reserve_spend, release as release_spend, settle as settle_spend, standard_response_fallback
     spend_key='simulation:'+str(job['id'])+':'+str(call_no)
-    reserve_spend(cur,job['tenant_id'],spend_key,'simulation_expert',model,total_upper=expert_reservation)
+    expert_prices=standard_response_fallback(model)
+    expert_rate={'reserved_prices':expert_prices} if expert_prices else {}
+    reserve_spend(cur,job['tenant_id'],spend_key,'simulation_expert',model,total_upper=expert_reservation,
+                  **({'_bounded_prices':expert_prices} if expert_prices else {}))
     if not _mark_provider_started(cur,job,call_no):
         cur.connection.commit()
         release_spend(job['tenant_id'],spend_key)
@@ -693,22 +696,23 @@ def _safe_expert(cur, job, primary, trigger, problem, lines, primary_advisory, c
     cur.connection.commit()
     try:
         raw,usage=generate(key,model,'expert',lines,'',instructions=instructions,extra_context=context,
-            with_usage=True,max_output_tokens=min(int(config['max_output_tokens']),800))
+            with_usage=True,max_output_tokens=min(int(config['max_output_tokens']),800),
+            **({'service_tier':'default'} if expert_prices else {}))
     except Exception:
         cur.execute("UPDATE saas_ai_simulation_usage SET state='unknown',actual_tokens=reserved_tokens,completed_at=now() WHERE tenant_id=%s::uuid AND queue_id=%s::uuid AND call_no=%s AND state='reserved'",(job['tenant_id'],job['id'],call_no))
         cur.connection.commit()
-        settle_spend(job['tenant_id'],spend_key,{},unknown=True)
+        settle_spend(job['tenant_id'],spend_key,{},unknown=True,**expert_rate)
         raise
     total=max(0,int(usage.get('total_tokens') or 0))
     try: result=validate_result(json.loads(raw))
     except Exception:
         cur.execute("UPDATE saas_ai_simulation_usage SET state='failed',actual_tokens=CASE WHEN %s>0 THEN %s ELSE reserved_tokens END,completed_at=now() WHERE tenant_id=%s::uuid AND queue_id=%s::uuid AND call_no=%s",(total,total,job['tenant_id'],job['id'],call_no))
         cur.connection.commit()
-        settle_spend(job['tenant_id'],spend_key,usage or {},unknown=usage is None)
+        settle_spend(job['tenant_id'],spend_key,usage or {},unknown=usage is None,**expert_rate)
         return None,'expert_invalid_result',call_no
     cur.execute("UPDATE saas_ai_simulation_usage SET actual_tokens=CASE WHEN %s>0 THEN %s ELSE reserved_tokens END,state='succeeded',completed_at=now() WHERE tenant_id=%s::uuid AND queue_id=%s::uuid AND call_no=%s",(total,total,job['tenant_id'],job['id'],call_no))
     cur.connection.commit()
-    settle_spend(job['tenant_id'],spend_key,usage or {},unknown=usage is None)
+    settle_spend(job['tenant_id'],spend_key,usage or {},unknown=usage is None,**expert_rate)
     return {'agent_id':expert_id,'result':result,'knowledge':knowledge,'tokens':total},'',call_no
 
 
@@ -1060,9 +1064,12 @@ def process(job):
                     complete('blocked',stop_reason='simulation_budget_exhausted',agent_id=primary_id,
                               triggers=triggers,knowledge=knowledge,experts=expert_results,events=events)
                     return True
-                from tenant_ai_spend_budget import reserve as reserve_spend, release as release_spend, settle as settle_spend
+                from tenant_ai_spend_budget import reserve as reserve_spend, release as release_spend, settle as settle_spend, standard_response_fallback
                 primary_spend_key='simulation:'+str(job['id'])+':'+str(primary_call)
-                reserve_spend(cur,tenant,primary_spend_key,'simulation_primary',model,total_upper=reservation_tokens)
+                primary_prices=standard_response_fallback(model)
+                primary_rate={'reserved_prices':primary_prices} if primary_prices else {}
+                reserve_spend(cur,tenant,primary_spend_key,'simulation_primary',model,total_upper=reservation_tokens,
+                              **({'_bounded_prices':primary_prices} if primary_prices else {}))
                 if not _mark_provider_started(cur,job,primary_call):
                     cur.connection.commit()
                     release_spend(tenant,primary_spend_key)
@@ -1074,7 +1081,8 @@ def process(job):
         from tenant_chat_ai_provider import generate
         try:
             draft,usage=generate(key,model,'reply',lines,'',instructions=prompt,extra_context=extra,
-                with_usage=True,max_output_tokens=min(int(bound_primary['max_output_tokens']),1800),request_timeout=45)
+                with_usage=True,max_output_tokens=min(int(bound_primary['max_output_tokens']),1800),request_timeout=45,
+                **({'service_tier':'default'} if primary_prices else {}))
             if response_policy.get('enabled') is True:
                 from tenant_ai_agent_no_answer import assess, selected_action
                 assessment=assess(draft,knowledge)
@@ -1098,7 +1106,7 @@ def process(job):
                     elif action=='stop':draft=str(response_policy.get('stop_reply') or '')
                     if action!='clarify' and action!='stop' or not draft:
                         _finish_call(job,primary_call,state='succeeded',actual=max(0,int(usage.get('total_tokens') or 0)))
-                        settle_spend(tenant,primary_spend_key,usage or {},unknown=usage is None)
+                        settle_spend(tenant,primary_spend_key,usage or {},unknown=usage is None,**primary_rate)
                         total_tokens+=max(0,int(usage.get('total_tokens') or 0))
                         complete('virtual_stop',stop_reason='no_answer_'+action,agent_id=primary_id,
                             triggers=triggers,knowledge=knowledge,experts=expert_results,events=events,total_tokens=total_tokens)
@@ -1107,7 +1115,7 @@ def process(job):
             draft=sanitize_virtual_reply(draft,bound_primary.get('language') or 'auto')
             used=max(0,int(usage.get('total_tokens') or 0));total_tokens+=used
             _finish_call(job,primary_call,state='succeeded',actual=used)
-            settle_spend(tenant,primary_spend_key,usage or {},unknown=usage is None)
+            settle_spend(tenant,primary_spend_key,usage or {},unknown=usage is None,**primary_rate)
             events.append({'type':'primary_reply_prepared','agent_id':primary_id,'tokens':used,'sent':False})
             if any('handoff_after_reply' in (trigger.get('actions') or []) for trigger in matching):
                 events.append({'type':'virtual_handoff_after_reply','reason':'configured_trigger','executed':False})
@@ -1115,7 +1123,7 @@ def process(job):
                       experts=expert_results,events=events,total_tokens=total_tokens)
         except Exception:
             _finish_call(job,primary_call,state='unknown')
-            settle_spend(tenant,primary_spend_key,{},unknown=True)
+            settle_spend(tenant,primary_spend_key,{},unknown=True,**primary_rate)
             complete('unknown',stop_reason='provider_result_unknown',agent_id=primary_id,triggers=triggers,
                       knowledge=knowledge,experts=expert_results,events=events+[{'type':'provider_result_unknown'}],
                       total_tokens=total_tokens,error='provider_result_unknown')

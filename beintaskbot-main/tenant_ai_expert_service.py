@@ -135,9 +135,11 @@ def reserve(job,parent,expert_id=None):
             used=int(cur.fetchone()['tokens'])
             if cap and used+cfg['max_tokens']>cap: raise TenantLinearError('expert_company_token_limit',429)
             task=str(uuid.uuid4())
-            from tenant_ai_spend_budget import reserve as reserve_spend
+            from tenant_ai_spend_budget import reserve as reserve_spend, standard_response_fallback
             spend_call_key='expert:'+task
-            reserve_spend(cur,job['tenant_id'],spend_call_key,'expert',model,32768,cfg['max_tokens'])
+            fallback=standard_response_fallback(model)
+            reserve_spend(cur,job['tenant_id'],spend_call_key,'expert',model,32768,cfg['max_tokens'],
+                          **({'_bounded_prices':fallback} if fallback else {}))
             cur.execute("INSERT INTO saas_ai_agent_runs(tenant_id,id,agent_id,event_fingerprint,revision,model,state,reserved_calls) VALUES(%s::uuid,%s::uuid,%s::uuid,%s,%s,%s,'generating',1)",
                 (job['tenant_id'],task,str(expert['id']),job['event_fingerprint'],job['revision'],model))
             cur.execute("""INSERT INTO saas_ai_expert_tasks(tenant_id,id,parent_run_id,principal_agent_id,expert_agent_id,provider,channel_id,conversation_id,expert_version,deadline)
@@ -146,7 +148,7 @@ def reserve(job,parent,expert_id=None):
             cur.execute("INSERT INTO saas_ai_agent_token_usage(tenant_id,id,run_id,agent_id,model,reserved_tokens) VALUES(%s::uuid,%s::uuid,%s::uuid,%s::uuid,%s,%s)",
                 (job['tenant_id'],str(uuid.uuid4()),task,str(expert['id']),model,cfg['max_tokens']))
         conn.commit()
-    return {'task_id':task,'config':cfg,'expert':expert,'model':model,'key':key,'authority':authority,'company_instructions':row['company_instructions'],'spend_call_key':spend_call_key}
+    return {'task_id':task,'config':cfg,'expert':expert,'model':model,'key':key,'authority':authority,'company_instructions':row['company_instructions'],'spend_call_key':spend_call_key,'standard_prices':fallback}
 
 def bounded_context(job,config,problem,lines,knowledge,tools,checks=(),previous_actions=()):
     # Select recent text fields only; never copy raw events, media URLs or credentials.
@@ -203,7 +205,8 @@ def _settle(job,parent,reservation,value,usage,status,code,attempted=True,ground
             release_spend(job['tenant_id'],reservation['spend_call_key'])
         else:
             # Any attempted call without an authoritative usage receipt is ambiguous.
-            settle_spend(job['tenant_id'],reservation['spend_call_key'],usage or {},unknown=usage is None)
+            settle_spend(job['tenant_id'],reservation['spend_call_key'],usage or {},unknown=usage is None,
+                         **({'reserved_prices':reservation['standard_prices']} if reservation.get('standard_prices') else {}))
     return {'task_id':reservation['task_id'],'status':status,'result':value,'grounded_sources':grounded_sources or []}
 
 def _expert_live(cur,job,reservation):
@@ -254,7 +257,8 @@ def execute(job,parent,reservation,problem,lines,checks=(),previous_actions=()):
                 _expert_live(cur,job,reservation)
         attempted=True
         raw,usage=generate(reservation['key'],reservation['model'],'expert',[],'',instructions=prompt,extra_context=context,
-            with_usage=True,max_output_tokens=output,request_timeout=cfg['timeout_seconds'])
+            with_usage=True,max_output_tokens=output,request_timeout=cfg['timeout_seconds'],
+            **({'service_tier':'default'} if reservation.get('standard_prices') else {}))
         value=validate_result(json.loads(raw))
         # Preserve only evidence quotes that the server can match exactly to
         # the Expert's tenant- and agent-scoped retrieval. Free-form Expert

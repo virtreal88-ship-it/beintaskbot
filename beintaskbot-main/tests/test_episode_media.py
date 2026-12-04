@@ -428,7 +428,7 @@ def test_audio_admission_reason_without_provider_or_receipt(sandbox,monkeypatch,
     auth.dispatch=runtime.Execution.dispatch.__get__(auth);auth.admit_call=Mock()
     if reason=='ai_spend_media_price_unknown':auth.config={**auth.config,'transcription_model':'unpriced-asr'}
     conn=MagicMock();conn.__enter__.return_value=conn
-    conn.cursor.return_value.__enter__.return_value.fetchone.side_effect=[None,{'used':1000}]
+    conn.cursor.return_value.__enter__.return_value.fetchone.side_effect=[None,None,{'used':1000}]
     monkeypatch.setattr(runtime,'_connect',lambda:conn)
     monkeypatch.setattr(budget,'ensure_schema',Mock())
     monkeypatch.setattr(budget,'limit_microusd',lambda _:1000)
@@ -476,10 +476,10 @@ def test_missing_whisper_tariff_keeps_budget_guard_and_reuses_success(sandbox,mo
     auth.dispatch=runtime.Execution.dispatch.__get__(auth);auth.admit_call=Mock()
     conn=MagicMock();conn.__enter__.return_value=conn
     cur=conn.cursor.return_value.__enter__.return_value
-    cur.fetchone.side_effect=[None,{'used':0}]
+    cur.fetchone.side_effect=[{'value':{'cap_microusd':cap}},None,{'used':0}]
     monkeypatch.setattr(runtime,'_connect',lambda:conn)
     monkeypatch.setattr(budget,'ensure_schema',Mock())
-    monkeypatch.setattr(budget,'limit_microusd',lambda _:cap)
+    monkeypatch.setattr(budget,'limit_microusd',lambda _:1000000)
     settled=Mock();monkeypatch.setattr(budget,'settle_media',settled)
     monkeypatch.setenv('AI_MEDIA_OPERATION_PRICES_MICROUSD','{"gpt-4o-mini-transcribe":{"asr":30000}}')
     monkeypatch.setattr(core,'download_media',AsyncMock(return_value=(b'synthetic','audio/ogg')))

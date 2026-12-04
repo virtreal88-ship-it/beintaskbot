@@ -36,7 +36,10 @@ async def run(session, data, logger):
                 raise TenantLinearError('Səs yazısını mətnə çevirmək alınmadı. Domen, format və AI ayarlarını yoxlayın.', 503)
         else:
             await asyncio.to_thread(validate, item)
-            text = await asyncio.to_thread(generate, item['api_key'], item['config']['model'], item['command']['mode'], lines, item['command']['draft'])
+            from tenant_ai_spend_budget import account_response
+            text = await asyncio.to_thread(account_response, item['tenant_id'],
+                'legacy-chat:'+item['command']['request_id'],'operator_copilot',generate,
+                item['api_key'], item['config']['model'], item['command']['mode'], lines, item['command']['draft'])
         result = {'text': text, 'mode': item['command']['mode'], 'missing_audio': missing,
                   'transcribed_audio': len(item['transcripts']), 'message_count': len(item['rows'])}
     except TenantLinearError:

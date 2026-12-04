@@ -449,13 +449,13 @@ def reserve_run(job, *, pipeline_id, stage_id, model, reserved_calls=1, video_re
             if existing + reserved_calls > limit:
                 raise TenantLinearError('Şirkətin gündəlik Chat AI limiti dolub.', 429)
             run_id = uuid.uuid4()
-            # The prompt is bounded by the worker contracts. Reserve against a
-            # deliberately conservative upper input bound before crossing the
-            # provider boundary; tenants without a server-owned monetary cap
-            # preserve the established behaviour.
-            from tenant_ai_spend_budget import reserve as reserve_spend
+            # Do not prepare separately paid media for an unpriced text route.
+            from tenant_ai_spend_budget import limit_microusd, price, standard_response_fallback
+            if limit_microusd(tenant) and not (price(selected_model) or standard_response_fallback(selected_model)):
+                raise TenantLinearError('ai_spend_price_unknown',409)
+            # Monetary admission runs on the final request at dispatch, and
+            # separately for each generation retry. Use a stable ledger key.
             spend_key='active:'+str(run_id)
-            reserve_spend(cur, tenant, spend_key, 'active_primary', selected_model, 32768, 1800)
             cur.execute('''INSERT INTO saas_ai_agent_runs(tenant_id,id,agent_id,event_fingerprint,revision,model,state,reserved_calls)
               VALUES(%s::uuid,%s,%s::uuid,%s,%s,%s,'generating',%s)''',
               (tenant,run_id,job['agent_id'],job['event_fingerprint'],job['revision'],selected_model,reserved_calls))
