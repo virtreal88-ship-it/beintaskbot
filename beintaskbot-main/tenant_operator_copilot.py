@@ -773,7 +773,9 @@ def run(profile, data, *, consultation_reply_id=None, developer_question=None,ca
             manifest.check(lines)
             with _connect() as conn:
                 with conn.cursor() as cur:manifest.validate(cur,tenant,command['channel_id'],command['lead_id'],lines=lines)
-        text, usage = generate(secret['api_key'], model, mode, lines, request,
+        from tenant_ai_spend_budget import account_response
+        text, usage = account_response(tenant, 'operator-text:'+command['request_id'], 'operator_copilot',
+                               generate, secret['api_key'], model, mode, lines, request,
                                instructions=prompt, extra_context=extra,
                                images=images,
                                with_usage=True, max_output_tokens=900,
