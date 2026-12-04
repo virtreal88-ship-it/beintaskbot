@@ -56,6 +56,86 @@ def change(profile,page,action,revision,**data):
     return call(profile,'work',page,action=action,revision=revision,**data)
 
 
+def test_employee_card_source_grants_only_accept_and_direct_text(workspace,db,monkeypatch):
+    import tenant_platform
+    from tenant_dialog_access import sources
+    from tenant_instagram_source import allowed
+    monkeypatch.setattr(tenant_platform,'_connect',lambda:db)
+    monkeypatch.setenv('TENANT_SCOPED_ACCESS_ENABLED','true')
+    def save(profile,ids,revision,**extra):
+        result=sources(profile,{'provider':'instagram','source_id':SOURCE,'employee_ids':ids,
+            'expected_revision':revision,**extra})
+        return next(row for row in result['sources'] if row['source_id']==SOURCE)
+
+    assert not call(VIEWER,'history',workspace)['work']['available_actions']
+    with pytest.raises(TenantLinearError):save(VIEWER,[39],0,assigned_direct_replies=True)
+    first=save(PROFILE,[37,38],0,assigned_direct_replies=True)
+    assert first['assigned_direct_replies'] and first['revision']==1
+    audit=db.execute("SELECT actor_telegram_id,payload FROM saas_tenant_audit_events WHERE tenant_id=%s AND entity_id=%s AND action='dialog_source_members_updated'",(A,SOURCE))
+    assert len(audit)==1 and audit[0]['actor_telegram_id']==PROFILE['telegram_id']
+    assert audit[0]['payload']=={'employee_ids':[37,38],'provider':'instagram','revision':1,
+                                 'previous_assigned_direct_replies':False,'assigned_direct_replies':True}
+    db.commit()
+    with pytest.raises(TenantLinearError):save(PROFILE,[37,38,39],0)
+    with pytest.raises(TenantLinearError):call(VIEWER,'history',workspace)
+    assert save(PROFILE,[37,38,39],1)['assigned_direct_replies']
+    # An isolated legacy action can exist even when the Dialogs page is hidden.
+    assert not call(VIEWER,'history',workspace)['work']['available_actions']
+    db.execute("""UPDATE saas_tenant_members SET permissions='["dialogs","dialogs:view"]' WHERE tenant_id=%s AND telegram_id=39""",(A,))
+    db.commit()
+    page={**workspace,'dialog':{**workspace['dialog'],'capabilities':['actions','templates','media']}}
+    present=call(VIEWER,'history',page)
+    assert present['work']['available_actions']==['accept'] and not present['can_reply']
+    sent=[]
+    def forward(item):
+        sent.append(item)
+        return {'state':'accepted'}
+    with pytest.raises(TenantLinearError):call(VIEWER,'send',page,forward,text='before accept',revision=0,request=str(uuid4()))
+    assert change(VIEWER,page,'accept',0)['state']=='applied'
+    present=call(VIEWER,'history',page)
+    assert present['can_reply'] and not present['work']['available_actions']
+    assert not any(present[k] for k in ('can_send_templates','can_message_action','can_send_media','can_comment'))
+    with db.cursor() as cur:
+        _,_,current=work.principal(cur,VIEWER)
+        assert not allowed(current,'update') and not allowed(current,'delete')
+        with pytest.raises(TenantLinearError):work.require_route(cur,current,THREAD,PEER,GENERATION,update=True)
+    db.commit()
+    import tenant_external_dialog_documents as documents
+    from tenant_external_dialog_route import attest
+    monkeypatch.setattr(documents,'_connect',lambda:db)
+    route={'provider':'instagram','channel_id':SOURCE,'conversation_id':THREAD,'lead_id':0}
+    proof=attest(route,{'provider':'instagram','account_id':'1000','thread':THREAD,'peer':PEER,'generation':GENERATION})
+    with pytest.raises(TenantLinearError):
+        documents.operate(VIEWER,proof,{'action':'create','kind':'contact','fields':{'name':'Blocked'},
+            'request_id':str(uuid4()),'expected_route_revision':proof['source_revision']})
+    assert not db.execute('SELECT id FROM saas_crm_native_contacts WHERE tenant_id=%s',(A,))
+    db.commit()
+    for extra in ({},{'reply_to':'m1'}):
+        assert call(VIEWER,'send',page,forward,text='reply',revision=1,request=str(uuid4()),**extra)['state']=='accepted'
+    for mode,extra in [('work',{'action':'close'}),('send',{'template':{}}),('upload',{}),('message_action',{}),
+                       ('comment',{'note':'x'})]:
+        with pytest.raises(TenantLinearError):call(VIEWER,mode,page,forward,text='x',revision=1,request=str(uuid4()),**extra)
+    other={**page,'dialog':{**page['dialog'],'id':'other-thread'}}
+    change(STAFF,other,'accept',0)
+    with pytest.raises(TenantLinearError):call(VIEWER,'send',other,forward,text='other',revision=1,request=str(uuid4()))
+    change(STAFF,other,'close',1)
+    with pytest.raises(TenantLinearError):change(VIEWER,other,'start',2)
+    fresh={**other,'dialog':{**other['dialog'],'last_incoming':'m2','incoming_at':int((time.time()+1)*1000000)}}
+    reopened=call(VIEWER,'history',fresh)['work']
+    assert reopened['state']=='waiting' and reopened['available_actions']==['accept']
+    accepted=change(VIEWER,fresh,'accept',reopened['revision'])
+    assert call(VIEWER,'send',fresh,forward,text='new reply',revision=accepted['revision'],request=str(uuid4()))['state']=='accepted'
+    expired={**page,'dialog':{**page['dialog'],'incoming_at':int((time.time()-90000)*1000000)}}
+    with pytest.raises(TenantLinearError):call(VIEWER,'send',expired,forward,text='late',revision=1,request=str(uuid4()))
+    cold={**page,'dialog':{**page['dialog'],'id':'cold','last_incoming':None,'incoming_at':0}}
+    with pytest.raises(TenantLinearError):change(VIEWER,cold,'accept',0)
+    save(PROFILE,[37,38,39],2,assigned_direct_replies=False)
+    assert not call(VIEWER,'history',page)['can_reply']
+    save(PROFILE,[37,38],3,assigned_direct_replies=True)
+    with pytest.raises(TenantLinearError):call(VIEWER,'send',page,forward,text='revoked',revision=1,request=str(uuid4()))
+    assert len(sent)==3
+
+
 def test_workflow_notes_retries_transfer_and_newer_inbound(workspace,db):
     page=workspace
     waiting=call(STAFF,'history',page)
@@ -124,9 +204,23 @@ def test_exact_route_and_scope_revocation(workspace,db):
     with pytest.raises(TenantLinearError):call(STAFF,'read',page,read_through='m1')
 
 
-def test_http_work_comment_and_send_cross_only_their_own_boundary(workspace,db,monkeypatch):
+@pytest.mark.parametrize('source_only',[False,True])
+def test_http_work_comment_and_send_cross_only_their_own_boundary(workspace,db,monkeypatch,source_only):
     rev=work.source_revision(SOURCE,GENERATION,PEER)
     profile={**PROFILE,'role':'owner','active':True}
+    if source_only:
+        from tenant_dialog_access import sources
+        import tenant_platform
+        monkeypatch.setenv('TENANT_SCOPED_ACCESS_ENABLED','true')
+        monkeypatch.setattr(tenant_platform,'_connect',lambda:db)
+        db.execute("""UPDATE saas_tenant_members SET permissions='["dialogs","dialogs:view"]' WHERE tenant_id=%s AND telegram_id=39""",(A,))
+        db.commit()
+        params={'provider':'instagram','source_id':SOURCE}
+        sources(PROFILE,{**params,'expected_revision':0,'employee_ids':[],'assigned_direct_replies':True})
+        sources(PROFILE,{**params,'expected_revision':1,'employee_ids':[39]})
+        with db.cursor() as cur:
+            _,_,profile=work.principal(cur,VIEWER)
+        db.commit()
     meta_calls=[]
     async def run():
         async def gateway(request):
@@ -143,21 +237,22 @@ def test_http_work_comment_and_send_cross_only_their_own_boundary(workspace,db,m
             app=web.Application()
             app.router.add_route('*','/inbox',api.inbox_handler(lambda request:profile,'https://crm.test'))
             async with TestClient(TestServer(app)) as client:
-                base='/inbox?expected_tenant_id='+A+'&expected_user_id=11'
+                base='/inbox?expected_tenant_id='+A+'&expected_user_id='+str(profile['telegram_id'])
                 headers={'Origin':'https://crm.test'}
                 def data(**v):return {'thread':THREAD,'request':str(uuid4()),'source_revision':rev,**v}
                 assert (await client.post(base+'&work=1',json=data(action='accept',revision=0))).status==403
                 assert (await client.post(base+'&work=1',headers=headers,json=data(action='accept',revision=0))).status==200
-                assert (await client.post(base+'&comment=1',headers=headers,json=data(note='internal',revision=1))).status==200
+                assert (await client.post(base+'&comment=1',headers=headers,json=data(note='internal',revision=1))).status==(404 if source_only else 200)
                 assert meta_calls==[]
                 row=await client.get(base+'&thread='+THREAD+'&source_revision='+rev)
                 assert row.status==200 and (await row.json())['can_reply']
                 assert (await client.get(base+'&thread='+THREAD+'&source_revision='+rev,headers={'If-None-Match':row.headers['ETag']})).status==304
                 assert (await client.post(base,headers=headers,json=data(text='reply',revision=0))).status==409
-                assert (await client.post(base,headers=headers,json=data(text='reply',revision=1))).status==200
+                assert (await client.post(base,headers=headers,json=data(text='reply',revision=1,reply_to='m1'))).status==200
                 assert len(meta_calls)==1 and meta_calls[0]['text']=='reply'
+                assert meta_calls[0]['reply_to']=='m1'
                 assert (await client.post(base,headers=headers,json=data(text='other',revision=1,thread='other'))).status!=200
-                db.execute('UPDATE saas_tenant_members SET active=false WHERE tenant_id=%s AND telegram_id=11',(A,))
+                db.execute('UPDATE saas_tenant_members SET active=false WHERE tenant_id=%s AND telegram_id=%s',(A,profile['telegram_id']))
                 db.commit()
                 revoked=await client.get(base+'&thread='+THREAD+'&source_revision='+rev,headers={'If-None-Match':row.headers['ETag']})
                 assert revoked.status==404 and len(meta_calls)==1

@@ -50,5 +50,23 @@ function open(e,isCurrent=()=>true){e.w.document.dispatchEvent(new e.w.CustomEve
  assert.deepEqual(catalog.find(s=>s.source_id===off.source_id).employee_ids,[33,34]);
  assert.deepEqual(catalog.find(s=>s.source_id===removed.source_id).employee_ids,[33]);
  picker.dom.window.close();
+ const instagram=env(),requests=[];
+ let instagramRow={...source,provider:'instagram',name:'Instagram',assigned_direct_replies:true,employee_ids:[],revision:7};
+ instagram.w.fetch=async(_,options)=>{
+  if(options.method==='POST'){
+   const data=JSON.parse(options.body);requests.push(data);
+   instagramRow={...instagramRow,employee_ids:data.employee_ids,revision:8};
+  }
+  return {ok:true,json:async()=>({success:true,result:{sources:[instagramRow]}})};
+ };
+ open(instagram);await tick();
+ instagram.host.querySelector('.staff-source-toggle').click();
+ instagram.host.querySelector('input').click();
+ instagram.host.querySelector('.staff-source-save').click();await tick();await tick();
+ assert.equal(requests.length,1);
+ assert.deepEqual(requests[0],{source_id:source.source_id,employee_ids:[33],expected_revision:7,provider:'instagram',
+   expected_tenant_id:'a',expected_user_id:'11'});
+ assert.equal(instagram.host.querySelector('.staff-source-chip>span').textContent,'Instagram');
+ instagram.dom.window.close();
  console.log('PASS: source assignments retain other employees, bind identity/version, prevent repeat sends and discard stale card responses.');
 })().catch(e=>{console.error(e);process.exitCode=1});

@@ -163,11 +163,19 @@ def sources(profile,payload=None):
                 if not isinstance(ids,list) or len(ids)>200 or any(type(x) is not int or x<=0 for x in ids):
                     raise TenantLinearError('Выберите сотрудников компании.')
                 ids=sorted(set(ids))
+                audit={'employee_ids':ids}
+                if 'assigned_direct_replies' in payload and (payload.get('provider')!='instagram' or
+                        type(payload['assigned_direct_replies']) is not bool):
+                    raise TenantLinearError('invalid_instagram_reply_policy',400)
                 if payload.get('provider') == 'tiktok':
                     value = set_members(cur, tenant, actor, source, ids, expected)
                     tiktok.update(value)
                 elif payload.get('provider') == 'instagram':
-                    value = instagram_source.set_members(cur, tenant, actor, source, ids, expected)
+                    value = instagram_source.set_members(cur, tenant, actor, source, ids, expected,
+                        assigned_direct_replies=payload.get('assigned_direct_replies'))
+                    audit.update(provider='instagram',revision=value['revision'],
+                        previous_assigned_direct_replies=instagram['assigned_direct_replies'],
+                        assigned_direct_replies=value['assigned_direct_replies'])
                     instagram.update(value)
                 else:
                     cur.execute('''SELECT connect_channel_id FROM saas_connect_channels WHERE tenant_id=%s::uuid
@@ -188,7 +196,7 @@ def sources(profile,payload=None):
                       ON CONFLICT(tenant_id,source_id) DO UPDATE SET revision=saas_dialog_source_settings.revision+1''',(tenant,source))
                 cur.execute('''INSERT INTO saas_tenant_audit_events(id,tenant_id,actor_telegram_id,action,entity_type,entity_id,payload)
                   VALUES(%s::uuid,%s::uuid,%s,'dialog_source_members_updated','dialog_source',%s,%s::jsonb)''',
-                  (str(uuid.uuid4()),tenant,actor,source,json.dumps({'employee_ids':ids})))
+                  (str(uuid.uuid4()),tenant,actor,source,json.dumps(audit)))
             cur.execute('''SELECT 'connect' AS provider,ch.connect_channel_id::text AS source_id,ch.name,ch.active,
               COALESCE((SELECT jsonb_agg(ds.employee_id ORDER BY ds.employee_id) FROM saas_dialog_source_members ds
                 WHERE ds.tenant_id=ch.tenant_id AND ds.provider='connect' AND ds.source_id=ch.connect_channel_id),'[]'::jsonb) AS employee_ids,COALESCE((SELECT revision FROM saas_dialog_source_settings st WHERE st.tenant_id=ch.tenant_id AND st.source_id=ch.connect_channel_id),0) AS revision
