@@ -36,6 +36,7 @@ SEND = 'button[data-e2e="message-send"], [data-e2e="dm-new-send-btn"][role="butt
 log = logging.getLogger(__name__)
 CARD_LEASE_SECONDS = 35
 POST_SCAN_HANDOFF_SECONDS = 60
+OWNER_PROOF_RECHECK_SECONDS = 5
 
 
 class PairingPostponed(Exception):
@@ -422,14 +423,14 @@ class RailwayBrowser:
             if not self.window_key and not on_inbox(page):
                 await page.locator(f':is({SELF}):visible, {VERIFICATION}').first.wait_for(timeout=12000)
             returned_to_inbox = False
-            checked_profile = False
+            next_owner_check = 0.0
             while True:
                 try:
                     await self.check_login_page(page)
                     who = await identity(page) if first_party(page.url) else None
-                    if not who and on_inbox(page) and not checked_profile:
-                        checked_profile = True
+                    if not who and on_inbox(page) and time.monotonic() >= next_owner_check:
                         who = await inbox_identity(page, self.owner)
+                        next_owner_check = time.monotonic() + OWNER_PROOF_RECHECK_SECONDS
                         if not who:
                             self.last_pairing["site_event"] = "inbox_owner_unverified"
                 except BrowserError as exc:
