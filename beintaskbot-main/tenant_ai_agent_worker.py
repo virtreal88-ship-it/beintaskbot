@@ -675,7 +675,10 @@ async def process_one(job, kommo_request, wait_slot, logger):
             prompt += '\nExpert evidence is advisory and may be incomplete. Verify recommendations, ask for missing information or recommend a human; never claim resolution without confirmation.'
         assert_job_allowed(job)
         assert_reservation_current(job,reservation)
-        call = asyncio.create_task(asyncio.to_thread(generate,reservation['api_key'],model,'reply',lines,'',
+        from tenant_ai_spend_budget import account_response
+        call = asyncio.create_task(asyncio.to_thread(account_response,job['tenant_id'],
+            reservation.get('spend_call_key'),'active_primary',
+            generate,reservation['api_key'],model,'reply',lines,'',
             instructions=prompt,extra_context=extra_context,images=images,with_usage=True))
         try:
             phase = 'model_generation'
@@ -702,7 +705,9 @@ async def process_one(job, kommo_request, wait_slot, logger):
                     assert_job_allowed(job)
                     prior_usage=usage if isinstance(usage,dict) else {}
                     assert_reservation_current(job,reservation)
-                    generated,usage=await asyncio.to_thread(generate,reservation['api_key'],model,'reply',lines,'',
+                    from tenant_ai_spend_budget import account_response
+                    generated,usage=await asyncio.to_thread(account_response,job['tenant_id'],
+                        'active-retry:'+reservation['run_id'],'active_primary_retry',generate,reservation['api_key'],model,'reply',lines,'',
                         instructions=prompt+'\n\n'+prompt_instructions(),extra_context=retry_context,images=images,with_usage=True)
                     total_usage={key:int(prior_usage.get(key) or 0)+int((usage or {}).get(key) or 0)
                         for key in ('input_tokens','output_tokens','total_tokens')}
@@ -1181,7 +1186,10 @@ async def process_connect_one(job, logger):
         if not case_context_turn:await asyncio.to_thread(episode_execution.check_sources)
         assert_reservation_current(job,reservation)
         await asyncio.to_thread(_check_connect_media,job,reservation,lines=lines)
-        draft, usage = await asyncio.to_thread(generate, reservation['api_key'], model, 'reply', lines, '',
+        from tenant_ai_spend_budget import account_response
+        draft, usage = await asyncio.to_thread(account_response,job['tenant_id'],
+                                        reservation.get('spend_call_key'),'active_primary',
+                                        generate, reservation['api_key'], model, 'reply', lines, '',
                                         instructions=prompt,
                                         extra_context={'greeting_context':greeting_context(lines), 'language':reservation['agent_language'], 'style':reservation['agent_style'],
                                                        'knowledge':knowledge, 'latest_client_message_id':source_id,
@@ -1331,7 +1339,9 @@ async def process_connect_one(job, logger):
                 assert_job_allowed(job)
                 assert_reservation_current(job,reservation)
                 await asyncio.to_thread(_check_connect_media,job,reservation,lines=lines)
-                draft,usage=await asyncio.to_thread(generate,reservation['api_key'],model,'reply',lines,'',
+                from tenant_ai_spend_budget import account_response
+                draft,usage=await asyncio.to_thread(account_response,job['tenant_id'],
+                    'active-retry:'+reservation['run_id'],'active_primary_retry',generate,reservation['api_key'],model,'reply',lines,'',
                     instructions=prompt+'\n\n'+prompt_instructions(),
                     extra_context={'greeting_context':greeting_context(lines), 'language':reservation['agent_language'],'style':reservation['agent_style'],
                     'knowledge':verified_knowledge,'latest_client_message_id':source_id,'latest_client_message':query,
