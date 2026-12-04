@@ -1,7 +1,7 @@
 """Authenticated same-origin APIs, expected company/user checked before provider I/O."""
 import asyncio
 from aiohttp import web
-from tenant_chat_ai_settings import read, save, available_models, test_model, recorded_voice_read_access
+from tenant_chat_ai_settings import read, save, available_models, test_model, recorded_voice_read_access, save_company_limit
 from tenant_linear_policy import TenantLinearError
 from tenant_request_origin import require_json_post
 from tenant_chat_ai_provider import ChatAIProviderError, safe_failure_code
@@ -27,7 +27,10 @@ def handler(member_from_request, canonical_origin, logger, *, settings=False):
                     # The old company-model endpoint has no conversation/agent
                     # binding. It must not bypass assigned-agent admission.
                     raise TenantLinearError('Откройте диалог и используйте AI назначенного агента. Если агент не назначен, сначала назначьте его.',409)
-                result = await asyncio.to_thread(save, profile, data)
+                if data.get('action') == 'save_spend_limit':
+                    result = await asyncio.to_thread(save_company_limit, profile, data)
+                else:
+                    result = await asyncio.to_thread(save, profile, data)
             return web.json_response({'success': True, **result}, headers=headers)
         except TenantLinearError as error:
             return web.json_response({'success': False, 'error': str(error), 'keep_request': getattr(error, 'keep_request', False)}, status=error.status, headers=headers)
