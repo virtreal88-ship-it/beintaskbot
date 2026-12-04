@@ -26,6 +26,60 @@ def limit_microusd(tenant_id):
         return 0
 
 
+COMPANY_LIMIT_POLICY = 'company_ai_spend_limit'
+
+
+def _limit_lock(cur, tenant_id):
+    cur.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s,0))", ('tenant-ai-spend:' + str(tenant_id),))
+
+
+def _company_limit(cur, tenant_id, ceiling):
+    if not ceiling:
+        return 0, ''
+    cur.execute("""SELECT value FROM saas_tenant_workflow_policies
+        WHERE tenant_id=%s::uuid AND policy_key=%s""", (tenant_id, COMPANY_LIMIT_POLICY))
+    row = cur.fetchone()
+    data = row.get('value') if row else {}
+    if not isinstance(data, dict):
+        raise TenantLinearError('ai_spend_limit_unavailable', 503)
+    cap = data.get('cap_microusd', ceiling)
+    if type(cap) is not int or cap <= 0:
+        raise TenantLinearError('ai_spend_limit_unavailable', 503)
+    return min(cap, ceiling), data.get('revision') or ''
+
+
+def _used(cur, tenant_id):
+    cur.execute("""SELECT COALESCE(sum(CASE WHEN state IN ('reserved','unknown') THEN reserved_microusd
+                    ELSE COALESCE(actual_microusd,reserved_microusd) END),0) AS used
+                   FROM saas_ai_spend_reservations WHERE tenant_id=%s::uuid""", (tenant_id,))
+    return int((cur.fetchone() or {}).get('used') or 0)
+
+
+def company_limit_status(cur, tenant_id):
+    ceiling = limit_microusd(tenant_id)
+    if not ceiling:
+        return None
+    cap, revision = _company_limit(cur, tenant_id, ceiling)
+    return {'cap_microusd':cap, 'remaining_microusd':max(0, cap-_used(cur, tenant_id)),
+            'ceiling_microusd':ceiling, 'revision':revision}
+
+
+def set_company_limit(cur, tenant_id, actor, amount, revision):
+    ceiling = limit_microusd(tenant_id)
+    if not ceiling or type(amount) is not int or not 0 < amount <= ceiling:
+        raise TenantLinearError('ai_spend_limit_outside_company_ceiling', 400)
+    _limit_lock(cur, tenant_id)
+    previous, current_revision = _company_limit(cur, tenant_id, ceiling)
+    if revision != current_revision:
+        raise TenantLinearError('ai_spend_limit_changed', 409)
+    if amount != previous:
+        cur.execute("""INSERT INTO saas_tenant_workflow_policies (tenant_id,policy_key,value,updated_by)
+            VALUES(%s::uuid,%s,%s::jsonb,%s) ON CONFLICT(tenant_id,policy_key) DO UPDATE
+            SET value=EXCLUDED.value,updated_by=EXCLUDED.updated_by,updated_at=now()""",
+            (tenant_id, COMPANY_LIMIT_POLICY, json.dumps({'cap_microusd':amount, 'revision':str(uuid.uuid4())}), actor))
+    return company_limit_status(cur, tenant_id)
+
+
 def price(model):
     raw = _json_env('AI_MODEL_PRICES_MICROUSD_PER_MILLION').get(str(model))
     if not isinstance(raw, dict):
@@ -37,20 +91,40 @@ def price(model):
         return None
 
 
-def instagram_manual_standard_price(model):
-    """Bound the exact missing Sol tariff only for a Standard Instagram draft."""
-    if model != 'gpt-6.2-sol':
-        return None
+# Exact model IDs, Standard rate ceilings in millionths of USD per million
+# tokens. Conservatively cover higher long-context and cache-write rates.
+# Provider requests using these defaults must explicitly use Standard.
+# https://developers.openai.com/api/docs/pricing
+_STANDARD_RESPONSE_MAX = {
+    'gpt-4.1': (7_000_000, 28_000_000),
+    'gpt-4.1-2025-04-14': (7_000_000, 28_000_000),
+    'gpt-5.4': (5_000_000, 22_500_000),
+    'gpt-5.4-mini': (1_500_000, 9_000_000),
+    'gpt-5.4-nano': (400_000, 2_500_000),
+    'gpt-5.4-pro': (60_000_000, 270_000_000),
+    'gpt-5.5': (10_000_000, 45_000_000),
+    'gpt-5.5-pro': (60_000_000, 270_000_000),
+    'gpt-5.6-luna': (400_000, 2_400_000),
+    'gpt-5.6-sol': (10_000_000, 45_000_000),
+    'gpt-5.6-terra': (4_000_000, 18_000_000),
+    'gpt-6-astra': (50_000_000, 75_000_000),
+    'gpt-6-luna': (500_000, 750_000),
+    'gpt-6-sol': (10_000_000, 15_000_000),
+    'gpt-6.1-sol': (10_000_000, 15_000_000),
+    'gpt-6.1-terra': (5_000_000, 7_500_000),
+    'gpt-6.2-astra': (40_000_000, 60_000_000),
+    'gpt-6.2-sol': (10_000_000, 15_000_000),
+}
+
+
+def standard_response_fallback(model):
     try:
         configured = json.loads(os.getenv('AI_MODEL_PRICES_MICROUSD_PER_MILLION') or '{}')
     except ValueError:
         return None
     if not isinstance(configured, dict) or model in configured:
         return None  # Explicit rates or invalid/disabled entries still win.
-    # Published Standard long-context ceiling, including a possible 12h
-    # cache write. All input is conservatively counted at that ceiling.
-    # https://developers.openai.com/api/docs/models/gpt-6.2-sol
-    return (10_000_000, 15_000_000)
+    return _STANDARD_RESPONSE_MAX.get(model)
 
 
 def media_price(model, operation):
@@ -175,7 +249,8 @@ def reserve(cur, tenant_id, call_key, kind, model, input_upper=0, output_upper=0
     if not prices:
         raise TenantLinearError('ai_spend_price_unknown', 409)
     amount = _total_cost_upper(prices, total_upper) if total_upper else _cost(prices, input_upper, output_upper)
-    cur.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s,0))", ('tenant-ai-spend:' + str(tenant_id),))
+    _limit_lock(cur, tenant_id)
+    cap, _ = _company_limit(cur, tenant_id, cap)
     cur.execute('SELECT id,state,campaign_id,grant_id FROM saas_ai_spend_reservations WHERE tenant_id=%s::uuid AND call_key=%s FOR UPDATE',
                 (tenant_id, str(call_key)[:200]))
     old = cur.fetchone()
@@ -185,10 +260,7 @@ def reserve(cur, tenant_id, call_key, kind, model, input_upper=0, output_upper=0
         if old['state'] in {'reserved', 'unknown', 'settled'}:
             return str(old['id'])
         raise TenantLinearError('ai_spend_reservation_released', 409)
-    cur.execute('''SELECT COALESCE(sum(CASE WHEN state IN ('reserved','unknown') THEN reserved_microusd
-                    ELSE COALESCE(actual_microusd,reserved_microusd) END),0) AS used
-                   FROM saas_ai_spend_reservations WHERE tenant_id=%s::uuid''', (tenant_id,))
-    if cap and int((cur.fetchone() or {}).get('used') or 0) + amount > cap:
+    if cap and _used(cur, tenant_id) + amount > cap:
         raise TenantLinearError('ai_spend_budget_exhausted', 429)
     _grant_admit(cur,tenant_id,campaign_id,amount)
     reservation_id = str(uuid.uuid4())
@@ -220,7 +292,8 @@ def reserve_media(cur, tenant_id, call_key, kind, model, operation, units, *, ca
     if unit is None:
         raise TenantLinearError('ai_spend_media_price_unknown', 409)
     amount = unit * units
-    cur.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s,0))", ('tenant-ai-spend:' + str(tenant_id),))
+    _limit_lock(cur, tenant_id)
+    cap, _ = _company_limit(cur, tenant_id, cap)
     cur.execute('SELECT id,state,campaign_id,grant_id FROM saas_ai_spend_reservations WHERE tenant_id=%s::uuid AND call_key=%s FOR UPDATE',
                 (tenant_id, str(call_key)[:200]))
     old = cur.fetchone()
@@ -230,10 +303,7 @@ def reserve_media(cur, tenant_id, call_key, kind, model, operation, units, *, ca
         if old['state'] in {'reserved', 'unknown', 'settled'}:
             return str(old['id'])
         raise TenantLinearError('ai_spend_reservation_released', 409)
-    cur.execute('''SELECT COALESCE(sum(CASE WHEN state IN ('reserved','unknown') THEN reserved_microusd
-                    ELSE COALESCE(actual_microusd,reserved_microusd) END),0) AS used
-                   FROM saas_ai_spend_reservations WHERE tenant_id=%s::uuid''', (tenant_id,))
-    if cap and int((cur.fetchone() or {}).get('used') or 0) + amount > cap:
+    if cap and _used(cur, tenant_id) + amount > cap:
         raise TenantLinearError('ai_spend_budget_exhausted', 429)
     _grant_admit(cur,tenant_id,campaign_id,amount)
     reservation_id = str(uuid.uuid4())
@@ -333,3 +403,57 @@ def release(tenant_id, call_key, *, campaign_id=None, track_uncapped=False):
             cur.execute("UPDATE saas_ai_spend_reservations SET state='released',actual_microusd=0,completed_at=now() WHERE tenant_id=%s::uuid AND call_key=%s AND state='reserved' AND (%s OR campaign_id=%s::uuid)",
                         (tenant_id, str(call_key)[:200],bool(limit_microusd(tenant_id)) or track_uncapped,campaign_id))
         conn.commit()
+
+
+def account_response(tenant_id, call_key, kind, generator, credential, model, mode, lines, draft, **options):
+    """One paid Responses call under the same company ledger; no send effects."""
+    if not limit_microusd(tenant_id):
+        return generator(credential, model, mode, lines, draft, **options)
+    if not isinstance(call_key, str) or not call_key or len(call_key)>200:
+        raise TenantLinearError('ai_spend_request_key_required',409)
+    from tenant_chat_ai_provider import request_payload
+
+    fallback = standard_response_fallback(model)
+    context = {key:options[key] for key in ('instructions','extra_context','max_output_tokens') if key in options}
+    if fallback:
+        options['service_tier'] = 'default'
+    wire = request_payload(model, mode, lines, draft, **context)
+    # Wire bytes bound text tokens, and images need their own bound instead
+    # of charging base64 bytes as text. The tenant can never bypass admission.
+    input_upper = len(json.dumps(wire).encode()) + 8192 + 32768 * len(options.get('images') or [])
+    tariff = {'_bounded_prices':fallback} if fallback else {}
+    settlement = {'reserved_prices':fallback} if fallback else {}
+    with _connect() as conn:
+        ensure_schema(conn)
+        with conn.cursor() as cur:
+            _limit_lock(cur, tenant_id)
+            cur.execute("SELECT 1 FROM saas_ai_spend_reservations WHERE tenant_id=%s::uuid AND call_key=%s",
+                        (tenant_id, str(call_key)[:200]))
+            if cur.fetchone():
+                raise TenantLinearError('ai_spend_request_already_used',409)
+            reserve(cur, tenant_id, call_key, kind, model, input_upper, wire['max_output_tokens'], **tariff)
+        conn.commit()
+    wants_usage = options.get('with_usage') is True
+    options['with_usage'] = True
+    options['strict_usage'] = True
+    guard = options.get('before_dispatch')
+    denied_before_io = False
+    if guard:
+        def check(wire):
+            nonlocal denied_before_io
+            try:
+                guard(wire)
+            except Exception:
+                denied_before_io = True
+                raise
+        options['before_dispatch'] = check
+    try:
+        result, usage = generator(credential, model, mode, lines, draft, **options)
+    except Exception:
+        if denied_before_io:
+            release(tenant_id, call_key)
+        else:
+            settle(tenant_id, call_key, None, unknown=True, **settlement)
+        raise
+    settle(tenant_id, call_key, usage, unknown=usage is None, **settlement)
+    return (result, usage) if wants_usage else result
