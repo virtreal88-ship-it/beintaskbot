@@ -147,10 +147,10 @@ async function verifyOwnerOverview(){
  d.dispatchEvent(new w.CustomEvent('tenant-profile',{detail:profile}));
  await w.tenantOperator.refresh();
  const lifecycle=d.querySelector('#operatorLifecycle');
- assert.equal(d.querySelectorAll('#operatorAdvanced select').length,3);
+ assert.equal(d.querySelectorAll('#operatorAdvanced select').length,4);
  assert.deepEqual([...lifecycle.options].map(option=>option.value),['all','active','completed']);
  const channel=d.querySelector('#operatorChannel');
- assert.equal(channel.closest('#operatorAdvanced'),null,'channel moved out of advanced filters');
+ assert.equal(channel.closest('#operatorAdvanced'),d.querySelector('#operatorAdvanced'),'channel is available inside advanced filters');
  const whatsapp=[...d.querySelectorAll('#operatorSourceItems button')].find(button=>button.textContent==='WhatsApp');
  assert(whatsapp&&!whatsapp.disabled);whatsapp.click();await tick();await tick();
  assert.equal(channel.value,'connect:*');
@@ -199,7 +199,8 @@ async function verifyOwnerOverview(){
  assert(!d.querySelector('#sendChat').disabled);
  d.dispatchEvent(new w.CustomEvent('tenant-profile',{detail:{...profile,member:{...profile.member,role:'operator'}}}));
  await tick();
- assert.equal(d.querySelectorAll('#operatorAdvanced select').length,3);
+ assert.equal(d.querySelectorAll('#operatorAdvanced select').length,4);
+ assert.equal(d.querySelector('#operatorChannel').closest('#operatorAdvanced'),d.querySelector('#operatorAdvanced'),'operator keeps access to the channel filter');
  assert(!calls.filter(c=>c.url.pathname.endsWith('/dialogs')).at(-1).url.searchParams.has('owner_overview'));
  dom.window.close();
 }
