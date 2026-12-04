@@ -357,7 +357,7 @@ def configuration_options(profile):
                 tenant = str(current['tenant_id'])
                 options = scoped_options(cur, current)
             else:
-                tenant, _ = _authorize(cur, profile)
+                tenant, actor = _authorize(cur, profile)
                 cur.execute('''SELECT pipeline_id,name,
                     CASE WHEN settings->>'provider'='beintaskbot'
                       OR (COALESCE(settings->>'provider','')='' AND pipeline_id !~ '^[1-9][0-9]*$')
@@ -379,6 +379,9 @@ def configuration_options(profile):
                 from tenant_tiktok_source import card_source
                 tiktok = card_source({**profile, 'tenant_id':tenant})
                 external = [{'id':tiktok['source_id'],'provider':'tiktok','name':tiktok['name']}] if tiktok else []
+                from tenant_instagram_source import agent_channel
+                if instagram := agent_channel(cur,tenant,actor):
+                    external.append({'id':instagram,'provider':'instagram','name':'Instagram'})
                 from tenant_operator_widget_queue import source as widget_source
                 widget = widget_source(cur, {**profile,'tenant_id':tenant}, 'update')
                 if widget:
@@ -561,6 +564,11 @@ def save_agent(profile, data, *, agent_id=None, connection=None):
                     binding = widget_source(cur, {**profile,'tenant_id':tenant}, 'update')
                     if not binding or str(binding[0]) != scope['channel_id']:
                         raise TenantLinearError('Widget source is unavailable.',409)
+                    continue
+                if scope.get('provider') == 'instagram':
+                    from tenant_instagram_source import agent_channel
+                    if scope['channel_id'] != agent_channel(cur,tenant,actor):
+                        raise TenantLinearError('instagram_source_unavailable',409)
                     continue
                 if scope.get('provider') == 'tiktok':
                     from tenant_tiktok_source import source_for

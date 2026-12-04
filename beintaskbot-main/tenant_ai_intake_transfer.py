@@ -23,11 +23,28 @@ def lock_connect_transfer_target(cur,tenant,actor,route,target):
     cur.fetchall()
 
 
-def local_transfer(conn,cur,tenant,actor,operation,route,target):
+def local_transfer(conn,cur,tenant,actor,operation,route,target,*,evidence=None):
     from tenant_ai_tool_source import route_key
 
     provider = route['provider']
     profile = {'tenant_id':tenant,'telegram_id':actor}
+    if provider == 'instagram':
+        from tenant_instagram_ai import require_live
+        from tenant_instagram_work import _change,_targets,principal,route_key as work_key
+        from tenant_dialog_presence import is_transfer_online
+        _,_,current=principal(cur,profile,'update')
+        if not evidence or evidence.get('actor')!=actor:
+            raise TenantLinearError('ai_dialog_assignment_required',409)
+        work=require_live(cur,tenant,route,evidence)
+        if not _targets(cur,current,target=target) or not is_transfer_online(
+                cur,tenant,target,source_channel=None,lock=True,online_only=True):
+            raise TenantLinearError('ai_tool_transfer_target_unavailable',403)
+        proof=evidence['proof']
+        key=work_key(current,route['conversation_id'],proof['peer_id'],proof['generation'])
+        updated=_change(cur,key,work,'transfer',actor,target,operation,None,evidence['last_incoming'])
+        if updated.get('operator_id')!=target:
+            raise TenantLinearError('ai_tool_transfer_unconfirmed',409)
+        return {'responsible_id':target}
     if provider == 'connect':
         from tenant_dialog_lifecycle import _mutate_once, _row
         row = _row(cur,tenant,route['channel_id'],route['conversation_id']) or {}

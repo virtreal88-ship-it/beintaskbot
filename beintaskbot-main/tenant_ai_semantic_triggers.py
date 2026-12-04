@@ -25,7 +25,7 @@ def validate(value):
         raise TenantLinearError('Invalid dialogue state.')
     if result['channel']:
         provider, separator, channel = result['channel'].partition(':')
-        if not separator or not channel or provider not in {'connect','kommo','tiktok','operator_widget'}:
+        if not separator or not channel or provider not in {'connect','kommo','tiktok','instagram','operator_widget'}:
             raise TenantLinearError('Invalid trigger source.')
     for key, minimum, maximum, default in (('priority', 0, 100, 50), ('limit', 0, 100, 1)):
         number = value.get(key, default)

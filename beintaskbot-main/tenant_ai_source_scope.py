@@ -1,6 +1,6 @@
 """Agent eligibility for a route already verified by its transport adapter."""
 ALL = 'all_channels'
-SUPPORTED = frozenset({'connect', 'kommo', 'tiktok', 'operator_widget'})
+SUPPORTED = frozenset({'connect', 'kommo', 'tiktok', 'instagram', 'operator_widget'})
 
 
 def rows(scopes):
@@ -22,7 +22,7 @@ def matching_scope(scopes, provider, channel, *, pipeline='', stage='', group=Fa
         selected = str(row.get('channel_id') or '').strip().casefold()
         if selected and selected != channel:
             continue
-        if provider in {'tiktok', 'operator_widget'} and not selected:
+        if provider in {'tiktok', 'instagram', 'operator_widget'} and not selected:
             continue
         if group and (not selected or row.get('allow_group_messages') is not True):
             continue

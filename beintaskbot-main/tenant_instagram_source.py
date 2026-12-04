@@ -41,3 +41,12 @@ def set_members(cur,tenant,actor,source,ids,expected):
         raise TenantLinearError('instagram_source_unavailable',404)
     from tenant_tiktok_source import save_external_source_members
     return save_external_source_members(cur,tenant,actor,'instagram_dialog_source_'+source,ids,expected)
+
+
+def agent_channel(cur,tenant,actor):
+    """Return the configured Direct source only to staff who may work on it."""
+    from tenant_scoped_access_store import read_access_profile
+    source=source_for(tenant)
+    if source and allowed(read_access_profile(cur,tenant,actor,lock=True),'update'):
+        return source
+    return None

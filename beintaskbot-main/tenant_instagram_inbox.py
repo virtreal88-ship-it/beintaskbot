@@ -8,7 +8,7 @@ from uuid import UUID
 
 from aiohttp import ClientError, ClientSession, ClientTimeout, web
 from psycopg import OperationalError
-from psycopg.errors import UndefinedTable
+from psycopg.errors import UndefinedColumn, UndefinedTable
 from tenant_ai_agents_api import _expected, _origin
 from tenant_browser_calls_api import HEADERS, body
 from tenant_instagram_api import target
@@ -24,12 +24,14 @@ COMMON = {'expected_tenant_id','expected_user_id','source_revision'}
 
 
 def _mode(request):
+    if len(request.query)!=len(set(request.query)): raise TenantLinearError('invalid_request',400)
     query=set(request.query)-COMMON
     if request.method=='GET':
         if query=={'transfer_targets','thread'} and request.query['transfer_targets']=='1': return 'targets'
         if 'thread' in query and query<={'thread','before','limit'}: return 'history'
         if query<={'limit','offset'}: return 'list'
     if request.method=='POST':
+        if query=={'ai'} and request.query['ai'] in ('reply','review','assign'): return request.query['ai']
         for name in ('work','read','comment'):
             if query=={name} and request.query[name]=='1': return name
         if not query: return 'send'
@@ -40,7 +42,8 @@ def _body(mode,data):
     fields={'send':{'thread','request','text','revision','source_revision'},
             'work':{'thread','request','action','revision','source_revision'},
             'comment':{'thread','request','note','revision','source_revision'},
-            'read':{'thread','read_through','source_revision'}}[mode]
+            'read':{'thread','read_through','source_revision'},
+            **{name:{'thread','request','source_message_id','revision','source_revision'} for name in ('reply','review','assign')}}[mode]
     if not isinstance(data,dict): raise ValueError
     if mode=='send' and 'reply_to' in data:
         fields.add('reply_to')
@@ -50,14 +53,21 @@ def _body(mode,data):
         if 'reply_to' in data:raise ValueError
         validate(data.get('text'),data['template'])
         fields.add('template')
+    if mode=='assign':
+        fields.update(('agent_id','assignment_revision'))
+        if type(data.get('assignment_revision')) is not int or not 0<=data['assignment_revision']<2**63: raise ValueError
+        if data.get('agent_id') is not None:
+            if not isinstance(data['agent_id'],str): raise ValueError
+            data['agent_id']=str(UUID(data['agent_id']))
     if mode=='work':
         if data.get('action')=='transfer': fields.add('target')
         if data.get('action')=='dismiss': fields.add('message')
     if set(data)!=fields: raise ValueError
     if mode!='read':
         if type(data['revision']) is not int or not 0<=data['revision']<2**63: raise ValueError
+        if not isinstance(data['request'],str): raise ValueError
         data['request']=str(UUID(data['request']))
-    for name in fields-{'revision','template'}:
+    for name in fields-{'revision','template','assignment_revision','agent_id'}:
         if not isinstance(data[name],str) or not data[name] or '\x00' in data[name]: raise ValueError
     if mode=='work' and (data['action'] not in {'accept','start','close','transfer','dismiss','takeover'}
             or 'target' in data and not re.fullmatch('[1-9][0-9]{0,17}',data['target'])):
@@ -115,6 +125,10 @@ async def handle(request,member,origin):
                 raise ValueError
             if not isinstance(revision,str) or not re.fullmatch(r'[0-9a-f]{64}',revision):
                 raise TenantLinearError('external_route_changed',409)
+            if mode in ('reply','review','assign'):
+                from tenant_instagram_ai import draft
+                result=await draft(profile,request.query['ai'],data)
+                return web.json_response(result,headers=HEADERS)
             if mode=='history':
                 params={k:request.query[k] for k in ('thread','before','limit') if k in request.query}
                 page=await _fetch(url,headers,params)
@@ -125,6 +139,12 @@ async def handle(request,member,origin):
                 raise TenantLinearError('external_route_unproven',409)
             pool=dispatch_io if mode in {'send','read'} else dialog_io
             result=await pool.run(operate,profile,mode,page,revision,data,lambda payload:_forward(url,headers,payload))
+            if mode=='history' and not request.query.get('before') and result.get('can_reply'):
+                from tenant_instagram_ai import options
+                try:
+                    result['ai']=await dialog_io.run(options,profile,result)
+                except (UndefinedTable,UndefinedColumn,OperationalError,CapacityUnavailable):
+                    result['ai']={'available':False,'reason':'ai_company_not_ready'}
         if writing:
             return web.json_response(result,headers=HEADERS)
         raw=json.dumps(result,ensure_ascii=False,separators=(',',':')).encode()

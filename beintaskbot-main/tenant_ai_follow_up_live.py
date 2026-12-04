@@ -52,10 +52,13 @@ def provision(cur):
 def _admit(cur,profile,route,evidence=None):
     if not enabled('AI_AGENTS_ENABLED'):
         raise TenantLinearError('ai_follow_up_live_unavailable',409)
+    # On Direct the workflow lock precedes the agent binding lock, as it does for reassignment.
+    state=route_state(cur,profile['tenant_id'],route,evidence) if route['provider']=='instagram' else None
     tenant,actor,_,agent=active_agent(cur,profile,route,respect_schedule=False)
     grants=_allowed_tools(cur,tenant,agent['id'])
-    state=route_state(cur,tenant,route,evidence)
-    if (not state and route['provider']=='tiktok'
+    if state is None:
+        state=route_state(cur,tenant,route,evidence)
+    if (not state and route['provider'] in ('tiktok','instagram')
             or state.get('state')=='paused'
             or (state.get('state')=='human' and state.get('reason')!='manual_mode')):
         raise TenantLinearError('ai_follow_up_live_unavailable',409)
@@ -87,14 +90,16 @@ def _dialog_rows(cur,tenant,agent,actor,route):
         LEFT JOIN saas_ai_tool_operations o ON (o.tenant_id,o.agent_id,o.id)=(f.tenant_id,f.agent_id,f.operation_id)
         WHERE f.tenant_id=%s AND f.agent_id=%s AND f.actor_id=%s
           AND f.channel_id=%s AND f.conversation_id=%s AND f.context->>'provider'=%s
+          AND (%s!='instagram' OR f.context->>'source_revision'=%s)
         ORDER BY (f.state='active') DESC,f.created_at DESC,f.id LIMIT 12""",
-        (tenant,agent,actor,route['channel_id'],route['conversation_id'],route['provider']))
+        (tenant,agent,actor,route['channel_id'],route['conversation_id'],route['provider'],
+         route['provider'],route.get('source_revision')))
     return [dict(row) for row in cur.fetchall()]
 
 
 async def execute_request(profile,data):
     evidence=None
-    if data.get('provider')=='tiktok':
+    if data.get('provider') in ('tiktok','instagram'):
         evidence=await read_remote_source(profile,_route(data))
     return await asyncio.to_thread(execute,profile,data,evidence=evidence)
 
@@ -107,9 +112,18 @@ def execute(profile,data,*,evidence=None):
     fields={'provider','channel_id','conversation_id','lead_id','action'}
     action = data.get('action')
     extra = {'list':set(),'start':{'scenario_id','scenario_version'},'cancel':{'sequence_id'}}
+    if data.get('provider')=='instagram':
+        fields.add('source_revision')
+        extra['start'].update(('revision','source_message_id'))
     if not isinstance(action,str) or action not in extra or set(data)!=fields|extra[action]:
         raise TenantLinearError('ai_follow_up_live_invalid_request',400)
     route = _route(data)
+    if route['provider']=='instagram':
+        if (not evidence or evidence['proof']['source_revision']!=data['source_revision']
+                or action=='start' and (type(data['revision']) is not int or data['revision']!=evidence['work_revision']
+                or data['source_message_id']!=(evidence.get('message') or {}).get('id'))):
+            raise TenantLinearError('ai_follow_up_changed',409)
+        route['source_revision']=data['source_revision']
     with _connect() as conn, conn.cursor() as cur:
         tenant=identifier(profile.get('tenant_id'))
         lock_source(cur,tenant,route)
@@ -135,8 +149,10 @@ def execute(profile,data,*,evidence=None):
             ident=identifier(data['sequence_id'])
             cur.execute("""UPDATE saas_ai_follow_up_live SET state='cancelled',reason='cancelled_by_staff'
               WHERE tenant_id=%s AND agent_id=%s AND id=%s AND actor_id=%s AND channel_id=%s
-                AND conversation_id=%s AND context->>'provider'=%s AND state='active' RETURNING operation_id""",
-              (tenant,agent['id'],ident,actor,route['channel_id'],route['conversation_id'],route['provider']))
+                AND conversation_id=%s AND context->>'provider'=%s AND state='active'
+                AND (%s!='instagram' OR context->>'source_revision'=%s) RETURNING operation_id""",
+              (tenant,agent['id'],ident,actor,route['channel_id'],route['conversation_id'],route['provider'],
+               route['provider'],route.get('source_revision')))
             current=cur.fetchone()
             if current:
                 _cancel_operation(cur,tenant,current['operation_id'])
@@ -304,7 +320,7 @@ def _due(remote):
         if not cur.fetchone()['ready']:
             return []
         cur.execute("""SELECT tenant_id::text,agent_id,id,context,actor_id FROM saas_ai_follow_up_live
-          WHERE state='active' AND check_at<=now() AND (context->>'provider'='tiktok')=%s
+          WHERE state='active' AND check_at<=now() AND ((context->>'provider') IN ('tiktok','instagram'))=%s
           ORDER BY check_at,id LIMIT 10""",(remote,))
         return list(cur.fetchall())
 
