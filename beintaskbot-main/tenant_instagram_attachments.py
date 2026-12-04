@@ -118,9 +118,9 @@ def handler(member,origin,*,actions=False):
             else:
                 mode='attachment'
                 fields.update(('message','key'))
-                if 'download' in data:
-                    fields.add('download')
-                    if data['download']!='1': raise ValueError
+                options = {'download','preview'}.intersection(data)
+                if len(options)>1 or any(data[k]!='1' for k in options): raise ValueError
+                fields.update(options)
                 params['message']=_identifier(data,'message',1024)
                 params['key']=_identifier(data,'key',32)
                 if not re.fullmatch('[0-9a-f]{32}',params['key']): raise ValueError
@@ -149,6 +149,12 @@ def handler(member,origin,*,actions=False):
                 # Also recheck access after waiting for the remote CDN.
                 await dialog_io.run(operate,profile,mode,page,revision,control,lambda route:None)
                 mime,blob=result
+                if data.get('preview'):
+                    if mime!='application/pdf' or not blob.startswith(b'%PDF-') or not blob[-4096:].rstrip().endswith(b'%%EOF'):
+                        raise TenantLinearError('attachment_unavailable',415)
+                    return web.Response(body=blob,content_type=mime,headers={**HEADERS,'Content-Disposition':'inline',
+                        'Content-Security-Policy':"default-src 'none'; sandbox; frame-ancestors 'none'; base-uri 'none'",
+                        'X-Frame-Options':'DENY','Cross-Origin-Opener-Policy':'same-origin'})
                 disposition='attachment' if data.get('download') or mime=='application/pdf' else 'inline'
                 return web.Response(body=blob,content_type=mime,headers={**HEADERS,'Content-Disposition':disposition,
                     'Content-Security-Policy':"default-src 'none'; sandbox",'X-Content-Type-Options':'nosniff'})
