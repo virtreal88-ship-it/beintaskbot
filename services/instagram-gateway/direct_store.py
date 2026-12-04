@@ -19,6 +19,9 @@ class Inbox:
                     thread TEXT NOT NULL, id TEXT NOT NULL, sender TEXT, direction TEXT NOT NULL,
                     kind TEXT NOT NULL, body TEXT NOT NULL, ts INTEGER NOT NULL, PRIMARY KEY(thread,id));
                 CREATE INDEX IF NOT EXISTS messages_page ON messages(thread,ts,id);
+                CREATE TABLE IF NOT EXISTS conflicting_threads (id TEXT PRIMARY KEY);
+                CREATE TABLE IF NOT EXISTS verified_participants (thread TEXT PRIMARY KEY, peer TEXT NOT NULL);
+                INSERT OR IGNORE INTO verified_participants SELECT id,peer FROM threads WHERE peer IS NOT NULL;
                 CREATE TABLE IF NOT EXISTS cursors (
                     name TEXT PRIMARY KEY, cursor TEXT, updated INTEGER NOT NULL);
                 CREATE TABLE IF NOT EXISTS reads (
@@ -63,6 +66,13 @@ class Inbox:
                 peer_ids = set(participants) - owners
                 peer = peer_ids.pop() if len(peer_ids) == 1 and owners.intersection(participants) else None
                 user = participants.get(peer, {})
+                if peer:
+                    db.execute("INSERT OR IGNORE INTO verified_participants VALUES(?,?)", (thread_id,peer))
+                    # Incomplete pages must never erase the original scoped participant.
+                    db.execute("""INSERT OR IGNORE INTO conflicting_threads SELECT thread FROM verified_participants
+                               WHERE thread=? AND peer<>?""", (thread_id,peer))
+                if db.execute("SELECT 1 FROM conflicting_threads WHERE id=?", (thread_id,)).fetchone():
+                    continue
                 title = user.get('name') or user.get('username') or peer or 'Instagram'
                 updated = self.timestamp(thread['updated_time'])
                 db.execute("""INSERT INTO threads VALUES(?,?,?,?,?,0,?,0)
@@ -84,21 +94,50 @@ class Inbox:
                 db.execute("""INSERT INTO cursors VALUES(?,?,?) ON CONFLICT(name) DO UPDATE SET
                     cursor=excluded.cursor,updated=excluded.updated""", (folder, cursor, int(time.time())))
 
-    def dialogs(self, offset, limit, actor=''):
+    def account_identity(self, db):
+        row = db.execute("""SELECT tenant,source,pk,username FROM account
+                         WHERE singleton=1 AND state='connected' AND pk IS NOT NULL""").fetchone()
+        if not row:
+            raise LookupError('account_unavailable')
+        scoped = json.dumps([row['tenant'],row['source'],row['pk']], separators=(',', ':')).encode()
+        return {'provider':'instagram', 'account_id':row['pk'], 'account_username':row['username'],
+                'generation':hashlib.sha256(scoped).hexdigest()[:32]}
+
+    def page_identity(self):
         with closing(self.source.connect()) as db:
-            return [dict(row) for row in db.execute("""SELECT t.*, (SELECT body FROM messages m
+            return self.account_identity(db)
+
+    def dialogs(self, offset, limit, actor='', thread=None):
+        with closing(self.source.connect()) as db:
+            conditions = 'AND t.id=?' if thread is not None else ''
+            arguments = (actor,thread,limit,offset) if thread is not None else (actor,limit,offset)
+            return [dict(row) for row in db.execute(f"""SELECT t.*, (SELECT body FROM messages m
                 WHERE m.thread=t.id ORDER BY ts DESC,id DESC LIMIT 1) AS preview,
-                (SELECT id FROM messages m WHERE m.thread=t.id AND direction='incoming'
+                (SELECT id FROM messages m WHERE m.thread=t.id AND direction='incoming' AND m.sender=t.peer
                     ORDER BY ts DESC,id DESC LIMIT 1) AS last_incoming,
-                (SELECT max(ts) FROM messages m WHERE m.thread=t.id AND direction='incoming') AS incoming_at,
+                (SELECT max(ts) FROM messages m WHERE m.thread=t.id AND direction='incoming' AND m.sender=t.peer) AS incoming_at,
                 (SELECT count(*) FROM messages m WHERE m.thread=t.id AND direction='incoming'
-                    AND m.ts>t.provider_seen
+                    AND m.sender=t.peer AND m.ts>t.provider_seen
                     AND (m.ts,m.id)>(coalesce(r.ts,0),coalesce(r.id,''))) AS unread
                 FROM threads t LEFT JOIN reads r ON r.thread=t.id AND r.actor=?
-                ORDER BY updated DESC,t.id LIMIT ? OFFSET ?""", (actor,limit,offset))]
+                WHERE NOT EXISTS(SELECT 1 FROM conflicting_threads c WHERE c.id=t.id) {conditions}
+                ORDER BY updated DESC,t.id LIMIT ? OFFSET ?""", arguments)]
 
-    def read(self, actor, thread, message):
+    def check_route(self, db, thread, proof):
+        row = db.execute("""SELECT peer FROM threads WHERE id=? AND NOT EXISTS
+                         (SELECT 1 FROM conflicting_threads WHERE id=threads.id)""", (thread,)).fetchone()
+        if not row:
+            raise LookupError('unknown_thread')
+        if proof is not None:
+            identity = self.account_identity(db)
+            if not row['peer'] or proof != {'peer':row['peer'], 'generation':identity['generation']}:
+                raise LookupError('route_changed')
+        return row['peer']
+
+    def read(self, actor, thread, message, proof=None):
         with closing(self.source.connect()) as db, db:
+            db.execute("BEGIN IMMEDIATE")
+            self.check_route(db, thread, proof)
             row = db.execute("SELECT ts,id FROM messages WHERE thread=? AND id=?", (thread,message)).fetchone()
             if not row:
                 raise LookupError('unknown_message')
@@ -108,8 +147,7 @@ class Inbox:
 
     def history(self, thread, limit, before=None):
         with closing(self.source.connect()) as db:
-            if not db.execute("SELECT 1 FROM threads WHERE id=?", (thread,)).fetchone():
-                raise LookupError('unknown_thread')
+            self.check_route(db, thread, None)
             args = [thread]
             boundary = ''
             if before:
@@ -121,25 +159,23 @@ class Inbox:
             return [dict(row) for row in db.execute(f"""SELECT * FROM messages WHERE thread=? {boundary}
                 ORDER BY ts DESC,id DESC LIMIT ?""", (*args,limit))][::-1]
 
-    def reserve_send(self, request, actor, thread, text):
+    def reserve_send(self, request, actor, thread, text, proof=None):
         request = str(UUID(request))
         digest = hashlib.sha256(json.dumps([actor,thread,text],ensure_ascii=False).encode()).hexdigest()
         with closing(self.source.connect()) as db, db:
             db.execute("BEGIN IMMEDIATE")
+            peer = self.check_route(db, thread, proof)
             row = db.execute("SELECT fingerprint,state,provider_id FROM sends WHERE request=?", (request,)).fetchone()
             if row:
                 if row['fingerprint'] != digest:
                     raise ValueError('request_changed')
                 return False, {'state':row['state'], 'provider_id':row['provider_id']}
-            peer = db.execute("SELECT peer FROM threads WHERE id=?", (thread,)).fetchone()
-            if not peer:
-                raise LookupError('unknown_thread')
             incoming = db.execute("""SELECT max(ts) FROM messages
-                WHERE thread=? AND direction='incoming' AND sender=?""", (thread, peer[0])).fetchone()[0]
-            if not peer[0] or not incoming or incoming <= (time.time() - 86400) * 1_000_000:
+                WHERE thread=? AND direction='incoming' AND sender=?""", (thread, peer)).fetchone()[0]
+            if not peer or not incoming or incoming <= (time.time() - 86400) * 1_000_000:
                 return False, {'state': 'outside_window'}
             db.execute("INSERT INTO sends VALUES(?,?,?,?,'unknown',NULL)", (request,actor,thread,digest))
-            return True, {'recipient':peer[0]}
+            return True, {'recipient':peer}
 
     def accepted(self, request, thread, message_id, owner, body):
         now = int(time.time() * 1_000_000)

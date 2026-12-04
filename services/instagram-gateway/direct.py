@@ -91,12 +91,12 @@ class Direct:
             with suppress(asyncio.CancelledError):
                 await task
 
-    def send(self, request, actor, thread, text):
+    def send(self, request, actor, thread, text, proof=None):
         request = str(UUID(request))
         if not isinstance(text, str) or not text.strip() or len(text.encode()) > 1000:
             raise ValueError('invalid_text')
         owner, _, client = self.session()
-        fresh, receipt = self.inbox.reserve_send(request, actor, thread, text)
+        fresh, receipt = self.inbox.reserve_send(request, actor, thread, text, proof)
         if not fresh:
             return receipt
         try:
@@ -127,25 +127,45 @@ class Direct:
                 if request.content_type != 'application/json':
                     raise web.HTTPUnsupportedMediaType()
                 data = await request.json()
-                if isinstance(data,dict) and set(data)=={'thread','read_through'}:
-                    self.inbox.read(actor,data['thread'],data['read_through'])
+                if not isinstance(data,dict):
+                    raise ValueError('invalid_direct_request')
+                proof = data.pop('proof', None)
+                if proof is not None and (not isinstance(proof,dict) or set(proof)!={'generation','peer'}):
+                    raise ValueError('invalid_route_proof')
+                if set(data)=={'thread','read_through'}:
+                    self.inbox.read(actor,data['thread'],data['read_through'],proof)
                     return web.json_response({'state':'read'},headers={'Cache-Control':'no-store'})
-                if not isinstance(data,dict) or set(data) != {'request','thread','text'}:
+                if set(data) != {'request','thread','text'}:
                     raise ValueError('invalid_send')
                 if self.lock.locked():
                     raise web.HTTPTooManyRequests()
                 async with self.lock:
-                    result = await asyncio.to_thread(self.send, data['request'], actor, data['thread'], data['text'])
+                    result = await asyncio.to_thread(self.send, data['request'], actor, data['thread'], data['text'], proof)
             else:
                 limit = max(1,min(100,int(request.query.get('limit',50))))
                 thread = request.query.get('thread')
+                identity = self.inbox.page_identity()
+                known = request.query.get('known')
+                if known is not None:
+                    if not known or request.query.get('proof')!='1' or thread is not None:
+                        raise ValueError('invalid_proof_request')
+                    rows = self.inbox.dialogs(0,1,actor,thread=known)
+                    if not rows or not rows[0]['peer']:
+                        raise LookupError('unproven_thread')
+                    dialog = rows[0]
+                    return web.json_response({**identity, 'thread':dialog['id'], 'peer':dialog['peer'],
+                                              'username':dialog['username'], 'last_incoming':dialog['last_incoming'],
+                                              'incoming_at':dialog['incoming_at']}, headers={'Cache-Control':'no-store'})
                 if thread:
                     before = request.query.get('before')
+                    rows = self.inbox.dialogs(0,1,actor,thread=thread)
+                    if not rows:
+                        raise LookupError('unknown_thread')
                     messages = self.inbox.history(thread, limit+1, before)
-                    result = {'messages':messages[-limit:], 'more':len(messages)>limit}
+                    result = {'dialog':{**rows[0],**identity}, 'messages':messages[-limit:], 'more':len(messages)>limit}
                 else:
                     offset = max(0,int(request.query.get('offset',0)))
-                    result = {'dialogs':self.inbox.dialogs(offset,limit,actor)}
+                    result = {**identity, 'dialogs':self.inbox.dialogs(offset,limit,actor)}
             return web.json_response(result,headers={'Cache-Control':'no-store'})
         except LookupError:
             raise web.HTTPNotFound() from None
