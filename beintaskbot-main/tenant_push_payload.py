@@ -50,6 +50,8 @@ for _event, _body, _view in (
 
 def _safe_dialog_target(value: object) -> str:
     target=str(value or '')
+    if re.fullmatch(r'/app\?view=dialogs&instagram_notice=[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}',target):
+        return target
     try:
         parts=urlsplit(target);query=parse_qs(parts.query,keep_blank_values=True)
         channel=query.get('channel_id',[''])[0];lead=query.get('lead_id',[''])[0]

@@ -18,6 +18,9 @@
   const current=view=>selected===view&&!view.abort.signal.aborted;
   const atEnd=log=>log.scrollHeight-log.clientHeight-log.scrollTop<32;
   let context, selected;
+  const noticeQuery=new URLSearchParams(location.search);
+  const noticeId=noticeQuery.get('view')==='dialogs'&&noticeQuery.get('instagram_notice');
+  let noticeHandled=false;
   async function request(ctx, params, data, signal) {
     const query=new URLSearchParams({...params,expected_tenant_id:ctx.member.tenant_id,expected_user_id:ctx.member.telegram_id});
     const cache=!data && window.tenantDialogOnlineCache;
@@ -72,7 +75,7 @@
       ctx.commentsButton.textContent=window.tenantInstagramComments.title()+(ctx.comments?.unread?' ('+ctx.comments.unread+')':'');
     }
     for(const row of ctx.rows){
-      if(!row.work?.source_revision)continue;
+      if(ctx.hideList||!row.work?.source_revision)continue;
       if(ctx.search && ![row.title,row.username].some(v=>v?.toLowerCase().includes(ctx.search)))continue;
       if(ctx.own&&String(row.work?.operator)!==String(ctx.member.telegram_id))continue;
       if(ctx.queue==='completed'&&row.work?.state!=='closed'||ctx.queue==='active'&&row.work?.state==='closed')continue;
@@ -477,14 +480,30 @@
       }
     }finally{if(context===ctx)ctx.timer=setTimeout(()=>poll(ctx),10000);}
   }
-  function mount(member,source,search,queue='all',own=false){
+  function mount(member,source,search,queue='all',own=false,noticeSource=null){
+    const hideList=!source;
+    if(!source&&(!noticeHandled||selected?.fromNotice)&&noticeId)source=noticeSource;
     if(!source||!member){if(context)reset();return;}
     const key=JSON.stringify([member.tenant_id,member.telegram_id,source]);
     if(context?.key!==key){
       reset();context={key,source,member,rows:[],buttons:new Map(),abort:new AbortController(),search:'',initialTime:Date.now()*1000};
       context.initialPoll=poll(context);
     }
-    context.search=search.toLowerCase();context.queue=queue;context.own=own;draw(context);
+    context.hideList=hideList;context.search=search.toLowerCase();context.queue=queue;context.own=own;draw(context);
+    if(!noticeHandled&&!context.openingNotice&&/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(noticeId||'')){
+      context.openingNotice=true;void openNotice(context,noticeId);
+    }
+  }
+  async function openNotice(ctx,id){
+    try{
+      const result=await request(ctx,{notice:id},null,ctx.abort.signal);
+      if(context!==ctx)return;
+      if(!await openRoute(result.route))throw Error();
+      if(context===ctx&&selected)selected.fromNotice=true;
+    }catch{
+      const status=byId('operatorNotice');
+      if(context===ctx&&status)status.textContent=labels()[4];
+    }finally{if(context===ctx)noticeHandled=true;}
   }
   document.addEventListener('tenant-view',event=>{if(event.detail?.view!=='dialogs')reset();});
   for(const name of ['tenant-auth-pending','tenant-auth-invalid'])document.addEventListener(name,reset);

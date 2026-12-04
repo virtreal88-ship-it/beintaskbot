@@ -39,6 +39,9 @@ async def deliver(bot, private_key: str, claims: dict, logger) -> None:
             item = await asyncio.to_thread(claim, channel)
             if item is None: break
             if not item['send']: continue
+            if item.get('kind')=='instagram':
+                from tenant_instagram_notices import verify_delivery_route
+                if not await verify_delivery_route(item): continue
             loop = asyncio.get_running_loop()
             async def bounded_attempt():
                 # Incoming-message dispatch always retains a tenant fence,

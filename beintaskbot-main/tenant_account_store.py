@@ -263,7 +263,7 @@ def notification_preferences(*, tenant_id: str, actor_id: int, value: dict | Non
     current=member(tenant_id,int(actor_id))
     if not current: raise TenantPlatformError('Şirkət üzvlüyü aktiv deyil.')
     policy=TenantPolicy(current)
-    supported=set(available_notification_events(policy))
+    supported=set(available_notification_events(policy,instagram_source=True))
     existing=(policy.member_settings.get('notifications') or {})
     if value is not None:
         try: validate_notification_preferences(value)

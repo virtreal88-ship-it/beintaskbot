@@ -42,12 +42,17 @@ def validate_notification_preferences(value: object) -> None:
             raise ValueError('Bildiriş kanalı üçün aktiv/deaktiv seçin.')
 
 
-def available_notification_events(policy) -> list[str]:
+def available_notification_events(policy, *, instagram_source=False) -> list[str]:
+    instagram_view=False
+    if instagram_source:
+        from tenant_instagram_source import allowed
+        instagram_view=allowed(policy.profile)
     return [key for key, event in EVENTS.items()
-            if policy.profile.get('role') in event['roles'] and policy.allows(event['module'])]
+            if policy.profile.get('role') in event['roles'] and
+            (policy.allows(event['module']) or key=='incoming_message' and instagram_view)]
 
 
-def notification_channels(policy, *, event: str, tenant_id: str) -> list[str]:
+def notification_channels(policy, *, event: str, tenant_id: str, instagram_source=False) -> list[str]:
     """Fail closed. Callers must ALSO authorize the event's task/deal/service.
 
     This determines preferences, not resource ownership or device ownership.
@@ -56,7 +61,7 @@ def notification_channels(policy, *, event: str, tenant_id: str) -> list[str]:
     profile = policy.profile
     if not tenant_id or str(profile.get('tenant_id')) != str(tenant_id):
         return []
-    if event not in available_notification_events(policy):
+    if event not in available_notification_events(policy,instagram_source=instagram_source):
         return []
     company = {**(profile.get('notification_rules') or {}), **(policy.policies.get('notifications') or {})}
     if company.get(event, True) is not True:

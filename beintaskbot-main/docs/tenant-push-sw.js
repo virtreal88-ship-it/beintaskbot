@@ -3,6 +3,7 @@ self.addEventListener('install',event=>event.waitUntil(self.skipWaiting()));
 self.addEventListener('activate',event=>event.waitUntil(self.clients.claim()));
 function allowedTarget(value){
   try{
+    if(typeof value==='string'&&/^\/app\?view=dialogs&instagram_notice=[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(value))return value;
     const url=new URL(value||'/app',self.location.origin);
     if(url.origin!==self.location.origin||url.pathname!=='/app')return '/app';
     const view=url.searchParams.get('view')||'';

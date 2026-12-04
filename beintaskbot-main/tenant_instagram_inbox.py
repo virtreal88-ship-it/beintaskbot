@@ -49,6 +49,7 @@ def _mode(request):
     if len(request.query)!=len(set(request.query)): raise TenantLinearError('invalid_request',400)
     query=set(request.query)-COMMON
     if request.method=='GET':
+        if query=={'notice'}: return 'notice'
         if query=={'transfer_targets','thread'} and request.query['transfer_targets']=='1': return 'targets'
         if 'thread' in query and query<={'thread','before','limit'}: return 'history'
         if query<={'limit','offset'}: return 'list'
@@ -125,7 +126,7 @@ async def handle(request,member,origin):
         profile=await session_io.run(member,request)
         mode=_mode(request)
         writing=request.method=='POST'
-        if not allowed(profile,'view' if mode in {'read','history','list'} else 'update'):
+        if not allowed(profile,'view' if mode in {'read','history','list','notice'} else 'update'):
             raise TenantLinearError('source_unavailable',404)
         _expected(request.query,profile)
         url,headers=target(profile,'dialogs')
@@ -134,7 +135,17 @@ async def handle(request,member,origin):
             _origin(request,origin)
             if request.content_type!='application/json': raise TenantLinearError('invalid_request',415)
             data=_body(mode,json.loads(await body(request,12288)))
-        if mode=='list':
+        if mode=='notice':
+            from tenant_instagram_notices import resolve
+            from tenant_instagram_work import source_revision
+            receipt=str(UUID(request.query['notice']))
+            route=await dialog_io.run(resolve,profile,receipt)
+            proof=await _fetch(url,headers,{'known':route['conversation_id'],'proof':'1'})
+            if (proof.get('provider')!='instagram' or proof.get('thread')!=route['conversation_id']
+                    or source_revision(route['channel_id'],proof.get('generation'),proof.get('peer'))!=route['source_revision']):
+                raise TenantLinearError('notification_unavailable',404)
+            result={'route':await dialog_io.run(resolve,profile,receipt)}
+        elif mode=='list':
             limit=max(1,min(100,int(request.query.get('limit',50))))
             offset=max(0,int(request.query.get('offset',0)))
             page=await _fetch(url,headers,{'limit':str(limit),'offset':str(offset)})

@@ -287,6 +287,13 @@ class Direct:
         if not actor.isascii() or not actor.isdecimal() or len(actor) > 20:
             raise web.HTTPForbidden()
         try:
+            if request.method=='GET' and set(request.query)=={'notice_generation','notice_after','notice_since'}:
+                if actor!='0':raise web.HTTPForbidden()
+                generation=request.query['notice_generation']
+                after,since=int(request.query['notice_after']),int(request.query['notice_since'])
+                if len(generation)>32 or not 0<=after<2**63 or not 0<=since<2**63:raise ValueError
+                page=await asyncio.to_thread(self.inbox.notification_page,generation,after,since)
+                return web.json_response(page,headers={'Cache-Control':'no-store'})
             if (request.method=='GET' and set(request.query)=={'thread','phone_evidence'}
                     and request.query['phone_evidence']=='1'):
                 from phone_evidence import evidence
