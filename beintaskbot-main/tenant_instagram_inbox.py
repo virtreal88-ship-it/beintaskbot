@@ -50,6 +50,7 @@ def _mode(request):
     query=set(request.query)-COMMON
     if request.method=='GET':
         if query=={'notice'}: return 'notice'
+        if query in ({'queue_revision'},{'queue_revision','known_revision'}) and request.query['queue_revision']=='1': return 'queue_revision'
         if query=={'transfer_targets','thread'} and request.query['transfer_targets']=='1': return 'targets'
         if 'thread' in query and query<={'thread','before','limit'}: return 'history'
         if query<={'limit','offset'}: return 'list'
@@ -129,6 +130,20 @@ async def handle(request,member,origin):
         if not allowed(profile,required_action(mode)):
             raise TenantLinearError('source_unavailable',404)
         _expected(request.query,profile)
+        if mode=='queue_revision':
+            from tenant_instagram_queue import read, updates, validate_known
+            from tenant_instagram_source import source_for
+            from worker_crm_capacity import dialog_revision_io
+            known=validate_known(request.query.get('known_revision'))
+            source=source_for(profile['tenant_id'])
+            async def revision():
+                current=await session_io.run(member,request)
+                if not allowed(current):
+                    raise TenantLinearError('source_unavailable',404)
+                _expected(request.query,current)
+                return await dialog_revision_io.run(read,current,source)
+            result=await updates.read(profile,source,known,revision) if known else await revision()
+            return web.json_response(result,headers=HEADERS)
         url,headers=target(profile,'dialogs')
         data={}
         if writing:
@@ -174,6 +189,10 @@ async def handle(request,member,origin):
                 raise TenantLinearError('external_route_unproven',409)
             pool=dispatch_io if mode in {'send','read'} else dialog_io
             result=await pool.run(operate,profile,mode,page,revision,data,lambda payload:_forward(url,headers,payload))
+            if mode=='work' and result.get('state')=='applied':
+                from tenant_instagram_queue import updates
+                from tenant_instagram_source import source_for
+                updates.publish(profile,source_for(profile['tenant_id']))
             if mode=='history':
                 result['can_transcribe']=False
             if mode=='history' and not request.query.get('before') and result.get('can_comment'):

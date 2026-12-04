@@ -130,6 +130,8 @@ async def deliver():
     page=await _fetch(url,headers,dict(zip(('notice_generation','notice_after','notice_since'),map(str,previous))))
     if (page.get('generation'),page.get('after'),page.get('since'))!=previous or page.get('events'):
         await asyncio.to_thread(_save,tenant,source,previous,page)
+        from tenant_instagram_queue import updates
+        updates.publish({'tenant_id':tenant},source)
 
 
 def resolve(profile,event_id):
