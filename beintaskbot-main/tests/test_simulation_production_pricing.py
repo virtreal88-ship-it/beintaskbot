@@ -20,14 +20,16 @@ def setup_budget(db,monkeypatch,catalog=CATALOG):
     budget.ensure_schema(db);db.commit()
 
 
-@pytest.mark.parametrize('priced',[False,True])
-def test_actual_default_model_stops_before_provider_until_exact_price_exists(db,monkeypatch,priced):
+@pytest.mark.parametrize('case',['explicit','standard','disabled','unknown'])
+def test_default_model_is_priced_before_simulation_provider(db,monkeypatch,case):
     source=seed_simulation(db)
-    setup_budget(db,monkeypatch,CATALOG if priced else OLD_CATALOG)
+    model_id='gpt-4.1-unknown-snapshot' if case=='unknown' else MODEL
+    setup_budget(db,monkeypatch,CATALOG if case=='explicit' else
+                 {**OLD_CATALOG,MODEL:None} if case=='disabled' else OLD_CATALOG)
     db.execute("UPDATE saas_ai_agents SET model='',mode='manual' WHERE tenant_id=%s::uuid AND id=%s::uuid",(A,AGENT));db.commit()
     monkeypatch.setenv('AI_AGENTS_PLATFORM_ENABLED','true')
-    monkeypatch.setenv('AI_AGENTS_PLATFORM_MODELS',json.dumps([{'id':MODEL,'label':'GPT-4.1'}]))
-    monkeypatch.setenv('AI_AGENTS_PLATFORM_DEFAULT_MODEL',MODEL)
+    monkeypatch.setenv('AI_AGENTS_PLATFORM_MODELS',json.dumps([{'id':model_id,'label':'GPT-4.1'}]))
+    monkeypatch.setenv('AI_AGENTS_PLATFORM_DEFAULT_MODEL',model_id)
     monkeypatch.setenv('OPENAI_API_KEY','synthetic-key-not-a-real-credential')
     monkeypatch.setattr(simulation,'runtime_flag',lambda _:True)
     monkeypatch.setattr(actions,'enabled_triggers',lambda *_:[])
@@ -36,13 +38,14 @@ def test_actual_default_model_stops_before_provider_until_exact_price_exists(db,
     def generate(key,model,*args,**kwargs):
         assert model==MODEL and key=='synthetic-key-not-a-real-credential'
         assert kwargs['max_output_tokens']==128
+        assert kwargs.get('service_tier')==('default' if case=='standard' else None)
         calls.append(model)
         return 'Synthetic virtual response',{'input_tokens':100,'output_tokens':20,'total_tokens':120}
     monkeypatch.setattr('tenant_chat_ai_provider.generate',generate)
     assert queue_simulation(db,source=source)
     job=simulation.claim_next();assert simulation.process(job)
     run=simulation.list_runs({'tenant_id':A,'telegram_id':11})[0]
-    if not priced:
+    if case in {'disabled','unknown'}:
         assert calls==[] and run['virtual_stop_reason']=='ai_spend_price_unknown'
         assert db.execute('SELECT count(*) AS n FROM saas_ai_spend_reservations')[0]['n']==0
     else:
@@ -50,7 +53,8 @@ def test_actual_default_model_stops_before_provider_until_exact_price_exists(db,
         row=db.execute('SELECT model,state,reserved_microusd,actual_microusd FROM saas_ai_spend_reservations')[0]
         assert row['model']==MODEL and row['state']=='settled'
         # Existing ledger conservatively charges total tokens at max tariff.
-        assert row['actual_microusd']==960 and row['reserved_microusd']>=960
+        assert row['actual_microusd']==(3360 if case=='standard' else 960)
+        assert row['reserved_microusd']>=row['actual_microusd']
         assert budget.limit_microusd(A)==5000000
     assert db.execute('SELECT mode FROM saas_ai_agents WHERE id=%s::uuid',(AGENT,))[0]['mode']=='manual'
     assert db.execute('SELECT count(*) AS n FROM saas_ai_agent_jobs')[0]['n']==0
