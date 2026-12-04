@@ -6,12 +6,18 @@
     az:{draft:'AI qaralaması hazırla',agent:'AI agenti',choose:'Agenti seçin',none:'Agenti söndür',save:'Yadda saxla',use:'Qaralamanı daxil et',failed:'Qaralamanı hazırlamaq mümkün olmadı.',changed:'Dialoq dəyişdi. Son mesajı yoxlayın.',denied:'Bu dialoq üçün AI əlçatan deyil.',review:'Göndərməzdən əvvəl yoxlama'},
     en:{draft:'Draft with AI',agent:'AI agent',choose:'Select an agent',none:'Disable agent',save:'Save',use:'Insert draft',failed:'Could not prepare the draft.',changed:'The conversation changed. Check the latest message.',denied:'AI is unavailable in this conversation.',review:'Review before sending'}
   };
+  const budgetLabels={
+    ru:{ai_spend_price_unknown:'Для этой модели не настроена стоимость. Черновик не запущен.',ai_spend_budget_exhausted:'Лимит расходов на ИИ исчерпан. Черновик не запущен.'},
+    az:{ai_spend_price_unknown:'Bu modelin qiyməti təyin edilməyib. Qaralama hazırlanmadı.',ai_spend_budget_exhausted:'AI büdcə limiti bitib. Qaralama hazırlanmadı.'},
+    en:{ai_spend_price_unknown:'This model has no configured price. The draft was not started.',ai_spend_budget_exhausted:'The AI spending limit has been reached. The draft was not started.'}
+  };
   const element=(tag,text,cls)=>{
     const node=document.createElement(tag);if(text)node.textContent=text;if(cls)node.className=cls;
     if(tag==='button')node.type='button';return node;
   };
   function mount({view,form,button,secondary,member,isCurrent,post,refresh}){
-    const t=labels[window.tenantI18n?.language]||labels.en;
+    const language=window.tenantI18n?.language;
+    const t=labels[language]||labels.en, budget=budgetLabels[language]||budgetLabels.en;
     const tools=window.tenantAITools;
     if(!button||!tools)return;
     const anchor=element('div'),panel=element('section'),draftPreview=element('div');
@@ -124,7 +130,11 @@
         }else insert(result.text,!auto);
       }catch(error){
         if([400,403,404,409,422].includes(error.status))sessionStorage.removeItem(retryKey);
-        if(valid()){view.notice.textContent=tools.draftError(error)||(error.status===409?t.changed:t.failed);if(error.status===403||error.status===409)void refresh();}
+        if(valid()){
+          const budgetError=Object.hasOwn(budget,error.errorCode)?budget[error.errorCode]:null;
+          view.notice.textContent=budgetError||tools.draftError(error)||(error.status===409?t.changed:t.failed);
+          if(!budgetError&&(error.status===403||error.status===409))void refresh();
+        }
       }finally{busy=false;if(current())paint();}
     }
     button.onclick=()=>void generate('reply');button.dataset.igDraft='';
