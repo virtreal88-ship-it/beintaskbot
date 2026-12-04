@@ -93,7 +93,7 @@ def _body(mode,data):
         data['request']=str(UUID(data['request']))
     for name in fields-{'revision','template','assignment_revision','agent_id'}:
         if not isinstance(data[name],str) or not data[name] or '\x00' in data[name]: raise ValueError
-    if mode=='work' and (data['action'] not in {'accept','start','close','transfer','dismiss','takeover'}
+    if mode=='work' and (data['action'] not in {'accept','start','close','transfer','dismiss','takeover','resume_ai'}
             or 'target' in data and not re.fullmatch('[1-9][0-9]{0,17}',data['target'])):
         raise ValueError
     if mode=='send' and (not data['text'].strip() or len(data['text'].encode())>1000): raise ValueError

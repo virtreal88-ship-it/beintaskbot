@@ -260,7 +260,7 @@ def test_automatic_send_guard_binds_exact_fresh_incoming_and_single_receipt(dire
         assert reserve()==(False,{'state':'stale_trigger'})
 
 
-def test_automatic_route_is_private_off_by_default_and_sends_only_once(direct,monkeypatch):
+def test_automatic_route_uses_private_versioned_protocol_and_sends_only_once(direct,monkeypatch):
     import asyncio
     import hashlib
     from aiohttp.test_utils import TestClient, TestServer
@@ -282,11 +282,13 @@ def test_automatic_route_is_private_off_by_default_and_sends_only_once(direct,mo
     async def exercise():
         app=create_app(direct.provider,'t'*48,'tenant','source')
         async with TestClient(TestServer(app)) as client:
-            path='/v1/dialogs?automatic=1'
-            assert (await client.post(path,headers=auth,json=packet)).status==404
-            monkeypatch.setenv('INSTAGRAM_AUTOMATIC_GATEWAY_ENABLED','1')
+            path='/v1/dialogs?automatic=2'
+            notices='/v1/dialogs?notice_generation=&notice_after=0&notice_since=0'
+            assert (await client.post('/v1/dialogs?automatic=1',headers=auth,json=packet)).status==404
+            assert (await (await client.get(notices,headers=auth)).json())['automatic_protocol']==2
             monkeypatch.setenv('STAGING_MODE','true')
             assert (await client.post(path,headers=auth,json=packet)).status==404
+            assert 'automatic_protocol' not in (await (await client.get(notices,headers=auth)).json())
             monkeypatch.delenv('STAGING_MODE')
             assert (await client.post(path,headers={**auth,'X-Operator-Id':'15'},json=packet)).status==404
             assert (await client.post(path,headers={**auth,'X-Tenant-Id':'other'},json=packet)).status==403
@@ -295,7 +297,7 @@ def test_automatic_route_is_private_off_by_default_and_sends_only_once(direct,mo
                 response=await client.post(path,headers=auth,json=packet)
                 assert response.status==200 and (await response.json())['state']=='accepted'
             transport.reply.assert_called_once_with('7','Synthetic response')
-    monkeypatch.delenv('INSTAGRAM_AUTOMATIC_GATEWAY_ENABLED',raising=False)
+    monkeypatch.delenv('STAGING_MODE',raising=False)
     asyncio.run(exercise())
 
 

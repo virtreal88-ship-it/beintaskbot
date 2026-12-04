@@ -6,19 +6,18 @@ import tenant_instagram_automatic_queue as auto
 from test_instagram_work import A,SOURCE,GENERATION,THREAD,PEER,workspace,db,database
 
 
-def test_automatic_requires_explicit_epoch_global_flags_source_and_nonstaging(monkeypatch):
+def test_automatic_uses_connected_source_without_an_extra_switch(monkeypatch):
     for key,value in {'INSTAGRAM_TENANT_ID':A,'INSTAGRAM_SOURCE_ID':SOURCE,'INSTAGRAM_INBOX_ENABLED':'1',
                       'AI_AGENTS_ENABLED':'1','AI_AGENTS_AUTO_SEND_ENABLED':'1'}.items():
         monkeypatch.setenv(key,value)
     monkeypatch.delenv('INSTAGRAM_AUTOMATIC_WORKER_ENABLED',raising=False)
+    monkeypatch.delenv('INSTAGRAM_AUTOMATIC_EPOCH',raising=False)
     monkeypatch.delenv('STAGING_MODE',raising=False)
+    first=auto.scope()
+    assert first[:2]==(A,SOURCE) and auto.scope()==first
+    monkeypatch.setenv('INSTAGRAM_INBOX_ENABLED','0')
     assert auto.scope() is None
-    monkeypatch.setenv('INSTAGRAM_AUTOMATIC_WORKER_ENABLED','1')
-    monkeypatch.setenv('INSTAGRAM_AUTOMATIC_EPOCH','invalid')
-    assert auto.scope() is None
-    epoch=str(uuid4())
-    monkeypatch.setenv('INSTAGRAM_AUTOMATIC_EPOCH',epoch)
-    assert auto.scope()==(A,SOURCE,epoch)
+    monkeypatch.setenv('INSTAGRAM_INBOX_ENABLED','1')
     monkeypatch.setenv('STAGING_MODE','1')
     assert auto.scope() is None
 

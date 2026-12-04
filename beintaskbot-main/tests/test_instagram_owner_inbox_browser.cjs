@@ -101,7 +101,7 @@ const row={id:'300',title:'Example Customer',username:'sample',pending:1,preview
               ++work.revision;
               const close=data.action==='close',transfer=data.action==='transfer';
               Object.assign(work,{no_reply_marked:data.action==='dismiss',state:close?'closed':'accepted',operator:close?null:transfer?'456':'123',employee_name:close?'':transfer?'Employee B':'Employee A',
-                available_actions:close?['start']:transfer?(owner?['takeover']:[]):['transfer','close','dismiss']});
+                available_actions:close?['start']:transfer?(owner?['takeover']:[]):['transfer','close','dismiss',...(['accept','start','takeover'].includes(data.action)?['resume_ai']:[])]});
               events.push({id:'e'+work.revision,action:data.action,employee_name:'Employee A',at:new Date().toISOString()});
               return route.fulfill({json:{work}});
             }
@@ -158,6 +158,14 @@ const row={id:'300',title:'Example Customer',username:'sample',pending:1,preview
       assert.equal(actions.length,0);
       if(editor){
         await action('accept').click();
+        const resume=page.locator('[data-resume-ai]');
+        await resume.waitFor();
+        assert.equal(await resume.textContent(),lang==='ru'?'Возобновить ИИ':'AI-ni bərpa et');
+        await resume.click();
+        await resume.waitFor({state:'hidden'});
+        assert.equal(events.at(-1)?.action,'resume_ai');
+        assert.equal(writes.length,0);
+
         const transcript=received.locator('[data-ig-transcription]');
         await transcript.getByRole('button').click();
         await transcript.getByText('Verified transcription').waitFor();

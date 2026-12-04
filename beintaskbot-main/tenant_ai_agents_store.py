@@ -1537,7 +1537,9 @@ def save_trigger(profile,agent_id,data,*,trigger_id=None,connection=None):
             tenant,actor=_authorize(cur,profile,action='update',agent_id=agent)
             from tenant_ai_scoped_access import require_trigger_write, mutation_receipt
             require_trigger_write(cur, profile, agent, patch)
-            cur.execute("SELECT role,expert_policy FROM saas_ai_agents WHERE tenant_id=%s::uuid AND id=%s::uuid",(tenant,agent))
+            # Instagram sends hold the agent share lock while validating the
+            # rule snapshot. Serialize rule changes, including new rows.
+            cur.execute("SELECT role,expert_policy FROM saas_ai_agents WHERE tenant_id=%s::uuid AND id=%s::uuid FOR UPDATE",(tenant,agent))
             principal=cur.fetchone()
             if not principal:raise TenantLinearError('Agent tapılmadı.',404)
             if principal['role']!='primary':raise TenantLinearError('Internal agents cannot run client triggers.',409)
