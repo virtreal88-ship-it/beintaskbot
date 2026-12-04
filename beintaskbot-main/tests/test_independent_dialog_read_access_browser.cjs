@@ -14,13 +14,14 @@ async function observed(promise,label){let timer;try{return await Promise.race([
 async function scenario(browser,kind,{mobileResume=false}={}){
  const group=kind==='connect-group',provider=group?'connect':kind;
  const wa=group?{...globalWa,conversation_id:'1234567890-123456@g.us',customer_kind:'group',customer_name:'Synthetic group'}:globalWa;
+ const linked={...wa,conversation_id:'994100000779@s.whatsapp.net',lead_id:103,customer_name:'Explicit link fixture'};
  const viewport={width:mobileResume?390:Number(process.env.DIALOG_TEST_WIDTH)||1280,height:780};
  const page=await browser.newPage({viewport,...(process.env.DIALOG_TEST_VIDEO?{recordVideo:{dir:process.env.DIALOG_TEST_VIDEO,size:viewport}}:{})}),tik=provider==='tiktok',ig=provider==='instagram';
  const igThread='instagram-synthetic',igWork={state:'accepted',operator:'33',revision:1,source_revision:'b'.repeat(64)};
  const editor=tik?'[data-tiktok-chat] .operator-composer textarea':ig?'#operatorConversationContent .operator-composer textarea':'#chatText',log=tik?'[data-tiktok-chat] [data-message-id]':ig?'#operatorConversationContent .operator-chat-history [data-message-id]':'#chatRows [data-message-id]';
  const earlier=tik?page.getByRole('button',{name:'Загрузить раньше',exact:true}):ig?page.locator('#operatorConversationContent .operator-history-tools button').first():page.locator('#operatorEarlier');
  const row=(id)=>page.locator(log+'[data-message-id="m'+id+'"]');
- let head=50,historyGate=null,accessGate=null,denied=false,checks=0,checkFlight=0,maxFlight=0,revision=1,delivery='sent',operatorEvent=false;
+ let head=50,historyGate=null,accessGate=null,denied=false,checks=0,checkFlight=0,maxFlight=0,revision=1,delivery='sent',operatorEvent=false,openLinked=false,offlineProfile=false;
  const errors=[];page.on('pageerror',error=>errors.push(error.message));
  const profile={success:true,member:{tenant_id:tenant,telegram_id:33,role:ig?'employee':'operator',active:true,permissions:['dialogs']},
    capabilities:{modules:{dialogs:true},dialog_read_access_providers:[provider],...(group?{dialog_read_access_groups:true}:{}),...(tik?{tiktok_inbox:channel}:ig?{instagram_inbox:channel}:{})}};
@@ -30,10 +31,10 @@ async function scenario(browser,kind,{mobileResume=false}={}){
    const reply=(json,status=200)=>route.fulfill({json,status}).catch(()=>{});
    if(name==='/app')return route.fulfill({path:path.join(docs,'tenant-app.html')});
    if(name.startsWith('/assets/')){const file=path.join(docs,path.basename(name));return fs.existsSync(file)?route.fulfill({path:file}):route.fulfill({status:404,body:''});}
-   if(name==='/api/platform/me')return reply(profile);
+   if(name==='/api/platform/me')return offlineProfile?reply({error:'temporary'},503):reply(profile);
    if(name.endsWith('/dialogs/read-access')){
      const data=job.postDataJSON();assert.deepEqual(data.route,tik?{provider,channel_id:channel,conversation_id:thread,lead_id:0}:ig?{provider,channel_id:channel,conversation_id:igThread,lead_id:0}:
-       {provider,channel_id:channel,conversation_id:wa.conversation_id,lead_id:wa.lead_id});
+       {provider,channel_id:channel,conversation_id:(openLinked?linked:wa).conversation_id,lead_id:(openLinked?linked:wa).lead_id});
      checks++;checkFlight++;maxFlight=Math.max(maxFlight,checkFlight);
      try{
        const gate=accessGate;
@@ -59,7 +60,7 @@ async function scenario(browser,kind,{mobileResume=false}={}){
      const start=Math.max(1,end-limit+1,Number(q.get('after')||0)+1);
      const messages=Array.from({length:Math.max(0,end-start+1)},(_,k)=>{const i=k+start;return tik?
        {message:'m'+i,sequence:i,sender:'Synthetic',outgoing:false,body:'Synthetic text '+i,sent_at:1790000000+i,new_incoming:true}:
-       {id:'m'+i,ts:(1790000000+i)*1000000,direction:i===50&&!ig?'outgoing':'incoming',body:'Synthetic text '+i,
+       {id:(openLinked?'linked-':'m')+i,provider_message_id:'fixture-provider-'+i,ts:(1790000000+i)*1000000,direction:i===50&&!ig?'outgoing':'incoming',body:'Synthetic text '+i,
         message_type:'text',created_at:new Date(1790000000000+i*1000).toISOString(),
         ...(i===50&&!ig?{source:'connect',external_id:'connect:synthetic-outgoing',delivery_state:delivery}:{})};});
      const gate=historyGate;
@@ -67,7 +68,7 @@ async function scenario(browser,kind,{mobileResume=false}={}){
      if(gate)await gate.block();
      if(ig)return reply({dialog:{last_incoming:'m'+snapshot},work:igWork,can_reply:true,can_comment:true,messages,more:start>1,independent_read_scope:scope});
      if(tik)return reply({title:tt.title,work,can_reply:true,messages,operator_events:[],commands:[],earlier_available:start>1,independent_read_scope:scope});
-     return reply({success:true,result:{dialog:{...wa},messages,next_before:start>1?'m'+start:null,independent_read_scope:scope,
+     return reply({success:true,result:{dialog:{...(openLinked?linked:wa)},messages,next_before:start>1?'m'+start:null,independent_read_scope:scope,
        ...(operatorEvent?{operator_events:[{id:'synthetic-event',kind:'accept',at:'2026-09-21T14:14:10.500Z',employee_name:'Synthetic operator'}],operator_events_revision:revision}:{})}});
    }
    if(ttAPI)return reply({dialogs:[tt],commands:[]});
@@ -100,7 +101,19 @@ async function scenario(browser,kind,{mobileResume=false}={}){
    if(mobileResume){
      assert.equal(provider,'connect');
      const draft='Synthetic mobile draft';
+     await page.waitForFunction(()=>document.querySelector('[data-operator-dialog]')?.dataset.cacheProvisional!=='true');
+     await earlier.click();await waitText(38);
+     const quote=row(39);
+     await quote.dispatchEvent('contextmenu',{clientX:150,clientY:250});
+     await page.locator('[data-reply-context-action=reply]').first().click();
+     assert.equal(await page.locator('#operatorReplyQuote').getAttribute('data-quote-message-id'),'m39');
      await page.locator(editor).fill(draft);
+     const anchor=await page.evaluate(()=>{
+       const chat=document.querySelector('#chatRows'),row=chat.querySelector('[data-message-id="m38"]');
+       chat.scrollTop+=row.getBoundingClientRect().top-chat.getBoundingClientRect().top-10;
+       chat.dispatchEvent(new Event('scroll'));
+       return row.getBoundingClientRect().top-chat.getBoundingClientRect().top;
+     });
      const persisted=()=>page.evaluate(async tenant=>(await window.tenantDialogOnlineCache?.readWork(tenant,33))?.dialog?.draft,tenant);
      for(let i=0;i<30&&await persisted()!==draft;i++)await advance(250);
      assert.equal(await persisted(),draft);
@@ -112,6 +125,14 @@ async function scenario(browser,kind,{mobileResume=false}={}){
      accessGate=null;coldAccess.release();
      await waitText(50);
      assert.equal(await page.locator(editor).inputValue(),draft);
+     await waitText(38);
+     assert.equal(await row(39).count(),1);
+     assert.equal(await page.locator('#operatorReplyQuote').getAttribute('data-quote-message-id'),'m39');
+     const restoredOffset=await page.evaluate(()=>{
+       const chat=document.querySelector('#chatRows'),row=chat.querySelector('[data-message-id="m38"]');
+       return row.getBoundingClientRect().top-chat.getBoundingClientRect().top;
+     });
+     assert.ok(Math.abs(restoredOffset-anchor)<3,`restored reading point: ${restoredOffset} vs ${anchor}`);
      assert.equal(checks,2,'cold restart requested exactly one distinct proof');
 
      await page.evaluate(()=>{
@@ -131,8 +152,31 @@ async function scenario(browser,kind,{mobileResume=false}={}){
      assert.equal(await page.evaluate(()=>window.fixtureDocumentMarker),42,'mobile BFCache restore did not reload the document');
      assert.equal(await page.locator(editor).inputValue(),draft);
      assert.equal(checks,3,'page restore and focus share one new proof');
+     offlineProfile=true;
+     await page.evaluate(()=>window.dispatchEvent(new PageTransitionEvent('pagehide',{persisted:true})));
+     await page.evaluate(()=>window.dispatchEvent(new PageTransitionEvent('pageshow',{persisted:true})));
+     await advance(1000);
+     assert.equal(await row(50).count(),0,'temporary offline profile never exposes history');
+     offlineProfile=false;
+     await page.evaluate(()=>window.dispatchEvent(new Event('online')));
+     await advance(1500);await waitText(50);
+     assert.equal(await page.locator(editor).inputValue(),draft,'temporary profile failure did not erase draft');
+
+     await page.evaluate(()=>sessionStorage.clear());
+     openLinked=true;
+     await page.goto('https://crm.test/app?'+new URLSearchParams({view:'dialogs',open_dialog:'1',provider:'connect',
+       channel_id:channel,conversation_id:linked.conversation_id,lead_id:String(linked.lead_id)}));
+     await page.locator(log+'[data-message-id="linked-50"]').waitFor();
+     assert.equal(await row(50).count(),0,'explicit link beats last saved dialogue');
+     assert.notEqual(await page.locator(editor).inputValue(),draft,'old draft stays on the old route');
+
+     denied=true;
+     await page.evaluate(()=>window.dispatchEvent(new PageTransitionEvent('pagehide',{persisted:true})));
+     await page.evaluate(()=>window.dispatchEvent(new PageTransitionEvent('pageshow',{persisted:true})));
+     await advance(8000);
+     assert.equal(await page.locator(log).count(),0,'revoked access conceals transcript');
      assert.equal(errors.length,0,errors.join('\n'));
-     console.log('PASS 390px mobile reload and synthetic persisted page restore keep dialogue and draft after fresh access');
+     console.log('PASS 390px reload, quoting, earlier pages, visible anchor, explicit link, transient failure and revoked access');
      return;
    }
    const warm=hold();historyGate=warm;
