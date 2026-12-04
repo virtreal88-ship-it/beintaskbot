@@ -104,14 +104,19 @@ def _reply_rules(cur,tenant,agent_id):
         (extract(epoch FROM updated_at)*1000000)::bigint AS changed_us
         FROM saas_ai_agent_triggers WHERE tenant_id=%s AND agent_id=%s AND enabled
         ORDER BY id FOR SHARE""",(tenant,agent_id))
-    rules=cur.fetchall()
-    for rule in rules:
+    rules=[]
+    for rule in cur.fetchall():
         condition=rule['condition']
         if (rule['trigger_type'] not in {'phrase','phone_received'} or
             rule['actions']!=['handoff_after_reply'] or not isinstance(condition,dict) or
-            any(value for key,value in condition.items() if key!='phrase') or
+            not isinstance(condition.get('native_task_text',''),str) or
+            any(value for key,value in condition.items() if key not in {'phrase','native_task_text'}) or
             (rule['trigger_type']=='phrase' and not str(condition.get('phrase') or '').strip())):
             return None
+        # Saved forms may retain the task description after changing the
+        # action to a pure handoff. It cannot create a task in this path and
+        # must not participate in matching or block unrelated messages.
+        rules.append({**rule,'condition':{'phrase':condition.get('phrase','')}})
     return rules
 
 
