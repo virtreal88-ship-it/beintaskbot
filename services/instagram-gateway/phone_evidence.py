@@ -44,16 +44,26 @@ def candidates(body):
 
 def install(db):
     """An ordinary SQLite dirty queue also notices writes from an older gateway after rollback."""
+    if not db.in_transaction:
+        db.execute('BEGIN IMMEDIATE')
     exists = db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='phone_pending'").fetchone()
     db.execute('CREATE TABLE IF NOT EXISTS phone_pending(thread TEXT,id TEXT,PRIMARY KEY(thread,id))')
     db.execute('CREATE TABLE IF NOT EXISTS phone_sources(thread TEXT,id TEXT,phone TEXT,PRIMARY KEY(thread,id,phone))')
+    # An outer UPSERT can override INSERT OR IGNORE in its triggers. Keep the original
+    # trigger names so an older binary can safely reopen this migrated database.
+    for name in ('phone_insert','phone_change'):
+        old=db.execute("SELECT sql FROM sqlite_master WHERE type='trigger' AND name=?",(name,)).fetchone()
+        if old and 'INSERT OR IGNORE' in old[0].upper():
+            db.execute('DROP TRIGGER '+name)
     db.execute("""CREATE TRIGGER IF NOT EXISTS phone_insert AFTER INSERT ON messages
         WHEN NEW.direction='incoming' AND NEW.kind='text' BEGIN
-        INSERT OR IGNORE INTO phone_pending VALUES(NEW.thread,NEW.id); END""")
+        INSERT INTO phone_pending SELECT NEW.thread,NEW.id WHERE NOT EXISTS
+          (SELECT 1 FROM phone_pending WHERE thread=NEW.thread AND id=NEW.id); END""")
     db.execute("""CREATE TRIGGER IF NOT EXISTS phone_change AFTER UPDATE ON messages
         WHEN OLD.body IS NOT NEW.body OR OLD.direction IS NOT NEW.direction OR OLD.kind IS NOT NEW.kind
           OR OLD.sender IS NOT NEW.sender BEGIN
-        INSERT OR IGNORE INTO phone_pending VALUES(NEW.thread,NEW.id); END""")
+        INSERT INTO phone_pending SELECT NEW.thread,NEW.id WHERE NOT EXISTS
+          (SELECT 1 FROM phone_pending WHERE thread=NEW.thread AND id=NEW.id); END""")
     db.execute("""CREATE TRIGGER IF NOT EXISTS phone_delete AFTER DELETE ON messages BEGIN
         DELETE FROM phone_pending WHERE thread=OLD.thread AND id=OLD.id;
         DELETE FROM phone_sources WHERE thread=OLD.thread AND id=OLD.id; END""")
@@ -77,7 +87,8 @@ def evidence(source, thread):
     with closing(source.connect()) as db, db:
         db.execute('BEGIN IMMEDIATE')
         row = db.execute("""SELECT a.pk,t.peer FROM threads t CROSS JOIN account a
-            WHERE t.id=? AND a.singleton=1 AND a.state='connected' AND t.peer IS NOT NULL""", (thread,)).fetchone()
+            WHERE t.id=? AND a.singleton=1 AND a.state='connected' AND t.peer IS NOT NULL
+              AND NOT EXISTS (SELECT 1 FROM conflicting_threads c WHERE c.id=t.id)""", (thread,)).fetchone()
         if not row:
             raise LookupError('thread_unavailable')
         index_pending(db,thread)
