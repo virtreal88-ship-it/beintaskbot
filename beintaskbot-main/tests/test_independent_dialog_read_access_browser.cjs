@@ -124,8 +124,8 @@ async function scenario(browser,kind,{mobileResume=false}={}){
      assert.equal(await row(50).count(),0,'cached protected data cannot paint before a new authorization');
      accessGate=null;coldAccess.release();
      await waitText(50);
-     assert.equal(await page.locator(editor).inputValue(),draft);
      await waitText(38);
+     assert.equal(await page.locator(editor).inputValue(),draft);
      assert.equal(await row(39).count(),1);
      assert.equal(await page.locator('#operatorReplyQuote').getAttribute('data-quote-message-id'),'m39');
      const restoredOffset=await page.evaluate(()=>{
@@ -161,6 +161,16 @@ async function scenario(browser,kind,{mobileResume=false}={}){
      await page.evaluate(()=>window.dispatchEvent(new Event('online')));
      await advance(1500);await waitText(50);
      assert.equal(await page.locator(editor).inputValue(),draft,'temporary profile failure did not erase draft');
+
+     await page.context().setOffline(true);
+     await page.waitForFunction(()=>navigator.onLine===false);
+     await page.waitForFunction(selector=>!document.querySelector(selector),log);
+     assert.equal(await persisted(),draft,'offline preserves the same employee work without exposing history');
+     await page.context().setOffline(false);
+     await page.waitForFunction(()=>navigator.onLine===true);
+     await page.evaluate(()=>window.dispatchEvent(new Event('focus')));
+     await advance(1500);await waitText(50);
+     assert.equal(await page.locator(editor).inputValue(),draft);
 
      await page.evaluate(()=>sessionStorage.clear());
      openLinked=true;
