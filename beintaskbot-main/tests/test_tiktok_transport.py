@@ -579,6 +579,7 @@ class TransportTests(unittest.IsolatedAsyncioTestCase):
                         path=route.request.url
                         if path=="https://www.tiktok.com/business-suite/messages":
                             html=SUITE_MENU+INBOX_HTML[INBOX_HTML.index("<button"):]
+                            html=html.replace("append(51,", "append(50,'peer','050 123 45 67');append(51,", 1)
                             # An open account menu can consume the first click on the composer.
                             html += """<script>document.addEventListener('click',e=>{
                               const menu=document.querySelector('.header-setting-wrap');
@@ -586,20 +587,25 @@ class TransportTests(unittest.IsolatedAsyncioTestCase):
                                 menu.hidden=true;e.preventDefault();e.stopImmediatePropagation();
                               }
                             },true)</script>"""
-                            # Mirror the focused Draft.js editor and validate that a submission
-                            # stays in that editor. The legacy native button fixture is also used
-                            # by the other layouts.
+                            # A keyboard submission can create a local bubble with no
+                            # message ID. In this layout the native button commits it.
                             html += """<script>
                               const rich=document.querySelector('[contenteditable]');
                               rich.classList.add('public-DraftEditor-content');
                               rich.addEventListener('keydown',event=>{
                                 if(event.key==='Enter' && !event.shiftKey){
-                                  event.preventDefault();submitMessage();
+                                  event.preventDefault();
+                                  const bubble=document.createElement('div');
+                                  bubble.dataset.e2e='dm-new-chat-item';
+                                  const body=document.createElement('span');
+                                  body.dataset.e2e='dm-new-message-text';
+                                  body.textContent=rich.innerText;
+                                  bubble.append(body);
+                                  document.querySelector('[data-e2e="dm-new-message-list"]').append(bubble);
+                                  rich.textContent='';
                                 }
                               });
-                              document.querySelector('button[aria-label="Send"]').onclick=()=>{
-                                throw new Error('Focused rich editor lost its submission');
-                              };
+                              document.querySelector('button[aria-label="Send"]').onclick=submitMessage;
                             </script>"""
                             for number,body in enumerate(received,53):
                                 html += '<script>append('+str(number)+',"owner",'+json.dumps(body)+')</script>'
@@ -727,12 +733,12 @@ class TransportTests(unittest.IsolatedAsyncioTestCase):
                             row = page.locator("[data-tiktok-dialogs] button").filter(has_text="Pilot Peer").filter(has_text="Same")
                             await row.click(timeout=45000)
                             await page.locator('.operator-message').filter(has_text='Same').nth(1).wait_for()
-                            self.assertEqual(await page.locator('.operator-message[data-direction="incoming"]').evaluate_all("els=>els.map(e=>e.dataset.messageId)"), ["51", "52"])
+                            self.assertEqual(await page.locator('.operator-message[data-direction="incoming"]').evaluate_all("els=>els.map(e=>e.dataset.messageId)"), ["50", "51", "52"])
                             await page.locator("[data-tiktok-chat] .operator-composer textarea").fill("One CRM reply")
                             await page.locator("[data-tiktok-send]").click()
                             await page.locator('.operator-message[data-message-id="53"]').filter(has_text="One CRM reply").wait_for(timeout=45000)
                             self.assertEqual(received,["One CRM reply"])
-                            self.assertEqual(len(journal.history(tenant,account,"peer-id")),3)
+                            self.assertEqual(len(journal.history(tenant,account,"peer-id")),4)
                             self.assertTrue(vault.exists(tenant,account))
                             self.assertEqual(RailwayBrowser(journal,(tenant,account),vault,"owner","peer").state,"resuming")
                             from tenant_tiktok_source import policy_key, source_access
@@ -746,6 +752,12 @@ class TransportTests(unittest.IsolatedAsyncioTestCase):
                             for script in ("tenant-operator-i18n.js","tenant-dialog-company.js","tenant-tiktok-comments.js","tenant-tiktok-dialogs.js","tenant-operator-dialogs.js"):
                                 await page.add_script_tag(path=str(docs/script))
                             await page.locator("[data-tiktok-dialogs] button").filter(has_text="Pilot Peer").click(timeout=30000)
+                            menu=page.locator("#operatorMoreActions")
+                            await menu.locator("summary").click()
+                            await menu.get_by_role("button",name="Показать телефон").click()
+                            await menu.get_by_text("+994501234567 · из переписки",exact=True).wait_for()
+                            await menu.locator("summary").click()
+                            self.assertNotIn("confirmed_phone",journal.thread_proof(tenant,account,"peer-id"))
                             await page.locator("#operatorSourceOverflow summary").click()
                             await page.locator("#operatorSourceMenu").get_by_role("button",name="Комментарии TikTok").click()
                             comment_dialog=page.get_by_role("dialog").filter(has=page.locator('input[type="url"]'))

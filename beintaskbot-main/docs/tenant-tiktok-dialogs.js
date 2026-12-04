@@ -60,6 +60,11 @@
     en:{session:'Gateway session',owner:'Account verification',history:'Conversation history',assignment:'Conversation assignment',composer:'TikTok composer',access:'Staff permission check',target:'Recipient check'}
   };
   const statusText=key=>(otherStatuses[window.tenantI18n?.language]||statuses)[key]||statuses.unknown;
+  const sendObservations={
+    ru:{bubble_without_receipt:'В веб-чате появилась предварительная копия',send_failed:'TikTok показал ошибку отправки',privacy:'TikTok показал ограничение приватности',verification:'TikTok запросил проверку',network:'TikTok показал ошибку соединения'},
+    az:{bubble_without_receipt:'Veb çatda mesajın ilkin surəti göründü',send_failed:'TikTok göndərmə xətası göstərdi',privacy:'TikTok məxfilik məhdudiyyəti göstərdi',verification:'TikTok təsdiqləmə tələb etdi',network:'TikTok bağlantı xətası göstərdi'},
+    en:{bubble_without_receipt:'A provisional copy appeared in the web inbox',send_failed:'TikTok showed a send error',privacy:'TikTok showed a privacy restriction',verification:'TikTok requested verification',network:'TikTok showed a connection error'}
+  };
   const transportCopy={
     ru:{login_required:'Для отправки владелец должен снова войти в TikTok в разделе «Интеграции».',transport_unavailable:'Отправка в TikTok временно недоступна.'},
     az:{login_required:'Göndərmək üçün sahib «İnteqrasiyalar» bölməsində TikTok hesabına yenidən daxil olmalıdır.',transport_unavailable:'TikTok-a göndərmək müvəqqəti mümkün deyil.'},
@@ -447,7 +452,7 @@
         ?item.at>queuedAt:command.after!=null&&item.sequence>command.after)?.el;
       const before=anchor?.previousElementSibling===view.marker&&view.marker?view.marker:anchor||view.pendingHost;
       const destination=echo&&view.log.querySelector('[data-message-id="'+CSS.escape(echo.message)+'"]');
-      const signature=JSON.stringify([command.status,command.text,command.failureStage,command.rejectedReason,view.retryFile?.id===command.id,echo?.message,queuedAt,view.allowed,window.tenantI18n?.language]);
+      const signature=JSON.stringify([command.status,command.text,command.failureStage,command.rejectedReason,command.observation,view.retryFile?.id===command.id,echo?.message,queuedAt,view.allowed,window.tenantI18n?.language]);
       let bubble=previous.get(command.id);
       previous.delete(command.id);
       if(!destination&&!pendingGroups.has(before))pendingGroups.set(before,[]);
@@ -468,7 +473,9 @@
       }
       const stage=command.status==='cancelled'&&(sendStages[window.tenantI18n?.language]||sendStages.ru)[command.failureStage];
       const refused=transportNotice(command.rejectedReason);
-      const meta=node('small',statusText(command.status)+(refused?' · '+refused:stage?' · '+stage:''),'operator-message-meta');
+      const observed=['submitted','unknown'].includes(command.status)&&
+        (sendObservations[window.tenantI18n?.language]||sendObservations.ru)[command.observation];
+      const meta=node('small',[statusText(command.status),refused||stage||observed].filter(Boolean).join(' · '),'operator-message-meta');
       meta.setAttribute('role','status');
       bubble.append(meta);
       if(command.status==='missing'&&view.allowed&&(!command.isFile||view.retryFile?.id===command.id)){
@@ -510,6 +517,7 @@
         command.observedHead=head;
         command.receipt=result.receipt;
         command.failureStage=result.failure_stage;
+        command.observation=result.observation;
       }catch(e){
         if(e.status===404&&e.code==='command_not_found'&&!command.posting)command.status='missing';
       }
@@ -784,7 +792,11 @@
     view.canReplyKnown=row.can_reply===true;
     updateComposer(view,view.canReplyKnown);
     if(context.source){
-      const phoneLabels=({ru:['Показать телефон','Телефон не указан','Телефон пока недоступен. Повторите позже.'],az:['Telefonu göstər','Telefon göstərilməyib','Telefon hazırda əlçatan deyil. Yenidən cəhd edin.'],en:['Show phone','No phone provided','Phone unavailable. Try again later.']})[window.tenantI18n?.language]||['Показать телефон','Телефон не указан','Телефон пока недоступен. Повторите позже.'];
+      const phoneLabels=({
+        ru:['Показать телефон','Телефон не указан','Телефон пока недоступен. Повторите позже.','из переписки','указан сотрудником','В переписке указано несколько номеров'],
+        az:['Telefonu göstər','Telefon göstərilməyib','Telefon hazırda əlçatan deyil. Yenidən cəhd edin.','yazışmadan','əməkdaş qeyd edib','Yazışmada bir neçə nömrə var'],
+        en:['Show phone','No phone provided','Phone unavailable. Try again later.','from the conversation','entered by staff','Several numbers were shared in the conversation']
+      })[window.tenantI18n?.language]||['Показать телефон','Телефон не указан','Телефон пока недоступен. Повторите позже.','из переписки','указан сотрудником','В переписке указано несколько номеров'];
       const show=node('button',phoneLabels[0],'outline');show.type='button';
       const phone=node('span');phone.setAttribute('role','status');
       const actions=node('div','','operator-actions');
@@ -794,7 +806,9 @@
         try{
           const result=await chatApi(context,{phone:'1'},{thread:view.id},view.abort.signal);
           if(chat===view){
-            phone.textContent=result.available?result.phone:phoneLabels[1];
+            const source={customer_message:phoneLabels[3],staff:phoneLabels[4]}[result.phone_origin];
+            phone.textContent=result.available?[result.phone,source].filter(Boolean).join(' · '):
+              result.reason==='multiple_shared_numbers'?phoneLabels[5]:phoneLabels[1];
             if(result.available&&result.can_save_contact)contactOptions(view,row,result.phone,actions);
           }
         }catch{if(chat===view)phone.textContent=phoneLabels[2];}

@@ -110,9 +110,17 @@ def application(journal, tenant, account, token, *, test_thread=None, transport=
                 body = await request.json()
                 if not isinstance(body,dict) or set(body)!={"thread"} or not runtime:
                     raise ValueError()
+                known = await asyncio.to_thread(journal.dialogue_phone, *scope, body["thread"])
+                if known["available"] and known["phone_origin"] != "tiktok_contact_card":
+                    return reply(known)
                 try:
-                    return reply(await runtime.phone(body["thread"]))
+                    card = await runtime.phone(body["thread"])
+                    if card["available"]:
+                        return reply({**card, "phone_origin": "tiktok_contact_card"})
+                    return reply(known if known.get("reason") else card)
                 except (TimeoutError, RuntimeError, BrowserError):
+                    if known["available"]:
+                        return reply(known)
                     return reply({"error":"contact_temporarily_unavailable"},503)
             if operator and request.method=="POST" and dict(request.query)=={"work":"1"}:
                 body = await request.json()
