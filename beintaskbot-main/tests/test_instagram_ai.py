@@ -45,7 +45,7 @@ def direct(workspace,monkeypatch):
     work.operate(profile,'work',page,rev,{'thread':'direct-thread','action':'accept','request':str(uuid4()),'revision':0})
     async def fetch(url,headers,params):
         assert params=={'thread':'direct-thread','limit':params['limit']}
-        return page
+        return {**page,'messages':page['messages'][-int(params['limit']):]}
     monkeypatch.setattr(inbox,'_fetch',fetch)
     monkeypatch.setattr('tenant_instagram_api.target',lambda *args:('local-test-transport',{}))
     cmd={'thread':'direct-thread','request':str(uuid4()),'revision':1,'source_revision':rev,'source_message_id':'one'}
@@ -76,6 +76,38 @@ def test_editable_draft_binds_exact_incoming_and_is_idempotent(direct,workspace,
     for field,value in (('revision',0),('source_message_id','other'),('source_revision','0'*64)):
         with pytest.raises(TenantLinearError):asyncio.run(ig.draft(profile,mode,{**cmd,field:value}))
     model.assert_called_once()
+
+
+@pytest.mark.parametrize('mode',['reply','review'])
+def test_opaque_instagram_id_and_older_unverified_history(direct,workspace,monkeypatch,mode):
+    profile,route,page,cmd=direct
+    model=synthetic_model(workspace,monkeypatch)
+    mid='aWdfZAG1'+('x'*1016)
+    cmd['source_message_id']=page['dialog']['last_incoming']=page['messages'][0]['id']=mid
+    page['messages'].insert(0,{**page['messages'][0],'id':'old-unknown','direction':'unknown','sender':'',
+                               'body':'Unverified history'})
+    result=asyncio.run(ig.draft(profile,mode,cmd))
+    assert result['source_message_id']==mid and result['text']=='Operator draft'
+    model.assert_called_once()
+    assert model.call_args.args[3]==[{'speaker':'customer','text':'Customer question'}]
+
+
+@pytest.mark.parametrize('case',['unverified-latest','other-thread','other-sender','oversized-id'])
+def test_unattested_latest_message_never_reaches_model(direct,workspace,monkeypatch,case):
+    profile,route,page,cmd=direct
+    model=synthetic_model(workspace,monkeypatch)
+    if case=='unverified-latest':
+        page['messages'].append({**page['messages'][0],'id':'unverified','direction':'unknown','sender':''})
+    elif case=='other-thread':
+        page['messages'][0]['thread']='different-thread'
+    elif case=='other-sender':
+        page['messages'][0]['sender']='999'
+    else:
+        mid='x'*1025
+        cmd['source_message_id']=page['dialog']['last_incoming']=page['messages'][0]['id']=mid
+    with pytest.raises(TenantLinearError,match='ai_tool_context_changed'):
+        asyncio.run(ig.draft(profile,'reply',cmd))
+    model.assert_not_called()
 
 
 def test_new_inbound_during_generation_discards_draft_and_operations(direct,workspace,monkeypatch):
