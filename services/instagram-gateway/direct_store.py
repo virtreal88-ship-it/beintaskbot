@@ -130,6 +130,7 @@ class Inbox:
             raise LookupError('account_unavailable')
         scoped = json.dumps([row['tenant'],row['source'],row['pk']], separators=(',', ':')).encode()
         return {'provider':'instagram', 'account_id':row['pk'], 'account_username':row['username'],
+                'capabilities':['media','templates','actions'],
                 'generation':hashlib.sha256(scoped).hexdigest()[:32]}
 
     def page_identity(self):

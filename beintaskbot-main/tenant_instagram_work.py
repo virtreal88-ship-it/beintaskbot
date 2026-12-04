@@ -289,7 +289,11 @@ def operate(profile,mode,page,expected_source,data,forward=None):
         work=c['work']
         work['source_revision']=key[-1]
         if mode=='history':
-            return {**page,**c,**_timeline(cur,key),'account_username':dialog.get('account_username')}
+            capabilities=dialog.get('capabilities') or []
+            return {**page,**c,**_timeline(cur,key),'account_username':dialog.get('account_username'),
+                    'can_send_templates':c['can_reply'] and 'templates' in capabilities,
+                    'can_message_action':c['can_reply'] and 'actions' in capabilities,
+                    'can_send_media':c['can_reply'] and 'media' in capabilities}
         if mode=='targets':
             if 'transfer' not in work['available_actions']: raise TenantLinearError('transfer_forbidden',403)
             return {'targets':_targets(cur,current)}
