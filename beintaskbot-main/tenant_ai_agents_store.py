@@ -1805,7 +1805,33 @@ def _assert_resume_allowed(cur, tenant, provider, conversation, channel_id):
     return row
 
 
-def _conversation_authorize(cur, profile, provider, conversation, channel_id='', *, action='view'):
+def can_resume_owned_connect(cur,tenant,policy,channel,conversation):
+    """Expose only the action, never full agent management to a dialog operator."""
+    from tenant_ai_group_coordination import group_jid
+    from tenant_dialog_access import independent_ai_allowed
+    from tenant_dialog_lifecycle import _row as workflow, enabled
+    if (not channel or group_jid(conversation) or not enabled(cur,tenant)
+            or not (independent_ai_allowed(policy) or policy.can_format_support_case_with_ai())
+            or not policy.allows_action('dialogs','update')):
+        return False
+    row=workflow(cur,tenant,channel,conversation)
+    if not row or row['state']!='accepted' or str(row['operator_id'])!=str(policy.profile.get('telegram_id')):
+        return False
+    cur.execute("""SELECT 1 FROM saas_ai_conversation_state s
+        JOIN saas_ai_agents a ON a.tenant_id=s.tenant_id AND a.id=s.agent_id
+        WHERE s.tenant_id=%s::uuid AND s.provider='connect' AND s.channel_id=%s AND s.conversation_id=%s
+          AND s.state IN ('human','paused') AND a.enabled AND a.mode='automatic' AND a.archived_at IS NULL""",
+        (tenant,channel,conversation))
+    if not cur.fetchone():
+        return False
+    try:
+        _assert_resume_allowed(cur,tenant,'connect',conversation,channel)
+    except TenantLinearError:
+        return False
+    return True
+
+
+def _conversation_authorize(cur, profile, provider, conversation, channel_id='', *, action='view', owned_resume=False):
     # AI configuration authority does not bypass an explicit dialog source scope.
     from tenant_operator_access import access, assert_route
     from tenant_scoped_access import scoped_access_enabled
@@ -1824,6 +1850,11 @@ def _conversation_authorize(cur, profile, provider, conversation, channel_id='',
                 assert_route(cur,verified[0],policy,provider,conversation,str(channel_id or ''),action=action)
         return verified
     tenant,actor,policy=access(cur,profile,'dialogs',action=action)
+    if owned_resume and provider=='connect' and channel_id:
+        assert_route(cur,tenant,policy,provider,conversation,str(channel_id),action=action)
+        lock_dialog(cur,tenant,provider,str(channel_id),conversation)
+        if can_resume_owned_connect(cur,tenant,policy,str(channel_id),conversation):
+            return tenant,actor
     require_independent_ai(policy,management=True)
     assert_route(cur,tenant,policy,provider,conversation,str(channel_id or ''),action=action)
     return tenant,actor
@@ -1843,7 +1874,7 @@ def set_conversation_state(profile,conversation_id,state,reason='',provider='kom
             connect_schema(conn)
             conn.commit()  # Finish DDL before acquiring group/dialogue locks.
         with conn.cursor() as cur:
-            tenant,actor=_conversation_authorize(cur,profile,provider,conversation,channel_id,action='update')
+            tenant,actor=_conversation_authorize(cur,profile,provider,conversation,channel_id,action='update',owned_resume=state=='active')
             resolved_channel = _conversation_provider_allowed(cur,tenant,provider,conversation,str(channel_id or ''))
             lock_dialog(cur, tenant, provider, resolved_channel, conversation)
             if provider=='connect':
