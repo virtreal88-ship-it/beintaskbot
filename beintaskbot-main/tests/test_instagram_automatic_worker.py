@@ -122,3 +122,59 @@ def test_worker_respects_explicit_handoff_and_does_not_change_crm_lifecycle(pilo
                 assert state==[{'state':'human','reason':reason}]
     finally:
         if crm=='closed-before-fresh':monkey.undo()
+
+
+@pytest.mark.parametrize(('kind','text','actions','status','changed','expected'),[
+    ('phrase','Qiymət nədir?',['handoff_after_reply'],'sent',False,'trigger_reply_sent_then_handoff'),
+    ('phone_received','Telefon: +994501234567',['handoff_after_reply'],'sent',False,'trigger_reply_sent_then_handoff'),
+    ('phrase','QIYMƏT?',['handoff_after_reply'],'unknown',False,'instagram_automatic_send_unknown'),
+    ('phrase','Qiymət nədir?',['handoff_after_reply'],'skipped',False,None),
+    ('phrase','Salam',['handoff_after_reply'],'sent',False,None),
+    ('phone_received','Məbləğ 123456.',['handoff_after_reply'],'sent',False,None),
+    ('phrase','Qiymət nədir?',['create_task'],'sent',False,None),
+    ('phrase','Qiymət nədir?',['handoff_after_reply'],'sent',True,None),
+])
+def test_configured_reply_then_handoff_stays_scoped_and_never_adds_crm_actions(
+    pilot,db,kind,text,actions,status,changed,expected,
+):
+    import json
+    page,payload,model,send=pilot
+    page['messages'][0]['body']=text
+    rule=str(uuid4())
+    db.execute("""INSERT INTO saas_ai_agent_triggers
+        (tenant_id,id,agent_id,name,trigger_type,condition,actions,enabled,updated_at)
+        VALUES(%s,%s,%s,'Synthetic rule',%s,%s::jsonb,%s::jsonb,true,now()-interval '1 hour')""",
+        (A,rule,AGENT,kind,json.dumps({'phrase':'qiymət' if kind=='phrase' else ''}),json.dumps(actions)))
+    db.commit()
+    send.return_value=status
+    if changed:
+        def edit_after_model(*args,**kwargs):
+            db.execute("UPDATE saas_ai_agent_triggers SET version=version+1,condition='{\"phrase\":\"different\"}' WHERE id=%s",(rule,))
+            db.commit()
+            return 'Old draft',{'input_tokens':2,'output_tokens':2,'total_tokens':4}
+        model.side_effect=edit_after_model
+    asyncio.run(worker.deliver())  # Activation establishes a no-replay baseline.
+    asyncio.run(worker.deliver())
+    if actions!=['handoff_after_reply']:
+        model.assert_not_called()
+    else:
+        model.assert_called_once()
+    if changed or actions!=['handoff_after_reply']:
+        send.assert_not_called()
+    else:
+        send.assert_called_once()
+    rows=db.execute("SELECT state,reason FROM saas_ai_conversation_state WHERE tenant_id=%s AND provider='instagram'",(A,))
+    assert rows==([{'state':'human','reason':expected}] if expected else [])
+    if expected:
+        stamp=time.time_ns()//1000-1000
+        payload['after']+=1
+        payload['events'][0].update(mid='next',ts=stamp,seen=stamp)
+        page['dialog'].update(last_incoming='next',incoming_at=stamp,incoming_first_seen_us=stamp)
+        page['messages'][0].update(id='next')
+        db.commit()
+        asyncio.run(worker.deliver())
+        assert db.execute("SELECT status FROM saas_instagram_automatic_arrivals WHERE message_id='next'")==[{'status':'skipped'}]
+        model.assert_called_once()
+        send.assert_called_once()
+    assert db.execute("SELECT count(*) AS n FROM saas_instagram_dialog_work WHERE tenant_id=%s",(A,))[0]['n']==0
+    db.commit()
