@@ -98,13 +98,13 @@
       preview=null;
     }
     function stage(file){
-      if(!publicComposer()||uploading||!file||sessionStorage.getItem(pendingKey)||sessionStorage.getItem(view.textPendingKey))return;
+      if(!publicComposer()||!view.canSendMedia||uploading||!file||sessionStorage.getItem(pendingKey)||sessionStorage.getItem(view.textPendingKey))return;
       const mime=file.type.split(';')[0].toLowerCase(),kind=files[mime];
       if(!kind||!file.size||file.size>(kind==='image'?8:25)*1024*1024){notice(words().limits);return;}
       const revision=view.work.revision,request=crypto.randomUUID(),replyTo=quote;
       closePreview();notice('');
       preview=window.tenantCustomerMedia.createPreview({blob:file,mime,name:file.name},{close:closePreview,busy:()=>uploading,send:async()=>{
-        if(!publicComposer()||uploading||!preview||view.work.revision!==revision||quote!==replyTo||sessionStorage.getItem(pendingKey)||sessionStorage.getItem(view.textPendingKey))return;
+        if(!publicComposer()||!view.canSendMedia||uploading||!preview||view.work.revision!==revision||quote!==replyTo||sessionStorage.getItem(pendingKey)||sessionStorage.getItem(view.textPendingKey))return;
         uploading=true;preview.sendButton.disabled=true;preview.close.disabled=true;update();
         sessionStorage.setItem(pendingKey,request);
         if(replyTo)sessionStorage.setItem(pendingKey+':quote',replyTo);
@@ -137,24 +137,24 @@
         }else if(state.state==='error')notice(words().mic);
         update();
       }});
-      recordButton.onclick=()=>{if(!publicComposer())return;if(recorder.snapshot().state==='recording')recorder.stop();else void recorder.start();};
+      recordButton.onclick=()=>{if(!publicComposer()||!view.canSendMedia)return;if(recorder.snapshot().state==='recording')recorder.stop();else void recorder.start();};
     }
     function update(){
       if(!isCurrent())return;
       const pending=!!(sessionStorage.getItem(pendingKey)||sessionStorage.getItem(view.textPendingKey));
-      plus.disabled=!active()||uploading||pending;
+      plus.disabled=!active()||!view.canSendMedia||uploading||pending;
       check.hidden=!(pending||sessionStorage.getItem(actionKey))||uploading||view.sending;
-      if(!active()||preview?.revision!==view.work?.revision){if(!uploading)closePreview();}
+      if(!active()||!view.canSendMedia||preview?.revision!==view.work?.revision){if(!uploading)closePreview();}
       if(recordButton&&recorder){
         const state=recorder.snapshot().state;
-        if(!active()&&['requesting','recording','stopping'].includes(state))recorder.cancel();
+        if((!active()||!view.canSendMedia)&&['requesting','recording','stopping'].includes(state))recorder.cancel();
         recordButton.textContent=state==='recording'?'■':'🎙';
         recordButton.title=state==='recording'?words().stop:words().record;
         recordButton.setAttribute('aria-label',recordButton.title);
-        recordButton.disabled=!active()||uploading||pending||state==='requesting'||state==='stopping';
+        recordButton.disabled=!active()||!view.canSendMedia||uploading||pending||state==='requesting'||state==='stopping';
       }
       for(const menu of view.log.querySelectorAll('[data-instagram-actions]')){
-        menu.hidden=!active();if(menu.hidden)menu.open=false;
+        menu.hidden=!active()||!view.canMessageAction;if(menu.hidden)menu.open=false;
       }
       for(const panel of view.log.querySelectorAll('[data-ig-transcription]')){
         if(!view.canTranscribe||panel.dataset.revision!==String(view.work?.revision)){
@@ -165,7 +165,7 @@
       }
     }
     async function action(kind,extra={},silent=false){
-      if(!isCurrent()||!active()||document.hidden)return false;
+      if(!isCurrent()||!active()||!view.canMessageAction||document.hidden)return false;
       if(!silent&&sessionStorage.getItem(actionKey)){notice(words().unknown);return false;}
       const work=view.work,payload={thread:route.conversation_id,source_revision:route.source_revision,revision:work.revision,request:crypto.randomUUID(),action:kind,...extra};
       if(!silent)sessionStorage.setItem(actionKey,payload.request);
@@ -285,7 +285,7 @@
         if(row.reactions?.some(r=>r.sender==='operator'))option(words().remove,()=>action('unreact',{message:row.id}));
         option(words().seen,()=>action('mark_seen'));
       }
-      menu.hidden=!active();
+      menu.hidden=!active()||!view.canMessageAction;
     }
     function dispose(){
       clearTimeout(typingTimer);clearTimeout(typingOffTimer);recorder?.dispose();closePreview();

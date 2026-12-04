@@ -12,9 +12,9 @@ const row={id:'300',title:'Example Customer',username:'sample',pending:1,preview
   const browser=await chromium.launch({executablePath:process.env.CHROMIUM_EXECUTABLE_PATH||chromium.executablePath()});
   try {
     for(const [role,width,editor,lang] of [['owner',1280,true,'ru'],['employee',390,true,'az'],['employee',390,false,'en']]){
-      const owner=role==='owner',writes=[],comments=[],events=[],uploads=[],actions=[],receiptChecks=[];
+      const owner=role==='owner',writes=[],comments=[],events=[],uploads=[],actions=[],receiptChecks=[],interactive=[];
       const work={state:'waiting',operator:null,revision:2,source_revision:'source-revision',last_incoming:'1',available_actions:editor?['accept']:[]};
-      let blocked=false,access=true;
+      let blocked=false,access=true,rich=true;
       const messages=[
         {id:'1',body:'Hello',kind:'text',direction:'incoming',ts:row.updated,attachments:[{key:'photo-1',name:'picture.png',kind:'image',available:true},{key:'audio-1',name:'voice.m4a',kind:'audio',available:true},{key:'missing',kind:'unsupported',available:false}]},
         {id:'out',body:'Quoted reply',kind:'text',direction:'outgoing',ts:row.updated+1,reply_to:'1'},
@@ -105,13 +105,19 @@ const row={id:'300',title:'Example Customer',username:'sample',pending:1,preview
               comments.push({id:'n1',note:data.note,employee_name:'Employee A',at:new Date().toISOString()});
               return route.fulfill({json:{state:'saved'}});
             }
-            assert.equal(work.operator,'123');assert(!blocked);writes.push(data);
+            assert.equal(work.operator,'123');assert(!blocked);
+            if(data.template){
+              assert.match(data.request,/^[0-9a-f-]{36}$/);assert(!data.reply_to);interactive.push(data);
+              return route.fulfill({json:{state:'accepted',provider_id:'accepted-choices-'+interactive.length}});
+            }
+            writes.push(data);
             return route.fulfill({json:{state:'unknown'}});
           }
           if(searchParams.has('thread'))assert.equal(searchParams.get('source_revision'),work.source_revision);
           if(searchParams.has('transfer_targets'))return route.fulfill({json:{targets:[{id:'456',name:'Employee B'}]}});
           const canReply=editor&&work.operator==='123'&&!blocked;
           return route.fulfill({json:searchParams.has('thread')?{work,account_username:'company',internal_comments:comments,operator_events:events,can_transcribe:canReply,
+            can_send_templates:canReply&&rich,can_send_media:canReply&&rich,can_message_action:canReply&&rich,
             can_comment:editor&&work.operator==='123'&&work.state==='accepted',can_reply:canReply,send_block_reason:canReply?null:blocked?'outside_window':work.state==='closed'?'closed':editor?'accept_required':'source_readonly',
             messages}:{dialogs:[{...row,work}]}});
         }
@@ -178,6 +184,24 @@ const row={id:'300',title:'Example Customer',username:'sample',pending:1,preview
         await content.locator('[data-instagram-check]').waitFor({state:'hidden'});
         assert.equal(uploads.length,1);assert.deepEqual(receiptChecks,[uploads[0]]);
         await content.locator('[data-instagram-quote]').waitFor({state:'hidden'});
+        const configure=page.locator('[data-ig-choice-open]'),options=content.locator('[data-ig-choice-editor]');
+        const sendDraft=content.locator('.operator-composer [type=submit]');
+        await page.locator('#operatorMoreActions summary').click();await configure.click();
+        await text.fill('Choose an option');await options.locator('[data-option] input').fill('20'.repeat(11));
+        await sendDraft.click();assert.equal(interactive.length,0);assert.equal(writes.length,0);
+        await options.locator('[data-option] input').fill('Call');await sendDraft.click();
+        await options.waitFor({state:'hidden'});await page.waitForFunction(()=>document.querySelector('#operatorConversationContent .operator-composer textarea').value==='');
+        assert.deepEqual(interactive[0].template,{kind:'quick_replies',options:[{type:'reply',title:'Call'}]});
+        await page.locator('#operatorMoreActions summary').click();await configure.click();
+        await options.locator(':scope > select').selectOption('buttons');const choice=options.locator('[data-option]');
+        await choice.locator('select').selectOption('web_url');await choice.locator('input').first().fill('Support');
+        await choice.locator('[type=url]').fill('https://example.com/support');await text.fill('Open support');await sendDraft.click();
+        await options.waitFor({state:'hidden'});await page.waitForFunction(()=>document.querySelector('#operatorConversationContent .operator-composer textarea').value==='');
+        assert.deepEqual(interactive[1].template,{kind:'buttons',options:[{type:'web_url',title:'Support',url:'https://example.com/support'}]});
+        rich=false;await reopen();
+        assert(await configure.isHidden());assert(await content.locator('[data-instagram-attach]').isDisabled());
+        assert(await menu.isHidden());assert(await text.isEnabled());
+        rich=true;await reopen();
         await menu.locator('summary').click();await menu.locator('[role=menuitem]').first().click();
         await page.locator('#operatorMoreActions summary').click();
         await page.locator('#operatorReplyTemplatesOpen').click();

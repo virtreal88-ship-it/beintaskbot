@@ -105,6 +105,7 @@
     view.input.readOnly=view.sending;
     view.send.disabled=!view.canReply||view.sending||view.changing;
     view.media?.update();
+    view.choices?.update();
     view.tabs?.setCommentAllowed(view.canComment&&!view.changing);
     const reason=view.sendReason;
     view.reason.textContent=view.canReply?'':reason==='outside_window'?labels()[7]:words()[reason==='closed'?'closed_reason':reason]||'';
@@ -236,7 +237,12 @@
       view.panelButton.disabled=page.read_only===true;
       if(view.panelButton.disabled&&view.panel.open)view.panel.close();
       view.work=page.work;view.canReply=page.can_reply===true;view.canComment=page.can_comment===true;view.sendReason=page.send_block_reason;
-      if(!earlier)view.canTranscribe=!page.read_only&&page.can_transcribe===true;
+      if(!earlier){
+        view.canTranscribe=!page.read_only&&page.can_transcribe===true;
+        view.canSendTemplates=page.can_send_templates===true;
+        view.canSendMedia=page.can_send_media===true;
+        view.canMessageAction=page.can_message_action===true;
+      }
       const listRow=ctx.rows.find(r=>r.id===view.row.id);
       if(listRow)listRow.work=page.work;
       view.account.textContent=page.account_username?'@'+page.account_username:'Instagram';
@@ -339,8 +345,8 @@
     view.emoji=window.tenantDialogComposer?.mountEmoji(view.input,form.querySelector('.operator-composer-actions'),'instagramComposer',view.send);
     const pendingKey=JSON.stringify(['instagram-pending',ctx.key,row.id,route.source_revision]);
     view.textPendingKey=pendingKey;
-    const draftHash=async(text,quote)=>{
-      const bytes=new TextEncoder().encode(quote?JSON.stringify([quote,text]):text);
+    const draftHash=async(text,quote,template)=>{
+      const bytes=new TextEncoder().encode(template?JSON.stringify(['template',text,template]):quote?JSON.stringify([quote,text]):text);
       const hash=await crypto.subtle.digest('SHA-256',bytes);
       return Array.from(new Uint8Array(hash),n=>n.toString(16).padStart(2,'0')).join('');
     };
@@ -349,11 +355,14 @@
       if(!current(view)||previous?.id!==id)return false;
       const accepted=receipt.state==='accepted'&&!!receipt.provider_id;
       if(!accepted&&receipt.state!=='rejected')return false;
-      const text=view.input.value,quote=view.media?.quoteId()||null,fingerprint=await draftHash(text,quote);
+      const text=view.input.value,quote=view.media?.quoteId()||null,template=view.choices?.value()||null;
+      const selectedTemplate=JSON.stringify(template);
+      const fingerprint=await draftHash(text,quote,template);
       if(!current(view)||JSON.parse(sessionStorage.getItem(pendingKey)||'null')?.id!==id)return false;
       sessionStorage.removeItem(pendingKey);
-      if(accepted&&previous.fingerprint===fingerprint&&view.input.value===text&&quote===(view.media?.quoteId()||null)){
-        sessionStorage.removeItem(view.draftKey);view.input.value='';view.media?.clearQuote();
+      if(accepted&&previous.fingerprint===fingerprint&&view.input.value===text&&quote===(view.media?.quoteId()||null)
+         &&selectedTemplate===JSON.stringify(view.choices?.value()||null)){
+        sessionStorage.removeItem(view.draftKey);view.input.value='';view.media?.clearQuote();view.choices?.clear();
       }
       return true;
     };
@@ -363,10 +372,12 @@
       if(view.media?.hasPendingUpload()){view.notice.textContent=labels()[3];return;}
       const text=view.input.value,quote=view.media?.quoteId()||null;
       if(new TextEncoder().encode(text).length>1000){view.notice.textContent=words().too_long;return;}
+      let template;
+      try{template=view.choices?.validated(text,quote);}catch(error){view.notice.textContent=error.message;return;}
       const revision=view.work.revision;
-      view.sending=true;view.send.disabled=true;view.input.readOnly=true;
+      view.sending=true;view.send.disabled=true;view.input.readOnly=true;view.choices?.update();
       try{
-        const fingerprint=await draftHash(text,quote);
+        const fingerprint=await draftHash(text,quote,template);
         const previous=JSON.parse(sessionStorage.getItem(pendingKey)||'null');
         if(!current(view)||!view.canReply||view.work?.revision!==revision||quote!==(view.media?.quoteId()||null))return;
         if(previous&&view.media){
@@ -378,10 +389,10 @@
         }
         const requestId=previous&&!view.media&&previous.fingerprint===fingerprint?previous.id:crypto.randomUUID();
         sessionStorage.setItem(pendingKey,JSON.stringify({id:requestId,fingerprint}));
-        const result=await request(ctx,{}, {request:requestId,thread:row.id,text,revision,source_revision:route.source_revision,...(quote?{reply_to:quote}:{})},view.abort.signal);
+        const result=await request(ctx,{}, {request:requestId,thread:row.id,text,revision,source_revision:route.source_revision,...(quote?{reply_to:quote}:{}),...(template?{template}:{})},view.abort.signal);
         if(selected!==view)return;
         if(result.state==='accepted'&&result.provider_id){
-          sessionStorage.removeItem(pendingKey);sessionStorage.removeItem(view.draftKey);view.input.value='';view.media?.clearQuote();view.notice.textContent='';void refresh(view,false,true);
+          sessionStorage.removeItem(pendingKey);sessionStorage.removeItem(view.draftKey);view.input.value='';view.media?.clearQuote();view.choices?.clear();view.notice.textContent='';void refresh(view,false,true);
         }else if(['outside_window','rejected'].includes(result.state)){
           sessionStorage.removeItem(pendingKey);
           view.notice.textContent=labels()[result.state==='outside_window'?7:8];
@@ -404,6 +415,7 @@
         if(current(view))await refresh(view,false,true);
       }});
     document.dispatchEvent(new CustomEvent('tenant-dialog-template-composer-ready'));
+    view.choices=window.tenantInstagramChoices?.mount({view,form,isCurrent:()=>current(view)});
     view.media=window.tenantInstagramMedia?.mount({view,member:ctx.member,form,isCurrent:()=>current(view),refresh:()=>refresh(view,false,true)});
     draw(ctx);void refresh(view);
   }
