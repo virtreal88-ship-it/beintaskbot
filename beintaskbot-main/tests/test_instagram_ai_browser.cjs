@@ -45,6 +45,8 @@ const refresh=page=>page.evaluate(identity=>window.tenantInstagramDialogs.openRo
             ai.assignment.current_agent_id=agents[1].id;ai.assignment.revision++;ai.agent_name='Reviewer';ai.review=true;
             return reply({state:'applied',assignment_revision:ai.assignment.revision});
           }
+          if(response==='price')return reply({error:'ai_spend_price_unknown'},409);
+          if(response==='budget')return reply({error:'ai_spend_budget_exhausted'},429);
           if(response==='wait')await new Promise(resolve=>{resume=resolve;});
           if(response==='approval')return reply({approval_required:true,source_message_id:data.source_message_id,tool_operations:[{id:'r',tool_id:'crm.documents',text:'Read'}]});
           return reply({available:true,source_message_id:data.source_message_id,text:'AI proposal',tool_operations:[{id:'t',tool_id:'task.create',text:'Call customer'}]});
@@ -94,6 +96,12 @@ const refresh=page=>page.evaluate(identity=>window.tenantInstagramDialogs.openRo
       incoming('mid3');await refresh(page);resume();
       await page.waitForFunction(()=>!document.querySelector('[data-ig-draft]').disabled);
       assert.equal(await text.inputValue(),'Keep this');assert.equal(await page.locator('#operatorAIToolOperations').count(),0);
+      response='price';await draft.click();
+      await page.getByText(/Для этой модели не настроена стоимость|Bu modelin qiyməti təyin edilməyib|This model has no configured price/).waitFor();
+      assert.equal(await text.inputValue(),'Keep this');
+      response='budget';await draft.click();
+      await page.getByText(/Лимит расходов на ИИ исчерпан|AI büdcə limiti bitib|The AI spending limit has been reached/).waitFor();
+      assert.equal(await text.inputValue(),'Keep this');
       canReply=false;await refresh(page);assert(await draft.isDisabled());assert(await page.locator('[data-ig-follow]').isHidden());
       assert(historyCount>=4);assert.deepEqual(sends,[]);assert.deepEqual(staffNotes,[]);assert.deepEqual(errors,[]);
       await page.close();
