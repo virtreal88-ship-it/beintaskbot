@@ -75,6 +75,39 @@ def test_reply_failure_cannot_send_again(direct, reason):
         assert direct.send(request,'17',row['id'],'Reply')['state']==expected
     assert client.reply.call_count == (1 if reason in ('permission','lost_ack') else 0)
 
+
+def test_attested_source_stays_stable_through_reconnect_and_rejects_conflicts(direct):
+    row = page()
+    thread = row['id']
+    source = direct.provider.source
+    inbox = direct.inbox
+    inbox.save_page(None, [row], None, {'42'})
+    identity = inbox.page_identity()
+    proof = {'peer': '7', 'generation': identity['generation']}
+    assert identity['account_id'] == '42' and len(identity['generation']) == 32
+    source.disconnect()
+    with pytest.raises(LookupError):
+        inbox.page_identity()
+    source.save('42','new_username',{'graph_token':'fixture','refreshed_at':int(time.time())})
+    assert inbox.page_identity()['generation'] == proof['generation']
+    assert inbox.dialogs(0,1,'13',thread=thread)[0]['last_incoming'] == 'm_01'
+    with pytest.raises(LookupError):
+        inbox.read('13',thread,'m_01',{**proof,'generation':'0'*32})
+    assert inbox.dialogs(0,1,'13',thread=thread)[0]['unread'] == 1
+    with pytest.raises(LookupError):
+        direct.send(str(uuid.uuid4()),'13',thread,'Hi',{**proof,'peer':'8'})
+    direct.provider.client.return_value.reply.assert_not_called()
+    row['participants']['data'] = [{'id':'42'}]
+    inbox.save_page(None,[row],None,{'42'})
+    row['participants']['data'].append({'id':'9'})
+    inbox.save_page(None,[row],None,{'42'})
+    assert inbox.dialogs(0,1,'13',thread=thread) == []
+    with pytest.raises(LookupError):
+        inbox.history(thread,10)
+    with pytest.raises(LookupError):
+        direct.send(str(uuid.uuid4()),'13',thread,'Hi',proof)
+    direct.provider.client.return_value.reply.assert_not_called()
+
 def test_rate_limit_persists_across_requests(direct):
     from aiohttp import web
     row = page()
@@ -86,3 +119,31 @@ def test_rate_limit_persists_across_requests(direct):
         direct.send(str(uuid.uuid4()), '7', row['id'], 'Reply')
     assert direct.provider.source.status()['retry_at'] >= int(time.time()) + 119
     client.reply.assert_called_once()
+
+def test_gateway_returns_exact_proof_and_refuses_stale_mutations(direct):
+    import asyncio
+    from aiohttp.test_utils import TestClient, TestServer
+    from gateway import create_app
+    row = page()
+    direct.inbox.save_page(None,[row],None,{'42'})
+    path = '/v1/dialogs'
+    headers = {'Authorization':'Bearer '+'t'*48,'X-Tenant-Id':'tenant',
+               'X-Source-Id':'source','X-Operator-Id':'15'}
+    async def run():
+        app = create_app(direct.provider,'t'*48,'tenant','source')
+        async with TestClient(TestServer(app)) as client:
+            listing = await (await client.get(path,headers=headers)).json()
+            assert listing['account_id']=='42' and listing['account_username']=='owner'
+            proof = await (await client.get(path,params={'known':row['id'],'proof':'1'},headers=headers)).json()
+            assert proof['thread']==row['id'] and proof['peer']=='7'
+            assert proof['generation']==listing['generation'] and proof['last_incoming']=='m_01'
+            assert 'preview' not in proof and 'messages' not in proof
+            history = await (await client.get(path,params={'thread':row['id']},headers=headers)).json()
+            assert history['dialog']['generation']==proof['generation']
+            assert history['dialog']['incoming_at']==history['messages'][0]['ts']
+            assert (await client.get(path,params={'known':'unknown','proof':'1'},headers=headers)).status==404
+            data = {'thread':row['id'],'read_through':'m_01','proof':{'generation':'bad','peer':'7'}}
+            assert (await client.post(path,json=data,headers=headers)).status==404
+            data['proof']['generation'] = proof['generation']
+            assert (await client.post(path,json=data,headers=headers)).status==200
+    asyncio.run(run())
