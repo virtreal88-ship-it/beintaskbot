@@ -187,3 +187,15 @@ def test_instagram_proof_opt_in_exact_assignment_and_source(db,monkeypatch):
     db.commit()
     with pytest.raises(TenantLinearError,match='dialog_unavailable'):
         access.instagram_work_confirmation(PROFILE,route,proof)
+
+
+def test_social_pilot_flags_do_not_expand_shared_tenant_scope(monkeypatch):
+    monkeypatch.setenv("DIALOG_READ_ACCESS_TENANTS", A)
+    monkeypatch.setenv("DIALOG_READ_ACCESS_PROVIDERS", "connect")
+    monkeypatch.setenv("DIALOG_READ_ACCESS_INSTAGRAM_TENANTS", A)
+    monkeypatch.setenv("DIALOG_READ_ACCESS_TIKTOK_TENANTS", B)
+    assert access.enabled_providers(PROFILE) == ["connect", "instagram"]
+    assert access.enabled_providers(dict(PROFILE, tenant_id=B)) == ["tiktok"]
+    assert access.enabled_providers({}) == []
+    monkeypatch.delenv("DIALOG_READ_ACCESS_INSTAGRAM_TENANTS")
+    assert access.enabled_providers(PROFILE) == ["connect"]

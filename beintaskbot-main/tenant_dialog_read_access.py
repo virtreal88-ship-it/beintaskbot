@@ -18,9 +18,16 @@ PROVIDERS = {"connect", "tiktok", "instagram"}
 
 def enabled_providers(profile):
     """Explicit tenant and provider opt-in; no deploy enables a tenant implicitly."""
-    if not profile or str(profile.get("tenant_id")) not in set(os.getenv("DIALOG_READ_ACCESS_TENANTS", "").split(",")):
+    tenant = str((profile or {}).get("tenant_id") or "")
+    if not tenant:
         return []
-    return sorted(PROVIDERS.intersection(os.getenv("DIALOG_READ_ACCESS_PROVIDERS", "").split(",")))
+    enabled = set()
+    if tenant in os.getenv("DIALOG_READ_ACCESS_TENANTS", "").split(","):
+        enabled.update(PROVIDERS.intersection(os.getenv("DIALOG_READ_ACCESS_PROVIDERS", "").split(",")))
+    for provider in ("instagram", "tiktok"):
+        if tenant in os.getenv(f"DIALOG_READ_ACCESS_{provider.upper()}_TENANTS", "").split(","):
+            enabled.add(provider)
+    return sorted(enabled)
 
 
 def groups_enabled(profile):

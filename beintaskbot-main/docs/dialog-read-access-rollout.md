@@ -27,7 +27,10 @@ do not determine the lifetime of an authorized open transcript.
 
 - Both `DIALOG_READ_ACCESS_TENANTS` (tenant IDs) and `DIALOG_READ_ACCESS_PROVIDERS`
   (`connect`, `tiktok`, `instagram`) are CSV allowlists. Both must include the route; unset
-  by default. No new database migration or change to employee rights.
+  by default. For a single-provider pilot, use `DIALOG_READ_ACCESS_INSTAGRAM_TENANTS`
+  or `DIALOG_READ_ACCESS_TIKTOK_TENANTS` (CSV of exact tenant IDs). These are
+  additive and do not enable either provider for tenants in the shared flags.
+  No new database migration or change to employee rights.
 - Group routes are separately enabled by `DIALOG_READ_ACCESS_GROUP_TENANTS`.
   The proof and history bind their scope to the exact currently authorized set
   of group sources. A changed set invalidates the old preview; absent explicit
@@ -47,7 +50,8 @@ do not determine the lifetime of an authorized open transcript.
   confirmation and first message paint; 401/403/404/409/503 and pool queue
   saturation; unexpected expiry while an eligible chat is visible. Do not log
   message contents, customer identifiers or tokens. Check both desktop and mobile.
-- For rollback, remove the provider or tenant from the Worker flags. Once the
+- For rollback, remove the provider or tenant from the Worker flags
+  that enabled it (including any dedicated provider allowlist). Once the
   flag change takes effect, the next proof returns `disabled`, and the browser
   switches to the existing guarded flow; new profiles omit the capability.
   If the Worker cannot answer, the old proof still expires at its original
