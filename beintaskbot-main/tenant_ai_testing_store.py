@@ -15,7 +15,7 @@ from tenant_ai_agent_safety import sanitize_draft,sanitize_virtual_reply,server_
 from tenant_ai_agent_runtime_flags import enabled as runtime_flag
 from tenant_ai_agent_key_policy import choose_api_credential,platform_service_ready,platform_model,platform_model_allowed,platform_token_limit
 from tenant_ai_testing_budget import TOKEN_USAGE_SQL
-from tenant_ai_spend_budget import reserve as reserve_spend, settle as settle_spend, release as release_spend, price
+from tenant_ai_spend_budget import reserve as reserve_spend, settle as settle_spend, release as release_spend, price, standard_response_fallback
 from tenant_chat_ai_provider import INSTRUCTIONS
 from tenant_linear_policy import TenantLinearError,identifier
 
@@ -269,13 +269,15 @@ def reserve(profile,id,data,*,campaign_id=None):
             spend_key='testing:'+request
             # Byte length bounds text input tokens; include the provider JSON
             # envelope and fixed output maximum. Pin the settlement tariff.
-            reserved_prices=price(model)
-            reserve_spend(cur,tenant,spend_key,'testing_primary',model,total_upper=tokens+256)
+            fallback=standard_response_fallback(model)
+            reserved_prices=price(model) or fallback
+            reserve_spend(cur,tenant,spend_key,'testing_primary',model,total_upper=tokens+256,
+                          **({'_bounded_prices':fallback} if fallback else {}))
             cur.execute("INSERT INTO saas_chat_ai_runs(tenant_id,request_id,requested_by,lead_id,input_hash,config_version,status,reserved_calls) VALUES(%s::uuid,%s::uuid,%s,0,%s,'virtual-test','sending',1)",(tenant,request,actor,digest))
             cur.execute("INSERT INTO saas_ai_test_turns(tenant_id,id,session_id,input_hash,client_text,state,trace,reserved_tokens,snapshot) VALUES(%s::uuid,%s::uuid,%s::uuid,%s,%s,'generating',%s::jsonb,%s,%s::jsonb)",(tenant,request,id,digest,text,json.dumps(trace),tokens,json.dumps(snapshot)))
             cur.execute('UPDATE saas_ai_test_sessions SET pending_turn=%s::uuid,updated_at=now() WHERE tenant_id=%s::uuid AND id=%s::uuid',(request,tenant,id))
         conn.commit()
-    return {'tenant_id':tenant,'session_id':id,'request_id':request,'profile':profile,'api_key':key,'model':model,'spend_call_key':spend_key,'reserved_prices':reserved_prices,'lines':lines,'instructions':prompt,'extra':extra,'language':row['language'],'snapshot':snapshot,'semantic_candidates':semantic_candidates,'handoff_after_reply':any('handoff_after_reply' in (t.get('actions') or []) for t in triggers)}
+    return {'tenant_id':tenant,'session_id':id,'request_id':request,'profile':profile,'api_key':key,'model':model,'spend_call_key':spend_key,'reserved_prices':reserved_prices,'standard_tier':bool(fallback),'lines':lines,'instructions':prompt,'extra':extra,'language':row['language'],'snapshot':snapshot,'semantic_candidates':semantic_candidates,'handoff_after_reply':any('handoff_after_reply' in (t.get('actions') or []) for t in triggers)}
 
 def finish(item,response=None,usage=None,*,attempted=True):
     # Usage is charged even if live settings changes discard the response.
