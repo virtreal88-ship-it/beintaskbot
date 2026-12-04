@@ -1,0 +1,18 @@
+# Instagram Direct automatic reply pilot
+
+This is separate from operator-initiated Copilot and from review mode. It does not impersonate an operator, execute CRM tools, change an assignee, or close a conversation. Disabled by default on Worker and Gateway. Do not enable in a production customer account before controlled checks.
+
+## Eligibility and lifecycle
+
+- Worker: require `INSTAGRAM_AUTOMATIC_WORKER_ENABLED=1`, the existing `AI_AGENTS_ENABLED` and `AI_AGENTS_AUTO_SEND_ENABLED` flags, the existing exact tenant/source pin, and a fresh `INSTAGRAM_AUTOMATIC_EPOCH` UUID for every activation. Gateway: `INSTAGRAM_AUTOMATIC_GATEWAY_ENABLED=1`. Staging mode suppresses real automatic effects.
+- Company must be active and in Active operating mode, automatic send enabled, emergency stop off, and Chat AI processing explicitly consented with credentials. The agent must be unique (or explicitly bound), enabled, automatic, within schedule, and assigned to the exact Direct source. Plain source-scoped text replies only. Agents with enabled trigger workflows, nondefault no-answer policy, or deal-only scopes are ineligible rather than silently having their rules ignored. Platform-capped credentials are not used by this initial adapter.
+- Ordinary acceptance is not an AI pause. Closure does not answer a message; the first genuinely fresh inbound after an ordinary close can still be answered. CRM takeover or transfer blocks automation on that exact route. Sending a staff reply in CRM (including an unknown acknowledgement) records the human claim. Gateway also refuses an observed human outbound after the activation baseline, whichever native client sent it. Replies by the dedicated automatic sender do not trigger the human claim.
+- Existing server detection of a customer asking for a human or expressing dissatisfaction pauses AI for that route. It does not send, assign the conversation or claim an internal escalation happened. This pilot deliberately does not add a general-purpose override for a deliberate employee takeover or reset one by closing/reopening.
+- The dedicated arrival cursor starts at the gateway's high-water mark and only stores exact later receipts younger than five minutes. Activation, provider generation, policy/agent version and source scope are rechecked. A terminal send receipt can never be retried by changing the draft, agent or Worker. Expired, unconfirmed, pending, edited or superseded triggers cannot produce a reply.
+- Final dispatch holds the CRM lifecycle lock. Gateway atomically compares the exact current inbound ID, immutable first-seen time and body digest, then reserves a deterministic receipt under its shared send lock. Ambiguous same-second outbound or pending Webhook fails closed. Graph's standard 24-hour window and connection state remain mandatory.
+
+## Pilot and rollback
+
+1. Deploy inactive Gateway and Worker, verify both serving revisions. Configure the same exact source on both. Do not enable the flags on real customer data for testing.
+2. In an approved controlled source, use a fresh epoch UUID and enable the gateway then Worker; prove one new test inbound is answered only once and shows its AI identity. Test the same account's human takeover and failed-network receipt without sending to real customers.
+3. For stop, disable the Gateway flag and Worker flag together (start with Gateway to block dispatch). Company emergency stop also suppresses that tenant. Never reuse the activation UUID when re-enabling; a new epoch discards queued work and starts with a new gateway watermark. An already in-flight provider acceptance cannot be recalled. Unknown outcomes are terminal, not retried.

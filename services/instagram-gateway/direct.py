@@ -2,6 +2,7 @@
 import asyncio
 import hashlib
 import json
+import os
 from contextlib import suppress
 import time
 from contextlib import closing
@@ -226,7 +227,8 @@ class Direct:
             with suppress(asyncio.CancelledError):
                 await task
 
-    def send(self, request, actor, thread, text=None, proof=None, *, reply_to=None, file=None, action=None,template=None):
+    def send(self, request, actor, thread, text=None, proof=None, *, reply_to=None, file=None, action=None,
+             template=None,automatic_trigger=None):
         request = str(UUID(request))
         target = reply_to
         if file is not None:
@@ -251,9 +253,14 @@ class Direct:
             if not isinstance(text,str) or not text.strip() or len(text.encode())>1000:
                 raise ValueError('invalid_text')
             fingerprint = text if reply_to is None else ['text',text,reply_to]
+        if automatic_trigger is not None:
+            if actor!='0' or proof is None or any(value is not None for value in (reply_to,file,action,template)):
+                raise ValueError('invalid_automatic_send')
+            fingerprint=['automatic',text,automatic_trigger]
         owner, _, client = self.session()
         fresh, receipt = self.inbox.reserve_send(request,actor,thread,fingerprint,proof,
-                                                 target=target,incoming_only=action is not None)
+                                                 target=target,incoming_only=action is not None,
+                                                 automatic_trigger=automatic_trigger)
         if not fresh:
             return receipt
         try:
@@ -295,6 +302,20 @@ class Direct:
             return {'state':'unknown'}
         return {'state':'accepted', 'provider_id':message_id}
 
+    async def _locked_send(self, *args, **kwargs):
+        if self.lock.locked():
+            raise web.HTTPTooManyRequests()
+        async with self.lock:
+            effect=asyncio.create_task(asyncio.to_thread(self.send,*args,**kwargs))
+            try:
+                return await asyncio.shield(effect)
+            except asyncio.CancelledError:
+                # A disconnected request cannot release the gateway lock
+                # while the provider effect might still be running.
+                with suppress(Exception):
+                    await effect
+                raise
+
     async def serve(self, request):
         if self.provider.status()['state'] != 'connected':
             raise web.HTTPConflict()
@@ -302,6 +323,23 @@ class Direct:
         if not actor.isascii() or not actor.isdecimal() or len(actor) > 20:
             raise web.HTTPForbidden()
         try:
+            if request.method=='POST' and 'automatic' in request.query:
+                if (list(request.query.items()) != [('automatic','1')] or actor!='0'
+                        or os.getenv('INSTAGRAM_AUTOMATIC_GATEWAY_ENABLED')!='1'
+                        or os.getenv('STAGING_MODE','').strip().casefold() in {'1','true','yes','on'}):
+                    raise web.HTTPNotFound()
+                if request.content_type!='application/json':
+                    raise web.HTTPUnsupportedMediaType()
+                if not request.content_length or request.content_length>12288:
+                    raise ValueError('request_size_invalid')
+                data=json.loads(await request.content.readexactly(request.content_length))
+                if (not isinstance(data,dict) or set(data)!={'request','thread','text','proof','incoming'}
+                        or not isinstance(data['proof'],dict) or set(data['proof'])!={'generation','peer'}
+                        or not isinstance(data['incoming'],dict) or set(data['incoming'])!={'mid','ts','seen','digest','after'}):
+                    raise ValueError('invalid_automatic_send')
+                result=await self._locked_send(data['request'],actor,data['thread'],data['text'],
+                                               data['proof'],automatic_trigger=data['incoming'])
+                return web.json_response(result,headers={'Cache-Control':'no-store'})
             if request.method=='GET' and set(request.query)=={'notice_generation','notice_after','notice_since'}:
                 if actor!='0':raise web.HTTPForbidden()
                 generation=request.query['notice_generation']
@@ -336,11 +374,8 @@ class Direct:
                     fields.add('template')
                 if set(data)!=fields or (action and proof is None):
                     raise ValueError('invalid_send')
-                if self.lock.locked():
-                    raise web.HTTPTooManyRequests()
-                async with self.lock:
-                    result = await asyncio.to_thread(self.send,data['request'],actor,data['thread'],data.get('text'),
-                                                     proof,reply_to=data.get('reply_to'),action=action or None,template=data.get('template'))
+                result=await self._locked_send(data['request'],actor,data['thread'],data.get('text'),
+                                               proof,reply_to=data.get('reply_to'),action=action or None,template=data.get('template'))
             else:
                 limit = max(1,min(100,int(request.query.get('limit',50))))
                 thread = request.query.get('thread')
