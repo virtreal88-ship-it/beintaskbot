@@ -1,12 +1,9 @@
-"""Metadata-only, separately checkpointed admission for future Instagram automatic sends.
-
-Not registered with the Worker until takeover and dispatch authority are implemented.
-"""
+"""Metadata-only admission for new messages on the configured Instagram source."""
 import hashlib
 import json
 import os
 import re
-from uuid import UUID
+from uuid import NAMESPACE_URL, UUID, uuid5
 
 from tenant_ai_agent_runtime_flags import enabled
 from tenant_instagram_source import source_for
@@ -20,13 +17,16 @@ _EMPTY = ('',0,0)
 def scope():
     tenant=os.getenv('INSTAGRAM_TENANT_ID')
     source=source_for(tenant)
-    if (not source or os.getenv('INSTAGRAM_AUTOMATIC_WORKER_ENABLED')!='1'
-            or not enabled('AI_AGENTS_ENABLED') or not enabled('AI_AGENTS_AUTO_SEND_ENABLED')):
+    if (not source or not enabled('AI_AGENTS_ENABLED') or not enabled('AI_AGENTS_AUTO_SEND_ENABLED')):
         return None
     try:
-        return str(UUID(tenant)),source,str(UUID(os.environ['INSTAGRAM_AUTOMATIC_EPOCH']))
-    except (KeyError,ValueError):
+        tenant=str(UUID(tenant))
+    except ValueError:
         return None
+    # The protocol cutover gets its own no-replay watermark without a server
+    # activation flag. Ordinary agent/company policy changes use updated_at.
+    epoch=uuid5(NAMESPACE_URL,'instagram-direct-automatic-v2:'+tenant+':'+source)
+    return tenant,source,str(epoch)
 
 
 def provision(cur):
