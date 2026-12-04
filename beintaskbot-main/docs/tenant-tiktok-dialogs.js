@@ -66,9 +66,9 @@
     en:{bubble_without_receipt:'A provisional copy appeared in the web inbox',send_failed:'TikTok showed a send error',privacy:'TikTok showed a privacy restriction',verification:'TikTok requested verification',network:'TikTok showed a connection error'}
   };
   const transportCopy={
-    ru:{login_required:'Для отправки владелец должен снова войти в TikTok в разделе «Интеграции».',transport_unavailable:'Отправка в TikTok временно недоступна.'},
-    az:{login_required:'Göndərmək üçün sahib «İnteqrasiyalar» bölməsində TikTok hesabına yenidən daxil olmalıdır.',transport_unavailable:'TikTok-a göndərmək müvəqqəti mümkün deyil.'},
-    en:{login_required:'The owner must sign into TikTok again in Integrations to send messages.',transport_unavailable:'Sending to TikTok is temporarily unavailable.'}
+    ru:{login_required:'Чтобы отправлять сообщения, откройте подключение TikTok в разделе «Интеграции». Оставьте его открытым до сообщения «Аккаунт подключён».',transport_unavailable:'Отправка в TikTok временно недоступна.'},
+    az:{login_required:'Mesaj göndərmək üçün «İnteqrasiyalar» bölməsində TikTok bağlantısını açın. Hesabın qoşulduğu təsdiqlənənədək bu pəncərəni açıq saxlayın.',transport_unavailable:'TikTok-a göndərmək müvəqqəti mümkün deyil.'},
+    en:{login_required:'Open the TikTok connection in Integrations. Keep it open until the account is confirmed as connected.',transport_unavailable:'Sending to TikTok is temporarily unavailable.'}
   };
   const transportNotice=reason=>(transportCopy[window.tenantI18n?.language]||transportCopy.ru)[reason]||'';
   const chatCopy={

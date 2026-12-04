@@ -406,6 +406,54 @@ class TransportTests(unittest.IsolatedAsyncioTestCase):
             finally:
                 await runtime.stop()
 
+    @patch("railway_runtime.OWNER_PROOF_RECHECK_SECONDS", .1)
+    async def test_pairing_rechecks_the_same_inbox_when_its_account_menu_loads_late(self):
+        @asynccontextmanager
+        async def display():
+            yield {}, "test-only"
+
+        for account_name, expected in (("owner", "connected"), ("other", "login_required")):
+            with self.subTest(account_name=account_name), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                scope = str(uuid4()), str(uuid4())
+                vault = ProfileVault(root/"vault",root/"scratch",os.urandom(32))
+                pages, login_requests = [], []
+
+                @asynccontextmanager
+                async def fixture(chromium, vault, tenant, account, **kwargs):
+                    async with open_browser(chromium,vault,tenant,account,channel="chrome") as ctx:
+                        async def site(route):
+                            if route.request.url.endswith("/login/qrcode"):
+                                login_requests.append(1)
+                                return await route.fulfill(content_type="text/html",
+                                    body="<script>location.replace('/business-suite/messages')</script>")
+                            if route.request.url == INBOX:
+                                return await route.fulfill(content_type="text/html",
+                                    body=SUITE_MENU.replace('href="https://www.tiktok.com/@owner"', 'href="#"'))
+                            await route.abort()
+                        await ctx.route("**/*",site)
+                        pages.append(ctx.pages[0])
+                        yield ctx
+
+                runtime = RailwayBrowser(Journal(root/"db"),scope,vault,"owner","peer",browser=fixture,desktop=display)
+                card = str(uuid4())
+                runtime.journal.configure(*scope,60)
+                runtime.connect(card)
+                try:
+                    async with asyncio.timeout(15):
+                        while runtime.touch(card)["last_pairing"]["site_event"] != "inbox_owner_unverified":
+                            await asyncio.sleep(.1)
+                    self.assertEqual(runtime.state,"confirming")
+                    self.assertFalse(vault.exists(*scope))
+                    await pages[0].locator(".header-setting-wrap a.option.profile").evaluate(
+                        "(link, name) => link.href='/@'+name",account_name)
+                    await asyncio.wait_for(runtime.pairing,10)
+                    self.assertEqual(runtime.state,expected)
+                    self.assertEqual(vault.exists(*scope),expected == "connected")
+                    self.assertEqual(login_requests,[1])
+                finally:
+                    await runtime.stop()
+
     async def test_avatar_inbox_does_not_authorize_public_or_foreign_profile(self):
         with tempfile.TemporaryDirectory() as tmp:
             root=Path(tmp)
@@ -883,7 +931,7 @@ class TransportTests(unittest.IsolatedAsyncioTestCase):
                             self.assertTrue(await pending.is_visible())
                             sent_before=list(received)
                             runtime.state="login_required"
-                            await page.locator('[data-tiktok-connection-notice]').filter(has_text='снова войти').wait_for(timeout=18000)
+                            await page.locator('[data-tiktok-connection-notice]').filter(has_text='Аккаунт подключён').wait_for(timeout=18000)
                             self.assertTrue(await page.locator('[data-tiktok-chat] textarea').first.is_disabled())
                             traffic=[]
                             def requests(req):
