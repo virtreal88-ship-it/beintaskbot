@@ -190,6 +190,43 @@ def test_configured_reply_then_handoff_stays_scoped_and_never_adds_crm_actions(
     db.commit()
 
 
+@pytest.mark.parametrize(('incoming','context'),[
+    ('Salam','ordinary_reply'),
+    ('Qiymət nədir?','handoff'),
+    ('Telefon: +994501234567','handoff'),
+    ('Salam','actual_task_rule_blocked'),
+    ('Salam','unrecognised_payload_blocked'),
+])
+def test_saved_handoff_rules_ignore_only_inactive_task_text(pilot,db,incoming,context):
+    import json
+    page,_,model,send=pilot
+    page['messages'][0]['body']=incoming
+    for kind,phrase in [('phrase','qiymət'),('phone_received','')]:
+        condition={'phrase':phrase,'task_text':'','native_task_id':'','native_stage_id':'',
+            'target_stage_id':'','native_task_text':'Legacy unused text',
+            'native_deal_title':'','native_pipeline_id':'','native_company_name':'','native_responsible_id':''}
+        if context=='unrecognised_payload_blocked':
+            condition['native_responsible_id']='unexpected-assignee'
+        actions=['handoff_after_reply'] if context!='actual_task_rule_blocked' else ['handoff_after_reply','create_task']
+        db.execute("""INSERT INTO saas_ai_agent_triggers
+            (tenant_id,id,agent_id,name,trigger_type,condition,actions,enabled,updated_at)
+            VALUES(%s,%s,%s,'Synthetic saved rule',%s,%s::jsonb,%s::jsonb,true,now()-interval '1 hour')""",
+            (A,str(uuid4()),AGENT,kind,json.dumps(condition),json.dumps(actions)))
+    db.commit()
+    asyncio.run(worker.deliver())
+    asyncio.run(worker.deliver())
+    if context.endswith('_blocked'):
+        model.assert_not_called()
+        send.assert_not_called()
+    else:
+        model.assert_called_once()
+        send.assert_called_once()
+    state=db.execute("SELECT state,reason FROM saas_ai_conversation_state WHERE provider='instagram' AND tenant_id=%s",(A,))
+    assert state==([{'state':'human','reason':'trigger_reply_sent_then_handoff'}] if context=='handoff' else [])
+    assert db.execute("SELECT count(*) AS n FROM saas_instagram_dialog_work WHERE tenant_id=%s",(A,))[0]['n']==0
+    db.commit()
+
+
 def test_operator_reply_only_pauses_one_dialog_and_resume_waits_for_new_message(pilot,db):
     from test_instagram_work import OTHER
     from tenant_linear_policy import TenantLinearError
