@@ -392,9 +392,10 @@ def test_scoped_employee_can_draft_only_text_for_owned_instagram_dialog(direct,w
     ('reply','gpt-6.2-sol','{"gpt-6.2-sol":null}',2_000_000,'ai_spend_price_unknown'),
     ('reply','gpt-6.2-sol','not-json',2_000_000,'ai_spend_price_unknown'),
     ('reply','unknown-model','{}',2_000_000,'ai_spend_price_unknown'),
-    ('review','gpt-6.2-sol','{}',2_000_000,'ai_spend_price_unknown'),
+    ('review','gpt-6.2-sol','{}',2_000_000,None),
+    ('reply','gpt-6-luna','{}',2_000_000,None),
 ])
-def test_instagram_manual_sol_uses_standard_reserve_without_relaxing_cap(
+def test_instagram_draft_and_review_use_standard_reserve_without_relaxing_cap(
         direct,workspace,monkeypatch,mode,model_name,registry,cap,blocked):
     from tenant_ai_spend_budget import price
     profile,_,_,cmd=direct
@@ -414,7 +415,7 @@ def test_instagram_manual_sol_uses_standard_reserve_without_relaxing_cap(
     assert result['text']=='Operator draft'
     model.assert_called_once()
     assert model.call_args.kwargs['service_tier']=='default'
-    assert price(model_name) is None  # Other routes cannot pick up the fallback.
+    assert price(model_name) is None  # Non-Responses routes cannot pick up the fallback.
     ledger=workspace.execute("SELECT state,actual_microusd,reserved_microusd FROM saas_ai_spend_reservations")[0]
     assert ledger['state']=='settled'
     assert 0<ledger['actual_microusd']<=ledger['reserved_microusd']<=cap
