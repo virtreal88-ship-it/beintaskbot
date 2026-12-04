@@ -56,6 +56,28 @@ def test_documents_tasks_without_deal_backlinks_and_retry(ig):
     assert len(db.execute('SELECT id FROM saas_crm_native_tasks'))==1
 
 
+def test_synced_contact_and_deal_keep_local_edges_and_replay_once(ig,monkeypatch):
+    db,proof=ig
+    monkeypatch.setenv('TENANT_SCOPED_ACCESS_ENABLED','true')
+    company,_=create(ig,'company',{'name':'Local company'})
+    for kind in ('contact','deal'):
+        db.execute("""INSERT INTO saas_crm_provider_settings(tenant_id,entity_type,provider,mode,primary_provider,
+            sync_direction,allowed_fields,enabled_since) VALUES(%s,%s,'kommo','beintaskbot','beintaskbot',
+            'bidirectional','["description"]',now())""",(A,kind))
+    db.commit()
+    contact,contact_command=create(ig,'contact',{'name':'Without phone'})
+    deal,deal_command=create(ig,'deal',{'title':'Incoming lead','pipeline_id':'external','stage_id':'new','responsible_id':11})
+    for result,command in ((contact,contact_command),(deal,deal_command)):
+        replay=documents.operate(PROFILE,proof,command)
+        assert replay=={'id':result['id'],'kind':result['kind'],'created':False}
+        assert backlinks.candidates(PROFILE,result['kind'],result['id'],proof)[0]['source_revision']==proof['source_revision']
+    assert db.execute('SELECT phone,company_id FROM saas_crm_native_contacts')==[{'phone':'','company_id':None}]
+    assert db.execute('SELECT company_id,contact_id FROM saas_crm_native_deals')==[{'company_id':None,'contact_id':None}]
+    related=documents.operate(PROFILE,proof,{'action':'list','parent_document':{'kind':'company','id':company['id']}})
+    assert [str(row['id']) for row in related['documents']['contacts']]==[contact['id']]
+    assert [str(row['id']) for row in related['documents']['deals']]==[deal['id']]
+
+
 def test_phone_conflicts_and_sources(ig):
     db,proof=ig
     one={'phone':'+994501234567','message_id':'msg-a'}
