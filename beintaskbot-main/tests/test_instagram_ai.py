@@ -384,3 +384,39 @@ def test_scoped_employee_can_draft_only_text_for_owned_instagram_dialog(direct,w
     with pytest.raises(TenantLinearError,match='ai_permission_required'):
         asyncio.run(ig.draft(staff,'reply',{**cmd,'request':str(uuid4())}))
     model.assert_called_once()
+
+
+@pytest.mark.parametrize('mode,model_name,registry,cap,blocked',[
+    ('reply','gpt-6.2-sol','{}',2_000_000,None),
+    ('reply','gpt-6.2-sol','{}',1,'ai_spend_budget_exhausted'),
+    ('reply','gpt-6.2-sol','{"gpt-6.2-sol":null}',2_000_000,'ai_spend_price_unknown'),
+    ('reply','gpt-6.2-sol','not-json',2_000_000,'ai_spend_price_unknown'),
+    ('reply','unknown-model','{}',2_000_000,'ai_spend_price_unknown'),
+    ('review','gpt-6.2-sol','{}',2_000_000,'ai_spend_price_unknown'),
+])
+def test_instagram_manual_sol_uses_standard_reserve_without_relaxing_cap(
+        direct,workspace,monkeypatch,mode,model_name,registry,cap,blocked):
+    from tenant_ai_spend_budget import price
+    profile,_,_,cmd=direct
+    model=synthetic_model(workspace,monkeypatch)
+    monkeypatch.setattr('tenant_ai_spend_budget._connect',lambda:workspace)
+    monkeypatch.setenv('AI_TENANT_SPEND_LIMITS_MICROUSD',json.dumps({A:cap}))
+    monkeypatch.setenv('AI_MODEL_PRICES_MICROUSD_PER_MILLION',registry)
+    workspace.execute("UPDATE saas_ai_agents SET model=%s WHERE tenant_id=%s AND id=%s",(model_name,A,AGENT))
+    workspace.commit()
+    if blocked:
+        with pytest.raises(TenantLinearError,match=blocked):
+            asyncio.run(ig.draft(profile,mode,cmd))
+        model.assert_not_called()
+        assert not workspace.execute("SELECT id FROM saas_ai_spend_reservations")
+        return
+    result=asyncio.run(ig.draft(profile,mode,cmd))
+    assert result['text']=='Operator draft'
+    model.assert_called_once()
+    assert model.call_args.kwargs['service_tier']=='default'
+    assert price(model_name) is None  # Other routes cannot pick up the fallback.
+    ledger=workspace.execute("SELECT state,actual_microusd,reserved_microusd FROM saas_ai_spend_reservations")[0]
+    assert ledger['state']=='settled'
+    assert 0<ledger['actual_microusd']<=ledger['reserved_microusd']<=cap
+    assert asyncio.run(ig.draft(profile,mode,cmd))==result
+    model.assert_called_once()
