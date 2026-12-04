@@ -6,7 +6,7 @@ from tenant_linear_policy import TenantLinearError
 FIELDS = {
     'deal': ('title','pipeline_id','stage_id'),
     'task': ('text','status','due_at'),
-    'ticket': ('title','status','priority'),
+    'ticket': ('title','status','priority','description'),
     'contact': ('display_name',),
     'company': ('name',),
 }
@@ -69,7 +69,7 @@ def _refs(cur,tenant,actor,route,evidence):
         ) refs WHERE rank<=%s ORDER BY kind,rank""",(tenant,identity,LIMIT))
         return [(row['kind'],row['id']) for row in cur.fetchall()]
     if provider=='operator_widget':
-        from tenant_ai_tool_source import widget_authority,route_key
+        from tenant_ai_tool_source import widget_authority,route_key,widget_origin
         from tenant_operator_widget_queue import attach_companies
         row,_,policy=widget_authority(cur,{'tenant_id':tenant,'telegram_id':actor},route,write=False)
         attach_companies(cur,policy,route['channel_id'],[row])
@@ -80,7 +80,14 @@ def _refs(cur,tenant,actor,route,evidence):
         cur.execute("""SELECT id::text AS id FROM saas_crm_native_tasks WHERE tenant_id=%s
             AND origin=%s::jsonb AND archived_at IS NULL ORDER BY updated_at DESC,id LIMIT %s""",
             (tenant,_json(route_key(route)),LIMIT))
-        return refs+[('task',task['id']) for task in cur.fetchall()]
+        refs.extend(('task',task['id']) for task in cur.fetchall())
+        proof = widget_origin(cur,tenant,actor,route,write=False)
+        if origin := external_route_id(cur,tenant,route,{'proof':proof}):
+            cur.execute("""SELECT id::text AS id FROM saas_support_tickets
+              WHERE tenant_id=%s AND external_route_id=%s AND deleted_at IS NULL
+              ORDER BY updated_at DESC,id LIMIT %s""",(tenant,origin,LIMIT))
+            refs.extend(('ticket', ticket['id']) for ticket in cur.fetchall())
+        return refs
     from tenant_dialog_crm_relations import _route,_saved_dialog_contact,_dialog_company
     profile={'tenant_id':tenant,'telegram_id':actor}
     _,_,policy,current=_route(cur,profile,route)
@@ -105,7 +112,7 @@ def _refs(cur,tenant,actor,route,evidence):
     return refs
 
 
-def read(cur,tenant,actor,route,evidence):
+def read(cur,tenant,actor,route,evidence,*,identified=False):
     from tenant_external_dialog_documents import _independent
     from tenant_crm_native_tasks import NativeTaskAccessError
     docs=[]
@@ -119,5 +126,24 @@ def read(cur,tenant,actor,route,evidence):
                 raise
         else:
             # IDs, contact details, raw notes and attachments are not model inputs.
-            docs.append({'kind':kind,**{field:str(row[field])[:240] for field in FIELDS[kind] if row.get(field)}})
+            docs.append({'kind':kind,**({'id':ident} if identified else {}),
+                         **{field:str(row[field])[:240] for field in FIELDS[kind] if row.get(field)}})
     return docs
+
+
+def open_cases_count(cur,tenant,actor,route,evidence):
+    """Fail closed on an unreviewed existing case without exposing its contents."""
+    provider=route['provider']
+    if provider=='connect':
+        scope = 'channel_id=%s AND conversation_id=ANY(%s::text[])'
+        keys = (route['channel_id'],connect_members(cur,tenant,route))
+    else:
+        if provider=='operator_widget':
+            from tenant_ai_tool_source import widget_origin
+            evidence={'proof':widget_origin(cur,tenant,actor,route,write=False)}
+        if not (origin:=external_route_id(cur,tenant,route,evidence)):
+            return 0
+        scope, keys = 'external_route_id=%s', (origin,)
+    cur.execute("""SELECT count(*) AS total FROM saas_support_tickets WHERE tenant_id=%s
+        AND deleted_at IS NULL AND status<>'resolved' AND """ + scope,(tenant,*keys))
+    return cur.fetchone()['total']

@@ -30,7 +30,7 @@ _TOOLS = (
     ('deal.assign', 'Assign an existing deal to an eligible employee.', 'deals:update', 'write', ('deal_id', 'responsible_id')),
     ('case.create', 'Create a case for a distinct problem in the source dialogue.', 'support:create', 'write', ('title', 'description')),
     ('case.assign', 'Assign the case returned by the previous rule step to an eligible employee.', 'support:update', 'write', ('responsible_id',)),
-    ('dialog.transfer', 'Transfer the source dialogue to an eligible employee.', 'dialogs:transfer', 'write', ('responsible_id',)),
+    ('dialog.transfer', 'Transfer the source dialogue to an eligible employee after staff approval.', 'dialogs:update', 'write', ('responsible_id',)),
     ('dialog.close', 'Close the source dialogue using its current lifecycle rules.', 'dialogs:close', 'write', ()),
     ('reminder.create', 'Create a reminder associated with the source dialogue.', 'dialogs:update', 'write', ('text', 'due_at')),
     ('dialog.comment', 'Add an internal comment to the source dialogue.', 'dialogs:update', 'write', ('text',)),

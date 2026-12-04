@@ -9,7 +9,7 @@ MAX_CANDIDATES = 8
 
 
 def validate(value):
-    allowed = {'text', 'instructions', 'priority', 'limit', *FILTERS}
+    allowed = {'text', 'instructions', 'priority', 'limit', 'intake', *FILTERS}
     if not isinstance(value, dict) or set(value) - allowed:
         raise TenantLinearError('Invalid semantic trigger configuration.')
     result = {}
@@ -32,6 +32,12 @@ def validate(value):
         if type(number) is not int or not minimum <= number <= maximum:
             raise TenantLinearError('Invalid trigger priority or limit.')
         result[key] = number
+    if value.get('intake') is not None:
+        from tenant_ai_intake import INTENTS
+        intent = value['intake']
+        if not isinstance(intent, str) or intent not in INTENTS:
+            raise TenantLinearError('Invalid intake intent.')
+        result['intake'] = intent
     return result
 
 
@@ -56,7 +62,9 @@ def preview(rules, context, counts):
 
 def prompt_candidates(candidates):
     return [{'id': i['id'], 'condition': i['rule']['text'],
-             'response_instructions': i['rule']['instructions']} for i in candidates]
+             'response_instructions': i['rule']['instructions'],
+             **({'intake_intent': i['rule']['intake']} if i['rule'].get('intake') else {})}
+            for i in candidates]
 
 
 def interpret(response, candidates):

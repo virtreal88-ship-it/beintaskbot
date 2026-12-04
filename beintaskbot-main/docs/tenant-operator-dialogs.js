@@ -5280,7 +5280,7 @@
       if(!result?.text)return;
       input.value=result.text;input.dispatchEvent(new Event('input',{bubbles:true}));
       if(status)status.textContent=t('aiReplyReady');
-      window.tenantAITools?.showOperations(status,result.tool_operations,api,same);
+      window.tenantAITools?.showOperations(status,result.tool_operations,api,same,result.intake,()=>void refresh());
       if(manual)input.focus();
     }).catch(error=>{
       const issue=window.tenantAITools?.draftError?.(error);

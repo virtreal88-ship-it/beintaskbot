@@ -30,7 +30,13 @@
     az:{name:'Müştərinin yazdığı nömrəni qeyd et',hint:'Daxili qeyd əlavə ediləcək. Nömrə təsdiqlənməyib və kontakt və ya WhatsApp ilə əlaqə yaratmır.',approve:'Daxili qeyd əlavə et',saved:'Təsdiqlənməmiş nömrə ilə qeyd əlavə edildi',failed:'Nömrənin qeydi təsdiqlənmədi. Dialoqu yeniləyin, mənbəni və icazələri yoxlayın.'},
     en:{name:'Record a customer-stated number',hint:'An internal note will be added. The number is unverified and does not establish a contact or WhatsApp link.',approve:'Add internal note',saved:'Added a note with an unverified number',failed:'Recording the number was not confirmed. Refresh the dialogue and check the source and access.'}
   })[window.tenantI18n?.language||document.documentElement.lang]||{name:'Record a customer-stated number',hint:'Internal note only. Unverified number; no identity or WhatsApp link.',approve:'Add internal note',saved:'Added a note with an unverified number',failed:'Recording the number was not confirmed.'};
+  const intakeCopy=()=>({
+    ru:{title:'Первичная обработка',sales:'Продажи',support:'Поддержка',general:'Общие вопросы',existing_case:'Найдено связанное обращение',case_review_required:'Сначала проверьте связанные обращения',case_unverified:'Связь с обращением не подтверждена',callback_phone_required:'Для звонка нужен номер клиента',missing_details:'Уточните запрос клиента',permission_required:'Проверьте права на действие',transfer:'Передать диалог',unknown:'Передача не подтверждена. Обновите диалог и проверьте ответственного.',open:'Открыть обращение'},
+    az:{title:'İlkin emal',sales:'Satış',support:'Dəstək',general:'Ümumi suallar',existing_case:'Əlaqəli müraciət tapıldı',case_review_required:'Əvvəlcə əlaqəli müraciətləri yoxlayın',case_unverified:'Müraciətlə əlaqə təsdiqlənmədi',callback_phone_required:'Zəng üçün müştərinin nömrəsi lazımdır',missing_details:'Müştərinin istəyini dəqiqləşdirin',permission_required:'Əməliyyat icazələrini yoxlayın',transfer:'Dialoqu ötür',unknown:'Ötürmə təsdiqlənmədi. Dialoqu yeniləyin və məsul əməkdaşı yoxlayın.',open:'Müraciəti aç'},
+    en:{title:'Customer intake',sales:'Sales',support:'Support',general:'General questions',existing_case:'Related case found',case_review_required:'Review the related cases first',case_unverified:'The case match could not be verified',callback_phone_required:'A callback number is required',missing_details:'Clarify what the customer needs',permission_required:'Check action permissions',transfer:'Transfer dialogue',unknown:'Transfer was not confirmed. Refresh the dialogue and check the assignee.',open:'Open case'}
+  })[window.tenantI18n?.language||'en'];
   const names=()=>({...toolNames[window.tenantI18n?.language || document.documentElement.lang]||toolNames.en,
+    'intake.classify':intakeCopy().title,'dialog.transfer':intakeCopy().transfer,
     'customer.save_phone':phoneCopy().name,
     'crm.documents':({ru:'Читать связанные CRM-документы',az:'Əlaqəli CRM sənədlərini oxu',en:'Read related CRM documents'})[window.tenantI18n?.language||document.documentElement.lang]||'Read related CRM documents'});
   const toolLabel=id=>names()[id]||id;
@@ -107,8 +113,11 @@
       const list=element('ul');
       for(const row of model.operations) {
         const state={pending:names().pending,applied:names().done,cancelled:names().stopped}[row.state];
+        const intake=row.intake, labels=intakeCopy();
         list.append(element('li',[toolLabel(row.tool_id),state,
-          new Date(row.resolved_at||row.created_at).toLocaleString()].join(' · ')));
+          labels[intake?.direction],intake?.rule,intake?.reason,labels[intake?.outcome],
+          row.responsible_name,row.approver_name,
+          new Date(row.resolved_at||row.created_at).toLocaleString()].filter(Boolean).join(' · ')));
       }
       journal.append(list);
       host.append(journal);
@@ -217,10 +226,27 @@
     return {box,payload:()=>!blocked&&valid()&&selected&&token?{deal_id:selected.id,selection_token:token}:null,
       stop(){blocked=true;selected=null;box.querySelectorAll('button,select').forEach(node=>node.disabled=true);}};
   }
-  function showOperations(anchor, operations, request, current) {
+  function showOperations(anchor, operations, request, current, intake, onTransfer) {
     if(!anchor)return;
     anchor.parentElement?.querySelector('#operatorAIToolOperations')?.remove();
-    if(!Array.isArray(operations)||!operations.length)return;
+    anchor.parentElement?.querySelector('[data-ai-intake-notice]')?.remove();
+    let notice;
+    if(intake){
+      const labels=intakeCopy();
+      notice=element('div',[labels[intake.direction],labels[intake.outcome]].filter(Boolean).join(' · '));
+      notice.dataset.aiIntakeNotice='';
+      notice.setAttribute('role','status');
+      if(intake.case_id&&window.tenantSupportInbox?.openLinked){
+        notice.append(button(labels.open,()=>window.tenantSupportInbox.openLinked(intake.case_id)));
+      }
+      anchor.after(notice);
+    }
+    if(!Array.isArray(operations)||!operations.length){
+      const view=dialogViews.get(anchor)||{};
+      view.invalidateOperations=()=>notice?.remove();
+      dialogViews.set(anchor,view);
+      return;
+    }
     const container=element('div');
     container.id='operatorAIToolOperations';
     const c=copy();
@@ -229,6 +255,7 @@
     view.invalidateOperations=()=>{
       if(!current()||!container.isConnected)return;
       sourceChanged=true;
+      notice?.remove();
       for(const row of container.children){
         row.querySelectorAll('button,select').forEach(control=>control.disabled=true);
         row.querySelector('[role=status]').textContent=contextChanged();
@@ -255,6 +282,13 @@
           const result=await request('tool-operations/'+encodeURIComponent(operation.id),'POST',{decision,...(selectedDeal||{})});
           if(!current()||!container.isConnected||(requiresDeal&&sourceChanged))return;
           if(!['applied','cancelled'].includes(result.state))throw Error('unconfirmed_result');
+          if(operation.tool_id==='dialog.transfer'){
+            if(result.state==='applied'&&result.result?.responsible_id!==operation.responsible_id)throw Error('unconfirmed_result');
+            if(result.result?.reason==='ai_tool_transfer_unconfirmed'){
+              message.textContent=intakeCopy().unknown;yes.remove();no.remove();return;
+            }
+            if(result.state==='applied')onTransfer?.();
+          }
           if(operation.tool_id==='deal.assign'&&result.state==='applied'&&!/^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(String(result.result?.deal_id||'')))throw Error('unconfirmed_result');
           if(selectedDeal&&result.state==='applied'&&result.result?.deal_id!==selectedDeal.deal_id)throw Error('unconfirmed_result');
           if(phone&&result.state==='applied'&&!/^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(String(result.result?.comment_id||'')))throw Error('unconfirmed_result');
@@ -264,9 +298,10 @@
         }catch(error){
           if(!current()||!container.isConnected)return;
           const duplicate=duplicateCodes.has(errorCode(error));
-          invalidated=sourceChanged||terminalError(error)||((phone||requiresDeal)&&[400,409].includes(error?.status));
+          const uncertain=errorCode(error)==='ai_tool_transfer_unconfirmed';
+          invalidated=sourceChanged||terminalError(error)||uncertain||((phone||requiresDeal)&&[400,409].includes(error?.status));
           if(requiresDeal){choice?.stop();invalidated=true;}
-          message.textContent=duplicate?duplicateText(errorCode(error)):sourceChanged?contextChanged():requiresDeal?dealChoiceCopy().stale:phone?phoneCopy().failed:draftError(error)||(invalidated?unavailableAction():c.failed);
+          message.textContent=uncertain?intakeCopy().unknown:duplicate?duplicateText(errorCode(error)):sourceChanged?contextChanged():requiresDeal?dealChoiceCopy().stale:phone?phoneCopy().failed:draftError(error)||(invalidated?unavailableAction():c.failed);
           yes.disabled=duplicate||invalidated;
           no.disabled=invalidated;
         }finally{

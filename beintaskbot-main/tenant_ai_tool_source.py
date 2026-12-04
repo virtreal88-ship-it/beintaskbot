@@ -75,6 +75,17 @@ def widget_state(cur,tenant,route):
     return {'revision':f"{row['revision']}:{row['version']}",'state':row['state']}
 
 
+def widget_origin(cur,tenant,actor,route,*,write):
+    widget_authority(cur,{'tenant_id':tenant,'telegram_id':actor},route,write=write)
+    cur.execute("""SELECT generation FROM saas_widget_sources WHERE tenant_id=%s AND instance=%s FOR SHARE""",
+                (tenant,route['channel_id']))
+    row = cur.fetchone()
+    if not row:
+        raise TenantLinearError('ai_tool_context_changed',409)
+    revision = hashlib.sha256(f"{row['generation']}:{route['lead_id']}:{route['conversation_id']}".encode()).hexdigest()
+    return {**route_key(route),'peer_id':str(route['lead_id']),'source_revision':revision,'confirmed_phone':''}
+
+
 def widget_message(cur,tenant,route):
     from tenant_operator_widget_sync import KEY
     key=(tenant,route['channel_id'],route['lead_id'],route['conversation_id'])
@@ -97,6 +108,7 @@ def tiktok_evidence(profile,route,history,proof):
     message=message_identity(messages[-1]) if messages else None
     body=messages[-1].get('body') if messages and isinstance(messages[-1],dict) else None
     return {'message':message,'state':'accepted','incoming_body':body if isinstance(body,str) else None,
+            'work_revision':work['revision'],
             'revision':proof['source_revision']+':'+str(work['revision']),'proof':proof}
 
 

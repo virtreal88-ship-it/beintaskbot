@@ -697,7 +697,7 @@
     if(context.source&&view.ai){
       const showTools=result=>window.tenantAITools?.showOperations(aiPreview,result.tool_operations,
         (path,method,data)=>window.tenantAITools.dialogRequest(context.member,path,method,data,view.abort.signal),
-        ()=>view.isCurrent()&&view.allowed);
+        ()=>view.isCurrent()&&view.allowed,result.intake,()=>{updateComposer(view,false);void poll();});
       chatApi(context,{ai:'1'},null,view.abort.signal).then(capability=>{
         if(!view.isCurrent())return;
         view.aiCapability=capability;

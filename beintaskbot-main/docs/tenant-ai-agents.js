@@ -360,7 +360,63 @@
   function editAgent(agent,pane='basics'){enableMultiClick('aiChannelId');stashKnowledgeDraft();knowledgeEditorRevision++;window.tenantAITools?.close();selected=agent||null;restoreKnowledgeDraft();$('aiEditorTitle').textContent=t(agent?'editAgent':'newAgent');$('aiAgentId').value=agent?.id||'';$('aiAgentVersion').value=agent?.version||'';$('aiAgentName').value=agent?.name||'';$('aiAgentMode').value=agent?.mode||'manual';$('aiAgentLanguage').value=agent?.language||'auto';$('aiAgentStyle').value=agent?.style||'balanced';$('aiAgentEnabled').checked=!!agent?.enabled;$('aiAgentDelay').value=Number.isInteger(agent?.delay_seconds)?agent.delay_seconds:40;$('aiAgentInstructions').value=agent?.instructions||'';const responsePolicy=agent?.response_policy||{};const actionBox=$('aiNoAnswerAction');actionBox.querySelector('[data-legacy-action]')?.remove();if(responsePolicy.action==='consult_developer'){const option=new Option(t('agentLegacyConsultation'),'consult_developer');option.dataset.legacyAction='';actionBox.add(option);}$('aiNoAnswerEnabled').checked=responsePolicy.enabled===true;$('aiNoAnswerAction').value=responsePolicy.action||'stop';$('aiNoAnswerFallback').value=responsePolicy.fallback_action||'stop';$('aiNoAnswerLimit').value=String(responsePolicy.max_clarifications||1);$('aiNoAnswerStopReply').value=responsePolicy.stop_reply||'';$('aiNoAnswerEnabled').onchange=translateNoAnswerPolicy;$('aiNoAnswerAction').onchange=translateNoAnswerPolicy;translateNoAnswerPolicy();renderCaseDispatch(agent);renderSchedule(agent);renderScopeOptions(agent);window.aiExpertEditor?.render(agent,agents);renderEffectiveAutoSend();$('aiAgentMode').onchange=()=>{renderEffectiveAutoSend();refreshEditorStatus();renderCaseDispatchStatus();};$('aiGenerateManually').onchange=event=>{$('aiAgentMode').value=event.target.checked?'manual':'automatic';$('aiAgentMode').dispatchEvent(new Event('change'));};$('aiReviewBeforeSend').onchange=event=>{$('aiAgentMode').value=event.target.checked?'review':'manual';$('aiAgentMode').dispatchEvent(new Event('change'));};$('aiAgentEnabled').onchange=()=>{renderEffectiveAutoSend();refreshEditorStatus();};$('aiScheduleEnabled').onchange=syncScheduleUi;$('aiScheduleTimezone').oninput=syncScheduleUi;$('aiScheduleStart').onchange=syncScheduleUi;$('aiScheduleEnd').onchange=syncScheduleUi;document.querySelectorAll('[name=aiScheduleDay]').forEach(box=>box.onchange=syncScheduleUi);$('aiTriggerList').innerHTML='';agentTriggers=[];resetTriggerForm();$('aiTriggerEditorDetails').open=false;showEditorSection(pane);markEditorClean();}
  function triggerCopy(){const lang=window.tenantI18n?.language||'az';return({ru:{create:'Создать',edit:'Изменить',copy:'Копировать',enable:'Включить',disable:'Выключить',remove:'Удалить',name:'Название',status:'Активность',condition:'Условие',actions:'Действия',expert:'Связанный Expert',management:'Управление',search:'Поиск по триггерам',allStatus:'Все статусы',active:'Включён',inactive:'Выключен',allActions:'Все действия',empty:'Триггеры не найдены.',confirmDelete:'Удалить этот триггер? Это действие нельзя отменить.',copySuffix:'(копия)',saved:'Триггер сохранён.',copied:'Создана выключенная копия триггера.',deleted:'Триггер удалён.',updated:'Статус триггера обновлён.',previous:'Назад',next:'Далее',of:'из',editSummary:'Создать или изменить триггер',expertOnly:'Внутренние эксперты не запускают клиентские триггеры.',newInquiry:'Новое обращение',phone:'Получен телефон',phrase:'Ключевая фраза',allTeam:'Вся команда',blocked:'Недоступен',noExpert:'Эксперт не привязан',blocked:'Эксперт недоступен для этого агента',load:'Загрузка триггеров…',loadFailed:'Не удалось загрузить триггеры. Повторите попытку.',save:'Сохранить триггер'},az:{create:'Yarat',edit:'Dəyiş',copy:'Kopyala',enable:'Aktiv et',disable:'Söndür',remove:'Sil',name:'Ad',status:'Aktivlik',condition:'Şərt',actions:'Əməliyyatlar',expert:'Bağlı ekspert',management:'İdarəetmə',search:'Triggerlərdə axtar',allStatus:'Bütün statuslar',active:'Aktivdir',inactive:'Söndürülüb',allActions:'Bütün əməliyyatlar',empty:'Trigger tapılmadı.',confirmDelete:'Bu trigger silinsin? Bu əməliyyat geri qaytarılmır.',copySuffix:'(surət)',saved:'Trigger saxlanıldı.',copied:'Trigger söndürülmüş surət kimi yaradıldı.',deleted:'Trigger silindi.',updated:'Trigger statusu yeniləndi.',previous:'Əvvəlki',next:'Növbəti',of:'/',editSummary:'Trigger yarat və ya dəyiş',expertOnly:'Daxili ekspertlər müştəri triggerlərini icra etmir.',newInquiry:'Yeni müraciət',phone:'Telefon alındı',phrase:'Açar ifadə',allTeam:'Bütün komanda',blocked:'Əlçatan deyil',noExpert:'Ekspert qoşulmayıb',blocked:'Ekspert bu agent üçün əlçatan deyil',load:'Triggerlər yüklənir…',loadFailed:'Triggerləri yükləmək olmadı. Yenidən cəhd edin.',save:'Triggeri saxla'},en:{create:'Create',edit:'Edit',copy:'Copy',enable:'Enable',disable:'Disable',remove:'Delete',name:'Name',status:'Status',condition:'Condition',actions:'Actions',expert:'Linked Expert',management:'Manage',search:'Search triggers',allStatus:'All statuses',active:'Enabled',inactive:'Disabled',allActions:'All actions',empty:'No triggers found.',confirmDelete:'Delete this trigger? This cannot be undone.',copySuffix:'(copy)',saved:'Trigger saved.',copied:'A disabled copy of the trigger was created.',deleted:'Trigger deleted.',updated:'Trigger status updated.',previous:'Previous',next:'Next',of:'of',editSummary:'Create or edit trigger',expertOnly:'Internal Experts do not run customer triggers.',newInquiry:'New inquiry',phone:'Phone received',phrase:'Keyword phrase',allTeam:'Whole team',blocked:'Unavailable',noExpert:'No Expert is linked',blocked:'Expert is unavailable for this agent',load:'Loading triggers…',loadFailed:'Could not load triggers. Please try again.',save:'Save trigger'}})[lang]||{};}
  function triggerTypeLabel(type){const c=triggerCopy();return type==='phone_received'?c.phone:type==='phrase'?c.phrase:c.newInquiry;}
- const crmTriggerTools={crm_capture_phone:'customer.save_phone',crm_read_documents:'crm.documents',crm_create_task:'task.create',crm_create_contact:'contact.create',crm_create_company:'company.create',crm_create_deal:'deal.create',crm_assign_deal:'deal.assign',crm_move_deal:'deal.move',crm_create_case:'case.create',crm_assign_case:'case.assign',crm_comment:'dialog.comment',crm_assign_task:'task.assign',crm_set_task_status:'task.set_status'};
+ const crmTriggerTools={crm_capture_phone:'customer.save_phone',crm_read_documents:'crm.documents',crm_create_task:'task.create',crm_create_contact:'contact.create',crm_create_company:'company.create',crm_create_deal:'deal.create',crm_assign_deal:'deal.assign',crm_move_deal:'deal.move',crm_create_case:'case.create',crm_assign_case:'case.assign',crm_comment:'dialog.comment',crm_assign_task:'task.assign',crm_set_task_status:'task.set_status',crm_transfer_dialog:'dialog.transfer'};
+ const intakeActions={
+   greeting:[],general_question:[],product_question:[],
+   manager_request:['crm_create_task','crm_transfer_dialog'],
+   qualified_lead:['crm_create_task','crm_create_deal','crm_transfer_dialog'],
+   technical_issue:['crm_create_case','crm_assign_case','crm_transfer_dialog'],
+   employee_request:['crm_transfer_dialog']
+ };
+ const intakeUi={
+   ru:{title:'Первичная обработка',regular:'Обычный триггер',template:'Подставить шаблон',assignee:'Ответственный',choose:'Выберите сотрудника',due:'Срок задачи после подтверждения, ч',hint:'Действует в режиме «Проверять перед отправкой». Каждое действие CRM подтверждает сотрудник.',labels:['Приветствие','Общий вопрос','Продажи · вопрос о продукте','Продажи · просьба позвонить','Продажи · квалифицированный лид','Поддержка · техническая проблема','Просьба о сотруднике'],sales:['Клиент явно просит, чтобы менеджер связался с ним.', 'Уточни потребность клиента. Для звонка спроси номер, если он неизвестен.','Связаться с клиентом'],support:['Клиент описывает техническую проблему с продуктом или услугой.','Уточни, что именно не работает. Используй связанное обращение, если проблема та же.','Техническая проблема','Проверить описанную проблему']},
+   az:{title:'İlkin emal',regular:'Adi trigger',template:'Şablonu tətbiq et',assignee:'Məsul əməkdaş',choose:'Əməkdaşı seçin',due:'Təsdiqdən sonra tapşırığın müddəti, saat',hint:'Yalnız göndərməzdən əvvəl yoxlama rejimində işləyir. Hər CRM əməliyyatını əməkdaş təsdiqləyir.',labels:['Salamlaşma','Ümumi sual','Satış · məhsul sualı','Satış · zəng xahişi','Satış · ixtisaslaşdırılmış müraciət','Dəstək · texniki problem','Əməkdaşla danışmaq xahişi'],sales:['Müştəri açıq şəkildə menecerin onunla əlaqə saxlamasını istəyir.','Müştərinin ehtiyacını dəqiqləşdir. Zəng üçün nömrə məlum deyilsə, onu soruş.','Müştəri ilə əlaqə saxla'],support:['Müştəri məhsul və ya xidmətlə bağlı texniki problem təsvir edir.','Nəyin işləmədiyini dəqiqləşdir. Problem eynidirsə, mövcud müraciətdən istifadə et.','Texniki problem','Təsvir edilən problemi yoxla']},
+   en:{title:'Customer intake',regular:'Standard trigger',template:'Use template',assignee:'Responsible employee',choose:'Choose an employee',due:'Task deadline after approval, hours',hint:'Runs in review-before-send mode. An employee approves each CRM action.',labels:['Greeting','General question','Sales · product question','Sales · callback request','Sales · qualified lead','Support · technical problem','Request for an employee'],sales:['The customer explicitly asks a manager to contact them.','Clarify what the customer needs. Ask for a callback number if it is unknown.','Contact the customer'],support:['The customer describes a technical problem with a product or service.','Clarify what is failing. Reuse the linked case if this is the same problem.','Technical problem','Investigate the reported problem']}
+ };
+ const intakeCopy=()=>intakeUi[window.tenantI18n?.language]||intakeUi.az;
+ let intakeEmployees=null;
+ async function intakeStaff() {
+   const who=profile?.tenant_id+':'+profile?.telegram_id, epoch=aiEpoch;
+   if(!profile||intakeEmployees?.who===who)return;
+   const state={who,rows:[]};
+   intakeEmployees=state;
+   try{
+     const response=await fetch('/api/platform/members',{credentials:'same-origin',cache:'no-store',
+       headers:{'X-Tenant-Id':String(profile.tenant_id),'X-User-Id':String(profile.telegram_id)}});
+     const data=await response.json();
+     if(intakeEmployees!==state||epoch!==aiEpoch)return;
+     if(!response.ok||!Array.isArray(data.members))throw Error();
+     state.rows=data.members.filter(row=>row.active&&row.display_name&&Number.isSafeInteger(Number(row.telegram_id)));
+     renderIntake();
+   }catch{
+     if(intakeEmployees===state)intakeEmployees=null;
+   }
+ }
+ function renderIntake() {
+   const kind=$('aiIntakeIntent'), employee=$('aiIntakeAssignee'), c=intakeCopy();
+   const choice=kind.value, target=employee.value;
+   kind.replaceChildren(new Option(c.regular,''),
+     ...Object.keys(intakeActions).map((value,index)=>new Option(c.labels[index],value)));
+   kind.value=choice;
+   $('aiIntakeLabel').textContent=c.title;
+   const template=$('aiIntakeTemplate');
+   template.textContent=c.template;
+   template.hidden=!['manager_request','technical_issue'].includes(choice);
+   const hint=$('aiIntakeHint');
+   hint.hidden=!choice;
+   hint.textContent=c.hint;
+   const needsEmployee=Boolean(choice&&triggerOrder.some(value=>['crm_create_task','crm_assign_case','crm_transfer_dialog'].includes(value)));
+   $('aiIntakeAssigneeField').hidden=!needsEmployee;
+   $('aiIntakeAssigneeField').querySelector('span').textContent=c.assignee;
+   $('aiIntakeDueField').hidden=!choice||!triggerOrder.includes('crm_create_task');
+   $('aiIntakeDueField').querySelector('span').textContent=c.due;
+   const rows=intakeEmployees?.who===profile?.tenant_id+':'+profile?.telegram_id?intakeEmployees.rows:[];
+   employee.replaceChildren(new Option(c.choose,''),...rows.map(row=>new Option(row.display_name,String(row.telegram_id))));
+   if(target&&!Array.from(employee.options).some(option=>option.value===target))employee.add(new Option(c.assignee,target));
+   employee.value=target;
+   $('aiNativeResponsibleId').closest('label').hidden=Boolean(choice)||
+     !['connect','tiktok','operator_widget'].some(provider=>scopeProviders().has(provider));
+ }
  const crmTriggerFields={crm_contact_name:'aiCrmContactName',crm_case_title:'aiCrmCaseTitle',crm_case_description:'aiCrmCaseDescription',crm_case_steps:'aiCrmCaseSteps',crm_comment_text:'aiCrmCommentText',crm_deal_stage_id:'aiCrmDealStageId',crm_task_status:'aiCrmTaskStatus'};
  function triggerActionLabel(action){if(crmTriggerTools[action])return window.tenantAITools?.toolLabel(crmTriggerTools[action])||crmTriggerTools[action];const lang=window.tenantI18n?.language||'az',labels={ru:{call_expert:'Вызвать AI-эксперта',handoff:'Передать менеджеру',handoff_after_reply:'Ответить и передать менеджеру',update_phone:'Записать проверенный телефон в Kommo',move_stage:'Изменить этап Kommo',create_task:'Создать задачу Kommo',native_find_create_contact:'Найти native-контакт',native_find_create_company:'Найти/создать компанию',native_find_create_deal:'Найти/создать сделку',native_move_stage:'Изменить этап native-сделки',native_assign_responsible:'Назначить ответственного',native_create_task:'Создать native-задачу',native_get_deal_status:'Получить статус сделки',native_get_task_status:'Получить статус задачи'},az:{call_expert:'AI ekspertinə müraciət et',handoff:'Əməkdaşa yönləndir',handoff_after_reply:'Cavab ver və əməkdaşa yönləndir',update_phone:'Yoxlanmış telefonu Kommo-da qeyd et',move_stage:'Kommo mərhələsini dəyiş',create_task:'Kommo tapşırığı yarat',native_find_create_contact:'Native kontaktı tap',native_find_create_company:'Şirkəti tap və ya yarat',native_find_create_deal:'Sövdələşməni tap və ya yarat',native_move_stage:'Native sövdələşmənin mərhələsini dəyiş',native_assign_responsible:'Məsul əməkdaşı təyin et',native_create_task:'Native tapşırıq yarat',native_get_deal_status:'Sövdələşmənin statusunu al',native_get_task_status:'Tapşırığın statusunu al'},en:{call_expert:'Ask AI Expert',handoff:'Hand off to manager',handoff_after_reply:'Reply and hand off to manager',update_phone:'Save verified phone in Kommo',move_stage:'Change Kommo stage',create_task:'Create Kommo task',native_find_create_contact:'Find native contact',native_find_create_company:'Find or create company',native_find_create_deal:'Find or create deal',native_move_stage:'Change native deal stage',native_assign_responsible:'Assign responsible employee',native_create_task:'Create native task',native_get_deal_status:'Get deal status',native_get_task_status:'Get task status'}};return labels[lang]?.[action]||labels.az[action]||triggerCopy().allActions;}
  function triggerExpertSummary(trigger){if(!(trigger.actions||[]).includes('call_expert'))return '—';const ids=Array.isArray(trigger.condition?.expert_agent_ids)?trigger.condition.expert_agent_ids:(selected?.expert_policy?.expert_agent_ids||(selected?.expert_policy?.expert_agent_id?[selected.expert_policy.expert_agent_id]:[]));if(!ids.length)return triggerCopy().noExpert;const names=ids.map(id=>{const expert=agents.find(a=>a.id===id);if(!expert||expert.role!=='expert'||!expert.enabled)return null;const allowed=expert.expert_policy?.allowed_primary_ids||[];if(expert.expert_policy?.internal===true&&!allowed.includes(selected?.id))return null;return expert.name;}).filter(Boolean);return names.length?names.join(', '):triggerCopy().blocked;}
@@ -396,13 +452,24 @@
  }
  function renderTriggerEditor(){
    const kind=$('aiTriggerType').value,semantic=kind==='semantic';
+   const intake=$('aiIntakeIntent').value;
    const hasNativeSource=['connect','tiktok','operator_widget'].some(provider=>scopeProviders().has(provider));
    document.querySelectorAll('[data-ai-trigger-crm-tool]').forEach(label=>{
      const choice=label.querySelector('input');
-     label.hidden=!semantic||!hasNativeSource;
+     label.hidden=!semantic||!hasNativeSource||(intake?!intakeActions[intake].includes(choice.value):choice.value==='crm_transfer_dialog');
      choice.disabled=label.hidden;
      if(label.hidden){choice.checked=false;triggerOrder=triggerOrder.filter(action=>action!==choice.value);}
    });
+   for(const choice of document.querySelectorAll('[name=aiTriggerAction]')){
+     const label=choice.closest('label');
+     if(semantic&&intake&&!label.hasAttribute('data-ai-trigger-crm-tool')){
+       choice.disabled=true;choice.checked=false;
+       label.dataset.intakeHidden='true';label.hidden=true;
+     }else if(label.dataset.intakeHidden){
+       delete label.dataset.intakeHidden;label.hidden=false;choice.disabled=false;
+     }
+     choice.checked=triggerOrder.includes(choice.value);
+   }
    $('aiSemanticFields').hidden=!semantic;
    $('aiTriggerPhraseField').hidden=kind!=='phrase';
    $('aiTriggerType').querySelector('[value=semantic]').textContent=triggerText('semantic');
@@ -411,6 +478,7 @@
    renderTriggerOrder();
  }
  function renderTriggerOrder(){
+   renderIntake();
    const target=$('aiCrmDealTarget'),targetLabel=$('aiCrmDealTargetField');
    targetLabel.hidden=!triggerOrder.includes('crm_assign_deal')||$('aiTriggerType').value!=='semantic';
    const targetCopy=({ru:['Источник сделки','Из предыдущего шага','Существующая сделка — явный выбор сотрудником'],az:['Sövdələşmə mənbəyi','Əvvəlki addımdan','Mövcud sövdələşmə — əməkdaşın açıq seçimi'],en:['Deal source','From previous step','Existing deal — explicit staff selection']})[window.tenantI18n?.language||'az'];
@@ -426,7 +494,7 @@
      const field=document.querySelector('[data-ai-crm-param="'+key+'"]');
      const action={crm_contact_name:'crm_create_contact',crm_comment_text:'crm_comment',crm_deal_stage_id:'crm_move_deal',crm_task_status:'crm_set_task_status'}[key]||'crm_create_case';
      if(field){
-       field.hidden=!triggerOrder.includes(action);
+       field.hidden=!triggerOrder.includes(action)||(key==='crm_case_description'&&$('aiIntakeIntent').value==='technical_issue');
        field.querySelector('span').textContent=values[index];
        if(key==='crm_task_status'){
          const options=field.querySelector('select').options;
@@ -441,6 +509,11 @@
    </span></div></li>`).join('');
  }
  function setSemanticRule(value={}){
+   renderIntake();
+   $('aiIntakeIntent').value=value.intake||'';
+   $('aiIntakeAssignee').replaceChildren(new Option(intakeCopy().assignee,$('aiNativeResponsibleId').value));
+   $('aiIntakeDueHours').value=value.dueHours||'';
+   if(value.intake)void intakeStaff();
    $('aiSemanticText').value=value.text||'';
    $('aiSemanticReply').value=value.instructions||'';
    $('aiSemanticPriority').value=value.priority??50;
@@ -454,9 +527,14 @@
   condition.semantic={text:$('aiSemanticText').value,instructions:$('aiSemanticReply').value,
     priority:$('aiSemanticPriority').valueAsNumber,limit:$('aiSemanticLimit').valueAsNumber,
     ...Object.fromEntries(Object.entries(triggerFilterIds).map(([key,id])=>[key,$(id).value]))};
+  if($('aiIntakeIntent').value){
+    condition.semantic.intake=$('aiIntakeIntent').value;
+    condition.native_responsible_id=$('aiIntakeAssignee').value?Number($('aiIntakeAssignee').value):'';
+    if(actions.includes('crm_create_task')&&$('aiIntakeDueHours').value)condition.crm_task_due_hours=$('aiIntakeDueHours').valueAsNumber;
+  }
  }return{name:$('aiTriggerName').value,trigger_type:kind==='semantic'?'phrase':kind,condition,actions,enabled:$('aiTriggerEnabled').checked};}
  function resetTriggerForm(){selectedTrigger=null;$('aiCrmDealTarget').value='previous';Object.values(crmTriggerFields).forEach(id=>{if($(id))$(id).value='';});['aiTriggerName','aiTriggerPhrase','aiTriggerStage','aiTriggerTask','aiNativeCompanyName','aiNativeDealTitle','aiNativePipelineId','aiNativeStageId','aiNativeResponsibleId','aiNativeTaskText','aiNativeTaskId'].forEach(id=>{if($(id))$(id).value='';});if($('aiTriggerType'))$('aiTriggerType').value='semantic';document.querySelectorAll('[name=aiTriggerAction]').forEach(box=>box.checked=false);if($('aiTriggerEnabled'))$('aiTriggerEnabled').checked=false;if($('aiTriggerHelpers'))[...$('aiTriggerHelpers').options].forEach(x=>x.selected=false);if($('aiAddTrigger'))$('aiAddTrigger').textContent=triggerCopy().save;triggerOrder=[];setSemanticRule();renderTriggerEditor();}
- function editTrigger(trigger){selectedTrigger=trigger;const condition=trigger.condition||{};$('aiCrmDealTarget').value=condition.crm_deal_target==='existing'?'existing':'previous';for(const [key,id] of Object.entries(crmTriggerFields)){if($(id))$(id).value=condition[key]||'';}$('aiTriggerName').value=trigger.name||'';$('aiTriggerType').value=condition.semantic?'semantic':trigger.trigger_type||'new_inquiry';$('aiTriggerPhrase').value=condition.phrase||'';$('aiTriggerStage').value=condition.target_stage_id||'';$('aiTriggerTask').value=condition.task_text||'';$('aiNativeCompanyName').value=condition.native_company_name||'';$('aiNativeDealTitle').value=condition.native_deal_title||'';$('aiNativePipelineId').value=condition.native_pipeline_id||'';$('aiNativeStageId').value=condition.native_stage_id||'';$('aiNativeResponsibleId').value=condition.native_responsible_id||'';$('aiNativeTaskText').value=condition.native_task_text||'';$('aiNativeTaskId').value=condition.native_task_id||'';const ids=condition.expert_agent_ids||[];if($('aiTriggerHelpers'))[...$('aiTriggerHelpers').options].forEach(option=>option.selected=ids.includes(option.value));document.querySelectorAll('[name=aiTriggerAction]').forEach(box=>box.checked=(trigger.actions||[]).includes(box.value));triggerOrder=[...(trigger.actions||[])];setSemanticRule(condition.semantic);renderTriggerEditor();$('aiTriggerEnabled').checked=trigger.enabled===true;$('aiAddTrigger').textContent=triggerCopy().edit;$('aiTriggerEditorDetails').open=true;$('aiTriggerName').focus();}
+ function editTrigger(trigger){selectedTrigger=trigger;const condition=trigger.condition||{};$('aiCrmDealTarget').value=condition.crm_deal_target==='existing'?'existing':'previous';for(const [key,id] of Object.entries(crmTriggerFields)){if($(id))$(id).value=condition[key]||'';}$('aiTriggerName').value=trigger.name||'';$('aiTriggerType').value=condition.semantic?'semantic':trigger.trigger_type||'new_inquiry';$('aiTriggerPhrase').value=condition.phrase||'';$('aiTriggerStage').value=condition.target_stage_id||'';$('aiTriggerTask').value=condition.task_text||'';$('aiNativeCompanyName').value=condition.native_company_name||'';$('aiNativeDealTitle').value=condition.native_deal_title||'';$('aiNativePipelineId').value=condition.native_pipeline_id||'';$('aiNativeStageId').value=condition.native_stage_id||'';$('aiNativeResponsibleId').value=condition.native_responsible_id||'';$('aiNativeTaskText').value=condition.native_task_text||'';$('aiNativeTaskId').value=condition.native_task_id||'';const ids=condition.expert_agent_ids||[];if($('aiTriggerHelpers'))[...$('aiTriggerHelpers').options].forEach(option=>option.selected=ids.includes(option.value));triggerOrder=[...(trigger.actions||[])];setSemanticRule({...condition.semantic,dueHours:condition.crm_task_due_hours});renderTriggerEditor();$('aiTriggerEnabled').checked=trigger.enabled===true;$('aiAddTrigger').textContent=triggerCopy().edit;$('aiTriggerEditorDetails').open=true;$('aiTriggerName').focus();}
  function renderTriggerTable(){const host=$('aiTriggerList');if(!host)return;const c=triggerCopy(),needle=($('aiTriggerSearch')?.value||'').trim().toLocaleLowerCase(),status=$('aiTriggerStatusFilter')?.value||'',action=$('aiTriggerActionFilter')?.value||'';let rows=agentTriggers.filter(row=>(!status||(status==='active'?row.enabled:!row.enabled))&&(!action||(row.actions||[]).includes(action)));rows=rows.filter(row=>[row.name,triggerTypeLabel(row.trigger_type),row.condition?.phrase,row.condition?.semantic?.text,(row.actions||[]).map(triggerActionLabel).join(' '),triggerExpertSummary(row)].join(' ').toLocaleLowerCase().includes(needle));const total=rows.length,pages=Math.max(1,Math.ceil(total/triggerPageSize));triggerPage=Math.min(triggerPage,pages);rows=rows.slice((triggerPage-1)*triggerPageSize,triggerPage*triggerPageSize);if(!rows.length)host.innerHTML=`<div class="ai-trigger-empty">${esc(c.empty)}</div>`;else{const labels=[c.name,c.status,c.condition,c.actions,c.expert,c.management];host.innerHTML=`<table class="ai-trigger-table"><thead><tr>${labels.map(x=>`<th>${esc(x)}</th>`).join('')}</tr></thead><tbody>${rows.map(row=>{const acts=(row.actions||[]).map(triggerActionLabel),condition=row.condition?.semantic?.text||(row.trigger_type==='phrase'?(row.condition?.phrase||''):triggerTypeLabel(row.trigger_type)),expert=triggerExpertSummary(row);return `<tr><td data-label="${esc(c.name)}"><b>${esc(row.name)}</b></td><td data-label="${esc(c.status)}"><span class="ai-trigger-state" data-enabled="${row.enabled===true}">${esc(row.enabled?c.active:c.inactive)}</span></td><td data-label="${esc(c.condition)}">${esc(condition||'—')}</td><td data-label="${esc(c.actions)}">${esc(acts.join(', ')||'—')}</td><td data-label="${esc(c.expert)}">${esc(expert)}</td><td data-label="${esc(c.management)}"><div class="trigger-actions"><button type="button" class="outline" data-trigger-edit="${esc(row.id)}">${esc(c.edit)}</button><button type="button" class="outline" data-trigger-copy="${esc(row.id)}">${esc(c.copy)}</button>${row.condition?.semantic?`<button type="button" class="outline" data-trigger-test="${esc(row.id)}">${esc(triggerText('test'))}</button>`:''}<button type="button" class="outline" data-trigger-toggle="${esc(row.id)}">${esc(row.enabled?c.disable:c.enable)}</button><button type="button" class="outline danger" data-trigger-delete="${esc(row.id)}">${esc(c.remove)}</button></div></td></tr>`;}).join('')}</tbody></table>`;}
   const from=total?(triggerPage-1)*triggerPageSize+1:0,to=Math.min(triggerPage*triggerPageSize,total);$('aiTriggerCount').textContent=`${from}–${to} ${c.of} ${total}`;$('aiTriggerPrevious').disabled=triggerPage<=1;$('aiTriggerNext').disabled=triggerPage>=pages;
   host.querySelectorAll('[data-trigger-edit]').forEach(button=>button.onclick=()=>{const row=agentTriggers.find(x=>x.id===button.dataset.triggerEdit);if(row)editTrigger(row);});
@@ -469,6 +547,37 @@
  function beginCreateTrigger(){resetTriggerForm();$('aiTriggerEditorDetails').open=true;$('aiTriggerName').focus();}
  function bindTriggerManagement(){translateTriggerUi();
   $('aiTriggerType').onchange=renderTriggerEditor;
+  const transfer=document.createElement('label'),transferInput=document.createElement('input');
+  transfer.dataset.aiTriggerCrmTool='';
+  transferInput.type='checkbox';
+  transferInput.name='aiTriggerAction';
+  transferInput.value='crm_transfer_dialog';
+  transfer.append(transferInput,document.createTextNode(' '+triggerActionLabel(transferInput.value)));
+  document.querySelector('.ai-trigger-action-picker').append(transfer);
+  $('aiIntakeIntent').onchange=()=>{
+    const value=$('aiIntakeIntent').value,allowed=intakeActions[value];
+    if(allowed)triggerOrder=triggerOrder.filter(action=>allowed.includes(action));
+    else triggerOrder=triggerOrder.filter(action=>action!=='crm_transfer_dialog');
+    renderTriggerEditor();
+    if(value)void intakeStaff();
+  };
+  $('aiIntakeTemplate').onclick=()=>{
+    const choice=$('aiIntakeIntent').value,c=intakeCopy();
+    const preset=choice==='manager_request'?c.sales:c.support;
+    $('aiTriggerName').value=c.labels[Object.keys(intakeActions).indexOf(choice)];
+    $('aiSemanticText').value=preset[0];
+    $('aiSemanticReply').value=preset[1];
+    $('aiSemanticLimit').value=0;
+    if(choice==='manager_request'){
+      $('aiNativeTaskText').value=preset[2];$('aiIntakeDueHours').value=24;
+      triggerOrder=['crm_create_task'];
+    }else{
+      $('aiCrmCaseTitle').value=preset[2];$('aiCrmCaseSteps').value=preset[3];
+      triggerOrder=['crm_create_case','crm_assign_case'];
+    }
+    $('aiTriggerEnabled').checked=false;
+    renderTriggerEditor();
+  };
   $('aiSemanticPipeline').onchange=()=>renderTriggerFilters({stage:''});
   document.querySelectorAll('[name=aiTriggerAction]').forEach(box=>box.onchange=()=>{
     if(box.checked){if(triggerOrder.length>=4){box.checked=false;return;}triggerOrder.push(box.value);}

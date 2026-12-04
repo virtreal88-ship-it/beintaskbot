@@ -755,11 +755,12 @@ def mutate(profile, payload):
             time.sleep(0.15*(attempt+1))
 
 
-def _mutate_once(profile, payload):
+def _mutate_once(profile, payload, *, connection=None):
     if payload.get('action')=='case':
         from tenant_dialog_episode_cases import submit
         return submit(profile,payload)
     from tenant_platform import _connect
+    from tenant_crm_transaction import transaction_connection
     from tenant_operator_access import access, _resolve_connect_route
     from tenant_dialog_access import require_source
     import tenant_dialog_group_work as group_work
@@ -780,7 +781,7 @@ def _mutate_once(profile, payload):
     revision=payload.get('expected_revision')
     if type(revision) is not int or revision<0: raise TenantLinearError('Обновите диалог.',409)
     digest=hashlib.sha256(json.dumps(payload,sort_keys=True,ensure_ascii=False).encode()).hexdigest()
-    with _connect() as conn:
+    with transaction_connection(_connect, connection) as conn:
         with conn.cursor() as cur:
             tenant = str(uuid.UUID(str(profile.get('tenant_id'))))
             from tenant_dialog_rollout import guard
