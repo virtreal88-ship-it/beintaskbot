@@ -335,3 +335,52 @@ def test_agent_configuration_requires_employee_source_grant(direct,workspace):
             VALUES(%s,%s,'{"employee_ids":[33]}')""",(A,'instagram_dialog_source_'+source))
         assert agent_channel(cur,A,33)==source
         require_sources(cur,read_access_profile(cur,A,33),scope,write=True)
+
+
+def test_scoped_employee_can_draft_only_text_for_owned_instagram_dialog(direct,workspace,monkeypatch):
+    from tenant_policy import TenantPolicy
+    from tenant_scoped_access_store import read_access_profile
+
+    _,route,page,cmd=direct
+    source=route['channel_id']
+    monkeypatch.setenv('TENANT_SCOPED_ACCESS_ENABLED','true')
+    model=synthetic_model(workspace,monkeypatch)
+    workspace.execute("""INSERT INTO saas_tenant_members(tenant_id,telegram_id,role,permissions)
+        VALUES(%s,33,'manager','["dialogs","deals"]'),(%s,34,'manager','["dialogs","deals"]')""",(A,A))
+    person={'ai_enabled':True,'access_scopes':{'dialogs':{'view':'self','update':'self'},
+                                            'deals':{'view':'self','update':'self'}}}
+    workspace.execute("""INSERT INTO saas_tenant_workflow_policies(tenant_id,policy_key,value)
+         VALUES(%s,'members',%s::jsonb),(%s,%s,'{"employee_ids":[33,34]}')
+         ON CONFLICT(tenant_id,policy_key) DO UPDATE SET value=saas_tenant_workflow_policies.value||EXCLUDED.value""",
+         (A,json.dumps({'33':person,'34':person}),A,'instagram_dialog_source_'+source))
+    workspace.execute("UPDATE saas_instagram_dialog_work SET operator_id=33")
+    workspace.commit()
+    with workspace.cursor() as cur:
+        staff=read_access_profile(cur,A,33)
+        other=read_access_profile(cur,A,34)
+    assert TenantPolicy(staff).can_format_support_case_with_ai()
+    assert not TenantPolicy(staff).can_read_legacy_crm()
+    page['work']={'revision':1,'source_revision':cmd['source_revision']}
+    ai=ig.options(staff,page)
+    assert ai['available'] and not any(k in ai for k in ('crm_tools','review','assignment'))
+    documents=Mock(side_effect=AssertionError('Must not read CRM documents in text-only mode'))
+    prepare=Mock(side_effect=AssertionError('Must not prepare CRM operations in text-only mode'))
+    monkeypatch.setattr(runtime,'automatic_documents',documents)
+    monkeypatch.setattr(runtime,'prepare',prepare)
+    with pytest.raises(TenantLinearError,match='dialog_unavailable'):
+        asyncio.run(ig.draft(other,'reply',cmd))
+    model.assert_not_called()
+    assert asyncio.run(ig.draft(staff,'reply',cmd))['text']=='Operator draft'
+    model.assert_called_once()
+    assert model.call_args.args[3]==[{'speaker':'customer','text':'Customer question'}]
+    assert 'extra_context' not in model.call_args.kwargs
+    documents.assert_not_called()
+    prepare.assert_not_called()
+    assert asyncio.run(ig.draft(staff,'review',{**cmd,'request':str(uuid4())}))['available'] is False
+    workspace.execute("""UPDATE saas_tenant_workflow_policies SET value=jsonb_set(value,'{33,ai_enabled}','false')
+        WHERE tenant_id=%s AND policy_key='members'""",(A,))
+    workspace.commit()
+    assert ig.options(staff,page)['available'] is False
+    with pytest.raises(TenantLinearError,match='ai_permission_required'):
+        asyncio.run(ig.draft(staff,'reply',{**cmd,'request':str(uuid4())}))
+    model.assert_called_once()

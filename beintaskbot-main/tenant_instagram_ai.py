@@ -50,6 +50,8 @@ def options(profile,history):
                      (not current or a['id']==current.get('agent_id'))]
             ai=(agent_status(cur,tenant,'instagram',config,choices[0]) if len(choices)==1 and choices[0].get('model')
                 else {'available':False,'reason':'ai_agent_required'})
+            if config.get('manual_text_only'):
+                return ai
             try:
                 _management(cur,profile)
             except TenantLinearError:
@@ -160,7 +162,7 @@ def _assign(profile,route,data,evidence):
             return {'state':'applied','assignment_revision':current['revision']}
         if current.get('revision',0)!=data['assignment_revision']:
             raise TenantLinearError('ai_tool_context_changed',409)
-        _,_,_,agents=candidates(cur,profile,route['channel_id'],provider='instagram',respect_schedule=False)
+        _,_,_,agents=candidates(cur,profile,route['channel_id'],provider='instagram',respect_schedule=False,assignment=True)
         if data['agent_id'] and not any(a['id']==data['agent_id'] and a.get('model') for a in agents):
             raise TenantLinearError('ai_agent_required',409)
         cur.execute("""INSERT INTO saas_ai_conversation_state AS s
