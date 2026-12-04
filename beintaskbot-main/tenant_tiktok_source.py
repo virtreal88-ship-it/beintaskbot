@@ -105,14 +105,17 @@ def contact_choices(tenant, actor, phone, name):
 def set_members(cur, tenant, actor, source, ids, expected):
     if source != source_for(tenant):
         raise TenantLinearError("Источник TikTok недоступен.", 404)
-    key = policy_key(source)
+    return save_external_source_members(cur, tenant, actor, policy_key(source), ids, expected)
+
+
+def save_external_source_members(cur, tenant, actor, key, ids, expected):
     cur.execute("""INSERT INTO saas_tenant_workflow_policies (tenant_id,policy_key,value,updated_by)
         VALUES (%s::uuid,%s,'{}'::jsonb,%s) ON CONFLICT (tenant_id,policy_key) DO NOTHING""", (tenant,key,actor))
     cur.execute("""SELECT value FROM saas_tenant_workflow_policies
         WHERE tenant_id=%s::uuid AND policy_key=%s FOR UPDATE""",(tenant,key))
     old = cur.fetchone()["value"] or {}
     if old.get("revision",0) != expected:
-        raise TenantLinearError("Привязки TikTok уже изменились. Обновите список.",409)
+        raise TenantLinearError("Привязки источника уже изменились. Обновите список.",409)
     cur.execute("""SELECT telegram_id FROM saas_tenant_members WHERE tenant_id=%s::uuid
         AND telegram_id=ANY(%s::bigint[]) AND active ORDER BY telegram_id FOR SHARE""",(tenant,ids))
     if {r["telegram_id"] for r in cur.fetchall()} != set(ids):

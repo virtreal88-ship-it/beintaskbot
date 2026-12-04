@@ -375,6 +375,9 @@ def handlers(context: AuthApiContext) -> dict[str, Callable]:
             from tenant_instagram_api import owner_access as instagram_owner
             if instagram_owner(profile):
                 capabilities['instagram_gateway'] = True
+            import tenant_instagram_source
+            if tenant_instagram_source.allowed(profile):
+                capabilities['instagram_inbox'] = tenant_instagram_source.source_for(profile['tenant_id'])
             from tenant_tiktok_source import source_access, source_for
             if source_access(profile):
                 capabilities["tiktok_inbox"] = source_for(profile["tenant_id"])

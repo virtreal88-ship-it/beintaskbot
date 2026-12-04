@@ -19,7 +19,7 @@ def validate(value):
         raise TenantLinearError('Некорректные фильтры диалогов.', 400)
     channel = value['channel']
     if (len(channel) > 250 or any(ord(c) < 32 for c in channel)
-            or (channel and not channel.startswith(('connect:', 'kommo:', 'tiktok:', 'operator_widget:')))
+            or (channel and not channel.startswith(('connect:', 'kommo:', 'tiktok:', 'instagram:', 'operator_widget:')))
             or (value['agent'] and not _AGENT.fullmatch(value['agent']))
             or value['state'] not in STATES or value['lifecycle'] not in LIFECYCLES):
         raise TenantLinearError('Некорректные фильтры диалогов.', 400)
@@ -32,6 +32,10 @@ def _available(cur, tenant, policy, value):
     if result['channel'].startswith('tiktok:'):
         from tenant_tiktok_source import source_access, source_for
         if not source_access(policy.profile) or result['channel'] != 'tiktok:'+str(source_for(tenant)):
+            result['channel'] = ''
+    elif result['channel'].startswith('instagram:'):
+        from tenant_instagram_source import allowed, source_for
+        if not allowed(policy.profile) or result['channel'] != 'instagram:'+str(source_for(tenant)):
             result['channel'] = ''
     elif result['channel'].startswith('operator_widget:'):
         # The list endpoint enforces widget access independently of this display preference.
