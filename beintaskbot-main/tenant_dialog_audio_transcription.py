@@ -293,19 +293,20 @@ def _fingerprints(cur,auth,media):
 
 
 def _daily(cur,auth,request_id,input_hash):
+    provider=auth.get('provider','connect')
     cur.execute('SELECT pg_advisory_xact_lock(hashtextextended(%s,0))',('tenant-chat-ai:'+auth['tenant'],))
     # Shared company count, including automatic runs. A prepaid ASR consumes exactly one slot.
     cur.execute('''SELECT (SELECT COALESCE(sum(reserved_calls),0) FROM saas_chat_ai_runs WHERE tenant_id=%s::uuid AND usage_day=(now() AT TIME ZONE 'UTC')::date)
       +(SELECT COALESCE(sum(reserved_calls),0) FROM saas_ai_agent_runs WHERE tenant_id=%s::uuid AND created_at>=(now() AT TIME ZONE 'UTC')::date AT TIME ZONE 'UTC'
         AND (state IN ('generating','completed','unknown') OR reserved_calls>1 OR generated_at IS NOT NULL)) AS used''',(auth['tenant'],auth['tenant']))
     if int(cur.fetchone()['used'])>=int(auth['config'].get('daily_limit') or 50):raise AudioError('daily_limit','Дневной лимит AI компании исчерпан.',429)
-    cur.execute("SELECT COALESCE(sum(reserved_calls),0) AS used FROM saas_chat_ai_runs WHERE tenant_id=%s::uuid AND provider='connect' AND usage_day=(now() AT TIME ZONE 'UTC')::date",(auth['tenant'],))
+    cur.execute("SELECT COALESCE(sum(reserved_calls),0) AS used FROM saas_chat_ai_runs WHERE tenant_id=%s::uuid AND provider IN ('connect','instagram') AND usage_day=(now() AT TIME ZONE 'UTC')::date",(auth['tenant'],))
     if int(cur.fetchone()['used'])>=int(auth['config'].get('copilot_daily_limit') or 50):raise AudioError('copilot_daily_limit','Дневной лимит Chat AI исчерпан.',429)
-    cur.execute("SELECT count(*) AS used FROM saas_chat_ai_runs WHERE tenant_id=%s::uuid AND requested_by=%s AND provider='connect' AND channel_id=%s AND conversation_id=%s AND usage_day=(now() AT TIME ZONE 'UTC')::date",(auth['tenant'],auth['actor'],auth['view_channel'],auth['view_conversation']))
+    cur.execute("SELECT count(*) AS used FROM saas_chat_ai_runs WHERE tenant_id=%s::uuid AND requested_by=%s AND provider=%s AND channel_id=%s AND conversation_id=%s AND usage_day=(now() AT TIME ZONE 'UTC')::date",(auth['tenant'],auth['actor'],provider,auth['view_channel'],auth['view_conversation']))
     if int(cur.fetchone()['used'])>=20:raise AudioError('dialog_daily_limit','Дневной лимит AI этого диалога исчерпан.',429)
     cur.execute('''INSERT INTO saas_chat_ai_runs(tenant_id,request_id,requested_by,lead_id,input_hash,config_version,status,reserved_calls,provider,channel_id,conversation_id)
-      VALUES(%s::uuid,%s::uuid,%s,%s,%s,%s,'sending',1,'connect',%s,%s)''',
-      (auth['tenant'],request_id,auth['actor'],auth['view_lead'],input_hash,auth['config_version'],auth['view_channel'],auth['view_conversation']))
+      VALUES(%s::uuid,%s::uuid,%s,%s,%s,%s,'sending',1,%s,%s,%s)''',
+      (auth['tenant'],request_id,auth['actor'],auth['view_lead'],input_hash,auth['config_version'],provider,auth['view_channel'],auth['view_conversation']))
 
 
 def _admit(profile,data,media,original_hash):
