@@ -75,6 +75,26 @@ def test_reply_failure_cannot_send_again(direct, reason):
         assert direct.send(request,'17',row['id'],'Reply')['state']==expected
     assert client.reply.call_count == (1 if reason in ('permission','lost_ack') else 0)
 
+def test_same_second_arrival_stays_new_even_when_meta_id_sorts_earlier(direct,monkeypatch):
+    row = page()
+    inbox = direct.inbox
+    monkeypatch.setattr(time,'time_ns',lambda:10_000)
+    inbox.save_page(None,[row],None,{'42'})
+    first = inbox.dialogs(0,1)[0]
+    assert first['last_incoming']=='m_01' and first['incoming_first_seen_us']==10
+    inbox.read('13',row['id'],'m_01')
+    monkeypatch.setattr(time,'time_ns',lambda:20_000)
+    row['messages']['data'].append({**row['messages']['data'][0],'id':'aaa'})
+    inbox.save_page(None,[row],None,{'42'})
+    monkeypatch.setattr(time,'time_ns',lambda:30_000)
+    inbox.save_page(None,[row],None,{'42'})
+    latest = inbox.dialogs(0,1)[0]
+    assert latest['last_incoming']=='aaa' and latest['incoming_first_seen_us']==20
+    assert inbox.dialogs(0,1,'13')[0]['unread']==1
+    inbox.read('13',row['id'],'aaa')
+    inbox.read('13',row['id'],'m_01')
+    assert inbox.dialogs(0,1,'13')[0]['unread']==0
+
 
 def test_attested_source_stays_stable_through_reconnect_and_rejects_conflicts(direct):
     row = page()

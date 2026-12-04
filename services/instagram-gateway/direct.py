@@ -155,7 +155,9 @@ class Direct:
                     dialog = rows[0]
                     return web.json_response({**identity, 'thread':dialog['id'], 'peer':dialog['peer'],
                                               'username':dialog['username'], 'last_incoming':dialog['last_incoming'],
-                                              'incoming_at':dialog['incoming_at']}, headers={'Cache-Control':'no-store'})
+                                              'incoming_at':dialog['incoming_at'],
+                                              'incoming_first_seen_us':dialog['incoming_first_seen_us']},
+                                             headers={'Cache-Control':'no-store'})
                 if thread:
                     before = request.query.get('before')
                     rows = self.inbox.dialogs(0,1,actor,thread=thread)

@@ -141,7 +141,7 @@
       const r=Math.random()*16|0;return (c==='x'?r:(r&3|8)).toString(16);
     });
   }
-  const composerRoot=()=>document.querySelector(':is(#view-dialogs.active,.deal-linked-dialog:not([hidden])) #operatorConversationContent [data-operator-dialog] .operator-composer');
+  const composerRoot=()=>document.querySelector(':is(#view-dialogs.active,.deal-linked-dialog:not([hidden])) #operatorConversationContent :is([data-operator-dialog] .operator-composer,[data-dialog-template-composer])');
   const canInsert=state=>state===mounted&&identity()?.key===state.identity&&window.tenantProfileSnapshot?.capabilities?.dialog_reply_templates===true&&
     state.input.isConnected&&state.root===composerRoot()&&!state.input.disabled&&!state.input.readOnly;
   function completesPrefix(current,body,input){
@@ -383,8 +383,8 @@
     mounted=null;modalClose?.();
   }
   async function attach(){
-    const root=composerRoot(),input=root?.querySelector('#chatText[data-operator-composer]'),owner=identity();
-    const menu=document.querySelector(':is(#view-dialogs.active,.deal-linked-dialog:not([hidden])) #operatorConversationHeader #operatorMenuExtra');
+    const root=composerRoot(),input=root?.querySelector('#chatText[data-operator-composer],[data-dialog-template-input]'),owner=identity();
+    const menu=document.querySelector(':is(#view-dialogs.active,.deal-linked-dialog:not([hidden])) #operatorConversationHeader :is(#operatorMenuExtra,[data-dialog-template-menu])');
     if(!menu||!input||!owner||window.tenantProfileSnapshot?.capabilities?.dialog_reply_templates!==true){teardown();return;}
     if(mounted?.root===root&&mounted.menu===menu&&mounted.identity===owner.key){if(!mounted.loaded&&!mounted.loading)void loadTemplates(mounted);return;}
     teardown();
@@ -417,6 +417,7 @@
     renderSuggestions(state);void loadTemplates(state);
   }
   document.addEventListener('tenant-chat-attachments-ready',()=>{void attach();});
+  document.addEventListener('tenant-dialog-template-composer-ready',()=>{void attach();});
   document.addEventListener('tenant-profile',event=>{
     if(event.detail?.capabilities?.dialog_reply_templates!==true){teardown();return;}
     if(!mounted){void attach();return;}
