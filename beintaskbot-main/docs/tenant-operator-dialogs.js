@@ -4123,10 +4123,7 @@
       currentPage=null;
       updateSelectedDialogRows();
       const warm=options.readingPosition?null:access?.cachedNow?.();
-      const warmLegacy=receipt&&cachedPreview&&sameDialog(receipt.dialog,route)
-        &&window.tenantDialogOnlineCache.remaining(receipt)>0?cachedPreview:null;
-      const preview=warm&&sameDialog(warm.dialog,route)?warm:warmLegacy;
-      if(preview)renderDialogCachedPreview({...route,...preview.dialog},preview,{newShell:true});
+      if(warm&&sameDialog(warm.dialog,route))renderDialogCachedPreview({...route,...warm.dialog},warm,{newShell:true});
       else renderDialogSkeleton(route,receipt);
       if(receipt)armReadWindow(route,receipt);
     }
