@@ -131,7 +131,7 @@ document.addEventListener('tenant-member-card-open',event=>{
     if(!valid())return;
     const ids=source.employee_ids.map(Number).filter(id=>id!==actor);
     if(selected.has(source.source_id))ids.push(actor);
-    const result=await request({source_id:source.source_id,employee_ids:ids,expected_revision:Number(source.revision),...(source.provider==='tiktok'?{provider:'tiktok'}:{})});
+    const result=await request({source_id:source.source_id,employee_ids:ids,expected_revision:Number(source.revision),...(['tiktok','instagram'].includes(source.provider)?{provider:source.provider}:{})});
     if(!valid())return;
     // Preserve returned revisions/assignments before another write or retry.
     const refreshed=result.sources?.find(s=>s.source_id===source.source_id);

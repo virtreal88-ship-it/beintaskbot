@@ -148,7 +148,9 @@ def sources(profile,payload=None):
             if not current or current.get('active') is not True or current.get('role')!='owner':
                 raise TenantLinearError('Источники распределяет владелец компании.',403)
             from tenant_tiktok_source import card_source, set_members
+            import tenant_instagram_source as instagram_source
             tiktok = card_source(current)
+            instagram = instagram_source.card({**current,'tenant_id':tenant})
             if payload is not None:
                 from tenant_scoped_access import scoped_access_enabled
                 if not scoped_access_enabled():
@@ -164,6 +166,9 @@ def sources(profile,payload=None):
                 if payload.get('provider') == 'tiktok':
                     value = set_members(cur, tenant, actor, source, ids, expected)
                     tiktok.update(value)
+                elif payload.get('provider') == 'instagram':
+                    value = instagram_source.set_members(cur, tenant, actor, source, ids, expected)
+                    instagram.update(value)
                 else:
                     cur.execute('''SELECT connect_channel_id FROM saas_connect_channels WHERE tenant_id=%s::uuid
                       AND connect_channel_id=%s::uuid FOR UPDATE''',(tenant,source))
@@ -191,6 +196,8 @@ def sources(profile,payload=None):
             rows=cur.fetchall()
             if tiktok:
                 rows.append(tiktok)
+            if instagram:
+                rows.append(instagram)
             return {'sources':rows,'preflight':activation_preflight(cur,tenant)}
 
 
