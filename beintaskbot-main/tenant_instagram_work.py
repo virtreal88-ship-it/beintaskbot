@@ -108,9 +108,9 @@ def require_route(cur,current,thread,peer,generation,*,update=False):
 def _change(cur,key,w,action,actor,operator,request_id,digest,incoming):
     from uuid import uuid4
     state = {'accept':'accepted','start':'accepted','transfer':w.get('state'),'takeover':'accepted',
-             'close':'closed','reopen':'waiting','dismiss':'accepted'}[action]
+             'close':'closed','reopen':'waiting','dismiss':'accepted','resume_ai':w.get('state')}[action]
     revision = w.get('revision',0)+1
-    marked = incoming if action=='dismiss' else w.get('marked_message') if action=='transfer' else None
+    marked = incoming if action=='dismiss' else w.get('marked_message') if action in {'transfer','resume_ai'} else None
     cur.execute("""INSERT INTO saas_instagram_dialog_work AS w
         (tenant_id,source_id,thread,source_revision,state,operator_id,revision,closed_us,marked_message,closed_message)
         VALUES(%s,%s,%s,%s,%s,%s,%s,
@@ -279,9 +279,44 @@ def required_action(mode,data=None):
         return 'view'
     if mode=='send' and (data is None or 'template' not in data):
         return 'direct_text'
-    if mode=='work' and (data is None or data.get('action')=='accept'):
+    if mode=='work' and (data is None or data.get('action') in {'accept','resume_ai'}):
         return 'direct_text'
     return 'update'
+
+
+def _pause_for_employee(cur,key,reason):
+    from tenant_instagram_automatic_queue import scope
+    active=scope()
+    if active and active[:2]==key[:2]:
+        cur.execute("""INSERT INTO saas_ai_conversation_state AS s
+          (tenant_id,provider,channel_id,conversation_id,state,reason)
+          VALUES(%s,'instagram',%s,%s,'human',%s)
+          ON CONFLICT(tenant_id,provider,channel_id,conversation_id) DO UPDATE SET
+          state='human',reason=excluded.reason,revision=s.revision+1,updated_at=now()
+          WHERE s.state='active' OR s.reason IN ('operator_agent_assigned','instagram_staff_accepted')""",
+          (key[0],key[3],key[2],reason))
+
+
+def _automatic_resume_target(cur,key,current,w):
+    from tenant_instagram_automatic_queue import scope
+    active=scope()
+    if (not active or active[:2]!=key[:2] or w.get('state') not in {'accepted','closed'}
+        or str(w.get('operator_id'))!=str(current['telegram_id'])
+        or not allowed(current,'direct_text')):
+        return None
+    cur.execute("""SELECT agent_id::text,state,reason FROM saas_ai_conversation_state
+      WHERE tenant_id=%s AND provider='instagram' AND channel_id=%s AND conversation_id=%s FOR UPDATE""",
+      (key[0],key[3],key[2]))
+    prior=cur.fetchone()
+    if prior and (prior['state'] not in {'human','paused'} or prior['reason']=='operator_agent_assigned'):
+        return None
+    agent_id=(prior or {}).get('agent_id')
+    cur.execute("""SELECT id::text FROM saas_ai_agents WHERE tenant_id=%s AND archived_at IS NULL
+      AND enabled AND role='primary' AND mode='automatic' AND scopes @> %s::jsonb
+      AND (%s::uuid IS NULL OR id=%s::uuid) ORDER BY id FOR SHARE""",
+      (key[0],json.dumps([{'provider':'instagram','channel_id':key[1]}]),agent_id,agent_id))
+    candidates=cur.fetchall()
+    return candidates[0]['id'] if len(candidates)==1 else None
 
 
 def operate(profile,mode,page,expected_source,data,forward=None):
@@ -316,6 +351,11 @@ def operate(profile,mode,page,expected_source,data,forward=None):
         c=controls(current,w,dialog,online,can_update,direct_only=direct_only)
         work=c['work']
         work['source_revision']=key[-1]
+        resume=None
+        if mode=='history' or (mode=='work' and data['action']=='resume_ai'):
+            resume=_automatic_resume_target(cur,key,current,w)
+            if resume:
+                work['available_actions'].append('resume_ai')
         if mode=='history':
             capabilities=dialog.get('capabilities') or []
             return {**page,**c,**_timeline(cur,key),'account_username':dialog.get('account_username'),
@@ -343,7 +383,10 @@ def operate(profile,mode,page,expected_source,data,forward=None):
         if mode in {'send','upload','message_action'}:
             if not c['can_reply']: raise TenantLinearError(c['send_block_reason'],409)
             if mode in {'upload','message_action'}:
-                return forward(proof)
+                result=forward(proof)
+                if mode=='upload' and result.get('state') in ('accepted','unknown'):
+                    _pause_for_employee(cur,key,'instagram_staff_replied')
+                return result
             payload={'request':data['request'],'thread':key[2],'text':data['text'],'proof':proof}
             if 'reply_to' in data:
                 payload['reply_to']=data['reply_to']
@@ -351,27 +394,28 @@ def operate(profile,mode,page,expected_source,data,forward=None):
                 payload['template']=data['template']
             result=forward(payload)
             if result.get('state') in ('accepted','unknown'):
-                # A staff reply during the explicit pilot is a human claim,
-                # not merely an acceptance or closure of the CRM card.
-                from tenant_instagram_automatic_queue import scope
-                active=scope()
-                if active and active[:2]==key[:2]:
-                    cur.execute("""INSERT INTO saas_ai_conversation_state AS s
-                      (tenant_id,provider,channel_id,conversation_id,state,reason)
-                      VALUES(%s,'instagram',%s,%s,'human','instagram_staff_replied')
-                      ON CONFLICT(tenant_id,provider,channel_id,conversation_id) DO UPDATE SET
-                      state='human',reason=excluded.reason,revision=s.revision+1,updated_at=now()
-                      WHERE s.state='active' OR s.reason='operator_agent_assigned'""",(key[0],key[3],key[2]))
+                _pause_for_employee(cur,key,'instagram_staff_replied')
             return result
         action=data['action']
         if action not in work['available_actions']: raise TenantLinearError('action_unavailable',409)
         operator=actor
+        if action=='resume_ai':
+            cur.execute("""INSERT INTO saas_ai_conversation_state AS s
+                (tenant_id,provider,channel_id,conversation_id,agent_id,state,resumed_at)
+                VALUES(%s,'instagram',%s,%s,%s,'active',clock_timestamp())
+                ON CONFLICT (tenant_id,provider,channel_id,conversation_id) DO UPDATE SET
+                agent_id=excluded.agent_id,state='active',reason='',
+                resumed_at=excluded.resumed_at,updated_at=clock_timestamp(),revision=s.revision+1""",
+                (key[0],key[3],key[2],resume))
+            operator=w['operator_id']
         if action=='transfer':
             operator=int(data['target'])
             if not _targets(cur,current,target=operator): raise TenantLinearError('transfer_forbidden',403)
         if action=='dismiss' and data['message']!=dialog.get('last_incoming'):
             raise TenantLinearError('dialog_changed',409)
         updated=_change(cur,key,w,action,actor,operator,data['request'],digest,dialog.get('last_incoming'))
+        if action in {'accept','start','takeover'}:
+            _pause_for_employee(cur,key,'instagram_staff_accepted')
         # Final operation: serialize source-level revisions only after all
         # per-dialog and request locks. No later code may acquire route locks.
         from uuid import uuid4
