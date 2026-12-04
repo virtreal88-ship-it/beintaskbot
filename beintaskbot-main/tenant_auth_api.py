@@ -372,6 +372,9 @@ def handlers(context: AuthApiContext) -> dict[str, Callable]:
             if dialog_read_groups_enabled(profile):
                 capabilities['dialog_read_access_groups'] = True
             from tenant_tiktok_api import pilot_owner
+            from tenant_instagram_api import owner_access as instagram_owner
+            if instagram_owner(profile):
+                capabilities['instagram_gateway'] = True
             from tenant_tiktok_source import source_access, source_for
             if source_access(profile):
                 capabilities["tiktok_inbox"] = source_for(profile["tenant_id"])
