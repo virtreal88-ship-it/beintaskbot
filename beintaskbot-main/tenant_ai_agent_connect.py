@@ -369,8 +369,8 @@ def allowed(job: dict, connection=None, *, require_assignment=True) -> bool:
         with conn.cursor() as cur:
             from tenant_dialog_rollout import guard as rollout_guard
             rollout_guard(cur, tenant)
-            from tenant_dialog_lifecycle import ai_blocked
-            if ai_blocked(cur, tenant, 'connect', channel, conversation):
+            from tenant_dialog_lifecycle import ai_automatic_blocked
+            if ai_automatic_blocked(cur, tenant, 'connect', channel, conversation):
                 return False
             from tenant_connect_identity import conflicted
             if conflicted(cur, tenant, channel, conversation):
@@ -425,7 +425,7 @@ def allowed(job: dict, connection=None, *, require_assignment=True) -> bool:
 def enqueue(tenant: str, *, channel_id: str, conversation_id: str, lead_id: int,
             message_id: str, event_id: str, text: str, message_type: str = 'text', is_group=False,
             provider_message_id=None, quoted_message_id=None, source_role_override=None,
-            connection=None) -> int:
+            connection=None, provider_event_at=None) -> int:
     """Queue one inbound Connect message for all matching tenant agents.
 
     The webhook event table + job primary key make Connect retries and Evolution
@@ -441,9 +441,18 @@ def enqueue(tenant: str, *, channel_id: str, conversation_id: str, lead_id: int,
             from tenant_dialog_rollout import guard as rollout_guard
             rollout_guard(cur, tenant)
             lock_dialog(cur, tenant, 'connect', channel_id, conversation_id)
-            from tenant_dialog_lifecycle import ai_blocked
-            if ai_blocked(cur, tenant, 'connect', channel_id, conversation_id):
+            from tenant_dialog_lifecycle import ai_automatic_blocked
+            if ai_automatic_blocked(cur, tenant, 'connect', channel_id, conversation_id):
                 return 0
+            if not is_group:
+                cur.execute('''SELECT resumed_at IS NULL OR (%s::timestamptz IS NOT NULL
+                        AND %s::timestamptz>resumed_at) AS fresh
+                    FROM saas_ai_conversation_state WHERE tenant_id=%s::uuid AND provider='connect'
+                      AND channel_id=%s AND conversation_id=%s''',
+                    (provider_event_at,provider_event_at,tenant,channel_id,conversation_id))
+                resume_boundary=cur.fetchone()
+                if resume_boundary is not None and not resume_boundary['fresh']:
+                    return 0
             cur.execute('SELECT enabled,operating_mode,auto_send_enabled,emergency_stop FROM saas_ai_agent_settings WHERE tenant_id=%s::uuid', (tenant,))
             settings = cur.fetchone() or {}
             payload = {'message_id': str(message_id or event_id), 'channel_id': str(channel_id),
@@ -1011,7 +1020,7 @@ def history(tenant: str, lead_id: int, channel_id: str) -> list[dict]:
              'channel': channel_id} for row in rows]
 
 
-def mark_operator_reply(tenant: str, lead_id: int, channel_id: str, conversation_id: str, *, connection=None, actor=None) -> None:
+def mark_operator_reply(tenant: str, lead_id: int, channel_id: str, conversation_id: str, *, connection=None, actor=None,provider_event_at=None) -> None:
     """Human replies stop pending work atomically with the caller's event receipt.
 
     When a direct Connect conversation is first created by an employee reply,
@@ -1033,10 +1042,15 @@ def mark_operator_reply(tenant: str, lead_id: int, channel_id: str, conversation
             # involved in that path, so bind only a sole enabled primary that
             # explicitly covers this channel.  Never replace an operator's
             # explicit no-agent choice, and never change the human handoff.
-            from tenant_dialog_lifecycle import ai_blocked
-            # Episode ownership is a derived pause. Preserve the previous AI
-            # mode so a later enquiry does not resume a manually paused agent.
-            if not ai_blocked(cur, tenant, 'connect', channel_id, conversation_id):
+            from tenant_dialog_lifecycle import ai_automatic_blocked
+            if provider_event_at:
+                cur.execute('''SELECT resumed_at IS NOT NULL AND %s::timestamptz<=resumed_at AS stale
+                    FROM saas_ai_conversation_state WHERE tenant_id=%s::uuid AND provider='connect'
+                    AND channel_id=%s AND conversation_id=%s''',
+                    (provider_event_at,tenant,channel_id,conversation_id))
+                if (cur.fetchone() or {}).get('stale'):
+                    return  # A delayed duplicate cannot undo a later explicit Resume.
+            if not ai_automatic_blocked(cur, tenant, 'connect', channel_id, conversation_id):
                 candidate_id = unique_unassigned_direct_agent(cur, tenant, channel_id, conversation_id, allow_human=True)
                 from tenant_ai_group_coordination import stop
                 stop(cur, tenant, conversation_id, actor=actor)
