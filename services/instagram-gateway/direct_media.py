@@ -3,8 +3,9 @@ import hashlib
 from urllib.parse import urlsplit
 
 MIB = 1024 * 1024
+IMAGE_SIGNATURES = {'image/png': b'\x89PNG\r\n\x1a\n', 'image/jpeg': b'\xff\xd8\xff'}
 FORMATS = {
-    'image': {'image/png','image/jpeg'},
+    'image': set(IMAGE_SIGNATURES),
     'video': {'video/mp4','video/ogg','video/x-msvideo','video/quicktime','video/webm'},
     'audio': {'audio/aac','audio/mp4','audio/x-m4a','audio/wav','audio/x-wav'},
     'file': {'application/pdf'},
@@ -103,10 +104,8 @@ def verify_bytes(content, mime):
     kind = next((key for key,types in FORMATS.items() if mime in types),None)
     if not kind or not content or len(content)>media_limits(kind):
         raise ValueError('invalid_attachment')
-    if mime=='image/jpeg':
-        ok = content.startswith(b'\xff\xd8\xff')
-    elif mime=='image/png':
-        ok = content.startswith(b'\x89PNG\r\n\x1a\n')
+    if mime in IMAGE_SIGNATURES:
+        ok = content.startswith(IMAGE_SIGNATURES[mime])
     elif mime=='application/pdf':
         ok = content.startswith(b'%PDF-')
     elif mime in {'video/mp4','video/quicktime','audio/mp4','audio/x-m4a'}:
@@ -144,5 +143,10 @@ async def fetch_cdn(url, kind):
                 if len(blob)+len(chunk)>cap:
                     raise ValueError('invalid_attachment_size')
                 blob.extend(chunk)
+            if kind == 'image':
+                # Meta can label PNG bytes as JPEG. The header has already been
+                # restricted to supported images; serve the verified format.
+                mime = next((image_type for image_type, signature in IMAGE_SIGNATURES.items()
+                             if blob.startswith(signature)), None)
             verify_bytes(blob,mime)
             return bytes(blob),mime
