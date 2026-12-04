@@ -102,7 +102,15 @@
       allows:scope=>valid()&&(!scope||scope===proof.scope),
       state:()=>state,
       ready:()=>valid()?Promise.resolve('allowed'):retry&&!flight?Promise.resolve(state):request(),
+      cachedNow(){
+        if(!valid())return;
+        const hit=cache.peek('page',cacheKey,member.tenant_id,member.telegram_id);
+        if(hit?.meta?.proof===proof.scope&&hit.rows?.independent_read_scope===proof.scope)
+          return structuredClone(hit.rows);
+      },
       async cached(){
+        const memory=view.cachedNow();
+        if(memory)return memory;
         if(!valid())return;
         const grantScope=proof.scope;
         const hit=cache.peek('page',cacheKey,member.tenant_id,member.telegram_id)||
