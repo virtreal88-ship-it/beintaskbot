@@ -6,7 +6,7 @@ from uuid import UUID
 from aiohttp import web
 from playwright.async_api import Error as BrowserError
 
-from journal import Conflict, Journal, TransportUnavailable, identifier
+from journal import Conflict, Journal, SendConflict, TransportUnavailable, identifier
 from scheduler import Scheduler
 from transport_api import transport_endpoint
 
@@ -176,6 +176,8 @@ def application(journal, tenant, account, token, *, test_thread=None, transport=
                                                      allow_new=not blocked, operator=operator,attachment=body.get("attachment"))
                 except TransportUnavailable:
                     return reply({"error": blocked or "transport_unavailable"}, 503)
+                except SendConflict as exc:
+                    return reply({"error": str(exc)}, 409)
                 if not blocked and status == "queued":
                     scheduler.prioritize_send(scope)
                 return reply({"status": status}, 202)

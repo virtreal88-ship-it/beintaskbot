@@ -183,7 +183,9 @@ class OwnerPilotTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((await self.post(command)).status, 202)
         await asyncio.wait_for(self.finished.wait(), 5)
         self.assertEqual(await (await self.post(command)).json(), {"status":"unknown"})
-        self.assertEqual((await self.post({**command,"request":str(uuid4())})).status, 409)
+        response = await self.post({**command,"request":str(uuid4())})
+        self.assertEqual(response.status, 409)
+        self.assertEqual(await response.json(), {"error":"same_message_pending"})
         self.assertEqual(self.dispatches, [command["request"]])
 
     async def test_access_other_tenant_csrf_recipient_and_disabled_flag(self):

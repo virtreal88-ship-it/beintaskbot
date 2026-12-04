@@ -15,6 +15,10 @@ class Conflict(ValueError):
     pass
 
 
+class SendConflict(Conflict):
+    """The message was refused before admission to the queue."""
+
+
 class TransportUnavailable(RuntimeError):
     pass
 
@@ -905,12 +909,12 @@ class Journal:
             work = db.execute("""SELECT revision FROM dialog_work WHERE tenant=? AND account=?
                     AND thread=? AND state='accepted' AND operator=?""",(tenant,account,thread,operator)).fetchone() if operator else None
             if operator and not work:
-                raise Conflict("Accept this conversation before replying")
+                raise SendConflict("dialog_not_assigned")
             if not allow_new:
                 raise TransportUnavailable("Sending is unavailable")
             if db.execute("""SELECT 1 FROM outbox WHERE tenant=? AND account=? AND thread=? AND body=?
                              AND file_digest IS ? AND status IN ('unknown','submitted') LIMIT 1""", (tenant, account, thread, body,digest)).fetchone():
-                raise Conflict("An indistinguishable send still has an unknown outcome")
+                raise SendConflict("same_message_pending")
             if not db.execute("SELECT 1 FROM messages WHERE tenant=? AND account=? AND thread=? LIMIT 1",
                               (tenant,account,thread)).fetchone():
                 raise LookupError("Unknown conversation")

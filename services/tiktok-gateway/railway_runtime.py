@@ -25,6 +25,7 @@ from web_history import (LIST, THREAD, PendingMessageIdentity, capture_media, ha
 
 INBOX = "https://www.tiktok.com/business-suite/messages"
 LOGIN = "https://www.tiktok.com/login/qrcode"
+PASSWORD_LOGIN = "https://www.tiktok.com/login/phone-or-email/email"
 SELF = 'a[data-e2e="nav-profile"][href*="/@"], a[data-e2e="profile-icon"][href*="/@"], [data-e2e="profile-icon"] a[href*="/@"]'
 SUITE_AVATAR = ".tiktok-sdk-menu-wrapper .tiktok-sdk-icon-wrap.avatar"
 SUITE_INBOX_TAB = "#web_message_tab.active"
@@ -223,6 +224,8 @@ class RailwayBrowser:
         visible = self.state == "pairing" and self.retry_at <= now and remaining > 0 and self.qr is not None
         result = {"state": self.state, "handle": self.owner, "qr": self.qr if visible else None,
                   "qr_remaining_ms": int(remaining * 1000) if visible else None}
+        if self.desktop:
+            result["server_sign_in"] = True
         if self.last_history_batch is not None and self.state in ("sync_error","connected"):
             result["history_batch"] = self.last_history_batch.copy()
         if self.last_pairing is not None:
@@ -357,7 +360,7 @@ class RailwayBrowser:
             self.card = card
             self.before_pairing = self.state
             self.last_pairing = {"site_event": "not_observed", "scan_reported": False, "end": "pending"}
-            self.state = "pairing"
+            self.state = "confirming" if self.desktop else "pairing"
             self.pairing = asyncio.create_task(self.pair())
             self.lease = asyncio.get_running_loop().call_later(CARD_LEASE_SECONDS, self.expire_card, card)
         return self.status(card)
@@ -414,11 +417,17 @@ class RailwayBrowser:
                 await self.check_login_page(page)
                 if await inbox_identity(page, self.owner) == self.owner:
                     return
-            await self.await_scan(page)
+            if self.desktop:
+                # Only the owner enters credentials on TikTok in the private viewer.
+                self.last_pairing["site_event"] = "server_sign_in"
+                await page.goto(PASSWORD_LOGIN, wait_until="domcontentloaded")
+                self.window_ready = login_origin(page.url)
+            else:
+                await self.await_scan(page)
+                if not on_inbox(page):
+                    await page.goto(INBOX, wait_until="domcontentloaded")
             self.state = "confirming"
             self.qr = self.qr_expiry = None
-            if not on_inbox(page):
-                await page.goto(INBOX, wait_until="domcontentloaded")
             await self.check_login_page(page)
             if not self.window_key and not on_inbox(page):
                 await page.locator(f':is({SELF}):visible, {VERIFICATION}').first.wait_for(timeout=12000)
@@ -449,7 +458,7 @@ class RailwayBrowser:
                         continue
                 if not self.window_key:
                     raise Conflict("Unverified inbox account")
-                self.window_ready = True
+                self.window_ready = login_origin(page.url)
                 await asyncio.sleep(.4)
 
     def release_card(self):
