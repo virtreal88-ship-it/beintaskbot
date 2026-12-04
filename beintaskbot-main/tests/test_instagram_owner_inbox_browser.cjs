@@ -16,7 +16,7 @@ const row={id:'300',title:'Example Customer',username:'sample',pending:1,preview
       const work={state:'waiting',operator:null,revision:2,source_revision:'source-revision',last_incoming:'1',available_actions:editor?['accept']:[]};
       let blocked=false,access=true;
       const messages=[
-        {id:'1',body:'Hello',kind:'text',direction:'incoming',ts:row.updated,attachments:[{key:'photo-1',name:'picture.png',kind:'image',available:true},{key:'audio-1',name:'voice.m4a',kind:'audio',available:false}]},
+        {id:'1',body:'Hello',kind:'text',direction:'incoming',ts:row.updated,attachments:[{key:'photo-1',name:'picture.png',kind:'image',available:true},{key:'audio-1',name:'voice.m4a',kind:'audio',available:true},{key:'missing',kind:'unsupported',available:false}]},
         {id:'out',body:'Quoted reply',kind:'text',direction:'outgoing',ts:row.updated+1,reply_to:'1'},
         {id:'seen',body:'Previous reply',kind:'text',direction:'outgoing',ts:row.updated+2,seen_at:row.updated+3},
       ];
@@ -65,6 +65,13 @@ const row={id:'300',title:'Example Customer',username:'sample',pending:1,preview
           assert.equal(searchParams.get('message'),'1');assert.equal(searchParams.get('key'),'photo-1');
           return route.fulfill({contentType:'image/png',body:picture});
         }
+        if(pathname==='/api/platform/integrations/instagram/transcription'){
+          assert(editor&&!blocked&&work.operator==='123');
+          assert.equal(searchParams.get('expected_tenant_id'),tenant);assert.equal(searchParams.get('expected_user_id'),'123');
+          const data=req.postDataJSON();assert.equal(data.message,'1');assert.equal(data.key,'audio-1');assert.match(data.request,/^[0-9a-f-]{36}$/);
+          assert.equal(data.thread,row.id);assert.equal(data.revision,work.revision);assert.equal(data.source_revision,work.source_revision);
+          return route.fulfill({json:{state:'ready',transcript:'Verified transcription'}});
+        }
         if(pathname==='/api/platform/integrations/instagram/message-action'){
           const data=req.postDataJSON();assert(editor&&!blocked&&work.operator==='123');
           assert.equal(data.thread,row.id);assert.equal(data.revision,work.revision);assert.equal(data.source_revision,work.source_revision);
@@ -104,7 +111,7 @@ const row={id:'300',title:'Example Customer',username:'sample',pending:1,preview
           if(searchParams.has('thread'))assert.equal(searchParams.get('source_revision'),work.source_revision);
           if(searchParams.has('transfer_targets'))return route.fulfill({json:{targets:[{id:'456',name:'Employee B'}]}});
           const canReply=editor&&work.operator==='123'&&!blocked;
-          return route.fulfill({json:searchParams.has('thread')?{work,account_username:'company',internal_comments:comments,operator_events:events,
+          return route.fulfill({json:searchParams.has('thread')?{work,account_username:'company',internal_comments:comments,operator_events:events,can_transcribe:canReply,
             can_comment:editor&&work.operator==='123'&&work.state==='accepted',can_reply:canReply,send_block_reason:canReply?null:blocked?'outside_window':work.state==='closed'?'closed':editor?'accept_required':'source_readonly',
             messages}:{dialogs:[{...row,work}]}});
         }
@@ -126,7 +133,8 @@ const row={id:'300',title:'Example Customer',username:'sample',pending:1,preview
       assert.equal(await content.locator('[data-message-id="out"] [data-delivery-state]').count(),0);
       assert.equal(await content.locator('[data-quote-jump="1"] .operator-quote-preview').innerText(),'Hello');
       const received=content.locator('[data-message-id="1"]'),files=received.locator('[data-ig-attachments] section');
-      assert.equal(await files.count(),2);assert.equal(await files.last().locator('a').count(),0);
+      assert.equal(await files.count(),3);assert.equal(await files.last().locator('a').count(),0);
+      assert(await received.locator('[data-ig-transcription]').isHidden());
       const download=new URL(await files.first().locator('a').getAttribute('href'),'https://crm.test');
       assert.equal(download.origin,'https://crm.test');assert.equal(download.searchParams.get('download'),'1');
       await files.first().getByRole('button').click();
@@ -134,6 +142,9 @@ const row={id:'300',title:'Example Customer',username:'sample',pending:1,preview
       assert.equal(actions.length,0);
       if(editor){
         await action('accept').click();
+        const transcript=received.locator('[data-ig-transcription]');
+        await transcript.getByRole('button').click();
+        await transcript.getByText('Verified transcription').waitFor();
         const menu=received.locator('[data-instagram-actions]');
         await menu.locator('summary').click();await menu.locator('[data-emoji="👍"]').click();
         await page.waitForFunction(()=>!document.querySelector('[data-instagram-actions]')?.open);
@@ -157,6 +168,7 @@ const row={id:'300',title:'Example Customer',username:'sample',pending:1,preview
         blocked=true;
         const reopen=()=>page.evaluate(route=>window.tenantInstagramDialogs.openRoute(route),{provider:'instagram',channel_id:source,conversation_id:row.id,source_revision:work.source_revision});
         await reopen();await preview.waitFor({state:'detached'});
+        assert(await transcript.isHidden());assert.equal(await transcript.locator('p').textContent(),'');
         assert.equal(uploads.length,0);
         blocked=false;await reopen();
         await picker.setInputFiles({name:'sample.png',mimeType:'image/png',buffer:picture});

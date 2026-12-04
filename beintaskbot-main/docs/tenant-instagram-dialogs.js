@@ -236,6 +236,7 @@
       view.panelButton.disabled=page.read_only===true;
       if(view.panelButton.disabled&&view.panel.open)view.panel.close();
       view.work=page.work;view.canReply=page.can_reply===true;view.canComment=page.can_comment===true;view.sendReason=page.send_block_reason;
+      if(!earlier)view.canTranscribe=!page.read_only&&page.can_transcribe===true;
       const listRow=ctx.rows.find(r=>r.id===view.row.id);
       if(listRow)listRow.work=page.work;
       view.account.textContent=page.account_username?'@'+page.account_username:'Instagram';
@@ -254,7 +255,7 @@
     }catch(error){
       if(!current(view))return;
       if([401,403,404,409].includes(error.status)){removeStaleView(view);return;}
-      view.canReply=false;view.canComment=false;view.work=null;renderWork(view);paintPermissions(view);
+      view.canReply=false;view.canComment=false;view.canTranscribe=false;view.work=null;renderWork(view);paintPermissions(view);
       view.notice.textContent=labels()[4];
     }
   }

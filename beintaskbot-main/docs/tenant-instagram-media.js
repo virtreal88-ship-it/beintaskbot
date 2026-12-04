@@ -27,6 +27,7 @@
     en:{attach:'Attach file',file:'File',image:'Photo',video:'Video',audio:'Audio',preview:'Open attachment',download:'Download',unavailable:'Attachment unavailable',limits:'JPEG or PNG up to 8 MB. Video, audio or PDF up to 25 MB.',actions:'Message actions',reply:'Reply with quote',cancel:'Cancel quote',react:'Reaction',remove:'Remove reaction',seen:'Mark as seen on Instagram',unknown:'The result is unknown. Check the send status.',check:'Check send status',failed:'Action failed.',accepted:'Instagram accepted the request.',record:'Record a voice message',stop:'Finish recording',mic:'Could not record audio.',deleted:'Message deleted'}
   };
   const words=()=>copy[window.tenantI18n?.language]||copy.en;
+  const transcribeLabel=()=>({ru:'Расшифровать аудио',az:'Səsi mətnə çevir',en:'Transcribe audio'})[window.tenantI18n?.language]||'Transcribe audio';
   const base='/api/platform/integrations/instagram/';
   const create=(tag,cls,text)=>{const item=document.createElement(tag);if(cls)item.className=cls;if(text)item.textContent=text;if(tag==='button')item.type='button';return item;};
   function mount({view,member,form,isCurrent,refresh}){
@@ -155,6 +156,13 @@
       for(const menu of view.log.querySelectorAll('[data-instagram-actions]')){
         menu.hidden=!active();if(menu.hidden)menu.open=false;
       }
+      for(const panel of view.log.querySelectorAll('[data-ig-transcription]')){
+        if(!view.canTranscribe||panel.dataset.revision!==String(view.work?.revision)){
+          panel.dataset.revision=String(view.work?.revision);delete panel.dataset.request;
+          panel.querySelector('p').textContent='';panel.querySelector('button').disabled=false;
+        }
+        panel.hidden=!view.canTranscribe;
+      }
     }
     async function action(kind,extra={},silent=false){
       if(!isCurrent()||!active()||document.hidden)return false;
@@ -197,6 +205,29 @@
       const params={message:row.id,key:file.key},status=create('small','sub'),controls=create('div','operator-actions');
       const link=create('a','outline',words().download);link.href=url('attachment',{...params,download:'1'});link.download=file.name||'instagram';
       const show=create('button','outline',words().preview);controls.append(show,link);wrapper.append(controls,status);
+      if(file.kind==='audio'){
+        const panel=create('div'),button=create('button','outline',transcribeLabel()),output=create('p');
+        panel.dataset.igTranscription='';panel.hidden=!view.canTranscribe;
+        panel.dataset.revision=String(view.work?.revision);output.setAttribute('role','status');panel.append(button,output);wrapper.append(panel);
+        button.onclick=async()=>{
+          if(!isCurrent()||!view.canTranscribe||button.disabled||!panel.isConnected)return;
+          const revision=view.work.revision,id=panel.dataset.request||crypto.randomUUID();
+          panel.dataset.request=id;button.disabled=true;output.textContent='';
+          const valid=()=>isCurrent()&&view.canTranscribe&&panel.isConnected&&view.work?.revision===revision&&panel.dataset.request===id;
+          try{
+            const res=await fetch(url('transcription'),{method:'POST',credentials:'same-origin',signal,headers:{'Content-Type':'application/json'},
+              body:JSON.stringify({thread:route.conversation_id,source_revision:route.source_revision,revision,request:id,message:row.id,key:file.key})});
+            const result=await res.json();
+            if(!valid())return;
+            if(!res.ok||result.state!=='ready'||typeof result.transcript!=='string'||!result.transcript.trim()){
+              output.textContent=words().unavailable;button.disabled=false;
+              if([403,404,409].includes(res.status))void refresh();
+              return;
+            }
+            output.textContent=result.transcript;
+          }catch{if(valid()){output.textContent=words().unavailable;button.disabled=false;}}
+        };
+      }
       const urlKey=JSON.stringify([row.id,file.key,index]);wrapper.dataset.igBlobKey=urlKey;
       show.onclick=async()=>{
         if(!isCurrent()||show.disabled)return;
