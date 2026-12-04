@@ -125,7 +125,8 @@ def _authorise(cur,active,item):
     key=(tenant,source,item['thread'],item['source_revision'])
     work=_read_locked(cur,key)
     cur.execute("""SELECT 1 FROM saas_instagram_dialog_events WHERE tenant_id=%s AND source_id=%s
-        AND thread=%s AND source_revision=%s AND action IN ('takeover','transfer') LIMIT 1""",key)
+        AND thread=%s AND source_revision=%s AND action IN ('takeover','transfer')
+        AND (extract(epoch FROM created_at)*1000000)::bigint >= %s LIMIT 1""",(*key,item['seen_us']))
     if cur.fetchone() or work.get('marked_message')==item['message_id']:
         return None
     # A closure is not a permanent AI pause, but never answer an existing
@@ -148,11 +149,17 @@ def _authorise(cur,active,item):
         return None
     if settings['changed_us']>item['seen_us']:
         return None
-    cur.execute("""SELECT agent_id::text,state,reason,revision FROM saas_ai_conversation_state
+    cur.execute("""SELECT agent_id::text,state,reason,revision,
+        (extract(epoch FROM resumed_at)*1000000)::bigint AS resumed_us FROM saas_ai_conversation_state
         WHERE tenant_id=%s AND provider='instagram' AND channel_id=%s AND conversation_id=%s FOR SHARE""",
         (tenant,item['source_revision'],item['thread']))
     selected=cur.fetchone()
+    if work.get('state')=='accepted' and (not selected or selected.get('resumed_us') is None):
+        return None  # Honor a staff claim already present before the auto rollout.
     if selected and (not selected['agent_id'] or selected['state']=='paused'
+            or (selected.get('resumed_us') is not None and (
+                item['seen_us']<=selected['resumed_us'] or
+                item['ts_us']<selected['resumed_us']))
             or (selected['state']=='human' and selected['reason']!='operator_agent_assigned')):
         return None
     exact=json.dumps([{'provider':'instagram','channel_id':source}])
@@ -175,6 +182,7 @@ def _authorise(cur,active,item):
     if reply_rules is None or any(rule['changed_us']>item['seen_us'] for rule in reply_rules):
         return None
     agent['reply_rules']=reply_rules
+    agent['resumed_us']=(selected or {}).get('resumed_us') or 0
     if item['seen_us']+agent['delay_seconds']*1_000_000>_NOW():
         return 'defer'
     rules=[row for row in agent['scopes'] if row.get('provider')=='instagram'
@@ -186,7 +194,7 @@ def _authorise(cur,active,item):
     if cur.fetchone()['n']>=settings['max_replies_per_chat']:return None
     version=(settings['updated_at'],settings['credential_version'],agent['id'],agent['version'],
              agent['updated_at'],(selected or {}).get('revision'),
-             tuple((rule['id'],rule['version']) for rule in reply_rules))
+             tuple((rule['id'],rule['version']) for rule in reply_rules),work.get('revision',0))
     instructions='\n'.join((settings['company_instructions'],agent['instructions'],rules[0].get('instructions') or ''))
     return settings,agent,version,instructions
 
@@ -266,7 +274,7 @@ def _dispatch(url,headers,body):
     parsed=urlsplit(url)
     connection=HTTPConnection(parsed.hostname,parsed.port,timeout=38)
     try:
-        connection.request('POST',parsed.path+'?automatic=1',body=json.dumps(body).encode(),
+        connection.request('POST',parsed.path+'?automatic=2',body=json.dumps(body).encode(),
                            headers={**headers,'Content-Type':'application/json'})
         response=connection.getresponse()
         if response.status!=200:return 'unknown' if response.status>=500 else 'skipped'
@@ -295,7 +303,7 @@ def _send(active,item,version,digest,text,url,headers,*,reply_then_handoff=False
             'instagram-direct-automatic',item['generation'],item['peer'],item['thread'],mid
         ],separators=(',',':'))))
         body={'thread':item['thread'],'request':request,'text':text,'proof':proof,'incoming':{
-            'mid':mid,'ts':item['ts_us'],'seen':item['seen_us'],'digest':digest,'after':item['baseline']}}
+            'mid':mid,'ts':item['ts_us'],'seen':item['seen_us'],'digest':digest,'after':max(item['baseline'],check[1]['resumed_us'])}}
         # Route/share locks are held through the provider exchange. A completed
         # transfer/takeover wins against any send which had not begun.
         status=_dispatch(url,headers,body)
@@ -313,6 +321,7 @@ async def deliver():
     url,headers=target({'tenant_id':tenant,'telegram_id':0},'dialogs')
     previous=await asyncio.to_thread(_poll,active)
     page=await _fetch(url,headers,dict(zip(('notice_generation','notice_after','notice_since'),map(str,previous))))
+    if page.get('automatic_protocol')!=2:return  # No generation through an older or staging gateway.
     await asyncio.to_thread(_poll,active,previous,page)
     for _ in range(4):
         item=await asyncio.to_thread(_claim,active)
