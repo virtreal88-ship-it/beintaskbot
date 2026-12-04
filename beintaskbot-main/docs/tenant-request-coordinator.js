@@ -9,8 +9,19 @@
   let authPending=false;
   document.addEventListener('tenant-profile',event=>{const next=fingerprint(event.detail);if(scope&&next!==scope)reset();scope=next;authPending=false;});
   function invalidateAuth(){reset();scope='';window.tenantProfileSnapshot=null;document.dispatchEvent(new CustomEvent('tenant-auth-invalid'));}
-  window.addEventListener('pagehide',()=>{reset();scope='';window.tenantProfileSnapshot=null;document.dispatchEvent(new CustomEvent('tenant-auth-invalid',{detail:{pagehide:true}}));});
-  window.addEventListener('pageshow',event=>{if(event.persisted)location.reload();});
+  let mobilePageFrozen=false;
+  window.addEventListener('pagehide',event=>{
+    mobilePageFrozen=event.persisted===true&&window.matchMedia?.('(max-width:900px)').matches===true
+      &&visibleDialogs()&&window.tenantOperator?.currentDialog?.provider==='connect';
+    reset();scope='';window.tenantProfileSnapshot=null;
+    // Existing handlers still remove every protected snapshot and read proof.
+    document.dispatchEvent(new CustomEvent('tenant-auth-invalid',{detail:{pagehide:true}}));
+  });
+  window.addEventListener('pageshow',event=>{
+    if(!event.persisted)return;
+    if(mobilePageFrozen)void verifyOnReturn().catch(()=>{});
+    else location.reload();
+  });
   // Guard body consumption too: a response can arrive before logout while json()
   // is still pending. Each consumer gets its own response body and epoch check.
   function scopedResponse(response,version){
@@ -45,21 +56,23 @@
   const canKeepView=()=>!authPending&&(visibleCrmList()||visibleDialogs()&&!window.tenantOperator?.resolvingCaseLink)&&window.tenantProfileSnapshot?.member?.active===true;
   function verifyOnReturn(){
     if(revalidation)return revalidation;
-    if(!canKeepView())return revalidateProfile();
+    const resumedPage=mobilePageFrozen;
+    if(!resumedPage&&!canKeepView())return revalidateProfile();
     if(dialogRevalidation)return dialogRevalidation;
+    if(resumedPage&&(document.hidden||navigator.onLine===false))return Promise.resolve();
     if(lastFocusCheck?.generation===generation&&Date.now()-lastFocusCheck.at<500)return Promise.resolve();
     let version=generation;
-    const keepCrmList=visibleCrmList();
+    const keepCrmList=visibleCrmList(),keepDialogs=visibleDialogs();
     let transientFailure=false;
     // This read must be fresh, independent of the startup profile cache, and
     // must not publish if logout or a foreground reauthorization won the race.
     dialogRevalidation=(async()=>{
       try{
         // A transport failure cannot establish a logout or a change of rights.
-        transientFailure=keepCrmList;
+        transientFailure=resumedPage||keepCrmList||keepDialogs;
         const response=await nativeFetch('/api/platform/me',{credentials:'same-origin',cache:'no-store',
           signal:window.AbortSignal?.timeout?.(8000)});
-        transientFailure=keepCrmList&&(response.status>=500||response.status===429||response.status===408);
+        transientFailure=(resumedPage||keepCrmList||keepDialogs)&&(response.status>=500||response.status===429||response.status===408);
         const data=await response.json();
         if(version!==generation)return;
         if(!response.ok||data?.success!==true||data.member?.active!==true)throw new Error('Authentication required');
@@ -73,14 +86,16 @@
             document.dispatchEvent(new CustomEvent('tenant-profile',{detail:data}));
           }
         }
+        if(resumedPage){mobilePageFrozen=false;document.dispatchEvent(new Event('tenant-mobile-page-restored'));}
         if(keepCrmList&&visibleCrmList()&&!document.hidden)
           document.dispatchEvent(new CustomEvent('tenant-crm-reauthorized'));
         if(visibleDialogs()&&!document.hidden)document.dispatchEvent(new CustomEvent('tenant-dialog-reauthorized'));
         lastFocusCheck={at:Date.now(),generation};
       }catch(error){
         if(version===generation){
-          if(!transientFailure)invalidateAuth();
+          if(!transientFailure){mobilePageFrozen=false;invalidateAuth();}
           else if(visibleCrmList())document.dispatchEvent(new CustomEvent('tenant-crm-refresh-failed'));
+          else if(visibleDialogs())document.dispatchEvent(new CustomEvent('tenant-dialog-refresh-failed'));
         }
         throw error;
       }
@@ -93,6 +108,7 @@
     else void verifyOnReturn().catch(()=>{});
   });
   window.addEventListener('focus',()=>{if(!document.hidden)void verifyOnReturn().catch(()=>{});});
+  window.addEventListener('online',()=>{if(mobilePageFrozen)void verifyOnReturn().catch(()=>{});});
   window.tenantRequestCoordinator={reset,invalidateAuth,revalidateProfile,readStart:response=>readStarts.get(response)};
   window.fetch=function(input,options={}){
     const url=new URL(typeof input==='string'?input:input?.url||String(input),location.href);

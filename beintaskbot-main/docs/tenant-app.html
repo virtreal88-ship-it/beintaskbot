@@ -540,7 +540,13 @@ body[data-app-ui=kwid] .app-avatar-button{position:relative;border-radius:50%}
 <script src="/assets/tenant-view-demand.js"></script>
 <script>
 (()=>{
-  const savedView=sessionStorage.getItem('tenant.app.view'),urlView=new URLSearchParams(location.search).get('view');
+  const startupQuery=new URLSearchParams(location.search);
+  // Any explicit entry point takes precedence over the last ordinary screen.
+  // The app may normalize the URL later, so capture it before bootstrap.
+  const mobileWorkLaunch=[...startupQuery.keys()].every(key=>['lang','site_lang'].includes(key));
+  let viewNavigationSerial=0;
+  const mobileWorkEnabled=()=>window.matchMedia?.('(max-width:900px)').matches===true;
+  const savedView=sessionStorage.getItem('tenant.app.view'),urlView=startupQuery.get('view');
   const state={me:null,deals:[],tasks:[],view:urlView||savedView||'dialogs',capabilities:{},rolePermissions:{}}; const $=id=>document.getElementById(id);
   const rememberView=view=>{sessionStorage.setItem('tenant.app.view',view);const url=new URL(location.href);url.searchParams.set('view',view);history.replaceState(history.state?.view===view?{...history.state,view}:{view},'',url);};
   const inviteRole=$('inviteRole'); if(inviteRole && ![...inviteRole.options].some(o=>o.value==='master')) inviteRole.insertAdjacentHTML('beforeend','<option value="master">Usta</option>');
@@ -1578,7 +1584,9 @@ body[data-app-ui=kwid] .app-avatar-button{position:relative;border-radius:50%}
     }
   }
   for(const event of ['tenant-auth-pending','tenant-auth-invalid'])document.addEventListener(event,()=>crmViewScroll.clear());
-  const activateView=(requestedView,push=false)=>{const view=canonicalView(requestedView);if(!routeAllowed(view))return false;const button=[...document.querySelectorAll('.nav [data-view]')].find(x=>x.dataset.view===view&&((!x.hidden&&x.style.display!=='none')||view==='employees'||view==='customers'||view==='tasks'&&new URLSearchParams(location.search).get('view')==='tasks'));if(!button)return false;const changing=state.view!==view;if(changing)rememberListScroll(state.view);state.view=view;document.querySelectorAll('.nav button').forEach(x=>x.classList.toggle('active',x===button));const crmNav=document.getElementById('nativeCrmNav');if(crmNav){const inCrm=['tasks','customers','companies','deals'].includes(view);crmNav.classList.toggle('active',inCrm);if(inCrm)crmNav.open=!window.matchMedia?.('(max-width:760px)').matches}document.querySelectorAll('.view').forEach(x=>x.classList.toggle('active',x.id==='view-'+view));if(['profile','integrations','employees'].includes(view))loadSettings();if(view==='companies')revisitCompanies();if(push){sessionStorage.setItem('tenant.app.view',view);const url=new URL(location.href);url.searchParams.set('view',view);history.pushState({view},'',url);}else rememberView(view);document.dispatchEvent(new CustomEvent('tenant-view',{detail:{view}}));if(changing&&push)restoreListScroll(view);return true;};
+  const activateView=(requestedView,push=false)=>{const view=canonicalView(requestedView);if(!routeAllowed(view))return false;const button=[...document.querySelectorAll('.nav [data-view]')].find(x=>x.dataset.view===view&&((!x.hidden&&x.style.display!=='none')||view==='employees'||view==='customers'||view==='tasks'&&new URLSearchParams(location.search).get('view')==='tasks'));if(!button)return false;const changing=state.view!==view;if(changing)rememberListScroll(state.view);state.view=view;if(push){viewNavigationSerial++;
+    if(mobileWorkEnabled()&&state.me?.active===true)void window.tenantDialogOnlineCache?.saveWork(state.me.tenant_id,state.me.telegram_id,{view});}
+    document.querySelectorAll('.nav button').forEach(x=>x.classList.toggle('active',x===button));const crmNav=document.getElementById('nativeCrmNav');if(crmNav){const inCrm=['tasks','customers','companies','deals'].includes(view);crmNav.classList.toggle('active',inCrm);if(inCrm)crmNav.open=!window.matchMedia?.('(max-width:760px)').matches}document.querySelectorAll('.view').forEach(x=>x.classList.toggle('active',x.id==='view-'+view));if(['profile','integrations','employees'].includes(view))loadSettings();if(view==='companies')revisitCompanies();if(push){sessionStorage.setItem('tenant.app.view',view);const url=new URL(location.href);url.searchParams.set('view',view);history.pushState({view},'',url);}else rememberView(view);document.dispatchEvent(new CustomEvent('tenant-view',{detail:{view}}));if(changing&&push)restoreListScroll(view);return true;};
   window.tenantAppNavigate=(view,push=false)=>activateView(view,push);
   const restoreHistoryView=()=>{const requested=new URLSearchParams(location.search).get('view');if(requested&&activateView(requested))return;for(const candidate of ['support','dialogs','tasks','customers','deals','hot_orders','settings','finance','profile'])if(activateView(candidate))return;};
   document.querySelectorAll('[data-view]').forEach(button=>button.onclick=()=>activateView(button.dataset.view,true));window.addEventListener('popstate',restoreHistoryView);
@@ -1625,9 +1633,16 @@ body[data-app-ui=kwid] .app-avatar-button{position:relative;border-radius:50%}
   window.tenantContactsBridge={ensureCard:ensureNativeEntityCard,openEntity:openNativeEntityCard,openLegacyDeal:openDeal};
   window.tenantDealCreate={canCreate:()=>nativeAction('deals','create'),label:nativeDealCreateLabel,open:openNativeDealCreate};
   (async()=>{try{await api('/api/platform/me')}catch(e){if(e.message==='Request scope changed'){try{await window.tenantRequestCoordinator.revalidateProfile()}catch{location.href='/login';return}}else{location.href='/login';return}}
-    activateView(state.view);
+    const owner=state.me,viewSerial=viewNavigationSerial;
+    if(mobileWorkLaunch&&mobileWorkEnabled()&&document.readyState==='loading')
+      await new Promise(resolve=>document.addEventListener('DOMContentLoaded',resolve,{once:true}));
+    const savedWork=mobileWorkLaunch&&mobileWorkEnabled()&&owner?.active===true
+      ?await window.tenantDialogOnlineCache?.readWork(owner.tenant_id,owner.telegram_id):null;
+    const restoreWork=state.me?.tenant_id===owner?.tenant_id&&state.me?.telegram_id===owner?.telegram_id
+      &&viewSerial===viewNavigationSerial?savedWork:null;
+    if(!(restoreWork?.view&&activateView(restoreWork.view)))activateView(state.view);
     renderProfile(state.me);
-    document.dispatchEvent(new Event('tenant-app-first-view'));
+    document.dispatchEvent(new CustomEvent('tenant-app-first-view',{detail:{mobileWork:state.view===restoreWork?.view?restoreWork:null}}));
     const bootstrap=[];
     if(state.view!=='dialogs'){
       if(nativeAction('tasks','view')||state.capabilities.modules?.tasks)bootstrap.push(new Promise(resolve=>{const start=()=>resolve(state.view==='dialogs'?null:window.tenantTaskFlow?window.tenantTaskFlow.start():Promise.all([state.capabilities.modules?.tasks?loadTasks(false):null,nativeAction('tasks','view')?loadNativeTasks():null,(nativeAction('tasks','create')||nativeAction('tasks','update'))?loadNativeTaskOptions():null]));if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',start,{once:true});else start();}));

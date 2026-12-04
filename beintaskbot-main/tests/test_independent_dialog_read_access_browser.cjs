@@ -11,10 +11,10 @@ const tt={thread,title:'Synthetic TikTok',can_reply:true,state:'accepted',crm_op
 const delay=(ms)=>new Promise(resolve=>setTimeout(resolve,ms));
 function hold(){let seen,release;const waiting=new Promise(resolve=>seen=resolve),held=new Promise(resolve=>release=resolve);return{waiting,release,block:async()=>{seen();await held;}};}
 async function observed(promise,label){let timer;try{return await Promise.race([promise,new Promise((_,reject)=>timer=setTimeout(()=>reject(Error(label)),8000))]);}finally{clearTimeout(timer);}}
-async function scenario(browser,kind){
+async function scenario(browser,kind,{mobileResume=false}={}){
  const group=kind==='connect-group',provider=group?'connect':kind;
  const wa=group?{...globalWa,conversation_id:'1234567890-123456@g.us',customer_kind:'group',customer_name:'Synthetic group'}:globalWa;
- const viewport={width:Number(process.env.DIALOG_TEST_WIDTH)||1280,height:780};
+ const viewport={width:mobileResume?390:Number(process.env.DIALOG_TEST_WIDTH)||1280,height:780};
  const page=await browser.newPage({viewport,...(process.env.DIALOG_TEST_VIDEO?{recordVideo:{dir:process.env.DIALOG_TEST_VIDEO,size:viewport}}:{})}),tik=provider==='tiktok',ig=provider==='instagram';
  const igThread='instagram-synthetic',igWork={state:'accepted',operator:'33',revision:1,source_revision:'b'.repeat(64)};
  const editor=tik?'[data-tiktok-chat] .operator-composer textarea':ig?'#operatorConversationContent .operator-composer textarea':'#chatText',log=tik?'[data-tiktok-chat] [data-message-id]':ig?'#operatorConversationContent .operator-chat-history [data-message-id]':'#chatRows [data-message-id]';
@@ -97,6 +97,44 @@ async function scenario(browser,kind){
        tx.oncomplete=()=>db.result.close();
      };
    }));
+   if(mobileResume){
+     assert.equal(provider,'connect');
+     const draft='Synthetic mobile draft';
+     await page.locator(editor).fill(draft);
+     const persisted=()=>page.evaluate(async tenant=>(await window.tenantDialogOnlineCache?.readWork(tenant,33))?.dialog?.draft,tenant);
+     for(let i=0;i<30&&await persisted()!==draft;i++)await advance(250);
+     assert.equal(await persisted(),draft);
+     await page.evaluate(()=>sessionStorage.clear());
+     const coldAccess=hold();coldAccess.allow=true;accessGate=coldAccess;
+     await page.goto('https://crm.test/app');
+     await observed(coldAccess.waiting,'cold restart must request independent read access');
+     assert.equal(await row(50).count(),0,'cached protected data cannot paint before a new authorization');
+     accessGate=null;coldAccess.release();
+     await waitText(50);
+     assert.equal(await page.locator(editor).inputValue(),draft);
+     assert.equal(checks,2,'cold restart requested exactly one distinct proof');
+
+     await page.evaluate(()=>{
+       window.fixtureDocumentMarker=42;
+       window.dispatchEvent(new PageTransitionEvent('pagehide',{persisted:true}));
+     });
+     assert.equal(await row(50).count(),0,'pagehide invalidates and conceals protected content');
+     const restoreAccess=hold();restoreAccess.allow=true;accessGate=restoreAccess;
+     await page.evaluate(()=>{
+       window.dispatchEvent(new PageTransitionEvent('pageshow',{persisted:true}));
+       window.dispatchEvent(new Event('focus'));
+     });
+     await observed(restoreAccess.waiting,'restored page must request fresh access');
+     assert.equal(await row(50).count(),0);
+     accessGate=null;restoreAccess.release();
+     await waitText(50);
+     assert.equal(await page.evaluate(()=>window.fixtureDocumentMarker),42,'mobile BFCache restore did not reload the document');
+     assert.equal(await page.locator(editor).inputValue(),draft);
+     assert.equal(checks,3,'page restore and focus share one new proof');
+     assert.equal(errors.length,0,errors.join('\n'));
+     console.log('PASS 390px mobile reload and synthetic persisted page restore keep dialogue and draft after fresh access');
+     return;
+   }
    const warm=hold();historyGate=warm;
    await page.evaluate(()=>window.tenantOperator.closeDialog(false,true));
    await open();await observed(warm.waiting,'expected background history during warm open');
@@ -214,5 +252,8 @@ async function scenario(browser,kind){
  }finally{historyGate?.release();accessGate?.release();await page.close();}
 }
 (async()=>{const browser=await chromium.launch({args:['--no-sandbox'],...(process.env.PLAYWRIGHT_CHROME_PATH?{executablePath:process.env.PLAYWRIGHT_CHROME_PATH}:{})});try{
- for(const provider of (process.env.DIALOG_TEST_PROVIDER?[process.env.DIALOG_TEST_PROVIDER]:['connect','connect-group','tiktok','instagram']))await scenario(browser,provider);
+ if(process.env.DIALOG_TEST_MOBILE_RESUME!=='1'){
+   for(const provider of (process.env.DIALOG_TEST_PROVIDER?[process.env.DIALOG_TEST_PROVIDER]:['connect','connect-group','tiktok','instagram']))await scenario(browser,provider);
+ }
+ if(process.env.DIALOG_TEST_MOBILE_RESUME==='1'||!process.env.DIALOG_TEST_PROVIDER)await scenario(browser,'connect',{mobileResume:true});
 }finally{await browser.close();}})().catch(error=>{console.error(error);process.exitCode=1;});
