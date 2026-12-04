@@ -59,6 +59,23 @@ const server=http.createServer((req,res)=>{const u=new URL(req.url,'http://fixtu
   b=await setup(width,{dealCreate:true,dealRead:false,dealUpdate:false,companyRead:false,contactRead:true});try{const{page,ids}=b;await page.waitForFunction(()=>document.querySelector('#view-deals').classList.contains('active'));assert.equal(await page.locator('#nativeDealCreate').isVisible(),true);await page.locator('.nav [data-view=profile]').click();assert.equal(await page.locator('#nativeDealCreate').isVisible(),false);if(await page.locator('#nativeCrmNav').getAttribute('open')===null)await page.locator('#nativeCrmNav > summary').click();await page.locator('.nav [data-view=deals]').click();assert.equal(await page.locator('#nativeDealsList').isVisible(),false);await page.locator('#nativeDealCreate').click();await page.locator('#nativeDealContact').selectOption(ids.contact);assert.equal(await page.locator('#nativeDealCompany').isDisabled(),true);await page.locator('#nativeDealTitle').fill('Browser creation with readable contact');await page.locator('#nativeDealForm [type=submit]').click();await page.waitForFunction(()=>!document.getElementById('nativeDealModal').classList.contains('show'));const calls=await posts(page);assert.equal(calls.length,1);assert.equal(calls[0].body.contact_id,ids.contact);assert.equal(calls[0].path,'/api/platform/crm/native/deals');assert.equal(await page.evaluate(()=>nativeTaskFixture.calls.some(c=>c.method==='GET'&&c.url==='/api/platform/crm/native/deals')),false);assert.deepEqual(b.errors,[]);}catch(error){throw await diagnose(b.page,error)}finally{await b.context.close()}
   console.log('PASS Chromium '+width+': source-company U, source-deal U, exact routes, create C/contact R, 409, duplicate click and close without reopen');
  }
+ const localized=await setup(390,{dealCreate:true});
+ try{
+   const {page}=localized,modal=page.locator('#nativeDealModal');
+   await page.evaluate(async()=>{
+     window.tenantI18n.setLanguage('ru');
+     await window.tenantDealCreate.open({dialogPhone:'',createRelated:()=>{throw Error('unexpected save')}});
+   });
+   await modal.getByRole('heading',{name:'Создать сделку'}).waitFor();
+   for(const label of ['Название','Воронка','Этап','Ответственный','Описание'])
+     await modal.getByText(label,{exact:true}).waitFor();
+   assert.equal(await modal.locator('#nativeDealResponsible option').first().textContent(),'Не назначен');
+   await modal.getByRole('button',{name:'Сохранить',exact:true}).waitFor();
+   await page.evaluate(()=>window.tenantI18n.setLanguage('en'));
+   await modal.getByRole('heading',{name:'Create deal'}).waitFor();
+   await modal.getByRole('button',{name:'Cancel',exact:true}).click();
+   assert.deepEqual(localized.errors,[]);
+ }finally{await localized.context.close()}
  const paged=await setup(390,{pagination:true});try{const {page}=paged;
   if(await page.locator('#nativeCrmNav').getAttribute('open')===null)await page.locator('#nativeCrmNav > summary').click();
   await page.locator('.nav [data-view=companies]').click();

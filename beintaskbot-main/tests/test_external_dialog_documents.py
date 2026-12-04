@@ -89,7 +89,7 @@ def test_create_retry_and_request_conflict(external):
 
 def test_relation_failure_rolls_back_native_create_and_request(external,monkeypatch):
     db,_=external
-    def fail(*a):raise RuntimeError('synthetic relation failure')
+    def fail(*args,**kwargs):raise RuntimeError('synthetic relation failure')
     monkeypatch.setattr(documents,'_inherit',fail)
     with pytest.raises(RuntimeError):create(external,'contact',{'name':'Must rollback'})
     assert not db.execute('SELECT * FROM saas_crm_native_contacts')

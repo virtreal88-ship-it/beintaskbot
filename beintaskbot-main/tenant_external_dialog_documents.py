@@ -206,6 +206,11 @@ def operate(profile,proof,data):
             action=data.get('action','list')
             ig=proof['provider']=='instagram'
             writing=action in ('set_phone','create','link','unlink','comment')
+            if action=='create' and data.get('kind') in ('deal','contact'):
+                # These native writers take the tenant admission lock. Acquire it
+                # before the profile SHARE and route locks, as their standalone entry points do.
+                from tenant_crm_scalar_store import lock_admission
+                lock_admission(cur,ident(profile['tenant_id']),int(profile['telegram_id']))
             tenant,actor,current=_principal(cur,profile,proof,update=writing)
             if ig and writing and data.get('expected_route_revision')!=proof['source_revision']:
                 raise TenantLinearError('external_route_changed',409)
@@ -338,7 +343,7 @@ def operate(profile,proof,data):
                     row=_create(conn,cur,tenant,actor,current,kind,fields,request_id,route_id,proof)
                     document_id=str(row['id'])
                     _link(cur,tenant,actor,route_id,(kind,document_id),explicit_refs)
-                    _inherit(cur,tenant,kind,document_id,refs)
+                    _inherit(cur,tenant,kind,document_id,refs,allow_route_links_only=ig)
                     cur.execute('INSERT INTO saas_external_document_requests(tenant_id,actor_id,request_id,route_id,input_hash,kind,document_id) VALUES(%s::uuid,%s,%s::uuid,%s::uuid,%s,%s,%s::uuid)',(tenant,actor,request_id,route_id,digest,kind,document_id))
                     result={'id':document_id,'kind':kind,'created':True,'route_revision':proof['source_revision']}
             else:raise TenantLinearError('invalid_document_action',400)
@@ -440,7 +445,7 @@ def _create(conn,cur,tenant,actor,profile,kind,fields,request_id,route_id,proof)
     return create_external_in_transaction(cur,{'tenant_id':tenant,'telegram_id':actor},route_id,fields,request_id)
 
 
-def _inherit(cur,tenant,kind,document_id,refs):
+def _inherit(cur,tenant,kind,document_id,refs,*,allow_route_links_only=False):
     # Deterministic exact-route inheritance only. Ambiguous alternatives stay
     # as explicit graph relations; no guessed FK or phone ownership is written.
     if kind not in {'contact','deal'}:return
@@ -450,5 +455,12 @@ def _inherit(cur,tenant,kind,document_id,refs):
         choices={ident for k,ident in refs if k==target}
         if len(choices)!=1:continue
         target_id=next(iter(choices));fetch_document(cur,tenant,target,target_id)
-        require_local_relation(cur,tenant,kind)
+        try:
+            require_local_relation(cur,tenant,kind)
+        except CRMAccessError as error:
+            # The exact Instagram document edges were saved by _link. An
+            # unsupported outbound FK sync must not undo that local workflow.
+            if allow_route_links_only and error.code=='scoped_relation_sync_not_configured':
+                return
+            raise
         cur.execute(f'UPDATE {table} SET {column}=%s::uuid WHERE tenant_id=%s::uuid AND id=%s::uuid AND {column} IS NULL',(target_id,tenant,document_id))
