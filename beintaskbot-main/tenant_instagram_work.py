@@ -260,7 +260,7 @@ def operate(profile,mode,page,expected_source,data,forward=None):
     """A final send holds the same source/member and route locks as transfer and close."""
     dialog=page['dialog']
     with _connect() as conn,conn.cursor() as cur:
-        tenant,actor,current=principal(cur,profile,'view' if mode in {'history','read'} else 'update')
+        tenant,actor,current=principal(cur,profile,'view' if mode in {'history','read','attachment','receipt'} else 'update')
         if not dialog.get('peer') and mode=='history':
             controls_only=_unidentified(current,dialog.get('generation'))
             if expected_source!=controls_only['work']['source_revision']:
@@ -293,6 +293,9 @@ def operate(profile,mode,page,expected_source,data,forward=None):
         if mode=='targets':
             if 'transfer' not in work['available_actions']: raise TenantLinearError('transfer_forbidden',403)
             return {'targets':_targets(cur,current)}
+        proof={'generation':dialog['generation'],'peer':dialog['peer']}
+        if mode in {'attachment','receipt'}:
+            return forward(proof)
         if mode=='read':
             return forward({'thread':key[2],'read_through':data['read_through'],
                             'proof':{'generation':dialog['generation'],'peer':dialog['peer']}})
@@ -305,10 +308,16 @@ def operate(profile,mode,page,expected_source,data,forward=None):
                 raise TenantLinearError('invalid_comment',400)
             return {'comment':save_authorized(cur,(tenant,'instagram',key[-1],key[2],0),data['request'],
                         actor,str(current.get('display_name') or '')[:120],note)}
-        if mode=='send':
+        if mode in {'send','upload','message_action'}:
             if not c['can_reply']: raise TenantLinearError(c['send_block_reason'],409)
-            return forward({'request':data['request'],'thread':key[2],'text':data['text'],
-                            'proof':{'generation':dialog['generation'],'peer':dialog['peer']}})
+            if mode in {'upload','message_action'}:
+                return forward(proof)
+            payload={'request':data['request'],'thread':key[2],'text':data['text'],'proof':proof}
+            if 'reply_to' in data:
+                payload['reply_to']=data['reply_to']
+            if 'template' in data:
+                payload['template']=data['template']
+            return forward(payload)
         action=data['action']
         if action not in work['available_actions']: raise TenantLinearError('action_unavailable',409)
         operator=actor

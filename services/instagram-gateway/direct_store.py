@@ -6,6 +6,8 @@ import json
 import time
 from uuid import UUID
 from phone_evidence import install as install_phone_evidence, index_pending as index_phone_evidence
+import direct_media
+import direct_events
 
 
 class Inbox:
@@ -35,6 +37,11 @@ class Inbox:
                     request TEXT PRIMARY KEY, actor TEXT NOT NULL, thread TEXT NOT NULL,
                     fingerprint TEXT NOT NULL, state TEXT NOT NULL, provider_id TEXT);
             """)
+            direct_media.provision(db)
+            direct_events.provision(db)
+            db.execute("""CREATE TABLE IF NOT EXISTS direct_history_pages(
+                thread TEXT NOT NULL, cursor TEXT NOT NULL, due INTEGER NOT NULL DEFAULT 0,
+                done INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(thread,cursor))""")
 
             install_phone_evidence(db)
 
@@ -102,6 +109,15 @@ class Inbox:
                         kind=excluded.kind,sender=excluded.sender,direction=excluded.direction""",
                         (thread_id, item['id'], sender, direction, 'text' if body else 'attachment',
                          body, self.timestamp(item['created_time'])))
+                    direct_media.save(db,thread_id,item)
+                    if peer:
+                        direct_events.apply(db,thread_id,peer,item['id'])
+                        if direction!='unknown':
+                            db.execute('DELETE FROM direct_pending_messages WHERE peer=? AND mid=?',(peer,item['id']))
+                paging=(thread.get('messages') or {}).get('paging') or {}
+                after=(paging.get('cursors') or {}).get('after')
+                if peer and paging.get('next') and isinstance(after,str) and 1<=len(after)<=4096:
+                    db.execute('INSERT OR IGNORE INTO direct_history_pages(thread,cursor) VALUES(?,?)',(thread_id,after))
                 index_phone_evidence(db,thread_id)
             if folder:
                 db.execute("""INSERT INTO cursors VALUES(?,?,?) ON CONFLICT(name) DO UPDATE SET
@@ -177,10 +193,20 @@ class Inbox:
                     raise LookupError('unknown_anchor')
                 boundary = 'AND (ts,id)<(?,?)'
                 args.extend(anchor)
-            return [dict(row) for row in db.execute(f"""SELECT * FROM messages WHERE thread=? {boundary}
+            rows = [dict(row) for row in db.execute(f"""SELECT * FROM messages WHERE thread=? {boundary}
                 ORDER BY ts DESC,id DESC LIMIT ?""", (*args,limit))][::-1]
+            return direct_events.decorate(db,thread,direct_media.decorate(db,thread,rows))
 
-    def reserve_send(self, request, actor, thread, text, proof=None):
+    def receipt(self, request, actor, thread, proof):
+        with closing(self.source.connect()) as db:
+            self.check_route(db, thread, proof)
+            row = db.execute('SELECT state,provider_id FROM sends WHERE request=? AND actor=? AND thread=?',
+                             (str(UUID(request)),actor,thread)).fetchone()
+            if not row:
+                raise LookupError('unknown_receipt')
+            return dict(row)
+
+    def reserve_send(self, request, actor, thread, text, proof=None, *, target=None, incoming_only=False):
         request = str(UUID(request))
         digest = hashlib.sha256(json.dumps([actor,thread,text],ensure_ascii=False).encode()).hexdigest()
         with closing(self.source.connect()) as db, db:
@@ -191,6 +217,14 @@ class Inbox:
                 if row['fingerprint'] != digest:
                     raise ValueError('request_changed')
                 return False, {'state':row['state'], 'provider_id':row['provider_id']}
+            if target is not None:
+                if not isinstance(target,str) or not 1<=len(target)<=1024:
+                    raise ValueError('invalid_message')
+                origin = db.execute("SELECT direction,sender FROM messages WHERE thread=? AND id=? AND kind<>'deleted'",
+                                    (thread,target)).fetchone()
+                if not origin or origin['direction']=='unknown' or (incoming_only and
+                        (origin['direction']!='incoming' or origin['sender']!=peer)):
+                    raise LookupError('unknown_message')
             incoming = db.execute("""SELECT max(ts) FROM messages
                 WHERE thread=? AND direction='incoming' AND sender=?""", (thread, peer)).fetchone()[0]
             if not peer or not incoming or incoming <= (time.time() - 86400) * 1_000_000:
@@ -198,11 +232,18 @@ class Inbox:
             db.execute("INSERT INTO sends VALUES(?,?,?,?,'unknown',NULL)", (request,actor,thread,digest))
             return True, {'recipient':peer}
 
-    def accepted(self, request, thread, message_id, owner, body):
+    def accepted(self, request, thread, message_id, owner, body, *, media=None, reply_to=None):
         now = int(time.time() * 1_000_000)
         with closing(self.source.connect()) as db, db:
-            db.execute("INSERT OR IGNORE INTO messages VALUES(?,?,?,'outgoing','text',?,?)",
-                       (thread, message_id, owner, body, now))
+            db.execute("INSERT OR IGNORE INTO messages VALUES(?,?,?,'outgoing',?,?,?)",
+                       (thread,message_id,owner,'attachment' if media else 'text',body,now))
+            if media or reply_to:
+                item = {'id':message_id}
+                if media:
+                    item['attachments'] = [media]
+                if reply_to:
+                    item['reply_to'] = {'mid':reply_to}
+                direct_media.save(db,thread,item)
             db.execute("UPDATE threads SET updated=max(updated,?) WHERE id=?", (now, thread))
             db.execute("UPDATE sends SET state='accepted',provider_id=? WHERE request=? AND thread=?",
                        (message_id, request, thread))
@@ -210,3 +251,7 @@ class Inbox:
     def rejected(self, request):
         with closing(self.source.connect()) as db, db:
             db.execute("UPDATE sends SET state='rejected' WHERE request=? AND state='unknown'", (request,))
+
+    def action_accepted(self, request):
+        with closing(self.source.connect()) as db, db:
+            db.execute("UPDATE sends SET state='accepted' WHERE request=? AND state='unknown'",(request,))

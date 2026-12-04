@@ -204,6 +204,11 @@ EXPECTED_API += (('POST','/api/platform/dialog-documents'),)
 EXPECTED_API += (('GET','/api/platform/integrations/tiktok/dialogs'),('POST','/api/platform/integrations/tiktok/dialogs'))
 EXPECTED_API += (('GET','/api/platform/integrations/instagram/account'),('POST','/api/platform/integrations/instagram/account'))
 EXPECTED_API += (('GET','/api/platform/integrations/instagram/dialogs'),('POST','/api/platform/integrations/instagram/dialogs'))
+FACTORIES += ('instagram_attachment_handler',)
+EXPECTED_API += (('GET','/api/platform/integrations/instagram/webhook'),('POST','/api/platform/integrations/instagram/webhook'))
+EXPECTED_API += (('GET','/api/platform/integrations/instagram/attachment'),('POST','/api/platform/integrations/instagram/attachment'),
+                 ('POST','/api/platform/integrations/instagram/message-action'))
+EXPECTED_ASSETS += ['/assets/tenant-instagram-media.js','/assets/tenant-instagram-choices.js']
 EXPECTED_API += (('GET','/api/platform/integrations/whatsapp'),('POST','/api/platform/integrations/whatsapp'))
 FACTORIES += ('native_whatsapp_handler','dialog_compose_handler','whatsapp_message_actions_handler')
 EXPECTED_ASSETS += ['/assets/tenant-tiktok-comments.js']
@@ -225,7 +230,7 @@ class Routes(unittest.IsolatedAsyncioTestCase):
         self.group_work_updates = object()
         self.module = load('tenant_web_routes', {**self.factories, 'deal_provider': self.provider, 'learning_mcp_routes':learning_routes,
                            'GroupWorkUpdates': Mock(return_value=self.group_work_updates),
-                           'TelegramBot': TelegramBot}, imports)
+                           'TelegramBot': TelegramBot,'instagram_webhook':AsyncMock(return_value=web.Response(status=200))}, imports)
         self.context = self.module.TenantWebContext(member=Mock(), origin='https://crm.pro.az',
             logger=Mock(), crm_request=AsyncMock(), wait_slot=Mock(), bot=Mock())
         self.app = web.Application()
