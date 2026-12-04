@@ -9,6 +9,7 @@ from aiohttp import ClientError
 import direct_media
 import direct_events
 import direct_comments
+import retained_voice
 from http.client import HTTPException
 from uuid import UUID
 
@@ -48,6 +49,8 @@ class Direct:
         return web.json_response({'received':True})
 
     async def attachment(self, request):
+        if not self.provider.enabled:
+            raise web.HTTPNotFound()
         if self.media_slots.locked():
             raise web.HTTPTooManyRequests()
         params = request.query
@@ -86,15 +89,21 @@ class Direct:
                 self.inbox.check_route(db,thread,proof)
                 record = db.execute("""SELECT url,kind FROM direct_attachments WHERE thread=? AND message=? AND key=?""",
                                     (thread,message,key)).fetchone()
-            if not record or not record['url'] or record['kind'] not in direct_media.FORMATS:
+                local = (not record or record['kind']=='audio') and retained_voice.available(db,thread,message,key,proof)
+            if not local and (not record or not record['url'] or record['kind'] not in direct_media.FORMATS):
                 raise LookupError()
             if params.get('verify')=='1':
-                return web.json_response({'thread':thread,'message':message,'key':key,'kind':record['kind']},
+                return web.json_response({'thread':thread,'message':message,'key':key,'kind':'audio' if local else record['kind']},
                                          headers={'Cache-Control':'no-store'})
             async with self.media_slots:
-                data, mime = await direct_media.fetch_cdn(record['url'],record['kind'])
+                if local:
+                    data, mime = await asyncio.to_thread(retained_voice.get,self.inbox,thread,message,key,proof)
+                else:
+                    data, mime = await direct_media.fetch_cdn(record['url'],record['kind'])
             with closing(self.provider.source.connect()) as db:
                 self.inbox.check_route(db,thread,proof)
+                if local and not retained_voice.available(db,thread,message,key,proof):
+                    raise LookupError()
             return web.Response(body=data,content_type=mime,headers={'Cache-Control':'no-store','X-Content-Type-Options':'nosniff'})
         except (LookupError,ValueError,TimeoutError,ClientError):
             raise web.HTTPNotFound() from None
@@ -266,6 +275,12 @@ class Direct:
             else:
                 message_id = client.reply(peer,text)
             self.inbox.accepted(request,thread,message_id,owner,text or '',media=media,reply_to=reply_to)
+            if media and kind=='audio':
+                # A successful provider receipt is final even if a local copy cannot be kept.
+                try:
+                    retained_voice.remember(self.inbox,request,actor,thread,message_id,proof,media,blob)
+                except Exception:
+                    pass
         except GraphError as exc:
             if 400 <= exc.status < 500:
                 if exc.state == 'restricted':
