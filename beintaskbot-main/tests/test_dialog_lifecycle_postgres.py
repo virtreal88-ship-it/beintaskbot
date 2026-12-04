@@ -38,6 +38,16 @@ def worker(dsn, actor, request, barrier, output, operation='mutate'):
                     lifecycle.note_inbound(cur,A,request['channel_id'],request['conversation_id'],message_id,event_at)
                     lifecycle.record_message(cur,A,request['channel_id'],request['conversation_id'],message_id)
                     result={'incoming_id':message_id}
+        elif operation in {'staff_confirmed_reply','ai_resume_send_guard'}:
+            from tenant_ai_dialog_scope import lock_dialog
+            channel,conversation=request['channel_id'],request['conversation_id']
+            with psycopg.connect(dsn,row_factory=dict_row) as conn,conn.cursor() as cur:
+                lock_dialog(cur,A,'connect',channel,conversation)
+                if operation=='staff_confirmed_reply':
+                    lifecycle.record_dispatch(cur,A,channel,conversation,str(uuid.uuid4()),'synthetic')
+                    result={'staff_recorded':True}
+                else:
+                    result={'ai_allowed':not lifecycle.ai_automatic_blocked(cur,A,'connect',channel,conversation)}
         elif operation=='revoke_source':
             with psycopg.connect(dsn,row_factory=dict_row) as conn:
                 conn.execute('DELETE FROM saas_dialog_source_members WHERE tenant_id=%s::uuid AND source_id=%s::uuid AND employee_id=%s',(A,request['channel_id'],actor))
@@ -282,3 +292,22 @@ def test_native_source_revocation_serializes_send_and_blocks_future_actions(epis
     assert race(episodes,[(33,payload('dismiss',1,message_id=str(latest),individual_no_reply=True),'mutate')])==[('denied',403)]
     assert episodes.execute('SELECT count(*) AS n FROM test_external_sends')[0]['n']==before
     episodes.commit()
+
+
+def test_native_staff_reply_and_resumed_ai_recheck_share_exact_route_lock(episodes):
+    from test_tenant_support_inbox import AGENT
+    from tenant_dialog_lifecycle import mutate
+    episodes.execute("""INSERT INTO saas_ai_agents(tenant_id,id,name,enabled,mode,model,scopes,created_by)
+        VALUES(%s::uuid,%s::uuid,'Synthetic agent',true,'automatic','test-model',%s::jsonb,11)""",
+        (A,AGENT,json.dumps([{'provider':'connect','channel_id':CA}])))
+    episodes.commit()
+    mutate(PROFILE,payload('accept'))
+    episodes.execute("""UPDATE saas_ai_conversation_state SET state='active',resumed_at=clock_timestamp()
+      WHERE tenant_id=%s::uuid AND provider='connect' AND channel_id=%s AND conversation_id='client'""",(A,CA))
+    episodes.commit()
+    assert race(episodes,[(11,payload(),'ai_resume_send_guard')])==[('ok',{'ai_allowed':True})]
+    values=race(episodes,[(11,payload(),'staff_confirmed_reply'),(11,payload(),'ai_resume_send_guard')])
+    assert ('ok',{'staff_recorded':True}) in values
+    assert episodes.execute("SELECT state,reason FROM saas_ai_conversation_state WHERE tenant_id=%s::uuid AND provider='connect' AND channel_id=%s AND conversation_id='client'",(A,CA))==[{'state':'human','reason':'manager_replied'}]
+    episodes.commit()
+    assert race(episodes,[(11,payload(),'ai_resume_send_guard')])==[('ok',{'ai_allowed':False})]

@@ -80,6 +80,35 @@ def migrate(cur):
     group_work_migrate(cur)
 
 
+def _pause_direct_agent(cur,tenant,channel,conversation,reason):
+    from tenant_ai_group_coordination import group_jid
+    if group_jid(conversation):
+        return
+    from tenant_ai_agent_connect import unique_unassigned_direct_agent
+    candidate=unique_unassigned_direct_agent(cur,tenant,channel,conversation,allow_human=True)
+    cur.execute("""SELECT 1 FROM saas_ai_agents a WHERE a.tenant_id=%s::uuid
+       AND a.enabled AND a.mode='automatic' AND a.archived_at IS NULL
+       AND (a.id::text=%s OR EXISTS(SELECT 1 FROM saas_ai_conversation_state s
+           WHERE s.tenant_id=a.tenant_id AND s.provider='connect' AND s.channel_id=%s
+             AND s.conversation_id=%s AND s.agent_id=a.id))""",(tenant,str(candidate or ''),channel,conversation))
+    if not cur.fetchone():
+        return
+    cur.execute("""INSERT INTO saas_ai_conversation_state AS s
+       (tenant_id,provider,channel_id,conversation_id,agent_id,state,reason)
+       VALUES(%s::uuid,'connect',%s,%s,%s::uuid,'human',%s)
+       ON CONFLICT(tenant_id,provider,channel_id,conversation_id) DO UPDATE SET
+       agent_id=COALESCE(s.agent_id,CASE WHEN s.agent_assignment_id IS NULL THEN excluded.agent_id END),
+       state='human',reason=excluded.reason,revision=s.revision+1,updated_at=clock_timestamp()
+       WHERE s.state='active' OR s.reason='automatic_assignment_pending'
+          OR (s.reason='operator_accepted' AND excluded.reason='manager_replied')""",
+       (tenant,channel,conversation,candidate,reason))
+    cur.execute("""UPDATE saas_ai_agent_jobs SET state='skipped',revision=revision+1,
+       lease_token=NULL,lease_until=NULL,error_code=%s,updated_at=clock_timestamp()
+       WHERE tenant_id=%s::uuid AND provider='connect' AND channel_id=%s
+         AND conversation_id=%s AND state IN ('queued','processing')""",
+       (reason,tenant,channel,conversation))
+
+
 def record_dispatch(cur, tenant, channel, conversation, request_id, result):
     """Only a verified successful provider result inside the final send lock."""
     if not enabled(cur, tenant): return
@@ -90,7 +119,9 @@ def record_dispatch(cur, tenant, channel, conversation, request_id, result):
     if isinstance(result,dict) and result.get('provider_accepted') is False: return
     cur.execute("""INSERT INTO saas_dialog_episode_sends(tenant_id,episode_id,channel_id,
       conversation_id,request_id,external_id) VALUES(%s::uuid,%s::uuid,%s::uuid,%s,%s::uuid,%s)
-      ON CONFLICT DO NOTHING""",(tenant,row['id'],channel,conversation,request_id,external.removeprefix('connect:')))
+      ON CONFLICT DO NOTHING RETURNING request_id""",(tenant,row['id'],channel,conversation,request_id,external.removeprefix('connect:')))
+    if cur.fetchone():
+        _pause_direct_agent(cur,tenant,channel,conversation,'manager_replied')
 
 
 def record_message(cur, tenant, channel, conversation, message_id):
@@ -322,6 +353,26 @@ def ai_blocked(cur, tenant, provider, channel, conversation):
         return True
     from tenant_dialog_group_work import active, snapshot
     return active(snapshot(cur,tenant,conversation))
+
+
+def ai_automatic_blocked(cur,tenant,provider,channel,conversation):
+    """Only exact direct AI Resume can override an accepted episode."""
+    if not ai_blocked(cur,tenant,provider,channel,conversation):
+        return False
+    from tenant_ai_group_coordination import group_jid
+    if group_jid(conversation):
+        return True
+    work=_row(cur,tenant,channel,conversation)
+    if not work or work['state']!='accepted':
+        return True
+    cur.execute("""SELECT 1 FROM saas_ai_conversation_state s
+        JOIN saas_dialog_episodes e ON e.tenant_id=s.tenant_id AND e.channel_id::text=s.channel_id
+            AND e.conversation_id=s.conversation_id
+        WHERE s.tenant_id=%s::uuid AND s.provider='connect' AND s.channel_id=%s
+          AND s.conversation_id=%s AND s.state='active' AND s.agent_id IS NOT NULL
+          AND e.id=%s::uuid AND e.closed_at IS NULL AND s.resumed_at>=e.accepted_at""",
+        (tenant,channel,conversation,work['id']))
+    return not bool(cur.fetchone())
 
 
 def _return_unavailable_dialog_to_queue(cur, tenant, channel, conversation, message_id, event_at):
@@ -995,7 +1046,8 @@ def _mutate_once(profile, payload, *, connection=None):
                     cur.execute('''UPDATE saas_ai_agent_jobs SET state='skipped',revision=revision+1,
                       lease_token=NULL,lease_until=NULL,error_code='operator_accepted',updated_at=now()
                       WHERE tenant_id=%s::uuid AND provider='connect' AND channel_id=%s
-                        AND conversation_id=%s AND state IN ('queued','processing')''',(tenant,channel,conversation))
+                        AND conversation_id=%s AND state IN ('queued','processing')''', (tenant,channel,conversation))
+                    _pause_direct_agent(cur,tenant,channel,conversation,'operator_accepted')
             else:
                 if takeover:
                     if not row or row['state']!='accepted' or row['operator_id']==actor:
@@ -1013,6 +1065,8 @@ def _mutate_once(profile, payload, *, connection=None):
                     # and case attribution. Only current dialogue ownership moves.
                     if row['state']=='accepted':
                         cur.execute('UPDATE saas_dialog_episodes SET operator_id=%s WHERE tenant_id=%s::uuid AND id=%s::uuid',(target,tenant,row['id']))
+                        if takeover:
+                            _pause_direct_agent(cur,tenant,channel,conversation,'operator_accepted')
                 else:
                     if row['state']!='accepted': raise TenantLinearError('Диалог уже завершён.',409)
                     from tenant_dialog_company_completion import require_on_close

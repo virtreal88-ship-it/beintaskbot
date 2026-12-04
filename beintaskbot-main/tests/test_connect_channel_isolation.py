@@ -32,7 +32,9 @@ def channels(flow, monkeypatch):
     def incoming(channel, text='hello', kind='text', mid=None):
         mid=mid or str(uuid.uuid4());lead=41 if channel==CA else 43
         db.execute("INSERT INTO saas_crm_messages(id,tenant_id,kommo_lead_id,external_id,channel,direction,body,message_type,happened_at) VALUES(%s::uuid,%s::uuid,%s,%s,%s,'incoming',%s,%s,clock_timestamp()) ON CONFLICT(tenant_id,external_id) DO NOTHING",(str(uuid.uuid4()),A,lead,'connect:'+mid,'connect:'+channel,text,kind));db.commit()
-        n=connect.enqueue(A,channel_id=channel,conversation_id='client',lead_id=lead,message_id=mid,event_id=mid,text=text,message_type=kind)
+        observed=db.execute("SELECT happened_at FROM saas_crm_messages WHERE tenant_id=%s::uuid AND external_id=%s",(A,'connect:'+mid))[0]['happened_at']
+        db.commit()
+        n=connect.enqueue(A,channel_id=channel,conversation_id='client',lead_id=lead,message_id=mid,event_id=mid,text=text,message_type=kind,provider_event_at=observed)
         return mid,n
     f['incoming']=incoming
     return f

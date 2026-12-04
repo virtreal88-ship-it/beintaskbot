@@ -59,6 +59,7 @@ def test_group_guard_blocks_before_dedupe_or_delivery_reservation():
 def test_final_locked_direct_send_rechecks_acceptance_without_provider_call():
     conn,cur=connection()
     direct='994700000000@s.whatsapp.net'
+    cur.fetchone.side_effect=[{'present':None}, {'state':'accepted','id':OTHER}, None]
     with patch.object(transport,'_connect',return_value=conn), patch.object(transport,'_schema'), \
          patch.object(transport,'lock_dialog') as lock, patch('tenant_dialog_lifecycle.ai_blocked',return_value=True) as blocked, \
          patch.object(transport,'_request') as network:
@@ -66,7 +67,9 @@ def test_final_locked_direct_send_rechecks_acceptance_without_provider_call():
     lock.assert_called_once_with(cur,TENANT,'connect',CHANNEL,direct)
     blocked.assert_called_once_with(cur,TENANT,'connect',CHANNEL,direct)
     network.assert_not_called()
-    cur.execute.assert_not_called()
+    queries=[call.args[0].lstrip() for call in cur.execute.call_args_list]
+    assert any('FROM saas_dialog_workflows' in sql for sql in queries)
+    assert all(sql.startswith('SELECT') for sql in queries)
 
 
 def test_operator_receipt_stays_channel_local_for_managed_episode():

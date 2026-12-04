@@ -2259,6 +2259,11 @@ def history(profile,provider,lead_id,channel='',conversation='',before=None,anch
                 if not shared_archive:
                     _assignment_display(cur,tenant,policy,[dialog])
                 _hide_shared_ai(dialog)
+                if (not colleague and not shared_archive and not owner_observer and not search_observer
+                        and provider=='connect' and requested_route==history_scope['canonical_route']):
+                    from tenant_ai_agents_store import can_resume_owned_connect
+                    if can_resume_owned_connect(cur,tenant,policy,channel,conversation):
+                        dialog.update(controls_allowed=True,available_actions=['resume'],resume_allowed=True)
             lifecycle=dialog.get('lifecycle')
             work=(lifecycle or {}).get('group_work') or {}
             group_acceptance=work.get('id') if work.get('can_join') else None
