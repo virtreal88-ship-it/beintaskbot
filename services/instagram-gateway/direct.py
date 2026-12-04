@@ -324,8 +324,7 @@ class Direct:
             raise web.HTTPForbidden()
         try:
             if request.method=='POST' and 'automatic' in request.query:
-                if (list(request.query.items()) != [('automatic','1')] or actor!='0'
-                        or os.getenv('INSTAGRAM_AUTOMATIC_GATEWAY_ENABLED')!='1'
+                if (list(request.query.items()) != [('automatic','2')] or actor!='0'
                         or os.getenv('STAGING_MODE','').strip().casefold() in {'1','true','yes','on'}):
                     raise web.HTTPNotFound()
                 if request.content_type!='application/json':
@@ -346,6 +345,8 @@ class Direct:
                 after,since=int(request.query['notice_after']),int(request.query['notice_since'])
                 if len(generation)>32 or not 0<=after<2**63 or not 0<=since<2**63:raise ValueError
                 page=await asyncio.to_thread(self.inbox.notification_page,generation,after,since)
+                if os.getenv('STAGING_MODE','').strip().casefold() not in {'1','true','yes','on'}:
+                    page['automatic_protocol']=2
                 return web.json_response(page,headers={'Cache-Control':'no-store'})
             if (request.method=='GET' and set(request.query)=={'thread','phone_evidence'}
                     and request.query['phone_evidence']=='1'):
