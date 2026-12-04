@@ -60,11 +60,14 @@
   function draw(ctx){
     if(context!==ctx)return;
     const op=window.tenantOperator,visible=new Set();
-    if(window.tenantInstagramComments&&!ctx.commentsButton){
+    if(window.tenantInstagramComments&&ctx.comments&&!ctx.commentsButton){
       const button=el('button','outline');button.type='button';button.textContent=window.tenantInstagramComments.title();
       button.onclick=()=>window.tenantInstagramComments.open(ctx.member,ctx.abort.signal);host.prepend(button);ctx.commentsButton=button;
     }
-    if(ctx.commentsButton)ctx.commentsButton.textContent=window.tenantInstagramComments.title()+(ctx.comments?.unread?' ('+ctx.comments.unread+')':'');
+    if(ctx.commentsButton){
+      ctx.commentsButton.hidden=!ctx.comments;
+      ctx.commentsButton.textContent=window.tenantInstagramComments.title()+(ctx.comments?.unread?' ('+ctx.comments.unread+')':'');
+    }
     for(const row of ctx.rows){
       if(!row.work?.source_revision)continue;
       if(ctx.search && ![row.title,row.username].some(v=>v?.toLowerCase().includes(ctx.search)))continue;
@@ -432,6 +435,7 @@
         const page=await request(ctx,{limit:'100',offset:String(offset)},null,ctx.abort.signal);
         if(context!==ctx)return;
         rows.push(...page.dialogs);
+        if(offset===0&&!page.comments_summary)ctx.comments=null;
         if(offset===0&&page.comments_summary){
           const summary=page.comments_summary;
           if(ctx.loaded&&summary.unread>0&&summary.head>(ctx.comments?.head||0)&&ctx.comments?.head!==undefined){

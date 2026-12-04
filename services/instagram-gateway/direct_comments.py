@@ -106,7 +106,12 @@ def ingest_changes(db,owner,changes):
 
 
 def page(graph,path,fields,cursor):
-    result=graph.request(path,{'fields':fields,'limit':25,**({'after':cursor} if cursor else {})})
+    params={'limit':25,**({'after':cursor} if cursor else {})}
+    try:result=graph.request(path,{**params,'fields':fields})
+    except GraphError as error:
+        # A deployment may permit reading comments but omit optional profile/moderation fields.
+        if error.code!=100 or fields!=FIELDS:raise
+        result=graph.request(path,{**params,'fields':'id,text,timestamp'})
     items=result.get('data');paging=result.get('paging') or {}
     after=(paging.get('cursors') or {}).get('after') if paging.get('next') else None
     if not isinstance(items,list) or len(items)>25 or after is not None and (not isinstance(after,str) or len(after)>4096):
