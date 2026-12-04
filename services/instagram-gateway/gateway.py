@@ -25,7 +25,7 @@ class Provider:
 
     @staticmethod
     def client(settings=None):
-        return Client(settings=settings, session_retry_total=0, public_request_retries_count=0)
+        return Client(settings=settings, with_challenge_flow=False, session_retry_total=0, public_request_retries_count=0)
 
     def authenticate(self, data):
         if not self.enabled:

@@ -37,6 +37,7 @@ def test_encrypted_reopen_scope_and_account_pin(tmp_path):
 
 def test_login_2fa_and_restriction(source):
     provider = Provider(source, True)
+    assert provider.client().with_challenge_flow is False
     client = Mock(user_id='42')
     provider.client = Mock(return_value=client)
     data = {'username':'owner','password':'never-persist-fixture'}
