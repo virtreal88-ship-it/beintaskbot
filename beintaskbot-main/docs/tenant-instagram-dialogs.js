@@ -4,9 +4,9 @@
   const el = (tag, cls) => { const node=document.createElement(tag); if(cls)node.className=cls; return node; };
   const host=el('div'); host.style.display='contents';
   const copy = {
-    ru:['Запрос на переписку','Сообщение','Отправить','Результат отправки неизвестен','Чат временно недоступен','Предыдущие сообщения','Назад'],
-    az:['Mesaj sorğusu','Mesaj','Göndər','Göndərmə nəticəsi məlum deyil','Dialoq müvəqqəti əlçatan deyil','Əvvəlki mesajlar','Geri'],
-    en:['Message request','Message','Send','Send outcome unknown','Chat temporarily unavailable','Earlier messages','Back'],
+    ru:['Запрос на переписку','Сообщение','Отправить','Результат отправки неизвестен','Чат временно недоступен','Предыдущие сообщения','Назад','Ответ доступен в течение 24 часов после сообщения клиента.','Meta отклонила отправку.'],
+    az:['Mesaj sorğusu','Mesaj','Göndər','Göndərmə nəticəsi məlum deyil','Dialoq müvəqqəti əlçatan deyil','Əvvəlki mesajlar','Geri','Müştərinin mesajından sonra 24 saat ərzində cavab verə bilərsiniz.','Meta mesajı qəbul etmədi.'],
+    en:['Message request','Message','Send','Send outcome unknown','Chat temporarily unavailable','Earlier messages','Back','Reply within 24 hours of the customer’s message.','Meta rejected this message.'],
   };
   const labels=()=>copy[window.tenantI18n?.language]||copy.az;
   let context, selected;
@@ -151,6 +151,9 @@
         if(selected!==view)return;
         if(result.state==='accepted'&&result.provider_id){
           sessionStorage.removeItem(pendingKey);view.input.value='';view.notice.textContent='';void refresh(view);
+        }else if(['outside_window','rejected'].includes(result.state)){
+          sessionStorage.removeItem(pendingKey);
+          view.notice.textContent=labels()[result.state==='outside_window'?7:8];
         }else view.notice.textContent=labels()[3];
       }catch{if(selected===view)view.notice.textContent=labels()[3];}
       finally{view.sending=false;view.send.disabled=!view.canReply;view.input.readOnly=false;}

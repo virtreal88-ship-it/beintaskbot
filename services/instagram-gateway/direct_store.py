@@ -1,5 +1,6 @@
 """Direct history and send receipts for the account pinned to this volume."""
 from contextlib import closing
+from datetime import datetime
 import hashlib
 import json
 import time
@@ -23,8 +24,6 @@ class Inbox:
                 CREATE TABLE IF NOT EXISTS reads (
                     actor TEXT NOT NULL, thread TEXT NOT NULL, ts INTEGER NOT NULL, id TEXT NOT NULL,
                     PRIMARY KEY(actor,thread));
-                CREATE TABLE IF NOT EXISTS gaps (
-                    thread TEXT PRIMARY KEY, anchor TEXT NOT NULL, depth INTEGER NOT NULL);
                 CREATE TABLE IF NOT EXISTS sends (
                     request TEXT PRIMARY KEY, actor TEXT NOT NULL, thread TEXT NOT NULL,
                     fingerprint TEXT NOT NULL, state TEXT NOT NULL, provider_id TEXT);
@@ -36,46 +35,54 @@ class Inbox:
         return row[0] if row else None
 
     @staticmethod
-    def message(db, thread, item, owner):
-        if not item.id or not item.timestamp or item.thread_id and str(item.thread_id) != thread:
-            raise ValueError('invalid_message')
-        sender = str(item.user_id or '')
-        outgoing = item.is_sent_by_viewer if item.is_sent_by_viewer is not None else (
-            sender == owner if sender else None)
-        direction = 'unknown' if outgoing is None else ('outgoing' if outgoing else 'incoming')
-        # Keep only the type and timestamp for disappearing content.
-        body = (item.text or '') if not item.is_shh_mode and item.item_type == 'text' else ''
-        db.execute("""INSERT INTO messages(thread,id,sender,direction,kind,body,ts) VALUES(?,?,?,?,?,?,?)
-                   ON CONFLICT(thread,id) DO NOTHING""", (
-                   thread,str(item.id),sender,direction,item.item_type or 'unknown',body,
-                   int(item.timestamp.timestamp()*1_000_000)))
+    def timestamp(value):
+        if isinstance(value, (int, float)) or (isinstance(value, str) and value.isdecimal()):
+            return int(float(value) * 1_000_000)
+        parsed = datetime.fromisoformat(value)
+        if parsed.tzinfo is None:
+            raise ValueError('missing_timezone')
+        return int(parsed.timestamp() * 1_000_000)
 
-    def save_page(self, folder, threads, cursor, owner):
+    def save_page(self, folder, threads, cursor, owners):
         with closing(self.source.connect()) as db, db:
             for thread in threads:
-                peer = next((p for p in thread.users if str(p.pk) != owner), None) if not thread.is_group else None
-                if not str(thread.id).isdecimal() or not thread.last_activity_at:
+                thread_id = thread['id']
+                if not isinstance(thread_id, str) or not thread_id:
                     raise ValueError('invalid_thread')
-                if thread.messages:
-                    previous = db.execute("SELECT id,ts FROM messages WHERE thread=? ORDER BY ts DESC,id DESC LIMIT 1",
-                                          (str(thread.id),)).fetchone()
-                    if previous and min(m.timestamp.timestamp()*1_000_000 for m in thread.messages)>previous['ts']:
-                        db.execute("INSERT OR IGNORE INTO gaps VALUES(?,?,50)",(str(thread.id),previous['id']))
-                last_seen = thread.last_seen_at.get(owner)
-                seen = int(last_seen.timestamp.timestamp()*1_000_000) if last_seen else 0
-                db.execute("""INSERT INTO threads(id,title,peer,username,avatar,pending,updated,provider_seen) VALUES(?,?,?,?,?,?,?,?)
-                    ON CONFLICT(id) DO UPDATE SET title=excluded.title,peer=excluded.peer,username=excluded.username,
-                    avatar=excluded.avatar,pending=excluded.pending,updated=excluded.updated,
-                    provider_seen=max(threads.provider_seen,excluded.provider_seen) WHERE excluded.updated>=threads.updated""",
-                    (str(thread.id), (peer.full_name or peer.username if peer else thread.thread_title) or thread.id,
-                     str(peer.pk) if peer else None,peer.username if peer else None,
-                     str(peer.profile_pic_url) if peer and peer.profile_pic_url else None,
-                     int(thread.pending),int(thread.last_activity_at.timestamp()*1_000_000),seen))
-                for item in thread.messages:
-                    self.message(db,str(thread.id),item,owner)
+                participants = {str(p['id']): p for p in (thread.get('participants') or {}).get('data', [])}
+                items = (thread.get('messages') or {}).get('data', [])
+                if not participants:
+                    # Some responses contain only message endpoints. Use verified sender/recipient IDs.
+                    for item in items:
+                        sender = item.get('from') or {}
+                        recipients = (item.get('to') or {}).get('data', [])
+                        if sender.get('id') and len(recipients) == 1 and recipients[0].get('id'):
+                            endpoints = {str(p['id']): p for p in (sender, recipients[0])}
+                            if owners.intersection(endpoints):
+                                participants.update(endpoints)
+                peer_ids = set(participants) - owners
+                peer = peer_ids.pop() if len(peer_ids) == 1 and owners.intersection(participants) else None
+                user = participants.get(peer, {})
+                title = user.get('name') or user.get('username') or peer or 'Instagram'
+                updated = self.timestamp(thread['updated_time'])
+                db.execute("""INSERT INTO threads VALUES(?,?,?,?,?,0,?,0)
+                    ON CONFLICT(id) DO UPDATE SET title=excluded.title,peer=excluded.peer,
+                    username=excluded.username,updated=excluded.updated WHERE excluded.updated>=threads.updated""",
+                    (thread_id, title, peer, user.get('username'), None, updated))
+                for item in items:
+                    sender = str((item.get('from') or {}).get('id') or '')
+                    direction = 'outgoing' if sender in owners else 'incoming' if peer and sender == peer else 'unknown'
+                    if not isinstance(item.get('id'), str) or not item['id']:
+                        raise ValueError('invalid_message_id')
+                    body = item.get('message') or ''
+                    db.execute("""INSERT INTO messages VALUES(?,?,?,?,?,?,?)
+                        ON CONFLICT(thread,id) DO UPDATE SET ts=excluded.ts,body=excluded.body,
+                        kind=excluded.kind,sender=excluded.sender,direction=excluded.direction""",
+                        (thread_id, item['id'], sender, direction, 'text' if body else 'attachment',
+                         body, self.timestamp(item['created_time'])))
             if folder:
                 db.execute("""INSERT INTO cursors VALUES(?,?,?) ON CONFLICT(name) DO UPDATE SET
-                    cursor=excluded.cursor,updated=excluded.updated""",(folder,cursor,int(time.time())))
+                    cursor=excluded.cursor,updated=excluded.updated""", (folder, cursor, int(time.time())))
 
     def dialogs(self, offset, limit, actor=''):
         with closing(self.source.connect()) as db:
@@ -114,23 +121,6 @@ class Inbox:
             return [dict(row) for row in db.execute(f"""SELECT * FROM messages WHERE thread=? {boundary}
                 ORDER BY ts DESC,id DESC LIMIT ?""", (*args,limit))][::-1]
 
-    def history_size(self, thread):
-        with closing(self.source.connect()) as db:
-            return db.execute("SELECT count(*) FROM messages WHERE thread=?", (thread,)).fetchone()[0]
-
-    def gap(self):
-        with closing(self.source.connect()) as db:
-            row = db.execute("SELECT * FROM gaps ORDER BY depth,thread LIMIT 1").fetchone()
-            return dict(row) if row else None
-
-    def advance_gap(self, gap, messages):
-        with closing(self.source.connect()) as db, db:
-            if any(str(m.id)==gap['anchor'] for m in messages) or len(messages)<gap['depth']:
-                db.execute("DELETE FROM gaps WHERE thread=? AND anchor=?", (gap['thread'],gap['anchor']))
-            else:
-                db.execute("UPDATE gaps SET depth=? WHERE thread=? AND anchor=?",
-                           (gap['depth']+100,gap['thread'],gap['anchor']))
-
     def reserve_send(self, request, actor, thread, text):
         request = str(UUID(request))
         digest = hashlib.sha256(json.dumps([actor,thread,text],ensure_ascii=False).encode()).hexdigest()
@@ -141,13 +131,25 @@ class Inbox:
                 if row['fingerprint'] != digest:
                     raise ValueError('request_changed')
                 return False, {'state':row['state'], 'provider_id':row['provider_id']}
-            if not db.execute("SELECT 1 FROM threads WHERE id=?", (thread,)).fetchone():
+            peer = db.execute("SELECT peer FROM threads WHERE id=?", (thread,)).fetchone()
+            if not peer:
                 raise LookupError('unknown_thread')
+            incoming = db.execute("""SELECT max(ts) FROM messages
+                WHERE thread=? AND direction='incoming' AND sender=?""", (thread, peer[0])).fetchone()[0]
+            if not peer[0] or not incoming or incoming <= (time.time() - 86400) * 1_000_000:
+                return False, {'state': 'outside_window'}
             db.execute("INSERT INTO sends VALUES(?,?,?,?,'unknown',NULL)", (request,actor,thread,digest))
-            return True, {'state':'unknown'}
+            return True, {'recipient':peer[0]}
 
-    def accepted(self, request, thread, message, owner):
+    def accepted(self, request, thread, message_id, owner, body):
+        now = int(time.time() * 1_000_000)
         with closing(self.source.connect()) as db, db:
-            self.message(db,thread,message,owner)
+            db.execute("INSERT OR IGNORE INTO messages VALUES(?,?,?,'outgoing','text',?,?)",
+                       (thread, message_id, owner, body, now))
+            db.execute("UPDATE threads SET updated=max(updated,?) WHERE id=?", (now, thread))
             db.execute("UPDATE sends SET state='accepted',provider_id=? WHERE request=? AND thread=?",
-                       (str(message.id),request,thread))
+                       (message_id, request, thread))
+
+    def rejected(self, request):
+        with closing(self.source.connect()) as db, db:
+            db.execute("UPDATE sends SET state='rejected' WHERE request=? AND state='unknown'", (request,))

@@ -7,7 +7,7 @@ from unittest.mock import Mock
 import pytest
 from aiohttp.test_utils import TestClient, TestServer
 from cryptography.fernet import Fernet, InvalidToken
-from instagrapi import exceptions as ig
+from graph import Graph, GraphError
 
 from account import Source
 from gateway import Provider, create_app
@@ -21,7 +21,7 @@ def source(tmp_path):
 def test_encrypted_reopen_scope_and_account_pin(tmp_path):
     path, key = tmp_path/'source.sqlite', Fernet.generate_key()
     source = Source(path, key, 'tenant', 'source')
-    settings = {'authorization_data':{'sessionid':'private-session-fixture'}}
+    settings = {'graph_token':'private-session-fixture'}
     source.save(42, 'example', settings)
     assert b'private-session-fixture' not in path.read_bytes()
     assert Source(path, key, 'tenant', 'source').restore() == ('42', settings)
@@ -35,27 +35,42 @@ def test_encrypted_reopen_scope_and_account_pin(tmp_path):
         source.save(43, 'another', settings)
 
 
-def test_login_2fa_and_restriction(source):
+def test_meta_authorization_pins_identity_and_requires_messaging_access(source):
     provider = Provider(source, True)
-    assert provider.client().with_challenge_flow is False
-    client = Mock(user_id='42')
+    client = Mock()
     provider.client = Mock(return_value=client)
-    data = {'username':'owner','password':'never-persist-fixture'}
-    client.login.side_effect = ig.TwoFactorRequired('test')
-    assert provider.authenticate(data)['state'] == 'code_required'
-    client.login.side_effect = None
-    client.account_info.return_value = SimpleNamespace(pk=42, username='owner')
-    client.get_settings.return_value = {'cookies':{'sessionid':'sample'}}
-    assert provider.authenticate({**data,'code':'123456'})['state'] == 'connected'
-    assert b'never-persist-fixture' not in Path(source.path).read_bytes()
-    assert 'never-persist-fixture' not in str(source.restore())
-    source.disconnect()
-    client.login.side_effect = ig.ClientThrottledError('test')
-    assert provider.authenticate(data)['state'] == 'restricted'
-    calls = client.login.call_count
-    source.disconnect()
-    assert provider.authenticate(data)['retry_at'] > time.time()
-    assert client.login.call_count == calls
+    data = {'username':'@owner','access_token':'opaque-meta-fixture' * 3}
+    client.identity.return_value = {'user_id':'42', 'id':'34', 'username':'other'}
+    assert provider.authenticate(data)['state'] == 'different_account'
+    assert source.restore() is None
+    source.transition('disconnected')
+    client.identity.return_value['username'] = 'owner'
+    client.conversations.side_effect = GraphError(403, 10)
+    assert provider.authenticate(data)['state'] == 'permission_required'
+    assert source.restore() is None
+    client.conversations.side_effect = None
+    assert provider.authenticate(data)['state'] == 'connected'
+    assert source.restore()[1]['scoped_id'] == '34'
+    assert data['access_token'].encode() not in source.path.read_bytes()
+
+
+def test_graph_uses_signed_in_account_and_official_api(monkeypatch):
+    from unittest.mock import patch
+    from graph import Graph
+    with patch('graph.http.client.HTTPSConnection') as connect:
+        response = connect.return_value.getresponse.return_value
+        response.status = 200
+        response.read.return_value = b'{"data":[{"user_id":"42","username":"owner"}]}'
+        assert Graph('fixture').identity()['user_id'] == '42'
+        assert connect.call_args.args == ('graph.instagram.com',)
+        method, path = connect.return_value.request.call_args.args
+        assert method == 'GET' and path.startswith('/v27.0/me?')
+        assert 'fixture' not in path
+        response.status = 302
+        response.read.return_value = b''
+        with pytest.raises(GraphError):
+            Graph('fixture').reply('7', 'hello')
+        assert connect.return_value.request.call_count == 2
 
 
 def test_private_scope_and_disabled_transport(source):
@@ -68,7 +83,7 @@ def test_private_scope_and_disabled_transport(source):
             for invalid in ({}, {**headers,'X-Source-Id':'other'}, {**headers,'X-Tenant-Id':'other'}):
                 assert (await client.get('/v1/account', headers=invalid)).status == 403
             assert (await client.get('/health')).status == 200
-            resp = await client.post('/v1/account', headers=headers, json={'action':'login'})
+            resp = await client.post('/v1/account', headers=headers, json={'action':'connect','access_token':'x','username':'owner'})
             assert await resp.json() == {'state':'disabled'}
             provider.client.assert_not_called()
     asyncio.run(run())

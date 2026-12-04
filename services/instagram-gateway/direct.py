@@ -1,11 +1,12 @@
 """Bounded polling of inbox and requests, with durable message and send identities."""
 import asyncio
 from contextlib import suppress
-from time import monotonic
+import time
+from http.client import HTTPException
 from uuid import UUID
 
 from aiohttp import web
-from instagrapi import exceptions as ig
+from graph import GraphError
 from direct_store import Inbox
 
 
@@ -14,79 +15,74 @@ class Direct:
         self.provider = provider
         self.lock = lock
         self.inbox = Inbox(provider.source)
-        self.folder = 0
-        self.business_account = None
-        self.account_checked_at = 0
+        self.backfill = False
 
     def session(self):
-        if self.provider.status()['state'] != 'connected':
+        state = self.provider.status()
+        if state['state'] != 'connected':
             raise web.HTTPConflict()
+        if state['retry_at'] > time.time():
+            raise web.HTTPTooManyRequests()
         restored = self.provider.source.restore()
-        if not restored:
+        if not restored or not restored[1].get('graph_token'):
             raise web.HTTPConflict()
         owner, settings = restored
-        client = self.provider.client(settings)
-        if str(client.user_id) != owner:
-            raise ValueError('account_mismatch')
-        return owner, client
+        return owner, settings, self.provider.client(settings['graph_token'])
 
     def sync(self):
-        owner, client = self.session()
-        # Alternate top pages (new leads) and continuation pages (older requests and history).
-        folders = ('inbox', 'requests', 'general')
-        slot = self.folder
-        self.folder = (slot + 1) % (2 * len(folders) + 1)
-        if slot == 2 * len(folders):
-            gap = self.inbox.gap()
-            if gap:
-                thread = client.direct_thread(int(gap['thread']), amount=gap['depth'])
-                if str(thread.id) != gap['thread']:
-                    raise ValueError('thread_mismatch')
-                self.inbox.save_page(None,[thread],None,owner)
-                self.inbox.advance_gap(gap,thread.messages)
-            return
-        folder = folders[slot % len(folders)]
-        continuation = slot >= len(folders)
-        cursor = self.inbox.cursor(folder)
-        if continuation and not cursor:
-            return
-        page_cursor = cursor if continuation else None
-        if folder == 'requests':
-            threads, after = client.direct_pending_chunk(cursor=page_cursor)
-        elif folder == 'general':
-            if self.business_account is None or monotonic() - self.account_checked_at >= 86400:
-                account = client.account_info()
-                if str(account.pk) != owner:
-                    raise ValueError('account_mismatch')
-                self.business_account = account.is_business
-                self.account_checked_at = monotonic()
-            if not self.business_account:
+        owner, settings, client = self.session()
+        if time.time() - settings['refreshed_at'] >= 30 * 86400:
+            refreshed = client.refresh()
+            new_client = self.provider.client(refreshed)
+            identity = new_client.identity()
+            if str(identity['user_id']) != owner:
+                self.provider.source.transition('different_account')
                 return
-            threads, after = client.direct_threads_chunk(box='general', cursor=page_cursor)
-        else:
-            threads, after = client.direct_threads_chunk(cursor=page_cursor)
-        # A head refresh must never overwrite a still-outstanding backfill cursor.
-        advance = continuation or not cursor
-        self.inbox.save_page(folder if advance else None, threads, after, owner)
+            settings = {'graph_token': refreshed, 'refreshed_at': int(time.time()),
+                        'scoped_id': str(identity.get('id') or '')}
+            self.provider.source.save(owner, identity['username'], settings)
+            client = new_client
+        cursor = self.inbox.cursor('graph_conversations')
+        after = cursor if self.backfill else None
+        self.backfill = not self.backfill
+        try:
+            threads, next_cursor = client.conversations(after)
+        except GraphError as exc:
+            if after and exc.code == 100:
+                self.inbox.save_page('graph_conversations', [], None, {owner})
+                return
+            raise
+        # Fresh pages never replace a pending continuation; commit messages and cursor together.
+        self.inbox.save_page('graph_conversations' if after or not cursor else None, threads,
+                             next_cursor, {x for x in (owner, settings.get('scoped_id')) if x})
 
     async def poll(self, app):
         async def run():
-            delay = 30
+            delay = 2
             while True:
                 await asyncio.sleep(delay)
-                if self.lock.locked() or self.provider.status()['state'] != 'connected':
-                    delay = 30
+                state = self.provider.status()
+                if self.lock.locked() or state['state'] != 'connected':
+                    delay = 5
+                    continue
+                if state['retry_at'] > time.time():
+                    delay = min(60, max(1, state['retry_at']-time.time()))
                     continue
                 async with self.lock:
                     try:
                         await asyncio.to_thread(self.sync)
-                        delay = 30
-                    except (ig.ClientConnectionError, ig.ClientRequestTimeout, ig.ClientIncompleteReadError):
-                        delay = min(delay*2,900)
-                    except ig.ClientError as exc:
-                        self.provider.pause(exc)
-                    except Exception:
-                        self.provider.source.transition('unavailable', 60)
+                        self.provider.source.sync_result('ok')
+                        delay = 35
+                    except GraphError as exc:
+                        self.provider.source.sync_result(exc.state)
+                        if exc.state == 'restricted':
+                            self.provider.source.transition('connected', max(60, exc.retry))
+                        if exc.state in ('permission_required', 'login_required'):
+                            self.provider.source.transition(exc.state)
+                        delay = max(exc.retry, min(900, max(delay * 2, 60)))
+                    except (OSError, HTTPException, ValueError, KeyError, TypeError):
+                        self.provider.source.sync_result('unavailable')
+                        delay = min(900, max(delay * 2, 60))
         task = asyncio.create_task(run())
         try:
             yield
@@ -97,43 +93,28 @@ class Direct:
 
     def send(self, request, actor, thread, text):
         request = str(UUID(request))
-        if not isinstance(text,str) or not text.strip() or len(text.encode()) > 1000:
+        if not isinstance(text, str) or not text.strip() or len(text.encode()) > 1000:
             raise ValueError('invalid_text')
-        owner, client = self.session()
-        fresh, receipt = self.inbox.reserve_send(request,actor,thread,text)
+        owner, _, client = self.session()
+        fresh, receipt = self.inbox.reserve_send(request, actor, thread, text)
         if not fresh:
             return receipt
-        # The library retries private requests after ambiguous timeouts. Guard the
-        # actual HTTP call as well as the durable CRM request. Block redirects on POST.
-        network_request = client.private.request
-        started = False
-        def once(method, url, **kwargs):
-            nonlocal started
-            if method.upper() == 'POST':
-                if started:
-                    raise RuntimeError('send_outcome_unknown')
-                started = True
-                kwargs['allow_redirects'] = False
-            return network_request(method,url,**kwargs)
-        client.private.request = once
         try:
-            message = client.direct_send(text, thread_ids=[int(thread)])
-            self.inbox.accepted(request,thread,message,owner)
-        except ig.ClientError as exc:
-            self.provider.pause(exc)
-            return receipt
-        except Exception:
-            return receipt
-        return {'state':'accepted', 'provider_id':str(message.id)}
-
-    def extend_history(self, thread, limit):
-        owner, client = self.session()
-        amount = self.inbox.history_size(thread) + limit
-        fetched = client.direct_thread(int(thread),amount=amount)
-        if str(fetched.id) != thread:
-            raise LookupError('unknown_thread')
-        self.inbox.save_page(None,[fetched],None,owner)
-        return len(fetched.messages) >= amount
+            message_id = client.reply(receipt['recipient'], text)
+            self.inbox.accepted(request, thread, message_id, owner, text)
+        except GraphError as exc:
+            if 400 <= exc.status < 500:
+                if exc.state == 'restricted':
+                    self.provider.source.sync_result(exc.state)
+                    self.provider.source.transition('connected', max(60, exc.retry))
+                if exc.state == 'login_required':
+                    self.provider.source.transition(exc.state)
+                self.inbox.rejected(request)
+                return {'state':'rejected'}
+            return {'state':'unknown'}
+        except (OSError, HTTPException, ValueError):
+            return {'state':'unknown'}
+        return {'state':'accepted', 'provider_id':message_id}
 
     async def serve(self, request):
         if self.provider.status()['state'] != 'connected':
@@ -160,19 +141,8 @@ class Direct:
                 thread = request.query.get('thread')
                 if thread:
                     before = request.query.get('before')
-                    messages = self.inbox.history(thread,limit,before)
-                    more = True
-                    if before and len(messages)<limit:
-                        if self.lock.locked():
-                            raise web.HTTPTooManyRequests()
-                        async with self.lock:
-                            try:
-                                more = await asyncio.to_thread(self.extend_history,thread,limit)
-                            except ig.ClientError as exc:
-                                self.provider.pause(exc)
-                                raise web.HTTPServiceUnavailable() from None
-                        messages = self.inbox.history(thread,limit,before)
-                    result = {'messages':messages,'more':more or len(messages)==limit}
+                    messages = self.inbox.history(thread, limit+1, before)
+                    result = {'messages':messages[-limit:], 'more':len(messages)>limit}
                 else:
                     offset = max(0,int(request.query.get('offset',0)))
                     result = {'dialogs':self.inbox.dialogs(offset,limit,actor)}
