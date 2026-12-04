@@ -142,9 +142,11 @@
       if(new TextEncoder().encode(text).length>1000){view.notice.textContent='Instagram · 1000 bytes';return;}
       view.sending=true;view.send.disabled=true;view.input.readOnly=true;
       try{
+        const hash=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(text));
+        const fingerprint=Array.from(new Uint8Array(hash),n=>n.toString(16).padStart(2,'0')).join('');
         const previous=JSON.parse(sessionStorage.getItem(pendingKey)||'null');
-        const requestId=previous?.text===text?previous.id:crypto.randomUUID();
-        sessionStorage.setItem(pendingKey,JSON.stringify({id:requestId,text}));
+        const requestId=previous?.fingerprint===fingerprint?previous.id:crypto.randomUUID();
+        sessionStorage.setItem(pendingKey,JSON.stringify({id:requestId,fingerprint}));
         const result=await request(ctx,{}, {request:requestId,thread:row.id,text},view.abort.signal);
         if(selected!==view)return;
         if(result.state==='accepted'&&result.provider_id){

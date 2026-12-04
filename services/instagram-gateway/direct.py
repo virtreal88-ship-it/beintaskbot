@@ -55,13 +55,18 @@ class Direct:
 
     async def poll(self, app):
         async def run():
+            delay = 30
             while True:
-                await asyncio.sleep(30)
+                await asyncio.sleep(delay)
                 if self.lock.locked() or self.provider.status()['state'] != 'connected':
+                    delay = 30
                     continue
                 async with self.lock:
                     try:
                         await asyncio.to_thread(self.sync)
+                        delay = 30
+                    except (ig.ClientConnectionError, ig.ClientRequestTimeout, ig.ClientIncompleteReadError):
+                        delay = min(delay*2,900)
                     except ig.ClientError as exc:
                         self.provider.pause(exc)
                     except Exception:

@@ -1,0 +1,40 @@
+name: Instagram Direct access and delivery
+on:
+  pull_request:
+    paths:
+      - 'services/instagram-gateway/**'
+      - 'beintaskbot-main/tenant_instagram*.py'
+      - 'beintaskbot-main/tests/test_instagram*'
+      - 'beintaskbot-main/docs/tenant-instagram-dialogs.js'
+      - 'beintaskbot-main/ui/src/instagram-connection.jsx'
+      - '.github/workflows/instagram-gateway.yml'
+permissions:
+  contents: read
+jobs:
+  session-and-receipts:
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install -r services/instagram-gateway/requirements.txt pytest
+      - run: python -B -m pytest -q services/instagram-gateway
+  crm-access:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    defaults:
+      run:
+        working-directory: beintaskbot-main
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install -r requirements.txt pytest
+      - run: python -B -m pytest -q tests/test_instagram_account_access.py tests/test_tenant_web_routes.py
+      - run: npm install --prefix .support-test-deps --no-save playwright@1.64.0
+      - run: node tests/test_instagram_owner_inbox_browser.cjs
+        env:
+          CHROMIUM_EXECUTABLE_PATH: /usr/bin/google-chrome
