@@ -149,3 +149,53 @@ def test_tiktok_proof_is_generation_specific(monkeypatch):
         assert await access.tiktok_confirmation(PROFILE, route) != await access.tiktok_confirmation(PROFILE, route)
     asyncio.run(exercise())
     assert all(call.kwargs == {'timeout':1.5} for call in verify.await_args_list)
+
+
+def test_instagram_proof_opt_in_exact_assignment_and_source(db,monkeypatch):
+    import json
+    from tenant_instagram_work import provision_schema, source_revision
+
+    route=dict(provider='instagram',channel_id=CA,conversation_id='instagram-native',lead_id=0)
+    proof=dict(peer='555',generation='a'*32)
+    enable(monkeypatch)
+    monkeypatch.setenv('DIALOG_READ_ACCESS_PROVIDERS','connect,tiktok,instagram')
+    monkeypatch.setenv('INSTAGRAM_TENANT_ID',A)
+    monkeypatch.setenv('INSTAGRAM_SOURCE_ID',CA)
+    monkeypatch.setenv('INSTAGRAM_INBOX_ENABLED','1')
+    monkeypatch.setattr(platform,'_connect',lambda:db)
+    assert access.normalize(route)==route
+    assert 'instagram' in access.enabled_providers(PROFILE)
+    assert 'instagram' not in access.enabled_providers(dict(PROFILE,tenant_id=B))
+    with db.cursor() as cur:provision_schema(cur)
+    db.execute("""INSERT INTO saas_tenant_members(tenant_id,telegram_id,role,display_name,permissions)
+        VALUES(%s,33,'operator','Staff','["dialogs:view"]') ON CONFLICT DO NOTHING""",(A,))
+    db.execute("""INSERT INTO saas_tenant_workflow_policies(tenant_id,policy_key,value) VALUES(%s,%s,%s::jsonb)""",
+        (A,'instagram_dialog_source_'+CA,json.dumps({'employee_ids':[33]})))
+    db.commit()
+    assert access.instagram_work_confirmation(PROFILE,route,proof)==access.scope_key(A,route,source_revision(CA,proof['generation'],proof['peer']))
+    with pytest.raises(TenantLinearError,match='dialog_unavailable'):
+        access.instagram_work_confirmation(PROFILE,dict(route,channel_id=CB),proof)
+    db.execute("""INSERT INTO saas_instagram_dialog_work(tenant_id,source_id,thread,source_revision,state,operator_id,revision)
+        VALUES(%s,%s,%s,%s,'accepted',11,1)""",(A,CA,route['conversation_id'],source_revision(CA,proof['generation'],proof['peer'])))
+    db.commit()
+    with pytest.raises(TenantLinearError,match='dialog_unavailable'):
+        access.instagram_work_confirmation(PROFILE,route,proof)
+    db.execute("UPDATE saas_instagram_dialog_work SET state='closed' WHERE tenant_id=%s AND thread=%s",(A,route['conversation_id']))
+    db.commit()
+    assert access.instagram_work_confirmation(PROFILE,route,proof)
+    db.execute("DELETE FROM saas_tenant_workflow_policies WHERE tenant_id=%s AND policy_key=%s",(A,'instagram_dialog_source_'+CA))
+    db.commit()
+    with pytest.raises(TenantLinearError,match='dialog_unavailable'):
+        access.instagram_work_confirmation(PROFILE,route,proof)
+
+
+def test_social_pilot_flags_do_not_expand_shared_tenant_scope(monkeypatch):
+    monkeypatch.setenv("DIALOG_READ_ACCESS_TENANTS", A)
+    monkeypatch.setenv("DIALOG_READ_ACCESS_PROVIDERS", "connect")
+    monkeypatch.setenv("DIALOG_READ_ACCESS_INSTAGRAM_TENANTS", A)
+    monkeypatch.setenv("DIALOG_READ_ACCESS_TIKTOK_TENANTS", B)
+    assert access.enabled_providers(PROFILE) == ["connect", "instagram"]
+    assert access.enabled_providers(dict(PROFILE, tenant_id=B)) == ["tiktok"]
+    assert access.enabled_providers({}) == []
+    monkeypatch.delenv("DIALOG_READ_ACCESS_INSTAGRAM_TENANTS")
+    assert access.enabled_providers(PROFILE) == ["connect"]

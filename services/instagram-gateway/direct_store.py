@@ -139,6 +139,25 @@ class Inbox:
         with closing(self.source.connect()) as db:
             return self.account_identity(db)
 
+    def read_scope(self, thread):
+        if not thread or len(thread)>512 or any(ord(c)<33 for c in thread):
+            raise ValueError('invalid_thread')
+        with closing(self.source.connect()) as db:
+            db.execute('BEGIN')
+            peer=self.check_route(db,thread,None)
+            return {**self.account_identity(db),'thread':thread,'peer':peer}
+
+    def history_page(self, thread, actor, limit, before=None):
+        # Bind the transcript to the same account/thread snapshot as its identity.
+        with closing(self.source.connect()) as db:
+            db.execute('BEGIN')
+            identity=self.account_identity(db)
+            rows=self.dialogs(0,1,actor,thread=thread,connection=db)
+            if not rows:
+                raise LookupError('unknown_thread')
+            messages=self.history(thread,limit+1,before,connection=db)
+            return {'dialog':{**rows[0],**identity},'messages':messages[-limit:],'more':len(messages)>limit,'read_scope_snapshot':True}
+
     def notification_page(self, generation, after, since):
         """Read immutable arrivals without turning historical imports into new leads."""
         with closing(self.source.connect()) as db:
@@ -156,8 +175,9 @@ class Inbox:
                     for r in rows if r['confirmed'] and r['first_seen_us']>=since and since<=r['ts']<=r['first_seen_us']+300_000_000]
             return {'generation':current,'after':rows[-1]['seq'] if rows else after,'since':since,'events':events}
 
-    def dialogs(self, offset, limit, actor='', thread=None):
-        with closing(self.source.connect()) as db:
+    def dialogs(self, offset, limit, actor='', thread=None, *, connection=None):
+        from contextlib import nullcontext
+        with (nullcontext(connection) if connection is not None else closing(self.source.connect())) as db:
             conditions = 'AND t.id=?' if thread is not None else ''
             arguments = (actor,thread,limit,offset) if thread is not None else (actor,limit,offset)
             return [dict(row) for row in db.execute(f"""SELECT t.*, (SELECT body FROM messages m
@@ -202,8 +222,9 @@ class Inbox:
                     >(reads.ts,coalesce((SELECT first_seen_us FROM incoming_receipts WHERE thread=reads.thread AND message=reads.id),0),reads.id)""",
                 (actor,thread,*row))
 
-    def history(self, thread, limit, before=None):
-        with closing(self.source.connect()) as db:
+    def history(self, thread, limit, before=None, *, connection=None):
+        from contextlib import nullcontext
+        with (nullcontext(connection) if connection is not None else closing(self.source.connect())) as db:
             self.check_route(db, thread, None)
             args = [thread]
             boundary = ''

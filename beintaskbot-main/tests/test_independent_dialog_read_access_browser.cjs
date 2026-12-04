@@ -14,14 +14,15 @@ async function observed(promise,label){let timer;try{return await Promise.race([
 async function scenario(browser,kind){
  const group=kind==='connect-group',provider=group?'connect':kind;
  const wa=group?{...globalWa,conversation_id:'1234567890-123456@g.us',customer_kind:'group',customer_name:'Synthetic group'}:globalWa;
- const page=await browser.newPage({viewport:{width:1280,height:780}}),tik=provider==='tiktok';
- const editor=tik?'[data-tiktok-chat] .operator-composer textarea':'#chatText',log=tik?'[data-tiktok-chat] [data-message-id]':'#chatRows [data-message-id]';
- const earlier=tik?page.getByRole('button',{name:'Загрузить раньше',exact:true}):page.locator('#operatorEarlier');
+ const page=await browser.newPage({viewport:{width:1280,height:780}}),tik=provider==='tiktok',ig=provider==='instagram';
+ const igThread='instagram-synthetic',igWork={state:'accepted',operator:'33',revision:1,source_revision:'b'.repeat(64)};
+ const editor=tik?'[data-tiktok-chat] .operator-composer textarea':ig?'#operatorConversationContent .operator-composer textarea':'#chatText',log=tik?'[data-tiktok-chat] [data-message-id]':ig?'#operatorConversationContent .operator-chat-history [data-message-id]':'#chatRows [data-message-id]';
+ const earlier=tik?page.getByRole('button',{name:'Загрузить раньше',exact:true}):ig?page.locator('#operatorConversationContent .operator-history-tools button').first():page.locator('#operatorEarlier');
  const row=(id)=>page.locator(log+'[data-message-id="m'+id+'"]');
  let head=50,historyGate=null,accessGate=null,denied=false,checks=0,checkFlight=0,maxFlight=0,revision=1;
  const errors=[];page.on('pageerror',error=>errors.push(error.message));
- const profile={success:true,member:{tenant_id:tenant,telegram_id:33,role:'operator',active:true,permissions:['dialogs']},
-   capabilities:{modules:{dialogs:true},dialog_read_access_providers:[provider],...(group?{dialog_read_access_groups:true}:{}),...(tik?{tiktok_inbox:channel}:{})}};
+ const profile={success:true,member:{tenant_id:tenant,telegram_id:33,role:ig?'employee':'operator',active:true,permissions:['dialogs']},
+   capabilities:{modules:{dialogs:true},dialog_read_access_providers:[provider],...(group?{dialog_read_access_groups:true}:{}),...(tik?{tiktok_inbox:channel}:ig?{instagram_inbox:channel}:{})}};
  await page.clock.install();
  await page.route('**/*',async route=>{
    const job=route.request(),{pathname:name,searchParams:q}=new URL(job.url());
@@ -30,7 +31,7 @@ async function scenario(browser,kind){
    if(name.startsWith('/assets/')){const file=path.join(docs,path.basename(name));return fs.existsSync(file)?route.fulfill({path:file}):route.fulfill({status:404,body:''});}
    if(name==='/api/platform/me')return reply(profile);
    if(name.endsWith('/dialogs/read-access')){
-     const data=job.postDataJSON();assert.deepEqual(data.route,tik?{provider,channel_id:channel,conversation_id:thread,lead_id:0}:
+     const data=job.postDataJSON();assert.deepEqual(data.route,tik?{provider,channel_id:channel,conversation_id:thread,lead_id:0}:ig?{provider,channel_id:channel,conversation_id:igThread,lead_id:0}:
        {provider,channel_id:channel,conversation_id:wa.conversation_id,lead_id:wa.lead_id});
      checks++;checkFlight++;maxFlight=Math.max(maxFlight,checkFlight);
      try{
@@ -47,31 +48,37 @@ async function scenario(browser,kind){
    const ttAPI=name==='/api/platform/integrations/tiktok/dialogs';
    if(ttAPI&&q.has('ai'))return reply({available:false});
    if(ttAPI&&job.method()==='POST')return reply({status:'ok'});
-   if(ttAPI&&q.has('thread')||name.endsWith('/dialogs/history')){
+   const igAPI=name==='/api/platform/integrations/instagram/dialogs';
+   if(igAPI&&job.method()==='POST')return reply({state:'read'});
+   if(igAPI&&!q.has('thread'))return reply({dialogs:[{id:igThread,title:'Synthetic Instagram',updated:1790000000000000,
+     work:igWork,can_reply:true,can_comment:true,unread:0,incoming_at:0}]});
+   if(igAPI||ttAPI&&q.has('thread')||name.endsWith('/dialogs/history')){
      const snapshot=head,end=q.has('before')?Number(q.get('before').replace(/^m/,''))-1:snapshot;
-     const limit=tik?Number(q.get('limit')):q.get('compact_history')==='1'?10:50;
+     const limit=tik||ig?Number(q.get('limit')):q.get('compact_history')==='1'?10:50;
      const start=Math.max(1,end-limit+1,Number(q.get('after')||0)+1);
      const messages=Array.from({length:Math.max(0,end-start+1)},(_,k)=>{const i=k+start;return tik?
        {message:'m'+i,sequence:i,sender:'Synthetic',outgoing:false,body:'Synthetic text '+i,sent_at:1790000000+i,new_incoming:true}:
-       {id:'m'+i,direction:'incoming',body:'Synthetic text '+i,message_type:'text',created_at:new Date(1790000000000+i*1000).toISOString()};});
+       {id:'m'+i,ts:(1790000000+i)*1000000,direction:'incoming',body:'Synthetic text '+i,message_type:'text',created_at:new Date(1790000000000+i*1000).toISOString()};});
      const gate=historyGate;
      if(gate?.once)historyGate=null;
      if(gate)await gate.block();
+     if(ig)return reply({dialog:{last_incoming:'m'+snapshot},work:igWork,can_reply:true,can_comment:true,messages,more:start>1,independent_read_scope:scope});
      if(tik)return reply({title:tt.title,work,can_reply:true,messages,operator_events:[],commands:[],earlier_available:start>1,independent_read_scope:scope});
      return reply({success:true,result:{dialog:{...wa},messages,next_before:start>1?'m'+start:null,independent_read_scope:scope}});
    }
    if(ttAPI)return reply({dialogs:[tt],commands:[]});
-   if(name.endsWith('/dialogs'))return reply({success:true,result:{dialogs:tik?[]:[{...wa,last_message_id:'m'+head,last_message_preview:'Synthetic text '+head}],channels:[],agents:[],next_offset:null,message_revision:String(revision)}});
+   if(name.endsWith('/dialogs'))return reply({success:true,result:{dialogs:tik||ig?[]:[{...wa,last_message_id:'m'+head,last_message_preview:'Synthetic text '+head}],channels:[],agents:[],next_offset:null,message_revision:String(revision)}});
    if(name.endsWith('/preferences'))return reply({success:true,result:{open:false}});
    return reply({success:true,result:{}});
  });
- const open=()=>tik?page.locator('[data-tiktok-dialogs] button[data-thread-key]').click():
+ const open=()=>tik?page.locator('[data-tiktok-dialogs] button[data-thread-key]').click():ig?page.locator('[data-thread-key*=instagram]').click():
    page.evaluate(route=>void window.tenantOperator.openDialog(route,true),wa);
  const advance=async ms=>{for(let t=0;t<ms;t+=1000){await page.clock.runFor(Math.min(ms-t,1000));await delay(55);}};
  const waitText=id=>row(id).waitFor({timeout:7000});
  try{
    await page.goto('https://crm.test/app?view=dialogs');
-   if(!tik)await page.getByText(wa.customer_name,{exact:true}).first().waitFor();
+   if(ig){await page.waitForFunction(()=>window.tenantOperator&&window.tenantProfileSnapshot); await page.evaluate(({profile,channel})=>window.tenantInstagramDialogs.mount(profile.member,channel,'','all',false,channel),{profile,channel});}
+   if(!tik&&!ig)await page.getByText(wa.customer_name,{exact:true}).first().waitFor();
    const pending=hold();pending.allow=true;accessGate=pending;
    await open();await observed(pending.waiting,'expected a first independent access check');
    await advance(2000);assert.equal(await row(50).count(),0,'a ready history response cannot paint before authorization');
@@ -137,5 +144,5 @@ async function scenario(browser,kind){
  }finally{historyGate?.release();accessGate?.release();await page.close();}
 }
 (async()=>{const browser=await chromium.launch({args:['--no-sandbox'],...(process.env.PLAYWRIGHT_CHROME_PATH?{executablePath:process.env.PLAYWRIGHT_CHROME_PATH}:{})});try{
- for(const provider of (process.env.DIALOG_TEST_PROVIDER?[process.env.DIALOG_TEST_PROVIDER]:['connect','connect-group','tiktok']))await scenario(browser,provider);
+ for(const provider of (process.env.DIALOG_TEST_PROVIDER?[process.env.DIALOG_TEST_PROVIDER]:['connect','connect-group','tiktok','instagram']))await scenario(browser,provider);
 }finally{await browser.close();}})().catch(error=>{console.error(error);process.exitCode=1;});

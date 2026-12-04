@@ -508,6 +508,7 @@ class Journal:
                         WHERE t.tenant=? AND t.account=? AND t.thread>? ORDER BY t.thread LIMIT ?""",
                               (operator, tenant, account, tenant, account, after, limit))
             return [{"thread":row["thread"], "title":row["title"],
+                     **({"verified_peer_handle":row["peer"]} if row["peer"] else {}),
                      **({"avatar_version":row["avatar_version"]} if row["avatar_version"] else {}),
                      **({"manual_phone":row["manual_phone"]} if row["manual_phone"] else {}),
                      **({"confirmed_phone":row["confirmed_phone"]} if row["confirmed_phone"] else {}),

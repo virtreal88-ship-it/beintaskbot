@@ -1,4 +1,5 @@
 """Rights for public Instagram comments, checked separately from Direct message ownership."""
+import hashlib
 import json
 import re
 from http.client import HTTPException
@@ -11,14 +12,15 @@ from tenant_browser_calls_api import HEADERS,body
 from tenant_instagram_api import target
 from tenant_instagram_inbox import _fetch,_forward,dispatch_io
 from tenant_instagram_source import allowed,source_for
-from tenant_instagram_work import principal,require_route,source_revision
+from tenant_instagram_work import _visible,principal,require_route,route_key,source_revision
 from tenant_linear_policy import TenantLinearError
 from tenant_platform_core import _connect
-from worker_crm_capacity import CapacityUnavailable,session_io
+from worker_crm_capacity import CapacityUnavailable,WorkPool,session_io
 
 
 TEXT={'private_reply','public_reply'}
 ACTIONS=TEXT|{'hide','unhide','delete'}
+comments_io=WorkPool('crm-instagram-comments',3,6,6,1800)
 
 
 def validate(command):
@@ -52,19 +54,36 @@ def project(profile,page):
     with _connect() as conn,conn.cursor() as cur:
         tenant,actor,current=principal(cur,profile)
         source=source_for(tenant)
+        # One authorized lifecycle snapshot per comments page, not one query and
+        # advisory lock per linked thread. Mutations still use require_route's
+        # exact route lock to recheck the current assignee before dispatch.
+        keys={}
+        for item in page['items']:
+            if not item.get('peer') or not item.get('thread'):continue
+            try: keys[(item['thread'],item['peer'])]=route_key(current,item['thread'],item['peer'],generation)[2:]
+            except TenantLinearError as error:
+                if error.status not in (403,404,409):raise
+        work_by_route={}
+        if keys:
+            routes=sorted(set(keys.values()))
+            cur.execute('''SELECT w.thread,w.source_revision,w.state,w.operator_id
+                FROM saas_instagram_dialog_work w JOIN
+                unnest(%s::text[],%s::text[]) AS wanted(thread,revision)
+                ON w.thread=wanted.thread AND w.source_revision=wanted.revision
+                WHERE w.tenant_id=%s::uuid AND w.source_id=%s::uuid''',
+                ([key[0] for key in routes],[key[1] for key in routes],tenant,source))
+            work_by_route={(row['thread'],row['source_revision']):row for row in cur.fetchall()}
         rows=[]
         for item in page['items']:
             row={k:item.get(k) for k in ('id','media','parent','username','body','created','hidden','kind','permalink','caption','private_used','pending_checks')}
             peer=item.get('peer');thread=item.get('thread')
             can_private=item.get('thread_count')==0
             if peer and thread:
-                try:
-                    work=require_route(cur,current,thread,peer,generation)
-                except TenantLinearError as error:
-                    if error.status not in (403,404,409):raise
-                else:
+                key=keys.get((thread,peer))
+                work=work_by_route.get(key,{})
+                if key and _visible(current,work):
                     row['route']={'provider':'instagram','conversation_id':thread,'channel_id':source,'lead_id':0,
-                                  'source_revision':source_revision(source,generation,peer)}
+                                  'source_revision':key[1]}
                     can_private=work.get('state')=='accepted' and str(work.get('operator_id'))==str(actor)
             row['private_available']=bool(can_private and peer and peer!=page.get('account_id')
                 and row['kind'] in ('REELS','FEED','STORY','LIVE','AD') and not row['private_used'])
@@ -108,7 +127,13 @@ def handler(member,origin):
                 if 'after' in params and not 1<=len(params['after'])<=4096:raise ValueError('invalid_cursor')
                 url,headers=target(profile,'comments')
                 page=await _fetch(url,headers,params)
-                data=await session_io.run(project,profile,page)
+                data=await comments_io.run(project,profile,page)
+                payload=json.dumps(data,ensure_ascii=False,separators=(',',':')).encode()
+                tag='"'+hashlib.sha256(payload).hexdigest()+'"'
+                headers={**HEADERS,'ETag':tag}
+                if request.headers.get('If-None-Match')==tag:
+                    return web.Response(status=304,headers=headers)
+                return web.Response(body=payload,content_type='application/json',headers=headers)
             else:
                 _origin(request,origin)
                 if query or request.content_type!='application/json':raise ValueError('invalid_request')

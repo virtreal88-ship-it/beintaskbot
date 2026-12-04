@@ -13,14 +13,21 @@ from worker_crm_capacity import CapacityUnavailable, dialog_access_io
 
 WINDOW_MS = 15000
 HEADERS = {"Cache-Control": "private, no-store", "Vary": "Cookie", "X-Content-Type-Options": "nosniff"}
-PROVIDERS = {"connect", "tiktok"}
+PROVIDERS = {"connect", "tiktok", "instagram"}
 
 
 def enabled_providers(profile):
     """Explicit tenant and provider opt-in; no deploy enables a tenant implicitly."""
-    if not profile or str(profile.get("tenant_id")) not in set(os.getenv("DIALOG_READ_ACCESS_TENANTS", "").split(",")):
+    tenant = str((profile or {}).get("tenant_id") or "")
+    if not tenant:
         return []
-    return sorted(PROVIDERS.intersection(os.getenv("DIALOG_READ_ACCESS_PROVIDERS", "").split(",")))
+    enabled = set()
+    if tenant in os.getenv("DIALOG_READ_ACCESS_TENANTS", "").split(","):
+        enabled.update(PROVIDERS.intersection(os.getenv("DIALOG_READ_ACCESS_PROVIDERS", "").split(",")))
+    for provider in ("instagram", "tiktok"):
+        if tenant in os.getenv(f"DIALOG_READ_ACCESS_{provider.upper()}_TENANTS", "").split(","):
+            enabled.add(provider)
+    return sorted(enabled)
 
 
 def groups_enabled(profile):
@@ -33,9 +40,9 @@ def normalize(route):
     if not isinstance(route, dict) or set(route) != {"provider", "channel_id", "conversation_id", "lead_id"}:
         raise ValueError("route")
     provider, thread, lead = route["provider"], route["conversation_id"], route["lead_id"]
-    if (provider not in PROVIDERS or not isinstance(thread, str) or not 1 <= len(thread) <= 200
+    if (provider not in PROVIDERS or not isinstance(thread, str) or not 1 <= len(thread) <= (512 if provider == "instagram" else 200)
             or any(ord(char) < 33 for char in thread)
-            or type(lead) is not int or not 0 <= lead < 2**63 or (lead == 0) != (provider == "tiktok")):
+            or type(lead) is not int or not 0 <= lead < 2**63 or (lead == 0) != (provider in {"tiktok", "instagram"})):
         raise ValueError("route")
     return dict(provider=provider, channel_id=str(UUID(route["channel_id"])), conversation_id=thread, lead_id=lead)
 
@@ -106,6 +113,47 @@ async def tiktok_confirmation(profile, route):
     return scope_key(profile["tenant_id"], route, proof["source_revision"])
 
 
+def instagram_work_confirmation(profile, route, proof):
+    from tenant_instagram_source import allowed, source_for
+    from tenant_instagram_work import MATCH, route_key, _visible
+    from tenant_platform_core import _connect
+    from tenant_scoped_access_store import read_access_profile
+
+    with _connect() as conn, conn.cursor() as cur:
+        cur.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
+        tenant,actor=profile["tenant_id"],profile["telegram_id"]
+        current=read_access_profile(cur,tenant,actor)
+        if not allowed(current) or source_for(tenant)!=route["channel_id"]:
+            raise TenantLinearError("dialog_unavailable",404)
+        key=route_key(current,route["conversation_id"],proof.get("peer"),proof.get("generation"))
+        cur.execute("SELECT state,operator_id FROM saas_instagram_dialog_work w WHERE "+MATCH,key)
+        if not _visible(current,cur.fetchone() or {}):
+            raise TenantLinearError("dialog_unavailable",404)
+        return scope_key(tenant,route,key[-1])
+
+
+async def instagram_confirmation(profile, route):
+    from aiohttp import ClientSession, ClientTimeout
+    from tenant_instagram_api import target
+    from tenant_instagram_source import allowed, source_for
+
+    if not allowed(profile) or source_for(profile["tenant_id"])!=route["channel_id"]:
+        raise TenantLinearError("dialog_unavailable",404)
+    url,headers=target(profile,"dialogs")
+    async with ClientSession(timeout=ClientTimeout(total=1.5),trust_env=False) as client:
+        async with client.get(url,params={"read_scope":route["conversation_id"]},headers=headers,allow_redirects=False) as remote:
+            if remote.status==404:
+                raise TenantLinearError("dialog_unavailable",404)
+            if remote.status!=200:
+                raise TenantLinearError("access_unavailable",503)
+            proof=await remote.json()
+    if not isinstance(proof,dict) or proof.get("provider")!="instagram" or proof.get("thread")!=route["conversation_id"]:
+        raise TenantLinearError("legacy_route",409)
+    if not proof.get("peer"):
+        raise TenantLinearError("legacy_route",409)
+    return await dialog_access_io.run(instagram_work_confirmation,profile,route,proof)
+
+
 def handler(member, origin, logger):
     def answer(code, status, **fields):
         return web.json_response({"error": code, **fields} if code else fields, status=status, headers=HEADERS)
@@ -127,6 +175,8 @@ def handler(member, origin, logger):
                 return answer("disabled",409)
             if route["provider"]=="connect":
                 scope=await dialog_access_io.run(connect_confirmation,profile,route)
+            elif route["provider"]=="instagram":
+                scope=await instagram_confirmation(profile,route)
             else:
                 scope=await tiktok_confirmation(profile,route)
                 # Do not deliver a journal result after a membership/source change.

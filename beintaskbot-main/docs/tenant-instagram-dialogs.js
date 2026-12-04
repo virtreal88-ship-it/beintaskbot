@@ -48,6 +48,8 @@
   function close(){
     if(!selected)return;
     selected.abort.abort();
+    selected.readAccess?.close();
+    clearTimeout(selected.historyTimer);
     selected.media?.dispose();
     selected.emoji?.dispose();
     selected.crmPanel?.abort?.();
@@ -78,14 +80,6 @@
   function draw(ctx){
     if(context!==ctx)return;
     const op=window.tenantOperator,visible=new Set();
-    if(window.tenantInstagramComments&&ctx.comments&&!ctx.commentsButton){
-      const button=el('button','outline');button.type='button';button.textContent=window.tenantInstagramComments.title();
-      button.onclick=()=>window.tenantInstagramComments.open(ctx.member,ctx.abort.signal);host.prepend(button);ctx.commentsButton=button;
-    }
-    if(ctx.commentsButton){
-      ctx.commentsButton.hidden=!ctx.comments;
-      ctx.commentsButton.textContent=window.tenantInstagramComments.title()+(ctx.comments?.unread?' ('+ctx.comments.unread+')':'');
-    }
     for(const row of ctx.rows){
       if(ctx.hideList||!row.work?.source_revision)continue;
       if(ctx.search && ![row.title,row.username].some(v=>v?.toLowerCase().includes(ctx.search)))continue;
@@ -257,7 +251,17 @@
   async function loadHistory(view,earlier){
     try{
       const ctx=context,first=view.items[0],revision=view.route.source_revision;
-      const page=await request(ctx,{thread:view.row.id,limit:'50',source_revision:revision,...(earlier&&first&&{before:first.id})},null,view.abort.signal);
+      const access=view.readAccess;
+      const limit=access&&!earlier&&!first?'10':'50';
+      const page=await request(ctx,{thread:view.row.id,limit,source_revision:revision,...(earlier&&first&&{before:first.id})},null,view.abort.signal);
+      if(access!==view.readAccess)return;
+      if(access){
+        const scope=page.independent_read_scope;
+        if(!scope||await access.ready()!=='allowed'||!current(view)||access!==view.readAccess||!access.allows(scope))return;
+        view.paintedScope=scope;
+        if(!earlier)void access.save({independent_read_scope:scope,messages:page.messages.slice(-10),
+          more:page.more===true||page.messages.length>10});
+      }
       if(!current(view))return;
       if(page.work?.source_revision!==revision){removeStaleView(view);return;}
       if(view.work&&page.work.revision<view.work.revision)return;
@@ -275,9 +279,10 @@
       view.account.textContent=page.account_username?'@'+page.account_username:'Instagram';
       view.accountLabel.textContent=page.account_username?'Instagram · @'+page.account_username:'Instagram';
       renderWork(view);paintPermissions(view);
-      if(earlier||!first)view.older.hidden=page.more!==true||!page.messages.length;
+      if(earlier||!first||!view.historyLoaded)view.older.hidden=page.more!==true||!page.messages.length;
       if(!view.draftRestored){view.draftRestored=true;view.input.value=sessionStorage.getItem(view.draftKey)||'';}
-      updateTimeline(view,page);draw(ctx);
+      updateTimeline(view,page);view.historyLoaded=true;draw(ctx);
+      if(view.notice.textContent===labels()[4])view.notice.textContent='';
       if(!earlier)view.ai?.history(page);
       if(!page.read_only&&!earlier&&document.hasFocus()&&!document.hidden&&atEnd(view.log)){
         // Use the gateway's inbound cursor, including first-observed ordering
@@ -291,6 +296,7 @@
     }catch(error){
       if(!current(view))return;
       if([401,403,404,409].includes(error.status)){removeStaleView(view);return;}
+      if(view.readAccess?.allows()){view.notice.textContent=labels()[4];return;}
       view.canReply=false;view.canComment=false;view.canTranscribe=false;view.work=null;renderWork(view);paintPermissions(view);
       view.ai?.history(null);
       view.notice.textContent=labels()[4];
@@ -341,6 +347,7 @@
       const line=el('div','operator-client-panel-row'),caption=el('small'),detail=el('span');
       caption.textContent=label;detail.textContent=value;line.append(caption,detail);panelContent.insertBefore(line,view.companyHost);view[key]=detail;
     }
+    op.appendNativeProfile?.(panelContent,'instagram',row.username);
     tools.insertAdjacentHTML('beforeend',op.companyPanelButton(words().client));
     const panelButton=tools.querySelector('#operatorCompanyPanelOpen'),mobile=matchMedia('(max-width:900px)');
     view.panelButton=panelButton;panelButton.disabled=true;
@@ -451,6 +458,74 @@
     view.media=window.tenantInstagramMedia?.mount({view,member:ctx.member,form,isCurrent:()=>current(view),refresh:()=>refresh(view,false,true)});
     view.ai=window.tenantInstagramAI?.mount({view,form,button:aiButton,secondary,member:ctx.member,
       isCurrent:()=>current(view),post:(mode,data)=>request(ctx,{ai:mode},data,view.abort.signal),refresh:()=>refresh(view,false,true)});
+    if(window.tenantDialogReadAccess?.eligible(ctx.member,route)){
+      const pane=byId('operatorConversationContent');
+      const waiting=el('p','operator-conversation-placeholder');
+      waiting.textContent=labels()[4];
+      const api=window.tenantDialogReadAccess;
+      let focus=null,scrollTop=0;
+      const withhold=()=>{
+        if(!current(view)||!shell.isConnected)return;
+        scrollTop=view.log.scrollTop;
+        if(shell.contains(document.activeElement))focus=document.activeElement;
+        for(const media of view.log.querySelectorAll('audio,video'))media.pause();
+        if(view.panel.open)view.panel.close();
+        pane.replaceChildren(waiting);
+      };
+      const reveal=()=>{
+        if(!shell.isConnected){pane.replaceChildren(shell);view.log.scrollTop=scrollTop;
+          focus?.focus({preventScroll:true});focus=null;}
+      };
+      // Restore a local preview only after a fresh, route-scoped proof. Never
+      // use cached content as authority to reply, mark read, or load CRM panels.
+      async function grant(access){
+        if(!current(view)||access!==view.readAccess||!access.allows())return;
+        if(view.paintedScope&&!access.allows(view.paintedScope)){removeStaleView(view);return;}
+        reveal();
+        if(!view.historyLoaded&&!view.items.length){
+          const page=await access.cached();
+          if(current(view)&&access===view.readAccess&&!view.items.length&&page?.messages?.length&&
+              access.allows(page.independent_read_scope)){
+            view.paintedScope=page.independent_read_scope;
+            view.older.hidden=!page.more;
+            updateTimeline(view,page);
+          }
+        }
+        if(current(view)&&access===view.readAccess&&access.allows())void refresh(view);
+      }
+      function install(){
+        if(!current(view))return;
+        const access=api.start(ctx.member,route,{
+          onGrant(){void grant(access);},
+          onLost(reason){
+            if(!current(view)||view.readAccess!==access)return;
+            withhold();
+            if(reason==='legacy'){
+              if(view.paintedScope){removeStaleView(view);return;}
+              view.readAccess=null;reveal();void refresh(view);
+            }else if(reason!=='expired')removeStaleView(view);
+          }
+        });
+        view.readAccess=access;
+        if(access?.allows())void grant(access);
+        else if(!access){reveal();void refresh(view);}
+      }
+      withhold();install();
+      document.addEventListener('tenant-dialog-read-window-ended',event=>{
+        if(!current(view)||!view.readAccess)return;
+        withhold();
+        if(['revoked','sources','profile'].includes(event.detail?.reason))removeStaleView(view);
+      },{signal:view.abort.signal});
+      document.addEventListener('tenant-dialog-reauthorized',()=>{
+        if(current(view)&&view.readAccess&&!view.readAccess.allows())install();
+      },{signal:view.abort.signal});
+      function tick(){
+        if(!current(view)||!view.readAccess)return;
+        view.historyTimer=setTimeout(tick,5000);
+        if(!document.hidden&&view.readAccess.allows())void refresh(view);
+      }
+      view.historyTimer=setTimeout(tick,5000);
+    }
     draw(ctx);void refresh(view);
   }
   function invalidateScope(ctx){
@@ -584,9 +659,12 @@
     if(context!==ctx)return false;
     const row=ctx.rows.find(r=>r.id===route.conversation_id&&r.work?.source_revision===route.source_revision);
     if(!row)return false;
+    const alreadyOpen=selected?.row.id===row.id;
     open(ctx,row);
     if(!selected)return false;
-    const view=selected;await refresh(view);
+    // An older background request may still carry stale composer capabilities.
+    // Explicitly revisiting an open route resolves after a new authorized read.
+    const view=selected;await refresh(view,false,alreadyOpen);
     if(!current(view)||view.work?.source_revision!==route.source_revision||view.row.id!==row.id)return false;
     if(clientPanel&&!view.panel.open)view.panelButton.click();
     return !clientPanel||view.panel.open;
