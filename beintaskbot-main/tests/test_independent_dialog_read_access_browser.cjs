@@ -14,12 +14,13 @@ async function observed(promise,label){let timer;try{return await Promise.race([
 async function scenario(browser,kind){
  const group=kind==='connect-group',provider=group?'connect':kind;
  const wa=group?{...globalWa,conversation_id:'1234567890-123456@g.us',customer_kind:'group',customer_name:'Synthetic group'}:globalWa;
- const page=await browser.newPage({viewport:{width:1280,height:780}}),tik=provider==='tiktok',ig=provider==='instagram';
+ const viewport={width:Number(process.env.DIALOG_TEST_WIDTH)||1280,height:780};
+ const page=await browser.newPage({viewport,...(process.env.DIALOG_TEST_VIDEO?{recordVideo:{dir:process.env.DIALOG_TEST_VIDEO,size:viewport}}:{})}),tik=provider==='tiktok',ig=provider==='instagram';
  const igThread='instagram-synthetic',igWork={state:'accepted',operator:'33',revision:1,source_revision:'b'.repeat(64)};
  const editor=tik?'[data-tiktok-chat] .operator-composer textarea':ig?'#operatorConversationContent .operator-composer textarea':'#chatText',log=tik?'[data-tiktok-chat] [data-message-id]':ig?'#operatorConversationContent .operator-chat-history [data-message-id]':'#chatRows [data-message-id]';
  const earlier=tik?page.getByRole('button',{name:'Загрузить раньше',exact:true}):ig?page.locator('#operatorConversationContent .operator-history-tools button').first():page.locator('#operatorEarlier');
  const row=(id)=>page.locator(log+'[data-message-id="m'+id+'"]');
- let head=50,historyGate=null,accessGate=null,denied=false,checks=0,checkFlight=0,maxFlight=0,revision=1;
+ let head=50,historyGate=null,accessGate=null,denied=false,checks=0,checkFlight=0,maxFlight=0,revision=1,delivery='sent',operatorEvent=false;
  const errors=[];page.on('pageerror',error=>errors.push(error.message));
  const profile={success:true,member:{tenant_id:tenant,telegram_id:33,role:ig?'employee':'operator',active:true,permissions:['dialogs']},
    capabilities:{modules:{dialogs:true},dialog_read_access_providers:[provider],...(group?{dialog_read_access_groups:true}:{}),...(tik?{tiktok_inbox:channel}:ig?{instagram_inbox:channel}:{})}};
@@ -58,13 +59,16 @@ async function scenario(browser,kind){
      const start=Math.max(1,end-limit+1,Number(q.get('after')||0)+1);
      const messages=Array.from({length:Math.max(0,end-start+1)},(_,k)=>{const i=k+start;return tik?
        {message:'m'+i,sequence:i,sender:'Synthetic',outgoing:false,body:'Synthetic text '+i,sent_at:1790000000+i,new_incoming:true}:
-       {id:'m'+i,ts:(1790000000+i)*1000000,direction:'incoming',body:'Synthetic text '+i,message_type:'text',created_at:new Date(1790000000000+i*1000).toISOString()};});
+       {id:'m'+i,ts:(1790000000+i)*1000000,direction:i===50&&!ig?'outgoing':'incoming',body:'Synthetic text '+i,
+        message_type:'text',created_at:new Date(1790000000000+i*1000).toISOString(),
+        ...(i===50&&!ig?{source:'connect',external_id:'connect:synthetic-outgoing',delivery_state:delivery}:{})};});
      const gate=historyGate;
      if(gate?.once)historyGate=null;
      if(gate)await gate.block();
      if(ig)return reply({dialog:{last_incoming:'m'+snapshot},work:igWork,can_reply:true,can_comment:true,messages,more:start>1,independent_read_scope:scope});
      if(tik)return reply({title:tt.title,work,can_reply:true,messages,operator_events:[],commands:[],earlier_available:start>1,independent_read_scope:scope});
-     return reply({success:true,result:{dialog:{...wa},messages,next_before:start>1?'m'+start:null,independent_read_scope:scope}});
+     return reply({success:true,result:{dialog:{...wa},messages,next_before:start>1?'m'+start:null,independent_read_scope:scope,
+       ...(operatorEvent?{operator_events:[{id:'synthetic-event',kind:'accept',at:'2026-09-21T14:14:10.500Z',employee_name:'Synthetic operator'}],operator_events_revision:revision}:{})}});
    }
    if(ttAPI)return reply({dialogs:[tt],commands:[]});
    if(name.endsWith('/dialogs'))return reply({success:true,result:{dialogs:tik||ig?[]:[{...wa,last_message_id:'m'+head,last_message_preview:'Synthetic text '+head}],channels:[],agents:[],next_offset:null,message_revision:String(revision)}});
@@ -99,7 +103,56 @@ async function scenario(browser,kind){
    await waitText(50);
    assert.equal(await row(40).count(),0,'warm open shows the latest ten messages, not older pages or raw history');
    assert.equal(checks,1,'a still-valid exact read confirmation is reused');
+   if(!tik&&!ig){
+     await page.locator('[data-cache-provisional="true"]').waitFor();
+     if(process.env.DIALOG_TEST_VIDEO){
+       await page.locator(editor).pressSequentially('Draft before server history',{delay:55});
+       await delay(300);
+     }else await page.locator(editor).fill('Draft before server history');
+     await page.evaluate(()=>{
+       const shell=document.querySelector('[data-operator-dialog]'),editor=document.querySelector('#chatText'),
+         list=document.querySelector('#chatRows');
+       list.scrollTop=80;
+       const anchor=[...list.children].find(row=>row.dataset.messageId&&row.getBoundingClientRect().bottom>list.getBoundingClientRect().top+1);
+       if(list.scrollHeight-list.clientHeight-list.scrollTop<32)throw Error('Fixture must be reading above the bottom');
+       editor.focus({preventScroll:true});editor.setSelectionRange(6,12,'backward');
+       window.warmNodes={shell,editor,list,anchor,tail:list.querySelector('[data-message-id="m50"]'),
+         offset:anchor.getBoundingClientRect().top-list.getBoundingClientRect().top,removals:0};
+       const nodes=window.warmNodes;
+       nodes.observer=new MutationObserver(records=>{
+         for(const record of records)for(const node of record.removedNodes){
+           if([shell,editor,list,anchor,nodes.tail].some(retained=>node===retained||node.contains(retained)))nodes.removals++;
+         }
+       });
+       nodes.observer.observe(shell.parentNode,{childList:true,subtree:true});
+     });
+     assert.equal(await page.locator('#sendChat').isDisabled(),true,'cache never authorizes a send');
+   }
    historyGate=null;warm.release();
+   if(!tik&&!ig){
+     await page.locator('#operatorSendReason').waitFor({state:'attached'});
+     await page.waitForFunction(()=>document.querySelector('[data-operator-dialog]')?.dataset.cacheProvisional!=='true');
+     const warmResult=await page.evaluate(()=>{
+       const n=window.warmNodes;n.observer.disconnect();
+       return {
+         nodes:n.shell===document.querySelector('[data-operator-dialog]')&&n.editor===document.querySelector('#chatText')
+           &&n.list===document.querySelector('#chatRows')&&n.anchor===n.list.querySelector('[data-message-id="'+n.anchor.dataset.messageId+'"]')
+           &&n.tail===n.list.querySelector('[data-message-id="m50"]'),
+         caret:[n.editor.selectionStart,n.editor.selectionEnd,n.editor.selectionDirection],
+         focused:n.editor===document.activeElement,draft:n.editor.value,
+         offset:Math.abs(n.anchor.getBoundingClientRect().top-n.list.getBoundingClientRect().top-n.offset),
+         removals:n.removals,
+         messages:[...n.list.querySelectorAll(':scope > article[data-message-id]')].map(row=>[row.dataset.messageId,row.firstElementChild.textContent])
+       };
+     });
+     assert.deepEqual(warmResult.messages,Array.from({length:10},(_,k)=>['m'+(41+k),'Synthetic text '+(41+k)]));
+     assert.ok(warmResult.nodes&&warmResult.removals===0,'warm promotion replaced or detached existing nodes');
+     assert.equal(warmResult.draft,'Draft before server history');assert.equal(warmResult.focused,true);
+     assert.deepEqual(warmResult.caret,[6,12,'backward']);
+     assert.ok(warmResult.offset<2,'warm promotion moved reading anchor: '+warmResult.offset);
+     assert.equal(await page.locator('#sendChat').isDisabled(),false,'fresh permissions initialize the live composer');
+     console.log(kind+' cache → server, unchanged DOM nodes, content/order, draft, focus, selection and scroll at '+viewport.width+'px');
+   }
    await earlier.click();await waitText(40);
    await page.locator(editor).fill('synthetic draft');
    await page.evaluate(({editor,log})=>{
@@ -107,7 +160,8 @@ async function scenario(browser,kind){
      let scroller=anchor.parentElement;while(scroller.parentElement&&scroller.scrollHeight<=scroller.clientHeight)scroller=scroller.parentElement;
      scroller.scrollTop+=anchor.getBoundingClientRect().top-scroller.getBoundingClientRect().top-24;
      input.focus({preventScroll:true});input.setSelectionRange(5,5);
-     window.beforeSplit={input,anchor,scroller,offset:anchor.getBoundingClientRect().top-scroller.getBoundingClientRect().top};
+     window.beforeSplit={input,anchor,scroller,shell:document.querySelector('[data-operator-dialog]'),
+       tail:document.querySelector(log+'[data-message-id="m50"]'),offset:anchor.getBoundingClientRect().top-scroller.getBoundingClientRect().top};
    },{editor,log});
    const stable=async()=>assert.deepEqual(await page.evaluate(({editor})=>{
      const {input,anchor,scroller,offset}=window.beforeSplit;
@@ -123,6 +177,22 @@ async function scenario(browser,kind){
      if(ms>=15000)assert.ok(checks>before,'authorization renewed while history was held');
      historyGate=null;held.release();await waitText(head);assert.equal(await row(head).count(),1);await stable();
      console.log(kind+' '+ms+' ms history: composer, focus, cursor, scroll, prior page and one new row retained');
+   }
+   if(!tik&&!ig){
+     delivery='read';operatorEvent=true;revision++;
+     await advance(6500);
+     await page.locator('[data-operator-timeline-event="synthetic-event"]').waitFor();
+     await row(50).locator('[data-delivery-state="read"]').waitFor();
+     await stable();
+     const preserved=await page.evaluate(()=>{
+       const {shell,tail,scroller}=window.beforeSplit;
+       return {same:shell===document.querySelector('[data-operator-dialog]')&&tail===scroller.querySelector('[data-message-id="m50"]'),
+         rows:[...scroller.querySelectorAll(':scope > article[data-message-id]')].map(row=>[row.dataset.messageId,row.firstElementChild.textContent])};
+     });
+     assert.equal(preserved.same,true);
+     assert.deepEqual(preserved.rows,Array.from({length:24},(_,k)=>['m'+(31+k),'Synthetic text '+(31+k)]));
+     assert.equal(await page.locator('[data-operator-timeline-event="synthetic-event"]').count(),1);
+     console.log(kind+' retained exact older IDs/content/order, patched delivery and added one operator event');
    }
    assert.equal(maxFlight,1,'one access check in flight for the exact route before timeout');
    const delayed=hold(),stale=hold();accessGate=delayed;stale.once=true;historyGate=stale;
