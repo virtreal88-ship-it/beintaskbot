@@ -116,4 +116,4 @@ if __name__ == '__main__':
     store.restore()  # Refuse readiness if the saved session cannot be decrypted for this source.
     runtime = Provider(store, os.getenv('INSTAGRAM_ACCESS_ENABLED') == '1')
     web.run_app(create_app(runtime, os.environ['INSTAGRAM_GATEWAY_TOKEN'], tenant, source),
-                host='::', port=int(os.getenv('PORT', '8080')), access_log=None)
+                host=['0.0.0.0', '::'], port=int(os.getenv('PORT', '8080')), access_log=None)
