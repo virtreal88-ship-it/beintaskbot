@@ -12,6 +12,7 @@ _lock = Lock()
 # search_path and transaction, never to a process-local Boolean.
 _SCHEMA_COLUMNS = {
     'saas_external_dialog_routes': 'tenant_id id provider account_id thread_id peer_id source_revision confirmed_phone'.split(),
+    'saas_external_dialog_phones': 'tenant_id route_id phone origin source_message revision updated_by'.split(),
     'saas_external_dialog_documents': 'tenant_id route_id kind id created_by created_at'.split(),
     'saas_external_document_edges': 'tenant_id route_id left_kind left_id right_kind right_id'.split(),
     'saas_external_document_requests': 'tenant_id actor_id request_id route_id input_hash kind document_id'.split(),

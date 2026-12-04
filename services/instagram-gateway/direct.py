@@ -123,6 +123,11 @@ class Direct:
         if not actor.isascii() or not actor.isdecimal() or len(actor) > 20:
             raise web.HTTPForbidden()
         try:
+            if (request.method=='GET' and set(request.query)=={'thread','phone_evidence'}
+                    and request.query['phone_evidence']=='1'):
+                from phone_evidence import evidence
+                found=await asyncio.to_thread(evidence,self.provider.source,request.query['thread'])
+                return web.json_response(found,headers={'Cache-Control':'no-store'})
             if request.method == 'POST':
                 if request.content_type != 'application/json':
                     raise web.HTTPUnsupportedMediaType()

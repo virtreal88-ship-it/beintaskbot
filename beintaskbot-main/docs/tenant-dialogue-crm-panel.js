@@ -252,14 +252,15 @@
     .operator-dialog-crm-contact-choice{justify-self:start;min-height:32px}.operator-dialog-crm-company-choices{display:grid;gap:6px;padding:8px;border:1px solid var(--line);border-radius:8px}.operator-dialog-crm-company-choices button{justify-self:start}.operator-dialog-crm-company-choices button[aria-pressed=true]{border-color:var(--brand);color:var(--brand)}
     .operator-dialog-crm-errors{padding:7px 10px;border-inline-start:3px solid var(--danger,#b44)}
   `;document.head.append(style);
-  function mountDocuments({host,route,member,isCurrent,onTask,title}){
+  function mountDocuments({host,route,member,isCurrent,onTask,title,onReady,onEntry,expectedRevision}){
     const ctrl=new AbortController();
     const active=()=>isCurrent()&&host.isConnected&&!ctrl.signal.aborted;
     const local=(ru,az,en)=>({ru,az,en}[window.tenantI18n?.language]||ru);
     async function request(fields){
       const r=await fetch('/api/platform/dialog-documents',{method:'POST',credentials:'same-origin',cache:'no-store',
         signal:ctrl.signal,headers:{'Content-Type':'application/json'},body:JSON.stringify({
-          expected_tenant_id:member.tenant_id,expected_user_id:member.telegram_id,route,...fields})});
+          expected_tenant_id:member.tenant_id,expected_user_id:member.telegram_id,route,
+          ...(expectedRevision&&{expected_route_revision:expectedRevision}),...fields})});
       if(!r.ok)throw Error(String(r.status));
       const value=await r.json();return value.result||value;
     }
@@ -269,7 +270,8 @@
     function caption(item){return item.title||item.text||item.display_name||item.name||item.id;}
     host.classList.add('operator-dialog-crm-results');
     const groups=new Map();
-    function addCreate(section,key,revision){
+    function addCreate(section,key,revision,kinds){
+      if(kinds&&!kinds.includes(singular[key]))return;
       const create=async(kind,request_id,fields)=>{
         if(!active()||!revision)throw Error(text('actionError'));
         const result=await request({action:'create',kind,request_id,fields,expected_route_revision:revision});
@@ -281,7 +283,7 @@
       if(key==='deals'&&window.tenantDealCreate?.canCreate()){
         trigger=button(window.tenantDealCreate.label(),()=>window.tenantDealCreate.open({title,dialogPhone:'',createRelated:create,onSaved:refresh}));
       }else if(key==='tasks'&&onTask&&window.tenantTaskBridge?.canCreate()){
-        trigger=button(window.tenantTaskBridge.label(),onTask);
+        trigger=button(window.tenantTaskBridge.label(),()=>onTask(revision));
       }else if(key==='tickets'&&window.tenantOperator?.canCreateSupport?.()){
         trigger=button(local('Создать обращение','Müraciət yarat','Create case'),()=>window.tenantOperator.openManualCaseCreate(route,trigger,active,{revision,create,refresh}));
       }
@@ -295,10 +297,10 @@
         const data=await request({action:'list',offset,limit:25});
         if(!active())return;
         if(!data.documents)throw Error('invalid');
-        if(!offset)host.replaceChildren();
+        if(!offset){host.replaceChildren();onReady?.(data,request,()=>load());}
         for(const [key,label] of Object.entries(kindLabels)){
           let section=groups.get(key);
-          if(!section){section=node('section');section.append(node('h3',label));addCreate(section,key,data.route_revision);host.append(section);groups.set(key,section);}
+          if(!section){section=node('section');section.append(node('h3',label));addCreate(section,key,data.route_revision,data.create_kinds);host.append(section);groups.set(key,section);}
           if(data.documents[key]?.length)section.querySelector('[data-document-empty]')?.remove();
           for(const item of data.documents[key]||[]){
             const details=node('div');
@@ -326,6 +328,7 @@
               }catch{if(active())details.textContent=text('error');}
             });
             card.className='operator-dialog-crm-card operator-dialog-crm-open';section.append(card,details);
+            onEntry?.(section,item,data,request,()=>load());
           }
           if(!section.querySelector('.operator-dialog-crm-card,[data-document-empty]')){const empty=node('p',text('empty'));empty.dataset.documentEmpty='';section.append(empty);}
         }

@@ -483,7 +483,7 @@
       let route={...source};
       if(!route.channel_id||!route.conversation_id){const history=await api('dialogs/history?'+new URLSearchParams({provider:'connect',lead_id:source.lead_id}));route=history.dialog||{};}
       if(!same())return;
-      if(route.provider&&route.provider!==(external?'tiktok':'connect')||!route.channel_id||!route.conversation_id||String(route.lead_id)!==String(source.lead_id))throw Error(manualCaseCopy('mismatch'));
+      if(route.provider&&(external?!['tiktok','instagram'].includes(route.provider):route.provider!=='connect')||!route.channel_id||!route.conversation_id||String(route.lead_id)!==String(source.lead_id))throw Error(manualCaseCopy('mismatch'));
       if(saved&&(!saved.payload||String(saved.payload.expected_tenant_id)!==String(member.tenant_id)||String(saved.payload.expected_user_id)!==String(member.telegram_id)||String(saved.payload.lead_id)!==String(route.lead_id)||saved.payload.channel_id!==route.channel_id||saved.payload.conversation_id!==route.conversation_id))throw Error(manualCaseCopy('mismatch'));
       const modal=document.createElement('div');modal.id='operatorCreateCaseModal';modal.className='operator-complete-modal';
       const card=document.createElement('section');card.className='operator-complete-card';card.setAttribute('role','dialog');card.setAttribute('aria-modal','true');card.setAttribute('aria-labelledby','operatorCreateCaseTitle');

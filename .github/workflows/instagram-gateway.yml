@@ -6,6 +6,8 @@ on:
       - 'beintaskbot-main/tenant_instagram*.py'
       - 'beintaskbot-main/tests/test_instagram*'
       - 'beintaskbot-main/docs/tenant-instagram-dialogs.js'
+      - 'beintaskbot-main/docs/tenant-instagram-crm.js'
+      - 'beintaskbot-main/tenant_external_dialog*.py'
       - 'beintaskbot-main/ui/src/instagram-connection.jsx'
       - '.github/workflows/instagram-gateway.yml'
 permissions:
@@ -34,7 +36,11 @@ jobs:
           python-version: '3.12'
       - run: python -m pip install -r requirements.txt pytest
       - run: python -B -m pytest -q tests/test_instagram_account_access.py tests/test_tenant_web_routes.py
-      - run: npm install --prefix .support-test-deps --no-save playwright@1.64.0
+      - run: npm install --prefix .support-test-deps --no-save playwright@1.64.0 @electric-sql/pglite@0.5.11
+      - run: python -B -m pytest -q tests/test_instagram_crm_links.py
       - run: node tests/test_instagram_owner_inbox_browser.cjs
         env:
           CHROMIUM_EXECUTABLE_PATH: /usr/bin/google-chrome
+      - run: node tests/test_instagram_crm_browser.cjs
+        env:
+          CHROMIUM_PATH: /usr/bin/google-chrome

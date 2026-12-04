@@ -225,9 +225,14 @@ def create_task(tenant_id,deal_id,text,responsible_id,*,due_at=None,created_by=N
     actor_id=int(actor_id) if actor_id is not None else created_by
     if actor_id is not None and created_by!=actor_id:raise NativeTaskAccessError('task_access_revoked')
     facts=[deal_id,origin,text,int(responsible_id),str(due),created_by,reason,priority]
+    if origin.get('provider')=='instagram' and not route_proof:
+        raise NativeTaskAccessError('task_origin_unavailable',409)
     if route_proof is not None:
         tiktok_thread=(route_proof['channel_id'],route_proof['conversation_id'])
-        if origin!={'kind':'dialog','provider':'tiktok','channel_id':tiktok_thread[0],'conversation_id':tiktok_thread[1]}:
+        expected={'kind':'dialog','provider':route_proof['provider'],'channel_id':tiktok_thread[0],'conversation_id':tiktok_thread[1]}
+        if route_proof['provider']=='instagram':
+            expected['source_revision']=route_proof['source_revision']
+        if route_proof['provider'] not in ('instagram','tiktok') or origin!=expected:
             raise NativeTaskAccessError('task_origin_unavailable',409)
         facts.append(route_proof['source_revision'])
     fingerprint=hashlib.sha256(json.dumps(facts,sort_keys=True).encode()).hexdigest()
@@ -262,7 +267,15 @@ def create_task(tenant_id,deal_id,text,responsible_id,*,due_at=None,created_by=N
                         AND archived_at IS NULL AND status='open' AND origin=%s::jsonb
                         AND lower(btrim(text))=lower(btrim(%s)) LIMIT 1""",(tenant_id,json.dumps(origin),text))
                     if cur.fetchone(): raise NativeTaskAccessError('ai_tool_existing_task',409)
-                context=inherit(cur,tenant_id,actor_id,origin,deal,tiktok_thread=tiktok_thread)
+                if origin.get('provider')=='instagram':
+                    from tenant_external_dialog_documents import _references
+                    context=inherit(cur,tenant_id,actor_id,{'kind':'standalone'},None)
+                    refs=_references(cur,tenant_id,route_id)
+                    for kind in ('contact','company'):
+                        ids=[i for k,i in refs if k==kind]
+                        if len(ids)==1:context[kind+'_id']=ids[0]
+                else:
+                    context=inherit(cur,tenant_id,actor_id,origin,deal,tiktok_thread=tiktok_thread)
                 task_id=str(uuid.uuid4())
                 cur.execute("""INSERT INTO saas_crm_native_tasks
                   (id,tenant_id,deal_id,contact_id,company_id,channel_id,conversation_id,text,due_at,

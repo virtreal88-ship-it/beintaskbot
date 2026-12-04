@@ -167,7 +167,7 @@ def test_http_checks_origin_context_and_calls_attested_route(external,monkeypatc
 def test_proof_fails_closed_without_generation_and_exact_peer():
     with pytest.raises(TenantLinearError):routes.attest(ROUTE,{'thread':'wrong','peer':'peer','generation':'a'*32})
     with pytest.raises(TenantLinearError):routes.attest(ROUTE,{'thread':ROUTE['conversation_id'],'peer':'peer'})
-    with pytest.raises(TenantLinearError):routes.route_key({**ROUTE,'provider':'instagram'})
+    with pytest.raises(TenantLinearError):routes.route_key({**ROUTE,'provider':'unregistered'})
 
 
 def test_stale_revision_and_unrelated_task_deal_do_not_create(external):

@@ -123,10 +123,10 @@ def handler(member_from_request,origin,logger):
                 if not policy.privileged and responsible!=actor:return web.json_response({'success':False,'error':'forbidden_assignment'},status=403)
                 if not policy.privileged and policy.requires_task_approval(creator_id=actor,executor_id=responsible):return web.json_response({'success':False,'error':'approval_required'},status=403)
                 route_proof=None
-                if isinstance(data.get('origin'),dict) and data['origin'].get('provider')=='tiktok':
+                if isinstance(data.get('origin'),dict) and data['origin'].get('provider') in ('tiktok','instagram'):
                     from tenant_external_dialog_route import verify
                     source=data['origin']
-                    route_proof=await verify(profile,{'provider':'tiktok','lead_id':0,
+                    route_proof=await verify(profile,{'provider':source['provider'],'lead_id':0,
                         'channel_id':source.get('channel_id'),'conversation_id':source.get('conversation_id')})
                 row=await asyncio.to_thread(create_task,tenant,data.get('deal_id'),data.get('text'),responsible,due_at=data.get('due_at'),created_by=actor,idempotency_key=data.get('request_id'),actor_id=actor,origin=data.get('origin'),
                     creation_reason=data.get('creation_reason',''),priority=data.get('priority','normal'),route_proof=route_proof)

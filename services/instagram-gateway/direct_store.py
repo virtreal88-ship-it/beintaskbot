@@ -5,6 +5,7 @@ import hashlib
 import json
 import time
 from uuid import UUID
+from phone_evidence import install as install_phone_evidence, index_pending as index_phone_evidence
 
 
 class Inbox:
@@ -34,6 +35,8 @@ class Inbox:
                     request TEXT PRIMARY KEY, actor TEXT NOT NULL, thread TEXT NOT NULL,
                     fingerprint TEXT NOT NULL, state TEXT NOT NULL, provider_id TEXT);
             """)
+
+            install_phone_evidence(db)
 
     def cursor(self, name):
         with closing(self.source.connect()) as db:
@@ -99,6 +102,7 @@ class Inbox:
                         kind=excluded.kind,sender=excluded.sender,direction=excluded.direction""",
                         (thread_id, item['id'], sender, direction, 'text' if body else 'attachment',
                          body, self.timestamp(item['created_time'])))
+                index_phone_evidence(db,thread_id)
             if folder:
                 db.execute("""INSERT INTO cursors VALUES(?,?,?) ON CONFLICT(name) DO UPDATE SET
                     cursor=excluded.cursor,updated=excluded.updated""", (folder, cursor, int(time.time())))

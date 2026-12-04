@@ -15,11 +15,16 @@ def normalize_origin(value, deal_id):
     kind = value.get('kind')
     if kind == 'case' and set(value) == {'kind', 'id'}:
         return {'kind': kind, 'id': str(uuid.UUID(str(value['id'])))}
-    if kind=='dialog' and value.get('provider')=='tiktok':
-        if set(value)!={'kind','provider','channel_id','conversation_id'}:
+    if kind=='dialog' and value.get('provider') in ('tiktok','instagram'):
+        keys={'kind','provider','channel_id','conversation_id'}
+        if value['provider']=='instagram':
+            import re
+            keys.add('source_revision')
+            if not re.fullmatch(r'[a-f0-9]{64}',str(value.get('source_revision') or '')):raise ValueError('invalid task origin')
+        if set(value)!=keys:
             raise ValueError('invalid task origin')
         thread=value['conversation_id']
-        if not isinstance(thread,str) or not thread or len(thread)>240 or any(ord(c)<32 for c in thread):
+        if not isinstance(thread,str) or not thread or len(thread)>(512 if value['provider']=='instagram' else 240) or any(ord(c)<32 for c in thread):
             raise ValueError('invalid task origin')
         return {**value,'channel_id':str(uuid.UUID(value['channel_id']))}
     if kind == 'dialog' and set(value) == {'kind','provider','lead_id','channel_id','conversation_id'}:

@@ -1093,11 +1093,30 @@
   function mount(member, allowed, search, source=null, queue="all", own=false) {
     if(!allowed || !member || !byId('view-dialogs')?.classList.contains('active')) {if(context)reset();return;}
     const key=JSON.stringify([member.tenant_id,member.telegram_id,source]);
-    if(context?.key!==key){reset();context={key,member,source,queue,own,rows:[],companyNames:new Map(),search:'',abort:new AbortController()};void poll();}
+    if(context?.key!==key){reset();context={key,member,source,queue,own,rows:[],companyNames:new Map(),search:'',abort:new AbortController()};context.initialPoll=poll();}
     context.queue=queue;context.own=own;context.search=search.toLowerCase();
     const list=byId('operatorRows');if(list&&host.parentElement!==list)list.append(host);draw();
   }
   for(const name of ['tenant-auth-invalid','tenant-auth-pending'])document.addEventListener(name,()=>{reset();updateUnreadCount();});
   document.addEventListener('tenant-view',e=>{if(e.detail?.view!=='dialogs')reset();});
-  window.tenantTikTokDialogs={api,mount,close,reset,hasActiveChat:()=>!!chat};
+  async function openRoute(route){
+    const ctx=context;
+    if(!ctx||route?.provider!=='tiktok'||!ctx.source||ctx.source!==route.channel_id||!route.source_revision)return false;
+    await ctx.initialPoll;
+    if(ctx!==context)return false;
+    const target={provider:'tiktok',channel_id:ctx.source,conversation_id:route.conversation_id,lead_id:0};
+    try{
+      const response=await fetch('/api/platform/dialog-documents',{method:'POST',credentials:'same-origin',
+        cache:'no-store',signal:ctx.abort.signal,headers:{'Content-Type':'application/json'},
+        body:JSON.stringify({action:'list',limit:1,expected_tenant_id:ctx.member.tenant_id,
+          expected_user_id:ctx.member.telegram_id,route:target,expected_route_revision:route.source_revision})});
+      if(!response.ok)return false;
+      const data=await response.json();
+      if(ctx!==context||data.result?.route_revision!==route.source_revision)return false;
+      const row=ctx.rows.find(item=>item.thread===route.conversation_id);
+      if(!row)return false;
+      open(row);return chat?.id===row.thread;
+    }catch{return false;}
+  }
+  window.tenantTikTokDialogs={api,mount,close,reset,openRoute,hasActiveChat:()=>!!chat};
 })();
