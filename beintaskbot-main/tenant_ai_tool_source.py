@@ -39,12 +39,12 @@ def lock_source(cur,tenant,route):
         cur.execute('SELECT pg_advisory_xact_lock(hashtextextended(%s,0))', ('ai-tool-dialog:'+key,))
 
 
-def message_identity(row, *, external=None, direction=None):
+def message_identity(row, *, external=None, direction=None, max_id_length=300):
     if not row:
         return None
     ident=str(row.get('external_id') or row.get('id') or row.get('message') or row.get('message_id') or '')
     body=str(row.get('body') or '')
-    if not ident or len(ident)>300:
+    if not ident or len(ident)>max_id_length or "\x00" in ident:
         return None
     digest=hashlib.sha256(body.encode()).hexdigest()
     return {'id':str(row.get('id') or ident),'external':str(external or ident),
