@@ -8,7 +8,7 @@ from tenant_linear_policy import TenantLinearError
 from tenant_platform import _connect, _fernet
 
 
-def candidates(cur, profile, source, *, respect_schedule=True, provider='tiktok'):
+def candidates(cur, profile, source, *, respect_schedule=True, provider='tiktok', assignment=False):
     from tenant_ai_agent_schedule import is_open
     from tenant_dialog_access import require_independent_ai
     from tenant_operator_access import access
@@ -18,14 +18,21 @@ def candidates(cur, profile, source, *, respect_schedule=True, provider='tiktok'
         from tenant_tiktok_source import source_access, source_for
 
     tenant, actor, policy = access(cur, profile, 'dialogs', 'update')
-    require_independent_ai(policy)
-    if source != source_for(tenant) or not source_access(policy.profile, 'update') or not policy.can_use_chat_ai():
+    # A manual text draft needs the employee's AI switch and the exact
+    # dialog write grant, not unrestricted access to legacy CRM projections.
+    # Keep the old eligibility for assignment, CRM tools and automatic review.
+    text_only = not policy.can_use_chat_ai()
+    if not text_only:
+        require_independent_ai(policy)
+    elif assignment or not policy.can_format_support_case_with_ai():
+        raise TenantLinearError('ai_permission_required', 403)
+    if not source or source != source_for(tenant) or not source_access(policy.profile, 'update'):
         raise TenantLinearError('ai_permission_required', 403)
     cur.execute("""SELECT s.enabled,s.emergency_stop,i.secrets,i.metadata,i.updated_at
         FROM saas_ai_agent_settings s LEFT JOIN saas_tenant_integrations i
           ON i.tenant_id=s.tenant_id AND i.provider='chat_ai'
         WHERE s.tenant_id=%s::uuid FOR SHARE OF s""", (tenant,))
-    config = cur.fetchone() or {}
+    config = {**(cur.fetchone() or {}), 'manual_text_only':text_only}
     meta = config.get('metadata') or {}
     if config.get('enabled') is not True or config.get('emergency_stop') or meta.get('copilot_enabled') is False:
         raise TenantLinearError('ai_company_not_ready', 409)
@@ -62,8 +69,8 @@ def agent_status(cur,tenant,provider,config,agent):
     if not _credential_ready(tenant,provider,config,agent):
         return {'available':False,'reason':'ai_company_not_ready'}
     return {'available':True,'agent_name':agent['name'],
-            **({'review':True} if agent.get('mode')=='review' else {}),
-            **({'crm_tools':True} if plans_enabled(cur,tenant,agent['id']) else {})}
+            **({'review':True} if agent.get('mode')=='review' and not config.get('manual_text_only') else {}),
+            **({'crm_tools':True} if not config.get('manual_text_only') and plans_enabled(cur,tenant,agent['id']) else {})}
 
 
 def availability(profile, source):
@@ -130,16 +137,18 @@ def generate_for_route(profile, provider, source, thread, request, messages, con
         ensure_spend(conn)
         with conn.cursor() as cur:
             tenant, actor, config, agent = context(cur)
-            if review and agent.get('mode')!='review':
+            text_only = config.get('manual_text_only',False)
+            if review and (agent.get('mode')!='review' or text_only):
                 return {'available':False}
             document_metadata={}
-            documents=automatic_documents(cur,tenant,actor,agent['id'],tool_route,latest_id,tool_evidence,metadata=document_metadata,strict_stale=True)
+            documents=(automatic_documents(cur,tenant,actor,agent['id'],tool_route,latest_id,tool_evidence,
+                                           metadata=document_metadata,strict_stale=True) if not text_only else None)
             if document_metadata.get('renewal'):
                 return {'available':True,'approval_required':True,'source_message_id':latest_id,
                         'tool_operations':[document_metadata['renewal']]}
             documents_hash=hashlib.sha256(json.dumps(documents,sort_keys=True).encode()).hexdigest() if documents is not None else None
             tool_plan = prepare(cur,tenant,actor,agent['id'],tool_route,latest_id,tool_evidence,
-                                intake=review and bool(latest_text)) if tool_route else None
+                                intake=review and bool(latest_text)) if tool_route and not text_only else None
             intake_enabled = tool_plan is not None and tool_plan['intake'] is not None
             if review:
                 review_identity=[tenant,actor,provider,source,thread,latest_id,agent['id'],agent['version']]
@@ -169,6 +178,8 @@ def generate_for_route(profile, provider, source, thread, request, messages, con
                 identity.insert(0,provider)
             if provider=='instagram':
                 identity.extend((latest_id,tool_evidence['revision']))
+            if text_only:
+                identity.append('manual-text-only')
             if documents_hash:
                 identity.append(documents_hash)
             digest = hashlib.sha256(json.dumps(identity).encode()+encoded).hexdigest()
@@ -273,10 +284,10 @@ def generate_for_route(profile, provider, source, thread, request, messages, con
             lock_source(cur,tenant,tool_route)
         _, _, current, current_agent = context(cur)
         current_documents=(automatic_documents(cur,tenant,actor,agent['id'],tool_route,latest_id,tool_evidence,expected_request=request)
-                           if documents is not None else None)
+                           if documents is not None and not current.get('manual_text_only',False) else None)
         if (str(current['updated_at']) != version or (current_agent['id'],current_agent['version']) != (agent['id'],agent['version'])
                 or current_agent.get('instructions')!=agent.get('instructions') or current_agent.get('mode')!=agent.get('mode')
-                or current_documents!=documents):
+                or current.get('manual_text_only',False)!=text_only or current_documents!=documents):
             cur.execute('''UPDATE saas_chat_ai_runs SET status='unknown',updated_at=now()
                 WHERE tenant_id=%s::uuid AND request_id=%s::uuid''', (tenant,request))
             conn.commit()
