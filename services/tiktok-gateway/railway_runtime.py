@@ -841,8 +841,8 @@ class RailwayBrowser:
                     if (await send.count()!=1 or not await send.is_enabled()
                             or (await editor.inner_text()).strip()!=job["body"].strip()):
                         raise Conflict("Unrecognised composer or changed draft")
-                    # Business Suite renders a Draft.js textbox next to an SVG send icon.
-                    # Use the editor's submit gesture for that layout, without moving focus.
+                    # Commit through the visible Send control used by Business Suite.
+                    # A keyboard submission can repaint the draft as a local bubble.
                     rich, focused = await editor.evaluate("""el => [
                         el.matches('.public-DraftEditor-content'), el === el.ownerDocument.activeElement]""")
                     if rich and not focused:
@@ -850,18 +850,18 @@ class RailwayBrowser:
                     if job.get("agent_id") and not self.journal.can_dispatch_ai(job):
                         raise Conflict("AI reply superseded")
                     job["_click_attempted"] = True
-                    if rich:
-                        await editor.press("Enter", timeout=5000)
-                    else:
-                        await send.click(timeout=5000)
+                    await send.click(timeout=5000)
                     self.journal.submitted(job)
                     receipt = None
+                    first_observation = await submission_observation(editor, job)
                     try:
                         receipt = await self.wait_for_send_echo(frame, editor, job, previous, verified)
                         return receipt
                     finally:
                         if receipt is None:
                             observation = await submission_observation(editor, job)
+                            if first_observation in {"privacy", "verification", "network", "send_failed"}:
+                                observation = first_observation
                             self.journal.note_submission(job, observation)
                 else:
                     self.last_history_batch = None
@@ -894,10 +894,10 @@ async def submission_observation(editor, job):
             const alerts = [...doc.querySelectorAll('[role="alert"],[role="dialog"],[data-e2e*="toast"]')]
                 .concat(matching.flatMap(row=>Array.from(row.querySelectorAll('[data-e2e="dm-warning"]'))))
                 .filter(n => n.getClientRects().length).map(n => n.innerText || n.getAttribute('aria-label') || '').join(' ');
-            const reason = /privacy|конфиденц/i.test(alerts) ? 'privacy'
-                : /verification|captcha|проверку/i.test(alerts) ? 'verification'
-                : /network|сеть|соединен/i.test(alerts) ? 'network'
-                : /failed|couldn.t send|не удалось/i.test(alerts) ? 'send_failed'
+            const reason = /privacy|конфиденц|məxfilik/i.test(alerts) ? 'privacy'
+                : /verification|captcha|проверку|təsdiqləmə/i.test(alerts) ? 'verification'
+                : /network|сеть|соединен|şəbəkə|bağlantı/i.test(alerts) ? 'network'
+                : /failed|couldn.t send|не удалось|göndərilmədi/i.test(alerts) ? 'send_failed'
                 : alerts ? 'notice' : 'none';
             if (reason !== 'none') return reason;
             if (el.innerText.trim() === body.trim()) return 'draft_retained';

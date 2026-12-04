@@ -94,6 +94,29 @@ class HistoryTests(Store, unittest.TestCase):
             j.media(*sc,"other",voice)
         self.assertEqual(Journal(j.path).threads(*sc,operator="41")[0]["state"],"idle")
 
+    def test_shared_local_phone_is_recovered_from_the_exact_incoming_dialogue(self):
+        self.seed()
+        j,sc=self.journal,self.scope
+        j.bind_peer(*sc,"thread","peer")
+        j.page(*sc,"thread",[row(12),row(13,"(050) 123 45 67"),row(14,"Reference 051 987 65 43"),
+                              row(15,"055 234 56 78","owner")],previous="12")
+        with j.transaction() as conn:
+            conn.execute("INSERT INTO phone_scan_cursor VALUES (?,?,(SELECT max(sequence) FROM messages))",sc)
+        j.scan_phones(*sc)
+        j.page(*sc,"other",[row(21,"077 000 00 00")],previous=None)
+        self.assertEqual(j.dialogue_phone(*sc,"thread"),{
+            "available":True,"phone":"+994501234567","phone_origin":"customer_message"})
+        self.assertNotIn("confirmed_phone",j.thread_proof(*sc,"thread"))
+        self.assertEqual(j.dialogue_phone(*sc,"other")["phone"],"+994770000000")
+        j.page(*sc,"thread",[row(15,"055 234 56 78","owner"),row(16,"+994501234567")],previous="15")
+        self.assertEqual(j.dialogue_phone(*sc,"thread")["phone"],"+994501234567")
+        j.page(*sc,"thread",[row(16,"+994501234567"),row(17,"994 70 123 45 67")],previous="16")
+        self.assertEqual(j.dialogue_phone(*sc,"thread"),{"available":False,"reason":"multiple_shared_numbers"})
+        j.transition(*sc,"thread","41","accept",0)
+        j.set_manual_phone(*sc,"thread","41","+994501234567","")
+        self.assertEqual(j.dialogue_phone(*sc,"thread")["phone_origin"],"staff")
+        self.assertNotIn("confirmed_phone",j.thread_proof(*sc,"thread"))
+
     def test_transfer_and_connection_generation(self):
         j,sc=self.journal,self.scope
         self.seed()
@@ -271,7 +294,7 @@ class HistoryTests(Store, unittest.TestCase):
             note = db.execute("SELECT submission_observation FROM outbox WHERE request=?", (request,)).fetchone()[0]
         self.assertEqual(note, "no_echo")
         j.complete_send(job)
-        self.assertEqual(j.command(*self.scope, request), {"status":"submitted","receipt":None})
+        self.assertEqual(j.command(*self.scope, request), {"status":"submitted","receipt":None,"observation":"no_echo"})
         self.assertFalse(j.has_queued_send(*self.scope))
 
     def test_identical_command_awaiting_reconciliation_does_not_block_background_read(self):
@@ -415,6 +438,30 @@ class VaultTests(Store, unittest.TestCase):
 
 
 class WorkerTests(Store, unittest.IsolatedAsyncioTestCase):
+    async def test_phone_endpoint_returns_a_shared_number_without_a_browser_lookup(self):
+        from types import SimpleNamespace
+        from aiohttp.test_utils import TestClient, TestServer
+        from private_api import application
+
+        self.seed()
+        j,sc=self.journal,self.scope
+        j.page(*sc,"thread",[row(12),row(13,"050 123 45 67")],previous="12")
+        runtime=SimpleNamespace(phone=AsyncMock(return_value={"available":False}))
+        token="synthetic-token-"*3
+        headers={"Authorization":"Bearer "+token,"X-Tenant-Id":sc[0],
+                 "X-Account-Id":sc[1],"X-TikTok-Operator":"41"}
+        async with TestClient(TestServer(application(j,*sc,token,runtime=runtime))) as client:
+            reply=await client.post("/v1/dialogs?phone=1",json={"thread":"thread"},headers=headers)
+            self.assertEqual(reply.status,200)
+            self.assertEqual(await reply.json(),{
+                "available":True,"phone":"+994501234567","phone_origin":"customer_message"})
+            runtime.phone.assert_not_awaited()
+            denied=await client.post("/v1/dialogs?phone=1",json={"thread":"thread"},
+                                     headers={**headers,"X-Account-Id":str(uuid4())})
+            self.assertEqual(denied.status,404)
+            missing=await client.post("/v1/dialogs?phone=1",json={"thread":"unknown"},headers=headers)
+            self.assertEqual(missing.status,404)
+
     async def test_priority_single_sender_and_disconnect(self):
         self.seed()
         first, second = self.enqueue(), self.enqueue()

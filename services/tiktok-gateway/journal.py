@@ -41,6 +41,23 @@ def text_body(value):
     return value
 
 
+def shared_phone_candidates(body):
+    """Read explicitly shared numbers without inferring a provider identity."""
+    numbers = {
+        "+" + re.sub(r"[^0-9]", "", match)
+        for match in re.findall(r"(?<![\w+])\+[1-9](?:[ ().-]?[0-9]){7,14}(?![0-9 -]*[0-9])", body)
+    }
+    # The TikTok workspace uses Azerbaijani numbering. A standalone number can
+    # use the local trunk prefix. Leave digits embedded in prose or IDs alone.
+    if re.fullmatch(r"[0-9\s().-]+", body.strip()):
+        digits = re.sub(r"[^0-9]", "", body)
+        if re.fullmatch(r"0[1-9][0-9]{8}", digits):
+            numbers.add("+994" + digits[1:])
+        elif re.fullmatch(r"994[1-9][0-9]{8}", digits):
+            numbers.add("+" + digits)
+    return numbers
+
+
 def message_time(key, stamp=None):
     """Unix seconds from the message element, or the epoch bits of a native TikTok ID."""
     if stamp:
@@ -344,14 +361,39 @@ class Journal:
                   (SELECT sequence FROM phone_scan_cursor WHERE tenant=? AND account=?),0)
                 ORDER BY sequence LIMIT ?""",(tenant,account,tenant,account,limit)).fetchall()
             for row in rows:
-                if row["outgoing"] or "+" not in row["body"]:
+                if row["outgoing"]:
                     continue
-                for match in re.finditer(r"(?<![\w+])\+[1-9](?:[ ().-]?[0-9]){7,14}(?![\d -]*\d)", row["body"]):
-                    number="+"+re.sub(r"\D","",match[0])
+                for number in shared_phone_candidates(row["body"]):
                     db.execute("INSERT OR IGNORE INTO contact_phone_evidence VALUES(?,?,?,?,?)",
                                (tenant,account,row["thread"],row["message"],number))
             if rows:
                 db.execute("INSERT OR REPLACE INTO phone_scan_cursor VALUES(?,?,?)",(tenant,account,rows[-1]["sequence"]))
+
+    def dialogue_phone(self, tenant, account, thread):
+        """Recover old shared numbers even when the background scan has advanced."""
+        scope = tenant, account, identifier(thread)
+        with closing(self.connection()) as db:
+            self.active(db, tenant, account)
+            route = db.execute("""SELECT m.phone AS manual, v.phone AS verified
+                FROM threads t LEFT JOIN thread_peers p USING (tenant,account,thread)
+                LEFT JOIN manual_dialog_phones m USING (tenant,account,thread)
+                LEFT JOIN verified_phones v ON (v.tenant,v.account,v.thread,v.peer)=(t.tenant,t.account,t.thread,p.peer)
+                WHERE (t.tenant,t.account,t.thread)=(?,?,?)""", scope).fetchone()
+            if route is None:
+                raise LookupError("Unknown conversation")
+            for key, origin in (("manual", "staff"), ("verified", "tiktok_contact_card")):
+                if route[key]:
+                    return {"available": True, "phone": route[key], "phone_origin": origin}
+            numbers = {r["phone"] for r in db.execute("""SELECT DISTINCT phone FROM contact_phone_evidence
+                WHERE tenant=? AND account=? AND thread=? LIMIT 2""", scope)}
+            for row in db.execute("""SELECT body FROM messages WHERE tenant=? AND account=? AND thread=? AND outgoing=0
+                ORDER BY sequence DESC LIMIT 50""", scope):
+                numbers.update(shared_phone_candidates(row["body"]))
+                if len(numbers) > 1:
+                    return {"available": False, "reason": "multiple_shared_numbers"}
+            if len(numbers) == 1:
+                return {"available": True, "phone": next(iter(numbers)), "phone_origin": "customer_message"}
+            return {"available": False}
 
     def avatar(self, tenant, account, thread):
         with closing(self.connection()) as db:
@@ -937,11 +979,12 @@ class Journal:
 
     def command(self, tenant, account, request, *, operator=None):
         with closing(self.connection()) as db:
-            row = db.execute("SELECT status,receipt,operator,failure_stage FROM outbox WHERE tenant=? AND account=? AND request=?",
+            row = db.execute("SELECT status,receipt,operator,failure_stage,submission_observation FROM outbox WHERE tenant=? AND account=? AND request=?",
                              (tenant, account, str(UUID(request)))).fetchone()
             if not row or (operator is not None and row["operator"] != operator):
                 raise LookupError("Unknown command")
             return {"status":row["status"],"receipt":row["receipt"],
+                    **({"observation":row["submission_observation"]} if row["submission_observation"] and row["status"] in {"submitted","unknown"} else {}),
                     **({"failure_stage":row["failure_stage"]} if row["failure_stage"] else {})}
 
     def has_queued_send(self, tenant, account):
