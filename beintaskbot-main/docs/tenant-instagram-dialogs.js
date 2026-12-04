@@ -140,12 +140,13 @@
     view.handler.textContent=name||words().none;
     view.entry.replaceChildren();view.active.replaceChildren();view.menu.replaceChildren();
     for(const action of work?.available_actions||[]){
-      if(!['accept','start','takeover','dismiss','close','transfer'].includes(action))continue;
+      if(!['accept','start','takeover','dismiss','close','transfer','resume_ai'].includes(action))continue;
       const entry=['accept','start','takeover'].includes(action);
       const button=el('button',entry?'primary':'outline');
       button.type='button';
-      button.textContent=window.tenantOperator.lifecycleText(action);
-      window.tenantOperator.decorateLifecycleAction(button,action);
+      button.textContent=action==='resume_ai'?({ru:'Возобновить ИИ',az:'AI-ni bərpa et',en:'Resume AI'}[window.tenantI18n?.language]||'AI-ni bərpa et'):window.tenantOperator.lifecycleText(action);
+      if(action!=='resume_ai')window.tenantOperator.decorateLifecycleAction(button,action);
+      else button.dataset.resumeAi='';
       button.disabled=view.changing;
       if(action==='dismiss'&&work.no_reply_marked){button.disabled=true;button.setAttribute('aria-pressed','true');}
       button.onclick=async()=>{
