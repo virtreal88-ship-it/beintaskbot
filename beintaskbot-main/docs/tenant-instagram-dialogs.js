@@ -659,9 +659,12 @@
     if(context!==ctx)return false;
     const row=ctx.rows.find(r=>r.id===route.conversation_id&&r.work?.source_revision===route.source_revision);
     if(!row)return false;
+    const alreadyOpen=selected?.row.id===row.id;
     open(ctx,row);
     if(!selected)return false;
-    const view=selected;await refresh(view);
+    // An older background request may still carry stale composer capabilities.
+    // Explicitly revisiting an open route resolves after a new authorized read.
+    const view=selected;await refresh(view,false,alreadyOpen);
     if(!current(view)||view.work?.source_revision!==route.source_revision||view.row.id!==row.id)return false;
     if(clientPanel&&!view.panel.open)view.panelButton.click();
     return !clientPanel||view.panel.open;
