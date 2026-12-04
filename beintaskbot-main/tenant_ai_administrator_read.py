@@ -277,8 +277,9 @@ def _instagram_automatic_trace(cur,tenant,actor,item):
     cur.execute("SELECT to_regclass('saas_instagram_automatic_arrivals') IS NOT NULL AS ready")
     if not cur.fetchone()['ready']:
         return {'queue_status':'queue_uninitialised'}
-    cur.execute("""SELECT status,ts_us,seen_us,model_started_us IS NOT NULL AS model_started
-      FROM saas_instagram_automatic_arrivals
+    cur.execute("""SELECT status,ts_us,seen_us,model_started_us IS NOT NULL AS model_started,
+        to_jsonb(q)->>'stop_reason' AS stop_reason
+      FROM saas_instagram_automatic_arrivals q
       WHERE tenant_id=%s::uuid AND source_id=%s::uuid AND epoch=%s::uuid
         AND thread=%s AND source_revision=%s
       ORDER BY ts_us DESC,seen_us DESC LIMIT 3""",
@@ -292,7 +293,8 @@ def _instagram_automatic_trace(cur,tenant,actor,item):
     rejects_capped_platform=bool(model and platform_key_ready(tenant,item['agent_id'],'instagram')
         and platform_model_allowed(model) and platform_token_limit(tenant))
     return {'queue_status':'found' if arrivals else 'no_arrivals',
-            'arrivals':[{k:row[k] for k in ('status','ts_us','seen_us','model_started')} for row in arrivals],
+            'arrivals':[{k:row[k] for k in ('status','ts_us','seen_us','model_started')} |
+                         ({'stop_reason':row['stop_reason']} if row.get('stop_reason') else {}) for row in arrivals],
             'current_platform_cap_blocks_worker':rejects_capped_platform}
 
 
