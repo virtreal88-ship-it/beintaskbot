@@ -3594,7 +3594,7 @@
     promotableDialogPreviews.delete(shell);
     patch(shell,template.content.firstElementChild);
   }
-  function renderDialogCachedPreview(route,page,{newShell=false}={}){
+  function renderDialogCachedPreview(route,page,{newShell=false,receiptTranscript=null}={}){
     const content=$('operatorConversationContent'),header=$('operatorConversationHeader');
     if(!content)return;
     const key=dialogKey(route),existing=content.querySelector('[data-operator-dialog]');
@@ -3603,7 +3603,7 @@
       return;
     }
     if(header){header.className='operator-conversation-header';header.innerHTML=`<button type="button" class="operator-back-to-list" data-operator-back aria-label="${esc(t('backToList'))}" title="${esc(t('backToList'))}">‹</button><div class="operator-conversation-head-copy">${dialogueHeaderIdentity(route,{interactive:false,showAvatar:false})}</div>`;}
-    const cachedHistory=cachedDialogMessageMarkup(route,page);
+    const cachedHistory=receiptTranscript?'':cachedDialogMessageMarkup(route,page);
     if(!newShell&&existing?.querySelector('#chatRows')){
       existing.dataset.dialogKey=key;existing.dataset.cacheProvisional='true';existing.classList.add('operator-dialog-cache-preview');existing.classList.remove('operator-dialog-loading');existing.setAttribute('aria-busy','true');
       const chat=existing.querySelector('#chatRows');chat.dataset.dialogScrollRestoring='true';chat.innerHTML=cachedHistory;chat.dataset.scrollStorageKey=contextKey('scroll',route);
@@ -3627,6 +3627,13 @@
       bindDialogCachedComposer(route);
     }
     const chat=$('chatRows');if(chat){
+      if(receiptTranscript){
+        // The receipt owns its detached read-only snapshot; the mounted view
+        // may gain live controls only after the server confirms this route.
+        const snapshot=receiptTranscript.firstElementChild.cloneNode(true);
+        chat.inert=true;
+        chat.replaceChildren(...snapshot.childNodes);
+      }
       const shell=content.querySelector('[data-operator-dialog]'),scrollKey=contextKey('scroll',route);
       chat.dataset.dialogScrollRestoring='true';
       chat.dataset.scrollStorageKey=scrollKey;
@@ -4189,7 +4196,10 @@
       currentPage=null;
       updateSelectedDialogRows();
       const warm=options.readingPosition?null:access?.cachedNow?.();
+      const warmReceipt=route.provider==='connect'&&receipt?.transcript?.firstElementChild&&
+        window.tenantDialogOnlineCache.remaining(receipt)>0&&sameDialog(receipt.dialog,route);
       if(warm&&sameDialog(warm.dialog,route))renderDialogCachedPreview({...route,...warm.dialog},warm,{newShell:true});
+      else if(warmReceipt)renderDialogCachedPreview({...route,...receipt.dialog},null,{newShell:true,receiptTranscript:receipt.transcript});
       else renderDialogSkeleton(route,receipt);
       if(receipt)armReadWindow(route,receipt);
     }
@@ -4302,7 +4312,7 @@
         embeddedConversation.onAccessLost(error);
         return false;
       }
-      if(content?.querySelector('.operator-dialog-cache-preview[data-cache-provisional="true"]')){pendingDialogRoute=null;showCachedDialogRefreshError(route,error);if(lifecycleUnavailable(error,route))return false;return false;}
+      if(!receipt?.transcript&&content?.querySelector('.operator-dialog-cache-preview[data-cache-provisional="true"]')){pendingDialogRoute=null;showCachedDialogRefreshError(route,error);if(lifecycleUnavailable(error,route))return false;return false;}
       if(lifecycleUnavailable(error,route))return false;
       if(historyMergeId(displayedPage)&&sameDialog(displayedPage.dialog,route))discardHistoryMergeWindow(route,{wipe:true});
       if(options.revalidateAccess&&error.status===404){removeLifecycleDialog(route);notice(error.message);return false;}

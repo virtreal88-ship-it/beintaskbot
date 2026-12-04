@@ -143,6 +143,26 @@ function percentile(values,p){const sorted=[...values].sort((a,b)=>a-b);return s
       assert.equal(await visible(),0,'same WhatsApp client on a different source cannot use this grant');
       assert.equal(await page.locator('#chatRows .operator-message').count(),0);
       otherNumber.release();await settled();
+      const returning=gate();historyGate={channel_id:a.channel_id,gate:returning};
+      await openRoute(a);await returning.waiting;
+      assert.equal(await visible(),1,'warm legacy return shows the prior receipt immediately');
+      assert.equal(await page.locator('#chatRows article[data-message-id]').count(),10);
+      await page.evaluate(()=>{
+        const shell=document.querySelector('[data-operator-dialog]'),editor=document.getElementById('chatText');
+        editor.focus();editor.value='Legacy warm draft';editor.setSelectionRange(7,7);
+        editor.dispatchEvent(new Event('input',{bubbles:true}));
+        window.__legacyWarm={shell,editor,rows:document.getElementById('chatRows'),
+          newest:document.querySelector('#chatRows article[data-message-id]:last-of-type')};
+      });
+      assert.equal(await page.locator('#sendChat').isDisabled(),true);
+      returning.release();await waitForFull(a);
+      assert.deepEqual(await page.evaluate(()=>{
+        const prior=window.__legacyWarm,editor=document.getElementById('chatText');
+        return [prior.shell===document.querySelector('[data-operator-dialog]'),prior.editor===editor,
+          prior.rows===document.getElementById('chatRows'),prior.newest.isConnected,editor.value,
+          document.activeElement===editor,editor.selectionStart];
+      }),[true,true,true,true,'Legacy warm draft',true,7],'authorized late history updates the mounted chat in place');
+      await openAndWait(b);
       const held=gate();historyGate={channel_id:a.channel_id,gate:held,persistent:true};
       await openRoute(a);await held.waiting;
       assert.equal(await visible(),1,'valid server grant restored the exact history before the response');
