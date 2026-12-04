@@ -15,6 +15,7 @@ import {BoardColumnTools, useBoardColumnTools} from "./board-column-tools.jsx";
 import { AIDashboard } from "./ai-dashboard.jsx";
 import { WhatsAppIntegration } from "./whatsapp-integration.jsx";
 import { TikTokConnection } from "./tiktok-connection.jsx";
+import { InstagramConnection } from "./instagram-connection.jsx";
 import {
   Badge,
   Box,
@@ -140,6 +141,14 @@ const permissionLabels = {
   ),
 };
 const integrationCatalog = [
+  {
+    id: "instagram", name: "Instagram", mark: "IG", color: "#a43d72",
+    copy: {
+      ru: {category:"Каналы сообщений", description:"Подключение аккаунта Instagram Direct."},
+      az: {category:"Mesaj kanalları", description:"Instagram Direct hesabının qoşulması."},
+      en: {category:"Messaging channels", description:"Connect an Instagram Direct account."},
+    },
+  },
   {
     id: "tiktok", name: "TikTok", mark: "TT", color: "#309a99",
     copy: {
@@ -457,7 +466,7 @@ function IntegrationLogo({ provider, size = "md" }) {
         letterSpacing="-.5px"
         color="inherit"
       >
-        {provider === "tiktok" ? "TT" : "BEIN"}
+        {provider === "tiktok" ? "TT" : provider === "instagram" ? "IG" : "BEIN"}
       </Text>
     );
   return (
@@ -952,7 +961,7 @@ function LegacyIntegrationMarketplace() {
   ];
   const rows = integrationCatalog.filter(
     (item) =>
-      item.id !== "tiktok" &&
+      !["tiktok", "instagram"].includes(item.id) &&
       (category === "Hamısı" || item.category === category) &&
       [item.name, item.category, item.description]
         .join(" ")
@@ -1610,6 +1619,7 @@ function IntegrationMarketplace() {
   const visibleProviders = new Set((profile?.integrations || []).map((row) => row.provider));
   const canManageTikTok = profile?.member?.role === "owner" && profile?.capabilities?.tiktok_gateway === true;
   const items = integrationCatalog
+    .filter(item => item.id !== "instagram" || profile?.capabilities?.instagram_gateway === true)
     .filter((item) => !item.privateProvider || visibleProviders.has(item.id))
     .map((item) => ({
       ...item,
@@ -1621,7 +1631,7 @@ function IntegrationMarketplace() {
   const managementTab = tab === "sync" ? "settings" : tab;
   useEffect(() => {
     if (
-      !selected || ["whatsapp", "tiktok"].includes(selected.id) ||
+      !selected || ["whatsapp", "tiktok", "instagram"].includes(selected.id) ||
       (managementTab !== "settings" && !window.tenantSharedIntegrations?.scoped(profile, selected.id)) ||
       (selected.id === "connect" && !owner && !window.tenantSharedIntegrations?.scoped(profile, selected.id))
     )
@@ -1844,7 +1854,7 @@ function IntegrationMarketplace() {
                       bg={itemState.connected ? "green.500" : "orange.400"}
                     />
                     <Text color="app.muted" fontSize="xs" fontWeight="650">
-                      {item.id === "tiktok" ? ({ru:"Источник диалогов",az:"Dialoq mənbəyi",en:"Dialog source"}[language] || "Dialog source") : itemState.connected
+                      {["tiktok","instagram"].includes(item.id) ? ({ru:"Источник диалогов",az:"Dialoq mənbəyi",en:"Dialog source"}[language] || "Dialog source") : itemState.connected
                         ? tx("connected")
                         : item.id === "connect" && !owner
                           ? tx("noData")
@@ -1860,7 +1870,7 @@ function IntegrationMarketplace() {
                   >
                     {item.id === "tiktok" && !canManageTikTok
                       ? ({ru:"Подробнее", az:"Ətraflı", en:"Details"}[language] || "Details")
-                      : itemState.connected || ["connect","tiktok"].includes(item.id)
+                      : itemState.connected || ["connect","tiktok","instagram"].includes(item.id)
                       ? tx("manage")
                       : tx("connect")}
                   </Button>
@@ -1904,7 +1914,7 @@ function IntegrationMarketplace() {
                           {selected.description}
                         </Dialog.Description>}
                       </Box>
-                      {selected.id === "tiktok" ? null : selected.id === "beinsystems_operator" ? <Box id="operatorConnectionStatusHost" minW="0" maxW="full" /> : <StatusBadge tone={state.connected ? "green" : "orange"}>
+                      {["tiktok","instagram"].includes(selected.id) ? null : selected.id === "beinsystems_operator" ? <Box id="operatorConnectionStatusHost" minW="0" maxW="full" /> : <StatusBadge tone={state.connected ? "green" : "orange"}>
                         {state.connected
                           ? tx("connected")
                           : selected.id === "connect" && !owner
@@ -1913,7 +1923,7 @@ function IntegrationMarketplace() {
                       </StatusBadge>}
                     </Flex>
                   </Dialog.Header>
-                  {!["connect","whatsapp","tiktok"].includes(selected.id) && (
+                  {!["connect","whatsapp","tiktok","instagram"].includes(selected.id) && (
                     <Box px={{ base: "5", md: "6" }} pt="4">
                       <Flex
                         className="app-integration-tabs"
@@ -1943,7 +1953,7 @@ function IntegrationMarketplace() {
                     </Box>
                   )}
                   <Dialog.Body data-kommo-pane={selected.id === "kommo" ? tab : undefined} p={{ base: "5", md: "6" }} overflowY="auto">
-                    {selected.id === "tiktok" ? (
+                    {selected.id === "instagram" ? <InstagramConnection key={providerAuthGeneration} profile={profile} language={language} api={api}/> : selected.id === "tiktok" ? (
                       canManageTikTok
                         ? <TikTokConnection key={profile.member.tenant_id+"-"+profile.member.telegram_id} profile={profile}/>
                         : <Text role="status">{{
