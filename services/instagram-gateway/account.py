@@ -17,6 +17,9 @@ class Source:
                 source TEXT NOT NULL, pk TEXT, username TEXT, session BLOB,
                 state TEXT NOT NULL DEFAULT 'disconnected', retry_at INTEGER NOT NULL DEFAULT 0)""")
             db.execute("INSERT OR IGNORE INTO account(singleton,tenant,source) VALUES(1,?,?)", self.scope)
+            db.execute("""CREATE TABLE IF NOT EXISTS graph_sync (
+                singleton INTEGER PRIMARY KEY CHECK(singleton=1), last_ok INTEGER, state TEXT)""")
+            db.execute("INSERT OR IGNORE INTO graph_sync VALUES(1,NULL,NULL)")
             row = db.execute("SELECT tenant,source FROM account").fetchone()
             if list(row) != self.scope:
                 raise ValueError("instagram_volume_scope_mismatch")
@@ -28,12 +31,13 @@ class Source:
 
     def status(self):
         with closing(self.connect()) as db:
-            row = db.execute("SELECT state,username,retry_at FROM account").fetchone()
+            row = db.execute("""SELECT a.state, a.username, a.retry_at, g.last_ok AS last_sync, g.state AS sync_state
+                FROM account a JOIN graph_sync g USING(singleton)""").fetchone()
             return dict(row)
 
     def save(self, pk, username, settings):
         pk = str(pk)
-        if not pk.isdecimal() or not username or not settings.get("authorization_data") and not settings.get("cookies"):
+        if not pk.isdecimal() or not username or not settings.get("graph_token"):
             raise ValueError("invalid_session")
         payload = self.cipher.encrypt(json.dumps([*self.scope, pk, settings]).encode())
         with closing(self.connect()) as db, db:
@@ -41,6 +45,11 @@ class Source:
                 retry_at=0 WHERE singleton=1 AND (pk IS NULL OR pk=?)""", (pk, username, payload, pk))
             if not updated.rowcount:
                 raise ValueError("different_account")
+
+    def sync_result(self, state):
+        with closing(self.connect()) as db, db:
+            db.execute("""UPDATE graph_sync SET state=?,last_ok=CASE WHEN ?='ok'
+                THEN ? ELSE last_ok END WHERE singleton=1""", (state, state, int(time.time())))
 
     def restore(self):
         with closing(self.connect()) as db:
@@ -60,3 +69,4 @@ class Source:
         # Retain the verified remote identity across disconnects and the provider cooldown.
         with closing(self.connect()) as db, db:
             db.execute("UPDATE account SET session=NULL, state='disconnected'")
+            db.execute('UPDATE graph_sync SET state=NULL, last_ok=NULL')

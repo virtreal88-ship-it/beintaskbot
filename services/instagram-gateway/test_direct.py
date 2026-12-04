@@ -1,123 +1,88 @@
+import time
 import uuid
-from datetime import datetime, timedelta, timezone
-from types import SimpleNamespace as Record
 from unittest.mock import Mock
-
 import pytest
 from cryptography.fernet import Fernet
 from account import Source
 from direct import Direct
+from gateway import Provider
+from graph import GraphError
+
+
+def page(ts=None):
+    ts = ts or int(time.time())
+    return {'id':'aWc6thread==', 'updated_time':ts,
+            'participants':{'data':[{'id':'42','username':'owner'},{'id':'7','username':'client'}]},
+            'messages':{'data':[{'id':'m_01', 'created_time':ts,
+                                   'from':{'id':'7'},'to':{'data':[{'id':'42'}]},'message':'Hello'}]}}
 
 
 @pytest.fixture
 def direct(tmp_path):
-    source = Source(tmp_path/'data.sqlite',Fernet.generate_key(),'tenant','source')
-    return Direct(Record(source=source),None)
+    source = Source(tmp_path/'inbox.sqlite', Fernet.generate_key(), 'tenant', 'source')
+    source.save('42', 'owner', {'graph_token':'fixture', 'refreshed_at':int(time.time())})
+    provider = Provider(source, True)
+    provider.client = Mock(return_value=Mock())
+    return Direct(provider, None)
 
 
-def page():
-    now = datetime.now(timezone.utc)
-    peer = Record(pk='7',full_name='Jane',username='jane',profile_pic_url=None)
-    msg = Record(id='10',thread_id=100,user_id='7',is_sent_by_viewer=False,
-                 item_type='text',timestamp=now,is_shh_mode=False,text='hello')
-    return Record(id='100',is_group=False,users=[peer],messages=[msg],pending=True,last_activity_at=now,last_seen_at={})
+def test_async_inbox_and_cursor_commit_together(direct):
+    client = direct.provider.client.return_value
+    row = page()
+    client.conversations.side_effect = [([row], 'page2'), ([row], None)]
+    direct.sync()
+    assert direct.inbox.cursor('graph_conversations') == 'page2'
+    direct.sync()
+    assert direct.inbox.cursor('graph_conversations') is None
+    assert client.conversations.call_args_list[1].args == ('page2',)
+    assert len(direct.inbox.history(row['id'], 50)) == 1
+    direct.inbox.read('one',row['id'],'m_01')
+    assert direct.inbox.dialogs(0,10,'one')[0]['unread'] == 0
+    assert direct.inbox.dialogs(0,10,'two')[0]['unread'] == 1
+    row['messages']['data'][0].pop('id')
+    with pytest.raises(ValueError):
+        direct.inbox.save_page('graph_conversations',[row],'wrong',{'42'})
+    assert direct.inbox.cursor('graph_conversations') is None
 
 
-def test_page_and_checkpoint_commit_together(direct):
+def test_reply_to_scoped_peer_once_and_merge_echo(direct):
     row = page()
     inbox = direct.inbox
-    inbox.save_page('requests',[row],'next','42')
-    inbox.save_page('requests',[row],'next','42')
-    assert len(inbox.dialogs(0,10)) == len(inbox.history('100',50)) == 1
-    assert inbox.dialogs(0,10)[0]['pending'] == 1
-    assert inbox.history('100',50)[0]['direction'] == 'incoming'
-    inbox.read('employee-1','100','10')
-    assert inbox.dialogs(0,10,'employee-1')[0]['unread']==0
-    assert inbox.dialogs(0,10,'employee-2')[0]['unread']==1
-    row.messages[0].thread_id = 200
-    with pytest.raises(ValueError):
-        inbox.save_page('requests',[row],'later','42')
-    assert inbox.cursor('requests') == 'next'
-
-
-@pytest.mark.parametrize('business', [False, True])
-def test_independent_inbox_request_and_general_cursors(direct, business):
-    row = page()
-    provider = Mock()
-    provider.account_info.return_value = Record(pk=42, is_business=business)
-    calls = []
-
-    def fetch(folder, cursor):
-        calls.append((folder, cursor))
-        return [row], None if cursor else folder + '-next'
-
-    provider.direct_threads_chunk.side_effect = lambda cursor, box='inbox': fetch(box, cursor)
-    provider.direct_pending_chunk.side_effect = lambda cursor: fetch('requests', cursor)
-    direct.session = lambda: ('42', provider)
-    for _ in range(7):
-        direct.sync()
-
-    folders = ['inbox', 'requests', 'general'] if business else ['inbox', 'requests']
-    assert calls == [(folder, None) for folder in folders] + [(folder, folder + '-next') for folder in folders]
-    assert len(direct.inbox.history('100', 50)) == 1
-    provider.account_info.assert_called_once()
-
-
-def test_send_lost_ack_cannot_reach_provider_twice(direct):
-    direct.inbox.save_page('requests',[page()],None,'42')
+    inbox.save_page(None,[row],None,{'42'})
     request = str(uuid.uuid4())
-    client = Mock()
-    calls = Mock(side_effect=TimeoutError)
-    client.private.request = calls
-    def ambiguous_send(text, thread_ids):
-        for attempt in range(2):
-            try:
-                client.private.request('POST','https://example.invalid')
-            except TimeoutError:
-                continue
-    client.direct_send.side_effect = ambiguous_send
-    direct.session = lambda: ('42',client)
-    assert direct.send(request,'3','100','one')['state'] == 'unknown'
-    assert direct.send(request,'3','100','one')['state'] == 'unknown'
-    assert calls.call_count == client.direct_send.call_count == 1
-    with pytest.raises(ValueError):
-        direct.send(request,'3','100','two')
-    with pytest.raises(LookupError):
-        direct.send(str(uuid.uuid4()),'3','999','one')
+    client = direct.provider.client.return_value
+    client.reply.return_value = 'out-1'
+    assert direct.send(request,'17',row['id'],'Reply')['state']=='accepted'
+    assert direct.send(request,'17',row['id'],'Reply')['state']=='accepted'
+    client.reply.assert_called_once_with('7','Reply')
+    row['messages']['data'].append({'id':'out-1','created_time':row['updated_time'],
+                                    'from':{'id':'42'},'message':'Reply'})
+    inbox.save_page(None,[row],None,{'42'})
+    assert [item['direction'] for item in inbox.history(row['id'],10)] == ['incoming','outgoing']
 
 
-def test_echo_reuses_provider_message_key(direct):
-    row = page()
-    direct.inbox.save_page('inbox',[row],None,'42')
-    msg = Record(**vars(row.messages[0]))
-    msg.id, msg.user_id, msg.is_sent_by_viewer, msg.text = '11', '42', True, 'reply'
-    client = Mock()
-    client.direct_send.return_value = msg
-    direct.session = lambda: ('42',client)
+@pytest.mark.parametrize('reason', ['lost_ack','old','foreign','permission'])
+def test_reply_failure_cannot_send_again(direct, reason):
+    row = page(int(time.time())-90000 if reason=='old' else None)
+    if reason=='foreign':
+        row['participants']['data'][0]['id']='999'
+    direct.inbox.save_page(None,[row],None,{'42'})
+    client = direct.provider.client.return_value
+    client.reply.side_effect = GraphError(403,10) if reason=='permission' else TimeoutError()
     request = str(uuid.uuid4())
-    expected = {'state':'accepted','provider_id':'11'}
-    assert direct.send(request,'3','100','reply') == expected
-    assert direct.send(request,'3','100','reply') == expected
-    client.direct_send.assert_called_once()
-    row.messages.append(msg)
-    direct.inbox.save_page('inbox',[row],None,'42')
-    assert [(m['id'],m['direction']) for m in direct.inbox.history('100',20)] == [('10','incoming'),('11','outgoing')]
+    expected = {'lost_ack':'unknown','old':'outside_window','foreign':'outside_window','permission':'rejected'}[reason]
+    for _ in range(2):
+        assert direct.send(request,'17',row['id'],'Reply')['state']==expected
+    assert client.reply.call_count == (1 if reason in ('permission','lost_ack') else 0)
 
-
-def test_new_snapshot_without_overlap_keeps_gap_until_archive_commits(direct):
+def test_rate_limit_persists_across_requests(direct):
+    from aiohttp import web
     row = page()
-    first = row.messages[0]
-    direct.inbox.save_page('inbox',[row],None,'42')
-    latest = Record(**vars(first))
-    latest.id, latest.timestamp = '12', first.timestamp+timedelta(seconds=2)
-    row.messages=[latest]
-    direct.inbox.save_page(None,[row],None,'42')
-    gap=direct.inbox.gap()
-    assert gap['anchor']=='10'
-    middle=Record(**vars(first))
-    middle.id, middle.timestamp='11',first.timestamp+timedelta(seconds=1)
-    row.messages=[latest,middle,first]
-    direct.inbox.save_page(None,[row],None,'42')
-    direct.inbox.advance_gap(gap,row.messages)
-    assert direct.inbox.gap() is None
-    assert [m['id'] for m in direct.inbox.history('100',20)]==['10','11','12']
+    direct.inbox.save_page(None, [row], None, {'42'})
+    client = direct.provider.client.return_value
+    client.reply.side_effect = GraphError(429, 4, 120)
+    assert direct.send(str(uuid.uuid4()), '7', row['id'], 'Reply')['state'] == 'rejected'
+    with pytest.raises(web.HTTPTooManyRequests):
+        direct.send(str(uuid.uuid4()), '7', row['id'], 'Reply')
+    assert direct.provider.source.status()['retry_at'] >= int(time.time()) + 119
+    client.reply.assert_called_once()

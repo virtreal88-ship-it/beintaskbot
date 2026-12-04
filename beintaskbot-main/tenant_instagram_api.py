@@ -44,7 +44,7 @@ def handler(member, origin):
                     return reply({'error':'invalid_request'}, 415)
                 data = json.loads(await body(request, 4096))
                 if not isinstance(data, dict) or not (data == {'action':'disconnect'} or
-                        data.get('action') == 'login' and set(data) <= {'action','username','password','code'}):
+                        data.get('action') == 'connect' and set(data) == {'action','username','access_token'}):
                     return reply({'error':'invalid_request'}, 400)
                 args['json'] = data
             url, headers = target(profile,'account')
@@ -55,7 +55,7 @@ def handler(member, origin):
                         status = remote.status if remote.status in {400,409,429} else 503
                         return reply({'error':'gateway_unavailable'}, status)
                     result = await remote.json()
-                    return reply({'success':True, **{k:result[k] for k in ('state','username','retry_at') if k in result}})
+                    return reply({'success':True, **{k:result[k] for k in ('state','username','retry_at','last_sync','sync_state') if k in result}})
         except TenantLinearError as exc:
             return reply({'error':str(exc)}, exc.status)
         except (ValueError, UnicodeError):

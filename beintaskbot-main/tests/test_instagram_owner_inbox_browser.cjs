@@ -25,7 +25,12 @@ const row={id:'300',title:'Example Customer',username:'sample',pending:1,preview
         if(pathname==='/api/platform/me')return route.fulfill({json:{success:true,member:{tenant_id:tenant,telegram_id:123,role,active:true},
           capabilities:{instagram_gateway:owner,instagram_inbox:source,modules:{dialogs:true,integrations:true}}}});
         if(pathname==='/api/platform/integrations/instagram/account'){
-          assert(owner);assert.equal(req.method(),'GET');return route.fulfill({json:{success:true,state:'disabled'}});
+          assert(owner);
+          if(req.method()==='POST'){
+            assert.deepEqual(req.postDataJSON(),{action:'connect',username:'example',access_token:'fixture-'.repeat(4)});
+            return route.fulfill({json:{success:true,state:'connected',username:'example',retry_at:0}});
+          }
+          return route.fulfill({json:{success:true,state:'disconnected',retry_at:0}});
         }
         if(pathname==='/api/platform/integrations/instagram/dialogs'){
           assert.equal(searchParams.get('expected_tenant_id'),tenant);
@@ -55,6 +60,11 @@ const row={id:'300',title:'Example Customer',username:'sample',pending:1,preview
         const card=page.locator('#chakra-integrations-root').getByText('Instagram',{exact:true});
         await card.locator('xpath=ancestor::*[.//button][1]//button').click();
         await page.locator('[data-instagram-connection]').waitFor();
+        const form=page.locator('[data-instagram-connection] form');
+        await form.locator('[name=username]').fill('example');
+        await form.locator('[name=access_token]').fill('fixture-'.repeat(4));
+        await form.locator('[type=submit]').click();
+        await page.getByText(/@example/).waitFor();
         assert.equal(await page.locator('[data-instagram-connection] input').count(),0);
       }else{
         assert(await text.isDisabled());
