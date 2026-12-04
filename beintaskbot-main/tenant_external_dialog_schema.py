@@ -22,6 +22,12 @@ def migrate(cur):
       route_id UUID NOT NULL,input_hash TEXT NOT NULL,kind TEXT NOT NULL,document_id UUID NOT NULL,
       PRIMARY KEY(tenant_id,actor_id,request_id),
       FOREIGN KEY(tenant_id,route_id) REFERENCES saas_external_dialog_routes(tenant_id,id))''')
+    cur.execute('''CREATE TABLE IF NOT EXISTS saas_external_dialog_phones(
+      tenant_id UUID NOT NULL,route_id UUID NOT NULL,phone TEXT NOT NULL DEFAULT '',
+      origin TEXT NOT NULL CHECK(origin IN ('staff','customer_message')),source_message TEXT,
+      revision BIGINT NOT NULL DEFAULT 1,updated_by BIGINT,
+      PRIMARY KEY(tenant_id,route_id),
+      FOREIGN KEY(tenant_id,route_id) REFERENCES saas_external_dialog_routes(tenant_id,id))''')
 
 
 def support_origin(cur):

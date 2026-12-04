@@ -407,7 +407,7 @@ _CARD_SELECT = '''SELECT t.*,t.customer_display_name AS contact_name,t.customer_
  LEFT JOIN saas_tenant_members assignee ON assignee.tenant_id=t.tenant_id AND assignee.telegram_id=t.assigned_to'''
 
 
-_SELECT = '''SELECT t.*,t.customer_display_name AS contact_name,t.customer_phone AS phone,t.customer_phone AS customer_verified_phone,c.lead_id,COALESCE(lm.last_message_at,c.last_message_at) AS last_message_at,CASE origin.provider WHEN 'tiktok' THEN 'TikTok' WHEN 'operator_widget' THEN 'Чат сайта' ELSE ch.name END AS channel_name,m.display_name AS assignee_name,creator.display_name AS creator_name,
+_SELECT = '''SELECT t.*,t.customer_display_name AS contact_name,t.customer_phone AS phone,t.customer_phone AS customer_verified_phone,c.lead_id,COALESCE(lm.last_message_at,c.last_message_at) AS last_message_at,CASE origin.provider WHEN 'instagram' THEN 'Instagram' WHEN 'tiktok' THEN 'TikTok' WHEN 'operator_widget' THEN 'Чат сайта' ELSE ch.name END AS channel_name,m.display_name AS assignee_name,creator.display_name AS creator_name,
  (SELECT substring(e.event_key from 8) FROM saas_support_events e WHERE e.tenant_id=t.tenant_id
    AND e.ticket_id=t.id AND e.event_key LIKE 'manual:%%' ORDER BY e.event_key LIMIT 1) AS create_request_id,
  cs.state AS ai_state,cs.reason AS ai_reason,a.name AS agent_name,cs.agent_id AS agent_id,
@@ -644,7 +644,7 @@ def detail(profile, ticket_id, before=None, message_id=None, *, notification_id=
                 row=fetch_document(cur,tenant,'ticket',ticket_id)
                 ticket={**project_document('ticket',row),**{key:row.get(key) for key in (
                     'original_description','created_at','updated_at','created_by','history_scope','source')}}
-                ticket.update(channel_name='TikTok' if origin['provider']=='tiktok' else 'Чат сайта',
+                ticket.update(channel_name={'tiktok':'TikTok','instagram':'Instagram'}.get(origin['provider'],'Чат сайта'),
                               support_update_allowed=False,controls_allowed=False,resume_allowed=False)
                 if origin['provider']=='operator_widget':
                     from tenant_ai_tool_source import widget_origin

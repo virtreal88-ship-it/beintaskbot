@@ -42,7 +42,14 @@ def project_document(kind,row):
       'actions':{'view':True,'update':False,'archive':False},'contextual_read_only':True}
 
 
-def _principal(cur,profile,proof):
+def _principal(cur,profile,proof,*,update=False):
+    if proof['provider']=='instagram':
+        from tenant_instagram_work import principal,require_route
+        tenant,actor,current=principal(cur,profile,'update' if update else 'view')
+        from tenant_external_dialog_route import require_source
+        require_source(current,proof)
+        require_route(cur,current,proof['conversation_id'],proof['peer_id'],proof['generation'],update=update)
+        return tenant,actor,current
     from tenant_scoped_access_store import read_access_profile
     from tenant_external_dialog_route import require_source
     tenant=ident(profile.get('tenant_id'));actor=int(profile['telegram_id'])
@@ -113,7 +120,7 @@ def _link(cur,tenant,actor,route_id,ref,others=()):
 
 
 def admit_task_route(cur,tenant,actor,proof):
-    _principal(cur,{'tenant_id':tenant,'telegram_id':actor},proof)
+    _principal(cur,{'tenant_id':tenant,'telegram_id':actor},proof,update=True)
     return _route(cur,tenant,proof)
 
 
@@ -196,10 +203,22 @@ def operate(profile,proof,data):
     with _connect() as conn:
         ensure_schema(conn)
         with conn.cursor() as cur:
-            tenant,actor,current=_principal(cur,profile,proof)
             action=data.get('action','list')
+            ig=proof['provider']=='instagram'
+            writing=action in ('set_phone','create','link','unlink','comment')
+            tenant,actor,current=_principal(cur,profile,proof,update=writing)
+            if ig and writing and data.get('expected_route_revision')!=proof['source_revision']:
+                raise TenantLinearError('external_route_changed',409)
             route_id=_route(cur,tenant,proof,data.get('expected_route_revision'))
+            if ig and action in ('phone','set_phone'):
+                from tenant_external_dialog_phone import phone_info
+                result=phone_info(cur,tenant,actor,route_id,proof,data)
+                conn.commit()
+                return result
+            if ig and action=='search':
+                return _search(cur,tenant,actor,data,proof)
             if action in {'notes','comment'}:
+                if ig:raise TenantLinearError('use_instagram_work_comments',400)
                 from tenant_dialog_internal_comments import MAX_LENGTH, PAGE_LIMIT, _event, save_authorized
                 from tenant_tiktok_source import source_access
                 keys=(tenant,proof['provider'],route_id,proof['conversation_id'],0)
@@ -242,6 +261,20 @@ def operate(profile,proof,data):
                 result={'documents':documents,'route_revision':proof['source_revision'],
                   'next_offset':offset+limit if offset+limit<len(ordered) else None,
                   'whatsapp':_whatsapp(cur,tenant,current,proof['confirmed_phone'])}
+                if ig:
+                    from tenant_instagram_source import allowed
+                    from tenant_instagram_work import require_route
+                    editable=allowed(current,'update')
+                    if editable:
+                        try:require_route(cur,current,proof['conversation_id'],proof['peer_id'],proof['generation'],update=True)
+                        except TenantLinearError as exc:
+                            if exc.status not in (403,404,409):raise
+                            editable=False
+                    result['can_manage']=editable
+                    result['create_kinds']=[k for k,(_,module,_,_) in KINDS.items()
+                        if editable and TenantPolicy(current).allows_action(module,'create')]
+                    if editable and not root and not offset:
+                        result['suggested_deals']=_suggested_deals(cur,tenant,actor,explicit_refs)
             elif action=='read':
                 ref=(data.get('kind'),ident(data.get('id')))
                 allowed=_neighbors(cur,tenant,route_id,root)|{root} if root else set(refs)
@@ -255,12 +288,12 @@ def operate(profile,proof,data):
                 else:
                     document['native_card_available']=True
                 result={'document':document}
-            elif action=='link':
+            elif action=='link' or ig and action=='unlink':
                 ref=(data.get('kind'),ident(data.get('id')))
                 # Explicit linking changes only a local relation; require target U.
                 _independent(cur,tenant,actor,*ref)
                 from tenant_tiktok_source import source_access
-                if not source_access(current,'update'):raise TenantLinearError('document_link_forbidden',403)
+                if not ig and not source_access(current,'update'):raise TenantLinearError('document_link_forbidden',403)
                 if ref[0]=='ticket':
                     from tenant_support_access import require
                     require(cur,profile,ref[1],'update',lock=True)
@@ -274,8 +307,16 @@ def operate(profile,proof,data):
                     edit=current_access(cur,tenant,actor,KINDS[ref[0]][1],'update')
                     if not locked_resource(cur,edit,KINDS[ref[0]][1],'update',KINDS[ref[0]][0],tenant,ref[1]):
                         raise TenantLinearError('document_link_forbidden',403)
-                _link(cur,tenant,actor,route_id,ref,[root] if root else [])
-                result={'id':ref[1],'kind':ref[0],'linked':True}
+                if action=='unlink':
+                    if ref[0] not in ('company','contact','deal'):raise TenantLinearError('invalid_document_kind',400)
+                    cur.execute('''DELETE FROM saas_external_document_edges WHERE tenant_id=%s AND route_id=%s
+                        AND ((left_kind=%s AND left_id=%s) OR (right_kind=%s AND right_id=%s))''',
+                        (tenant,route_id,*ref,*ref))
+                    cur.execute('''DELETE FROM saas_external_dialog_documents WHERE tenant_id=%s AND route_id=%s
+                        AND kind=%s AND id=%s''',(tenant,route_id,*ref))
+                else:
+                    _link(cur,tenant,actor,route_id,ref,[root] if root else [])
+                result={'id':ref[1],'kind':ref[0],'linked':action=='link'}
             elif action=='create':
                 if data.get('expected_route_revision') is None:raise TenantLinearError('route_revision_required',409)
                 request_id=ident(data.get('request_id'));kind=data.get('kind');fields=data.get('fields',{})
@@ -301,11 +342,64 @@ def operate(profile,proof,data):
                     cur.execute('INSERT INTO saas_external_document_requests(tenant_id,actor_id,request_id,route_id,input_hash,kind,document_id) VALUES(%s::uuid,%s,%s::uuid,%s::uuid,%s,%s,%s::uuid)',(tenant,actor,request_id,route_id,digest,kind,document_id))
                     result={'id':document_id,'kind':kind,'created':True,'route_revision':proof['source_revision']}
             else:raise TenantLinearError('invalid_document_action',400)
-            if action in {'create','link'}:
+            if action in {'create','link','unlink'}:
                 from tenant_ai_agents_store import _audit
                 _audit(cur,tenant,actor,'external_document_'+action,'external_dialog',route_id,{'kind':result['kind'],'id':result['id']})
         conn.commit()
         return result
+
+
+def _suggested_deals(cur,tenant,actor,refs):
+    contacts=[record for kind,record in refs if kind=='contact']
+    companies=[record for kind,record in refs if kind=='company']
+    if not (contacts or companies):
+        return []
+    try:
+        view=current_access(cur,tenant,actor,'deals','view')
+        edit=current_access(cur,tenant,actor,'deals','update')
+    except CRMAccessError as error:
+        if error.status not in (403,404):raise
+        return []
+    visible,view_args=scoped_sql(view,'deals','view','r')
+    editable,edit_args=scoped_sql(edit,'deals','update','r')
+    cur.execute(f'''SELECT r.id::text AS id,r.title AS label FROM saas_crm_native_deals r
+        WHERE r.tenant_id=%s AND r.archived_at IS NULL
+        AND (r.contact_id=ANY(%s::uuid[]) OR r.company_id=ANY(%s::uuid[]))
+        AND NOT (r.id=ANY(%s::uuid[])) AND ({visible}) AND ({editable})
+        ORDER BY r.title,r.id LIMIT 25''',[tenant,contacts,companies,[v for k,v in refs if k=='deal'],*view_args,*edit_args])
+    return [dict(row) for row in cur.fetchall()]
+
+
+def _search(cur,tenant,actor,data,proof):
+    kind=data.get('kind')
+    if kind not in ('company','contact','deal'):
+        raise TenantLinearError('invalid_document_kind',400)
+    fields=data.get('fields')
+    if not isinstance(fields,dict) or set(fields)!={'query'} or not isinstance(fields['query'],str):
+        raise TenantLinearError('invalid_search',400)
+    query=fields['query'].strip()
+    if not 2<=len(query)<=100:raise TenantLinearError('invalid_search',400)
+    table,module,deleted,_=KINDS[kind]
+    title={'contact':'display_name','company':'name','deal':'title'}[kind]
+    view=current_access(cur,tenant,actor,module,'view')
+    edit=current_access(cur,tenant,actor,module,'update')
+    read_filter,read_args=scoped_sql(view,module,'view','r')
+    edit_filter,edit_args=scoped_sql(edit,module,'update','r')
+    needle='%'+query.replace('\\','\\\\').replace('%','\\%').replace('_','\\_')+'%'
+    predicate=f'r.{title} ILIKE %s'
+    args=[needle]
+    if kind=='contact':
+        from tenant_external_dialog_phone import normalize
+        try:number=normalize(query)
+        except TenantLinearError:number=''
+        if number:
+            predicate+=" OR regexp_replace(r.phone,'[^0-9]','','g')=ANY(%s::text[])"
+            digits=number[1:]
+            args.append([digits,digits[3:],'0'+digits[3:]] if digits.startswith('994') and len(digits)==12 else [digits])
+    cur.execute(f'''SELECT r.id::text AS id,r.{title} AS label FROM {table} r
+        WHERE r.tenant_id=%s AND r.{deleted} IS NULL AND ({read_filter}) AND ({edit_filter})
+        AND ({predicate}) ORDER BY r.{title},r.id LIMIT 25''',[tenant,*read_args,*edit_args,*args])
+    return {'items':[dict(row) for row in cur.fetchall()],'route_revision':proof['source_revision']}
 
 
 def _create(conn,cur,tenant,actor,profile,kind,fields,request_id,route_id,proof):
@@ -314,10 +408,17 @@ def _create(conn,cur,tenant,actor,profile,kind,fields,request_id,route_id,proof)
       'contact':{'name','email'},'company':{'name','email','description','responsible_id'},
       'deal':{'title','pipeline_id','stage_id','description','responsible_id'},
       'task':{'deal_id','text','responsible_id','due_at'},'ticket':{'title','description','next_steps','priority'}}
+    if proof['provider']=='instagram':allowed['contact'].add('dialog_phone')
     if set(fields)-allowed[kind]:raise TenantLinearError('invalid_document_fields',400)
     common={'actor_id':actor,'connection':conn}
     if kind=='contact':
         from tenant_crm_native_contacts import create_contact
+        if proof['provider']=='instagram' and 'dialog_phone' in fields:
+            fields=dict(fields)
+            phone=fields.pop('dialog_phone')
+            cur.execute('''SELECT phone FROM saas_external_dialog_phones WHERE tenant_id=%s AND route_id=%s
+                AND phone<>'' AND phone=%s FOR SHARE''',(tenant,route_id,phone))
+            if not cur.fetchone():raise TenantLinearError('phone_changed',409)
         return create_contact(tenant,contact_id=request_id,phone=phone,**fields,**common)
     if kind=='company':
         from tenant_crm_native_companies import create_company
@@ -330,8 +431,10 @@ def _create(conn,cur,tenant,actor,profile,kind,fields,request_id,route_id,proof)
         # A forged foreign or unrelated deal id must not expand this route.
         if fields.get('deal_id') and ('deal',str(fields['deal_id'])) not in _references(cur,tenant,route_id):raise TenantLinearError('task_deal_not_in_route',404)
         if not fields.get('deal_id'):
-            common.update(origin={'kind':'dialog','provider':'tiktok','channel_id':proof['channel_id'],
+            common.update(origin={'kind':'dialog','provider':proof['provider'],'channel_id':proof['channel_id'],
                                   'conversation_id':proof['conversation_id']},route_proof=proof)
+            if proof['provider']=='instagram':
+                common['origin']['source_revision']=proof['source_revision']
         return create_task(tenant,created_by=actor,idempotency_key=request_id,**{'deal_id':None,**fields},**common)
     from tenant_support_inbox_store import create_external_in_transaction
     return create_external_in_transaction(cur,{'tenant_id':tenant,'telegram_id':actor},route_id,fields,request_id)

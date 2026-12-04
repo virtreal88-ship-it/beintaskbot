@@ -5,6 +5,7 @@ from tenant_ai_agents_api import _expected,_origin
 from tenant_browser_calls_api import body
 from tenant_crm_native_deal_api import _jsonable
 from tenant_crm_native_access import CRMAccessError
+from tenant_crm_native_tasks import NativeTaskAccessError
 from tenant_linear_policy import TenantLinearError
 from tenant_external_dialog_route import verify
 from tenant_external_dialog_documents import operate
@@ -22,13 +23,25 @@ def handler(member,origin,logger):
             data=json.loads(await body(request,32*1024))
             if not isinstance(data,dict):raise TenantLinearError('invalid_request',400)
             _expected(data,profile)
+            if data.get('action')=='instagram_origins':
+                from tenant_instagram_document_origins import origins
+                return web.json_response({'success':True,'result':await origins(profile,data)},headers={'Cache-Control':'no-store'})
             allowed={'expected_tenant_id','expected_user_id','route','action','kind','id','parent_document',
                      'fields','request_id','expected_route_revision','offset','limit'}
             if set(data)-allowed:raise TenantLinearError('invalid_request_fields',400)
-            proof=await verify(profile,data.get('route'))
-            result=await session_io.run(operate,profile,proof,{k:v for k,v in data.items() if k not in {'route','expected_tenant_id','expected_user_id'}})
+            if data.get('action') in ('phone','set_phone'):
+                proof=await verify(profile,data.get('route'),phone_evidence=True)
+            else:
+                proof=await verify(profile,data.get('route'))
+            if data.get('action')=='related_channels' and proof['provider']=='instagram':
+                from tenant_instagram_related_channels import channels
+                if data.get('expected_route_revision')!=proof['source_revision']:
+                    raise TenantLinearError('external_route_changed',409)
+                result=await channels(profile,proof,data.get('id'))
+            else:
+                result=await session_io.run(operate,profile,proof,{k:v for k,v in data.items() if k not in {'route','expected_tenant_id','expected_user_id'}})
             return web.json_response({'success':True,'result':_jsonable(result)},headers={'Cache-Control':'no-store'})
-        except (TenantLinearError,CRMAccessError) as error:
+        except (TenantLinearError,CRMAccessError,NativeTaskAccessError) as error:
             return web.json_response({'success':False,'error':str(error)},status=error.status,headers={'Cache-Control':'no-store'})
         except (ValueError,TypeError,KeyError):
             return web.json_response({'success':False,'error':'invalid_document_request'},status=400,headers={'Cache-Control':'no-store'})

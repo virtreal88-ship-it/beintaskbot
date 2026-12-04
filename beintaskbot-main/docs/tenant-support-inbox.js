@@ -941,6 +941,7 @@
     $('supportClose').replaceWith(template.content.querySelector('.support-header-actions'));
     $('supportOpening').replaceWith(template.content);
     installCaseTabs(ticket);renderCaseActionLog(result.activity);void loadCaseTasks(state);
+    if(ticket.channel_name==='Instagram')void window.tenantInstagramCrm?.origins($('supportCaseOverviewTitle')?.parentElement,'ticket',ticket.id,()=>activeTicket(state),closeTicketModal);
     const overviewTitle=$('supportCaseOverviewTitle'),storedTitle=String(ticket.title||'').trim();
     if(storedTitle){overviewTitle.textContent=storedTitle;overviewTitle.hidden=false;}
     updateOriginalDescription(ticket);
