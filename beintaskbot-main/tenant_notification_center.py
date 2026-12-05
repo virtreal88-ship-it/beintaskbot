@@ -214,11 +214,14 @@ def _eligible(cur, tenant, actor, policy):
     sales_guard,sales_args='FALSE',[]
     callback_guard,callback_args='FALSE',[]
     repeat_guard,repeat_args='FALSE',[]
+    pending_guard,pending_args='FALSE',[]
     if ready.get('sales_tasks'):
         from tenant_sales_overdue_notices import CALLBACK_EVENT, visibility_sql
         sales_guard,sales_args=visibility_sql(policy)
         if ready.get('sales_callbacks'):
             callback_guard,callback_args=visibility_sql(policy,CALLBACK_EVENT)
+            from tenant_sales_pending_callback import visibility_sql as pending_visibility
+            pending_guard,pending_args=pending_visibility(cur,policy)
         if ready.get('sales_repeat_widget'):
             from tenant_sales_widget_repeat import visibility_sql as repeat_visibility
             repeat_guard,repeat_args=repeat_visibility(cur,policy)
@@ -255,6 +258,7 @@ def _eligible(cur, tenant, actor, policy):
         THEN (''' + instagram_guard + ''')
         WHEN split_part(p.event_key,':',1)='sales_task_overdue' THEN (''' + sales_guard + ''')
         WHEN split_part(p.event_key,':',1)='sales_callback_overdue' THEN (''' + callback_guard + ''')
+        WHEN split_part(p.event_key,':',1)='sales_callback_pending' THEN (''' + pending_guard + ''')
         WHEN split_part(p.event_key,':',1)='sales_widget_repeat' THEN (''' + repeat_guard + ''')
         WHEN p.is_reply THEN p.reply_allowed ELSE
         (p.target_url='' OR p.target_url ~ '^/app([?][^#[:cntrl:]]*)?$') AND (''' + module_case + ''')
@@ -263,7 +267,7 @@ def _eligible(cur, tenant, actor, policy):
         AND (p.target_view<>'dialogs' OR (''' + dialog_guard + '''))
         AND (p.target_view NOT IN ('deals','customers') OR (''' + deal_guard + ''')))) END) AND (''' + support_guard + ''')
     ) '''
-    return sql, [*proof_params, tenant, actor, *instagram_args, *sales_args, *callback_args, *repeat_args, *deal_args, *support_args]
+    return sql, [*proof_params, tenant, actor, *instagram_args, *sales_args, *callback_args, *pending_args, *repeat_args, *deal_args, *support_args]
 
 
 def _cursor(value, status):

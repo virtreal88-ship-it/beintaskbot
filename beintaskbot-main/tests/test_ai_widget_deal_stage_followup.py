@@ -143,8 +143,9 @@ def test_widget_callback_needs_complete_current_first_seen_and_staff_confirmatio
         with workspace.cursor() as cur:
             fact=read(cur,PROFILE,first['id'],activated_at=activated)
             assert fact['kind']=='callback_without_task' and fact['task_id']==task
-        workspace.execute("UPDATE saas_widget_dialogs SET active_snapshot=3")
-        workspace.commit()
+        from test_sales_follow_up_live import assert_pending_bell
+        assert_pending_bell(workspace,monkeypatch,task,first['id'],state['operation_id'],
+            lambda:workspace.execute("UPDATE saas_widget_dialogs SET active_snapshot=3"))
         with workspace.cursor() as cur:
             assert read(cur,PROFILE,first['id'],activated_at=activated) is None
         return

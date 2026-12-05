@@ -147,8 +147,8 @@ def test_only_assigned_staff_task_approval_is_available_during_takeover(workspac
     assert states==[{'state':'human','reason':reason}]
 
 
-@pytest.mark.parametrize('state',['pending','no_answer','new_incoming','manual_task','cancelled','before_activation'])
-def test_missing_callback_requires_staff_confirmed_current_receipt(workspace,state):
+@pytest.mark.parametrize('state',['pending','no_answer','new_incoming','manual_task','cancelled','before_activation','bell'])
+def test_missing_callback_requires_staff_confirmed_current_receipt(workspace,monkeypatch,state):
     from datetime import datetime, timedelta, timezone
     from tenant_sales_pending_callback import read
 
@@ -174,9 +174,69 @@ def test_missing_callback_requires_staff_confirmed_current_receipt(workspace,sta
     activated=datetime.now(timezone.utc)-timedelta(minutes=4 if state=='before_activation' else 30)
     with workspace.cursor() as cur:
         result=read(cur,PROFILE,sequence,activated_at=activated)
-        if state=='pending':
+        if state in ('pending','bell'):
             assert result['kind']=='callback_without_task' and result['task_id']==command['task_id']
             assert read(cur,PROFILE,sequence,activated_at=activated)==result
             assert 'Call back' not in str(result)
         else:
             assert result is None
+
+    if state=='bell':
+        assert_pending_bell(workspace,monkeypatch,command['task_id'],sequence,operation,
+            lambda:workspace.execute("UPDATE saas_ai_tool_operations SET state='cancelled',resolved_at=now() WHERE id=%s",(operation,)))
+
+
+def assert_pending_bell(workspace, monkeypatch, task, sequence, operation, invalidate):
+    import tenant_notification_center as center
+    from tenant_dialog_lifecycle import migrate
+    from tenant_sales_pending_callback import observe
+    from test_internal_ai_tools import B
+
+    monkeypatch.setattr(center,'_connect',lambda:workspace)
+    with workspace.cursor() as cur:
+        migrate(cur)
+    workspace.execute("""INSERT INTO saas_tenant_members(tenant_id,telegram_id,role,display_name,permissions)
+         VALUES(%s,33,'manager','Other staff','["dialogs","tasks"]'::jsonb)""",(A,))
+    workspace.commit()
+
+    def scan():
+        with workspace.cursor() as cur:
+            result=observe(cur)
+        workspace.commit()
+        return result
+
+    def enable(on, minutes=30):
+        workspace.execute("""INSERT INTO saas_tenant_workflow_policies
+            (tenant_id,policy_key,value,updated_at,updated_by) VALUES(%s,'sales_callback_monitor',
+               jsonb_build_object('pending_task',%s::boolean),now()-(%s::int * interval '1 minute'),11)
+            ON CONFLICT(tenant_id,policy_key) DO UPDATE SET value=EXCLUDED.value,updated_at=EXCLUDED.updated_at""",
+            (A,on,minutes))
+        workspace.commit()
+
+    assert scan()==0
+    enable(True,4)
+    assert scan()==0
+    enable(True)
+    assert scan()==1 and scan()==0
+    page=center.listing(PROFILE)
+    assert page['unread_count']==1 and len(page['notifications'])==1
+    notice=page['notifications'][0]
+    assert notice['event_key']==f'sales_callback_pending:{task}:{sequence}:{operation}'
+    assert notice['target_url']==f'/app?view=tasks&task_source=native&task_id={task}&task_tenant={A}'
+    assert 'Call back' not in str(notice)
+    assert center.listing({'tenant_id':B,'telegram_id':22})['notifications']==[]
+    assert center.listing({'tenant_id':A,'telegram_id':33})['notifications']==[]
+    enable(False)
+    assert center.listing(PROFILE)['unread_count']==0
+    with pytest.raises(TenantLinearError,match='Уведомление недоступно'):
+        center.mark_read(PROFILE,notice['id'])
+    enable(True)
+    center.mark_read(PROFILE,notice['id'])
+    assert center.listing(PROFILE)['unread_count']==0
+    assert len(center.listing(PROFILE,status='all')['notifications'])==1
+    invalidate()
+    workspace.commit()
+    assert center.listing(PROFILE,status='all')['notifications']==[]
+    with pytest.raises(TenantLinearError,match='Уведомление недоступно'):
+        center.mark_read(PROFILE,notice['id'])
+    assert scan()==0

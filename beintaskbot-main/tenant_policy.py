@@ -445,6 +445,10 @@ def validate_workflow_patch(pipelines: object, stages: object, policies: object)
                 key != 'sales_contact_monitor' or not isinstance(value,dict)
                 or set(value) != {'overdue_tasks'} or type(value['overdue_tasks']) is not bool):
             raise ValueError('Satış bildiriş ayarları düzgün deyil.')
+        if str(key).strip()[:120]=='sales_callback_monitor' and (
+                key!='sales_callback_monitor' or not isinstance(value,dict)
+                or set(value)!={'pending_task'} or type(value['pending_task']) is not bool):
+            raise ValueError('Təkrar zəng bildirişi düzgün deyil.')
         if str(key).strip()[:120]=='sales_repeat_monitor' and (
                 key!='sales_repeat_monitor' or not isinstance(value,dict)
                 or set(value)!={'widget'} or type(value['widget']) is not bool):

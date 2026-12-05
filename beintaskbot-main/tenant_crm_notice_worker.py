@@ -42,6 +42,9 @@ async def deliver(bot, private_key: str, claims: dict, logger) -> None:
             from tenant_sales_widget_repeat import observe as repeat_bell
             with _connect() as conn, conn.cursor() as cur:
                 repeat_bell(cur)
+            from tenant_sales_pending_callback import observe as pending_bell
+            with _connect() as conn, conn.cursor() as cur:
+                pending_bell(cur)
         await asyncio.to_thread(observe_sales_tasks)
     except Exception:
         logger.error('Native sales notification observation unavailable')
