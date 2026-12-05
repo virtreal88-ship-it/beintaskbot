@@ -11,7 +11,7 @@ log = logging.getLogger(__name__)
 ENABLED = "ZERNIO_TIKTOK_PROJECTION_ENABLED"
 
 
-def batch(connection, receiver):
+def batch(connection, receiver, *, direct_info=False):
     # Commit claims before work. A crash releases unfinished items by lease.
     scope = receiver.scope
     with connection() as conn, conn.cursor() as cur:
@@ -24,7 +24,17 @@ def batch(connection, receiver):
         key = (*scope, job["event_id"], job["lease_token"])
         try:
             with connection() as conn, conn.cursor() as cur:
-                project_lease(cur, *key)
+                if direct_info:
+                    from tenant_zernio_direct_info import apply_projection,ready
+                    if ready(cur):
+                        project_lease(cur,*key,on_projected=lambda c,e,r:apply_projection(
+                            c,receiver,e,r))
+                    else:
+                        # Optional schema is provisioned explicitly. Do not stop
+                        # the existing signed read pilot if it is not ready yet.
+                        project_lease(cur,*key)
+                else:
+                    project_lease(cur,*key)
             result["projected"] += 1
         except (ProjectionError, InboxError):
             # The projection transaction rolled back; never ACK a partial row.
@@ -50,7 +60,9 @@ async def deliver(*, env=None, connection=None):
         from tenant_platform_core import _connect
         connection = _connect
     try:
-        return await asyncio.to_thread(batch, connection, receiver)
+        from tenant_zernio_direct_info import info_enabled
+        return await asyncio.to_thread(batch,connection,receiver,
+                                       direct_info=info_enabled(env))
     except InboxError:
         # Before activation this job intentionally does nothing.
         return None

@@ -226,7 +226,7 @@ def _parse_lease(raw, event_id, kind, account_id):
     return Event(event_id,kind,account_id,_date(data.get("timestamp")),item,False,data.get("truncated") is True)
 
 
-def project_lease(cur, tenant_id, source_id, incarnation, event_id, lease_token):
+def project_lease(cur, tenant_id, source_id, incarnation, event_id, lease_token, *, on_projected=None):
     """Verify committed ingress bytes and finish exactly this lease atomically."""
     from tenant_zernio_inbox import finish,lock_lease
 
@@ -250,6 +250,8 @@ def project_lease(cur, tenant_id, source_id, incarnation, event_id, lease_token)
     result = project(cur,tenant_id,source_id,current["account_id"],event,live_arrival=lease["live_arrival"],
                      activated_at=current["activated_at"],received_at=current["received_at"])
     finish(cur,tenant_id,source_id,incarnation,event_id,lease_token,success=True)
+    if on_projected is not None:
+        on_projected(cur,event,result)
     return result
 
 
