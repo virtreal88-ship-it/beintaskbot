@@ -3,9 +3,9 @@
   const id = name => document.getElementById(name);
   const prefix = '/api/platform/integrations/tiktok/zernio/';
   const labels = {
-    ru: ['Назад к диалогам','Обновить','Загрузить ещё','TikTok: только просмотр','Здесь показаны только полученные сообщения и комментарии.','Пока нет данных.','Данные недоступны.','Ответы','Вложение недоступно'],
-    az: ['Dialoqlara qayıt','Yenilə','Daha çox göstər','TikTok: yalnız baxış','Burada yalnız alınmış mesajlar və şərhlər göstərilir.','Hələ məlumat yoxdur.','Məlumat əlçatan deyil.','Cavablar','Qoşma əlçatan deyil'],
-    en: ['Back to dialogues','Refresh','Load more','TikTok: read only','Only received messages and comments appear here.','Nothing received yet.','Data unavailable.','Replies','Attachment unavailable'],
+    ru: ['Назад к диалогам','Обновить','Загрузить ещё','TikTok: только просмотр','Здесь показаны только полученные сообщения и комментарии.','Пока нет данных.','Данные недоступны.','Ответы','Вложение недоступно','Собеседник TikTok','С аккаунта TikTok','Неподдерживаемое сообщение'],
+    az: ['Dialoqlara qayıt','Yenilə','Daha çox göstər','TikTok: yalnız baxış','Burada yalnız alınmış mesajlar və şərhlər göstərilir.','Hələ məlumat yoxdur.','Məlumat əlçatan deyil.','Cavablar','Qoşma əlçatan deyil','TikTok həmsöhbəti','TikTok hesabından','Dəstəklənməyən mesaj'],
+    en: ['Back to dialogues','Refresh','Load more','TikTok: read only','Only received messages and comments appear here.','Nothing received yet.','Data unavailable.','Replies','Attachment unavailable','TikTok participant','From the TikTok account','Unsupported message'],
   };
   const words = () => labels[window.tenantI18n?.language] || labels.ru;
   function el(tag, value = '', cls = '') {
@@ -23,6 +23,16 @@
     const stamp = new Date(value);
     return Number.isFinite(+stamp) && value ? stamp.toLocaleString() : '';
   }
+  function verifiedPeer(value) {
+    if(value?.verified!==true)return null;
+    const raw=typeof value.display_name==='string'?value.display_name.trim():'';
+    const display=raw&&raw.length<=100&&!/[\u0000-\u001f\u007f]/.test(raw)?raw:'';
+    const username=typeof value.username==='string'?value.username.replace(/^@/,''):'';
+    const handle=/^[A-Za-z0-9_][A-Za-z0-9._]{0,63}$/.test(username)?username:'';
+    return display||handle?{display,handle}:null;
+  }
+  const participantName=peer=>peer?.display||(peer?.handle?'@'+peer.handle:words()[9]);
+  const setText=(node,value)=>{if(node&&node.textContent!==value)node.textContent=value;};
   function valid(member, source) {
     return member?.role === 'owner' && member.active !== false && member.tenant_id
       && /^\d{1,19}$/.test(String(member.telegram_id || ''))
@@ -45,10 +55,12 @@
   let state, chat;
   function close() {
     if (!chat) return;
+    const ctx=chat.ctx;
     chat.abort.abort();
     clearTimeout(chat.refresh);
     clearTimeout(chat.expiry);
     chat = null;
+    draw(ctx);
   }
   function reset() {
     const opened = chat;
@@ -69,23 +81,34 @@
     ctx.elements ||= {hint:el('small'),status:el('p'),rows:new Map(),
       refresh:button('',()=>list(ctx,null)),more:button('',()=>{if(ctx.next)void list(ctx,ctx.next);})};
     const {hint,status,rows,refresh,more}=ctx.elements;
-    const set=(node,value)=>{if(node.textContent!==value)node.textContent=value;};
-    set(hint,words()[3]); set(refresh,words()[1]); set(more,words()[2]);
-    const visible=[...ctx.rows.values()].filter(row=>(row.title||row.thread).toLowerCase().includes(ctx.search));
+    setText(hint,words()[3]); setText(refresh,words()[1]); setText(more,words()[2]);
+    const visible=[...ctx.rows.values()].filter(row=>{
+      const peer=verifiedPeer(row.peer);
+      return [participantName(peer),peer?.handle,'TikTok'].filter(Boolean).join(' ').toLowerCase().includes(ctx.search);
+    });
     const needed=[hint];
     if(ctx.failed || !visible.length&&!ctx.loading){
-      set(status,words()[ctx.failed?6:5]); needed.push(status);
+      setText(status,words()[ctx.failed?6:5]); needed.push(status);
     }
     for(const {thread} of visible){
-      const row=ctx.rows.get(thread);
+      const row=ctx.rows.get(thread),peer=verifiedPeer(row.peer);
       let link=rows.get(thread);
       if(!link){
-        link=item('',()=>{const current=ctx.rows.get(thread);if(current)open(ctx,current);});
+        link=button('',()=>{const current=ctx.rows.get(thread);if(current)open(ctx,current);},'operator-row');
+        // Seed all dynamic text slots once; later list refreshes update text
+        // in place so a pointer over a row never loses its target.
+        link.innerHTML=window.tenantOperator.dialogRowContent({
+          name:'',identityText:'',timeText:'—',avatar:'T',lifecycle:'',preview:'—'
+        });
         rows.set(thread,link);
       }
-      set(link.firstElementChild,row.title||thread); set(link.lastElementChild,date(row.last_message_at));
+      setText(link.querySelector('.operator-row-title'),participantName(peer));
+      setText(link.querySelector('.operator-row-sub'),peer?.handle?'@'+peer.handle+' · TikTok':'TikTok');
+      setText(link.querySelector('.operator-row-time'),window.tenantOperator.formatDialogListTime(row.last_message_at));
+      setText(link.querySelector('.operator-row-preview'),typeof row.preview==='string'?row.preview.trim().slice(0,160):'');
       const stamp=row.last_message_at||'';
       if(link.dataset.listMessageAt!==stamp)link.dataset.listMessageAt=stamp;
+      link.setAttribute('aria-pressed',String(chat?.row.thread===thread));
       needed.push(link);
     }
     for(const thread of rows.keys())if(!ctx.rows.has(thread))rows.delete(thread);
@@ -125,23 +148,72 @@
     if (!header || !content || !id('operatorWorkspace') || !id('operatorDialogs')) return;
     const back=button('‹',event=>{event.stopPropagation();window.tenantOperator.closeDialog(false,true,true);},'operator-back-to-list');
     back.title=back.ariaLabel=words()[0]; back.dataset.operatorBack='';
-    window.tenantOperator.renderHistoryHeader(header,{provider:'tiktok',channel_name:'TikTok'},
-      {name:row.title||row.thread,phone:''});
+    const route={provider:'tiktok',channel_id:ctx.source,conversation_id:row.thread,channel_name:'TikTok'};
+    // Reveal the profile in the header only after the independent exact
+    // history response, rather than transferring the list's presentation.
+    const peer=null;
+    window.tenantOperator.renderHistoryHeader(header,route,{name:participantName(peer),phone:''});
     header.prepend(back);
+    const profile=el('a','','operator-client-source'); profile.target='_blank'; profile.rel='noopener noreferrer'; profile.hidden=true;
+    header.querySelector('[data-header-meta]')?.append(profile);
     const shell=el('section','','operator-dialog-shell'), body=el('div','','operator-dialog-body');
+    const main=el('div','','operator-chat-main'), tools=el('div','','operator-history-tools');
     const scroll=el('div','','operator-chat-scrollarea'), log=el('div','','operator-chat-history');
     log.setAttribute('role','log'); log.setAttribute('aria-live','off');
-    const status=el('p',words()[4],'operator-conversation-placeholder');
+    const status=el('p',words()[4],'operator-ai-context'); status.setAttribute('role','status');
     const earlier=button(words()[2],()=>readHistory(view,'before'));
     earlier.hidden=true;
-    const refresh=button(words()[1],()=>readHistory(view,'latest'));
-    scroll.append(earlier,log); body.append(scroll); shell.append(status,refresh,body); content.replaceChildren(shell);
+    const refresh=button(words()[1],()=>readHistory(view,view.tail?'after':'latest'));
+    tools.append(status,earlier,refresh); scroll.append(log); main.append(tools,scroll); body.append(main); shell.append(body); content.replaceChildren(shell);
     id('operatorWorkspace').dataset.selected='true'; id('operatorDialogs').dataset.conversationOpen='true';
-    const view=chat={ctx,row,shell,log,scroll,status,earlier,abort:new AbortController(),nodes:new Map()};
+    const view=chat={ctx,row,route,peer,header,profile,shell,log,scroll:log,status,earlier,abort:new AbortController(),nodes:new Map(),messages:[]};
+    showPeer(view); draw(ctx);
+    window.tenantOperator.bindHistoryMessages(log,view.messages,()=>chat===view&&still(ctx));
     void readHistory(view,'latest');
   }
+  function showPeer(view) {
+    const name=participantName(view.peer);
+    setText(view.header.querySelector('.operator-dialog-title-text'),name);
+    setText(view.header.querySelector('.operator-header-avatar'),name.slice(0,1).toLocaleUpperCase());
+    const handle=view.peer?.handle;
+    view.profile.hidden=!handle;
+    if(handle){
+      setText(view.profile,'@'+handle);
+      view.profile.href='https://www.tiktok.com/@'+handle;
+    }else view.profile.removeAttribute('href');
+  }
+  function normalizeMessage(message, view) {
+    const outgoing=message.outgoing===1;
+    return {
+      id:message.message,provider_message_id:message.message,
+      direction:outgoing?'outgoing':'incoming',
+      author_type:outgoing?'operator':'customer',
+      author_name:outgoing?words()[10]:participantName(view.peer),
+      happened_at:message.sent_at,
+      body:typeof message.body==='string'?message.body:'',
+      message_type:'text',
+      _quote:typeof message.quoted_id==='string'?message.quoted_id:null,
+      _attachment:Array.isArray(message.attachments)&&message.attachments.length>0
+    };
+  }
+  function renderMessage(view,message) {
+    const template=document.createElement('template');
+    const body=message.body||(message._attachment?words()[8]:words()[11]);
+    const quote=message._quote&&message._quote!==message.id
+      &&view.messages.some(other=>other.id===message._quote)?message._quote:null;
+    template.innerHTML=window.tenantOperator.messageMarkup(
+      [{...message,body,quoted_provider_message_id:quote}],view.route,{readOnly:true,quoteItems:view.messages});
+    const item=template.content.firstElementChild;
+    if(!message.body)item.querySelector('[data-copy-message]')?.remove();
+    if(message.body&&message._attachment){
+      const hint=el('small',words()[8],'operator-message-caption');
+      item.querySelector('.operator-message-meta').before(hint);
+    }
+    return item;
+  }
   function hideHistory(view) {
-    view.log.replaceChildren(); view.nodes.clear(); view.checked=false; view.next=null; view.tail=null; view.earlier.hidden=true;
+    view.peer=null; showPeer(view);
+    view.log.replaceChildren(); view.nodes.clear(); view.messages.length=0; view.checked=false; view.next=null; view.tail=null; view.earlier.hidden=true;
     view.status.textContent=words()[6];
   }
   async function readHistory(view, direction) {
@@ -162,19 +234,42 @@
       const prevHeight=view.scroll.scrollHeight, prevTop=view.scroll.scrollTop;
       const pinned=prevHeight-prevTop-view.scroll.clientHeight<24;
       const replaced=view.nodes.size===0;
-      const added=document.createDocumentFragment();
-      for(const message of page.messages){
-        if(view.nodes.has(message.message))continue;
-        const line=el('div','','operator-message');
-        line.dataset.direction=message.outgoing===1?'outgoing':'incoming';
-        const copy=el('div','','operator-message-bubble');
-        copy.append(el('div',message.body || ''));
-        if(message.attachments?.length)copy.append(el('small',words()[8]));
-        copy.append(el('time',date(message.sent_at))); line.append(copy);
-        view.nodes.set(message.message,line); added.append(line);
+      const nextPeer=verifiedPeer(page.peer);
+      if(JSON.stringify(nextPeer)!==JSON.stringify(view.peer)){
+        view.peer=nextPeer;showPeer(view);
+        for(const message of view.messages){
+          if(message.direction==='incoming'){
+            message.author_name=participantName(view.peer);
+            setText(view.nodes.get(message.id)?.querySelector('.operator-message-origin > span[data-user-content]'),message.author_name);
+          }
+        }
       }
-      if(older){view.log.prepend(added);view.scroll.scrollTop=prevTop+view.scroll.scrollHeight-prevHeight;}
-      else {view.log.append(added);if(pinned || !prevHeight)view.scroll.scrollTop=view.scroll.scrollHeight;}
+      const added=document.createDocumentFragment(),fresh=[],known=new Set(view.nodes.keys());
+      for(const message of page.messages){
+        if(typeof message.message!=='string'||!message.message||known.has(message.message))continue;
+        known.add(message.message); fresh.push(normalizeMessage(message,view));
+      }
+      if(older)view.messages.unshift(...fresh);else view.messages.push(...fresh);
+      for(const message of fresh){
+        const article=renderMessage(view,message);
+        view.nodes.set(message.id,article); added.append(article);
+      }
+      if(older)view.log.prepend(added);else view.log.append(added);
+      // Reveal a jump only once the exact referenced message is loaded.
+      // Add only the missing quote node; don't replace existing articles.
+      if(fresh.length){
+        const arrived=new Set(fresh.map(message=>message.id));
+        for(const message of view.messages){
+          const article=view.nodes.get(message.id);
+          if(message._quote!==message.id&&arrived.has(message._quote)&&!article.querySelector('[data-quote-jump]')){
+            const quote=renderMessage(view,message).querySelector('[data-quote-jump]');
+            if(quote)article.prepend(quote);
+          }
+        }
+        window.tenantOperator.syncMessageDays(view.log);
+      }
+      if(older)view.scroll.scrollTop=prevTop+view.scroll.scrollHeight-prevHeight;
+      else if(pinned||!prevHeight)view.scroll.scrollTop=view.scroll.scrollHeight;
       if(older || !view.checked || replaced){view.next=page.next_before;view.checked=true;}
       if(!older&&page.next_after)view.tail=page.next_after;
       view.moreAfter=page.more_after===true;
@@ -185,7 +280,12 @@
       view.grantedUntil=started+15000;
       view.expiry=setTimeout(()=>hideHistory(view),Math.max(1,view.grantedUntil-Date.now()));
     } catch(err){
-      if(chat===view && [401,403,404,409].includes(err.status))hideHistory(view);
+      if(chat===view && [401,403,404,409].includes(err.status)){
+        hideHistory(view);
+        if(err.status===404)view.ctx.rows.delete(view.row.thread);
+        else view.ctx.rows.clear();
+        draw(view.ctx);
+      }
     } finally {
       view.pending=false;
       if(chat===view && !view.abort.signal.aborted)view.refresh=setTimeout(()=>readHistory(view,view.tail?'after':'latest'),view.moreAfter&&view.burst<3?100:10000);
