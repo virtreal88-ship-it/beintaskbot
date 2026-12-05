@@ -3,6 +3,7 @@ import json
 import math
 import os
 import uuid
+from datetime import datetime,timezone
 
 from tenant_linear_policy import TenantLinearError
 from tenant_platform import _connect
@@ -48,11 +49,84 @@ def _company_limit(cur, tenant_id, ceiling):
     return min(cap, ceiling), data.get('revision') or ''
 
 
+def month_bounds(cur):
+    """Calendar UTC month, via the transaction clock shared with created_at."""
+    cur.execute("""SELECT start_at AT TIME ZONE 'UTC' AS period_start,
+        (start_at+interval '1 month') AT TIME ZONE 'UTC' AS period_end
+        FROM (SELECT date_trunc('month', now() AT TIME ZONE 'UTC') AS start_at) p""")
+    row=cur.fetchone()
+    def utc(value):
+        if isinstance(value,str):
+            value=datetime.fromisoformat(value.replace('Z','+00:00'))
+        return value.astimezone(timezone.utc)
+    return utc(row['period_start']),utc(row['period_end'])
+
+
+def monthly_limit_enabled(tenant_id):
+    # Keep legacy admission intact until the exact workspace has been cut over.
+    return _json_env('AI_TENANT_MONTHLY_SPEND').get(str(tenant_id)) is True
+
+
 def _used(cur, tenant_id):
-    cur.execute("""SELECT COALESCE(sum(CASE WHEN state IN ('reserved','unknown') THEN reserved_microusd
-                    ELSE COALESCE(actual_microusd,reserved_microusd) END),0) AS used
-                   FROM saas_ai_spend_reservations WHERE tenant_id=%s::uuid""", (tenant_id,))
+    # Previous-period final charges stay in history. Unresolved work remains
+    # a hold across the boundary; a rollover must not release it implicitly.
+    query = """SELECT COALESCE(sum(CASE WHEN state IN ('reserved','unknown') THEN reserved_microusd
+                      ELSE COALESCE(actual_microusd,reserved_microusd) END),0) AS used
+               FROM saas_ai_spend_reservations WHERE tenant_id=%s::uuid"""
+    params = (tenant_id,)
+    if monthly_limit_enabled(tenant_id):
+        start,end = month_bounds(cur)
+        query += """ AND ((created_at >= %s AND created_at < %s)
+                        OR (created_at < %s AND state IN ('reserved','unknown')))"""
+        params += (start,end,start)
+    cur.execute(query,params)
     return int((cur.fetchone() or {}).get('used') or 0)
+
+
+_USAGE_FUNCTIONS={
+    'active_primary':'automatic_replies','active_primary_retry':'automatic_replies',
+    'instagram_automatic':'automatic_replies','operator_copilot':'copilot','saved_only_copilot':'copilot',
+    'chat_ai_text':'chat_ai','chat_ai_asr':'transcription',
+    'dialog_audio_asr':'transcription','owner_asr_comparison':'transcription',
+    'knowledge_asr':'knowledge','knowledge_vision':'knowledge','knowledge_text':'knowledge',
+    'episode_media':'attachment_analysis','connect_photo':'attachment_analysis',
+    'news_classify':'news_ai','realtime_response':'voice_ai',
+}
+
+
+def _usage_function(kind):
+    if kind.startswith('connect_video_'):
+        return 'attachment_analysis'
+    if kind.startswith('simulation_replay_'):
+        return 'simulation'
+    return _USAGE_FUNCTIONS.get(kind,'other')
+
+
+def monthly_breakdown(cur,tenant_id):
+    """Two views of the same settled CRM charges, without holds or provider invoice claims."""
+    start,end=month_bounds(cur)
+    cur.execute("""SELECT model,report_kind AS kind,sum(actual_microusd) AS charged FROM (
+        SELECT model,actual_microusd,CASE WHEN kind='operator_copilot' AND call_key LIKE 'legacy-chat:%%'
+          THEN 'chat_ai_text' ELSE kind END AS report_kind
+        FROM saas_ai_spend_reservations WHERE tenant_id=%s::uuid AND state='settled'
+          AND actual_microusd IS NOT NULL AND created_at >= %s AND created_at < %s
+        ) scoped GROUP BY model,report_kind""",(tenant_id,start,end))
+    by_model,by_function={},{}
+    for row in cur.fetchall():
+        model,charged=row['model'],int(row['charged'])
+        by_model[model]=by_model.get(model,0)+charged
+        models=by_function.setdefault(_usage_function(row['kind']),{})
+        models[model]=models.get(model,0)+charged
+
+    def project(totals):
+        return [{'model':model,'actual_microusd':amount}
+                for model,amount in sorted(totals.items(),key=lambda item:(-item[1],item[0]))]
+
+    functions=[{'function':feature,'actual_microusd':sum(models.values()),'models':project(models)}
+               for feature,models in by_function.items()]
+    return {'period_start':start.isoformat(),'period_end':end.isoformat(),
+            'basis':'settled_crm_charge','models':project(by_model),
+            'functions':sorted(functions,key=lambda row:(-row['actual_microusd'],row['function']))}
 
 
 def company_limit_status(cur, tenant_id):
@@ -194,6 +268,7 @@ def ensure_schema(conn):
         cur.execute('ALTER TABLE saas_ai_spend_reservations ADD COLUMN IF NOT EXISTS campaign_id UUID')
         cur.execute('ALTER TABLE saas_ai_spend_reservations ADD COLUMN IF NOT EXISTS grant_id UUID')
         cur.execute('CREATE INDEX IF NOT EXISTS saas_ai_spend_reservations_tenant_idx ON saas_ai_spend_reservations(tenant_id,state)')
+        cur.execute('CREATE INDEX IF NOT EXISTS saas_ai_spend_reservations_month_idx ON saas_ai_spend_reservations(tenant_id,created_at)')
         cur.execute('CREATE INDEX IF NOT EXISTS saas_ai_spend_reservations_grant_idx ON saas_ai_spend_reservations(tenant_id,grant_id,state)')
 
 

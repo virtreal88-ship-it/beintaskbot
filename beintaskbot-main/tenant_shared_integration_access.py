@@ -219,7 +219,10 @@ def project_status(cur, current, rows):
     for provider in sorted(PROVIDERS - {'kommo_manual'}):
         by_provider.setdefault(provider, {'provider': provider, 'status': 'not_connected'})
     result = []
+    from tenant_platform_ai_access import provider_admin
     for provider, row in by_provider.items():
+        if provider in {'chat_ai','openai','news_ai'} and not provider_admin(current):
+            continue
         if provider == 'beinsystems_operator':
             from tenant_beinsystems_operator_access import is_operator_workspace
             if not is_operator_workspace(current.get('tenant_id')):

@@ -27,7 +27,7 @@ const script=fs.readFileSync(require('node:path').join(__dirname,'../docs/tenant
   assert.equal(requests[2].data.expected_version,2);assert.ok(!host.innerHTML.includes('undefined'));
   const batchRequests=[],previewRequests=[];let batchState={id:'old-stopped',version:4,status:'stopped',channel_ids:['old-channel'],max_calls:10000,max_tokens:160000000,media_policy:{},progress:{mode:'case_media',attachment_count:1},reserved_calls:2648,reserved_tokens:259,used_tokens:259,cost:0,cards:0};
   const batchCtx={...ctx,api:async(url,options)=>{
-    if(!options&&url==='/api/platform/chat/ai/settings')return {photo_model:'gpt-4.1-2025-04-14',video_model_tariffs:{
+    if(!options&&new URL(url,'https://example.test').pathname==='/api/platform/ai/entitlements')return {photo_model:'gpt-4.1-2025-04-14',video_model_tariffs:{
       'gpt-4.1-2025-04-14':{ready:true,max_microusd:22500},'gpt-4o':{ready:false,reason_code:'video_model_tariff_required'}}};
     if(options){const data=JSON.parse(options.body);batchRequests.push({url,data});
       if(url.endsWith('/campaigns'))batchState={id:'batch',version:1,status:'awaiting_budget',channel_ids:['channel-a'],
@@ -86,7 +86,7 @@ const script=fs.readFileSync(require('node:path').join(__dirname,'../docs/tenant
   const tick=()=>new Promise(resolve=>setImmediate(resolve));
   const ctx={lang:()=> 'en',expected:()=>({expected_tenant_id:'tenant',expected_user_id:11}),channels:[],
     agents:[{id:'agent-a',name:'A'},{id:'agent-b',name:'B'}],api:async(url)=>{
-      if(url==='/api/platform/chat/ai/settings')return {video_model_tariffs:{}};
+      if(new URL(url,'https://example.test').pathname==='/api/platform/ai/entitlements')return {video_model_tariffs:{}};
       if(url.includes('/preview?')){
         const agent=new URL(url,'https://example.test').searchParams.get('analysis_agent_id');
         const result={case_count:0,eligible_count:0,reused_count:0,review_count:0,unknown_media_count:0,unavailable_media_count:0,cases:[],

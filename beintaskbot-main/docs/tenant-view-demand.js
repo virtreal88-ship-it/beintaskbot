@@ -10,13 +10,14 @@
       root.querySelectorAll('[data-operator-auth-form]').forEach(form => form.dispatchEvent(new Event('tenant-integration-secrets-cleared')));
     }
   };
+  const integrationAvailable = (data, provider) => provider !== 'openai' || data?.platform_provider_admin === true;
   const binding = data => (Array.isArray(data?.integrations) ? data.integrations : []).find(row => row?.provider === 'linear')
     ?.metadata?.settings?.members?.[String(data?.member?.telegram_id)];
   // Display names, timestamps and integration status are freshness, not identity.
   const stable = value => Array.isArray(value) ? value.map(stable) : value && typeof value === 'object' ?
     Object.fromEntries(Object.keys(value).sort().map(key => [key, stable(value[key])])) : value;
   const fingerprint = data => JSON.stringify(stable([data?.member?.tenant_id, data?.member?.telegram_id,
-    data?.member?.role, data?.member?.active, [...(data?.member?.permissions || [])].sort(),
+    data?.member?.role, data?.member?.active, [...(data?.member?.permissions || [])].sort(), data?.platform_provider_admin === true,
     Object.fromEntries(Object.entries(data?.capabilities || {}).filter(([key]) => !['deal_board', 'notification_events'].includes(key))),
     Object.fromEntries(Object.entries(data?.role_permissions || {}).map(([key, value]) => [key, Array.isArray(value) ? [...value].sort() : value])),
     binding(data)?.can_review_news === true, (Array.isArray(data?.integrations) ? data.integrations : []).map(row => [row.provider, row.management_actions, row.status_only])]));
@@ -79,7 +80,7 @@
   }
   function refresh(item) {
     if (!profile || paused || item.resetting) return;
-    const visible = item.provider ? integration === item.provider :
+    const visible = item.provider ? integration === item.provider && integrationAvailable(profile, item.provider) :
       document.getElementById('view-' + item.view)?.classList.contains('active') &&
       (!item.host || !document.getElementById(item.host)?.hidden);
     if (!visible) { item.visible = false; if (item.resetOnHide && item.started) reset(item, profile); return; }
@@ -146,10 +147,11 @@
     }
   }
   window.tenantViewDemand = {watch, newsAvailable, newsReviewAvailable, clearIntegrationSecrets,
-    integrationCard: () => integrationCard && {provider: integrationCard.provider, tab: integrationCard.tab},
+    canOpenIntegration: provider => !paused && profile?.member?.active === true && integrationAvailable(profile, provider),
+    integrationCard: () => integrationCard && integrationAvailable(profile, integrationCard.provider) ? {provider: integrationCard.provider, tab: integrationCard.tab} : null,
     rememberIntegrationCard(provider, tab) {
       if (!provider) { integrationCard = null; return; }
-      if (!paused && profile?.member?.active === true && ['connection','settings','sync'].includes(tab))
+      if (!paused && profile?.member?.active === true && integrationAvailable(profile, provider) && ['connection','settings','sync'].includes(tab))
         integrationCard = {provider, tab, scope: fingerprint(profile)};
     },
     clean: selector => {

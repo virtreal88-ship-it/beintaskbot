@@ -6,13 +6,14 @@ import time
 from http.client import HTTPConnection,HTTPException
 from urllib.parse import urlsplit
 
+import tenant_platform_model_catalog as platform_catalog
 from tenant_ai_agent_actions import handoff_reason, matching_triggers
 from tenant_ai_agent_crm_actions import phone_candidate
 from tenant_ai_agent_key_policy import choose_api_credential,platform_model_allowed
 from tenant_ai_agent_models import company_ready
 from tenant_ai_agent_safety import sanitize_virtual_reply,server_instructions
 from tenant_ai_agent_schedule import is_open
-from tenant_ai_spend_budget import ensure_schema as ensure_spend,reserve,settle,standard_response_fallback
+from tenant_ai_spend_budget import ensure_schema as ensure_spend,limit_microusd,release,reserve,settle,standard_response_fallback
 from tenant_chat_ai_provider import generate
 from tenant_external_dialog_route import attest
 from tenant_instagram_api import target
@@ -146,6 +147,10 @@ def _authorise(cur,active,item,trace=None):
         return _blocked(trace,'incoming_not_fresh')
     if checkpoint(cur,active)[::2]!=(item['generation'],item['baseline']):
         return _blocked(trace,'cursor_changed')
+    dynamic=platform_catalog.enabled()
+    catalog_revision=platform_catalog.revision() if dynamic else None
+    if dynamic and (not platform_catalog.available() or catalog_revision is None):
+        return 'defer'
     key=(tenant,source,item['thread'],item['source_revision'])
     work=_read_locked(cur,key)
     cur.execute("""SELECT 1 FROM saas_instagram_dialog_events WHERE tenant_id=%s AND source_id=%s
@@ -171,14 +176,20 @@ def _authorise(cur,active,item,trace=None):
             or settings.get('enabled') is not True or settings.get('auto_send_enabled') is not True
             or settings.get('emergency_stop') is True):
         return _blocked(trace,'company_policy_blocks')
-    # BYOK is optional, as in operator-initiated drafts. Lock the exact
-    # integration only if present; PostgreSQL cannot share-lock a nullable join.
-    cur.execute("""SELECT metadata,secrets,updated_at AS credential_version,
-        (extract(epoch FROM updated_at)*1000000)::bigint AS credential_changed_us
-        FROM saas_tenant_integrations WHERE tenant_id=%s AND provider='chat_ai'
-        AND status='connected' FOR SHARE""",(tenant,))
-    integration=cur.fetchone() or {}
-    settings={**settings,'metadata':None,'secrets':None,'credential_version':None,**integration}
+    integration={}
+    if dynamic:
+        if limit_microusd(tenant)<=0:
+            return _blocked(trace,'tenant_money_cap_required')
+    else:
+        # Preserve the rollout-off BYOK behavior. Do not even read its row
+        # with platform-only catalogue mode enabled.
+        cur.execute("""SELECT metadata,secrets,updated_at AS credential_version,
+            (extract(epoch FROM updated_at)*1000000)::bigint AS credential_changed_us
+            FROM saas_tenant_integrations WHERE tenant_id=%s AND provider='chat_ai'
+            AND status='connected' FOR SHARE""",(tenant,))
+        integration=cur.fetchone() or {}
+    settings={**settings,'metadata':None,'secrets':None,'credential_version':None,**integration,
+              'catalog_dynamic':dynamic,'catalog_revision':catalog_revision}
     if max(settings['changed_us'],settings.get('credential_changed_us') or 0)>item['seen_us']:
         return _blocked(trace,'company_policy_changed')
     cur.execute("""SELECT agent_id::text,state,reason,revision,
@@ -212,7 +223,10 @@ def _authorise(cur,active,item,trace=None):
     # Do not bypass existing no-answer policy to send anyway.
     if agent['response_policy'].get('enabled') is True:return _blocked(trace,'agent_no_answer_policy')
     if agent['changed_us']>item['seen_us']:return _blocked(trace,'agent_configuration_changed')
-    if not company_ready(settings):
+    if dynamic:
+        if reason:=_dynamic_catalog_block(tenant,agent['model'],catalog_revision):
+            return _blocked(trace,reason)
+    elif not company_ready(settings):
         from tenant_ai_agent_key_policy import platform_key_ready
         if not platform_key_ready(tenant,agent['id'],'instagram'):
             return _blocked(trace,'model_credential_unavailable')
@@ -237,7 +251,7 @@ def _authorise(cur,active,item,trace=None):
     if cur.fetchone()['n']>=settings['max_replies_per_chat']:return _blocked(trace,'conversation_reply_limit')
     version=(settings['updated_at'],settings['credential_version'],agent['id'],agent['version'],
              agent['updated_at'],(selected or {}).get('revision'),
-             tuple((rule['id'],rule['version']) for rule in all_rules),work.get('revision',0))
+             tuple((rule['id'],rule['version']) for rule in all_rules),work.get('revision',0),dynamic,catalog_revision)
     instructions='\n'.join((settings['company_instructions'],agent['instructions'],rules[0].get('instructions') or ''))
     return settings,agent,version,instructions
 
@@ -259,16 +273,32 @@ def _platform_policy_block(tenant,model):
     return None
 
 
+def _dynamic_catalog_block(tenant,model,revision):
+    if (not platform_catalog.enabled() or not platform_catalog.available()
+            or revision is None or platform_catalog.revision()!=revision):
+        return 'platform_catalogue_changed'
+    if limit_microusd(tenant)<=0:
+        return 'tenant_money_cap_required'
+    reason=_platform_policy_block(tenant,model)
+    return reason if platform_catalog.revision()==revision else 'platform_catalogue_changed'
+
+
 def _model(settings,agent,tenant,instructions,lines,item,trace=None):
+    dynamic=settings['catalog_dynamic']
+    revision=settings['catalog_revision']
+    if dynamic!=platform_catalog.enabled():
+        return _blocked(trace,'platform_catalogue_changed')
+    if dynamic and (reason:=_dynamic_catalog_block(tenant,agent['model'],revision)):
+        return _blocked(trace,reason)
     company_key=''
-    if company_ready(settings):
+    if not dynamic and company_ready(settings):
         secret=json.loads(_fernet().decrypt(bytes(settings['secrets'])))
         if secret.get('tenant_id')!=tenant or secret.get('provider')!='chat_ai' or not secret.get('api_key'):
             return _blocked(trace,'credential_binding')
         company_key=secret['api_key']
     credential,kind=choose_api_credential(tenant,agent['id'],'instagram',company_key,agent['model'])
     if not credential:return _blocked(trace,'model_credential_unavailable')
-    if not company_key and kind!='platform':return _blocked(trace,'model_credential_unavailable')
+    if (dynamic or not company_key) and kind!='platform':return _blocked(trace,'model_credential_unavailable')
     if kind=='platform' and (reason:=_platform_policy_block(tenant,agent['model'])):
         return _blocked(trace,reason)
     policy=('Write one short direct reply in the customer’s language. Identify yourself as the AI assistant. '
@@ -294,6 +324,14 @@ def _model(settings,agent,tenant,instructions,lines,item,trace=None):
             held=reserve(cur,tenant,call_key,'instagram_automatic',agent['model'],
                          len(json.dumps(lines,ensure_ascii=False).encode())+len(instructions.encode())+8192,CAP,
                          **({'_bounded_prices':prices} if prices else {}))
+            if dynamic and not held:
+                # No paid request may run without the shared reservation.
+                # Roll back the model-start marker as well.
+                conn.rollback()
+                return _blocked(trace,'tenant_money_reservation_required')
+    if dynamic and (reason:=_dynamic_catalog_block(tenant,agent['model'],revision)):
+        release(tenant,call_key)
+        return _blocked(trace,reason)
     try:
         raw,usage=generate(credential,agent['model'],'reply',lines,'',instructions=policy+instructions+server_instructions(),
                            max_output_tokens=CAP,request_timeout=35,strict_usage=True,with_usage=True,**tier)
@@ -385,7 +423,7 @@ def _send(active,item,version,digest,text,url,headers,*,reply_then_handoff=False
 
 async def deliver():
     active=scope()
-    if not active:return
+    if not active or (platform_catalog.enabled() and not platform_catalog.available()):return
     tenant,_,_=active
     url,headers=target({'tenant_id':tenant,'telegram_id':0},'dialogs')
     previous=await asyncio.to_thread(_poll,active)
@@ -393,6 +431,7 @@ async def deliver():
     if page.get('automatic_protocol')!=2:return  # No generation through an older or staging gateway.
     await asyncio.to_thread(_poll,active,previous,page)
     for _ in range(4):
+        if platform_catalog.enabled() and not platform_catalog.available():return
         item=await asyncio.to_thread(_claim,active)
         if not item:return
         trace=[]

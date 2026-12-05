@@ -44,12 +44,14 @@ def test_new_ai_agent_responsibility_is_its_authorized_creator_and_not_returned(
     database.commit()
     factory = lambda: psycopg.connect(database.dsn, row_factory=dict_row)
     monkeypatch.setattr(agents, '_connect', factory)
-    monkeypatch.setattr(agents, 'platform_service_ready', lambda: True)
-    monkeypatch.setattr(agents, 'platform_model_allowed', lambda model: True)
+    monkeypatch.setenv('AI_AGENTS_PLATFORM_ENABLED','1')
+    monkeypatch.setenv('OPENAI_API_KEY','synthetic')
+    monkeypatch.delenv('AI_PLATFORM_DYNAMIC_CATALOG', raising=False)
+    monkeypatch.setenv('AI_AGENTS_PLATFORM_MODELS','[{"id":"gpt-4.1"}]')
     monkeypatch.delenv('TENANT_SCOPED_ACCESS_ENABLED', raising=False)
     profile = {'tenant_id': tenant, 'telegram_id': actor}
     row = agents.save_agent(profile, {'name': 'Synthetic draft', 'instructions': 'Synthetic only',
-                                      'enabled': False, 'model': 'synthetic-model'})
+                                      'enabled': False, 'model': 'gpt-4.1'})
     assert 'access_responsible_id' not in row
     with factory() as conn:
         stored = conn.execute('SELECT created_by,access_responsible_id,enabled,version FROM saas_ai_agents WHERE tenant_id=%s AND id=%s', (tenant, row['id'])).fetchone()
@@ -63,7 +65,7 @@ def test_new_ai_agent_responsibility_is_its_authorized_creator_and_not_returned(
     with pytest.raises(TenantLinearError):
         agents.save_agent(profile, {'expected_version': changed['version'], 'access_responsible_id': owner}, agent_id=row['id'])
     with pytest.raises(TenantLinearError) as forbidden:
-        agents.save_agent({'tenant_id': tenant, 'telegram_id': outsider}, {'name': 'Denied', 'model': 'synthetic-model'})
+        agents.save_agent({'tenant_id': tenant, 'telegram_id': outsider}, {'name': 'Denied', 'model': 'gpt-4.1'})
     assert forbidden.value.status == 403
     # Removing the existing AI-management flag still revokes access. The new
     # responsibility field is metadata, not a replacement authorization grant.

@@ -1,4 +1,4 @@
-"""Owner-only opt-in catalogue: synthetic key, mocked GET, no generation."""
+"""Platform-admin opt-in catalogue: synthetic key, mocked GET, no generation."""
 import asyncio
 import hashlib
 import json
@@ -25,10 +25,11 @@ def catalogue(db,monkeypatch):
     response=Mock(status_code=200,json=Mock(return_value={'data':[{'id':'gpt-6-luna'},{'id':'gpt-4o-mini'},{'id':'sk-not-a-model'}]}))
     get=Mock(return_value=response);post=Mock(side_effect=AssertionError('No generation permitted'))
     monkeypatch.setattr(provider.requests,'get',get);monkeypatch.setattr(provider.requests,'post',post)
-    def company_key(profile):
-        assert profile=={'tenant_id':A,'telegram_id':11}
-        return A,{},'synthetic-company-key'
-    monkeypatch.setattr(settings,'_company_key',company_key)
+    monkeypatch.setenv('AI_PLATFORM_PROVIDER_ADMIN_IDS','11')
+    monkeypatch.setenv('AI_AGENTS_PLATFORM_ENABLED','true')
+    monkeypatch.setenv('AI_AGENTS_PLATFORM_MODELS','["gpt-6-luna"]')
+    monkeypatch.setenv('OPENAI_API_KEY','synthetic-platform-key')
+    monkeypatch.setattr(settings,'_company_key',Mock(side_effect=AssertionError('No customer credential access')))
     cur=db.execute('SELECT id::text AS id FROM saas_ai_learning_mcp_tokens')[0]
     cfg={**mcp._require_cfg(),'granted_scopes':[admin.READ_SCOPE],'actor_id':11,
          'oauth_token_id':cur['id'],'oauth_connection_id':connection,'oauth_token_hash':hashlib.sha256(token.encode()).hexdigest()}
@@ -40,15 +41,17 @@ def read(db,cfg,args):
     with db.cursor() as cur:return admin.read(cur,cfg,'company_ai_settings_read',args)
 
 
-def test_catalogue_opt_in_only_uses_company_get_and_never_returns_key(db,catalogue):
+def test_catalogue_opt_in_only_uses_platform_get_and_never_returns_key(db,catalogue):
     _,cfg,get,post=catalogue
     ordinary=read(db,cfg,{})
     assert 'provider_models' not in ordinary;get.assert_not_called()
     result=read(db,cfg,{'list_provider_models':True})['provider_models']
-    assert result=={'provider':'OpenAI','credential_source':'company','generation_access_verified':False,'model_ids':['gpt-4o-mini','gpt-6-luna'],'status':'listed'}
-    assert 'synthetic-company-key' not in json.dumps(result)
+    assert result['provider']=='OpenAI' and result['credential_source']=='platform'
+    assert result['generation_access_verified'] is False and result['status']=='listed'
+    assert result['model_ids']==['gpt-4o-mini','gpt-6-luna']
+    assert 'synthetic-platform-key' not in json.dumps(result)
     assert get.call_args.args==('https://api.openai.com/v1/models',)
-    assert get.call_args.kwargs['headers']['Authorization']=='Bearer synthetic-company-key'
+    assert get.call_args.kwargs['headers']['Authorization']=='Bearer synthetic-platform-key'
     assert get.call_args.kwargs['allow_redirects'] is False
     assert get.call_args.kwargs['timeout']==(3,10)
     post.assert_not_called()
@@ -56,7 +59,7 @@ def test_catalogue_opt_in_only_uses_company_get_and_never_returns_key(db,catalog
 
 @pytest.mark.parametrize('status,expected',[(200,True),(404,None),(403,None)])
 @pytest.mark.parametrize('model',sorted(provider.REALTIME_METADATA_MODELS))
-def test_fixed_realtime_check_uses_company_key_and_redacts_provider_body(db,catalogue,status,expected,model):
+def test_fixed_realtime_check_uses_platform_key_and_redacts_provider_body(db,catalogue,status,expected,model):
     _,cfg,get,post=catalogue
     catalogue_response=get.return_value
     check_response=Mock(status_code=status,json=Mock(return_value={
@@ -70,7 +73,7 @@ def test_fixed_realtime_check_uses_company_key_and_redacts_provider_body(db,cata
     assert get.call_count==2
     args,kwargs=get.call_args
     assert args==('https://api.openai.com/v1/models/'+model,)
-    assert kwargs['headers']['Authorization']=='Bearer synthetic-company-key'
+    assert kwargs['headers']['Authorization']=='Bearer synthetic-platform-key'
     assert kwargs['allow_redirects'] is False and kwargs['timeout']==(3,10)
     post.assert_not_called()
 
@@ -119,12 +122,19 @@ def test_provider_errors_are_sanitized_and_not_retried(db,catalogue):
     get.assert_called_once();post.assert_not_called()
 
 
-def test_existing_company_connection_missing_does_not_fallback_to_platform(db,catalogue,monkeypatch):
+def test_missing_platform_connection_does_not_fallback_to_customer_key(db,catalogue,monkeypatch):
     _,cfg,get,post=catalogue
-    monkeypatch.setenv('OPENAI_API_KEY','synthetic-platform-key')
-    monkeypatch.setattr(settings,'_company_key',Mock(side_effect=TenantLinearError('missing',409)))
+    monkeypatch.delenv('OPENAI_API_KEY')
     result=read(db,cfg,{'list_provider_models':True})['provider_models']
-    assert result['reason_code']=='company_connection_unavailable'
+    assert result['reason_code']=='platform_connection_unavailable'
+    get.assert_not_called();post.assert_not_called()
+
+
+def test_customer_owner_never_probes_platform_models(db,catalogue,monkeypatch):
+    _,cfg,get,post=catalogue
+    monkeypatch.delenv('AI_PLATFORM_PROVIDER_ADMIN_IDS')
+    result=read(db,cfg,{'list_provider_models':True})['provider_models']
+    assert result=={'status':'unavailable','reason_code':'platform_provider_admin_required'}
     get.assert_not_called();post.assert_not_called()
 
 

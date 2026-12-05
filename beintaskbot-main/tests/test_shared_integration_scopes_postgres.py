@@ -33,7 +33,8 @@ def test_bein_manual_and_chat_mutations_use_current_nonowner_scopes(shared):
     assert bein.save(p,token='bei_int_synthetic_token_never_sent',authorization=data)['status']=='connected'
     integrations.save_kommo_manual_token(tenant_id=A,owner_id=61,account_domain='synthetic.kommo.com',access_token='synthetic-never-sent',authorization=data)
     rows=integrations.list_integrations(tenant_id=A,telegram_id=61)
-    assert {row['provider'] for row in rows}>={'kommo','beinsystems','chat_ai','linear','connect'}
+    assert {row['provider'] for row in rows}>={'kommo','beinsystems','linear','connect'}
+    assert all(row['provider']!='chat_ai' for row in rows)  # Workspace scope cannot expose provider keys.
     assert all('metadata' not in row and 'secrets' not in row for row in rows)
     chat.save(p,{**data,'preserve_settings':True,'api_key':'synthetic-key-never-sent-123','expected_updated_at':''})
     with f['factory']() as conn:

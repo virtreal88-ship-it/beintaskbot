@@ -64,7 +64,7 @@ def schema():
 
 def company_settings_schema():
     value=schema()
-    value['properties']['list_provider_models']={'type':'boolean','description':'Explicit free GET of model IDs using the existing company Chat AI key. No generation or compatibility probe.'}
+    value['properties']['list_provider_models']={'type':'boolean','description':'Platform administrator only: free GET of model IDs using the platform credential. No generation probe.'}
     return value
 
 
@@ -82,7 +82,7 @@ def definitions():
         if tool['name']=='conversation_states_read':
             tool['description']+=' Exact id and channel_id on an Instagram route can include owner-only automatic reply queue metadata.'
         if tool['name']=='company_ai_settings_read':
-            tool['description']+=' Set list_provider_models=true for a free model-ID listing using only the saved company key. To additionally check metadata for a documented Realtime model, set id to its exact model ID. This metadata check does not verify that a live Realtime session can be opened.'
+            tool['description']+=' Platform administrators may set list_provider_models=true for a free metadata listing using the platform credential. This does not verify generation access.'
     tools.append({'name':'administrator_testing_compare','description':'Compare two isolated AI Testing sessions for the same company agent. Returns aggregate lifecycle and token metrics only; it never reads test text, runs a model, or changes a session.',
       'inputSchema':{'type':'object','properties':{'baseline_session_id':{'type':'string'},'candidate_session_id':{'type':'string'}},'required':['baseline_session_id','candidate_session_id'],'additionalProperties':False},
       'annotations':{'readOnlyHint':True,'destructiveHint':False,'openWorldHint':False},'securitySchemes':[{'type':'oauth2','scopes':['ai_learning.read']}]})
@@ -298,7 +298,8 @@ def _instagram_automatic_trace(cur,tenant,actor,item,receipt_queries=None):
     model=(cur.fetchone() or {}).get('model')
     # Report the current gate as a separate fact, not the historic reason
     # for a terminal skipped arrival. No credentials are selected or used.
-    rejects_capped_platform=bool(model and platform_key_ready(tenant,item['agent_id'],'instagram')
+    from tenant_platform_model_catalog import enabled as dynamic_catalog_enabled
+    rejects_capped_platform=bool(not dynamic_catalog_enabled() and model and platform_key_ready(tenant,item['agent_id'],'instagram')
         and platform_model_allowed(model) and platform_token_limit(tenant))
     return {'queue_status':'found' if arrivals else 'no_arrivals',
             'arrivals':[{k:row[k] for k in ('status','ts_us','seen_us','model_started')} |
@@ -490,16 +491,24 @@ def read(cur,cfg,name,args,*,receipt_queries=None):
         result['photo_configuration']={'model':(cur.fetchone() or {}).get('photo_model') or '',
           'tariffs':{model:tariff_status(model) for model in MODELS}}
     if name=='company_ai_settings_read' and args.get('list_provider_models') is True:
-        from tenant_chat_ai_provider import REALTIME_METADATA_MODELS
-        model=args.get('id') if args.get('id') in REALTIME_METADATA_MODELS else None
-        result['provider_models']=_company_models(cur,cfg,check_realtime=model)
+        from tenant_platform_ai_access import provider_admin,platform_catalog
+        # Preserve the connected OAuth/tenant role check at the outer MCP layer;
+        # a customer owner still may not probe credentials or provider metadata.
+        actor={'telegram_id':cfg.get('actor_id'),'tenant_id':cfg['AI_LEARNING_MCP_TENANT_ID']}
+        if not provider_admin(actor):
+            result['provider_models']={'status':'unavailable','reason_code':'platform_provider_admin_required'}
+        else:
+            profile=_company_model_reader_profile(cur,cfg)
+            try:
+                result['provider_models']=platform_catalog(profile,check_realtime=args.get('id'))
+            except Exception:
+                result['provider_models']={'status':'unavailable','reason_code':'platform_provider_catalog_unavailable'}
     return result
 
 
-def _company_models(cur,cfg,check_realtime=None):
-    """Revalidate the current owner connection, then reuse the UI's fixed GET."""
-    from tenant_chat_ai_settings import authorize, available_models
-    from tenant_chat_ai_provider import ChatAIProviderError
+def _company_model_reader_profile(cur,cfg):
+    """Revalidate the current owner read connection at provider metadata access."""
+    from tenant_chat_ai_settings import authorize
     profile={'tenant_id':cfg['AI_LEARNING_MCP_TENANT_ID'],'telegram_id':cfg['actor_id']}
     tenant,actor=authorize(cur,profile)
     cur.execute('SELECT role FROM saas_tenant_members WHERE tenant_id=%s::uuid AND telegram_id=%s FOR SHARE',(tenant,actor))
@@ -519,24 +528,4 @@ def _company_models(cur,cfg,check_realtime=None):
     current=cur.fetchone()
     if not current or not set(str(current['scope']).split()) & {'ai_learning.read',READ_SCOPE}:
         raise TenantLinearError('Current OAuth read connection required.',403)
-    result={'provider':'OpenAI','credential_source':'company','generation_access_verified':False,'model_ids':[]}
-    try:
-        result.update(status='listed',model_ids=available_models(profile)['models'])
-    except ChatAIProviderError as error:
-        category=error.category if error.category in {'invalid_credentials','project_access','billing_or_quota','model_access','rate_limit','request_rejected'} else 'unknown'
-        result.update(status='unavailable',reason_code='provider_'+category)
-    except TenantLinearError:
-        result.update(status='unavailable',reason_code='company_connection_unavailable')
-    except Exception:
-        result.update(status='unavailable',reason_code='model_list_unavailable')
-    if check_realtime:
-        from tenant_chat_ai_settings import realtime_model_availability
-        try:
-            result['realtime_model_check']=realtime_model_availability(profile,check_realtime)
-        except TenantLinearError:
-            result['realtime_model_check']={'model':check_realtime,'available':None,
-              'error':'Сохранённый ключ Chat AI компании недоступен.'}
-        except Exception:
-            result['realtime_model_check']={'model':check_realtime,'available':None,
-              'error':'Не удалось выполнить проверку модели.'}
-    return result
+    return profile

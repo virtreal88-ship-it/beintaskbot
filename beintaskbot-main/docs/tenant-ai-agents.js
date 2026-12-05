@@ -5,6 +5,7 @@
  const modelBudgetLabel=row=>row?.company_budget_supported===false
    ? ' · '+({ru:'нет тарифа для общего лимита',az:'ümumi limit üçün tarif yoxdur',en:'no company-budget rate'})[window.tenantI18n?.language||'az']
    : '';
+ let companyBudget=null,companyModelSpend=null;
  let aiLoad=null,aiLoadState="idle",profileScope="",aiAllowed=false,aiLoadedAt=0;
  const agentsVisible=()=>!!$('view-ai_agents')?.classList.contains('active')||!$('view-ai_agents');
  let aiEpoch=0,aiReady=false,effectiveCompanyMode='manual',simulationConfig=null;
@@ -18,7 +19,7 @@
  function installOverview(){
   const page=$('view-ai_agents'),noticeEl=$('aiAgentsNotice');if(!page||!noticeEl||$('aiAgentsOverview'))return;
   const card=document.createElement('article');card.id='aiAgentsOverview';
-  card.innerHTML=`<header class="ai-overview-header"><div><h1>AI Agents</h1><p data-i18n="agentsHint">${t('agentsHint')}</p></div><div class="ai-overview-actions"><button type="button" class="outline" data-ai-overview-back hidden></button><button type="button" class="outline" data-ai-overview-create>${t('createAgent')}</button><button type="button" class="outline" data-ai-overview-settings>${t('companySettings')}</button><button type="button" class="outline" data-ai-overview-state data-i18n="aiState">${t('aiState')}</button></div></header><h2 data-i18n="agentsTitle">${t('agentsTitle')}</h2><div id="aiOverviewAgents"></div>`;
+  card.innerHTML=`<header class="ai-overview-header"><div><h1>AI Agents</h1><p data-i18n="agentsHint">${t('agentsHint')}</p><p id="aiCompanyBudgetReadout" hidden></p></div><div class="ai-overview-actions"><button type="button" class="outline" data-ai-overview-back hidden></button><button type="button" class="outline" data-ai-overview-create>${t('createAgent')}</button><button type="button" class="outline" data-ai-overview-settings>${t('companySettings')}</button><button type="button" class="outline" data-ai-overview-state data-i18n="aiState">${t('aiState')}</button></div></header><section id="aiCompanyModelSpend" hidden aria-labelledby="aiCompanyModelSpendTitle" style="margin:12px 0;padding:10px 12px;border:1px solid var(--line);border-radius:10px"><strong id="aiCompanyModelSpendTitle"></strong><p class="sub" id="aiCompanyModelSpendPeriod" style="margin:4px 0"></p><ul id="aiCompanyModelSpendRows" style="margin:6px 0;padding-inline-start:1.25em;overflow-wrap:anywhere"></ul><p class="sub" id="aiCompanyModelSpendEmpty" style="margin:4px 0" hidden></p><div id="aiCompanyFunctionSpend" hidden></div></section><h2 data-i18n="agentsTitle">${t('agentsTitle')}</h2><div id="aiOverviewAgents"></div>`;
   const style=document.createElement('style');style.textContent=`#aiAgentsOverview{margin:0 0 16px;padding:22px 24px;background:var(--card);color:var(--ink);border:1px solid var(--line);border-radius:17px;box-shadow:0 10px 32px #00000014}#aiAgentsOverview .ai-overview-header{display:flex;align-items:flex-start;justify-content:space-between;gap:16px}#aiAgentsOverview h1{font-size:23px;line-height:1.25;letter-spacing:-.45px;margin:0;color:var(--ink)}#aiAgentsOverview .ai-overview-header p{color:var(--muted);margin:5px 0 0;font-size:14px}#aiAgentsOverview .ai-overview-actions{display:flex;align-items:center;gap:10px}#aiOverviewStatus{display:inline-flex;align-items:center;min-height:26px;padding:4px 10px;border:0;border-radius:99px;background:#fff2d9;color:#8a5a00;font-size:12px;font-weight:700;white-space:nowrap}#aiOverviewStatus[data-state=active]{background:#dff7e8;color:#11733b}#aiOverviewStatus[data-state=off]{background:#edf0ef;color:#68736f}#aiOverviewStatus[data-state=emergency]{background:#fee4e2;color:#a4231a}#aiOverviewStatus:hover{filter:brightness(.96)}#aiAgentsOverview .ai-overview-agent{display:flex;align-items:center;gap:12px;margin:23px 0 18px;padding:0 0 19px;border-bottom:1px solid var(--line);min-width:0}#aiAgentsOverview .ai-overview-avatar{width:46px;height:46px;display:grid;place-items:center;flex:none;border-radius:12px;background:var(--paper);color:var(--ink)}#aiAgentsOverview .ai-overview-avatar svg{width:23px;height:23px}#aiAgentsOverview .ai-overview-agent-copy{min-width:0;display:grid;gap:3px}#aiAgentsOverview .ai-overview-agent-copy strong{font-size:17px;color:var(--ink);overflow-wrap:anywhere}#aiAgentsOverview .ai-overview-agent-copy span{font-size:13px;color:var(--muted)}#aiAgentsOverview .ai-overview-facts{display:grid;gap:10px;margin-bottom:22px}#aiAgentsOverview .ai-overview-facts>div{display:flex;justify-content:space-between;align-items:center;gap:14px;color:var(--ink)}#aiAgentsOverview .ai-overview-facts b{font-size:14px;text-align:right;overflow-wrap:anywhere}#aiAgentsOverview #aiOverviewAutoReplies{color:var(--muted)}#aiAgentsOverview #aiOverviewAutoReplies[data-enabled=true]{color:#159447}#aiAgentsOverview .ai-overview-tiles{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}#aiAgentsOverview .ai-overview-tiles button{min-width:0;min-height:104px;padding:14px 15px;display:grid;align-content:start;justify-items:start;gap:5px;text-align:left;background:var(--card);border:1px solid var(--line);border-radius:13px;color:var(--ink);transition:border-color .15s,background .15s}#aiAgentsOverview .ai-overview-tiles button:hover,#aiAgentsOverview .ai-overview-tiles button:focus-visible{background:var(--paper);border-color:var(--brand);outline:none}#aiAgentsOverview .ai-overview-tiles svg{width:20px;height:20px;margin-bottom:3px;color:var(--muted)}#aiAgentsOverview .ai-overview-tiles strong{font-size:14px}#aiAgentsOverview .ai-overview-tiles small{color:var(--muted);font-size:12px}#aiAgentsOverview [data-ai-overview-refresh]:empty{display:none}.ai-agents-modal{position:fixed;inset:0;z-index:16000;display:grid;place-items:center;padding:clamp(12px,3vw,28px)}.ai-agents-modal[hidden]{display:none!important}.ai-agents-modal-backdrop{position:absolute;inset:0;background:#071d1688;backdrop-filter:blur(3px)}.ai-agents-dialog{position:relative;z-index:1;width:min(760px,100%);max-height:min(88vh,900px);display:flex;flex-direction:column;overflow:hidden;background:var(--card);color:var(--ink);border:1px solid var(--line);border-radius:18px;box-shadow:0 24px 80px #0005}.ai-agents-dialog-head{display:flex;align-items:center;justify-content:space-between;gap:14px;padding:18px 22px;border-bottom:1px solid var(--line)}.ai-agents-dialog-head h2{margin:0;font-size:19px}.ai-agents-dialog-body{overflow:auto;padding:18px 22px}.ai-agents-dialog-body>.panel{margin:0!important}.ai-agents-dialog-body #aiAgentEditor[data-ai-active-pane] .ai-editor-heading{display:none}.ai-agents-dialog-body #aiAgentEditor[data-ai-active-pane] [data-ai-editor-section]{display:none!important}.ai-agents-dialog-body #aiAgentEditor[data-ai-active-pane=behavior] [data-ai-editor-section=behavior],.ai-agents-dialog-body #aiAgentEditor[data-ai-active-pane=behavior] [data-ai-editor-section=safety],.ai-agents-dialog-body #aiAgentEditor[data-ai-active-pane=knowledge] [data-ai-editor-section=knowledge],.ai-agents-dialog-body #aiAgentEditor[data-ai-active-pane=triggers] [data-ai-editor-section=triggers],.ai-agents-dialog-body #aiAgentEditor[data-ai-active-pane="follow-ups"] [data-ai-editor-section="follow-ups"],.ai-agents-dialog-body #aiAgentEditor[data-ai-active-pane=dialogs] [data-ai-editor-section=dialogs]{display:block!important}.ai-agents-dialog-body #aiAgentEditor hr{display:none}@media(max-width:560px){#aiAgentsOverview{padding:18px 15px}#aiAgentsOverview .ai-overview-header p{font-size:12px}#aiAgentsOverview .ai-overview-actions{align-items:flex-end;flex-direction:column;gap:6px}#aiAgentsOverview .ai-overview-agent-copy span{line-height:1.35}#aiAgentsOverview .ai-overview-facts>div{align-items:flex-start}#aiAgentsOverview .ai-overview-tiles{grid-template-columns:1fr 1fr;gap:8px}#aiAgentsOverview .ai-overview-tiles button{min-height:100px;padding:12px 10px}.ai-agents-dialog{max-height:94vh}.ai-agents-dialog-head{padding:15px 16px}.ai-agents-dialog-body{padding:15px 16px}}`;
   style.textContent+=`.ai-editor-tabs{display:flex;gap:4px;padding:4px;margin:0 0 18px;background:var(--paper);border:1px solid var(--line);border-radius:12px}.ai-editor-tabs button{flex:1;padding:9px 12px;border:0;border-radius:8px;background:transparent;color:var(--muted);font:inherit;font-weight:700;cursor:pointer;transition:.16s}.ai-editor-tabs button:hover{color:var(--ink)}.ai-editor-tabs button.is-active{background:var(--card);color:var(--ink);box-shadow:0 1px 5px #00000018}.ai-agent-pane label{display:grid;gap:7px;margin:0 0 15px;color:var(--ink);font-weight:700}.ai-agent-pane input:not([type=checkbox]),.ai-agent-pane select,.ai-agent-pane textarea{box-sizing:border-box;width:100%;background:var(--card);color:var(--ink);border:1px solid var(--line);border-radius:10px;padding:10px 11px;font:inherit}.ai-agent-pane select[multiple]{min-height:128px;padding:6px}.ai-agent-pane select[multiple] option{padding:7px;border-radius:6px}.ai-agent-pane small{font-weight:400;color:var(--muted);line-height:1.35}.ai-switch-row{grid-template-columns:auto 1fr;align-items:start;cursor:pointer;padding:12px;border:1px solid var(--line);border-radius:11px;background:var(--paper)}.ai-switch-row input{margin-top:3px;accent-color:var(--brand)}.ai-switch-row span{display:grid;gap:3px}.ai-scope{margin:18px 0;padding:15px;border:1px solid var(--line);border-radius:12px;background:var(--paper)}.ai-scope>div:first-child{display:grid;gap:4px;margin-bottom:10px}.ai-scope-selected{display:flex;flex-wrap:wrap;gap:6px;margin-top:9px;min-height:20px}.ai-scope-selected small{padding:3px 0}.ai-selected-chip{display:inline-flex;align-items:center;gap:5px;padding:4px 8px;border:1px solid color-mix(in srgb,var(--brand) 26%,var(--line));border-radius:999px;background:var(--card);color:var(--ink);font:12px inherit;cursor:pointer}.ai-selected-chip:hover{border-color:var(--brand);color:var(--brand)}.ai-selected-chip span{font-size:16px;line-height:10px}.ai-editor-footer{display:flex;gap:9px;justify-content:flex-end;margin-top:22px;padding-top:16px;border-top:1px solid var(--line)}.ai-editor-footer button{min-width:128px}`;
   style.textContent+=`.ai-editor-section-nav{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin:0 0 18px}.ai-editor-section-nav button{min-width:0;display:grid;gap:3px;padding:12px 13px;text-align:left;border:1px solid var(--line);border-radius:12px;background:var(--paper);color:var(--ink);font:inherit;cursor:pointer}.ai-editor-section-nav button:hover,.ai-editor-section-nav button:focus-visible{border-color:var(--brand);outline:none}.ai-editor-section-nav button.is-active{background:var(--card);border-color:var(--brand);box-shadow:0 1px 6px #00000018}.ai-editor-section-nav b{font-size:13px}.ai-editor-section-nav small{color:var(--muted);font-size:12px;line-height:1.3}.ai-agent-section>h3{margin:0 0 5px;color:var(--ink);font-size:18px}.ai-agent-section>h4{margin:20px 0 9px;color:var(--ink);font-size:14px}.ai-mode-explainer,.ai-info-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:9px;margin:15px 0}.ai-mode-explainer>div,.ai-info-card{display:grid;gap:4px;padding:11px 12px;border:1px solid var(--line);border-radius:10px;background:var(--paper)}.ai-mode-explainer b,.ai-info-card b{font-size:13px}.ai-mode-explainer small,.ai-info-card small{color:var(--muted);line-height:1.35}.ai-effective-status{min-height:1.35em;margin:12px 0;color:var(--muted);font-size:13px;line-height:1.4}.ai-effective-status[data-state=good]{color:#137442}.ai-effective-status[data-state=warn]{color:#8a5a00}.ai-effective-status[data-state=blocked]{color:#a4231a}.ai-schedule-fields{margin-top:14px}.ai-weekdays{display:flex;flex-wrap:wrap;gap:8px 12px;margin:0 0 15px;padding:11px 12px;border:1px solid var(--line);border-radius:10px}.ai-weekdays legend{padding:0 4px;color:var(--muted);font-size:13px}.ai-weekdays label{display:flex;align-items:center;gap:5px;margin:0;font-size:13px}.ai-weekdays input{accent-color:var(--brand)}.ai-dialog-legend{display:flex;flex-wrap:wrap;gap:7px;margin:12px 0 18px}.ai-dialog-legend span,.ai-dialog-state{display:inline-flex;align-items:center;padding:4px 8px;border-radius:999px;background:var(--paper);color:var(--muted);font-size:12px;font-weight:700}.ai-dialog-state[data-state=active]{background:#dff7e8;color:#137442}.ai-dialog-state[data-state=human]{background:#fff2d9;color:#8a5a00}.ai-dialog-state[data-state=paused]{background:#edf0ef;color:#5d6864}.ai-dialog-actions,.ai-agent-chat-toggle{display:flex;flex-wrap:wrap;gap:7px;justify-content:flex-end}.ai-agent-chat-toggle{align-items:center;margin-top:7px}.ai-agent-chat-state{display:inline-flex;align-items:center;padding:4px 8px;border-radius:999px;background:var(--paper);color:var(--muted);font-size:12px;font-weight:700}.ai-agent-chat-state.is-active{background:#dff7e8;color:#137442}.ai-agent-chat-state.is-human{background:#fff2d9;color:#8a5a00}.ai-agent-chat-toggle-button{min-height:32px;padding:6px 10px;border-radius:9px;font:inherit;font-size:12px;font-weight:700}.ai-agents-dialog-body #aiAgentEditor[data-ai-active-pane] [data-ai-editor-section]{display:none!important}.ai-agents-dialog-body #aiAgentEditor[data-ai-active-pane=basics] [data-ai-editor-section=basics],.ai-agents-dialog-body #aiAgentEditor[data-ai-active-pane=advanced] [data-ai-editor-section=advanced],.ai-agents-dialog-body #aiAgentEditor[data-ai-active-pane=schedule] [data-ai-editor-section=schedule],.ai-agents-dialog-body #aiAgentEditor[data-ai-active-pane=stopping] [data-ai-editor-section=stopping],.ai-agents-dialog-body #aiAgentEditor[data-ai-active-pane=knowledge] [data-ai-editor-section=knowledge],.ai-agents-dialog-body #aiAgentEditor[data-ai-active-pane=triggers] [data-ai-editor-section=triggers],.ai-agents-dialog-body #aiAgentEditor[data-ai-active-pane="follow-ups"] [data-ai-editor-section="follow-ups"],.ai-agents-dialog-body #aiAgentEditor[data-ai-active-pane=dialogs] [data-ai-editor-section=dialogs]{display:block!important}@media(max-width:560px){.ai-editor-section-nav{grid-template-columns:1fr}.ai-mode-explainer,.ai-info-grid{grid-template-columns:1fr}.ai-editor-footer{flex-wrap:wrap}.ai-editor-footer button{flex:1;min-width:0}.ai-dialog-actions,.ai-agent-chat-toggle{justify-content:flex-start}}`;
@@ -84,11 +85,97 @@
 
  function notice(message){const editorNotice=$('aiEditorNotice');if(editorNotice){editorNotice.textContent=window.tenantI18n?.source(message)||message||'';editorNotice.hidden=!message;editorNotice.classList.toggle('show',!!message);}const modalNotice=$('aiModalNotice');if(modalNotice){modalNotice.textContent=window.tenantI18n?.source(message)||message||'';modalNotice.hidden=!message;}const el=$('aiAgentsNotice');if(el){el.textContent=window.tenantI18n?.source(message)||message||'';el.classList.toggle('show',!!message)}}
 
+ const spendFunctions={
+  ru:{automatic_replies:'Автоответы',copilot:'Помощник оператора',chat_ai:'Ручной Chat AI',transcription:'Транскрипция',knowledge:'База знаний',attachment_analysis:'Анализ вложений',news_ai:'ИИ для новостей',voice_ai:'Голосовой ИИ',simulation:'Симуляция',other:'Прочее'},
+  az:{automatic_replies:'Avtomatik cavablar',copilot:'Operator köməkçisi',chat_ai:'Əl ilə Chat AI',transcription:'Transkripsiya',knowledge:'Bilik bazası',attachment_analysis:'Qoşmaların təhlili',news_ai:'Xəbərlər üçün AI',voice_ai:'Səsli AI',simulation:'Simulyasiya',other:'Digər'},
+  en:{automatic_replies:'Auto-replies',copilot:'Operator Copilot',chat_ai:'Manual Chat AI',transcription:'Transcription',knowledge:'Knowledge base',attachment_analysis:'Attachment analysis',news_ai:'News AI',voice_ai:'Voice AI',simulation:'Simulation',other:'Other'}
+ };
+ function modelSpendRows(input){
+  const models=new Map();
+  for(const row of (Array.isArray(input)?input:[])){
+   if(typeof row?.model!=='string'||!/^[-A-Za-z0-9_.:/]{1,140}$/.test(row.model)
+       ||!Number.isSafeInteger(row.actual_microusd)||row.actual_microusd<0||models.has(row.model))continue;
+   models.set(row.model,row.actual_microusd);
+  }
+  return models;
+ }
+ function modelSpendReport(report){
+  if(!report||!Array.isArray(report.models))return null;
+  const date=value=>typeof value==='string'&&/^\d{4}-\d{2}-\d{2}(?:T.+)?$/.test(value)?new Date(value):new Date(NaN);
+  const start=date(report.period_start),end=date(report.period_end);
+  if(!(start<end))return null;
+  const models=modelSpendRows(report.models),functions=new Map();
+  for(const row of (Array.isArray(report.functions)?report.functions:[])){
+   if(!Object.hasOwn(spendFunctions.en,row?.function)||functions.has(row.function))continue;
+   const breakdown=modelSpendRows(row.models);
+   if(!breakdown.size||!Number.isSafeInteger(row.actual_microusd)||row.actual_microusd<0
+      ||[...breakdown.values()].reduce((total,amount)=>total+amount,0)!==row.actual_microusd)continue;
+   functions.set(row.function,{total:row.actual_microusd,models:breakdown});
+  }
+  return {start,end,models,functions};
+ }
+ function renderCompanyBudget(){
+  const node=$('aiCompanyBudgetReadout');if(!node)return;
+  const labels={
+   ru:['Месячный лимит AI','осталось','Учтённый расход по моделям','За этот период нет списаний.','По функциям и моделям','Тот же расход в другом разрезе. Не счёт OpenAI.'],
+   az:['Aylıq AI limiti','qalıq','Modellər üzrə qeydə alınmış xərc','Bu dövr üçün xərc qeydə alınmayıb.','Funksiya və model üzrə','Eyni xərclər başqa bölgüdədir. OpenAI hesabı deyil.'],
+   en:['Monthly AI cap','remaining','Recorded spend by model','No settled spend for this period.','By function and model','The same spend, grouped differently. Not an OpenAI invoice.']
+  };
+  const language=window.tenantI18n?.language||'az',[title,remaining,reportTitle,empty,functionTitle,functionNote]=(labels[language]||labels.az);
+  const money=new Intl.NumberFormat(language,{style:'currency',currency:'USD',minimumFractionDigits:2,maximumFractionDigits:6});
+  const dollars=value=>money.format(value/1000000);
+  node.hidden=companyBudget===null;
+  const balanceTitle=companyBudget?.window==='monthly_utc'?title:({ru:'Лимит AI',az:'AI limiti',en:'AI cap'}[language]||'AI limiti');
+  node.textContent=companyBudget?`${balanceTitle}: ${dollars(companyBudget.cap_microusd)} · ${remaining} ${dollars(companyBudget.remaining_microusd)}`:'';
+  const section=$('aiCompanyModelSpend'),rows=$('aiCompanyModelSpendRows'),notice=$('aiCompanyModelSpendEmpty'),featureBox=$('aiCompanyFunctionSpend');
+  section.hidden=companyModelSpend===null;
+  rows.replaceChildren();notice.hidden=true;featureBox?.replaceChildren();if(featureBox)featureBox.hidden=true;
+  if(!companyModelSpend){$('aiCompanyModelSpendPeriod').textContent='';return;}
+  const {start,end,models,functions}=companyModelSpend;
+  const period=new Intl.DateTimeFormat(language,{dateStyle:'medium',timeZone:'UTC'});
+  $('aiCompanyModelSpendTitle').textContent=reportTitle;
+  $('aiCompanyModelSpendPeriod').textContent=period.format(start)+' – '+period.format(end);
+  rows.hidden=models.size===0;
+  for(const [model,amount] of models){
+   const row=document.createElement('li');row.textContent=model+' · '+dollars(amount);rows.append(row);
+  }
+  if(featureBox&&functions.size){
+   const heading=document.createElement('strong'),hint=document.createElement('p');
+   heading.textContent=functionTitle;hint.className='sub';hint.textContent=functionNote;
+   featureBox.append(heading,hint);featureBox.hidden=false;
+   const featureNames=spendFunctions[language]||spendFunctions.az;
+   for(const [feature,report] of functions){
+    const label=document.createElement('p');label.textContent=featureNames[feature]+' · '+dollars(report.total);
+    const details=document.createElement('ul');details.style.cssText='margin:4px 0;padding-inline-start:1.25em;overflow-wrap:anywhere';
+    for(const [model,amount] of report.models){
+     const row=document.createElement('li');row.textContent=model+' · '+dollars(amount);details.append(row);
+    }
+    featureBox.append(label,details);
+   }
+  }
+  notice.hidden=!!models.size;notice.textContent=empty;
+ }
+ async function loadCompanyBudget(epoch){
+  const tenant=profile?.tenant_id,actor=profile?.telegram_id;
+  try{
+   const query=new URLSearchParams({expected_tenant_id:tenant,expected_user_id:actor});
+   const response=await fetch(endpoint+'entitlements?'+query,{credentials:'same-origin',cache:'no-store'});
+   const body=await response.json();
+   if(epoch!==aiEpoch||tenant!==profile?.tenant_id||actor!==profile?.telegram_id)return;
+   const balance=body?.company_spend_limit;
+   companyBudget=response.ok&&body.success===true&&balance&&Number.isSafeInteger(balance.cap_microusd)&&balance.cap_microusd>0
+     &&Number.isSafeInteger(balance.remaining_microusd)&&balance.remaining_microusd>=0&&balance.remaining_microusd<=balance.cap_microusd?balance:null;
+   companyModelSpend=response.ok&&body.success===true?modelSpendReport(body.spend_by_model):null;
+  }catch{if(epoch!==aiEpoch)return;companyBudget=null;companyModelSpend=null;}
+  renderCompanyBudget();
+ }
+ document.addEventListener('tenant-language',renderCompanyBudget);
+
  function load({visit=false}={}){
   if(!profile||!aiAllowed||!agentsVisible())return Promise.resolve();
   if(aiLoad)return aiLoad;
   if(visit&&aiReady&&Date.now()-aiLoadedAt<30000)return Promise.resolve();
-  const version=aiEpoch;aiReady=false;aiLoadState='loading';renderAgents();
+  const version=aiEpoch;void loadCompanyBudget(version);aiReady=false;aiLoadState='loading';renderAgents();
   document.querySelectorAll('[data-ai-overview-create],[data-ai-overview-settings]').forEach(button=>button.disabled=true);
   aiLoad=(async()=>{try{
     const [nextSettings,nextSimulation,nextAgents,nextOptions,nextDeveloperTargets]=await Promise.all([
@@ -950,7 +1037,7 @@ $('aiTriggerCreate').onclick=beginCreateTrigger;$('aiTriggerSearch').oninput=()=
  function receiveProfile(data){
   if($('view-ai_agents'))$('view-ai_agents').style.visibility='';
   const next=data?.member||null,nextScope=JSON.stringify([next?.tenant_id,next?.telegram_id,next?.role,next?.active,next?.permissions,data?.capabilities,data?.role_permissions]);
-  if(nextScope!==profileScope){window.tenantAITools?.close();stashKnowledgeDraft();clearKnowledgeFields();knowledgeDraftScope='';document.querySelectorAll('[data-ai-overview-create],[data-ai-overview-settings]').forEach(button=>button.disabled=true);aiEpoch++;chatControlEpoch++;aiLoad=null;aiReady=false;aiLoadState='idle';closeModal();settings=null;simulationConfig=null;agents=[];selected=null;agentOptions={pipelines:[],stages:[],channels:[],models:[]};agentSave=null;renderAgentSave();$('aiStatusSummary').textContent='';$('aiAgentChatToggle')?.remove();if(editorPage)returnEditorHome();renderAgents();}
+  if(nextScope!==profileScope){window.tenantAITools?.close();stashKnowledgeDraft();clearKnowledgeFields();knowledgeDraftScope='';document.querySelectorAll('[data-ai-overview-create],[data-ai-overview-settings]').forEach(button=>button.disabled=true);aiEpoch++;chatControlEpoch++;aiLoad=null;aiReady=false;aiLoadState='idle';closeModal();companyBudget=null;companyModelSpend=null;renderCompanyBudget();settings=null;simulationConfig=null;agents=[];selected=null;agentOptions={pipelines:[],stages:[],channels:[],models:[]};agentSave=null;renderAgentSave();$('aiStatusSummary').textContent='';$('aiAgentChatToggle')?.remove();if(editorPage)returnEditorHome();renderAgents();}
   profileScope=nextScope;profile=next;aiAllowed=!!next&&next.active!==false&&data?.capabilities?.modules?.ai_agents!==false;
   if(scopedAgentConsole.profile(data)){aiAllowed=false;return;}
   if(aiAllowed&&agentsVisible())void load({visit:true});
@@ -958,7 +1045,7 @@ $('aiTriggerCreate').onclick=beginCreateTrigger;$('aiTriggerSearch').oninput=()=
  }
  document.addEventListener('tenant-profile',event=>receiveProfile(event.detail));
  document.addEventListener('tenant-auth-invalid',()=>receiveProfile(null));
- document.addEventListener('tenant-auth-pending',()=>{scopedAgentConsole.profile(null);aiEpoch++;chatControlEpoch++;aiLoad=null;aiReady=false;aiAllowed=false;if(aiLoadState==='loading')aiLoadState='idle';if($('view-ai_agents'))$('view-ai_agents').style.visibility='hidden';});
+ document.addEventListener('tenant-auth-pending',()=>{companyBudget=null;companyModelSpend=null;renderCompanyBudget();scopedAgentConsole.profile(null);aiEpoch++;chatControlEpoch++;aiLoad=null;aiReady=false;aiAllowed=false;if(aiLoadState==='loading')aiLoadState='idle';if($('view-ai_agents'))$('view-ai_agents').style.visibility='hidden';});
  document.addEventListener('tenant-view',event=>{if(event.detail?.view==='ai_agents'){void scopedAgentConsole.visit();void load({visit:true});}});
  if(window.tenantProfileSnapshot)receiveProfile(window.tenantProfileSnapshot);
  else fetch(uiConfig.profileUrl||'/api/platform/me',{credentials:'same-origin',cache:'no-store'}).then(response=>response.ok?response.json():null).then(data=>{if(!profile&&data?.member)receiveProfile(data)}).catch(()=>{});

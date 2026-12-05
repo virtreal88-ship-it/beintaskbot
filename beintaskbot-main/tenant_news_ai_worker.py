@@ -8,6 +8,10 @@ from tenant_news_ai_provider import classify
 def claim():
     with _connect() as conn:
         ensure_ai_schema(conn)
+        from tenant_platform_model_catalog import enabled
+        if enabled():
+            from tenant_news_ai_platform import claim as platform_claim
+            return platform_claim(conn)
         with conn.cursor() as cur:
             cur.execute("UPDATE saas_news_ai_runs SET status='unknown',updated_at=now() WHERE status='sending' AND updated_at<now()-interval '5 minutes'")
             cur.execute('''SELECT n.* FROM saas_linear_news n JOIN saas_tenants t ON t.id=n.tenant_id
@@ -55,7 +59,7 @@ def claim():
     return item
 
 
-def finish(item, result):
+def finish(item, result, *, preflight_skipped=False):
     with _connect() as conn:
         ensure_ai_schema(conn)
         with conn.cursor() as cur:
@@ -67,7 +71,7 @@ def finish(item, result):
               JOIN saas_tenant_integrations i ON i.tenant_id=n.tenant_id AND i.provider='news_ai'
               WHERE n.tenant_id=%s::uuid AND n.id=%s::uuid AND r.status='sending' AND m.active=TRUE AND m.role='owner'
               FOR UPDATE OF n,r FOR SHARE OF i,t,m''', (item['tenant_id'], item['id']))
-            current = cur.fetchone(); status = 'unknown'
+            current = cur.fetchone(); status = 'skipped' if preflight_skipped else 'unknown'
             if result is not None:
                 applicable = (current and current['status']=='pending' and current['updated_at']==item['updated_at']
                     and current['company_status']=='active' and str(current['ai_version'])==item['config_version']
@@ -86,6 +90,25 @@ def finish(item, result):
 def process_one(logger):
     item = claim()
     if not item:
+        return
+    if item.get('call_key'):
+        from tenant_news_ai_platform import before_dispatch
+        from tenant_ai_spend_budget import release,settle
+        tenant,call_key=item['tenant_id'],item['call_key']
+        with _connect() as conn:
+            authorized=before_dispatch(conn,item)
+        if not authorized:
+            release(tenant,call_key,track_uncapped=True)
+            finish(item,None,preflight_skipped=True)
+            return
+        result=usage=None
+        try:
+            result,usage=classify(item['api_key'],item['model'],item['title'],item['summary'],
+                                  with_usage=True,service_tier='default')
+        except Exception:
+            logger.warning('Platform News AI result unavailable; draft preserved')
+        settle(tenant,call_key,usage,unknown=usage is None,reserved_prices=item['bounded_prices'],track_uncapped=True)
+        finish(item,result)
         return
     result = None
     try:

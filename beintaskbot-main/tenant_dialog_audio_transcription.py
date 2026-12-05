@@ -54,6 +54,23 @@ def untoken(value,purpose):
         raise AudioError('stale_cost_token','Обновите источник и подтверждение стоимости.') from None
 
 
+def _platform_audio(tenant,model):
+    from os import environ
+    from tenant_ai_asr_model import quote
+    from tenant_ai_spend_budget import limit_microusd,monthly_limit_enabled
+    from tenant_platform_model_catalog import audio_models,revision
+    key=environ.get('OPENAI_API_KEY') or ''
+    catalogue_revision=revision()
+    if (not key or catalogue_revision is None or model not in audio_models()
+            or not limit_microusd(tenant) or not monthly_limit_enabled(tenant)):
+        raise AudioError('platform_audio_unavailable','Распознавание аудио недоступно в общем тарифе.')
+    try:
+        price=quote(model)
+    except TenantLinearError:
+        raise AudioError('price_unavailable','Не настроен допустимый тариф ASR для выбранной модели.') from None
+    return key,catalogue_revision,price
+
+
 def _authority(cur,profile,data,*,require_ai=False):
     tenant,actor,policy=access(cur,profile,'dialogs')
     if not policy.can_use_chat_ai():raise AudioError('chat_ai_permission_required','Нет доступа к Chat AI.',403)
@@ -89,14 +106,19 @@ def _authority(cur,profile,data,*,require_ai=False):
     if row.get('message_type') not in {'audio','voice','voice_message','ptt'} or row.get('direction') not in {'incoming','outgoing'}:
         raise AudioError('audio_required','Выберите аудиосообщение.',415)
     ref=reference(row,sc,lead);version=source_hash(ref)
-    cur.execute("SELECT metadata,updated_at,secrets IS NOT NULL AS configured FROM saas_tenant_integrations WHERE tenant_id=%s::uuid AND provider='chat_ai' FOR SHARE",(tenant,))
+    from tenant_platform_model_catalog import enabled as platform_mode
+    platform=platform_mode()
+    if platform:
+        cur.execute("SELECT metadata,updated_at FROM saas_tenant_integrations WHERE tenant_id=%s::uuid AND provider='chat_ai' FOR SHARE",(tenant,))
+    else:
+        cur.execute("SELECT metadata,updated_at,secrets IS NOT NULL AS configured FROM saas_tenant_integrations WHERE tenant_id=%s::uuid AND provider='chat_ai' FOR SHARE",(tenant,))
     connection=cur.fetchone() or {};config=connection.get('metadata') or {}
     auth={'tenant':tenant,'actor':actor,'row':row,'ref':ref,'source_version':version,'source_channel':sc,'source_conversation':source_conversation,'source_lead':lead,'selection':selection,
           'selection_version':source_hash(reference(selection,str(selection['channel']).removeprefix('connect:'),int(selection['kommo_lead_id']))),
           'aliases':sorted(aliases,key=lambda a:(a['channel_id'],a['external_id'])),
           'view_channel':vc,'view_conversation':conversation,'view_lead':int(view['lead_id']),'config':config,'config_version':str(connection.get('updated_at') or ''),'model':'','quote':None,'ai_error':None,'context':{}}
     try:
-        if not connection.get('configured') or any(config.get(k) is not True for k in ('enabled','consent','audio_enabled')) or config.get('copilot_enabled',True) is not True:
+        if (not platform and not connection.get('configured')) or any(config.get(k) is not True for k in ('enabled','consent','audio_enabled')) or config.get('copilot_enabled',True) is not True:
             raise AudioError('audio_ai_disabled','Включите Chat AI, аудио и согласие на обработку данных.')
         cur.execute('SELECT emergency_stop FROM saas_ai_agent_settings WHERE tenant_id=%s::uuid FOR SHARE',(tenant,))
         if (cur.fetchone() or {}).get('emergency_stop') is True:raise AudioError('company_ai_stopped','AI компании остановлен.')
@@ -110,6 +132,13 @@ def _authority(cur,profile,data,*,require_ai=False):
         from tenant_connect_voice import transcription_model
         from tenant_ai_asr_model import shared_audio_model,scoped_strong_quote,quote,STRONG_MODEL
         raw=transcription_model({'config':config,'credential_source':'company'})
+        if platform:
+            # Keep the already configured ASR model. Missing capability or
+            # tariff does not silently select a different model or key.
+            auth.update(model=raw,scoped=False,platform=True)
+            _,revision,auth['quote']=_platform_audio(tenant,raw)
+            auth['catalogue_revision']=revision
+            return auth
         model=shared_audio_model(raw,tenant=tenant,credential_source='company',context='manual_helper')
         scoped=(model==STRONG_MODEL and raw=='whisper-1')
         auth.update(model=model,scoped=scoped)
@@ -132,7 +161,8 @@ def _scope(auth):
             'message_id':auth['selection']['external_id'],'message_row_id':str(auth['selection']['id']),'source_version':auth['source_version'],
             'selection_version':auth['selection_version'],'physical_source_row_id':str(auth['row']['id']),'source_aliases_digest':digest(_aliases(auth)),
             'agent_binding':auth.get('agent_binding'),'config_version':auth['config_version'],'model':auth['model'],'quote':auth['quote'],
-            'request_policy':{'model':auth['model'],'response_format':'json','language_policy':'auto'}}
+            'request_policy':{'model':auth['model'],'response_format':'json','language_policy':'auto',
+                              **({'credential':'platform'} if auth.get('platform') else {})}}
 
 
 def _redact(text):
@@ -353,7 +383,9 @@ def _admit(profile,data,media,original_hash):
                 _daily(cur,auth,request_id,input_hash)
                 from tenant_ai_spend_budget import reserve_media
                 opts={'_shared_dialog_asr':True} if auth.get('scoped') else {}
-                reserve_media(cur,auth['tenant'],call_key,'dialog_audio_asr',auth['model'],'asr',1,**opts)
+                held=reserve_media(cur,auth['tenant'],call_key,'dialog_audio_asr',auth['model'],'asr',1,**opts)
+                if auth.get('platform') and not held:
+                    raise AudioError('platform_audio_unavailable','Распознавание аудио недоступно в общем тарифе.')
             text=(reuse.get('transcript',reuse.get('text','')) if reuse else '')
             cur.execute('''INSERT INTO saas_dialog_audio_attempts
               (tenant_id,id,message_row_id,selection_row_id,selection_version,channel_id,external_id,source_version,view_channel_id,view_conversation_id,source_aliases,generation,origin,actor_id,
@@ -485,28 +517,40 @@ def execute(profile,data):
     original_hash=hashlib.sha256(content).hexdigest()
     from tenant_connect_voice import validate_audio,FORMATS
     if mime not in FORMATS:raise AudioError('unsupported_audio','Формат аудио не поддерживается.',415)
-    opts={'prove_upload_duration':True} if auth.get('scoped') else {}
-    media=validate_audio(content,FORMATS[mime],mime,max_seconds=300,**opts)
+    opts={'prove_upload_duration':True} if auth.get('scoped') or auth.get('platform') else {}
+    maximum=auth['quote']['max_duration_seconds'] if auth.get('platform') else 300
+    media=validate_audio(content,FORMATS[mime],mime,max_seconds=maximum,**opts)
     auth,attempt,dispatch=_admit(profile,data,media,original_hash)
     if dispatch:
         execution=AudioExecution(profile,auth,request_id)
         dispatch_ready=False
         try:
-            with _connect() as conn:
-                with conn.cursor() as cur:
-                    cur.execute("SELECT secrets FROM saas_tenant_integrations WHERE tenant_id=%s::uuid AND provider='chat_ai'",(auth['tenant'],))
-                    secret=json.loads(_fernet().decrypt(bytes(cur.fetchone()['secrets'])))
-                    if secret.get('tenant_id')!=auth['tenant'] or secret.get('provider')!='chat_ai' or not secret.get('api_key'):raise ValueError('key unavailable')
+            if auth.get('platform'):
+                key,revision,price=_platform_audio(auth['tenant'],auth['model'])
+                if revision!=auth['catalogue_revision'] or price!=auth['quote']:
+                    raise AudioError('platform_audio_changed','Обновите источник и подтверждение стоимости.')
+            else:
+                with _connect() as conn:
+                    with conn.cursor() as cur:
+                        cur.execute("SELECT secrets FROM saas_tenant_integrations WHERE tenant_id=%s::uuid AND provider='chat_ai'",(auth['tenant'],))
+                        secret=json.loads(_fernet().decrypt(bytes(cur.fetchone()['secrets'])))
+                        if secret.get('tenant_id')!=auth['tenant'] or secret.get('provider')!='chat_ai' or not secret.get('api_key'):raise ValueError('key unavailable')
+                key=secret['api_key']
             from tenant_chat_ai_provider import transcribe
             def callback():
                 nonlocal dispatch_ready
+                if auth.get('platform'):
+                    from hmac import compare_digest
+                    current,revision,price=_platform_audio(auth['tenant'],auth['model'])
+                    if not compare_digest(current,key) or revision!=auth['catalogue_revision'] or price!=auth['quote']:
+                        raise AudioError('platform_audio_changed','Обновите источник и подтверждение стоимости.')
                 _before_dispatch(execution,attempt)
                 dispatch_ready=True
             if auth.get('scoped'):
-                text,usage=transcribe(secret['api_key'],auth['model'],*media,with_usage=True,bounded_asr=True,asr_tenant=auth['tenant'],before_dispatch=callback)
+                text,usage=transcribe(key,auth['model'],*media,with_usage=True,bounded_asr=True,asr_tenant=auth['tenant'],before_dispatch=callback)
             else:
                 execution.check();callback()
-                text,usage=transcribe(secret['api_key'],auth['model'],*media,with_usage=True)
+                text,usage=transcribe(key,auth['model'],*media,with_usage=True)
         except Exception as error:
             _finish(profile,auth,attempt,error=error,provider_failure=dispatch_ready)
         else:

@@ -178,7 +178,7 @@
     async function loadModelReadiness(){
       const select=host.querySelector('[data-video-model]');
       try{
-        const settings=await ctx.api('/api/platform/chat/ai/settings');
+        const settings=await ctx.api('/api/platform/ai/entitlements?'+q);
         if(!live())return;
         companyPhotoModel=String(settings?.photo_model||'');
         videoTariffs=settings?.video_model_tariffs||{};
