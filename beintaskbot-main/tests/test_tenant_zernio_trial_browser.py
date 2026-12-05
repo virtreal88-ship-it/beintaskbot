@@ -43,7 +43,7 @@ def test_owner_reads_both_existing_panes_and_never_polls_old_gateway(width):
                 if path=="/app":
                     html=re.sub(r"<script\b[^>]*>[\s\S]*?</script>","",(docs/"tenant-app.html").read_text())
                     cfg=BOOT.replace("window.tenantProfileSnapshot=profile","Object.assign(profile,"+json.dumps(PROFILE)+");window.tenantProfileSnapshot=profile")
-                    cfg=cfg.replace("window.fetch=async(target,options={})=>{","const original=window.fetch.bind(window);window.fetch=async(target,options={})=>{if(String(target).startsWith('/api/platform/integrations/tiktok/'))return original(target,options);")
+                    cfg=cfg.replace("window.fetch=async(target,options={})=>{","const original=window.fetch.bind(window);window.fetch=async(target,options={})=>{if(String(target).startsWith('/api/platform/integrations/tiktok/'))return original(target,options);const u=new URL(target,location.href);if(u.pathname==='/api/platform/dialogs'&&u.searchParams.get('channel')===('tiktok:'+profile.capabilities.tiktok_zernio_read.source_id))return {ok:true,json:async()=>({success:true,result:{dialogs:[],channels:[],agents:[],unread_count:0,total_count:0,next_offset:null}})};")
                     return await route.fulfill(content_type="text/html",body=html.replace("</body>","<script>"+cfg+"</script></body>"))
                 if path==GATEWAY:
                     observed.append(("legacy",req.method,{}))
@@ -71,10 +71,39 @@ def test_owner_reads_both_existing_panes_and_never_polls_old_gateway(width):
             for script in ("tenant-operator-i18n.js","tenant-dialog-company.js","tenant-tiktok-comments.js",
                            "tenant-tiktok-dialogs.js","tenant-zernio-trial.js","tenant-operator-dialogs.js"):
                 await page.add_script_tag(path=str(docs/script))
-            await page.get_by_role("button",name="Thread A",exact=False).click()
+            selected=await page.locator("#operatorChannel").evaluate("""(el,value)=>{
+              el.value=value;el.dispatchEvent(new Event('change',{bubbles:true}));return el.value;
+            }""","tiktok:"+SOURCE)
+            assert selected=="tiktok:"+SOURCE
+            await page.evaluate("window.tenantOperator.refresh(false,false,{listOnly:true})")
+            row=page.get_by_role("button",name="Thread A",exact=False)
+            await row.wait_for()
+            await row.evaluate("""el=>{
+              window.oldTrialRow=el;window.oldTrialHost=el.parentElement;
+              window.trialDetached=false;
+              new MutationObserver(events=>{
+                if(events.some(e=>[...e.removedNodes].some(n=>n===el||n===window.oldTrialHost)))
+                  window.trialDetached=true;
+              }).observe(document.querySelector('#operatorRows'),{childList:true,subtree:true});
+            }""")
+            box=await row.bounding_box()
+            await page.mouse.move(box["x"]+box["width"]/2,box["y"]+box["height"]/2)
+            await page.mouse.down()
+            await page.evaluate("window.tenantOperator.refresh(false,false,{listOnly:true})")
+            assert await row.evaluate("el=>el===window.oldTrialRow&&el.parentElement===window.oldTrialHost&&!window.trialDetached")
+            await page.mouse.up()
+            shell=page.locator("#operatorConversationContent .operator-dialog-shell")
+            await shell.wait_for()
+            await shell.evaluate("el=>window.oldTrialShell=el")
+            # An already open shell must survive the same native refresh, even
+            # before the dedicated detail query returns.
+            await page.evaluate("window.tenantOperator.refresh(false,false,{listOnly:true})")
+            assert await shell.evaluate("el=>el===window.oldTrialShell")
             assert not await page.locator("#operatorConversationContent textarea").count()
             art.set()
             await page.get_by_text("Synthetic DM <img src=x>",exact=True).wait_for()
+            await page.evaluate("window.tenantOperator.refresh(false,false,{listOnly:true})")
+            assert await shell.evaluate("el=>el===window.oldTrialShell")
             assert not await page.locator("#operatorConversationContent img[src=x]").count()
             if width < 900:
                 await page.get_by_role("button",name="Назад к диалогам").click()
@@ -88,6 +117,8 @@ def test_owner_reads_both_existing_panes_and_never_polls_old_gateway(width):
             assert not await page.get_by_text("Thread A").count()
             assert [e for e in observed if e[0]=="legacy"] == []
             assert {e[0] for e in observed}=={TRIAL+"dialogs",TRIAL+"comments"}
+            assert len([q for path,_,q in observed if path==TRIAL+"dialogs"
+                        and q.get("thread")=="Thread A" and q.get("expected_revision")==REV])==1
             assert all(method=="GET" and query["channel_id"]==SOURCE and query["expected_tenant_id"]==TENANT
                 and query["expected_user_id"]=="11" for _,method,query in observed)
             await browser.close()

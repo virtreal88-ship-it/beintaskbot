@@ -2940,7 +2940,16 @@
         if(paint?.key===dialogListKey(rows[i])&&paint.html===html)return;
         node.insertAdjacentHTML('beforebegin',html);node.remove();
       });
-    }else host.innerHTML=markup.join('')||`<p class="operator-conversation-placeholder">${t(groupsPending?'dialogGroupsPending':'empty')}</p>`;
+    }else{
+      const nativeMarkup=markup.join('')||`<p class="operator-conversation-placeholder">${t(groupsPending?'dialogGroupsPending':'empty')}</p>`;
+      const zernioRows=host.querySelector(':scope > [data-zernio-trial-rows]');
+      if(zernioRows){
+        // Only replace native rows. A detached pointer target loses clicks
+        // even when the same trial host is reattached in this render.
+        for(const node of [...host.childNodes])if(node!==zernioRows)node.remove();
+        zernioRows.insertAdjacentHTML('beforebegin',nativeMarkup);
+      }else host.innerHTML=nativeMarkup;
+    }
     for(const node of host.querySelectorAll(':scope > [data-open-operator]')){
       const i=Number(node.dataset.openOperator);
       if(!rowPaints.has(node))rowPaints.set(node,{key:dialogListKey(rows[i]),html:markup[i]});
