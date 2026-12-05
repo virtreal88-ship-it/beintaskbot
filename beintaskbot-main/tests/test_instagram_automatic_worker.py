@@ -416,3 +416,60 @@ def test_platform_only_auto_does_not_bypass_monetary_reservation(pilot,db,monkey
     send.assert_not_called()
     assert db.execute("SELECT status,model_started_us FROM saas_instagram_automatic_arrivals WHERE message_id='fresh'")==[
         {'status':'unknown','model_started_us':None}]
+
+
+@pytest.mark.parametrize('variant',[
+    'greeting','product-question','explicit-callback','version-changed',
+    'extra-action','wrong-intent','bad-manager','bad-deadline','unknown-field',
+])
+def test_sales_trigger_coexists_with_instagram_automatic_without_crm_side_effects(pilot,db,variant):
+    import json
+
+    from tenant_ai_tool_grants import provision_schema as provision_tools
+    from tenant_crm_native_schema import migrate_native_contacts
+
+    page,_,model,send=pilot
+    with db.cursor() as cur:
+        migrate_native_contacts(cur)
+        provision_tools(cur)
+    condition={'semantic':{'intake':'manager_request','text':'Explicit request for a sales callback'},
+               'sales_handoff':{'mode':'fixed','manager_ids':[37]},
+               'crm_task_due_hours':3,'native_task_text':'Sales callback request'}
+    actions=['crm_create_task']
+    if variant=='product-question':page['messages'][0]['body']='How much does the CRM cost?'
+    elif variant=='explicit-callback':page['messages'][0]['body']='Please call me to discuss the CRM price.'
+    else:page['messages'][0]['body']='Salam!'
+    if variant=='extra-action':actions.append('handoff_after_reply')
+    if variant=='wrong-intent':condition['semantic']['intake']='employee_request'
+    if variant=='bad-manager':condition['sales_handoff']['manager_ids']=[True]
+    if variant=='bad-deadline':condition['crm_task_due_hours']=721
+    if variant=='unknown-field':condition['unrelated_task_action']=True
+    rule=str(uuid4())
+    db.execute("""INSERT INTO saas_ai_agent_triggers
+        (tenant_id,id,agent_id,name,trigger_type,condition,actions,enabled,updated_at)
+        VALUES(%s,%s,%s,'Sales test','phrase',%s::jsonb,%s::jsonb,true,now()-interval '1 hour')""",
+        (A,rule,AGENT,json.dumps(condition),json.dumps(actions)))
+    db.commit()
+    if variant=='version-changed':
+        def edit_after_model(*args,**kwargs):
+            db.execute("UPDATE saas_ai_agent_triggers SET version=version+1 WHERE id=%s",(rule,))
+            db.commit()
+            return 'Old synthetic draft',{'input_tokens':2,'output_tokens':2,'total_tokens':4}
+        model.side_effect=edit_after_model
+
+    for _ in range(3):asyncio.run(worker.deliver())
+    row,=db.execute("SELECT status,stop_reason FROM saas_instagram_automatic_arrivals WHERE message_id='fresh'")
+    if variant in {'greeting','product-question','explicit-callback'}:
+        assert row=={'status':'sent','stop_reason':None}
+        model.assert_called_once()
+        send.assert_called_once()
+    elif variant=='version-changed':
+        assert row=={'status':'skipped','stop_reason':'dispatch_context_changed'}
+        model.assert_called_once()
+        send.assert_not_called()
+    else:
+        assert row=={'status':'skipped','stop_reason':'reply_rules_unsupported'}
+        model.assert_not_called()
+        send.assert_not_called()
+    for table in ('saas_crm_native_tasks','saas_ai_tool_operations','saas_ai_conversation_state'):
+        assert db.execute(f"SELECT count(*) AS n FROM {table} WHERE tenant_id=%s",(A,))==[{'n':0}]

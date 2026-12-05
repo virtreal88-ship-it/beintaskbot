@@ -108,14 +108,23 @@ def _history(item,page,trace=None):
     return lines,hashlib.sha256(latest['body'].encode()).hexdigest(),latest['body']
 
 
-def _reply_rules(cur,tenant,agent_id):
+def _reply_rule_partitions(cur,tenant,agent_id):
     cur.execute("""SELECT id::text,version,trigger_type,condition,actions,
         (extract(epoch FROM updated_at)*1000000)::bigint AS changed_us
         FROM saas_ai_agent_triggers WHERE tenant_id=%s AND agent_id=%s AND enabled
         ORDER BY id FOR SHARE""",(tenant,agent_id))
-    rules=[]
+    reply_rules=[]
+    sales_rules=[]
     for rule in cur.fetchall():
         condition=rule['condition']
+        if isinstance(condition,dict) and 'sales_handoff' in condition:
+            from tenant_sales_handoff import is_sales_rule
+            if not is_sales_rule(rule):
+                return None
+            # The shared review path owns approval and task creation. This
+            # provider may reply normally, but it must never run those rules.
+            sales_rules.append(rule)
+            continue
         if (rule['trigger_type'] not in {'phrase','phone_received'} or
             rule['actions']!=['handoff_after_reply'] or not isinstance(condition,dict) or
             not isinstance(condition.get('native_task_text',''),str) or
@@ -125,8 +134,8 @@ def _reply_rules(cur,tenant,agent_id):
         # Saved forms may retain the task description after changing the
         # action to a pure handoff. It cannot create a task in this path and
         # must not participate in matching or block unrelated messages.
-        rules.append({**rule,'condition':{'phrase':condition.get('phrase','')}})
-    return rules
+        reply_rules.append({**rule,'condition':{'phrase':condition.get('phrase','')}})
+    return reply_rules,sales_rules
 
 
 def _authorise(cur,active,item,trace=None):
@@ -209,9 +218,11 @@ def _authorise(cur,active,item,trace=None):
             return _blocked(trace,'model_credential_unavailable')
         if reason:=_platform_policy_block(tenant,agent['model']):
             return _blocked(trace,reason)
-    reply_rules=_reply_rules(cur,tenant,agent['id'])
-    if reply_rules is None:return _blocked(trace,'reply_rules_unsupported')
-    if any(rule['changed_us']>item['seen_us'] for rule in reply_rules):
+    rule_partitions=_reply_rule_partitions(cur,tenant,agent['id'])
+    if rule_partitions is None:return _blocked(trace,'reply_rules_unsupported')
+    reply_rules,sales_rules=rule_partitions
+    all_rules=(*reply_rules,*sales_rules)
+    if any(rule['changed_us']>item['seen_us'] for rule in all_rules):
         return _blocked(trace,'reply_rules_changed')
     agent['reply_rules']=reply_rules
     agent['resumed_us']=(selected or {}).get('resumed_us') or 0
@@ -226,7 +237,7 @@ def _authorise(cur,active,item,trace=None):
     if cur.fetchone()['n']>=settings['max_replies_per_chat']:return _blocked(trace,'conversation_reply_limit')
     version=(settings['updated_at'],settings['credential_version'],agent['id'],agent['version'],
              agent['updated_at'],(selected or {}).get('revision'),
-             tuple((rule['id'],rule['version']) for rule in reply_rules),work.get('revision',0))
+             tuple((rule['id'],rule['version']) for rule in all_rules),work.get('revision',0))
     instructions='\n'.join((settings['company_instructions'],agent['instructions'],rules[0].get('instructions') or ''))
     return settings,agent,version,instructions
 

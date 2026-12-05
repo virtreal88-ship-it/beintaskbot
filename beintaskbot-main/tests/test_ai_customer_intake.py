@@ -318,3 +318,142 @@ def test_callback_uses_existing_operator_to_manager_task_authority(workspace):
         apply(workspace,cur,A,34,str(uuid4()),'task.create',route,
               {**args,'text':'Second request'},None,reason='AI customer intake')
     assert len(workspace.execute('SELECT id FROM saas_crm_native_tasks'))==1
+
+
+def test_sales_handoff_uses_existing_approval_and_native_task_without_phone(channel,workspace):
+    route,current,incoming,draft,approve=channel
+    workspace.execute("""INSERT INTO saas_tenant_members(tenant_id,telegram_id,role,display_name,permissions)
+          VALUES(%s,33,'manager','Synthetic manager','["tasks:view","tasks:update","dialogs"]'),
+                (%s,34,'manager','Synthetic other','["tasks:view","tasks:update","dialogs"]')""",(A,A))
+    tools.settings(PROFILE,AGENT,{'expected_version':0,'grants':{'task.create':'automatic'}})
+    rule=trigger(workspace,'manager_request',['crm_create_task'],native_task_text='Sales callback',
+        crm_task_due_hours=4,sales_handoff={'mode':'choose','manager_ids':[33,34]})
+    incoming('Salam!')
+    assert not draft('manager_request',rule,need='False match')['tool_operations']
+    incoming('Could a manager please call me?')
+    item,=draft('manager_request',rule,need='Discuss inventory')['tool_operations']
+    assert {row['id'] for row in item['sales_managers']}=={33,34}
+    assert not workspace.execute('SELECT id FROM saas_crm_native_tasks')
+    with pytest.raises(TenantLinearError,match='sales_manager_selection_required'):
+        approve(item)
+    with pytest.raises(TenantLinearError,match='sales_manager_selection_changed'):
+        runtime.resolve(PROFILE,item['id'],{'decision':'approve','sales_manager_id':999},evidence=current['evidence'])
+    def review(item,person):
+        return runtime.resolve(PROFILE,item['id'],{'decision':'approve','sales_manager_id':person},
+            evidence=current['evidence'])
+    assert review(item,33)==review(item,33)
+    task,=workspace.execute('SELECT id,sales_handoff,origin,responsible_id,deal_id FROM saas_crm_native_tasks')
+    assert task['responsible_id']==33 and task['deal_id'] is None
+    assert task['origin']==route and task['sales_handoff']=={'phone':'','phone_state':'missing',
+        'product':'Inventory','business_type':'','contact_request':'callback'}
+    with pytest.raises(TenantLinearError,match='sales_manager_selection_changed'):
+        review(item,34)
+    incoming('Please call me about the inventory demo.')
+    duplicate,=draft('manager_request',rule,need='Different summary, same active callback')['tool_operations']
+    with pytest.raises(TenantLinearError,match='ai_tool_existing_task'):
+        review(duplicate,34)
+    workspace.execute("""UPDATE saas_crm_native_tasks SET status='completed',completed_at=now()
+        WHERE tenant_id=%s AND id=%s""",(A,task['id']))
+    workspace.commit()
+    assert review(duplicate,34)['state']=='cancelled'
+    incoming('New request: ask a manager to call. My phone is +15550150101.')
+    next_item,=draft('manager_request',rule,need='Another request')['tool_operations']
+    assert review(next_item,34)['state']=='applied'
+    saved,=workspace.execute("""SELECT sales_handoff,responsible_id FROM saas_crm_native_tasks
+        WHERE status='open'""")
+    assert saved['responsible_id']==34 and saved['sales_handoff']['phone'] in ('+15550150101','15550150101')
+    assert saved['sales_handoff']['phone_state'] in ('customer_supplied','confirmed')
+
+
+def test_staff_and_ai_use_same_callback_obligation_even_with_different_summary(channel,workspace):
+    from datetime import timedelta
+    from tenant_sales_handoff import create_manual
+    from tenant_crm_native_tasks import NativeTaskAccessError
+    route,current,incoming,draft,approve=channel
+    tools.settings(PROFILE,AGENT,{'expected_version':0,'grants':{'task.create':'approval'}})
+    rule=trigger(workspace,'manager_request',['crm_create_task'],native_task_text='AI task',crm_task_due_hours=4,
+        sales_handoff={'mode':'fixed','manager_ids':[11]})
+    incoming('Call me about a warehouse demo.')
+    op,=draft('manager_request',rule,need='AI description')['tool_operations']
+    body={'origin':route,'request_id':str(uuid4()),'responsible_id':11,'text':'Staff wording',
+        'due_at':(datetime.now(timezone.utc)+timedelta(hours=3)).isoformat(),
+        'sales_callback':{'product':'Inventory','business_type':'Retail','contact_request':'demo'}}
+    saved=create_manual(PROFILE,body,remote=current['evidence'])
+    assert saved['sales_handoff']['business_type']=='Retail'
+    assert create_manual(PROFILE,body,remote=current['evidence'])['id']==saved['id']
+    with pytest.raises(TenantLinearError,match='ai_tool_existing_task'):
+        approve(op)
+    assert workspace.execute('SELECT count(*) AS n FROM saas_crm_native_tasks')==[{'n':1}]
+    workspace.execute("UPDATE saas_crm_native_tasks SET status='completed',completed_at=now() WHERE id=%s",(saved['id'],))
+    workspace.commit()
+    with pytest.raises(NativeTaskAccessError,match='ai_tool_existing_task'):
+        create_manual(PROFILE,{**body,'request_id':str(uuid4())},remote=current['evidence'])
+    incoming('Now I would like a separate callback for a second installation.')
+    newer,=draft('manager_request',rule,need='Second installation')['tool_operations']
+    assert approve(newer)['state']=='applied'
+    with pytest.raises(NativeTaskAccessError,match='ai_tool_existing_task'):
+        create_manual(PROFILE,{**body,'request_id':str(uuid4())},remote=current['evidence'])
+
+
+def test_saved_sales_request_notifies_owner_once_if_no_eligible_manager(channel,workspace):
+    route,current,incoming,draft,approve=channel
+    tools.settings(PROFILE,AGENT,{'expected_version':0,'grants':{'task.create':'approval'}})
+    rule=trigger(workspace,'manager_request',['crm_create_task'],native_task_text='Sales callback',
+        crm_task_due_hours=4,sales_handoff={'mode':'fixed','manager_ids':[999]})
+    incoming('Please ask a manager to call.')
+    response=draft('manager_request',rule,need='Discuss inventory')
+    op,=response['tool_operations']
+    assert response['intake']['outcome']=='sales_manager_unavailable'
+    assert op['sales_managers']==[]
+    for _ in range(2):
+        with pytest.raises(TenantLinearError,match='sales_manager_unavailable'):
+            approve(op)
+    assert workspace.execute('SELECT state FROM saas_ai_tool_operations WHERE id=%s',(op['id'],))==[{'state':'pending'}]
+    notices=workspace.execute("""SELECT telegram_id,body,target_url FROM saas_tenant_notifications
+        WHERE tenant_id=%s AND event_key LIKE 'sales-manager-unavailable:%%'""",(A,))
+    assert len(notices)==1 and notices[0]['telegram_id']==11 and notices[0]['target_url']=='/app?view=dialogs'
+    assert 'inventory' not in notices[0]['body'].lower()
+    assert not workspace.execute('SELECT id FROM saas_crm_native_tasks')
+
+
+def test_native_postgres_staff_and_ai_concurrent_sales_handoff(channel,workspace,monkeypatch):
+    if not os.environ.get('BEINTASKBOT_TEST_POSTGRES_DSN'):
+        pytest.skip('Separate native PostgreSQL connections are required for the race')
+    route,current,incoming,draft,_=channel
+    if route['provider']!='connect':
+        pytest.skip('Use a single exact Connect route for the DB writer race')
+    from concurrent.futures import ThreadPoolExecutor
+    from datetime import timedelta
+    from threading import Barrier
+    import psycopg
+    from psycopg.rows import dict_row
+    import tenant_crm_native_tasks as task_api
+    from tenant_sales_handoff import create_manual
+
+    tools.settings(PROFILE,AGENT,{'expected_version':0,'grants':{'task.create':'approval'}})
+    rule=trigger(workspace,'manager_request',['crm_create_task'],native_task_text='AI task',
+        crm_task_due_hours=4,sales_handoff={'mode':'fixed','manager_ids':[11]})
+    incoming('Please call me about the warehouse demo.')
+    op,=draft('manager_request',rule,need='AI description')['tool_operations']
+    body={'origin':route,'request_id':str(uuid4()),'responsible_id':11,'text':'Staff wording',
+        'due_at':(datetime.now(timezone.utc)+timedelta(hours=3)).isoformat(),
+        'sales_callback':{'product':'Inventory','business_type':'Retail','contact_request':'demo'}}
+    workspace.commit()
+    barrier=Barrier(2)
+    def factory():
+        return psycopg.connect(workspace.dsn,row_factory=dict_row,options='-c lock_timeout=8000')
+    monkeypatch.setattr(runtime,'_connect',factory)
+    monkeypatch.setattr(task_api,'_connect',factory)
+    def compete(call):
+        barrier.wait(8)
+        try:
+            result=call()
+            return result.get('state','applied')
+        except (TenantLinearError,task_api.NativeTaskAccessError) as error:
+            assert (getattr(error,'code',None) or str(error))=='ai_tool_existing_task'
+            return 'duplicate'
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        a=pool.submit(compete,lambda:runtime.resolve(PROFILE,op['id'],{'decision':'approve'}))
+        b=pool.submit(compete,lambda:create_manual(PROFILE,body))
+        assert sorted([a.result(15),b.result(15)])==['applied','duplicate']
+    assert workspace.execute('SELECT count(*) AS n FROM saas_crm_native_tasks')==[{'n':1}]

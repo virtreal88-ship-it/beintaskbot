@@ -101,6 +101,7 @@ jobs:
           tests/test_tenant_ai_follow_up_store.py
           tests/test_internal_ai_tools.py
           tests/test_ai_customer_intake.py
+          tests/test_sales_handoff_contract.py
           tests/test_ai_tool_grant_revalidation.py
           tests/test_ai_tool_receipt_access.py
           tests/test_ai_tool_audit_reason.py
@@ -196,3 +197,9 @@ jobs:
           PLAYWRIGHT_MODULE=../.support-test-deps/node_modules/playwright node tests/test_tenant_app_pwa_browser.cjs
           SUPPORT_CASES_PLAYWRIGHT=../.support-test-deps/node_modules/playwright node tests/test_tenant_knowledge_candidates_media_review_browser.cjs
           node tests/case-deeplink-smoke.cjs
+      - name: Run sales handoff browser scenarios
+        run: |
+          export CHROMIUM_EXECUTABLE_PATH="$(node -e "console.log(require('./.support-test-deps/node_modules/playwright').chromium.executablePath())")"
+          node tests/test_ai_sales_manager_choice_browser.cjs
+          node tests/test_native_sales_handoff_browser.cjs
+          node tests/test_native_manual_callback_browser.cjs

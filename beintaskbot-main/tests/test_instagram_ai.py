@@ -421,3 +421,32 @@ def test_instagram_draft_and_review_use_standard_reserve_without_relaxing_cap(
     assert 0<ledger['actual_microusd']<=ledger['reserved_microusd']<=cap
     assert asyncio.run(ig.draft(profile,mode,cmd))==result
     model.assert_called_once()
+
+
+def test_sales_callback_review_uses_native_task_and_exact_instagram_origin(direct,workspace,monkeypatch):
+    from tenant_ai_semantic_triggers import validate
+    profile,route,page,cmd=direct
+    model=synthetic_model(workspace,monkeypatch)
+    tools.settings(profile,AGENT,{'expected_version':0,'grants':{'task.create':'approval'}})
+    workspace.execute("""UPDATE saas_ai_agents SET mode='review'
+        WHERE tenant_id=%s AND id=%s""",(A,AGENT))
+    rule=seed_trigger(workspace,['crm_create_task'],
+        semantic=validate({'text':'Explicit sales callback','intake':'manager_request','limit':0}),
+        native_task_text='Sales callback',crm_task_due_hours=3,
+        sales_handoff={'mode':'fixed','manager_ids':[11]})
+    workspace.commit()
+    page['messages'][0]['body']='Call me about the warehouse demo. My phone is +15550150101.'
+    model.return_value=(json.dumps({'reply':'Synthetic reply','matched':[rule],
+        'intake':{'intent':'manager_request','reason':'Customer asked','need':'Warehouse demonstration',
+            'product':'Inventory','related_case':None,'business_type':'Retail',
+            'contact_request':'demo'}}),{'input_tokens':20,'output_tokens':5,'total_tokens':25})
+    result=asyncio.run(ig.draft(profile,'review',cmd))
+    operation,=result['tool_operations']
+    assert not workspace.execute('SELECT id FROM saas_crm_native_tasks')
+    approval=asyncio.run(runtime.resolve_request(profile,operation['id'],{'decision':'approve'}))
+    assert approval['state']=='applied'
+    saved,=workspace.execute('SELECT sales_handoff,origin,responsible_id FROM saas_crm_native_tasks')
+    assert saved['origin']=={**route,'source_revision':cmd['source_revision']}
+    assert saved['responsible_id']==11
+    assert saved['sales_handoff']=={'product':'Inventory','business_type':'Retail',
+        'contact_request':'demo','phone':'+15550150101','phone_state':'customer_supplied'}

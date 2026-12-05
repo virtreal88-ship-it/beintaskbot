@@ -129,7 +129,11 @@ def migrate_native_contacts(cur):
         ADD COLUMN IF NOT EXISTS creation_reason TEXT NOT NULL DEFAULT '',
         ADD COLUMN IF NOT EXISTS resolution TEXT NOT NULL DEFAULT '',
         ADD COLUMN IF NOT EXISTS priority TEXT NOT NULL DEFAULT 'normal' CHECK (priority IN ('low','normal','high','urgent')),
-        ADD COLUMN IF NOT EXISTS creation_fingerprint TEXT""")
+        ADD COLUMN IF NOT EXISTS creation_fingerprint TEXT,
+        ADD COLUMN IF NOT EXISTS sales_handoff JSONB NULL,
+        ADD COLUMN IF NOT EXISTS sales_route_key TEXT NULL,
+        ADD COLUMN IF NOT EXISTS sales_evidence_key TEXT NULL,
+        ADD COLUMN IF NOT EXISTS sales_rule_id UUID NULL""")
     cur.execute("""DO $$ BEGIN
       IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid='saas_crm_native_tasks'::regclass
           AND conname='saas_native_task_company_fk') THEN
@@ -137,6 +141,15 @@ def migrate_native_contacts(cur):
           FOREIGN KEY(tenant_id,company_id) REFERENCES saas_crm_native_companies(tenant_id,id);
       END IF;
     END $$""")
+    cur.execute("""CREATE UNIQUE INDEX IF NOT EXISTS saas_crm_native_tasks_sales_evidence_idx
+      ON saas_crm_native_tasks(tenant_id,sales_evidence_key)
+      WHERE sales_evidence_key IS NOT NULL""")
+    cur.execute("""CREATE UNIQUE INDEX IF NOT EXISTS saas_crm_native_tasks_sales_route_idx
+      ON saas_crm_native_tasks(tenant_id,sales_route_key)
+      WHERE archived_at IS NULL AND status='open' AND sales_route_key IS NOT NULL""")
+    cur.execute("""CREATE INDEX IF NOT EXISTS saas_crm_native_tasks_sales_rule_idx
+      ON saas_crm_native_tasks(tenant_id,sales_rule_id,created_at DESC,id)
+      WHERE sales_rule_id IS NOT NULL""")
     cur.execute("""CREATE INDEX IF NOT EXISTS saas_crm_native_tasks_case_idx
       ON saas_crm_native_tasks(tenant_id,(origin->>'id'),created_at DESC)
       WHERE archived_at IS NULL AND origin->>'kind'='case'""")

@@ -313,7 +313,18 @@ def propose(cur,tenant,actor,agent,prepared,matched,*,intake=None,documents=None
                     outcome = 'missing_details'
                     break
                 if tool=='task.create':
-                    if (intake['intent']=='manager_request' and not prepared['intake']['confirmed_phone']
+                    sales=current['condition'].get('sales_handoff')
+                    if sales is not None:
+                        from tenant_sales_handoff import is_sales_rule
+                        if (not is_sales_rule({**current,'trigger_type':'phrase'})
+                                or context['source']['direction']!='incoming'):
+                            continue
+                        context['sales_handoff']={**sales}
+                        args['sales_qualification']={'product':intake['product'],
+                            'business_type':intake.get('business_type',''),
+                            'contact_request':intake.get('contact_request') or (
+                                'callback' if intake['intent']=='manager_request' else 'interest')}
+                    if (sales is None and intake['intent']=='manager_request' and not prepared['intake']['confirmed_phone']
                             and not prepared.get('phone_supplied')):
                         outcome = 'callback_phone_required'
                         break
@@ -349,6 +360,14 @@ def propose(cur,tenant,actor,agent,prepared,matched,*,intake=None,documents=None
                 break
             previous=receipt['id']
             if mode=='approval':
+                if sales_config:=context.get('sales_handoff'):
+                    from tenant_sales_handoff import eligible_managers,notify_manager_unavailable
+                    selection=eligible_managers(cur,tenant,actor,sales_config)
+                    if sales_config['mode']=='choose' or not selection:
+                        receipt['sales_managers']=[{'id':person,'name':name} for person,name in selection.items()]
+                    if not selection:
+                        outcome='sales_manager_unavailable'
+                        notify_manager_unavailable(cur,tenant,context,context['source'])
                 receipts.append(receipt)
     if intake is not None:
         intake['outcome'] = 'awaiting_approval' if receipts and outcome=='reply_only' else outcome
@@ -560,7 +579,7 @@ def _authorize_operation(cur,profile,agent,context,tool,evidence=None):
         state=route_state(cur,tenant,context,evidence)
     if _message(cur,tenant,context,evidence)!=context['source'] or state.get('revision')!=context['ai_revision']:
         raise TenantLinearError('ai_tool_context_changed',409)
-    cur.execute("""SELECT condition FROM saas_ai_agent_triggers WHERE tenant_id=%s
+    cur.execute("""SELECT condition,actions,trigger_type FROM saas_ai_agent_triggers WHERE tenant_id=%s
         AND agent_id=%s AND id=%s AND version=%s AND enabled FOR SHARE""",
         (tenant,agent,context['trigger_id'],context['trigger_version']))
     current_rule = cur.fetchone()
@@ -570,6 +589,11 @@ def _authorize_operation(cur,profile,agent,context,tool,evidence=None):
         raise TenantLinearError('ai_tool_context_changed',409)
     if context.get('intake_intent') and current_rule['condition']['semantic'].get('intake')!=context['intake_intent']:
         raise TenantLinearError('ai_tool_context_changed',409)
+    if context.get('sales_handoff') is not None or current_rule['condition'].get('sales_handoff') is not None:
+        from tenant_sales_handoff import is_sales_rule
+        if (tool!='task.create' or not is_sales_rule(current_rule) or
+                context.get('sales_handoff')!=current_rule['condition'].get('sales_handoff')):
+            raise TenantLinearError('ai_tool_context_changed',409)
     if context.get('intake_intent'):
         from tenant_ai_intake_transfer import connect_assignment
         if connect_assignment(cur,tenant,context)!=context['intake_assignment']:
@@ -727,8 +751,16 @@ def _execute_approved(conn,cur,profile,tenant,actor,operation,row,evidence,selec
     if remote_claim:
         from tenant_ai_intake_transfer import remote_authority
         return remote_authority(cur,tenant,actor,context,row['arguments']['responsible_id'],evidence)
-    if tool=='deal.assign' and not predecessor:
-        if context.get('mode')!='approval' or not selection:
+    if tool=='task.create' and context.get('sales_handoff'):
+        needs_choice=context['sales_handoff']['mode']=='choose'
+        if needs_choice:
+            if not selection or 'sales_manager_id' not in selection:
+                raise TenantLinearError('sales_manager_selection_required',409)
+            previous={'sales_manager_id':selection['sales_manager_id']}
+        elif selection:
+            raise TenantLinearError('sales_manager_selection_unavailable',409)
+    elif tool=='deal.assign' and not predecessor:
+        if context.get('mode')!='approval' or not selection or 'deal_id' not in selection:
             raise TenantLinearError('ai_tool_deal_selection_required',409)
         choices=_deal_choices(cur,tenant,actor,operation,row,evidence)
         if (not hmac.compare_digest(choices['selection_token'],selection['selection_token'])
@@ -762,6 +794,11 @@ def resolve(profile, operation_id, data, *, evidence=None,automatic=False,source
         if not isinstance(token,str) or len(token)!=64 or any(c not in '0123456789abcdef' for c in token):
             raise TenantLinearError('ai_tool_invalid_decision',400)
         selection={'deal_id':identifier(data['deal_id']),'selection_token':token}
+    elif set(data)=={'decision','sales_manager_id'} and data['decision']=='approve':
+        person=data['sales_manager_id']
+        if type(person) is not int or not 0<person<2**63:
+            raise TenantLinearError('ai_tool_invalid_decision',400)
+        selection={'sales_manager_id':person}
     elif set(data)!={'decision'}:
         raise TenantLinearError('ai_tool_invalid_decision',400)
     tenant,actor = identifier(profile.get('tenant_id')),int(profile['telegram_id'])
@@ -774,7 +811,7 @@ def resolve(profile, operation_id, data, *, evidence=None,automatic=False,source
         if not row:
             raise TenantLinearError('ai_tool_operation_unavailable',404)
         context = row['context']
-        card_id=selection['deal_id'] if (selection and row['tool_id']=='deal.assign'
+        card_id=selection['deal_id'] if (selection and 'deal_id' in selection and row['tool_id']=='deal.assign'
                                          and not context.get('previous_operation')) else None
         if (row['state']=='pending' and data['decision']=='approve'
                 and row['tool_id'] in ('deal.assign','deal.move') and context.get('previous_operation')):
@@ -816,8 +853,14 @@ def resolve(profile, operation_id, data, *, evidence=None,automatic=False,source
                 if route_state(cur,tenant,context,evidence).get('revision')!=context['ai_revision']:
                     raise TenantLinearError('ai_tool_context_changed',409)
         if current['state']!='pending':
-            if data['decision']=='list_deals' or (selection and str((current['result'] or {}).get('deal_id'))!=selection['deal_id']):
+            if data['decision']=='list_deals' or (selection and 'deal_id' in selection and
+                    str((current['result'] or {}).get('deal_id'))!=selection['deal_id']):
                 raise TenantLinearError('ai_tool_deal_selection_changed',409)
+            if selection and 'sales_manager_id' in selection and (
+                    row['tool_id']!='task.create' or context.get('sales_handoff',{}).get('mode')!='choose'
+                    or (current['state']=='applied' and
+                        (current['result'] or {}).get('sales_manager_id')!=selection['sales_manager_id'])):
+                raise TenantLinearError('sales_manager_selection_changed',409)
             return {'state':current['state'],'result':current['result']}
         if current['result']=={'dispatching':True}:
             raise TenantLinearError('ai_tool_transfer_unconfirmed',409)
@@ -844,11 +887,16 @@ def resolve(profile, operation_id, data, *, evidence=None,automatic=False,source
             result=_execute_approved(conn,cur,profile,tenant,actor,operation,row,evidence,selection,
                                      remote_claim=remote_claim)
         except TenantLinearError as error:
-            if error.status not in (403,404) and str(error) not in _DUPLICATES:
+            awaiting_manager=bool(context.get('sales_handoff') and str(error)=='sales_manager_unavailable')
+            if not awaiting_manager and error.status not in (403,404) and str(error) not in _DUPLICATES:
                 raise
             cur.execute('ROLLBACK TO SAVEPOINT ai_tool_approval')
-            reason=str(error) if str(error) in _DUPLICATES else 'permission_or_context_changed'
-            _finish(cur,tenant,operation,'cancelled',{'reason':reason})
+            if awaiting_manager:
+                from tenant_sales_handoff import notify_manager_unavailable
+                notify_manager_unavailable(cur,tenant,context,context['source'])
+            else:
+                reason=str(error) if str(error) in _DUPLICATES else 'permission_or_context_changed'
+                _finish(cur,tenant,operation,'cancelled',{'reason':reason})
             rejected=error
         else:
             if remote_claim:

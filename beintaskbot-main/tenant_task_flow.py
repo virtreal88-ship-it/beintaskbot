@@ -225,10 +225,12 @@ def _rows(cur, profile, source, *, task_id=None, request_id=None, limit=None, se
                 AND ({contact_scope}) AND {contact}) OR (d.archived_at IS NULL AND ({deal_scope})
                 AND {deal}))"""
             args.extend([*terms,*deal_args,*contact_args,*contact_terms,*deal_args,*deal_terms])
+        sales='t.sales_handoff' if task_id else 'NULL AS sales_handoff'
         sql = '''SELECT t.id,t.deal_id,d.title AS deal_title,t.contact_id,
           t.channel_id,t.conversation_id,t.text,t.due_at,t.responsible_id,m.display_name AS responsible_name,author.display_name AS created_by_name,
           t.status,t.completed_at,t.created_by,t.created_at,t.updated_at,d.pipeline_id,d.stage_id,
           t.priority,t.origin,t.creation_reason,t.resolution,t.company_id,t.operator_company_ref,
+          '''+sales+''',
           t.tenant_id,t.access_responsible_id,owner.department_id AS access_responsible_department_id
           FROM saas_crm_native_tasks t
           LEFT JOIN saas_crm_native_deals d ON d.tenant_id=t.tenant_id AND d.id=t.deal_id
