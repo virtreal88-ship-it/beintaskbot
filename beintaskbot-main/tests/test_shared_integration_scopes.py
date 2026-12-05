@@ -119,7 +119,7 @@ def test_gate_off_no_database_or_context_change(monkeypatch):
 def test_status_projection_never_exposes_metadata_or_key():
     factory,conn,cur,read=setup_guard(profile({'view':'none'}))
     rows=access.project_status(cur,profile({'view':'none'}),[{'provider':'linear','status':'connected','secrets':'SENTINEL','metadata':{'token':'SENTINEL'},'account_domain':'SENTINEL'}])
-    assert len(rows)==5
+    assert {r['provider'] for r in rows} == {'beinsystems','connect','kommo','linear'}
     assert 'SENTINEL' not in str(rows)
     assert all(row['status_only'] and not row['management_actions']['view'] for row in rows)
 

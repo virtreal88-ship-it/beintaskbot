@@ -210,7 +210,7 @@ def test_indexes_from_a_hidden_schema_cannot_mark_the_selected_table_ready(db):
         with conn.cursor() as cur:assert not ready(cur,spend._SCHEMA_COLUMNS,spend._SCHEMA_INDEXES)
         spend.ensure_schema(conn)
         with conn.cursor() as cur:assert ready(cur,spend._SCHEMA_COLUMNS,spend._SCHEMA_INDEXES)
-        assert conn.execute("SELECT count(*) AS count FROM pg_index WHERE indrelid='shadow_schema_check.saas_ai_spend_reservations'::regclass").fetchone()['count']==2
+        assert conn.execute("SELECT count(*) AS count FROM pg_index WHERE indrelid='shadow_schema_check.saas_ai_spend_reservations'::regclass").fetchone()['count']==3
         conn.rollback()
 
 

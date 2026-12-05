@@ -29,7 +29,7 @@ function fixture(view,{campaign=true,auto=true}={}){
   if(u.pathname.startsWith(base+'/'))return f.response({candidate:f.rows.find(row=>row.id===u.pathname.split('/').pop()),evidence:[],route:{}});
   if(u.pathname===knowledge)return f.response(f.sources);
   if(u.pathname==='/api/platform/instructions')return f.response({items:[],next_offset:null});
-  if(u.pathname==='/api/platform/chat/ai/settings')return f.response({photo_model:'fixture-model'});
+  if(u.pathname==='/api/platform/ai/entitlements'||baseline&&u.pathname==='/api/platform/chat/ai/settings')return f.response({photo_model:'fixture-model'});
   if(u.pathname==='/api/platform/ai/dialogs')return f.response({dialogs:[]});
   if(u.pathname==='/api/platform/ai/channels')return f.response({channels:[]});
   if(u.pathname==='/api/platform/ai/agents')return f.response([]);

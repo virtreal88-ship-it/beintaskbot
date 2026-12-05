@@ -27,7 +27,9 @@ def scoped(db, monkeypatch):
     monkeypatch.setenv('DATABASE_URL','postgresql://invalid.invalid/disabled')
     forbidden = Mock(side_effect=AssertionError('provider traffic forbidden'))
     monkeypatch.setattr(requests.sessions.Session,'request',forbidden)
-    monkeypatch.setattr(store,'platform_service_ready',lambda:True)
+    monkeypatch.setenv('AI_AGENTS_PLATFORM_ENABLED','1')
+    monkeypatch.setenv('OPENAI_API_KEY','synthetic')
+    monkeypatch.setenv('AI_AGENTS_PLATFORM_MODELS','[{"id":"gpt-4.1"}]')
     dep, other = str(uuid.uuid4()), str(uuid.uuid4())
     for ident in (dep, other):
         db.execute('INSERT INTO saas_tenant_departments(tenant_id,id,name) VALUES(%s,%s,%s)',(A,ident,ident))

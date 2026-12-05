@@ -63,24 +63,60 @@ def month_bounds(cur):
 
 
 def _used(cur, tenant_id):
-    start,end=month_bounds(cur)
     cur.execute("""SELECT COALESCE(sum(CASE WHEN state IN ('reserved','unknown') THEN reserved_microusd
                     ELSE COALESCE(actual_microusd,reserved_microusd) END),0) AS used
-                   FROM saas_ai_spend_reservations WHERE tenant_id=%s::uuid
-                     AND created_at >= %s AND created_at < %s""", (tenant_id,start,end))
+                   FROM saas_ai_spend_reservations
+                   CROSS JOIN (SELECT date_trunc('month',now() AT TIME ZONE 'UTC') AS start_at) period
+                   WHERE tenant_id=%s::uuid
+                     AND created_at >= (period.start_at AT TIME ZONE 'UTC')
+                     AND created_at < ((period.start_at+interval '1 month') AT TIME ZONE 'UTC')""", (tenant_id,))
     return int((cur.fetchone() or {}).get('used') or 0)
 
 
+_USAGE_FUNCTIONS={
+    'active_primary':'automatic_replies','active_primary_retry':'automatic_replies',
+    'instagram_automatic':'automatic_replies','operator_copilot':'copilot','saved_only_copilot':'copilot',
+    'chat_ai_text':'chat_ai','chat_ai_asr':'transcription',
+    'dialog_audio_asr':'transcription','owner_asr_comparison':'transcription',
+    'knowledge_asr':'knowledge','knowledge_vision':'knowledge','knowledge_text':'knowledge',
+    'episode_media':'attachment_analysis','connect_photo':'attachment_analysis',
+    'news_classify':'news_ai','realtime_response':'voice_ai',
+}
+
+
+def _usage_function(kind):
+    if kind.startswith('connect_video_'):
+        return 'attachment_analysis'
+    if kind.startswith('simulation_replay_'):
+        return 'simulation'
+    return _USAGE_FUNCTIONS.get(kind,'other')
+
+
 def monthly_breakdown(cur,tenant_id):
-    """Per-model actual spend for display only; reservations are not actual usage."""
+    """Two views of the same settled CRM charges, without holds or provider invoice claims."""
     start,end=month_bounds(cur)
-    cur.execute("""SELECT model,sum(actual_microusd) AS actual_microusd
+    cur.execute("""SELECT model,report_kind AS kind,sum(actual_microusd) AS charged FROM (
+        SELECT model,actual_microusd,CASE WHEN kind='operator_copilot' AND call_key LIKE 'legacy-chat:%%'
+          THEN 'chat_ai_text' ELSE kind END AS report_kind
         FROM saas_ai_spend_reservations WHERE tenant_id=%s::uuid AND state='settled'
           AND actual_microusd IS NOT NULL AND created_at >= %s AND created_at < %s
-        GROUP BY model ORDER BY actual_microusd DESC,model""",(tenant_id,start,end))
+        ) scoped GROUP BY model,report_kind""",(tenant_id,start,end))
+    by_model,by_function={},{}
+    for row in cur.fetchall():
+        model,charged=row['model'],int(row['charged'])
+        by_model[model]=by_model.get(model,0)+charged
+        models=by_function.setdefault(_usage_function(row['kind']),{})
+        models[model]=models.get(model,0)+charged
+
+    def project(totals):
+        return [{'model':model,'actual_microusd':amount}
+                for model,amount in sorted(totals.items(),key=lambda item:(-item[1],item[0]))]
+
+    functions=[{'function':feature,'actual_microusd':sum(models.values()),'models':project(models)}
+               for feature,models in by_function.items()]
     return {'period_start':start.isoformat(),'period_end':end.isoformat(),
-            'models':[{'model':row['model'],'actual_microusd':int(row['actual_microusd'])}
-                      for row in cur.fetchall()]}
+            'basis':'settled_crm_charge','models':project(by_model),
+            'functions':sorted(functions,key=lambda row:(-row['actual_microusd'],row['function']))}
 
 
 def company_limit_status(cur, tenant_id):

@@ -14,7 +14,12 @@ const docs=path.resolve(__dirname,'../docs');
    ],...(flag!==undefined?{platform_provider_admin:flag}:{})};
    const calls=[];
    const period={period_start:'2026-12-01T00:00:00Z',period_end:'2027-01-01T00:00:00Z'};
-   const report=flag===undefined?{...period,models:[
+   const report=flag===undefined?{...period,functions:[
+     {function:'automatic_replies',actual_microusd:1234567,models:[{model:'gpt-6-luna',actual_microusd:1234567}]},
+     {function:'copilot',actual_microusd:400,models:[{model:'gpt-6.2-sol',actual_microusd:400}]},
+     {function:'forged',actual_microusd:1,models:[{model:'forged',actual_microusd:1}]},
+     {function:'transcription',actual_microusd:949,models:[{model:'wrong-total',actual_microusd:1}]},
+   ],models:[
      {model:'gpt-6-luna',actual_microusd:1234567},{model:'gpt-6.2-sol',actual_microusd:400},
      {model:'skip-bad-cost',actual_microusd:-1},{model:'skip-string-money',actual_microusd:'2500000'},
      {model:'<script>hidden</script>',actual_microusd:1},{model:'gpt-6-luna',actual_microusd:2000000}
@@ -84,13 +89,18 @@ const docs=path.resolve(__dirname,'../docs');
    const usage=page.locator('#aiCompanyModelSpend');
    if(flag===undefined){
     await usage.waitFor();
-    const rows=usage.locator('li');
+    const rows=usage.locator('#aiCompanyModelSpendRows li');
     assert.equal(await rows.count(),2,'only unique, valid spend rows are displayed');
     assert.match(await rows.nth(0).textContent(),/gpt-6-luna.*1[.,]234567/);
     assert.match(await rows.nth(1).textContent(),/gpt-6[.]2-sol.*0[.,]0004/);
     assert.match(await usage.locator('#aiCompanyModelSpendPeriod').textContent(),/2026.*2027/);
     assert.equal(await usage.locator('input,button,select').count(),0,'model spend never offers per-model controls');
     assert(!await usage.locator('#aiCompanyModelSpendEmpty').isVisible());
+    const byFunction=usage.locator('#aiCompanyFunctionSpend');
+    assert.equal(await byFunction.locator('li').count(),2);
+    assert.match(await byFunction.textContent(),/Auto-replies.*gpt-6-luna.*Operator Copilot.*gpt-6[.]2-sol/);
+    assert.doesNotMatch(await byFunction.textContent(),/forged|wrong-total/);
+    assert.match(await byFunction.textContent(),/Not an OpenAI invoice/);
    }else if(flag===false){
     await usage.locator('#aiCompanyModelSpendEmpty').waitFor();
     assert.equal(await usage.locator('li').count(),0);

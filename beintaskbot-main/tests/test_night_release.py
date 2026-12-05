@@ -13,8 +13,9 @@ from tenant_linear_policy import TenantLinearError
 
 def test_night_agent_is_disabled_and_knowledge_is_scoped_without_changing_existing_agent(flow,monkeypatch):
     f=flow;db=f['db']
-    monkeypatch.setattr(agents,'platform_service_ready',lambda:True)
-    monkeypatch.setattr(agents,'platform_model_allowed',lambda model:True)
+    monkeypatch.setenv('AI_AGENTS_PLATFORM_ENABLED','1')
+    monkeypatch.setenv('OPENAI_API_KEY','synthetic')
+    monkeypatch.setenv('AI_AGENTS_PLATFORM_MODELS','[{"id":"test-model"}]')
     before=db.execute('SELECT * FROM saas_ai_agents WHERE id=%s::uuid',(AGENT,))[0]
     settings=db.execute('SELECT * FROM saas_ai_agent_settings WHERE tenant_id=%s::uuid',(A,))[0];db.commit()
     schedule={'timezone':'Asia/Baku','days':[0,1,2,3,4],'start':'22:00','end':'06:00'}
@@ -37,8 +38,9 @@ def test_night_agent_is_disabled_and_knowledge_is_scoped_without_changing_existi
 def test_night_wizard_retry_reuses_agent_handoff_and_knowledge(flow, monkeypatch):
     """A lost browser response must not create three extra wizard records."""
     f = flow; db = f['db']
-    monkeypatch.setattr(agents, 'platform_service_ready', lambda: True)
-    monkeypatch.setattr(agents, 'platform_model_allowed', lambda model: True)
+    monkeypatch.setenv('AI_AGENTS_PLATFORM_ENABLED','1')
+    monkeypatch.setenv('OPENAI_API_KEY','synthetic')
+    monkeypatch.setenv('AI_AGENTS_PLATFORM_MODELS','[{"id":"test-model"}]')
     retry = 'night-wizard-retry-0001'
     payload = {'name':'Night retry','instructions':'Use known facts.','enabled':False,'mode':'manual',
                'model':'test-model','schedule':{'timezone':'Asia/Baku','days':[0,1,2,3,4],'start':'22:00','end':'06:00'},

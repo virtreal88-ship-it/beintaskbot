@@ -130,7 +130,8 @@ def test_one_monthly_balance_and_actual_model_breakdown(company):
     with company.cursor() as cur:
         assert budget.company_limit_status(cur,A)['remaining_microusd']==540
         assert budget.monthly_breakdown(cur,A)=={'period_start':start.isoformat(),'period_end':end.isoformat(),
-            'models':[{'model':'a','actual_microusd':60}]}
+            'basis':'settled_crm_charge','models':[{'model':'a','actual_microusd':60}],
+            'functions':[{'function':'copilot','actual_microusd':60,'models':[{'model':'a','actual_microusd':60}]}]}
         with pytest.raises(TenantLinearError,match='ai_spend_budget_exhausted'):
             budget.reserve(cur,A,'any-model-denied','operator_copilot','a',541)
     budget.settle(A,'this-period-auto',{'input_tokens':100,'output_tokens':0,'total_tokens':100})
@@ -138,3 +139,14 @@ def test_one_monthly_balance_and_actual_model_breakdown(company):
         assert budget.company_limit_status(cur,A)['remaining_microusd']==740
         assert budget.monthly_breakdown(cur,A)['models']==[
             {'model':'b','actual_microusd':200},{'model':'a','actual_microusd':60}]
+        assert budget.monthly_breakdown(cur,A)['functions']==[
+            {'function':'automatic_replies','actual_microusd':200,'models':[{'model':'b','actual_microusd':200}]},
+            {'function':'copilot','actual_microusd':60,'models':[{'model':'a','actual_microusd':60}]}]
+        assert budget.reserve(cur,A,'legacy-chat:example','operator_copilot','a',30)
+    budget.settle(A,'legacy-chat:example',{'input_tokens':20,'output_tokens':0,'total_tokens':20})
+    with company.cursor() as cur:
+        report=budget.monthly_breakdown(cur,A)
+        assert sum(row['actual_microusd'] for row in report['models']) == sum(
+            row['actual_microusd'] for row in report['functions']) == 280
+        assert [r['function'] for r in report['functions']]==['automatic_replies','copilot','chat_ai']
+        assert 'legacy-chat' not in repr(report)
