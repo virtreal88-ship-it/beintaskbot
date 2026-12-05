@@ -16887,6 +16887,7 @@ async def check_tenant_approval_notifications(context: ContextTypes.DEFAULT_TYPE
         ('task_decisions', partial(deliver_from, 'tenant_task_decision_worker', context.bot, VAPID_PRIVATE_KEY, VAPID_CLAIMS, logger)),
         ('deal_approvals', partial(deliver_from, 'tenant_deal_notice_worker', context.bot, VAPID_PRIVATE_KEY, VAPID_CLAIMS, logger)),
         ('instagram_arrivals', partial(deliver_from, 'tenant_instagram_notices')),
+        ('platform_model_catalog', partial(deliver_from, 'tenant_platform_model_catalog')),
         ('instagram_automatic_replies', partial(deliver_from, 'tenant_instagram_automatic_worker')),
     ], logger)
 

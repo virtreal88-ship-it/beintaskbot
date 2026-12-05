@@ -82,7 +82,7 @@ def _provider_error_category(response):
     return 'unknown'
 
 
-def list_models(key):
+def list_models(key, *, max_models=200):
     """List text model IDs visible to this company key without generating tokens."""
     response = requests.get('https://api.openai.com/v1/models',
         headers={'Authorization': 'Bearer ' + key}, timeout=(3, 10), allow_redirects=False)
@@ -99,7 +99,7 @@ def list_models(key):
                      and model_id.fullmatch(str(row.get('id') or ''))
                      and (str(row.get('id') or '').startswith('gpt-')
                           or re.fullmatch(r'o[1-9][A-Za-z0-9_.:-]*', str(row.get('id') or '')))})
-    return models[:200]
+    return models[:max(1,min(2000,int(max_models)))]
 
 
 # Exact public IDs from OpenAI's current Realtime model catalog, plus the

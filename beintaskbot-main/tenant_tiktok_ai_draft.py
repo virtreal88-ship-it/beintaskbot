@@ -60,6 +60,10 @@ def _context(cur,profile,source,*,respect_schedule=True,provider='tiktok',route=
 def _credential_ready(tenant, provider, config, agent):
     from tenant_ai_agent_key_policy import platform_key_ready, platform_model_allowed
     from tenant_ai_agent_models import company_ready
+    from tenant_platform_model_catalog import enabled as dynamic_catalog
+    if dynamic_catalog():
+        from tenant_ai_agent_key_policy import admitted_platform_choice
+        return admitted_platform_choice(tenant,agent['model'])
     return company_ready(config) or (platform_key_ready(tenant,agent['id'],provider)
                                       and platform_model_allowed(agent['model']))
 
@@ -205,7 +209,8 @@ def generate_for_route(profile, provider, source, thread, request, messages, con
             if usage['total'] >= int(meta.get('daily_limit') or 50) or usage['copilot'] >= int(meta.get('copilot_daily_limit') or 50):
                 raise TenantLinearError('ai_daily_limit', 429)
             company_key=''
-            if company_ready(config):
+            from tenant_platform_model_catalog import enabled as dynamic_catalog
+            if not dynamic_catalog() and company_ready(config):
                 try:
                     secret=json.loads(_fernet().decrypt(bytes(config['secrets'])))
                 except (InvalidToken,ValueError):

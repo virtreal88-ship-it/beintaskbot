@@ -8,7 +8,7 @@ const settle=async()=>{for(let i=0;i<30;i++)await new Promise(r=>setImmediate(r)
  let state={success:true,configured:true,enabled:true,consent:true,audio_enabled:true,copilot_enabled:true,copilot_daily_limit:50,daily_limit:50,media_hosts:[],updated_at:'v1',company_spend_limit:{cap_microusd:12500000,remaining_microusd:3500000,ceiling_microusd:12500000,revision:'budget-v1'},...legacy};
  w.tenantI18n={language:'ru'};w.tenantSharedIntegrations={scoped:()=>false,can:()=>true,connected:()=>false,command:(_data,_provider,command)=>command,record:()=>{},row:()=>({management_actions:{}})};let navigation='';w.tenantAppNavigate=view=>{navigation=view;};
  w.fetch=async(url,opts={})=>{const body=opts.body?JSON.parse(opts.body):null;calls.push({url:String(url),body});let payload;
- if(url==='/api/platform/me')payload={member:{tenant_id:'tenant-1',telegram_id:7,role:'owner'}};
+ if(url==='/api/platform/me')payload={platform_provider_admin:true,member:{tenant_id:'tenant-1',telegram_id:7,role:'owner'}};
  else if(url==='/api/platform/chat/ai/recorded-voice-access')payload={success:true,http_status:200,api_voices_read_verified:true,recorded_voice_creation_access:'not_checked'};
  else {assert.equal(url,'/api/platform/chat/ai/settings');if(body?.action==='save_spend_limit'){
    state.company_spend_limit={...state.company_spend_limit,cap_microusd:body.cap_microusd,remaining_microusd:1000000,revision:'budget-v2'};

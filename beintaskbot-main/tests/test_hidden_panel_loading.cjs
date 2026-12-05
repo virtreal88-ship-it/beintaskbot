@@ -6,7 +6,7 @@ const root=path.join(__dirname,'..');
 const read=(name,ref)=>ref?execFileSync('git',['show',`${ref}:beintaskbot-main/${name}`],{cwd:root,encoding:'utf8'}):fs.readFileSync(path.join(root,name),'utf8');
 const tick=async()=>{for(let i=0;i<12;i++)await new Promise(r=>setImmediate(r));await new Promise(r=>setTimeout(r,70));};
 const until=async(predicate,label)=>{const deadline=Date.now()+5000;while(!predicate()){assert.ok(Date.now()<deadline,'Timed out waiting for '+label);await tick();}};
-const owner={success:true,member:{tenant_id:'tenant-a',telegram_id:11,role:'owner',active:true,permissions:['linear']},capabilities:{modules:{dialogs:true,linear:true,settings:true,integrations:true}},integrations:[],companies:[],members:[],account:{first_name:'Synthetic A'}};
+const owner={success:true,platform_provider_admin:true,member:{tenant_id:'tenant-a',telegram_id:11,role:'owner',active:true,permissions:['linear']},capabilities:{modules:{dialogs:true,linear:true,settings:true,integrations:true}},integrations:[],companies:[],members:[],account:{first_name:'Synthetic A'}};
 function fixture({view='dialogs',profile=owner,ref,core=false,workspace=false,hold=()=>false,reactDelay=0}={}){
  const errors=[],console=new VirtualConsole();console.on('jsdomError',e=>{if(e.type!=='css parsing')errors.push(e);});
  const dom=new JSDOM(read('docs/tenant-app.html',ref),{url:`https://fixture.test/app?view=${view}`,runScripts:'outside-only',pretendToBeVisual:true,virtualConsole:console});

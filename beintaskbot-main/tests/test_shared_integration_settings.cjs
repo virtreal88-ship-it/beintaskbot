@@ -12,7 +12,7 @@ function harness(provider, actions, role='worker', linearSettings={}){
  w.fetch=async(url,options={})=>{calls.push({url,...options});return {ok:true,json:async()=>({success:true,updated_at:'v2',status:'connected',configured:true,channels:[],members:[],settings:linearSettings,teams:{nodes:[],pageInfo:{}}})};};
  w.eval(source('tenant-shared-integration-settings.js'));
  for(const file of ['tenant-kommo-settings.js','tenant-linear-settings.js','tenant-chat-ai-settings.js'])w.eval(source(file));
- const data={member:{tenant_id:'tenant-a',telegram_id:42,role},integrations:[{provider:provider==='openai'?'chat_ai':provider,status:'connected',updated_at:'v1',...(actions?{management_actions:actions,status_only:!actions.view}:{})}]};
+ const data={...(provider==='openai'&&actions?{platform_provider_admin:true}:{}),member:{tenant_id:'tenant-a',telegram_id:42,role},integrations:[{provider:provider==='openai'?'chat_ai':provider,status:'connected',updated_at:'v1',...(actions?{management_actions:actions,status_only:!actions.view}:{})}]};
  watchers.filter(item=>item.provider===provider).forEach(item=>item.activate(data));
  return {w,calls,confirmations,data,watchers,shared:w.tenantSharedIntegrations,close:()=>dom.window.close()};
 }

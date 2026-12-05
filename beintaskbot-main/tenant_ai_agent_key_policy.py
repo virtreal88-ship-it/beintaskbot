@@ -20,6 +20,9 @@ def platform_agent_pairs():
 
 def platform_model():
     """Backward-compatible name for the platform default model."""
+    from tenant_platform_model_catalog import enabled,recommended
+    if enabled():
+        return recommended()
     requested = str(os.environ.get('AI_AGENTS_PLATFORM_DEFAULT_MODEL') or '').strip()
     configured = platform_models()
     if requested and requested in configured:
@@ -41,6 +44,9 @@ def platform_models():
     or objects with an ``id`` field.  Invalid entries are ignored rather than
     being made selectable by a tenant browser.
     """
+    from tenant_platform_model_catalog import current,enabled
+    if enabled():
+        return list(current())
     raw = str(os.environ.get('AI_AGENTS_PLATFORM_MODELS') or '').strip()
     values = []
     if raw:
@@ -63,6 +69,11 @@ def platform_models():
 
 def platform_model_choices():
     """Public, non-secret labels for the tenant editor."""
+    from tenant_platform_model_catalog import enabled,registered_choices,recommended
+    if enabled():
+        default=recommended()
+        return [{'id':'','label':'Default (recommended)'},*[
+            {**option,'recommended':option['id']==default} for option in registered_choices()]]
     raw = str(os.environ.get('AI_AGENTS_PLATFORM_MODELS') or '').strip()
     labels = {}
     if raw:
@@ -118,6 +129,14 @@ def choose_api_credential(tenant_id, agent_id, provider, company_key, model=''):
     legacy/custom models.  New agents (and any agent selecting a centrally
     admitted model) use the shared key by default.
     """
+    from tenant_platform_model_catalog import enabled
+    if enabled():
+        from tenant_ai_spend_budget import limit_microusd
+        requested=str(model or '').strip() or platform_model()
+        if (not limit_microusd(tenant_id) or not platform_key_ready(tenant_id,agent_id,provider)
+                or not platform_model_allowed(requested)):
+            return '', 'platform'
+        return str(os.environ.get('OPENAI_API_KEY') or ''), 'platform'
     use_platform = (platform_key_ready(tenant_id, agent_id, provider)
                     and (platform_agent_enabled(tenant_id, agent_id, provider)
                          or not str(company_key or '')
@@ -172,3 +191,13 @@ def skip_pre_activation_jobs(cur):
           WHERE e.tenant_id=j.tenant_id AND e.fingerprint=j.event_fingerprint
             AND e.received_at < %s::timestamptz)''', (pairs, activated_at))
     return True
+
+
+def admitted_platform_choice(tenant_id,model):
+    """Policy applies one tenant tariff, not per-model quotas or source grants."""
+    from tenant_platform_model_catalog import enabled
+    if enabled():
+        from tenant_ai_spend_budget import limit_microusd
+        return bool(limit_microusd(tenant_id) and platform_service_ready()
+                    and platform_model_allowed(str(model or '') or platform_model()))
+    return bool(platform_service_ready() and (not model or platform_model_allowed(model)))

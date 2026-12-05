@@ -372,7 +372,8 @@ def reserve_run(job, *, pipeline_id, stage_id, model, reserved_calls=1, video_re
             if not selected_model or (model and str(model) != selected_model):
                 raise TenantLinearError('Выберите модель назначенного агента.',409)
             company_key = ''
-            if row.get('secrets'):
+            from tenant_platform_model_catalog import enabled as dynamic_catalog
+            if not dynamic_catalog() and row.get('secrets'):
                 try:
                     secret = json.loads(_fernet().decrypt(bytes(row['secrets'])))
                     if secret.get('tenant_id') != tenant or secret.get('provider') != 'chat_ai' or not secret.get('api_key'):

@@ -3,6 +3,7 @@ import json
 import math
 import os
 import uuid
+from datetime import datetime,timezone
 
 from tenant_linear_policy import TenantLinearError
 from tenant_platform import _connect
@@ -48,11 +49,38 @@ def _company_limit(cur, tenant_id, ceiling):
     return min(cap, ceiling), data.get('revision') or ''
 
 
+def month_bounds(cur):
+    """Calendar UTC month, via the transaction clock shared with created_at."""
+    cur.execute("""SELECT start_at AT TIME ZONE 'UTC' AS period_start,
+        (start_at+interval '1 month') AT TIME ZONE 'UTC' AS period_end
+        FROM (SELECT date_trunc('month', now() AT TIME ZONE 'UTC') AS start_at) p""")
+    row=cur.fetchone()
+    def utc(value):
+        if isinstance(value,str):
+            value=datetime.fromisoformat(value.replace('Z','+00:00'))
+        return value.astimezone(timezone.utc)
+    return utc(row['period_start']),utc(row['period_end'])
+
+
 def _used(cur, tenant_id):
+    start,end=month_bounds(cur)
     cur.execute("""SELECT COALESCE(sum(CASE WHEN state IN ('reserved','unknown') THEN reserved_microusd
                     ELSE COALESCE(actual_microusd,reserved_microusd) END),0) AS used
-                   FROM saas_ai_spend_reservations WHERE tenant_id=%s::uuid""", (tenant_id,))
+                   FROM saas_ai_spend_reservations WHERE tenant_id=%s::uuid
+                     AND created_at >= %s AND created_at < %s""", (tenant_id,start,end))
     return int((cur.fetchone() or {}).get('used') or 0)
+
+
+def monthly_breakdown(cur,tenant_id):
+    """Per-model actual spend for display only; reservations are not actual usage."""
+    start,end=month_bounds(cur)
+    cur.execute("""SELECT model,sum(actual_microusd) AS actual_microusd
+        FROM saas_ai_spend_reservations WHERE tenant_id=%s::uuid AND state='settled'
+          AND actual_microusd IS NOT NULL AND created_at >= %s AND created_at < %s
+        GROUP BY model ORDER BY actual_microusd DESC,model""",(tenant_id,start,end))
+    return {'period_start':start.isoformat(),'period_end':end.isoformat(),
+            'models':[{'model':row['model'],'actual_microusd':int(row['actual_microusd'])}
+                      for row in cur.fetchall()]}
 
 
 def company_limit_status(cur, tenant_id):
@@ -194,6 +222,7 @@ def ensure_schema(conn):
         cur.execute('ALTER TABLE saas_ai_spend_reservations ADD COLUMN IF NOT EXISTS campaign_id UUID')
         cur.execute('ALTER TABLE saas_ai_spend_reservations ADD COLUMN IF NOT EXISTS grant_id UUID')
         cur.execute('CREATE INDEX IF NOT EXISTS saas_ai_spend_reservations_tenant_idx ON saas_ai_spend_reservations(tenant_id,state)')
+        cur.execute('CREATE INDEX IF NOT EXISTS saas_ai_spend_reservations_month_idx ON saas_ai_spend_reservations(tenant_id,created_at)')
         cur.execute('CREATE INDEX IF NOT EXISTS saas_ai_spend_reservations_grant_idx ON saas_ai_spend_reservations(tenant_id,grant_id,state)')
 
 

@@ -17,8 +17,11 @@ from tenant_scoped_access_store import read_access_profile
 from tenant_linear_policy import TenantLinearError
 
 def list_integrations(*, tenant_id: str, telegram_id: int) -> list[dict]:
-    if not member(tenant_id, telegram_id):
+    current_member=member(tenant_id,telegram_id)
+    if not current_member:
         raise TenantPlatformError("İcazə yoxdur.")
+    from tenant_platform_ai_access import provider_admin
+    platform_private=provider_admin({**current_member,'telegram_id':telegram_id})
     with _connect() as conn:
         _ensure_schema(conn)
         with conn.cursor() as cur:
@@ -28,6 +31,8 @@ def list_integrations(*, tenant_id: str, telegram_id: int) -> list[dict]:
     from tenant_beinsystems_operator_access import is_operator_workspace
     for row in rows:
         item = dict(row)
+        if item.get('provider') in {'chat_ai','openai','news_ai'} and not platform_private:
+            continue
         if item.get("provider") == "beinsystems_operator" and not is_operator_workspace(tenant_id):
             continue
         if item.get("provider") == "beinsystems_operator":

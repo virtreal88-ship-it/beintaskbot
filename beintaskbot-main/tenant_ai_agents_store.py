@@ -388,16 +388,20 @@ def configuration_options(profile):
                     external.append({'id':str(widget[0]),'provider':'operator_widget','name':'BeinSystems'})
                 options = {'pipelines':pipelines,'stages':stages,'channels':channels,'connect_channels':connect_channels,
                            'external_channels':external}
-            cur.execute("SELECT metadata,secrets FROM saas_tenant_integrations WHERE tenant_id=%s::uuid AND provider='chat_ai'", (tenant,))
-            chat = cur.fetchone() or {}
+            from tenant_platform_model_catalog import enabled as dynamic_catalog
+            chat={}
+            if not dynamic_catalog():
+                cur.execute("SELECT metadata,secrets FROM saas_tenant_integrations WHERE tenant_id=%s::uuid AND provider='chat_ai'",(tenant,))
+                chat=cur.fetchone() or {}
     from tenant_ai_agent_models import company_catalog, company_ready, legacy
-    company = company_catalog(tenant, chat)
-    platform = platform_service_ready()
+    from tenant_ai_spend_budget import limit_microusd
+    company = [] if dynamic_catalog() else company_catalog(tenant,chat)
+    platform = platform_service_ready() and (not dynamic_catalog() or bool(limit_microusd(tenant)))
     configured = [row for row in platform_model_choices() if row['id'] and not legacy(row['id'])] if platform else []
     models = {row['id']:row for row in company}
     for row in configured:
         models.setdefault(row['id'], row)
-    from tenant_ai_spend_budget import limit_microusd, price, standard_response_fallback
+    from tenant_ai_spend_budget import price, standard_response_fallback
     if limit_microusd(tenant):
         models = {key:{**row,'company_budget_supported':bool(price(key) or standard_response_fallback(key))}
                   for key,row in models.items()}
@@ -462,7 +466,9 @@ def save_agent(profile, data, *, agent_id=None, connection=None):
     # Refresh a new selection outside the mutation transaction. The write
     # rechecks membership and validates the catalogue for the still-current key.
     requested_model = patch.get('model')
-    if connection is None and requested_model and not platform_model_allowed(requested_model):
+    from tenant_platform_model_catalog import enabled as dynamic_catalog
+    from tenant_ai_agent_key_policy import admitted_platform_choice
+    if connection is None and requested_model and not dynamic_catalog() and not platform_model_allowed(requested_model):
         from tenant_ai_agent_models import company_catalog, legacy
         if not legacy(requested_model):
             with _connect() as catalog_conn:
@@ -536,17 +542,19 @@ def save_agent(profile, data, *, agent_id=None, connection=None):
                         if connection is None: conn.commit()
                         return receipt
             if 'model' in patch:
-                cur.execute("SELECT metadata,secrets FROM saas_tenant_integrations WHERE tenant_id=%s::uuid AND provider='chat_ai'", (tenant,))
-                integration = cur.fetchone() or {}
+                integration={}
+                if not dynamic_catalog():
+                    cur.execute("SELECT metadata,secrets FROM saas_tenant_integrations WHERE tenant_id=%s::uuid AND provider='chat_ai'",(tenant,))
+                    integration=cur.fetchone() or {}
                 config = integration.get('metadata') or {}
                 allowed_models = [str(item).strip() for item in config.get('models', []) if isinstance(item, str) and item.strip()]
                 configured = str(config.get('model') or '').strip()
                 if configured and configured not in allowed_models:
                     allowed_models.append(configured)
                 requested = str(patch.get('model') or '')
-                platform_selected = platform_service_ready() and (not requested or platform_model_allowed(requested))
+                platform_selected = admitted_platform_choice(tenant,requested)
                 from tenant_ai_agent_models import validate_cached
-                company_selected = requested in allowed_models or validate_cached(tenant, integration, requested)
+                company_selected = not dynamic_catalog() and (requested in allowed_models or validate_cached(tenant, integration, requested))
                 if not creating:
                     cur.execute('SELECT model FROM saas_ai_agents WHERE tenant_id=%s::uuid AND id=%s::uuid', (tenant, identifier(agent_id)))
                     current_model = cur.fetchone()
@@ -619,13 +627,16 @@ def save_agent(profile, data, *, agent_id=None, connection=None):
                     raise TenantLinearError('Agent sayı həddə çatıb.')
                 if patch['enabled']:
                     _ensure_no_active_scope_overlap(cur,tenant,patch['scopes'],schedule=patch['schedule'])
-                    cur.execute('''SELECT s.enabled,i.secrets,i.metadata FROM saas_ai_agent_settings s
-                      LEFT JOIN saas_tenant_integrations i ON i.tenant_id=s.tenant_id AND i.provider='chat_ai'
-                      WHERE s.tenant_id=%s::uuid''', (tenant,))
+                    if dynamic_catalog():
+                        cur.execute('SELECT enabled FROM saas_ai_agent_settings WHERE tenant_id=%s::uuid',(tenant,))
+                    else:
+                        cur.execute('''SELECT s.enabled,i.secrets,i.metadata FROM saas_ai_agent_settings s
+                          LEFT JOIN saas_tenant_integrations i ON i.tenant_id=s.tenant_id AND i.provider='chat_ai'
+                          WHERE s.tenant_id=%s::uuid''',(tenant,))
                     readiness = cur.fetchone() or {}
                     metadata = readiness.get('metadata') or {}
-                    platform_selected = platform_service_ready() and (not patch.get('model') or platform_model_allowed(patch.get('model')))
-                    if readiness.get('enabled') is not True or (not platform_selected and (not readiness.get('secrets') or metadata.get('enabled') is not True or metadata.get('consent') is not True)):
+                    platform_selected = admitted_platform_choice(tenant,patch.get('model'))
+                    if readiness.get('enabled') is not True or (not platform_selected and (dynamic_catalog() or not readiness.get('secrets') or metadata.get('enabled') is not True or metadata.get('consent') is not True)):
                         raise TenantLinearError('Əvvəlcə AI Agents və mövcud Chat AI ayarlarını tamamlayın.', 409)
                 agent_uuid = uuid.uuid4()
                 cur.execute('''INSERT INTO saas_ai_agents(id,tenant_id,name,instructions,enabled,mode,language,style,
@@ -686,13 +697,16 @@ def save_agent(profile, data, *, agent_id=None, connection=None):
                 if merged['enabled']:
                     _ensure_no_active_scope_overlap(cur,tenant,merged['scopes'],exclude_agent=agent_uuid,schedule=merged['schedule'])
                 if merged['enabled'] and not previous['enabled']:
-                    cur.execute('''SELECT s.enabled,i.secrets,i.metadata FROM saas_ai_agent_settings s
-                      LEFT JOIN saas_tenant_integrations i ON i.tenant_id=s.tenant_id AND i.provider='chat_ai'
-                      WHERE s.tenant_id=%s::uuid''', (tenant,))
+                    if dynamic_catalog():
+                        cur.execute('SELECT enabled FROM saas_ai_agent_settings WHERE tenant_id=%s::uuid',(tenant,))
+                    else:
+                        cur.execute('''SELECT s.enabled,i.secrets,i.metadata FROM saas_ai_agent_settings s
+                          LEFT JOIN saas_tenant_integrations i ON i.tenant_id=s.tenant_id AND i.provider='chat_ai'
+                          WHERE s.tenant_id=%s::uuid''',(tenant,))
                     readiness = cur.fetchone() or {}
                     metadata = readiness.get('metadata') or {}
-                    platform_selected = platform_service_ready() and (not merged.get('model') or platform_model_allowed(merged.get('model')))
-                    if readiness.get('enabled') is not True or (not platform_selected and (not readiness.get('secrets') or metadata.get('enabled') is not True or metadata.get('consent') is not True)):
+                    platform_selected = admitted_platform_choice(tenant,merged.get('model'))
+                    if readiness.get('enabled') is not True or (not platform_selected and (dynamic_catalog() or not readiness.get('secrets') or metadata.get('enabled') is not True or metadata.get('consent') is not True)):
                         raise TenantLinearError('Əvvəlcə AI Agents və mövcud Chat AI ayarlarını tamamlayın.', 409)
                 cur.execute('''UPDATE saas_ai_agents SET name=%s,instructions=%s,enabled=%s,mode=%s,language=%s,
                   style=%s,delay_seconds=%s,schedule=%s::jsonb,scopes=%s::jsonb,model=%s,safety=%s::jsonb,response_policy=%s::jsonb,role=%s,expert_policy=%s::jsonb,version=version+1,updated_at=now()

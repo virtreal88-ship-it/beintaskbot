@@ -228,10 +228,17 @@
     }
     return false;
   };
+  let providerAdmin=window.tenantProfileSnapshot?.platform_provider_admin===true;
+  document.addEventListener('tenant-profile',event=>{providerAdmin=event.detail?.platform_provider_admin===true;});
+  for(const event of ['tenant-auth-pending','tenant-auth-invalid'])document.addEventListener(event,()=>{providerAdmin=false;});
+  const canOpenProviderSettings=()=>window.tenantViewDemand?.canOpenIntegration?.('openai')??providerAdmin;
   window.tenantOpenChatAISettings = () => {
+    const allowed=canOpenProviderSettings;
+    if(!allowed())return false;
     document.querySelector('.nav [data-view="integrations"]')?.click();
     let attempts=0;
     const open=()=>{
+      if(!allowed())return;
       const root=document.getElementById('chakra-integrations-root');
       const title=[...(root?.querySelectorAll('*')||[])].find(node=>node.childElementCount===0&&node.textContent.trim()==='OpenAI');
       let card=title;
@@ -240,6 +247,7 @@
       if(!manage){if(++attempts<40)setTimeout(open,100);return;}
       manage.click();let modalAttempts=0;
       const settingsTab=()=>{
+        if(!allowed())return;
         const dialog=[...document.querySelectorAll('[role="dialog"]')].find(node=>node.textContent.includes('OpenAI'));
         const tab=[...(dialog?.querySelectorAll('[role="tab"]')||[])].find(node=>/^(ayarlar|настройки|settings)$/i.test(node.textContent.trim()));
         if(tab){tab.click();return;}
@@ -248,6 +256,7 @@
       setTimeout(settingsTab,0);
     };
     setTimeout(open,0);
+    return true;
   };
   const observer = new MutationObserver(showSettings);
   observer.observe(settings,{childList:true});
@@ -270,6 +279,7 @@
   };
   let activeIntegration = '', placementGeneration = 0, placedPanels = [], activeHostId = '';
   function placeIntegrationPanels(provider, hostId) {
+    if(provider==='openai'&&!canOpenProviderSettings())return false;
     const host = document.getElementById(hostId);
     if (!host) return false;
     const scoped = window.tenantSharedIntegrations?.scoped(window.tenantProfileSnapshot, provider);

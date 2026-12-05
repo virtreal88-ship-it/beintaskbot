@@ -364,6 +364,10 @@ def handlers(context: AuthApiContext) -> dict[str, Callable]:
             telegram_id = int(profile["telegram_id"])
             integrations = await session_io.run(
                 context.list_integrations, tenant_id=profile["tenant_id"], telegram_id=telegram_id)
+            from tenant_platform_ai_access import provider_admin
+            platform_provider_admin=provider_admin(profile)
+            if not platform_provider_admin:
+                integrations=[row for row in integrations if row.get('provider') not in {'chat_ai','openai','news_ai'}]
             companies = await session_io.run(context.tenants_for_user, telegram_id)
             capabilities = await session_io.run(context.capabilities, profile)
             from tenant_dialog_read_access import enabled_providers as dialog_read_access_providers, groups_enabled as dialog_read_groups_enabled
@@ -428,6 +432,7 @@ def handlers(context: AuthApiContext) -> dict[str, Callable]:
         return web.json_response({
             "success": True, "member": safe_profile, "capabilities": capabilities,
             "role_permissions": context.role_permissions, "integrations": integrations,
+            "platform_provider_admin": platform_provider_admin,
             "companies": companies, "members": members, "account": account,
             **({"developer_directory": developer_directory} if developer_directory is not None else {}),
         })

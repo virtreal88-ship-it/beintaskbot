@@ -113,3 +113,28 @@ def test_paid_response_pins_standard_and_releases_proven_pre_send_refusal(compan
         budget.account_response(A,'stale','active_primary',no_dispatch,'key','gpt-6-luna','reply',[],'',before_dispatch=guard)
     observed=company.execute("SELECT call_key,state FROM saas_ai_spend_reservations ORDER BY call_key")
     assert observed==[{'call_key':'op','state':'settled'},{'call_key':'stale','state':'released'}]
+
+
+def test_one_monthly_balance_and_actual_model_breakdown(company):
+    with company.cursor() as cur:
+        start,end=budget.month_bounds(cur)
+        assert start<end
+        assert budget.reserve(cur,A,'prior-month','instagram_automatic','a',800)
+        cur.execute("""UPDATE saas_ai_spend_reservations SET created_at=%s::timestamptz-interval '1 second'
+            WHERE tenant_id=%s::uuid AND call_key='prior-month'""",(start,A))
+        assert budget.reserve(cur,A,'this-period-manual','operator_copilot','a',100)
+        assert budget.reserve(cur,A,'this-period-auto','instagram_automatic','b',200)
+    budget.settle(A,'prior-month',{'input_tokens':800,'output_tokens':0,'total_tokens':800})
+    budget.settle(A,'this-period-manual',{'input_tokens':60,'output_tokens':0,'total_tokens':60})
+    company.commit()
+    with company.cursor() as cur:
+        assert budget.company_limit_status(cur,A)['remaining_microusd']==540
+        assert budget.monthly_breakdown(cur,A)=={'period_start':start.isoformat(),'period_end':end.isoformat(),
+            'models':[{'model':'a','actual_microusd':60}]}
+        with pytest.raises(TenantLinearError,match='ai_spend_budget_exhausted'):
+            budget.reserve(cur,A,'any-model-denied','operator_copilot','a',541)
+    budget.settle(A,'this-period-auto',{'input_tokens':100,'output_tokens':0,'total_tokens':100})
+    with company.cursor() as cur:
+        assert budget.company_limit_status(cur,A)['remaining_microusd']==740
+        assert budget.monthly_breakdown(cur,A)['models']==[
+            {'model':'b','actual_microusd':200},{'model':'a','actual_microusd':60}]

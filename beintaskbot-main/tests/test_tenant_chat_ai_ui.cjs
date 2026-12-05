@@ -19,7 +19,7 @@ assert(ai.includes('tc-ai-spinner')&&ai.includes('missing_audio')&&ai.includes('
 assert(ai.includes("event.detail.surface==='operator'")&&ai.includes('if(operatorSurface)'), 'legacy AI cavab/Xülasə controls stay suppressed when the current /app operator composer opens or reloads a chat');
 assert(!ai.includes('result.text</')&&!ai.includes('/chat/send'));
 assert(settings.includes('type="password"')&&settings.includes('expected_updated_at:version'));
-assert(settings.includes("!['owner','admin'].includes(next.role)")&&settings.includes('media_hosts'));
+assert(settings.includes("data?.platform_provider_admin!==true")&&settings.includes('media_hosts'));
 assert(!settings.includes('<select')&&!settings.includes('id="tcAiModel"'));
 assert(settings.includes('preserve_models:true')&&settings.includes("tenantAppNavigate?.('ai_agents'"));
 assert(settings.includes('expected_tenant_id:profile.tenant_id,expected_user_id:profile.telegram_id'));

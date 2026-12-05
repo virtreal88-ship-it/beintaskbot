@@ -140,6 +140,7 @@ const permissionLabels = {
     ]),
   ),
 };
+const canDiscoverIntegration = (profile, provider) => provider !== "openai" || profile?.platform_provider_admin === true;
 const integrationCatalog = [
   {
     id: "instagram", name: "Instagram", mark: "IG", color: "#a43d72",
@@ -888,6 +889,7 @@ function LegacyIntegrationMarketplace() {
       const status = {};
       (me.integrations || []).forEach((row) => {
         const key = row.provider === "chat_ai" ? "openai" : row.provider;
+        if (!canDiscoverIntegration(me, key)) return;
         status[key] = {
           connected: ["connected", "configured"].includes(row.status),
           label: row.status,
@@ -903,7 +905,7 @@ function LegacyIntegrationMarketplace() {
       if (me.member?.role === "owner") {
         const checks = await Promise.allSettled([
           api("/api/platform/linear/settings"),
-          api("/api/platform/chat/ai/settings"),
+          canDiscoverIntegration(me, "openai") ? api("/api/platform/chat/ai/settings") : null,
           api("/api/platform/news/telegram/settings"),
           api("/api/platform/integrations/beinsystems"),
         ]);
@@ -912,7 +914,7 @@ function LegacyIntegrationMarketplace() {
             connected: checks[0].value.status === "connected",
             label: checks[0].value.status,
           };
-        if (checks[1].status === "fulfilled")
+        if (checks[1].status === "fulfilled" && checks[1].value)
           status.openai = {
             connected:
               !!checks[1].value.configured && !!checks[1].value.enabled,
@@ -955,11 +957,12 @@ function LegacyIntegrationMarketplace() {
   useEffect(() => {
     load();
   }, []);
+  const items = integrationCatalog.filter(item => canDiscoverIntegration(profile, item.id));
   const categories = [
     "Hamısı",
-    ...new Set(integrationCatalog.map((item) => item.category)),
+    ...new Set(items.map((item) => item.category)),
   ];
-  const rows = integrationCatalog.filter(
+  const rows = items.filter(
     (item) =>
       !["tiktok", "instagram"].includes(item.id) &&
       (category === "Hamısı" || item.category === category) &&
@@ -1493,6 +1496,7 @@ function IntegrationMarketplace() {
       const status = {};
       (me.integrations || []).forEach((row) => {
         const key = row.provider === "chat_ai" ? "openai" : row.provider;
+        if (!canDiscoverIntegration(me, key)) return;
         status[key] = {
           connected: ["connected", "configured"].includes(row.status),
           label: row.status,
@@ -1507,7 +1511,7 @@ function IntegrationMarketplace() {
       if (!(me.integrations || []).some(row => row.management_actions) && ["owner", "admin"].includes(me.member?.role)) {
         const checks = await Promise.allSettled([
           api("/api/platform/linear/settings"),
-          api("/api/platform/chat/ai/settings"),
+          canDiscoverIntegration(me, "openai") ? api("/api/platform/chat/ai/settings") : null,
           api("/api/platform/news/telegram/settings"),
           api("/api/platform/integrations/beinsystems"),
           api("/api/platform/integrations/connect"),
@@ -1517,7 +1521,7 @@ function IntegrationMarketplace() {
             connected: checks[0].value.status === "connected",
             label: checks[0].value.status,
           };
-        if (checks[1].status === "fulfilled")
+        if (checks[1].status === "fulfilled" && checks[1].value)
           status.openai = {
             connected: !!checks[1].value.configured,
             label: checks[1].value.configured ? "configured" : "not_connected",
@@ -1619,6 +1623,7 @@ function IntegrationMarketplace() {
   const visibleProviders = new Set((profile?.integrations || []).map((row) => row.provider));
   const canManageTikTok = profile?.member?.role === "owner" && profile?.capabilities?.tiktok_gateway === true;
   const items = integrationCatalog
+    .filter(item => canDiscoverIntegration(profile, item.id))
     .filter(item => item.id !== "instagram" || profile?.capabilities?.instagram_gateway === true)
     .filter((item) => !item.privateProvider || visibleProviders.has(item.id))
     .map((item) => ({
@@ -1964,7 +1969,7 @@ function IntegrationMarketplace() {
                     ) : <>
                     {selected.id === "whatsapp" ? <WhatsAppIntegration key={providerAuthGeneration} profile={profile} onStatus={connected=>setDetails(d=>({...d,whatsapp:{connected}}))}/> : window.tenantSharedIntegrations?.scoped(profile, selected.id) ? (<Box>{!["connect","beinsystems_operator"].includes(selected.id) && <Text>Şirkətin ortaq bağlantısı · {state.label || "not_connected"}</Text>}{selected.id !== "beinsystems_operator" && !Object.values(window.tenantSharedIntegrations.row(profile, selected.id).management_actions).some(Boolean) && <Text>Yalnız bağlantı statusu görünür.</Text>}<Box id="integrationSettingsHost" className="integration-settings-host" /></Box>) : tab === "connection" && (
                       <Stack gap="4">
-                        {!owner && (
+                        {!owner && selected.id !== "openai" && (
                           <Box
                             p="4"
                             bg="app.raised"

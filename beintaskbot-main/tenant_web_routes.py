@@ -88,6 +88,7 @@ def feature_routes(context: TenantWebContext) -> list[tuple[str, str, Handler]]:
     """Build before mounting so a factory error cannot leave a partial group."""
     member, origin, logger = context.member, context.origin, context.logger
     from tenant_dialog_read_access import handler as dialog_read_access_handler
+    from tenant_platform_ai_access import private_handler as private_provider,entitlement_handler,catalog_handler
     message_updates = GroupWorkUpdates(timeout=15, reject_when_full=True)
     bindings = [
         ('/api/platform/operator/dialog-company',
@@ -128,11 +129,13 @@ def feature_routes(context: TenantWebContext) -> list[tuple[str, str, Handler]]:
         ('/api/platform/risks/dry-run', proactive_risk_handler(member, logger), ('GET',)),
         ('/api/platform/risks/alerts/{alert_id}', proactive_risk_alert_handler(member, logger), ('GET',)),
         ('/api/platform/news', news_handler(member, origin, logger), ('GET', 'POST')),
-        ('/api/platform/news/ai', news_handler(member, origin, logger, ai=True), ('GET', 'POST')),
-        ('/api/platform/chat/ai/settings', chat_ai_handler(member, origin, logger, settings=True), ('GET', 'POST')),
-        ('/api/platform/chat/ai/models', chat_ai_model_handler(member, origin, logger), ('GET',)),
-        ('/api/platform/chat/ai/model-probe', chat_ai_model_handler(member, origin, logger, probe=True), ('POST',)),
-        ('/api/platform/chat/ai/recorded-voice-access', chat_ai_recorded_voice_access_handler(member, origin, logger), ('POST',)),
+        ('/api/platform/ai/entitlements', entitlement_handler(member,logger), ('GET',)),
+        ('/api/platform/ai/provider/model-catalog', private_provider(member,catalog_handler(member,logger)), ('GET',)),
+        ('/api/platform/news/ai', private_provider(member,news_handler(member, origin, logger, ai=True)), ('GET', 'POST')),
+        ('/api/platform/chat/ai/settings', private_provider(member,chat_ai_handler(member, origin, logger, settings=True)), ('GET', 'POST')),
+        ('/api/platform/chat/ai/models', private_provider(member,chat_ai_model_handler(member, origin, logger)), ('GET',)),
+        ('/api/platform/chat/ai/model-probe', private_provider(member,chat_ai_model_handler(member, origin, logger, probe=True)), ('POST',)),
+        ('/api/platform/chat/ai/recorded-voice-access', private_provider(member,chat_ai_recorded_voice_access_handler(member, origin, logger)), ('POST',)),
         ('/api/platform/chat/ai', chat_ai_handler(member, origin, logger), ('POST',)),
         ('/api/platform/news/telegram/settings', news_telegram_handler(member, origin, context.bot, logger, configuration=True), ('GET', 'POST')),
         ('/api/platform/news/telegram', news_telegram_handler(member, origin, context.bot, logger), ('GET', 'POST')),

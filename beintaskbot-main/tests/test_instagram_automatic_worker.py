@@ -416,3 +416,136 @@ def test_platform_only_auto_does_not_bypass_monetary_reservation(pilot,db,monkey
     send.assert_not_called()
     assert db.execute("SELECT status,model_started_us FROM saas_instagram_automatic_arrivals WHERE message_id='fresh'")==[
         {'status':'unknown','model_started_us':None}]
+
+
+@pytest.mark.parametrize('variant',[
+    'platform','missing-money-cap','reservation-not-created','revoked-during-model','rotated-after-reserve',
+])
+def test_dynamic_instagram_requires_bound_catalogue_and_company_money_reserve(pilot,db,monkeypatch,variant):
+    import json
+
+    import tenant_ai_agent_key_policy as keys
+    import tenant_ai_spend_budget as spend
+    import tenant_chat_ai_provider as provider
+
+    _,_,model,send=pilot
+    catalog=worker.platform_catalog
+    for name,value in {'_signature':None,'_model_ids':(), '_deadline':0.,
+                       '_next_attempt':0.,'_busy':False,'_revision':0}.items():
+        monkeypatch.setattr(catalog,name,value)
+    for name,value in {'AI_PLATFORM_DYNAMIC_CATALOG':'1','AI_AGENTS_PLATFORM_ENABLED':'1',
+                       'OPENAI_API_KEY':'synthetic-platform',
+                       'AI_AGENTS_PLATFORM_DEFAULT_TOKEN_LIMIT':'0',
+                       'AI_AGENTS_PLATFORM_TENANT_TOKEN_LIMITS':'{}',
+                       'AI_MODEL_PRICES_MICROUSD_PER_MILLION':'{}',
+                       'AI_TENANT_SPEND_LIMITS_MICROUSD':json.dumps(
+                           {} if variant=='missing-money-cap' else {A:5_000_000})}.items():
+        monkeypatch.setenv(name,value)
+    # Synthetic metadata and model calls only. Use the actual shared policy
+    # selector and actual money ledger; no company credential may be read.
+    inventory=Mock(return_value=['gpt-4.1'])
+    monkeypatch.setattr(provider,'list_models',inventory)
+    monkeypatch.setattr(spend,'_connect',lambda:db)
+    monkeypatch.setattr(worker,'choose_api_credential',keys.choose_api_credential)
+    decrypt=Mock(side_effect=AssertionError('tenant key is out of scope'))
+    monkeypatch.setattr(worker,'_fernet',decrypt)
+    queried=[]
+    query=db.query
+    def audit_query(sql,params=()):
+        if 'saas_tenant_integrations' in sql:
+            queried.append(sql)
+            raise AssertionError('tenant key row is out of scope')
+        return query(sql,params)
+    monkeypatch.setattr(db,'query',audit_query)
+    assert catalog.refresh()==('gpt-4.1',)
+    assert catalog.available()
+    if variant=='reservation-not-created':
+        monkeypatch.setattr(worker,'reserve',lambda *_args,**_kwargs:None)
+    if variant=='revoked-during-model':
+        def revoke(*_args,**_kwargs):
+            inventory.return_value=[]
+            monkeypatch.setattr(catalog,'_next_attempt',0.)
+            assert catalog.refresh()==() and catalog.available()
+            return 'Stale draft',{'input_tokens':2,'output_tokens':2,'total_tokens':4}
+        model.side_effect=revoke
+    if variant=='rotated-after-reserve':
+        real_reserve=worker.reserve
+        def rotate(*args,**kwargs):
+            reservation=real_reserve(*args,**kwargs)
+            monkeypatch.setenv('OPENAI_API_KEY','new-synthetic-platform')
+            return reservation
+        monkeypatch.setattr(worker,'reserve',rotate)
+
+    for _ in range(3):asyncio.run(worker.deliver())
+    assert not queried
+    decrypt.assert_not_called()
+    row,=db.execute("SELECT status,stop_reason,model_started_us FROM saas_instagram_automatic_arrivals WHERE message_id='fresh'")
+    ledger=db.execute("SELECT state FROM saas_ai_spend_reservations WHERE tenant_id=%s AND kind='instagram_automatic'",(A,))
+    if variant=='platform':
+        assert row['status']=='sent' and row['model_started_us'] is not None
+        model.assert_called_once()
+        assert model.call_args.args[0]=='synthetic-platform'
+        send.assert_called_once()
+        assert ledger==[{'state':'settled'}]
+    elif variant=='revoked-during-model':
+        assert row['status']=='skipped' and row['stop_reason']=='platform_model_not_allowed'
+        model.assert_called_once()
+        send.assert_not_called()
+        assert ledger==[{'state':'settled'}]
+    else:
+        model.assert_not_called()
+        send.assert_not_called()
+        reason={'missing-money-cap':'tenant_money_cap_required',
+                'reservation-not-created':'tenant_money_reservation_required',
+                'rotated-after-reserve':'platform_catalogue_changed'}[variant]
+        assert row['status']=='skipped' and row['stop_reason']==reason
+        assert ledger==([{'state':'released'}] if variant=='rotated-after-reserve' else [])
+        if variant!='rotated-after-reserve':assert row['model_started_us'] is None
+
+
+def test_unavailable_dynamic_catalogue_never_claims_and_only_fresh_queue_resumes(pilot,db,monkeypatch):
+    import json
+
+    import tenant_ai_agent_key_policy as keys
+    import tenant_ai_spend_budget as spend
+    import tenant_chat_ai_provider as provider
+
+    _,payload,model,send=pilot
+    catalog=worker.platform_catalog
+    for name,value in {'_signature':None,'_model_ids':(), '_deadline':0.,
+                       '_next_attempt':0.,'_busy':False,'_revision':0}.items():
+        monkeypatch.setattr(catalog,name,value)
+    for name,value in {'AI_PLATFORM_DYNAMIC_CATALOG':'1','AI_AGENTS_PLATFORM_ENABLED':'1',
+                       'OPENAI_API_KEY':'synthetic-platform',
+                       'AI_AGENTS_PLATFORM_DEFAULT_TOKEN_LIMIT':'0',
+                       'AI_AGENTS_PLATFORM_TENANT_TOKEN_LIMITS':'{}',
+                       'AI_MODEL_PRICES_MICROUSD_PER_MILLION':'{}',
+                       'AI_TENANT_SPEND_LIMITS_MICROUSD':json.dumps({A:5_000_000})}.items():
+        monkeypatch.setenv(name,value)
+    monkeypatch.setattr(provider,'list_models',lambda *_args,**_kw:['gpt-4.1'])
+    monkeypatch.setattr(spend,'_connect',lambda:db)
+    monkeypatch.setattr(worker,'choose_api_credential',keys.choose_api_credential)
+    original_claim=worker._claim
+    claim=Mock(wraps=original_claim)
+    monkeypatch.setattr(worker,'_claim',claim)
+
+    assert catalog.refresh()==('gpt-4.1',)
+    active=worker.scope()
+    baseline={**payload,'after':5,'events':[]}
+    previously=worker._poll(active)
+    current=worker._poll(active,previously,baseline)
+    worker._poll(active,current,payload)
+    monkeypatch.setattr(catalog,'_deadline',0.)
+    assert not catalog.available()
+    asyncio.run(worker.deliver())
+    claim.assert_not_called()
+    assert db.execute("SELECT status FROM saas_instagram_automatic_arrivals")==[{'status':'queued'}]
+    model.assert_not_called()
+    send.assert_not_called()
+
+    monkeypatch.setattr(catalog,'_next_attempt',0.)
+    assert catalog.refresh()==('gpt-4.1',)
+    for _ in range(2):asyncio.run(worker.deliver())
+    assert db.execute("SELECT status FROM saas_instagram_automatic_arrivals")==[{'status':'sent'}]
+    model.assert_called_once()
+    send.assert_called_once()

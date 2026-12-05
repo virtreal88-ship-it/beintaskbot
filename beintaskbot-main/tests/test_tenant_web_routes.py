@@ -250,6 +250,8 @@ class Routes(unittest.IsolatedAsyncioTestCase):
     async def test_exact_previous_api_methods_and_automatic_head(self):
         actual = {(route.method, route.resource.canonical) for route in self.app.router.routes()}
         expected = set(EXPECTED_API)
+        expected |= {(method,path) for method in ('GET','HEAD') for path in (
+            '/api/platform/ai/entitlements','/api/platform/ai/provider/model-catalog')}
         expected |= {('GET','/api/platform/test-call-recordings'),('HEAD','/api/platform/test-call-recordings'),('POST','/api/platform/test-call-recordings'),('GET','/api/platform/test-call-recordings/{record_id}'),('HEAD','/api/platform/test-call-recordings/{record_id}')}
         base='/api/platform/ai/knowledge-candidates/campaigns'
         expected |= {(method,base+suffix) for suffix in ('','/preview','/{campaign_id}') for method in ('GET','HEAD')}
@@ -269,7 +271,11 @@ class Routes(unittest.IsolatedAsyncioTestCase):
         for method, path in EXPECTED_API:
             request, match = await self.resolve(method, path.replace('{company}', 'demo').replace('{lesson_id}', '00000000-0000-0000-0000-000000000001').replace('{channel_id}', '00000000-0000-0000-0000-000000000002').replace('{call_id}', '00000000-0000-0000-0000-000000000003').replace('{alert_id}', '00000000-0000-4000-8000-000000000001').replace('{token}', 'testtoken').replace('{asset_id}', 'test.jpg'))
             self.assertIsNone(match.http_exception)
-            self.assertEqual((await match.handler(request)).status, 403 if path == '/api/platform/dialogs/read-access' else 200)
+            guarded={
+                '/api/platform/dialogs/read-access','/api/platform/news/ai','/api/platform/chat/ai/settings',
+                '/api/platform/chat/ai/models','/api/platform/chat/ai/model-probe',
+                '/api/platform/chat/ai/recorded-voice-access'}
+            self.assertEqual((await match.handler(request)).status,403 if path in guarded else 200)
 
     async def test_retired_real_dialog_test_and_draft_apis_are_not_routed(self):
         for method, path in [
