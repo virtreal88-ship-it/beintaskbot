@@ -245,10 +245,12 @@
       window.tenantOperator.bindHistoryMessages(log,view.items,()=>current(view));
     }
     const events=(page.operator_events||[]).map(event=>({...event,kind:event.action==='dismiss'?'no_reply':event.action}));
-    const changes=JSON.stringify([events,page.internal_comments||[]]);
+    const activity=Array.isArray(page.ai_activity_events)?page.ai_activity_events:view.aiActivity;
+    const changes=JSON.stringify([events,page.internal_comments||[],activity||[]]);
     if(different||changes!==view.events){
       window.tenantOperator.placeOperatorEvents(log,{messages:view.items,operator_events:events,
-        internal_comments:page.internal_comments||[],showOperatorEventActors:true});
+        internal_comments:page.internal_comments||[],ai_activity_events:activity,showOperatorEventActors:true});
+      view.aiActivity=activity;
       view.events=changes;
       if(follow)log.scrollTop=log.scrollHeight;
       else if(anchor?.isConnected)log.scrollTop+=anchor.getBoundingClientRect().top-oldTop;
@@ -258,6 +260,7 @@
   function refresh(view,earlier=false,afterMutation=false){
     if(!current(view))return;
     if(view.loading)return earlier||afterMutation?view.loading.then(()=>refresh(view,earlier)):view.loading;
+    if(!earlier)view.latestHistoryStarted=performance.now();
     view.loading=loadHistory(view,earlier).finally(()=>{
       view.loading=null;
       if(!earlier&&view.restoringWork&&!view.restoreRunning&&view.historyLoaded&&view.paintedScope&&
@@ -590,7 +593,11 @@
       view.work=row.work;view.canReply=row.can_reply===true;view.canComment=row.can_comment===true;view.sendReason=row.send_block_reason;
       renderWork(view);paintPermissions(view);
     }
-    if(!view.readAccess||changed)void refresh(view);
+    // Confirmed AI tool actions do not necessarily change the inbox row.
+    // Reconcile the open chat on the existing visible inbox poll, at most
+    // once per 30 seconds for activity-only changes on the independent path.
+    const activityDue=view.readAccess?.allows()&&performance.now()-(view.latestHistoryStarted??0)>=30000;
+    if(!view.readAccess||changed||activityDue)void refresh(view);
   }
   async function loadQueue(ctx){
     const epoch=ctx.queueEpoch;

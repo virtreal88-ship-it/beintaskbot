@@ -908,6 +908,18 @@ def resolve(profile, operation_id, data, *, evidence=None,automatic=False,source
                 # approved document contents or disclose them from the journal.
                 cur.execute('UPDATE saas_ai_tool_operations SET context=context || %s::jsonb WHERE tenant_id=%s AND id=%s',
                             (_json({'approved_documents_digest':_documents_digest(result['documents'])}),tenant,operation))
+            if context.get('provider')=='operator_widget':
+                # The action has already revalidated this exact writable widget
+                # route in the same transaction. Pin its generation for later
+                # display without deriving identity from a title or phone.
+                from tenant_ai_dialog_activity import widget_revision
+                cur.execute("SELECT generation FROM saas_widget_sources WHERE tenant_id=%s AND instance=%s FOR SHARE",
+                            (tenant,context['channel_id']))
+                generation=(cur.fetchone() or {}).get('generation')
+                if generation:
+                    revision=widget_revision(generation,context['lead_id'],context['conversation_id'])
+                    cur.execute('UPDATE saas_ai_tool_operations SET context=context || %s::jsonb WHERE tenant_id=%s AND id=%s',
+                                (_json({'activity_source_revision':revision}),tenant,operation))
             receipt={'document_count':len(result['documents'])} if row['tool_id']==_READ else result
             _finish(cur,tenant,operation,'applied',receipt)
             if 'sequence_id' in context and row['tool_id']=='deal.assign' and selection:

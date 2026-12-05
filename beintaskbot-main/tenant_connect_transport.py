@@ -1932,14 +1932,20 @@ def send_ai_reply_if_active(tenant: str, lead_id: int, channel_id: str, conversa
                 ticket = handoff_ticket(cur, {'tenant_id':tenant,'provider':'connect',
                     'channel_id':channel_id,'conversation_id':conversation_id,
                     'event_fingerprint':handoff_fingerprint}, 'trigger_reply_sent_then_handoff')
-                cur.execute("UPDATE saas_ai_conversation_state SET state='human',reason='trigger_reply_sent_then_handoff',revision=revision+1,updated_at=now() WHERE tenant_id=%s::uuid AND provider='connect' AND conversation_id=%s AND channel_id=%s",
+                cur.execute("UPDATE saas_ai_conversation_state SET state='human',reason='trigger_reply_sent_then_handoff',revision=revision+1,updated_at=now() WHERE tenant_id=%s::uuid AND provider='connect' AND conversation_id=%s AND channel_id=%s RETURNING state",
                             (tenant,conversation_id,channel_id))
+                if cur.fetchone():
+                    from tenant_ai_dialog_activity import record
+                    record(cur,tenant,'connect',channel_id,conversation_id,'ai_agent_handoff')
             elif stop_after_reply:
                 if coordinated:
                     from tenant_ai_group_coordination import stop
                     stop(cur,tenant,conversation_id,state='paused',reason='ai_no_answer')
-                cur.execute("UPDATE saas_ai_conversation_state SET state='paused',reason='ai_no_answer',revision=revision+1,updated_at=now() WHERE tenant_id=%s::uuid AND provider='connect' AND conversation_id=%s AND channel_id=%s AND state='active'",
+                cur.execute("UPDATE saas_ai_conversation_state SET state='paused',reason='ai_no_answer',revision=revision+1,updated_at=now() WHERE tenant_id=%s::uuid AND provider='connect' AND conversation_id=%s AND channel_id=%s AND state='active' RETURNING state",
                             (tenant,conversation_id,channel_id))
+                if cur.fetchone():
+                    from tenant_ai_dialog_activity import record
+                    record(cur,tenant,'connect',channel_id,conversation_id,'ai_agent_paused')
         conn.commit()
     if ticket:
         from tenant_support_inbox_store import summarize_created

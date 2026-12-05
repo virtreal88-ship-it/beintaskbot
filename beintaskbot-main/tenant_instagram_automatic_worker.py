@@ -312,8 +312,12 @@ def _mark_human(cur,active,item,agent_id,reason):
         VALUES(%s,'instagram',%s,%s,%s,'human',%s)
         ON CONFLICT(tenant_id,provider,channel_id,conversation_id) DO UPDATE SET
         state='human',reason=excluded.reason,revision=s.revision+1,updated_at=now()
-        WHERE s.state='active' OR s.reason='operator_agent_assigned'""",
+        WHERE s.state='active' OR s.reason='operator_agent_assigned' RETURNING state""",
         (active[0],item['source_revision'],item['thread'],agent_id,reason))
+    if cur.fetchone():
+        from tenant_ai_dialog_activity import record
+        record(cur,active[0],'instagram',active[1],item['thread'],'ai_agent_handoff',
+               revision=item['source_revision'])
 
 
 def _pause(active,item,version,reason):

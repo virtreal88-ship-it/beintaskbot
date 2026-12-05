@@ -218,13 +218,22 @@ def stop_without_answer(job, reservation, reason='ai_no_answer'):
                 from tenant_ai_group_coordination import group_jid, stop
                 if group_jid(conversation):
                     stop(cur,tenant,conversation,state='paused',reason=reason)
+            already_paused=False
+            if job['provider']=='connect':
+                cur.execute("""SELECT state FROM saas_ai_conversation_state WHERE tenant_id=%s::uuid
+                  AND provider='connect' AND channel_id=%s AND conversation_id=%s FOR UPDATE""",(tenant,channel,conversation))
+                already_paused=(cur.fetchone() or {}).get('state')=='paused'
             cur.execute('''INSERT INTO saas_ai_conversation_state(tenant_id,provider,conversation_id,channel_id,state,reason,agent_id)
               VALUES(%s::uuid,%s,%s,%s,'paused',%s,%s::uuid)
               ON CONFLICT(tenant_id,provider,channel_id,conversation_id) DO UPDATE SET
                 state='paused',reason=EXCLUDED.reason,agent_id=COALESCE(saas_ai_conversation_state.agent_id,EXCLUDED.agent_id),
                 revision=saas_ai_conversation_state.revision+1,updated_at=now()
-              WHERE saas_ai_conversation_state.state<>'human' ''',
+              WHERE saas_ai_conversation_state.state<>'human'
+              RETURNING state''',
               (tenant,job['provider'],conversation,channel,str(reason)[:160],job['agent_id']))
+            if cur.fetchone() and job['provider']=='connect' and not already_paused:
+                from tenant_ai_dialog_activity import record
+                record(cur,tenant,'connect',channel,conversation,'ai_agent_paused')
             cur.execute("UPDATE saas_ai_agent_runs SET state='skipped',error_code=%s,updated_at=now() WHERE tenant_id=%s::uuid AND id=%s::uuid AND state='generating'",
               (str(reason)[:80],tenant,(reservation or {}).get('run_id')))
             cur.execute("UPDATE saas_ai_agent_jobs SET state='skipped',lease_token=NULL,lease_until=NULL,error_code=%s,updated_at=now() WHERE tenant_id=%s::uuid AND agent_id=%s::uuid AND provider=%s AND conversation_id=%s AND scope_channel_id=%s AND lease_token=%s AND revision=%s",

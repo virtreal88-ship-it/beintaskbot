@@ -352,6 +352,14 @@ def history(profile, params, before=None):
             (key[0], event_key(key), admission_preview),
         )
         events = [e["payload"]["event"] for e in reversed(cur.fetchall())]
+        ai_activity={}
+        if not before and not admission_preview:
+            from tenant_ai_dialog_activity import page as ai_activity_page,widget_revision
+            cur.execute("SELECT generation FROM saas_widget_sources WHERE tenant_id=%s AND instance=%s",key[:2])
+            generation=(cur.fetchone() or {}).get('generation')
+            if generation:
+                ai_activity=ai_activity_page(cur,key[0],PROVIDER,key[1],key[3],
+                                               revision=widget_revision(generation,key[2],key[3]))
         db.commit()
     life = dialog["lifecycle"]
     if row["writable"] and (life["can_close"] or life["can_start"]):
@@ -384,6 +392,7 @@ def history(profile, params, before=None):
         "messages": messages,
         "internal_comments": comments,
         "operator_events": events,
+        **ai_activity,
         "next_before": str(rows[49]["mid"]) if len(rows) > 50 else None,
         "read_through_message_id": messages[-1]["id"] if messages and not before and not admission_preview else None,
     }

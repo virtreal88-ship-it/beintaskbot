@@ -271,7 +271,10 @@ def _timeline(cur,key):
     cur.execute("""SELECT id,author_name,note,created_at FROM saas_dialog_internal_comments
         WHERE tenant_id=%s AND provider='instagram' AND channel_id=%s AND conversation_id=%s AND lead_id=0
         ORDER BY created_at DESC,id DESC LIMIT %s""",(key[0],key[3],key[2],PAGE_LIMIT))
-    return {'operator_events':events,'internal_comments':[_event(r) for r in reversed(cur.fetchall())]}
+    notes=[_event(r) for r in reversed(cur.fetchall())]
+    from tenant_ai_dialog_activity import page as ai_activity_page
+    activity=ai_activity_page(cur,key[0],'instagram',key[1],key[2],revision=key[3])
+    return {'operator_events':events,'internal_comments':notes,**activity}
 
 
 def required_action(mode,data=None):
@@ -288,13 +291,22 @@ def _pause_for_employee(cur,key,reason):
     from tenant_instagram_automatic_queue import scope
     active=scope()
     if active and active[:2]==key[:2]:
-        cur.execute("""INSERT INTO saas_ai_conversation_state AS s
-          (tenant_id,provider,channel_id,conversation_id,state,reason)
-          VALUES(%s,'instagram',%s,%s,'human',%s)
-          ON CONFLICT(tenant_id,provider,channel_id,conversation_id) DO UPDATE SET
-          state='human',reason=excluded.reason,revision=s.revision+1,updated_at=now()
-          WHERE s.state='active' OR s.reason IN ('operator_agent_assigned','instagram_staff_accepted')""",
-          (key[0],key[3],key[2],reason))
+        cur.execute("""WITH prior AS MATERIALIZED (
+            SELECT state FROM saas_ai_conversation_state
+            WHERE tenant_id=%s AND provider='instagram' AND channel_id=%s AND conversation_id=%s FOR UPDATE),
+          changed AS (
+            INSERT INTO saas_ai_conversation_state AS s
+              (tenant_id,provider,channel_id,conversation_id,state,reason)
+            VALUES(%s,'instagram',%s,%s,'human',%s)
+            ON CONFLICT(tenant_id,provider,channel_id,conversation_id) DO UPDATE SET
+            state='human',reason=excluded.reason,revision=s.revision+1,updated_at=now()
+            WHERE s.state='active' OR s.reason IN ('operator_agent_assigned','instagram_staff_accepted')
+            RETURNING state)
+          SELECT 1 FROM prior,changed WHERE prior.state='active'""",
+          (key[0],key[3],key[2],key[0],key[3],key[2],reason))
+        if cur.fetchone():
+            from tenant_ai_dialog_activity import record
+            record(cur,key[0],'instagram',key[1],key[2],'ai_agent_paused',revision=key[3])
 
 
 def _automatic_resume_target(cur,key,current,w):
@@ -407,6 +419,8 @@ def operate(profile,mode,page,expected_source,data,forward=None):
                 agent_id=excluded.agent_id,state='active',reason='',
                 resumed_at=excluded.resumed_at,updated_at=clock_timestamp(),revision=s.revision+1""",
                 (key[0],key[3],key[2],resume))
+            from tenant_ai_dialog_activity import record
+            record(cur,key[0],'instagram',key[1],key[2],'ai_agent_resumed',revision=key[3],actor=actor)
             operator=w['operator_id']
         if action=='transfer':
             operator=int(data['target'])
