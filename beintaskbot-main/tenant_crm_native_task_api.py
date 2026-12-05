@@ -22,7 +22,7 @@ def _jsonable(value):
     if isinstance(value,UUID):return str(value)
     if isinstance(value,(date,datetime)):return value.isoformat()
     if isinstance(value,dict):return {k:_jsonable(v) for k,v in value.items()
-        if k not in {'access_responsible_id','access_responsible_department_id','origin','company_id','operator_company_ref'}}
+        if k not in {'access_responsible_id','access_responsible_department_id','origin','company_id','operator_company_ref','linked_deal_active'}}
     if isinstance(value,list):return [_jsonable(v) for v in value]
     return value
 
@@ -36,6 +36,15 @@ def _expected(data,tenant,actor):
         matches=str(UUID(str(data.get('expected_tenant_id'))))==str(UUID(tenant)) and str(data.get('expected_user_id'))==str(actor)
     except (ValueError,TypeError,AttributeError):matches=False
     if not matches:raise NativeTaskAccessError('task_context_changed',409)
+
+async def _sales_deal_proof(profile,task_id):
+    from tenant_sales_task_deals import external_target
+    target=await record_read_io.run(external_target,profile,task_id)
+    if target is None:
+        return None
+    from tenant_external_dialog_route import verify
+    return await verify(profile,target)
+
 
 def handler(member_from_request,origin,logger):
     @with_capacity_response
@@ -58,6 +67,13 @@ def handler(member_from_request,origin,logger):
             params=flow_query(request,profile)
             if request.method=='GET':
                 _expected(request.query,tenant,actor)
+                if task_id and request.query.get('sales_deals')=='1' and not linked_read:
+                    if not {'expected_tenant_id','expected_user_id'} <= request.query.keys():
+                        raise NativeTaskAccessError('task_context_changed',409)
+                    from tenant_sales_task_deals import choices
+                    proof=await _sales_deal_proof(profile,task_id)
+                    result=await record_read_io.run(choices,profile,task_id,remote=proof)
+                    return web.json_response({'success':True,**result},headers={'Cache-Control':'no-store'})
                 if linked_read:
                     from tenant_native_task_links import linked_tasks, read_target
                     if not {'expected_tenant_id','expected_user_id'} <= request.query.keys():
@@ -108,6 +124,7 @@ def handler(member_from_request,origin,logger):
             data=await request.json()
             if not isinstance(data,dict):return web.json_response({'success':False,'error':'invalid_body'},status=400)
             _expected(data,tenant,actor)
+            expected_context={'expected_tenant_id','expected_user_id'} <= data.keys()
             data={key:value for key,value in data.items() if key not in {'expected_tenant_id','expected_user_id'}}
             version={}
             if 'expected_updated_at' in data:
@@ -141,14 +158,26 @@ def handler(member_from_request,origin,logger):
                 row=await asyncio.to_thread(create_task,tenant,data.get('deal_id'),data.get('text'),responsible,due_at=data.get('due_at'),created_by=actor,idempotency_key=data.get('request_id'),actor_id=actor,origin=data.get('origin'),
                     creation_reason=data.get('creation_reason',''),priority=data.get('priority','normal'),route_proof=route_proof)
             else:
+                if data.get('action')=='link_sales_deal':
+                    if not expected_context or not version:
+                        raise NativeTaskAccessError('task_context_changed',409)
+                    if set(data)!={'action','deal_id'}:
+                        raise ValueError('invalid fields')
+                    from tenant_sales_task_deals import link
+                    proof=await _sales_deal_proof(profile,task_id)
+                    result=await asyncio.to_thread(link,profile,task_id,data['deal_id'],
+                                                   version['expected_updated_at'],remote=proof)
+                    return web.json_response({'success':True,**result},headers={'Cache-Control':'no-store'})
                 current=await record_read_io.run(get_task,tenant,task_id,actor_id=actor,operation='complete' if data.get('action')=='complete' else permission_action)
                 if not current:return web.json_response({'success':False,'error':'not_found'},status=404)
                 action=data.get('action')
                 if action=='archive' and data=={'action':'archive'}:
                     result=await asyncio.to_thread(archive_task,tenant,task_id,actor_id=actor,**version)
                     return web.json_response({'success':True,'archived':result})
-                if action in {'complete','reopen'} and not set(data)-({'action','resolution'} if action=='complete' else {'action'}):
-                    row=await asyncio.to_thread(set_task_state,tenant,task_id,'completed' if action=='complete' else 'open',resolution=data.get('resolution'),actor_id=actor,**version)
+                if action in {'complete','reopen'} and not set(data)-({'action','resolution','sales_outcome'} if action=='complete' else {'action'}):
+                    result_fields={'sales_outcome':data['sales_outcome']} if 'sales_outcome' in data else {}
+                    row=await asyncio.to_thread(set_task_state,tenant,task_id,'completed' if action=='complete' else 'open',
+                        resolution=data.get('resolution'),actor_id=actor,**version,**result_fields)
                 elif action=='update' and not (set(data)-{'action','text','responsible_id','due_at','priority'}):
                     responsible=int(data.get('responsible_id') or current['responsible_id'])
                     if not policy.privileged and not can_transfer_to_manager(policy) and (not scoped_access_enabled() or responsible!=int(current['responsible_id'])) and responsible!=actor:return web.json_response({'success':False,'error':'forbidden_assignment'},status=403)

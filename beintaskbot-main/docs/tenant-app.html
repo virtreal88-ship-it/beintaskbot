@@ -821,6 +821,44 @@ body[data-app-ui=kwid] .app-avatar-button{position:relative;border-radius:50%}
     const x=(await api('/api/platform/crm/native/deals/'+dealId)).deal;
     return api('/api/platform/crm/native/deals/'+dealId,{method:'POST',body:JSON.stringify({title:x.title,pipeline_id:x.pipeline_id,stage_id:x.stage_id,contact_id:contactId||null,responsible_id:x.responsible_id||null,channel_id:x.channel_id||null,conversation_id:x.conversation_id||'',description:x.description||''})});
   }
+  function mountNativeDealLifecycle(parent,id,current){
+    const lang=window.tenantI18n?.language;
+    const c=({ru:{title:'Изменения сделки',created:'Сделка создана',stage_changed:'Этап изменён',responsible_changed:'Ответственный изменён',empty:'Новые изменения ещё не записаны.',more:'Ранее',again:'Повторить загрузку',error:'Не удалось загрузить изменения.'},
+      en:{title:'Deal changes',created:'Deal created',stage_changed:'Stage changed',responsible_changed:'Assignee changed',empty:'No changes recorded yet.',more:'Earlier',again:'Try again',error:'Could not load changes.'},
+      az:{title:'Sövdələşmə dəyişiklikləri',created:'Sövdələşmə yaradıldı',stage_changed:'Mərhələ dəyişdi',responsible_changed:'Məsul əməkdaş dəyişdi',empty:'Hələ yeni dəyişiklik yoxdur.',more:'Daha əvvəl',again:'Yenidən yoxla',error:'Dəyişikliklər yüklənmədi.'}}[lang]||
+      {title:'Sövdələşmə dəyişiklikləri',created:'Sövdələşmə yaradıldı',stage_changed:'Mərhələ dəyişdi',responsible_changed:'Məsul əməkdaş dəyişdi',empty:'Hələ yeni dəyişiklik yoxdur.',more:'Daha əvvəl',again:'Yenidən yoxla',error:'Dəyişikliklər yüklənmədi.'});
+    const section=document.createElement('section'),title=document.createElement('h3'),list=document.createElement('ol');
+    const notice=document.createElement('p'),button=document.createElement('button');
+    title.textContent=c.title;section.dataset.dealLifecycle='';notice.className='sub';notice.setAttribute('role','status');
+    button.type='button';button.className='outline';button.textContent=c.more;button.hidden=true;
+    section.append(title,list,notice,button);parent.append(section);let before=null,busy=false;
+    const load=async()=>{
+      if(!current()||busy)return;
+      busy=true;button.disabled=true;notice.textContent='…';
+      try{
+        const query=new URLSearchParams({lifecycle:'1',expected_tenant_id:String(state.me?.tenant_id),
+          expected_user_id:String(state.me?.telegram_id),...(before?{before}:{})});
+        const response=await api('/api/platform/crm/native/deals/'+encodeURIComponent(id)+'?'+query);
+        if(!current()||!section.isConnected)return;
+        if(!Array.isArray(response.events)||response.events.length>50)throw Error('invalid_lifecycle');
+        const known=new Set(['created','stage_changed','responsible_changed']);
+        for(const entry of response.events){
+          if(!known.has(entry?.kind)||typeof entry.at!=='string')continue;
+          const at=new Date(entry.at);
+          if(!Number.isFinite(at.getTime()))continue;
+          const row=document.createElement('li');
+          row.textContent=c[entry.kind]+' · '+at.toLocaleString(({ru:'ru-RU',az:'az-AZ',en:'en-GB'})[lang]||'az-AZ');
+          list.append(row);
+        }
+        notice.textContent=list.children.length?'':c.empty;
+        if(response.next_before===before&&before)throw Error('invalid_lifecycle_cursor');
+        before=typeof response.next_before==='string'&&/^[0-9a-f-]{36}$/i.test(response.next_before)?response.next_before:null;
+        button.hidden=!before;button.textContent=c.more;
+      }catch{if(current()&&section.isConnected){notice.textContent=c.error;button.hidden=false;button.textContent=c.again;}}
+      finally{busy=false;button.disabled=false;}
+    };
+    button.onclick=load;void load();
+  }
   function renderNativeDealCard(x,current,historyContext){
     const body=$('nativeEntityBody'),modal=$('nativeEntityCard'),card=window.tenantKommoDealCard,c=card.copy();
     const labels=({ru:{edit:'Редактировать',link:'Привязать',unlink:'Отвязать',tasks:'Задачи',open:'Открыть',empty:'К сделке пока не привязаны задачи.'},
@@ -924,11 +962,15 @@ body[data-app-ui=kwid] .app-avatar-button{position:relative;border-radius:50%}
         }catch(error){if(current())node.textContent=error.message;}
       }});
     }
-    if(historyContext&&window.tenantCrmSyncHistory){
+    if(x.actions?.view!==false){
       const node=document.createElement('section');let loaded=false;
       sections.push({key:'history',label:c.history,node,load:()=>{
         if(loaded)return;loaded=true;
-        window.tenantCrmSyncHistory.mount({type:'deal',id:x.id,parent:node,context:historyContext,current,readable:x.actions?.view!==false});
+        mountNativeDealLifecycle(node,x.id,current);
+        if(historyContext&&window.tenantCrmSyncHistory){
+          const sync=document.createElement('div');node.append(sync);
+          window.tenantCrmSyncHistory.mount({type:'deal',id:x.id,parent:sync,context:historyContext,current,readable:true});
+        }
       }});
     }
     const stage=document.createElement('div');stage.className='deal-stage-bar';
@@ -1184,7 +1226,7 @@ body[data-app-ui=kwid] .app-avatar-button{position:relative;border-radius:50%}
       return accounts.map(({account})=>({account,search:term,label:account.startsWith('@')?account:'@'+account}));
     },item=>draft.operatorCompany=item?{account:item.account,search:item.search}:null,canReadOperator);
   }
-  async function openNativeDealCreate({title='',dialogPhone,sourceTaskId=null,onSaved=null,onClose=null,createRelated=null}={}){
+  async function openNativeDealCreate({title='',dialogPhone,sourceTaskId=null,salesTaskVersion=null,onSaved=null,onClose=null,createRelated=null}={}){
     if(!nativeAction('deals','create')||$('nativeDealModal').classList.contains('show'))return;
     resetNativeDealForm();
     $('nativeDealTitle').value=title.trim().slice(0,240);
@@ -1192,7 +1234,7 @@ body[data-app-ui=kwid] .app-avatar-button{position:relative;border-radius:50%}
     const fromDialog=dialogPhone!==undefined;
     if(fromDialog||sourceTaskId)setupDialogDealDraft(dialogPhone||'');
     if(sourceTaskId||createRelated){
-      Object.assign(dialogDealDraft,{sourceTaskId,onSaved,onClose,createRelated});
+      Object.assign(dialogDealDraft,{sourceTaskId,salesTaskVersion,onSaved,onClose,createRelated});
       $('nativeDealContactLookup').hidden=$('nativeDealOperatorLookup').hidden=$('nativeDealPhoneField').hidden=true;
     }
     notice('nativeDealModalError','');
@@ -1218,7 +1260,7 @@ body[data-app-ui=kwid] .app-avatar-button{position:relative;border-radius:50%}
     $('nativeDealForm').querySelector('[type=submit]').disabled=false;
     nativeDealRelationContext=null;window.tenantCrmSaveReceipt?.clear('nativeDealSyncReceipt');$('nativeDealForm').reset();$('nativeDealId').value='';$('nativeDealChannel').value='';$('nativeDealConversation').value='';$('nativeDealCompany').dataset.current='';fillNativeStages();$('nativeDealForm').dataset.dirty='false'};$('nativeDealPipeline').onchange=()=>fillNativeStages();$('nativeDealForm').onsubmit=async e=>{e.preventDefault();const form=e.currentTarget,button=form.querySelector('[type=submit]');if(button.disabled)return;button.disabled=true;const id=$('nativeDealId').value,draft=dialogDealDraft;const body={title:$('nativeDealTitle').value,pipeline_id:$('nativeDealPipeline').value,stage_id:$('nativeDealStage').value,contact_id:$('nativeDealContact').value||null,responsible_id:$('nativeDealResponsible').value||null,channel_id:$('nativeDealChannel').value||null,conversation_id:$('nativeDealConversation').value,description:$('nativeDealDescription').value};
     if(draft){
-      if(draft.sourceTaskId)Object.assign(body,{id:draft.id,source_task_id:draft.sourceTaskId,contact_id:null});
+      if(draft.sourceTaskId)Object.assign(body,{id:draft.id,source_task_id:draft.sourceTaskId,contact_id:null,...(draft.salesTaskVersion?{expected_source_task_updated_at:draft.salesTaskVersion}:{})});
       else{
         Object.assign(body,{id:draft.id,dialog_phone:draft.phone,contact_id:draft.contact});
         if(draft.operatorCompany)body.operator_company=draft.operatorCompany;

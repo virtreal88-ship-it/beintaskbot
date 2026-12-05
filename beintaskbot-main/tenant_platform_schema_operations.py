@@ -227,6 +227,9 @@ def migrate_operations_schema(cur) -> None:
     cur.execute("""CREATE INDEX IF NOT EXISTS saas_native_task_case_audit_idx
       ON saas_tenant_audit_events(tenant_id,(payload->>'case_id'),created_at DESC)
       WHERE entity_type='native_task' AND action='task_created'""")
+    cur.execute("""CREATE INDEX IF NOT EXISTS saas_native_deal_lifecycle_idx
+      ON saas_tenant_audit_events(tenant_id,entity_id,created_at DESC,id DESC)
+      WHERE entity_type='native_deal' AND action='deal_lifecycle_recorded'""")
     cur.execute("""
         CREATE TABLE IF NOT EXISTS crm_linear_accounts (
             id UUID PRIMARY KEY,
