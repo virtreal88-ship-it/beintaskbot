@@ -75,6 +75,9 @@ def handler(member_from_request,canonical_origin,logger,resource='collection'):
                 if resource=='operator_preview':
                     from tenant_operator_case_submission import preview
                     result=await asyncio.to_thread(preview,profile,data)
+                elif resource=='operator_episode_submit':
+                    from tenant_operator_case_submission import submit_episode
+                    result=await asyncio.to_thread(submit_episode,profile,data)
                 elif resource=='operator_submit':
                     from tenant_operator_case_submission import submit
                     result=await asyncio.to_thread(submit,profile,data)
@@ -120,6 +123,9 @@ def handler(member_from_request,canonical_origin,logger,resource='collection'):
                 retry=getattr(error,'retry_after',None)
                 if error.status==429 and isinstance(retry,int) and 1<=retry<=3600:headers['Retry-After']=str(retry)
                 return web.json_response({'success':False,'error':str(error),'code':code or 'source_access_or_state','provider':'connect'},status=error.status,headers=headers)
+            if resource=='operator_episode_submit' and str(error)=='training_source_not_attested':
+                return web.json_response({'success':False,'code':'training_source_not_attested',
+                    'error':'Для этого источника обучение по принятому диалогу пока недоступно.'},status=error.status,headers=headers)
             return web.json_response({'success':False,'error':str(error)},status=error.status,headers=headers)
         except (ValueError,TypeError,KeyError):
             if resource=='campaign_current_media_check':

@@ -328,7 +328,7 @@
       view.readThrough=Math.max(view.readThrough,result.read_through||0);
       const latest=result.messages;
       if (older || !view.historyLoaded) view.earlier.hidden=latest.length<Number(params.limit) && !result.earlier_available;
-      view.historyLoaded=true;
+      view.historyLoaded=true;view.trainingReadOnly=result.read_only===true;view.updateTraining?.();
       if(older)view.awaitingEarlier=result.earlier_pending===true;
       const seen=new Set(view.messages.map(row=>row.message));
       for(const row of latest){
@@ -708,6 +708,14 @@
       title.append(secondary);
     }
     const menu=secondary.querySelector('[role="menu"]');
+    if(menu&&context.source){
+      const ctx=context;
+      view.updateTraining=window.tenantOperator.appendEpisodeLearning?.(menu,
+        ()=>({provider:'tiktok',channel_id:ctx.source,conversation_id:view.id,lead_id:0,
+              source_revision:view.readAccess?.allows()&&view.verifiedSource||undefined}),
+        ctx.member,()=>view.isCurrent()&&context===ctx,
+        {canSubmit:()=>view.historyLoaded===true&&ctx.readOnly!==true&&view.trainingReadOnly!==true});
+    }
     const body=node('section','','operator-chat-main'), shell=node('section','','operator-dialog-shell');
     shell.dataset.tiktokChat='';
     const layout=node('div','','operator-dialog-body'), scroll=node('div','','operator-chat-scrollarea');

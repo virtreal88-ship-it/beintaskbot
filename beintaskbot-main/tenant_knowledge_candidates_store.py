@@ -1005,6 +1005,15 @@ def mutate(profile,candidate_id,data,action='edit',*,connection=None):
             cur.execute('SELECT * FROM saas_knowledge_candidates WHERE tenant_id=%s::uuid AND id=%s::uuid FOR UPDATE',(tenant,identifier(candidate_id)))
             row=cur.fetchone()
             if not row: raise TenantLinearError('Карточка не найдена.',404)
+            if action in {'approve','delegated_approve','publish_guidance','mark_knowledge_published','boundaries'}:
+                cur.execute("""SELECT route->'training_target' AS target FROM saas_knowledge_extractions
+                    WHERE tenant_id=%s::uuid AND id=%s::uuid""",(tenant,row['extraction_id']))
+                target=(cur.fetchone() or {}).get('target') or {}
+                if target.get('pinned_agent_only') is True:
+                    if action=='boundaries':
+                        raise TenantLinearError('Границы отбора зафиксированы при передаче на обучение.',409)
+                    if action=='mark_knowledge_published' or data.get('agent_ids')!=[target['agent_id']]:
+                        raise TenantLinearError('Опубликовать этот материал можно только для назначенного при передаче агента.',409)
             if action=='reconcile_approved_publication':
                 if policy.profile.get('role')!='owner': raise TenantLinearError('Только владелец может проверить связь публикации.',403)
                 if set(data)!={'expected_version','source_id','expected_source_hash'} or type(data.get('expected_version')) is not int:

@@ -802,7 +802,10 @@ def analyze(profile,data,*,before_provider=None,training=None):
             # retains the media reserve as unknown after this boundary.
             item['inline_vision_attempted']=bool(images)
             provider_messages=_provider_messages(item)
-            raw,usage=generate(item['key'],item['model'],'knowledge_extraction',provider_messages,'',instructions=PROMPT+language_instructions(selection)+("\nThis is one operator-defined completed episode. First evaluate whether it contains useful reusable support knowledge suitable for learning. Return JSON with exactly keys suitable (boolean), reason (nonempty concise explanation), cards (array). If suitable is false, cards MUST be empty. If suitable is true, return exactly one draft case covering every supplied message. Do not split into subcases or invent confirmations. Unknown facts and outcomes remain unknown." if item.get('training',{}).get('episode_id') else ''),
+            completion_state=("\nThis is an accepted operator episode captured up to the explicit submission, not necessarily resolved or closed. "
+                              "Never infer resolution from the submission itself." if item.get('training',{}).get('pinned_agent_only')
+                              else "\nThis is one operator-defined completed episode.")
+            raw,usage=generate(item['key'],item['model'],'knowledge_extraction',provider_messages,'',instructions=PROMPT+language_instructions(selection)+(completion_state+"  First evaluate whether it contains useful reusable support knowledge suitable for learning. Return JSON with exactly keys suitable (boolean), reason (nonempty concise explanation), cards (array). If suitable is false, cards MUST be empty. If suitable is true, return exactly one draft case covering every supplied message. Do not split into subcases or invent confirmations. Unknown facts and outcomes remain unknown." if item.get('training',{}).get('episode_id') else ''),
                 extra_context=_extraction_extra_context(item,selection,images),images=images,with_usage=True,max_output_tokens=1800,request_timeout=25)
             item['generation_usage_received']=bool(usage)
             stage='parse'
