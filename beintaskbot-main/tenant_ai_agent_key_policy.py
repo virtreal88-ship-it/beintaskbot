@@ -19,12 +19,17 @@ def platform_agent_pairs():
 
 
 def platform_model():
-    """Backward-compatible name for the platform default model."""
-    from tenant_platform_model_catalog import enabled,recommended
+    """Return the pinned/default model, never substitute a different discovered model."""
+    from tenant_platform_model_catalog import current,enabled
     if enabled():
-        return recommended()
+        pinned=_legacy_platform_default()
+        return pinned if pinned in current() else ''
+    return _legacy_platform_default()
+
+
+def _legacy_platform_default():
     requested = str(os.environ.get('AI_AGENTS_PLATFORM_DEFAULT_MODEL') or '').strip()
-    configured = platform_models()
+    configured = _legacy_platform_models()
     if requested and requested in configured:
         return requested
     legacy = str(os.environ.get('OPENAI_HISTORY_REPLY_MODEL') or '').strip()
@@ -45,8 +50,12 @@ def platform_models():
     being made selectable by a tenant browser.
     """
     from tenant_platform_model_catalog import current,enabled
-    if enabled():
-        return list(current())
+    return list(current()) if enabled() else _legacy_platform_models()
+
+
+def _legacy_platform_models():
+    # Retain old order only for the temporary migration/default. This list is
+    # not an admission filter in discovered-catalogue mode.
     raw = str(os.environ.get('AI_AGENTS_PLATFORM_MODELS') or '').strip()
     values = []
     if raw:
@@ -69,11 +78,11 @@ def platform_models():
 
 def platform_model_choices():
     """Public, non-secret labels for the tenant editor."""
-    from tenant_platform_model_catalog import enabled,registered_choices,recommended
+    from tenant_platform_model_catalog import enabled,registered_choices
     if enabled():
-        default=recommended()
-        return [{'id':'','label':'Default (recommended)'},*[
-            {**option,'recommended':option['id']==default} for option in registered_choices()]]
+        default=platform_model()
+        return ([{'id':'','label':'Default (recommended)'}] if default else [])+[
+            {**option,'recommended':option['id']==default} for option in registered_choices()]
     raw = str(os.environ.get('AI_AGENTS_PLATFORM_MODELS') or '').strip()
     labels = {}
     if raw:
@@ -95,9 +104,10 @@ def platform_model_choices():
 
 def platform_service_ready():
     """Whether the shared key is deliberately enabled for AI Agents."""
+    from tenant_platform_model_catalog import current,enabled
     return (_enabled(os.environ.get('AI_AGENTS_PLATFORM_ENABLED'))
             and bool(os.environ.get('OPENAI_API_KEY'))
-            and bool(platform_model()))
+            and bool(current() if enabled() else platform_model()))
 
 
 def platform_agent_enabled(tenant_id, agent_id, provider='connect'):

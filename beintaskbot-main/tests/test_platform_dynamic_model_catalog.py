@@ -38,7 +38,7 @@ def test_catalog_is_discovered_without_manual_server_model_entry(platform):
     assert catalog.refresh()==('gpt-6.2-sol',)
     assert catalog.available() and catalog.revision() is not None
     assert policy.platform_model_allowed('gpt-6.2-sol') and not policy.platform_model_allowed('gpt-56-new-unpriced')
-    assert {x['id'] for x in policy.platform_model_choices()}=={'','gpt-6.2-sol'}
+    assert {x['id'] for x in policy.platform_model_choices()}=={'gpt-6.2-sol'}
     for route in ('connect','instagram','tiktok','operator_widget'):
         assert policy.choose_api_credential(TENANT,'synthetic',route,'old-byok','gpt-6.2-sol')==('synthetic-platform','platform')
         assert policy.choose_api_credential('no-tariff','synthetic',route,'old-byok','gpt-6.2-sol')==('','platform')
@@ -98,3 +98,18 @@ def test_existing_rollout_off_keeps_legacy_behavior(platform,monkeypatch):
     assert not policy.platform_model_allowed('gpt-6.2-sol')
     assert policy.choose_api_credential(TENANT,'agent','instagram','legacy','gpt-6.2-sol')==('legacy','company')
     get.assert_not_called()
+
+
+def test_refresh_does_not_silently_change_an_existing_default_agent(platform):
+    clock,get=platform
+    get.return_value=['gpt-6.2-sol','gpt-4.1-2025-04-14','gpt-6-luna']
+    catalog.refresh()
+    assert policy.platform_model()=='gpt-4.1-2025-04-14'
+    assert policy.choose_api_credential(TENANT,'agent','connect','legacy','')==('synthetic-platform','platform')
+    clock[0]+=catalog.REFRESH_SECONDS+1
+    get.return_value=['gpt-6.2-sol','gpt-6-luna']
+    catalog.refresh()
+    assert policy.platform_service_ready()
+    assert policy.platform_model()==''
+    assert policy.choose_api_credential(TENANT,'agent','connect','legacy','')==('','platform')
+    assert policy.choose_api_credential(TENANT,'agent','connect','legacy','gpt-6.2-sol')==('synthetic-platform','platform')

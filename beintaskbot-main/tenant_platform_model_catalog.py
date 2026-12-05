@@ -108,13 +108,6 @@ def registered_choices():
     return [{**_choice(ident),'source':'platform'} for ident in current()]
 
 
-def recommended():
-    from tenant_ai_spend_budget import price,standard_response_fallback
-    def rate(ident):
-        incoming,outgoing=price(ident) or standard_response_fallback(ident) or (10**20,10**20)
-        return (incoming+outgoing,ident)
-    return min(current(),default='',key=rate)
-
 
 async def deliver():
     if enabled():
