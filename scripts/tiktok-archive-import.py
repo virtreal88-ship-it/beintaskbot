@@ -223,6 +223,13 @@ def main():
     args=parser.parse_args()
     import psycopg
     try:
+        # Production CLI requires a fresh isolated export of the exact pair;
+        # a SQLite backup of the shared legacy volume is not an input.
+        scoped_path=Path(__file__).with_name("tiktok-archive-scoped-snapshot.py")
+        scoped_spec=importlib.util.spec_from_file_location("tiktok_archive_scoped_snapshot",scoped_path)
+        scoped=importlib.util.module_from_spec(scoped_spec)
+        scoped_spec.loader.exec_module(scoped)
+        scoped.verify(args.archive,args.tenant,args.account)
         with psycopg.connect(os.environ["TIKTOK_ARCHIVE_DATABASE_URL"]) as conn:
             result=import_snapshot(conn,args.archive,args.tenant,args.account,args.ordinal,args.predecessor)
     except (OSError,ValueError,KeyError,sqlite3.Error,psycopg.Error) as exc:
