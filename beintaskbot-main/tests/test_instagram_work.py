@@ -368,7 +368,7 @@ def test_training_capture_returns_only_verified_current_private_window(monkeypat
     route={'provider':'instagram','channel_id':SOURCE,'conversation_id':THREAD,'lead_id':0}
     wire={'provider':'instagram','account_id':'999','thread':THREAD,'generation':GENERATION,'peer':PEER,
           'accepted_us':100,'cutoff_us':200,
-          'messages':[{'id':'m1','ts':120,'first_seen_us':130,'body':'Synthetic question','direction':'incoming'}]}
+          'messages':[{'id':'m1','ts':120,'first_seen_us':130,'body':'Synthetic question','direction':'incoming','role':'customer'}]}
     proof=attest(route,wire)
     anchor={'accepted_us':100,'cutoff_us':200,'agent_id':'exact-agent'}
     calls=[]

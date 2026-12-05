@@ -128,3 +128,28 @@ def test_acknowledged_send_requires_provider_timestamp_by_cutoff(snapshot,monkey
     with pytest.raises(RuntimeError):
         read()
     assert [m['id'] for m in read(end=19)['messages']]==['out']
+
+
+@pytest.mark.parametrize('kind,expected',[
+    ('staff','operator'), ('agent','ai'), ('no_receipt','unverified'),
+    ('duplicate','unverified'), ('mismatched_body','unverified'),
+])
+def test_outgoing_role_requires_unique_matching_receipt_observed_before_cutoff(snapshot,monkeypatch,kind,expected):
+    import uuid
+
+    inbox,thread,proof,_,save,read=snapshot
+    monkeypatch.setattr('direct_store.time.time',lambda:BASE+6)
+    save(('in',5,'question','7'))
+    request=str(uuid.uuid4())
+    body='different authorized text' if kind=='mismatched_body' else 'answer'
+    if kind!='no_receipt':
+        actor='0' if kind=='agent' else '17'
+        assert inbox.reserve_send(request,actor,thread,body,proof)[0] is True
+    inbox.accepted(request,thread,'out','42',body)
+    save(('out',6,'answer','42'),seen=8)
+    if kind=='duplicate':
+        with closing(inbox.source.connect()) as db, db:
+            db.execute("""INSERT INTO sends SELECT ?,actor,thread,fingerprint,state,provider_id FROM sends WHERE request=?""",
+                       (str(uuid.uuid4()),request))
+    rows=read()['messages']
+    assert [r['role'] for r in rows]==['customer',expected]

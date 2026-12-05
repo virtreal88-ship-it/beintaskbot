@@ -1,5 +1,7 @@
 """Private, bounded extraction from the durable, verified Direct archive."""
 from contextlib import closing
+import hashlib
+import json
 import re
 import time
 from aiohttp import web
@@ -80,6 +82,29 @@ def timestamp_quantum(value):
     return 1_000_000  # Graph commonly supplies whole-second timestamps.
 
 
+
+def _source_role(db, thread, row, accepted, cutoff):
+    if row['direction'] == 'incoming':
+        return 'customer'
+    # Account-side text can come from the Meta inbox, an agent, or a staff
+    # member. Direction alone is not evidence of a human taking an action.
+    ack=row['local_ack_us']
+    if ack is None or not accepted < ack <= cutoff:
+        return 'unverified'
+    receipts=db.execute("""SELECT actor,fingerprint FROM sends
+        WHERE thread=? AND provider_id=? AND state='accepted' LIMIT 2""",
+        (thread,row['id'])).fetchall()
+    if len(receipts)!=1:
+        return 'unverified'
+    actor=receipts[0]['actor']
+    if not isinstance(actor,str) or not re.fullmatch(r'0|[1-9][0-9]{0,18}',actor):
+        return 'unverified'
+    fingerprint=hashlib.sha256(json.dumps([actor,thread,row['body']],ensure_ascii=False).encode()).hexdigest()
+    if fingerprint!=receipts[0]['fingerprint']:
+        return 'unverified'
+    return 'ai' if actor=='0' else 'operator'
+
+
 def read(inbox, thread, proof, accepted, cutoff):
     now = now_us()
     if not 0 < accepted < cutoff <= now or cutoff - accepted > MAX_WINDOW_US:
@@ -136,7 +161,8 @@ def read(inbox, thread, proof, accepted, cutoff):
             if size > MAX_BYTES:
                 raise RuntimeError('training_window_incomplete')
             messages.append({'id':r['id'], 'direction':r['direction'], 'ts':r['ts'],
-                             'first_seen_us':seen, 'body':r['body']})
+                             'first_seen_us':seen, 'body':r['body'],
+                             'role':_source_role(db,thread,r,accepted,cutoff)})
         return {'provider':'instagram', 'account_id':account['account_id'], **proof, 'thread':thread,
                 'accepted_us':accepted, 'cutoff_us':cutoff, 'messages':messages}
 

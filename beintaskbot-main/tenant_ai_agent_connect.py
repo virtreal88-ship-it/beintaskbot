@@ -735,16 +735,19 @@ def enqueue(tenant: str, *, channel_id: str, conversation_id: str, lead_id: int,
                 if connection is None:
                     conn.commit()
                 return 0
+            from tenant_ai_message_clock import message_time
+            sent_at=message_time(provider_event_at)
             for agent in agents:
                 delay = max(0, min(int(agent.get('delay_seconds') or 0), 300))
                 cur.execute('''INSERT INTO saas_ai_agent_jobs
                   (tenant_id,agent_id,provider,conversation_id,lead_id,talk_id,chat_id,channel_id,event_fingerprint,due_at,state)
-                  VALUES(%s::uuid,%s::uuid,'connect',%s,%s,'',%s,%s,%s,now()+(%s*interval '1 second'),'queued')
+                  VALUES(%s::uuid,%s::uuid,'connect',%s,%s,'',%s,%s,%s,
+                    LEAST(now(),COALESCE(%s::timestamptz,now()))+(%s*interval '1 second'),'queued')
                   ON CONFLICT(tenant_id,agent_id,provider,scope_channel_id,conversation_id) DO UPDATE SET
                     lead_id=EXCLUDED.lead_id,chat_id=EXCLUDED.chat_id,channel_id=EXCLUDED.channel_id,
                     event_fingerprint=EXCLUDED.event_fingerprint,revision=saas_ai_agent_jobs.revision+1,
                     state='queued',due_at=EXCLUDED.due_at,lease_token=NULL,lease_until=NULL,attempts=0,error_code='',updated_at=now()''',
-                            (tenant, agent['id'], conversation_id, int(lead_id), conversation_id, channel_id, fingerprint, delay))
+                            (tenant, agent['id'], conversation_id, int(lead_id), conversation_id, channel_id, fingerprint, sent_at, delay))
                 queued += 1
         if connection is None:
             conn.commit()

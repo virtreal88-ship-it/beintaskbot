@@ -86,11 +86,14 @@ def validate_window(route, proof, data, accepted_us, cutoff_us):
     previous=None
     size=0
     for row in rows:
-        if not isinstance(row,dict) or set(row)!={'id','direction','ts','first_seen_us','body'}:
+        if not isinstance(row,dict) or set(row)!={'id','direction','ts','first_seen_us','body','role'}:
             raise TenantLinearError('training_window_unavailable',409)
         mid,direction,stamp,seen,body=(row[key] for key in ('id','direction','ts','first_seen_us','body'))
         if (not isinstance(mid,str) or not 1<=len(mid)<=1024 or '\x00' in mid or mid in exact
-                or direction not in ('incoming','outgoing') or type(stamp) is not int or type(seen) is not int
+                or direction not in ('incoming','outgoing')
+                or (direction=='incoming' and row['role']!='customer')
+                or (direction=='outgoing' and row['role'] not in ('operator','ai','unverified'))
+                or type(stamp) is not int or type(seen) is not int
                 or not accepted_us<stamp<=seen<=cutoff_us or (previous is not None and (stamp,mid)<=previous)
                 or not isinstance(body,str) or not body.strip()):
             raise TenantLinearError('training_window_unavailable',409)

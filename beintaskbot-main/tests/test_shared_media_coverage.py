@@ -156,8 +156,12 @@ def test_manual_publication_rechecks_backdated_selection(ready):
 def test_pre_resume_unavailable_media_is_unrelated_to_new_post_resume_turn(flow):
     f=flow;db=f['db'];f['inbound']('image','')
     db.execute("UPDATE saas_ai_agent_jobs SET state='skipped'")
-    db.execute("UPDATE saas_ai_conversation_state SET resumed_at=clock_timestamp(),revision=revision+1");db.commit()
-    f['inbound']('text','A new post-resume text question')
+    # The PGlite clock has millisecond resolution. Establish ordered event
+    # and receipt times rather than relying on consecutive calls ticking.
+    db.execute("UPDATE saas_crm_messages SET created_at=now()-interval '2 seconds', happened_at=now()-interval '2 seconds' WHERE message_type='image'")
+    db.execute("UPDATE saas_ai_conversation_state SET resumed_at=now()-interval '1 second',revision=revision+1");db.commit()
+    _, queued=f['inbound']('text','A new post-resume text question')
+    assert queued==1
     f['process']();f['generate'].assert_called_once();f['send'].assert_called_once()
     f['observation'].assert_not_called()
 
