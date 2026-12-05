@@ -167,6 +167,10 @@ def feature_routes(context: TenantWebContext) -> list[tuple[str, str, Handler]]:
     zernio=zernio_worker_route()
     if zernio is not None:
         routes.append(zernio)
+    import os
+    if os.getenv("TIKTOK_ARCHIVE_READ_ROUTES", "").strip():
+        from tenant_tiktok_archive_api import ARCHIVE_ENDPOINT, handler as tiktok_archive_handler
+        routes.append(('GET', ARCHIVE_ENDPOINT, tiktok_archive_handler(member, origin)))
     routes.extend(ai_agent_routes(context,message_updates=message_updates))
     routes.extend(learning_mcp_routes(context.member))
     return routes
