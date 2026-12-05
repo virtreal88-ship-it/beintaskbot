@@ -8,9 +8,9 @@
     en: ['Back to dialogues','Refresh','Load more','TikTok: read only','Only received messages and comments appear here.','Nothing received yet.','Data unavailable.','Replies','Attachment unavailable','TikTok participant','From the TikTok account','Unsupported message'],
   };
   const workLabels = {
-    ru: ['Принять диалог','Завершить диалог','Диалог принят','Диалог завершён','Не удалось обновить состояние диалога.'],
-    az: ['Dialoqu qəbul et','Dialoqu bitir','Dialoq qəbul edildi','Dialoq bitirildi','Dialoqun vəziyyətini yeniləmək mümkün olmadı.'],
-    en: ['Accept dialogue','Close dialogue','Dialogue accepted','Dialogue closed','Could not update the dialogue status.'],
+    ru: ['Принять диалог','Завершить диалог','Диалог принят','Диалог завершён','Не удалось обновить состояние диалога.','Статус изменился. Проверяем…','Статус диалога обновлён.'],
+    az: ['Dialoqu qəbul et','Dialoqu bitir','Dialoq qəbul edildi','Dialoq bitirildi','Dialoqun vəziyyətini yeniləmək mümkün olmadı.','Vəziyyət dəyişib. Yoxlanılır…','Dialoqun vəziyyəti yeniləndi.'],
+    en: ['Accept dialogue','Close dialogue','Dialogue accepted','Dialogue closed','Could not update the dialogue status.','The status changed. Checking…','Dialogue status refreshed.'],
   };
   const workWords = () => workLabels[window.tenantI18n?.language] || workLabels.ru;
   const words = () => labels[window.tenantI18n?.language] || labels.ru;
@@ -248,12 +248,16 @@
     const payload={expected_tenant_id:ctx.member.tenant_id,expected_user_id:String(ctx.member.telegram_id),
       channel_id:ctx.source,thread:view.row.thread,expected_source_revision:view.row.journal_source_revision,
       expected_work_revision:work.revision,action};
-    view.mutating=true; view.workButton.disabled=true; view.workStatus.hidden=true;
+    view.mutating=true; view.workConflict=false; view.workButton.disabled=true; view.workStatus.hidden=true;
     clearTimeout(view.refresh);
     try{
       const res=await fetch(prefix+'dialogs/work',{method:'POST',credentials:'same-origin',cache:'no-store',
         redirect:'error',signal:view.abort.signal,headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)});
-      if(!res.ok)throw Object.assign(new Error('TikTok work action unavailable'),{status:res.status});
+      if(!res.ok){
+        const failure=res.status===409?await res.json().catch(()=>null):null;
+        const stale=['work_revision_changed','work_transition_unavailable'].includes(failure?.error);
+        throw Object.assign(new Error('TikTok work action unavailable'),{status:res.status,stale});
+      }
       const next=await res.json();
       if(chat!==view||!still(ctx)||document.hidden||Date.now()>=proof)return;
       if(next.can_reply!==false||next.work?.state!==(action==='accept'?'accepted':'closed')
@@ -268,7 +272,8 @@
       else {
         // Re-read authoritative state. Never retry an ambiguous write.
         showWork(view,null);
-        setText(view.workStatus,workWords()[4]); view.workStatus.hidden=false;
+        view.workConflict=err.stale===true;
+        setText(view.workStatus,workWords()[view.workConflict?5:4]); view.workStatus.hidden=false;
       }
     }finally{
       view.mutating=false;
@@ -281,6 +286,7 @@
 
   function hideHistory(view) {
     view.grantedUntil=0;
+    view.workConflict=false;
     showWork(view,null);
     setText(view.workStatus,''); view.workStatus.hidden=true;
     view.peer=null; showPeer(view);
@@ -350,6 +356,12 @@
       clearTimeout(view.expiry);
       view.grantedUntil=started+15000;
       showWork(view,page);
+      if(view.workConflict){
+        view.workConflict=false;
+        const current=page.work?.state;
+        const workLabel=current==='closed'?3:current==='accepted'?2:6;
+        setText(view.workStatus,workWords()[workLabel]); view.workStatus.hidden=false;
+      }
       view.expiry=setTimeout(()=>hideHistory(view),Math.max(1,view.grantedUntil-Date.now()));
     } catch(err){
       if(chat===view && [401,403,404,409].includes(err.status)){
