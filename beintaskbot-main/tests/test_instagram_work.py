@@ -359,3 +359,101 @@ def test_queue_revision_wakes_separate_session_and_never_widens_access(workspace
             denied=await client.get(endpoint,headers=other)
             assert denied.status==404
     asyncio.run(run())
+
+
+
+def test_list_needs_employee_is_current_handoff_for_exact_visible_route(workspace,db):
+    dialog=workspace['dialog']
+    revision=work.source_revision(SOURCE,GENERATION,PEER)
+    def listed(profile=PROFILE, generation=GENERATION):
+        page={'dialogs':[{**dialog,'needs_employee':True}],'generation':generation}
+        return work.project_list(profile,page,30,0)['dialogs']
+    assert listed()[0]['needs_employee'] is False  # Gateway cannot assert CRM status.
+    db.execute("""INSERT INTO saas_ai_conversation_state
+        (tenant_id,provider,channel_id,conversation_id,state,reason)
+        VALUES(%s,'instagram',%s,%s,'human','trigger_reply_sent_then_handoff')""",(A,revision,THREAD))
+    db.commit()
+    assert listed()[0]['needs_employee'] is True
+    assert listed(STAFF)[0]['needs_employee'] is True
+    assert listed(generation='b'*32)[0]['needs_employee'] is False
+    change(STAFF,workspace,'accept',0)
+    assert listed(OTHER)==[]
+    assert listed(STAFF)[0]['needs_employee'] is False  # Staff accepted after the handoff.
+    db.execute("""UPDATE saas_ai_conversation_state SET updated_at=clock_timestamp()
+        WHERE tenant_id=%s AND channel_id=%s""",(A,revision));db.commit()
+    assert listed(STAFF)[0]['needs_employee'] is True  # A later AI handoff still needs attention.
+    db.execute("""UPDATE saas_ai_conversation_state SET reason='instagram_staff_accepted'
+        WHERE tenant_id=%s AND channel_id=%s""",(A,revision));db.commit()
+    assert listed(STAFF)[0]['needs_employee'] is False
+    db.execute("""UPDATE saas_ai_conversation_state SET state='active',reason=''
+        WHERE tenant_id=%s AND channel_id=%s""",(A,revision));db.commit()
+    assert listed()[0]['needs_employee'] is False
+    db.execute("""UPDATE saas_ai_conversation_state SET state='human',reason='customer_requested_manager'
+        WHERE tenant_id=%s AND channel_id=%s""",(A,revision));db.commit()
+    change(STAFF,workspace,'close',1)
+    assert listed()[0]['needs_employee'] is False
+
+def test_owner_journal_http_redacts_and_revalidates_exact_dialog(workspace,db,monkeypatch):
+    import tenant_instagram_ai_journal as journal
+    from tenant_instagram_automatic_queue import provision
+    from tenant_ai_dialog_activity import record
+    monkeypatch.setattr(journal,'_connect',lambda:db)
+    generation=GENERATION
+    revision=work.source_revision(SOURCE,generation,PEER)
+    epoch=str(uuid4())
+    stamp=int(time.time()*1_000_000)
+    with db.cursor() as cur:
+        provision(cur)
+        for thread, peer, gen, rev, fingerprint, reason in [
+            (THREAD,PEER,generation,revision,'first','agent_configuration_changed'),
+            (THREAD,PEER,generation,revision,'second','PRIVATE_FAILURE_MARKER'),
+            ('wrong-thread',PEER,generation,revision,'other','customer_handoff'),
+            (THREAD,PEER,'b'*32,work.source_revision(SOURCE,'b'*32,PEER),'old','model_no_reply'),
+            (THREAD,'789',generation,work.source_revision(SOURCE,generation,'789'),'another','model_no_reply'),
+        ]:
+            cur.execute("""INSERT INTO saas_instagram_automatic_arrivals
+                (tenant_id,source_id,epoch,generation,peer,thread,source_revision,fingerprint,
+                  message_id,ts_us,seen_us,status,stop_reason)
+                VALUES(%s,%s,%s,%s,%s,%s,%s,%s,'PRIVATE_MESSAGE_ID',%s,%s,'skipped',%s)""",
+                (A,SOURCE,epoch,gen,peer,thread,rev,fingerprint,stamp,stamp,reason))
+        record(cur,A,'instagram',SOURCE,THREAD,'ai_agent_handoff',revision=revision)
+    db.commit()
+    reads=[]
+    proof={**workspace['dialog'],'thread':THREAD}
+    account={'role':'owner','active':True,**PROFILE}
+
+    def member(request):
+        if request.cookies.get('session')=='staff':
+            return {**STAFF,'role':'manager','active':True}
+        return account
+
+    async def gateway(url,headers,params):
+        reads.append(params)
+        if len(reads)==3:
+            db.execute("UPDATE saas_tenant_members SET role='manager' WHERE tenant_id=%s AND telegram_id=%s",(A,PROFILE['telegram_id']))
+            db.commit()
+        return proof
+
+    monkeypatch.setattr(inbox,'target',lambda *_:('http://fixture',{}))
+    monkeypatch.setattr(inbox,'_fetch',gateway)
+    async def run():
+        app=web.Application()
+        app.router.add_get('/inbox',api.inbox_handler(member,'https://crm.test'))
+        async with TestClient(TestServer(app)) as client:
+            base='/inbox?journal=1&thread='+THREAD+'&expected_tenant_id='+A
+            route=base+'&expected_user_id='+str(PROFILE['telegram_id'])+'&source_revision='
+            staff=base+'&expected_user_id='+str(STAFF['telegram_id'])+'&source_revision='+revision
+            assert (await client.get(staff,headers={'Cookie':'session=staff'})).status==404
+            assert not reads
+            allowed=await client.get(route+revision)
+            assert allowed.status==200 and 'no-store' in allowed.headers['Cache-Control']
+            result=await allowed.json()
+            assert result.keys()=={'entries'}
+            assert sorted(x['reason'] for x in result['entries'] if x['kind']=='attempt')==['other','settings_changed']
+            assert [x['kind'] for x in result['entries']].count('ai_agent_handoff')==1
+            assert all(set(x)<={'kind','status','at','reason','model_started'} for x in result['entries'])
+            assert 'PRIVATE' not in json.dumps(result)
+            assert (await client.get(route+'f'*64)).status in (404,409)
+            assert (await client.get(route+revision)).status==404  # role revoked during proof read
+            assert reads==[{'known':THREAD,'proof':'1'}]*3
+    asyncio.run(run())

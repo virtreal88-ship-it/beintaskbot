@@ -148,5 +148,50 @@ const refresh=page=>page.evaluate(identity=>window.tenantInstagramDialogs.openRo
       await page.close();
     }
     console.log('PASS Instagram AI drafts, approval, assignment, stale responses and Follow-ups in RU/AZ/EN');
+    for(const [width,lang] of [[1280,'ru'],[390,'az'],[390,'en']]){
+      const page=await browser.newPage({viewport:{width,height:850}});
+      const errors=[],reads=[];page.on('pageerror',error=>errors.push(error.message));
+      await page.route('**/*',async request=>{
+        if(request.request().isNavigationRequest())return request.fulfill({
+          contentType:'text/html',body:'<div id="fixture"></div>'});
+        const url=new URL(request.request().url());reads.push(url);
+        assert.equal(url.searchParams.get('thread'),route.conversation_id);
+        assert.equal(url.searchParams.get('source_revision'),route.source_revision);
+        assert.equal(url.searchParams.get('expected_user_id'),'123');
+        return request.fulfill({json:{entries:[
+          {kind:'ai_agent_handoff',at:'2026-12-05T12:12:10Z'},
+          {kind:'attempt',status:'skipped',reason:'settings_changed',at:'2026-12-05T12:10:00Z'},
+          {kind:'attempt',status:'unknown',reason:'<script>PRIVATE</script>',at:'2026-12-05T12:02:00Z'}
+        ]}});
+      });
+      await page.goto('https://crm.test/app');
+      await page.addScriptTag({path:path.join(docs,'tenant-instagram-ai.js')});
+      await page.evaluate(({route,lang,tenant})=>{
+        window.tenantI18n={language:lang};
+        const secondary=document.querySelector('#fixture');
+        secondary.innerHTML='<details id="operatorMoreActions"><summary>⋯</summary><div role="menu" class="operator-action-menu"></div></details>';
+        const view={route,abort:new AbortController(),updateMenu(){}};
+        window.tenantInstagramAI.mount({view,secondary,member:{tenant_id:tenant,telegram_id:123,role:'employee'},isCurrent:()=>true});
+        if(secondary.querySelector('[data-instagram-ai-journal]'))throw Error('unexpected employee button');
+        window.tenantInstagramAI.mount({view,secondary,member:{tenant_id:tenant,telegram_id:123,role:'owner'},isCurrent:()=>true});
+        window.abortFixture=()=>view.abort.abort();
+      },{route,lang,tenant});
+      await page.locator('#operatorMoreActions summary').click();
+      await page.locator('[data-instagram-ai-journal]').click();
+      const modal=page.locator('[data-instagram-journal-panel]');
+      await modal.getByText(/Настройки изменились|Parametrlər dəyişdi|Settings changed/).waitFor();
+      assert.equal(await modal.locator('time').count(),3);
+      assert(!(await modal.innerText()).includes('PRIVATE'));
+      assert.equal(reads.length,1);
+      await page.keyboard.press('Escape');
+      await modal.waitFor({state:'detached'});
+      assert.equal(await page.locator('#operatorMoreActions summary').evaluate(e=>e===document.activeElement),true);
+      await page.locator('#operatorMoreActions summary').click();await page.locator('[data-instagram-ai-journal]').click();
+      await page.evaluate(()=>window.abortFixture());
+      await modal.waitFor({state:'detached'});
+      assert.deepEqual(errors,[]);
+      await page.close();
+    }
+    console.log('PASS Instagram owner AI journal read, redaction, responsive dialog and focus');
   }finally{await browser.close();}
 })().catch(error=>{console.error(error);process.exitCode=1;});

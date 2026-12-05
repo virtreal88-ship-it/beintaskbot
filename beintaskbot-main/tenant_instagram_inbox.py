@@ -50,6 +50,7 @@ def _mode(request):
     query=set(request.query)-COMMON
     if request.method=='GET':
         if query=={'notice'}: return 'notice'
+        if query=={'journal','thread'} and request.query['journal']=='1': return 'journal'
         if query in ({'queue_revision'},{'queue_revision','known_revision'}) and request.query['queue_revision']=='1': return 'queue_revision'
         if query=={'transfer_targets','thread'} and request.query['transfer_targets']=='1': return 'targets'
         if 'thread' in query and query<={'thread','before','limit'}: return 'history'
@@ -127,7 +128,7 @@ async def handle(request,member,origin):
         profile=await session_io.run(member,request)
         mode=_mode(request)
         writing=request.method=='POST'
-        if not allowed(profile,required_action(mode)):
+        if not allowed(profile,'view' if mode=='journal' else required_action(mode)):
             raise TenantLinearError('source_unavailable',404)
         _expected(request.query,profile)
         if mode=='queue_revision':
@@ -175,6 +176,14 @@ async def handle(request,member,origin):
                 raise ValueError
             if not isinstance(revision,str) or not re.fullmatch(r'[0-9a-f]{64}',revision):
                 raise TenantLinearError('external_route_changed',409)
+            if mode=='journal':
+                from tenant_instagram_ai_journal import authorize, read
+                await dialog_io.run(authorize,profile)
+                proof=await _fetch(url,headers,{'known':thread,'proof':'1'})
+                current=await session_io.run(member,request)
+                _expected(request.query,current)
+                result=await dialog_io.run(read,current,thread,revision,proof)
+                return web.json_response(result,headers={**HEADERS,'Cache-Control':'no-store'})
             if mode in ('reply','review','assign'):
                 from tenant_instagram_ai import draft
                 result=await draft(profile,request.query['ai'],data)
