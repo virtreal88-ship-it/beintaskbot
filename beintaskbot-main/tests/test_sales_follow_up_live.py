@@ -145,3 +145,38 @@ def test_only_assigned_staff_task_approval_is_available_during_takeover(workspac
         assert workspace.execute('SELECT count(*) AS n FROM saas_crm_native_tasks')[0]['n']==2
     states=workspace.execute("SELECT state,reason FROM saas_ai_conversation_state WHERE tenant_id=%s",(A,))
     assert states==[{'state':'human','reason':reason}]
+
+
+@pytest.mark.parametrize('state',['pending','no_answer','new_incoming','manual_task','cancelled','before_activation'])
+def test_missing_callback_requires_staff_confirmed_current_receipt(workspace,state):
+    from datetime import datetime, timedelta, timezone
+    from tenant_sales_pending_callback import read
+
+    command=prepare(workspace,outcome='no_answer' if state=='no_answer' else 'callback')
+    sequence=live.execute(PROFILE,command)['sales_sequence']['id']
+    workspace.execute("UPDATE saas_ai_follow_up_live SET last_step_at=now()-interval '2 minutes' WHERE id=%s",(sequence,))
+    workspace.commit()
+    live.tick()
+    operation=live.execute(PROFILE,{**REQUEST_ROUTE,'action':'list'})['sequences'][0]['operation_id']
+    workspace.execute("UPDATE saas_ai_tool_operations SET created_at=now()-interval '12 minutes' WHERE id=%s",(operation,))
+    workspace.execute("UPDATE saas_crm_native_tasks SET completed_at=now()-interval '15 minutes' WHERE id=%s",(command['task_id'],))
+    workspace.execute("""UPDATE saas_tenant_audit_events a SET created_at=t.completed_at FROM saas_crm_native_tasks t
+      WHERE a.tenant_id=t.tenant_id AND a.entity_id=t.id::text AND a.action='task_completed' AND t.id=%s""",(command['task_id'],))
+    if state=='new_incoming':
+        workspace.execute("""INSERT INTO saas_crm_messages(id,tenant_id,kommo_lead_id,external_id,channel,direction,body)
+          VALUES(%s,%s,41,'synthetic-contact-after-promise',%s,'incoming','Changed exact head')""",(str(uuid4()),A,'connect:'+CA))
+    if state=='manual_task':
+        extra=create(workspace,sales=False)
+        workspace.execute("UPDATE saas_crm_native_tasks SET origin=%s::jsonb WHERE id=%s",(json.dumps(ROUTE),extra))
+    if state=='cancelled':
+        workspace.execute("UPDATE saas_ai_tool_operations SET state='cancelled',resolved_at=now() WHERE id=%s",(operation,))
+    workspace.commit()
+    activated=datetime.now(timezone.utc)-timedelta(minutes=4 if state=='before_activation' else 30)
+    with workspace.cursor() as cur:
+        result=read(cur,PROFILE,sequence,activated_at=activated)
+        if state=='pending':
+            assert result['kind']=='callback_without_task' and result['task_id']==command['task_id']
+            assert read(cur,PROFILE,sequence,activated_at=activated)==result
+            assert 'Call back' not in str(result)
+        else:
+            assert result is None

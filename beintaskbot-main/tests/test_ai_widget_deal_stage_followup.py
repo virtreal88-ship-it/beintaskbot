@@ -68,7 +68,7 @@ def test_widget_follow_up_stops_on_external_deal_change(workspace,monkeypatch,ex
         assert moved['result']['deal_id']==result['result']['deal_id']
 
 
-@pytest.mark.parametrize('change',[None,'unattested','pending_page','late_seen','newer','rebind','reassigned'])
+@pytest.mark.parametrize('change',[None,'unattested','pending_page','late_seen','newer','rebind','reassigned','pending_callback'])
 def test_widget_callback_needs_complete_current_first_seen_and_staff_confirmation(workspace,monkeypatch,change):
     from tenant_beinsystems_operator_schema import migrate_widget_queue
     from tenant_ai_tool_source import widget_origin
@@ -100,14 +100,14 @@ def test_widget_callback_needs_complete_current_first_seen_and_staff_confirmatio
     scenario=str(uuid4())
     from tenant_ai_follow_up_store import execute as save_scenario
     save_scenario(PROFILE,AGENT,{'action':'save','id':scenario,'expected_version':0,'config':{
-        'name':'Retry Widget call','condition':'No answer by staff','enabled':True,'sales_event':'no_answer',
+        'name':'Retry Widget call','condition':'No answer by staff','enabled':True,'sales_event':'callback_requested' if change=='pending_callback' else 'no_answer',
         'message_limit':0,'steps':[{'kind':'task.create','delay':1,'unit':'minutes','content':'Call back'}]}})
     task=create(workspace,sales=True)
     with workspace.cursor() as cur:
         origin=widget_origin(cur,A,11,route,write=True)
     workspace.execute("UPDATE saas_crm_native_tasks SET origin=%s::jsonb WHERE id=%s",(runtime._json(origin),task))
     workspace.commit()
-    set_task_state(A,task,'completed',actor_id=11,sales_outcome='no_answer')
+    set_task_state(A,task,'completed',actor_id=11,sales_outcome='callback' if change=='pending_callback' else 'no_answer')
     request={key:value for key,value in route.items() if key!='kind'}
     command={**request,'action':'start_sales','task_id':task,'scenario_id':scenario,'scenario_version':1}
     if change in ('unattested','pending_page','late_seen'):
@@ -129,6 +129,25 @@ def test_widget_callback_needs_complete_current_first_seen_and_staff_confirmatio
     live.tick()
     state=live.execute(PROFILE,{**request,'action':'list'})['sequences'][0]
     assert state['operation_state']=='pending' and state['operation_mode']=='approval'
+    if change=='pending_callback':
+        from datetime import datetime,timedelta,timezone
+        from tenant_sales_pending_callback import read
+        workspace.execute("UPDATE saas_ai_tool_operations SET created_at=now()-interval '12 minutes' WHERE id=%s",(state['operation_id'],))
+        workspace.execute("UPDATE saas_crm_native_tasks SET completed_at=now()-interval '15 minutes' WHERE id=%s",(task,))
+        workspace.execute("""UPDATE saas_tenant_audit_events a SET created_at=t.completed_at FROM saas_crm_native_tasks t
+          WHERE a.tenant_id=t.tenant_id AND a.entity_id=t.id::text AND a.action='task_completed' AND t.id=%s""",(task,))
+        workspace.execute("UPDATE saas_widget_messages SET at=now()-interval '20 minutes',first_seen_at=now()-interval '18 minutes'")
+        workspace.execute("UPDATE saas_widget_dialogs SET checked_at=now()")
+        workspace.commit()
+        activated=datetime.now(timezone.utc)-timedelta(minutes=30)
+        with workspace.cursor() as cur:
+            fact=read(cur,PROFILE,first['id'],activated_at=activated)
+            assert fact['kind']=='callback_without_task' and fact['task_id']==task
+        workspace.execute("UPDATE saas_widget_dialogs SET active_snapshot=3")
+        workspace.commit()
+        with workspace.cursor() as cur:
+            assert read(cur,PROFILE,first['id'],activated_at=activated) is None
+        return
     if change=='newer':
         workspace.execute("""INSERT INTO saas_widget_messages(tenant_id,instance,chat_id,identity,mid,sender,
           author,body,attachment,at,fresh,first_seen_at,first_seen_generation,first_seen_revision)

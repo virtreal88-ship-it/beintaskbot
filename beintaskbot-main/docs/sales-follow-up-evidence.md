@@ -88,3 +88,15 @@ or unproved history suppresses the finding. Only the employee who currently
 owns both the task and the accepted dialog is notified. The bell rechecks
 that evidence and permissions at read time. The notice contains no customer
 or message text and links to the existing task. No Telegram or push is sent.
+
+### Callback marked by staff but no follow-up task yet
+
+The read-only hook checks an actual first completion with the callback
+outcome and a current, staff-started Follow-up whose due approval is still
+pending after the grace period. It rechecks the original route, active
+assignment, unchanged inbound and scenario, and absence of an open or
+already-created matching task. Connect and the website widget have local
+attestation paths; unproved remote sources do not participate. This does
+not infer a customer promise from model prose or claim that calls outside
+the CRM never happened. An internal notification for this case is not
+wired yet.
