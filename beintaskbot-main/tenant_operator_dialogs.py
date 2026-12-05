@@ -890,7 +890,7 @@ def decorate(row):
     # identity even when a stop rule, handoff, schedule, or admission gate
     # currently prevents automatic processing; those details stay in reason.
     elif item.get('agent_id') and item.get('agent_enabled') is True and item.get('agent_mode') in {'manual','review'}:
-        item['agent_status']='manual'
+        item['agent_status']=item['agent_mode']
     elif item.get('agent_id') and item.get('agent_mode')=='automatic' and operational and schedule_open and item.get('state')=='active' and item.get('display_state')=='active':
         item['agent_status']='automatic'
     elif item.get('agent_id'):
@@ -979,8 +979,8 @@ def apply_group_view(cur,tenant,dialog,*,snapshot=None):
                 from tenant_ai_agent_schedule import is_open
                 schedule_open=is_open(primary_agent.get('schedule') or {})
             except (ValueError,TypeError,KeyError):schedule_open=False
-        dialog['agent_status']='manual' if primary_agent.get('mode')=='manual' and primary_agent.get('enabled') else 'automatic' if primary_agent.get('mode')=='automatic' and usable and schedule_open and state=='active' else 'attention'
-        dialog['agent_status_reason']='' if dialog['agent_status'] in {'manual','automatic'} else (g.get('reason') or 'connect_admission_blocked')
+        dialog['agent_status']=primary_agent['mode'] if primary_agent.get('mode') in ('manual','review') and primary_agent.get('enabled') else 'automatic' if primary_agent.get('mode')=='automatic' and usable and schedule_open and state=='active' else 'attention'
+        dialog['agent_status_reason']='' if dialog['agent_status'] in {'manual','review','automatic'} else (g.get('reason') or 'connect_admission_blocked')
         if dialog['agent_status']=='attention' and primary_agent.get('mode')=='automatic' and not schedule_open:
             dialog['agent_status_reason']='outside_schedule'
         elif dialog['agent_status']=='attention' and primary_agent.get('mode')=='automatic' and (dialog.get('company_auto_send_enabled') is not True or not runtime_flag('AI_AGENTS_AUTO_SEND_ENABLED')):
@@ -1307,7 +1307,7 @@ def listing(profile,search='',channel='',agent='',state='',offset=0,*,all_rows=F
             owner_overview=False,search_overview=False,allow_mixed_history_card=False,observed_operator_id=None,
             include_message_revision=False,defer_busy_groups=False,own_work=False,work_operator_id=None):
     if lifecycle not in {'active','all','completed'}: raise TenantLinearError('Некорректный режим диалогов.',400)
-    if state not in {'','automatic','manual','needs_assignment','attention','no_agent'}: raise TenantLinearError('Некорректный статус.')
+    if state not in {'','automatic','manual','review','needs_assignment','attention','no_agent'}: raise TenantLinearError('Некорректный статус.')
     offset=max(0,min(int(offset),1000000))
     with _connect() as conn:
         from tenant_platform import _ensure_schema
@@ -2264,8 +2264,23 @@ def history(profile,provider,lead_id,channel='',conversation='',before=None,anch
                         and provider=='connect' and requested_route==history_scope['canonical_route']):
                     from tenant_ai_agents_store import can_resume_owned_connect
                     if can_resume_owned_connect(cur,tenant,policy,channel,conversation):
-                        dialog.update(controls_allowed=True,available_actions=['resume'],resume_allowed=True)
+                        dialog.update(controls_allowed=True,available_actions=['resume'],resume_allowed=True,can_resume_dialog_ai=True)
             lifecycle=dialog.get('lifecycle')
+            if (not colleague and not shared_archive and not owner_observer and not search_observer
+                    and provider=='connect' and not group_dialog and requested_route==history_scope['canonical_route']
+                    and lifecycle and lifecycle['state']=='accepted'
+                    and not restricted_ai and dialog.get('agent_mode') in {'automatic','review'}):
+                from tenant_ai_agents_store import can_resume_owned_connect
+                # Exact own-route resumption only; never show on protected safety stops.
+                if can_resume_owned_connect(cur,tenant,policy,channel,conversation):
+                    dialog['can_resume_dialog_ai']=True
+            if (group_dialog and not colleague and not shared_archive and not owner_observer and not search_observer
+                    and provider=='connect' and requested_route==history_scope['canonical_route']
+                    and lifecycle and dialog.get('resume_allowed') and 'resume' in dialog.get('available_actions',[])
+                    and action_capabilities.get('update',False) and policy.profile.get('role')=='owner'
+                    and (lifecycle.get('group_work') or {}).get('role')=='leader'):
+                # This is the existing group-resume operation, not a new grant.
+                dialog['can_resume_dialog_ai']=True
             work=(lifecycle or {}).get('group_work') or {}
             group_acceptance=work.get('id') if work.get('can_join') else None
             if (include_operator_events and not shared_archive and provider=='connect' and lifecycle and not anchor

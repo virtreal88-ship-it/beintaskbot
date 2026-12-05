@@ -103,6 +103,24 @@ def _command(command, *, require_route=True):
     return provider,channel,conversation,lead,review
 
 
+_REVIEW_PASSIVE_REASONS=frozenset({'automatic_assignment_pending','operator_agent_assigned'})
+_REVIEW_RESUMABLE_REASONS=frozenset({'operator_manual_control','manager_pause','manager_replied',
+          'human_handoff','operator_handoff','trigger_reply_sent_then_handoff','customer_requested_manager',
+          'connect_human_takeover','verified_employee_reply'})
+
+
+def review_blocked(state,reason):
+    if state=='paused':
+        # These reasons prevent sending automatically, not an editable draft
+        # in a dialog whose exact operator acceptance has already been proven.
+        return reason not in _REVIEW_PASSIVE_REASONS
+    return state=='human' and reason not in _REVIEW_PASSIVE_REASONS|{'operator_accepted','manual_mode'}
+
+
+def review_resume_allowed(state,reason):
+    return review_blocked(state,reason) and reason in _REVIEW_RESUMABLE_REASONS
+
+
 def _review_acceptance(cur, tenant, actor, route):
     provider,channel,conversation,lead=route
     if provider=='operator_widget':
@@ -123,8 +141,7 @@ def _review_acceptance(cur, tenant, actor, route):
                     AND provider='connect' AND channel_id=%s AND conversation_id=%s FOR SHARE""",
                     (tenant,channel,conversation))
                 state=cur.fetchone() or {}
-                if state.get('state')=='paused' or (state.get('state')=='human' and state.get('reason') not in
-                        {'operator_accepted','manual_mode','operator_agent_assigned','automatic_assignment_pending'}):
+                if review_blocked(state.get('state'),state.get('reason')):
                     raise TenantLinearError('ai_review_dialog_unavailable',409)
                 return (str(work['id']),work['revision'])
     raise TenantLinearError('ai_dialog_assignment_required',409)

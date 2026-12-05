@@ -1139,3 +1139,55 @@ def test_scoped_employee_can_resume_owned_chat_without_agent_management(episodes
     with pytest.raises(TenantLinearError):
         store.set_conversation_state(operator,'client','active',provider='connect',channel_id=CB)
     assert state(episodes)['operator_id']==33
+    episodes.execute("UPDATE saas_ai_conversation_state SET state='paused',reason='unverified_outbound_audio' WHERE tenant_id=%s::uuid AND channel_id=%s",(A,CA))
+    episodes.commit()
+    with pytest.raises(TenantLinearError,match='unverified_outbound_audio'):
+        store.set_conversation_state(PROFILE,'client','active',provider='connect',channel_id=CA)
+    assert episodes.execute("SELECT state FROM saas_ai_conversation_state WHERE tenant_id=%s::uuid AND channel_id=%s",(A,CA))[0]['state']=='paused'
+    episodes.commit()
+
+
+@pytest.mark.parametrize('reason,ordinary_draft,resume',[
+    ('automatic_assignment_pending',True,False),
+    ('operator_agent_assigned',True,False),
+    ('operator_manual_control',False,True),
+    ('unverified_outbound_audio',False,False),
+    ('conversation_identity_conflict',False,False),
+])
+def test_review_uses_proven_acceptance_and_only_resumes_known_pauses(episodes,monkeypatch,reason,ordinary_draft,resume):
+    from test_tenant_support_inbox import AGENT
+    import tenant_ai_agents_store as store
+    from tenant_dialog_reply_draft import _review_acceptance
+    monkeypatch.setenv('AI_AGENTS_ENABLED','1')
+    monkeypatch.setattr(store,'_connect',lambda:episodes)
+    episodes.execute("""INSERT INTO saas_tenant_integrations(tenant_id,provider,status,secrets)
+        VALUES(%s::uuid,'connect','connected',%s) ON CONFLICT DO NOTHING""",(A,b'synthetic'))
+    episodes.execute("""INSERT INTO saas_ai_agents(tenant_id,id,name,enabled,mode,model,scopes,created_by)
+        VALUES(%s::uuid,%s::uuid,'Synthetic review',true,'review','test-model',
+        jsonb_build_array(jsonb_build_object('provider','connect','channel_id',%s::text)),11)""",(A,AGENT,CA))
+    episodes.execute("""INSERT INTO saas_ai_agent_settings(tenant_id,enabled,operating_mode,auto_send_enabled)
+        VALUES(%s::uuid,true,'active',false)
+        ON CONFLICT(tenant_id) DO UPDATE SET enabled=true,operating_mode='active',auto_send_enabled=false""",(A,))
+    episodes.commit()
+    command(actor=33)
+    episodes.execute("""INSERT INTO saas_ai_conversation_state(tenant_id,provider,channel_id,conversation_id,agent_id,state,reason)
+      VALUES(%s::uuid,'connect',%s,'client',%s::uuid,'paused',%s)
+      ON CONFLICT(tenant_id,provider,channel_id,conversation_id) DO UPDATE
+      SET state='paused',reason=EXCLUDED.reason,agent_id=EXCLUDED.agent_id""",(A,CA,AGENT,reason))
+    episodes.commit()
+    with episodes.cursor() as cur:
+        with pytest.raises(TenantLinearError,match='ai_dialog_assignment_required'):
+            _review_acceptance(cur,A,11,('connect',CA,'client',41))
+        if ordinary_draft:
+            assert _review_acceptance(cur,A,33,('connect',CA,'client',41))
+        else:
+            with pytest.raises(TenantLinearError,match='ai_review_dialog_unavailable'):
+                _review_acceptance(cur,A,33,('connect',CA,'client',41))
+    episodes.commit()
+    if resume:
+        assert store.set_conversation_state(PROFILE,'client','active',provider='connect',channel_id=CA)['state']=='active'
+        with episodes.cursor() as cur:
+            assert _review_acceptance(cur,A,33,('connect',CA,'client',41))
+    else:
+        with pytest.raises(TenantLinearError):
+            store.set_conversation_state(PROFILE,'client','active',provider='connect',channel_id=CA)

@@ -143,6 +143,24 @@
     scheduleMon:['Пн','B.e.','Mon'],scheduleTue:['Вт','Ç.a.','Tue'],scheduleWed:['Ср','Ç.','Wed'],
     scheduleThu:['Чт','C.a.','Thu'],scheduleFri:['Пт','C.','Fri'],scheduleSat:['Сб','Ş.','Sat'],scheduleSun:['Вс','B.','Sun']
   });
+  Object.assign(copy,{
+    aiModeReview:['ИИ · Полуавтоматический','AI · Yarı avtomatik','AI · Semi-automatic'],
+    filterAiReview:['Полуавтоматический','Yarı avtomatik','Semi-automatic'],
+    reviewPaused:['Черновики ИИ приостановлены','AI qaralamaları dayandırılıb','AI drafts are paused'],
+    reviewDraftAccept:['Примите диалог, чтобы получать черновики ИИ','AI qaralamaları üçün dialoqu qəbul edin','Accept the conversation for AI drafts'],
+    reviewDraftNextIncoming:['ИИ предложит черновик на новое входящее','Yeni mesaja AI qaralama təklif edəcək','AI will suggest a draft for new incoming messages'],
+    resumeReview:['Возобновить черновики ИИ','AI qaralamalarını davam etdir','Resume AI drafts'],
+    resumeDialogAi:['Возобновить ИИ','AI-ni davam etdir','Resume AI'],
+    resumeCheckIdentity:['Возобновление недоступно: не подтверждён источник или номер диалога.',
+      'Davam etmək olmur: dialoqun mənbəyi və ya nömrəsi təsdiqlənməyib.',
+      'Cannot resume: the conversation source or number is not verified.'],
+    resumeCheckAudio:['Возобновление недоступно: не подтверждён исходящий голосовой ответ.',
+      'Davam etmək olmur: göndərilən səsli cavab təsdiqlənməyib.',
+      'Cannot resume: the outgoing voice response is not verified.'],
+    resumeReviewConfirm:['Возобновить черновики ИИ в этом диалоге? Ответы автоматически не отправляются.',
+      'Bu dialoqda AI qaralamaları davam etsin? Cavablar avtomatik göndərilmir.',
+      'Resume AI drafts in this conversation? Replies will not be sent automatically.']
+  });
   function translate(){for(const [node,key] of nodes)if(node.isConnected)node.textContent=t(key);document.querySelectorAll('[data-i18n]').forEach(node=>{const value=t(node.dataset.i18n);if(node.textContent!==value)node.textContent=value;});document.querySelectorAll('[data-i18n-placeholder]').forEach(node=>node.placeholder=t(node.dataset.i18nPlaceholder));}
   function setLanguage(value){if(!supported.includes(value))return;language=value;document.documentElement.lang=value;try{localStorage.setItem('tenant-app-language',value);localStorage.setItem('crm.site.language',value);}catch{}translate();document.dispatchEvent(new CustomEvent('tenant-language',{detail:{language}}));}
   window.tenantI18n={t,reason,capture,translate,setLanguage,get language(){return language},date:value=>value?new Date(value).toLocaleString({ru:'ru-RU',az:'az-AZ',en:'en-GB'}[language]):'—',source:value=>reverse.has(String(value))?t(reverse.get(String(value))):String(value||'')};

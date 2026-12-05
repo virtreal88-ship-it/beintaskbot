@@ -1762,7 +1762,7 @@ def _decorate_conversation_state(item):
 
 def _assert_resume_allowed(cur, tenant, provider, conversation, channel_id):
     """Resume only a tracked, still-admissible dialogue; never revive old work."""
-    cur.execute('''SELECT cs.state,COALESCE(cs.agent_id,j.agent_id)::text AS agent_id,
+    cur.execute('''SELECT cs.state,cs.reason,COALESCE(cs.agent_id,j.agent_id)::text AS agent_id,
         a.enabled AS agent_enabled,a.mode AS agent_mode,a.scopes,s.enabled AS company_enabled,
         s.emergency_stop AS company_emergency_stop,s.auto_send_enabled,t.status AS tenant_status
       FROM saas_ai_conversation_state cs
@@ -1778,6 +1778,15 @@ def _assert_resume_allowed(cur, tenant, provider, conversation, channel_id):
     row = cur.fetchone()
     if not row or str(row.get('state') or '') not in {'human', 'paused'}:
         raise TenantLinearError('Bu dialoq Resume üçün dayandırılmış vəziyyətdə deyil.', 409)
+    if provider=='connect':
+        reason=row.get('reason') or ''
+        if reason in {'conversation_identity_conflict','unverified_outbound_audio','legacy_channel_ambiguous'}:
+            raise TenantLinearError(reason,409)
+        from tenant_ai_group_coordination import group_jid
+        if row.get('agent_mode')=='review' and not group_jid(conversation):
+            from tenant_dialog_reply_draft import review_resume_allowed
+            if not review_resume_allowed(row['state'],reason):
+                raise TenantLinearError('ai_review_dialog_unavailable',409)
     block = _resume_block_reason(row, provider)
     if block:
         messages = {
@@ -1817,13 +1826,18 @@ def can_resume_owned_connect(cur,tenant,policy,channel,conversation):
     row=workflow(cur,tenant,channel,conversation)
     if not row or row['state']!='accepted' or str(row['operator_id'])!=str(policy.profile.get('telegram_id')):
         return False
-    cur.execute("""SELECT 1 FROM saas_ai_conversation_state s
+    cur.execute("""SELECT s.state,s.reason,a.mode FROM saas_ai_conversation_state s
         JOIN saas_ai_agents a ON a.tenant_id=s.tenant_id AND a.id=s.agent_id
         WHERE s.tenant_id=%s::uuid AND s.provider='connect' AND s.channel_id=%s AND s.conversation_id=%s
-          AND s.state IN ('human','paused') AND a.enabled AND a.mode='automatic' AND a.archived_at IS NULL""",
+          AND s.state IN ('human','paused') AND a.enabled AND a.mode IN ('automatic','review') AND a.archived_at IS NULL""",
         (tenant,channel,conversation))
-    if not cur.fetchone():
+    candidate=cur.fetchone()
+    if not candidate:
         return False
+    if candidate['mode']=='review':
+        from tenant_dialog_reply_draft import review_resume_allowed
+        if not review_resume_allowed(candidate['state'],candidate.get('reason')):
+            return False
     try:
         _assert_resume_allowed(cur,tenant,'connect',conversation,channel)
     except TenantLinearError:

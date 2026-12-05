@@ -2086,7 +2086,7 @@
     setOptions('operatorChannel',[],'allChannels');setOptions('operatorAgent',[],'allAgents');setStates();setQueueModes();
     renderSourceBar();
   }
-  function setStates(){const select=$('operatorState'),value=select.value;select.innerHTML='<option value="">'+t('allStates')+'</option>'+['automatic','manual','needs_assignment','attention','no_agent'].map(key=>`<option value="${key}">${t(key==='automatic'?'filterAiAutomatic':key==='manual'?'filterAiManual':key==='needs_assignment'?'filterNeedsAssignment':key==='attention'?'filterNeedsReview':'filterNoAgent')}</option>`).join('');select.value=[...select.options].some(option=>option.value===value)?value:'';}
+  function setStates(){const select=$('operatorState'),value=select.value;select.innerHTML='<option value="">'+t('allStates')+'</option>'+['automatic','review','manual','needs_assignment','attention','no_agent'].map(key=>`<option value="${key}">${t(key==='automatic'?'filterAiAutomatic':key==='review'?'filterAiReview':key==='manual'?'filterAiManual':key==='needs_assignment'?'filterNeedsAssignment':key==='attention'?'filterNeedsReview':'filterNoAgent')}</option>`).join('');select.value=[...select.options].some(option=>option.value===value)?value:'';}
   const bulkText=key=>({preview:{ru:'Предпросмотр массового назначения',az:'Kütləvi təyinatın önizləməsi',en:'Preview bulk assignment'},title:{ru:'Проверка назначений',az:'Təyinatların yoxlanması',en:'Assignment review'},confirm:{ru:'Назначить подходящих агентов',az:'Uyğun agentləri təyin et',en:'Assign eligible agents'},summary:{ru:'Диалогов: {total}; уже назначено: {assigned}; один кандидат: {one}; несколько: {multiple}; нет кандидатов: {none}; группы: {groups}; подходят: {groupEligible}; handoff: {handoff}.',az:'Dialoqlar: {total}; artıq təyin edilib: {assigned}; bir namizəd: {one}; bir neçə: {multiple}; namizəd yoxdur: {none}; qruplar: {groups}; uyğun qruplar: {groupEligible}; handoff: {handoff}.',en:'Dialogues: {total}; already assigned: {assigned}; one candidate: {one}; multiple: {multiple}; none: {none}; groups: {groups}; eligible groups: {groupEligible}; handoffs: {handoff}.'},confirmPrompt:{ru:'Назначить единственного подходящего агента во всех показанных подходящих диалогах и группах? Автоответы останутся выключенными; существующие handoff и состояния сохраняются.',az:'Göstərilən uyğun dialoq və qruplarda yeganə uyğun agent təyin edilsin? Avtomatik cavablar söndürülmüş qalacaq; mövcud handoff və vəziyyətlər saxlanılır.',en:'Assign the only eligible agent to every shown eligible dialogue and group? Automatic replies remain off; existing handoffs and states are preserved.'},done:{ru:'Назначение завершено: {assigned}; пропущено из-за изменений или ошибок: {skipped}.',az:'Təyinat tamamlandı: {assigned}; dəyişiklik və ya xətalara görə buraxıldı: {skipped}.',en:'Assignment complete: {assigned}; skipped due to changes or errors: {skipped}.'}}[key]?.[i18n.language]||'');
   function bulkCopy(key,params={}){let value=bulkText(key);for(const [name,text]of Object.entries(params))value=value.replaceAll('{'+name+'}',String(text));return value;}
   const bulkField=(key)=>({ru:{channel:'Номер WhatsApp / канал',chooseChannel:'Выберите канал',agent:'AI-агент',chooseAgent:'Выберите агента',review:'Проверить подходящие диалоги',missing:'Выберите канал и агента.',noChannels:'Нет активных привязанных WhatsApp-каналов.',warning:'Назначение не включает автоматические ответы. Существующие назначения и handoff не меняются.'},az:{channel:'WhatsApp nömrəsi / kanal',chooseChannel:'Kanal seçin',agent:'AI agent',chooseAgent:'Agent seçin',review:'Uyğun dialoqları yoxla',missing:'Kanal və agent seçin.',noChannels:'Aktiv qoşulmuş WhatsApp kanalı yoxdur.',warning:'Təyinat avtomatik cavabları aktivləşdirmir. Mövcud təyinatlar və handoff dəyişmir.'},en:{channel:'WhatsApp number / channel',chooseChannel:'Choose a channel',agent:'AI agent',chooseAgent:'Choose an agent',review:'Review eligible dialogues',missing:'Select a channel and agent.',noChannels:'No active linked WhatsApp channels.',warning:'Assignment does not enable automatic replies. Existing assignments and handoffs remain unchanged.'}}[i18n.language]||{})[key]||key;
@@ -5140,18 +5140,20 @@
     if(route.group_coordination?.primary_agent_id&&route.group_coordination.state==='active'){
       if(route.agent_status==='error')return t('aiStatusError');
       if(route.agent_status==='automatic')return t('aiModeAutomatic');
+      if(route.agent_status==='review')return t('aiModeReview');
       if(route.agent_status==='attention')return t('aiNeedsAttention');
       if(route.agent_mode==='manual')return t('groupAgentManual');
       return t('groupAgentAssigned');
     }
     if(route.agent_status==='error')return t('aiStatusError');
     if(route.agent_status==='automatic')return t('aiModeAutomatic');
+    if(route.agent_status==='review'||(route.agent_status==='manual'&&route.agent_mode==='review'))return t('aiModeReview');
     if(route.agent_status==='manual')return t('aiModeManual');
     if(route.agent_status==='attention')return t('aiNeedsAttention');
     if(route.agent_status==='needs_assignment')return t('assignmentRequired');
     if(route.group_coordination&&!route.group_coordination.primary_agent_id)return (route.group_coordination.assignments||[]).length?t('groupNoCurrentAgent'):t('groupAssignmentRequired');
     if(!route.agent_id)return (route.agent_assignment?.agents?.length||0)?t('assignmentRequired'):t('noAvailableAgent');
-    return route.agent_available?(route.agent_mode==='manual'?t('aiModeManual'):t('aiModeAutomatic')):t('aiNeedsAttention');
+    return route.agent_available?(route.agent_mode==='manual'?t('aiModeManual'):route.agent_mode==='review'?t('aiModeReview'):t('aiModeAutomatic')):t('aiNeedsAttention');
   }
   function assignmentLabel(route){
     if(route.assignment_display?.assigned)return route.assignment_display.name;
@@ -5160,13 +5162,21 @@
   }
   function compactAgentModeLabel(route){
     const lang=window.tenantI18n?.language||'ru';
-    const labels={ru:{manual:'AI · Ручной',automatic:'AI · Авто',attention:'AI · Проверка'},az:{manual:'AI · Əl',automatic:'AI · Avto',attention:'AI · Yoxla'},en:{manual:'AI · Manual',automatic:'AI · Auto',attention:'AI · Check'}};
-    const status=route.agent_status||((route.agent_id&&route.agent_available)?(route.agent_mode==='manual'?'manual':'automatic'):'');
+    const labels={ru:{review:'AI · Полуавто',manual:'AI · Ручной',automatic:'AI · Авто',attention:'AI · Проверка'},az:{review:'AI · Yarı avto',manual:'AI · Əl',automatic:'AI · Avto',attention:'AI · Yoxla'},en:{review:'AI · Semi-auto',manual:'AI · Manual',automatic:'AI · Auto',attention:'AI · Check'}};
+    const status=route.agent_status==='manual'&&route.agent_mode==='review'?'review':route.agent_status||((route.agent_id&&route.agent_available)?(route.agent_mode||'automatic'):'');
     return labels[lang]?.[status]||agentModeLabel(route);
   }
   function dialogCondition(route){
     if(route.handoff_active)return t('handoffActive');
     if(route.agent_mode==='manual'&&route.agent_id)return t('manualCopilotAvailable');
+    if(!route.can_resume_dialog_ai&&['conversation_identity_conflict','legacy_channel_ambiguous','unverified_outbound_audio'].includes(route.reason)){
+      return t(route.reason==='unverified_outbound_audio'?'resumeCheckAudio':'resumeCheckIdentity');
+    }
+    if(route.agent_mode==='review'&&route.agent_id&&route.provider==='connect'&&!route.group_coordination){
+      if(route.can_resume_dialog_ai)return t('reviewPaused');
+      if(reviewDraftPaused(route))return '';
+      return route.lifecycle?.state==='accepted'?t('reviewDraftNextIncoming'):t('reviewDraftAccept');
+    }
     if(route.state==='paused')return t('automaticRepliesPaused');
     if(route.state==='human')return route.reason==='operator_agent_assigned'?t('assignedNotResumed'):t('automaticRepliesStopped');
     return '';
@@ -5234,7 +5244,7 @@
   function openDialogDiagnostics(route,trigger=$('operatorMoreActions')?.querySelector('summary')){
     const current=++diagnosticRevision,chat=$('chatRows');diagnosticScroll=chat?chat.scrollTop:0;let modal=$('operatorDiagnosticsModal');if(!modal){modal=document.createElement('section');modal.id='operatorDiagnosticsModal';modal.hidden=true;document.body.append(modal);}if(modal.hidden)diagnosticFocus=trigger;modal.hidden=false;modal.innerHTML=`<div class="operator-diagnostics-backdrop" data-operator-diagnostics-close></div><article class="operator-diagnostics-card" role="dialog" aria-modal="true" aria-labelledby="operatorDiagnosticsTitle"><header><div><h2 id="operatorDiagnosticsTitle"></h2><p id="operatorDiagnosticsSubject"></p></div><button type="button" class="outline" id="operatorDiagnosticsClose"></button></header><div id="operatorDiagnosticsBody" class="operator-diagnostics-body" aria-live="polite"><div id="operatorAiDiagnostics"></div><div id="operatorReplyDiagnostics"></div></div></article>`;$('operatorDiagnosticsTitle').textContent=t('diagnostics');$('operatorDiagnosticsSubject').textContent=dialogTitle(route)+' · '+(assignmentLabel(route));$('operatorDiagnosticsClose').textContent=dx('close');$('operatorDiagnosticsClose').onclick=closeDialogDiagnostics;modal.querySelector('[data-operator-diagnostics-close]').onclick=closeDialogDiagnostics;const body=$('operatorAiDiagnostics');body.append(dxNode('p',dx('checking')));window.tenantChatSend?.renderDiagnostics?.($('operatorReplyDiagnostics'));$('operatorDiagnosticsClose').focus();
     const identityQuery=new URLSearchParams({expected_tenant_id:member?.tenant_id||'',expected_user_id:member?.telegram_id||'',limit:'30'}),isCurrent=()=>current===diagnosticRevision&&currentDialog?.lead_id===route.lead_id&&currentDialog?.channel_id===route.channel_id&&currentDialog?.conversation_id===route.conversation_id&&!modal.hidden;
-    readAiDiagnostics('state?'+identityQuery).then(state=>{if(!isCurrent())return;body.replaceChildren();const agent=(state.agents||[]).find(item=>String(item.id)===String(route.agent_id||'')),channel=agent?.channels?.find(item=>item.provider===route.provider&&String(item.channel_id||'')===String(route.channel_id||'')),codes=channel?.reason_codes||[],recommendations=[];if(!agent){diagnosisRow(body,'unknown',dx('agentUnknown'),route.agent_name||dx('noData'));recommendations.push(dx('administrator'));}else{diagnosisRow(body,agent.enabled?'ok':'blocked',agent.enabled?dx('agent'):dx('agentOff'),agent.name);diagnosisRow(body,'ok',dx('mode'),agent.mode==='automatic'?'Automatic':'Manual');}
+    readAiDiagnostics('state?'+identityQuery).then(state=>{if(!isCurrent())return;body.replaceChildren();const agent=(state.agents||[]).find(item=>String(item.id)===String(route.agent_id||'')),channel=agent?.channels?.find(item=>item.provider===route.provider&&String(item.channel_id||'')===String(route.channel_id||'')),codes=channel?.reason_codes||[],recommendations=[];if(!agent){diagnosisRow(body,'unknown',dx('agentUnknown'),route.agent_name||dx('noData'));recommendations.push(dx('administrator'));}else{diagnosisRow(body,agent.enabled?'ok':'blocked',agent.enabled?dx('agent'):dx('agentOff'),agent.name);diagnosisRow(body,'ok',dx('mode'),agent.mode==='review'?t('filterAiReview'):agent.mode==='automatic'?t('filterAiAutomatic'):t('filterAiManual'));}
       const channelBlocked=route.channel_active===false||route.connected===false||codes.some(code=>['integration_disconnected','channel_connection_unconfirmed','channel_not_in_catalog'].includes(code));if(!channel)diagnosisRow(body,'unknown',dx('channelUnknown'),route.channel_name||dx('noData'));else diagnosisRow(body,channelBlocked?'blocked':'ok',channelBlocked?dx('channelOff'):dx('channel'),route.channel_name||channel.name||dx('noData'));if(channelBlocked)recommendations.push(dx('checkChannel'));
       const isGroup=route.customer_kind==='group',groupsAllowed=channel?.group_messages_allowed===true;if(isGroup){diagnosisRow(body,!channel?'unknown':groupsAllowed?'ok':'blocked',groupsAllowed?dx('groups'):dx('groupsOff'),groupsAllowed?route.channel_name||channel?.name:dxReason('group_messages_not_allowed'));if(!groupsAllowed)recommendations.push(dx('allowGroups'));}else diagnosisRow(body,'ok',dx('groupsPrivate'),route.channel_name||dx('noData'));
       if(!agent)diagnosisRow(body,'unknown',dx('schedule'),dx('noData'));else if(!agent.schedule?.start&&!agent.schedule?.windows?.length)diagnosisRow(body,'ok',dx('scheduleAny'),dx('noData'));else {diagnosisRow(body,agent.schedule_open===true?'ok':'blocked',agent.schedule_open===true?dx('schedule'):dx('scheduleOff'),(agent.schedule.windows||[agent.schedule]).map(w=>w.start+'–'+w.end).join(' · ')+' · '+(agent.schedule.timezone||dx('noData')));if(agent.schedule_open===false)recommendations.push(dx('checkSchedule'));}
@@ -5506,10 +5516,16 @@
     return true;
   }
   const reviewAttempts=new Set(),draftFlights=new Set();
+  function reviewDraftPaused(route){
+    const passive=['automatic_assignment_pending','operator_agent_assigned'];
+    if(route.state==='paused')return !passive.includes(route.reason);
+    if(route.state==='human')return ![...passive,'operator_accepted','manual_mode'].includes(route.reason);
+    return false;
+  }
   function canScheduleExistingDraft(route){
     return route?.can_send===true&&route.lifecycle?.state==='accepted'
       &&String(route.lifecycle.operator_id)===String(member?.telegram_id)
-      &&(route.provider==='operator_widget'||route.provider==='connect'&&route.agent_mode==='review');
+      &&(route.provider==='operator_widget'||route.provider==='connect'&&route.agent_mode==='review'&&!reviewDraftPaused(route));
   }
   function scheduleExistingDraftReview(page){
     const route=page?.dialog,input=$('chatText'),version=epoch,revision=openRevision;
@@ -5633,10 +5649,11 @@
     const openParticipantMenu=button=>{host.querySelectorAll('[data-participant-context-menu]').forEach(menu=>menu.remove());const menu=document.createElement('div'),rename=document.createElement('button');menu.className='operator-participant-menu';menu.dataset.participantContextMenu='true';menu.setAttribute('role','menu');rename.type='button';rename.dataset.participantRename='true';rename.textContent=t('editParticipantName');menu.append(rename);if(canManageEmployeeIdentities()){const link=document.createElement('button');link.type='button';link.dataset.participantEmployeeLink='true';link.dataset.participantJid=button.dataset.participantJid||'';link.textContent=t('markAsEmployee');menu.append(link);}button.closest('.operator-message-meta')?.append(menu);rename.focus();};
     host.onclick=event=>{const back=event.target.closest('[data-operator-back]');if(back&&host.contains(back)){closeDialog();return;}const link=event.target.closest('[data-participant-employee-link]');if(link&&host.contains(link)){beginParticipantEmployeeLink(link);return;}const rename=event.target.closest('[data-participant-rename]');if(rename&&host.contains(rename)){const name=rename.closest('.operator-message-meta')?.querySelector('[data-participant-menu]');if(name)beginParticipantRename(name);return;}const button=event.target.closest('[data-participant-menu]');if(button&&host.contains(button)){openParticipantMenu(button);return;}host.querySelectorAll('[data-participant-context-menu]').forEach(menu=>menu.remove());};
     host.onkeydown=event=>{const button=event.target.closest?.('[data-participant-menu]');if(button&&(event.key==='Enter'||event.key===' ')){event.preventDefault();openParticipantMenu(button);}};
-    const actions=new Set(route.lifecycle_enabled?[]:route.available_actions||[]),primaryHost=$('operatorPrimaryAction'),moreHost=$('operatorMenuExtra');
+    const actions=new Set(route.lifecycle_enabled?(route.can_resume_dialog_ai===true?['resume']:[]):route.available_actions||[]),primaryHost=$('operatorPrimaryAction'),moreHost=$('operatorMenuExtra');
     const actionButton=(label,action,primary=false)=>{const button=document.createElement('button');button.type='button';button.className=primary?'primary':'outline';button.textContent=t(label);button.dataset.operatorAction=action;button.disabled=!route.controls_allowed;button.onclick=async()=>{button.disabled=true;try{await changeState(route,action);if(same())await openDialog(route);}catch(error){if(same())$('operatorChatError').textContent=error.message;}finally{if(button.isConnected)button.disabled=!route.controls_allowed;}};return button;};
     const resumeUiAllowed=actions.has('resume')&&route.agent_mode!=='manual';
-    let primaryAction='';if(actions.has('pause')){primaryAction='pause';primaryHost.append(actionButton('switchToManual','pause',true));}else if(resumeUiAllowed){primaryAction='resume';primaryHost.append(actionButton('resumeAutomatic','resume',true));}
+    const resumeLabel=route.agent_mode==='review'?'resumeReview':route.agent_status==='restricted'||route.lifecycle_enabled?'resumeDialogAi':'resumeAutomatic';
+    let primaryAction='';if(actions.has('pause')){primaryAction='pause';primaryHost.append(actionButton('switchToManual','pause',true));}else if(resumeUiAllowed&&!route.lifecycle_enabled){primaryAction='resume';primaryHost.append(actionButton(resumeLabel,'resume',true));}
     if(route.provider==='connect'&&!route.archive_read_only){const configure=document.createElement('button');configure.type='button';configure.className='outline';configure.textContent=t('groupSettingsTitle');configure.dataset.operatorGroupSettings='true';configure.onclick=()=>openGroupSettings(route);primaryHost.append(configure);}
     const menu=$('operatorMoreActions'),menuList=moreHost;
     const appendMenu=button=>{button.setAttribute('role','menuitem');menuList.append(button);};
@@ -5666,7 +5683,7 @@
     }
     if(actions.has('pause')&&primaryAction!=='pause')appendMenu(actionButton('switchToManual','pause'));
     if(actions.has('handoff')&&primaryAction!=='handoff')appendMenu(actionButton('takeover','handoff'));
-    if(resumeUiAllowed&&primaryAction!=='resume')appendMenu(actionButton('resumeAutomatic','resume'));
+    if(resumeUiAllowed&&primaryAction!=='resume')appendMenu(actionButton(resumeLabel,'resume'));
     const websiteChat=route.provider==='operator_widget';
     const whatsappTabs=route.provider==='connect'&&(route.can_add_internal_comment===true||
       capabilities.operator_widget===true&&(route.wecall||/@(s\.whatsapp\.net|g\.us|lid)$/i.test(route.conversation_id||'')));
@@ -6238,7 +6255,7 @@
       document.addEventListener(event,stop,{signal:listeners.signal});
   }
   async function changeState(route,action){
-    if(action==='resume'&&!window.confirm(t('resumeConfirm')))return;
+    if(action==='resume'&&!window.confirm(t(route.agent_mode==='review'?'resumeReviewConfirm':'resumeConfirm')))return;
     const result=await api('conversations/'+encodeURIComponent(route.conversation_id)+'/'+action,'POST',{provider:route.provider,channel_id:route.channel_id,reason:action==='pause'?'operator_manual_control':action==='handoff'?'operator_handoff':'operator_resume'});
     await refresh();document.dispatchEvent(new CustomEvent('tenant-dialog-state',{detail:{route,result}}));if(action==='handoff')document.dispatchEvent(new CustomEvent('tenant-support-changed'));return result;
   }
