@@ -20,14 +20,21 @@
     az:{title:'AI jurnalı',close:'Bağla',loading:'Yüklənir…',error:'Jurnalı yükləmək mümkün olmadı.',empty:'Bu dialoq üçün qeyd yoxdur.',time:'Gələn mesajın vaxtı',queued:'Növbədə',processing:'Emal olunur',sent:'Göndərildi',skipped:'Ötürüldü',unknown:'Göndəriş təsdiqlənməyib',ai_agent_handoff:'Əməkdaş tələb olunur',ai_agent_paused:'Avtomatik cavablar dayandırılıb',ai_agent_resumed:'Avtomatik cavablar bərpa olunub',ai_task_created:'AI tapşırıq yaratdı',action:'CRM əməliyyatı təsdiqləndi',settings_changed:'Parametrlər dəyişdi',conversation_changed:'Dialoq dəyişdi',staff_control:'Dialoqu əməkdaş idarə edir və ya AI dayandırılıb',needs_employee:'Əməkdaş tələb olunur',expired:'Emal müddəti başa çatıb',schedule:'İş vaxtından kənar',limit:'Limitə çatılıb',disabled:'Avtomatik cavab əlçatan deyil',no_reply:'Cavab hazırlanmayıb',delivery_unconfirmed:'Göndəriş təsdiqlənməyib',other:'Səbəb göstərilməyib'},
     en:{title:'AI journal',close:'Close',loading:'Loading…',error:'Could not load the journal.',empty:'No entries for this conversation.',time:'Incoming message time',queued:'Queued',processing:'Processing',sent:'Sent',skipped:'Skipped',unknown:'Send unconfirmed',ai_agent_handoff:'Staff needed',ai_agent_paused:'Automatic replies paused',ai_agent_resumed:'Automatic replies resumed',ai_task_created:'AI created a task',action:'CRM action confirmed',settings_changed:'Settings changed',conversation_changed:'Conversation changed',staff_control:'Staff control or AI pause',needs_employee:'Staff needed',expired:'Processing window expired',schedule:'Outside working hours',limit:'Limit reached',disabled:'Automatic reply unavailable',no_reply:'No reply generated',delivery_unconfirmed:'Send unconfirmed',other:'Reason unspecified'}
   };
-  function mountJournal(view,secondary,member,isCurrent){
+  const journalMore={
+    ru:{unrecorded:'Для этой переписки нет записей с подтверждённым источником.',drafted:'Черновик готов',failed:'Обработка не удалась',statusTime:'Обновлено',actionsOnly:'Для этого источника доступны только подтверждённые действия ИИ.'},
+    az:{unrecorded:'Bu yazışma üçün mənbəyi təsdiqlənmiş qeyd yoxdur.',drafted:'Qaralama hazırdır',failed:'Emal uğursuz oldu',statusTime:'Yenilənib',actionsOnly:'Bu mənbə üçün yalnız təsdiqlənmiş AI əməliyyatları göstərilir.'},
+    en:{unrecorded:'There are no source-verified records for this conversation.',drafted:'Draft prepared',failed:'Processing failed',statusTime:'Updated',actionsOnly:'Only confirmed AI actions are available for this source.'}
+  };
+  function mountJournal(view,secondary,member,isCurrent,requestJournal,menuHost){
     if(member?.role!=='owner'||!secondary)return;
     const disclosure=secondary.querySelector('#operatorMoreActions'),menu=disclosure?.querySelector('[role=menu]');
     if(!menu)return;
     const language=window.tenantI18n?.language;
-    const t=journalCopy[language]||journalCopy.en;
+    const t={...(journalCopy[language]||journalCopy.en),...(journalMore[language]||journalMore.en)};
     const button=element('button',t.title,'outline');
-    button.dataset.instagramAiJournal='';menu.append(button);view.updateMenu();
+    if(!requestJournal)button.dataset.instagramAiJournal='';
+    button.dataset.dialogAiJournal='';button.setAttribute('role','menuitem');
+    (menuHost||menu).append(button);view.updateMenu?.();
     const modal=element('dialog');modal.dataset.instagramJournalPanel='';modal.setAttribute('aria-label',t.title);
     modal.style.inlineSize='min(34rem,calc(100% - 2rem))';
     modal.style.maxBlockSize='calc(100% - 2rem)';modal.style.overflow='auto';
@@ -35,29 +42,38 @@
     const close=element('button','×','outline');close.setAttribute('aria-label',t.close);
     const body=element('div','','operator-client-panel-content');body.setAttribute('aria-live','polite');
     header.append(element('h2',t.title),close);modal.append(header,body);
-    let read=null;
+    let read=null, observer=null;
     close.onclick=()=>modal.close();
     modal.addEventListener('close',()=>{
-      read?.abort();read=null;body.replaceChildren();modal.remove();
-      if(isCurrent()&&!view.abort.signal.aborted){
+      observer?.disconnect();observer=null;read?.abort();read=null;body.replaceChildren();modal.remove();
+      if(isCurrent()&&!view.abort?.signal.aborted){
         const summary=disclosure.querySelector('summary');if(summary?.isConnected)summary.focus();
       }
     });
-    view.abort.signal.addEventListener('abort',()=>{read?.abort();modal.remove();},{once:true});
+    view.abort?.signal.addEventListener('abort',()=>{observer?.disconnect();read?.abort();modal.remove();},{once:true});
     button.onclick=async()=>{
-      if(!isCurrent()||view.abort.signal.aborted||modal.open)return;
+      if(!isCurrent()||view.abort?.signal.aborted||modal.open)return;
       disclosure.open=false;document.body.append(modal);modal.showModal();
+      observer=new MutationObserver(()=>{if(modal.open&&(!disclosure.isConnected||!isCurrent()))modal.close();});
+      observer.observe(document.getElementById('view-dialogs')||document.body,{childList:true,subtree:true});
       body.replaceChildren(element('p',t.loading));
       const pending=read=new AbortController();
-      const stillHere=()=>read===pending&&modal.open&&isCurrent()&&!view.abort.signal.aborted;
-      const route=view.route;
-      const params=new URLSearchParams({journal:'1',thread:route.conversation_id,source_revision:route.source_revision,
-        expected_tenant_id:member.tenant_id,expected_user_id:member.telegram_id});
+      const stillHere=()=>read===pending&&modal.open&&isCurrent()&&!view.abort?.signal.aborted;
       try{
-        const response=await fetch('/api/platform/integrations/instagram/dialogs?'+params,
-          {credentials:'same-origin',cache:'no-store',signal:pending.signal});
-        if(!response.ok)throw Error();
+        let response;
+        if(requestJournal)response=await requestJournal(pending.signal);
+        else{
+          const route=view.route;
+          const params=new URLSearchParams({journal:'1',thread:route.conversation_id,source_revision:route.source_revision,
+            expected_tenant_id:member.tenant_id,expected_user_id:member.telegram_id});
+          response=await fetch('/api/platform/integrations/instagram/dialogs?'+params,
+            {credentials:'same-origin',cache:'no-store',signal:pending.signal});
+        }
         const data=await response.json();
+        if(!response.ok){
+          if(stillHere()&&data.error==='journal_route_unrecorded'){body.replaceChildren(element('p',t.unrecorded));return;}
+          throw Error();
+        }
         if(!stillHere())return;
         if(!Array.isArray(data.entries))throw Error();
         const list=element('ul');
@@ -68,11 +84,12 @@
             :(Object.hasOwn(t,entry.kind)?t[entry.kind]:t.action);
           if(!label)continue;
           const row=element('li'),at=element('time',stamp.toLocaleString(language));at.dateTime=stamp.toISOString();
-          row.append(element('strong',label),element('span',' · '+(attempt?t.time+': ':'')),at);
+          row.append(element('strong',label),element('span',' · '+(attempt?(entry.time_kind==='status'?t.statusTime:t.time)+': ':'')),at);
           if(attempt&&entry.reason)row.append(element('p',Object.hasOwn(t,entry.reason)?t[entry.reason]:t.other));
           list.append(row);
         }
         body.replaceChildren(list.childElementCount?list:element('p',t.empty));
+        if(data.coverage==='actions')body.append(element('p',t.actionsOnly));
       }catch{if(stillHere())body.replaceChildren(element('p',t.error));}
     };
   }
@@ -90,7 +107,7 @@
     picker.setAttribute('aria-label',t.agent);save.dataset.igAgentSave='';settings.append(picker,save);
     const menu=secondary.querySelector('[role=menu]');
     let capability=null,latest=null,activeKey='',pickerKey='',busy=false,pendingReview=null,suppressReview=null,assignKey='',assignId='';
-    const current=()=>isCurrent()&&!view.abort.signal.aborted;
+    const current=()=>isCurrent()&&!view.abort?.signal.aborted;
     const writable=()=>current()&&view.canReply&&!view.changing;
     const allowed=()=>writable()&&capability?.available===true;
     const eligible=()=>allowed()&&!view.sending&&latest?.direction==='incoming'&&latest.kind==='text'&&!!latest.body?.trim()
@@ -215,4 +232,15 @@
     return {history};
   }
   window.tenantInstagramAI={mount};
+  window.tenantDialogAIJournal={mount({view,secondary,member,isCurrent,menuHost,getRoute,getRevision}){
+    mountJournal(view,secondary,member,isCurrent,signal=>{
+      const route=getRoute();
+      const target={provider:route.provider,channel_id:String(route.channel_id||''),
+        conversation_id:String(route.conversation_id||''),lead_id:Number(route.lead_id||0)};
+      return fetch('/api/platform/dialogs/ai-journal',{method:'POST',credentials:'same-origin',
+        cache:'no-store',signal,headers:{'Content-Type':'application/json'},
+        body:JSON.stringify({route:target,source_revision:getRevision?.()||'',
+          expected_tenant_id:member.tenant_id,expected_user_id:member.telegram_id})});
+    },menuHost);
+  }};
 })();

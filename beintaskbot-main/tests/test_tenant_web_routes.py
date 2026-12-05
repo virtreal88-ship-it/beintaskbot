@@ -24,7 +24,7 @@ EXPECTED_API += (("GET","/api/platform/crm/chat/reaction"),("POST","/api/platfor
 EXPECTED_API += (("POST","/api/platform/crm/chat/send-media"),("GET","/api/platform/crm/chat/media-capability"),("GET","/api/platform/crm/chat/media-receipt"))
 EXPECTED_API += (("POST","/api/platform/crm/chat/send-voice"),("GET","/api/platform/crm/chat/voice-receipt"),("POST","/api/platform/crm/chat/voice-manual-confirmation"),("GET","/api/platform/crm/chat/voice-capability"),("GET","/api/platform/crm/chat/voice-status"))
 EXPECTED_API += (("GET","/api/platform/notifications"),("POST","/api/platform/notifications/{notification_id}/read"))
-EXPECTED_API += (("POST","/api/platform/dialogs/read-access"),)
+EXPECTED_API += (("POST","/api/platform/dialogs/read-access"),("POST","/api/platform/dialogs/ai-journal"))
 EXPECTED_API += tuple((method,path) for path,methods in [
  ('/api/platform/instructions',('GET','POST')),
  ('/api/platform/instructions/{lesson_id}',('GET','POST')),
@@ -269,7 +269,7 @@ class Routes(unittest.IsolatedAsyncioTestCase):
         for method, path in EXPECTED_API:
             request, match = await self.resolve(method, path.replace('{company}', 'demo').replace('{lesson_id}', '00000000-0000-0000-0000-000000000001').replace('{channel_id}', '00000000-0000-0000-0000-000000000002').replace('{call_id}', '00000000-0000-0000-0000-000000000003').replace('{alert_id}', '00000000-0000-4000-8000-000000000001').replace('{token}', 'testtoken').replace('{asset_id}', 'test.jpg'))
             self.assertIsNone(match.http_exception)
-            self.assertEqual((await match.handler(request)).status, 403 if path == '/api/platform/dialogs/read-access' else 200)
+            self.assertEqual((await match.handler(request)).status, 403 if path in {'/api/platform/dialogs/read-access','/api/platform/dialogs/ai-journal'} else 200)
 
     async def test_retired_real_dialog_test_and_draft_apis_are_not_routed(self):
         for method, path in [

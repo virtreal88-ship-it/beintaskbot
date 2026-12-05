@@ -3,19 +3,31 @@
   const text=()=>({
     ru:['Публикация','Открыть публикацию'],az:['Paylaşım','Paylaşımı aç'],en:['Publication','Open publication']
   }[window.tenantI18n?.language]||['Publication','Open publication']);
-  window.tenantCommentPublications=({panel,body,identify,render})=>{
+  window.tenantCommentPublications=({panel,body,identify,render,ownerJournal=false})=>{
     const groups=new Map(),heading=document.createElement('h3'),list=document.createElement('div');
     panel.detail.prepend(heading);panel.list.append(list);
+    const headingMenu=document.createElement('details');
+    if(ownerJournal){
+      const button=document.createElement('summary'), note=document.createElement('p');
+      const copy={
+        ru:['Журнал ИИ','Для публичных комментариев журнал ИИ пока не ведётся. Журнал личной переписки доступен в самом диалоге.'],
+        az:['AI jurnalı','Açıq şərhlər üçün AI jurnalı hələ aparılmır. Şəxsi yazışma jurnalı dialoqda mövcuddur.'],
+        en:['AI journal','Public comments do not yet have an AI journal. For private messages, open the conversation.']
+      }[window.tenantI18n?.language]||['AI journal','Public comments do not yet have an AI journal.'];
+      button.textContent='⋯';button.setAttribute('aria-label',copy[0]);button.title=copy[0];note.textContent=copy[1];
+      headingMenu.className='operator-more-actions';headingMenu.hidden=true;
+      headingMenu.append(button,note);heading.after(headingMenu);
+    }
     let selected=null;
     function choose(id,focus=false){
       const group=groups.get(id);if(!group)return;
-      selected=id;heading.textContent=group.title;
+      selected=id;heading.textContent=group.title;headingMenu.hidden=false;headingMenu.open=false;
       for(const [key,item] of groups)item.button.setAttribute('aria-pressed',String(key===id));
       body.replaceChildren(group.contents);panel.select({focus});
     }
     function clear(){
       for(const group of groups.values())group.contents.replaceChildren();
-      groups.clear();list.replaceChildren();body.replaceChildren();heading.textContent='';
+      groups.clear();list.replaceChildren();body.replaceChildren();heading.textContent='';headingMenu.hidden=true;headingMenu.open=false;
     }
     return {
       update(rows,{append=false}={}){
