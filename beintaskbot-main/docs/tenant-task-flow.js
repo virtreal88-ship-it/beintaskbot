@@ -487,6 +487,31 @@
     az:{title:'Satış şöbəsinə yönləndirmə',product:'Məhsul',business:'Biznes növü',request:'Müştərinin istəyi',phone:'Əlaqə nömrəsi',missing:'Nömrə göstərilməyib',customer_supplied:'Müştərinin verdiyi nömrə, təsdiqlənməyib',confirmed:'Təsdiqlənmiş nömrə',callback:'Geri zəng',consultation:'Məsləhət',demo:'Nümayiş',interest:'Məhsula maraq'},
     en:{title:'Sales handoff',product:'Product',business:'Business type',request:'Customer request',phone:'Callback number',missing:'No number supplied',customer_supplied:'Supplied by the customer, not confirmed',confirmed:'Confirmed number',callback:'Callback',consultation:'Consultation',demo:'Demo',interest:'Product interest'}
   };
+  const salesOutcomeLabels={
+    ru:{label:'Результат',choose:'Выберите результат (необязательно)',contacted:'Связались',no_answer:'Нет ответа',interested:'Клиент заинтересован',callback:'Нужно перезвонить',demo:'Договорились о демонстрации',declined:'Клиент отказался',deal_linked:'Сделка привязана'},
+    az:{label:'Nəticə',choose:'Nəticə seçin (istəyə görə)',contacted:'Əlaqə saxlanıldı',no_answer:'Cavab yoxdur',interested:'Müştəri maraqlanır',callback:'Geri zəng etmək lazımdır',demo:'Nümayiş razılaşdırıldı',declined:'Müştəri imtina etdi',deal_linked:'Sövdələşmə əlaqələndirildi'},
+    en:{label:'Outcome',choose:'Choose an outcome (optional)',contacted:'Contacted',no_answer:'No answer',interested:'Interested',callback:'Callback needed',demo:'Demo agreed',declined:'Declined',deal_linked:'Deal linked'}
+  };
+  const salesOutcomeCodes=new Set(['contacted','no_answer','interested','callback','demo','declined','deal_linked']);
+  const salesOutcomes=()=>salesOutcomeLabels[window.tenantI18n?.language]||salesOutcomeLabels.az;
+  function salesOptions(state){
+    const row=state?.task;
+    return state?.source==='native'&&!state.linked&&state.actions?.complete===true&&row?.status==='open'
+      &&row.sales_handoff&&Array.isArray(row.sales_outcome_options)
+      ? [...new Set(row.sales_outcome_options.filter(value=>salesOutcomeCodes.has(value)))]:[];
+  }
+  function renderSalesOutcomeChoice(host,state){
+    const choices=salesOptions(state);if(!choices.length)return;
+    const c=salesOutcomes(),label=document.createElement('label'),caption=document.createElement('b'),select=document.createElement('select');
+    label.className='task-detail-field';label.style.display='block';
+    caption.textContent=c.label;select.id='nativeTaskSalesOutcome';select.style.maxWidth='100%';
+    select.append(new Option(c.choose,''));
+    for(const code of choices)select.append(new Option(c[code],code));
+    select.value=choices.includes(state.salesOutcomeDraft)?state.salesOutcomeDraft:'';
+    select.disabled=state.stateSaving===true;
+    select.onchange=()=>{if(card===state&&!state.stateSaving)state.salesOutcomeDraft=select.value;};
+    label.append(caption,select);host.append(label);
+  }
   function renderSalesTask(host,details){
     if(!details||typeof details!=='object'||Array.isArray(details))return;
     const c=salesTaskCopy[window.tenantI18n?.language]||salesTaskCopy.az;
@@ -513,6 +538,63 @@
     }
     section.append(title,fields);host.append(section);
   }
+  const salesDealLabels={
+    ru:{open:'Привязать или создать сделку',choose:'Выберите существующую сделку',link:'Привязать',create:'Создать сделку',empty:'Подходящая сделка недоступна.',stale:'Не удалось обновить связь. Откройте задачу заново.'},
+    az:{open:'Sövdələşmə bağla və ya yarat',choose:'Mövcud sövdələşməni seçin',link:'Bağla',create:'Sövdələşmə yarat',empty:'Uyğun sövdələşmə əlçatan deyil.',stale:'Əlaqəni yeniləmək olmadı. Tapşırığı yenidən açın.'},
+    en:{open:'Link or create deal',choose:'Select an existing deal',link:'Link',create:'Create deal',empty:'No eligible deal is available.',stale:'Could not update the link. Reopen the task.'}
+  };
+  function openDealFromTask(row,salesTaskVersion=null){
+    const scope=capture(),snapshot=card;
+    hide($('taskFlowCard'),false);
+    const returnToTask=()=>{if(current(scope)&&visible()&&card===snapshot)void open('native',row.id,{push:false});};
+    void window.tenantDealCreate.open({title:row.text,sourceTaskId:row.id,salesTaskVersion,onSaved:returnToTask,onClose:returnToTask});
+  }
+  async function showSalesDealOptions(host,trigger){
+    const snapshot=card,row=snapshot?.task,scope=capture();
+    if(!row||snapshot.linked||snapshot.stateSaving||snapshot.actions?.update!==true||!host.isConnected)return;
+    const valid=()=>current(scope)&&card===snapshot&&host.isConnected&&visible();
+    const c=salesDealLabels[window.tenantI18n?.language]||salesDealLabels.az;
+    const path='/api/platform/crm/native/tasks/'+encodeURIComponent(row.id);
+    trigger.disabled=true;
+    host.textContent=text().loading;
+    try{
+      const data=await api(path+'?'+new URLSearchParams({...identity(),sales_deals:'1'}),{scope});
+      if(!valid())return;
+      if(!data.task_version||data.task_version!==row.updated_at||!Array.isArray(data.choices)||data.choices.length>50)
+        throw Error('invalid_sales_deal_options');
+      host.replaceChildren();
+      const button=(label)=>{const b=document.createElement('button');b.className='outline';b.type='button';b.textContent=label;return b;};
+      if(data.choices.length){
+        const label=document.createElement('label'),caption=document.createElement('span'),select=document.createElement('select'),link=button(c.link);
+        label.className='task-detail-field';caption.textContent=c.choose;
+        select.style.maxWidth='100%';select.append(new Option(c.choose,''));
+        for(const deal of data.choices){
+          if(!taskId('native',deal?.id)||typeof deal.title!=='string')throw Error('invalid_sales_deal');
+          select.append(new Option(cleanText(deal.title),deal.id));
+        }
+        link.disabled=true;
+        select.onchange=()=>{link.disabled=!select.value;};
+        link.onclick=async()=>{
+          if(!valid()||!select.value||snapshot.stateSaving)return;
+          const selected=select.value;select.disabled=true;link.disabled=true;trigger.disabled=true;
+          try{
+            const saved=await api(path,{method:'POST',scope,body:{action:'link_sales_deal',deal_id:selected,
+              expected_updated_at:data.task_version,...identity()}});
+            if(!valid())return;
+            if(saved.deal_id!==selected||!saved.task_version)throw Error('invalid_sales_deal_receipt');
+            await open('native',row.id,{push:false});
+          }catch{if(valid())host.textContent=c.stale;}
+          finally{if(valid())trigger.disabled=false;}
+        };
+        label.append(caption,select);host.append(label,link);
+      }else if(data.can_create===true&&window.tenantDealCreate?.canCreate()){
+        const create=button(c.create);
+        create.onclick=()=>{if(valid()&&!snapshot.stateSaving)openDealFromTask(row,data.task_version);};
+        host.append(create);
+      }else host.textContent=c.empty;
+    }catch{if(valid())host.textContent=c.stale;}
+    finally{if(valid())trigger.disabled=false;}
+  }
   function renderCard(){if(!card?.task)return;const c=text(),f=formLabels(),row=card.task,source=card.source,actions=card.actions||{},body=$('taskFlowCardBody');$('taskFlowCardTitle').textContent=cleanText(row.display_title||row.text);$('taskFlowCard').querySelector('[data-task-card-close]').setAttribute('aria-label',c.close);
     const field=(label,value)=>`<div class="task-detail-field"><b>${esc(label)}</b><div ${label===c.status?'data-task-card-status':''}>${esc(value||c.none)}</div></div>`;
     body.innerHTML=source==='kommo'?`<div class="task-detail-fields">${field(f.contact,row.contact_name)}${field(f.phone,row.phone)}${field(c.assignee,row.responsible_name)}${actions.reschedule===true&&row.status==='open'&&row.source_revision?`<label class="task-detail-field"><b>${esc(c.due)}</b><input id="kommoTaskDue" type="datetime-local" required value="${esc(localDue(row.due_at))}" ${card.saving||pendingMove('kommo',row.id)||textUpdatePending(row.id)?'disabled':''}></label>`:field(c.due,date(row.due_at))}${field(c.deal,row.deal_title)}${field(c.status,c[row.status])}</div><label class="task-detail-description"><b>${esc(f.body)}</b><textarea id="kommoTaskText" data-task-description rows="4" maxlength="3500" ${actions.edit_text===true&&row.status==='open'&&row.source_revision&&!textUpdatePending(row.id)&&!card.saving?'':'readonly'}>${esc(card.textDraft??textUpdatePending(row.id)?.text??cleanText(row.text))}</textarea></label>`:`<p class="sub">${esc(c[source])}</p><div class="meta">${field(c.status,c[row.status])}${field(c.assignee,row.responsible_name)}${field(c.due,date(row.due_at))}${field(c.deal,row.deal_title)}</div>`;
@@ -538,8 +620,14 @@
         (row.creation_reason?field(related.reason,row.creation_reason):'')+
         (row.resolution?field(related.resolution,row.resolution):'')+'</div>');
       renderSalesTask(body,row.sales_handoff);
+      if(salesOutcomeCodes.has(row.sales_outcome)){
+        const display=document.createElement('div'),c=salesOutcomes();
+        display.dataset.taskSalesOutcomeSaved='';display.className='task-detail-fields';
+        display.innerHTML=field(c.label,c[row.sales_outcome]);body.append(display);
+      }
       if(row.status==='open'&&actions.complete===true){
-        const result=document.createElement('textarea');result.maxLength=3500;result.id='nativeTaskResolution';
+        renderSalesOutcomeChoice(body,card);
+        const result=document.createElement('textarea');result.maxLength=3500;result.id='nativeTaskResolution';result.readOnly=card.stateSaving===true;
         result.placeholder=related.resolution;result.setAttribute('aria-label',related.resolution);
         result.value=card.resolutionDraft||'';result.oninput=()=>{card.resolutionDraft=result.value;};body.append(result);
       }
@@ -555,14 +643,14 @@
         return window.tenantOperator?.openDialog(row.related_dialog);
       }),'data-task-open-dialog');
       if(row.related_deal_id)add(related.deal,row.ordinary_deal_read===false?()=>openLinkedDocument(row,'deal'):openRelated(()=>window.tenantTaskBridge?.restoreOrigin('deal',row.related_deal_id)),'data-task-open-deal');
-      else if(row.can_create_deal===true&&window.tenantDealCreate?.canCreate())add(related.createDeal,()=>{
-        const scope=capture(),currentCard=card;
-        hide($('taskFlowCard'),false);
-        const returnToTask=()=>{if(current(scope)&&visible()&&card===currentCard)void open('native',row.id,{push:false});};
-        void window.tenantDealCreate.open({title:row.text,sourceTaskId:row.id,onSaved:returnToTask,onClose:returnToTask});
-      },'data-task-create-deal');
+      else if(!card.linked&&row.sales_handoff&&actions.update===true){
+        const slot=document.createElement('section'),labels=salesDealLabels[window.tenantI18n?.language]||salesDealLabels.az;
+        slot.dataset.taskSalesDeals='';slot.setAttribute('aria-live','polite');body.append(slot);
+        add(labels.open,event=>showSalesDealOptions(slot,event.currentTarget),'data-task-sales-deals-open');
+      }else if(row.can_create_deal===true&&window.tenantDealCreate?.canCreate())add(related.createDeal,()=>openDealFromTask(row),'data-task-create-deal');
       if(actions.update===true)add(c.edit,()=>edit(row.id),'data-task-card-edit');if(row.status==='open'&&actions.complete===true)add(c.complete,()=>changeState(row.id,'complete'),'data-task-card-state');if(row.status==='completed'&&(row.capabilities?actions.reopen===true:actions.complete===true))add(c.reopen,()=>changeState(row.id,'reopen'),'data-task-card-state');if(actions.archive===true)add(c.archive,()=>changeState(row.id,'archive'),'data-task-card-archive');}
     else if(actions.complete===true&&row.status==='open'){if(Number.isSafeInteger(Number(row.id))){add(c.complete,()=>{},'data-task-complete');const completeButton=footer.lastChild;completeButton.setAttribute('data-task-complete',row.id);const completion=document.createElement('div');completion.className='task-detail-completion';completeButton.textContent=({ru:'Выполнить',az:'Tamamla',en:'Complete'}[window.tenantI18n?.language]||'Tamamla');completion.append(completeButton);body.append(completion);}else{const reason=document.createElement('p');reason.textContent=c.unsafeComplete;footer.append(reason);}}
+    if(source==='native'&&card.stateSaving)footer.querySelectorAll('button').forEach(button=>button.disabled=true);
     if(source==='kommo')add(c.close,closeCard,'data-task-card-dismiss');
     if(source==='kommo'&&(card.saving||pendingMove('kommo',row.id)))$('taskFlowCard').querySelectorAll('#taskFlowCardActions button, #taskFlowCardBody [data-task-complete]').forEach(button=>{if(!button.hasAttribute('data-task-due-check')||card.saving)button.disabled=true;});
     }
@@ -575,19 +663,25 @@
   }
   function edit(id){if(card?.source==='native'&&card.actions?.update===true){hide($('taskFlowCard'),false);return window.tenantTaskBridge?.edit(id);}}
   async function changeState(id,action){
-    if(!card||card.source!=='native'||card.id!==id||!allowed()||!(card.actions?.[action]===true||(action==='reopen'&&!card.task?.capabilities&&card.actions?.complete===true)))return;const snapshot=card,scope=capture(),serial=cardRevision;
+    if(!card||card.stateSaving||card.source!=='native'||card.id!==id||!allowed()||!(card.actions?.[action]===true||(action==='reopen'&&!card.task?.capabilities&&card.actions?.complete===true)))return;const snapshot=card,scope=capture(),serial=cardRevision;
     if(action==='archive'&&!confirm(text().confirmArchive))return;
+    const salesOutcome=action==='complete'&&salesOptions(snapshot).includes(snapshot.salesOutcomeDraft)?snapshot.salesOutcomeDraft:null;
+    snapshot.stateSaving=true;
+    if($('nativeTaskSalesOutcome'))$('nativeTaskSalesOutcome').disabled=true;
+    if($('nativeTaskResolution'))$('nativeTaskResolution').readOnly=true;
+
     $('taskFlowCardActions').querySelectorAll('button').forEach(button=>button.disabled=true);
-    try{const data=await api('/api/platform/crm/native/tasks/'+encodeURIComponent(id),{method:'POST',scope,body:{action,...identity(),expected_updated_at:snapshot.task.updated_at,...(action==='complete'&&snapshot.resolutionDraft?.trim()?{resolution:snapshot.resolutionDraft.trim()}:{})}});if(!current(scope)||serial!==cardRevision||card!==snapshot)return;if(action==='archive'){if(data.archived!==true)throw Object.assign(new Error('invalid_receipt'),{unknown:true});closeCard();await refreshSource('native',{force:true});return;}if(!rowValid('native',{...data.task,source:'native',status:data.task?.status})||data.task.id!==id||data.task.status!==(action==='complete'?'completed':'open'))throw Object.assign(new Error('invalid_receipt'),{unknown:true});card={...snapshot,task:{...data.task,source:'native'},actions:taskActions('native',data.task,snapshot.actions)};renderCard();confirmed('native',data.task);
+    try{const data=await api('/api/platform/crm/native/tasks/'+encodeURIComponent(id),{method:'POST',scope,body:{action,...identity(),expected_updated_at:snapshot.task.updated_at,...(action==='complete'&&snapshot.resolutionDraft?.trim()?{resolution:snapshot.resolutionDraft.trim()}:{}),...(salesOutcome?{sales_outcome:salesOutcome}:{})}});if(!current(scope)||serial!==cardRevision||card!==snapshot)return;if(action==='archive'){if(data.archived!==true)throw Object.assign(new Error('invalid_receipt'),{unknown:true});closeCard();await refreshSource('native',{force:true});return;}if(!rowValid('native',{...data.task,source:'native',status:data.task?.status})||data.task.id!==id||data.task.status!==(action==='complete'?'completed':'open')||(salesOutcome&&data.task.sales_outcome!==salesOutcome))throw Object.assign(new Error('invalid_receipt'),{unknown:true});card={...snapshot,stateSaving:false,salesOutcomeDraft:'',task:{...data.task,source:'native'},actions:taskActions('native',data.task,snapshot.actions)};renderCard();confirmed('native',data.task);
       const confirmedCard=card;
       try{
         const latest=await read('native',{task_id:id},scope);
-        if(current(scope)&&card===confirmedCard&&rowValid('native',latest.task)&&latest.task.id===id&&latest.task.status===data.task.status){
+        if(current(scope)&&card===confirmedCard&&rowValid('native',latest.task)&&latest.task.id===id&&latest.task.status===data.task.status&&(!salesOutcome||latest.task.sales_outcome===salesOutcome)){
           card={...confirmedCard,task:latest.task,actions:taskActions('native',latest.task,latest.sources?.find(row=>row.source==='native')||{})};
           renderCard();
         }
       }catch{}}
     catch(error){if(!current(scope)||serial!==cardRevision||card!==snapshot||error.stale)return;const box=$('taskFlowCardNotice');box.textContent=error.unknown?text().unknown:error.code==='task_conflict'?text().conflict:text().writeDenied;box.classList.add('show');const button=document.createElement('button');button.type='button';button.className='outline';button.textContent=text().readAgain;button.onclick=()=>open('native',id,{push:false});$('taskFlowCardActions').replaceChildren(button);if(error.status===403||error.status===409&&error.code!=='task_conflict')void proveAccess();}
+    finally{snapshot.stateSaving=false;}
   }
   function storageKey(source,scope=capture()){return `task-flow:${scope.expected_tenant_id}:${scope.expected_user_id}:${source}`;}
   function pending(source){try{const value=JSON.parse(sessionStorage.getItem(storageKey(source))||'null'),command=value?.command;return value&&value.tenant===profile?.member?.tenant_id&&value.actor===String(profile?.member?.telegram_id)&&value.source===source&&uuid(command?.request_id)&&typeof command.text==='string'&&command.text.length<=3500&&(!command.deal_id||uuid(command.deal_id))&&(/^[1-9]\d*$/.test(String(command.responsible_id))||(allowed()&&verifiedReviewer()&&String(command.responsible_id)===String(profile.member.telegram_id)))&&(!command.due_at||!Number.isNaN(new Date(command.due_at).getTime()))?value:null;}catch{return null;}}

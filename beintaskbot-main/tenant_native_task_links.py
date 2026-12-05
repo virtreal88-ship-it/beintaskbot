@@ -120,10 +120,12 @@ def linked_tasks(profile,ref,*,target_id=None,tiktok_thread=None):
                 raise
         else:
             result['ordinary_task_read']=True
-            cur.execute("""SELECT sales_handoff FROM saas_crm_native_tasks
+            cur.execute("""SELECT sales_handoff,sales_outcome FROM saas_crm_native_tasks
                 WHERE tenant_id=%s::uuid AND id=%s::uuid AND archived_at IS NULL""",(tenant,target_id))
-            if callback:=(cur.fetchone() or {}).get('sales_handoff'):
-                result['sales_handoff']=callback
+            details=cur.fetchone() or {}
+            if details.get('sales_handoff'):
+                result['sales_handoff']=details['sales_handoff']
+                result['sales_outcome']=details['sales_outcome']
         return public(result)
 
 

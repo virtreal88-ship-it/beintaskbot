@@ -102,6 +102,12 @@ jobs:
           tests/test_internal_ai_tools.py
           tests/test_ai_customer_intake.py
           tests/test_sales_handoff_contract.py
+          tests/test_sales_outcome.py
+          tests/test_sales_deal_candidates.py
+          tests/test_sales_task_deals.py
+          tests/test_sales_deal_events.py
+          tests/test_sales_deal_sources.py
+          tests/test_sales_deal_evidence.py
           tests/test_ai_tool_grant_revalidation.py
           tests/test_ai_tool_receipt_access.py
           tests/test_ai_tool_audit_reason.py
@@ -202,4 +208,6 @@ jobs:
           export CHROMIUM_EXECUTABLE_PATH="$(node -e "console.log(require('./.support-test-deps/node_modules/playwright').chromium.executablePath())")"
           node tests/test_ai_sales_manager_choice_browser.cjs
           node tests/test_native_sales_handoff_browser.cjs
+          node tests/test_native_sales_outcome_browser.cjs
+          node tests/test_native_deal_lifecycle_browser.cjs
           node tests/test_native_manual_callback_browser.cjs

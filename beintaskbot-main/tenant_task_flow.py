@@ -225,7 +225,8 @@ def _rows(cur, profile, source, *, task_id=None, request_id=None, limit=None, se
                 AND ({contact_scope}) AND {contact}) OR (d.archived_at IS NULL AND ({deal_scope})
                 AND {deal}))"""
             args.extend([*terms,*deal_args,*contact_args,*contact_terms,*deal_args,*deal_terms])
-        sales='t.sales_handoff' if task_id else 'NULL AS sales_handoff'
+        sales=('t.sales_handoff,t.sales_outcome,d.id IS NOT NULL AND d.archived_at IS NULL AS linked_deal_active'
+            if task_id else 'NULL AS sales_handoff')
         sql = '''SELECT t.id,t.deal_id,d.title AS deal_title,t.contact_id,
           t.channel_id,t.conversation_id,t.text,t.due_at,t.responsible_id,m.display_name AS responsible_name,author.display_name AS created_by_name,
           t.status,t.completed_at,t.created_by,t.created_at,t.updated_at,d.pipeline_id,d.stage_id,
@@ -302,6 +303,8 @@ def _rows(cur, profile, source, *, task_id=None, request_id=None, limit=None, se
             if task_id:
                 from tenant_native_task_context import visible_context, redact_context
                 visible_context(cur,profile,row)
+                from tenant_sales_outcome import project
+                project(row)
                 redact_context(row,detail=True)
             else:
                 row.update(channel_id=None,conversation_id='')
