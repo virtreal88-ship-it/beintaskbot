@@ -416,3 +416,50 @@ def test_platform_only_auto_does_not_bypass_monetary_reservation(pilot,db,monkey
     send.assert_not_called()
     assert db.execute("SELECT status,model_started_us FROM saas_instagram_automatic_arrivals WHERE message_id='fresh'")==[
         {'status':'unknown','model_started_us':None}]
+
+
+@pytest.mark.parametrize(('status','consent','permitted'),[
+    ('configured',True,True),
+    ('connected',True,True),
+    ('configured',False,False),
+    ('not_connected',True,False),
+    ('rejected',True,False),
+    ('absent',True,False),
+])
+def test_instagram_uses_canonical_configured_company_key_only_with_consent(pilot,db,monkeypatch,status,consent,permitted):
+    import tenant_ai_agent_key_policy as policy
+
+    _,_,model,send=pilot
+    db.execute("UPDATE saas_ai_agents SET model='gpt-6.2-sol' WHERE tenant_id=%s AND id=%s",(A,AGENT))
+    if status=='absent':
+        db.execute("DELETE FROM saas_tenant_integrations WHERE tenant_id=%s AND provider='chat_ai'",(A,))
+    else:
+        db.execute("""UPDATE saas_tenant_integrations SET status=%s,
+            metadata=jsonb_set(metadata,'{consent}',to_jsonb(%s::boolean))
+            WHERE tenant_id=%s AND provider='chat_ai'""",(status,consent,A))
+    db.commit()
+    monkeypatch.setenv('OPENAI_API_KEY','synthetic-platform')
+    monkeypatch.setattr(policy,'platform_key_ready',lambda tenant,agent,provider: (
+        (tenant,agent,provider)==(A,AGENT,'instagram')))
+    monkeypatch.setattr(policy,'platform_agent_enabled',lambda *_:False)
+    monkeypatch.setattr(policy,'platform_model_allowed',lambda _:False)
+    monkeypatch.setattr(policy,'platform_token_limit',lambda _:0)
+    monkeypatch.setattr(worker,'platform_model_allowed',lambda _:False)
+    monkeypatch.setattr(worker,'choose_api_credential',policy.choose_api_credential)
+    decrypt=Mock(wraps=worker._fernet)
+    monkeypatch.setattr(worker,'_fernet',decrypt)
+
+    for _ in range(3):asyncio.run(worker.deliver())
+    row,=db.execute("SELECT status,stop_reason,model_started_us FROM saas_instagram_automatic_arrivals WHERE message_id='fresh'")
+    if permitted:
+        assert (row['status'],row['stop_reason'])==('sent',None)
+        assert row['model_started_us'] is not None
+        decrypt.assert_called_once()
+        model.assert_called_once()
+        assert model.call_args.args[:2]==('fixture','gpt-6.2-sol')
+        send.assert_called_once()
+    else:
+        assert row=={'status':'skipped','stop_reason':'platform_model_not_allowed','model_started_us':None}
+        decrypt.assert_not_called()
+        model.assert_not_called()
+        send.assert_not_called()
