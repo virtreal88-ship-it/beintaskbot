@@ -10,6 +10,7 @@ import uuid
 from datetime import datetime, timezone
 
 from tenant_ai_agents_schema import ensure_schema
+from tenant_ai_agents_policy import public_schedule
 from tenant_ai_agents_store import _authorize, read_connect_diagnostics
 from tenant_ai_channel_catalog import read_catalog, channel_key
 from tenant_ai_reliability import read_snapshot, reason
@@ -26,14 +27,9 @@ def _uuid(value):
     except (ValueError, TypeError, AttributeError): return None
 
 
-def _safe_schedule(value):
-    if not isinstance(value, dict): return {}
-    return {key: value[key] for key in ('timezone', 'days', 'start', 'end') if key in value}
-
-
 def _agent_state(agent, channels, system, chat, worker_alive, tenant, now):
     """Eligibility is conditional on a new, fully scoped inbound message."""
-    schedule = _safe_schedule(agent.get('schedule'))
+    schedule = public_schedule(agent.get('schedule'))
     try:
         scheduled = is_open(schedule, now=now)
         next_start = next_open(schedule, now=now)

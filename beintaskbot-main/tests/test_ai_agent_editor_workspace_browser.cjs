@@ -9,7 +9,7 @@ const root=path.resolve(__dirname,'..');
 const tenant='00000000-0000-0000-0000-000000000101';
 const profile={success:true,member:{tenant_id:tenant,telegram_id:11,role:'owner',active:true},capabilities:{modules:{ai_agents:true}}};
 const scope=(provider,channel_id,pipeline_id='',stage_id='',instructions='')=>({provider,channel_id,pipeline_id,stage_id,instructions});
-const agent={id:'agent-1',name:'Support AI',instructions:'Отвечай на вопросы по настройке кассы. Сначала уточни, в каком разделе появилась ошибка.',role:'primary',version:1,enabled:true,mode:'manual',model:'test-model',scopes:[scope('connect','wa-01'),scope('connect','wa-03'),scope('kommo','kommo-01','1','open','Уточни задачу клиента и ожидаемый результат.')]};
+const agent={id:'agent-1',name:'Support AI',schedule:{timezone:'Asia/Baku',days:[0,1,2,3,4,5,6],start:'20:00',end:'08:00'},instructions:'Отвечай на вопросы по настройке кассы. Сначала уточни, в каком разделе появилась ошибка.',role:'primary',version:1,enabled:true,mode:'manual',model:'test-model',scopes:[scope('connect','wa-01'),scope('connect','wa-03'),scope('kommo','kommo-01','1','open','Уточни задачу клиента и ожидаемый результат.')]};
 const tiktok={...agent,id:'agent-tiktok',name:'TikTok AI',mode:'review',scopes:[scope('tiktok','tiktok')]};
 const instagram={...agent,id:'agent-instagram',name:'Instagram AI',mode:'review',scopes:[scope('instagram','ig-source')]};
 const options={models:['test-model'],connect_channels:[{id:'wa-01',name:'Support 01 · +994 10 000 01 01'},{id:'wa-03',name:'Support 03 · +994 10 000 01 03'}],external_channels:[{id:'tiktok',provider:'tiktok',name:'TikTok'},{id:'ig-source',provider:'instagram',name:'Instagram'}],
@@ -313,6 +313,19 @@ function asset(name,before){
         await editName.fill('Updated synthetic agent');
         const savedMode=page.locator('#aiAgentMode');
         await savedMode.selectOption('review');
+        await nav('schedule').click();
+        const shift=day=>page.locator('[data-schedule-day="'+day+'"]');
+        const start=day=>shift(day).locator('[name=aiScheduleStart]');
+        const end=day=>shift(day).locator('[name=aiScheduleEnd]');
+        assert.equal(await start(4).inputValue(),'20:00');
+        assert.equal(await end(6).inputValue(),'08:00');
+        await start(5).fill('17:00');
+        await start(6).fill('17:00');
+        assert.match(await page.locator('#aiScheduleStatus').textContent(),/20:00–08:00/);
+        assert.match(await page.locator('#aiScheduleStatus').textContent(),/17:00–08:00/);
+        assert(await page.locator('#aiScheduleWeek').evaluate(node=>node.scrollWidth<=node.clientWidth+1));
+        const expectedSchedule={timezone:'Asia/Baku',windows:[
+          {days:[0,1,2,3,4],start:'20:00',end:'08:00'},{days:[5,6],start:'17:00',end:'08:00'}]};
         const checkSaving=async expected=>{
           const dispatched=new Promise(resolve=>{notifyAgentSave=resolve;});
           await save.click();
@@ -334,11 +347,21 @@ function asset(name,before){
         await checkSaving(2);
         assert.equal(currentAgent.name,'Updated synthetic agent');
         assert.equal(currentAgent.mode,'review');
+        assert.deepEqual(currentAgent.schedule,expectedSchedule);
+        await nav('basics').click();
         await savedMode.selectOption('automatic');await checkSaving(3);
         assert.equal(currentAgent.mode,'automatic');
         await savedMode.selectOption('manual');await checkSaving(4);
         assert.equal(currentAgent.mode,'manual');
         assert.equal(await page.locator('#aiEditorPageTitle').textContent(),'Updated synthetic agent');
+        await page.reload();
+        await selectAppLanguage(page,locale);
+        await page.locator('[data-edit-agent="agent-1"]').click();
+        await nav('schedule').click();
+        assert.equal(await start(0).inputValue(),'20:00');
+        assert.equal(await start(5).inputValue(),'17:00');
+        assert.equal(await start(6).inputValue(),'17:00');
+        assert.equal(await end(6).inputValue(),'08:00');
         await nav('knowledge').click();
         assert.equal(knowledgeListCount,0,'agent card must not fetch the company catalog');
         const link=page.locator('a[data-knowledge-center-link]');

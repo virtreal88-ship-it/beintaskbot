@@ -137,6 +137,12 @@
   const reverse=new Map();for(const [key,values] of Object.entries(copy))for(const value of values)if(value)reverse.set(value,key);
   const nodes=[];const captured=new WeakSet();
   function capture(root){if(!root)return;const walker=document.createTreeWalker(root,NodeFilter.SHOW_TEXT);let node;while(node=walker.nextNode()){if(captured.has(node)||node.parentElement?.closest('script,style,textarea,input,[data-user-content]'))continue;const key=reverse.get(node.textContent.trim());if(key){captured.add(node);nodes.push([node,key]);}}translate();}
+  Object.assign(copy,{
+    schedulePerDay:['Часы по дням недели','Həftənin günləri üzrə saatlar','Hours by day'],
+    scheduleBegin:['Начало','Başlanğıc','Start'],scheduleFinish:['Окончание','Son','End'],
+    scheduleMon:['Пн','B.e.','Mon'],scheduleTue:['Вт','Ç.a.','Tue'],scheduleWed:['Ср','Ç.','Wed'],
+    scheduleThu:['Чт','C.a.','Thu'],scheduleFri:['Пт','C.','Fri'],scheduleSat:['Сб','Ş.','Sat'],scheduleSun:['Вс','B.','Sun']
+  });
   function translate(){for(const [node,key] of nodes)if(node.isConnected)node.textContent=t(key);document.querySelectorAll('[data-i18n]').forEach(node=>{const value=t(node.dataset.i18n);if(node.textContent!==value)node.textContent=value;});document.querySelectorAll('[data-i18n-placeholder]').forEach(node=>node.placeholder=t(node.dataset.i18nPlaceholder));}
   function setLanguage(value){if(!supported.includes(value))return;language=value;document.documentElement.lang=value;try{localStorage.setItem('tenant-app-language',value);localStorage.setItem('crm.site.language',value);}catch{}translate();document.dispatchEvent(new CustomEvent('tenant-language',{detail:{language}}));}
   window.tenantI18n={t,reason,capture,translate,setLanguage,get language(){return language},date:value=>value?new Date(value).toLocaleString({ru:'ru-RU',az:'az-AZ',en:'en-GB'}[language]):'—',source:value=>reverse.has(String(value))?t(reverse.get(String(value))):String(value||'')};

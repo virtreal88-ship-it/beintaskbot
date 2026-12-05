@@ -157,8 +157,8 @@ def project_document(cur, profile, row):
     result = {key: row[key] for key in ('id', 'tenant_id', 'name', 'instructions', 'enabled',
               'mode', 'language', 'style', 'delay_seconds', 'schedule', 'model', 'version',
               'created_at', 'updated_at') if key in row}
-    schedule = row.get('schedule') or {}
-    result['schedule'] = {key: schedule[key] for key in ('timezone','days','start','end') if key in schedule}
+    from tenant_ai_agents_policy import public_schedule
+    result['schedule'] = public_schedule(row.get('schedule'))
     can_update = False
     try:
         state = context(cur, profile, 'update')

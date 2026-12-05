@@ -20,6 +20,62 @@ CRITICAL_SAFETY = ('protect_internal', 'verified_facts', 'block_adult',
                    'block_prompt_injection', 'scope_only')
 
 
+def configure_schedule(schedule):
+    if not isinstance(schedule,dict) or set(schedule)-{'timezone','days','start','end','windows'}:
+        raise TenantLinearError('İş cədvəli düzgün deyil.')
+    if not schedule:
+        return {}
+    zone=schedule.get('timezone','Asia/Baku')
+    try:
+        ZoneInfo(zone)
+    except (ValueError,ZoneInfoNotFoundError,TypeError):
+        raise TenantLinearError('Saat qurşağı düzgün deyil.') from None
+    def window(value, *, legacy=False):
+        keys={'days','start','end'}
+        if not isinstance(value,dict) or (not legacy and set(value)!=keys):
+            raise TenantLinearError('İş cədvəli düzgün deyil.')
+        days=value.get('days',list(range(7)))
+        if not isinstance(days,list) or not days or any(type(d) is not int or not 0<=d<=6 for d in days):
+            raise TenantLinearError('İş günləri düzgün deyil.')
+        start,end=value.get('start','00:00'),value.get('end','23:59')
+        if any(not isinstance(x,str) or not re.fullmatch(r'(?:[01][0-9]|2[0-3]):[0-5][0-9]',x) for x in (start,end)):
+            raise TenantLinearError('İş saatları düzgün deyil.')
+        if end==start:
+            raise TenantLinearError('İş saatlarının başlanğıcı və sonu eyni ola bilməz.')
+        if not legacy and len(set(days))!=len(days):
+            raise TenantLinearError('İş günləri düzgün deyil.')
+        return {'days':sorted(set(days)),'start':start,'end':end}
+    if 'windows' not in schedule:
+        return {'timezone':zone,**window(schedule,legacy=True)}
+    raw=schedule['windows']
+    if (set(schedule)-{'timezone','windows'} or not isinstance(raw,list) or not 1<=len(raw)<=7):
+        raise TenantLinearError('İş cədvəli düzgün deyil.')
+    seen=set()
+    grouped={}
+    for item in raw:
+        row=window(item)
+        days=set(row['days'])
+        if seen & days:
+            raise TenantLinearError('İş günləri düzgün deyil.')
+        seen.update(days)
+        grouped.setdefault((row['start'],row['end']),[]).extend(days)
+    return {'timezone':zone,'windows':sorted(
+        ({'days':sorted(days),'start':times[0],'end':times[1]} for times,days in grouped.items()),
+        key=lambda row:row['days'][0])}
+
+
+def public_schedule(value):
+    """Project only allowed calendar fields to viewers and diagnostics."""
+    if not isinstance(value,dict):
+        return {}
+    fields=('timezone','days','start','end')
+    result={k:value[k] for k in fields if k in value}
+    if 'windows' in value:
+        rows=value['windows']
+        result['windows']=[{k:r[k] for k in fields[1:] if k in r} for r in rows if isinstance(r,dict)] if isinstance(rows,list) else []
+    return result
+
+
 def safety_policy(value=None):
     if value is None:
         return {key: True for key in CRITICAL_SAFETY}
@@ -97,31 +153,7 @@ def agent(data, *, creating=False):
             raise TenantLinearError('Gecikmə 0–300 saniyə olmalıdır.')
         result['delay_seconds'] = delay
     if creating or 'schedule' in data:
-        schedule = data.get('schedule', {})
-        if not isinstance(schedule, dict) or set(schedule) - {'timezone', 'days', 'start', 'end'}:
-            raise TenantLinearError('İş cədvəli düzgün deyil.')
-        normalized_schedule = {}
-        if schedule:
-            zone = schedule.get('timezone', 'Asia/Baku')
-            try:
-                ZoneInfo(zone)
-            except (ZoneInfoNotFoundError, TypeError):
-                raise TenantLinearError('Saat qurşağı düzgün deyil.') from None
-            days = schedule.get('days', list(range(7)))
-            if not isinstance(days, list) or not days or any(type(day) is not int or not 0 <= day <= 6 for day in days):
-                raise TenantLinearError('İş günləri düzgün deyil.')
-            start, end = schedule.get('start', '00:00'), schedule.get('end', '23:59')
-            if (not isinstance(start, str) or not re.fullmatch(r'(?:[01]\d|2[0-3]):[0-5]\d', start)
-                    or not isinstance(end, str) or not re.fullmatch(r'(?:[01]\d|2[0-3]):[0-5]\d', end)):
-                raise TenantLinearError('İş saatları düzgün deyil.') from None
-            # A shift may legitimately cross midnight (for example
-            # 22:00--06:00 for a night-support agent).  Equal endpoints are
-            # still ambiguous and therefore rejected rather than silently
-            # meaning 24 hours.
-            if end == start:
-                raise TenantLinearError('İş saatlarının başlanğıcı və sonu eyni ola bilməz.')
-            normalized_schedule = {'timezone': zone, 'days': sorted(set(days)), 'start': start, 'end': end}
-        result['schedule'] = normalized_schedule
+        result['schedule'] = configure_schedule(data.get('schedule', {}))
     if creating or 'scopes' in data:
         scopes = data.get('scopes', [])
         if not isinstance(scopes, list) or len(scopes) > 100:
