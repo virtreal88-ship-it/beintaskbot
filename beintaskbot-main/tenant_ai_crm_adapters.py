@@ -214,16 +214,38 @@ def apply(conn,cur,tenant,actor,operation,tool,route,args,evidence,*,reason,prev
         from tenant_platform import _json
         from tenant_policy import TenantPolicy
         policy=TenantPolicy(_profiles(cur,tenant,_tenant(cur,tenant),[actor],lock=True).get(actor,{}))
-        responsible=args['responsible_id']
+        sales=route.get('sales_handoff')
+        origin=route_key(route)
+        if route['provider']=='instagram':
+            origin['source_revision']=evidence['proof']['source_revision']
+        sales_data=None
+        if sales is not None:
+            from tenant_sales_handoff import eligible_managers,lock_candidate,manager_for_request,task_metadata
+            from tenant_ai_unverified_phone import extract,incoming_text
+            from tenant_dialog_crm_relations import _verified_phone
+            from re import fullmatch
+            source=route['source']
+            verified=(_verified_phone(cur,tenant,route) if route['provider']=='connect'
+                else str(((evidence or {}).get('proof') or {}).get('confirmed_phone') or ''))
+            confirmed=verified if fullmatch(r'\+?[0-9]{7,15}',verified) else ''
+            supplied=extract(incoming_text(cur,tenant,route,source,evidence)) if not confirmed else None
+            sales_data={**args['sales_qualification'],'request_message_id':source['id'],
+                'rule_id':route['trigger_id'],'phone':confirmed or supplied or '',
+                'phone_state':'confirmed' if confirmed else 'customer_supplied' if supplied else 'missing'}
+            meta=task_metadata(sales_data,tenant,origin)
+            if lock_candidate(cur,tenant,meta):
+                raise TenantLinearError('ai_tool_existing_task',409)
+            eligible=eligible_managers(cur,tenant,actor,sales)
+            responsible=manager_for_request(cur,tenant,route['trigger_id'],sales,eligible,
+                chosen=(previous or {}).get('sales_manager_id'))
+        else:
+            responsible=args['responsible_id']
         transfer = bool(route.get('intake_intent') and responsible!=actor and not policy.privileged
                         and can_transfer_to_manager(policy))
         if ((not policy.privileged and responsible!=actor and not transfer)
                 or (not policy.privileged and policy.requires_task_approval(creator_id=actor,executor_id=responsible))):
             raise TenantLinearError('ai_tool_task_assignment_forbidden',403)
-        origin=route_key(route)
-        if route['provider']=='instagram':
-            origin['source_revision']=evidence['proof']['source_revision']
-        if route.get('intake_intent')=='manager_request':
+        if sales is None and route.get('intake_intent')=='manager_request':
             cur.execute("""SELECT 1 FROM saas_ai_tool_operations o JOIN saas_crm_native_tasks t
                 ON t.tenant_id=o.tenant_id AND t.id::text=o.result->>'task_id'
               WHERE o.tenant_id=%s AND o.tool_id='task.create' AND o.state='applied'
@@ -232,20 +254,21 @@ def apply(conn,cur,tenant,actor,operation,tool,route,args,evidence,*,reason,prev
               (tenant,route['trigger_id'],_json(origin)))
             if cur.fetchone():
                 raise TenantLinearError('ai_tool_existing_task',409)
-        cur.execute("""SELECT 1 FROM saas_crm_native_tasks
-          WHERE tenant_id=%s AND created_by=%s AND responsible_id=%s AND origin=%s::jsonb
-            AND archived_at IS NULL AND status='open' AND text=%s LIMIT 1""",
-          (tenant,actor,responsible,_json(origin),args['text']))
-        if cur.fetchone():
-            raise TenantLinearError('ai_tool_existing_task',409)
+        if sales is None:
+            cur.execute("""SELECT 1 FROM saas_crm_native_tasks
+              WHERE tenant_id=%s AND created_by=%s AND responsible_id=%s AND origin=%s::jsonb
+                AND archived_at IS NULL AND status='open' AND text=%s LIMIT 1""",
+              (tenant,actor,responsible,_json(origin),args['text']))
+            if cur.fetchone():
+                raise TenantLinearError('ai_tool_existing_task',409)
         deadline = datetime.now(timezone.utc)+timedelta(hours=args['due_hours']) if args.get('due_hours') else None
         task=create_task(tenant,None,args['text'],actor if transfer else responsible,
             due_at=deadline,created_by=actor,actor_id=actor,
             idempotency_key=operation,origin=origin,route_proof=(evidence or {}).get('proof'),
-            creation_reason=reason,connection=conn,reject_existing=True)
+            creation_reason=reason,connection=conn,reject_existing=sales is None,sales=sales_data)
         if transfer:
             update_task(tenant,task['id'],args['text'],responsible,due_at=deadline,actor_id=actor,connection=conn)
-        return {'task_id':str(task['id'])}
+        return {'task_id':str(task['id']),**({'sales_manager_id':responsible} if sales else {})}
     if tool in ('task.assign','task.set_status'):
         from tenant_crm_native_tasks import _locked_task,_tenant,update_task,set_task_state
         task_id=(previous or {}).get('task_id')

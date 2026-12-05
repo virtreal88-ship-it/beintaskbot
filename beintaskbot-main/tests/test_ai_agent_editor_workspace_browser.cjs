@@ -45,7 +45,7 @@ function asset(name,before){
         {id:'own-source',agent_id:'agent-1',title:'Agent own source',active:true,origin_type:'knowledge_source'},
         {id:'other-source',agent_id:'other',title:'Different agent source',active:true,origin_type:'knowledge_source'}
       ];
-      let savedRule=null, toolGrant='denied', readToolGrant='denied', phoneToolGrant='denied', toolVersion=0;
+      let savedRule=null, triggerWrites=0, toolGrant='denied', readToolGrant='denied', phoneToolGrant='denied', toolVersion=0;
       page.on('pageerror',error=>errors.push(error.stack));
       page.on('dialog',dialog=>dialog.accept());
       await page.route('**/*',async route=>{
@@ -62,12 +62,14 @@ function asset(name,before){
         }
         if(pathname==='/api/platform/me')return route.fulfill({json:profile});
         if(pathname==='/api/platform/members')return route.fulfill({json:{success:true,members:[
-          {telegram_id:33,display_name:'Synthetic manager',active:true}
+          {telegram_id:33,display_name:'Synthetic manager',active:true},
+          {telegram_id:34,display_name:'Synthetic alternate',active:true},
+          {telegram_id:35,display_name:'Inactive employee',active:false}
         ]}});
         let result={};
         if(/\/agents\/agent-1\/triggers(?:\/trigger-fixture)?$/.test(pathname)){
           if(['POST','PATCH'].includes(route.request().method())){
-            savedRule=JSON.parse(route.request().postData());
+            triggerWrites++;savedRule=JSON.parse(route.request().postData());
             result={...savedRule,id:'trigger-fixture',version:1};
           }else{result=savedRule?[{...savedRule,id:'trigger-fixture',version:1}]:[];}
         }
@@ -232,9 +234,54 @@ function asset(name,before){
         assert.equal(savedRule.condition.semantic.text,'Custom callback condition');
         assert.deepEqual(savedRule.actions,['crm_create_task']);
         assert.equal(savedRule.enabled,false);
+        assert.equal(savedRule.condition.sales_handoff,undefined,'legacy callback is never opted in by the template');
+        const handoff=page.locator('#aiSalesHandoffEnabled'),handoffMode=page.locator('#aiSalesHandoffMode');
+        assert.equal(await handoff.isChecked(),false);
+        await handoff.check();
+        assert.equal(await page.locator('#aiIntakeAssignee').isVisible(),false);
+        const manager=id=>page.locator('#aiSalesHandoffPool input[value="'+id+'"]');
+        assert.equal(await manager(35).count(),0);
+        let previousWrites=triggerWrites;
+        await page.locator('#aiAddTrigger').click();
+        assert.equal(triggerWrites,previousWrites,'an empty handoff pool does not submit');
+        await manager(33).check();
+        await manager(34).check();
+        await page.locator('#aiAddTrigger').click();
+        assert.equal(triggerWrites,previousWrites,'fixed mode cannot silently pick one of two managers');
+        await manager(34).uncheck();
+        for(const mode of ['fixed','choose','round_robin','least_load']){
+          await handoffMode.selectOption(mode);
+          if(mode!=='fixed'&&!await manager(34).isChecked())await manager(34).check();
+          const ids=mode==='fixed'?[33]:[33,34];
+          await Promise.all([
+            page.waitForResponse(response=>response.url().endsWith('/triggers/trigger-fixture')&&response.request().method()==='PATCH'),
+            page.locator('#aiAddTrigger').click()
+          ]);
+          assert.deepEqual(savedRule.actions,['crm_create_task']);
+          assert.deepEqual(savedRule.condition.sales_handoff,{mode,manager_ids:ids});
+          assert.equal(savedRule.condition.crm_task_due_hours,6);
+          assert.equal(savedRule.condition.native_responsible_id,'');
+          assert.equal(savedRule.condition.target_stage_id,undefined);
+          assert.equal(savedRule.enabled,false);
+          await page.locator('[data-trigger-edit=trigger-fixture]').click();
+          assert.equal(await handoff.isChecked(),true);
+          assert.equal(await handoffMode.inputValue(),mode);
+          assert.equal(await manager(33).isChecked(),true);
+          assert.equal(await manager(34).isChecked(),mode!=='fixed');
+        }
+        await page.locator('#aiIntakeIntent').selectOption('qualified_lead');
+        assert.equal(await handoff.isChecked(),true,'the opt-in applies to qualified leads as well');
+        await page.locator('#aiIntakeDueHours').fill('721');
+        previousWrites=triggerWrites;
+        await page.locator('#aiAddTrigger').click();
+        assert.equal(triggerWrites,previousWrites,'out-of-range deadline does not submit');
+        await page.locator('#aiIntakeDueHours').fill('6');
         await page.locator('#aiIntakeIntent').selectOption('technical_issue');
         await page.locator('#aiIntakeTemplate').click();
         assert.deepEqual(await page.locator('#aiTriggerOrder li').count(),2);
+        assert.equal(await handoff.isChecked(),false);
+        assert.equal(await handoff.isVisible(),false);
+        assert.equal(await page.locator('#aiIntakeAssignee').isVisible(),true);
         assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
         await page.locator('[data-trigger-test=trigger-fixture]').click();
         await page.locator('#testingTriggerTarget').waitFor({timeout:8000});

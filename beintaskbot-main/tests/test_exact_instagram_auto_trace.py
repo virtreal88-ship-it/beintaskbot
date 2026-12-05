@@ -45,3 +45,29 @@ def test_exact_owner_projection(monkeypatch):
     denied=Cursor('operator')
     assert admin._instagram_automatic_trace(denied,TENANT,12,STATE)=={'queue_status':'owner_required'}
     assert len(denied.calls)==1
+
+
+def test_historical_owner_sidecar_serves_only_one_unclassified_attempt(monkeypatch):
+    import json
+    monkeypatch.setattr(queue,'scope',lambda:(TENANT,SOURCE,EPOCH))
+
+    class Historical(Cursor):
+        def fetchall(self):
+            if 'jsonb_build_object' in self.calls[-1][0]:
+                return [{'item':dict(STATE)}]
+            row={'status':'skipped','stop_reason':'gateway_dispatch','model_started':True,
+                 'thread':'exact-thread','source_id':SOURCE,'source_revision':'exact-revision',
+                 'generation':'a'*32,'peer':'42','message_id':'private-receipt-context'}
+            return [{**row,'ts_us':198,'seen_us':199},
+                    {**row,'ts_us':196,'seen_us':197}]
+
+    cfg={'AI_LEARNING_MCP_TENANT_ID':TENANT,'granted_scopes':[admin.READ_SCOPE],'actor_id':11}
+    captured=[]
+    result=admin.read(Historical(),cfg,'conversation_states_read',
+                      {'id':'exact-thread','channel_id':'exact-revision'},receipt_queries=captured)
+    assert len(captured)==1 and captured[0]['ts_us']==198
+    assert captured[0]['message_id']=='private-receipt-context'
+    assert 'private-receipt-context' not in json.dumps(result)
+    denied=[]
+    assert admin._instagram_automatic_trace(Historical('operator'),TENANT,12,STATE,denied)=={'queue_status':'owner_required'}
+    assert denied==[]

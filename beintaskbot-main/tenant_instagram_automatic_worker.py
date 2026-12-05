@@ -3,9 +3,8 @@ import asyncio
 import hashlib
 import json
 import time
-from http.client import HTTPConnection
+from http.client import HTTPConnection,HTTPException
 from urllib.parse import urlsplit
-from uuid import NAMESPACE_URL, uuid5
 
 import tenant_platform_model_catalog as platform_catalog
 from tenant_ai_agent_actions import handoff_reason, matching_triggers
@@ -20,6 +19,7 @@ from tenant_external_dialog_route import attest
 from tenant_instagram_api import target
 from tenant_instagram_automatic_queue import MAX_AGE_US,admit_page,checkpoint,provision,scope
 from tenant_instagram_inbox import _fetch
+from tenant_instagram_automatic_receipts import request_id
 from tenant_instagram_work import _read_locked
 from tenant_platform import _connect,_fernet
 
@@ -109,14 +109,23 @@ def _history(item,page,trace=None):
     return lines,hashlib.sha256(latest['body'].encode()).hexdigest(),latest['body']
 
 
-def _reply_rules(cur,tenant,agent_id):
+def _reply_rule_partitions(cur,tenant,agent_id):
     cur.execute("""SELECT id::text,version,trigger_type,condition,actions,
         (extract(epoch FROM updated_at)*1000000)::bigint AS changed_us
         FROM saas_ai_agent_triggers WHERE tenant_id=%s AND agent_id=%s AND enabled
         ORDER BY id FOR SHARE""",(tenant,agent_id))
-    rules=[]
+    reply_rules=[]
+    sales_rules=[]
     for rule in cur.fetchall():
         condition=rule['condition']
+        if isinstance(condition,dict) and 'sales_handoff' in condition:
+            from tenant_sales_handoff import is_sales_rule
+            if not is_sales_rule(rule):
+                return None
+            # The shared review path owns approval and task creation. This
+            # provider may reply normally, but it must never run those rules.
+            sales_rules.append(rule)
+            continue
         if (rule['trigger_type'] not in {'phrase','phone_received'} or
             rule['actions']!=['handoff_after_reply'] or not isinstance(condition,dict) or
             not isinstance(condition.get('native_task_text',''),str) or
@@ -126,8 +135,8 @@ def _reply_rules(cur,tenant,agent_id):
         # Saved forms may retain the task description after changing the
         # action to a pure handoff. It cannot create a task in this path and
         # must not participate in matching or block unrelated messages.
-        rules.append({**rule,'condition':{'phrase':condition.get('phrase','')}})
-    return rules
+        reply_rules.append({**rule,'condition':{'phrase':condition.get('phrase','')}})
+    return reply_rules,sales_rules
 
 
 def _authorise(cur,active,item,trace=None):
@@ -223,9 +232,11 @@ def _authorise(cur,active,item,trace=None):
             return _blocked(trace,'model_credential_unavailable')
         if reason:=_platform_policy_block(tenant,agent['model']):
             return _blocked(trace,reason)
-    reply_rules=_reply_rules(cur,tenant,agent['id'])
-    if reply_rules is None:return _blocked(trace,'reply_rules_unsupported')
-    if any(rule['changed_us']>item['seen_us'] for rule in reply_rules):
+    rule_partitions=_reply_rule_partitions(cur,tenant,agent['id'])
+    if rule_partitions is None:return _blocked(trace,'reply_rules_unsupported')
+    reply_rules,sales_rules=rule_partitions
+    all_rules=(*reply_rules,*sales_rules)
+    if any(rule['changed_us']>item['seen_us'] for rule in all_rules):
         return _blocked(trace,'reply_rules_changed')
     agent['reply_rules']=reply_rules
     agent['resumed_us']=(selected or {}).get('resumed_us') or 0
@@ -240,7 +251,7 @@ def _authorise(cur,active,item,trace=None):
     if cur.fetchone()['n']>=settings['max_replies_per_chat']:return _blocked(trace,'conversation_reply_limit')
     version=(settings['updated_at'],settings['credential_version'],agent['id'],agent['version'],
              agent['updated_at'],(selected or {}).get('revision'),
-             tuple((rule['id'],rule['version']) for rule in reply_rules),work.get('revision',0),dynamic,catalog_revision)
+             tuple((rule['id'],rule['version']) for rule in all_rules),work.get('revision',0),dynamic,catalog_revision)
     instructions='\n'.join((settings['company_instructions'],agent['instructions'],rules[0].get('instructions') or ''))
     return settings,agent,version,instructions
 
@@ -351,17 +362,32 @@ def _pause(active,item,version,reason):
         _finish(cur,item,'skipped','customer_handoff')
 
 
-def _dispatch(url,headers,body):
+def _dispatch(url,headers,body,trace=None):
     parsed=urlsplit(url)
     connection=HTTPConnection(parsed.hostname,parsed.port,timeout=38)
     try:
         connection.request('POST',parsed.path+'?automatic=2',body=json.dumps(body).encode(),
                            headers={**headers,'Content-Type':'application/json'})
         response=connection.getresponse()
-        if response.status!=200:return 'unknown' if response.status>=500 else 'skipped'
-        outcome=json.loads(response.read(16384))['state']
-        return {'accepted':'sent','outside_window':'skipped','stale_trigger':'skipped','rejected':'skipped'}.get(outcome,'unknown')
-    except (OSError,ValueError,KeyError):
+        if response.status!=200:
+            status=response.status
+            if trace is not None:
+                trace.append(f'gateway_http_{status}' if type(status) is int and 100<=status<=599 else 'gateway_http_invalid')
+            return 'unknown' if status>=500 else 'skipped'
+        raw=response.read(16385)
+        decoded=json.loads(raw) if len(raw)<=16384 else None
+        outcome=decoded.get('state') if isinstance(decoded,dict) else None
+        states={'accepted':('sent',None),'outside_window':('skipped','gateway_outside_window'),
+                'stale_trigger':('skipped','gateway_stale_trigger'),'rejected':('skipped','gateway_provider_rejected'),
+                'unknown':('unknown','gateway_receipt_unknown')}
+        status,reason=states.get(outcome,('unknown','gateway_response_invalid')) if isinstance(outcome,str) else ('unknown','gateway_response_invalid')
+        if trace is not None and reason:trace.append(reason)
+        return status
+    except (OSError,HTTPException):
+        if trace is not None:trace.append('gateway_transport_unknown')
+        return 'unknown'
+    except (ValueError,KeyError):
+        if trace is not None:trace.append('gateway_response_invalid')
         return 'unknown'
     finally:
         connection.close()
@@ -381,19 +407,18 @@ def _send(active,item,version,digest,text,url,headers,*,reply_then_handoff=False
             return
         proof={'generation':item['generation'],'peer':item['peer']}
         mid=item['message_id']
-        request=str(uuid5(NAMESPACE_URL,json.dumps([
-            'instagram-direct-automatic',item['generation'],item['peer'],item['thread'],mid
-        ],separators=(',',':'))))
+        request=request_id(item['thread'],item['generation'],item['peer'],mid)
         body={'thread':item['thread'],'request':request,'text':text,'proof':proof,'incoming':{
             'mid':mid,'ts':item['ts_us'],'seen':item['seen_us'],'digest':digest,'after':max(item['baseline'],check[1]['resumed_us'])}}
         # Route/share locks are held through the provider exchange. A completed
         # transfer/takeover wins against any send which had not begun.
-        status=_dispatch(url,headers,body)
+        dispatch_trace=[]
+        status=_dispatch(url,headers,body,trace=dispatch_trace)
         if reply_then_handoff and status in {'sent','unknown'}:
             # Do not send another automatic reply following an ambiguous receipt.
             _mark_human(cur,active,item,check[1]['id'],
                 'trigger_reply_sent_then_handoff' if status=='sent' else 'instagram_automatic_send_unknown')
-        _finish(cur,item,status,'gateway_dispatch' if status!='sent' else None)
+        _finish(cur,item,status,(dispatch_trace[-1] if dispatch_trace else 'gateway_dispatch') if status!='sent' else None)
 
 
 async def deliver():
