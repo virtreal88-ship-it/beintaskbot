@@ -162,12 +162,12 @@ def _authorise(cur,active,item,trace=None):
             or settings.get('enabled') is not True or settings.get('auto_send_enabled') is not True
             or settings.get('emergency_stop') is True):
         return _blocked(trace,'company_policy_blocks')
-    # BYOK is optional, as in operator-initiated drafts. Lock the exact
-    # integration only if present; PostgreSQL cannot share-lock a nullable join.
+    # Settings writes Chat AI as configured; connected is the legacy status.
+    # Neither proves consent or key binding. Lock the exact optional row.
     cur.execute("""SELECT metadata,secrets,updated_at AS credential_version,
         (extract(epoch FROM updated_at)*1000000)::bigint AS credential_changed_us
         FROM saas_tenant_integrations WHERE tenant_id=%s AND provider='chat_ai'
-        AND status='connected' FOR SHARE""",(tenant,))
+        AND status IN ('configured','connected') FOR SHARE""",(tenant,))
     integration=cur.fetchone() or {}
     settings={**settings,'metadata':None,'secrets':None,'credential_version':None,**integration}
     if max(settings['changed_us'],settings.get('credential_changed_us') or 0)>item['seen_us']:
