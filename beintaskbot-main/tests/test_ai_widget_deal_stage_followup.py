@@ -153,7 +153,7 @@ def test_widget_callback_needs_complete_current_first_seen_and_staff_confirmatio
         assert workspace.execute("SELECT request_id FROM saas_operator_widget_replies")==[]
 
 
-@pytest.mark.parametrize('case',['exact','partial','handled','unattested','stale','duplicate_task','reassigned','before_opt_in'])
+@pytest.mark.parametrize('case',['exact','partial','handled','unattested','stale','duplicate_task','reassigned','before_opt_in','bell'])
 def test_widget_repeat_requires_complete_current_exact_sales_proof(workspace,monkeypatch,case):
     from datetime import datetime, timedelta, timezone
     from tenant_ai_tool_source import widget_origin
@@ -207,8 +207,47 @@ def test_widget_repeat_requires_complete_current_exact_sales_proof(workspace,mon
     with workspace.cursor() as cur:
         first=read(cur,PROFILE,route,task,activated_at=activated)
         second=read(cur,PROFILE,route,task,activated_at=activated)
-    if case=='exact':
+    if case in ('exact','bell'):
         assert first==second and first['kind']=='repeat_inbound_unhandled' and first['message_id']=='2'
         assert 'Sensitive fixture' not in str(first)
     else:
         assert first is None and second is None
+
+
+    if case=='bell':
+        import tenant_notification_center as center
+        from tenant_sales_widget_repeat import observe
+        from test_internal_ai_tools import B
+        monkeypatch.setattr(center,'_connect',lambda:workspace)
+        from tenant_dialog_lifecycle import migrate
+        with workspace.cursor() as cur: migrate(cur)
+        workspace.execute("""INSERT INTO saas_tenant_members(tenant_id,telegram_id,role,display_name,permissions)
+            VALUES(%s,33,'manager','Other staff','["dialogs","tasks"]'::jsonb)""",(A,))
+        workspace.commit()
+        def scan():
+            with workspace.cursor() as cur: result=observe(cur)
+            workspace.commit()
+            return result
+        def enabled(value):
+            workspace.execute("""INSERT INTO saas_tenant_workflow_policies
+                (tenant_id,policy_key,value,updated_at,updated_by)
+                VALUES(%s,'sales_repeat_monitor',jsonb_build_object('widget',%s::boolean),
+                  now()-interval '30 minutes',11)
+                ON CONFLICT (tenant_id,policy_key) DO UPDATE SET value=EXCLUDED.value""",(A,value))
+            workspace.commit()
+        assert scan()==0
+        enabled(True)
+        assert scan()==1 and scan()==0
+        notices=center.listing(PROFILE)['notifications']
+        assert len(notices)==1 and notices[0]['event_key']==f'sales_widget_repeat:{task}:2'
+        assert notices[0]['target_url']==f'/app?view=tasks&task_source=native&task_id={task}&task_tenant={A}'
+        assert center.listing({'tenant_id':B,'telegram_id':22})['notifications']==[]
+        assert center.listing({'tenant_id':A,'telegram_id':33})['notifications']==[]
+        enabled(False)
+        assert center.listing(PROFILE)['notifications']==[]
+        enabled(True)
+        assert len(center.listing(PROFILE)['notifications'])==1
+        workspace.execute("UPDATE saas_widget_messages SET first_seen_at=NULL WHERE mid=1")
+        workspace.commit()
+        assert center.listing(PROFILE)['notifications']==[]
+        assert scan()==0

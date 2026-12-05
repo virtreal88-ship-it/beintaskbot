@@ -125,6 +125,7 @@
       <div data-hot-rules>${window.tenantHotOrderSettings.render(rules.hot_orders || {})}</div>
       <h3>Maliyyə</h3><p class="wf-hint">Valyuta: AZN. Əməliyyatlar real bank köçürməsi deyil. Köhnə balanslar dəyişmir.</p><div data-finance-rules>${check('allow_negative_balances','Mənfi balansa icazə ver',rules.finance?.allow_negative_balances===true)}</div>
       <div data-sales-rules>${check('overdue_tasks',({ru:'Уведомлять о просроченных задачах отдела продаж',en:'Notify me of overdue sales tasks'})[window.tenantI18n?.language]||'Gecikmiş satış tapşırıqları barədə bildiriş',rules.sales_contact_monitor?.overdue_tasks===true)}</div>
+      <div data-sales-repeat-rules>${check('widget',({ru:'Уведомлять исполнителя о повторном обращении из виджета без ответа',en:'Notify the assigned employee about unanswered repeat website messages'})[window.tenantI18n?.language]||'Cavabsız təkrar vidcet mesajı barədə əməkdaşa bildiriş',rules.sales_repeat_monitor?.widget===true)}</div>
       <h3>Şirkətin bildiriş məhdudiyyətləri</h3><div data-notifications>${Object.entries({...Object.fromEntries((session.capabilities?.notification_events || []).map(event=>[event.key,true])),telegram:true,push:true,...session.member.notification_rules,...rules.notifications}).map(([key,on])=>check(key,({telegram:'Telegram kanalı',push:'Push kanalı'})[key] || (session.capabilities?.notification_events || []).find(event=>event.key === key)?.label || key,on)).join('')}</div>
       <p class="wf-hint">SaaS: tapşırıq təyini, gecikmə, yeni sövdələşmə və daxil olan mesajlar üçün Telegram/Push qoşulub. Hər əməkdaş üçün hadisə və kanalı ayrıca seçin. Təsdiqin nəticəsi yalnız sorğunu yaradan əməkdaşa gəlir. Köhnə məlumatlar toplu göndərilmir.</p>`;
     window.tenantHotOrderSettings.install($('wf-rules').querySelector('[data-hot-rules]'));
@@ -165,6 +166,9 @@
       const salesRules=flags($('wf-rules').querySelector('[data-sales-rules]'));
       if(salesRules.overdue_tasks!==(nextRules.sales_contact_monitor?.overdue_tasks===true))nextRules.sales_contact_monitor=salesRules;
       else delete nextRules.sales_contact_monitor;
+      const repeatRules=flags($('wf-rules').querySelector('[data-sales-repeat-rules]'));
+      if(repeatRules.widget!==(nextRules.sales_repeat_monitor?.widget===true))nextRules.sales_repeat_monitor=repeatRules;
+      else delete nextRules.sales_repeat_monitor;
       const saved=await api('/api/platform/workflow',{pipelines:nextPipelines,stages:nextStages,policies:nextRules,member_pipeline_changes:memberPipelineChanges});
       if(revision!==epoch) return;
       const me=await api('/api/platform/me');

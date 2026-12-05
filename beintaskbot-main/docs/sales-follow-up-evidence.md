@@ -72,17 +72,19 @@ must match the recorded no-answer or callback outcome. One approval-only
 task uses the existing worker, grant checks, and approval API. The original
 completion event and last message remain pinned until approval. A newer reply,
 task reopen, different responsible employee, permission loss, agent or policy
-change prevents the follow-up. No customer message is produced. The CRM
-dialogs/task UI and source proofs for Instagram, TikTok and the website widget
-still need to be wired. Existing manually started sequences are unchanged.
+change prevents the follow-up. No customer message is produced. The draft
+also carries exact Instagram, native TikTok and website widget source proofs.
+Existing manually started sequences are unchanged.
 
 ### Website widget: proof of a repeated unanswered sales contact
 
-The draft has a read-only evidence producer, not a notification rollout.
+The draft uses the existing internal bell and a separate default-off workflow setting.
 It requires a first completed sales callback task, current exact widget
 connection and assignment, an up-to-date gap-free history, and two later
 customer messages witnessed in the current revision/generation. Both
 must follow the company activation and the original task completion.
 Any intervening staff message, a matching obligation, unavailable source
-or unproved history suppresses the finding. The producer returns only
-an evidence identity and observation times, not customer or message text.
+or unproved history suppresses the finding. Only the employee who currently
+owns both the task and the accepted dialog is notified. The bell rechecks
+that evidence and permissions at read time. The notice contains no customer
+or message text and links to the existing task. No Telegram or push is sent.
