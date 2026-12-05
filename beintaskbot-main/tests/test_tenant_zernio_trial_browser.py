@@ -16,6 +16,9 @@ GATEWAY="/api/platform/integrations/tiktok/dialogs"
 TRIAL="/api/platform/integrations/tiktok/zernio/"
 ORIGIN="https://crm.example"
 REV="a"*64
+THREAD="opaque-thread-not-a-participant-name"
+UNKNOWN="opaque-unknown-trial-thread"
+PEER={"verified":True,"display_name":"Verified synthetic participant","username":"synthetic_peer"}
 PROFILE={"member":{"tenant_id":TENANT,"telegram_id":11,"role":"owner","permissions":["dialogs"],"active":True},
          "capabilities":{"modules":{"dialogs":True},"tiktok_gateway":True,"tiktok_inbox":SOURCE,
              "tiktok_zernio_read":{"source_id":SOURCE,"dialogs":True,"comments":True}}}
@@ -53,11 +56,17 @@ def test_owner_reads_both_existing_panes_and_never_polls_old_gateway(width):
                     observed.append((path,req.method,q))
                     if path.endswith("/dialogs"):
                         if "thread" not in q:
-                            return await route.fulfill(json={"dialogs":[{"thread":"Thread A","journal_source_revision":REV,
-                                "last_message_at":"2026-12-05T13:00:00Z"}],"next_before":None})
+                            return await route.fulfill(json={"dialogs":[{"thread":THREAD,"journal_source_revision":REV,
+                                "title":THREAD,"peer":PEER,"last_message_at":"2026-12-05T13:00:00Z"},
+                                {"thread":UNKNOWN,"journal_source_revision":"b"*64,
+                                 "title":UNKNOWN,"peer":{"verified":False,"display_name":UNKNOWN,"username":"fake_handle"},
+                                 "last_message_at":"2026-12-05T12:00:00Z"}],"next_before":None})
                         await art.wait()
-                        return await route.fulfill(json={"thread":"Thread A","journal_source_revision":REV,
-                            "messages":[{"message":"m1","body":"Synthetic DM <img src=x>","sent_at":"2026-12-05T13:00:00Z","attachments":[]}],
+                        return await route.fulfill(json={"thread":THREAD,"journal_source_revision":REV,"peer":PEER,
+                            "messages":[{"message":"m1","body":"Synthetic DM <img src=x>","sent_at":"2026-12-05T13:00:00Z",
+                                         "sender":"opaque-private-sender-id","attachments":[]},
+                                        {"message":"m2","body":"Observed response","sent_at":"2026-12-05T13:00:01Z",
+                                         "outgoing":1,"delivery_state":"read","quoted_id":"m1","attachments":[{"kind":"image"}]}],
                             "read_only":True,"next_before":None})
                     if "post" not in q:
                         return await route.fulfill(json={"posts":[{"video":"Synthetic post","source_revision":REV}],"next_before":None})
@@ -76,8 +85,11 @@ def test_owner_reads_both_existing_panes_and_never_polls_old_gateway(width):
             }""","tiktok:"+SOURCE)
             assert selected=="tiktok:"+SOURCE
             await page.evaluate("window.tenantOperator.refresh(false,false,{listOnly:true})")
-            row=page.get_by_role("button",name="Thread A",exact=False)
+            row=page.get_by_role("button",name=PEER["display_name"],exact=False)
             await row.wait_for()
+            await page.get_by_role("button",name="Собеседник TikTok",exact=False).wait_for()
+            assert not await page.get_by_text(THREAD,exact=True).count()
+            assert not await page.get_by_text(UNKNOWN,exact=True).count()
             await row.evaluate("""el=>{
               window.oldTrialRow=el;window.oldTrialHost=el.parentElement;
               window.trialDetached=false;
@@ -101,7 +113,17 @@ def test_owner_reads_both_existing_panes_and_never_polls_old_gateway(width):
             assert await shell.evaluate("el=>el===window.oldTrialShell")
             assert not await page.locator("#operatorConversationContent textarea").count()
             art.set()
-            await page.get_by_text("Synthetic DM <img src=x>",exact=True).wait_for()
+            await page.get_by_text("Synthetic DM <img src=x>",exact=True).first.wait_for()
+            inbox=page.locator("#operatorConversationContent")
+            assert await inbox.locator('article.operator-message[data-direction="incoming"]').count()==1
+            assert await inbox.locator('article.operator-message[data-direction="outgoing"]').count()==1
+            assert await inbox.locator('article.operator-message [data-copy-message]').count()==2
+            assert await inbox.locator('[data-quote-jump="m1"]').count()==1
+            assert await inbox.locator('[data-message-day]').count()==1
+            assert not await inbox.locator('[data-delivery-state], [data-reply-message], [data-media-open], textarea').count()
+            assert not await inbox.get_by_text("opaque-private-sender-id").count()
+            assert await page.locator('#operatorConversationHeader a').get_attribute('href')=="https://www.tiktok.com/@synthetic_peer"
+            assert await inbox.get_by_text('Вложение недоступно').count()==1
             await page.evaluate("window.tenantOperator.refresh(false,false,{listOnly:true})")
             assert await shell.evaluate("el=>el===window.oldTrialShell")
             assert not await page.locator("#operatorConversationContent img[src=x]").count()
@@ -114,11 +136,11 @@ def test_owner_reads_both_existing_panes_and_never_polls_old_gateway(width):
             await page.get_by_text("Synthetic threaded reply").wait_for()
             await page.evaluate("document.dispatchEvent(new Event('tenant-auth-invalid'))")
             assert not await page.get_by_text("Synthetic top-level comment").count()
-            assert not await page.get_by_text("Thread A").count()
+            assert not await page.get_by_text(PEER["display_name"]).count()
             assert [e for e in observed if e[0]=="legacy"] == []
             assert {e[0] for e in observed}=={TRIAL+"dialogs",TRIAL+"comments"}
             assert len([q for path,_,q in observed if path==TRIAL+"dialogs"
-                        and q.get("thread")=="Thread A" and q.get("expected_revision")==REV])==1
+                        and q.get("thread")==THREAD and q.get("expected_revision")==REV])==1
             assert all(method=="GET" and query["channel_id"]==SOURCE and query["expected_tenant_id"]==TENANT
                 and query["expected_user_id"]=="11" for _,method,query in observed)
             await browser.close()
