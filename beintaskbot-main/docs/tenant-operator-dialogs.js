@@ -5497,10 +5497,11 @@
     const latest=messages=>[...(messages||[])].reverse().find(row=>['incoming','outgoing'].includes(row.direction));
     const anchor=row=>String(row?.external_id||row?.id||'');
     const source=latest(page.messages),sourceId=anchor(source);
-    if(!manual&&(!sourceId||source.direction!=='incoming'||input.value.trim()))return;
+    if(!manual&&(!sourceId||source.direction!=='incoming'||input.value.trim()||
+      route.lifecycle?.state!=='accepted'||String(route.lifecycle.operator_id)!==String(member?.telegram_id)))return;
     const before=input.value;
     if(manual&&before.trim()&&!window.confirm(t('replaceDraftConfirm')))return;
-    const key=JSON.stringify([identity(member),route.provider,route.channel_id,route.conversation_id,sourceId]);
+    const key=JSON.stringify([identity(member),route.provider,route.channel_id,route.conversation_id,route.lifecycle?.revision,sourceId]);
     if(draftFlights.has(key)||(!manual&&reviewAttempts.has(key)))return;
     draftFlights.add(key);
     reviewAttempts.add(key);
@@ -5707,7 +5708,7 @@
     });
     copilotAsk.onclick=()=>submitCopilot(copilotMode==='instruction'?'instruction':'chat');
     const externalDraft=websiteChat||route.provider==='kommo';
-    if(sendAllowed&&(externalDraft||route.agent_mode==='review')){
+    if(sendAllowed&&(websiteChat||route.provider==='connect'&&route.agent_mode==='review')){
       queueMicrotask(()=>existingDraftReview(route,page,same));
     }
     if(externalDraft&&sendAllowed){

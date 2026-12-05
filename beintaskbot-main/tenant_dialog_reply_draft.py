@@ -103,15 +103,56 @@ def _command(command, *, require_route=True):
     return provider,channel,conversation,lead,review
 
 
+def _review_acceptance(cur, tenant, actor, route):
+    provider,channel,conversation,lead=route
+    if provider=='operator_widget':
+        from tenant_operator_widget_queue import authorized
+        work,_,_=authorized(cur,{'tenant_id':tenant,'telegram_id':actor},
+            {'provider':provider,'channel_id':channel,'conversation_id':conversation,'lead_id':lead},
+            update=True,lock=True)
+        if work['state']=='accepted' and work['operator_id']==actor:
+            return (work['revision'],work['version'])
+    elif provider=='connect':
+        from tenant_ai_dialog_scope import lock_dialog
+        from tenant_dialog_lifecycle import enabled,_row
+        if enabled(cur,tenant):
+            lock_dialog(cur,tenant,provider,channel,conversation)
+            work=_row(cur,tenant,channel,conversation)
+            if work and work['state']=='accepted' and work['operator_id']==actor:
+                cur.execute("""SELECT state,reason FROM saas_ai_conversation_state WHERE tenant_id=%s::uuid
+                    AND provider='connect' AND channel_id=%s AND conversation_id=%s FOR SHARE""",
+                    (tenant,channel,conversation))
+                state=cur.fetchone() or {}
+                if state.get('state')=='paused' or (state.get('state')=='human' and state.get('reason') not in
+                        {'operator_accepted','manual_mode','operator_agent_assigned','automatic_assignment_pending'}):
+                    raise TenantLinearError('ai_review_dialog_unavailable',409)
+                return (str(work['id']),work['revision'])
+    raise TenantLinearError('ai_dialog_assignment_required',409)
+
+
 def draft(profile, command):
     from tenant_operator_dialogs import history
     from tenant_tiktok_ai_draft import generate_for_route
     provider,channel,conversation,lead,review=_command(command)
+    route=(provider,channel,conversation,lead)
+    accepted=None
+    def check_acceptance(cur):
+        from tenant_operator_access import access
+        tenant,actor,_=access(cur,profile,'dialogs','update')
+        return _review_acceptance(cur,tenant,actor,route)
+    def current(cur):
+        if review and check_acceptance(cur)!=accepted:
+            raise TenantLinearError('ai_tool_context_changed',409)
+        value=_route_context(cur,profile,route)
+        if review and value[3]['mode']!='review':
+            raise TenantLinearError('ai_review_dialog_unavailable',409)
+        return value
     if review:
         from tenant_platform import _connect
         try:
             with _connect() as conn, conn.cursor() as cur:
-                if _route_context(cur,profile,(provider,channel,conversation,lead))[3]['mode']!='review':
+                accepted=check_acceptance(cur)
+                if _route_context(cur,profile,route)[3]['mode']!='review':
                     return {'available':False}
         except TenantLinearError as error:
             if error.status in {403,404,409}:
@@ -121,16 +162,13 @@ def draft(profile, command):
     dialog=page.get('dialog') or {}
     if not dialog.get('can_send') or (str(dialog.get('channel_id')),str(dialog.get('conversation_id')),int(dialog.get('lead_id') or 0))!=(channel,conversation,lead):
         raise TenantLinearError('ai_permission_required',403)
-    if review and (dialog.get('state') in {'human','paused'} and dialog.get('reason') not in
-                   {'manual_mode','operator_agent_assigned','automatic_assignment_pending'}):
-        return {'available':False}
     return generate_for_route(profile,provider,channel,conversation,command.get('request_id'),page['messages'],
-                              lambda cur:_route_context(cur,profile,(provider,channel,conversation,lead)),review=review,
+                              current,review=review,
                               tool_route={'kind':'dialog','provider':provider,'channel_id':channel,
                                           'conversation_id':conversation,'lead_id':lead} if provider in ('connect','operator_widget') else None)
 
 
-def _require_kommo_deal(profile, channel, conversation, lead, review=False):
+def _require_kommo_deal(profile, channel, conversation, lead):
     from tenant_dialog_access import require_independent_ai
     from tenant_operator_access import access, assert_route
     from tenant_platform import _connect
@@ -145,14 +183,6 @@ def _require_kommo_deal(profile, channel, conversation, lead, review=False):
                     (tenant,lead))
         if cur.fetchone():
             raise TenantLinearError('ai_permission_required',403)
-        if review:
-            cur.execute('''SELECT 1 FROM saas_ai_agents a JOIN saas_ai_agent_settings s USING (tenant_id)
-                WHERE a.tenant_id=%s::uuid AND a.enabled AND a.archived_at IS NULL AND a.role='primary'
-                  AND a.mode='review' AND s.enabled AND NOT s.emergency_stop
-                  AND (a.scopes @> '[{"provider":"kommo"}]'::jsonb
-                    OR a.scopes @> '[{"provider":"all_channels"}]'::jsonb) LIMIT 1''',(tenant,))
-            if not cur.fetchone():
-                return None
         return tenant
 
 
@@ -166,7 +196,10 @@ async def kommo_draft(profile, command, request):
     provider,channel,conversation,lead,review=_command(command,require_route=False)
     if provider!='kommo':
         raise TenantLinearError('invalid_request',400)
-    tenant=await asyncio.to_thread(_require_kommo_deal,profile,channel,conversation,lead,review)
+    if review:
+        # Kommo's Talk access is not proof of an employee accepting the CRM dialog.
+        return {'available':False}
+    tenant=await asyncio.to_thread(_require_kommo_deal,profile,channel,conversation,lead)
     if not tenant:
         return {'available':False}
     async with asyncio.timeout(12):

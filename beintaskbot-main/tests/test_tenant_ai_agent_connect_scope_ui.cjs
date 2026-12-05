@@ -88,13 +88,14 @@ const scope = (provider, channel_id, pipeline_id='', stage_id='', instructions='
   assert.equal([...$('aiChannelId').selectedOptions].length,5,'server scopes reload into the same shared picker');
   $('aiAllChannelsEnabled').click();
   assert.equal($('aiChannelPickerArea').hidden,true);
-  $('aiReviewBeforeSend').click();
+  $('aiAgentMode').value='review';
+  $('aiAgentMode').dispatchEvent(new w.Event('change',{bubbles:true}));
   await save();
   assert.equal(writes[2].mode,'review');
   assert.deepEqual(writes[2].scopes[0],{provider:'all_channels'});
   assert.equal(writes[2].response_policy.auto_case_dispatch_enabled,false);
-  assert.equal($('aiReviewBeforeSend').checked,true);
-  assert.equal($('aiGenerateManually').checked,false);
+  assert.equal($('aiAgentMode').value,'review');
+  assert.equal($('aiReviewBeforeSend'),null);assert.equal($('aiGenerateManually'),null);
   $('aiAllChannelsEnabled').click();
   await save();
   assert.equal(writes[3].scopes.some(row=>row.provider==='all_channels'),false);

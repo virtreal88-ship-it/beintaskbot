@@ -367,17 +367,14 @@
             </div>
           </section>
           <section id="aiAgentScopeControls" aria-label="Каналы и воронки агента">
-            <section class="ai-main-block" aria-labelledby="aiAgentInteractionTitle">
-              <header class="ai-main-block-heading"><h3 id="aiAgentInteractionTitle" data-i18n="agentInteractionSection">Взаимодействие</h3></header>
-              <div class="ai-main-block-body">
-                <div><label class="ai-reference-switch"><input type="checkbox" role="switch" id="aiReviewBeforeSend" aria-describedby="aiReviewBeforeSendHelp"><b data-i18n="agentReviewBeforeSend">Проверять перед отправкой</b></label>
-                <small id="aiReviewBeforeSendHelp" data-i18n="agentReviewBeforeSendHelp">При открытии диалога AI предложит черновик. Сотрудник проверяет текст и нажимает «Отправить».</small></div>
-                <div><label class="ai-reference-switch"><input type="checkbox" role="switch" id="aiGenerateManually" aria-describedby="aiGenerateManuallyHelp"><b data-i18n="agentGenerateManually">Генерировать ответ вручную</b></label>
-                <small id="aiGenerateManuallyHelp" data-i18n="agentGenerateManuallyHelp">Ответ готовится после нажатия кнопки AI в диалоге.</small></div>
-                <select id="aiAgentMode" hidden aria-hidden="true" tabindex="-1"><option value="manual">Manual</option><option value="review">Review</option><option value="automatic">Automatic</option></select>
-                <p class="ai-effective-status" id="aiEffectiveAutoSend" role="status" aria-live="polite"></p>
-              </div>
-            </section>
+            <label class="ai-agent-response-mode"><span data-i18n="agentResponseMode">Режим ответа</span>
+              <select id="aiAgentMode" aria-describedby="aiAgentModeHelp">
+                <option value="automatic" data-i18n="agentModeAutomatic">Автоматический</option>
+                <option value="review" data-i18n="agentModeReview">Полуавтоматический</option>
+                <option value="manual" data-i18n="agentModeManual" selected>Ручной</option>
+              </select>
+              <small id="aiAgentModeHelp" aria-live="polite" data-i18n="agentModeManualHelp">Готовит ответ только по запросу сотрудника.</small>
+            </label>
             <section class="ai-main-block" id="aiKommoScope" aria-labelledby="aiAgentPipelinesTitle">
               <header class="ai-main-block-heading">
                 <h3 id="aiAgentPipelinesTitle" data-i18n="agentPipelinesSection">Настройки воронок</h3>
@@ -414,8 +411,6 @@
         </section>
 
         <section class="ai-stopping-policy" id="aiStoppingPolicy"><h3 id="aiResponseManagementTitle">Управление ответами</h3><p class="sub" id="aiResponseManagementDescription">Если сотрудник ответил клиенту, AI прекращает обработку диалога согласно действующим правилам остановки.</p>
-          <label class="ai-switch-row"><input type="checkbox" checked disabled aria-label="Остановка AI при ручном ответе обязательна"><span><b id="aiManualReplyStopLabel">Останавливать AI при ручном ответе сотрудника</b><small id="aiManualReplyStopHelp">Обязательная защита. Это информационный индикатор действующего правила.</small></span></label>
-          <details><summary id="aiStoppingDetailsTitle">Правила передачи и остановки</summary><div class="ai-info-grid"><div class="ai-info-card"><b>Human Mode</b><small>Диалог передан человеку. AI не продолжит его сам; сотрудник может вручную выбрать Resume.</small></div><div class="ai-info-card"><b>Пауза</b><small>Временная остановка AI для конкретного диалога. После Resume проверки компании и агента применяются снова.</small></div><div class="ai-info-card"><b>Запрос клиента на человека</b><small>Система передаёт диалог при распознанной просьбе о сотруднике или по триггеру «Передать менеджеру».</small></div></div></details>
           <div class="ai-no-answer-policy" aria-labelledby="aiNoAnswerTitle"><h3 id="aiNoAnswerTitle">Если AI не знает ответа</h3><p id="aiNoAnswerHelp" class="sub">Политика включается только при проверяемом недостатке подтверждённых знаний. При пустом поиске AI не будет выдумывать ответ.</p>
             <fieldset class="ai-scope"><legend>Автоматическая отправка обращения разработчикам</legend><label class="ai-switch-row"><input id="aiCaseAutoDispatch" type="checkbox"><span><b>Отправлять новое AI-обращение основному разработчику</b><small>По умолчанию выключено. Работает только в Automatic Mode после создания нового обращения. Для ручного создания обращения получателя всегда подтверждают отдельно.</small></span></label><label>Основной разработчик<select id="aiCaseDeveloperRecipients" aria-describedby="aiCaseDispatchStatus"></select><small>Диалог или группа с отметкой «Разработчик».</small></label><label>Резервный разработчик (необязательно)<select id="aiCaseDeveloperReserve" aria-describedby="aiCaseDispatchStatus"></select><small>Сохраняется для ручного выбора. Автоматической переадресации нет.</small></label><p class="ai-effective-status" id="aiCaseDispatchStatus" role="status" aria-live="polite">Отправка выключена.</p></fieldset>
             <label class="ai-switch-row"><input id="aiNoAnswerEnabled" type="checkbox"><span><b id="aiNoAnswerEnabledLabel">Включить безопасное действие</b><small id="aiNoAnswerEnabledHelp">Выключено для существующих агентов, пока владелец не выберет поведение.</small></span></label>
@@ -423,7 +418,7 @@
             <div class="grid" id="aiNoAnswerClarifyFields"><label><span id="aiNoAnswerLimitLabel">Максимум уточнений</span><select id="aiNoAnswerLimit"><option value="1">1</option><option value="2">2</option><option value="3">3</option></select></label><label><span id="aiNoAnswerStopReplyLabel">Ответ перед остановкой (необязательно)</span><textarea id="aiNoAnswerStopReply" rows="2" maxlength="500" placeholder="Bağışlayın, bu suala dəqiq cavab verə bilmirəm."></textarea></label></div>
             <p id="aiNoAnswerRuntimeNote" class="ai-effective-status" role="status" aria-live="polite"></p>
           </div>
-          <p class="ai-effective-status" id="aiStoppingStatus" role="status" aria-live="polite"></p><button type="button" class="outline" data-ai-open-dialogs>Управлять диалогами</button>
+          <button type="button" class="outline" data-ai-open-dialogs>Управлять диалогами</button>
         </section>
 
         <section class="ai-agent-pane ai-agent-section" data-ai-editor-section="knowledge">
