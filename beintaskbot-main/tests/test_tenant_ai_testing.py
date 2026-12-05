@@ -480,3 +480,43 @@ def test_semantic_target_is_agent_bound_and_invalid_model_result_never_adds_acti
     assert turn['trace']['semantic_decisions'][0]['reason']=='trigger_invalid_model_result'
     assert matching_triggers([{'trigger_type':'phrase','condition':{'phrase':'internet',
         'semantic':{'text':'Some meaning'}}}], 'internet') == []
+
+
+@pytest.mark.parametrize('age', [10,50,None,-50])
+def test_kommo_queue_honors_30_seconds_without_40_second_floor(sandbox,monkeypatch,age):
+    from datetime import datetime, timedelta, timezone
+    import tenant_ai_pilot
+    db=sandbox
+    db.execute("INSERT INTO saas_tenant_integrations(tenant_id,provider,status,account_domain) VALUES(%s::uuid,'kommo','connected','own.kommo.com')",(A,))
+    db.execute("UPDATE saas_ai_agent_settings SET auto_send_enabled=TRUE,operating_mode='active' WHERE tenant_id=%s",(A,))
+    db.execute("UPDATE saas_ai_agents SET mode='automatic',delay_seconds=30,scopes=%s::jsonb WHERE id=%s",(json.dumps([{'provider':'kommo'}]),AGENT))
+    db.commit()
+    monkeypatch.setattr(kommo_queue,'allowed_event',lambda *args:True)
+    monkeypatch.setattr(tenant_ai_pilot,'processing_allowed',lambda *args,**kwargs:True)
+    at=(datetime.now(timezone.utc)-timedelta(seconds=age)).replace(microsecond=0) if age is not None else None
+    event={'id':'clock-1','type':'incoming','entity_id':41,'contact_id':8,'talk_id':'9','chat_id':'kommo-clock',
+           'origin':'tiktok','created_at':str(int(at.timestamp())) if at else ''}
+    assert kommo_queue.ingest_kommo_messages({'account':{'domain':'own.kommo.com'}},[event])==1
+    row=db.execute("""SELECT j.due_at,e.received_at,e.payload FROM saas_ai_agent_jobs j
+      JOIN saas_tenant_webhook_events e ON (j.tenant_id,j.event_fingerprint)=(e.tenant_id,e.fingerprint)
+      WHERE j.tenant_id=%s AND j.provider='kommo' AND j.conversation_id='kommo-clock'""",(A,))[0]
+    from tenant_ai_message_clock import message_time
+    assert message_time(row['due_at'])==(at+timedelta(seconds=30)
+        if age is not None and age>=0 else message_time(row['received_at']))
+    assert row['payload']['verify_message_clock'] is True
+    if age==50:
+        import tenant_ai_agent_run_store as runs
+        monkeypatch.setattr(runs,'_connect',lambda:db)
+        monkeypatch.setenv('AI_AGENTS_ENABLED','1')
+        monkeypatch.setenv('AI_AGENTS_AUTO_SEND_ENABLED','1')
+        db.execute("UPDATE saas_ai_agent_jobs SET due_at=now()+interval '1 hour' WHERE provider='connect'")
+        db.commit()
+        job=runs.claim_next()
+        assert job['provider']=='kommo' and job['configured_delay_seconds']==30
+        assert message_time(job['event_received_at'])==message_time(row['received_at'])
+        expected=message_time(row['received_at'])+timedelta(seconds=30)
+        assert runs.defer_job(job,expected,reason='reply_delay') is True
+        queue=db.execute("SELECT due_at,error_code,attempts,state FROM saas_ai_agent_jobs WHERE provider='kommo'")[0]
+        assert message_time(queue['due_at'])==expected
+        assert (queue['error_code'],queue['attempts'],queue['state'])==('reply_delay',0,'queued')
+        assert runs.claim_next() is None

@@ -6,6 +6,7 @@ from urllib.parse import urlsplit
 from tenant_ai_agents_schema import ensure_schema
 from tenant_platform import TenantPlatformError, _connect, _json
 from tenant_ai_agent_admission import allowed_event
+from tenant_ai_message_clock import message_time
 
 
 def _account_domain(data, fallback=''):
@@ -108,6 +109,7 @@ def ingest_kommo_messages(data, rows, *, fallback_domain='', with_reason=False):
                     reasons.add('no_enabled_agent')
                 fingerprint = hashlib.sha256(('kommo:' + event['message_id']).encode('utf-8')).hexdigest()
                 payload = {key: event[key] for key in ('lead_id','contact_id','talk_id','chat_id','message_id','channel','created_at')}
+                payload['verify_message_clock']=True
                 cur.execute('''INSERT INTO saas_tenant_webhook_events
                   (tenant_id,fingerprint,provider,external_id,event_type,payload,state,available_at)
                   VALUES(%s::uuid,%s,'kommo',%s,'incoming_message',%s::jsonb,'queued',now())
@@ -142,8 +144,12 @@ def ingest_kommo_messages(data, rows, *, fallback_domain='', with_reason=False):
                     cur.execute("UPDATE saas_tenant_webhook_events SET state='skipped',completed_at=now(),error_code='no_matching_agent' WHERE tenant_id=%s::uuid AND fingerprint=%s",
                                 (tenant,fingerprint))
                     continue
+                # The webhook clock is a hint. With no usable hint wake
+                # immediately so the authenticated message timestamp can
+                # supply the deadline instead of imposing an extra wait.
+                stamped=message_time(event['created_at'])
                 for agent in matches:
-                    delay = max(40, min(int(agent['delay_seconds']), 300))
+                    delay = max(0, min(int(agent['delay_seconds']), 300))
                     cur.execute('''INSERT INTO saas_ai_conversation_state
                       (tenant_id,provider,conversation_id,agent_id,state,first_inbound_message_id,last_inbound_message_id)
                       VALUES(%s::uuid,'kommo',%s,%s::uuid,'active',%s,%s)
@@ -157,14 +163,16 @@ def ingest_kommo_messages(data, rows, *, fallback_domain='', with_reason=False):
                     cur.execute('''INSERT INTO saas_ai_agent_jobs
                       (tenant_id,agent_id,provider,conversation_id,lead_id,talk_id,chat_id,channel_id,
                        event_fingerprint,due_at,state)
-                      VALUES(%s::uuid,%s,'kommo',%s,%s,%s,%s,%s,%s,now()+(%s*interval '1 second'),'queued')
+                      VALUES(%s::uuid,%s,'kommo',%s,%s,%s,%s,%s,%s,
+                      CASE WHEN %s::timestamptz<=now() THEN %s::timestamptz+(%s*interval '1 second')
+                           ELSE now() END,'queued')
                       ON CONFLICT(tenant_id,agent_id,provider,scope_channel_id,conversation_id) DO UPDATE SET
                         lead_id=EXCLUDED.lead_id,talk_id=EXCLUDED.talk_id,chat_id=EXCLUDED.chat_id,
                         channel_id=EXCLUDED.channel_id,event_fingerprint=EXCLUDED.event_fingerprint,
                         revision=saas_ai_agent_jobs.revision+1,state='queued',due_at=EXCLUDED.due_at,
                         lease_token=NULL,lease_until=NULL,attempts=0,error_code='',updated_at=now()''',
                       (tenant, agent['id'], event['chat_id'], event['lead_id'], event['talk_id'], event['chat_id'],
-                       event['channel'], fingerprint, delay))
+                       event['channel'], fingerprint, stamped, stamped, delay))
                     queued += 1
         if queued:
             reasons.add('queued')

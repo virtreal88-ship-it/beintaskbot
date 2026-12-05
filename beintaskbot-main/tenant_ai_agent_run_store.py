@@ -65,7 +65,7 @@ def claim_next():
             pilot_channel=(pilot_scope or {}).get('channel_id','')
             pilot_conversation=(pilot_scope or {}).get('conversation_id','')
             pilot_enabled=bool(pilot_scope and scoped_live_enabled())
-            cur.execute('''SELECT j.* FROM saas_ai_agent_jobs j
+            cur.execute('''SELECT j.*,a.delay_seconds AS configured_delay_seconds FROM saas_ai_agent_jobs j
               JOIN saas_ai_agents a ON a.tenant_id=j.tenant_id AND a.id=j.agent_id AND a.archived_at IS NULL AND a.enabled=TRUE AND a.role='primary'
               JOIN saas_ai_agent_settings cfg ON cfg.tenant_id=j.tenant_id AND cfg.enabled=TRUE AND cfg.emergency_stop=FALSE
               JOIN saas_tenants t ON t.id=j.tenant_id
@@ -87,7 +87,7 @@ def claim_next():
               AND provider=%s AND conversation_id=%s AND scope_channel_id=%s RETURNING *''',
               (token,row['tenant_id'],row['agent_id'],row['provider'],row['conversation_id'],job_scope(row)))
             claimed = dict(cur.fetchone())
-            cur.execute('''SELECT payload FROM saas_tenant_webhook_events
+            cur.execute('''SELECT payload,received_at FROM saas_tenant_webhook_events
               WHERE tenant_id=%s::uuid AND fingerprint=%s FOR UPDATE''',
               (claimed['tenant_id'],claimed['event_fingerprint']))
             event = cur.fetchone()
@@ -98,6 +98,9 @@ def claim_next():
                 conn.commit()
                 return None
             claimed['payload'] = event['payload'] if isinstance(event['payload'], dict) else {}
+            if claimed['provider']=='kommo' and claimed['payload'].get('verify_message_clock') is True:
+                claimed['event_received_at']=event['received_at']
+                claimed['configured_delay_seconds']=row['configured_delay_seconds']
             from tenant_ai_pilot import processing_allowed
             if not processing_allowed(claimed, connection=conn):
                 cur.execute("UPDATE saas_ai_agent_jobs SET state='skipped',lease_token=NULL,lease_until=NULL,error_code='pilot_scope_blocked',updated_at=now() WHERE tenant_id=%s::uuid AND agent_id=%s::uuid AND provider=%s AND conversation_id=%s AND scope_channel_id=%s AND lease_token=%s",
@@ -202,7 +205,7 @@ def load_agent_config(job, *, with_block_reason=False):
     return (result, None) if with_block_reason else result
 
 
-def defer_job(job, due_at, reservation=None):
+def defer_job(job, due_at, reservation=None, *, reason='outside_schedule'):
     """Return a leased job to the queue, optionally invalidating its AI run.
 
     A schedule may close after ``reserve_run`` has already created a
@@ -232,17 +235,17 @@ def defer_job(job, due_at, reservation=None):
             # with that terminal receipt on the next reserve_run call.
             revision_bump = ',revision=revision+1' if reservation is not None else ''
             requeue_sql = '''UPDATE saas_ai_agent_jobs SET state='queued',due_at=%s,lease_token=NULL,lease_until=NULL,
-              attempts=GREATEST(attempts-1,0),error_code='outside_schedule',updated_at=now()''' + revision_bump + ''' WHERE tenant_id=%s::uuid AND agent_id=%s::uuid
+              attempts=GREATEST(attempts-1,0),error_code=%s,updated_at=now()''' + revision_bump + ''' WHERE tenant_id=%s::uuid AND agent_id=%s::uuid
               AND provider=%s AND conversation_id=%s AND scope_channel_id=%s AND state='processing' AND lease_token=%s AND revision=%s'''
             cur.execute(requeue_sql + ' RETURNING 1',
-              (due_at,job['tenant_id'],job['agent_id'],job['provider'],job['conversation_id'],job_scope(job),job['lease_token'],job['revision']))
+              (due_at,reason,job['tenant_id'],job['agent_id'],job['provider'],job['conversation_id'],job_scope(job),job['lease_token'],job['revision']))
             if not cur.fetchone():
                 # The run is already terminalized above, but a newer lease owns
                 # the job/event.  Do not reopen that newer worker's event.
                 conn.commit()
                 return False
-            cur.execute("UPDATE saas_tenant_webhook_events SET state='queued',error_code='outside_schedule' WHERE tenant_id=%s::uuid AND fingerprint=%s",
-                        (job['tenant_id'],job['event_fingerprint']))
+            cur.execute("UPDATE saas_tenant_webhook_events SET state='queued',error_code=%s WHERE tenant_id=%s::uuid AND fingerprint=%s",
+                        (reason,job['tenant_id'],job['event_fingerprint']))
         conn.commit()
     return True
 
