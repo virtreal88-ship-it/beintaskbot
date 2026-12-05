@@ -528,7 +528,8 @@ def test_owner_alert_only_once_per_current_401_and_rearms_after_success(monkeypa
 
 @pytest.mark.parametrize('case',['valid','old_accept','late_message','partial','generation','no_binding','transfer','unproved_staff'])
 def test_widget_training_needs_typed_acceptance_and_complete_current_window(db,monkeypatch,case):
-    from tenant_widget_training_window import _scope_revision,read_window
+    from tenant_widget_training_window import _scope_revision,pin_click,read_window
+    from tenant_widget_agent_assignment import manage
     from test_tenant_support_inbox import AGENT,seed_job
     monkeypatch.setenv('BEINSYSTEMS_OPERATOR_TENANT_ID',A)
     monkeypatch.setenv('BEINSYSTEMS_WIDGET_QUEUE_ENABLED','true')
@@ -549,12 +550,8 @@ def test_widget_training_needs_typed_acceptance_and_complete_current_window(db,m
           (A,json.dumps({k:v for k,v in CREDENTIALS.items() if k!='token'})))
         sync.snapshot(cur,A,CREDENTIALS,widget._routes([CHAT],CREDENTIALS),'integration')
         cur.execute("UPDATE saas_widget_sources SET started_at=now()-interval '2 minutes'")
-        binding=str(uuid.uuid4()) if case!='no_binding' else None
         cur.execute("UPDATE saas_ai_agents SET scopes=%s::jsonb WHERE id=%s",
             (json.dumps([{'provider':'operator_widget','channel_id':instance}]),AGENT))
-        cur.execute("""INSERT INTO saas_ai_conversation_state(tenant_id,provider,conversation_id,channel_id,
-          agent_id,agent_assignment_id,state) VALUES(%s,'operator_widget',%s,%s,%s,%s,'human')""",
-          (A,identity,instance,AGENT,binding))
     db.commit()
     def ingest(messages, *, requested, observed=True):
         with db.cursor() as cur:
@@ -575,6 +572,17 @@ def test_widget_training_needs_typed_acceptance_and_complete_current_window(db,m
     request_id=str(uuid.uuid4())
     receipt=queue.mutate(PROFILE,{**route,'action':'accept','request_id':request_id,'expected_revision':work})
     assert 'training_window' not in receipt
+    binding=str(uuid.uuid4())
+    with db.cursor() as cur:
+        options=manage(cur,PROFILE,route)
+        assert options['current_agent_id'] is None and [a['id'] for a in options['agents']]==[AGENT]
+        command={**route,'agent_id':AGENT,'request_id':binding,'expected_revision':options['revision'],
+                 'route_revision':options['route_revision']}
+        if case!='no_binding':
+            saved_binding=manage(cur,PROFILE,command,write=True)
+            assert saved_binding['state']=='paused' and saved_binding['agent_id']==AGENT
+            assert manage(cur,PROFILE,command,write=True)['replayed']
+    db.commit()
     accepted=datetime.fromisoformat(receipt['operator_event']['at'])
     if case!='old_accept':
         saved=db.execute("SELECT payload FROM saas_tenant_audit_events WHERE id=%s",(request_id,))[0]['payload']
@@ -582,6 +590,15 @@ def test_widget_training_needs_typed_acceptance_and_complete_current_window(db,m
     else:
         assert 'training_window' not in db.execute("SELECT payload FROM saas_tenant_audit_events WHERE id=%s",(request_id,))[0]['payload']
     cutoff=accepted+timedelta(seconds=6)
+    route={**route,'source_revision':_scope_revision(generation,15,identity)}
+    if case=='valid':
+        click=str(uuid.uuid4())
+        with db.cursor() as cur:
+            pinned=pin_click(cur,PROFILE,route,click,received_at=cutoff)
+            assert pinned[1]==cutoff
+            with pytest.raises(TenantLinearError,match='training_widget_waiting_for_head'):
+                read_window(cur,PROFILE,route,cutoff=pinned[1])
+        db.commit()
     new=row(11,accepted+timedelta(seconds=1))
     outgoing=row(12,accepted+timedelta(seconds=2),'operator')
     later=row(13,accepted+timedelta(seconds=8),text='After click')
@@ -607,6 +624,8 @@ def test_widget_training_needs_typed_acceptance_and_complete_current_window(db,m
         if case not in ('valid','unproved_staff'):
             with pytest.raises(TenantLinearError): read_window(cur,PROFILE,route,cutoff=cutoff)
         else:
+            if case=='valid':
+                assert pin_click(cur,PROFILE,route,click,received_at=cutoff+timedelta(seconds=60))==pinned
             result=read_window(cur,PROFILE,route,cutoff=cutoff)
             assert result['acceptance_id']==request_id
             assert result['assignment']['assignment_id']==binding

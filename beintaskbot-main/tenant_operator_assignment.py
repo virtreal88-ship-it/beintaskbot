@@ -122,6 +122,9 @@ def options(profile, data):
     with _connect() as conn:
         ensure_schema(conn)
         with conn.cursor() as cur:
+            if data.get('provider')=='operator_widget':
+                from tenant_widget_agent_assignment import manage
+                return manage(cur,profile,data)
             return options_in_transaction(cur, profile, data)
 
 
@@ -207,6 +210,12 @@ def assign_group(profile,data):
 
 
 def assign(profile, data):
+    if data.get('provider')=='operator_widget':
+        from tenant_widget_agent_assignment import manage
+        with _connect() as conn:
+            ensure_schema(conn)
+            with conn.cursor() as cur:
+                return manage(cur,profile,data,write=True)
     agent = identifier(data.get('agent_id')) if data.get('agent_id') else None
     request_id = identifier(data.get('request_id'))
     revision = data.get('expected_revision')

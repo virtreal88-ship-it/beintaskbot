@@ -5276,11 +5276,11 @@
   }
   function closeGroupSettings(){groupSettingsRevision++;const modal=$('operatorGroupSettingsModal');if(modal){modal.hidden=true;modal.replaceChildren();}}
   async function openGroupSettings(route){
-    const group=route.group_coordination,isGroup=Boolean(group);if(route.provider!=='connect')return;const current=++groupSettingsRevision;
+    const group=route.group_coordination,isGroup=Boolean(group);if(!['connect','operator_widget'].includes(route.provider))return;const current=++groupSettingsRevision;
     let modal=$('operatorGroupSettingsModal');if(!modal){modal=document.createElement('section');modal.id='operatorGroupSettingsModal';modal.hidden=true;document.body.append(modal);}
     modal.hidden=false;modal.innerHTML=`<div class="operator-group-settings-backdrop" aria-hidden="true"></div><article class="operator-group-settings-card" role="dialog" aria-modal="true" aria-labelledby="operatorGroupSettingsTitle"><header><div><h2 id="operatorGroupSettingsTitle"></h2><p id="operatorGroupSettingsSubject"></p></div><button type="button" class="outline" id="operatorGroupSettingsClose"></button></header><div id="operatorGroupSettingsBody" class="operator-group-settings-body"></div></article>`;
     $('operatorGroupSettingsTitle').textContent=t('groupSettingsTitle');$('operatorGroupSettingsSubject').textContent=dialogTitle(route)+' · '+(route.channel_name||t('channel'));$('operatorGroupSettingsClose').textContent=t('close');$('operatorGroupSettingsClose').onclick=closeGroupSettings;
-    const body=$('operatorGroupSettingsBody');let choices,assignments=[],revision=0,currentAgentId='',legacyPreview=null,legacyPreviewValue='';
+    const body=$('operatorGroupSettingsBody');let choices,assignments=[],revision=0,assignmentRoute='',currentAgentId='',legacyPreview=null,legacyPreviewValue='';
     try{
       if(isGroup){
         if(!group.can_configure)throw new Error(t('groupConfigureDenied'));
@@ -5288,7 +5288,7 @@
         choices=(group.agents||[]).filter(agent=>agent.role==='primary'&&(agent.scopes||[]).some(scope=>scope.provider==='connect'&&scope.allow_group_messages===true));
       }else{
         const result=await api('dialogs/agent-assignment?'+new URLSearchParams({...Object.fromEntries(historyQuery(route)),manage:'1'}));
-        if(current!==groupSettingsRevision)return;choices=result.agents||[];revision=Number(result.revision)||0;currentAgentId=result.current_agent_id||route.agent_id||'';
+        if(current!==groupSettingsRevision)return;choices=result.agents||[];revision=Number(result.revision)||0;assignmentRoute=result.route_revision||'';currentAgentId=result.current_agent_id||(route.provider==='connect'?route.agent_id:'')||'';
         if(!result.can_manage)throw new Error(t('assignmentBusy'));
       }
     }catch(error){if(current!==groupSettingsRevision)return;body.append(dxNode('p',error.message||t('groupConfigureDenied')));$('operatorGroupSettingsClose')?.focus();return;}
@@ -5309,7 +5309,7 @@
       if(isGroup&&nextValue&&(!legacyPreview||legacyPreviewValue!==nextValue))throw Error(t('groupLegacyBlocked'));
       if(!nextValue&&hasCurrent&&!window.confirm(t('groupConfirmRemove')))return;
       if(isGroup){const next=nextValue?(()=>{const [agent_id,channel_id]=nextValue.split('|');return [{agent_id,channel_id}];})():[];let legacy_resolution;if(nextValue&&legacyPreview?.requires_resolution){if(legacyPreviewValue!==nextValue||!legacyPreview.allowed)throw Error(t('groupLegacyBlocked'));const channel=group.channels.find(row=>String(row.channel_id)===next[0].channel_id),agent=choices.find(row=>String(row.id)===next[0].agent_id),stopCount=Number(legacyPreview.safely_stoppable_queued_count)||0;const confirmation=[t('groupLegacyConfirmPrompt'),`${dialogTitle(route)} · ${channel?.channel_name||t('channel')} · ${agent?.name||''}`,stopCount?t('groupLegacyStopConfirm').replace('{count}',String(stopCount)):'',t('groupLegacyConfirm')].filter(Boolean).join('\n\n');if(!window.confirm(confirmation))return;legacy_resolution={confirmed:true,expected_token:legacyPreview.expected_token,agent_version:legacyPreview.agent_version,channel_id:next[0].channel_id,lead_id:legacyPreview.lead_id,agent_id:next[0].agent_id,...(stopCount?{cancel_queued_work:true}:{})};}else if(nextValue&&legacyPreviewValue&&legacyPreviewValue!==nextValue)throw Error(t('groupLegacyBlocked'));await api('dialogs/group-coordination','POST',{conversation_id:group.group_jid,expected_revision:revision,assignments:next,...(legacy_resolution?{legacy_resolution}:{})});}
-      else {requestId=requestId||crypto.randomUUID();await api('dialogs/agent-assignment','POST',{provider:'connect',lead_id:route.lead_id,channel_id:route.channel_id,conversation_id:route.conversation_id,agent_id:nextValue||null,expected_revision:revision,request_id:requestId});}
+      else {requestId=requestId||crypto.randomUUID();await api('dialogs/agent-assignment','POST',{provider:route.provider,lead_id:route.lead_id,channel_id:route.channel_id,conversation_id:route.conversation_id,agent_id:nextValue||null,expected_revision:revision,request_id:requestId,...(assignmentRoute?{route_revision:assignmentRoute}:{})});}
       if(current===groupSettingsRevision){closeGroupSettings();await refresh();await openDialog(route);}
     }catch(e){if(current===groupSettingsRevision)error.textContent=e.message;}finally{if(save.isConnected)save.disabled=isGroup&&legacyPreview?.requires_resolution&&(!legacyPreview.allowed||legacyPreviewValue!==select.value);if(remove.isConnected)remove.disabled=!(assignments.length||currentAgentId);}};
     const inspectLegacySelection=async()=>{
@@ -5646,7 +5646,7 @@
     const actionButton=(label,action,primary=false)=>{const button=document.createElement('button');button.type='button';button.className=primary?'primary':'outline';button.textContent=t(label);button.dataset.operatorAction=action;button.disabled=!route.controls_allowed;button.onclick=async()=>{button.disabled=true;try{await changeState(route,action);if(same())await openDialog(route);}catch(error){if(same())$('operatorChatError').textContent=error.message;}finally{if(button.isConnected)button.disabled=!route.controls_allowed;}};return button;};
     const resumeUiAllowed=actions.has('resume')&&route.agent_mode!=='manual';
     let primaryAction='';if(actions.has('pause')){primaryAction='pause';primaryHost.append(actionButton('switchToManual','pause',true));}else if(resumeUiAllowed){primaryAction='resume';primaryHost.append(actionButton('resumeAutomatic','resume',true));}
-    if(route.provider==='connect'&&!route.archive_read_only){const configure=document.createElement('button');configure.type='button';configure.className='outline';configure.textContent=t('groupSettingsTitle');configure.dataset.operatorGroupSettings='true';configure.onclick=()=>openGroupSettings(route);primaryHost.append(configure);}
+    if((route.provider==='connect'||(route.provider==='operator_widget'&&member?.role==='owner'&&(route.can_send||route.can_add_internal_comment)&&route.lifecycle?.state==='accepted'))&&!route.archive_read_only){const configure=document.createElement('button');configure.type='button';configure.className='outline';configure.textContent=t('groupSettingsTitle');configure.dataset.operatorGroupSettings='true';configure.onclick=()=>openGroupSettings(route);primaryHost.append(configure);}
     const menu=$('operatorMoreActions'),menuList=moreHost;
     const appendMenu=button=>{button.setAttribute('role','menuitem');menuList.append(button);};
     if(['connect','operator_widget'].includes(route.provider)&&route.can_send&&!isDialogGroup(route)&&!embeddedConversation&&window.tenantAITools){
