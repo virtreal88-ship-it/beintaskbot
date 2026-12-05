@@ -31,9 +31,9 @@
     en:{name:'Record a customer-stated number',hint:'An internal note will be added. The number is unverified and does not establish a contact or WhatsApp link.',approve:'Add internal note',saved:'Added a note with an unverified number',failed:'Recording the number was not confirmed. Refresh the dialogue and check the source and access.'}
   })[window.tenantI18n?.language||document.documentElement.lang]||{name:'Record a customer-stated number',hint:'Internal note only. Unverified number; no identity or WhatsApp link.',approve:'Add internal note',saved:'Added a note with an unverified number',failed:'Recording the number was not confirmed.'};
   const intakeCopy=()=>({
-    ru:{title:'Первичная обработка',sales:'Продажи',support:'Поддержка',general:'Общие вопросы',existing_case:'Найдено связанное обращение',case_review_required:'Сначала проверьте связанные обращения',case_unverified:'Связь с обращением не подтверждена',callback_phone_required:'Для звонка нужен номер клиента',missing_details:'Уточните запрос клиента',permission_required:'Проверьте права на действие',transfer:'Передать диалог',unknown:'Передача не подтверждена. Обновите диалог и проверьте ответственного.',open:'Открыть обращение'},
-    az:{title:'İlkin emal',sales:'Satış',support:'Dəstək',general:'Ümumi suallar',existing_case:'Əlaqəli müraciət tapıldı',case_review_required:'Əvvəlcə əlaqəli müraciətləri yoxlayın',case_unverified:'Müraciətlə əlaqə təsdiqlənmədi',callback_phone_required:'Zəng üçün müştərinin nömrəsi lazımdır',missing_details:'Müştərinin istəyini dəqiqləşdirin',permission_required:'Əməliyyat icazələrini yoxlayın',transfer:'Dialoqu ötür',unknown:'Ötürmə təsdiqlənmədi. Dialoqu yeniləyin və məsul əməkdaşı yoxlayın.',open:'Müraciəti aç'},
-    en:{title:'Customer intake',sales:'Sales',support:'Support',general:'General questions',existing_case:'Related case found',case_review_required:'Review the related cases first',case_unverified:'The case match could not be verified',callback_phone_required:'A callback number is required',missing_details:'Clarify what the customer needs',permission_required:'Check action permissions',transfer:'Transfer dialogue',unknown:'Transfer was not confirmed. Refresh the dialogue and check the assignee.',open:'Open case'}
+    ru:{title:'Первичная обработка',sales:'Продажи',support:'Поддержка',general:'Общие вопросы',existing_case:'Найдено связанное обращение',case_review_required:'Сначала проверьте связанные обращения',case_unverified:'Связь с обращением не подтверждена',callback_phone_required:'Для звонка нужен номер клиента',sales_manager_unavailable:'Не удалось назначить менеджера. Запрос сохранён.',missing_details:'Уточните запрос клиента',permission_required:'Проверьте права на действие',transfer:'Передать диалог',unknown:'Передача не подтверждена. Обновите диалог и проверьте ответственного.',open:'Открыть обращение'},
+    az:{title:'İlkin emal',sales:'Satış',support:'Dəstək',general:'Ümumi suallar',existing_case:'Əlaqəli müraciət tapıldı',case_review_required:'Əvvəlcə əlaqəli müraciətləri yoxlayın',case_unverified:'Müraciətlə əlaqə təsdiqlənmədi',callback_phone_required:'Zəng üçün müştərinin nömrəsi lazımdır',sales_manager_unavailable:'Menecer təyin edilmədi. Sorğu saxlanıldı.',missing_details:'Müştərinin istəyini dəqiqləşdirin',permission_required:'Əməliyyat icazələrini yoxlayın',transfer:'Dialoqu ötür',unknown:'Ötürmə təsdiqlənmədi. Dialoqu yeniləyin və məsul əməkdaşı yoxlayın.',open:'Müraciəti aç'},
+    en:{title:'Customer intake',sales:'Sales',support:'Support',general:'General questions',existing_case:'Related case found',case_review_required:'Review the related cases first',case_unverified:'The case match could not be verified',callback_phone_required:'A callback number is required',sales_manager_unavailable:'No manager could be assigned. The request was kept.',missing_details:'Clarify what the customer needs',permission_required:'Check action permissions',transfer:'Transfer dialogue',unknown:'Transfer was not confirmed. Refresh the dialogue and check the assignee.',open:'Open case'}
   })[window.tenantI18n?.language||'en'];
   const names=()=>({...toolNames[window.tenantI18n?.language || document.documentElement.lang]||toolNames.en,
     'intake.classify':intakeCopy().title,'dialog.transfer':intakeCopy().transfer,
@@ -226,6 +226,29 @@
     return {box,payload:()=>!blocked&&valid()&&selected&&token?{deal_id:selected.id,selection_token:token}:null,
       stop(){blocked=true;selected=null;box.querySelectorAll('button,select').forEach(node=>node.disabled=true);}};
   }
+  const salesManagerCopy=()=>({
+    ru:{prompt:'Выберите менеджера для задачи',empty:'Нет доступных менеджеров для назначения.',stale:'Не удалось подтвердить назначение. Обновите диалог и снова выберите менеджера.'},
+    az:{prompt:'Tapşırıq üçün menecer seçin',empty:'Təyin etmək üçün əlçatan menecer yoxdur.',stale:'Təyinat təsdiqlənmədi. Dialoqu yeniləyib meneceri yenidən seçin.'},
+    en:{prompt:'Choose a manager for this task',empty:'No eligible managers are available.',stale:'Assignment could not be confirmed. Refresh the conversation and choose a manager again.'}
+  })[window.tenantI18n?.language||document.documentElement.lang]||{prompt:'Choose a manager for this task',empty:'No eligible managers are available.',stale:'Assignment could not be confirmed. Refresh the conversation and choose a manager again.'};
+  function operationSalesManagerChoice(candidates,onChange){
+    const c=salesManagerCopy(),box=element('div'),select=document.createElement('select'),byId=new Map();
+    box.dataset.aiSalesManagerChoice='';
+    for(const item of candidates){
+      if(!Number.isSafeInteger(item?.id)||item.id<=0||typeof item.name!=='string'||!item.name.trim()||byId.has(item.id))continue;
+      byId.set(item.id,item.name.trim());
+    }
+    if(!byId.size){const status=element('p',c.empty);status.setAttribute('role','status');box.append(status);return {box,select:null,payload:()=>null};}
+    const label=element('label',c.prompt);
+    label.style.display='grid';
+    select.style.maxWidth='100%';
+    select.append(new Option(c.prompt,''));
+    for(const [id,name] of byId)select.append(new Option(name,String(id)));
+    const payload=()=>{const id=Number(select.value);return byId.has(id)?{sales_manager_id:id}:null;};
+    select.onchange=()=>onChange(payload());
+    label.append(select);box.append(label);
+    return {box,select,payload};
+  }
   function showOperations(anchor, operations, request, current, intake, onTransfer) {
     if(!anchor)return;
     anchor.parentElement?.querySelector('#operatorAIToolOperations')?.remove();
@@ -270,17 +293,21 @@
       message.setAttribute('role','status');
       let deciding=false,invalidated=false;
       const requiresDeal=operation.requires_deal_selection===true;
-      let choice;
+      const requiresManager=operation.tool_id==='task.create'&&Array.isArray(operation.sales_managers);
+      let choice,managerChoice;
       async function decide(decision) {
         if(deciding||invalidated||sourceChanged||(decision==='approve'&&yes.disabled)||!current()||!container.isConnected)return;
         const selectedDeal=decision==='approve'&&requiresDeal?choice?.payload():null;
         if(decision==='approve'&&requiresDeal&&!selectedDeal)return;
+        const selectedManager=decision==='approve'&&requiresManager?managerChoice?.payload():null;
+        if(decision==='approve'&&requiresManager&&!selectedManager)return;
         deciding=true;
         choice?.box.querySelectorAll('button,select').forEach(node=>node.disabled=true);
+        if(managerChoice?.select)managerChoice.select.disabled=true;
         yes.disabled=no.disabled=true;
         try{
-          const result=await request('tool-operations/'+encodeURIComponent(operation.id),'POST',{decision,...(selectedDeal||{})});
-          if(!current()||!container.isConnected||(requiresDeal&&sourceChanged))return;
+          const result=await request('tool-operations/'+encodeURIComponent(operation.id),'POST',{decision,...(selectedDeal||{}),...(selectedManager||{})});
+          if(!current()||!container.isConnected||((requiresDeal||requiresManager)&&sourceChanged))return;
           if(!['applied','cancelled'].includes(result.state))throw Error('unconfirmed_result');
           if(operation.tool_id==='dialog.transfer'){
             if(result.state==='applied'&&result.result?.responsible_id!==operation.responsible_id)throw Error('unconfirmed_result');
@@ -293,17 +320,18 @@
           if(selectedDeal&&result.state==='applied'&&result.result?.deal_id!==selectedDeal.deal_id)throw Error('unconfirmed_result');
           if(phone&&result.state==='applied'&&!/^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(String(result.result?.comment_id||'')))throw Error('unconfirmed_result');
           message.textContent=result.state==='applied'?(phone?phoneCopy().saved:operation.tool_id==='crm.documents'?readApprovalNotice():operation.tool_id==='task.create'?c.applied:names().done):duplicateCodes.has(result.result?.reason)?duplicateText(result.result.reason):names().stopped;
-          choice?.stop();yes.remove();
+          choice?.stop();managerChoice?.box.remove();yes.remove();
           no.remove();
         }catch(error){
           if(!current()||!container.isConnected)return;
           const duplicate=duplicateCodes.has(errorCode(error));
           const uncertain=errorCode(error)==='ai_tool_transfer_unconfirmed';
-          invalidated=sourceChanged||terminalError(error)||uncertain||((phone||requiresDeal)&&[400,409].includes(error?.status));
+          invalidated=sourceChanged||terminalError(error)||uncertain||((phone||requiresDeal||requiresManager)&&[400,409].includes(error?.status));
           if(requiresDeal){choice?.stop();invalidated=true;}
-          message.textContent=uncertain?intakeCopy().unknown:duplicate?duplicateText(errorCode(error)):sourceChanged?contextChanged():requiresDeal?dealChoiceCopy().stale:phone?phoneCopy().failed:draftError(error)||(invalidated?unavailableAction():c.failed);
-          yes.disabled=duplicate||invalidated;
+          message.textContent=uncertain?intakeCopy().unknown:duplicate?duplicateText(errorCode(error)):sourceChanged?contextChanged():requiresDeal?dealChoiceCopy().stale:phone?phoneCopy().failed:requiresManager&&invalidated?salesManagerCopy().stale:draftError(error)||(invalidated?unavailableAction():c.failed);
+          yes.disabled=duplicate||invalidated||(requiresManager&&!managerChoice?.payload());
           no.disabled=invalidated;
+          if(managerChoice?.select)managerChoice.select.disabled=duplicate||invalidated;
         }finally{
           deciding=false;
         }
@@ -315,6 +343,13 @@
         yes.disabled=true;yes.style.cssText='max-width:100%;white-space:normal;overflow-wrap:anywhere';
         choice=operationDealChoice(operation.id,request,()=>current()&&container.isConnected&&!sourceChanged&&!invalidated&&!deciding,deal=>{yes.disabled=!deal;yes.textContent=deal?dealChoiceCopy().confirm+' · '+dealChoiceLabel(deal):names().execute;});
         row.append(choice.box);
+      }
+      if(requiresManager){
+        yes.disabled=true;
+        managerChoice=operationSalesManagerChoice(operation.sales_managers,payload=>{
+          if(current()&&container.isConnected&&!sourceChanged&&!invalidated&&!deciding)yes.disabled=!payload;
+        });
+        row.append(managerChoice.box);
       }
       row.append(yes,no);
       container.append(row);

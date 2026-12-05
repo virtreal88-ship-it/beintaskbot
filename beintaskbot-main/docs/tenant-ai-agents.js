@@ -379,6 +379,46 @@
    en:{title:'Customer intake',regular:'Standard trigger',template:'Use template',assignee:'Responsible employee',choose:'Choose an employee',due:'Task deadline after approval, hours',hint:'Runs in review-before-send mode. An employee approves each CRM action.',labels:['Greeting','General question','Sales · product question','Sales · callback request','Sales · qualified lead','Support · technical problem','Request for an employee'],sales:['The customer explicitly asks a manager to contact them.','Clarify what the customer needs. Ask for a callback number if it is unknown.','Contact the customer'],support:['The customer describes a technical problem with a product or service.','Clarify what is failing. Reuse the linked case if this is the same problem.','Technical problem','Investigate the reported problem']}
  };
  const intakeCopy=()=>intakeUi[window.tenantI18n?.language]||intakeUi.az;
+ const salesModes=['fixed','choose','round_robin','least_load'];
+ const salesIntents=new Set(['manager_request','qualified_lead']);
+ const salesCopy={
+   ru:{title:'Передача в отдел продаж',toggle:'Настроить назначение менеджера',help:'Только для отдельного действия «Создать задачу». Здесь не меняется ответственный по диалогу.',mode:'Способ назначения',modes:['Один менеджер','Руководитель выбирает из списка','По очереди','У кого меньше открытых задач продаж'],managers:'Менеджеры',empty:'Не удалось получить список активных сотрудников.',unavailable:'Недоступный сотрудник',fixed:'Выберите одного активного менеджера.',pool:'Выберите от 1 до 32 активных менеджеров.',onlyTask:'Оставьте только действие «Создать задачу» или выключите настройку назначения.',task:'Укажите текст и срок задачи от 1 до 720 часов.'},
+   az:{title:'Satış şöbəsinə yönləndirmə',toggle:'Menecer təyinatını qur',help:'Yalnız ayrıca «Tapşırıq yarat» əməliyyatı üçün. Dialoqun məsul əməkdaşı burada dəyişmir.',mode:'Təyinat üsulu',modes:['Bir menecer','Rəhbər siyahıdan seçir','Növbə ilə','Açıq satış tapşırığı ən az olana'],managers:'Menecerlər',empty:'Aktiv əməkdaşların siyahısını almaq olmadı.',unavailable:'Əlçatan olmayan əməkdaş',fixed:'Bir aktiv menecer seçin.',pool:'1–32 aktiv menecer seçin.',onlyTask:'Yalnız «Tapşırıq yarat» əməliyyatını saxlayın və ya təyinat ayarını söndürün.',task:'Tapşırıq mətnini və 1–720 saatlıq müddəti göstərin.'},
+   en:{title:'Sales handoff',toggle:'Configure manager assignment',help:'For a standalone Create task action only. This does not reassign the conversation.',mode:'Assignment method',modes:['Fixed manager','Supervisor chooses from the pool','Round robin','Fewest open sales tasks'],managers:'Managers',empty:'The active employee list is unavailable.',unavailable:'Unavailable employee',fixed:'Select one active manager.',pool:'Select 1 to 32 active managers.',onlyTask:'Keep only Create task or turn off manager assignment.',task:'Enter the task text and a deadline of 1 to 720 hours.'}
+ };
+ const salesText=()=>salesCopy[window.tenantI18n?.language]||salesCopy.az;
+ let salesManagers=new Set();
+ function salesTaskOnly(){return $('aiTriggerType').value==='semantic'&&salesIntents.has($('aiIntakeIntent').value)&&triggerOrder.length===1&&triggerOrder[0]==='crm_create_task';}
+ function activeIntakeEmployees(){return intakeEmployees?.who===profile?.tenant_id+':'+profile?.telegram_id?intakeEmployees.rows:[];}
+ function renderSalesHandoff(){
+   const c=salesText(),settings=$('aiSalesHandoffSettings'),checkbox=$('aiSalesHandoffEnabled'),mode=$('aiSalesHandoffMode');
+   const applicable=$('aiTriggerType').value==='semantic'&&salesIntents.has($('aiIntakeIntent').value);
+   $('aiSalesHandoffField').hidden=!applicable||(!salesTaskOnly()&&!checkbox.checked);
+   settings.hidden=!checkbox.checked;
+   const value=mode.value;
+   mode.replaceChildren(...salesModes.map((key,index)=>new Option(c.modes[index],key)));
+   mode.value=salesModes.includes(value)?value:'fixed';
+   for(const [id,key] of [['Title','title'],['Toggle','toggle'],['Help','help'],['ModeLabel','mode'],['ManagersLabel','managers']])$('aiSalesHandoff'+id).textContent=c[key];
+   const staff=new Map(activeIntakeEmployees().filter(row=>Number(row.telegram_id)>0).map(row=>[Number(row.telegram_id),row.display_name]));
+   const choices=new Map(staff);
+   for(const id of salesManagers)if(!choices.has(id))choices.set(id,c.unavailable+' #'+id);
+   $('aiSalesHandoffPool').replaceChildren(...[...choices].map(([id,name])=>{
+     const label=document.createElement('label'),input=document.createElement('input');
+     label.className='ai-switch-row';
+     input.type='checkbox';input.value=String(id);input.checked=salesManagers.has(id);
+     input.onchange=()=>{if(input.checked)salesManagers.add(id);else salesManagers.delete(id);};
+     label.append(input,document.createTextNode(name));return label;
+   }));
+   $('aiSalesHandoffPoolHelp').textContent=!staff.size?c.empty:mode.value==='fixed'?c.fixed:c.pool;
+ }
+ function configuredSalesHandoff(condition){
+   const c=salesText(),mode=$('aiSalesHandoffMode').value,manager_ids=[...salesManagers];
+   if(!salesTaskOnly())throw new Error(c.onlyTask);
+   const active=new Set(activeIntakeEmployees().map(row=>Number(row.telegram_id)));
+   if(!salesModes.includes(mode)||!manager_ids.length||manager_ids.length>32||manager_ids.some(id=>!active.has(id))||(mode==='fixed'&&manager_ids.length!==1))throw new Error(mode==='fixed'?c.fixed:c.pool);
+   if(!condition.native_task_text.trim()||!Number.isInteger(condition.crm_task_due_hours)||condition.crm_task_due_hours<1||condition.crm_task_due_hours>720)throw new Error(c.task);
+   return {semantic:condition.semantic,native_responsible_id:'',native_task_text:condition.native_task_text,crm_task_due_hours:condition.crm_task_due_hours,sales_handoff:{mode,manager_ids}};
+ }
  let intakeEmployees=null;
  async function intakeStaff() {
    const who=profile?.tenant_id+':'+profile?.telegram_id, epoch=aiEpoch;
@@ -411,11 +451,13 @@
    hint.hidden=!choice;
    hint.textContent=c.hint;
    const needsEmployee=Boolean(choice&&triggerOrder.some(value=>['crm_create_task','crm_assign_case','crm_transfer_dialog'].includes(value)));
-   $('aiIntakeAssigneeField').hidden=!needsEmployee;
+   const salesSelected=salesTaskOnly()&&$('aiSalesHandoffEnabled').checked;
+   $('aiIntakeAssigneeField').hidden=!needsEmployee||salesSelected;
+   renderSalesHandoff();
    $('aiIntakeAssigneeField').querySelector('span').textContent=c.assignee;
    $('aiIntakeDueField').hidden=!choice||!triggerOrder.includes('crm_create_task');
    $('aiIntakeDueField').querySelector('span').textContent=c.due;
-   const rows=intakeEmployees?.who===profile?.tenant_id+':'+profile?.telegram_id?intakeEmployees.rows:[];
+   const rows=activeIntakeEmployees();
    employee.replaceChildren(new Option(c.choose,''),...rows.map(row=>new Option(row.display_name,String(row.telegram_id))));
    if(target&&!Array.from(employee.options).some(option=>option.value===target))employee.add(new Option(c.assignee,target));
    employee.value=target;
@@ -516,6 +558,10 @@
  function setSemanticRule(value={}){
    renderIntake();
    $('aiIntakeIntent').value=value.intake||'';
+   const sales=value.salesHandoff;
+   $('aiSalesHandoffEnabled').checked=!!sales;
+   $('aiSalesHandoffMode').value=salesModes.includes(sales?.mode)?sales.mode:'fixed';
+   salesManagers=new Set((Array.isArray(sales?.manager_ids)?sales.manager_ids:[]).filter(id=>Number.isSafeInteger(id)&&id>0));
    $('aiIntakeAssignee').replaceChildren(new Option(intakeCopy().assignee,$('aiNativeResponsibleId').value));
    $('aiIntakeDueHours').value=value.dueHours||'';
    if(value.intake)void intakeStaff();
@@ -537,9 +583,9 @@
     condition.native_responsible_id=$('aiIntakeAssignee').value?Number($('aiIntakeAssignee').value):'';
     if(actions.includes('crm_create_task')&&$('aiIntakeDueHours').value)condition.crm_task_due_hours=$('aiIntakeDueHours').valueAsNumber;
   }
- }return{name:$('aiTriggerName').value,trigger_type:kind==='semantic'?'phrase':kind,condition,actions,enabled:$('aiTriggerEnabled').checked};}
+ }const sales=kind==='semantic'&&salesIntents.has(condition.semantic?.intake)&&$('aiSalesHandoffEnabled').checked;return{name:$('aiTriggerName').value,trigger_type:kind==='semantic'?'phrase':kind,condition:sales?configuredSalesHandoff(condition):condition,actions,enabled:$('aiTriggerEnabled').checked};}
  function resetTriggerForm(){selectedTrigger=null;$('aiCrmDealTarget').value='previous';Object.values(crmTriggerFields).forEach(id=>{if($(id))$(id).value='';});['aiTriggerName','aiTriggerPhrase','aiTriggerStage','aiTriggerTask','aiNativeCompanyName','aiNativeDealTitle','aiNativePipelineId','aiNativeStageId','aiNativeResponsibleId','aiNativeTaskText','aiNativeTaskId'].forEach(id=>{if($(id))$(id).value='';});if($('aiTriggerType'))$('aiTriggerType').value='semantic';document.querySelectorAll('[name=aiTriggerAction]').forEach(box=>box.checked=false);if($('aiTriggerEnabled'))$('aiTriggerEnabled').checked=false;if($('aiTriggerHelpers'))[...$('aiTriggerHelpers').options].forEach(x=>x.selected=false);if($('aiAddTrigger'))$('aiAddTrigger').textContent=triggerCopy().save;triggerOrder=[];setSemanticRule();renderTriggerEditor();}
- function editTrigger(trigger){selectedTrigger=trigger;const condition=trigger.condition||{};$('aiCrmDealTarget').value=condition.crm_deal_target==='existing'?'existing':'previous';for(const [key,id] of Object.entries(crmTriggerFields)){if($(id))$(id).value=condition[key]||'';}$('aiTriggerName').value=trigger.name||'';$('aiTriggerType').value=condition.semantic?'semantic':trigger.trigger_type||'new_inquiry';$('aiTriggerPhrase').value=condition.phrase||'';$('aiTriggerStage').value=condition.target_stage_id||'';$('aiTriggerTask').value=condition.task_text||'';$('aiNativeCompanyName').value=condition.native_company_name||'';$('aiNativeDealTitle').value=condition.native_deal_title||'';$('aiNativePipelineId').value=condition.native_pipeline_id||'';$('aiNativeStageId').value=condition.native_stage_id||'';$('aiNativeResponsibleId').value=condition.native_responsible_id||'';$('aiNativeTaskText').value=condition.native_task_text||'';$('aiNativeTaskId').value=condition.native_task_id||'';const ids=condition.expert_agent_ids||[];if($('aiTriggerHelpers'))[...$('aiTriggerHelpers').options].forEach(option=>option.selected=ids.includes(option.value));triggerOrder=[...(trigger.actions||[])];setSemanticRule({...condition.semantic,dueHours:condition.crm_task_due_hours});renderTriggerEditor();$('aiTriggerEnabled').checked=trigger.enabled===true;$('aiAddTrigger').textContent=triggerCopy().edit;$('aiTriggerEditorDetails').open=true;$('aiTriggerName').focus();}
+ function editTrigger(trigger){selectedTrigger=trigger;const condition=trigger.condition||{};$('aiCrmDealTarget').value=condition.crm_deal_target==='existing'?'existing':'previous';for(const [key,id] of Object.entries(crmTriggerFields)){if($(id))$(id).value=condition[key]||'';}$('aiTriggerName').value=trigger.name||'';$('aiTriggerType').value=condition.semantic?'semantic':trigger.trigger_type||'new_inquiry';$('aiTriggerPhrase').value=condition.phrase||'';$('aiTriggerStage').value=condition.target_stage_id||'';$('aiTriggerTask').value=condition.task_text||'';$('aiNativeCompanyName').value=condition.native_company_name||'';$('aiNativeDealTitle').value=condition.native_deal_title||'';$('aiNativePipelineId').value=condition.native_pipeline_id||'';$('aiNativeStageId').value=condition.native_stage_id||'';$('aiNativeResponsibleId').value=condition.native_responsible_id||'';$('aiNativeTaskText').value=condition.native_task_text||'';$('aiNativeTaskId').value=condition.native_task_id||'';const ids=condition.expert_agent_ids||[];if($('aiTriggerHelpers'))[...$('aiTriggerHelpers').options].forEach(option=>option.selected=ids.includes(option.value));triggerOrder=[...(trigger.actions||[])];setSemanticRule({...condition.semantic,dueHours:condition.crm_task_due_hours,salesHandoff:condition.sales_handoff});renderTriggerEditor();$('aiTriggerEnabled').checked=trigger.enabled===true;$('aiAddTrigger').textContent=triggerCopy().edit;$('aiTriggerEditorDetails').open=true;$('aiTriggerName').focus();}
  function renderTriggerTable(){const host=$('aiTriggerList');if(!host)return;const c=triggerCopy(),needle=($('aiTriggerSearch')?.value||'').trim().toLocaleLowerCase(),status=$('aiTriggerStatusFilter')?.value||'',action=$('aiTriggerActionFilter')?.value||'';let rows=agentTriggers.filter(row=>(!status||(status==='active'?row.enabled:!row.enabled))&&(!action||(row.actions||[]).includes(action)));rows=rows.filter(row=>[row.name,triggerTypeLabel(row.trigger_type),row.condition?.phrase,row.condition?.semantic?.text,(row.actions||[]).map(triggerActionLabel).join(' '),triggerExpertSummary(row)].join(' ').toLocaleLowerCase().includes(needle));const total=rows.length,pages=Math.max(1,Math.ceil(total/triggerPageSize));triggerPage=Math.min(triggerPage,pages);rows=rows.slice((triggerPage-1)*triggerPageSize,triggerPage*triggerPageSize);if(!rows.length)host.innerHTML=`<div class="ai-trigger-empty">${esc(c.empty)}</div>`;else{const labels=[c.name,c.status,c.condition,c.actions,c.expert,c.management];host.innerHTML=`<table class="ai-trigger-table"><thead><tr>${labels.map(x=>`<th>${esc(x)}</th>`).join('')}</tr></thead><tbody>${rows.map(row=>{const acts=(row.actions||[]).map(triggerActionLabel),condition=row.condition?.semantic?.text||(row.trigger_type==='phrase'?(row.condition?.phrase||''):triggerTypeLabel(row.trigger_type)),expert=triggerExpertSummary(row);return `<tr><td data-label="${esc(c.name)}"><b>${esc(row.name)}</b></td><td data-label="${esc(c.status)}"><span class="ai-trigger-state" data-enabled="${row.enabled===true}">${esc(row.enabled?c.active:c.inactive)}</span></td><td data-label="${esc(c.condition)}">${esc(condition||'—')}</td><td data-label="${esc(c.actions)}">${esc(acts.join(', ')||'—')}</td><td data-label="${esc(c.expert)}">${esc(expert)}</td><td data-label="${esc(c.management)}"><div class="trigger-actions"><button type="button" class="outline" data-trigger-edit="${esc(row.id)}">${esc(c.edit)}</button><button type="button" class="outline" data-trigger-copy="${esc(row.id)}">${esc(c.copy)}</button>${row.condition?.semantic?`<button type="button" class="outline" data-trigger-test="${esc(row.id)}">${esc(triggerText('test'))}</button>`:''}<button type="button" class="outline" data-trigger-toggle="${esc(row.id)}">${esc(row.enabled?c.disable:c.enable)}</button><button type="button" class="outline danger" data-trigger-delete="${esc(row.id)}">${esc(c.remove)}</button></div></td></tr>`;}).join('')}</tbody></table>`;}
   const from=total?(triggerPage-1)*triggerPageSize+1:0,to=Math.min(triggerPage*triggerPageSize,total);$('aiTriggerCount').textContent=`${from}–${to} ${c.of} ${total}`;$('aiTriggerPrevious').disabled=triggerPage<=1;$('aiTriggerNext').disabled=triggerPage>=pages;
   host.querySelectorAll('[data-trigger-edit]').forEach(button=>button.onclick=()=>{const row=agentTriggers.find(x=>x.id===button.dataset.triggerEdit);if(row)editTrigger(row);});
@@ -559,8 +605,12 @@
   transferInput.value='crm_transfer_dialog';
   transfer.append(transferInput,document.createTextNode(' '+triggerActionLabel(transferInput.value)));
   document.querySelector('.ai-trigger-action-picker').append(transfer);
+  $('aiSalesHandoffEnabled').onchange=()=>{renderIntake();if($('aiSalesHandoffEnabled').checked)void intakeStaff();};
+  $('aiSalesHandoffMode').onchange=renderSalesHandoff;
   $('aiIntakeIntent').onchange=()=>{
     const value=$('aiIntakeIntent').value,allowed=intakeActions[value];
+    if(!salesIntents.has(value)){$('aiSalesHandoffEnabled').checked=false;salesManagers.clear();}
+
     if(allowed)triggerOrder=triggerOrder.filter(action=>allowed.includes(action));
     else triggerOrder=triggerOrder.filter(action=>action!=='crm_transfer_dialog');
     renderTriggerEditor();

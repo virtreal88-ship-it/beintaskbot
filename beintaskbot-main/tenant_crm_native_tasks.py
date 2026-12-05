@@ -192,7 +192,7 @@ def _row(cur,tenant_id,task_id):
     cur.execute("""SELECT t.id,t.deal_id,d.title AS deal_title,t.contact_id,c.display_name AS contact_name,
         t.channel_id,t.conversation_id,t.text,t.due_at,t.responsible_id,m.display_name AS responsible_name,
         t.status,t.completed_at,t.created_by,t.created_at,t.updated_at,d.pipeline_id,d.stage_id,
-        t.company_id,t.operator_company_ref,t.origin,t.creation_reason,t.priority,t.resolution,
+        t.company_id,t.operator_company_ref,t.origin,t.creation_reason,t.priority,t.resolution,t.sales_handoff,
         t.tenant_id,t.access_responsible_id,owner.department_id AS access_responsible_department_id
         FROM saas_crm_native_tasks t LEFT JOIN saas_crm_native_deals d ON d.tenant_id=t.tenant_id AND d.id=t.deal_id
         LEFT JOIN saas_crm_native_contacts c ON c.tenant_id=t.tenant_id AND c.id=t.contact_id
@@ -214,7 +214,7 @@ def _note(value):
 
 
 def create_task(tenant_id,deal_id,text,responsible_id,*,due_at=None,created_by=None,idempotency_key=None,
-                actor_id=None,origin=None,creation_reason='',priority='normal',tiktok_thread=None,connection=None,route_proof=None, reject_existing=False):
+                actor_id=None,origin=None,creation_reason='',priority='normal',tiktok_thread=None,connection=None,route_proof=None, reject_existing=False,sales=None):
     deal_id=_id(deal_id,'deal id') if deal_id else None
     origin=normalize_origin(origin,deal_id)
     reason,priority=_note(creation_reason),_priority(priority)
@@ -235,11 +235,21 @@ def create_task(tenant_id,deal_id,text,responsible_id,*,due_at=None,created_by=N
         if route_proof['provider'] not in ('instagram','tiktok') or origin!=expected:
             raise NativeTaskAccessError('task_origin_unavailable',409)
         facts.append(route_proof['source_revision'])
+    if sales is not None:
+        if connection is None or not actor_id or origin['kind']!='dialog' or deal_id is not None:
+            raise NativeTaskAccessError('sales_handoff_context_required',409)
+        from tenant_sales_handoff import task_metadata
+        sales=task_metadata(sales,tenant_id,origin)
+        facts.append(sales)
     fingerprint=hashlib.sha256(json.dumps(facts,sort_keys=True).encode()).hexdigest()
     from tenant_crm_transaction import transaction_connection
     with transaction_connection(_connect, connection) as conn:
         _require_schema(conn)
         with conn.cursor() as cur:
+            existing_sales=None
+            if sales:
+                from tenant_sales_handoff import lock_candidate
+                existing_sales=lock_candidate(cur,tenant_id,sales)
             if route_proof is not None:
                 from tenant_external_dialog_documents import admit_task_route, link_route_task
                 route_id=admit_task_route(cur,tenant_id,actor_id,route_proof)
@@ -262,6 +272,8 @@ def create_task(tenant_id,deal_id,text,responsible_id,*,due_at=None,created_by=N
                 if previous['archived_at'] is not None:raise NativeTaskAccessError('task_request_conflict',409)
                 task_id=str(previous['id'])
             else:
+                if existing_sales:
+                    raise NativeTaskAccessError('ai_tool_existing_task',409)
                 if reject_existing and origin.get('kind') == 'dialog':
                     cur.execute("""SELECT 1 FROM saas_crm_native_tasks WHERE tenant_id=%s::uuid
                         AND archived_at IS NULL AND status='open' AND origin=%s::jsonb
@@ -279,11 +291,14 @@ def create_task(tenant_id,deal_id,text,responsible_id,*,due_at=None,created_by=N
                 task_id=str(uuid.uuid4())
                 cur.execute("""INSERT INTO saas_crm_native_tasks
                   (id,tenant_id,deal_id,contact_id,company_id,channel_id,conversation_id,text,due_at,
-                   responsible_id,created_by,access_responsible_id,idempotency_key,origin,creation_reason,priority,creation_fingerprint,operator_company_ref)
-                  VALUES(%s::uuid,%s::uuid,%s::uuid,%s::uuid,%s::uuid,%s::uuid,%s,%s,%s,%s,%s,%s,%s,%s::jsonb,%s,%s,%s,%s::jsonb)""",
+                   responsible_id,created_by,access_responsible_id,idempotency_key,origin,creation_reason,priority,creation_fingerprint,operator_company_ref,
+                   sales_handoff,sales_route_key,sales_evidence_key,sales_rule_id)
+                  VALUES(%s::uuid,%s::uuid,%s::uuid,%s::uuid,%s::uuid,%s::uuid,%s,%s,%s,%s,%s,%s,%s,%s::jsonb,%s,%s,%s,%s::jsonb,%s::jsonb,%s,%s,%s::uuid)""",
                   (task_id,tenant_id,deal_id,context['contact_id'],context['company_id'],context['channel_id'],
                    context['conversation_id'],text,due,assignee,created_by,created_by,key,json.dumps(origin),reason,priority,fingerprint,
-                   json.dumps(context['operator_company_ref']) if context['operator_company_ref'] else None))
+                   json.dumps(context['operator_company_ref']) if context['operator_company_ref'] else None,
+                   json.dumps(sales['summary']) if sales else None,sales['route_key'] if sales else None,
+                   sales['evidence_key'] if sales else None,sales['rule_id'] if sales else None))
                 if route_proof is not None:
                     link_route_task(cur,tenant_id,actor_id,route_id,task_id)
                 audit(cur,tenant_id,actor_id,task_id,'task_created',
@@ -324,7 +339,7 @@ def list_tasks(tenant_id,*,search='',responsible_id=None,scope=None,limit=100,ac
             cur.execute(f"""SELECT t.id,t.deal_id,d.title AS deal_title,t.contact_id,c.display_name AS contact_name,
                 t.channel_id,t.conversation_id,t.text,t.due_at,t.responsible_id,m.display_name AS responsible_name,
                 t.status,t.completed_at,t.created_by,t.created_at,t.updated_at,d.pipeline_id,d.stage_id,
-        t.company_id,t.operator_company_ref,t.origin,t.creation_reason,t.priority,t.resolution,
+        t.company_id,t.operator_company_ref,t.origin,t.creation_reason,t.priority,t.resolution,t.sales_handoff,
                 t.tenant_id,t.access_responsible_id,owner.department_id AS access_responsible_department_id FROM saas_crm_native_tasks t
                 LEFT JOIN saas_crm_native_deals d ON d.tenant_id=t.tenant_id AND d.id=t.deal_id
                 LEFT JOIN saas_crm_native_contacts c ON c.tenant_id=t.tenant_id AND c.id=t.contact_id
@@ -507,12 +522,26 @@ def set_task_state(tenant_id,task_id,status,*,resolution=None,actor_id=None,expe
     with transaction_connection(_connect,connection) as conn:
         _require_schema(conn)
         with conn.cursor() as cur:
+            if status=='open':
+                cur.execute("""SELECT sales_route_key FROM saas_crm_native_tasks
+                    WHERE tenant_id=%s::uuid AND id=%s::uuid AND archived_at IS NULL""",
+                    (tenant_id,_id(task_id,'task id')))
+                sales_route=(cur.fetchone() or {}).get('sales_route_key')
+                if sales_route:
+                    from tenant_sales_handoff import lock_distribution
+                    lock_distribution(cur,tenant_id)
             company=_tenant(cur,tenant_id,lock=True)
             task=_locked_task(cur,tenant_id,_id(task_id,'task id'))
             if not task:return None
             deal=_deal(cur,tenant_id,task['deal_id'],active_only=False)
             _task_actor(cur,tenant_id,company,task,deal,actor_id,'update',completion=status=='completed')
             _check_version(task,expected_updated_at)
+            if status=='open' and sales_route:
+                cur.execute("""SELECT 1 FROM saas_crm_native_tasks WHERE tenant_id=%s::uuid
+                    AND sales_route_key=%s AND id<>%s::uuid AND archived_at IS NULL AND status='open'""",
+                    (tenant_id,sales_route,task_id))
+                if cur.fetchone():
+                    raise NativeTaskAccessError('ai_tool_existing_task',409)
             cur.execute("UPDATE saas_crm_native_tasks SET status=%s,resolution=COALESCE(%s,resolution),completed_at=CASE WHEN %s='completed' THEN COALESCE(completed_at,now()) ELSE NULL END,updated_at=clock_timestamp() WHERE tenant_id=%s::uuid AND id=%s::uuid AND archived_at IS NULL RETURNING id",(status,_note(resolution) if resolution is not None else None,status,tenant_id,_id(task_id,'task id')))
             row=cur.fetchone()
             result=_row(cur,tenant_id,task_id) if row else None

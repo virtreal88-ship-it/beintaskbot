@@ -118,10 +118,20 @@ def handler(member_from_request,origin,logger):
             if (data.get('action')!='complete' or not scoped_access_enabled()) and not policy.allows_action('tasks',permission_action):
                 return web.json_response({'success':False,'error':'forbidden'},status=403,headers={'Cache-Control':'no-store'})
             if not task_id:
-                if set(data)-{'deal_id','text','responsible_id','due_at','request_id','origin','creation_reason','priority'}:return web.json_response({'success':False,'error':'invalid_fields'},status=400)
+                if set(data)-{'deal_id','text','responsible_id','due_at','request_id','origin','creation_reason','priority','sales_callback'}:return web.json_response({'success':False,'error':'invalid_fields'},status=400)
                 responsible=int(data.get('responsible_id') or actor)
                 if not policy.privileged and responsible!=actor:return web.json_response({'success':False,'error':'forbidden_assignment'},status=403)
                 if not policy.privileged and policy.requires_task_approval(creator_id=actor,executor_id=responsible):return web.json_response({'success':False,'error':'approval_required'},status=403)
+                if 'sales_callback' in data:
+                    from tenant_native_task_context import normalize_origin
+                    from tenant_sales_handoff import create_manual
+                    origin=normalize_origin(data.get('origin'),data.get('deal_id'))
+                    remote=None
+                    if origin.get('provider') in ('tiktok','instagram'):
+                        from tenant_ai_tool_source import read_remote_source
+                        remote=await read_remote_source(profile,origin)
+                    row=await asyncio.to_thread(create_manual,profile,data,remote=remote)
+                    return web.json_response({'success':True,'task':_jsonable(row)},headers={'Cache-Control':'no-store'})
                 route_proof=None
                 if isinstance(data.get('origin'),dict) and data['origin'].get('provider') in ('tiktok','instagram'):
                     from tenant_external_dialog_route import verify

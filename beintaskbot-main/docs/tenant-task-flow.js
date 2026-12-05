@@ -482,6 +482,37 @@
     }
     host.append(section);
   }
+  const salesTaskCopy={
+    ru:{title:'Передача в отдел продаж',product:'Продукт',business:'Тип бизнеса',request:'Что запросил клиент',phone:'Телефон для связи',missing:'Номер не указан',customer_supplied:'Номер предоставил клиент, не подтверждён',confirmed:'Подтверждённый номер',callback:'Обратный звонок',consultation:'Консультация',demo:'Демонстрация',interest:'Интерес к продукту'},
+    az:{title:'Satış şöbəsinə yönləndirmə',product:'Məhsul',business:'Biznes növü',request:'Müştərinin istəyi',phone:'Əlaqə nömrəsi',missing:'Nömrə göstərilməyib',customer_supplied:'Müştərinin verdiyi nömrə, təsdiqlənməyib',confirmed:'Təsdiqlənmiş nömrə',callback:'Geri zəng',consultation:'Məsləhət',demo:'Nümayiş',interest:'Məhsula maraq'},
+    en:{title:'Sales handoff',product:'Product',business:'Business type',request:'Customer request',phone:'Callback number',missing:'No number supplied',customer_supplied:'Supplied by the customer, not confirmed',confirmed:'Confirmed number',callback:'Callback',consultation:'Consultation',demo:'Demo',interest:'Product interest'}
+  };
+  function renderSalesTask(host,details){
+    if(!details||typeof details!=='object'||Array.isArray(details))return;
+    const c=salesTaskCopy[window.tenantI18n?.language]||salesTaskCopy.az;
+    const section=document.createElement('section'),title=document.createElement('h3'),fields=document.createElement('div');
+    section.dataset.taskSalesHandoff='';title.textContent=c.title;fields.className='task-detail-fields';
+    const add=(label,value)=>{
+      const item=document.createElement('div'),caption=document.createElement('b'),content=document.createElement('div');
+      item.className='task-detail-field';caption.textContent=label;content.textContent=value;
+      item.append(caption,content);fields.append(item);return content;
+    };
+    for(const [key,label] of [['product','product'],['business_type','business']]){
+      if(typeof details[key]==='string'&&details[key].trim())add(c[label],details[key]);
+    }
+    if(['callback','consultation','demo','interest'].includes(details.contact_request))add(c.request,c[details.contact_request]);
+    const state=['customer_supplied','confirmed'].includes(details.phone_state)?details.phone_state:'missing';
+    const phone=state!=='missing'&&typeof details.phone==='string'?details.phone.trim():'';
+    const field=add(c.phone,phone?'':c.missing);
+    field.dataset.taskSalesPhone='';
+    if(phone){
+      if(/^\+[1-9]\d{7,14}$/.test(phone)){
+        const link=document.createElement('a');link.href='tel:'+phone;link.textContent=phone;field.append(link);
+      }else field.append(document.createTextNode(phone));
+      const note=document.createElement('small');note.style.display='block';note.textContent=c[state];field.append(note);
+    }
+    section.append(title,fields);host.append(section);
+  }
   function renderCard(){if(!card?.task)return;const c=text(),f=formLabels(),row=card.task,source=card.source,actions=card.actions||{},body=$('taskFlowCardBody');$('taskFlowCardTitle').textContent=cleanText(row.display_title||row.text);$('taskFlowCard').querySelector('[data-task-card-close]').setAttribute('aria-label',c.close);
     const field=(label,value)=>`<div class="task-detail-field"><b>${esc(label)}</b><div ${label===c.status?'data-task-card-status':''}>${esc(value||c.none)}</div></div>`;
     body.innerHTML=source==='kommo'?`<div class="task-detail-fields">${field(f.contact,row.contact_name)}${field(f.phone,row.phone)}${field(c.assignee,row.responsible_name)}${actions.reschedule===true&&row.status==='open'&&row.source_revision?`<label class="task-detail-field"><b>${esc(c.due)}</b><input id="kommoTaskDue" type="datetime-local" required value="${esc(localDue(row.due_at))}" ${card.saving||pendingMove('kommo',row.id)||textUpdatePending(row.id)?'disabled':''}></label>`:field(c.due,date(row.due_at))}${field(c.deal,row.deal_title)}${field(c.status,c[row.status])}</div><label class="task-detail-description"><b>${esc(f.body)}</b><textarea id="kommoTaskText" data-task-description rows="4" maxlength="3500" ${actions.edit_text===true&&row.status==='open'&&row.source_revision&&!textUpdatePending(row.id)&&!card.saving?'':'readonly'}>${esc(card.textDraft??textUpdatePending(row.id)?.text??cleanText(row.text))}</textarea></label>`:`<p class="sub">${esc(c[source])}</p><div class="meta">${field(c.status,c[row.status])}${field(c.assignee,row.responsible_name)}${field(c.due,date(row.due_at))}${field(c.deal,row.deal_title)}</div>`;
@@ -506,6 +537,7 @@
         (row.related_company||row.operator_company_name?field(related.company,row.related_company?.name||row.operator_company_name):'')+
         (row.creation_reason?field(related.reason,row.creation_reason):'')+
         (row.resolution?field(related.resolution,row.resolution):'')+'</div>');
+      renderSalesTask(body,row.sales_handoff);
       if(row.status==='open'&&actions.complete===true){
         const result=document.createElement('textarea');result.maxLength=3500;result.id='nativeTaskResolution';
         result.placeholder=related.resolution;result.setAttribute('aria-label',related.resolution);
