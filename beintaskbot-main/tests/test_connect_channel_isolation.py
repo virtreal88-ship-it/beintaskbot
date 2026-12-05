@@ -638,3 +638,14 @@ def test_connect_without_provider_timestamp_falls_back_to_verified_receipt_time(
       WHERE j.tenant_id=%s AND j.channel_id=%s AND e.external_id=%s""",(A,CA,mid))[0]
     assert proof=={'exact':True}
     db.commit()
+
+
+def test_review_has_own_agent_status_and_filter_without_automatic_send(channels):
+    f=channels;db=f['db']
+    db.execute("UPDATE saas_ai_agents SET mode='review' WHERE tenant_id=%s::uuid AND id=%s::uuid",(A,AGENT))
+    db.commit()
+    f['incoming'](CA)
+    route=dialogs.listing(PROFILE,channel='connect:'+CA,state='review')['dialogs'][0]
+    assert route['agent_status']==route['agent_mode']=='review'
+    assert dialogs.listing(PROFILE,channel='connect:'+CA,state='manual')['dialogs']==[]
+    f['send'].assert_not_called()

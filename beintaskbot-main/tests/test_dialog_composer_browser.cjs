@@ -17,15 +17,16 @@ const profile={success:true,member:{tenant_id:tenant,telegram_id:33,role:'worker
    const independent=testsReview&&width===1280,readScope='d'.repeat(64);
    const reviewCalls=()=>calls.filter(call=>call.path.endsWith('/dialogs/copilot'));
    let newIncoming=0,releaseReview=null,reviewGate=null;
-   const activeDialog=testsReview?{...dialog,agent_mode:'review',reason:'operator_accepted',
+   const activeDialog=testsReview?{...dialog,agent_mode:'review',agent_status:'review',reason:'operator_accepted',
      lifecycle_enabled:true,lifecycle:{id:'00000000-0000-4000-8000-000000000401',revision:1,
        state:'accepted',operator_id:33,can_close:true}}:dialog;
+   if(independent)Object.assign(activeDialog,{state:'paused',reason:'operator_manual_control',can_resume_dialog_ai:true});
    let finishSend,accepted=false;
    const sendGate=new Promise(resolve=>{finishSend=resolve;});
    const sendCalls=()=>calls.filter(call=>call.path==='/api/platform/crm/chat/send'&&call.method==='POST');
    // Hold visibility delivery so this suite exercises the explicit menu fallback.
    await page.addInitScript(()=>{window.IntersectionObserver=class{observe(){}unobserve(){}disconnect(){}};});
-   page.on('pageerror',error=>errors.push(error.message));page.on('dialog',()=>assert.fail('Unexpected native dialog'));
+   page.on('pageerror',error=>errors.push(error.message));page.on('dialog',dialog=>{if(!independent||dialog.type()!=='confirm')assert.fail('Unexpected native dialog');return dialog.accept();});
    // Production stores question templates in this tenant/employee scoped key.
    await page.addInitScript(({tenant})=>localStorage.setItem(`tenant.operator.copilot-question-templates.${tenant}:33`,JSON.stringify(Array.from({length:12},(_,i)=>({id:'template-'+i,name:'Saved question '+i,prompt:'Saved question'})))),{tenant});
    await page.route('**/*',async route=>{
@@ -39,6 +40,10 @@ const profile={success:true,member:{tenant_id:tenant,telegram_id:33,role:'worker
      if(testsEnter)await sendGate;
      accepted=true;
      return route.fulfill({json:{success:true,state:'accepted',message_id:'confirmed-reply'}});
+    }
+    if(independent&&name.endsWith('/resume')&&request.method()==='POST'){
+     Object.assign(activeDialog,{state:'active',display_state:'active',reason:'',can_resume_dialog_ai:false});
+     return route.fulfill({json:{success:true,result:{state:'active'}}});
     }
     if(testsReview&&name.endsWith('/dialogs/copilot')){
      assert.equal(request.postDataJSON().review,true);
@@ -72,6 +77,13 @@ const profile={success:true,member:{tenant_id:tenant,telegram_id:33,role:'worker
     const primary=page.locator('#operatorComposerPrimary'),ai=page.locator('#operatorAIActionMenu'),input=page.locator('#chatText');
     await primary.waitFor();assert.equal(await page.locator('#sendChat').isVisible(),false);
     if(testsReview){
+      assert.match(await page.locator('.operator-row-status').first().textContent(),/Semi-automatic/);
+      if(independent){
+        await page.locator('#operatorMoreActions summary').click();
+        await page.getByRole('menuitem',{name:'Resume AI drafts'}).waitFor();
+        assert.equal(reviewCalls().length,0);
+        await page.getByRole('menuitem',{name:'Resume AI drafts'}).click();
+      }
       await page.waitForFunction(()=>document.querySelector('#chatText')?.value==='AI suggestion');
       assert.equal(sendCalls().length,0);
       assert.equal(reviewCalls().length,1);
