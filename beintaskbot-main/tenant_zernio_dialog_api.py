@@ -53,14 +53,26 @@ def _read(connection,profile,cfg,detail,args,info_enabled,work_enabled=False):
         if info_enabled:
             from tenant_zernio_direct_info import enrich_authorized_result
             data = enrich_authorized_result(cur,cfg,data,detail=detail)
-        if detail and work_enabled:
-            from tenant_zernio_direct_work import _get, _key, _public, allowed_actions, ready
+        if work_enabled:
+            from tenant_zernio_direct_work import TABLE, _get, _key, _public, allowed_actions, ready
             if ready(cur):
-                # The exact-detail reader above already locked the current owner and binding.
-                row = _get(cur,_key(cfg,data["thread"]),lock=False)
-                if row:
-                    data["work"] = _public(row)
-                    data["work_actions"] = allowed_actions(data["work"],profile["telegram_id"])
+                # Both readers above locked the current owner and exact binding.
+                if detail:
+                    row = _get(cur,_key(cfg,data["thread"]),lock=False)
+                    if row:
+                        data["work"] = _public(row)
+                        data["work_actions"] = allowed_actions(data["work"],profile["telegram_id"])
+                elif rows := data["dialogs"]:
+                    # Only enrich the authorized page, never read other incarnations
+                    # or expose operator identities/actions in the roster.
+                    cur.execute(f"""SELECT conversation_id,state FROM {TABLE}
+                        WHERE tenant_id=%s::uuid AND source_id=%s::uuid AND account_id=%s
+                        AND incarnation=%s::uuid AND conversation_id=ANY(%s::text[])""",
+                        (*cfg.scope[:2],cfg.account_id,cfg.incarnation,[row["thread"] for row in rows]))
+                    states = {row["conversation_id"]:row["state"] for row in cur.fetchall()}
+                    for row in rows:
+                        if row["thread"] in states:
+                            row["work_state"] = states[row["thread"]]
         return data
 
 

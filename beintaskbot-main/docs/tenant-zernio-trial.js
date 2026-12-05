@@ -12,6 +12,13 @@
     az: ['Dialoqu qəbul et','Dialoqu bitir','Dialoq qəbul edildi','Dialoq bitirildi','Dialoqun vəziyyətini yeniləmək mümkün olmadı.','Vəziyyət dəyişib. Yoxlanılır…','Dialoqun vəziyyəti yeniləndi.'],
     en: ['Accept dialogue','Close dialogue','Dialogue accepted','Dialogue closed','Could not update the dialogue status.','The status changed. Checking…','Dialogue status refreshed.'],
   };
+  const directWords = {
+    ru:['Отправка из CRM пока недоступна','Новый','В работе','Завершён','Не требует ответа'],
+    az:['CRM-dən göndəriş hələ mümkün deyil','Yeni','İcradadır','Tamamlanıb','Cavab tələb etmir'],
+    en:['Sending from CRM is not available yet','New','In progress','Closed','No reply needed'],
+  };
+  const direct = () => directWords[window.tenantI18n?.language] || directWords.ru;
+  const listInterval=10000;
   const workWords = () => workLabels[window.tenantI18n?.language] || workLabels.ru;
   const words = () => labels[window.tenantI18n?.language] || labels.ru;
   function el(tag, value = '', cls = '') {
@@ -39,6 +46,15 @@
   }
   const participantName=peer=>peer?.display||(peer?.handle?'@'+peer.handle:words()[9]);
   const setText=(node,value)=>{if(node&&node.textContent!==value)node.textContent=value;};
+  function paintWorkBadge(node,state) {
+    const index=['waiting','accepted','closed','dismissed'].indexOf(state);
+    if(node.hidden!==(index<0))node.hidden=index<0;
+    const display=index<0?'none':'';
+    if(node.style.display!==display)node.style.display=display;
+    if(index<0)delete node.dataset.lifecycleState;
+    else if(node.dataset.lifecycleState!==state)node.dataset.lifecycleState=state;
+    setText(node,index<0?'':direct()[index+1]);
+  }
   function valid(member, source) {
     return member?.role === 'owner' && member.active !== false && member.tenant_id
       && /^\d{1,19}$/.test(String(member.telegram_id || ''))
@@ -71,7 +87,11 @@
   function reset() {
     const opened = chat;
     close();
-    state?.abort.abort(); state = null;
+    if(state){
+      clearTimeout(state.listTimer);
+      state.listRequest?.abort();
+      state.abort.abort(); state=null;
+    }
     host.replaceChildren(); host.remove();
     if (opened && id('operatorConversationContent')?.contains(opened.shell))
       window.tenantOperator?.closeDialog(false,true,true);
@@ -87,7 +107,7 @@
     ctx.elements ||= {hint:el('small'),status:el('p'),rows:new Map(),
       refresh:button('',()=>list(ctx,null)),more:button('',()=>{if(ctx.next)void list(ctx,ctx.next);})};
     const {hint,status,rows,refresh,more}=ctx.elements;
-    setText(hint,words()[3]); setText(refresh,words()[1]); setText(more,words()[2]);
+    setText(hint,direct()[0]); setText(refresh,words()[1]); setText(more,words()[2]);
     const visible=[...ctx.rows.values()].filter(row=>{
       const peer=verifiedPeer(row.peer);
       return [participantName(peer),peer?.handle,'TikTok'].filter(Boolean).join(' ').toLowerCase().includes(ctx.search);
@@ -106,12 +126,16 @@
         link.innerHTML=window.tenantOperator.dialogRowContent({
           name:'',identityText:'',timeText:'—',avatar:'T',lifecycle:'',preview:'—'
         });
+        const badge=el('span','','operator-lifecycle-badge');
+        badge.dataset.zernioListStatus='';
+        link.querySelector('.operator-row-indicators').append(badge);
         rows.set(thread,link);
       }
       setText(link.querySelector('.operator-row-title'),participantName(peer));
       setText(link.querySelector('.operator-row-sub'),peer?.handle?'@'+peer.handle+' · TikTok':'TikTok');
       setText(link.querySelector('.operator-row-time'),window.tenantOperator.formatDialogListTime(row.last_message_at));
       setText(link.querySelector('.operator-row-preview'),typeof row.preview==='string'?row.preview.trim().slice(0,160):'');
+      paintWorkBadge(link.querySelector('[data-zernio-list-status]'),row.work_state);
       const stamp=row.last_message_at||'';
       if(link.dataset.listMessageAt!==stamp)link.dataset.listMessageAt=stamp;
       link.setAttribute('aria-pressed',String(chat?.row.thread===thread));
@@ -127,24 +151,54 @@
       else host.insertBefore(node,slot);
     }
   }
-  async function list(ctx, before) {
-    if (!still(ctx) || ctx.loading) return;
-    ctx.loading = true;
+  function scheduleList(ctx,delay=listInterval) {
+    clearTimeout(ctx.listTimer);
+    if(still(ctx)&&!document.hidden)
+      ctx.listTimer=setTimeout(()=>void list(ctx,null,true),delay);
+  }
+  async function list(ctx,before,background=false) {
+    if(!still(ctx)||ctx.loading||document.hidden)return;
+    if(background&&!host.parentElement?.getClientRects().length){scheduleList(ctx);return;}
+    clearTimeout(ctx.listTimer);
+    const request=ctx.listRequest=new AbortController();
+    ctx.loading=true;
     try {
-      const page = await get(ctx, 'dialogs', {before,limit:25});
-      if (!still(ctx)) return;
-      if (!before) ctx.rows.clear();
-      for (const row of page.dialogs) {
-        if (typeof row.thread === 'string' && /^[a-f0-9]{64}$/.test(row.journal_source_revision))
-          ctx.rows.set(row.thread, row);
+      const page=await get(ctx,'dialogs',{before,limit:25},request.signal);
+      if(!still(ctx)||request.signal.aborted||document.hidden)return;
+      const fresh=new Map(page.dialogs
+        .filter(row=>typeof row.thread==='string'&&/^[a-f0-9]{64}$/.test(row.journal_source_revision))
+        .map(row=>[row.thread,row]));
+      if(before){
+        for(const [thread,row] of fresh)ctx.rows.set(thread,row);
+        ctx.paged=true;
+      }else{
+        // An automatic head refresh must not discard manually loaded rows.
+        // Preserve only the existing tail and do not grow it on every tick.
+        if(background&&ctx.paged){
+          const limit=ctx.rows.size;
+          for(const [thread,row] of ctx.rows){
+            if(fresh.size>=limit)break;
+            if(!fresh.has(thread))fresh.set(thread,row);
+          }
+        }else ctx.paged=false;
+        ctx.rows=fresh;
       }
-      ctx.next=page.next_before;
+      if(before||!ctx.paged)ctx.next=page.next_before;
       ctx.failed=false;
-    } catch (err) {
-      if (!still(ctx)) return;
-      ctx.failed=true; ctx.rows.clear(); ctx.next=null;
-      if ([401,403,404,409].includes(err.status) && chat) window.tenantOperator?.closeDialog(false,true,true);
-    } finally { ctx.loading=false; draw(ctx); }
+      if(chat?.ctx===ctx){
+        const current=fresh.get(chat.row.thread);
+        if(current&&current.journal_source_revision!==chat.row.journal_source_revision)
+          window.tenantOperator?.closeDialog(false,true,true);
+      }
+    }catch(err){
+      if(!still(ctx)||request.signal.aborted)return;
+      ctx.failed=true;ctx.rows.clear();ctx.next=null;ctx.paged=false;
+      if([401,403,404,409].includes(err.status)&&chat?.ctx===ctx)
+        window.tenantOperator?.closeDialog(false,true,true);
+    }finally{
+      if(ctx.listRequest===request)ctx.listRequest=null;
+      ctx.loading=false;draw(ctx);scheduleList(ctx);
+    }
   }
   function open(ctx, row) {
     if (!still(ctx) || chat?.row.thread === row.thread) return;
@@ -173,12 +227,14 @@
     const workBar=el('div','','operator-accept-action'); workBar.hidden=true;
     const workButton=button('',()=>void runWork(view));
     workButton.hidden=true; workButton.dataset.zernioWork='';
+    const workBadge=el('span','','operator-lifecycle-badge');
+    workBadge.hidden=true;workBadge.dataset.zernioDetailStatus='';
     const workStatus=el('span','','operator-ai-context');
     workStatus.setAttribute('role','status'); workStatus.hidden=true;
     workBar.append(workButton);
-    tools.append(status,workStatus,earlier,refresh); scroll.append(log); main.append(workBar,tools,scroll); body.append(main); shell.append(body); content.replaceChildren(shell);
+    tools.append(status,workBadge,workStatus,earlier,refresh); scroll.append(log); main.append(workBar,tools,scroll); body.append(main); shell.append(body); content.replaceChildren(shell);
     id('operatorWorkspace').dataset.selected='true'; id('operatorDialogs').dataset.conversationOpen='true';
-    const view=chat={ctx,row,route,peer,header,profile,shell,log,scroll:log,status,earlier,workBar,workButton,workStatus,abort:new AbortController(),nodes:new Map(),messages:[]};
+    const view=chat={ctx,row,route,peer,header,profile,shell,log,scroll:log,status,earlier,workBar,workButton,workBadge,workStatus,abort:new AbortController(),nodes:new Map(),messages:[]};
     showPeer(view); draw(ctx);
     window.tenantOperator.bindHistoryMessages(log,view.messages,()=>chat===view&&still(ctx));
     void readHistory(view,'latest');
@@ -225,6 +281,7 @@
   }
   function showWork(view, data) {
     const work=data?.work, offered=data?.work_actions;
+    paintWorkBadge(view.workBadge,Number.isSafeInteger(work?.revision)&&work.revision>0?work.state:null);
     view.work=null; view.action=null;
     if(work&&Number.isSafeInteger(work.revision)&&work.revision>0&&Array.isArray(offered)){
       const [action]=offered;
@@ -280,6 +337,7 @@
       if(chat===view&&still(ctx)){
         view.workButton.disabled=false;
         void readHistory(view,view.tail?'after':'latest');
+        if(!ctx.loading)void list(ctx,null,true);
       }
     }
   }
@@ -436,6 +494,12 @@
   for(const event of ['tenant-auth-invalid','tenant-auth-pending'])document.addEventListener(event,reset);
   document.addEventListener('tenant-view', e=>{if(e.detail?.view!=='dialogs')reset();});
   document.addEventListener('visibilitychange',()=>{
+    if(state){
+      clearTimeout(state.listTimer);
+      if(document.hidden)state.listRequest?.abort();
+      else if(state.loading)scheduleList(state);
+      else void list(state,null,true);
+    }
     if(!chat)return;
     if(!document.hidden){
       if(Date.now()>=(chat.grantedUntil||0))hideHistory(chat);
