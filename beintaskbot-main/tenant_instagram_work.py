@@ -226,7 +226,7 @@ def project_list(profile,page,limit,offset):
         for d in sorted(dialogs,key=lambda row:row['id']):
             if not d.get('peer'):
                 if current.get('role')=='owner':
-                    visible.append({**d,**_unidentified(current,generation)})
+                    visible.append({**d,**_unidentified(current,generation),'needs_employee':False})
                 continue
             key=route_key(current,d['id'],d['peer'],generation)
             w=rows.get(key[2:],{})
@@ -234,7 +234,27 @@ def project_list(profile,page,limit,offset):
             if _visible(current,w):
                 c=controls(current,w,d,online,can_update,direct_only=direct_only)
                 c['work']['source_revision']=key[-1]
-                visible.append({**d,**c,'unread':0 if w.get('state')=='closed' else d.get('unread',0)})
+                visible.append({**d,**c,'unread':0 if w.get('state')=='closed' else d.get('unread',0),
+                                'needs_employee':False})
+        # Read only the exact peer generations already authorized in the list.
+        # Ordinary employee pauses, manual mode and old handoffs are not badges.
+        routes=[d for d in visible if d.get('peer') and d['work']['state']!='closed']
+        if routes:
+            cur.execute("""SELECT s.conversation_id,s.channel_id FROM saas_ai_conversation_state s
+                JOIN unnest(%s::text[],%s::text[]) AS r(thread,source_revision)
+                  ON (s.conversation_id,s.channel_id)=(r.thread,r.source_revision)
+                WHERE s.tenant_id=%s AND s.provider='instagram' AND s.state='human'
+                  AND s.reason IN ('trigger_reply_sent_then_handoff','customer_requested_manager',
+                                   'customer_dissatisfied','instagram_automatic_send_unknown')
+                  AND NOT EXISTS (SELECT 1 FROM saas_instagram_dialog_events e
+                    WHERE e.tenant_id=s.tenant_id AND e.source_id=%s
+                      AND (e.thread,e.source_revision)=(s.conversation_id,s.channel_id)
+                      AND e.action IN ('accept','start','takeover','transfer')
+                      AND e.created_at>=s.updated_at)""",
+                ([d['id'] for d in routes],[d['work']['source_revision'] for d in routes],tenant,source))
+            handoffs={(r['conversation_id'],r['channel_id']) for r in cur.fetchall()}
+            for d in routes:
+                d['needs_employee']=(d['id'],d['work']['source_revision']) in handoffs
         order={d['id']:i for i,d in enumerate(dialogs)}
         return {'dialogs':sorted(visible,key=lambda d:order[d['id']]),'account_username':page.get('account_username'),
                 'comments_summary':page.get('comments_summary') if offset==0 else None,

@@ -29,9 +29,16 @@ async function scenario(browser,kind,{mobileResume=false}={}){
  // Mark the explicit-navigation document, not the whole test. The old
  // document may have a valid renewal already in flight while navigation starts.
  // Strictly require the new exact route for all requests from the new document.
- if(mobileResume&&!ig&&!tik)await page.addInitScript(()=>{
+ if(mobileResume&&!ig&&!tik)await page.addInitScript(previousRoute=>{
    const explicit=new URLSearchParams(location.search).get('open_dialog')==='1';
    if(!explicit)return;
+   // Reproduce saved work arriving after profile handlers, before the explicit
+   // route's scheduled opener. Old-work restoration must never win this race.
+   document.addEventListener('tenant-profile',()=>queueMicrotask(()=>{
+     document.dispatchEvent(new CustomEvent('tenant-app-first-view',{detail:{
+       mobileWork:{view:'dialogs',dialog:{route:previousRoute}}
+     }}));
+   }),{once:true});
    const original=window.fetch;
    window.fetch=function(input,init){
      const href=typeof input==='string'?input:input?.url;
@@ -40,7 +47,7 @@ async function scenario(browser,kind,{mobileResume=false}={}){
      headers.set('X-Synthetic-Explicit-Navigation','1');
      return original.call(this,input,{...init,headers});
    };
- });
+ },wa);
  await page.clock.install();
  await page.route('**/*',async route=>{
    const job=route.request(),{pathname:name,searchParams:q}=new URL(job.url());
