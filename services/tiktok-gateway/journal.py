@@ -189,6 +189,8 @@ class Journal:
         with self.transaction() as db:
             from comments import install
             install(db)
+            from training_window import install as install_training
+            install_training(db)
             db.execute("INSERT OR IGNORE INTO account_generations SELECT tenant,account,lower(hex(randomblob(16))) FROM accounts")
             if "position" not in {r["name"] for r in db.execute("PRAGMA table_info(messages)")}:
                 db.execute("ALTER TABLE messages ADD COLUMN position INTEGER")
@@ -606,7 +608,7 @@ class Journal:
                              (tenant, account, identifier(thread))).fetchone()
             return row["message"] if row else None
 
-    def page(self, tenant, account, thread, rows, *, previous, recent=False):
+    def page(self, tenant, account, thread, rows, *, previous, recent=False, training_observation=None):
         """Append an ordered initial window or overlapping continuation and atomically advance its anchor."""
         identifier(thread)
         if not isinstance(rows, list) or not 1 <= len(rows) <= 20000:
@@ -736,6 +738,11 @@ class Journal:
                 work = db.execute("SELECT state,revision FROM dialog_work WHERE tenant=? AND account=? AND thread=?", scope).fetchone()
                 if work and work["state"] in ("closed", "dismissed"):
                     self.work_change(db, scope, "waiting", "", work["revision"] + 1)
+            if training_observation is not None:
+                from training_window import record_page
+                witness_peer,started_us=training_observation
+                record_page(db,scope,previous=previous,peer=witness_peer,started_us=started_us,
+                            head=ids[-1],position=last_position,new=rows[first_new:],first_seen_us=time.time_ns()//1000)
             self._reconcile(db, scope)
 
     def history(self, tenant, account, thread, after=None, limit=100, *, before=None, include_scope=False):
@@ -845,6 +852,9 @@ class Journal:
                 SELECT 1 FROM outbox o WHERE o.tenant=reply_claims.tenant AND o.account=reply_claims.account
                 AND o.request=reply_claims.request AND o.status='cancelled')""",scope)
             self.work_change(db, scope, next_state, actor, revision + 1)
+            if action in ('accept','start'):
+                from training_window import capture_acceptance
+                capture_acceptance(db,scope,actor,revision+1)
             return {"state":next_state,"operator":actor,"revision":revision+1}
 
     def work_state(self, tenant, account, thread):

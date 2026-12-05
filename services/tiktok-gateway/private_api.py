@@ -81,6 +81,14 @@ def application(journal, tenant, account, token, *, test_thread=None, transport=
                 raise ValueError()
             if operator and request.query.get("account") is not None:
                 return reply({"error":"forbidden"},403)
+            if operator and request.method=="GET" and set(request.query)=={"training_window","cutoff_us"}:
+                from training_window import read as read_training
+                cutoff=request.query["cutoff_us"]
+                if len(request.query)!=2 or not cutoff.isascii() or not cutoff.isdecimal() or len(cutoff)>17:
+                    raise ValueError("Invalid training cutoff")
+                result=await asyncio.to_thread(read_training,journal,*scope,
+                    identifier(request.query["training_window"]),operator,int(cutoff))
+                return reply(result)
             if operator and request.method=="GET" and dict(request.query)=={"workspace":"1"}:
                 return reply({"state":runtime.state if runtime else "disabled"})
             if operator and request.method=="GET" and set(request.query) in ({"known"},{"known","proof"}):

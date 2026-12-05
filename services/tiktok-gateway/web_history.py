@@ -197,6 +197,8 @@ async def sync_open_thread(frame, journal, tenant, account, account_handle, thre
     messages = history.locator(ITEM)
     await messages.first.wait_for(state="visible", timeout=5000)
     # Business Suite nests its virtual scroller inside the log.
+    import time
+    training_started=time.time_ns()//1000
     await scroll(messages.first, "last")
     rows = await visible_messages(history, thread, account_handle)
     async with asyncio.timeout(45):
@@ -220,7 +222,8 @@ async def sync_open_thread(frame, journal, tenant, account, account_handle, thre
     if (len(incoming) > 1 or peer == account_handle.lower() or (peer and incoming - {peer})
             or (previous is None and peer_handle and peer not in incoming)):
         raise Conflict("The visible history does not confirm this peer")
-    await asyncio.to_thread(journal.page, tenant, account, thread, rows, previous=previous, recent=latest_first)
+    await asyncio.to_thread(journal.page, tenant, account, thread, rows, previous=previous, recent=latest_first,
+                            training_observation=(peer,training_started) if previous and peer_handle and peer else None)
     if remember_peer and peer:
         await asyncio.to_thread(journal.bind_peer, tenant, account, thread, peer)
     return rows[-1]["id"]
