@@ -151,3 +151,64 @@ def test_widget_callback_needs_complete_current_first_seen_and_staff_confirmatio
         assert runtime.resolve(PROFILE,state['operation_id'],{'decision':'approve'})==applied
         assert len(workspace.execute("SELECT id FROM saas_crm_native_tasks"))==2
         assert workspace.execute("SELECT request_id FROM saas_operator_widget_replies")==[]
+
+
+@pytest.mark.parametrize('case',['exact','partial','handled','unattested','stale','duplicate_task','reassigned','before_opt_in'])
+def test_widget_repeat_requires_complete_current_exact_sales_proof(workspace,monkeypatch,case):
+    from datetime import datetime, timedelta, timezone
+    from tenant_ai_tool_source import widget_origin
+    from tenant_beinsystems_operator_schema import migrate_widget_queue
+    from tenant_crm_native_tasks import set_task_state
+    from tenant_sales_widget_repeat import read
+    from test_operator_widget import CREDENTIALS
+    from test_sales_outcome import create
+    source,generation=CREDENTIALS['connection_instance_id'],CREDENTIALS['generation']
+    route={'kind':'dialog','provider':'operator_widget','channel_id':source,
+           'lead_id':15,'conversation_id':'site-client'}
+    metadata={key:value for key,value in CREDENTIALS.items() if key!='token'}
+    monkeypatch.setenv('BEINSYSTEMS_OPERATOR_TENANT_ID',A)
+    monkeypatch.setenv('BEINSYSTEMS_WIDGET_QUEUE_ENABLED','true')
+    with workspace.cursor() as cur:
+        migrate_widget_queue(cur)
+    workspace.execute("INSERT INTO saas_dialog_rollout(tenant_id,mode,activated_at,admission_enabled,generation) VALUES(%s,'active',now(),true,1)",(A,))
+    workspace.execute("INSERT INTO saas_tenant_integrations(tenant_id,provider,status,metadata) VALUES(%s,'beinsystems_operator','connected',%s::jsonb)",(A,runtime._json(metadata)))
+    workspace.execute("INSERT INTO saas_widget_sources(tenant_id,instance,generation,refreshed_at) VALUES(%s,%s,%s,now())",(A,source,generation))
+    workspace.execute("""INSERT INTO saas_widget_dialogs(tenant_id,instance,chat_id,identity,revision,title,
+        upstream_at,fetched_at,visible,writable,high_id,latest_in,state,operator_id,upstream_status,checked_at)
+        VALUES(%s,%s,15,'site-client','site-rev','Test','rev','rev',true,true,2,2,'accepted',11,'open',now())""",(A,source))
+    task=create(workspace,sales=True)
+    with workspace.cursor() as cur:
+        origin=widget_origin(cur,A,11,route,write=True)
+    workspace.execute("UPDATE saas_crm_native_tasks SET origin=%s::jsonb WHERE id=%s",(runtime._json(origin),task))
+    workspace.commit()
+    set_task_state(A,task,'completed',actor_id=11,sales_outcome='no_answer')
+    workspace.execute("""UPDATE saas_crm_native_tasks SET completed_at=now()-interval '25 minutes' WHERE id=%s""",(task,))
+    workspace.execute("""UPDATE saas_tenant_audit_events a SET created_at=t.completed_at FROM saas_crm_native_tasks t
+        WHERE a.tenant_id=t.tenant_id AND a.entity_id=t.id::text AND a.action='task_completed' AND t.id=%s""",(task,))
+    workspace.execute("""INSERT INTO saas_widget_messages(tenant_id,instance,chat_id,identity,mid,sender,
+        author,body,attachment,at,fresh,first_seen_at,first_seen_generation,first_seen_revision)
+        SELECT %s,%s,15,'site-client',i,'client','Test','Sensitive fixture',false,
+          now()-interval '20 minutes'+i*interval '1 minute',true,now()-interval '16 minutes',%s,'site-rev'
+        FROM generate_series(1,2) i""",(A,source,generation))
+    if case=='duplicate_task':
+        duplicate=create(workspace,sales=False)
+        workspace.execute("UPDATE saas_crm_native_tasks SET origin=%s::jsonb WHERE id=%s",(runtime._json(origin),duplicate))
+    sql={
+        'partial':"UPDATE saas_widget_dialogs SET before_id=1",
+        'handled':"UPDATE saas_widget_messages SET sender='operator' WHERE mid=2",
+        'unattested':"UPDATE saas_widget_messages SET first_seen_generation='old' WHERE mid=1",
+        'stale':"UPDATE saas_widget_dialogs SET checked_at=now()-interval '100 seconds'",
+        'reassigned':"UPDATE saas_widget_dialogs SET operator_id=22"
+    }.get(case)
+    if sql:
+        workspace.execute(sql)
+    workspace.commit()
+    activated=datetime.now(timezone.utc)-timedelta(minutes=5 if case=='before_opt_in' else 30)
+    with workspace.cursor() as cur:
+        first=read(cur,PROFILE,route,task,activated_at=activated)
+        second=read(cur,PROFILE,route,task,activated_at=activated)
+    if case=='exact':
+        assert first==second and first['kind']=='repeat_inbound_unhandled' and first['message_id']=='2'
+        assert 'Sensitive fixture' not in str(first)
+    else:
+        assert first is None and second is None
