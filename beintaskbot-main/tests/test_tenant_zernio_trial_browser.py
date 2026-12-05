@@ -25,7 +25,7 @@ PROFILE={"member":{"tenant_id":TENANT,"telegram_id":11,"role":"owner","permissio
 
 
 @pytest.mark.parametrize("width",[1366,390])
-@pytest.mark.parametrize("actions",[False, True])
+@pytest.mark.parametrize("actions",[False, True, "conflict"])
 def test_owner_reads_both_existing_panes_and_never_polls_old_gateway(width,actions):
     async def browser_test():
         docs=ROOT/"docs"
@@ -65,6 +65,8 @@ def test_owner_reads_both_existing_panes_and_never_polls_old_gateway(width,actio
                         should_accept=payload["action"]=="accept"
                         work.update(state="accepted" if should_accept else "closed",operator="11",revision=work["revision"]+1)
                         work_actions[:]=["close"] if should_accept else []
+                        if actions=="conflict":
+                            return await route.fulfill(status=409,json={"error":"work_revision_changed"})
                         return await route.fulfill(json={"work":work,"work_actions":work_actions,"can_reply":False})
                     if path.endswith("/dialogs"):
                         if "thread" not in q:
@@ -146,9 +148,14 @@ def test_owner_reads_both_existing_panes_and_never_polls_old_gateway(width,actio
                 await accept.click()
                 finish=inbox.get_by_role("button",name="Завершить диалог")
                 await finish.wait_for()
+                if actions=="conflict":
+                    await inbox.get_by_text("Диалог принят",exact=True).wait_for()
+                    assert len(commands)==1
+                    assert not await inbox.get_by_text("Не удалось обновить состояние диалога.",exact=True).is_visible()
                 await finish.click()
                 await inbox.get_by_text("Диалог завершён").wait_for()
                 assert not await finish.is_visible()
+                assert not await inbox.get_by_text("Не удалось обновить состояние диалога.",exact=True).is_visible()
                 assert await shell.evaluate("el=>el===window.oldTrialShell")
                 assert not await inbox.locator("textarea").count()
             else:
