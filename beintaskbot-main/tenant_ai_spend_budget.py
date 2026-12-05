@@ -62,14 +62,24 @@ def month_bounds(cur):
     return utc(row['period_start']),utc(row['period_end'])
 
 
+def monthly_limit_enabled(tenant_id):
+    # Keep legacy admission intact until the exact workspace has been cut over.
+    return _json_env('AI_TENANT_MONTHLY_SPEND').get(str(tenant_id)) is True
+
+
 def _used(cur, tenant_id):
-    cur.execute("""SELECT COALESCE(sum(CASE WHEN state IN ('reserved','unknown') THEN reserved_microusd
-                    ELSE COALESCE(actual_microusd,reserved_microusd) END),0) AS used
-                   FROM saas_ai_spend_reservations
-                   CROSS JOIN (SELECT date_trunc('month',now() AT TIME ZONE 'UTC') AS start_at) period
-                   WHERE tenant_id=%s::uuid
-                     AND created_at >= (period.start_at AT TIME ZONE 'UTC')
-                     AND created_at < ((period.start_at+interval '1 month') AT TIME ZONE 'UTC')""", (tenant_id,))
+    # Previous-period final charges stay in history. Unresolved work remains
+    # a hold across the boundary; a rollover must not release it implicitly.
+    query = """SELECT COALESCE(sum(CASE WHEN state IN ('reserved','unknown') THEN reserved_microusd
+                      ELSE COALESCE(actual_microusd,reserved_microusd) END),0) AS used
+               FROM saas_ai_spend_reservations WHERE tenant_id=%s::uuid"""
+    params = (tenant_id,)
+    if monthly_limit_enabled(tenant_id):
+        start,end = month_bounds(cur)
+        query += """ AND ((created_at >= %s AND created_at < %s)
+                        OR (created_at < %s AND state IN ('reserved','unknown')))"""
+        params += (start,end,start)
+    cur.execute(query,params)
     return int((cur.fetchone() or {}).get('used') or 0)
 
 

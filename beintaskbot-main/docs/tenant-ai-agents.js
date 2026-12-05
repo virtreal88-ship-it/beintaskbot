@@ -125,7 +125,8 @@
   const money=new Intl.NumberFormat(language,{style:'currency',currency:'USD',minimumFractionDigits:2,maximumFractionDigits:6});
   const dollars=value=>money.format(value/1000000);
   node.hidden=companyBudget===null;
-  node.textContent=companyBudget?`${title}: ${dollars(companyBudget.cap_microusd)} · ${remaining} ${dollars(companyBudget.remaining_microusd)}`:'';
+  const balanceTitle=companyBudget?.window==='monthly_utc'?title:({ru:'Лимит AI',az:'AI limiti',en:'AI cap'}[language]||'AI limiti');
+  node.textContent=companyBudget?`${balanceTitle}: ${dollars(companyBudget.cap_microusd)} · ${remaining} ${dollars(companyBudget.remaining_microusd)}`:'';
   const section=$('aiCompanyModelSpend'),rows=$('aiCompanyModelSpendRows'),notice=$('aiCompanyModelSpendEmpty'),featureBox=$('aiCompanyFunctionSpend');
   section.hidden=companyModelSpend===null;
   rows.replaceChildren();notice.hidden=true;featureBox?.replaceChildren();if(featureBox)featureBox.hidden=true;

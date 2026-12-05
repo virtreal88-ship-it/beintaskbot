@@ -115,16 +115,20 @@ def test_paid_response_pins_standard_and_releases_proven_pre_send_refusal(compan
     assert observed==[{'call_key':'op','state':'settled'},{'call_key':'stale','state':'released'}]
 
 
-def test_one_monthly_balance_and_actual_model_breakdown(company):
+def test_one_monthly_balance_and_actual_model_breakdown(company,monkeypatch):
+    monkeypatch.setenv('AI_TENANT_MONTHLY_SPEND',json.dumps({A:True}))
     with company.cursor() as cur:
         start,end=budget.month_bounds(cur)
         assert start<end
         assert budget.reserve(cur,A,'prior-month','instagram_automatic','a',800)
         cur.execute("""UPDATE saas_ai_spend_reservations SET created_at=%s::timestamptz-interval '1 second'
             WHERE tenant_id=%s::uuid AND call_key='prior-month'""",(start,A))
+        with pytest.raises(TenantLinearError,match='ai_spend_budget_exhausted'):
+            budget.reserve(cur,A,'cross-boundary','instagram_automatic','b',101)
+    budget.settle(A,'prior-month',{'input_tokens':800,'output_tokens':0,'total_tokens':800})
+    with company.cursor() as cur:
         assert budget.reserve(cur,A,'this-period-manual','operator_copilot','a',100)
         assert budget.reserve(cur,A,'this-period-auto','instagram_automatic','b',200)
-    budget.settle(A,'prior-month',{'input_tokens':800,'output_tokens':0,'total_tokens':800})
     budget.settle(A,'this-period-manual',{'input_tokens':60,'output_tokens':0,'total_tokens':60})
     company.commit()
     with company.cursor() as cur:
@@ -150,3 +154,27 @@ def test_one_monthly_balance_and_actual_model_breakdown(company):
             row['actual_microusd'] for row in report['functions']) == 280
         assert [r['function'] for r in report['functions']]==['automatic_replies','copilot','chat_ai']
         assert 'legacy-chat' not in repr(report)
+
+
+def test_monthly_cutover_is_exact_and_never_releases_unknown_history(company,monkeypatch):
+    with company.cursor() as cur:
+        start,_=budget.month_bounds(cur)
+        assert budget.reserve(cur,A,'old-charge','operator_copilot','a',700)
+        assert budget.reserve(cur,A,'old-unknown','instagram_automatic','a',290)
+        cur.execute("""UPDATE saas_ai_spend_reservations SET created_at=%s::timestamptz-interval '1 second',
+            state=CASE WHEN call_key='old-unknown' THEN 'unknown' ELSE 'settled' END,
+            actual_microusd=CASE WHEN call_key='old-charge' THEN 700 ELSE NULL END
+            WHERE tenant_id=%s::uuid""",(start,A))
+        for setting in ('{}',json.dumps({A:"true"}),json.dumps({'other':True})):
+            monkeypatch.setenv('AI_TENANT_MONTHLY_SPEND',setting)
+            assert budget.company_limit_status(cur,A)['remaining_microusd']==10
+            with pytest.raises(TenantLinearError,match='ai_spend_budget_exhausted'):
+                budget.reserve(cur,A,'new-charge','instagram_automatic','a',11)
+        monkeypatch.setenv('AI_TENANT_MONTHLY_SPEND',json.dumps({A:True}))
+        assert budget.company_limit_status(cur,A)['remaining_microusd']==710
+        with pytest.raises(TenantLinearError,match='ai_spend_budget_exhausted'):
+            budget.reserve(cur,A,'new-charge','instagram_automatic','a',711)
+        assert budget.reserve(cur,A,'new-charge','instagram_automatic','a',100)
+        assert budget.monthly_breakdown(cur,A)['models']==[]
+        monkeypatch.delenv('AI_TENANT_MONTHLY_SPEND')
+        assert budget.company_limit_status(cur,A)['remaining_microusd']==0

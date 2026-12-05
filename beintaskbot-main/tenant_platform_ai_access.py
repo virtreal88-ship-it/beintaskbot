@@ -33,7 +33,7 @@ def entitlements(profile):
     """Return only tenant budget and bounded model readiness, never connection state or credentials."""
     from tenant_policy import TenantPolicy
     from tenant_platform import _connect
-    from tenant_ai_spend_budget import company_limit_status,ensure_schema,limit_microusd,monthly_breakdown,price,standard_response_fallback
+    from tenant_ai_spend_budget import company_limit_status,ensure_schema,limit_microusd,monthly_breakdown,monthly_limit_enabled,price,standard_response_fallback
     from tenant_ai_agent_key_policy import platform_service_ready,platform_model_choices
     from tenant_ai_agent_models import legacy
     from tenant_ai_video_model import MODELS,tariff_status
@@ -52,6 +52,8 @@ def entitlements(profile):
               FROM saas_tenant_integrations WHERE tenant_id=%s::uuid AND provider='chat_ai'""",(tenant,))
             photo=(cur.fetchone() or {}).get('model') or ''
             spending=company_limit_status(cur,tenant) if cap else None
+            if spending is not None:
+                spending={**spending,'window':'monthly_utc' if monthly_limit_enabled(tenant) else 'legacy'}
             spend_breakdown=monthly_breakdown(cur,tenant) if cap else None
     available=bool(platform_service_ready() and cap and spending)
     models=[{'id':opt['id'],'label':opt['label']} for opt in platform_model_choices()
