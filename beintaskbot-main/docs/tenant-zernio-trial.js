@@ -41,6 +41,7 @@
   }
   const host = el('div');
   host.dataset.tiktokDialogs = '';
+  host.dataset.zernioTrialRows = '';
   let state, chat;
   function close() {
     if (!chat) return;
@@ -65,18 +66,37 @@
   }
   function draw(ctx) {
     if (!still(ctx)) return;
-    host.replaceChildren(el('small', words()[3]));
-    const needle = ctx.search;
-    const rows = [...ctx.rows.values()].filter(row => (row.title || row.thread).toLowerCase().includes(needle));
-    if (ctx.failed) host.append(el('p', words()[6]));
-    else if (!rows.length && !ctx.loading) host.append(el('p',words()[5]));
-    for (const row of rows) {
-      const link = item(row.title || row.thread, () => open(ctx, row), date(row.last_message_at));
-      link.dataset.listMessageAt=row.last_message_at||'';
-      host.append(link);
+    ctx.elements ||= {hint:el('small'),status:el('p'),rows:new Map(),
+      refresh:button('',()=>list(ctx,null)),more:button('',()=>{if(ctx.next)void list(ctx,ctx.next);})};
+    const {hint,status,rows,refresh,more}=ctx.elements;
+    const set=(node,value)=>{if(node.textContent!==value)node.textContent=value;};
+    set(hint,words()[3]); set(refresh,words()[1]); set(more,words()[2]);
+    const visible=[...ctx.rows.values()].filter(row=>(row.title||row.thread).toLowerCase().includes(ctx.search));
+    const needed=[hint];
+    if(ctx.failed || !visible.length&&!ctx.loading){
+      set(status,words()[ctx.failed?6:5]); needed.push(status);
     }
-    host.append(button(words()[1], () => list(ctx, null)));
-    if (ctx.next) host.append(button(words()[2], () => list(ctx, ctx.next)));
+    for(const {thread} of visible){
+      const row=ctx.rows.get(thread);
+      let link=rows.get(thread);
+      if(!link){
+        link=item('',()=>{const current=ctx.rows.get(thread);if(current)open(ctx,current);});
+        rows.set(thread,link);
+      }
+      set(link.firstElementChild,row.title||thread); set(link.lastElementChild,date(row.last_message_at));
+      const stamp=row.last_message_at||'';
+      if(link.dataset.listMessageAt!==stamp)link.dataset.listMessageAt=stamp;
+      needed.push(link);
+    }
+    for(const thread of rows.keys())if(!ctx.rows.has(thread))rows.delete(thread);
+    needed.push(refresh); if(ctx.next)needed.push(more);
+    const keep=new Set(needed);
+    for(const node of [...host.childNodes])if(!keep.has(node))node.remove();
+    let slot=host.firstChild;
+    for(const node of needed){
+      if(node===slot)slot=slot.nextSibling;
+      else host.insertBefore(node,slot);
+    }
   }
   async function list(ctx, before) {
     if (!still(ctx) || ctx.loading) return;
