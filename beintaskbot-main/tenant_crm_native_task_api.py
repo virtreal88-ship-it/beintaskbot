@@ -125,11 +125,11 @@ def handler(member_from_request,origin,logger):
                 if 'sales_callback' in data:
                     from tenant_native_task_context import normalize_origin
                     from tenant_sales_handoff import create_manual
-                    origin=normalize_origin(data.get('origin'),data.get('deal_id'))
+                    exact_origin=normalize_origin(data.get('origin'),data.get('deal_id'))
                     remote=None
-                    if origin.get('provider') in ('tiktok','instagram'):
+                    if exact_origin.get('provider') in ('tiktok','instagram'):
                         from tenant_ai_tool_source import read_remote_source
-                        remote=await read_remote_source(profile,origin)
+                        remote=await read_remote_source(profile,exact_origin)
                     row=await asyncio.to_thread(create_manual,profile,data,remote=remote)
                     return web.json_response({'success':True,'task':_jsonable(row)},headers={'Cache-Control':'no-store'})
                 route_proof=None
