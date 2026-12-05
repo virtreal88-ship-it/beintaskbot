@@ -1,0 +1,97 @@
+"""Owner pilot: scoped Zernio Direct reads, independent of the legacy Gateway."""
+from functools import partial
+import json
+import os
+import re
+
+from aiohttp import web
+from psycopg import Error as PostgresError
+
+from tenant_ai_agents_api import _expected
+from tenant_linear_policy import TenantLinearError
+from tenant_zernio_dialog_read import history,list_dialogs
+from tenant_zernio_webhook import configured_receiver
+from worker_crm_capacity import session_io,with_capacity_response
+
+ENDPOINT = "/api/platform/integrations/tiktok/zernio/dialogs"
+ENABLED = "ZERNIO_TIKTOK_FRESH_READ_ENABLED"
+HEADERS = {"Cache-Control":"private, no-store","X-Content-Type-Options":"nosniff",
+           "Cross-Origin-Resource-Policy":"same-origin"}
+BASE = {"expected_tenant_id","expected_user_id","channel_id"}
+
+
+def _arguments(query):
+    if len(query)!=len(set(query)) or not BASE<=set(query):
+        raise TenantLinearError("invalid_request",400)
+    fields=set(query)-BASE
+    detail="thread" in fields
+    allow={"limit","before"} | ({"thread","after","expected_revision"} if detail else set())
+    if not fields<=allow or {"before","after"}<=fields:
+        raise TenantLinearError("invalid_request",400)
+    revision=query.get("expected_revision")
+    if revision is not None and not re.fullmatch(r"[a-f0-9]{64}",revision):
+        raise TenantLinearError("invalid_request",400)
+    limit=query.get("limit","50" if detail else "30")
+    if not re.fullmatch(r"[1-9][0-9]{0,2}",limit) or int(limit)>100:
+        raise TenantLinearError("invalid_request",400)
+    args={"limit":int(limit)}
+    for key in ("before","after"):
+        if key in fields:
+            if len(query[key])>1024:
+                raise TenantLinearError("invalid_request",400)
+            args[key]=json.loads(query[key])
+    if detail:
+        args.update(thread=query["thread"],expected_revision=revision)
+    return detail,args
+
+
+def _read(connection,profile,cfg,detail,args):
+    reader=history if detail else list_dialogs
+    with connection() as conn,conn.cursor() as cur:
+        cur.execute("SET LOCAL statement_timeout='5s'")
+        return reader(cur,profile,cfg.source_id,cfg.account_id,cfg.incarnation,fresh_scope=cfg,**args)
+
+
+def worker_route(*,member,canonical_origin,env=None,connection=None):
+    env=os.environ if env is None else env
+    if env.get(ENABLED)!="1":
+        return None
+    cfg=configured_receiver(env)
+    if cfg is None:
+        return None
+    if connection is None:
+        from tenant_platform_core import _connect
+        connection=_connect
+
+    def error(code,status):
+        return web.json_response({"error":code},status=status,headers=HEADERS)
+
+    @with_capacity_response
+    async def handler(request):
+        if request.method!="GET":
+            return error("method_not_allowed",405)
+        origin=request.headers.get("Origin")
+        if ((origin and origin.rstrip("/")!=canonical_origin.rstrip("/"))
+                or request.headers.get("Sec-Fetch-Site")=="cross-site"):
+            return error("unavailable",403)
+        try:
+            profile=await session_io.run(member,request,owner_only=True)
+            detail,args=_arguments(request.query)
+            _expected(request.query,profile)
+            if cfg.tenant_id!=str(profile.get("tenant_id")) or request.query["channel_id"]!=cfg.source_id:
+                return error("unavailable",404)
+            data=await session_io.run(partial(_read,connection,profile,cfg,detail,args))
+            body=json.dumps(data,ensure_ascii=False,allow_nan=False,separators=(",",":")).encode()
+            if len(body)>4*1024*1024:
+                return error("response_too_large",413)
+            return web.Response(body=body,content_type="application/json",headers=HEADERS)
+        except TenantLinearError as exc:
+            status=exc.status
+            code={400:"invalid_request",409:"external_route_changed"}.get(status,"unavailable")
+            return error(code,status)
+        except (ValueError,TypeError,KeyError):
+            return error("invalid_request",400)
+        except PostgresError:
+            return error("unavailable",503)
+
+    return ("GET",ENDPOINT,handler)

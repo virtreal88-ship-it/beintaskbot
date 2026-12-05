@@ -371,6 +371,14 @@ def handlers(context: AuthApiContext) -> dict[str, Callable]:
                 capabilities["dialog_read_access_providers"] = providers
             if dialog_read_groups_enabled(profile):
                 capabilities['dialog_read_access_groups'] = True
+            if (profile.get("role") == "owner" and os.getenv("ZERNIO_TIKTOK_WEBHOOK_ENABLED") == "1"
+                    and (os.getenv("ZERNIO_TIKTOK_FRESH_READ_ENABLED") == "1"
+                         or os.getenv("ZERNIO_TIKTOK_COMMENTS_READ_ENABLED") == "1")):
+                from tenant_zernio_trial_capability import candidate as zernio_trial_candidate, configured_capability
+                if zernio_trial_candidate(profile):
+                    zernio_trial = await session_io.run(configured_capability, profile)
+                    if zernio_trial:
+                        capabilities["tiktok_zernio_read"] = zernio_trial
             from tenant_tiktok_api import pilot_owner
             from tenant_instagram_api import owner_access as instagram_owner
             if instagram_owner(profile):
