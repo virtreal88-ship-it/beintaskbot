@@ -80,7 +80,13 @@
         for (const agent of agents) {
           const card = node('article'), heading = node('header'), badge = node('span', agent.enabled === true ? t('on') : agent.enabled === false ? t('off') : t('noData'), 'tenant-ai-badge'); badge.dataset.enabled = String(agent.enabled); heading.append(node('h4', agent.name || t('agent')), badge); card.append(heading);
           const chips = node('div', null, 'tenant-ai-state-chips'); chips.append(node('span', t(agent.mode || 'manual'))); if (agent.state && agent.state !== agent.mode) chips.append(node('span', t(agent.state))); card.append(chips);
-          const schedule = agent.schedule || {}; card.append(node('p', schedule.start ? `${t('schedule')}: ${schedule.start}–${schedule.end} · ${schedule.timezone || t('noData')}` : t('allDay'), 'tenant-ai-agent-schedule'));
+          const schedule = agent.schedule || {};
+          const ranges=(schedule.windows||[schedule]).filter(w=>w.start).map(w=>{
+            const keys=['scheduleMon','scheduleTue','scheduleWed','scheduleThu','scheduleFri','scheduleSat','scheduleSun'];
+            const days=(w.days||[]).map(day=>window.tenantI18n?.t(keys[day])||String(day+1));
+            return (schedule.windows?days.join(', ')+': ':'')+w.start+'–'+w.end;
+          });
+          card.append(node('p', ranges.length ? `${t('schedule')}: ${ranges.join(' · ')} · ${schedule.timezone || t('noData')}` : t('allDay'), 'tenant-ai-agent-schedule'));
           if (agent.next_shift_at) card.append(node('p', t('next') + ': ' + time(agent.next_shift_at, schedule.timezone), 'tenant-ai-agent-schedule'));
           for (const channel of Array.isArray(agent.channels) ? agent.channels : []) { const item = node('section', null, 'tenant-ai-state-channel'); item.append(node('strong', channel.name || t('channel'))); for (const label of statusLine(agent, channel)) item.append(node('p', label)); if (channel.provider === 'connect') item.append(node('small', t(channel.group_messages_allowed ? 'groups' : 'groupsOff'))); for (const [key,label] of [['human','humanCount'],['paused','pausedCount']]) if (Number(channel.dialogue_states?.[key]) > 0) item.append(node('p', t(label) + ': ' + channel.dialogue_states[key])); card.append(item); }
           cards.append(card);
