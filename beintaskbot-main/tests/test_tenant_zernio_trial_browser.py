@@ -25,10 +25,14 @@ PROFILE={"member":{"tenant_id":TENANT,"telegram_id":11,"role":"owner","permissio
 
 
 @pytest.mark.parametrize("width",[1366,390])
-def test_owner_reads_both_existing_panes_and_never_polls_old_gateway(width):
+@pytest.mark.parametrize("actions",[False, True])
+def test_owner_reads_both_existing_panes_and_never_polls_old_gateway(width,actions):
     async def browser_test():
         docs=ROOT/"docs"
         observed=[]
+        commands=[]
+        work={"state":"waiting","operator":None,"revision":1}
+        work_actions=["accept"]
         art=asyncio.Event()
         async with async_playwright() as tools:
             executable=os.getenv("PLAYWRIGHT_CHROMIUM_EXECUTABLE")
@@ -54,6 +58,14 @@ def test_owner_reads_both_existing_panes_and_never_polls_old_gateway(width):
                 if path.startswith(TRIAL):
                     q={k:v[0] for k,v in parse_qs(url.query).items()}
                     observed.append((path,req.method,q))
+                    if path.endswith("/dialogs/work"):
+                        payload=req.post_data_json
+                        commands.append(payload)
+                        assert payload["expected_work_revision"]==work["revision"]
+                        should_accept=payload["action"]=="accept"
+                        work.update(state="accepted" if should_accept else "closed",operator="11",revision=work["revision"]+1)
+                        work_actions[:]=["close"] if should_accept else []
+                        return await route.fulfill(json={"work":work,"work_actions":work_actions,"can_reply":False})
                     if path.endswith("/dialogs"):
                         if "thread" not in q:
                             return await route.fulfill(json={"dialogs":[{"thread":THREAD,"journal_source_revision":REV,
@@ -67,7 +79,8 @@ def test_owner_reads_both_existing_panes_and_never_polls_old_gateway(width):
                                          "sender":"opaque-private-sender-id","attachments":[]},
                                         {"message":"m2","body":"Observed response","sent_at":"2026-12-05T13:00:01Z",
                                          "outgoing":1,"delivery_state":"read","quoted_id":"m1","attachments":[{"kind":"image"}]}],
-                            "read_only":True,"next_before":None})
+                            "read_only":True,"next_before":None,
+                            **({"work":work,"work_actions":work_actions} if actions else {})})
                     if "post" not in q:
                         return await route.fulfill(json={"posts":[{"video":"Synthetic post","source_revision":REV}],"next_before":None})
                     comments=[{"comment":"reply","text":"Synthetic threaded reply"}] if q.get("parent") else [
@@ -127,6 +140,19 @@ def test_owner_reads_both_existing_panes_and_never_polls_old_gateway(width):
             await page.evaluate("window.tenantOperator.refresh(false,false,{listOnly:true})")
             assert await shell.evaluate("el=>el===window.oldTrialShell")
             assert not await page.locator("#operatorConversationContent img[src=x]").count()
+            if actions:
+                accept=inbox.get_by_role("button",name="Принять диалог")
+                await accept.wait_for()
+                await accept.click()
+                finish=inbox.get_by_role("button",name="Завершить диалог")
+                await finish.wait_for()
+                await finish.click()
+                await inbox.get_by_text("Диалог завершён").wait_for()
+                assert not await finish.is_visible()
+                assert await shell.evaluate("el=>el===window.oldTrialShell")
+                assert not await inbox.locator("textarea").count()
+            else:
+                assert not await inbox.locator("[data-zernio-work]").is_visible()
             if width < 900:
                 await page.get_by_role("button",name="Назад к диалогам").click()
             await page.locator("#operatorInboxModes").get_by_role("button",name="Комментарии").click()
@@ -138,11 +164,19 @@ def test_owner_reads_both_existing_panes_and_never_polls_old_gateway(width):
             assert not await page.get_by_text("Synthetic top-level comment").count()
             assert not await page.get_by_text(PEER["display_name"]).count()
             assert [e for e in observed if e[0]=="legacy"] == []
-            assert {e[0] for e in observed}=={TRIAL+"dialogs",TRIAL+"comments"}
+            expected={TRIAL+"dialogs",TRIAL+"comments"}|({TRIAL+"dialogs/work"} if actions else set())
+            assert {e[0] for e in observed}==expected
             assert len([q for path,_,q in observed if path==TRIAL+"dialogs"
-                        and q.get("thread")==THREAD and q.get("expected_revision")==REV])==1
+                        and q.get("thread")==THREAD and q.get("expected_revision")==REV]) >= 1
             assert all(method=="GET" and query["channel_id"]==SOURCE and query["expected_tenant_id"]==TENANT
-                and query["expected_user_id"]=="11" for _,method,query in observed)
+                and query["expected_user_id"]=="11" for path,method,query in observed if path!=TRIAL+"dialogs/work")
+            if actions:
+                base={"expected_tenant_id":TENANT,"expected_user_id":"11","channel_id":SOURCE,
+                      "thread":THREAD,"expected_source_revision":REV}
+                assert commands==[{**base,"action":"accept","expected_work_revision":1},
+                                  {**base,"action":"close","expected_work_revision":2}]
+            else:
+                assert commands==[]
             await browser.close()
 
     asyncio.run(browser_test())
