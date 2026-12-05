@@ -1,0 +1,130 @@
+"""Opt-in Worker primitive: no scheduling or runtime registration in this module."""
+import asyncio
+from dataclasses import dataclass
+from datetime import datetime, timedelta, timezone
+from hashlib import sha256
+from time import monotonic
+
+import tenant_zernio_outbox as outbox
+from tenant_zernio_client import APIError
+
+
+@dataclass(frozen=True)
+class CurrentSendAccess:
+    """Proof loaded inside the permit transaction, never accepted from a request.
+
+    `command` must be constructed from current authoritative CRM facts rather
+    than echoed from input. `may_reply` means source/update ACL, assignment and
+    lifecycle allow this exact actor (or the current, authorized AI dispatch).
+    For AI, include mode, source, schedule, pause, and exact decision revision.
+    Set `outbound_since_inbound` only when coverage is proven, counting prior
+    uncertain sends conservatively. A freshly verified new inbound resets it.
+    """
+    command: outbox.Command
+    may_reply: bool
+    dm_enabled: bool
+    latest_inbound_at: datetime
+    outbound_since_inbound: int
+    image: bytes | None = None
+
+
+_MAX_HTTP_SECONDS = 13
+_MAX_PERMIT_DELAY_SECONDS = 3
+
+
+def _send_arguments(access, command, body, now):
+    if (not isinstance(access, CurrentSendAccess) or access.command != command
+            or access.may_reply is not True or access.dm_enabled is not True
+            or not isinstance(access.latest_inbound_at, datetime)
+            or access.latest_inbound_at.utcoffset() is None
+            or not now - (timedelta(hours=48) - timedelta(seconds=_MAX_HTTP_SECONDS)) < access.latest_inbound_at <= now
+            or type(access.outbound_since_inbound) is not int
+            or not 0 <= access.outbound_since_inbound < 10):
+        return None
+    if 'text' in body:
+        return {'text': body['text']}
+    meta = body['image']
+    if (not isinstance(access.image, bytes) or len(access.image) != meta['size']
+            or sha256(access.image).hexdigest() != meta['digest']):
+        return None
+    mime = meta['mime']
+    magic = {'image/jpeg': b'\xff\xd8\xff', 'image/png': b'\x89PNG\r\n\x1a\n'}.get(mime)
+    if not magic or not access.image.startswith(magic):
+        return None
+    return {'image': access.image, 'mime': mime}
+
+
+def _native_receipt(response, command):
+    # See https://docs.zernio.com/messages/send-inbox-message. Do not assume a
+    # status code proves receipt, or substitute Zernio's internal message ID.
+    if not isinstance(response, dict) or response.get('success') is not True:
+        return None
+    data = response.get('data')
+    if (not isinstance(data, dict) or data.get('conversationId') != command.provider_conversation
+            or 'partialFailure' in data or 'messageIds' in data
+            or 'accountId' in data and data['accountId'] != command.account):
+        return None
+    native = data.get('messageId')
+    return native if isinstance(native, str) and 0 < len(native) <= 256 and all(33 <= ord(ch) <= 126 for ch in native) else None
+
+
+async def dispatch_lease(scope, request_id, lease_token, *, transaction, load_current, client):
+    """Execute at most one network call for a specific DB lease.
+
+    `transaction(fn)` must be an async server-owned adapter executing fn(cur)
+    in a fresh bounded transaction, committing before returning its value.
+    `load_current` must read current local data under permit locks and must not
+    perform network IO (including media downloads); it must fail closed on
+    missing authoritative facts. Neither callback is provided by this module.
+    """
+    def prepare(cur):
+        args = None
+
+        def validate(cur, command, body):
+            nonlocal args
+            if client.account_id != command.account:
+                return False
+            args = _send_arguments(load_current(cur, command, body), command, body, datetime.now(timezone.utc))
+            return args is not None
+
+        permit = outbox.authorize_dispatch(cur, *scope, request_id, lease_token, authorize=validate)
+        return permit, args, monotonic()
+
+    permit, args, granted_at = await transaction(prepare)
+    if permit is None:
+        return {'state': 'cancelled', 'reason': 'preflight_denied'}
+    command = permit['command']
+    receipt, reason = None, 'unconfirmed_response'
+    deadline = permit['dispatch_deadline']
+    # PGlite's bridge and native psycopg expose the same timestamp in different forms.
+    if isinstance(deadline, str):
+        try:
+            deadline = datetime.fromisoformat(deadline)
+        except ValueError:
+            deadline = None
+    remaining = ((deadline - datetime.now(timezone.utc)).total_seconds()
+                 if isinstance(deadline, datetime) and deadline.utcoffset() is not None else 0)
+    if (monotonic() - granted_at <= _MAX_PERMIT_DELAY_SECONDS
+            and remaining > _MAX_HTTP_SECONDS and client.account_id == command.account):
+        try:
+            async with asyncio.timeout(_MAX_HTTP_SECONDS):
+                response = await client.send_message(command.provider_conversation, key=permit['idempotency_key'], **args)
+            receipt = _native_receipt(response, command)
+        except APIError as error:
+            if not error.uncertain:
+                # A stable diagnostic only; the durable ledger never re-leases
+                # any attempted request, even after a known provider refusal.
+                reason = 'provider_restricted' if error.status in (400, 401, 403, 404, 429) else 'provider_rejected'
+        except (TimeoutError, OSError, ValueError):
+            pass
+    else:
+        reason = 'dispatch_permit_expired'
+
+    def finish(cur):
+        return outbox.record_result(
+            cur, *scope, request_id, lease_token, provider_message_id=receipt,
+            confirmed=receipt is not None, verify_receipt=lambda _cur, cmd, mid: cmd == command and mid == receipt,
+        )
+
+    state = await transaction(finish)
+    return {'state': state, 'provider_message_id': receipt} if receipt is not None else {'state': state, 'reason': reason}
