@@ -80,3 +80,70 @@ def test_kommo_draft_resolves_one_talk_and_rejects_other_chat_before_model(monke
     with pytest.raises(TenantLinearError,match='ai_permission_required'):
         asyncio.run(review.kommo_draft(profile,command,request))
     generator.assert_called_once()
+
+
+@pytest.mark.parametrize('state,operator,agent_state,reason,allowed',[
+    ('waiting',None,'active','',False),
+    ('accepted',4,'human','operator_accepted',False),
+    ('accepted',3,'human','operator_accepted',True),
+    ('accepted',3,'paused','operator_accepted',False),
+    ('accepted',3,'human','manager_replied',False),
+    ('closed',3,'human','operator_accepted',False),
+])
+def test_connect_semi_automatic_requires_exact_current_staff_acceptance(monkeypatch,state,operator,agent_state,reason,allowed):
+    tenant,channel=str(uuid4()),str(uuid4())
+    cur=Mock()
+    cur.fetchone.return_value={'state':agent_state,'reason':reason}
+    lock=Mock()
+    monkeypatch.setattr('tenant_ai_dialog_scope.lock_dialog',lock)
+    monkeypatch.setattr('tenant_dialog_lifecycle.enabled',lambda *a:True)
+    monkeypatch.setattr('tenant_dialog_lifecycle._row',lambda *a:{
+        'state':state,'operator_id':operator,'id':'accepted-episode','revision':7})
+    route=('connect',channel,'customer',31)
+    if allowed:
+        assert review._review_acceptance(cur,tenant,3,route)==('accepted-episode',7)
+        lock.assert_called_once_with(cur,tenant,'connect',channel,'customer')
+    else:
+        with pytest.raises(TenantLinearError):
+            review._review_acceptance(cur,tenant,3,route)
+
+
+def test_kommo_access_without_employee_acceptance_cannot_start_a_review_draft():
+    command={'action':'reply_draft','provider':'kommo','channel_id':'telegram',
+             'conversation_id':'','lead_id':31,'review':True}
+    async def no_external_io(*args,**kwargs):
+        raise AssertionError("No provider read before authorized acceptance")
+    assert asyncio.run(review.kommo_draft({},command,no_external_io))=={'available':False}
+
+
+@pytest.mark.parametrize('mode,acceptance,expected',[
+    ('manual',True,False),('automatic',True,False),('review',False,False),('review',True,True),
+])
+def test_only_accepted_semi_automatic_mode_enters_draft_generator(monkeypatch,mode,acceptance,expected):
+    from contextlib import nullcontext
+    tenant=str(uuid4())
+    conn=Mock()
+    conn.cursor.side_effect=lambda:nullcontext(Mock())
+    monkeypatch.setattr('tenant_platform._connect',lambda:nullcontext(conn))
+    monkeypatch.setattr('tenant_operator_access.access',lambda *a:(tenant,3,None))
+    monkeypatch.setattr(review,'_route_context',lambda *a:(tenant,3,{}, {'mode':mode}))
+    if not acceptance:
+        def deny(*a):
+            raise TenantLinearError('ai_dialog_assignment_required',409)
+        monkeypatch.setattr(review,'_review_acceptance',deny)
+    else:
+        monkeypatch.setattr(review,'_review_acceptance',lambda *a:('accepted',1))
+    route={'provider':'connect','channel_id':'source','conversation_id':'customer','lead_id':31}
+    get_history=Mock(return_value={'dialog':{**route,'can_send':True},'messages':[]})
+    model=Mock(return_value={'text':'Staff may edit this draft.'})
+    monkeypatch.setattr('tenant_operator_dialogs.history',get_history)
+    monkeypatch.setattr('tenant_tiktok_ai_draft.generate_for_route',model)
+    result=review.draft({'tenant_id':tenant,'telegram_id':3},{**route,'review':True})
+    if expected:
+        assert result=={'text':'Staff may edit this draft.'}
+        model.assert_called_once()
+        assert model.call_args.kwargs['review'] is True
+    else:
+        assert result=={'available':False}
+        get_history.assert_not_called()
+        model.assert_not_called()

@@ -360,7 +360,13 @@
   const contextKey=(kind,route=currentDialog)=>`tenant.operator.${kind}.${member?.tenant_id||''}.${member?.telegram_id||''}.${kind==='route'?'':(route?.provider||'connect')+'.'+(route?.channel_id||'')+'.'+(route?.conversation_id||'')}`;
   const widgetFullHistory=(route,revision)=>route?.provider==='operator_widget'&&route.widget_history_scope==='full'&&
     typeof revision==='string'&&/^[a-f0-9]{64}$/.test(revision)&&route.widget_revision===revision;
-  let mobileWorkTimer=0;
+  let mobileWorkTimer=0,mobileRestoreFence=null;
+  // A notification link wins over older durable work even after its query
+  // is consumed or its read proof is revoked. Only actually displayed work
+  // can replace that route for an in-document mobile resume.
+  function rememberMobileRestoreRoute(route){
+    if(mobileRestoreFence)mobileRestoreFence={owner:identity(member),key:dialogKey(route)};
+  }
   function storeMobileDialogWork(){
     clearTimeout(mobileWorkTimer);mobileWorkTimer=0;
     const page=displayedPage,route=page?.dialog,chat=$('chatRows'),input=$('chatText'),quote=$('operatorReplyQuote');
@@ -368,6 +374,7 @@
         embeddedConversation||!hasRight('dialogs'))return;
     const external=window.tenantInstagramDialogs?.mobileWork?.(member)||window.tenantTikTokDialogs?.mobileWork?.(member);
     if(external){
+      rememberMobileRestoreRoute(external.route);
       void window.tenantDialogOnlineCache?.saveWork(member.tenant_id,member.telegram_id,{
         view:'dialogs',listScroll:operatorListScroller()?.scrollTop||0,dialog:external
       });
@@ -378,6 +385,7 @@
         route.colleague_read_only||route.case_attachment)return;
     const access=separateFor(route);
     if(access&&!access.allows(page.independent_read_scope))return;
+    rememberMobileRestoreRoute(route);
     void window.tenantDialogOnlineCache?.saveWork(member.tenant_id,member.telegram_id,{
       view:'dialogs',listScroll:operatorListScroller()?.scrollTop||0,
       dialog:{route:{provider:route.provider,channel_id:route.channel_id,conversation_id:route.conversation_id,lead_id:Number(route.lead_id),
@@ -397,6 +405,7 @@
   function restoreMobileDialogWork(work){
     const dialog=work?.dialog,route=dialog?.route;
     if(work?.view!=='dialogs'||!member||!inDialogsView()||!hasRight('dialogs')||currentDialog||pendingDialogRoute||caseLinkPending||notificationDialogRoute())return;
+    if(mobileRestoreFence&&(!route||mobileRestoreFence.owner!==identity(member)||mobileRestoreFence.key!==dialogKey(route)))return;
     if(Number.isFinite(work.listScroll)){listScrollTop=work.listScroll;const target=operatorListScroller();if(target)target.scrollTop=listScrollTop;}
     if(route?.provider==='connect')void openDialog(route,true,'',{keepGroupSource:true,suppressRead:true,
       readingPosition:dialog.position,workState:dialog});
@@ -5501,10 +5510,11 @@
     const latest=messages=>[...(messages||[])].reverse().find(row=>['incoming','outgoing'].includes(row.direction));
     const anchor=row=>String(row?.external_id||row?.id||'');
     const source=latest(page.messages),sourceId=anchor(source);
-    if(!manual&&(!sourceId||source.direction!=='incoming'||input.value.trim()))return;
+    if(!manual&&(!sourceId||source.direction!=='incoming'||input.value.trim()||
+      route.lifecycle?.state!=='accepted'||String(route.lifecycle.operator_id)!==String(member?.telegram_id)))return;
     const before=input.value;
     if(manual&&before.trim()&&!window.confirm(t('replaceDraftConfirm')))return;
-    const key=JSON.stringify([identity(member),route.provider,route.channel_id,route.conversation_id,sourceId]);
+    const key=JSON.stringify([identity(member),route.provider,route.channel_id,route.conversation_id,route.lifecycle?.revision,sourceId]);
     if(draftFlights.has(key)||(!manual&&reviewAttempts.has(key)))return;
     draftFlights.add(key);
     reviewAttempts.add(key);
@@ -5711,7 +5721,7 @@
     });
     copilotAsk.onclick=()=>submitCopilot(copilotMode==='instruction'?'instruction':'chat');
     const externalDraft=websiteChat||route.provider==='kommo';
-    if(sendAllowed&&(externalDraft||route.agent_mode==='review')){
+    if(sendAllowed&&(websiteChat||route.provider==='connect'&&route.agent_mode==='review')){
       queueMicrotask(()=>existingDraftReview(route,page,same));
     }
     if(externalDraft&&sendAllowed){
@@ -6237,7 +6247,7 @@ function closeDialog(forget=true,fromHistory=false,preserveRows=false,preserveCo
     member=next;capabilities=data.capabilities||{};loadSoundPreference();
     if(changed){stopMessageUpdates();messageRevision='';companyRevision='';mergeRequests.clear();closeDuplicateSearch(true);avatarRetryAfter.clear();}syncDuplicateButton();
 if(changed){colleagueChoicesFlight=null;if($('operatorColleague')){$('operatorColleagueLabel').remove();$('operatorAgent').disabled=false;$('operatorState').disabled=false;}filterPreferencesLoaded=false;filterPreferencesFlight=null;filterSaveQueue=Promise.resolve();if($('operatorState'))$('operatorState').value='';if($('operatorFilterSaveStatus'))$('operatorFilterSaveStatus').textContent='';if($('operatorLifecycle'))$('operatorLifecycle').value='all';rememberOwnerOverviewMode();completeAllNotice('');viewReturnDialog=null;viewReturnDialogOwner='';pendingCopilotRequests.clear();lifecycleRequests.clear();lifecycleListStates.clear();dialogPageCache.clear();clearDialogPreviewCache();selectedDialog=null;selectedDialogOwner='';readMarkers.clear();readInFlight.clear();clearContactLookups();avatarAttempts.clear();avatarReady.clear();avatarQueue.length=0;listFlight=null;lastListKey='';lastListAt=0;stopAutoRefresh();latestMessageIds.clear();hasInitialDialogSnapshot=false;lastDialogSnapshotAt=0;epoch++;listRevision++;closeDialog(false);helperDrafts.clear();caseLinkKey='';rows=[];nextOffset=null;badge(0);if($('operatorRows'))$('operatorRows').innerHTML='';if($('operatorConversationContent'))$('operatorConversationContent').innerHTML=`<div class="operator-conversation-placeholder">${t('chooseDialog')}</div>`;if($('operatorChannel')){$('operatorChannel').value='';$('operatorAgent').value='';setOptions('operatorChannel',[],'allChannels');setOptions('operatorAgent',[],'allAgents');}}
-    if(hasRight('dialogs')){refresh(false,true);scheduleAutoRefresh();const fromNotification=notificationDialogRoute();if(fromNotification){if(!notificationRouteHandled){notificationRouteHandled=true;const version=epoch,owner=identity(member);setTimeout(()=>{if(version!==epoch||owner!==identity(member)||!hasRight('dialogs')){notificationRouteHandled=false;return;}clearNotificationDialogRoute();void openDialog(fromNotification,false,'',{keepGroupSource:true});},0);}return;}if(!changed&&pendingDialogRoute)void openDialog(pendingDialogRoute);if(openLocationCaseLink())return;const route=history.state?.view==='dialogs'&&history.state?.operatorDialogOwner===identity(member)&&new URLSearchParams(location.search).get('view')==='dialogs'?history.state.operatorDialog:null;if(route?.channel_id&&route?.conversation_id&&!currentDialog&&!pendingDialogRoute&&!caseLinkPending){const version=epoch,revision=openRevision;setTimeout(()=>{if(version===epoch&&revision===openRevision&&!currentDialog&&!pendingDialogRoute&&!caseLinkPending&&hasRight('dialogs')&&$('view-dialogs')?.classList.contains('active'))openDialog(route,true);},0);}}else stopAutoRefresh();
+    if(hasRight('dialogs')){refresh(false,true);scheduleAutoRefresh();const fromNotification=notificationDialogRoute();if(fromNotification){if(!notificationRouteHandled){notificationRouteHandled=true;const version=epoch,owner=identity(member);setTimeout(()=>{if(version!==epoch||owner!==identity(member)||!hasRight('dialogs')){notificationRouteHandled=false;return;}mobileRestoreFence={owner,key:dialogKey(fromNotification)};clearNotificationDialogRoute();void openDialog(fromNotification,false,'',{keepGroupSource:true});},0);}return;}if(!changed&&pendingDialogRoute)void openDialog(pendingDialogRoute);if(openLocationCaseLink())return;const route=history.state?.view==='dialogs'&&history.state?.operatorDialogOwner===identity(member)&&new URLSearchParams(location.search).get('view')==='dialogs'?history.state.operatorDialog:null;if(route?.channel_id&&route?.conversation_id&&!currentDialog&&!pendingDialogRoute&&!caseLinkPending){const version=epoch,revision=openRevision;setTimeout(()=>{if(version===epoch&&revision===openRevision&&!currentDialog&&!pendingDialogRoute&&!caseLinkPending&&hasRight('dialogs')&&$('view-dialogs')?.classList.contains('active'))openDialog(route,true);},0);}}else stopAutoRefresh();
   }
   window.addEventListener('storage',event=>{if(event.key===soundPrefKey())loadSoundPreference();if(event.key===readSyncKey()&&!document.hidden&&$('view-dialogs')?.classList.contains('active'))void refresh();});
   document.addEventListener('tenant-auth-pending',()=>{stopMessageUpdates();if(currentDialog?.colleague_read_only)closeDialog(false,true);mergeRequests.clear();stopRowContacts();closeDuplicateSearch(true);if(currentDialog?.archive_read_only&&member?.role!=='owner')paintArchiveCompany(null);});

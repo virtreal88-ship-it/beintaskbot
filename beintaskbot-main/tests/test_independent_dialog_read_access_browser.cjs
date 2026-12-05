@@ -22,6 +22,7 @@ async function scenario(browser,kind,{mobileResume=false}={}){
  const editor=tik?'[data-tiktok-chat] .operator-composer textarea':ig?'#operatorConversationContent .operator-composer textarea':'#chatText',log=tik?'[data-tiktok-chat] [data-message-id]':ig?'#operatorConversationContent .operator-chat-history [data-message-id]':'#chatRows [data-message-id]';
  const earlier=tik?page.getByRole('button',{name:'Загрузить раньше',exact:true}):ig?page.locator('#operatorConversationContent .operator-history-tools button').first():page.locator('#operatorEarlier');
  const row=(id)=>page.locator(log+'[data-message-id="m'+id+'"]');
+ const wrongExplicitRequests=[];
  let head=50,historyGate=null,accessGate=null,denied=false,checks=0,checkFlight=0,maxFlight=0,revision=1,delivery='sent',operatorEvent=false,offlineProfile=false,changedIgRevision=false,changedTikRevision=false;
  const errors=[];page.on('pageerror',error=>errors.push(error.message));
  const profile={success:true,member:{tenant_id:tenant,telegram_id:33,role:ig?'employee':'operator',active:true,permissions:['dialogs']},
@@ -58,6 +59,7 @@ async function scenario(browser,kind,{mobileResume=false}={}){
    if(name.endsWith('/dialogs/read-access')){
      const data=job.postDataJSON(),target=data.route.lead_id===wa2.lead_id?wa2:wa;assert.deepEqual(data.route,tik?{provider,channel_id:channel,conversation_id:thread,lead_id:0}:ig?{provider,channel_id:channel,conversation_id:igThread,lead_id:0}:
        {provider,channel_id:channel,conversation_id:target.conversation_id,lead_id:target.lead_id});
+     if(job.headers()['x-synthetic-explicit-navigation']==='1'&&target!==wa2)wrongExplicitRequests.push('proof:'+target.lead_id);
      checks++;checkFlight++;maxFlight=Math.max(maxFlight,checkFlight);
      try{
        const gate=accessGate;
@@ -81,7 +83,7 @@ async function scenario(browser,kind,{mobileResume=false}={}){
    if(igAPI||ttAPI&&q.has('thread')||name.endsWith('/dialogs/history')){
      const snapshotTikScope=changedTikRevision?newTikScope:scope;
      const alternate=!tik&&!ig&&q.get('lead_id')===String(wa2.lead_id),actual=alternate?wa2:wa;
-      if(mobileResume&&!ig&&job.headers()['x-synthetic-explicit-navigation']==='1')assert.equal(actual.lead_id,wa2.lead_id);
+     if(job.headers()['x-synthetic-explicit-navigation']==='1'&&actual!==wa2)wrongExplicitRequests.push('history:'+actual.lead_id);
      const snapshot=alternate?150:head,end=q.has('before')?Number(q.get('before').replace(/^m/,''))-1:snapshot;
      const limit=tik||ig?Number(q.get('limit')):q.get('compact_history')==='1'?10:50;
      const start=Math.max(1,end-limit+1,Number(q.get('after')||0)+1);
@@ -328,6 +330,15 @@ async function scenario(browser,kind,{mobileResume=false}={}){
      await page.evaluate(()=>window.dispatchEvent(new PageTransitionEvent('pageshow',{persisted:true})));
      await advance(8000);
      assert.equal(await page.locator(log).count(),0,'revoked access conceals transcript');
+     // After denial the currently selected route is cleared. The last durable
+     // write can still be the previous chat; a same-document restore may not
+     // request that old route even though the startup URL was already consumed.
+     await page.evaluate(previousRoute=>{
+       window.tenantDialogOnlineCache.readWork=async()=>({view:'dialogs',dialog:{route:previousRoute}});
+       document.dispatchEvent(new Event('tenant-mobile-page-restored'));
+     },wa);
+     await advance(2000);
+     assert.deepEqual(wrongExplicitRequests,[],'absolute link must not fetch the previously saved dialog');
      assert.equal(errors.length,0,errors.join('\n'));
      console.log('PASS 390px reload, quoting, earlier pages, visible anchor, explicit link, transient failure and revoked access');
      return;

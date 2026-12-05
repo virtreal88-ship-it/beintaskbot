@@ -13,7 +13,9 @@ const profile={success:true,member:{tenant_id:tenant,telegram_id:33,role:'worker
    const page=await browser.newPage({viewport:{width,height}}),errors=[],calls=[];let attachmentPosts=0,mediaRequests=0,mediaStatus=503,mediaGate=null,releaseMedia=null;
    const testsEnter=language==='ru'&&(width===390||width===1280);
    const testsReview=language==='en';
-   const activeDialog=testsReview?{...dialog,agent_mode:'review'}:dialog;
+   const activeDialog=testsReview?{...dialog,agent_mode:'review',reason:'operator_accepted',
+     lifecycle_enabled:true,lifecycle:{id:'00000000-0000-4000-8000-000000000401',revision:1,
+       state:'accepted',operator_id:33,can_close:true}}:dialog;
    let finishSend,accepted=false;
    const sendGate=new Promise(resolve=>{finishSend=resolve;});
    const sendCalls=()=>calls.filter(call=>call.path==='/api/platform/crm/chat/send'&&call.method==='POST');
@@ -61,6 +63,7 @@ const profile={success:true,member:{tenant_id:tenant,telegram_id:33,role:'worker
     if(testsReview){
       await page.waitForFunction(()=>document.querySelector('#chatText')?.value==='AI suggestion');
       assert.equal(sendCalls().length,0);
+      assert.equal(calls.filter(call=>call.path.endsWith('/dialogs/copilot')).length,1);
       await input.fill('Agent approved this edit');
       await primary.click();
       await page.waitForFunction(()=>document.querySelector('#chatRows [data-message-id="sent-row"]'));

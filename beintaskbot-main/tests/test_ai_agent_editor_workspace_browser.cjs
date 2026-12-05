@@ -122,14 +122,19 @@ function asset(name,before){
       const editor=page.locator('#aiAgentEditor');
       await editor.waitFor({timeout:8000});
       if(!before){
-        const manual=page.locator('#aiGenerateManually');
-        assert(await manual.isChecked());
-        assert.equal(await page.locator('#aiAgentMode').inputValue(),'manual');
-        const track=await manual.evaluate(node=>getComputedStyle(node).backgroundColor);
-        await manual.uncheck();
-        assert.notEqual(await manual.evaluate(node=>getComputedStyle(node).backgroundColor),track);
-        assert.equal(await page.locator('#aiAgentMode').inputValue(),'automatic');
-        await manual.check();
+        const replyMode=editor.locator('#aiAgentMode');
+        assert(await replyMode.isVisible());
+        assert.equal(await replyMode.inputValue(),'manual');
+        assert.deepEqual(await replyMode.locator('option').evaluateAll(nodes=>nodes.map(n=>n.value)),['automatic','review','manual']);
+        assert.equal(await editor.locator('#aiGenerateManually,#aiReviewBeforeSend,#aiEffectiveAutoSend').count(),0);
+        await replyMode.selectOption('automatic');
+        assert.equal(await replyMode.inputValue(),'automatic');
+        await replyMode.selectOption('review');
+        assert.equal(await replyMode.inputValue(),'review');
+        const selectedLabel=await replyMode.locator('option:checked').textContent();
+        assert.equal(selectedLabel,{ru:'Полуавтоматический',az:'Yarı avtomatik',en:'Semi-automatic'}[locale]);
+        assert.match(await editor.locator('#aiAgentModeHelp').textContent(),/принятия|qəbul|accepted/);
+        await replyMode.selectOption('manual');
         const picker=page.locator('#aiChannelSelected');
         assert.equal(await picker.locator('.staff-source-chip').count(),3);
         await picker.locator('.staff-source-toggle').click();
@@ -306,6 +311,8 @@ function asset(name,before){
         await nav('basics').click();
         const editName=page.locator('#aiAgentName'),save=page.locator('#aiSaveAgent');
         await editName.fill('Updated synthetic agent');
+        const savedMode=page.locator('#aiAgentMode');
+        await savedMode.selectOption('review');
         const checkSaving=async expected=>{
           const dispatched=new Promise(resolve=>{notifyAgentSave=resolve;});
           await save.click();
@@ -322,9 +329,15 @@ function asset(name,before){
         await checkSaving(1);
         assert.match(await page.locator('#aiEditorNotice').textContent(),/Synthetic save failed/);
         assert.equal(await editName.inputValue(),'Updated synthetic agent');
+        assert.equal(await savedMode.inputValue(),'review');
         failAgentSave=false;
         await checkSaving(2);
         assert.equal(currentAgent.name,'Updated synthetic agent');
+        assert.equal(currentAgent.mode,'review');
+        await savedMode.selectOption('automatic');await checkSaving(3);
+        assert.equal(currentAgent.mode,'automatic');
+        await savedMode.selectOption('manual');await checkSaving(4);
+        assert.equal(currentAgent.mode,'manual');
         assert.equal(await page.locator('#aiEditorPageTitle').textContent(),'Updated synthetic agent');
         await nav('knowledge').click();
         assert.equal(knowledgeListCount,0,'agent card must not fetch the company catalog');
