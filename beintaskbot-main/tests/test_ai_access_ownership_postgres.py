@@ -44,8 +44,9 @@ def test_new_ai_agent_responsibility_is_its_authorized_creator_and_not_returned(
     database.commit()
     factory = lambda: psycopg.connect(database.dsn, row_factory=dict_row)
     monkeypatch.setattr(agents, '_connect', factory)
-    monkeypatch.setattr(agents, 'platform_service_ready', lambda: True)
-    monkeypatch.setattr(agents, 'platform_model_allowed', lambda model: True)
+    monkeypatch.setenv('AI_AGENTS_PLATFORM_ENABLED','1')
+    monkeypatch.setenv('OPENAI_API_KEY','synthetic')
+    monkeypatch.setenv('AI_AGENTS_PLATFORM_MODELS','[{"id":"gpt-4.1"},{"id":"test-model"}]')
     monkeypatch.delenv('TENANT_SCOPED_ACCESS_ENABLED', raising=False)
     profile = {'tenant_id': tenant, 'telegram_id': actor}
     row = agents.save_agent(profile, {'name': 'Synthetic draft', 'instructions': 'Synthetic only',

@@ -77,6 +77,8 @@ jobs:
           tests/test_company_model_listing.py
           tests/test_platform_ai_provider_access.py
           tests/test_platform_dynamic_model_catalog.py
+          tests/test_platform_news_ai.py
+          tests/test_tenant_news_ai.py
           tests/test_tenant_chat_ai_api.py
           tests/test_media_evidence.py
           tests/test_media_evidence_pglite.py
