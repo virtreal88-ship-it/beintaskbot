@@ -42,7 +42,8 @@ def configuration(cur,tenant,company):
     cur.execute("SELECT schedule FROM saas_ai_agents WHERE tenant_id=%s::uuid AND enabled=TRUE AND schedule<>'{}'::jsonb",(tenant,))
     schedules=[r['schedule'] for r in cur.fetchall()]
     zones={s.get('timezone','Asia/Baku') for s in schedules}
-    hours={(s.get('start'),s.get('end')) for s in schedules if s.get('start','')>s.get('end','')}
+    from tenant_ai_agent_schedule import windows
+    hours={(r['start'],r['end']) for s in schedules for r in windows(s) if r.get('start','')>r.get('end','')}
     source='company' if zone else 'agent_schedule' if len(zones)==1 else 'default'
     zone=zone or (next(iter(zones)) if len(zones)==1 else 'Asia/Baku')
     start,end=next(iter(hours)) if len(hours)==1 else ('19:00','09:00')

@@ -281,3 +281,21 @@ def test_missing_metrics_are_unknown_not_zero(system, monkeypatch):
     assert summary['ai_errors_24h'] is None
     assert summary['unconfirmed_sends_24h'] is None
     assert summary['stuck_jobs'] is None
+
+
+def test_weekly_schedule_round_trips_agent_update_and_runtime_state(system):
+    d=system['db']
+    weekly={'timezone':'Asia/Baku','windows':[
+        {'days':[0,1,2,3,4],'start':'20:00','end':'08:00'},
+        {'days':[5,6],'start':'17:00','end':'08:00'}]}
+    version=d.execute('SELECT version FROM saas_ai_agents WHERE id=%s',(AGENT,))[0]['version']
+    d.commit()
+    result=agents.save_agent(PROFILE,{'schedule':weekly,'expected_version':version},agent_id=AGENT)
+    assert result['schedule']==weekly
+    assert result['mode']=='automatic'  # A schedule edit cannot alter the mode.
+    check=lambda stamp:next(a for a in state.snapshot(PROFILE,now=datetime.fromisoformat(stamp))['agents'] if a['id']==AGENT)
+    saturday=check('2026-12-05T17:00:00+04:00')
+    assert saturday['schedule']==weekly and saturday['schedule_open']
+    monday=check('2026-12-07T08:00:00+04:00')
+    assert not monday['schedule_open']
+    assert datetime.fromisoformat(monday['next_shift_at'])==datetime.fromisoformat('2026-12-07T20:00:00+04:00')
