@@ -98,6 +98,26 @@ def inbox(journal,scope,actor,before=None):
                 "head":newest or 0,"before":rows[49]["seq"] if len(rows)>50 else None}
 
 
+def ai_feed(journal,scope,expected_generation,after,activated):
+    """Enumerate only current verified native arrivals; never authorize a reply."""
+    if (type(after) is not int or not 0<=after<2**63 or type(activated) is not int or not 0<activated<2**63):
+        raise ValueError('Invalid comment cursor')
+    with closing(journal.connection()) as db:
+        db.execute("BEGIN")
+        gen=generation(db,scope)
+        if gen!=expected_generation:
+            raise Conflict("Account changed")
+        now=int(time.time())
+        rows=db.execute("""SELECT c.seq,c.video AS publication,c.comment,c.posted FROM video_comments c
+            JOIN comment_watermarks w USING(tenant,account,generation)
+            WHERE (c.tenant,c.account,c.generation)=(?,?,?) AND c.seq>? AND c.fresh=1
+            AND c.author<>c.owner AND c.author_id<>'' AND length(trim(c.body)) BETWEEN 1 AND 6000
+            AND c.posted BETWEEN ? AND ? AND c.posted>=w.started
+            ORDER BY c.seq LIMIT 26""",(*scope,gen,after,max(activated,now-3600),now)).fetchall()
+    return {'provider':'tiktok','generation':gen,'events':[dict(row) for row in rows[:25]],
+            'through':rows[min(len(rows),25)-1]['seq'] if rows else after,'more':len(rows)>25}
+
+
 def ai_capability(journal,scope,*,can_read,can_reply):
     with closing(journal.connection()) as db:
         db.execute("BEGIN")

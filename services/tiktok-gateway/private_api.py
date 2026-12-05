@@ -49,7 +49,7 @@ def application(journal, tenant, account, token, *, test_thread=None, transport=
             return reply({"error":"invalid_operator"},403)
         try:
             if operator and "comments" in request.query:
-                from comments import ai_candidate,ai_capability,inbox,seen,queue_reply,command_status
+                from comments import ai_candidate,ai_capability,ai_feed,inbox,seen,queue_reply,command_status
                 q=dict(request.query)
                 if request.method=="GET" and q=={"comments":"ai_capability"} and len(request.query)==1:
                     connected=bool(runtime and runtime.state in ("connected","sync_error"))
@@ -57,6 +57,11 @@ def application(journal, tenant, account, token, *, test_thread=None, transport=
                         raise TransportUnavailable()
                     return reply(await asyncio.to_thread(ai_capability,journal,scope,
                       can_read=getattr(runtime,"comment_state","pending")=="available",can_reply=not send_block_reason()))
+                if (request.method=="GET" and q.get("comments")=="ai_events"
+                        and set(q)=={"comments","generation","after","activated"} and len(request.query)==4):
+                    if any(not q[key].isascii() or not q[key].isdecimal() or len(q[key])>19 for key in ('after','activated')):
+                        raise ValueError('Invalid comment cursor')
+                    return reply(await asyncio.to_thread(ai_feed,journal,scope,q["generation"],int(q["after"]),int(q["activated"])))
                 if (request.method=="GET" and q.get("comments")=="ai_candidate"
                         and set(q)=={"comments","video","comment"} and len(request.query)==3):
                     return reply(await asyncio.to_thread(ai_candidate,journal,scope,q["video"],q["comment"]))

@@ -144,7 +144,7 @@ def test_ai_candidate_is_private_exact_incoming_and_never_sends(lead):
     direct,base=lead
     graph=direct.provider.client.return_value
     row=ai_candidate(direct,'301','120')
-    assert row['generation']==base['generation'] and row['comment']=='120' and row['arrival']>0
+    assert row['generation']!=base['generation'] and row['comment']=='120' and row['arrival']>0
     assert row['body']=='Is this available?' and not row['pending_or_done']
     assert 'peer' not in row and 'thread' not in row
     with pytest.raises(LookupError):
@@ -171,9 +171,10 @@ def test_comment_generation_capabilities_require_positive_current_reply(lead):
     assert not ai_capability(direct)['comments_read']
     with closing(direct.provider.source.connect()) as db,db:
         db.execute("INSERT INTO ig_comment_sync(owner,status) VALUES('42','ok')")
-        db.execute("""INSERT INTO ig_comment_ops(owner,request,actor,comment,action,digest,state,receipt,created,generation)
+        db.execute("""INSERT INTO ig_comment_ops(owner,request,actor,comment,action,digest,state,receipt,created,ai_generation)
           VALUES('42','historic','10','120','public_reply','d','accepted','555',?,'old')""",(int(time.time()),))
-    assert ai_capability(direct)=={'provider':'instagram','generation':base['generation'],'connected':True,
+    epoch=ai_capability(direct)['generation']
+    assert ai_capability(direct)=={'provider':'instagram','generation':epoch,'connected':True,
                                    'comments_read':True,'comments_reply':False,'schema':1}
     graph.request.return_value={'id':'556'}
     assert command(direct,'10',{**base,'action':'public_reply','text':'Synthetic reply'})['state']=='accepted'
@@ -185,9 +186,9 @@ def automatic_args(direct,base):
     import hashlib,json
     from direct_comments import ai_candidate
     c=ai_candidate(direct,'301',base['id'])
-    revision=hashlib.sha256(json.dumps(['instagram',base['generation'],'301',base['id'],
+    revision=hashlib.sha256(json.dumps(['instagram',c['generation'],'301',base['id'],
         c['posted'],c['arrival'],c['body']],ensure_ascii=False,separators=(',',':')).encode()).hexdigest()
-    return {**base,'action':'public_reply','text':'AI reply','publication':'301','revision':revision}
+    return {**base,'generation':c['generation'],'action':'public_reply','text':'AI reply','publication':'301','revision':revision}
 
 
 def test_ai_publication_requires_exact_lease_and_reserves_against_humans(lead):
@@ -232,3 +233,50 @@ def test_ai_publication_stops_before_sending(lead,fail):
     assert ai_public_reply(direct,'10',args,authorize=lambda _:fail!='lease')['state']=='cancelled'
     assert graph.request.call_count==1
     assert 'payload' not in graph.request.call_args.kwargs
+
+
+def test_private_feed_only_new_signed_refs_in_current_generation(lead,monkeypatch):
+    from direct_comments import ai_feed,ai_identity,save
+    direct,base=lead
+    now=int(time.time())
+    with closing(direct.provider.source.connect()) as db:
+        identity=ai_identity(db,direct)
+    def item(key,posted,peer='8'):
+        return {'id':key,'media':{'id':'301'},'from':{'id':peer},
+                'text':'Private for classifier','timestamp':datetime.fromtimestamp(posted,timezone.utc).isoformat()}
+    def event(row):
+        return {'field':'comments','value':row}
+    with closing(direct.provider.source.connect()) as db,db:
+        save(db,'42','301',item('400',now-5))
+        batch=[event(item('400',now-5)),event(item('401',now-3700)),event(item('402',now-30)),
+               event(item('403',now-20,'142')),event(item('404',now-2))]
+        ingest_changes(db,'42',batch,signed_identity=identity,scoped_owner='142')
+        ingest_changes(db,'42',batch,signed_identity=identity,scoped_owner='142')
+        ingest_changes(db,'42',[event(item('405',now-1))])
+    result=ai_feed(direct,identity['generation'],0,now-10)
+    assert result['events']==[{'seq':result['through'],'publication':'301','comment':'404','posted':now-2}]
+    assert ai_feed(direct,identity['generation'],result['through'],now-10)['events']==[]
+    assert not result['more']
+    with pytest.raises(LookupError):
+        ai_feed(direct,'a'*32,0,now-10)
+    direct.provider.client.return_value.request.assert_not_called()
+
+
+def test_reconnect_same_instagram_account_invalidates_only_comment_ai_epoch(lead):
+    from direct_comments import ai_capability,ai_candidate,ai_feed,ai_public_reply
+    direct,base=lead
+    old=ai_candidate(direct,'301','120')['generation']
+    args=automatic_args(direct,base)
+    direct.provider.source.save('42','owner',{'graph_token':'refreshed','refreshed_at':int(time.time())})
+    assert ai_candidate(direct,'301','120')['generation']==old
+    direct.provider.source.disconnect()
+    direct.provider.source.save('42','owner',{'graph_token':'reconnected','refreshed_at':int(time.time())})
+    new=ai_capability(direct)
+    assert new['generation']!=old and not new['comments_reply']
+    assert direct.inbox.page_identity()['generation']==base['generation']
+    assert ai_feed(direct,new['generation'],0,int(time.time())-100)['events']==[]
+    with pytest.raises(LookupError):
+        ai_feed(direct,old,0,int(time.time())-100)
+    with pytest.raises(LookupError):
+        ai_public_reply(direct,'10',args,authorize=lambda _:True)
+    direct.provider.client.return_value.request.assert_not_called()

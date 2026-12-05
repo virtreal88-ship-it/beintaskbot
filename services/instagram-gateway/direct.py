@@ -42,9 +42,13 @@ class Direct:
             owners={str(v) for v in (owner,settings.get('scoped_id')) if v}
             with closing(self.provider.source.connect()) as db,db:
                 db.execute("BEGIN IMMEDIATE")
-                self.inbox.account_identity(db)
+                identity=direct_comments.ai_identity(db,self)
+                if identity['account_id']!=owner:raise LookupError('account_changed')
+                def store_comments(connection,account,changes):
+                    direct_comments.ingest_changes(connection,account,changes,
+                        signed_identity=identity,scoped_owner=settings.get('scoped_id'))
                 for group in groups:
-                    direct_events.ingest(db,group['entry'],owners,on_comments=direct_comments.ingest_changes,canonical_owner=owner)
+                    direct_events.ingest(db,group['entry'],owners,on_comments=store_comments,canonical_owner=owner)
         except (ValueError,TypeError,LookupError,AttributeError):
             raise web.HTTPBadRequest() from None
         return web.json_response({'received':True})

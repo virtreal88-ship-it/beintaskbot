@@ -32,6 +32,13 @@ def register(app,direct):
                 if list(request.query.items())==[('ai_capability','1')]:
                     result=await asyncio.to_thread(comments.ai_capability,direct)
                     return web.json_response(result,headers={'Cache-Control':'no-store'})
+                if set(request.query)=={'ai_events','generation','after','activated'} and len(request.query)==4:
+                    q=request.query
+                    if q['ai_events']!='1' or any(not q[key].isascii() or not q[key].isdecimal()
+                                                  or len(q[key])>19 for key in ('after','activated')):
+                        raise ValueError('invalid_cursor')
+                    result=await asyncio.to_thread(comments.ai_feed,direct,q['generation'],int(q['after']),int(q['activated']))
+                    return web.json_response(result,headers={'Cache-Control':'no-store'})
                 if set(request.query)=={'ai_candidate','publication'} and len(request.query)==2:
                     result=await asyncio.to_thread(comments.ai_candidate,direct,
                                                   request.query['publication'],request.query['ai_candidate'])

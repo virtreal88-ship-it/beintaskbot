@@ -78,3 +78,41 @@ def generate_draft(profile, source, current, request_id, context, recheck):
     return generate_for_route(profile,current.provider,source,action_key,request_id,
         [{'external_id':current.comment,'direction':'incoming','body':text}],
         context,recheck=recheck,public_comment=True)
+
+
+def event_page(provider,generation,after,activated,now,data):
+    if (not isinstance(data,dict) or set(data)!={'provider','generation','events','through','more'}
+            or (data['provider'],data['generation'])!=(provider,generation)
+            or not isinstance(data['events'],list) or len(data['events'])>25
+            or type(data['more']) is not bool or data['more'] and len(data['events'])!=25
+            or type(data['through']) is not int):
+        raise TenantLinearError('comment_source_unavailable',503)
+    prior=after
+    seen=set()
+    for item in data['events']:
+        if (not isinstance(item,dict) or set(item)!={'seq','publication','comment','posted'}
+                or type(item['seq']) is not int or not prior<item['seq']<2**63
+                or type(item['posted']) is not int or not max(activated,now-3600)<=item['posted']<=now+5):
+            raise TenantLinearError('comment_source_unavailable',503)
+        target_fields(provider,generation,item['publication'],item['comment'])
+        key=(item['publication'],item['comment'])
+        if key in seen:
+            raise TenantLinearError('comment_source_unavailable',503)
+        seen.add(key)
+        prior=item['seq']
+    if data['through']!=prior:
+        raise TenantLinearError('comment_source_unavailable',503)
+    return data
+
+
+async def events(profile,provider,source,generation,*,after,activated):
+    import time
+    target_fields(provider,generation,'1','1')
+    now=int(time.time())
+    if (profile.get('role')!='owner' or type(after) is not int or not 0<=after<2**63
+            or type(activated) is not int or not 0<activated<=now):
+        raise TenantLinearError('comment_source_unavailable',403)
+    url,headers,_=_target(profile,provider,source)
+    params={'generation':generation,'after':str(after),'activated':str(activated),
+            **({'ai_events':'1'} if provider=='instagram' else {'comments':'ai_events'})}
+    return event_page(provider,generation,after,activated,now,await _get(url,headers,params))

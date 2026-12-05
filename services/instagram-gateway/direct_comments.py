@@ -34,6 +34,11 @@ def install(db):
            PRIMARY KEY(owner,id))""",
         """CREATE TABLE IF NOT EXISTS ig_comment_arrivals(seq INTEGER PRIMARY KEY AUTOINCREMENT,
            owner TEXT NOT NULL,comment TEXT NOT NULL,UNIQUE(owner,comment))""",
+        """CREATE TABLE IF NOT EXISTS ig_comment_ai_arrivals(seq INTEGER PRIMARY KEY AUTOINCREMENT,
+           owner TEXT NOT NULL,generation TEXT NOT NULL,media TEXT NOT NULL,comment TEXT NOT NULL,
+           posted INTEGER NOT NULL,observed INTEGER NOT NULL,UNIQUE(owner,generation,comment))""",
+        """CREATE INDEX IF NOT EXISTS ig_comment_ai_arrival_route
+           ON ig_comment_ai_arrivals(owner,generation,seq)""",
         """CREATE TABLE IF NOT EXISTS ig_comment_reads(owner TEXT,actor TEXT,through INTEGER NOT NULL,
            PRIMARY KEY(owner,actor))""",
     ):
@@ -42,6 +47,8 @@ def install(db):
         db.execute('ALTER TABLE ig_comment_ops ADD COLUMN generation TEXT')
     if not any(row['name']=='ai' for row in db.execute('PRAGMA table_info(ig_comment_ops)')):
         db.execute('ALTER TABLE ig_comment_ops ADD COLUMN ai INTEGER NOT NULL DEFAULT 0')
+    if not any(row['name']=='ai_generation' for row in db.execute('PRAGMA table_info(ig_comment_ops)')):
+        db.execute('ALTER TABLE ig_comment_ops ADD COLUMN ai_generation TEXT')
 
 
 def ident(value):
@@ -96,9 +103,13 @@ def save(db,owner,media_id,item):
         SELECT owner,id FROM ig_comments WHERE owner=? AND id=? AND coalesce(peer,'')<>owner AND deleted=0""",(owner,key))
 
 
-def ingest_changes(db,owner,changes):
+def ingest_changes(db,owner,changes,*,signed_identity=None,scoped_owner=None):
     """Only call after webhook signature and entry owner have been verified."""
     if not isinstance(changes,list) or not ident(owner):return
+    if signed_identity and signed_identity['account_id']==owner:
+        db.execute("""DELETE FROM ig_comment_ai_arrivals WHERE seq IN (
+            SELECT seq FROM ig_comment_ai_arrivals WHERE owner=? AND observed<? ORDER BY seq LIMIT 100)""",
+            (owner,int(time.time())-172800))
     for change in changes:
         if not isinstance(change,dict) or change.get('field') not in ('comments','live_comments'):continue
         item=change.get('value')
@@ -106,7 +117,49 @@ def ingest_changes(db,owner,changes):
         post=item['media'];key=ident(post.get('id'))
         if not key:continue
         media(db,owner,{**post,**({'media_product_type':'LIVE'} if change['field']=='live_comments' else {})})
+        comment=ident(item.get('id'))
+        # Only a first witnessed, authenticated arrival can start AI work;
+        # an inbox crawl, edit, delayed replay or imported row cannot.
+        first=bool(signed_identity and signed_identity['account_id']==owner and comment
+                   and not db.execute('SELECT 1 FROM ig_comments WHERE owner=? AND id=?',(owner,comment)).fetchone())
         save(db,owner,key,item)
+        if first and change['field']=='comments':
+            now=int(time.time())
+            db.execute("""INSERT OR IGNORE INTO ig_comment_ai_arrivals(owner,generation,media,comment,posted,observed)
+                SELECT c.owner,?,c.media,c.id,c.created,? FROM ig_comments c WHERE c.owner=? AND c.id=? AND c.media=?
+                AND c.deleted=0 AND coalesce(c.hidden,0)=0 AND c.parent IS NULL AND c.peer IS NOT NULL
+                AND c.peer NOT IN (?,?) AND length(trim(c.body)) BETWEEN 1 AND 6000 AND c.created BETWEEN ? AND ?""",
+                (signed_identity['generation'],now,owner,comment,key,owner,scoped_owner or owner,now-3600,now))
+
+
+def ai_identity(db,direct):
+    """A comment-only epoch rotates on reconnect without invalidating Direct."""
+    identity=direct.inbox.account_identity(db)
+    row=db.execute("SELECT comment_epoch FROM account WHERE singleton=1 AND state='connected'").fetchone()
+    if not row or not isinstance(row['comment_epoch'],str) or not re.fullmatch(r'[a-f0-9]{32}',row['comment_epoch']):
+        raise LookupError('account_changed')
+    return {**identity,'generation':row['comment_epoch']}
+
+
+def ai_feed(direct, generation, after, activated):
+    """Read bounded event references, never transcript or customer identity."""
+    if (type(after) is not int or not 0<=after<2**63 or type(activated) is not int or not 0<activated<2**63):
+        raise ValueError('invalid_comment_cursor')
+    with closing(direct.provider.source.connect()) as db:
+        db.execute('BEGIN')
+        identity=ai_identity(db,direct)
+        if generation!=identity['generation']:
+            raise LookupError('account_changed')
+        now=int(time.time())
+        floor=max(activated,now-3600)
+        rows=db.execute("""SELECT a.seq,a.media AS publication,a.comment,a.posted
+            FROM ig_comment_ai_arrivals a JOIN ig_comments c ON (c.owner,c.id,c.media)=(a.owner,a.comment,a.media)
+            WHERE a.owner=? AND a.generation=? AND a.seq>? AND a.posted BETWEEN ? AND ?
+            AND a.observed BETWEEN ? AND ? AND c.deleted=0 AND coalesce(c.hidden,0)=0 AND c.created=a.posted
+            ORDER BY a.seq LIMIT 26""",(identity['account_id'],generation,after,floor,now,floor,now)).fetchall()
+    return {'provider':'instagram','generation':generation,'events':[dict(row) for row in rows[:25]],
+            'through':rows[min(len(rows),25)-1]['seq'] if rows else after,
+            'more':len(rows)>25}
 
 
 def page(graph,path,fields,cursor,*,strict=False):
@@ -238,15 +291,15 @@ def listing(direct,before=None,*,only_ids=None,actor=None):
 
 def ai_capability(direct):
     """Return a current account-generation capability, without customer data."""
-    identity=direct.inbox.page_identity()
     owner,_,_=direct.session()
-    if owner!=identity['account_id']:
-        raise LookupError('account_changed')
     with closing(direct.provider.source.connect()) as db:
         db.execute('BEGIN')
+        identity=ai_identity(db,direct)
+        if owner!=identity['account_id']:
+            raise LookupError('account_changed')
         status=db.execute('SELECT status FROM ig_comment_sync WHERE owner=?',(owner,)).fetchone()
         read=bool(status and status['status']=='ok')
-        proof=db.execute("""SELECT 1 FROM ig_comment_ops WHERE owner=? AND generation=?
+        proof=db.execute("""SELECT 1 FROM ig_comment_ops WHERE owner=? AND ai_generation=?
           AND action='public_reply' AND state='accepted' AND receipt IS NOT NULL
           AND created>=? LIMIT 1""",(owner,identity['generation'],int(time.time())-7*86400)).fetchone()
     return {'provider':'instagram','generation':identity['generation'],'connected':True,
@@ -257,12 +310,12 @@ def ai_candidate(direct, media, comment, *, dispatch_request=None):
     """Private read of one active public comment, never a Direct route."""
     if not ident(media) or not ident(comment):
         raise ValueError('invalid_comment')
-    identity=direct.inbox.page_identity()
     owner,settings,_=direct.session()
-    if owner!=identity['account_id']:
-        raise LookupError('account_changed')
     with closing(direct.provider.source.connect()) as db:
         db.execute('BEGIN')
+        identity=ai_identity(db,direct)
+        if owner!=identity['account_id']:
+            raise LookupError('account_changed')
         row=db.execute("""SELECT c.body,c.created,c.peer,
             (SELECT seq FROM ig_comment_arrivals a WHERE a.owner=c.owner AND a.comment=c.id) AS arrival,
             EXISTS(SELECT 1 FROM ig_comment_ops r WHERE r.owner=c.owner AND r.comment=c.id
@@ -364,7 +417,7 @@ def command(direct,actor,data,*,ai=None):
     request=str(UUID(data['request']));key=data['id']
     identity=direct.inbox.page_identity()
     owner,settings,graph=direct.session()
-    if owner!=identity['account_id'] or data['generation']!=identity['generation']:raise LookupError('account_changed')
+    if owner!=identity['account_id'] or not ai and data['generation']!=identity['generation']:raise LookupError('account_changed')
     if action=='private_reply' and data['proof']!=private_route(direct,key):raise LookupError('comment_route_changed')
     # Human digests stay compatible with existing idempotency/reconciliation.
     digest_values=[actor,action,key,text,data['generation']]
@@ -375,6 +428,9 @@ def command(direct,actor,data,*,ai=None):
     source=direct.provider.source
     with closing(source.connect()) as db,db:
         db.execute('BEGIN IMMEDIATE')
+        epoch=ai_identity(db,direct)
+        if epoch['account_id']!=owner or ai and data['generation']!=epoch['generation']:
+            raise LookupError('account_changed')
         prior=db.execute('SELECT digest,state,receipt FROM ig_comment_ops WHERE owner=? AND request=?',(owner,request)).fetchone()
         if prior:
             if prior['digest']!=digest:raise ValueError('request_changed')
@@ -396,8 +452,8 @@ def command(direct,actor,data,*,ai=None):
                 return {'state':'private_reply_unavailable'}
             if row['kind']!='LIVE' and not 0<=time.time()-row['created']<7*86400:
                 return {'state':'private_reply_unavailable'}
-        db.execute("""INSERT INTO ig_comment_ops(owner,request,actor,comment,action,digest,state,created,generation,ai)
-            VALUES(?,?,?,?,?,?,'unknown',?,?,?)""",(owner,request,actor,key,action,digest,int(time.time()),data['generation'],int(bool(ai))))
+        db.execute("""INSERT INTO ig_comment_ops(owner,request,actor,comment,action,digest,state,created,generation,ai,ai_generation)
+            VALUES(?,?,?,?,?,?,'unknown',?,?,?,?)""",(owner,request,actor,key,action,digest,int(time.time()),identity['generation'],int(bool(ai)),epoch['generation']))
     receipt=None;state='unknown'
     try:
         if action=='private_reply':

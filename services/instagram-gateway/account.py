@@ -18,7 +18,10 @@ class Source:
                 singleton INTEGER PRIMARY KEY CHECK(singleton=1), tenant TEXT NOT NULL,
                 source TEXT NOT NULL, pk TEXT, username TEXT, session BLOB,
                 state TEXT NOT NULL DEFAULT 'disconnected', retry_at INTEGER NOT NULL DEFAULT 0)""")
+            if not any(row['name']=='comment_epoch' for row in db.execute('PRAGMA table_info(account)')):
+                db.execute('ALTER TABLE account ADD COLUMN comment_epoch TEXT')
             db.execute("INSERT OR IGNORE INTO account(singleton,tenant,source) VALUES(1,?,?)", self.scope)
+            db.execute("UPDATE account SET comment_epoch=lower(hex(randomblob(16))) WHERE state='connected' AND comment_epoch IS NULL")
             db.execute("""CREATE TABLE IF NOT EXISTS graph_sync (
                 singleton INTEGER PRIMARY KEY CHECK(singleton=1), last_ok INTEGER, state TEXT)""")
             db.execute("INSERT OR IGNORE INTO graph_sync VALUES(1,NULL,NULL)")
@@ -45,7 +48,8 @@ class Source:
         payload = self.cipher.encrypt(json.dumps([*self.scope, pk, settings]).encode())
         with closing(self.connect()) as db, db:
             updated = db.execute("""UPDATE account SET pk=?, username=?, session=?, state='connected',
-                retry_at=0 WHERE singleton=1 AND (pk IS NULL OR pk=?)""", (pk, username, payload, pk))
+                comment_epoch=CASE WHEN state='connected' AND session IS NOT NULL AND comment_epoch IS NOT NULL
+                  THEN comment_epoch ELSE lower(hex(randomblob(16))) END, retry_at=0 WHERE singleton=1 AND (pk IS NULL OR pk=?)""", (pk, username, payload, pk))
             if not updated.rowcount:
                 raise ValueError("different_account")
 

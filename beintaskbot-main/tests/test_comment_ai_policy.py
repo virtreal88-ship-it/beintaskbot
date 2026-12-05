@@ -162,3 +162,19 @@ def test_comment_opt_in_uses_sealed_current_capability_not_browser_or_direct(mon
         selection.pin({**profile,'telegram_id':8},virtual,proof,ready=True,now=102)
     with pytest.raises(TenantLinearError):
         selection.pin(profile,{**virtual,'provider':'instagram'},proof,ready=True,now=102)
+
+
+def test_event_batch_rejects_old_content_leak_and_invalid_cursors():
+    from tenant_comment_ai_source import event_page
+    from tenant_linear_policy import TenantLinearError
+    row={'seq':2,'publication':'56','comment':'92','posted':120}
+    batch={'provider':'tiktok','generation':'a'*32,'events':[row],'through':2,'more':False}
+    args=('tiktok','a'*32,1,115,130)
+    assert event_page(*args,batch)==batch
+    for change in ({'seq':1},{'posted':114},{'posted':142},{'body':'private'},{'comment':'x'}):
+        with pytest.raises(TenantLinearError):
+            event_page(*args,{**batch,'events':[{**row,**change}]})
+    with pytest.raises(TenantLinearError):
+        event_page(*args,{**batch,'events':[row,{**row,'seq':3}],'through':3})
+    with pytest.raises(TenantLinearError):
+        event_page(*args,{**batch,'through':3})

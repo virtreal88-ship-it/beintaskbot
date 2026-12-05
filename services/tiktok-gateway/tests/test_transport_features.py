@@ -234,6 +234,29 @@ class TransportTests(Store,unittest.IsolatedAsyncioTestCase):
             queue_ai_reply(self.journal,self.scope,"7",{**data,"request":str(uuid4())})
         self.assertEqual(queue_ai_reply(self.journal,self.scope,"7",data),"unknown")
 
+    def test_comment_feed_is_bounded_and_contains_only_current_fresh_refs(self):
+        from comments import ai_feed
+        now=int(time.time())
+        video="123456"
+        def item(index,posted,owner=False):
+            return {"id":str(index),"uid":"87" if owner else "42","author":"owner" if owner else "peer",
+                    "text":"Private for classifier","posted":posted}
+        save(self.journal,self.scope,self.gen,"owner",video,"Video",[item(100,now-1)])
+        with self.journal.transaction() as db:
+            db.execute("UPDATE comment_watermarks SET started=? WHERE (tenant,account,generation)=(?,?,?)",
+                (now-120,*self.scope,self.gen))
+        save(self.journal,self.scope,self.gen,"owner",video,"Video",
+             [item(101,now-95),item(102,now-3,owner=True),item(103,now+20)]+
+             [item(n,now-3) for n in range(200,228)])
+        first=ai_feed(self.journal,self.scope,self.gen,0,now-10)
+        second=ai_feed(self.journal,self.scope,self.gen,first["through"],now-10)
+        assert first["more"] and len(first["events"])==25 and not second["more"]
+        combined=first["events"]+second["events"]
+        assert [event["comment"] for event in combined]==[str(n) for n in range(200,228)]
+        assert all(set(event)=={"seq","publication","comment","posted"} for event in combined)
+        with self.assertRaises(Conflict):
+            ai_feed(self.journal,self.scope,"a"*32,0,now-10)
+
     def test_comment_capability_needs_enabled_transport_and_current_receipt(self):
         from comments import ai_capability
         with closing(self.journal.connection()) as db,db:
