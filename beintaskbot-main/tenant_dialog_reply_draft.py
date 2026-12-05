@@ -27,6 +27,11 @@ def _route_context(cur, profile, route, *, kommo_deal=None, respect_schedule=Tru
             row, _, _ = authorized(cur,profile,request,update=True)
         if row['state']!='accepted' or row['operator_id']!=actor:
             raise TenantLinearError('ai_dialog_assignment_required', 409)
+        from tenant_widget_agent_assignment import binding,scope_revision
+        source=scope_revision(cur,tenant,channel,lead,conversation)
+        state=binding(cur,tenant,source,conversation)
+        if state.get('agent_assignment_id') and not state.get('agent_id'):
+            raise TenantLinearError('ai_agent_required',409)
         pipeline = stage = ''
     else:
         row = assert_route(cur, tenant, policy, provider, conversation, channel, lead, action='update')

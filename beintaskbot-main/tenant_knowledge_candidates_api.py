@@ -2,6 +2,7 @@
 import asyncio
 import re
 import uuid
+from datetime import datetime, timezone
 from tenant_read_timing import ReadTiming
 from aiohttp import web
 import tenant_knowledge_batches as batches
@@ -20,6 +21,7 @@ from tenant_knowledge_candidates_store import conversation_link, detail, listing
 
 def handler(member_from_request,canonical_origin,logger,resource='collection'):
     async def handle(request):
+        received_at=datetime.now(timezone.utc) if resource=='operator_episode_submit' else None
         headers={'Cache-Control':'no-store'}
         timing=ReadTiming(3,logger) if request.method=='GET' and resource=='conversation' else None
         try:
@@ -49,7 +51,10 @@ def handler(member_from_request,canonical_origin,logger,resource='collection'):
                     result=await asyncio.to_thread(preview_owner,profile,request.match_info['campaign_id'],version)
                 elif resource=='batch': result=await asyncio.to_thread(batches.get,profile,request.match_info['batch_id'])
                 elif resource=='request': result=await asyncio.to_thread(request_detail,profile,request.match_info['request_id'])
-                elif resource=='candidate': result=await asyncio.to_thread(detail,profile,request.match_info['candidate_id'])
+                elif resource=='candidate':
+                    from tenant_external_training_evidence import read_for_candidate
+                    candidate=request.match_info['candidate_id']
+                    result=await asyncio.to_thread(detail,await read_for_candidate(profile,candidate),candidate)
                 elif resource=='source_review_preflight':
                     if set(request.query)-{'message_id','expected_version','expected_tenant_id','expected_user_id'}:
                         raise TenantLinearError('Некорректные параметры диагностики источника.')
@@ -75,6 +80,16 @@ def handler(member_from_request,canonical_origin,logger,resource='collection'):
                 if resource=='operator_preview':
                     from tenant_operator_case_submission import preview
                     result=await asyncio.to_thread(preview,profile,data)
+                elif resource=='operator_episode_submit':
+                    if data.get('provider')=='instagram':
+                        from tenant_external_training_evidence import submit_instagram
+                        result=await submit_instagram(profile,data,received_at=received_at)
+                    elif data.get('provider')=='operator_widget':
+                        from tenant_external_training_evidence import submit_widget
+                        result=await submit_widget(profile,data,received_at=received_at)
+                    else:
+                        from tenant_operator_case_submission import submit_episode
+                        result=await asyncio.to_thread(submit_episode,profile,data)
                 elif resource=='operator_submit':
                     from tenant_operator_case_submission import submit
                     result=await asyncio.to_thread(submit,profile,data)
@@ -107,7 +122,12 @@ def handler(member_from_request,canonical_origin,logger,resource='collection'):
                 elif resource=='boundaries': result=await asyncio.to_thread(mutate,profile,request.match_info['candidate_id'],data,'boundaries')
                 elif resource=='source_review': result=await asyncio.to_thread(mutate,profile,request.match_info['candidate_id'],data,'source_review')
                 elif resource=='collection': result=await asyncio.to_thread(analyze,profile,data)
-                else: result=await asyncio.to_thread(mutate,profile,request.match_info['candidate_id'],data,'edit' if resource=='candidate' else resource)
+                else:
+                    candidate=request.match_info['candidate_id']
+                    if resource in {'candidate','approve','publish_guidance','reject','clarify'}:
+                        from tenant_external_training_evidence import read_for_candidate
+                        profile=await read_for_candidate(profile,candidate)
+                    result=await asyncio.to_thread(mutate,profile,candidate,data,'edit' if resource=='candidate' else resource)
             return web.json_response({'success':True,'result':result},headers=headers)
         except campaigns.CampaignStartReadbackFailed as error:
             reference = uuid.uuid4().hex
@@ -120,6 +140,9 @@ def handler(member_from_request,canonical_origin,logger,resource='collection'):
                 retry=getattr(error,'retry_after',None)
                 if error.status==429 and isinstance(retry,int) and 1<=retry<=3600:headers['Retry-After']=str(retry)
                 return web.json_response({'success':False,'error':str(error),'code':code or 'source_access_or_state','provider':'connect'},status=error.status,headers=headers)
+            if resource=='operator_episode_submit' and str(error)=='training_source_not_attested':
+                return web.json_response({'success':False,'code':'training_source_not_attested',
+                    'error':'Для этого источника обучение по принятому диалогу пока недоступно.'},status=error.status,headers=headers)
             return web.json_response({'success':False,'error':str(error)},status=error.status,headers=headers)
         except (ValueError,TypeError,KeyError):
             if resource=='campaign_current_media_check':

@@ -137,7 +137,7 @@
     view.send.disabled=!view.canReply||view.sending||view.changing;
     view.media?.update();
     view.choices?.update();
-    view.tabs?.setCommentAllowed(view.canComment&&!view.changing);
+    view.tabs?.setCommentAllowed(view.canComment&&!view.changing);view.updateTraining?.();
     const reason=view.sendReason;
     view.reason.textContent=view.canReply?'':reason==='outside_window'?labels()[7]:words()[reason==='closed'?'closed_reason':reason]||'';
     view.reason.hidden=!view.reason.textContent;
@@ -285,7 +285,7 @@
       if(!current(view))return;
       if(page.work?.source_revision!==revision){removeStaleView(view);return;}
       if(view.work&&page.work.revision<view.work.revision)return;
-      view.panelButton.disabled=page.read_only===true;
+      view.trainingReadOnly=page.read_only===true;view.panelButton.disabled=page.read_only===true;
       if(view.panelButton.disabled&&view.panel.open)view.panel.close();
       view.work=page.work;view.canReply=page.can_reply===true;view.canComment=page.can_comment===true;view.sendReason=page.send_block_reason;
       if(!earlier){
@@ -301,7 +301,7 @@
       renderWork(view);paintPermissions(view);
       if(earlier||!first||!view.historyLoaded)view.older.hidden=page.more!==true||!page.messages.length;
       if(!view.draftRestored){view.draftRestored=true;view.input.value=sessionStorage.getItem(view.draftKey)||'';}
-      updateTimeline(view,page);view.historyLoaded=true;draw(ctx);changed();
+      updateTimeline(view,page);view.historyLoaded=true;view.updateTraining?.();draw(ctx);changed();
       if(view.notice.textContent===labels()[4])view.notice.textContent='';
       if(!earlier)view.ai?.history(page);
       if(!view.restoringWork&&!page.read_only&&!earlier&&document.hasFocus()&&!document.hidden&&atEnd(view.log)){
@@ -348,6 +348,10 @@
     const secondary=el('div','operator-dialog-head-secondary');secondary.innerHTML=op.headerActionMenu('');heading.append(secondary);
     const menuItems=secondary.querySelector('[role=menu]'),templates=el('div');templates.dataset.dialogTemplateMenu='';
     view.menu=el('div');menuItems.append(view.menu,templates);
+    view.updateTraining=op.appendEpisodeLearning?.(menuItems,route,ctx.member,()=>current(view)&&context===ctx,
+      {canSubmit:()=>view.historyLoaded===true&&view.work?.state==='accepted'
+        &&String(view.work.operator)===String(ctx.member.telegram_id)
+        &&view.work.source_revision===route.source_revision&&view.trainingReadOnly!==true});
     view.updateMenu=()=>{menuItems.parentElement.hidden=!menuItems.querySelector('button:not([hidden])');};
     view.updateMenu();
     const menuObserver=new MutationObserver(view.updateMenu);

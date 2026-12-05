@@ -11,7 +11,7 @@ const profile={success:true,member:{tenant_id:tenant,telegram_id:33,role:'employ
 function gate(){let seen,release;return {seen:new Promise(r=>seen=r),wait:new Promise(r=>release=r),observe:()=>seen(),release:()=>release()};}
 (async()=>{const browser=await chromium.launch({args:['--no-sandbox'],...(process.env.PLAYWRIGHT_CHROME_PATH?{executablePath:process.env.PLAYWRIGHT_CHROME_PATH}:{})});try{
   const page=await browser.newPage({viewport:{width:390,height:780}});
-  let mode='full',historyGate=null,hits=0,explicitHits=0;
+  let mode='full',historyGate=null,hits=0,explicitHits=0;const training=[];
   await page.addInitScript(()=>{
     const query=new URLSearchParams(location.search);
     if(query.get('view')!=='dialogs'||query.get('site_lang')!=='ru')return;
@@ -53,6 +53,12 @@ function gate(){let seen,release;return {seen:new Promise(r=>seen=r),wait:new Pr
         widget_history_scope:preview?'admission_preview':'full',can_send:!preview},
         messages,next_before:!preview&&start>1?String(start):null}});
     }
+    if(req.method()==='POST'&&url.pathname.endsWith('/operator-episode-submit')){
+      const cmd=req.postDataJSON();training.push(cmd);
+      return reply({success:true,result:training.length===1?
+        {request:{status:'waiting_for_history'},candidate_count:0}:
+        {request:{execution_status:'completed'},candidate_count:1,agent_name:'Synthetic site agent'}});
+    }
     if(req.method()==='POST'&&url.pathname.endsWith('/chat/send'))throw Error('Mobile recovery must never send a message');
     if(url.pathname.endsWith('/dialogs'))return reply({success:true,result:{dialogs:[row],channels:[],agents:[],next_offset:null}});
     if(url.pathname.endsWith('/dialogs/preferences'))return reply({success:true,result:{lifecycle:'all'}});
@@ -63,6 +69,18 @@ function gate(){let seen,release;return {seen:new Promise(r=>seen=r),wait:new Pr
   await page.goto('https://widget.fixture/app?view=dialogs');
   await page.getByRole('option',{name:/Synthetic widget/}).click();
   await waitId(70);
+  await page.locator('#operatorMoreActions summary').click();
+  await page.locator('#operatorTrainingMenuAction').click();
+  const trainingDialog=page.locator('#operatorEpisodeLearning');
+  await trainingDialog.locator('[role=status]').filter({hasText:/истори|history|tarix/i}).waitFor();
+  await trainingDialog.locator('button').first().click();
+  await trainingDialog.getByText(/Synthetic site agent/).waitFor();
+  assert.equal(training.length,2);
+  assert.deepEqual(training[0],training[1]);
+  assert.equal(training[0].lead_id,106);
+  assert.equal(training[0].provider,'operator_widget');
+  assert(!('source_revision' in training[0]));
+  await trainingDialog.locator('button').last().click();
   await page.locator('#operatorEarlier').click();await waitId(10);
   await page.locator(editor).fill('Saved widget draft');
   const offset=await page.evaluate(()=>{

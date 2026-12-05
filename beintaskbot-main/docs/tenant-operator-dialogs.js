@@ -120,7 +120,7 @@
   const dialogLoadingComposerPriorityStyle=document.createElement('style');dialogLoadingComposerPriorityStyle.textContent='.operator-dialog-shell.operator-dialog-loading.operator-dialog-loading-with-composer .operator-dialog-loading-composer.operator-composer{display:flex;flex:none;flex-direction:column;align-items:stretch;gap:6px;margin:0;padding:10px 12px;border:1px solid var(--line);border-radius:14px;background:var(--card)}.operator-dialog-shell.operator-dialog-loading .operator-dialog-loading-composer.operator-composer textarea{display:block;flex:1;width:100%;min-width:0;min-height:54px;max-height:100px;resize:none;box-sizing:border-box;padding:8px 4px;border:0;background:transparent;color:var(--ink);font:inherit;opacity:1}.operator-dialog-shell.operator-dialog-loading .operator-dialog-loading-compose-row{display:flex;align-items:flex-end;gap:10px;width:100%}';document.head.append(dialogLoadingComposerPriorityStyle);
   const endpoint=window.TENANT_AI_AGENTS_CONFIG?.endpoint||'/api/platform/ai/';
   const pullRefreshLabel=()=>({ru:'Обновляем список…',az:'Siyahı yenilənir…',en:'Refreshing conversations…'}[i18n.language]||'Refreshing conversations…');
-  const composerStyle=document.createElement('style');composerStyle.textContent='.operator-reply-action{display:inline-flex!important;align-items:center;justify-content:center;flex:none;min-width:36px;min-height:36px;border:0;border-radius:8px;background:var(--card);color:var(--ink);font-size:20px;line-height:1;cursor:pointer}.operator-reply-action:focus-visible{outline:2px solid var(--brand);outline-offset:2px}#operatorTrainingMenuAction{display:none!important}@media(max-width:900px){.operator-reply-action{min-width:44px;min-height:44px}#operatorTraining{display:none!important}#operatorTrainingMenuAction{display:grid!important}}.operator-quote,#operatorReplyQuote{display:flex;align-items:center;gap:8px;padding:6px 9px;border-left:3px solid var(--brand);background:var(--paper);font-size:12px;overflow-wrap:anywhere}.operator-quote{width:100%;text-align:left;cursor:pointer}.operator-quote[hidden],#operatorReplyQuote[hidden]{display:none}.operator-composer:focus-within{border-color:var(--brand)}.operator-composer textarea{min-height:38px!important;background:transparent!important;border:0!important;box-shadow:none!important;padding:5px 7px!important}.operator-native-audio{display:block;width:min(320px,100%);max-width:100%}.operator-media-card[data-native-audio=true]{display:grid;grid-template-columns:minmax(0,1fr);gap:5px}.operator-row-avatar{position:relative;overflow:hidden}.operator-row-avatar-image{position:absolute;inset:0;width:100%;height:100%;border-radius:inherit;object-fit:cover;background:var(--card)}.operator-row-avatar-image:not([src]){display:none}.operator-header-avatar{position:relative;display:grid;place-items:center;flex:none;width:34px;height:34px;margin-right:7px;vertical-align:middle;font-weight:600;line-height:1}';document.head.append(composerStyle);
+  const composerStyle=document.createElement('style');composerStyle.textContent='.operator-reply-action{display:inline-flex!important;align-items:center;justify-content:center;flex:none;min-width:36px;min-height:36px;border:0;border-radius:8px;background:var(--card);color:var(--ink);font-size:20px;line-height:1;cursor:pointer}.operator-reply-action:focus-visible{outline:2px solid var(--brand);outline-offset:2px}@media(max-width:900px){.operator-reply-action{min-width:44px;min-height:44px}}.operator-quote,#operatorReplyQuote{display:flex;align-items:center;gap:8px;padding:6px 9px;border-left:3px solid var(--brand);background:var(--paper);font-size:12px;overflow-wrap:anywhere}.operator-quote{width:100%;text-align:left;cursor:pointer}.operator-quote[hidden],#operatorReplyQuote[hidden]{display:none}.operator-composer:focus-within{border-color:var(--brand)}.operator-composer textarea{min-height:38px!important;background:transparent!important;border:0!important;box-shadow:none!important;padding:5px 7px!important}.operator-native-audio{display:block;width:min(320px,100%);max-width:100%}.operator-media-card[data-native-audio=true]{display:grid;grid-template-columns:minmax(0,1fr);gap:5px}.operator-row-avatar{position:relative;overflow:hidden}.operator-row-avatar-image{position:absolute;inset:0;width:100%;height:100%;border-radius:inherit;object-fit:cover;background:var(--card)}.operator-row-avatar-image:not([src]){display:none}.operator-header-avatar{position:relative;display:grid;place-items:center;flex:none;width:34px;height:34px;margin-right:7px;vertical-align:middle;font-weight:600;line-height:1}';document.head.append(composerStyle);
   composerStyle.textContent+=`
     #operatorReplyQuote>span{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
     #operatorReplyQuote .operator-cancel-reply{flex:none;display:grid;place-items:center;width:32px;height:32px;min-width:32px;min-height:32px;padding:0;border:0;border-radius:7px;background:transparent;color:var(--ink);font-size:22px;line-height:1;cursor:pointer}
@@ -517,7 +517,7 @@
     const count={sent:1,delivered:2,read:2}[state],width=14+5*(count-1);
     return `<span class="operator-delivery-ticks" data-delivery-state="${state}" role="img" aria-label="${esc(label)}" title="${esc(label)}"><svg aria-hidden="true" width="${width}" height="14" viewBox="0 0 ${20+7*(count-1)} 20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${Array.from({length:count},(_,index)=>'<path d="m2 10 4 4 10-10" transform="translate('+(index*7)+' 0)"/>').join('')}</svg></span>`;
   }
-  const completionText=key=>({complete:{ru:'Завершить обращение',az:'Müraciəti tamamla',en:'Complete request'},heading:{ru:'Результат обращения',az:'Müraciətin nəticəsi',en:'Request outcome'},resolved:{ru:'Решено и подтверждено',az:'Həll edildi və təsdiqləndi',en:'Resolved and confirmed'},unknown:{ru:'Рекомендации даны, результат неизвестен',az:'Tövsiyə verildi, nəticə məlum deyil',en:'Advice given, result unknown'},unresolved:{ru:'Не решено',az:'Həll edilməyib',en:'Unresolved'},info:{ru:'Информационная консультация',az:'Məlumat məsləhəti',en:'Informational'},note:{ru:'Комментарий сотрудника (необязательно)',az:'Əməkdaşın qeydi (məcburi deyil)',en:'Employee note (optional)'},propose:{ru:'Предложить добавить опыт в базу знаний',az:'Təcrübəni bilik bazasına əlavə etməyi təklif et',en:'Propose adding this experience to Knowledge'},save:{ru:'Завершить обращение',az:'Müraciəti tamamla',en:'Complete request'},case:{ru:'Создать кейс с AI',az:'AI ilə hal yarat',en:'Create case with AI'},done:{ru:'Обращение завершено. Публикация знания не выполнялась.',az:'Müraciət tamamlandı. Bilik dərc edilmədi.',en:'Request completed. No knowledge was published.'},creating:{ru:'Подготовка кандидата кейса…',az:'Hal namizədi hazırlanır…',en:'Preparing a case candidate…'},caseReady:{ru:'Кандидат открыт в редакторе кейсов для проверки.',az:'Namizəd yoxlama üçün hallar redaktorunda açıldı.',en:'Candidate opened in the case editor for review.'},close:{ru:'Закрыть',az:'Bağla',en:'Close'}}[key]?.[i18n.language]||'');
+  const completionText=key=>({complete:{ru:'Завершить обращение',az:'Müraciəti tamamla',en:'Complete request'},heading:{ru:'Результат обращения',az:'Müraciətin nəticəsi',en:'Request outcome'},resolved:{ru:'Решено и подтверждено',az:'Həll edildi və təsdiqləndi',en:'Resolved and confirmed'},unknown:{ru:'Рекомендации даны, результат неизвестен',az:'Tövsiyə verildi, nəticə məlum deyil',en:'Advice given, result unknown'},unresolved:{ru:'Не решено',az:'Həll edilməyib',en:'Unresolved'},info:{ru:'Информационная консультация',az:'Məlumat məsləhəti',en:'Informational'},note:{ru:'Комментарий сотрудника (необязательно)',az:'Əməkdaşın qeydi (məcburi deyil)',en:'Employee note (optional)'},save:{ru:'Завершить обращение',az:'Müraciəti tamamla',en:'Complete request'},done:{ru:'Обращение завершено. Публикация знания не выполнялась.',az:'Müraciət tamamlandı. Bilik dərc edilmədi.',en:'Request completed. No knowledge was published.'},close:{ru:'Закрыть',az:'Bağla',en:'Close'}}[key]?.[i18n.language]||'');
   function notice(text){const node=$('operatorNotice');if(node&&node.textContent!==(text||''))node.textContent=text||'';}
   const manualCaseCopy=key=>({ru:{intro:'Создать обращение по этому диалогу?',pending:'Предыдущий запрос ещё не подтверждён. Можно проверить тот же запрос.',check:'Проверить сохранённый запрос',mismatch:'Сервер не подтвердил точное обращение. Создание приостановлено; проверьте обращение в CRM.',storage:'Не удалось сохранить запрос в этом браузере. Обращение не создавалось.',cancel:'Закрыть'},az:{intro:'Bu dialoq üzrə müraciət yaradılsın?',pending:'Əvvəlki sorğu hələ təsdiqlənməyib. Eyni sorğunu yoxlamaq olar.',check:'Saxlanmış sorğunu yoxla',mismatch:'Server dəqiq müraciəti təsdiqləmədi. Yaratma dayandırılıb; CRM-də müraciəti yoxlayın.',storage:'Sorğunu bu brauzerdə saxlamaq olmadı. Müraciət yaradılmadı.',cancel:'Bağla'},en:{intro:'Create a case for this conversation?',pending:'The previous request is unconfirmed. Check the same request.',check:'Check saved request',mismatch:'The server did not confirm the exact case. Creation is on hold; check the case in CRM.',storage:'Could not save this request in the browser. No case was created.',cancel:'Close'}}[i18n.language]||{})[key]||key;
   const caseCreationText=key=>({
@@ -657,7 +657,7 @@
     finally{if(!same()){$('operatorCreateCaseModal')?.remove();button.disabled=false;}}
   }
 
-  const lifecycleText=key=>({takeover:{ru:'Забрать себе',az:'Üzərimə götür',en:'Take over'},dismiss:{ru:'Риторический вопрос',az:'Ritorik sual',en:'Rhetorical question'},accept:{ru:'Принять диалог',az:'Dialoqu qəbul et',en:'Accept dialogue'},start:{ru:'Начать диалог',az:'Dialoqa başla',en:'Start dialogue'},close:{ru:'Завершить',az:'Tamamla',en:'Complete'},transfer:{ru:'Передать',az:'Ötür',en:'Transfer'},recipient:{ru:'Сотрудник',az:'Əməkdaş',en:'Employee'},episode:{ru:'Завершённое обращение',az:'Tamamlanmış müraciət',en:'Completed request'},cancel:{ru:'Отмена',az:'Ləğv et',en:'Cancel'},case:{ru:'Отправить в кейсы',az:'Hallara göndər',en:'Send to cases'},casePublished:{ru:'Кейс опубликован для назначенного агента.',az:'Hal təyin edilmiş agent üçün dərc edildi.',en:'Case published for the assigned agent.'},caseDone:{ru:'Черновик кейса создан. Публикации не было.',az:'Halın qaralaması yaradıldı. Dərc edilmədi.',en:'Case draft created. Nothing was published.'},caseBudget:{ru:'AI проверит выбранное обращение. Подтверждённое решение публикуется только для назначенного агента при наличии ваших прав; иначе сохраняется черновик с причиной. Используется действующий AI-бюджет, без дополнительного платного анализа вложений.',az:'AI seçilmiş müraciəti yoxlayacaq. Təsdiqlənmiş həll yalnız hüquqlarınız olduqda təyin edilmiş agent üçün dərc edilir, əks halda səbəbi ilə qaralama saxlanılır. Mövcud AI büdcəsi istifadə olunur; əlavələrə əlavə ödəniş yoxdur.',en:'AI checks only the selected completed request. Proven solutions publish to the assigned agent only with your existing permissions; otherwise a draft explains why. Uses the existing AI budget without additional paid attachment analysis.'},casePending:{ru:'Анализ ещё не завершён. Повторное нажатие проверит тот же запрос, без нового платного запуска.',az:'Təhlil hələ tamamlanmayıb. Təkrar klik eyni sorğunu yoxlayır, yeni ödənişli iş başlatmır.',en:'Analysis is not complete. Clicking again checks the same request without a new paid run.'},caseUnsuitable:{ru:'AI не нашёл материала, пригодного для обучения. Кейс не создан.',az:'AI təlim üçün uyğun material tapmadı. Hal yaradılmadı.',en:'AI found no suitable learning material. No case was created.'},caseFailed:{ru:'Черновик не создан. Новый платный запуск не выполнялся. Проверьте результат анализа в диагностике.',az:'Qaralama yaradılmadı. Yeni ödənişli iş başladılmadı. Təhlilin nəticəsini diaqnostikada yoxlayın.',en:'No draft was created. No new paid run was started. Review the analysis diagnostic.'},unavailable:{ru:'Диалог больше недоступен в вашей очереди.',az:'Dialoq artıq növbənizdə əlçatan deyil.',en:'Dialogue is no longer available in your queue.'},retry:{ru:'Повторить проверку',az:'Yenidən yoxla',en:'Check again'}}[key]?.[i18n.language]||key);
+  const lifecycleText=key=>({takeover:{ru:'Забрать себе',az:'Üzərimə götür',en:'Take over'},dismiss:{ru:'Риторический вопрос',az:'Ritorik sual',en:'Rhetorical question'},accept:{ru:'Принять диалог',az:'Dialoqu qəbul et',en:'Accept dialogue'},start:{ru:'Начать диалог',az:'Dialoqa başla',en:'Start dialogue'},close:{ru:'Завершить',az:'Tamamla',en:'Complete'},transfer:{ru:'Передать',az:'Ötür',en:'Transfer'},recipient:{ru:'Сотрудник',az:'Əməkdaş',en:'Employee'},cancel:{ru:'Отмена',az:'Ləğv et',en:'Cancel'},unavailable:{ru:'Диалог больше недоступен в вашей очереди.',az:'Dialoq artıq növbənizdə əlçatan deyil.',en:'Dialogue is no longer available in your queue.'},retry:{ru:'Повторить проверку',az:'Yenidən yoxla',en:'Check again'}}[key]?.[i18n.language]||key);
   const lifecycleRequests=new Map(),lifecycleListStates=new Map(),lifecycleInFlight=new Set();
   let groupReplySwitch=null;
   function rememberLifecycleListState(route,state){
@@ -1012,7 +1012,6 @@
         }
         void refresh(false,false,{revalidateSelected:true,suppressRead:true});return;
       }
-      if(action==='case'){await openDialog(route,true);if(version===epoch&&sameDialog(route,currentDialog)&&$('operatorChatError')){const key=result.publication?.state==='published'?'casePublished':result.case_state==='completed'&&result.case_id?'caseDone':result.case_state==='not_suitable'?'caseUnsuitable':['running','unknown'].includes(result.case_state)?'casePending':'caseFailed';$('operatorChatError').textContent=lifecycleText(key)+(result.suitability?.reason?' '+result.suitability.reason:'')+(result.publication?.state==='draft'&&result.publication.reason?' '+result.publication.reason:'');}return;}
       await openDialog({...route,...(result.dialog||{}),lifecycle:result.lifecycle||result.dialog?.lifecycle||route.lifecycle},true);
     }catch(error){
       if(version===epoch&&view===openRevision&&sameDialog(route,currentDialog)){
@@ -1155,23 +1154,6 @@
     menu.ontoggle=()=>{if(menu.open)void load();else cancel();};
     return ()=>{menu.open=false;cancel();};
   }
-  function openLifecycleEpisodeCase(route){
-    closeLifecycleModal();
-    const modal=document.createElement('div');modal.id='operatorLifecycleModal';modal.className='operator-complete-modal';
-    modal.innerHTML=`<section class="operator-complete-card" role="dialog" aria-modal="true" aria-labelledby="operatorLifecycleTitle"><h2 id="operatorLifecycleTitle">${esc(lifecycleText('case'))}</h2><form><label>${esc(lifecycleText('episode'))}<select required data-episode-select><option value=""></option></select></label><p class="sub">${esc(lifecycleText('caseBudget'))}</p><p id="operatorLifecycleStatus" role="status"></p><div class="operator-complete-actions"><button type="submit" class="primary" disabled>${esc(lifecycleText('case'))}</button><button type="button" class="outline" data-cancel>${esc(lifecycleText('cancel'))}</button></div></form></section>`;
-    const select=modal.querySelector('select'),submit=modal.querySelector('[type=submit]');
-    for(const episode of route.lifecycle.completed_episodes||[]){
-      const option=document.createElement('option');option.value=String(episode.id);option.disabled=!!episode.case_id;
-      option.textContent=[episode.accepted_at,episode.closed_at].map(value=>i18n.date(value)).join(' → ')+(episode.case_id?' · '+lifecycleText('caseDone'):'');select.append(option);
-    }
-    const owner=identity(member),events=['tenant-chat-close','tenant-auth-invalid','tenant-profile','tenant-view'];
-    const close=()=>{modal.remove();document.removeEventListener('keydown',key,true);for(const name of events)document.removeEventListener(name,close);closeLifecycleModal=()=>{};};
-    const key=event=>{if(event.key==='Escape'){event.preventDefault();event.stopImmediatePropagation();close();}};
-    document.addEventListener('keydown',key,true);for(const name of events)document.addEventListener(name,close);closeLifecycleModal=close;
-    modal.querySelector('[data-cancel]').onclick=closeLifecycleModal;modal.onclick=event=>{if(event.target===modal)closeLifecycleModal();};
-    select.onchange=()=>{submit.disabled=!select.value;};
-    modal.querySelector('form').onsubmit=event=>{event.preventDefault();if(owner!==identity(member)||!sameDialog(route,currentDialog)){closeLifecycleModal();return;}const chosen=(route.lifecycle.completed_episodes||[]).find(episode=>String(episode.id)===select.value&&!episode.case_id);if(chosen)void lifecycleAction(route,'case',submit,null,chosen.id);};document.body.append(modal);
-  }
   const companyCloseText=key=>({
     bulkChoice:{ru:'Оставлено в работе, нужна проверка компании: {count}.',az:'Şirkət yoxlanmalıdır, işdə qaldı: {count}.',en:'Left open for company verification: {count}.'},
     bulkWaiting:{ru:'Не приняты в работу: {count}.',az:'Hələ qəbul edilməyib: {count}.',en:'Not yet accepted: {count}.'}
@@ -1211,7 +1193,7 @@
       reason.textContent=t(state.action_block_reason);
       $('operatorAcceptAction').append(reason);
     }
-    for(const [action,allowed] of [['takeover',state.can_takeover===true],['accept',state.state==='waiting'&&state.can_accept&&(state.last_inbound_id||member?.role==='owner'||(route.provider==='connect'&&route.last_message_type==='call_missed'&&route.last_message_direction==='system'))],['start',['closed','dismissed'].includes(state.state)&&state.can_start],['dismiss',state.state==='accepted'&&(state.can_dismiss||(state.can_close&&state.no_reply_needed))&&queueMode()!=='completed'],['close',state.can_close===true],['case',state.can_submit_case||(state.completed_episodes||[]).some(episode=>!episode.case_id)]]){
+    for(const [action,allowed] of [['takeover',state.can_takeover===true],['accept',state.state==='waiting'&&state.can_accept&&(state.last_inbound_id||member?.role==='owner'||(route.provider==='connect'&&route.last_message_type==='call_missed'&&route.last_message_direction==='system'))],['start',['closed','dismissed'].includes(state.state)&&state.can_start],['dismiss',state.state==='accepted'&&(state.can_dismiss||(state.can_close&&state.no_reply_needed))&&queueMode()!=='completed'],['close',state.can_close===true]]){
       if(!allowed||(only&&!only.has(action)))continue;
       const button=document.createElement('button');
       button.type='button';
@@ -1224,65 +1206,119 @@
       }else button.textContent=lifecycleText(action);
       decorateLifecycleAction(button,action);
       if(action==='dismiss'){const marked=state.no_reply_needed===true;button.setAttribute('aria-pressed',String(marked));button.disabled=marked;}
-      if(action==='case')button.title=lifecycleText('caseBudget');
-      button.onclick=()=>{
-        if(action==='case'&&state.completed_episodes?.length)openLifecycleEpisodeCase(route);
-        else void lifecycleAction(route,action,button);
-      };if(['accept','start','takeover'].includes(action))$('operatorAcceptAction').append(button);else if(action==='close'||action==='dismiss')$('operatorActiveLifecycleActions').append(button);else host.append(button);
+      button.onclick=()=>void lifecycleAction(route,action,button);if(['accept','start','takeover'].includes(action))$('operatorAcceptAction').append(button);else if(action==='close'||action==='dismiss')$('operatorActiveLifecycleActions').append(button);else host.append(button);
     }
   }
   function openCompletion(route){
-    const old=$('operatorCompleteModal');old?.remove();let requestId='',analysisId='';
+    const old=$('operatorCompleteModal');old?.remove();let requestId='';
     const modal=document.createElement('div');modal.className='operator-complete-modal';modal.id='operatorCompleteModal';modal.setAttribute('role','presentation');
     const outcomes=[['resolved_confirmed',completionText('resolved')],['recommendations_unknown',completionText('unknown')],['unresolved',completionText('unresolved')],['informational',completionText('info')]];
-    modal.innerHTML=`<section class="operator-complete-card" role="dialog" aria-modal="true" aria-labelledby="operatorCompleteTitle"><h2 id="operatorCompleteTitle">${completionText('heading')}</h2><form><label>${completionText('heading')}<select required>${outcomes.map(([value,label])=>`<option value="${value}">${label}</option>`).join('')}</select></label><label>${completionText('note')}<textarea maxlength="1200"></textarea></label><label><input type="checkbox" data-propose> ${completionText('propose')}</label><p role="status"></p><div class="operator-complete-actions"><button class="primary" type="submit">${completionText('save')}</button><button class="outline" type="button" data-close>${completionText('close')}</button><button class="outline" type="button" data-case hidden>${completionText('case')}</button></div></form></section>`;
-    document.body.append(modal);const form=modal.querySelector('form'),status=form.querySelector('[role=status]'),save=form.querySelector('[type=submit]'),caseButton=form.querySelector('[data-case]');
-    form.querySelector('[data-propose]').disabled=!route.agent_id;form.querySelector('[data-propose]').title=route.agent_id?'':trainingText('noAgent');
+    modal.innerHTML=`<section class="operator-complete-card" role="dialog" aria-modal="true" aria-labelledby="operatorCompleteTitle"><h2 id="operatorCompleteTitle">${completionText('heading')}</h2><form><label>${completionText('heading')}<select required>${outcomes.map(([value,label])=>`<option value="${value}">${label}</option>`).join('')}</select></label><label>${completionText('note')}<textarea maxlength="1200"></textarea></label><p role="status"></p><div class="operator-complete-actions"><button class="primary" type="submit">${completionText('save')}</button><button class="outline" type="button" data-close>${completionText('close')}</button></div></form></section>`;
+    document.body.append(modal);const form=modal.querySelector('form'),status=form.querySelector('[role=status]'),save=form.querySelector('[type=submit]');
     const close=()=>modal.remove();modal.querySelector('[data-close]').onclick=close;modal.onclick=e=>{if(e.target===modal)close();};
-    form.onsubmit=async event=>{event.preventDefault();if(save.disabled)return;save.disabled=true;requestId=requestId||crypto.randomUUID();const propose=form.querySelector('[data-propose]').checked;
-      try{const result=await api('support-tickets/complete','POST',{request_id:requestId,lead_id:route.lead_id,channel_id:route.channel_id,conversation_id:route.conversation_id,outcome:form.querySelector('select').value,note:form.querySelector('textarea').value,propose_knowledge:propose});
-        const ticket=result.ticket;if(!ticket?.id)throw new Error('Обращение не подтверждено сервером.');document.dispatchEvent(new CustomEvent('tenant-support-changed'));status.textContent=completionText('done');form.querySelector('select').disabled=true;form.querySelector('textarea').disabled=true;form.querySelector('[data-propose]').disabled=true;save.hidden=true;
-        if(propose){caseButton.hidden=false;caseButton.dataset.ticketId=ticket.id;}else modal.querySelector('[data-close]').focus();
+    form.onsubmit=async event=>{event.preventDefault();if(save.disabled)return;save.disabled=true;requestId=requestId||crypto.randomUUID();
+      try{const result=await api('support-tickets/complete','POST',{request_id:requestId,lead_id:route.lead_id,channel_id:route.channel_id,conversation_id:route.conversation_id,outcome:form.querySelector('select').value,note:form.querySelector('textarea').value,propose_knowledge:false});
+        const ticket=result.ticket;if(!ticket?.id)throw new Error('Обращение не подтверждено сервером.');document.dispatchEvent(new CustomEvent('tenant-support-changed'));status.textContent=completionText('done');form.querySelector('select').disabled=true;form.querySelector('textarea').disabled=true;save.hidden=true;
+        modal.querySelector('[data-close]').focus();
       }catch(error){status.textContent=error.message;save.disabled=false;}
     };
-    caseButton.onclick=async()=>{if(caseButton.disabled)return;if(!route.agent_id){status.textContent=trainingText('noAgent');return;}caseButton.disabled=true;analysisId=analysisId||crypto.randomUUID();status.textContent=completionText('creating');
-      try{const response=await rawApi(endpoint+'knowledge-candidates',{method:'POST',body:JSON.stringify({expected_tenant_id:member?.tenant_id,expected_user_id:member?.telegram_id,request_id:analysisId,provider:'connect',channel_id:route.channel_id,conversation_id:route.conversation_id,history_mode:'channel',ticket_id:caseButton.dataset.ticketId,language:['ru','az','en'].includes(i18n.language)?i18n.language:'az'})});
-        const candidates=response.result?.candidates||[];if(!candidates.length)throw new Error('AI не сформировал кандидата. Повторный запрос с новым ID не выполнялся.');
-        const candidate=candidates[0];status.textContent=completionText('caseReady');const nav=document.querySelector('.nav [data-view="support_cases"]');if(!nav||nav.hidden)throw new Error('Откройте раздел «Кейсы поддержки», чтобы проверить кандидата.');nav.click();setTimeout(()=>window.tenantKnowledgeCases?.openCard(candidate.id),600);setTimeout(close,900);
-      }catch(error){status.textContent=error.message;caseButton.disabled=false;}
-    };
   }
-  const trainingText=key=>({button:{ru:'На обучение',az:'Təlimə göndər',en:'Send for learning'},noAgent:{ru:'Сначала назначьте агента диалогу',az:'Əvvəlcə dialoqa agent təyin edin',en:'Assign an agent to this conversation first'},noAccess:{ru:'Нет доступа к кейсам',az:'Hallara giriş yoxdur',en:'No access to cases'},title:{ru:'Выберите границы обращения',az:'Müraciətin sərhədlərini seçin',en:'Select the request boundaries'},start:{ru:'Первое сообщение',az:'İlk mesaj',en:'First message'},end:{ru:'Последнее сообщение',az:'Son mesaj',en:'Last message'},submit:{ru:'Отправить на разбор',az:'Baxılmağa göndər',en:'Send for review'},loading:{ru:'Подготовка кейса…',az:'Hal hazırlanır…',en:'Preparing case…'},sent:{ru:'Принято на разбор. Вложения могут требовать отдельного анализа.',az:'Baxılmağa qəbul edildi. Əlavələr ayrıca təhlil tələb edə bilər.',en:'Accepted for review. Attachments may require separate analysis.'},duplicate:{ru:'Это обращение уже отправлено.',az:'Bu müraciət artıq göndərilib.',en:'This request was already submitted.'},retry:{ru:'Повторить после сбоя подготовки',az:'Hazırlıq xətasından sonra yenidən cəhd et',en:'Retry after preparation failure'},retryReady:{ru:'Сбой произошёл до отправки модели. Можно повторить вручную.',az:'Xəta modelə göndərilməzdən əvvəl baş verdi. Əl ilə yenidən cəhd edə bilərsiniz.',en:'Preparation failed before model dispatch. You can retry manually.'},failed:{ru:'Не удалось подготовить кейс.',az:'Hal hazırlana bilmədi.',en:'Could not prepare the case.'},earlier:{ru:'Показаны до 30 последних сообщений. Выберите одно обращение. Длинные тексты анализируются по сокращённым выдержкам, не целиком.',az:'Ən çox 30 son mesaj göstərilir. Bir müraciət seçin. Uzun mətnlər tam deyil, qısaldılmış hissələrlə təhlil olunur.',en:'Up to 30 recent messages are shown. Select one request. Long texts are analyzed as shortened excerpts, not in full.'}}[key]?.[i18n.language]||'');
-  const trainingMessageKind=kind=>{const value=String(kind||'').toLowerCase(),labels={ru:{text:'Текст',attachment:'Вложение'},az:{text:'Mətn',attachment:'Qoşma'},en:{text:'Text',attachment:'Attachment'}}[i18n.language]||{text:'Text',attachment:'Attachment'};if(value==='text')return labels.text;const key=value==='image'?'photo':['audio','voice','voice_message','ptt'].includes(value)?'voiceMessage':value==='video'?'video':['document','file'].includes(value)?'file':'';return key?t(key):labels.attachment;};
-  const trainingRoleLabel=role=>({customer:t('customer'),operator:t('operator'),employee:t('employee'),participant:t('groupParticipant'),ai:t('aiAgent'),system:t('system')})[String(role||'').toLowerCase()]||t('system');
-  const trainingMessageLabel=(item,index)=>{const preview=String(item.text||'').replace(/\[Attachment pending_processing: contents not read\]/g,' ').replace(/\s+/g,' ').trim(),kind=trainingMessageKind(item.message_type||item.media_kind),time=item.happened_at?i18n.date(item.happened_at):({ru:'Время неизвестно',az:'Vaxt məlum deyil',en:'Time unavailable'}[i18n.language]||'Time unavailable'),name=String(item.sender_name||'').trim(),sender=name?[name,trainingRoleLabel(item.role)].join(' · '):trainingRoleLabel(item.role);return [String(index+1)+'. '+sender,time,kind,preview].filter(Boolean).join(' · ');};
-  async function openTraining(route,same){
-    const old=$('operatorTrainingModal');old?.remove();const modal=document.createElement('div');modal.className='operator-complete-modal';modal.id='operatorTrainingModal';
-    modal.innerHTML=`<section class="operator-complete-card" role="dialog" aria-modal="true"><h2>${esc(trainingText('title'))}</h2><p data-agent></p><p>${esc(trainingText('earlier'))}</p><label>${esc(trainingText('start'))}<select data-start></select></label><label>${esc(trainingText('end'))}<select data-end></select></label><p role="status"></p><div class="operator-complete-actions"><button type="button" class="primary" data-submit disabled>${esc(trainingText('submit'))}</button><button type="button" class="outline" data-retry hidden>${esc(trainingText('retry'))}</button><button type="button" class="outline" data-close>${esc(completionText('close'))}</button></div></section>`;
-    document.body.append(modal);const status=modal.querySelector('[role=status]'),send=modal.querySelector('[data-submit]');modal.querySelector('[data-close]').onclick=()=>modal.remove();
-    const expected={expected_tenant_id:member?.tenant_id,expected_user_id:member?.telegram_id},call=(path,data)=>rawApi(endpoint+'knowledge-candidates/'+path,{method:'POST',body:JSON.stringify({...expected,...data})});
-    try{const result=(await call('operator-preview',{channel_id:route.channel_id,conversation_id:route.conversation_id})).result;if(!same()||!modal.isConnected){modal.remove();return;}
-      modal.querySelector('[data-agent]').textContent=result.agent.agent_name;const items=result.messages||[],start=modal.querySelector('[data-start]'),end=modal.querySelector('[data-end]');
-      for(const select of [start,end]){const option=document.createElement('option');option.value='';option.textContent='—';select.append(option);}items.forEach((item,index)=>{const label=trainingMessageLabel(item,index);for(const select of [start,end]){const option=document.createElement('option');option.value=String(index);option.textContent=label;select.append(option);}});let busy=false,retryId=null;const retry=modal.querySelector('[data-retry]');const checkBounds=()=>{retryId=null;retry.hidden=true;send.disabled=busy||start.value===''||end.value===''||Number(start.value)>Number(end.value)||Number(end.value)-Number(start.value)+1>(result.max_messages||30);};start.onchange=checkBounds;end.onchange=checkBounds;checkBounds();
-      const submitAttempt=async(parentId=null)=>{
-        if(busy)return;if(!same()||!modal.isConnected){modal.remove();return;}
-        const first=Number(start.value),last=Number(end.value);
-        if(start.value===''||end.value===''||first>last||last-first+1>(result.max_messages||30)){status.textContent=trainingText('title');return;}
-        busy=true;send.disabled=true;retry.disabled=true;start.disabled=true;end.disabled=true;status.textContent=trainingText('loading');
+  const episodeLearningCopy=key=>({
+    ru:{button:'Передать на обучение',waiting:'Ждём подтверждения истории виджета. Повторная проверка сохранит момент первого клика.',busy:'Передаём диалог на проверку…',pending:'Результат ещё не подтверждён. Можно проверить тот же запрос.',
+      sent:'Материал передан на проверку. Публикации не было.',empty:'Подходящего материала для обучения нет. Публикации не было.',
+      denied:'Не удалось передать этот диалог. Проверьте доступ, назначение агента и что диалог принят сотрудником.',
+      failed:'Не удалось подготовить материал. Публикации не было.',tooLong:'Фрагмент целиком не помещается в лимит. Анализ не запущен.',unsupported:'Для этого источника обучение по принятому диалогу пока недоступно.',source:'Не подтверждён источник диалога. Откройте диалог заново; если ошибка повторится, проверьте подключение.',retry:'Проверить тот же запрос',close:'Закрыть',agent:'Назначенный агент'},
+    az:{button:'Təlimə göndər',waiting:'Vidjet tarixçəsinin təsdiqi gözlənilir. Təkrar yoxlama ilk klik vaxtını saxlayacaq.',busy:'Dialoq yoxlanışa göndərilir…',pending:'Nəticə hələ təsdiqlənməyib. Eyni sorğunu yoxlamaq olar.',
+      sent:'Material yoxlanışa göndərildi. Dərc olunmadı.',empty:'Təlim üçün uyğun material yoxdur. Dərc olunmadı.',
+      denied:'Dialoqu göndərmək olmadı. İcazəni, agent təyinatını və dialoqun əməkdaş tərəfindən qəbul edildiyini yoxlayın.',
+      failed:'Material hazırlana bilmədi. Dərc olunmadı.',tooLong:'Fraqment bütövlükdə limitə sığmır. Təhlil başlamadı.',unsupported:'Bu mənbə üçün qəbul edilmiş dialoqdan təlim hələ əlçatan deyil.',source:'Dialoq mənbəyi təsdiqlənməyib. Dialoqu yenidən açın; problem təkrarlanarsa, bağlantını yoxlayın.',retry:'Eyni sorğunu yoxla',close:'Bağla',agent:'Təyin edilmiş agent'},
+    en:{button:'Send for training',waiting:'Waiting for verified widget history. Checking again keeps the original click time.',busy:'Submitting conversation for review…',pending:'The outcome is not confirmed yet. Check the same request.',
+      sent:'Material submitted for review. Nothing was published.',empty:'No suitable material for training. Nothing was published.',
+      denied:'Could not submit this conversation. Check access, agent assignment and whether an employee accepted it.',
+      failed:'Could not prepare the material. Nothing was published.',tooLong:'The full segment exceeds the analysis limit. No analysis was started.',unsupported:'Training from an accepted conversation is not yet available for this source.',source:'Conversation source not verified. Reopen the conversation; if it persists, check the connection.',retry:'Check the same request',close:'Close',agent:'Assigned agent'}
+  }[i18n.language]?.[key]||key);
+  const episodeLearningFlights=new Map();
+  let dismissEpisodeLearning=()=>{};
+  function appendEpisodeLearning(menu,route,actor,isCurrent,{canSubmit=()=>true}={}){
+    const routeNow=typeof route==='function'?route:()=>route;
+    const button=document.createElement('button');button.type='button';button.setAttribute('role','menuitem');
+    button.id='operatorTrainingMenuAction';button.dataset.operatorEpisodeLearning='';button.textContent=episodeLearningCopy('button');
+    const update=()=>{button.disabled=!canSubmit();};
+    button.onclick=()=>{
+      const selected=routeNow();
+      if(!menu?.isConnected||button.disabled||!canSubmit()||!isCurrent()||!actor||identity(member)!==identity(actor)
+          ||!['connect','kommo','operator_widget','instagram','tiktok'].includes(selected?.provider)
+          ||!selected.channel_id||!selected.conversation_id)return;
+      const exact={provider:selected.provider,channel_id:String(selected.channel_id),conversation_id:String(selected.conversation_id)};
+      if(selected.lead_id!=null)exact.lead_id=Number(selected.lead_id);
+      if(selected.source_revision&&selected.provider!=='operator_widget')exact.source_revision=String(selected.source_revision);
+      const stillCurrent=()=>menu.isConnected&&identity(member)===identity(actor)&&isCurrent()&&canSubmit()
+        &&(exact.provider==='operator_widget'||String(routeNow()?.source_revision||'')===String(exact.source_revision||''));
+      const key=JSON.stringify(['operator-episode-learning',String(actor.tenant_id),String(actor.telegram_id),exact]);
+      const active=episodeLearningFlights.get(key);
+      if(active)return; // The same click cannot dispatch an overlapping job.
+      dismissEpisodeLearning();
+      menu.closest('details')?.removeAttribute('open');
+      const modal=document.createElement('dialog');modal.id='operatorEpisodeLearning';modal.className='operator-new-chat-dialog';
+      modal.setAttribute('aria-label',episodeLearningCopy('button'));
+      const title=document.createElement('h2');title.textContent=episodeLearningCopy('button');
+      const agent=document.createElement('p');agent.hidden=true;
+      const status=document.createElement('p');status.setAttribute('role','status');
+      const retry=document.createElement('button');retry.type='button';retry.className='outline';retry.textContent=episodeLearningCopy('retry');retry.hidden=true;
+      const closeButton=document.createElement('button');closeButton.type='button';closeButton.className='outline';closeButton.textContent=episodeLearningCopy('close');
+      const events=['tenant-chat-open','tenant-chat-close','tenant-auth-invalid','tenant-auth-pending','tenant-profile','tenant-view','tenant-dialog-read-window-ended'];
+      const close=()=>{modal.remove();for(const event of events)document.removeEventListener(event,close);if(dismissEpisodeLearning===close)dismissEpisodeLearning=()=>{};};
+      dismissEpisodeLearning=close;for(const event of events)document.addEventListener(event,close);
+      closeButton.onclick=close;modal.addEventListener('close',close);
+      modal.append(title,agent,status,retry,closeButton);document.body.append(modal);
+      if(typeof modal.showModal==='function')modal.showModal();else modal.open=true;
+      if(['tiktok','instagram'].includes(exact.provider)&&!/^[a-f0-9]{64}$/.test(exact.source_revision||'')){
+        status.textContent=episodeLearningCopy('source');return;
+      }
+      let requestId;
+      try{
+        const previous=sessionStorage.getItem(key);
+        requestId=/^[a-f0-9-]{36}$/.test(previous||'')?previous:crypto.randomUUID();
+        sessionStorage.setItem(key,requestId);
+      }catch{status.textContent=episodeLearningCopy('failed');return;}
+      function clearRequest(){try{if(sessionStorage.getItem(key)===requestId)sessionStorage.removeItem(key);}catch{}}
+      async function submit(){
+        if(!stillCurrent()||!modal.isConnected||episodeLearningFlights.has(key))return;
+        const token={};episodeLearningFlights.set(key,token);
+        retry.hidden=true;status.textContent=episodeLearningCopy('busy');
+        const pending=(kind='pending')=>{status.textContent=episodeLearningCopy(kind);retry.hidden=false;};
+        const timeout=new AbortController(),timer=setTimeout(()=>timeout.abort(),30000);
         try{
-          const response=(await call('operator-submit',{channel_id:route.channel_id,conversation_id:route.conversation_id,message_ids:items.slice(first,last+1).map(item=>item.id),agent_id:result.agent.agent_id,agent_version:result.agent.agent_version,assignment_revision:result.agent.assignment_revision,...(parentId?{retry_request_id:parentId}:{})})).result;
-          if(!same()||!modal.isConnected){modal.remove();return;}
-          retryId=response.preflight_retry_available===true&&response.request?.id?response.request.id:null;retry.hidden=!retryId;
-          const state=response.request?.execution_status;
-          if(retryId)status.textContent=trainingText('retryReady');
-          else if(response.already_submitted&&(state==='running'||(state==='completed'&&(response.candidates||[]).length)))status.textContent=trainingText('duplicate');
-          else if(state==='completed'&&(response.candidates||[]).length)status.textContent=trainingText('sent');
-          else status.textContent=trainingText('failed');
-        }catch(error){if(modal.isConnected)status.textContent=error.message||trainingText('failed');}
-        finally{busy=false;if(modal.isConnected){send.disabled=false;retry.disabled=false;start.disabled=false;end.disabled=false;}}
-      };
-      send.onclick=()=>submitAttempt();retry.onclick=()=>retryId?submitAttempt(retryId):undefined;
-    }catch(error){if(modal.isConnected)status.textContent=error.message||trainingText('failed');}
+          const response=await fetch(endpoint+'knowledge-candidates/operator-episode-submit',{
+            method:'POST',credentials:'same-origin',cache:'no-store',headers:{'Content-Type':'application/json'},signal:timeout.signal,
+            body:JSON.stringify({...exact,expected_tenant_id:actor.tenant_id,expected_user_id:actor.telegram_id,request_id:requestId})
+          });
+          if([400,401,403,404,409,413,422].includes(response.status)){
+            const problem=await response.json().catch(()=>({}));
+            clearRequest();if(stillCurrent()&&modal.isConnected)
+              status.textContent=episodeLearningCopy(response.status===413?'tooLong':
+                (problem.code||problem.error_code)==='training_source_not_attested'?'unsupported':'denied');
+            return;
+          }
+          if(!response.ok)throw Error('unconfirmed');
+          const payload=await response.json(),result=payload.result;
+          if(payload.success!==true||!result)throw Error('unconfirmed');
+          const state=result.execution_status||result.request?.execution_status||result.request?.status||result.status;
+          const completed=['completed','submitted','not_suitable','empty','no_material','failed'].includes(state);
+          if(completed)clearRequest();
+          if(!stillCurrent()||!modal.isConnected)return;
+          if(typeof result.agent_name==='string'&&result.agent_name.trim()){
+            agent.textContent=episodeLearningCopy('agent')+': '+result.agent_name.slice(0,160);agent.hidden=false;
+          }
+          if(!completed){pending(state==='waiting_for_history'?'waiting':'pending');return;}
+          const outcome=state==='failed'?'failed':state==='submitted'||state==='completed'&&(result.candidate_count||result.candidates?.length)?'sent':'empty';
+          status.textContent=episodeLearningCopy(outcome);
+        }catch{if(stillCurrent()&&modal.isConnected)pending();}
+        finally{clearTimeout(timer);if(episodeLearningFlights.get(key)===token)episodeLearningFlights.delete(key);}
+      }
+      retry.onclick=()=>void submit();void submit();
+    };
+    menu.append(button);update();return update;
   }
   async function rawApi(url,options={}, {optionalScopedRead=false}={}){
     const version=epoch,who=identity(member);
@@ -4735,7 +4771,7 @@
   function composerContents({messageLabel=t('message'),sendLabel=t('send'),nativeTools=true,assistantReason=''}={}){
     const message=esc(messageLabel),send=esc(sendLabel);
     const assistant=esc(assistantReason||copilotText('title'));
-    const extraActions=nativeTools?`<button type="button" class="outline operator-icon-action" id="operatorAIReply" aria-label="${esc(t('aiReply'))}" title="${esc(t('aiReply'))}"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 3.5 13.8 9l5.7 1.8-5.7 1.8L12 18.3l-1.8-5.7-5.7-1.8L10.2 9 12 3.5Zm7.2 11.8.9 2.6 2.4.8-2.4.8-.9 2.5-.8-2.5-2.5-.8 2.5-.8.8-2.6ZM5 15l.8 2.2 2.2.8-2.2.8L5 21l-.8-2.2-2.2-.8 2.2-.8L5 15Z"/></svg></button><button type="button" class="outline operator-icon-action operator-voice-launcher" id="operatorCopilotVoiceToggle" aria-label="${esc(copilotText('voice'))}" title="${esc(copilotText('voice'))}" data-voice-state="idle"><span class="operator-voice-wave" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></span></button><button type="button" class="outline" id="operatorTraining">${esc(trainingText('button'))}</button>`:'';
+    const extraActions=nativeTools?`<button type="button" class="outline operator-icon-action" id="operatorAIReply" aria-label="${esc(t('aiReply'))}" title="${esc(t('aiReply'))}"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 3.5 13.8 9l5.7 1.8-5.7 1.8L12 18.3l-1.8-5.7-5.7-1.8L10.2 9 12 3.5Zm7.2 11.8.9 2.6 2.4.8-2.4.8-.9 2.5-.8-2.5-2.5-.8 2.5-.8.8-2.6ZM5 15l.8 2.2 2.2.8-2.2.8L5 21l-.8-2.2-2.2-.8 2.2-.8L5 15Z"/></svg></button><button type="button" class="outline operator-icon-action operator-voice-launcher" id="operatorCopilotVoiceToggle" aria-label="${esc(copilotText('voice'))}" title="${esc(copilotText('voice'))}" data-voice-state="idle"><span class="operator-voice-wave" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></span></button>`:'';
     return `${nativeTools?'<div id="operatorComposerSource" hidden></div><div id="operatorReplyQuote" hidden></div>':''}
       <textarea ${nativeTools?'id="chatText" data-operator-composer':'maxlength="6000"'} rows="1" aria-label="${message}" placeholder="${message}"></textarea>
       <div class="operator-composer-actions">
@@ -5250,11 +5286,11 @@
   }
   function closeGroupSettings(){groupSettingsRevision++;const modal=$('operatorGroupSettingsModal');if(modal){modal.hidden=true;modal.replaceChildren();}}
   async function openGroupSettings(route){
-    const group=route.group_coordination,isGroup=Boolean(group);if(route.provider!=='connect')return;const current=++groupSettingsRevision;
+    const group=route.group_coordination,isGroup=Boolean(group);if(!['connect','operator_widget'].includes(route.provider))return;const current=++groupSettingsRevision;
     let modal=$('operatorGroupSettingsModal');if(!modal){modal=document.createElement('section');modal.id='operatorGroupSettingsModal';modal.hidden=true;document.body.append(modal);}
     modal.hidden=false;modal.innerHTML=`<div class="operator-group-settings-backdrop" aria-hidden="true"></div><article class="operator-group-settings-card" role="dialog" aria-modal="true" aria-labelledby="operatorGroupSettingsTitle"><header><div><h2 id="operatorGroupSettingsTitle"></h2><p id="operatorGroupSettingsSubject"></p></div><button type="button" class="outline" id="operatorGroupSettingsClose"></button></header><div id="operatorGroupSettingsBody" class="operator-group-settings-body"></div></article>`;
     $('operatorGroupSettingsTitle').textContent=t('groupSettingsTitle');$('operatorGroupSettingsSubject').textContent=dialogTitle(route)+' · '+(route.channel_name||t('channel'));$('operatorGroupSettingsClose').textContent=t('close');$('operatorGroupSettingsClose').onclick=closeGroupSettings;
-    const body=$('operatorGroupSettingsBody');let choices,assignments=[],revision=0,currentAgentId='',legacyPreview=null,legacyPreviewValue='';
+    const body=$('operatorGroupSettingsBody');let choices,assignments=[],revision=0,assignmentRoute='',currentAgentId='',legacyPreview=null,legacyPreviewValue='';
     try{
       if(isGroup){
         if(!group.can_configure)throw new Error(t('groupConfigureDenied'));
@@ -5262,7 +5298,7 @@
         choices=(group.agents||[]).filter(agent=>agent.role==='primary'&&(agent.scopes||[]).some(scope=>scope.provider==='connect'&&scope.allow_group_messages===true));
       }else{
         const result=await api('dialogs/agent-assignment?'+new URLSearchParams({...Object.fromEntries(historyQuery(route)),manage:'1'}));
-        if(current!==groupSettingsRevision)return;choices=result.agents||[];revision=Number(result.revision)||0;currentAgentId=result.current_agent_id||route.agent_id||'';
+        if(current!==groupSettingsRevision)return;choices=result.agents||[];revision=Number(result.revision)||0;assignmentRoute=result.route_revision||'';currentAgentId=result.current_agent_id||(route.provider==='connect'?route.agent_id:'')||'';
         if(!result.can_manage)throw new Error(t('assignmentBusy'));
       }
     }catch(error){if(current!==groupSettingsRevision)return;body.append(dxNode('p',error.message||t('groupConfigureDenied')));$('operatorGroupSettingsClose')?.focus();return;}
@@ -5283,7 +5319,7 @@
       if(isGroup&&nextValue&&(!legacyPreview||legacyPreviewValue!==nextValue))throw Error(t('groupLegacyBlocked'));
       if(!nextValue&&hasCurrent&&!window.confirm(t('groupConfirmRemove')))return;
       if(isGroup){const next=nextValue?(()=>{const [agent_id,channel_id]=nextValue.split('|');return [{agent_id,channel_id}];})():[];let legacy_resolution;if(nextValue&&legacyPreview?.requires_resolution){if(legacyPreviewValue!==nextValue||!legacyPreview.allowed)throw Error(t('groupLegacyBlocked'));const channel=group.channels.find(row=>String(row.channel_id)===next[0].channel_id),agent=choices.find(row=>String(row.id)===next[0].agent_id),stopCount=Number(legacyPreview.safely_stoppable_queued_count)||0;const confirmation=[t('groupLegacyConfirmPrompt'),`${dialogTitle(route)} · ${channel?.channel_name||t('channel')} · ${agent?.name||''}`,stopCount?t('groupLegacyStopConfirm').replace('{count}',String(stopCount)):'',t('groupLegacyConfirm')].filter(Boolean).join('\n\n');if(!window.confirm(confirmation))return;legacy_resolution={confirmed:true,expected_token:legacyPreview.expected_token,agent_version:legacyPreview.agent_version,channel_id:next[0].channel_id,lead_id:legacyPreview.lead_id,agent_id:next[0].agent_id,...(stopCount?{cancel_queued_work:true}:{})};}else if(nextValue&&legacyPreviewValue&&legacyPreviewValue!==nextValue)throw Error(t('groupLegacyBlocked'));await api('dialogs/group-coordination','POST',{conversation_id:group.group_jid,expected_revision:revision,assignments:next,...(legacy_resolution?{legacy_resolution}:{})});}
-      else {requestId=requestId||crypto.randomUUID();await api('dialogs/agent-assignment','POST',{provider:'connect',lead_id:route.lead_id,channel_id:route.channel_id,conversation_id:route.conversation_id,agent_id:nextValue||null,expected_revision:revision,request_id:requestId});}
+      else {requestId=requestId||crypto.randomUUID();await api('dialogs/agent-assignment','POST',{provider:route.provider,lead_id:route.lead_id,channel_id:route.channel_id,conversation_id:route.conversation_id,agent_id:nextValue||null,expected_revision:revision,request_id:requestId,...(assignmentRoute?{route_revision:assignmentRoute}:{})});}
       if(current===groupSettingsRevision){closeGroupSettings();await refresh();await openDialog(route);}
     }catch(e){if(current===groupSettingsRevision)error.textContent=e.message;}finally{if(save.isConnected)save.disabled=isGroup&&legacyPreview?.requires_resolution&&(!legacyPreview.allowed||legacyPreviewValue!==select.value);if(remove.isConnected)remove.disabled=!(assignments.length||currentAgentId);}};
     const inspectLegacySelection=async()=>{
@@ -5637,7 +5673,7 @@
     const actionButton=(label,action,primary=false)=>{const button=document.createElement('button');button.type='button';button.className=primary?'primary':'outline';button.textContent=t(label);button.dataset.operatorAction=action;button.disabled=!route.controls_allowed;button.onclick=async()=>{button.disabled=true;try{await changeState(route,action);if(same())await openDialog(route);}catch(error){if(same())$('operatorChatError').textContent=error.message;}finally{if(button.isConnected)button.disabled=!route.controls_allowed;}};return button;};
     const resumeUiAllowed=actions.has('resume')&&route.agent_mode!=='manual';
     let primaryAction='';if(actions.has('pause')){primaryAction='pause';primaryHost.append(actionButton('switchToManual','pause',true));}else if(resumeUiAllowed){primaryAction='resume';primaryHost.append(actionButton('resumeAutomatic','resume',true));}
-    if(route.provider==='connect'&&!route.archive_read_only){const configure=document.createElement('button');configure.type='button';configure.className='outline';configure.textContent=t('groupSettingsTitle');configure.dataset.operatorGroupSettings='true';configure.onclick=()=>openGroupSettings(route);primaryHost.append(configure);}
+    if((route.provider==='connect'||(route.provider==='operator_widget'&&member?.role==='owner'&&(route.can_send||route.can_add_internal_comment)&&route.lifecycle?.state==='accepted'))&&!route.archive_read_only){const configure=document.createElement('button');configure.type='button';configure.className='outline';configure.textContent=t('groupSettingsTitle');configure.dataset.operatorGroupSettings='true';configure.onclick=()=>openGroupSettings(route);primaryHost.append(configure);}
     const menu=$('operatorMoreActions'),menuList=moreHost;
     const appendMenu=button=>{button.setAttribute('role','menuitem');menuList.append(button);};
     if(['connect','operator_widget'].includes(route.provider)&&route.can_send&&!isDialogGroup(route)&&!embeddedConversation&&window.tenantAITools){
@@ -5685,16 +5721,17 @@
     if(!route.archive_read_only){const diagnostics=document.createElement('button');diagnostics.type='button';diagnostics.textContent=t('diagnostics');diagnostics.dataset.operatorDiagnostics='true';diagnostics.onclick=()=>{menu.open=false;openDialogDiagnostics(route);};appendMenu(diagnostics);}
     if(route.can_remove_dialog===true&&!embeddedConversation&&!route.case_attachment&&!route.owner_overview_read_only&&!route.search_overview_read_only&&!route.colleague_read_only)
       appendMenu(removalButton(route,menu,same));
-    const trainingButton=$('operatorTraining'),caseAllowed=hasRight('dialogs')&&hasRight('support');trainingButton.hidden=!!route.lifecycle_enabled;trainingButton.disabled=!!route.lifecycle_enabled||route.provider!=='connect'||!route.agent_id||!caseAllowed;trainingButton.title=route.agent_status==='restricted'?assignmentLabel({...route,assignment_display:null}):!route.agent_id?trainingText('noAgent'):trainingButton.disabled?trainingText('noAccess'):trainingText('button');trainingButton.onclick=()=>openTraining(route,same);
-    if(!route.lifecycle_enabled&&route.provider==='connect'){
-      const menuTraining=document.createElement('button');menuTraining.type='button';menuTraining.id='operatorTrainingMenuAction';menuTraining.className='outline';menuTraining.textContent=trainingText('button');menuTraining.title=trainingButton.title;menuTraining.disabled=trainingButton.disabled;menuTraining.onclick=()=>{if(!same())return;menu.open=false;openTraining(route,same);};appendMenu(menuTraining);
-    }
+    if(!embeddedConversation&&!route.case_attachment&&!route.archive_read_only&&!route.owner_overview_read_only
+        &&!route.search_overview_read_only&&!route.colleague_read_only&&['connect','kommo','operator_widget'].includes(route.provider))
+      appendEpisodeLearning(menuList,()=>currentDialog,member,same,{canSubmit:()=>hasRight('dialogs')
+        &&(!websiteChat||currentDialog?.lifecycle?.state==='accepted'
+          &&String(currentDialog.lifecycle.operator_id)===String(member?.telegram_id))});
     const sendDraftKey=contextKey('draft',route),sendAllowed=route.can_send&&hasRight('dialogs');$('sendChat').disabled=!sendAllowed;$('chatText').disabled=!sendAllowed;
     let copilotMode=interactionState?.copilotMode||'chat',copilotBusy=false,copilotAnswer='',editingCopilotTemplateId=interactionState?.templateId||'';
     const copilotPanel=$('operatorCopilot'),copilotStatus=$('operatorCopilotStatus'),copilotResult=$('operatorCopilotResult'),copilotAsk=$('operatorCopilotAsk'),copilotInsert=$('operatorCopilotInsert');
     const dialogAiAssigned=route.provider==='connect'&&!!route.agent_id;
     const dialogAiAllowed=dialogAiAssigned&&route.can_use_copilot!==false;
-    const dialogAiBlockReason=route.agent_status==='restricted'?assignmentLabel({...route,assignment_display:null}):!dialogAiAssigned?trainingText('noAgent'):({ru:'Нет права на использование AI-помощника',az:'AI köməkçidən istifadə icazəsi yoxdur',en:'You do not have permission to use the AI assistant'}[i18n.language]||'You do not have permission to use the AI assistant');
+    const dialogAiBlockReason=route.agent_status==='restricted'?assignmentLabel({...route,assignment_display:null}):!dialogAiAssigned?t('noAgent'):({ru:'Нет права на использование AI-помощника',az:'AI köməkçidən istifadə icazəsi yoxdur',en:'You do not have permission to use the AI assistant'}[i18n.language]||'You do not have permission to use the AI assistant');
     for(const node of [$('operatorAIReply'),$('operatorCopilotToggle'),$('operatorCopilotVoiceToggle'),copilotAsk,...host.querySelectorAll('[data-copilot-mode]')]){node.disabled=!dialogAiAllowed;if(!dialogAiAllowed)node.title=dialogAiBlockReason;}
     if(!dialogAiAllowed)$('operatorAIReplyStatus').textContent=dialogAiAssigned?dialogAiBlockReason:'';
     const templateSection=$('operatorCopilotTemplates'),templateList=$('operatorCopilotTemplateList'),templateForm=$('operatorCopilotTemplateForm'),templateName=$('operatorCopilotTemplateName'),templateQuestion=$('operatorCopilotTemplateQuestion'),templateStatus=$('operatorCopilotTemplateStatus');
@@ -6403,7 +6440,7 @@ if(changed){colleagueChoicesFlight=null;if($('operatorColleague')){$('operatorCo
     const link=document.createElement('a');link.href=profile;link.target='_blank';link.rel='noopener noreferrer';link.textContent=label+network+' · @'+handle;
     line.append(link);host.append(line);return link;
   }
-  window.tenantOperator={appendNativeProfile,canCreateSupport,lifecycleText,composerContents,companyPanelFrame,companyPanelButton,headerActionMenu,dialogRowContent,cardLifecycleBadge,formatDialogListTime,messageMarkup,attachmentLabel,decorateLifecycleAction,placeOperatorEvents,bindHistoryMessages,syncMessageDays,renderHistoryHeader,openDialog,openManualCaseCreate,showReplyContext,openCaseLink,openLearningReviewLink,openLocationCaseLink,closeDialog,changeState,refresh,refreshSentAttachment:refreshSentMessage,hasRight,updateCustomerVoiceDelivery,mountConversation,parkConversation,inDialogsView,setTikTokUnread,soundTikTokIncoming,setInstagramUnread,soundInstagramIncoming,get resolvingCaseLink(){return caseLinkPending},get dialogRevision(){return openRevision},get member(){return member},get currentDialog(){return currentDialog?{...currentDialog}:null}};
+  window.tenantOperator={appendEpisodeLearning,appendNativeProfile,canCreateSupport,lifecycleText,composerContents,companyPanelFrame,companyPanelButton,headerActionMenu,dialogRowContent,cardLifecycleBadge,formatDialogListTime,messageMarkup,attachmentLabel,decorateLifecycleAction,placeOperatorEvents,bindHistoryMessages,syncMessageDays,renderHistoryHeader,openDialog,openManualCaseCreate,showReplyContext,openCaseLink,openLearningReviewLink,openLocationCaseLink,closeDialog,changeState,refresh,refreshSentAttachment:refreshSentMessage,hasRight,updateCustomerVoiceDelivery,mountConversation,parkConversation,inDialogsView,setTikTokUnread,soundTikTokIncoming,setInstagramUnread,soundInstagramIncoming,get resolvingCaseLink(){return caseLinkPending},get dialogRevision(){return openRevision},get member(){return member},get currentDialog(){return currentDialog?{...currentDialog}:null}};
   if(window.tenantProfileSnapshot){profileChanged(window.tenantProfileSnapshot);scheduleMessageUpdates();}else fetch(window.TENANT_AI_AGENTS_CONFIG?.profileUrl||'/api/platform/me',{credentials:'same-origin',cache:'no-store'}).then(r=>r.ok?r.json():null).then(data=>{if(!member&&data?.member){profileChanged(data);scheduleMessageUpdates();}}).catch(()=>{});
 document.addEventListener('click',event=>{if(event.target?.closest?.('#operatorNotificationToggle'))void requestBrowserNoticePermission();if(event.target?.closest?.('#operatorSoundToggle'))void (async()=>{if(!soundEnabled){soundEnabled=true;await unlockMessageSound();}else if(!soundUnlocked){await unlockMessageSound();}else soundEnabled=false;try{localStorage.setItem(soundPrefKey(),soundEnabled?'on':'off');}catch{}updateSoundButton();})();});document.addEventListener('tenant-view',()=>{if(document.getElementById('view-profile')?.classList.contains('active')){loadSoundPreference();updateBrowserNoticeButton();}});})();
 

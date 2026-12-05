@@ -22,20 +22,32 @@ def scoped(profile, selected):
             '_episode_case_id':str(selected)}
 
 
+def training_cutoff(profile):
+    return profile.get('_episode_training_cutoff') if episode_id(profile) else None
+
+
 def _closed(cur,profile,channel,conversation,selected):
     from tenant_operator_access import access
     from tenant_dialog_access import require_source
-    from tenant_dialog_lifecycle import require_access
+    from tenant_dialog_lifecycle import require_access, _row
+    cutoff=training_cutoff(profile)
     tenant,actor,policy=access(cur,profile,action='update')
     require_source(cur,tenant,policy,'connect',channel,'view')
     require_source(cur,tenant,policy,'connect',channel,'update')
     require_access(cur,tenant,actor,'connect',channel,conversation,owner=policy.profile.get('role')=='owner')
     cur.execute('''SELECT * FROM saas_dialog_episodes e WHERE tenant_id=%s::uuid AND id=%s::uuid
       AND COALESCE(to_jsonb(e)->>'group_leader_channel_id',e.channel_id::text)=%s
-      AND conversation_id=%s AND operator_id=%s AND closed_at IS NOT NULL FOR UPDATE''',
-      (tenant,selected,channel,conversation,actor))
+      AND conversation_id=%s AND operator_id=%s AND (%s OR closed_at IS NOT NULL)
+      AND (%s::timestamptz IS NULL OR e.accepted_at<%s::timestamptz) FOR UPDATE''',
+      (tenant,selected,channel,conversation,actor,bool(cutoff),cutoff,cutoff))
     episode=cur.fetchone()
-    if not episode:raise TenantLinearError('Завершённое обращение недоступно.',404)
+    if not episode:
+        raise TenantLinearError('Принятый диалог недоступен.' if cutoff else 'Завершённое обращение недоступно.',404)
+    if cutoff:
+        current=_row(cur,tenant,channel,conversation) or {}
+        if (str(current.get('id'))!=selected or current.get('state') not in ('accepted','closed','dismissed')
+                or current.get('operator_id')!=actor):
+            raise TenantLinearError('Обработка диалога изменилась. Откройте чат заново.',409)
     from tenant_connect_dialog_equivalence import members
     leads=list(members(cur,tenant,channel,conversation).values())
     cur.execute("""SELECT 1 FROM saas_chat_send_receipts r
@@ -70,6 +82,22 @@ def snapshot_rows(cur,profile,binding,chosen):
     from tenant_connect_dialog_equivalence import members
     from tenant_knowledge_candidates_policy import MAX_MESSAGES as MAX_SUBMISSION_MESSAGES
     leads=list(members(cur,tenant,channel,conversation).values())
+    if cutoff:=training_cutoff(profile):
+        cur.execute("""SELECT m.*,m.kommo_lead_id AS source_lead_id,%s AS source_channel_id
+            FROM saas_dialog_episode_messages em JOIN saas_crm_messages m ON m.tenant_id=em.tenant_id AND m.id=em.message_id
+            WHERE em.tenant_id=%s AND em.episode_id=%s AND m.channel=%s
+              AND m.kommo_lead_id=ANY(%s::bigint[]) AND m.direction IN ('incoming','outgoing')
+              AND em.recorded_at>=%s AND em.recorded_at<%s
+              AND COALESCE(m.happened_at,m.created_at)>=%s AND COALESCE(m.happened_at,m.created_at)<%s
+            ORDER BY COALESCE(m.happened_at,m.created_at) DESC,m.id DESC LIMIT %s""",
+            (channel,tenant,selected,'connect:'+channel,leads,episode['accepted_at'],cutoff,
+             episode['accepted_at'],cutoff,MAX_SUBMISSION_MESSAGES+1))
+        rows=cur.fetchall()
+        if len(rows)>MAX_SUBMISSION_MESSAGES:
+            raise TenantLinearError('Весь фрагмент не помещается в лимит обучения. Анализ не запускался.',413)
+        if not rows:
+            raise TenantLinearError('После принятия нет сообщений для обучения.',409)
+        return rows
     cur.execute('''SELECT count(*) AS n FROM saas_dialog_episode_messages em
       WHERE em.tenant_id=%s::uuid AND em.episode_id=%s::uuid
         AND (%s IS FALSE OR EXISTS(SELECT 1 FROM saas_crm_messages m

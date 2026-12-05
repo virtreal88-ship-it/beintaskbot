@@ -42,12 +42,21 @@ def migrate_widget_queue(cur):
     cur.execute("ALTER TABLE saas_widget_dialogs ADD COLUMN IF NOT EXISTS operator_account text")
     cur.execute("ALTER TABLE saas_widget_dialogs ADD COLUMN IF NOT EXISTS open_operator_login text")
     cur.execute("ALTER TABLE saas_widget_dialogs ADD COLUMN IF NOT EXISTS upstream_status text")
+    cur.execute("""ALTER TABLE saas_widget_dialogs
+        ADD COLUMN IF NOT EXISTS training_checked_through timestamptz,
+        ADD COLUMN IF NOT EXISTS training_checked_generation text,
+        ADD COLUMN IF NOT EXISTS training_checked_revision text""")
     cur.execute("""CREATE TABLE IF NOT EXISTS saas_widget_messages (
         tenant_id uuid NOT NULL, instance uuid NOT NULL, chat_id bigint NOT NULL, identity text NOT NULL,
         mid bigint NOT NULL, sender text NOT NULL, author text NOT NULL, body text NOT NULL,
         attachment boolean NOT NULL, at timestamptz NOT NULL, fresh boolean NOT NULL,
         PRIMARY KEY(tenant_id,instance,chat_id,identity,mid),
         FOREIGN KEY(tenant_id,instance,chat_id,identity) REFERENCES saas_widget_dialogs ON DELETE CASCADE)""")
+    # Legacy rows are not attested or backfilled.
+    cur.execute("""ALTER TABLE saas_widget_messages
+        ADD COLUMN IF NOT EXISTS first_seen_at timestamptz,
+        ADD COLUMN IF NOT EXISTS first_seen_generation text,
+        ADD COLUMN IF NOT EXISTS first_seen_revision text""")
     cur.execute("""CREATE TABLE IF NOT EXISTS saas_widget_reads (
         tenant_id uuid NOT NULL, instance uuid NOT NULL, chat_id bigint NOT NULL, identity text NOT NULL,
         actor bigint NOT NULL, through_id bigint NOT NULL,

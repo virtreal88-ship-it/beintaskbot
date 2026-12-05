@@ -524,3 +524,204 @@ def test_owner_alert_only_once_per_current_401_and_rearms_after_success(monkeypa
     row['secrets'] = b'renewed'
     asyncio.run(alerts.deliver(bot, logger))
     assert bot.send_message.await_count == 2
+
+
+@pytest.mark.parametrize('case',['valid','old_accept','late_message','partial','generation','no_binding','transfer','unproved_staff','http'])
+def test_widget_training_needs_typed_acceptance_and_complete_current_window(db,monkeypatch,case):
+    from tenant_widget_training_window import _scope_revision,pin_click,read_window
+    from tenant_widget_agent_assignment import manage
+    from test_tenant_support_inbox import AGENT,seed_job
+    monkeypatch.setenv('BEINSYSTEMS_OPERATOR_TENANT_ID',A)
+    monkeypatch.setenv('BEINSYSTEMS_WIDGET_QUEUE_ENABLED','true')
+    monkeypatch.setattr(op,'_connect',lambda:db)
+    monkeypatch.setattr(op,'_credentials',lambda tenant:CREDENTIALS)
+    monkeypatch.setattr(queue,'_reply_block',lambda *a,**kw:None)
+    instance,generation=CREDENTIALS['connection_instance_id'],CREDENTIALS['generation']
+    identity=widget._hash([CHAT['client_id']])
+    key=(A,instance,15,identity)
+    route={'provider':'operator_widget','channel_id':instance,'conversation_id':identity,'lead_id':15}
+    seed_job(db)
+    with db.cursor() as cur:
+        lifecycle.migrate(cur)
+        cur.execute("""INSERT INTO saas_dialog_rollout(tenant_id,mode,activated_at,admission_enabled,generation)
+          VALUES(%s,'active',now(),true,1)""",(A,))
+        cur.execute("""INSERT INTO saas_tenant_integrations(tenant_id,provider,status,metadata)
+          VALUES(%s,'beinsystems_operator','connected',%s::jsonb)""",
+          (A,json.dumps({k:v for k,v in CREDENTIALS.items() if k!='token'})))
+        sync.snapshot(cur,A,CREDENTIALS,widget._routes([CHAT],CREDENTIALS),'integration')
+        cur.execute("UPDATE saas_widget_sources SET started_at=now()-interval '2 minutes'")
+        cur.execute("UPDATE saas_ai_agents SET scopes=%s::jsonb WHERE id=%s",
+            (json.dumps([{'provider':'operator_widget','channel_id':instance}]),AGENT))
+    db.commit()
+    def ingest(messages, *, requested, observed=True):
+        with db.cursor() as cur:
+            cur.execute("SELECT * FROM saas_widget_dialogs WHERE "+sync.KEY,key)
+            sync.ingest(cur,cur.fetchone(),messages,False,
+              observation=(generation,requested) if observed else None)
+        db.commit()
+    def row(mid, time, sender='client', text='Synthetic evidence'):
+        return {'id':str(mid),'name':'Purposely ignored','sender':sender,'text':text,
+                'created_at':time.isoformat(),'attachment':False}
+    start=datetime.now(timezone.utc)
+    first=row(10,start-timedelta(seconds=2),text='Before acceptance')
+    ingest([first],requested=start-timedelta(seconds=1))
+    # Re-reading the previously witnessed head proves its complete overlap.
+    ingest([first],requested=start,observed=case!='old_accept')
+    work=db.execute("SELECT version FROM saas_widget_dialogs")[0]['version']
+    db.commit()
+    request_id=str(uuid.uuid4())
+    receipt=queue.mutate(PROFILE,{**route,'action':'accept','request_id':request_id,'expected_revision':work})
+    assert 'training_window' not in receipt
+    binding=str(uuid.uuid4())
+    with db.cursor() as cur:
+        options=manage(cur,PROFILE,route)
+        assert options['current_agent_id'] is None and [a['id'] for a in options['agents']]==[AGENT]
+        command={**route,'agent_id':AGENT,'request_id':binding,'expected_revision':options['revision'],
+                 'route_revision':options['route_revision']}
+        if case!='no_binding':
+            saved_binding=manage(cur,PROFILE,command,write=True)
+            assert saved_binding['state']=='paused' and saved_binding['agent_id']==AGENT
+            assert manage(cur,PROFILE,command,write=True)['replayed']
+    db.commit()
+    accepted=datetime.fromisoformat(receipt['operator_event']['at'])
+    if case!='old_accept':
+        saved=db.execute("SELECT payload FROM saas_tenant_audit_events WHERE id=%s",(request_id,))[0]['payload']
+        assert saved['training_window']['high_id']==10 and saved['training_window']['accepted_at']==accepted.isoformat()
+    else:
+        assert 'training_window' not in db.execute("SELECT payload FROM saas_tenant_audit_events WHERE id=%s",(request_id,))[0]['payload']
+    cutoff=accepted+timedelta(seconds=6)
+    route={**route,'source_revision':_scope_revision(generation,15,identity)}
+    if case=='valid':
+        click=str(uuid.uuid4())
+        with db.cursor() as cur:
+            pinned=pin_click(cur,PROFILE,route,click,received_at=cutoff)
+            assert pinned[1]==cutoff
+            with pytest.raises(TenantLinearError,match='training_widget_waiting_for_head'):
+                read_window(cur,PROFILE,route,cutoff=pinned[1])
+        db.commit()
+    if case=='http':
+        exchange=_widget_training_http(db,monkeypatch,route,cutoff)
+        exchange(first=True)
+    new=row(11,accepted+timedelta(seconds=1))
+    outgoing=row(12,accepted+timedelta(seconds=2),'operator')
+    later=row(13,accepted+timedelta(seconds=8),text='After click')
+    ingress=[first,new,later]
+    if case=='unproved_staff':ingress.append(outgoing)
+    ingest(ingress,requested=cutoff+timedelta(seconds=3))
+    with db.cursor() as cur:
+        cur.execute("""UPDATE saas_widget_messages SET first_seen_at=%s WHERE mid IN (11,12)""",
+          (cutoff+(timedelta(seconds=1) if case=='late_message' else -timedelta(seconds=1)),))
+        cur.execute("UPDATE saas_widget_messages SET first_seen_at=%s WHERE mid=13",(cutoff+timedelta(seconds=4),))
+        if case=='partial':
+            cur.execute("UPDATE saas_widget_dialogs SET before_id=5")
+        if case=='generation':
+            cur.execute("UPDATE saas_widget_dialogs SET training_checked_generation='another'")
+        if case=='transfer':
+            cur.execute("""INSERT INTO saas_tenant_audit_events(id,tenant_id,actor_telegram_id,action,entity_type,entity_id,payload)
+                VALUES(%s,%s,11,'widget_transfer','operator_widget_dialog',%s,
+                    jsonb_build_object('work_version',(SELECT version FROM saas_widget_dialogs)))""",
+              (str(uuid.uuid4()),A,queue.event_key(key)))
+    db.commit()
+    route={**route,'source_revision':_scope_revision(generation,15,identity)}
+    if case=='http':
+        exchange(first=False)
+        return
+    with db.cursor() as cur:
+        if case not in ('valid','unproved_staff'):
+            with pytest.raises(TenantLinearError): read_window(cur,PROFILE,route,cutoff=cutoff)
+        else:
+            if case=='valid':
+                assert pin_click(cur,PROFILE,route,click,received_at=cutoff+timedelta(seconds=60))==pinned
+            result=read_window(cur,PROFILE,route,cutoff=cutoff)
+            assert result['acceptance_id']==request_id
+            assert result['assignment']['assignment_id']==binding
+            assert [m['mid'] for m in result['messages']]==([11,12] if case=='unproved_staff' else [11])
+            assert [m['role'] for m in result['messages']]==(['customer','unverified'] if case=='unproved_staff' else ['customer'])
+
+def _widget_training_http(db,monkeypatch,route,cutoff):
+    import asyncio
+    from logging import getLogger
+    from aiohttp import web
+    from aiohttp.test_utils import TestClient,TestServer
+    from unittest.mock import Mock
+    import tenant_knowledge_candidates_api as api
+    import tenant_knowledge_candidates_service as service
+    import tenant_knowledge_candidates_store as store
+    from test_knowledge_candidates import model_card
+    from test_tenant_support_inbox import AGENT
+
+    now=cutoff
+    class Clock(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return now.astimezone(tz) if tz else now.replace(tzinfo=None)
+    monkeypatch.setattr(api,'datetime',Clock)
+    for module in (store,service):
+        monkeypatch.setattr(module,'_connect',lambda:db)
+    monkeypatch.setattr(service,'choose_api_credential',lambda *a:('synthetic-key','platform'))
+    monkeypatch.setattr(service,'platform_model_allowed',lambda *a:True)
+    monkeypatch.setattr(service,'platform_token_limit',lambda *a:0)
+    monkeypatch.setattr(service,'platform_model',lambda:'test-model')
+    monkeypatch.setattr('tenant_ai_spend_budget.reserve',lambda *a,**kw:None)
+    monkeypatch.setattr('tenant_ai_spend_budget.settle',lambda *a,**kw:None)
+    generate=Mock(return_value=(json.dumps({'suitable':True,'reason':'Reusable synthetic guidance','cards':[model_card(('m1',),confirmed=False)]}),
+                                {'input_tokens':40,'output_tokens':20,'total_tokens':60}))
+    monkeypatch.setattr(service,'generate',generate)
+    db.execute("UPDATE saas_ai_agents SET model='test-model' WHERE id=%s",(AGENT,))
+    db.commit()
+    base='https://operator.test'
+    request={k:route[k] for k in ('provider','channel_id','conversation_id','lead_id')}
+    request.update(request_id=str(uuid.uuid4()),expected_tenant_id=A,expected_user_id=11)
+    expected='?expected_tenant_id='+A+'&expected_user_id=11'
+
+    async def call(first):
+        nonlocal now
+        app=web.Application()
+        member=lambda _:PROFILE
+        log=getLogger('test.widget.training')
+        app.router.add_post('/submit',api.handler(member,base,log,'operator_episode_submit'))
+        app.router.add_get('/cases',api.handler(member,base,log))
+        app.router.add_get('/cases/{candidate_id}',api.handler(member,base,log,'candidate'))
+        app.router.add_post('/cases/{candidate_id}/publish',api.handler(member,base,log,'publish_guidance'))
+        async with TestClient(TestServer(app)) as client:
+            headers={'Origin':base}
+            if first:
+                forged=await client.post('/submit',json={**request,'source_revision':'b'*64},headers=headers)
+                assert forged.status==400
+            else:
+                now=cutoff+timedelta(seconds=60)
+            response=await client.post('/submit',json=request,headers=headers)
+            result=await response.json()
+            assert response.status==200,result
+            if first:
+                assert result['result']=={'request':{'status':'waiting_for_history'},'candidate_count':0}
+                assert not generate.called
+                return
+            assert result['result']['request']['execution_status']=='completed',(result,db.execute('SELECT error_code FROM saas_knowledge_extractions'))
+            assert result['result']['candidate_count']==1 and generate.call_count==1
+            assert route['conversation_id'] not in str(result)
+            retry=await client.post('/submit',json=request,headers=headers)
+            assert (await retry.json())['result']['already_submitted'] and generate.call_count==1
+            visible=await client.get('/cases'+expected)
+            card=(await visible.json())['result']['candidates'][0]
+            assert card['source_route']=={'provider':'operator_widget'} and card['external_training_review']
+            path='/cases/'+card['id']
+            detail=await client.get(path+expected)
+            data=await detail.json()
+            assert detail.status==200,data
+            candidate=data['result']['candidate']
+            evidence=data['result']['evidence']
+            assert candidate['training_target']['agent_id']==AGENT
+            assert len(evidence)==1 and evidence[0]['provider']=='operator_widget'
+            assert 'After click' not in str(data)
+            update={'expected_version':candidate['version'],'agent_ids':[AGENT],
+                    'expected_tenant_id':A,'expected_user_id':11}
+            wrong=await client.post(path+'/publish',json={**update,'agent_ids':[str(uuid.uuid4())]},headers=headers)
+            assert wrong.status==409
+            publish=await client.post(path+'/publish',json=update,headers=headers)
+            assert publish.status==200,await publish.text()
+            assert (await publish.json())['result']['candidate']['status']=='knowledge_published'
+            db.execute("UPDATE saas_widget_dialogs SET operator_id=22")
+            db.commit()
+            assert (await client.get(path+expected)).status in (403,409)
+    return lambda first:asyncio.run(call(first))

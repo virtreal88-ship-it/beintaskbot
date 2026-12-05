@@ -10,7 +10,7 @@ from tenant_chat_ai_schema import ensure_schema as chat_schema
 from tenant_ai_agents_store import _authorize, _audit, _row, save_knowledge
 from tenant_operator_access import access, assert_route
 from tenant_linear_policy import TenantLinearError, identifier
-from tenant_knowledge_candidates_policy import MAX_MESSAGES, MAX_CONTEXT, card, redact, positive_confirmation, period, moment, approval_reason, language
+from tenant_knowledge_candidates_policy import EXTERNAL_TRAINING_PROVIDERS, MAX_MESSAGES, MAX_CONTEXT, card, redact, positive_confirmation, period, moment, approval_reason, language
 from tenant_ai_group_coordination import group_jid
 from tenant_connect_group_history import page as group_page
 
@@ -55,6 +55,9 @@ def authorize(cur,profile):
 
 
 def route(cur,profile,data):
+    if data.get('provider') in EXTERNAL_TRAINING_PROVIDERS:
+        from tenant_external_training_evidence import route_authority
+        return route_authority(cur,profile,data)
     tenant,actor,policy=authorize(cur,profile)
     if data.get('provider','connect')!='connect': raise TenantLinearError('Поддерживается только WhatsApp.')
     channel=identifier(data.get('channel_id'));conversation=data.get('conversation_id')
@@ -306,6 +309,9 @@ _MEDIA_IDENTITY_FIELDS=('mediaId','media_id','file_uuid','fileUuid','fileLength'
 
 
 def evidence(cur,profile,extraction,names_out=None,*,owner_diagnostics=False):
+    if extraction['route'].get('provider') in EXTERNAL_TRAINING_PROVIDERS:
+        from tenant_external_training_evidence import read_attested
+        return read_attested(cur,profile,extraction)
     tenant,_,policy,_,_,_=route(cur,profile,extraction['route'])
     reviewed_refs={};review_rows={}
     if extraction.get('_candidate_id'):
@@ -434,13 +440,17 @@ def extraction_row(cur,tenant,request_id):
     return value
 
 
+def public_route(route):
+    return {key:value for key,value in route.items() if key!='external_training_manifest'}
+
+
 def public_request(row):
     expired=row['status']=='running' and row.get('expired')
     from tenant_knowledge_media_coverage import project
     coverage=project(row.get('source_refs'),row.get('media_results'), 'unknown' if expired else row['status'])
     coverage['media_coverage']['scope']='extraction_fragment'
     return {'id':str(row['id']),**coverage,
-      'error_code':'provider_timeout' if expired else row['error_code'],'route':row['route'],
+      'error_code':'provider_timeout' if expired else row['error_code'],'route':public_route(row['route']),
       'source_message_ids':[ref['id'] for ref in row['source_refs']],'message_count':len(row['source_refs']),
       'next_before':row['route'].get('next_before'),'limits':{'max_messages':MAX_MESSAGES,'max_context_chars':MAX_CONTEXT,'max_cards':5}}
 
@@ -573,9 +583,13 @@ def public_card(cur,row,content_language='az',source_route=None,tenant=None,dial
     # it is not proof of an original customer support request.  Do not let it
     # become reusable support knowledge until a customer-origin message is
     # actually present in the case evidence.
-    cur.execute('''SELECT count(*) FILTER(WHERE direction='incoming' AND NOT (raw ? 'verified_employee_id')) AS customer_messages
-      FROM saas_crm_messages WHERE tenant_id=%s::uuid AND id=ANY(%s::uuid[])''',(row['tenant_id'],sources))
-    value['source_customer_proven']=int((cur.fetchone() or {}).get('customer_messages') or 0)>0
+    if (source_route or {}).get('provider') in EXTERNAL_TRAINING_PROVIDERS:
+        value['source_customer_proven']=any(ref['id'] in sources and ref['role']=='customer'
+                                           for ref in source_refs or [])
+    else:
+        cur.execute('''SELECT count(*) FILTER(WHERE direction='incoming' AND NOT (raw ? 'verified_employee_id')) AS customer_messages
+          FROM saas_crm_messages WHERE tenant_id=%s::uuid AND id=ANY(%s::uuid[])''',(row['tenant_id'],sources))
+        value['source_customer_proven']=int((cur.fetchone() or {}).get('customer_messages') or 0)>0
     value['source_provenance']='customer_message_present' if value['source_customer_proven'] else 'original_customer_unproven'
     value.setdefault('start_message_id',sources[0] if sources else '')
     value.setdefault('end_message_id',sources[-1] if sources else '')
@@ -585,14 +599,14 @@ def public_card(cur,row,content_language='az',source_route=None,tenant=None,dial
     if route.get('training_target'): value['training_target']=route['training_target']
     if media_results is not None:
         value['media_processing']=_public_media_processing(media_results,sources,extraction_status,source_refs)
-        if tenant and dialog and source_route is not None:
+        if tenant and dialog and source_route is not None and source_route.get('provider') not in EXTERNAL_TRAINING_PROVIDERS:
             coverage=case_media_coverage(cur,tenant,{'route':source_route,'source_refs':source_refs,
               'media_results':media_results,'status':extraction_status},dialog,row['content'],include_content=include_media_content)
             value['media_processing']=coverage['media_results']
             value['media_coverage']=coverage['media_coverage']
             value['media_analysis_status']=coverage['status']
 
-    if tenant:
+    if tenant and route.get('provider') not in EXTERNAL_TRAINING_PROVIDERS:
         value.update(_case_customer(cur,tenant,route,value,dialog))
     # Existing records predate the explicit content-language field. Their extraction
     # route records the language requested when the card was generated.
@@ -658,8 +672,16 @@ def detail(profile,candidate_id):
                   'receipt_reused':bool(newest.get('receipt_source_hash')),'reviewed_at':newest['created_at'].isoformat() if newest.get('created_at') else None,
                   'review_note':newest['review_note']}
                 value['source_claims_unverified']=bool(approval_reason(value))
-            value['boundary_summary']=boundary_summary(cur,tenant,run['route'],chosen,value)
-    return {'candidate':value,'evidence':items,'route':run['route']}
+            if run['route'].get('provider') in EXTERNAL_TRAINING_PROVIDERS:
+                def point(row):
+                    return {'author':'','role':row['role'],'at':row['happened_at'],
+                            'text':row['text'][:180],'message_type':'text'}
+                value['boundary_summary']={'available':bool(items),'message_count':len(items)}
+                if items:
+                    value['boundary_summary'].update(start=point(items[0]),end=point(items[-1]))
+            else:
+                value['boundary_summary']=boundary_summary(cur,tenant,run['route'],chosen,value)
+    return {'candidate':value,'evidence':items,'route':public_route(run['route'])}
 
 
 def _source_review_membership(content,source_refs,message_id):
@@ -844,11 +866,28 @@ def listing(profile,data):
     with _connect() as conn:
         schema(conn)
         with conn.cursor() as cur:
-            tenant,_,_=authorize(cur,profile)
+            tenant,_,policy=authorize(cur,profile)
             try: limit=int(data.get('limit',25))
             except (ValueError,TypeError): raise TenantLinearError('Некорректный limit.') from None
             if not 1<=limit<=50: raise TenantLinearError('limit: 1–50.')
             clauses=['c.tenant_id=%s::uuid'];args=[tenant]
+            external={}
+            if policy.profile.get('role')=='owner' and not any(data.get(k) for k in ('channel_id','conversation_id','batch_id')):
+                from tenant_instagram_source import allowed,source_for
+                if allowed(policy.profile):
+                    external['instagram']=source_for(tenant)
+                from tenant_operator_widget_queue import source,guard
+                widget=source(cur,policy.profile)
+                if widget and widget[1] is True and guard(cur,tenant).enforced:
+                    external['operator_widget']=widget[0]
+            for provider in sorted(EXTERNAL_TRAINING_PROVIDERS):
+                if external.get(provider):
+                    clauses.append("""((e.route->>'provider') IS DISTINCT FROM %s OR
+                        (e.route->>'channel_id'=%s AND e.route ? 'external_training_manifest'))""")
+                    args.extend((provider,external[provider]))
+                else:
+                    clauses.append("(e.route->>'provider') IS DISTINCT FROM %s")
+                    args.append(provider)
             if data.get('channel_id'):
                 channel=identifier(data['channel_id'])
                 cur.execute('SELECT 1 FROM saas_connect_channels WHERE tenant_id=%s::uuid AND connect_channel_id=%s::uuid',(tenant,channel))
@@ -880,8 +919,15 @@ def listing(profile,data):
                 extraction_id=str(row['extraction_id'])
                 if extraction_id not in runs:
                     runs[extraction_id]=extraction_row(cur,tenant,extraction_id)
-                    runs[extraction_id]['_chosen']=route(cur,profile,runs[extraction_id]['route'])[3]
+                    if runs[extraction_id]['route'].get('provider') not in EXTERNAL_TRAINING_PROVIDERS:
+                        runs[extraction_id]['_chosen']=route(cur,profile,runs[extraction_id]['route'])[3]
                 source_route=runs[extraction_id].get('route',{})
+                if source_route.get('provider') in EXTERNAL_TRAINING_PROVIDERS:
+                    # Generic envelope only. An exact proof is required on open.
+                    cards.append({'id':str(row['id']),'status':row['status'],'external_training_review':True,
+                                  'source_route':{'provider':source_route['provider']},
+                                  **{key:row[key].isoformat() for key in ('created_at','updated_at') if row.get(key)}})
+                    continue
                 cards.append(public_card(cur,row,source_route.get('language') or 'az',source_route,tenant,runs[extraction_id]['_chosen'],runs[extraction_id].get('media_results') or [],runs[extraction_id].get('status'),runs[extraction_id].get('source_refs')))
     return {'candidates':cards,'limit':limit,'next_before':str(values[limit-1]['id']) if len(values)>limit else None}
 
@@ -1005,6 +1051,27 @@ def mutate(profile,candidate_id,data,action='edit',*,connection=None):
             cur.execute('SELECT * FROM saas_knowledge_candidates WHERE tenant_id=%s::uuid AND id=%s::uuid FOR UPDATE',(tenant,identifier(candidate_id)))
             row=cur.fetchone()
             if not row: raise TenantLinearError('Карточка не найдена.',404)
+            cur.execute("SELECT route->>'provider' AS provider FROM saas_knowledge_extractions WHERE tenant_id=%s AND id=%s",
+                        (tenant,row['extraction_id']))
+            if (cur.fetchone() or {}).get('provider') in EXTERNAL_TRAINING_PROVIDERS:
+                from tenant_external_training_evidence import is_review
+                if not is_review(profile):
+                    raise TenantLinearError('training_source_not_attested',409)
+                if action not in {'approve','publish_guidance','edit','reject','clarify'}:
+                    raise TenantLinearError('training_source_not_attested',409)
+                if {'source_message_ids','start_message_id','end_message_id'} & set(data):
+                    if any(data[k]!=row['content'].get(k) for k in
+                           {'source_message_ids','start_message_id','end_message_id'} & set(data)):
+                        raise TenantLinearError('training_window_changed',409)
+            if action in {'approve','delegated_approve','publish_guidance','mark_knowledge_published','boundaries'}:
+                cur.execute("""SELECT route->'training_target' AS target FROM saas_knowledge_extractions
+                    WHERE tenant_id=%s::uuid AND id=%s::uuid""",(tenant,row['extraction_id']))
+                target=(cur.fetchone() or {}).get('target') or {}
+                if target.get('pinned_agent_only') is True:
+                    if action=='boundaries':
+                        raise TenantLinearError('Границы отбора зафиксированы при передаче на обучение.',409)
+                    if action=='mark_knowledge_published' or data.get('agent_ids')!=[target['agent_id']]:
+                        raise TenantLinearError('Опубликовать этот материал можно только для назначенного при передаче агента.',409)
             if action=='reconcile_approved_publication':
                 if policy.profile.get('role')!='owner': raise TenantLinearError('Только владелец может проверить связь публикации.',403)
                 if set(data)!={'expected_version','source_id','expected_source_hash'} or type(data.get('expected_version')) is not int:

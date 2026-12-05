@@ -9,6 +9,7 @@ from phone_evidence import install as install_phone_evidence, index_pending as i
 import direct_media
 import direct_events
 import retained_voice
+import training_window
 
 
 class Inbox:
@@ -41,6 +42,7 @@ class Inbox:
             direct_media.provision(db)
             direct_events.provision(db)
             retained_voice.provision(db)
+            training_window.provision(db)
             db.execute("""CREATE TABLE IF NOT EXISTS direct_history_pages(
                 thread TEXT NOT NULL, cursor TEXT NOT NULL, due INTEGER NOT NULL DEFAULT 0,
                 done INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(thread,cursor))""")
@@ -63,6 +65,7 @@ class Inbox:
 
     def save_page(self, folder, threads, cursor, owners):
         observed_us = time.time_ns() // 1000
+        training_rows = []
         with closing(self.source.connect()) as db, db:
             for thread in threads:
                 thread_id = thread['id']
@@ -101,6 +104,7 @@ class Inbox:
                     if not isinstance(item.get('id'), str) or not item['id']:
                         raise ValueError('invalid_message_id')
                     body = item.get('message') or ''
+                    training_window.capture(db,thread_id,item['id'])
                     if direction=='incoming':
                         # Old rows have no arrival timestamp. Re-reading pre-upgrade history is not a new event.
                         db.execute("""INSERT OR IGNORE INTO incoming_receipts(thread,message,first_seen_us)
@@ -116,6 +120,9 @@ class Inbox:
                         direct_events.apply(db,thread_id,peer,item['id'])
                         if direction!='unknown':
                             db.execute('DELETE FROM direct_pending_messages WHERE peer=? AND mid=?',(peer,item['id']))
+                    if training_window.verify(db,thread_id,item['id'],
+                            training_window.timestamp_quantum(item['created_time'])):
+                        training_rows.append((thread_id,item['id']))
                 paging=(thread.get('messages') or {}).get('paging') or {}
                 after=(paging.get('cursors') or {}).get('after')
                 if peer and paging.get('next') and isinstance(after,str) and 1<=len(after)<=4096:
@@ -124,6 +131,8 @@ class Inbox:
             if folder:
                 db.execute("""INSERT INTO cursors VALUES(?,?,?) ON CONFLICT(name) DO UPDATE SET
                     cursor=excluded.cursor,updated=excluded.updated""", (folder, cursor, int(time.time())))
+
+        training_window.finalize(self.source,training_rows)
 
     def account_identity(self, db):
         row = db.execute("""SELECT tenant,source,pk,username FROM account
@@ -322,6 +331,9 @@ class Inbox:
     def accepted(self, request, thread, message_id, owner, body, *, media=None, reply_to=None):
         now = int(time.time() * 1_000_000)
         with closing(self.source.connect()) as db, db:
+            db.execute("""INSERT OR IGNORE INTO direct_training_observations(thread,mid,verified,local_ack_us)
+                SELECT ?,?,0,? WHERE NOT EXISTS(SELECT 1 FROM messages WHERE thread=? AND id=?)""",
+                (thread,message_id,now,thread,message_id))
             db.execute("INSERT OR IGNORE INTO messages VALUES(?,?,?,'outgoing',?,?,?)",
                        (thread,message_id,owner,'attachment' if media else 'text',body,now))
             if media or reply_to:

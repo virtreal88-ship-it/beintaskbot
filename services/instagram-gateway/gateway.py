@@ -104,6 +104,8 @@ def create_app(provider, token, tenant, source):
     app.router.add_get('/health', health)
     app.router.add_get('/v1/account', account)
     app.router.add_post('/v1/account', account)
+    from training_window import handler as training_window_handler
+    app.router.add_get('/v1/training-window', training_window_handler(direct))
     app.router.add_get('/v1/dialogs', direct.serve)
     app.router.add_post('/v1/dialogs', direct.serve)
     app.router.add_get('/v1/attachment', direct.attachment)

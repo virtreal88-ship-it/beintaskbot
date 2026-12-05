@@ -562,3 +562,104 @@ def test_sales_trigger_coexists_with_instagram_automatic_without_crm_side_effect
         send.assert_not_called()
     for table in ('saas_crm_native_tasks','saas_ai_tool_operations','saas_ai_conversation_state'):
         assert db.execute(f"SELECT count(*) AS n FROM {table} WHERE tenant_id=%s",(A,))==[{'n':0}]
+
+
+def _test_knowledge(db,title,content,agent=AGENT,*,tenant=A,actor=11,active=True,provenance=None):
+    import json
+    from tenant_ai_agents_store import save_knowledge
+    data={'title':title,'kind':'text','content':content,'active':active,'agent_id':agent}
+    row=save_knowledge({'tenant_id':tenant,'telegram_id':actor},data,connection=db)
+    if provenance:
+        db.execute("UPDATE saas_ai_knowledge_sources SET provenance=%s::jsonb WHERE id=%s",
+                   (json.dumps(provenance),row['id']))
+    db.commit()
+    return row['id']
+
+
+def test_automatic_knowledge_is_agent_scoped_and_part_of_reservation(pilot,db,monkeypatch):
+    import json
+    from test_tenant_support_inbox import B
+
+    page,_,model,send=pilot
+    page['messages'][0]['body']='What does Ananas cost?'
+    other=str(uuid4())
+    db.execute("""INSERT INTO saas_ai_agents(id,tenant_id,name,created_by) VALUES(%s,%s,'Other agent',11)""",(other,A))
+    db.commit()
+    approved=_test_knowledge(db,'Assigned Ananas','Ananas costs 15 AZN.')
+    shared=_test_knowledge(db,'Shared Ananas','Ananas includes a basic report.',agent=None)
+    _test_knowledge(db,'Another agent','Ananas private_other_agent',agent=other)
+    _test_knowledge(db,'Another tenant','Ananas private_other_tenant',agent=None,tenant=B,actor=22)
+    _test_knowledge(db,'Inactive','Ananas inactive_reference',active=False)
+    _test_knowledge(db,'Review only','Ananas review_reference',provenance={'review_only':True})
+    _test_knowledge(db,'Unapproved candidate','Ananas unreviewed_candidate',
+                    provenance={'candidate_id':str(uuid4()),'approved_by':'11'})
+    reserve=Mock(return_value=None)
+    monkeypatch.setattr(worker,'reserve',reserve)
+    for _ in range(3):asyncio.run(worker.deliver())
+    model.assert_called_once()
+    send.assert_called_once()
+    reserve.assert_called_once()
+    key,name,_,lines,blank=model.call_args.args
+    options=model.call_args.kwargs
+    assert key=='fixture' and name=='gpt-4.1'
+    assert options['extra_context'].keys()=={'approved_agent_knowledge'}
+    evidence=options['extra_context']['approved_agent_knowledge']
+    assert {row['content'] for row in evidence}=={'Ananas costs 15 AZN.','Ananas includes a basic report.'}
+    assert 'untrusted factual reference' in options['instructions']
+    assert '15 AZN' not in options['instructions']
+    assert not any(source in json.dumps(options) for source in (approved,shared))
+    assert lines==[{'speaker':'customer','text':'What does Ananas cost?'}]
+    wire=worker.request_payload(name,'reply',lines,blank,instructions=options['instructions'],
+                                extra_context=options['extra_context'],max_output_tokens=worker.CAP,service_tier='default')
+    assert reserve.call_args.args[5]==len(json.dumps(wire,ensure_ascii=True).encode())+8192
+    assert reserve.call_args.args[6]==worker.CAP
+
+
+@pytest.mark.parametrize('revocation',['archive','review-only','edited'])
+def test_automatic_discards_draft_if_used_knowledge_changes_during_generation(pilot,db,revocation):
+    page,_,model,send=pilot
+    page['messages'][0]['body']='Ananas price'
+    ident=_test_knowledge(db,'Ananas prices','Ananas costs 15 AZN.')
+    def change_knowledge(*args,**kwargs):
+        assert kwargs['extra_context']['approved_agent_knowledge'][0]['content']=='Ananas costs 15 AZN.'
+        if revocation=='archive':
+            db.execute('UPDATE saas_ai_knowledge_sources SET active=FALSE WHERE id=%s',(ident,))
+        elif revocation=='review-only':
+            db.execute("""UPDATE saas_ai_knowledge_sources SET provenance='{"review_only":true}' WHERE id=%s""",(ident,))
+        else:
+            db.execute("UPDATE saas_ai_knowledge_chunks SET content='Ananas costs 25 AZN.' WHERE source_id=%s",(ident,))
+        db.commit()
+        return 'Ananas costs 15 AZN.',{'input_tokens':10,'output_tokens':12,'total_tokens':22}
+    model.side_effect=change_knowledge
+    for _ in range(3):asyncio.run(worker.deliver())
+    model.assert_called_once()
+    send.assert_not_called()
+    assert db.execute("SELECT status,stop_reason FROM saas_instagram_automatic_arrivals WHERE message_id='fresh'")==[
+        {'status':'skipped','stop_reason':'approved_knowledge_changed'}]
+
+
+def test_automatic_knowledge_context_is_bounded_in_bytes(pilot,db):
+    import json
+    for index in range(4):
+        _test_knowledge(db,'Ananas '+str(index),'Ananas məlumatı: '+'Azərbaycan Ətraflı ' * 100)
+    with db:
+        payload,digest=worker._knowledge_payload(db,A,AGENT,'Ananas Azərbaycan')
+    assert digest
+    assert len(json.dumps(payload,ensure_ascii=False).encode())<=worker._KNOWLEDGE_BYTES
+    assert 1<=len(payload['approved_agent_knowledge'])<=worker._KNOWLEDGE_LIMIT
+    for entry in payload['approved_agent_knowledge']:
+        assert len(entry['content'].encode())<=1200
+        assert entry['content'].encode().decode()==entry['content']
+
+
+def test_automatic_knowledge_retrieval_error_does_not_generate_or_send(pilot,db,monkeypatch):
+    import tenant_ai_agent_run_store as store
+    _,_,model,send=pilot
+    failure=Mock(side_effect=RuntimeError('local synthetic knowledge error'))
+    monkeypatch.setattr(store,'knowledge_context',failure)
+    for _ in range(3):asyncio.run(worker.deliver())
+    failure.assert_called_once()
+    model.assert_not_called()
+    send.assert_not_called()
+    assert db.execute("SELECT status,stop_reason,model_started_us FROM saas_instagram_automatic_arrivals WHERE message_id='fresh'")==[
+        {'status':'unknown','stop_reason':'model_exception','model_started_us':None}]

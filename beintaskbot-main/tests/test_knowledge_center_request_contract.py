@@ -45,7 +45,7 @@ def test_exact_query_passes_store_status_and_limit_validation():
     # execute together with the browser's exact query, without any database writes.
     with patch.object(store, '_connect', return_value=connection), \
          patch.object(store, 'schema'), \
-         patch.object(store, 'authorize', return_value=(PROFILE['tenant_id'], None, None)):
+         patch.object(store, 'authorize', return_value=(PROFILE['tenant_id'], None, Mock(profile=PROFILE))):
         response = asyncio.run(handler(request()))
     assert response.status == 200
     assert json.loads(response.text)['result'] == {'candidates': [], 'limit': 50, 'next_before': None}

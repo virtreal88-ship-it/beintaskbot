@@ -231,3 +231,63 @@ def test_legacy_unknown_send_blocks_case_before_ai_cost(episodes,ready):
     assert blocked.value.status==409
     assert 'старая отправка' in str(blocked.value)
     assert generation.call_count==0
+
+
+def test_training_click_pins_last_accept_through_click_and_one_agent(episodes,ready,monkeypatch):
+    from datetime import datetime,timezone
+    from tenant_operator_case_submission import submit_episode
+    from test_tenant_support_inbox import AGENT
+    from test_knowledge_candidates import EXPERT
+    import tenant_operator_case_submission as submission
+    db,generation,_=ready
+    monkeypatch.setattr(submission,'_connect',lambda:db)
+    accepted=command()['lifecycle']
+    ids=[insert_message(db,'training-'+str(i),direction='outgoing' if i==1 else 'incoming',
+                        created_at=datetime.now(timezone.utc).isoformat()) for i in range(3)]
+    for key,body in zip(ids,['Can you explain the barcode scan?','Scan it from the stock tab.','This worked, thank you']):
+        db.execute('UPDATE saas_crm_messages SET body=%s WHERE id=%s',(body,key))
+    # A delayed record with a historical timestamp must not distort the capture.
+    before=insert_message(db,'older-than-last-accept',created_at='2026-01-01T00:00:00Z')
+    generation.return_value=(json.dumps({'suitable':True,'reason':'Reusable','cards':[model_card(confirmed=False)]}),
+                             {'input_tokens':40,'output_tokens':20,'total_tokens':60})
+    original=service.analyze
+    after=[]
+    def add_newer_before_model(profile,data,**kwargs):
+        after.append(insert_message(db,'after-click',created_at=datetime.now(timezone.utc).isoformat()))
+        return original(profile,data,**kwargs)
+    monkeypatch.setattr(service,'analyze',add_newer_before_model)
+    payload={'provider':'connect','channel_id':CA,'conversation_id':'client','lead_id':41,'request_id':str(uuid.uuid4())}
+    result=submit_episode(PROFILE,payload)
+    candidate,=result['candidates']
+    assert set(candidate['source_message_ids'])==set(ids)
+    assert before not in candidate['source_message_ids'] and after[0] not in candidate['source_message_ids']
+    assert result['agent_name']=='Night support'
+    assert 'not necessarily resolved or closed' in generation.call_args.kwargs['instructions']
+    extraction=db.execute("SELECT route FROM saas_knowledge_extractions WHERE tenant_id=%s",(A,))[0]['route']
+    assert extraction['training_target']['pinned_agent_only'] is True
+    assert extraction['training_target']['episode_id']==accepted['id']
+    assert extraction['training_target']['agent_id']==AGENT
+    assert not db.execute('SELECT id FROM saas_ai_knowledge_sources')
+    assert not db.execute('SELECT id FROM saas_support_tickets')
+    db.commit()
+    assert submit_episode(PROFILE,payload)['already_submitted'] is True
+    generation.assert_called_once()
+    with pytest.raises(TenantLinearError,match='назначенного при передаче агента'):
+        store.mutate(PROFILE,candidate['id'],{'expected_version':candidate['version'],'agent_ids':[EXPERT]},'approve')
+    with pytest.raises(TenantLinearError,match='Границы отбора зафиксированы'):
+        store.mutate(PROFILE,candidate['id'],{'expected_version':candidate['version'],'start_message_id':before,'end_message_id':after[0]},'boundaries')
+
+
+def test_training_requires_actual_acceptance_and_exact_source(episodes,ready,monkeypatch):
+    from tenant_operator_case_submission import submit_episode
+    import tenant_operator_case_submission as submission
+    db,generation,_=ready
+    monkeypatch.setattr(submission,'_connect',lambda:db)
+    # The fixture has a stored active AI assignment; that alone is not acceptance.
+    data={'provider':'connect','channel_id':CA,'conversation_id':'client','lead_id':41,'request_id':str(uuid.uuid4())}
+    with pytest.raises(TenantLinearError,match='Сначала примите'):
+        submit_episode(PROFILE,data)
+    with pytest.raises(TenantLinearError,match='training_source_not_attested'):
+        submit_episode(PROFILE,{**data,'provider':'instagram','source_revision':'a'*64})
+    generation.assert_not_called()
+    assert not db.execute('SELECT id FROM saas_knowledge_extractions')

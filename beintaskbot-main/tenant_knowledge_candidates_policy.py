@@ -9,6 +9,8 @@ MAX_CARDS=5
 BASE_FIELDS={'title','symptoms','cause','resolution_steps','outcome','source_message_ids','product','product_version'}
 FIELDS=BASE_FIELDS|{'resolution_method','operator_actions','operator_action_evidence','cause_evidence','case_kind','content_language','clarification_note','work_status','start_message_id','end_message_id','case_relation','owner_additions'}
 
+EXTERNAL_TRAINING_PROVIDERS=frozenset({'instagram','operator_widget'})
+
 def language(value=None,profile=None):
     from tenant_summary_language import language as validate
     return validate(value,optional=True) or 'auto'
