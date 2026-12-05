@@ -115,7 +115,7 @@
       }
       button.innerHTML=op.dialogRowContent({name:row.title,identityText:row.username?'@'+row.username:'Instagram',
         timeText:op.formatDialogListTime(at),avatar:avatar.innerHTML,lifecycle:op.cardLifecycleBadge({lifecycle_enabled:!!row.work,lifecycle:row.work}),unread:row.unread,
-        sourceLabel:row.pending?labels()[0]:'Instagram',preview:row.preview});
+        sourceLabel:row.pending?labels()[0]:'Instagram',preview:row.preview,needsEmployee:row.needs_employee===true});
       button.onclick=()=>open(ctx,row);ctx.buttons.set(row.id,{key,button});
       if(button.parentNode!==host)host.append(button);
     }

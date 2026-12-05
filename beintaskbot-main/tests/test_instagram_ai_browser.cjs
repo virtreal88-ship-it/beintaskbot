@@ -18,7 +18,7 @@ const refresh=page=>page.evaluate(identity=>window.tenantInstagramDialogs.openRo
       const ai={available:true,review:false,crm_tools:true,agent_name:'Manual',assignment:{agents,revision:0,current_agent_id:agents[0].id}};
       const scenario={id:'follow',name:'Call customer',condition:'Call requested',version:2};
       const calls=[],staffNotes=[],sends=[],follow=[],decisions=[],activity=[];
-      let response='draft',canReply=true,resume,historyCount=0,active=false;
+      let response='draft',canReply=true,resume,markHeld,historyCount=0,active=false;
       await page.route('**/*',async request=>{
         const req=request.request(),url=new URL(req.url()),p=url.pathname,q=url.searchParams;
         const reply=(json,status=200)=>request.fulfill({json,status});
@@ -49,7 +49,7 @@ const refresh=page=>page.evaluate(identity=>window.tenantInstagramDialogs.openRo
           }
           if(response==='price')return reply({error:'ai_spend_price_unknown'},409);
           if(response==='budget')return reply({error:'ai_spend_budget_exhausted'},429);
-          if(response==='wait')await new Promise(resolve=>{resume=resolve;});
+          if(response==='wait')await new Promise(resolve=>{resume=resolve;markHeld();});
           if(response==='approval')return reply({approval_required:true,source_message_id:data.source_message_id,tool_operations:[{id:'r',tool_id:'crm.documents',text:'Read'}]});
           return reply({available:true,source_message_id:data.source_message_id,text:'AI proposal',tool_operations:[{id:'t',tool_id:'task.create',text:'Call customer'}]});
         }
@@ -129,7 +129,9 @@ const refresh=page=>page.evaluate(identity=>window.tenantInstagramDialogs.openRo
       await page.waitForFunction(()=>document.querySelector('#operatorConversationContent .operator-composer textarea').value==='AI proposal');
       await refresh(page);assert.equal(calls.filter(v=>v==='review').length,1);
       await text.fill('Keep this');response='wait';
-      const flight=page.waitForRequest(req=>req.url().includes('ai=reply'));await draft.click();await flight;
+      // Wait until the mock server has received and validated the exact old
+      // turn, not just until Chromium emits its outgoing request.
+      const held=new Promise(resolve=>{markHeld=resolve;});await draft.click();await held;
       incoming('mid3');await refresh(page);resume();
       await page.waitForFunction(()=>!document.querySelector('[data-ig-draft]').disabled);
       assert.equal(await text.inputValue(),'Keep this');assert.equal(await page.locator('#operatorAIToolOperations').count(),0);
@@ -148,5 +150,50 @@ const refresh=page=>page.evaluate(identity=>window.tenantInstagramDialogs.openRo
       await page.close();
     }
     console.log('PASS Instagram AI drafts, approval, assignment, stale responses and Follow-ups in RU/AZ/EN');
+    for(const [width,lang] of [[1280,'ru'],[390,'az'],[390,'en']]){
+      const page=await browser.newPage({viewport:{width,height:850}});
+      const errors=[],reads=[];page.on('pageerror',error=>errors.push(error.message));
+      await page.route('**/*',async request=>{
+        if(request.request().isNavigationRequest())return request.fulfill({
+          contentType:'text/html',body:'<div id="fixture"></div>'});
+        const url=new URL(request.request().url());reads.push(url);
+        assert.equal(url.searchParams.get('thread'),route.conversation_id);
+        assert.equal(url.searchParams.get('source_revision'),route.source_revision);
+        assert.equal(url.searchParams.get('expected_user_id'),'123');
+        return request.fulfill({json:{entries:[
+          {kind:'ai_agent_handoff',at:'2026-12-05T12:12:10Z'},
+          {kind:'attempt',status:'skipped',reason:'settings_changed',at:'2026-12-05T12:10:00Z'},
+          {kind:'attempt',status:'unknown',reason:'<script>PRIVATE</script>',at:'2026-12-05T12:02:00Z'}
+        ]}});
+      });
+      await page.goto('https://crm.test/app');
+      await page.addScriptTag({path:path.join(docs,'tenant-instagram-ai.js')});
+      await page.evaluate(({route,lang,tenant})=>{
+        window.tenantI18n={language:lang};
+        const secondary=document.querySelector('#fixture');
+        secondary.innerHTML='<details id="operatorMoreActions"><summary>⋯</summary><div role="menu" class="operator-action-menu"></div></details>';
+        const view={route,abort:new AbortController(),updateMenu(){}};
+        window.tenantInstagramAI.mount({view,secondary,member:{tenant_id:tenant,telegram_id:123,role:'employee'},isCurrent:()=>true});
+        if(secondary.querySelector('[data-instagram-ai-journal]'))throw Error('unexpected employee button');
+        window.tenantInstagramAI.mount({view,secondary,member:{tenant_id:tenant,telegram_id:123,role:'owner'},isCurrent:()=>true});
+        window.abortFixture=()=>view.abort.abort();
+      },{route,lang,tenant});
+      await page.locator('#operatorMoreActions summary').click();
+      await page.locator('[data-instagram-ai-journal]').click();
+      const modal=page.locator('[data-instagram-journal-panel]');
+      await modal.getByText(/Настройки изменились|Parametrlər dəyişdi|Settings changed/).waitFor();
+      assert.equal(await modal.locator('time').count(),3);
+      assert(!(await modal.innerText()).includes('PRIVATE'));
+      assert.equal(reads.length,1);
+      await page.keyboard.press('Escape');
+      await modal.waitFor({state:'detached'});
+      assert.equal(await page.locator('#operatorMoreActions summary').evaluate(e=>e===document.activeElement),true);
+      await page.locator('#operatorMoreActions summary').click();await page.locator('[data-instagram-ai-journal]').click();
+      await page.evaluate(()=>window.abortFixture());
+      await modal.waitFor({state:'detached'});
+      assert.deepEqual(errors,[]);
+      await page.close();
+    }
+    console.log('PASS Instagram owner AI journal read, redaction, responsive dialog and focus');
   }finally{await browser.close();}
 })().catch(error=>{console.error(error);process.exitCode=1;});

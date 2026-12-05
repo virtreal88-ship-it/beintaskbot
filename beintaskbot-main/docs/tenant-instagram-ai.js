@@ -15,9 +15,71 @@
     const node=document.createElement(tag);if(text)node.textContent=text;if(cls)node.className=cls;
     if(tag==='button')node.type='button';return node;
   };
+  const journalCopy={
+    ru:{title:'Журнал ИИ',close:'Закрыть',loading:'Загрузка…',error:'Не удалось загрузить журнал.',empty:'Нет записей для этого диалога.',time:'Время входящего',queued:'В очереди',processing:'Обрабатывается',sent:'Отправлено',skipped:'Пропущено',unknown:'Отправка не подтверждена',ai_agent_handoff:'Нужен сотрудник',ai_agent_paused:'Автоответы приостановлены',ai_agent_resumed:'Автоответы возобновлены',ai_task_created:'ИИ создал задачу',action:'Действие в CRM подтверждено',settings_changed:'Настройки изменились',conversation_changed:'Диалог изменился',staff_control:'Диалог обрабатывается сотрудником или ИИ приостановлен',needs_employee:'Нужен сотрудник',expired:'Срок обработки истёк',schedule:'Вне рабочего графика',limit:'Достигнут лимит',disabled:'Автоответ недоступен',no_reply:'Ответ не сформирован',delivery_unconfirmed:'Отправка не подтверждена',other:'Причина не уточнена'},
+    az:{title:'AI jurnalı',close:'Bağla',loading:'Yüklənir…',error:'Jurnalı yükləmək mümkün olmadı.',empty:'Bu dialoq üçün qeyd yoxdur.',time:'Gələn mesajın vaxtı',queued:'Növbədə',processing:'Emal olunur',sent:'Göndərildi',skipped:'Ötürüldü',unknown:'Göndəriş təsdiqlənməyib',ai_agent_handoff:'Əməkdaş tələb olunur',ai_agent_paused:'Avtomatik cavablar dayandırılıb',ai_agent_resumed:'Avtomatik cavablar bərpa olunub',ai_task_created:'AI tapşırıq yaratdı',action:'CRM əməliyyatı təsdiqləndi',settings_changed:'Parametrlər dəyişdi',conversation_changed:'Dialoq dəyişdi',staff_control:'Dialoqu əməkdaş idarə edir və ya AI dayandırılıb',needs_employee:'Əməkdaş tələb olunur',expired:'Emal müddəti başa çatıb',schedule:'İş vaxtından kənar',limit:'Limitə çatılıb',disabled:'Avtomatik cavab əlçatan deyil',no_reply:'Cavab hazırlanmayıb',delivery_unconfirmed:'Göndəriş təsdiqlənməyib',other:'Səbəb göstərilməyib'},
+    en:{title:'AI journal',close:'Close',loading:'Loading…',error:'Could not load the journal.',empty:'No entries for this conversation.',time:'Incoming message time',queued:'Queued',processing:'Processing',sent:'Sent',skipped:'Skipped',unknown:'Send unconfirmed',ai_agent_handoff:'Staff needed',ai_agent_paused:'Automatic replies paused',ai_agent_resumed:'Automatic replies resumed',ai_task_created:'AI created a task',action:'CRM action confirmed',settings_changed:'Settings changed',conversation_changed:'Conversation changed',staff_control:'Staff control or AI pause',needs_employee:'Staff needed',expired:'Processing window expired',schedule:'Outside working hours',limit:'Limit reached',disabled:'Automatic reply unavailable',no_reply:'No reply generated',delivery_unconfirmed:'Send unconfirmed',other:'Reason unspecified'}
+  };
+  function mountJournal(view,secondary,member,isCurrent){
+    if(member?.role!=='owner'||!secondary)return;
+    const disclosure=secondary.querySelector('#operatorMoreActions'),menu=disclosure?.querySelector('[role=menu]');
+    if(!menu)return;
+    const language=window.tenantI18n?.language;
+    const t=journalCopy[language]||journalCopy.en;
+    const button=element('button',t.title,'outline');
+    button.dataset.instagramAiJournal='';menu.append(button);view.updateMenu();
+    const modal=element('dialog');modal.dataset.instagramJournalPanel='';modal.setAttribute('aria-label',t.title);
+    modal.style.inlineSize='min(34rem,calc(100% - 2rem))';
+    modal.style.maxBlockSize='calc(100% - 2rem)';modal.style.overflow='auto';
+    const header=element('header','','operator-client-panel-header');
+    const close=element('button','×','outline');close.setAttribute('aria-label',t.close);
+    const body=element('div','','operator-client-panel-content');body.setAttribute('aria-live','polite');
+    header.append(element('h2',t.title),close);modal.append(header,body);
+    let read=null;
+    close.onclick=()=>modal.close();
+    modal.addEventListener('close',()=>{
+      read?.abort();read=null;body.replaceChildren();modal.remove();
+      if(isCurrent()&&!view.abort.signal.aborted){
+        const summary=disclosure.querySelector('summary');if(summary?.isConnected)summary.focus();
+      }
+    });
+    view.abort.signal.addEventListener('abort',()=>{read?.abort();modal.remove();},{once:true});
+    button.onclick=async()=>{
+      if(!isCurrent()||view.abort.signal.aborted||modal.open)return;
+      disclosure.open=false;document.body.append(modal);modal.showModal();
+      body.replaceChildren(element('p',t.loading));
+      const pending=read=new AbortController();
+      const stillHere=()=>read===pending&&modal.open&&isCurrent()&&!view.abort.signal.aborted;
+      const route=view.route;
+      const params=new URLSearchParams({journal:'1',thread:route.conversation_id,source_revision:route.source_revision,
+        expected_tenant_id:member.tenant_id,expected_user_id:member.telegram_id});
+      try{
+        const response=await fetch('/api/platform/integrations/instagram/dialogs?'+params,
+          {credentials:'same-origin',cache:'no-store',signal:pending.signal});
+        if(!response.ok)throw Error();
+        const data=await response.json();
+        if(!stillHere())return;
+        if(!Array.isArray(data.entries))throw Error();
+        const list=element('ul');
+        for(const entry of data.entries.slice(0,20)){
+          const stamp=new Date(entry.at);if(!Number.isFinite(stamp.getTime()))continue;
+          const attempt=entry.kind==='attempt';
+          const label=attempt?(Object.hasOwn(t,entry.status)?t[entry.status]:null)
+            :(Object.hasOwn(t,entry.kind)?t[entry.kind]:t.action);
+          if(!label)continue;
+          const row=element('li'),at=element('time',stamp.toLocaleString(language));at.dateTime=stamp.toISOString();
+          row.append(element('strong',label),element('span',' · '+(attempt?t.time+': ':'')),at);
+          if(attempt&&entry.reason)row.append(element('p',Object.hasOwn(t,entry.reason)?t[entry.reason]:t.other));
+          list.append(row);
+        }
+        body.replaceChildren(list.childElementCount?list:element('p',t.empty));
+      }catch{if(stillHere())body.replaceChildren(element('p',t.error));}
+    };
+  }
   function mount({view,form,button,secondary,member,isCurrent,post,refresh}){
     const language=window.tenantI18n?.language;
     const t=labels[language]||labels.en, budget=budgetLabels[language]||budgetLabels.en;
+    mountJournal(view,secondary,member,isCurrent);
     const tools=window.tenantAITools;
     if(!button||!tools)return;
     const anchor=element('div'),panel=element('section'),draftPreview=element('div');

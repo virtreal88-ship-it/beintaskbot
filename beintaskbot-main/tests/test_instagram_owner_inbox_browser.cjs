@@ -125,7 +125,7 @@ const row={id:'300',title:'Example Customer',username:'sample',pending:1,preview
           const reply=history?{work,account_username:'company',internal_comments:comments,operator_events:events,can_transcribe:canReply,
             can_send_templates:canReply&&rich,can_send_media:canReply&&rich,can_message_action:canReply&&rich,
             can_comment:editor&&work.operator==='123'&&work.state==='accepted',can_reply:canReply,send_block_reason:canReply?null:blocked?'outside_window':work.state==='closed'?'closed':editor?'accept_required':'source_readonly',
-            messages}:{dialogs:[{...row,work}]};
+            messages}:{dialogs:[{...row,work,needs_employee:work.state==='waiting'}]};
           if(history&&holdHistory){
             const held=holdHistory;holdHistory=null;held.entered();await held.release;
           }
@@ -134,7 +134,15 @@ const row={id:'300',title:'Example Customer',username:'sample',pending:1,preview
         return route.fulfill({json:{success:true,result:pathname.endsWith('/dialogs')?{dialogs:[],channels:[],agents:[],next_offset:null}:{}}});
       });
       await page.goto('https://crm.test/app?view=dialogs&site_lang='+lang+(owner?'&instagram_notice='+noticeId:''));
-      if(!owner)await page.locator('[data-thread-key*="instagram"]').click();
+      const inboxRow=page.locator('[data-thread-key*="instagram"]');
+      const status=inboxRow.locator('[data-needs-employee]');
+      await status.waitFor({state:'attached'});
+      assert.equal(await status.textContent(),{ru:'Нужен сотрудник',az:'Əməkdaş tələb olunur',en:'Employee needed'}[lang]);
+      if(!owner){
+        const bounds=await status.boundingBox();
+        assert(bounds&&bounds.x>=0&&bounds.x+bounds.width<=width);
+        await inboxRow.click();
+      }
       const text=page.locator('#operatorConversationContent .operator-composer textarea');
       await page.locator('#operatorConversationContent .operator-message').first().waitFor({timeout:8000}).catch(async error=>{
         throw new Error([error.message,...errors,await page.locator('#operatorConversationContent').innerText()].join('\n'));
