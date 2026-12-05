@@ -110,3 +110,85 @@ def manage(cur,profile,data,accepted,*,write=False):
            {'provider':'tiktok','channel_id':accepted.source,'source_revision':accepted.source_revision,
             'work_revision':accepted.work_revision,'agent_id':agent,'request_id':request})
     return {**result,'agent_id':agent,'replayed':False,'automatic_replies_enabled':False}
+
+
+def browser_revision(accepted):
+    from tenant_external_dialog_route import attest
+    return attest({'provider':'tiktok','channel_id':accepted.source,'conversation_id':accepted.thread,'lead_id':0},
+                  {'thread':accepted.thread,'generation':accepted.generation,'peer':accepted.peer})['source_revision']
+
+
+async def operator_manage(profile,data,*,write=False):
+    from tenant_platform_core import _connect
+    from tenant_ai_agents_schema import ensure_schema
+    from tenant_tiktok_api import fetch_training_assignment
+    from worker_crm_capacity import session_io
+
+    if (str(data.get('lead_id'))!='0' or not isinstance(data.get('conversation_id'),str)
+            or not 1<=len(data['conversation_id'])<=180 or any(ord(c)<33 for c in data['conversation_id'])
+            or not isinstance(data.get('expected_route_revision'),str)):
+        raise TenantLinearError('invalid_external_route',400)
+    accepted=await fetch_training_assignment(profile,data.get('channel_id'),data['conversation_id'])
+    if data['expected_route_revision']!=browser_revision(accepted):
+        raise TenantLinearError('external_route_changed',409)
+
+    def run():
+        with _connect() as conn:
+            ensure_schema(conn)
+            with conn.cursor() as cur:
+                return manage(cur,profile,data,accepted,write=write)
+    return await session_io.run(run)
+
+
+def pin_click(cur,profile,route,accepted,click_id,*,received_us):
+    """Pin original click and assignment to an immutable receipt, with no transcript."""
+    from uuid import NAMESPACE_URL,uuid5
+    from tenant_ai_source_scope import matching_scope
+    from tenant_dialog_access import require_independent_ai
+    from tenant_linear_policy import identifier
+    from tenant_operator_access import access
+    from tenant_platform_core import _json
+    from tenant_tiktok_source import source_access,source_for
+
+    tenant,actor,policy=access(cur,profile,'dialogs',action='update')
+    require_independent_ai(policy)
+    if (type(accepted) is not AcceptedScope or not source_access(policy.profile,'update') or not policy.can_use_chat_ai()
+            or str(tenant)!=accepted.tenant or str(actor)!=accepted.actor or source_for(tenant)!=accepted.source
+            or route.get('provider')!='tiktok' or str(route.get('lead_id'))!='0'
+            or route.get('channel_id')!=accepted.source or route.get('conversation_id')!=accepted.thread
+            or route.get('source_revision')!=browser_revision(accepted)):
+        raise TenantLinearError('training_tiktok_route_changed',409)
+    row=binding(cur,accepted,lock=True)
+    if not row or not row.get('agent_id') or not row.get('agent_assignment_id'):
+        raise TenantLinearError('training_tiktok_agent_unassigned',409)
+    cur.execute("""SELECT version,scopes FROM saas_ai_agents WHERE tenant_id=%s::uuid AND id=%s::uuid
+      AND enabled AND archived_at IS NULL AND role='primary' FOR SHARE""",(tenant,row['agent_id']))
+    agent=cur.fetchone()
+    if not agent or not matching_scope(agent['scopes'],'tiktok',accepted.source):
+        raise TenantLinearError('training_tiktok_agent_unassigned',409)
+    if type(received_us) is not int or received_us<=accepted.accepted_us:
+        raise TenantLinearError('training_tiktok_click_changed',409)
+    key=str(uuid5(NAMESPACE_URL,f'beintaskbot:tiktok-training:{tenant}:{actor}:{identifier(click_id)}'))
+    args=(key,tenant,actor)
+
+    def saved():
+        cur.execute("""SELECT payload FROM saas_tenant_audit_events WHERE id=%s::uuid AND tenant_id=%s::uuid
+          AND actor_telegram_id=%s AND action='tiktok_training_click' AND entity_type='tiktok_dialog'""",args)
+        event=cur.fetchone()
+        return event['payload'] if event else None
+
+    fixed={'schema':1,'route_revision':browser_revision(accepted),'scope':accepted.source_revision,
+           'work_stamp':accepted.work_stamp,'agent_id':row['agent_id'],'agent_version':agent['version'],
+           'assignment_id':row['agent_assignment_id'],'assignment_revision':row['revision']}
+    record=saved()
+    if record is None:
+        candidate={**fixed,'cutoff_us':received_us}
+        cur.execute("""INSERT INTO saas_tenant_audit_events(id,tenant_id,actor_telegram_id,action,entity_type,entity_id,payload)
+            VALUES(%s::uuid,%s::uuid,%s,'tiktok_training_click','tiktok_dialog',%s,%s::jsonb)
+            ON CONFLICT(id) DO NOTHING""",(*args,accepted.source_revision,_json(candidate)))
+        record=saved()
+    if (not record or type(record.get('cutoff_us')) is not int
+            or not accepted.accepted_us<record['cutoff_us']<=received_us
+            or {k:v for k,v in record.items() if k!='cutoff_us'}!=fixed):
+        raise TenantLinearError('training_tiktok_click_changed',409)
+    return {'receipt_id':key,**record}

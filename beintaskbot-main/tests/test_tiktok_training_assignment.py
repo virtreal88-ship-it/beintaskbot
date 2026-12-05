@@ -5,7 +5,7 @@ from uuid import uuid4
 import pytest
 
 from tenant_linear_policy import TenantLinearError
-from tenant_tiktok_training_assignment import binding, manage, normalize
+from tenant_tiktok_training_assignment import binding, browser_revision, manage, normalize, pin_click
 from test_tenant_support_inbox import A, B, AGENT, db, database, seed_job
 
 SOURCE='00000000-0000-4000-8000-000000000201'
@@ -52,3 +52,34 @@ def test_exact_owner_write_replay_and_relink_do_not_move_binding(db,monkeypatch)
                 manage(cur,OWNER,payload,changed,write=True)
         with pytest.raises(TenantLinearError):
             manage(cur,OWNER,{**payload,'agent_id':str(uuid4())},accepted,write=True)
+        for_ui={**data,'lead_id':0,'source_revision':browser_revision(accepted)}
+        click_id=str(uuid4())
+        pinned=pin_click(cur,OWNER,for_ui,accepted,click_id,received_us=accepted.accepted_us+100)
+        later=pin_click(cur,OWNER,for_ui,accepted,click_id,received_us=accepted.accepted_us+1000)
+        assert later==pinned and pinned['cutoff_us']==accepted.accepted_us+100
+        assert pinned['agent_id']==AGENT
+        assert not ({'peer','body','messages'} & pinned.keys())
+        with pytest.raises(TenantLinearError,match='training_tiktok_click_changed'):
+            pin_click(cur,OWNER,for_ui,replace(accepted,work_revision=6),click_id,received_us=accepted.accepted_us+5000)
+
+
+def test_operator_bridge_rejects_stale_browser_route_before_database(monkeypatch):
+    import asyncio
+    from tenant_tiktok_training_assignment import operator_manage
+    accepted=normalize(A,SOURCE,'fixture',11,sample())
+    reads=[]
+    async def gateway(profile,source,thread):
+        reads.append((profile,source,thread))
+        return accepted
+    monkeypatch.setattr('tenant_tiktok_api.fetch_training_assignment',gateway)
+    async def inaccessible(*args,**kwargs):
+        raise AssertionError('stale browser scope must not touch the database')
+    monkeypatch.setattr('worker_crm_capacity.session_io.run',inaccessible)
+    route={'provider':'tiktok','channel_id':SOURCE,'conversation_id':'fixture','lead_id':'0',
+           'expected_route_revision':'stale'}
+    with pytest.raises(TenantLinearError,match='external_route_changed'):
+        asyncio.run(operator_manage(OWNER,route,write=True))
+    assert reads==[(OWNER,SOURCE,'fixture')]
+    with pytest.raises(TenantLinearError,match='invalid_external_route'):
+        asyncio.run(operator_manage(OWNER,{**route,'lead_id':41}))
+    assert reads==[(OWNER,SOURCE,'fixture')]

@@ -66,12 +66,12 @@ async def verify_company_thread(profile, route):
     raise TenantLinearError("TikTok временно недоступен.", 503)
 
 
-async def fetch_training_assignment(profile, source, thread):
+async def fetch_training_assignment(profile, source, thread, *, owner_only=True):
     """Call the authenticated gateway outside the database transaction."""
     from tenant_tiktok_source import source_for
 
     tenant,actor=profile.get("tenant_id"),profile.get("telegram_id")
-    if not tenant or not actor or profile.get("role")!="owner" or not source_access(profile,"update") or source!=source_for(tenant):
+    if not tenant or not actor or owner_only and profile.get("role")!="owner" or not source_access(profile,"update") or source!=source_for(tenant):
         raise TenantLinearError("ai_permission_required",403)
     url,headers=gateway_target(tenant,actor)
     try:

@@ -321,7 +321,12 @@ def handler(member_from_request,origin,logger,resource, *, group_work_updates=No
                         from tenant_message_delivery import enrich_history
                         result=await enrich_history(profile,result)
                 elif resource=='agent_assignment':
-                    result=await asyncio.to_thread(assignment_options,profile,dict(query))
+                    if query.get('provider')=='tiktok':
+                        _expected(query,profile)
+                        from tenant_tiktok_training_assignment import operator_manage
+                        result=await operator_manage(profile,dict(query))
+                    else:
+                        result=await asyncio.to_thread(assignment_options,profile,dict(query))
                 elif resource=='agent_assignment_bulk':
                     result=await asyncio.to_thread(assignment_bulk_preview,profile,query.get('channel_id'),query.get('agent_id'))
                 elif resource=='group_legacy_resolution':
@@ -393,6 +398,10 @@ def handler(member_from_request,origin,logger,resource, *, group_work_updates=No
                 if resource=='quick_replies':
                     from tenant_dialog_quick_replies import quick_replies
                     result=await asyncio.to_thread(quick_replies,profile,payload)
+                    return web.json_response({'success':True,'result':result},headers=headers)
+                if resource=='agent_assignment' and payload.get('provider')=='tiktok':
+                    from tenant_tiktok_training_assignment import operator_manage
+                    result=await operator_manage(profile,payload,write=True)
                     return web.json_response({'success':True,'result':result},headers=headers)
                 if resource=='dialogs_lifecycle' and payload.get('action') in {'accept','start','close'}:
                     dialog_operation_attempt='dialog_'+payload['action']

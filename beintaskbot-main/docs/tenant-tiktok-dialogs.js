@@ -98,6 +98,7 @@
     if(view.workKey===key)return;
     view.workKey=key;
     view.workState=row;
+    view.readOnlyWork=readOnly===true;view.updateAgentAssignment?.();
     view.lifecycle.textContent=words()[row.state]||'';
     if(view.handlerName)view.handlerName.textContent=row.employee_name||((row.operator===String(context.member.telegram_id)&&context.member.display_name)||'');
     view.entry.replaceChildren();view.work.replaceChildren();
@@ -328,7 +329,7 @@
       view.readThrough=Math.max(view.readThrough,result.read_through||0);
       const latest=result.messages;
       if (older || !view.historyLoaded) view.earlier.hidden=latest.length<Number(params.limit) && !result.earlier_available;
-      view.historyLoaded=true;view.trainingReadOnly=result.read_only===true;view.updateTraining?.();
+      view.historyLoaded=true;view.trainingReadOnly=result.read_only===true;view.updateTraining?.();view.updateAgentAssignment?.();
       if(older)view.awaitingEarlier=result.earlier_pending===true;
       const seen=new Set(view.messages.map(row=>row.message));
       for(const row of latest){
@@ -710,6 +711,25 @@
     const menu=secondary.querySelector('[role="menu"]');
     if(menu&&context.source){
       const ctx=context;
+      if(ctx.member.role==='owner'&&typeof window.tenantOperator.openGroupSettings==='function'){
+        const label=({ru:'Назначить ИИ-агента',az:'AI agentini təyin et',en:'Assign AI agent'})[window.tenantI18n?.language]||'Assign AI agent';
+        const assignment=node('button',label);assignment.type='button';assignment.setAttribute('role','menuitem');
+        assignment.dataset.tiktokAgentAssignment='';
+        const admitted=()=>view.isCurrent()&&context===ctx&&view.historyLoaded===true&&view.readAccess?.allows()
+          &&view.verifiedSource===view.readAccess.routeRevision()&&!view.readOnlyWork&&!view.trainingReadOnly
+          &&view.workState?.state==='accepted'&&String(view.workState.operator)===String(ctx.member.telegram_id);
+        view.updateAgentAssignment=()=>{assignment.hidden=!admitted();};
+        view.updateAgentAssignment();
+        assignment.onclick=()=>{
+          if(!admitted())return;
+          const revision=view.verifiedSource,work=view.workState.revision;
+          if(assignment.closest('details'))assignment.closest('details').open=false;
+          void window.tenantOperator.openGroupSettings({provider:'tiktok',lead_id:0,channel_id:ctx.source,
+            conversation_id:view.id,channel_name:'TikTok',contact_name:row.title||row.thread,source_revision:revision},
+            {isCurrent:()=>admitted()&&view.verifiedSource===revision&&view.workState.revision===work});
+        };
+        menu.append(assignment);
+      }
       view.updateTraining=window.tenantOperator.appendEpisodeLearning?.(menu,
         ()=>({provider:'tiktok',channel_id:ctx.source,conversation_id:view.id,lead_id:0,
               source_revision:view.readAccess?.allows()&&view.verifiedSource||undefined}),
