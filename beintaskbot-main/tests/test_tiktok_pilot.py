@@ -115,6 +115,32 @@ class OwnerPilotTests(unittest.IsolatedAsyncioTestCase):
             projection.assert_called_once()
         self.assertEqual(self.dispatches,[])
 
+    async def test_activity_store_failure_preserves_history_but_acl_denial_does_not(self):
+        from psycopg import OperationalError
+        from tenant_linear_policy import TenantLinearError
+        from tenant_platform_core import TenantPlatformError
+        from tenant_tiktok_source import policy_key
+        from worker_crm_capacity import CapacityUnavailable
+        self.journal.bind_peer(*self.scope,"peer","peer-identity")
+        self.profile.update(role="operator",active=True,permissions=["dialogs"],
+            workflow={"policies":{policy_key(self.scope[1]):{"employee_ids":[100]}}})
+        params={**self.query,"inbox":"1","thread":"peer"}
+        for failure in (TenantPlatformError("store unavailable"), OperationalError("connection lost"),
+                        CapacityUnavailable()):
+            with self.subTest(failure=type(failure).__name__), \
+                 patch("tenant_tiktok_api._activity_timeline",side_effect=failure):
+                response=await self.crm.get(self.path,params=params)
+                self.assertEqual(response.status,200)
+                history=await response.json()
+                self.assertEqual([row["body"] for row in history["messages"]],["hello"])
+                self.assertNotIn("ai_activity_events",history)
+                self.assertNotIn("read_proof",history)
+        with patch("tenant_tiktok_api._activity_timeline",side_effect=TenantLinearError("denied",403)):
+            response=await self.crm.get(self.path,params=params)
+            self.assertEqual(response.status,403)
+            self.assertNotIn("messages",await response.json())
+        self.assertEqual(self.dispatches,[])
+
     async def test_native_task_reads_only_the_exact_tiktok_thread(self):
         from tenant_tiktok_api import prove_thread, read_linked_task_thread
         from tenant_linear_policy import TenantLinearError

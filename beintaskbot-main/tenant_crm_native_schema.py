@@ -133,7 +133,9 @@ def migrate_native_contacts(cur):
         ADD COLUMN IF NOT EXISTS sales_handoff JSONB NULL,
         ADD COLUMN IF NOT EXISTS sales_route_key TEXT NULL,
         ADD COLUMN IF NOT EXISTS sales_evidence_key TEXT NULL,
-        ADD COLUMN IF NOT EXISTS sales_rule_id UUID NULL""")
+        ADD COLUMN IF NOT EXISTS sales_rule_id UUID NULL,
+        ADD COLUMN IF NOT EXISTS sales_outcome TEXT NULL CHECK
+          (sales_outcome IN ('contacted','no_answer','interested','callback','demo','declined','deal_linked'))""")
     cur.execute("""DO $$ BEGIN
       IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid='saas_crm_native_tasks'::regclass
           AND conname='saas_native_task_company_fk') THEN

@@ -31,6 +31,9 @@ def provision_schema(cur):
       ON saas_ai_tool_operations(check_at,id) WHERE state='pending' AND context->>'mode'='automatic'""")
     cur.execute('''CREATE INDEX IF NOT EXISTS saas_ai_tool_operations_actor_idx
       ON saas_ai_tool_operations (tenant_id,agent_id,actor_id,created_at DESC)''')
+    cur.execute("""CREATE INDEX IF NOT EXISTS saas_ai_tool_operations_deal_history_idx
+        ON saas_ai_tool_operations(tenant_id,(result->>'deal_id'),resolved_at DESC,id DESC)
+        WHERE state='applied' AND tool_id IN ('deal.create','deal.move','deal.assign')""")
     cur.execute('''CREATE INDEX IF NOT EXISTS saas_ai_tool_operations_source_idx
       ON saas_ai_tool_operations (tenant_id,agent_id,(context->>'trigger_id'),(context->>'conversation_id'))
       WHERE state IN ('pending','applied')''')

@@ -78,8 +78,12 @@ const refresh=page=>page.evaluate(identity=>window.tenantInstagramDialogs.openRo
         at:new Date(messages[0].ts/1000+1000).toISOString(),note:'PRIVATE_AUDIT_BODY'};
       const stopped={id:'ai-transition:ea69ec1d-682c-44e0-a9ba-7408e98a211e',kind:'ai_agent_paused',
         at:new Date(messages[0].ts/1000+2000).toISOString()};
+      await text.focus();
+      await editorBefore.evaluate(node=>node.setSelectionRange(2,6));
       activity.push(created,created,stopped);
-      await refresh(page);
+      // Trigger the regular inbox poll without reopening the dialog or
+      // changing the message list, work revision or incoming cursor.
+      await page.evaluate(()=>document.dispatchEvent(new Event('visibilitychange')));
       const recorded=page.locator('[data-operator-timeline-event^="ai-"]');
       await recorded.last().waitFor();
       const labels={ru:['ИИ создал задачу','ИИ приостановлен в этом диалоге'],
@@ -91,6 +95,7 @@ const refresh=page=>page.evaluate(identity=>window.tenantInstagramDialogs.openRo
       assert(await editorBefore.evaluate(node=>node===document.querySelector('#operatorConversationContent .operator-composer textarea')));
       assert(await messageBefore.evaluate(node=>node===document.querySelector('[data-message-id="mid1"]')));
       assert.equal(await text.inputValue(),'Staff draft');
+      assert(await editorBefore.evaluate(node=>document.activeElement===node&&node.selectionStart===2&&node.selectionEnd===6));
 
       await page.locator('[data-ig-follow]').click();
       const live=page.locator('#operatorLiveFollowUps');await live.getByRole('combobox').selectOption('follow');

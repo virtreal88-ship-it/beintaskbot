@@ -9,10 +9,12 @@ from urllib.parse import urlsplit
 from uuid import UUID
 
 from aiohttp import ClientError, ClientSession, ClientTimeout, web
+from psycopg import Error as PostgresError
 
 from tenant_ai_agents_api import _expected, _origin
 from tenant_browser_calls_api import HEADERS, body
 from tenant_linear_policy import TenantLinearError
+from tenant_platform_core import TenantPlatformError
 from tenant_tiktok_source import source_access
 from worker_crm_capacity import CapacityUnavailable, WorkPool, session_io
 
@@ -307,8 +309,10 @@ def handler(member, origin, logger):
                             if activity_proof and 'messages' in response:
                                 try:
                                     response.update(await activity_io.run(_activity_timeline,profile,route,exact['source_revision']))
-                                except CapacityUnavailable:
-                                    pass  # Optional records never hold up TikTok history.
+                                except (CapacityUnavailable, TenantPlatformError, PostgresError):
+                                    # Keep ordinary history available if the optional event store is down.
+                                    # A confirmed ACL denial is a TenantLinearError and still reaches the caller.
+                                    pass
                     if phone:
                         current=await session_io.run(member,request,owner_only=False)
                         if (not source_access(current) or current["tenant_id"]!=profile["tenant_id"]

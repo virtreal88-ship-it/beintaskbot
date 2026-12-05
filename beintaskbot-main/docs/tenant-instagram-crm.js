@@ -198,5 +198,5 @@
       }
     }catch{/* Optional links do not prevent a native card from opening. */}
   }
-  window.tenantInstagramCrm={mount,origins};
+  window.tenantInstagramCrm={mount,origins,openChannel};
 })();

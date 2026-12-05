@@ -74,7 +74,8 @@ def _related(cur, tenant_id, values, *, profile=None, previous=None, from_dialog
 
 def create_deal(tenant_id, title, pipeline_id, stage_id, *, contact_id=None, responsible_id=None,
                 channel_id=None, conversation_id='', description='', deal_id=None, actor_id=None,
-                dialog_phone=None, operator_company=None, operator_profile=None, source_task_id=None, connection=None):
+                dialog_phone=None, operator_company=None, operator_profile=None, source_task_id=None,
+                sales_task_version=None, sales_route_proof=None, connection=None):
     from_dialog = dialog_phone is not None
     if from_dialog and not isinstance(dialog_phone, str):
         raise ValueError('invalid dialog phone')
@@ -87,6 +88,7 @@ def create_deal(tenant_id, title, pipeline_id, stage_id, *, contact_id=None, res
     ident = _uuid(deal_id, 'deal id') if deal_id else str(uuid.uuid4())
     task_company = None
     task_operator_company = None
+    sales_keys = None
     if source_task_id:
         source_task_id = _uuid(source_task_id,'source task')
         if actor_id is None or not deal_id or operator_company is not None or any(fields[n] for n in (3,5,6)) or from_dialog:
@@ -122,6 +124,11 @@ def create_deal(tenant_id, title, pipeline_id, stage_id, *, contact_id=None, res
                 if task['deal_id'] and str(task['deal_id']) != ident:
                     raise CRMAccessError('task_already_linked',409)
                 require_local_relation(cur,tenant_id,'deal')
+                if task.get('sales_handoff') and not task['deal_id']:
+                    from tenant_sales_task_deals import create_identity
+                    sales_keys=create_identity(cur,profile,task,sales_task_version,sales_route_proof)
+                elif not task.get('sales_handoff') and (sales_task_version is not None or sales_route_proof is not None):
+                    raise CRMAccessError('task_context_changed',409)
                 visible_context(cur,profile,task)
                 if task.get('channel_id') and not task.get('related_dialog'):
                     raise CRMAccessError('task_origin_unavailable',404)
@@ -134,7 +141,8 @@ def create_deal(tenant_id, title, pipeline_id, stage_id, *, contact_id=None, res
                     task_operator_company = current_operator_company(cur,tenant_id,profile,task['operator_company_ref'])
                     if not task_operator_company or not feature_for(profile):
                         raise CRMAccessError('company_unavailable',404)
-                fields = (*fields[:3],task['contact_id'],fields[4],task['channel_id'],task['conversation_id'],fields[7])
+                contact = sales_keys['contact'] if sales_keys is not None else task['contact_id']
+                fields = (*fields[:3],contact,fields[4],task['channel_id'],task['conversation_id'],fields[7])
             _related(cur, tenant_id, fields, profile=profile, from_dialog=from_dialog or bool(source_task_id),
                      authorized_task_route=bool(source_task_id))
             if fields[5]:
@@ -178,6 +186,9 @@ def create_deal(tenant_id, title, pipeline_id, stage_id, *, contact_id=None, res
                 if not row or (row['title'],row['pipeline_id'],row['stage_id'],str(row['contact_id'] or ''),row['responsible_id'],str(row['channel_id'] or ''),row['conversation_id'],row['description']) != (fields[0],fields[1],fields[2],str(fields[3] or ''),fields[4],str(fields[5] or ''),fields[6],fields[7]): raise ValueError('deal id conflict')
             if row.get('dialog_phone', '') != dialog_phone:
                 raise ValueError('deal id conflict')
+            if created:
+                from tenant_sales_deal_events import record
+                record(cur,tenant_id,actor_id,row)
             if company:
                 save_created_binding(cur, company, ident, created=created)
             if source_task_id:
@@ -188,9 +199,14 @@ def create_deal(tenant_id, title, pipeline_id, stage_id, *, contact_id=None, res
                         from tenant_deal_operator_company import _save
                         _save(cur,tenant_id,actor_id,('native',ident),'',None,task_operator_company['account'],
                               task_operator_company['generation'],task_operator_company['instance_id'])
+                    if sales_keys and sales_keys['external_route']:
+                        from tenant_external_dialog_documents import _link
+                        _link(cur,tenant_id,actor_id,sales_keys['external_route'],('deal',ident),[('task',source_task_id)])
                     from tenant_native_task_context import audit
-                    cur.execute("""UPDATE saas_crm_native_tasks SET deal_id=%s::uuid,updated_at=clock_timestamp()
-                      WHERE tenant_id=%s::uuid AND id=%s::uuid""",(ident,tenant_id,source_task_id))
+                    cur.execute("""UPDATE saas_crm_native_tasks SET deal_id=%s::uuid,
+                      contact_id=COALESCE(contact_id,%s::uuid),updated_at=clock_timestamp()
+                      WHERE tenant_id=%s::uuid AND id=%s::uuid""",
+                      (ident,sales_keys['contact'] if sales_keys is not None else None,tenant_id,source_task_id))
                     audit(cur,tenant_id,actor_id,source_task_id,'task_deal_created',{'deal_id':ident})
             else:
                 from tenant_crm_native_tasks import maybe_create_stage_task
@@ -334,7 +350,7 @@ def update_deal(tenant_id, deal_id, title, pipeline_id, stage_id, *, contact_id=
                 _related(cur, tenant_id, fields, profile=profile, previous=previous)
             else:
                 _related(cur, tenant_id, fields)
-                cur.execute("SELECT stage_id FROM saas_crm_native_deals WHERE tenant_id=%s::uuid AND id=%s::uuid AND archived_at IS NULL FOR UPDATE",(tenant_id,ident))
+                cur.execute("SELECT pipeline_id,stage_id,responsible_id FROM saas_crm_native_deals WHERE tenant_id=%s::uuid AND id=%s::uuid AND archived_at IS NULL FOR UPDATE",(tenant_id,ident))
                 previous=cur.fetchone()
             if (previous and managed(profile, 'deal')
                     and (previous['title'], previous['pipeline_id'], previous['stage_id'],
@@ -358,6 +374,8 @@ def update_deal(tenant_id, deal_id, title, pipeline_id, stage_id, *, contact_id=
                 stamp=row['updated_at'].isoformat() if row.get('updated_at') else str(uuid.uuid4())
                 maybe_create_stage_task(cur,tenant_id,row,event_key=f"stage-entered:{row['id']}:{previous['stage_id']}:{row['stage_id']}:{stamp}")
             if row:
+                from tenant_sales_deal_events import record
+                if previous:record(cur,tenant_id,actor_id,row,previous)
                 sync = queue_edit(cur, tenant_id, actor_id, profile, 'deal', row, previous)
                 if sync is not None: row = {**row, 'sync': sync}
         conn.commit()
@@ -392,11 +410,13 @@ def set_deal_stage(tenant_id,deal_id,stage_id):
     with _connect() as conn:
         _ensure_schema(conn)
         with conn.cursor() as cur:
-            cur.execute("SELECT pipeline_id FROM saas_crm_native_deals WHERE tenant_id=%s::uuid AND id=%s::uuid AND archived_at IS NULL FOR UPDATE",(tenant_id,ident)); row=cur.fetchone()
+            cur.execute("SELECT pipeline_id,stage_id FROM saas_crm_native_deals WHERE tenant_id=%s::uuid AND id=%s::uuid AND archived_at IS NULL FOR UPDATE",(tenant_id,ident)); row=cur.fetchone()
             if not row:return None
             cur.execute("SELECT 1 FROM saas_tenant_pipeline_stages s JOIN saas_tenant_pipelines p USING(tenant_id,pipeline_id) WHERE s.tenant_id=%s::uuid AND s.pipeline_id=%s AND s.stage_id=%s AND p.active=TRUE",(tenant_id,row['pipeline_id'],stage))
             if not cur.fetchone():raise ValueError('stage outside deal pipeline')
             cur.execute("UPDATE saas_crm_native_deals SET stage_id=%s,updated_at=now() WHERE tenant_id=%s::uuid AND id=%s::uuid RETURNING id,title,pipeline_id,stage_id,contact_id,responsible_id,company_id,channel_id,conversation_id",(stage,tenant_id,ident)); result=cur.fetchone()
+            from tenant_sales_deal_events import record
+            record(cur,tenant_id,None,result,row)
         conn.commit()
     return result
 
@@ -410,7 +430,12 @@ def assign_deal_responsible(tenant_id,deal_id,responsible_id):
         with conn.cursor() as cur:
             cur.execute("SELECT 1 FROM saas_tenant_members WHERE tenant_id=%s::uuid AND telegram_id=%s AND active=TRUE",(tenant_id,assignee))
             if not cur.fetchone():raise ValueError('responsible unavailable')
+            cur.execute("SELECT responsible_id FROM saas_crm_native_deals WHERE tenant_id=%s::uuid AND id=%s::uuid AND archived_at IS NULL FOR UPDATE",(tenant_id,ident))
+            previous=cur.fetchone()
+            if previous is None:return None
             cur.execute("UPDATE saas_crm_native_deals SET responsible_id=%s,updated_at=now() WHERE tenant_id=%s::uuid AND id=%s::uuid AND archived_at IS NULL RETURNING id,title,pipeline_id,stage_id,contact_id,responsible_id,company_id,channel_id,conversation_id",(assignee,tenant_id,ident)); row=cur.fetchone()
+            from tenant_sales_deal_events import record
+            record(cur,tenant_id,None,row,previous)
         conn.commit()
     return row
 
@@ -498,6 +523,8 @@ def move_deal_stage(tenant_id, deal_id, stage_id, *, expected_updated_at, actor_
             from tenant_crm_native_tasks import maybe_create_stage_task
             maybe_create_stage_task(cur, tenant_id, row,
                 event_key=f"stage-entered:{ident}:{previous['stage_id']}:{stage}:{row['updated_at'].isoformat()}")
+            from tenant_sales_deal_events import record
+            record(cur,tenant_id,actor_id,row,previous)
             sync = queue_edit(cur, tenant_id, actor_id, profile, 'deal', row, previous)
             if sync is not None:
                 row = {**row, 'sync': sync}
