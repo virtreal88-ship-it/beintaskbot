@@ -41,7 +41,7 @@ def test_select_ambiguity_and_versioned_link(workspace,monkeypatch):
     assert linked['deal_id']==second
     with pytest.raises(CRMAccessError,match='task_already_linked'):
         service.link(PROFILE,origin,first,linked['task_version'])
-    assert workspace.execute('SELECT deal_id,contact_id FROM saas_crm_native_tasks WHERE id=%s',(origin,))==[
+    assert workspace.execute('SELECT deal_id::text,contact_id::text FROM saas_crm_native_tasks WHERE id=%s',(origin,))==[
         {'deal_id':second,'contact_id':contact}]
 
 

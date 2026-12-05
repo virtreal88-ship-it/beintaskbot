@@ -107,6 +107,7 @@ jobs:
           tests/test_sales_task_deals.py
           tests/test_sales_deal_events.py
           tests/test_sales_deal_sources.py
+          tests/test_sales_deal_evidence.py
           tests/test_ai_tool_grant_revalidation.py
           tests/test_ai_tool_receipt_access.py
           tests/test_ai_tool_audit_reason.py

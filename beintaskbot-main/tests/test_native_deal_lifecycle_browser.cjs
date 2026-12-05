@@ -3,7 +3,8 @@ const {chromium}=require(process.env.PLAYWRIGHT_PATH||'../.support-test-deps/nod
 const html=fs.readFileSync('docs/tenant-app.html','utf8');
 const section=html.slice(html.indexOf('  function mountNativeDealLifecycle('),html.indexOf('  async function mountNativeDealSources('));
 assert.match(section,/mountNativeDealLifecycle/);
-const sourceLinks=html.slice(html.indexOf('  async function mountNativeDealSources('),html.indexOf('  function renderNativeDealCard('));
+const sourceLinks=html.slice(html.indexOf('  async function mountNativeDealSources('),html.indexOf('  async function mountNativeDealEvidence('));
+const evidence=html.slice(html.indexOf('  async function mountNativeDealEvidence('),html.indexOf('  function renderNativeDealCard('));
 (async()=>{
  const browser=await chromium.launch({headless:true,executablePath:process.env.CHROMIUM_EXECUTABLE_PATH||'/usr/bin/chromium',args:['--no-sandbox']});
  try{
@@ -63,6 +64,23 @@ const sourceLinks=html.slice(html.indexOf('  async function mountNativeDealSourc
    await page.evaluate(()=>window.scope=false);
    await links.getByRole('button',{name:'Instagram'}).click();
    assert.deepEqual(await page.evaluate(()=>opened),['dialogs','tiktok']);
+   await page.evaluate(code=>{
+    const state={me:{tenant_id:'fixture-company',telegram_id:11}};
+    window.opened=[];window.scope=true;
+    window.tenantTaskFlow={openLinkedTask:async(id,source)=>opened.push([id,source])};
+    window.tenantSupportInbox={openLinked:async id=>opened.push(['case',id])};
+    const id='92641cae-cb75-46f8-8959-149d96d30d5a',at='2026-12-05T08:00:00Z';
+    const api=async()=>({events:['task_completed','case_opened','ai_deal_stage'].map(kind=>({id,at,kind})),limited:false});
+    const fn=new Function('state','api',code+';return mountNativeDealEvidence;')(state,api);
+    return fn(document.querySelector('main'),'deal',()=>window.scope,document.querySelector('main'));
+   },evidence);
+   const events=page.locator('[data-deal-history-evidence]');
+   assert.match(await events.textContent(),/Задача выполнена.*Обращение создано.*ИИ сменил этап/);
+   await events.getByRole('button',{name:/Задача выполнена/}).click();
+   await events.getByRole('button',{name:/Обращение создано/}).click();
+   assert.deepEqual(await page.evaluate(()=>opened),[
+    ['92641cae-cb75-46f8-8959-149d96d30d5a',{kind:'deal',id:'deal'}],
+    ['case','92641cae-cb75-46f8-8959-149d96d30d5a']]);
    await page.close();
   }
   console.log('PASS native deal lifecycle view 390 and 1440');

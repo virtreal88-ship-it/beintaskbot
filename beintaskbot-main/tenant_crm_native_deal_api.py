@@ -52,6 +52,12 @@ def handler(member_from_request,origin,logger,*,company_relation=False):
                 return web.json_response({'success':True,'data':_jsonable(result)},
                     headers={'Cache-Control':'no-store'})
             if request.method=='GET':
+                if deal_id and request.query.get('history_evidence')=='1':
+                    if not {'expected_tenant_id','expected_user_id'} <= request.query.keys():
+                        raise CRMContextError('contacts_context_changed',409)
+                    from tenant_sales_deal_evidence import read
+                    result=await record_read_io.run(read,tenant_id,actor,deal_id)
+                    return web.json_response({'success':True,**result},headers={'Cache-Control':'no-store'})
                 if deal_id and request.query.get('history_sources')=='1':
                     if not {'expected_tenant_id','expected_user_id'} <= request.query.keys():
                         raise CRMContextError('contacts_context_changed',409)

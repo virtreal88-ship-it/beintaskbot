@@ -18,7 +18,7 @@ def _record(cur,profile,deal_id):
     return profile,_independent(cur,tenant,actor,'deal',deal_id)
 
 
-def _connect_route(cur,profile,deal):
+def _connect_route(cur,profile,deal,*,ordinary=False):
     if not deal.get('channel_id') or not deal.get('conversation_id'):
         return None
     tenant=profile['tenant_id']
@@ -32,7 +32,9 @@ def _connect_route(cur,profile,deal):
            'lead_id':match['lead_id'],'conversation_id':deal['conversation_id']}
     try:
         from tenant_dialog_crm_relations import _route
-        _route(cur,profile,route)
+        _,_,_,visible=_route(cur,profile,route)
+        if ordinary and visible.get('owner_overview_read_only'):
+            return None
     except TenantLinearError as error:
         if error.status not in (403,404,409):
             raise
