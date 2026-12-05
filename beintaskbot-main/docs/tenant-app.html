@@ -859,6 +859,48 @@ body[data-app-ui=kwid] .app-avatar-button{position:relative;border-radius:50%}
     };
     button.onclick=load;void load();
   }
+  async function mountNativeDealSources(parent,id,current,modal){
+    const c=({ru:{title:'Переписка по сделке',partial:'Показаны не все источники. Проверьте доступность каналов.',widget:'Виджет сайта'},
+      az:{title:'Sövdələşmə üzrə yazışmalar',partial:'Bütün mənbələr göstərilmir. Kanalları yoxlayın.',widget:'Sayt vidceti'},
+      en:{title:'Linked conversations',partial:'Some sources are not listed. Check channel availability.',widget:'Website widget'}}[window.tenantI18n?.language]||
+      {title:'Sövdələşmə üzrə yazışmalar',partial:'Bütün mənbələr göstərilmir. Kanalları yoxlayın.',widget:'Sayt vidceti'});
+    const section=document.createElement('section'),title=document.createElement('h3'),status=document.createElement('p'),choices=document.createElement('div');
+    title.textContent=c.title;status.setAttribute('role','status');status.className='sub';status.textContent='…';
+    section.dataset.dealHistorySources='';section.append(title,choices,status);parent.append(section);
+    const member=state.me,identity={expected_tenant_id:String(member?.tenant_id),expected_user_id:String(member?.telegram_id)};
+    const valid=()=>current()&&section.isConnected&&String(state.me?.tenant_id)===identity.expected_tenant_id&&String(state.me?.telegram_id)===identity.expected_user_id;
+    const labels={connect:'WhatsApp',instagram:'Instagram',tiktok:'TikTok',operator_widget:c.widget};
+    try{
+      const result=await api('/api/platform/crm/native/deals/'+encodeURIComponent(id)+'?'+new URLSearchParams({...identity,history_sources:'1'}));
+      if(!valid())return;
+      if(!Array.isArray(result.routes)||result.routes.length>13)throw Error('invalid_history_sources');
+      const count=new Map(),used=new Set();
+      for(const route of result.routes){
+        if(!Object.hasOwn(labels,route?.provider)||typeof route.channel_id!=='string'||typeof route.conversation_id!=='string')continue;
+        const key=[route.provider,route.channel_id,route.conversation_id].join(':');
+        if(used.has(key))continue;used.add(key);
+        const index=(count.get(route.provider)||0)+1;count.set(route.provider,index);
+        const button=document.createElement('button');button.type='button';button.className='outline';
+        button.textContent=labels[route.provider]+(index===1?'':' '+index);
+        button.onclick=async()=>{
+          if(!valid())return;
+          modal.classList.remove('show');window.tenantAppNavigate?.('dialogs',true);
+          try{
+            if(route.provider==='instagram'||route.provider==='tiktok'){
+              if(!await window.tenantInstagramCrm?.openChannel(route,member))throw Error('source_unavailable');
+            }else await window.tenantOperator?.openDialog(route);
+          }catch{
+            const banner=$('operatorNotice');
+            if(banner&&String(state.me?.tenant_id)===identity.expected_tenant_id&&String(state.me?.telegram_id)===identity.expected_user_id)
+              banner.textContent=c.partial;
+          }
+        };
+        choices.append(button);
+      }
+      status.textContent=result.incomplete||result.limited?c.partial:'';
+      section.hidden=!choices.children.length&&!status.textContent;
+    }catch{if(valid())status.textContent=c.partial;}
+  }
   function renderNativeDealCard(x,current,historyContext){
     const body=$('nativeEntityBody'),modal=$('nativeEntityCard'),card=window.tenantKommoDealCard,c=card.copy();
     const labels=({ru:{edit:'Редактировать',link:'Привязать',unlink:'Отвязать',tasks:'Задачи',open:'Открыть',empty:'К сделке пока не привязаны задачи.'},
@@ -966,6 +1008,7 @@ body[data-app-ui=kwid] .app-avatar-button{position:relative;border-radius:50%}
       const node=document.createElement('section');let loaded=false;
       sections.push({key:'history',label:c.history,node,load:()=>{
         if(loaded)return;loaded=true;
+        void mountNativeDealSources(node,x.id,current,modal);
         mountNativeDealLifecycle(node,x.id,current);
         if(historyContext&&window.tenantCrmSyncHistory){
           const sync=document.createElement('div');node.append(sync);

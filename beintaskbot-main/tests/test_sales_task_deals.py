@@ -6,7 +6,8 @@ import pytest
 import tenant_sales_task_deals as service
 from tenant_crm_native_access import CRMAccessError
 from tenant_crm_native_tasks import NativeTaskAccessError
-from test_internal_ai_tools import A, B, CA, PROFILE, workspace, db, database
+from test_internal_ai_tools import A, B, CA, PROFILE, workspace, db
+from test_ai_customer_intake import channel, database, native_database, pglite_database
 from test_sales_deal_candidates import deal, stage
 from test_sales_outcome import create
 
@@ -179,9 +180,6 @@ def test_native_postgres_concurrent_sales_tasks_share_one_deal(workspace,monkeyp
         futures=[pool.submit(compete,task,version) for task,version in zip(tasks,versions)]
         assert sorted(f.result(timeout=15) for f in futures)==['created','reused_required']
     assert workspace.execute("SELECT count(*) AS n FROM saas_crm_native_deals WHERE contact_id=%s",(contact,))==[{'n':1}]
-
-
-from test_ai_customer_intake import channel
 
 
 def test_confirmed_fixture_dialog_can_link_deal_and_widget_reconnect_cannot(channel,workspace,monkeypatch):

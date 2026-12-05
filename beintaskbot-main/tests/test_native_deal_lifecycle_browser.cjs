@@ -1,8 +1,9 @@
 const fs=require('node:fs'),assert=require('node:assert/strict');
 const {chromium}=require(process.env.PLAYWRIGHT_PATH||'../.support-test-deps/node_modules/playwright');
 const html=fs.readFileSync('docs/tenant-app.html','utf8');
-const section=html.slice(html.indexOf('  function mountNativeDealLifecycle('),html.indexOf('  function renderNativeDealCard('));
+const section=html.slice(html.indexOf('  function mountNativeDealLifecycle('),html.indexOf('  async function mountNativeDealSources('));
 assert.match(section,/mountNativeDealLifecycle/);
+const sourceLinks=html.slice(html.indexOf('  async function mountNativeDealSources('),html.indexOf('  function renderNativeDealCard('));
 (async()=>{
  const browser=await chromium.launch({headless:true,executablePath:process.env.CHROMIUM_EXECUTABLE_PATH||'/usr/bin/chromium',args:['--no-sandbox']});
  try{
@@ -38,6 +39,30 @@ assert.match(section,/mountNativeDealLifecycle/);
    await page.evaluate(()=>{window.scope=false;window.finishRead();});
    await page.waitForFunction(()=>!document.querySelector('button').disabled);
    assert.equal(await list.count(),1,'discard response after permission/context change');
+   await page.evaluate(code=>{
+    const state={me:{tenant_id:'fixture-company',telegram_id:11}};
+    window.opened=[];window.scope=true;
+    window.tenantAppNavigate=(view)=>opened.push(view);
+    window.tenantInstagramCrm={openChannel:async route=>{opened.push(route.provider);return true;}};
+    window.tenantOperator={openDialog:async route=>opened.push(route.provider)};
+    const api=async()=>{
+     const route={channel_id:'canonical-source',conversation_id:'private-thread'};
+     return {routes:[
+       {...route,provider:'instagram'},{...route,provider:'tiktok'},
+       {...route,provider:'operator_widget'},{...route,provider:'connect'},{...route,provider:'connect'},
+       {...route,provider:'unsupported'}], limited:false,incomplete:false};
+    };
+    const fn=new Function('state','api','$',code+';return mountNativeDealSources;')(state,api,id=>document.getElementById(id));
+    return fn(document.querySelector('main'),'deal',()=>window.scope,document.querySelector('main'));
+   },sourceLinks);
+   const links=page.locator('[data-deal-history-sources]');
+   assert.deepEqual(await links.locator('button').allTextContents(),['Instagram','TikTok','Виджет сайта','WhatsApp']);
+   assert.doesNotMatch(await links.textContent(),/private-thread|unsupported/);
+   await links.getByRole('button',{name:'TikTok'}).click();
+   assert.deepEqual(await page.evaluate(()=>opened),['dialogs','tiktok']);
+   await page.evaluate(()=>window.scope=false);
+   await links.getByRole('button',{name:'Instagram'}).click();
+   assert.deepEqual(await page.evaluate(()=>opened),['dialogs','tiktok']);
    await page.close();
   }
   console.log('PASS native deal lifecycle view 390 and 1440');
