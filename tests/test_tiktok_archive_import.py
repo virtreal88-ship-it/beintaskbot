@@ -46,7 +46,7 @@ def postgres():
             result=json.loads(child.stdout.readline())
             if "error" in result:
                 raise AssertionError(result)
-            self.rows=[tuple(row.values()) for row in result["rows"]]
+            self.columns=tuple(result["rows"][0]) if result["rows"] else (); self.rows=[tuple(row.values()) for row in result["rows"]]
             self.rowcount=len(self.rows)
         def execute(self,sql,values=()):
             if not self.active:
