@@ -163,6 +163,10 @@ def feature_routes(context: TenantWebContext) -> list[tuple[str, str, Handler]]:
         ('/api/platform/crm/deal-approvals', deal_completion_handler(member, origin, deal_provider(context.crm_request, context.wait_slot), logger, review=True), ('GET', 'POST')),
     ]
     routes = [(method, path, handle) for path, handle, methods in bindings for method in methods]
+    from tenant_zernio_webhook import worker_route as zernio_worker_route
+    zernio=zernio_worker_route()
+    if zernio is not None:
+        routes.append(zernio)
     routes.extend(ai_agent_routes(context,message_updates=message_updates))
     routes.extend(learning_mcp_routes(context.member))
     return routes

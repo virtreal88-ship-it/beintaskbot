@@ -109,10 +109,13 @@ def set_active(cur, tenant_id, source_id, incarnation, *, active):
 
 
 def _binding(cur, tenant, source, incarnation, *, active=False):
-    states = "state='active'" if active else "state IN ('staged','active')"
-    cur.execute(f"""SELECT account_id,state,activated_at FROM saas_zernio_tiktok_bindings
-        WHERE tenant_id=%s::uuid AND source_id=%s::uuid AND incarnation=%s::uuid
-        AND {states} FOR SHARE""", (tenant,source,incarnation))
+    from tenant_scoped_access import ACTIVE_TENANT_STATUSES
+    states = "b.state='active'" if active else "b.state IN ('staged','active')"
+    cur.execute(f"""SELECT b.account_id,b.state,b.activated_at FROM saas_zernio_tiktok_bindings b
+        JOIN saas_tenants t ON t.id=b.tenant_id
+        WHERE b.tenant_id=%s::uuid AND b.source_id=%s::uuid AND b.incarnation=%s::uuid
+          AND t.status=ANY(%s::text[]) AND {states} FOR SHARE OF b,t""",
+        (tenant,source,incarnation,sorted(ACTIVE_TENANT_STATUSES)))
     result = cur.fetchone()
     if result is None:
         raise InboxError("binding_changed")
