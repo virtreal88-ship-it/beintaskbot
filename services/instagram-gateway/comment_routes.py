@@ -29,6 +29,9 @@ def register(app,direct):
         if direct.provider.status()['state']!='connected':raise web.HTTPConflict()
         try:
             if request.method=='GET':
+                if list(request.query.items())==[('ai_capability','1')]:
+                    result=await asyncio.to_thread(comments.ai_capability,direct)
+                    return web.json_response(result,headers={'Cache-Control':'no-store'})
                 if set(request.query)=={'ai_candidate','publication'} and len(request.query)==2:
                     result=await asyncio.to_thread(comments.ai_candidate,direct,
                                                   request.query['publication'],request.query['ai_candidate'])

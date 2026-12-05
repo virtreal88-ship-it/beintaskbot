@@ -159,6 +159,23 @@ def test_ai_candidate_is_private_exact_incoming_and_never_sends(lead):
         ai_candidate(direct,'301','120')
     with closing(direct.provider.source.connect()) as db,db:
         db.execute("UPDATE ig_comments SET peer='7' WHERE id='120'")
-        db.execute("INSERT INTO ig_comment_ops VALUES('42','op','10','120','public_reply','x','unknown',NULL,?)",(time.time(),))
+        db.execute("INSERT INTO ig_comment_ops(owner,request,actor,comment,action,digest,state,receipt,created) VALUES('42','op','10','120','public_reply','x','unknown',NULL,?)",(time.time(),))
     assert ai_candidate(direct,'301','120')['pending_or_done']
     graph.request.assert_not_called()
+
+
+def test_comment_generation_capabilities_require_positive_current_reply(lead):
+    from direct_comments import ai_capability
+    direct,base=lead
+    graph=direct.provider.client.return_value
+    assert not ai_capability(direct)['comments_read']
+    with closing(direct.provider.source.connect()) as db,db:
+        db.execute("INSERT INTO ig_comment_sync(owner,status) VALUES('42','ok')")
+        db.execute("""INSERT INTO ig_comment_ops(owner,request,actor,comment,action,digest,state,receipt,created,generation)
+          VALUES('42','historic','10','120','public_reply','d','accepted','555',?,'old')""",(int(time.time()),))
+    assert ai_capability(direct)=={'provider':'instagram','generation':base['generation'],'connected':True,
+                                   'comments_read':True,'comments_reply':False,'schema':1}
+    graph.request.return_value={'id':'556'}
+    assert command(direct,'10',{**base,'action':'public_reply','text':'Synthetic reply'})['state']=='accepted'
+    assert ai_capability(direct)['comments_reply']
+    graph.request.assert_called_once()

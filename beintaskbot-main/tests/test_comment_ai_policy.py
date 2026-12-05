@@ -111,3 +111,54 @@ def test_draft_delegates_one_public_comment_without_direct_or_crm_side_effects(m
     assert args[1:4]==('instagram','source','public-comment:'+route.revision)
     assert len(args[5])==1 and '502072240' not in args[5][0]['body']
     assert 'tool_route' not in kwargs and kwargs['public_comment'] is True
+
+
+def test_capability_does_not_infer_reply_from_connectivity(monkeypatch):
+    import asyncio
+    import tenant_comment_ai_source as source
+    import tenant_instagram_api,tenant_instagram_source
+    monkeypatch.setattr(tenant_instagram_source,'source_for',lambda tenant:'current-source')
+    monkeypatch.setattr(tenant_instagram_source,'allowed',lambda p,action:True)
+    monkeypatch.setattr(tenant_instagram_api,'target',lambda p,res:('private',{'pin':res}))
+    data={'provider':'instagram','generation':GEN,'connected':True,'comments_read':True,'comments_reply':False,'schema':1}
+    async def exchange(url,headers,params):
+        assert (url,headers,params)==('private',{'pin':'comments'},{'ai_capability':'1'})
+        return dict(data)
+    monkeypatch.setattr(source,'_get',exchange)
+    profile={'tenant_id':'current-company','telegram_id':7}
+    assert not asyncio.run(source.capability(profile,'instagram','current-source'))['comments_reply']
+    with pytest.raises(TenantLinearError):
+        asyncio.run(source.capability(profile,'instagram','other-source'))
+    data['comments_reply']='true'
+    with pytest.raises(TenantLinearError):
+        asyncio.run(source.capability(profile,'instagram','current-source'))
+
+
+def test_comment_opt_in_uses_sealed_current_capability_not_browser_or_direct(monkeypatch):
+    import asyncio
+    import tenant_comment_ai_source as source
+    import tenant_comment_ai_selection as selection
+    profile={'tenant_id':'company','telegram_id':7,'role':'owner','active':True}
+    underlying=[{'provider':'instagram','id':'current','name':'Instagram'},
+                {'provider':'connect','id':'wa','name':'WhatsApp'}]
+    async def verified(*args):
+        return {'provider':'instagram','generation':GEN,'connected':True,'comments_read':True,
+                'comments_reply':True,'schema':1,'source_id':'current'}
+    monkeypatch.setattr(source,'capability',verified)
+    monkeypatch.setattr(selection,'time',lambda:100)
+    proof=asyncio.run(selection.verify(profile,underlying))
+    virtual={'provider':'instagram_comments','channel_id':'current'}
+    assert selection.options(profile,underlying,proof,ready=True,now=102)==[
+        {'id':'current','provider':'instagram_comments','name':'Instagram'}]
+    assert selection.options(profile,underlying,proof,ready=False,now=102)==[]
+    assert selection.options(profile,underlying,proof,ready=True,now=131)==[]
+    pinned=selection.pin(profile,virtual,proof,ready=True,now=102)
+    assert pinned['comment_generation']==GEN and pinned['comment_activated_at']==102
+    assert selection.pin(profile,virtual,proof,ready=True,previous=pinned,now=119)==pinned
+    assert selection.pin(profile,virtual,proof,ready=True,previous=pinned,reactivated=True,now=119)['comment_activated_at']==119
+    with pytest.raises(TenantLinearError):
+        selection.pin(profile,virtual,{'seal':True},ready=True,now=102)
+    with pytest.raises(TenantLinearError):
+        selection.pin({**profile,'telegram_id':8},virtual,proof,ready=True,now=102)
+    with pytest.raises(TenantLinearError):
+        selection.pin(profile,{**virtual,'provider':'instagram'},proof,ready=True,now=102)

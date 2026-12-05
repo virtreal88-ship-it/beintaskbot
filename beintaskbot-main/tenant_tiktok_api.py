@@ -207,7 +207,7 @@ def handler(member, origin, logger):
             if len(request.query) != len(set(request.query)):
                 return error("invalid_request", 400)
             params = {k: v for k, v in request.query.items() if k not in {"expected_tenant_id", "expected_user_id"}}
-            if params.get("comments")=="ai_candidate":
+            if params.get("comments") in ("ai_candidate","ai_capability"):
                 # The private exact evidence read is not a browser endpoint.
                 return error("invalid_request",400)
             if workspace:

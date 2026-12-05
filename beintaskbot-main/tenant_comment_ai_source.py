@@ -4,21 +4,24 @@ from tenant_comment_ai_policy import observation, target_fields
 from tenant_linear_policy import TenantLinearError
 
 
-def _target(profile,provider,source,publication,comment):
+def _target(profile,provider,source,publication=None,comment=None):
     if provider=='instagram':
         from tenant_instagram_api import target
         from tenant_instagram_source import allowed,source_for
         if not source or source!=source_for(profile['tenant_id']) or not allowed(profile,'update'):
             raise TenantLinearError('comment_source_unavailable',404)
         url,headers=target(profile,'comments')
-        params={'publication':publication,'ai_candidate':comment}
-    else:
+        params={'publication':publication,'ai_candidate':comment} if comment is not None else {'ai_capability':'1'}
+    elif provider=='tiktok':
         from tenant_tiktok_api import gateway_target
         from tenant_tiktok_source import source_access,source_for
         if not source or source!=source_for(profile['tenant_id']) or not source_access(profile,'update'):
             raise TenantLinearError('comment_source_unavailable',404)
         url,headers=gateway_target(profile['tenant_id'],profile['telegram_id'])
-        params={'comments':'ai_candidate','video':publication,'comment':comment}
+        params=({'comments':'ai_candidate','video':publication,'comment':comment} if comment is not None
+                else {'comments':'ai_capability'})
+    else:
+        raise TenantLinearError('comment_source_unavailable',404)
     return url,headers,params
 
 
@@ -47,6 +50,19 @@ async def read(profile, provider, source, generation, publication, comment):
     url,headers,params=_target(profile,provider,source,publication,comment)
     data=await _get(url,headers,params)
     return observation(provider,generation,publication,comment,data)
+
+
+async def capability(profile,provider,source):
+    """Only private current-generation attestations may build the editor catalog."""
+    url,headers,params=_target(profile,provider,source)
+    data=await _get(url,headers,params)
+    if (not isinstance(data,dict) or set(data)!={'provider','generation','connected','comments_read','comments_reply','schema'}
+            or type(data['schema']) is not int or data['schema']!=1 or data['provider']!=provider
+            or any(type(data[k]) is not bool for k in ('connected','comments_read','comments_reply'))):
+        raise TenantLinearError('comment_source_unavailable',503)
+    target_fields(provider,data['generation'],'1','1')
+    # The identifier comes from the signed private route, never its response.
+    return {**data,'source_id':source}
 
 
 def generate_draft(profile, source, current, request_id, context, recheck):

@@ -92,6 +92,17 @@ def inbox(journal,scope,actor,before=None):
                 "head":newest or 0,"before":rows[49]["seq"] if len(rows)>50 else None}
 
 
+def ai_capability(journal,scope,*,can_read,can_reply):
+    with closing(journal.connection()) as db:
+        db.execute("BEGIN")
+        gen=generation(db,scope)
+        proof=db.execute("""SELECT 1 FROM comment_outbox WHERE tenant=? AND account=? AND generation=?
+          AND status='accepted' AND receipt IS NOT NULL AND created>=? LIMIT 1""",
+          (*scope,gen,int(time.time())-7*86400)).fetchone()
+    return {'provider':'tiktok','generation':gen,'connected':True,
+            'comments_read':can_read is True,'comments_reply':bool(can_read and can_reply and proof),'schema':1}
+
+
 def ai_candidate(journal,scope,video,comment):
     """Only the exact current generation and an observed native comment."""
     if not all(isinstance(value,str) and re.fullmatch(r'[0-9]{1,30}',value) for value in (video,comment)):

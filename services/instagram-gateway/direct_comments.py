@@ -38,6 +38,8 @@ def install(db):
            PRIMARY KEY(owner,actor))""",
     ):
         db.execute(sql)
+    if not any(row['name']=='generation' for row in db.execute('PRAGMA table_info(ig_comment_ops)')):
+        db.execute('ALTER TABLE ig_comment_ops ADD COLUMN generation TEXT')
 
 
 def ident(value):
@@ -231,6 +233,23 @@ def listing(direct,before=None,*,only_ids=None,actor=None):
                 'sync_status':status[0] if status else 'pending','summary':summary(db,owner,actor) if actor else None}
 
 
+def ai_capability(direct):
+    """Return a current account-generation capability, without customer data."""
+    identity=direct.inbox.page_identity()
+    owner,_,_=direct.session()
+    if owner!=identity['account_id']:
+        raise LookupError('account_changed')
+    with closing(direct.provider.source.connect()) as db:
+        db.execute('BEGIN')
+        status=db.execute('SELECT status FROM ig_comment_sync WHERE owner=?',(owner,)).fetchone()
+        read=bool(status and status['status']=='ok')
+        proof=db.execute("""SELECT 1 FROM ig_comment_ops WHERE owner=? AND generation=?
+          AND action='public_reply' AND state='accepted' AND receipt IS NOT NULL
+          AND created>=? LIMIT 1""",(owner,identity['generation'],int(time.time())-7*86400)).fetchone()
+    return {'provider':'instagram','generation':identity['generation'],'connected':True,
+            'comments_read':read,'comments_reply':bool(read and proof),'schema':1}
+
+
 def ai_candidate(direct, media, comment):
     """Private read of one active public comment, never a Direct route."""
     if not ident(media) or not ident(comment):
@@ -346,8 +365,8 @@ def command(direct,actor,data):
                 return {'state':'private_reply_unavailable'}
             if row['kind']!='LIVE' and not 0<=time.time()-row['created']<7*86400:
                 return {'state':'private_reply_unavailable'}
-        db.execute("""INSERT INTO ig_comment_ops(owner,request,actor,comment,action,digest,state,created)
-            VALUES(?,?,?,?,?,?,'unknown',?)""",(owner,request,actor,key,action,digest,int(time.time())))
+        db.execute("""INSERT INTO ig_comment_ops(owner,request,actor,comment,action,digest,state,created,generation)
+            VALUES(?,?,?,?,?,?,'unknown',?,?)""",(owner,request,actor,key,action,digest,int(time.time()),data['generation']))
     receipt=None;state='unknown'
     try:
         if action=='private_reply':

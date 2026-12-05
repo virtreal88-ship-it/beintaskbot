@@ -455,7 +455,7 @@ def refresh_configuration_catalog(profile, remote_pipelines):
     return configuration_options(profile)
 
 
-def save_agent(profile, data, *, agent_id=None, connection=None):
+def save_agent(profile, data, *, agent_id=None, connection=None, comment_proof=None):
     creating = agent_id is None
     clean_data = {key: value for key, value in data.items() if key != 'expected_version'} if isinstance(data, dict) else data
     patch = validate_agent(clean_data, creating=creating)
@@ -563,9 +563,7 @@ def save_agent(profile, data, *, agent_id=None, connection=None):
             for scope in patch.get('scopes', []):
                 from tenant_comment_ai_policy import COMMENT_SCOPES
                 if scope.get('provider') in COMMENT_SCOPES:
-                    # Fail closed until the verified options/readiness and
-                    # lifecycle are wired. No partial rollout may activate it.
-                    raise TenantLinearError('comment_source_unavailable',409)
+                    continue  # Authorized and pinned with exact capability below.
                 if scope.get('provider') == 'all_channels':
                     cur.execute('''SELECT 1 FROM saas_tenant_members WHERE tenant_id=%s::uuid
                       AND telegram_id=%s AND active AND role='owner' FOR SHARE''', (tenant,actor))
@@ -636,6 +634,8 @@ def save_agent(profile, data, *, agent_id=None, connection=None):
                     platform_selected = platform_service_ready() and (not patch.get('model') or platform_model_allowed(patch.get('model')))
                     if readiness.get('enabled') is not True or (not platform_selected and (not readiness.get('secrets') or metadata.get('enabled') is not True or metadata.get('consent') is not True)):
                         raise TenantLinearError('Əvvəlcə AI Agents və mövcud Chat AI ayarlarını tamamlayın.', 409)
+                from tenant_comment_ai_selection import bind
+                patch['scopes']=bind(cur,tenant,actor,patch['scopes'],comment_proof)
                 agent_uuid = uuid.uuid4()
                 cur.execute('''INSERT INTO saas_ai_agents(id,tenant_id,name,instructions,enabled,mode,language,style,
                   delay_seconds,schedule,scopes,model,safety,response_policy,created_by,setup_key,role,expert_policy,access_responsible_id) VALUES(%s,%s::uuid,%s,%s,%s,%s,%s,%s,%s,%s::jsonb,%s::jsonb,%s,%s::jsonb,%s::jsonb,%s,%s,%s,%s::jsonb,%s)
@@ -661,6 +661,11 @@ def save_agent(profile, data, *, agent_id=None, connection=None):
                 require_references(cur, profile, previous)
                 merged = {key: previous.get(key) for key in ('name','instructions','enabled','mode','language','style','delay_seconds','schedule','scopes','model','safety','response_policy','role','expert_policy')}
                 merged.update(patch)
+                from tenant_comment_ai_selection import bind,reset_activation
+                if 'scopes' in patch:
+                    merged['scopes']=bind(cur,tenant,actor,merged['scopes'],comment_proof,previous=previous.get('scopes') or [])
+                if merged['enabled'] and (not previous['enabled'] or merged['mode']!=previous['mode']):
+                    merged['scopes']=reset_activation(merged['scopes'] or [])
                 require_references(cur, profile, merged)
                 require_runtime_source_boundary(cur, profile, merged)
                 from tenant_ai_expert_policy import validate_binding

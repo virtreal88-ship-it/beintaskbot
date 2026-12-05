@@ -196,6 +196,18 @@ class TransportTests(Store,unittest.IsolatedAsyncioTestCase):
         self.assertEqual(queue_reply(self.journal,self.scope,"7",data),"queued")
         self.assertTrue(ai_candidate(self.journal,self.scope,video,"13")["pending_or_done"])
 
+    def test_comment_capability_needs_enabled_transport_and_current_receipt(self):
+        from comments import ai_capability
+        with closing(self.journal.connection()) as db,db:
+            db.execute("""INSERT INTO comment_outbox VALUES(?,?,?,?,?,?,?,?,?,?,?)""",
+                       (*self.scope,"old",str(uuid4()),"7","123","13","Test","accepted","55",time.time()))
+        self.assertFalse(ai_capability(self.journal,self.scope,can_read=True,can_reply=True)["comments_reply"])
+        with closing(self.journal.connection()) as db,db:
+            db.execute("UPDATE comment_outbox SET generation=?",(self.gen,))
+        self.assertTrue(ai_capability(self.journal,self.scope,can_read=True,can_reply=True)["comments_reply"])
+        self.assertFalse(ai_capability(self.journal,self.scope,can_read=True,can_reply=False)["comments_reply"])
+        self.assertFalse(ai_capability(self.journal,self.scope,can_read=False,can_reply=True)["comments_reply"])
+
     def test_comment_identity_counter_and_scoped_reply(self):
         video="123456"
         native={"cid":"13","aweme_id":video,"text":"Test","create_time":int(time.time()+1),

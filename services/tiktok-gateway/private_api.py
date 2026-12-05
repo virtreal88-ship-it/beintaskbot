@@ -49,8 +49,14 @@ def application(journal, tenant, account, token, *, test_thread=None, transport=
             return reply({"error":"invalid_operator"},403)
         try:
             if operator and "comments" in request.query:
-                from comments import ai_candidate,inbox,seen,queue_reply,command_status
+                from comments import ai_candidate,ai_capability,inbox,seen,queue_reply,command_status
                 q=dict(request.query)
+                if request.method=="GET" and q=={"comments":"ai_capability"} and len(request.query)==1:
+                    connected=bool(runtime and runtime.state in ("connected","sync_error"))
+                    if not connected:
+                        raise TransportUnavailable()
+                    return reply(await asyncio.to_thread(ai_capability,journal,scope,
+                      can_read=getattr(runtime,"comment_state","pending")=="available",can_reply=not send_block_reason()))
                 if (request.method=="GET" and q.get("comments")=="ai_candidate"
                         and set(q)=={"comments","video","comment"} and len(request.query)==3):
                     return reply(await asyncio.to_thread(ai_candidate,journal,scope,q["video"],q["comment"]))

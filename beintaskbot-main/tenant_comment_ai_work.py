@@ -121,3 +121,11 @@ def settle_publication(cur,tenant,source,comment,request,*,confirmed):
       WHERE {_KEY} AND request_id=%s::uuid AND state='publishing' RETURNING {_COLUMNS}""",
       (state,*key,str(request)))
     return cur.fetchone()
+
+
+def cancel_draft(cur,tenant,source,comment,request,actor):
+    """Terminate an exact paid draft attempt without changing staff ownership."""
+    key=_scope(tenant,source,comment)
+    cur.execute(f"""UPDATE saas_ai_comment_work SET state='cancelled',revision=revision+1,updated_at=now()
+      WHERE {_KEY} AND request_id=%s::uuid AND execution_actor=%s AND state IN ('generating','draft')""",
+      (*key,str(request),int(actor)))

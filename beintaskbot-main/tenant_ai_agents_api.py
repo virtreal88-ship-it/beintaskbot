@@ -163,6 +163,10 @@ def handler(member_from_request, canonical_origin, logger, resource, request_pro
                                 refresh_configuration_catalog, profile,
                                 ((remote.get('_embedded') or {}).get('pipelines') or []),
                             )
+                    from tenant_comment_ai_selection import collect_for_editor
+                    comment_sources,_=await collect_for_editor(profile,result)
+                    if comment_sources:
+                        result['comment_sources']=comment_sources
                 elif resource == 'handoffs':
                     result = await asyncio.to_thread(list_handoffs, profile, request.query.get('limit', 50))
                 elif resource == 'follow_ups':
@@ -266,9 +270,14 @@ def handler(member_from_request, canonical_origin, logger, resource, request_pro
                     from tenant_ai_pilot import approve_pilot
                     result = await asyncio.to_thread(approve_pilot, profile, payload)
                 elif resource == 'agents' and method == 'POST':
-                    result = await asyncio.to_thread(save_agent, profile, payload)
+                    from tenant_comment_ai_selection import verify_for_save
+                    proof=await verify_for_save(profile,payload)
+                    result = await asyncio.to_thread(save_agent, profile, payload,**({'comment_proof':proof} if proof else {}))
                 elif resource == 'agent' and method == 'PATCH':
-                    result = await asyncio.to_thread(save_agent, profile, payload, agent_id=request.match_info['agent_id'])
+                    from tenant_comment_ai_selection import verify_for_save
+                    proof=await verify_for_save(profile,payload)
+                    result = await asyncio.to_thread(save_agent, profile, payload, agent_id=request.match_info['agent_id'],
+                                                     **({'comment_proof':proof} if proof else {}))
                 elif resource == 'agent_archive_unused' and method == 'POST':
                     from tenant_ai_unused_archive import archive_unused_agent
                     result = await asyncio.to_thread(archive_unused_agent, profile, request.match_info['agent_id'], expected_version=payload.get('expected_version'))
