@@ -3,7 +3,7 @@ import json
 import uuid
 from unittest.mock import AsyncMock, Mock
 import pytest
-from tenant_assigned_agent_prompt import assigned_guidance, STYLE_GUIDANCE
+from tenant_assigned_agent_prompt import REPLY_WORDING_PRIORITY, assigned_guidance, STYLE_GUIDANCE
 from tenant_dialog_greeting import GREETING_RULE, greeting_context
 from tenant_linear_policy import TenantLinearError
 from test_assigned_operator_copilot import ready, database, db
@@ -15,6 +15,8 @@ import tenant_ai_agent_worker as worker
 
 def assert_prompt(prompt, style, *, scope=False):
     assert prompt.count(GREETING_RULE) == 1
+    assert 'only if the configured instructions do not specify greeting behavior' in GREETING_RULE
+    assert prompt.count(REPLY_WORDING_PRIORITY) == 1
     assert "Do not greet or introduce yourself again" not in prompt
     assert prompt.count(STYLE_GUIDANCE[style]) == 1
     assert prompt.index('COMPANY_RULE') < prompt.index('AGENT_RULE')
@@ -134,3 +136,30 @@ def test_empty_or_legacy_style_does_not_invent_guidance_or_default_agent():
         assert 'Assigned-agent response style' not in prompt
         assert 'Business instructions, in order' not in prompt
         assert 'Fixed server safety and action limits take precedence' in prompt
+
+def test_connect_publishes_configured_wording_over_defaults_without_dropping_history():
+    import asyncio
+    import test_connect_voice as fixture
+    case=fixture.WorkerVoice(methodName='runTest');case.setUp()
+    try:
+        original=case.reserve.side_effect
+        custom='Yalnız Azərbaycan dilində yaz. Yalnız ilk cavabda salamlaş. Özünü təqdim etmə.'
+        case.reserve.side_effect=lambda *a,**kw:{**original(*a,**kw),'agent_instructions':custom,
+                                               'agent_language':'auto','agent_style':'creative'}
+        case.rows=[
+            fixture.row(mid='first',kind='text',text='Здравствуйте',at='2026-10-16T00:58:00Z'),
+            {**fixture.row(mid='reply',kind='text',text='Salam! Buyurun.',at='2026-10-16T00:59:00Z'),'direction':'outgoing'},
+            fixture.row(kind='text',text='Здравствуйте, можно о магазине?'),
+        ]
+        asyncio.run(case.process())
+        case.generate.assert_called_once()
+        args,kwargs=case.generate.call_args
+        prompt=kwargs['instructions']
+        assert custom in prompt
+        assert prompt.index(custom)<prompt.index(REPLY_WORDING_PRIORITY)
+        assert 'takes precedence over general wording defaults' in prompt
+        assert 'if directly asked, answer truthfully' in prompt
+        assert 'Fixed safety, factual grounding and handoff rules still apply' in prompt
+        assert [part['text'] for part in args[3]][-3:]==['Здравствуйте','Salam! Buyurun.','Здравствуйте, можно о магазине?']
+    finally:
+        case.stack.close()

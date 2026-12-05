@@ -71,10 +71,11 @@ def test_reply_instructions_leave_style_and_clarification_to_the_agent(custom):
 @pytest.mark.parametrize(('messages','reply'),[
     (['Salam'], 'Salam! Buyurun.'),
     (['Salam','Salam! Buyurun.','Mağaza'], 'Mağaza üçün satışları və anbar qalıqlarını izləmək olur.'),
+    (['Здравствуйте','Salam! Buyurun.','Здравствуйте, можно о магазине?'], 'Mağaza üçün uyğundur.'),
 ])
 def test_live_worker_passes_agent_prompt_and_exact_history_without_forced_intro(pilot,db,messages,reply):
     page,payload,model,send=pilot
-    custom='Yalnız Azərbaycan dilində yaz. Müştəri salam verirsə, salamına cavab ver.'
+    custom='Yalnız Azərbaycan dilində yaz. Yalnız ilk cavabda salamlaş. Özünü təqdim etmə.'
     db.execute("UPDATE saas_ai_agents SET instructions=%s WHERE tenant_id=%s", (custom,A))
     db.commit()
     latest=page['messages'][0]
@@ -87,7 +88,9 @@ def test_live_worker_passes_agent_prompt_and_exact_history_without_forced_intro(
     asyncio.run(worker.deliver())
     model.assert_called_once()
     options=model.call_args.kwargs
+    from tenant_assigned_agent_prompt import REPLY_WORDING_PRIORITY
     assert custom in options['instructions']
+    assert REPLY_WORDING_PRIORITY in options['instructions']
     assert 'Identify yourself' not in options['instructions']
     assert 'customer’s language' not in options['instructions']
     assert [part['text'] for part in model.call_args.args[3]] == messages
