@@ -7,6 +7,7 @@ from datetime import datetime, timedelta, timezone
 
 from tenant_ai_expert_service import request_expert
 from tenant_ai_agent_queue import _scope_matches
+from tenant_ai_message_clock import message_time
 from tenant_ai_agent_actions import handoff_reason, enabled_triggers, matching_triggers, handoff
 from tenant_ai_agent_crm_actions import execute_matching_actions
 from tenant_ai_agent_run_store import (claim_next, defer_job,
@@ -91,10 +92,8 @@ def _history_row(message, channel):
     attachment = nested.get('attachment') if isinstance(nested.get('attachment'),dict) else message.get('attachment')
     attachment = attachment if isinstance(attachment,dict) else {}
     created = nested.get('created_at') or message.get('created_at') or nested.get('timestamp') or message.get('timestamp')
-    try:
-        stamp = datetime.fromtimestamp(int(created),timezone.utc).isoformat()
-    except (TypeError,ValueError,OSError):
-        stamp = ''
+    timestamp=message_time(created)
+    stamp=timestamp.isoformat() if timestamp else ''
     message_type = str(attachment.get('type') or nested.get('message_type') or message.get('message_type') or 'text').lower()
     media_url = str(attachment.get('link') or attachment.get('url') or '')
     return {'external_id':str(nested.get('id') or nested.get('msgid') or message.get('id') or message.get('msgid') or ''),
@@ -545,6 +544,18 @@ async def process_one(job, kommo_request, wait_slot, logger):
             await asyncio.to_thread(skip_job,job,'source_message_not_incoming')
             _ai_diag(logger, job, 'job_skipped', 'source_message_not_incoming')
             return
+        if (job.get('payload') or {}).get('verify_message_clock') is True:
+            # The webhook time is only a wake-up hint. The exact incoming
+            # message read from authenticated Kommo decides when it is due.
+            received=message_time(job.get('event_received_at'))
+            delay=job.get('configured_delay_seconds')
+            if received is None or type(delay) is not int or not 0<=delay<=300:
+                await asyncio.to_thread(skip_job,job,'reply_clock_unavailable')
+                return
+            due_at=min(message_time(source['happened_at']) or received, received)+timedelta(seconds=delay)
+            if due_at>datetime.now(timezone.utc):
+                await asyncio.to_thread(defer_job,job,due_at,reason='reply_delay')
+                return
         triggers=await asyncio.to_thread(enabled_triggers,tenant,job['agent_id'])
         matched = matching_triggers(triggers, source['body'])
         _ai_diag(logger, job, 'trigger_evaluation',
