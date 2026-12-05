@@ -86,7 +86,13 @@ def _finish(job,ident,state,result):
     with _connect() as conn:
         ensure_schema(conn)
         with conn.cursor() as cur:
-            cur.execute("UPDATE saas_ai_agent_action_runs SET state=%s,result=%s::jsonb,updated_at=now() WHERE tenant_id=%s::uuid AND id=%s::uuid AND state='running'",(state,_json(result),job['tenant_id'],ident))
+            cur.execute("UPDATE saas_ai_agent_action_runs SET state=%s,result=%s::jsonb,updated_at=now() WHERE tenant_id=%s::uuid AND id=%s::uuid AND state='running' RETURNING action_type",(state,_json(result),job['tenant_id'],ident))
+            changed=cur.fetchone()
+            if changed and state=='accepted' and job.get('provider')=='connect' and result.get('existing') is not True:
+                from tenant_ai_dialog_activity import LEGACY_CONNECT,record
+                if (kind:=LEGACY_CONNECT.get(changed['action_type'])) and job_scope(job)==str(job['channel_id']):
+                    record(cur,job['tenant_id'],'connect',job['channel_id'],job['conversation_id'],kind)
+
         conn.commit()
 
 

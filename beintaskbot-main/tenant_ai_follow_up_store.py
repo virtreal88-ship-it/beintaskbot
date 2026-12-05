@@ -87,6 +87,10 @@ def _save(cur, tenant, agent, actor, data):
     cur.execute('SELECT version,config FROM saas_ai_follow_up_scenarios WHERE tenant_id=%s AND agent_id=%s AND id=%s FOR UPDATE',
                 (tenant,agent,key))
     previous = cur.fetchone()
+    if config.get('sales_event') or (previous or {}).get('config',{}).get('sales_event'):
+        cur.execute("SELECT 1 FROM saas_tenant_members WHERE tenant_id=%s AND telegram_id=%s AND active AND role='owner' FOR SHARE",(tenant,actor))
+        if not cur.fetchone():
+            raise TenantLinearError('sales_follow_up_owner_required',403)
     if previous and previous['config'] == config and previous['version'] == version + 1:
         return
     if previous:

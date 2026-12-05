@@ -83,6 +83,8 @@ for (const phrase of ['вежливый', 'только на основе дос
   assert.match(source, new RegExp(phrase, 'i'), `Template instruction must include: ${phrase}`);
 }
 assert.match(app, /id="aiNightTemplateOpen"/, 'The existing AI Agents view must expose the template.');
+assert.doesNotMatch(source, /в первом ответе представьтесь/i,
+  'The default template must not require an AI self-introduction.');
 assert.match(app, /tenant-night-agent-template\.js/, 'The template script must be loaded by the tenant app.');
 assert.match(assets, /tenant-night-agent-template\.js/, 'The template asset must be served through the fixed asset catalogue.');
 

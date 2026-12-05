@@ -1900,6 +1900,7 @@ def history(profile,provider,lead_id,channel='',conversation='',before=None,anch
     shared_reminder_timeline={}
     internal_comment_timeline={}
     case_timeline={}
+    ai_activity={}
     group_read_targets=[]
     with _connect() as conn:
         ensure_schema(conn)
@@ -2284,6 +2285,11 @@ def history(profile,provider,lead_id,channel='',conversation='',before=None,anch
                 shared_reminder_timeline=timeline_page(conn,cur,tenant,channel,conversation,lead_id,
                     messages=timeline_messages,before=identifier(before) if before else None,history_leads=history_leads,
                     history_channel=row['history_channel'],group_channels=group_channels)
+            if (include_internal_comments and not before and not anchor and not support_case_only and not colleague
+                    and not shared_archive and not owner_observer and not search_observer
+                    and provider=='connect' and requested_route==history_scope['canonical_route']):
+                from tenant_ai_dialog_activity import page as ai_activity_page
+                ai_activity=ai_activity_page(cur,tenant,provider,channel,conversation)
             if include_internal_comments and not anchor and requested_route==history_scope['canonical_route']:
                 from tenant_dialog_internal_comments import page as comments_page
                 internal_comment_timeline=comments_page(conn,cur,tenant,provider,channel,conversation,lead_id,
@@ -2326,7 +2332,7 @@ def history(profile,provider,lead_id,channel='',conversation='',before=None,anch
                 fast_scope['independent_read_scope']=group_scope_key(tenant,requested_route,group_channels)
         elif 'connect' in enabled_providers(profile):
             fast_scope['independent_read_scope']=scope_key(tenant,requested_route)
-    return {**fast_scope,**operator_timeline,**shared_reminder_timeline,**internal_comment_timeline,**case_timeline,
+    return {**fast_scope,**operator_timeline,**shared_reminder_timeline,**internal_comment_timeline,**case_timeline,**ai_activity,
             **({'group_read_targets':group_read_targets} if group_read_targets else {}),
             'dialog':dialog,'history_scope':history_scope,'anchor_message_id':anchor_target,'read_through_message_id':str(read_through['id']) if read_through else None,'messages':[_message(r, group=dialog.get('customer_kind') == 'group', participant_names=participant_names,employee_participants=employee_participants,
                                          contact_name=dialog.get('customer_name') if dialog.get('customer_kind') == 'contact' else '',

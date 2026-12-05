@@ -224,6 +224,9 @@ def migrate_operations_schema(cur) -> None:
             created_at TIMESTAMPTZ NOT NULL DEFAULT now()
         )
     """)
+    cur.execute("""CREATE INDEX IF NOT EXISTS saas_ai_dialog_activity_audit_idx
+      ON saas_tenant_audit_events(tenant_id,entity_id,created_at DESC,id DESC)
+      WHERE entity_type='ai_dialog_activity'""")
     cur.execute("""CREATE INDEX IF NOT EXISTS saas_native_task_case_audit_idx
       ON saas_tenant_audit_events(tenant_id,(payload->>'case_id'),created_at DESC)
       WHERE entity_type='native_task' AND action='task_created'""")

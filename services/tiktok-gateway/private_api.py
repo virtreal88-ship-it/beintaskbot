@@ -214,7 +214,8 @@ def application(journal, tenant, account, token, *, test_thread=None, transport=
                     return float(value) if "." in str(value) else int(value)
                 before = position(query.get("before", 2**63 - 1)) if "after" not in query or "before" in query else None
                 after = position(query["after"]) if "after" in query else None
-                include_scope = bool(operator and query.get("read_scope") == "1")
+                include_scope = bool(operator and (query.get("read_scope") == "1"
+                    or request.headers.get("X-CRM-Activity-Proof")=="1"))
                 if "read_scope" in query and not include_scope:
                     raise ValueError()
                 rows = await asyncio.to_thread(journal.history, *scope, query["thread"], after, limit,

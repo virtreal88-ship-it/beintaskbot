@@ -33,6 +33,15 @@ async def deliver(bot, private_key: str, claims: dict, logger) -> None:
         await asyncio.to_thread(observe)
     except Exception:
         logger.error('Tenant CRM notification observation unavailable')
+    try:
+        from tenant_sales_overdue_notices import observe as owner_bell
+        from tenant_platform import _connect
+        def observe_sales_tasks():
+            with _connect() as conn, conn.cursor() as cur:
+                owner_bell(cur)
+        await asyncio.to_thread(observe_sales_tasks)
+    except Exception:
+        logger.error('Native sales notification observation unavailable')
     for channel in ('telegram', 'push'):
         if channel == 'push' and not private_key: continue
         for _ in range(10):

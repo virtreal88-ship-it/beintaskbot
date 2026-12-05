@@ -9,16 +9,19 @@ from urllib.parse import urlsplit
 from uuid import UUID
 
 from aiohttp import ClientError, ClientSession, ClientTimeout, web
+from psycopg import Error as PostgresError
 
 from tenant_ai_agents_api import _expected, _origin
 from tenant_browser_calls_api import HEADERS, body
 from tenant_linear_policy import TenantLinearError
+from tenant_platform_core import TenantPlatformError
 from tenant_tiktok_source import source_access
-from worker_crm_capacity import session_io
+from worker_crm_capacity import CapacityUnavailable, WorkPool, session_io
 
 
 # The contextual document endpoint is shipped independently with CRM relationships.
 HAS_DIALOG_DOCUMENTS = find_spec("tenant_external_dialog_documents_api") is not None
+activity_io = WorkPool("crm-ai-dialog-activity",2,4,.40,150)
 
 
 def pilot_owner(profile):
@@ -129,6 +132,20 @@ async def _label_employees(profile, rows):
     for row in rows:
         if name:=names.get(actor(row)):
             row['employee_name']=name
+
+
+def _activity_timeline(profile,route,revision):
+    from tenant_platform import _connect
+    from tenant_scoped_access_store import read_access_profile
+    from tenant_external_dialog_route import require_source
+    from tenant_ai_dialog_activity import page
+    tenant=profile['tenant_id']
+    with _connect() as conn,conn.cursor() as cur:
+        current=read_access_profile(cur,tenant,profile['telegram_id'],lock=True)
+        if not current or current.get('active') is not True or current.get('tenant_status')!='active':
+            raise TenantLinearError('external_source_forbidden',403)
+        require_source(current,route)
+        return page(cur,tenant,'tiktok',route['channel_id'],route['conversation_id'],revision=revision)
 
 
 def handler(member, origin, logger):
@@ -243,6 +260,10 @@ def handler(member, origin, logger):
                     return error("read_access_disabled",409)
                 params["read_scope"]="1"
             url, headers = gateway_target(tenant, profile["telegram_id"] if workspace else None)
+            activity_proof=bool(workspace and request.method=="GET" and "thread" in params and
+                set(params)<={"thread","limit","after","read_scope"})
+            if activity_proof:
+                headers={**headers,"X-CRM-Activity-Proof":"1"}
             async with ClientSession(timeout=ClientTimeout(total=85 if phone else 6)) as client:
                 async with client.request(request.method, url,
                                           params=params, json=data, headers=headers, allow_redirects=False) as result:
@@ -272,7 +293,7 @@ def handler(member, origin, logger):
                     if not isinstance(response, dict):
                         return error("gateway_unavailable", 503)
                     proof=response.pop("read_proof",None)
-                    if scoped_history and result.status==200:
+                    if (scoped_history or activity_proof and proof) and result.status==200:
                         from tenant_external_dialog_route import attest, route_key
                         from tenant_dialog_read_access import scope_key
                         route=route_key(dict(provider="tiktok",channel_id=headers["X-Account-Id"],
@@ -280,8 +301,18 @@ def handler(member, origin, logger):
                         try:
                             exact=attest(route,proof)
                         except TenantLinearError:
-                            return error("read_scope_unavailable",503)
-                        response["independent_read_scope"]=scope_key(tenant,route,exact["source_revision"])
+                            if scoped_history:
+                                return error("read_scope_unavailable",503)
+                        else:
+                            if scoped_history:
+                                response["independent_read_scope"]=scope_key(tenant,route,exact["source_revision"])
+                            if activity_proof and 'messages' in response:
+                                try:
+                                    response.update(await activity_io.run(_activity_timeline,profile,route,exact['source_revision']))
+                                except (CapacityUnavailable, TenantPlatformError, PostgresError):
+                                    # Keep ordinary history available if the optional event store is down.
+                                    # A confirmed ACL denial is a TenantLinearError and still reaches the caller.
+                                    pass
                     if phone:
                         current=await session_io.run(member,request,owner_only=False)
                         if (not source_access(current) or current["tenant_id"]!=profile["tenant_id"]

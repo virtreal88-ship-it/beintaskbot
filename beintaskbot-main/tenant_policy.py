@@ -440,6 +440,11 @@ def validate_workflow_patch(pipelines: object, stages: object, policies: object)
             raise ValueError('Mərhələ sırası düzgün deyil.')
         if 'visible' in (item.get('settings') or {}) and not isinstance(item['settings']['visible'], bool):
             raise ValueError('Mərhələnin görünüşü düzgün deyil.')
+    for key, value in (policies or {}).items():
+        if str(key).strip()[:120] == 'sales_contact_monitor' and (
+                key != 'sales_contact_monitor' or not isinstance(value,dict)
+                or set(value) != {'overdue_tasks'} or type(value['overdue_tasks']) is not bool):
+            raise ValueError('Satış bildiriş ayarları düzgün deyil.')
     for key in ('members', 'task_approval', 'deal_completion', 'hot_orders', 'notifications', 'modules'):
         value = (policies or {}).get(key)
         if value is not None and not isinstance(value, dict):

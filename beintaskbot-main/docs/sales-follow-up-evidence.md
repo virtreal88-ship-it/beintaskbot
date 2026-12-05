@@ -1,9 +1,9 @@
 # Sales Stage 3.3: Follow-ups and loss evidence
 
-This branch is a policy-only start. It must not be merged or presented as an
-active workflow until an authorized producer, an employee-facing configuration,
-exact read guards and native integration tests are in place. No settings are
-enabled by installing this code.
+This draft adds one complete opt-in overdue alert and prepares deterministic
+Follow-up policy. Do not merge it as the completed Stage 3.3. No setting is
+enabled by installing this code. A narrow Connect task-backed appointment path
+is implemented in the draft API; other channels and UI are not yet wired.
 
 ## Follow-up path
 
@@ -47,3 +47,24 @@ activation time. Stable event/evidence identities prevent repeated notices;
 recheck task and source access when reading the notice, not only on emission.
 Use existing exact task/deal/chat URLs and the existing bell. Do not add a
 standalone dashboard or modify technical-support behavior.
+
+### Native overdue proof now wired in the draft
+
+The owner can opt into overdue sales notifications in the existing company
+workflow settings. No history before activation is alerted. The existing
+notification worker creates only an internal bell entry for each exact unresolved
+sales task/deadline; no push or Telegram payload is produced. All reads, unread
+counts and read mutations recheck the active company owner and task authority.
+Completion, archive, a changed deadline or switch-off hides the stale event.
+
+### Connect task-backed Follow-up now wired in the draft API
+
+`list_sales` / `start_sales` operate on an employee's exact completed native
+sales task in an authorized Connect conversation. An owner-enabled scenario
+must match the recorded no-answer or callback outcome. One approval-only
+task uses the existing worker, grant checks, and approval API. The original
+completion event and last message remain pinned until approval. A newer reply,
+task reopen, different responsible employee, permission loss, agent or policy
+change prevents the follow-up. No customer message is produced. The CRM
+dialogs/task UI and source proofs for Instagram, TikTok and the website widget
+still need to be wired. Existing manually started sequences are unchanged.
