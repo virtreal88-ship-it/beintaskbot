@@ -52,6 +52,46 @@ def pilot(workspace,db,monkeypatch):
     return workspace,payload,model,send
 
 
+@pytest.mark.parametrize('arrival_lag', [0,25,50])
+def test_delay_uses_message_time_and_defers_to_exact_deadline(pilot,db,monkeypatch,arrival_lag):
+    page,payload,model,send=pilot
+    start=time.time_ns()//1000-60_000_000
+    seen=start+arrival_lag*1_000_000
+    due=start+30_000_000
+    clock=[seen+1]
+    monkeypatch.setattr(worker,'_NOW',lambda:clock[0])
+    # Advance the fixture watermark to just before the synthetic inbound,
+    # rather than admitting any real historical messages.
+    payload['since']=start-1
+    async def fetch(url,headers,params):
+        if 'thread' not in params and params['notice_generation']=='':
+            return {**payload,'after':5,'events':[]}
+        if 'thread' in params:
+            return page
+        return payload
+    monkeypatch.setattr(worker,'_fetch',fetch)
+    payload['events'][0].update(ts=start,seen=seen)
+    page['dialog'].update(incoming_at=start,incoming_first_seen_us=seen)
+    db.execute("UPDATE saas_ai_agents SET delay_seconds=30 WHERE tenant_id=%s",(A,))
+    db.commit()
+    for _ in range(2):asyncio.run(worker.deliver())
+    if arrival_lag<30:
+        assert db.execute("SELECT status,not_before_us FROM saas_instagram_automatic_arrivals")==[
+            {'status':'queued','not_before_us':due}]
+        assert model.call_count==send.call_count==0
+        clock[0]=due-1
+        asyncio.run(worker.deliver())
+        assert model.call_count==send.call_count==0
+        clock[0]=due
+        asyncio.run(worker.deliver())
+    assert db.execute("SELECT status FROM saas_instagram_automatic_arrivals")==[{'status':'sent'}]
+    model.assert_called_once()
+    send.assert_called_once()
+    assert send.call_args.args[2]['incoming']['seen']==seen
+    asyncio.run(worker.deliver())
+    send.assert_called_once()
+
+
 @pytest.mark.parametrize('custom',[
     'Yalnız Azərbaycan dilində yaz. Yalnız verilən suala cavab ver.',
     'Если данных не хватает, задай один уточняющий вопрос.',
