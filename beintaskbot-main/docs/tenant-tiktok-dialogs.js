@@ -734,7 +734,9 @@
         ()=>({provider:'tiktok',channel_id:ctx.source,conversation_id:view.id,lead_id:0,
               source_revision:view.readAccess?.allows()&&view.verifiedSource||undefined}),
         ctx.member,()=>view.isCurrent()&&context===ctx,
-        {canSubmit:()=>view.historyLoaded===true&&ctx.readOnly!==true&&view.trainingReadOnly!==true});
+        {canSubmit:()=>view.historyLoaded===true&&ctx.readOnly!==true&&view.trainingReadOnly!==true
+          &&view.readAccess?.allows()&&view.verifiedSource===view.readAccess.routeRevision()
+          &&view.workState?.state==='accepted'&&String(view.workState.operator)===String(ctx.member.telegram_id)});
     }
     const body=node('section','','operator-chat-main'), shell=node('section','','operator-dialog-shell');
     shell.dataset.tiktokChat='';

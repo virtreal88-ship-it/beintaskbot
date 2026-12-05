@@ -6,6 +6,10 @@ from datetime import datetime,timedelta,timezone
 from journal import Conflict,identifier
 
 
+class TrainingHistoryPending(Conflict):
+    pass
+
+
 def install(db):
     db.execute("""CREATE TABLE IF NOT EXISTS training_heads(
       tenant TEXT,account TEXT,thread TEXT,generation TEXT NOT NULL,peer TEXT NOT NULL,
@@ -117,7 +121,7 @@ def read(journal,tenant,account,thread,actor,cutoff_us):
             (*scope,gen,peer)).fetchone()
         if (not head or not cutoff_us<=head['checked_from_us']<=now or head['position']<accepted['position']
                 or now-head['checked_from_us']>300_000_000):
-            raise Conflict('Training head not witnessed')
+            raise TrainingHistoryPending('Training head not witnessed')
         lower=db.execute("""SELECT message FROM messages WHERE (tenant,account,thread)=(?,?,?) AND position=?""",
                          (*scope,accepted['position'])).fetchall()
         if len(lower)!=1 or lower[0]['message']!=accepted['message']:

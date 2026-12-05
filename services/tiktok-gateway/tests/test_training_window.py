@@ -133,3 +133,35 @@ def test_private_assignment_exposes_only_current_original_employee(conversation)
     for actor in ('7','9'):
         with pytest.raises(LookupError):
             training_window.accepted_route(j,*scope,actor)
+
+
+def test_private_pending_can_request_only_accepted_latest_head(conversation):
+    import asyncio
+    from types import SimpleNamespace
+    from aiohttp.test_utils import TestClient,TestServer
+    from private_api import application
+
+    j,scope,t,clock,base,row,page=conversation
+    page([base],10,1)
+    clock[0]=t+2
+    j.transition(*scope,'7','accept',0)
+    clock[0]=t+5
+    token='synthetic-token-'*3
+    headers={'Authorization':'Bearer '+token,'X-Tenant-Id':scope[0],'X-Account-Id':scope[1],'X-TikTok-Operator':'7'}
+    query={'training_window':'thread','cutoff_us':str((t+4)*1_000_000)}
+    runtime=SimpleNamespace(state='connected',requested_history='unrelated')
+    async def check():
+        async with TestClient(TestServer(application(j,*scope[:2],token,runtime=runtime))) as client:
+            route='/v1/dialogs'
+            wrong=await client.get(route,params=query,headers={**headers,'X-TikTok-Operator':'8'})
+            assert wrong.status==404 and runtime.requested_history=='unrelated'
+            pending=await client.get(route,params=query,headers=headers)
+            assert pending.status==409 and await pending.json()=={'error':'training_waiting_for_history'}
+            assert runtime.requested_history=='unrelated'
+            runtime.requested_history=None
+            pending=await client.get(route,params=query,headers=headers)
+            assert pending.status==409 and runtime.requested_history=='thread'
+            runtime.requested_history=None
+            pending=await client.get(route,params=query,headers=headers)
+            assert pending.status==409 and runtime.requested_history is None
+    asyncio.run(check())

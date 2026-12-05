@@ -1,6 +1,7 @@
 """Private pilot API over the durable journal. It never accepts transport acknowledgements from CRM."""
 import asyncio
 import hmac
+import time
 from uuid import UUID
 
 from aiohttp import web
@@ -19,6 +20,7 @@ def application(journal, tenant, account, token, *, test_thread=None, transport=
         identifier(test_thread)
 
     account_lock = asyncio.Lock()
+    next_training_refresh = 0.0
 
     def allowed(thread, operator=None):
         if runtime and operator:
@@ -36,6 +38,7 @@ def application(journal, tenant, account, token, *, test_thread=None, transport=
         return None
 
     async def request_handler(request):
+        nonlocal next_training_refresh
         def reply(data, status=200):
             return web.json_response(data, status=status, headers={"Cache-Control": "no-store"})
 
@@ -62,7 +65,6 @@ def application(journal, tenant, account, token, *, test_thread=None, transport=
                     if q=={"comments":"refresh"} and set(data)=={"video"} and runtime:
                         video=identifier(data["video"])
                         if not video.isascii() or not video.isdigit() or len(video)>30:raise ValueError()
-                        import time
                         now=time.monotonic()
                         if now<getattr(runtime,"next_video_request",0):raise Conflict("Refresh pending")
                         runtime.requested_video=video
@@ -86,12 +88,25 @@ def application(journal, tenant, account, token, *, test_thread=None, transport=
                 return reply(await asyncio.to_thread(accepted_route,journal,*scope,
                     identifier(request.query["training_assignment"]),operator))
             if operator and request.method=="GET" and set(request.query)=={"training_window","cutoff_us"}:
-                from training_window import read as read_training
+                from training_window import TrainingHistoryPending, read as read_training
                 cutoff=request.query["cutoff_us"]
                 if len(request.query)!=2 or not cutoff.isascii() or not cutoff.isdecimal() or len(cutoff)>17:
                     raise ValueError("Invalid training cutoff")
-                result=await asyncio.to_thread(read_training,journal,*scope,
-                    identifier(request.query["training_window"]),operator,int(cutoff))
+                thread=identifier(request.query["training_window"])
+                try:
+                    result=await asyncio.to_thread(read_training,journal,*scope,thread,operator,int(cutoff))
+                except TrainingHistoryPending:
+                    # The private reader already confirmed current staff acceptance.
+                    # Consume at most the account's normal single latest-head slot.
+                    # Never scrape older pages or interrupt an unrelated send/read.
+                    monotonic=time.monotonic()
+                    if (runtime and getattr(runtime,"state",None) in ("connected","sync_error","resuming")
+                            and getattr(runtime,"requested_history",None) in (None,thread)
+                            and 0<=time.time_ns()//1000-int(cutoff)<=300_000_000
+                            and monotonic>=next_training_refresh):
+                        runtime.requested_history=thread
+                        next_training_refresh=monotonic+20
+                    return reply({"error":"training_waiting_for_history"},409)
                 return reply(result)
             if operator and request.method=="GET" and dict(request.query)=={"workspace":"1"}:
                 return reply({"state":runtime.state if runtime else "disabled"})

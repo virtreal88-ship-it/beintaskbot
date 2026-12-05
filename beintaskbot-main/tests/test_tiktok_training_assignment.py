@@ -83,3 +83,78 @@ def test_operator_bridge_rejects_stale_browser_route_before_database(monkeypatch
     with pytest.raises(TenantLinearError,match='invalid_external_route'):
         asyncio.run(operator_manage(OWNER,{**route,'lead_id':41}))
     assert reads==[(OWNER,SOURCE,'fixture')]
+
+
+def test_capture_waits_without_widening_and_checks_live_native_identity(db,monkeypatch):
+    import asyncio
+    from datetime import datetime,timedelta,timezone
+    from tenant_external_training_evidence import attached,route_authority,submit_tiktok
+    from tenant_tiktok_training_capture import messages
+    import tenant_tiktok_training_capture as capture
+
+    monkeypatch.setenv('TIKTOK_PILOT_ENABLED','1')
+    monkeypatch.setenv('TIKTOK_PILOT_TENANT_ID',A)
+    monkeypatch.setenv('TIKTOK_PILOT_ACCOUNT_ID',SOURCE)
+    monkeypatch.setattr('tenant_knowledge_candidates_store._connect',lambda:db)
+    seed_job(db)
+    accepted=normalize(A,SOURCE,'fixture',11,sample())
+    now=datetime(1970,1,1,tzinfo=timezone.utc)+timedelta(microseconds=accepted.accepted_us+10_000_000)
+    micros=accepted.accepted_us+10_000_000
+    later=now+timedelta(seconds=15)
+    source_revision=browser_revision(accepted)
+    route={'provider':'tiktok','lead_id':0,'channel_id':SOURCE,'conversation_id':'fixture','source_revision':source_revision}
+    with db.cursor() as cur:
+        cur.execute("UPDATE saas_ai_agents SET scopes=%s::jsonb WHERE id=%s",
+                    (json.dumps([{'provider':'tiktok','channel_id':SOURCE}]),AGENT))
+        opts=manage(cur,OWNER,route,accepted)
+        manage(cur,OWNER,{**route,'route_revision':opts['route_revision'],'expected_revision':opts['revision'],
+                          'agent_id':AGENT,'request_id':str(uuid4())},accepted,write=True)
+    db.commit()
+    gateway_reads=[]
+    acceptance=[accepted]
+    async def assigned(profile,source,thread,*,owner_only):
+        assert not owner_only and source==SOURCE and thread=='fixture'
+        return acceptance[0]
+    monkeypatch.setattr('tenant_tiktok_api.fetch_training_assignment',assigned)
+    def raw(cutoff):
+        return {'thread':'fixture','generation':GEN,'peer':'peer','operator':'11','revision':5,
+                'accepted_us':accepted.accepted_us,'cutoff_us':cutoff,
+                'messages':[{'id':'secret provider id','body':'Synthetic question','role':'customer',
+                             'ts':micros-9,'first_seen_us':micros-8},
+                            {'id':'another','body':'Synthetic outgoing','role':'unverified',
+                             'ts':micros-7,'first_seen_us':micros-6}]}
+    async def read(profile,proof,cutoff):
+        gateway_reads.append(cutoff)
+        if len(gateway_reads)==1:
+            raise TenantLinearError('training_tiktok_waiting_for_history',409)
+        return raw(cutoff)
+    monkeypatch.setattr(capture,'read_remote',read)
+    called=[]
+    def analyze(scoped,request):
+        with db.cursor() as cur:
+            route_authority(cur,scoped,request)
+        evidence=attached(scoped)
+        called.append(evidence.saved_manifest())
+        assert dict(evidence.messages[1])['role']=='unverified'
+        assert 'secret provider id' not in str(called[-1])
+        assert evidence.anchor['agent_id']==AGENT and evidence.anchor['cutoff_us']==micros
+        return {'request':{'id':request['request_id'],'status':'candidate_ready'},'candidates':[{}]}
+    monkeypatch.setattr('tenant_knowledge_candidates_service.analyze',analyze)
+    command={**route,'request_id':str(uuid4())}
+    assert asyncio.run(submit_tiktok(OWNER,command,received_at=now))['request']['status']=='waiting_for_history'
+    assert not called
+    result=asyncio.run(submit_tiktok(OWNER,command,received_at=later))
+    assert result['request']['status']=='candidate_ready' and result['candidate_count']==1
+    assert gateway_reads==[micros,micros]
+    acceptance[0]=replace(accepted,work_revision=6)
+    with pytest.raises(TenantLinearError,match='training_tiktok_click_changed'):
+        asyncio.run(submit_tiktok(OWNER,command,received_at=later))
+    assert len(called)==1
+    for bad in ({'peer':'another'},{'operator':'22'},{'cutoff_us':micros+1}):
+        with pytest.raises(TenantLinearError):
+            messages(accepted,micros,{**raw(micros),**bad})
+    for bad in ({'role':'employee'},{'first_seen_us':micros+1},{'ts':accepted.accepted_us}):
+        item=raw(micros)
+        item['messages'][0].update(bad)
+        with pytest.raises(TenantLinearError):
+            messages(accepted,micros,item)

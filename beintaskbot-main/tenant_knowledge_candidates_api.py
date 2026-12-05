@@ -84,6 +84,9 @@ def handler(member_from_request,canonical_origin,logger,resource='collection'):
                     if data.get('provider')=='instagram':
                         from tenant_external_training_evidence import submit_instagram
                         result=await submit_instagram(profile,data,received_at=received_at)
+                    elif data.get('provider')=='tiktok':
+                        from tenant_external_training_evidence import submit_tiktok
+                        result=await submit_tiktok(profile,data,received_at=received_at)
                     elif data.get('provider')=='operator_widget':
                         from tenant_external_training_evidence import submit_widget
                         result=await submit_widget(profile,data,received_at=received_at)

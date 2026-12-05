@@ -80,7 +80,7 @@ async def instagram_snapshot(profile,data,*,cutoff=None,names=()):
 
 
 def _fields(provider):
-    return set(_ANCHOR_FIELDS)|({'lead_id'} if provider=='operator_widget' else set())
+    return set(_ANCHOR_FIELDS)|({'lead_id'} if provider=='operator_widget' else {'click_receipt'} if provider=='tiktok' else set())
 
 
 def _seal_instagram(captured, *, names=()):
@@ -157,6 +157,10 @@ def route_authority(cur,profile,command):
     if anchor['provider']=='operator_widget':
         checked=widget_snapshot(cur,effective,{**route,'source_revision':anchor['source_revision']},cutoff=cutoff)
         verify_saved_manifest(fresh.saved_manifest(),checked)
+    elif anchor['provider']=='tiktok':
+        from tenant_tiktok_training_capture import validate_anchor as validate_tiktok
+        if validate_tiktok(cur,effective,{**route,'source_revision':anchor['source_revision']},dict(fresh._proof))!=dict(anchor):
+            raise TenantLinearError('training_window_changed',409)
     elif validate_anchor(cur,effective,route,dict(fresh._proof),cutoff)!=dict(anchor):
         raise TenantLinearError('training_window_changed',409)
     binding={**route,'language':language(command.get('language'),profile),'history_mode':'channel',
@@ -220,6 +224,14 @@ def require_reviewer_route(cur,profile,route,proof):
         if (policy.profile.get('role')!='owner' or current!=(route['channel_id'],True)
                 or not guard(cur,tenant).enforced):
             raise TenantLinearError('Карточка не найдена.',404)
+        return
+    if route['provider']=='tiktok':
+        from tenant_operator_access import access
+        from tenant_external_dialog_route import require_source
+        _,_,policy=access(cur,profile,'dialogs','view')
+        if policy.profile.get('role')!='owner':
+            raise TenantLinearError('Карточка не найдена.',404)
+        require_source(policy.profile,route)
         return
     from tenant_instagram_work import principal,require_route
     from tenant_external_dialog_route import require_source
@@ -291,8 +303,13 @@ async def read_for_candidate(profile,candidate_id):
     # No employee submission capability is passed to the reviewer.
     original=await asyncio.to_thread(_current_original,anchor['tenant'],anchor['actor'])
     cutoff=datetime(1970,1,1,tzinfo=timezone.utc)+timedelta(microseconds=anchor['cutoff_us'])
-    fresh=(await asyncio.to_thread(_load_widget_snapshot,original,route,cutoff) if route['provider']=='operator_widget'
-           else await instagram_snapshot(original,route,cutoff=cutoff))
+    if route['provider']=='operator_widget':
+        fresh=await asyncio.to_thread(_load_widget_snapshot,original,route,cutoff)
+    elif route['provider']=='tiktok':
+        from tenant_tiktok_training_capture import snapshot
+        fresh=await snapshot(original,route,receipt_id=anchor['click_receipt'])
+    else:
+        fresh=await instagram_snapshot(original,route,cutoff=cutoff)
     verify_saved_manifest(saved,fresh)
     return {**profile,'_external_training_evidence':fresh,'_external_training_review':_REVIEW}
 
@@ -402,6 +419,39 @@ async def submit_widget(profile,data,*,received_at):
         verify_saved_manifest(saved,fresh)
     request={k:command[k] for k in ('provider','channel_id','conversation_id')}
     reply=await asyncio.to_thread(analyze,scope_submission(profile,fresh),{**request,'request_id':key})
+    receipt=reply['request']
+    return {'request':{key:receipt[key] for key in ('id','status','execution_status') if key in receipt},
+            'candidate_count':len(reply.get('candidates',())),
+            'agent_name':fresh.anchor['agent_name'],'already_submitted':saved is not None}
+
+
+async def submit_tiktok(profile,data,*,received_at):
+    import asyncio
+    from tenant_external_dialog_route import route_key
+    from tenant_instagram_training_capture import _micros
+    from tenant_knowledge_candidates_service import analyze
+    from tenant_linear_policy import identifier
+    from tenant_tiktok_training_capture import snapshot
+    required={'provider','channel_id','conversation_id','request_id','source_revision','lead_id'}
+    if (not isinstance(data,dict) or set(data)!=required or type(data['lead_id']) is not int or data['lead_id']!=0
+            or data['provider']!='tiktok' or not isinstance(data['source_revision'],str)
+            or not re.fullmatch(r'[a-f0-9]{64}',data['source_revision'])):
+        raise TenantLinearError('training_window_unavailable',400)
+    route=route_key({k:data[k] for k in ('provider','channel_id','conversation_id','lead_id')})
+    route['source_revision']=data['source_revision']
+    try:
+        fresh=await snapshot(profile,route,click=identifier(data['request_id']),received_us=_micros(received_at))
+    except TenantLinearError as error:
+        if str(error)=='training_tiktok_waiting_for_history':
+            return {'request':{'status':'waiting_for_history'},'candidate_count':0}
+        raise
+    request_id=fresh.anchor['click_receipt']
+    lookup={k:route[k] for k in ('provider','channel_id','conversation_id','source_revision')}
+    saved=await asyncio.to_thread(_load_submission,profile,lookup,request_id)
+    if saved:
+        verify_saved_manifest(saved,fresh)
+    request={k:route[k] for k in ('provider','channel_id','conversation_id')}
+    reply=await asyncio.to_thread(analyze,scope_submission(profile,fresh),{**request,'request_id':request_id})
     receipt=reply['request']
     return {'request':{key:receipt[key] for key in ('id','status','execution_status') if key in receipt},
             'candidate_count':len(reply.get('candidates',())),
