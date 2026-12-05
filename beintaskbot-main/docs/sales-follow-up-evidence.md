@@ -57,6 +57,13 @@ sales task/deadline; no push or Telegram payload is produced. All reads, unread
 counts and read mutations recheck the active company owner and task authority.
 Completion, archive, a changed deadline or switch-off hides the stale event.
 
+A separate bell entry identifies a missed deadline for an approved
+callback Follow-up task. It requires the exact first `callback` completion
+and applied staff approval linked to the new task, plus an actual recorded
+deadline. A pending approval, a generic sales task, a `no_answer` sequence,
+or a callback without a deadline is not proof. This means the task is
+overdue; it does not claim the employee never placed a call.
+
 ### Connect task-backed Follow-up now wired in the draft API
 
 `list_sales` / `start_sales` operate on an employee's exact completed native

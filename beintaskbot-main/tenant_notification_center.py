@@ -75,6 +75,8 @@ def _eligible(cur, tenant, actor, policy):
       to_regclass('saas_internal_consultations') IS NOT NULL AS consultations,
       to_regclass('saas_tenant_webhook_events') IS NOT NULL AS webhooks,
       to_regclass('saas_approval_notification_events') IS NOT NULL AS approval_events,
+      to_regclass('saas_ai_tool_operations') IS NOT NULL
+        AND to_regclass('saas_ai_follow_up_live') IS NOT NULL AS sales_callbacks,
       to_regclass('saas_crm_native_tasks') IS NOT NULL AND to_regclass('saas_crm_native_deals') IS NOT NULL AS sales_tasks,
       to_regclass('saas_instagram_notice_cursor') IS NOT NULL AND to_regclass('saas_instagram_dialog_work') IS NOT NULL
         AND to_regclass('saas_crm_notice_events') IS NOT NULL AS instagram_notices,
@@ -208,9 +210,12 @@ def _eligible(cur, tenant, actor, policy):
             + support_sql + ")") if ready.get('tickets') else "p.module<>'support' AND COALESCE(p.case_id,'')=''"
         if not ready.get('tickets'): support_args=[]
     sales_guard,sales_args='FALSE',[]
+    callback_guard,callback_args='FALSE',[]
     if ready.get('sales_tasks'):
-        from tenant_sales_overdue_notices import visibility_sql
+        from tenant_sales_overdue_notices import CALLBACK_EVENT, visibility_sql
         sales_guard,sales_args=visibility_sql(policy)
+        if ready.get('sales_callbacks'):
+            callback_guard,callback_args=visibility_sql(policy,CALLBACK_EVENT)
     sql = 'WITH '+(', '.join(proof_ctes)+', ' if proof_ctes else '')+'''personal AS NOT MATERIALIZED (
       SELECT n.*,''' + consult_columns + ',' + case_columns + ',' + approval_column + ''',
         split_part(n.event_key,':',1)='dialog_consultation' AS is_reply,
@@ -243,6 +248,7 @@ def _eligible(cur, tenant, actor, policy):
       SELECT p.* FROM classified p WHERE (CASE WHEN split_part(p.event_key,':',1)='instagram_incoming'
         THEN (''' + instagram_guard + ''')
         WHEN split_part(p.event_key,':',1)='sales_task_overdue' THEN (''' + sales_guard + ''')
+        WHEN split_part(p.event_key,':',1)='sales_callback_overdue' THEN (''' + callback_guard + ''')
         WHEN p.is_reply THEN p.reply_allowed ELSE
         (p.target_url='' OR p.target_url ~ '^/app([?][^#[:cntrl:]]*)?$') AND (''' + module_case + ''')
         AND (p.target_state='case' OR (
@@ -250,7 +256,7 @@ def _eligible(cur, tenant, actor, policy):
         AND (p.target_view<>'dialogs' OR (''' + dialog_guard + '''))
         AND (p.target_view NOT IN ('deals','customers') OR (''' + deal_guard + ''')))) END) AND (''' + support_guard + ''')
     ) '''
-    return sql, [*proof_params, tenant, actor, *instagram_args, *sales_args, *deal_args, *support_args]
+    return sql, [*proof_params, tenant, actor, *instagram_args, *sales_args, *callback_args, *deal_args, *support_args]
 
 
 def _cursor(value, status):

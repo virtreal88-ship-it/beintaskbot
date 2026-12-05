@@ -5,7 +5,7 @@ import tenant_notification_center as center
 import tenant_sales_overdue_notices as sales
 from tenant_crm_native_tasks import set_task_state
 from tenant_policy import validate_workflow_patch
-from test_internal_ai_tools import A, B, PROFILE, database, db, workspace
+from test_internal_ai_tools import A, B, PROFILE, REQUEST_ROUTE, database, db, workspace
 from test_sales_outcome import create
 
 
@@ -73,3 +73,46 @@ def test_current_owner_policy_and_deadline_must_still_match(workspace,monkeypatc
 def test_opt_in_requires_a_boolean_and_cannot_backdate_it(value):
     with pytest.raises(ValueError):
         validate_workflow_patch(None,None,{'sales_contact_monitor':value})
+
+
+@pytest.mark.parametrize('outcome,expected',[('callback',1),('no_answer',0)])
+def test_staff_confirmed_follow_up_deadline_is_exact_bell_evidence(workspace,monkeypatch,outcome,expected):
+    import tenant_ai_crm_tool_runtime as runtime
+    import tenant_ai_follow_up_live as live
+    from test_sales_follow_up_live import prepare
+    monkeypatch.setattr(center,'_connect',lambda:workspace)
+    command=prepare(workspace,outcome)
+    ident=live.execute(PROFILE,command)['sales_sequence']['id']
+    workspace.execute("""UPDATE saas_ai_follow_up_live SET last_step_at=now()-interval '2 minutes'
+      WHERE id=%s""",(ident,))
+    workspace.commit()
+    opt_in(workspace)
+    live.tick()
+    pending=live.execute(PROFILE,{**REQUEST_ROUTE,'task_id':command['task_id'],'action':'list_sales'})['sales_sequence']
+    assert pending['approval_id']
+    assert scan(workspace)==0
+    result=runtime.resolve(PROFILE,pending['approval_id'],{'decision':'approve'})
+    task=result['result']['task_id']
+    deadline(workspace,task,-1)
+    unrelated=create(workspace,sales=False)
+    deadline(workspace,unrelated,-2)
+    assert scan(workspace)==expected
+    assert scan(workspace)==0
+    seen=center.listing(PROFILE)['notifications']
+    assert len(seen)==expected
+    if not expected:
+        return
+    assert seen[0]['event_key'].startswith(f'sales_callback_overdue:{task}:')
+    assert seen[0]['target_url']==f'/app?view=tasks&task_source=native&task_id={task}&task_tenant={A}'
+    assert center.listing({'tenant_id':B,'telegram_id':22})['notifications']==[]
+    # Transition from current to previous operation id must preserve the same evidence.
+    workspace.execute("UPDATE saas_ai_follow_up_live SET check_at=now() WHERE id=%s",(ident,))
+    workspace.commit()
+    live.tick()
+    assert len(center.listing(PROFILE)['notifications'])==1
+    opt_in(workspace,enabled=False)
+    assert center.listing(PROFILE)['notifications']==[]
+    opt_in(workspace)
+    set_task_state(A,task,'completed',actor_id=11)
+    assert center.listing(PROFILE)['notifications']==[]
+    assert scan(workspace)==0
