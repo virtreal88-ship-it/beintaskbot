@@ -29,6 +29,10 @@ def register(app,direct):
         if direct.provider.status()['state']!='connected':raise web.HTTPConflict()
         try:
             if request.method=='GET':
+                if set(request.query)=={'ai_candidate','publication'} and len(request.query)==2:
+                    result=await asyncio.to_thread(comments.ai_candidate,direct,
+                                                  request.query['publication'],request.query['ai_candidate'])
+                    return web.json_response(result,headers={'Cache-Control':'no-store'})
                 if set(request.query)=={'known'}:
                     if not comments.ident(request.query['known']):raise ValueError
                     data=await asyncio.to_thread(comments.private_route,direct,request.query['known'])

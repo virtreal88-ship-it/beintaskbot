@@ -92,6 +92,27 @@ def inbox(journal,scope,actor,before=None):
                 "head":newest or 0,"before":rows[49]["seq"] if len(rows)>50 else None}
 
 
+def ai_candidate(journal,scope,video,comment):
+    """Only the exact current generation and an observed native comment."""
+    if not all(isinstance(value,str) and re.fullmatch(r'[0-9]{1,30}',value) for value in (video,comment)):
+        raise ValueError('invalid_comment')
+    with closing(journal.connection()) as db:
+        db.execute("BEGIN")
+        gen=generation(db,scope)
+        row=db.execute("""SELECT c.body,c.posted,c.fresh,c.seq,
+          EXISTS(SELECT 1 FROM comment_outbox r WHERE
+             (r.tenant,r.account,r.generation,r.video,r.comment)=(c.tenant,c.account,c.generation,c.video,c.comment)
+             AND r.status IN ('queued','sending','submitted','accepted','sent','unknown')) AS pending_or_done
+          FROM video_comments c WHERE c.tenant=? AND c.account=? AND c.generation=?
+            AND c.video=? AND c.comment=? AND c.author<>c.owner AND c.author_id<>''""",
+          (*scope,gen,video,comment)).fetchone()
+        if not row:
+            raise LookupError('comment_unavailable')
+        return {'provider':'tiktok','generation':gen,'publication':video,'comment':comment,
+                'body':row['body'],'posted':row['posted'],'arrival':row['seq'] if row['fresh'] else None,
+                'pending_or_done':bool(row['pending_or_done'])}
+
+
 def seen(journal,scope,actor,gen,position):
     with journal.transaction() as db:
         if generation(db,scope)!=gen or type(position) is not int or not db.execute(

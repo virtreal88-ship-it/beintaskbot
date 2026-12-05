@@ -391,6 +391,10 @@
                   <select id="aiChannelId" multiple size="5" aria-labelledby="aiChannelScopeTitle"></select>
                   <div class="ai-scope-selected" id="aiChannelSelected"></div></div>
                 </div>
+                <fieldset id="aiCommentSourceArea" class="ai-scope" hidden>
+                  <legend data-i18n="agentPublicComments">Публичные комментарии</legend>
+                  <div id="aiCommentSourceChoices"></div>
+                </fieldset>
                 <label class="ai-reference-switch" id="aiGroupMessagesOption" hidden><input id="aiAllowGroupMessages" type="checkbox" role="switch"><b data-i18n="agentGroupOptIn">Разрешить ответы в выбранных WhatsApp-группах</b></label>
                 <p class="ai-effective-status" id="aiScopeStatus" role="status" aria-live="polite"></p>
               </div>

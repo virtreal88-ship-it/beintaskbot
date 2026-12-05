@@ -121,7 +121,7 @@
 }
 
   function channelLabel(provider){
-    return {connect:'WhatsApp · WeCall',kommo:'Kommo',tiktok:'TikTok',instagram:'Instagram',operator_widget:t('agentSiteWidget')}[provider];
+    return {connect:'WhatsApp · WeCall',kommo:'Kommo',tiktok:'TikTok',instagram:'Instagram',operator_widget:t('agentSiteWidget'),instagram_comments:t('agentInstagramComments'),tiktok_comments:t('agentTikTokComments')}[provider];
   }
   function agentScopeLabel(agent){
     if(agent.role==='expert')return window.aiExpertEditor?.typeLabel('expert')||'Internal agent';
@@ -154,8 +154,28 @@
   document.querySelectorAll('[data-ai-trigger-crm-field]').forEach(node=>node.hidden=!nativeSource);
   hint.textContent='';hint.dataset.state='';
  }
+ const isPublicCommentSource=provider=>['instagram_comments','tiktok_comments'].includes(provider);
+ function renderCommentSources(scopes,preserved){
+  const host=$('aiCommentSourceChoices'),area=$('aiCommentSourceArea');
+  if(!host||!area)return;
+  host.replaceChildren();
+  const sourceRows=(agentOptions.comment_sources||[]).filter(row=>isPublicCommentSource(row.provider)&&typeof row.id==='string'&&row.id);
+  const selected=preserved?preserved.channels.filter(([provider])=>isPublicCommentSource(provider))
+    :scopes.filter(row=>isPublicCommentSource(row.provider)).map(row=>[row.provider,row.channel_id]);
+  const keys=new Set();
+  const add=(provider,id,visible)=>{
+   const key=channelKey(provider,id);if(keys.has(key))return;keys.add(key);
+   const label=document.createElement('label'),input=document.createElement('input'),name=document.createElement('span');
+   label.className='ai-reference-switch';label.hidden=!visible;input.type='checkbox';input.name='aiCommentSource';input.value=key;
+   input.checked=selected.some(([p,c])=>p===provider&&String(c)===id);input.onchange=renderScopeStatus;
+   name.textContent=channelLabel(provider);label.append(input,name);host.append(label);
+  };
+  for(const row of sourceRows)add(row.provider,row.id,true);
+  for(const [provider,id] of selected)add(provider,String(id),false);
+  area.hidden=!sourceRows.length;
+ }
  function readScopeSelections(){
-  const channels=selectValues('aiChannelId').map(value=>JSON.parse(value));
+  const channels=[...selectValues('aiChannelId'),...Array.from($('aiCommentSourceChoices')?.querySelectorAll('input:checked')||[],box=>box.value)].map(value=>JSON.parse(value));
   const stages=[...$('aiPipelineCards').querySelectorAll('[data-pipeline]')].flatMap(card=>{
    if(!card.querySelector('[data-pipeline-active]').checked)return [];
    const select=card.querySelector('[data-pipeline-stages]');
@@ -264,8 +284,9 @@
   for(const row of agentOptions.channels||[])addChannel('kommo',row);
   for(const row of agentOptions.external_channels||[])addChannel(row.provider,row);
   if((agentOptions.pipelines||[]).some(pipe=>pipe.provider!=='native_stage')&&!agentOptions.scoped)rows.set(kommoKey,{value:kommoKey,label:t('agentLegacyKommo')});
-  const chosen=preserved?preserved.channels.map(([provider,id])=>channelKey(provider,id))
-   :scopes.filter(scope=>!['native_stage','all_channels','kommo_stage'].includes(scope.provider)).map(scope=>channelKey(scope.provider||'kommo',scope.channel_id));
+  renderCommentSources(scopes,preserved);
+  const chosen=preserved?preserved.channels.filter(([provider])=>!isPublicCommentSource(provider)).map(([provider,id])=>channelKey(provider,id))
+   :scopes.filter(scope=>!['native_stage','all_channels','kommo_stage'].includes(scope.provider)&&!isPublicCommentSource(scope.provider)).map(scope=>channelKey(scope.provider||'kommo',scope.channel_id));
   for(const value of chosen){
    const [provider,id]=JSON.parse(value);
    if(!rows.has(value))addChannel(provider,{id,name:id||t('agentLegacyKommo')});

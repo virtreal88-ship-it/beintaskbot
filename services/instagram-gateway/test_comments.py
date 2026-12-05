@@ -136,3 +136,29 @@ def test_official_poll_and_replies_bound_to_owned_media(lead):
     with pytest.raises(LookupError):replies(direct,'555',None)
     assert [(r['id'],r['parent']) for r in replies(direct,'133',None)['items']]==[('134','133')]
     assert graph.request.call_count==3
+
+
+def test_ai_candidate_is_private_exact_incoming_and_never_sends(lead):
+    from direct_comments import ai_candidate
+
+    direct,base=lead
+    graph=direct.provider.client.return_value
+    row=ai_candidate(direct,'301','120')
+    assert row['generation']==base['generation'] and row['comment']=='120' and row['arrival']>0
+    assert row['body']=='Is this available?' and not row['pending_or_done']
+    assert 'peer' not in row and 'thread' not in row
+    with pytest.raises(LookupError):
+        ai_candidate(direct,'302','120')
+    with closing(direct.provider.source.connect()) as db,db:
+        db.execute("UPDATE ig_comments SET hidden=1 WHERE id='120'")
+    with pytest.raises(LookupError):
+        ai_candidate(direct,'301','120')
+    with closing(direct.provider.source.connect()) as db,db:
+        db.execute("UPDATE ig_comments SET hidden=0,peer='42' WHERE id='120'")
+    with pytest.raises(LookupError):
+        ai_candidate(direct,'301','120')
+    with closing(direct.provider.source.connect()) as db,db:
+        db.execute("UPDATE ig_comments SET peer='7' WHERE id='120'")
+        db.execute("INSERT INTO ig_comment_ops VALUES('42','op','10','120','public_reply','x','unknown',NULL,?)",(time.time(),))
+    assert ai_candidate(direct,'301','120')['pending_or_done']
+    graph.request.assert_not_called()

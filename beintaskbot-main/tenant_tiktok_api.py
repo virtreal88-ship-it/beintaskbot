@@ -207,6 +207,9 @@ def handler(member, origin, logger):
             if len(request.query) != len(set(request.query)):
                 return error("invalid_request", 400)
             params = {k: v for k, v in request.query.items() if k not in {"expected_tenant_id", "expected_user_id"}}
+            if params.get("comments")=="ai_candidate":
+                # The private exact evidence read is not a browser endpoint.
+                return error("invalid_request",400)
             if workspace:
                 params.pop("inbox")
                 if request.method=="POST" and params=={"upload":"1"}:

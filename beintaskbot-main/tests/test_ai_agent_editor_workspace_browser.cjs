@@ -12,7 +12,7 @@ const scope=(provider,channel_id,pipeline_id='',stage_id='',instructions='')=>({
 const agent={id:'agent-1',name:'Support AI',instructions:'Отвечай на вопросы по настройке кассы. Сначала уточни, в каком разделе появилась ошибка.',role:'primary',version:1,enabled:true,mode:'manual',model:'test-model',scopes:[scope('connect','wa-01'),scope('connect','wa-03'),scope('kommo','kommo-01','1','open','Уточни задачу клиента и ожидаемый результат.')]};
 const tiktok={...agent,id:'agent-tiktok',name:'TikTok AI',mode:'review',scopes:[scope('tiktok','tiktok')]};
 const instagram={...agent,id:'agent-instagram',name:'Instagram AI',mode:'review',scopes:[scope('instagram','ig-source')]};
-const options={models:['test-model'],connect_channels:[{id:'wa-01',name:'Support 01 · +994 10 000 01 01'},{id:'wa-03',name:'Support 03 · +994 10 000 01 03'}],external_channels:[{id:'tiktok',provider:'tiktok',name:'TikTok'},{id:'ig-source',provider:'instagram',name:'Instagram'}],
+const options={models:['test-model'],comment_sources:[{id:'ig-source',provider:'instagram_comments'},{id:'wa-01',provider:'connect_comments'}],connect_channels:[{id:'wa-01',name:'Support 01 · +994 10 000 01 01'},{id:'wa-03',name:'Support 03 · +994 10 000 01 03'}],external_channels:[{id:'tiktok',provider:'tiktok',name:'TikTok'},{id:'ig-source',provider:'instagram',name:'Instagram'}],
   channels:[{id:'kommo-01',name:'Sales chat'}],
   pipelines:[{pipeline_id:'1',name:'Продажи',provider:'kommo'},{pipeline_id:'native:support',name:'Поддержка',provider:'native_stage'}],
   stages:[{pipeline_id:'1',stage_id:'open',name:'Первичное обращение'},{pipeline_id:'1',stage_id:'review',name:'Уточнение'},
@@ -309,6 +309,17 @@ function asset(name,before){
         await selectAppLanguage(page,locale);
         await page.locator('[data-edit-agent="agent-1"]').click();
         await nav('basics').click();
+        const commentChoices=page.locator('#aiCommentSourceArea');
+        assert(await commentChoices.isVisible());
+        assert.equal(await commentChoices.locator('input').count(),1);
+        const commentScope=commentChoices.locator('input');
+        assert.equal(await commentScope.inputValue(),'["instagram_comments","ig-source"]');
+        await commentScope.check();
+        await page.locator('#aiAllChannelsEnabled').check();
+        assert(await commentChoices.isVisible());
+        assert(await commentScope.isChecked());
+        await page.locator('#aiAllChannelsEnabled').uncheck();
+        await nav('basics').click();
         const editName=page.locator('#aiAgentName'),save=page.locator('#aiSaveAgent');
         await editName.fill('Updated synthetic agent');
         const savedMode=page.locator('#aiAgentMode');
@@ -334,6 +345,9 @@ function asset(name,before){
         await checkSaving(2);
         assert.equal(currentAgent.name,'Updated synthetic agent');
         assert.equal(currentAgent.mode,'review');
+        assert(currentAgent.scopes.some(row=>row.provider==='instagram_comments'&&row.channel_id==='ig-source'));
+        assert(currentAgent.scopes.some(row=>row.provider==='connect'&&row.channel_id==='wa-01'));
+        assert(!currentAgent.scopes.some(row=>row.provider==='tiktok_comments'||row.provider==='connect_comments'));
         await savedMode.selectOption('automatic');await checkSaving(3);
         assert.equal(currentAgent.mode,'automatic');
         await savedMode.selectOption('manual');await checkSaving(4);
