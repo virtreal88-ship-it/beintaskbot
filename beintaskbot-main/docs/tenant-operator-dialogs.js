@@ -1215,15 +1215,15 @@
     };
   }
   const episodeLearningCopy=key=>({
-    ru:{button:'Передать на обучение',busy:'Передаём диалог на проверку…',pending:'Результат ещё не подтверждён. Можно проверить тот же запрос.',
+    ru:{button:'Передать на обучение',waiting:'Ждём подтверждения истории виджета. Повторная проверка сохранит момент первого клика.',busy:'Передаём диалог на проверку…',pending:'Результат ещё не подтверждён. Можно проверить тот же запрос.',
       sent:'Материал передан на проверку. Публикации не было.',empty:'Подходящего материала для обучения нет. Публикации не было.',
       denied:'Не удалось передать этот диалог. Проверьте доступ, назначение агента и что диалог принят сотрудником.',
       failed:'Не удалось подготовить материал. Публикации не было.',tooLong:'Фрагмент целиком не помещается в лимит. Анализ не запущен.',unsupported:'Для этого источника обучение по принятому диалогу пока недоступно.',source:'Не подтверждён источник диалога. Откройте диалог заново; если ошибка повторится, проверьте подключение.',retry:'Проверить тот же запрос',close:'Закрыть',agent:'Назначенный агент'},
-    az:{button:'Təlimə göndər',busy:'Dialoq yoxlanışa göndərilir…',pending:'Nəticə hələ təsdiqlənməyib. Eyni sorğunu yoxlamaq olar.',
+    az:{button:'Təlimə göndər',waiting:'Vidjet tarixçəsinin təsdiqi gözlənilir. Təkrar yoxlama ilk klik vaxtını saxlayacaq.',busy:'Dialoq yoxlanışa göndərilir…',pending:'Nəticə hələ təsdiqlənməyib. Eyni sorğunu yoxlamaq olar.',
       sent:'Material yoxlanışa göndərildi. Dərc olunmadı.',empty:'Təlim üçün uyğun material yoxdur. Dərc olunmadı.',
       denied:'Dialoqu göndərmək olmadı. İcazəni, agent təyinatını və dialoqun əməkdaş tərəfindən qəbul edildiyini yoxlayın.',
       failed:'Material hazırlana bilmədi. Dərc olunmadı.',tooLong:'Fraqment bütövlükdə limitə sığmır. Təhlil başlamadı.',unsupported:'Bu mənbə üçün qəbul edilmiş dialoqdan təlim hələ əlçatan deyil.',source:'Dialoq mənbəyi təsdiqlənməyib. Dialoqu yenidən açın; problem təkrarlanarsa, bağlantını yoxlayın.',retry:'Eyni sorğunu yoxla',close:'Bağla',agent:'Təyin edilmiş agent'},
-    en:{button:'Send for training',busy:'Submitting conversation for review…',pending:'The outcome is not confirmed yet. Check the same request.',
+    en:{button:'Send for training',waiting:'Waiting for verified widget history. Checking again keeps the original click time.',busy:'Submitting conversation for review…',pending:'The outcome is not confirmed yet. Check the same request.',
       sent:'Material submitted for review. Nothing was published.',empty:'No suitable material for training. Nothing was published.',
       denied:'Could not submit this conversation. Check access, agent assignment and whether an employee accepted it.',
       failed:'Could not prepare the material. Nothing was published.',tooLong:'The full segment exceeds the analysis limit. No analysis was started.',unsupported:'Training from an accepted conversation is not yet available for this source.',source:'Conversation source not verified. Reopen the conversation; if it persists, check the connection.',retry:'Check the same request',close:'Close',agent:'Assigned agent'}
@@ -1242,9 +1242,9 @@
           ||!selected.channel_id||!selected.conversation_id)return;
       const exact={provider:selected.provider,channel_id:String(selected.channel_id),conversation_id:String(selected.conversation_id)};
       if(selected.lead_id!=null)exact.lead_id=Number(selected.lead_id);
-      if(selected.source_revision)exact.source_revision=String(selected.source_revision);
+      if(selected.source_revision&&selected.provider!=='operator_widget')exact.source_revision=String(selected.source_revision);
       const stillCurrent=()=>menu.isConnected&&identity(member)===identity(actor)&&isCurrent()&&canSubmit()
-        &&String(routeNow()?.source_revision||'')===String(exact.source_revision||'');
+        &&(exact.provider==='operator_widget'||String(routeNow()?.source_revision||'')===String(exact.source_revision||''));
       const key=JSON.stringify(['operator-episode-learning',String(actor.tenant_id),String(actor.telegram_id),exact]);
       const active=episodeLearningFlights.get(key);
       if(active)return; // The same click cannot dispatch an overlapping job.
@@ -1277,7 +1277,7 @@
         if(!stillCurrent()||!modal.isConnected||episodeLearningFlights.has(key))return;
         const token={};episodeLearningFlights.set(key,token);
         retry.hidden=true;status.textContent=episodeLearningCopy('busy');
-        const pending=()=>{status.textContent=episodeLearningCopy('pending');retry.hidden=false;};
+        const pending=(kind='pending')=>{status.textContent=episodeLearningCopy(kind);retry.hidden=false;};
         const timeout=new AbortController(),timer=setTimeout(()=>timeout.abort(),30000);
         try{
           const response=await fetch(endpoint+'knowledge-candidates/operator-episode-submit',{
@@ -1294,14 +1294,14 @@
           if(!response.ok)throw Error('unconfirmed');
           const payload=await response.json(),result=payload.result;
           if(payload.success!==true||!result)throw Error('unconfirmed');
-          const state=result.execution_status||result.request?.execution_status||result.status;
+          const state=result.execution_status||result.request?.execution_status||result.request?.status||result.status;
           const completed=['completed','submitted','not_suitable','empty','no_material','failed'].includes(state);
           if(completed)clearRequest();
           if(!stillCurrent()||!modal.isConnected)return;
           if(typeof result.agent_name==='string'&&result.agent_name.trim()){
             agent.textContent=episodeLearningCopy('agent')+': '+result.agent_name.slice(0,160);agent.hidden=false;
           }
-          if(!completed){pending();return;}
+          if(!completed){pending(state==='waiting_for_history'?'waiting':'pending');return;}
           const outcome=state==='failed'?'failed':state==='submitted'||state==='completed'&&(result.candidate_count||result.candidates?.length)?'sent':'empty';
           status.textContent=episodeLearningCopy(outcome);
         }catch{if(stillCurrent()&&modal.isConnected)pending();}
@@ -5696,7 +5696,9 @@
       appendMenu(removalButton(route,menu,same));
     if(!embeddedConversation&&!route.case_attachment&&!route.archive_read_only&&!route.owner_overview_read_only
         &&!route.search_overview_read_only&&!route.colleague_read_only&&['connect','kommo','operator_widget'].includes(route.provider))
-      appendEpisodeLearning(menuList,()=>currentDialog,member,same,{canSubmit:()=>hasRight('dialogs')});
+      appendEpisodeLearning(menuList,()=>currentDialog,member,same,{canSubmit:()=>hasRight('dialogs')
+        &&(!websiteChat||currentDialog?.lifecycle?.state==='accepted'
+          &&String(currentDialog.lifecycle.operator_id)===String(member?.telegram_id))});
     const sendDraftKey=contextKey('draft',route),sendAllowed=route.can_send&&hasRight('dialogs');$('sendChat').disabled=!sendAllowed;$('chatText').disabled=!sendAllowed;
     let copilotMode=interactionState?.copilotMode||'chat',copilotBusy=false,copilotAnswer='',editingCopilotTemplateId=interactionState?.templateId||'';
     const copilotPanel=$('operatorCopilot'),copilotStatus=$('operatorCopilotStatus'),copilotResult=$('operatorCopilotResult'),copilotAsk=$('operatorCopilotAsk'),copilotInsert=$('operatorCopilotInsert');

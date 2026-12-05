@@ -135,7 +135,7 @@ def read_window(cur, profile, route, *, cutoff):
         result.append({**message,'role':'customer' if message['sender']=='client' else 'unverified'})
     if not any(message['role']=='customer' for message in result):
         _reject()
-    return {'acceptance_id':latest['id'],'source_revision':source_revision,'work_revision':row['version'],
+    return {'acceptance_id':latest['id'],'source_revision':source_revision,'work_revision':row['version'],'acceptance_revision':saved['acceptance_version'],
             'accepted_at':accepted,'cutoff':cutoff,
             'assignment':{k:v for k,v in binding.items() if k!='scopes'},'messages':result}
 

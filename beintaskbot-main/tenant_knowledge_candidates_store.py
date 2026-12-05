@@ -10,7 +10,7 @@ from tenant_chat_ai_schema import ensure_schema as chat_schema
 from tenant_ai_agents_store import _authorize, _audit, _row, save_knowledge
 from tenant_operator_access import access, assert_route
 from tenant_linear_policy import TenantLinearError, identifier
-from tenant_knowledge_candidates_policy import MAX_MESSAGES, MAX_CONTEXT, card, redact, positive_confirmation, period, moment, approval_reason, language
+from tenant_knowledge_candidates_policy import EXTERNAL_TRAINING_PROVIDERS, MAX_MESSAGES, MAX_CONTEXT, card, redact, positive_confirmation, period, moment, approval_reason, language
 from tenant_ai_group_coordination import group_jid
 from tenant_connect_group_history import page as group_page
 
@@ -55,7 +55,7 @@ def authorize(cur,profile):
 
 
 def route(cur,profile,data):
-    if data.get('provider')=='instagram':
+    if data.get('provider') in EXTERNAL_TRAINING_PROVIDERS:
         from tenant_external_training_evidence import route_authority
         return route_authority(cur,profile,data)
     tenant,actor,policy=authorize(cur,profile)
@@ -309,7 +309,7 @@ _MEDIA_IDENTITY_FIELDS=('mediaId','media_id','file_uuid','fileUuid','fileLength'
 
 
 def evidence(cur,profile,extraction,names_out=None,*,owner_diagnostics=False):
-    if extraction['route'].get('provider')=='instagram':
+    if extraction['route'].get('provider') in EXTERNAL_TRAINING_PROVIDERS:
         from tenant_external_training_evidence import read_attested
         return read_attested(cur,profile,extraction)
     tenant,_,policy,_,_,_=route(cur,profile,extraction['route'])
@@ -583,7 +583,7 @@ def public_card(cur,row,content_language='az',source_route=None,tenant=None,dial
     # it is not proof of an original customer support request.  Do not let it
     # become reusable support knowledge until a customer-origin message is
     # actually present in the case evidence.
-    if (source_route or {}).get('provider')=='instagram':
+    if (source_route or {}).get('provider') in EXTERNAL_TRAINING_PROVIDERS:
         value['source_customer_proven']=any(ref['id'] in sources and ref['role']=='customer'
                                            for ref in source_refs or [])
     else:
@@ -599,14 +599,14 @@ def public_card(cur,row,content_language='az',source_route=None,tenant=None,dial
     if route.get('training_target'): value['training_target']=route['training_target']
     if media_results is not None:
         value['media_processing']=_public_media_processing(media_results,sources,extraction_status,source_refs)
-        if tenant and dialog and source_route is not None and source_route.get('provider')!='instagram':
+        if tenant and dialog and source_route is not None and source_route.get('provider') not in EXTERNAL_TRAINING_PROVIDERS:
             coverage=case_media_coverage(cur,tenant,{'route':source_route,'source_refs':source_refs,
               'media_results':media_results,'status':extraction_status},dialog,row['content'],include_content=include_media_content)
             value['media_processing']=coverage['media_results']
             value['media_coverage']=coverage['media_coverage']
             value['media_analysis_status']=coverage['status']
 
-    if tenant and route.get('provider')!='instagram':
+    if tenant and route.get('provider') not in EXTERNAL_TRAINING_PROVIDERS:
         value.update(_case_customer(cur,tenant,route,value,dialog))
     # Existing records predate the explicit content-language field. Their extraction
     # route records the language requested when the card was generated.
@@ -672,7 +672,7 @@ def detail(profile,candidate_id):
                   'receipt_reused':bool(newest.get('receipt_source_hash')),'reviewed_at':newest['created_at'].isoformat() if newest.get('created_at') else None,
                   'review_note':newest['review_note']}
                 value['source_claims_unverified']=bool(approval_reason(value))
-            if run['route'].get('provider')=='instagram':
+            if run['route'].get('provider') in EXTERNAL_TRAINING_PROVIDERS:
                 def point(row):
                     return {'author':'','role':row['role'],'at':row['happened_at'],
                             'text':row['text'][:180],'message_type':'text'}
@@ -871,17 +871,23 @@ def listing(profile,data):
             except (ValueError,TypeError): raise TenantLinearError('Некорректный limit.') from None
             if not 1<=limit<=50: raise TenantLinearError('limit: 1–50.')
             clauses=['c.tenant_id=%s::uuid'];args=[tenant]
-            external=None
+            external={}
             if policy.profile.get('role')=='owner' and not any(data.get(k) for k in ('channel_id','conversation_id','batch_id')):
                 from tenant_instagram_source import allowed,source_for
                 if allowed(policy.profile):
-                    external=source_for(tenant)
-            if external:
-                clauses.append("""((e.route->>'provider') IS DISTINCT FROM 'instagram' OR
-                    (e.route->>'channel_id'=%s AND e.route ? 'external_training_manifest'))""")
-                args.append(external)
-            else:
-                clauses.append("(e.route->>'provider') IS DISTINCT FROM 'instagram'")
+                    external['instagram']=source_for(tenant)
+                from tenant_operator_widget_queue import source,guard
+                widget=source(cur,policy.profile)
+                if widget and widget[1] is True and guard(cur,tenant).enforced:
+                    external['operator_widget']=widget[0]
+            for provider in sorted(EXTERNAL_TRAINING_PROVIDERS):
+                if external.get(provider):
+                    clauses.append("""((e.route->>'provider') IS DISTINCT FROM %s OR
+                        (e.route->>'channel_id'=%s AND e.route ? 'external_training_manifest'))""")
+                    args.extend((provider,external[provider]))
+                else:
+                    clauses.append("(e.route->>'provider') IS DISTINCT FROM %s")
+                    args.append(provider)
             if data.get('channel_id'):
                 channel=identifier(data['channel_id'])
                 cur.execute('SELECT 1 FROM saas_connect_channels WHERE tenant_id=%s::uuid AND connect_channel_id=%s::uuid',(tenant,channel))
@@ -913,13 +919,13 @@ def listing(profile,data):
                 extraction_id=str(row['extraction_id'])
                 if extraction_id not in runs:
                     runs[extraction_id]=extraction_row(cur,tenant,extraction_id)
-                    if runs[extraction_id]['route'].get('provider')!='instagram':
+                    if runs[extraction_id]['route'].get('provider') not in EXTERNAL_TRAINING_PROVIDERS:
                         runs[extraction_id]['_chosen']=route(cur,profile,runs[extraction_id]['route'])[3]
                 source_route=runs[extraction_id].get('route',{})
-                if source_route.get('provider')=='instagram':
+                if source_route.get('provider') in EXTERNAL_TRAINING_PROVIDERS:
                     # Generic envelope only. An exact proof is required on open.
                     cards.append({'id':str(row['id']),'status':row['status'],'external_training_review':True,
-                                  'source_route':{'provider':'instagram'},
+                                  'source_route':{'provider':source_route['provider']},
                                   **{key:row[key].isoformat() for key in ('created_at','updated_at') if row.get(key)}})
                     continue
                 cards.append(public_card(cur,row,source_route.get('language') or 'az',source_route,tenant,runs[extraction_id]['_chosen'],runs[extraction_id].get('media_results') or [],runs[extraction_id].get('status'),runs[extraction_id].get('source_refs')))
@@ -1047,7 +1053,7 @@ def mutate(profile,candidate_id,data,action='edit',*,connection=None):
             if not row: raise TenantLinearError('Карточка не найдена.',404)
             cur.execute("SELECT route->>'provider' AS provider FROM saas_knowledge_extractions WHERE tenant_id=%s AND id=%s",
                         (tenant,row['extraction_id']))
-            if (cur.fetchone() or {}).get('provider')=='instagram':
+            if (cur.fetchone() or {}).get('provider') in EXTERNAL_TRAINING_PROVIDERS:
                 from tenant_external_training_evidence import is_review
                 if not is_review(profile):
                     raise TenantLinearError('training_source_not_attested',409)
