@@ -82,6 +82,10 @@ def _admit(cur,profile,route,evidence=None,*,sales_task=False):
                 and ownership.get('reason') not in ('instagram_staff_accepted','instagram_staff_replied')):
             raise TenantLinearError('ai_follow_up_live_unavailable',409)
         state={**state,'revision':state['revision']+':'+str(ownership.get('revision',0))}
+    if sales_task and route['provider']=='tiktok' and (
+            not evidence or evidence.get('actor')!=actor
+            or (evidence.get('proof') or {}).get('source_revision')!=route.get('source_revision')):
+        raise TenantLinearError('ai_follow_up_live_unavailable',409)
     assignment=_connect_sales_assignment(cur,tenant,actor,route) if sales_task and route['provider']=='connect' else None
     task_during_takeover=assignment is not None and state.get('reason') in ('operator_accepted','manager_replied')
     if (not state and route['provider'] in ('tiktok','instagram')
@@ -126,7 +130,10 @@ def _dialog_rows(cur,tenant,agent,actor,route):
 
 async def execute_request(profile,data):
     evidence=None
-    if data.get('provider') in ('tiktok','instagram'):
+    if data.get('provider')=='tiktok' and data.get('action') in ('list_sales','start_sales'):
+        from tenant_tiktok_sales_evidence import read
+        evidence=await read(profile,_route(data))
+    elif data.get('provider') in ('tiktok','instagram'):
         evidence=await read_remote_source(profile,_route(data))
     return await asyncio.to_thread(execute,profile,data,evidence=evidence)
 
@@ -139,7 +146,7 @@ def execute(profile,data,*,evidence=None):
     fields={'provider','channel_id','conversation_id','lead_id','action'}
     action = data.get('action')
     extra = {'list':set(),'start':{'scenario_id','scenario_version'},'cancel':{'sequence_id'}}
-    if data.get('provider') in ('connect','instagram','operator_widget'):
+    if data.get('provider') in ('connect','instagram','operator_widget','tiktok'):
         extra.update(list_sales={'task_id'},start_sales={'task_id','scenario_id','scenario_version'})
     if data.get('provider')=='instagram':
         fields.add('source_revision')
@@ -153,6 +160,11 @@ def execute(profile,data,*,evidence=None):
                 or data['source_message_id']!=(evidence.get('message') or {}).get('id'))):
             raise TenantLinearError('ai_follow_up_changed',409)
         route['source_revision']=data['source_revision']
+    if route['provider']=='tiktok' and action in ('list_sales','start_sales'):
+        if (not evidence or evidence.get('actor')!=profile.get('telegram_id')
+                or any(evidence['proof'].get(k)!=route[k] for k in ('provider','channel_id','conversation_id'))):
+            raise TenantLinearError('ai_follow_up_changed',409)
+        route['source_revision']=evidence['proof']['source_revision']
     with _connect() as conn, conn.cursor() as cur:
         tenant=identifier(profile.get('tenant_id'))
         lock_source(cur,tenant,route)
@@ -265,7 +277,7 @@ def _check(cur, row, profile, *, at_approval=False,evidence=None):
         evidence_row=completion(cur,profile,route,route.get('sales_task_id'))
         if (evidence_row['event']!=config['sales_event'] or evidence_row['event_id']!=route.get('sales_event_id')
                 or assignment!=route.get('sales_assignment')
-                or (route['provider'] in ('instagram','operator_widget') and not source_seen_before(cur,tenant,
+                or (route['provider'] in ('instagram','operator_widget','tiktok') and not source_seen_before(cur,tenant,
                     _message(cur,tenant,route,evidence),evidence_row['at'],route=route,evidence=evidence))
                 or grants['grants'].get('task.create') not in ('approval','automatic')):
             raise TenantLinearError('ai_follow_up_changed',409)
@@ -460,7 +472,11 @@ async def tick_remote(logger):
     async def one(row):
         try:
             actor=await asyncio.to_thread(_remote_actor,row)
-            evidence=await read_remote_source(actor,row['context'])
+            if row['context']['provider']=='tiktok' and row['context'].get('sales_task_id'):
+                from tenant_tiktok_sales_evidence import read
+                evidence=await read(actor,row['context'])
+            else:
+                evidence=await read_remote_source(actor,row['context'])
             await asyncio.to_thread(_execute_due,row,evidence)
         except Exception as error:
             await asyncio.to_thread(_defer_or_stop,row,error,logger)

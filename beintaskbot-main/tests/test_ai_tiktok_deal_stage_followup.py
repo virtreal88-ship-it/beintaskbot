@@ -99,3 +99,90 @@ def test_tiktok_follow_up_tracks_exact_linked_deal(workspace,monkeypatch,externa
         live._due_row(workspace,(A,AGENT,sequence,route),evidence=evidence);workspace.commit()
         assert live.execute(PROFILE,{**request,'action':'list'},evidence=evidence)['sequences'][0]['state']=='complete'
         assert workspace.execute('SELECT stage_id FROM saas_crm_native_deals WHERE archived_at IS NULL')==[{'stage_id':'qualified'}]
+
+
+@pytest.mark.parametrize('change',[None,'legacy','late_seen','newer','changed_generation','reassigned'])
+def test_tiktok_sales_callback_requires_exact_source_and_internal_staff_approval(workspace,monkeypatch,change):
+    from datetime import datetime,timezone
+    from tenant_external_dialog_schema import migrate
+    from tenant_ai_follow_up_store import execute as save_scenario
+    from tenant_tiktok_sales_evidence import validate
+    from tenant_crm_native_tasks import set_task_state
+    from tenant_linear_policy import TenantLinearError
+    from test_sales_outcome import create
+    source=str(uuid4())
+    for key,value in {'TIKTOK_PILOT_ENABLED':'1','TIKTOK_PILOT_TENANT_ID':A,'TIKTOK_PILOT_ACCOUNT_ID':source}.items():
+        monkeypatch.setenv(key,value)
+    with workspace.cursor() as cur:migrate(cur)
+    configure(workspace,'tiktok',source)
+    tools.settings(PROFILE,AGENT,{'expected_version':0,'grants':{'task.create':'automatic'}})
+    scenario=str(uuid4())
+    save_scenario(PROFILE,AGENT,{'action':'save','id':scenario,'expected_version':0,'config':{
+        'name':'Retry TikTok call','condition':'No answer','enabled':True,'sales_event':'no_answer',
+        'message_limit':0,'steps':[{'kind':'task.create','delay':1,'unit':'minutes','content':'Call back'}]}})
+    route={'provider':'tiktok','channel_id':source,'conversation_id':'sales.thread','lead_id':0}
+    past=int(datetime.now(timezone.utc).timestamp()*1_000_000)-30_000_000
+    wire={'thread':'sales.thread','peer':'synthetic-peer','generation':'a'*32,'operator':'11',
+          'revision':4,'incoming_id':'m1','incoming_us':past,'first_seen_us':past+1,'digest':'b'*64}
+    if change=='late_seen':
+        wire['first_seen_us']=past+60_000_000
+    evidence=validate(PROFILE,route,wire)
+    task=create(workspace,sales=True)
+    origin={k:v for k,v in route.items() if k!='lead_id'}|{'kind':'dialog'}
+    if change!='legacy':
+        origin['source_revision']=evidence['proof']['source_revision']
+    workspace.execute("UPDATE saas_crm_native_tasks SET origin=%s::jsonb WHERE id=%s",(runtime._json(origin),task))
+    workspace.commit()
+    set_task_state(A,task,'completed',actor_id=11,sales_outcome='no_answer')
+    cmd={**route,'action':'start_sales','task_id':task,'scenario_id':scenario,'scenario_version':1}
+    if change in ('legacy','late_seen'):
+        with pytest.raises(TenantLinearError):
+            live.execute(PROFILE,cmd,evidence=evidence)
+        assert workspace.execute("SELECT id FROM saas_ai_follow_up_live")==[]
+        return
+    first=live.execute(PROFILE,cmd,evidence=evidence)['sales_sequence']
+    assert live.execute(PROFILE,cmd,evidence=evidence)['sales_sequence']==first
+    workspace.execute("UPDATE saas_ai_follow_up_live SET check_at=now(),last_step_at=now()-interval '2 minutes'")
+    workspace.commit()
+    context=workspace.execute("SELECT context FROM saas_ai_follow_up_live")[0]['context']
+    live._due_row(workspace,(A,AGENT,first['id'],context),evidence=evidence)
+    workspace.commit()
+    state=live.execute(PROFILE,{**route,'action':'list_sales','task_id':task},evidence=evidence)['sales_sequence']
+    approval=state['approval_id']
+    if change:
+        updates={'newer':{'incoming_id':'m2'},'changed_generation':{'generation':'c'*32},'reassigned':{'revision':5}}
+        fresh=validate(PROFILE,route,{**wire,**updates[change]})
+        with pytest.raises(TenantLinearError):
+            runtime.resolve(PROFILE,approval,{'decision':'approve'},evidence=fresh)
+        assert len(workspace.execute("SELECT id FROM saas_crm_native_tasks"))==1
+    else:
+        applied=runtime.resolve(PROFILE,approval,{'decision':'approve'},evidence=evidence)
+        assert applied['state']=='applied'
+        assert runtime.resolve(PROFILE,approval,{'decision':'approve'},evidence=evidence)==applied
+        assert len(workspace.execute("SELECT id FROM saas_crm_native_tasks"))==2
+
+
+def test_new_tiktok_sales_task_pins_server_route_without_rewriting_legacy_rows(workspace,monkeypatch):
+    from tenant_external_dialog_schema import migrate
+    from tenant_tiktok_sales_evidence import validate
+    from tenant_crm_native_tasks import create_task,NativeTaskAccessError
+    source=str(uuid4())
+    for key,value in {'TIKTOK_PILOT_ENABLED':'1','TIKTOK_PILOT_TENANT_ID':A,'TIKTOK_PILOT_ACCOUNT_ID':source}.items():
+        monkeypatch.setenv(key,value)
+    with workspace.cursor() as cur:migrate(cur)
+    configure(workspace,'tiktok',source)
+    origin={'kind':'dialog','provider':'tiktok','channel_id':source,'conversation_id':'sales.thread'}
+    wire={'thread':'sales.thread','peer':'synthetic-peer','generation':'a'*32,'operator':'11','revision':4,
+          'incoming_id':'m1','incoming_us':100,'first_seen_us':101,'digest':'b'*64}
+    proof=validate(PROFILE,{**origin,'lead_id':0},wire)['proof']
+    args={'created_by':11,'actor_id':11,'origin':origin,'route_proof':proof,
+          'connection':workspace,'idempotency_key':str(uuid4()),
+          'sales':{'request_message_id':'m1','rule_id':str(uuid4()),'product':'POS',
+                   'business_type':'store','contact_request':'callback','phone':'','phone_state':'missing'}}
+    result=create_task(A,None,'Callback',11,**args)
+    assert result['origin']['source_revision']==proof['source_revision']
+    assert create_task(A,None,'Callback',11,**args)['id']==result['id']
+    with pytest.raises(NativeTaskAccessError):
+        create_task(A,None,'Callback',11,**{**args,'route_proof':None,
+            'origin':{**origin,'source_revision':proof['source_revision']}})
+    assert len(workspace.execute("SELECT id FROM saas_crm_native_tasks"))==1

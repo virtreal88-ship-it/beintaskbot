@@ -516,6 +516,9 @@
         typeof instagramOrigin.conversation_id==='string'&&instagramOrigin.conversation_id)
       return {provider:'instagram',channel_id:instagramOrigin.channel_id,
         conversation_id:instagramOrigin.conversation_id,lead_id:0,source_revision:instagramOrigin.source_revision};
+    if(row.sales_follow_up_tiktok===true&&route?.provider==='tiktok'&&uuid(route.channel_id)&&
+       typeof route.conversation_id==='string'&&route.conversation_id)
+      return {provider:'tiktok',channel_id:route.channel_id,conversation_id:route.conversation_id,lead_id:0};
     if(row.ordinary_dialog_read!==true||!['connect','operator_widget'].includes(route?.provider)||!uuid(route.channel_id)||typeof route.conversation_id!=='string'||
        !route.conversation_id||!Number.isSafeInteger(lead)||lead<1)return null;
     return {provider:route.provider,channel_id:route.channel_id,conversation_id:route.conversation_id,lead_id:lead};

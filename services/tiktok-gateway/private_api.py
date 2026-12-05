@@ -83,6 +83,14 @@ def application(journal, tenant, account, token, *, test_thread=None, transport=
                 return reply({"error":"forbidden"},403)
             if operator and request.method=="GET" and dict(request.query)=={"workspace":"1"}:
                 return reply({"state":runtime.state if runtime else "disabled"})
+            if "sales_follow_up_proof" in request.query:
+                if (request.method!="GET" or not operator or operator=="0"
+                        or set(request.query)!={"thread","sales_follow_up_proof"}
+                        or len(request.query)!=2 or request.query["sales_follow_up_proof"]!="1"):
+                    return reply({"error":"forbidden"},403)
+                if runtime and runtime.state!="connected":
+                    raise TransportUnavailable()
+                return reply(await asyncio.to_thread(journal.follow_up_proof,*scope,request.query["thread"],operator))
             if operator and request.method=="GET" and set(request.query) in ({"known"},{"known","proof"}):
                 thread = identifier(request.query["known"])
                 if request.query.get("proof","1")!="1" or len(request.query)!=len(set(request.query)) or not await asyncio.to_thread(journal.knows_thread,*scope,thread):

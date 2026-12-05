@@ -226,7 +226,8 @@ def create_task(tenant_id,deal_id,text,responsible_id,*,due_at=None,created_by=N
     actor_id=int(actor_id) if actor_id is not None else created_by
     if actor_id is not None and created_by!=actor_id:raise NativeTaskAccessError('task_access_revoked')
     facts=[deal_id,origin,text,int(responsible_id),str(due),created_by,reason,priority]
-    if origin.get('provider')=='instagram' and not route_proof:
+    legacy_tiktok_origin=None
+    if (origin.get('provider')=='instagram' or origin.get('source_revision')) and not route_proof:
         raise NativeTaskAccessError('task_origin_unavailable',409)
     if route_proof is not None:
         tiktok_thread=(route_proof['channel_id'],route_proof['conversation_id'])
@@ -236,12 +237,18 @@ def create_task(tenant_id,deal_id,text,responsible_id,*,due_at=None,created_by=N
         if route_proof['provider'] not in ('instagram','tiktok') or origin!=expected:
             raise NativeTaskAccessError('task_origin_unavailable',409)
         facts.append(route_proof['source_revision'])
+        if sales is not None and route_proof['provider']=='tiktok':
+            # Server-issued proof only. Leave the legacy idempotency signature
+            # intact and never rewrite the origin of an existing task.
+            legacy_tiktok_origin=origin
+            origin=normalize_origin({**origin,'source_revision':route_proof['source_revision']},None)
     if sales is not None:
         if connection is None or not actor_id or origin['kind']!='dialog' or deal_id is not None:
             raise NativeTaskAccessError('sales_handoff_context_required',409)
         from tenant_sales_handoff import task_metadata
+        legacy_sales=task_metadata(sales,tenant_id,legacy_tiktok_origin) if legacy_tiktok_origin else None
         sales=task_metadata(sales,tenant_id,origin)
-        facts.append(sales)
+        facts.append(legacy_sales or sales)
     fingerprint=hashlib.sha256(json.dumps(facts,sort_keys=True).encode()).hexdigest()
     from tenant_crm_transaction import transaction_connection
     with transaction_connection(_connect, connection) as conn:
@@ -251,6 +258,8 @@ def create_task(tenant_id,deal_id,text,responsible_id,*,due_at=None,created_by=N
             if sales:
                 from tenant_sales_handoff import lock_candidate
                 existing_sales=lock_candidate(cur,tenant_id,sales)
+                if not existing_sales and legacy_sales:
+                    existing_sales=lock_candidate(cur,tenant_id,legacy_sales)
             route_id=None
             if route_proof is not None:
                 from tenant_external_dialog_documents import admit_task_route

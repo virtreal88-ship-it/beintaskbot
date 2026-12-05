@@ -17,7 +17,7 @@ def normalize_origin(value, deal_id):
         return {'kind': kind, 'id': str(uuid.UUID(str(value['id'])))}
     if kind=='dialog' and value.get('provider') in ('tiktok','instagram'):
         keys={'kind','provider','channel_id','conversation_id'}
-        if value['provider']=='instagram':
+        if value['provider']=='instagram' or 'source_revision' in value:
             import re
             keys.add('source_revision')
             if not re.fullmatch(r'[a-f0-9]{64}',str(value.get('source_revision') or '')):raise ValueError('invalid task origin')
@@ -197,7 +197,13 @@ def visible_context(cur, profile, task):
     if source:
         task['related_dialog']=dict(source)
         task['ordinary_dialog_read']=False
-        if source['provider']!='tiktok':
+        if source['provider']=='tiktok':
+            from tenant_tiktok_source import source_access
+            if (origin.get('source_revision') and task.get('sales_handoff')
+                    and str(task.get('responsible_id'))==str(profile['telegram_id'])
+                    and source_access(profile,'update')):
+                task['sales_follow_up_tiktok']=True
+        else:
             try:
                 authorized_route(cur,profile,source)
             except TenantLinearError as error:

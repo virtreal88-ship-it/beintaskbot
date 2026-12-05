@@ -1,5 +1,6 @@
 """Durable per-account TikTok history and outbound commands for a single gateway volume."""
 import hashlib
+import math
 import re
 from datetime import datetime
 import sqlite3
@@ -206,6 +207,8 @@ class Journal:
                 db.execute("ALTER TABLE inbox_activity ADD COLUMN failures INTEGER NOT NULL DEFAULT 0")
             if "list_at" not in {r["name"] for r in db.execute("PRAGMA table_info(inbox_activity)")}:
                 db.execute("ALTER TABLE inbox_activity ADD COLUMN list_at REAL")
+            if "head_verified_at" not in {r["name"] for r in db.execute("PRAGMA table_info(inbox_activity)")}:
+                db.execute("ALTER TABLE inbox_activity ADD COLUMN head_verified_at REAL")
             if "dispatch_position" not in {r["name"] for r in db.execute("PRAGMA table_info(outbox)")}:
                 db.execute("ALTER TABLE outbox ADD COLUMN dispatch_position INTEGER")
             if "work_revision" not in {r["name"] for r in db.execute("PRAGMA table_info(outbox)")}:
@@ -470,8 +473,9 @@ class Journal:
     def resolve_activity(self, tenant, account, thread, success):
         with self.transaction() as db:
             if success:
-                db.execute("UPDATE inbox_activity SET pending_since=NULL,retry_at=0,failures=0 WHERE tenant=? AND account=? AND thread=?",
-                           (tenant,account,thread))
+                db.execute("""UPDATE inbox_activity SET pending_since=NULL,retry_at=0,failures=0,
+                    head_verified_at=? WHERE tenant=? AND account=? AND thread=?""",
+                           (time.time(),tenant,account,thread))
             else:
                 db.execute("""UPDATE inbox_activity SET pending_since=coalesce(pending_since,?),
                     retry_at=?+min(180,8*(1 << min(5,failures))),failures=min(failures+1,6)
@@ -768,6 +772,38 @@ class Journal:
                                   (tenant,account,identifier(thread))).fetchone()
                 return rows, {"thread":thread,"generation":gen["generation"],"peer":peer["peer"]} if gen and peer else None
             return rows
+
+    def follow_up_proof(self, tenant, account, thread, actor):
+        """Read only bounded metadata for the current assigned, verified inbound."""
+        scope=(tenant,account,identifier(thread))
+        with closing(self.connection()) as db:
+            db.execute("BEGIN")
+            self.active(db,tenant,account)
+            row=db.execute("""SELECT p.peer,g.generation,w.operator,w.revision,c.message,
+                m.body,m.outgoing,m.sender,m.sent_at,m.recorded_at,a.head_verified_at,
+                EXISTS(SELECT 1 FROM message_media x WHERE
+                  (x.tenant,x.account,x.thread,x.message)=(m.tenant,m.account,m.thread,m.message)) AS has_media
+                FROM checkpoints c JOIN thread_peers p USING(tenant,account,thread)
+                JOIN account_generations g USING(tenant,account)
+                JOIN dialog_work w USING(tenant,account,thread)
+                JOIN inbox_activity a USING(tenant,account,thread)
+                JOIN messages m USING(tenant,account,thread,message)
+                WHERE (c.tenant,c.account,c.thread)=(?,?,?) AND w.state='accepted' AND w.operator=?
+                  AND a.pending_since IS NULL AND a.failures=0 AND NOT EXISTS(SELECT 1 FROM messages n
+                    WHERE (n.tenant,n.account,n.thread)=(m.tenant,m.account,m.thread) AND n.position>m.position)
+                  AND EXISTS(SELECT 1 FROM transport_events e WHERE (e.tenant,e.account,e.thread)=(c.tenant,c.account,c.thread)
+                    AND e.kind='incoming' AND e.generation=g.generation AND e.reference=m.message)""",(*scope,actor)).fetchone()
+            if not row or row['outgoing'] or row['sender']!=row['peer'] or row['has_media']:
+                raise LookupError("Current incoming follow-up evidence unavailable")
+            sent,seen,verified=(row[key] for key in ('sent_at','recorded_at','head_verified_at'))
+            now=time.time()
+            if (any(type(stamp) not in (int,float) or not math.isfinite(stamp) for stamp in (sent,seen,verified))
+                    or not 0<sent<=seen<=verified<=now or now-verified>300):
+                raise LookupError("Current incoming follow-up evidence unavailable")
+            return {'thread':thread,'peer':row['peer'],'generation':row['generation'],
+                    'operator':row['operator'],'revision':row['revision'],'incoming_id':row['message'],
+                    'incoming_us':int(sent*1_000_000),'first_seen_us':int(seen*1_000_000),
+                    'digest':hashlib.sha256(row['body'].encode()).hexdigest()}
 
     def mark_read(self, tenant, account, thread, actor, message):
         scope = tenant, account, identifier(thread)

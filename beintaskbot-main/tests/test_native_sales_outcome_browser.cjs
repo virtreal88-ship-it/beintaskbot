@@ -9,6 +9,8 @@ const fixture=()=>{
  const decorate=(row,linked=false)=>({
   ...row,
   ...(outcome.instagramOrigin?{responsible_id:11}:{}),
+  ...(outcome.tiktok?{responsible_id:11,ordinary_dialog_read:false,sales_follow_up_tiktok:outcome.tiktok==='proven',
+    related_dialog:{provider:'tiktok',channel_id:f.A,conversation_id:'exact-tiktok-thread'}}:{}),
   ...(outcome.follow?{responsible_id:11,ordinary_dialog_read:true,
     related_dialog:{provider:outcome.widget?'operator_widget':'connect',channel_id:f.A,conversation_id:'synthetic-thread',lead_id:41}}:{}),
   ...(outcome.sales?{
@@ -132,7 +134,16 @@ const fixture=()=>{
    const widgetCommand=await page.evaluate(()=>window.salesOutcomeFixture.followWrites.at(-1));
    assert.equal(widgetCommand.provider,'operator_widget');assert.equal(widgetCommand.lead_id,41);
    assert.equal(widgetCommand.source_revision,undefined,'current widget source proof is server-owned');
-   await close.click();await state({saved:'demo',follow:false,widget:false,instagramOrigin:false});
+   await close.click();
+   await state({saved:'callback',follow:false,widget:false,tiktok:'legacy',instagramOrigin:false,sequence:null});
+   assert(await open());assert.equal(await follow.count(),0,'legacy TikTok task has no origin proof');
+   await close.click();await state({tiktok:'proven'});assert(await open());
+   await follow.click();await slot.locator('select').selectOption('10000000-0000-4000-8000-000000000001');
+   await slot.locator('button').click();await slot.getByText(/Сообщение клиенту не отправлено/).waitFor();
+   const tiktokCommand=await page.evaluate(()=>window.salesOutcomeFixture.followWrites.at(-1));
+   assert.equal(tiktokCommand.provider,'tiktok');assert.equal(tiktokCommand.lead_id,0);
+   assert.equal(tiktokCommand.source_revision,undefined,'current TikTok source proof is server-owned');
+   await close.click();await state({saved:'demo',follow:false,widget:false,tiktok:false,instagramOrigin:false});
    assert(await linked());await display.waitFor();assert.equal(await action.count(),0);assert.equal(await choose.count(),0);await close.click();
    assert(await open());await action.click();await choose.waitFor();
    assert.equal(await choose.inputValue(),'','reopen does not preselect an old outcome');

@@ -7,7 +7,7 @@ from tenant_sales_follow_up_policy import task_trigger
 
 def completion(cur, profile, route, task_id):
     from tenant_scoped_access_store import read_access_profile
-    if route['provider'] not in ('connect','instagram','operator_widget'):
+    if route['provider'] not in ('connect','instagram','operator_widget','tiktok'):
         raise TenantLinearError('sales_follow_up_source_unavailable',409)
     actor=profile['telegram_id']
     current=read_access_profile(cur,profile['tenant_id'],actor)
@@ -38,7 +38,7 @@ def completion(cur, profile, route, task_id):
     evidence=row['evidence']
     event=task_trigger(evidence.get('previous_status'),evidence.get('status'),row['sales_outcome'])
     route_fields=('provider','channel_id','conversation_id',
-                  'source_revision' if route['provider']=='instagram' else 'lead_id')
+                  'source_revision' if route['provider'] in ('instagram','tiktok') else 'lead_id')
     if route['provider']=='operator_widget':
         from tenant_ai_tool_source import widget_origin
         binding=widget_origin(cur,profile['tenant_id'],actor,route,write=True)
@@ -54,11 +54,13 @@ def source_seen_before(cur, tenant, message, observed_at, *, route, evidence=Non
     # `message` came from the existing exact source helper, not a request body.
     if not message:
         return False
-    if route['provider']=='instagram':
+    if route['provider'] in ('instagram','tiktok'):
         from datetime import datetime, timezone
         proof=(evidence or {}).get('proof') or {}
         if (proof.get('source_revision')!=route.get('source_revision')
-                or message['direction']!='incoming' or message['id']!=evidence.get('last_incoming')):
+                or message['direction']!='incoming'
+                or message['id']!=(evidence.get('last_incoming') if route['provider']=='instagram'
+                                   else (evidence.get('message') or {}).get('id'))):
             return False
         sent,seen=evidence.get('incoming_at'),evidence.get('incoming_first_seen_us')
         if (type(sent) is not int or type(seen) is not int or observed_at.tzinfo is None

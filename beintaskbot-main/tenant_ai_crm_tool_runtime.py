@@ -628,7 +628,11 @@ async def resolve_request(profile,operation,data,*,automatic=False):
                     and row['context']['provider']=='tiktok' and data['decision']!='cancel'):
             remote=row['context']['provider']=='tiktok' and row['tool_id']=='dialog.transfer' and data=={'decision':'approve'} and not automatic
             try:
-                evidence=await read_remote_source(row['profile'],row['context'])
+                if row['context']['provider']=='tiktok' and row['context'].get('sales_task_id'):
+                    from tenant_tiktok_sales_evidence import read
+                    evidence=await read(row['profile'],row['context'])
+                else:
+                    evidence=await read_remote_source(row['profile'],row['context'])
             except TenantLinearError as error:
                 if error.status not in (403,404):
                     raise
