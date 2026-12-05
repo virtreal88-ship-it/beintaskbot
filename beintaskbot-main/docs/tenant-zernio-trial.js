@@ -7,6 +7,12 @@
     az: ['Dialoqlara qayıt','Yenilə','Daha çox göstər','TikTok: yalnız baxış','Burada yalnız alınmış mesajlar və şərhlər göstərilir.','Hələ məlumat yoxdur.','Məlumat əlçatan deyil.','Cavablar','Qoşma əlçatan deyil','TikTok həmsöhbəti','TikTok hesabından','Dəstəklənməyən mesaj'],
     en: ['Back to dialogues','Refresh','Load more','TikTok: read only','Only received messages and comments appear here.','Nothing received yet.','Data unavailable.','Replies','Attachment unavailable','TikTok participant','From the TikTok account','Unsupported message'],
   };
+  const workLabels = {
+    ru: ['Принять диалог','Завершить диалог','Диалог принят','Диалог завершён','Не удалось обновить состояние диалога.'],
+    az: ['Dialoqu qəbul et','Dialoqu bitir','Dialoq qəbul edildi','Dialoq bitirildi','Dialoqun vəziyyətini yeniləmək mümkün olmadı.'],
+    en: ['Accept dialogue','Close dialogue','Dialogue accepted','Dialogue closed','Could not update the dialogue status.'],
+  };
+  const workWords = () => workLabels[window.tenantI18n?.language] || workLabels.ru;
   const words = () => labels[window.tenantI18n?.language] || labels.ru;
   function el(tag, value = '', cls = '') {
     const result = document.createElement(tag);
@@ -164,9 +170,15 @@
     const earlier=button(words()[2],()=>readHistory(view,'before'));
     earlier.hidden=true;
     const refresh=button(words()[1],()=>readHistory(view,view.tail?'after':'latest'));
-    tools.append(status,earlier,refresh); scroll.append(log); main.append(tools,scroll); body.append(main); shell.append(body); content.replaceChildren(shell);
+    const workBar=el('div','','operator-accept-action'); workBar.hidden=true;
+    const workButton=button('',()=>void runWork(view));
+    workButton.hidden=true; workButton.dataset.zernioWork='';
+    const workStatus=el('span','','operator-ai-context');
+    workStatus.setAttribute('role','status'); workStatus.hidden=true;
+    workBar.append(workButton);
+    tools.append(status,workStatus,earlier,refresh); scroll.append(log); main.append(workBar,tools,scroll); body.append(main); shell.append(body); content.replaceChildren(shell);
     id('operatorWorkspace').dataset.selected='true'; id('operatorDialogs').dataset.conversationOpen='true';
-    const view=chat={ctx,row,route,peer,header,profile,shell,log,scroll:log,status,earlier,abort:new AbortController(),nodes:new Map(),messages:[]};
+    const view=chat={ctx,row,route,peer,header,profile,shell,log,scroll:log,status,earlier,workBar,workButton,workStatus,abort:new AbortController(),nodes:new Map(),messages:[]};
     showPeer(view); draw(ctx);
     window.tenantOperator.bindHistoryMessages(log,view.messages,()=>chat===view&&still(ctx));
     void readHistory(view,'latest');
@@ -211,14 +223,73 @@
     }
     return item;
   }
+  function showWork(view, data) {
+    const work=data?.work, offered=data?.work_actions;
+    view.work=null; view.action=null;
+    if(work&&Number.isSafeInteger(work.revision)&&work.revision>0&&Array.isArray(offered)){
+      const [action]=offered;
+      if(offered.length===1&&((action==='accept'&&work.state==='waiting')
+                         ||(action==='close'&&work.state==='accepted'))){
+        view.work=work; view.action=action;
+      }
+    }
+    view.workButton.hidden=!view.action;
+    view.workButton.disabled=!!(view.pending||view.mutating);
+    view.workBar.hidden=!view.action;
+    view.workBar.style.display=view.action?'':'none';
+    if(view.action)setText(view.workButton,workWords()[view.action==='accept'?0:1]);
+  }
+
+  async function runWork(view) {
+    if(chat!==view||!still(view.ctx)||view.pending||view.mutating||!view.action
+        ||document.hidden||Date.now()>=(view.grantedUntil||0))return;
+    const {ctx,action,work}=view;
+    const proof=view.grantedUntil;
+    const payload={expected_tenant_id:ctx.member.tenant_id,expected_user_id:String(ctx.member.telegram_id),
+      channel_id:ctx.source,thread:view.row.thread,expected_source_revision:view.row.journal_source_revision,
+      expected_work_revision:work.revision,action};
+    view.mutating=true; view.workButton.disabled=true; view.workStatus.hidden=true;
+    clearTimeout(view.refresh);
+    try{
+      const res=await fetch(prefix+'dialogs/work',{method:'POST',credentials:'same-origin',cache:'no-store',
+        redirect:'error',signal:view.abort.signal,headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)});
+      if(!res.ok)throw Object.assign(new Error('TikTok work action unavailable'),{status:res.status});
+      const next=await res.json();
+      if(chat!==view||!still(ctx)||document.hidden||Date.now()>=proof)return;
+      if(next.can_reply!==false||next.work?.state!==(action==='accept'?'accepted':'closed')
+          ||next.work?.revision!==work.revision+1){
+        throw new Error('Unexpected TikTok work state');
+      }
+      showWork(view,next);
+      setText(view.workStatus,workWords()[action==='accept'?2:3]); view.workStatus.hidden=false;
+    }catch(err){
+      if(chat!==view||!still(ctx)||document.hidden||Date.now()>=proof)return;
+      if([401,403,404].includes(err.status))hideHistory(view);
+      else {
+        // Re-read authoritative state. Never retry an ambiguous write.
+        showWork(view,null);
+        setText(view.workStatus,workWords()[4]); view.workStatus.hidden=false;
+      }
+    }finally{
+      view.mutating=false;
+      if(chat===view&&still(ctx)){
+        view.workButton.disabled=false;
+        void readHistory(view,view.tail?'after':'latest');
+      }
+    }
+  }
+
   function hideHistory(view) {
+    view.grantedUntil=0;
+    showWork(view,null);
+    setText(view.workStatus,''); view.workStatus.hidden=true;
     view.peer=null; showPeer(view);
     view.log.replaceChildren(); view.nodes.clear(); view.messages.length=0; view.checked=false; view.next=null; view.tail=null; view.earlier.hidden=true;
     view.status.textContent=words()[6];
   }
   async function readHistory(view, direction) {
-    if (chat!==view || view.pending || document.hidden) return;
-    view.pending=true;
+    if (chat!==view || view.pending || view.mutating || document.hidden) return;
+    view.pending=true; view.workButton.disabled=true;
     clearTimeout(view.refresh);
     const older=direction==='before'?view.next:null;
     const after=direction==='after'?view.tail:null;
@@ -278,6 +349,7 @@
       view.status.textContent=words()[4];
       clearTimeout(view.expiry);
       view.grantedUntil=started+15000;
+      showWork(view,page);
       view.expiry=setTimeout(()=>hideHistory(view),Math.max(1,view.grantedUntil-Date.now()));
     } catch(err){
       if(chat===view && [401,403,404,409].includes(err.status)){
@@ -287,7 +359,7 @@
         draw(view.ctx);
       }
     } finally {
-      view.pending=false;
+      view.pending=false; view.workButton.disabled=!!view.mutating;
       if(chat===view && !view.abort.signal.aborted)view.refresh=setTimeout(()=>readHistory(view,view.tail?'after':'latest'),view.moreAfter&&view.burst<3?100:10000);
     }
   }

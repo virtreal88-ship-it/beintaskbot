@@ -45,15 +45,23 @@ def _arguments(query):
     return detail,args
 
 
-def _read(connection,profile,cfg,detail,args,info_enabled):
+def _read(connection,profile,cfg,detail,args,info_enabled,work_enabled=False):
     reader=history if detail else list_dialogs
     with connection() as conn,conn.cursor() as cur:
         cur.execute("SET LOCAL statement_timeout='5s'")
         data=reader(cur,profile,cfg.source_id,cfg.account_id,cfg.incarnation,fresh_scope=cfg,**args)
-        if not info_enabled:
-            return data
-        from tenant_zernio_direct_info import enrich_authorized_result
-        return enrich_authorized_result(cur,cfg,data,detail=detail)
+        if info_enabled:
+            from tenant_zernio_direct_info import enrich_authorized_result
+            data = enrich_authorized_result(cur,cfg,data,detail=detail)
+        if detail and work_enabled:
+            from tenant_zernio_direct_work import _get, _key, _public, allowed_actions, ready
+            if ready(cur):
+                # The exact-detail reader above already locked the current owner and binding.
+                row = _get(cur,_key(cfg,data["thread"]),lock=False)
+                if row:
+                    data["work"] = _public(row)
+                    data["work_actions"] = allowed_actions(data["work"],profile["telegram_id"])
+        return data
 
 
 def worker_route(*,member,canonical_origin,env=None,connection=None):
@@ -61,7 +69,8 @@ def worker_route(*,member,canonical_origin,env=None,connection=None):
     if env.get(ENABLED)!="1":
         return None
     from tenant_zernio_direct_info import info_enabled
-    wants_info=info_enabled(env)
+    from tenant_zernio_direct_work import enabled as work_enabled
+    wants_info,wants_work=info_enabled(env),work_enabled(env)
     cfg=configured_receiver(env)
     if cfg is None:
         return None
@@ -86,7 +95,7 @@ def worker_route(*,member,canonical_origin,env=None,connection=None):
             _expected(request.query,profile)
             if cfg.tenant_id!=str(profile.get("tenant_id")) or request.query["channel_id"]!=cfg.source_id:
                 return error("unavailable",404)
-            data=await session_io.run(partial(_read,connection,profile,cfg,detail,args,wants_info))
+            data=await session_io.run(partial(_read,connection,profile,cfg,detail,args,wants_info,wants_work))
             body=json.dumps(data,ensure_ascii=False,allow_nan=False,separators=(",",":")).encode()
             if len(body)>4*1024*1024:
                 return error("response_too_large",413)

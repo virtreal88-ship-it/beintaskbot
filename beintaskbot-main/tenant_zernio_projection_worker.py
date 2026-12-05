@@ -11,7 +11,7 @@ log = logging.getLogger(__name__)
 ENABLED = "ZERNIO_TIKTOK_PROJECTION_ENABLED"
 
 
-def batch(connection, receiver, *, direct_info=False):
+def batch(connection, receiver, *, direct_info=False, direct_work=False):
     # Commit claims before work. A crash releases unfinished items by lease.
     scope = receiver.scope
     with connection() as conn, conn.cursor() as cur:
@@ -24,17 +24,22 @@ def batch(connection, receiver, *, direct_info=False):
         key = (*scope, job["event_id"], job["lease_token"])
         try:
             with connection() as conn, conn.cursor() as cur:
+                hooks=[]
                 if direct_info:
                     from tenant_zernio_direct_info import apply_projection,ready
                     if ready(cur):
-                        project_lease(cur,*key,on_projected=lambda c,e,r:apply_projection(
-                            c,receiver,e,r))
-                    else:
-                        # Optional schema is provisioned explicitly. Do not stop
-                        # the existing signed read pilot if it is not ready yet.
-                        project_lease(cur,*key)
-                else:
-                    project_lease(cur,*key)
+                        hooks.append(lambda c,e,r:apply_projection(c,receiver,e,r))
+                if direct_work:
+                    from tenant_zernio_direct_work import observe,ready as work_ready
+                    if work_ready(cur):
+                        def observe_live(c,e,r):
+                            if r.live_observation and e.kind == "message.received":
+                                observe(c,receiver,e.item.conversation_id,e.item.platform_message_id)
+                        hooks.append(observe_live)
+                def after_projection(c,e,r):
+                    for hook in hooks:
+                        hook(c,e,r)
+                project_lease(cur,*key,on_projected=after_projection if hooks else None)
             result["projected"] += 1
         except (ProjectionError, InboxError):
             # The projection transaction rolled back; never ACK a partial row.
@@ -61,8 +66,9 @@ async def deliver(*, env=None, connection=None):
         connection = _connect
     try:
         from tenant_zernio_direct_info import info_enabled
+        from tenant_zernio_direct_work import enabled as work_enabled
         return await asyncio.to_thread(batch,connection,receiver,
-                                       direct_info=info_enabled(env))
+                                       direct_info=info_enabled(env),direct_work=work_enabled(env))
     except InboxError:
         # Before activation this job intentionally does nothing.
         return None
