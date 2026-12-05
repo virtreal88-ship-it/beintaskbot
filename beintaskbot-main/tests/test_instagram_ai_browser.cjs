@@ -11,7 +11,9 @@ const refresh=page=>page.evaluate(identity=>window.tenantInstagramDialogs.openRo
       const page=await browser.newPage({viewport:{width,height:850}});
       const errors=[];page.on('pageerror',error=>errors.push(error.message));
       const work={state:'accepted',operator:'123',revision:3,source_revision:route.source_revision,last_incoming:'mid1',available_actions:[]};
-      const messages=[{id:'mid1',kind:'text',body:'Need help',direction:'incoming',ts:1800000000000000}];
+      const messages=Array.from({length:22},(_,i)=>({id:'old'+i,kind:'text',body:'Earlier synthetic message '+i,
+        direction:i%2?'outgoing':'incoming',ts:1799999980000000+i*500000}));
+      messages.push({id:'mid1',kind:'text',body:'Need help',direction:'incoming',ts:1800000000000000});
       const agents=[{id:'00000000-0000-0000-0000-000000000113',name:'Manual',mode:'manual'},{id:'00000000-0000-0000-0000-000000000114',name:'Reviewer',mode:'review'}];
       const ai={available:true,review:false,crm_tools:true,agent_name:'Manual',assignment:{agents,revision:0,current_agent_id:agents[0].id}};
       const scenario={id:'follow',name:'Call customer',condition:'Call requested',version:2};
@@ -29,7 +31,7 @@ const refresh=page=>page.evaluate(identity=>window.tenantInstagramDialogs.openRo
           capabilities:{instagram_inbox:source,modules:{dialogs:true}}});
         if(p.endsWith('/instagram/dialogs')){
           assert.equal(q.get('expected_tenant_id'),tenant);assert.equal(q.get('expected_user_id'),'123');
-          if(req.method()==='GET'&&!q.has('thread'))return reply({dialogs:[{id:'300',title:'Test customer',username:'customer',updated:messages.at(-1).ts,work}]});
+          if(req.method()==='GET'&&!q.has('thread'))return reply({dialogs:[{id:'300',title:'Test customer',username:'customer',updated:messages.at(-1).ts,work,can_reply:canReply,can_comment:canReply}]});
           if(req.method()==='GET'){
             assert.equal(q.get('source_revision'),route.source_revision);historyCount++;
             return reply({messages,work,ai,ai_activity_events:activity,account_username:'company',can_reply:canReply,can_comment:canReply});
@@ -80,6 +82,12 @@ const refresh=page=>page.evaluate(identity=>window.tenantInstagramDialogs.openRo
         at:new Date(messages[0].ts/1000+2000).toISOString()};
       await text.focus();
       await editorBefore.evaluate(node=>node.setSelectionRange(2,6));
+      const anchor=await page.locator('[data-message-id="old7"]').elementHandle();
+      const anchorOffset=await anchor.evaluate(node=>{
+        const log=node.closest('[role="log"]');
+        log.scrollTop+=node.getBoundingClientRect().top-log.getBoundingClientRect().top+3;
+        return node.getBoundingClientRect().top-log.getBoundingClientRect().top;
+      });
       activity.push(created,created,stopped);
       // Trigger the regular inbox poll without reopening the dialog or
       // changing the message list, work revision or incoming cursor.
@@ -96,6 +104,10 @@ const refresh=page=>page.evaluate(identity=>window.tenantInstagramDialogs.openRo
       assert(await messageBefore.evaluate(node=>node===document.querySelector('[data-message-id="mid1"]')));
       assert.equal(await text.inputValue(),'Staff draft');
       assert(await editorBefore.evaluate(node=>document.activeElement===node&&node.selectionStart===2&&node.selectionEnd===6));
+      assert(await anchor.evaluate((node,top)=>{
+        const log=node.closest('[role="log"]');
+        return !!log&&Math.abs(node.getBoundingClientRect().top-log.getBoundingClientRect().top-top)<2;
+      },anchorOffset));
 
       await page.locator('[data-ig-follow]').click();
       const live=page.locator('#operatorLiveFollowUps');await live.getByRole('combobox').selectOption('follow');
@@ -128,6 +140,10 @@ const refresh=page=>page.evaluate(identity=>window.tenantInstagramDialogs.openRo
       await page.getByText(/Лимит расходов на ИИ исчерпан|AI büdcə limiti bitib|The AI spending limit has been reached/).waitFor();
       assert.equal(await text.inputValue(),'Keep this');
       canReply=false;await refresh(page);assert(await draft.isDisabled());assert(await page.locator('[data-ig-follow]').isHidden());
+      await page.evaluate(()=>window.tenantOperator.closeDialog(false,true,true));
+      await page.locator('[data-thread-key*="instagram"]').click();
+      await recorded.last().waitFor();
+      assert.equal(await recorded.count(),2);
       assert(historyCount>=4);assert.deepEqual(sends,[]);assert.deepEqual(staffNotes,[]);assert.deepEqual(errors,[]);
       await page.close();
     }
