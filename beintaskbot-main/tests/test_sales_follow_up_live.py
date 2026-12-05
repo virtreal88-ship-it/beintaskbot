@@ -1,0 +1,67 @@
+"""Committed callback evidence reuses the ordinary Follow-up approval worker."""
+import json
+from uuid import uuid4
+
+import pytest
+
+import tenant_ai_crm_tool_runtime as runtime
+import tenant_ai_follow_up_live as live
+import tenant_ai_follow_up_store as editor
+from tenant_crm_native_tasks import set_task_state
+from tenant_linear_policy import TenantLinearError
+from test_internal_ai_tools import A, AGENT, CA, PROFILE, ROUTE, REQUEST_ROUTE, database, db, grant, workspace
+from test_sales_outcome import create
+
+
+def prepare(workspace, outcome='no_answer'):
+    grant()
+    scenario=str(uuid4())
+    editor.execute(PROFILE,AGENT,{'action':'save','id':scenario,'expected_version':0,
+      'config':{'name':'Retry the call','condition':'Outcome recorded by responsible employee','enabled':True,
+                'sales_event':outcome if outcome!='callback' else 'callback_requested','message_limit':0,
+                'steps':[{'kind':'task.create','delay':1,'unit':'minutes','content':'Call back'}]}})
+    task=create(workspace,sales=True)
+    workspace.execute('UPDATE saas_crm_native_tasks SET origin=%s::jsonb WHERE id=%s',(json.dumps(ROUTE),task))
+    workspace.commit()
+    set_task_state(A,task,'completed',actor_id=11,sales_outcome=outcome)
+    command={**REQUEST_ROUTE,'action':'start_sales','task_id':task,'scenario_id':scenario,'scenario_version':1}
+    return command
+
+
+@pytest.mark.parametrize('cancel',[None,'incoming','reopened','reassigned','inactive'])
+def test_exact_sales_event_starts_one_task_only_sequence_and_rechecks_approval(workspace,cancel):
+    command=prepare(workspace)
+    with pytest.raises(TenantLinearError):
+        live.execute(PROFILE,{**command,'task_id':str(uuid4())})
+    assert live.execute(PROFILE,{**REQUEST_ROUTE,'action':'list'})['scenarios']==[]
+    listed=live.execute(PROFILE,{**REQUEST_ROUTE,'action':'list_sales','task_id':command['task_id']})
+    assert [row['id'] for row in listed['scenarios']]==[command['scenario_id']]
+    first=live.execute(PROFILE,command)['sequences'][0]['id']
+    assert live.execute(PROFILE,command)['sequences'][0]['id']==first
+    workspace.execute("UPDATE saas_ai_follow_up_live SET last_step_at=now()-interval '2 minutes' WHERE id=%s",(first,))
+    workspace.commit()
+    live.tick()
+    state=live.execute(PROFILE,{**REQUEST_ROUTE,'action':'list'})['sequences'][0]
+    assert state['operation_state']=='pending'
+    if cancel=='incoming':
+        workspace.execute("""INSERT INTO saas_crm_messages(id,tenant_id,kommo_lead_id,external_id,channel,direction,body)
+          VALUES(%s,%s,41,'synthetic-return',%s,'incoming','Already solved')""",(str(uuid4()),A,'connect:'+CA))
+        workspace.commit()
+    elif cancel=='reopened':
+        set_task_state(A,command['task_id'],'open',actor_id=11)
+    elif cancel=='reassigned':
+        workspace.execute("INSERT INTO saas_tenant_members(tenant_id,telegram_id,role,display_name) VALUES(%s,55,'manager','Synthetic')",(A,))
+        workspace.execute("UPDATE saas_crm_native_tasks SET responsible_id=55 WHERE id=%s",(command['task_id'],))
+        workspace.commit()
+    elif cancel=='inactive':
+        workspace.execute("UPDATE saas_tenant_members SET active=FALSE WHERE tenant_id=%s AND telegram_id=11",(A,))
+        workspace.commit()
+    if cancel:
+        with pytest.raises(TenantLinearError):
+            runtime.resolve(PROFILE,state['operation_id'],{'decision':'approve'})
+        assert workspace.execute('SELECT count(*) AS n FROM saas_crm_native_tasks')[0]['n']==1
+    else:
+        result=runtime.resolve(PROFILE,state['operation_id'],{'decision':'approve'})
+        assert result['state']=='applied'
+        assert runtime.resolve(PROFILE,state['operation_id'],{'decision':'approve'})==result
+        assert workspace.execute('SELECT count(*) AS n FROM saas_crm_native_tasks')[0]['n']==2

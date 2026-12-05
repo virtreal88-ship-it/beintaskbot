@@ -98,6 +98,10 @@ jobs:
           tests/test_administrator_publication.py
           tests/test_tenant_ai_testing.py
           tests/test_tenant_ai_follow_up_policy.py
+          tests/test_sales_follow_up_policy.py
+          tests/test_sales_risk_evidence.py
+          tests/test_sales_overdue_notices.py
+          tests/test_sales_follow_up_live.py
           tests/test_tenant_ai_follow_up_store.py
           tests/test_internal_ai_tools.py
           tests/test_ai_dialog_activity.py
