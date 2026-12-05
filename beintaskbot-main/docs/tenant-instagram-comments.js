@@ -148,7 +148,7 @@
       pendingChecks();article.append(controls,form,note,checks,responses);return article;
     }
     let activePage;
-    const publications=panel&&window.tenantCommentPublications({panel,body,
+    const publications=panel&&window.tenantCommentPublications({panel,body,ownerJournal:member?.role==='owner',
       identify:row=>({id:row.media,title:row.caption}),
       render:row=>card(row,activePage)
     });

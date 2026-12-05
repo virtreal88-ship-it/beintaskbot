@@ -307,6 +307,12 @@
         if(view.expectedSource&&revision!==view.expectedSource){window.tenantOperator.closeDialog(false,true);return;}
         view.verifiedSource=revision;
       }
+      if(!older&&typeof result.journal_source_revision==='string'){
+        if(view.journalRevision&&view.journalRevision!==result.journal_source_revision){
+          window.tenantOperator.closeDialog(false,true);return;
+        }
+        view.journalRevision=result.journal_source_revision;
+      }
       if(Array.isArray(result.commands)){
         const existing=new Map(view.commands.map(c=>[c.id,c]));
         for(const saved of result.commands){
@@ -708,6 +714,9 @@
       title.append(secondary);
     }
     const menu=secondary.querySelector('[role="menu"]');
+    if(menu&&context.source)window.tenantDialogAIJournal?.mount({view,secondary,member:context.member,
+      isCurrent:view.isCurrent,getRoute:()=>({provider:'tiktok',channel_id:context.source,conversation_id:view.id,lead_id:0}),
+      getRevision:()=>view.readAccess?.routeRevision()||view.journalRevision});
     const body=node('section','','operator-chat-main'), shell=node('section','','operator-dialog-shell');
     shell.dataset.tiktokChat='';
     const layout=node('div','','operator-dialog-body'), scroll=node('div','','operator-chat-scrollarea');
@@ -1185,7 +1194,7 @@
     const readOnly=source?undefined:member.role!=='owner';
     window.tenantTikTokComments?.open({
       request:(params,data,abort)=>api(member,source?{...params,inbox:'1'}:params,data,abort),
-      signal,panel,readOnly,statusText,openThread:id=>{
+      signal,panel,readOnly,statusText,ownerJournal:member?.role==='owner',openThread:id=>{
         const row=context?.rows.find(r=>r.thread===id);if(row)open(row);
       },
     });
