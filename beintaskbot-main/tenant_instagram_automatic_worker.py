@@ -3,9 +3,8 @@ import asyncio
 import hashlib
 import json
 import time
-from http.client import HTTPConnection
+from http.client import HTTPConnection,HTTPException
 from urllib.parse import urlsplit
-from uuid import NAMESPACE_URL, uuid5
 
 from tenant_ai_agent_actions import handoff_reason, matching_triggers
 from tenant_ai_agent_crm_actions import phone_candidate
@@ -19,6 +18,7 @@ from tenant_external_dialog_route import attest
 from tenant_instagram_api import target
 from tenant_instagram_automatic_queue import MAX_AGE_US,admit_page,checkpoint,provision,scope
 from tenant_instagram_inbox import _fetch
+from tenant_instagram_automatic_receipts import request_id
 from tenant_instagram_work import _read_locked
 from tenant_platform import _connect,_fernet
 
@@ -324,17 +324,32 @@ def _pause(active,item,version,reason):
         _finish(cur,item,'skipped','customer_handoff')
 
 
-def _dispatch(url,headers,body):
+def _dispatch(url,headers,body,trace=None):
     parsed=urlsplit(url)
     connection=HTTPConnection(parsed.hostname,parsed.port,timeout=38)
     try:
         connection.request('POST',parsed.path+'?automatic=2',body=json.dumps(body).encode(),
                            headers={**headers,'Content-Type':'application/json'})
         response=connection.getresponse()
-        if response.status!=200:return 'unknown' if response.status>=500 else 'skipped'
-        outcome=json.loads(response.read(16384))['state']
-        return {'accepted':'sent','outside_window':'skipped','stale_trigger':'skipped','rejected':'skipped'}.get(outcome,'unknown')
-    except (OSError,ValueError,KeyError):
+        if response.status!=200:
+            status=response.status
+            if trace is not None:
+                trace.append(f'gateway_http_{status}' if type(status) is int and 100<=status<=599 else 'gateway_http_invalid')
+            return 'unknown' if status>=500 else 'skipped'
+        raw=response.read(16385)
+        decoded=json.loads(raw) if len(raw)<=16384 else None
+        outcome=decoded.get('state') if isinstance(decoded,dict) else None
+        states={'accepted':('sent',None),'outside_window':('skipped','gateway_outside_window'),
+                'stale_trigger':('skipped','gateway_stale_trigger'),'rejected':('skipped','gateway_provider_rejected'),
+                'unknown':('unknown','gateway_receipt_unknown')}
+        status,reason=states.get(outcome,('unknown','gateway_response_invalid')) if isinstance(outcome,str) else ('unknown','gateway_response_invalid')
+        if trace is not None and reason:trace.append(reason)
+        return status
+    except (OSError,HTTPException):
+        if trace is not None:trace.append('gateway_transport_unknown')
+        return 'unknown'
+    except (ValueError,KeyError):
+        if trace is not None:trace.append('gateway_response_invalid')
         return 'unknown'
     finally:
         connection.close()
@@ -354,19 +369,18 @@ def _send(active,item,version,digest,text,url,headers,*,reply_then_handoff=False
             return
         proof={'generation':item['generation'],'peer':item['peer']}
         mid=item['message_id']
-        request=str(uuid5(NAMESPACE_URL,json.dumps([
-            'instagram-direct-automatic',item['generation'],item['peer'],item['thread'],mid
-        ],separators=(',',':'))))
+        request=request_id(item['thread'],item['generation'],item['peer'],mid)
         body={'thread':item['thread'],'request':request,'text':text,'proof':proof,'incoming':{
             'mid':mid,'ts':item['ts_us'],'seen':item['seen_us'],'digest':digest,'after':max(item['baseline'],check[1]['resumed_us'])}}
         # Route/share locks are held through the provider exchange. A completed
         # transfer/takeover wins against any send which had not begun.
-        status=_dispatch(url,headers,body)
+        dispatch_trace=[]
+        status=_dispatch(url,headers,body,trace=dispatch_trace)
         if reply_then_handoff and status in {'sent','unknown'}:
             # Do not send another automatic reply following an ambiguous receipt.
             _mark_human(cur,active,item,check[1]['id'],
                 'trigger_reply_sent_then_handoff' if status=='sent' else 'instagram_automatic_send_unknown')
-        _finish(cur,item,status,'gateway_dispatch' if status!='sent' else None)
+        _finish(cur,item,status,(dispatch_trace[-1] if dispatch_trace else 'gateway_dispatch') if status!='sent' else None)
 
 
 async def deliver():

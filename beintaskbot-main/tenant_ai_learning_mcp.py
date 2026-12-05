@@ -272,6 +272,52 @@ def _company_model_list(cfg,args):
             return _tools(cur,cfg,'company_ai_settings_read',args)
 
 
+def _exact_conversation_trace(cfg,args,*,audit=False):
+    """Recheck the existing exact owner token before and after receipt I/O."""
+    tenant,actor=cfg['AI_LEARNING_MCP_TENANT_ID'],cfg['actor_id']
+    with _connect() as conn,conn.cursor() as cur:
+        _authorize(cur,{'tenant_id':tenant,'telegram_id':actor})
+        cur.execute("""SELECT role FROM saas_tenant_members
+                       WHERE tenant_id=%s AND telegram_id=%s FOR SHARE""",(tenant,actor))
+        if (cur.fetchone() or {}).get('role')!='owner':
+            raise TenantLinearError('Company owner access required.',403)
+        cur.execute("""SELECT scope FROM saas_ai_learning_mcp_tokens
+            WHERE id=%s AND oauth_connection_id=%s AND token_hash=%s AND tenant_id=%s
+              AND created_by=%s AND agent_id=%s AND channel_id=%s
+              AND revoked_at IS NULL AND expires_at>clock_timestamp() FOR SHARE""",
+            (cfg.get('oauth_token_id'),cfg.get('oauth_connection_id'),cfg.get('oauth_token_hash'),tenant,actor,
+             cfg['AI_LEARNING_MCP_AGENT_ID'],cfg['AI_LEARNING_MCP_CHANNEL_ID']))
+        token=cur.fetchone()
+        if not token or not set(str(token['scope']).split()) & {TOOL_SCOPE,administrator_read.READ_SCOPE}:
+            raise TenantLinearError('Current OAuth read connection required.',403)
+        receipt_queries=[]
+        output=administrator_read.read(cur,cfg,'conversation_states_read',args,receipt_queries=receipt_queries)
+        if audit:
+            _audit(cur,tenant,actor,'mcp_administrator_read','mcp_tool','conversation_states_read')
+    return output,receipt_queries
+
+
+async def _conversation_trace_with_receipt(cfg,args):
+    from tenant_instagram_automatic_receipts import lookup
+    output,queries=await asyncio.to_thread(_exact_conversation_trace,cfg,args,audit=True)
+    if not queries:return output
+    # At most one exact pinned local Gateway GET; no open company DB transaction.
+    query=queries[0]
+    state=await lookup(cfg['AI_LEARNING_MCP_TENANT_ID'],query)
+    output,current=await asyncio.to_thread(_exact_conversation_trace,cfg,args)
+    if current!=queries:return output
+    for item in output['items']:
+        if item.get('provider')=='instagram' and item.get('conversation_id')==query['thread']:
+            trace=item.get('instagram_automatic_trace') or {}
+            entries=trace.get('arrivals',[])
+            if query['index']<len(entries):
+                entry=entries[query['index']]
+                if (entry['ts_us'],entry['seen_us'])==(query['ts_us'],query['seen_us']):
+                    entry['gateway_receipt']=state
+            break
+    return output
+
+
 def _tools(cur,cfg,name,args):
     if name.startswith('support_agent_') or name=='support_agents_list':
         if AGENT_MANAGE_SCOPE not in set(cfg.get('granted_scopes') or []):
@@ -985,6 +1031,10 @@ async def mcp(request):
             # retain their original single-transaction behavior.
             if tool_name in {'administrator_historical_replay_candidates','administrator_historical_replay_preflight'}:
                 output=await asyncio.to_thread(_tools,None,cfg,tool_name,arguments)
+                return _tool_response(output,request_id)
+            if (tool_name=='conversation_states_read' and isinstance(arguments,dict)
+                    and arguments.get('id') and arguments.get('channel_id')):
+                output=await _conversation_trace_with_receipt(cfg,arguments)
                 return _tool_response(output,request_id)
             if tool_name=='company_ai_settings_read' and isinstance(arguments,dict) and arguments.get('list_provider_models') is True:
                 output=await asyncio.to_thread(_company_model_list,cfg,arguments)
