@@ -261,7 +261,7 @@ def handler(member, origin, logger):
                 params["read_scope"]="1"
             url, headers = gateway_target(tenant, profile["telegram_id"] if workspace else None)
             activity_proof=bool(workspace and request.method=="GET" and "thread" in params and
-                set(params)<={"thread","limit","after","read_scope"})
+                set(params)<={"thread","limit","after","read_scope","before","check_earlier"})
             if activity_proof:
                 headers={**headers,"X-CRM-Activity-Proof":"1"}
             async with ClientSession(timeout=ClientTimeout(total=85 if phone else 6)) as client:
@@ -307,6 +307,8 @@ def handler(member, origin, logger):
                             if scoped_history:
                                 response["independent_read_scope"]=scope_key(tenant,route,exact["source_revision"])
                             if activity_proof and 'messages' in response:
+                                if profile.get('role')=='owner':
+                                    response['journal_source_revision']=exact['source_revision']
                                 try:
                                     response.update(await activity_io.run(_activity_timeline,profile,route,exact['source_revision']))
                                 except (CapacityUnavailable, TenantPlatformError, PostgresError):

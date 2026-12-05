@@ -77,7 +77,7 @@ def ingest_kommo_messages(data, rows, *, fallback_domain='', with_reason=False):
     with _connect() as conn:
         ensure_schema(conn)
         with conn.cursor() as cur:
-            cur.execute('''SELECT i.tenant_id,t.status AS tenant_status,cfg.auto_send_enabled FROM saas_tenant_integrations i
+            cur.execute('''SELECT i.tenant_id,i.connected_at,t.status AS tenant_status,cfg.auto_send_enabled FROM saas_tenant_integrations i
               JOIN saas_tenants t ON t.id=i.tenant_id
               JOIN saas_ai_agent_settings cfg ON cfg.tenant_id=i.tenant_id AND cfg.enabled=TRUE
                 AND cfg.auto_send_enabled=TRUE AND cfg.emergency_stop=FALSE
@@ -110,6 +110,13 @@ def ingest_kommo_messages(data, rows, *, fallback_domain='', with_reason=False):
                 fingerprint = hashlib.sha256(('kommo:' + event['message_id']).encode('utf-8')).hexdigest()
                 payload = {key: event[key] for key in ('lead_id','contact_id','talk_id','chat_id','message_id','channel','created_at')}
                 payload['verify_message_clock']=True
+                # Bind diagnostics only to the authenticated connection selected
+                # above, rather than reinterpreting a webhook after reconnect.
+                if stamp:=connections[0].get('connected_at'):
+                    from datetime import timezone
+                    payload.update(journal_account=domain,
+                                   journal_generation='kommo:'+stamp.astimezone(timezone.utc).isoformat())
+
                 cur.execute('''INSERT INTO saas_tenant_webhook_events
                   (tenant_id,fingerprint,provider,external_id,event_type,payload,state,available_at)
                   VALUES(%s::uuid,%s,'kommo',%s,'incoming_message',%s::jsonb,'queued',now())

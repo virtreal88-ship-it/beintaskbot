@@ -64,33 +64,35 @@ def _stamp(value):
     return value.astimezone(timezone.utc).isoformat()
 
 
-def _projection(cur,tenant,provider,channel,conversation,revision):
+def _projection(cur,tenant,provider,channel,conversation,revision,since):
     cur.execute("SELECT to_regclass('saas_ai_tool_operations') IS NOT NULL AS ready")
     rows=[]
     if cur.fetchone()['ready']:
         cur.execute("""SELECT id::text AS id,tool_id,resolved_at AS at
               FROM saas_ai_tool_operations WHERE tenant_id=%s::uuid AND state='applied'
-                AND resolved_at IS NOT NULL AND context->>'provider'=%s
+                AND resolved_at IS NOT NULL AND (%s::timestamptz IS NULL OR created_at>=%s::timestamptz)
+                AND context->>'provider'=%s
                 AND context->>'channel_id'=%s AND context->>'conversation_id'=%s
                 AND tool_id=ANY(%s::text[]) AND (%s::text IS NULL OR
                   (CASE WHEN context->>'provider'='tiktok' THEN
                      COALESCE(context->>'activity_source_revision',split_part(context->>'ai_revision',':',1))
                    ELSE COALESCE(context->>'activity_source_revision',context->>'source_revision') END)=%s)
               ORDER BY resolved_at DESC,id DESC LIMIT %s""",
-              (tenant,provider,str(channel),conversation,list(TOOLS),revision,revision,LIMIT))
+              (tenant,since,since,provider,str(channel),conversation,list(TOOLS),revision,revision,LIMIT))
         rows=[{'id':'ai-tool:'+row['id'],'kind':TOOLS[row['tool_id']],'at':_stamp(row['at'])}
               for row in cur.fetchall()]
     if provider in ('connect','instagram'):
         cur.execute("""SELECT id::text AS id,action,created_at AS at FROM saas_tenant_audit_events
             WHERE tenant_id=%s::uuid AND entity_type='ai_dialog_activity' AND entity_id=%s
-              AND action=ANY(%s::text[]) ORDER BY created_at DESC,id DESC LIMIT %s""",
-            (tenant,_key(provider,channel,conversation,revision),sorted({*TRANSITIONS,*LEGACY_CONNECT.values()}),LIMIT))
+              AND action=ANY(%s::text[]) AND (%s::timestamptz IS NULL OR created_at>=%s::timestamptz)
+              ORDER BY created_at DESC,id DESC LIMIT %s""",
+            (tenant,_key(provider,channel,conversation,revision),sorted({*TRANSITIONS,*LEGACY_CONNECT.values()}),since,since,LIMIT))
         rows += [{'id':'ai-transition:'+row['id'],'kind':row['action'],'at':_stamp(row['at'])}
                  for row in cur.fetchall()]
     return sorted({r['id']:r for r in rows}.values(),key=lambda item:(item['at'],item['id']))[-LIMIT:]
 
 
-def page(cur,tenant,provider,channel,conversation,*,revision=None):
+def page(cur,tenant,provider,channel,conversation,*,revision=None,since=None):
     """Keep the existing history response available if this optional projection fails."""
     if provider not in ('connect','instagram','tiktok','operator_widget') or not channel or not conversation:
         return {}
@@ -98,7 +100,7 @@ def page(cur,tenant,provider,channel,conversation,*,revision=None):
         return {}
     cur.execute('SAVEPOINT ai_dialog_activity_read')
     try:
-        events=_projection(cur,tenant,provider,channel,conversation,revision)
+        events=_projection(cur,tenant,provider,channel,conversation,revision,since)
     except psycopg.Error:
         cur.execute('ROLLBACK TO SAVEPOINT ai_dialog_activity_read')
         return {}  # Missing data is not an empty authoritative result.

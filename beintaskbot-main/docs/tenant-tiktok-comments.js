@@ -6,7 +6,7 @@
   };
   const copy=()=>strings[window.tenantI18n?.language]||strings.ru;
   const el=(tag,text,cls)=>{const n=document.createElement(tag);if(text)n.textContent=text;if(cls)n.className=cls;return n;};
-  function open({request,signal,readOnly,openThread,statusText,panel}){
+  function open({request,signal,readOnly,openThread,statusText,panel,ownerJournal}){
     if(signal.aborted)return;
     const t=copy(),dialog=el('dialog','','operator-new-chat-dialog');
     dialog.setAttribute('aria-label',t[0]);const title=el('h2',t[0]),done=el('button',t[1],'outline'),body=el('div'),status=el('p');
@@ -73,7 +73,7 @@
       }
       return item;
     }
-    const publications=panel&&window.tenantCommentPublications({panel,body,identify:row=>({id:row.video,title:row.title}),render:card});
+    const publications=panel&&window.tenantCommentPublications({panel,body,ownerJournal,identify:row=>({id:row.video,title:row.title}),render:card});
     async function load(append){
       if(loading||abort.signal.aborted)return;
       loading=true;more.disabled=true;mark.hidden=true;status.textContent=t[11];
