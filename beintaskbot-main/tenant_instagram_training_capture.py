@@ -27,6 +27,11 @@ def now():
 
 
 def _anchor(profile, route, proof, cutoff):
+    with _connect() as conn, conn.cursor() as cur:
+        return validate_anchor(cur,profile,route,proof,cutoff)
+
+
+def validate_anchor(cur, profile, route, proof, cutoff):
     from tenant_dialog_access import require_independent_ai
     from tenant_ai_source_scope import matching_scope
     from tenant_instagram_work import principal, require_route
@@ -36,43 +41,41 @@ def _anchor(profile, route, proof, cutoff):
     from tenant_support_access import require_create
     import tenant_knowledge_candidates_store as store
 
-    with _connect() as conn, conn.cursor() as cur:
-        tenant,actor,current=principal(cur,profile,'update')
-        require_create(cur,profile)
-        require_independent_ai(TenantPolicy(current))
-        store.authorize(cur,scoped(profile))
-        thread,revision=route['conversation_id'],proof['source_revision']
-        work=require_route(cur,current,thread,proof['peer_id'],proof['generation'])
-        if work.get('operator_id')!=actor or work.get('state') not in ('accepted','closed'):
-            raise TenantLinearError('Сначала примите этот диалог.',409)
-        cur.execute("""SELECT e.id::text,e.created_at,
-              e.created_at<%s::timestamptz AND current.created_at<%s::timestamptz AS before_cutoff
-            FROM saas_instagram_dialog_events e JOIN saas_instagram_dialog_events current
-              ON (e.tenant_id,e.source_id,e.thread,e.source_revision)=
-                 (current.tenant_id,current.source_id,current.thread,current.source_revision)
-            WHERE e.tenant_id=%s::uuid AND e.source_id=%s::uuid AND e.thread=%s AND e.source_revision=%s
-              AND current.revision=%s AND e.action IN ('accept','start') ORDER BY e.revision DESC LIMIT 1""",
-                    (cutoff,cutoff,tenant,route['channel_id'],thread,revision,work['revision']))
-        accepted=cur.fetchone()
-        if not accepted:
-            raise TenantLinearError('Сначала примите этот диалог.',409)
-        if not accepted['before_cutoff']:
-            raise TenantLinearError('training_window_changed',409)
-        selected=binding(cur,tenant,{**route,'source_revision':revision})
-        if not selected.get('agent_id') or not selected.get('agent_assignment_id'):
-            raise TenantLinearError('Сначала назначьте агента этому диалогу.',409)
-        cur.execute("""SELECT id::text,name,version,scopes FROM saas_ai_agents WHERE tenant_id=%s::uuid
-            AND id=%s::uuid AND archived_at IS NULL AND enabled AND role='primary' FOR SHARE""",(tenant,selected['agent_id']))
-        agent=cur.fetchone()
-        if not agent or not matching_scope(agent['scopes'],'instagram',route['channel_id']):
-            raise TenantLinearError('Назначенный агент недоступен для этого источника.',409)
-        return {'tenant':tenant,'actor':actor,'provider':'instagram','channel_id':route['channel_id'],
-                'conversation_id':thread,'source_revision':revision,'acceptance_id':accepted['id'],
-                'accepted_us':_micros(accepted['created_at']),'work_revision':work['revision'],
-                'agent_id':agent['id'],'agent_name':agent['name'],'agent_version':agent['version'],
-                'assignment_id':selected['agent_assignment_id'],'assignment_revision':selected['revision'],
-                'cutoff_us':_micros(cutoff)}
-
+    tenant,actor,current=principal(cur,profile,'update')
+    require_create(cur,profile)
+    require_independent_ai(TenantPolicy(current))
+    store.authorize(cur,scoped(profile))
+    thread,revision=route['conversation_id'],proof['source_revision']
+    work=require_route(cur,current,thread,proof['peer_id'],proof['generation'])
+    if work.get('operator_id')!=actor or work.get('state') not in ('accepted','closed'):
+        raise TenantLinearError('Сначала примите этот диалог.',409)
+    cur.execute("""SELECT e.id::text,e.created_at,
+          e.created_at<%s::timestamptz AND current.created_at<%s::timestamptz AS before_cutoff
+        FROM saas_instagram_dialog_events e JOIN saas_instagram_dialog_events current
+          ON (e.tenant_id,e.source_id,e.thread,e.source_revision)=
+             (current.tenant_id,current.source_id,current.thread,current.source_revision)
+        WHERE e.tenant_id=%s::uuid AND e.source_id=%s::uuid AND e.thread=%s AND e.source_revision=%s
+          AND current.revision=%s AND e.action IN ('accept','start') ORDER BY e.revision DESC LIMIT 1""",
+                (cutoff,cutoff,tenant,route['channel_id'],thread,revision,work['revision']))
+    accepted=cur.fetchone()
+    if not accepted:
+        raise TenantLinearError('Сначала примите этот диалог.',409)
+    if not accepted['before_cutoff']:
+        raise TenantLinearError('training_window_changed',409)
+    selected=binding(cur,tenant,{**route,'source_revision':revision})
+    if not selected.get('agent_id') or not selected.get('agent_assignment_id'):
+        raise TenantLinearError('Сначала назначьте агента этому диалогу.',409)
+    cur.execute("""SELECT id::text,name,version,scopes FROM saas_ai_agents WHERE tenant_id=%s::uuid
+        AND id=%s::uuid AND archived_at IS NULL AND enabled AND role='primary' FOR SHARE""",(tenant,selected['agent_id']))
+    agent=cur.fetchone()
+    if not agent or not matching_scope(agent['scopes'],'instagram',route['channel_id']):
+        raise TenantLinearError('Назначенный агент недоступен для этого источника.',409)
+    return {'tenant':tenant,'actor':actor,'provider':'instagram','channel_id':route['channel_id'],
+            'conversation_id':thread,'source_revision':revision,'acceptance_id':accepted['id'],
+            'accepted_us':_micros(accepted['created_at']),'work_revision':work['revision'],
+            'agent_id':agent['id'],'agent_name':agent['name'],'agent_version':agent['version'],
+            'assignment_id':selected['agent_assignment_id'],'assignment_revision':selected['revision'],
+            'cutoff_us':_micros(cutoff)}
 
 def validate_window(route, proof, data, accepted_us, cutoff_us):
     observed=attest(route,data)
@@ -141,4 +144,4 @@ async def capture(profile, data, *, cutoff=None):
         raise TenantLinearError('training_window_changed',409)
     # Keep capture private to the extractor; never project raw gateway body in a browser response.
     fingerprint=hashlib.sha256(json.dumps(messages,sort_keys=True,ensure_ascii=True,separators=(',',':')).encode()).hexdigest()
-    return {'anchor':anchor,'messages':messages,'digest':fingerprint}
+    return {'anchor':anchor,'messages':messages,'digest':fingerprint,'proof':proof}

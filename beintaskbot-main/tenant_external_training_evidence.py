@@ -7,6 +7,7 @@ manifest. Review must obtain the same authorized window again.
 from dataclasses import dataclass
 import re
 import uuid
+from datetime import datetime, timedelta, timezone
 from types import MappingProxyType
 from typing import Mapping
 
@@ -16,7 +17,7 @@ from tenant_linear_policy import TenantLinearError
 
 _ANCHOR_FIELDS = (
     'tenant','actor','provider','channel_id','conversation_id','source_revision',
-    'acceptance_id','accepted_us','work_revision','agent_id','agent_version',
+    'acceptance_id','accepted_us','work_revision','agent_id','agent_name','agent_version',
     'assignment_id','assignment_revision','cutoff_us',
 )
 _SEAL = object()
@@ -29,6 +30,7 @@ class ExternalEvidence:
     messages: tuple
     refs: tuple
     window_digest: str
+    _proof: Mapping | None = None
 
     def saved_manifest(self):
         if self._capability is not _SEAL:
@@ -67,7 +69,8 @@ def _seal_instagram(captured, *, names=()):
         raise TenantLinearError('training_window_unavailable',409)
     return ExternalEvidence(_SEAL,MappingProxyType(dict(anchor)),
                             tuple(MappingProxyType(m) for m in messages),
-                            tuple(MappingProxyType(r) for r in refs),captured['digest'])
+                            tuple(MappingProxyType(r) for r in refs),captured['digest'],
+                            MappingProxyType(dict(captured.get('proof') or {})))
 
 
 async def instagram_snapshot(profile,data,*,cutoff=None,names=()):
@@ -80,3 +83,156 @@ def verify_saved_manifest(saved, fresh):
     if type(fresh) is not ExternalEvidence or fresh.saved_manifest()!=saved:
         raise TenantLinearError('training_window_changed',409)
     return fresh
+
+def attached(profile):
+    value=profile.get('_external_training_evidence') if isinstance(profile,dict) else None
+    return value if type(value) is ExternalEvidence and value._capability is _SEAL else None
+
+
+def scope_submission(profile, fresh):
+    from tenant_operator_case_submission import scoped
+    if type(fresh) is not ExternalEvidence or fresh._capability is not _SEAL:
+        raise TenantLinearError('training_window_unavailable',409)
+    return {**scoped(profile),'_external_training_evidence':fresh}
+
+
+def route_authority(cur,profile,command):
+    """A private capability is necessary but never sufficient without current ACL."""
+    from tenant_instagram_training_capture import validate_anchor
+    from tenant_knowledge_candidates_policy import language
+    from tenant_knowledge_candidates_store import authorize
+
+    fresh=attached(profile)
+    if fresh is None or not fresh._proof:
+        raise TenantLinearError('training_source_not_attested',409)
+    anchor=fresh.anchor
+    if any(command.get(key)!=anchor[key] for key in ('provider','channel_id','conversation_id')):
+        raise TenantLinearError('training_window_changed',409)
+    route={k:anchor[k] for k in ('provider','channel_id','conversation_id')}
+    tenant,actor,policy=authorize(cur,profile)
+    if tenant!=anchor['tenant']:
+        raise TenantLinearError('training_window_changed',409)
+    if is_review(profile):
+        require_reviewer_route(cur,profile,route,dict(fresh._proof))
+    elif actor!=anchor['actor']:
+        raise TenantLinearError('training_window_changed',409)
+    original={'tenant_id':anchor['tenant'],'telegram_id':anchor['actor']}
+    cutoff=datetime(1970,1,1,tzinfo=timezone.utc)+timedelta(microseconds=anchor['cutoff_us'])
+    if validate_anchor(cur,original if is_review(profile) else profile,route,dict(fresh._proof),cutoff)!=dict(anchor):
+        raise TenantLinearError('training_window_changed',409)
+    binding={**route,'language':language(command.get('language'),profile),'history_mode':'channel',
+             'source_revision':anchor['source_revision'],'ticket_id':None}
+    chosen={'conversation_id':route['conversation_id'],'channel_id':route['channel_id']}
+    return tenant,actor,policy,chosen,binding,None
+
+
+def extraction_snapshot(cur,profile,command):
+    if is_review(profile):
+        raise TenantLinearError('training_source_not_attested',409)
+    tenant,actor,_,chosen,binding,_=route_authority(cur,profile,command)
+    fresh=attached(profile)
+    anchor=fresh.anchor
+    target={k:anchor[k] for k in ('agent_id','agent_version','agent_name','assignment_id','assignment_revision')}
+    target.update(episode_id=anchor['acceptance_id'],pinned_agent_only=True,
+                  capture_until=(datetime(1970,1,1,tzinfo=timezone.utc)+timedelta(microseconds=anchor['cutoff_us'])).isoformat(),
+                  submission_key=digest(['external-accepted-training',tenant,binding['provider'],
+                      binding['channel_id'],binding['conversation_id'],anchor['source_revision'],
+                      anchor['acceptance_id'],anchor['agent_id'],fresh.window_digest]))
+    cur.execute("""SELECT a.instructions,a.language,a.style,s.company_instructions
+        FROM saas_ai_agents a JOIN saas_ai_agent_settings s USING(tenant_id)
+        WHERE a.tenant_id=%s::uuid AND a.id=%s::uuid AND a.version=%s AND a.archived_at IS NULL
+        AND a.enabled AND a.role='primary' AND s.enabled AND NOT s.emergency_stop FOR SHARE OF a,s""",
+        (tenant,anchor['agent_id'],anchor['agent_version']))
+    context=cur.fetchone()
+    if not context:
+        raise TenantLinearError('training_window_changed',409)
+    context={**context,'agent_id':anchor['agent_id'],'external_binding':{
+        k:anchor[k] for k in ('source_revision','work_revision','agent_id','agent_name','agent_version','assignment_id','assignment_revision')}}
+    return {'tenant':tenant,'actor':actor,'route':{**binding,'external_training_manifest':fresh.saved_manifest()},
+            'refs':[dict(row) for row in fresh.refs],'messages':[dict(row) for row in fresh.messages],
+            'next_before':None,'ticket':None,'training':target},context
+
+
+def read_attested(cur,profile,extraction):
+    route=extraction['route']
+    route_authority(cur,profile,route)
+    fresh=verify_saved_manifest(route.get('external_training_manifest'),attached(profile))
+    if [dict(ref) for ref in fresh.refs]!=extraction['source_refs']:
+        raise TenantLinearError('training_window_changed',409)
+    selected=extraction.get('_candidate_source_ids')
+    return [{'id':ref['id'],'channel_id':ref['channel_id'],'provider':ref['provider'],
+             'conversation_id':route['conversation_id'],'text':msg['text'],'role':ref['role'],
+             'happened_at':(datetime(1970,1,1,tzinfo=timezone.utc)+timedelta(microseconds=ref['timestamp_us'])).isoformat()}
+            for ref,msg in zip(fresh.refs,fresh.messages) if selected is None or ref['id'] in selected]
+
+_REVIEW = object()
+
+
+def is_review(profile):
+    return attached(profile) is not None and profile.get('_external_training_review') is _REVIEW
+
+
+def require_reviewer_route(cur,profile,route,proof):
+    from tenant_instagram_work import principal,require_route
+    from tenant_external_dialog_route import require_source
+    tenant,actor,current=principal(cur,profile,'view')
+    require_source(current,route)
+    if tenant!=str(profile['tenant_id']) or actor!=int(profile['telegram_id']):
+        raise TenantLinearError('training_window_changed',409)
+    require_route(cur,current,route['conversation_id'],proof['peer_id'],proof['generation'])
+
+
+def _review_metadata(profile,candidate_id):
+    from tenant_knowledge_candidates_store import _connect,authorize
+    from tenant_linear_policy import identifier
+    with _connect() as conn,conn.cursor() as cur:
+        tenant,_,_=authorize(cur,profile)
+        cur.execute("""SELECT e.route FROM saas_knowledge_candidates c
+          JOIN saas_knowledge_extractions e ON (e.tenant_id,e.id)=(c.tenant_id,c.extraction_id)
+          WHERE c.tenant_id=%s::uuid AND c.id=%s::uuid""",(tenant,identifier(candidate_id)))
+        row=cur.fetchone()
+        if row is None:
+            raise TenantLinearError('Карточка не найдена.',404)
+        return row['route'] if row['route'].get('provider')=='instagram' else None
+
+
+def _check_reviewer(profile,route,proof):
+    from tenant_knowledge_candidates_store import _connect,authorize
+    with _connect() as conn,conn.cursor() as cur:
+        authorize(cur,profile)
+        require_reviewer_route(cur,profile,route,proof)
+
+
+async def read_for_candidate(profile,candidate_id):
+    """Resolve external evidence before entering the knowledge review transaction."""
+    import asyncio
+    from tenant_external_dialog_route import verify
+    stored=await asyncio.to_thread(_review_metadata,profile,candidate_id)
+    if stored is None:
+        return profile
+    saved=stored.get('external_training_manifest') or {}
+    anchor=saved.get('anchor') or {}
+    if (set(anchor)!=set(_ANCHOR_FIELDS) or anchor['tenant']!=str(profile['tenant_id'])
+            or any(anchor[k]!=stored.get(k) for k in ('provider','channel_id','conversation_id','source_revision'))):
+        raise TenantLinearError('training_window_changed',409)
+    route={k:stored[k] for k in ('provider','channel_id','conversation_id','source_revision')}
+    current=await verify(profile,{k:route[k] for k in ('provider','channel_id','conversation_id')}|{'lead_id':0})
+    if current['source_revision']!=route['source_revision']:
+        raise TenantLinearError('training_window_changed',409)
+    await asyncio.to_thread(_check_reviewer,profile,route,current)
+    # Capture authorizes the original employee and fences the same acceptance.
+    # No employee submission capability is passed to the reviewer.
+    original=await asyncio.to_thread(_current_original,anchor['tenant'],anchor['actor'])
+    cutoff=datetime(1970,1,1,tzinfo=timezone.utc)+timedelta(microseconds=anchor['cutoff_us'])
+    fresh=await instagram_snapshot(original,route,cutoff=cutoff)
+    verify_saved_manifest(saved,fresh)
+    return {**profile,'_external_training_evidence':fresh,'_external_training_review':_REVIEW}
+
+def _current_original(tenant,actor):
+    from tenant_knowledge_candidates_store import _connect
+    from tenant_scoped_access_store import read_access_profile
+    with _connect() as conn,conn.cursor() as cur:
+        current=read_access_profile(cur,tenant,actor)
+        if not current or not current.get('active') or current.get('tenant_status')!='active':
+            raise TenantLinearError('training_window_changed',409)
+        return {**current,'tenant_id':tenant,'telegram_id':actor}
