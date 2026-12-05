@@ -10,7 +10,7 @@ from aiohttp import web
 from psycopg import Error as PostgresError
 
 from tenant_ai_agents_api import _expected
-from tenant_dialog_read_access import enabled_providers,scope_key
+from tenant_dialog_read_access import enabled_providers
 from tenant_linear_policy import TenantLinearError
 from worker_crm_capacity import session_io,with_capacity_response
 
@@ -53,12 +53,13 @@ def command(query):
     parts=set(query)-BASE
     if parts=={"thread","proof"} and query["proof"]=="1":
         return "proof",query["thread"],{}
-    if parts=={"avatar","expected_route_revision"}:
+    authorization={"expected_route_revision","expected_archive_scope"}
+    if parts=={"avatar"}|authorization:
         kind, thread, params = "media",query["avatar"],{"avatar":True}
-    elif parts=={"thread","media","expected_route_revision"}:
+    elif parts=={"thread","media"}|authorization:
         kind, thread, params = "media",query["thread"],{"message":query["media"]}
-    elif ({"thread","expected_route_revision"} <= parts <=
-          {"thread","expected_route_revision","before","after","limit"}
+    elif ({"thread"}|authorization <= parts <=
+          {"thread","before","after","limit"}|authorization
           and not {"before","after"} <= parts):
         limit=query.get("limit","50")
         if not re.fullmatch(r"[1-9][0-9]{0,2}",limit) or int(limit)>100:
@@ -68,9 +69,10 @@ def command(query):
     else:
         raise TenantLinearError("invalid_request",400)
     expected=query["expected_route_revision"]
-    if not REVISION.fullmatch(expected):
+    scope=query["expected_archive_scope"]
+    if not REVISION.fullmatch(expected) or not REVISION.fullmatch(scope):
         raise TenantLinearError("invalid_request",400)
-    return kind,thread,{**params,"expected_revision":expected}
+    return kind,thread,{**params,"expected_revision":expected,"expected_scope":scope}
 
 
 def operation(profile,route,kind,kwargs):
@@ -115,7 +117,7 @@ def handler(member,canonical_origin):
                 return web.Response(body=content,content_type=mime,headers=HEADERS)
             if kind=="proof":
                 rev=result["source_revision"]
-                result={"scope":scope_key(profile["tenant_id"],route,rev),"route_revision":rev,
+                result={"scope":result["archive_scope"],"route_revision":rev,
                         "read_window_ms":15000,"archive":True}
             body=json.dumps(result,ensure_ascii=False,allow_nan=False,separators=(",",":")).encode()
             if len(body)>4*1024*1024:

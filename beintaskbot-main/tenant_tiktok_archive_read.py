@@ -1,9 +1,10 @@
 """Read the verified legacy TikTok archive without using or calling its Gateway."""
 from hashlib import sha256
+import json
+import re
 import math
 from uuid import UUID
 
-from tenant_dialog_read_access import scope_key
 from tenant_external_dialog_route import attest, route_key
 from tenant_linear_policy import TenantLinearError
 
@@ -45,13 +46,17 @@ def _find(cur,tenant,channel,ordinal,table,thread):
     return found[0]["fields"] if found else None
 
 
-def _proof(cur,profile,route,expected_revision):
+def _proof(cur,profile,route,expected_revision,expected_scope=None):
     tenant,actor,channel=_access(cur,profile,route["channel_id"])
-    cur.execute("""SELECT h.ordinal FROM tiktok_legacy_archive.heads h
-         JOIN tiktok_legacy_archive.snapshots s USING(tenant,account,ordinal)
-         WHERE h.tenant=%s::uuid AND h.account=%s::uuid AND s.complete""",(tenant,channel))
+    # Read only the immutable cohort approved by the cutover receipt, not the
+    # latest import head (a staging/final-delta import can move that head).
+    cur.execute("""SELECT c.ordinal,c.archive_digest FROM saas_tiktok_native_archive_cohorts c
+         JOIN tiktok_legacy_archive.snapshots s ON (s.tenant,s.account,s.ordinal)=
+                (c.tenant_id,c.source_id,c.ordinal)
+         WHERE c.tenant_id=%s::uuid AND c.source_id=%s::uuid AND s.complete
+           AND s.snapshot_sha=c.archive_digest""",(tenant,channel))
     row=cur.fetchone()
-    if not row:
+    if not row or not re.fullmatch(r"[a-f0-9]{64}",row["archive_digest"]):
         return _deny()
     ordinal=row["ordinal"]
     thread=route["conversation_id"]
@@ -73,7 +78,13 @@ def _proof(cur,profile,route,expected_revision):
     proof=attest(route,remote)
     if expected_revision is not None and proof["source_revision"]!=expected_revision:
         raise TenantLinearError("external_route_changed",409)
-    return (tenant,actor,channel,ordinal,proof)
+    # Document links keep their exact historic revision. Warehouse/pane proof
+    # is instead domain-separated by actor and the pinned immutable version.
+    scope=sha256(json.dumps(["tiktok-legacy-archive/v1",tenant,actor,channel,thread,
+        proof["source_revision"],ordinal,row["archive_digest"]],separators=(",",":")).encode()).hexdigest()
+    if expected_scope is not None and expected_scope!=scope:
+        raise TenantLinearError("external_route_changed",409)
+    return (tenant,actor,channel,ordinal,{**proof,"archive_scope":scope})
 
 
 def proof(cur,profile,route,*,expected_revision=None):
@@ -93,7 +104,7 @@ def _cursor(value):
     return value
 
 
-def history(cur,profile,route,*,before=None,after=None,limit=50,expected_revision=None):
+def history(cur,profile,route,*,before=None,after=None,limit=50,expected_revision=None,expected_scope=None):
     """Original message IDs and positions, within one published snapshot ordinal."""
     route=route_key(route)
     if route["provider"]!="tiktok":
@@ -101,7 +112,7 @@ def history(cur,profile,route,*,before=None,after=None,limit=50,expected_revisio
     before,after=_cursor(before),_cursor(after)
     if type(limit) is not int or not 1<=limit<=100 or before is not None and after is not None:
         raise TenantLinearError("invalid_archive_cursor",400)
-    tenant,actor,channel,ordinal,known=_proof(cur,profile,route,expected_revision)
+    tenant,actor,channel,ordinal,known=_proof(cur,profile,route,expected_revision,expected_scope)
     thread=route["conversation_id"]
     select_older=after is None
     predicate=(" AND (fields->>'position')::double precision<%s" if before is not None else
@@ -147,17 +158,17 @@ def history(cur,profile,route,*,before=None,after=None,limit=50,expected_revisio
             "work":{"state":stored.get("state","idle"),"operator":stored.get("operator"),
                     "revision":stored.get("revision",0)},
             "earlier_available":select_older and len(raw)>limit,
-            "independent_read_scope":scope_key(tenant,route,known["source_revision"]),
+            "independent_read_scope":known["archive_scope"],
             "journal_source_revision":known["source_revision"],"archive":True}
 
 
-def media(cur,profile,route,message=None,*,expected_revision=None,avatar=False):
+def media(cur,profile,route,message=None,*,expected_revision=None,expected_scope=None,avatar=False):
     """Authorized bytes from the exact completed snapshot. Never returns a URL."""
     route=route_key(route)
     if (route["provider"]!="tiktok" or (avatar and message is not None) or not avatar and
         (not isinstance(message,str) or not 1<=len(message)<=200 or any(ord(c)<33 for c in message))):
         return _deny()
-    tenant,_,channel,ordinal,_=_proof(cur,profile,route,expected_revision)
+    tenant,_,channel,ordinal,_=_proof(cur,profile,route,expected_revision,expected_scope)
     table="peer_avatars" if avatar else "message_media"
     cur.execute(f"""SELECT payload,payload_sha,fields->>'mime' AS mime FROM {RECORDS}
         WHERE (tenant,account,ordinal,table_name)=(%s::uuid,%s::uuid,%s,%s)

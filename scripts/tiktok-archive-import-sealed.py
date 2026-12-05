@@ -68,6 +68,8 @@ def main():
     import psycopg
     from psycopg.conninfo import conninfo_to_dict
     try:
+        if os.environ.get("TIKTOK_ARCHIVE_RAW_RESTORE_APPROVED") != "1":
+            raise ValueError("Raw backup restore is disabled by default")
         cfg = conninfo_to_dict(os.environ["DATABASE_URL"])
         if (cfg.get("host") != "postgres.railway.internal" or cfg.get("port", "5432") != "5432"
                 or not all(cfg.get(key) for key in ("dbname", "user", "password"))):

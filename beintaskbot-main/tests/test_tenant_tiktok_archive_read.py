@@ -1,5 +1,6 @@
 """Archive reads use synthetic TikTok SQLite and isolated PostgreSQL/WASM only."""
 from pathlib import Path
+import sqlite3
 import sys
 
 import pytest
@@ -10,12 +11,19 @@ from test_tiktok_archive_import import ACCOUNT,TENANT,loader,postgres,source,tak
 
 from tenant_linear_policy import TenantLinearError
 from tenant_tiktok_archive_read import history,media,proof
+from tenant_tiktok_native_work import migrate,pin_final_snapshot
+from tenant_dialog_read_access import scope_key
+from tenant_external_dialog_route import attest
+
+RECEIPT="00000000-0000-4000-8000-000000000401"
+ROUTE={"provider":"tiktok","channel_id":ACCOUNT,"conversation_id":"thread","lead_id":0}
+PROFILE={"tenant_id":TENANT,"telegram_id":11,"role":"owner"}
 
 
 class MappingCursor:
     def __init__(self,connection):
         self.connection=connection
-    def execute(self,sql,values):
+    def execute(self,sql,values=()):
         return self.connection.execute(sql,values)
     def fields(self,row):
         return {name:bytes.fromhex(value["__bytes"]) if isinstance(value,dict) and set(value)=={"__bytes"}
@@ -45,16 +53,40 @@ def archived(postgres,source,tmp_path,monkeypatch):
     source.bind_peer(TENANT,ACCOUNT,"other","another")
     archive=take(source,tmp_path,"archived")
     loader.import_snapshot(postgres,archive,TENANT,ACCOUNT,1,0)
+    cur=MappingCursor(postgres)
+    migrate(cur)
+    with pytest.raises(TenantLinearError,match="dialog_unavailable"):
+        proof(cur,PROFILE,ROUTE)
+    digest=loader.snapshot.verify(archive)["sha256"]
+    pin_final_snapshot(cur,TENANT,ACCOUNT,1,digest,RECEIPT,
+                      verify_cutover=lambda *_:True)
+    postgres.commit()
+    coverage=proof(cur,PROFILE,ROUTE)
+    with sqlite3.connect(source.path) as db:
+        generation=db.execute("SELECT generation FROM account_generations WHERE tenant=? AND account=?",
+            (TENANT,ACCOUNT)).fetchone()[0]
+    canonical=attest(ROUTE,{"thread":"thread","peer":"customer","generation":generation})
+    assert coverage["source_revision"]==canonical["source_revision"]
+    source.page(TENANT,ACCOUNT,"thread",[
+        {"id":"10","text":"Second historical message","sender":"customer","outgoing":False,"stamp":"2026-11-01T00:00:01Z"},
+        {"id":"11","text":"Only in later import","sender":"customer","outgoing":False,"stamp":"2026-11-01T00:00:02Z"}
+    ],previous="10")
+    later=take(source,tmp_path,"later")
+    loader.import_snapshot(postgres,later,TENANT,ACCOUNT,2,1)
+    assert proof(cur,PROFILE,ROUTE)==coverage
     Path(source.path).unlink()  # no fallback: even the synthetic Gateway database no longer exists
-    return MappingCursor(postgres),{"tenant_id":TENANT,"telegram_id":11,"role":"owner"},active
+    return cur,PROFILE,active
 
 
 def test_old_message_ids_route_revision_and_archived_bytes(archived):
     cur,profile,_=archived
     route={"provider":"tiktok","channel_id":ACCOUNT,"conversation_id":"thread","lead_id":0}
-    expected=proof(cur,profile,route)["source_revision"]
+    saved=proof(cur,profile,route)
+    expected,scope=saved["source_revision"],saved["archive_scope"]
     assert len(expected)==64
-    latest=history(cur,profile,route,limit=1,expected_revision=expected)
+    assert scope != scope_key(TENANT,route,expected)
+    latest=history(cur,profile,route,limit=1,expected_revision=expected,expected_scope=scope)
+    assert latest["independent_read_scope"]==scope
     assert latest["messages"][0]["message"]=="10" and latest["earlier_available"]
     assert latest["journal_source_revision"]==expected and latest["read_only"] and not latest["can_reply"]
     earlier=history(cur,profile,route,before=latest["messages"][0]["sequence"],expected_revision=expected)
@@ -65,6 +97,8 @@ def test_old_message_ids_route_revision_and_archived_bytes(archived):
         media(cur,profile,{**route,"conversation_id":"other"},"9")
     with pytest.raises(TenantLinearError,match="external_route_changed"):
         history(cur,profile,route,expected_revision="a"*64)
+    with pytest.raises(TenantLinearError,match="external_route_changed"):
+        media(cur,profile,route,"9",expected_revision=expected,expected_scope=scope_key(TENANT,route,expected))
 
 
 def test_revocation_wrong_tenant_and_corrupt_media_fail_closed(archived):
@@ -79,6 +113,10 @@ def test_revocation_wrong_tenant_and_corrupt_media_fail_closed(archived):
         with pytest.raises(TenantLinearError):
             fn()
     active["active"]=True
+    cur.connection.execute("UPDATE saas_tiktok_native_archive_cohorts SET archive_digest='wrong'")
+    with pytest.raises(TenantLinearError,match="dialog_unavailable"):
+        proof(cur,profile,route)
+    cur.connection.rollback()
     cur.connection.execute("UPDATE tiktok_legacy_archive.records SET payload_sha='wrong' WHERE table_name='message_media'")
     with pytest.raises(TenantLinearError,match="archive_media_integrity_failed"):
         media(cur,profile,route,"9")

@@ -10,6 +10,7 @@ import tenant_tiktok_archive_api as archive
 TENANT="00000000-0000-4000-8000-000000000101"
 SOURCE="00000000-0000-4000-8000-000000000201"
 REV="a"*64
+SCOPE="c"*64
 
 
 def test_default_off_and_http_contract(monkeypatch):
@@ -29,8 +30,8 @@ def test_default_off_and_http_contract(monkeypatch):
     def operation(profile,route,kind,kwargs):
         records.append((route,kind,kwargs))
         if kind=="proof":
-            return {"source_revision":REV}
-        if kwargs["expected_revision"]!=REV:
+            return {"source_revision":REV,"archive_scope":SCOPE}
+        if kwargs["expected_revision"]!=REV or kwargs["expected_scope"]!=SCOPE:
             raise TenantLinearError("external_route_changed",409)
         if kind=="media":
             return "audio/ogg",b"OggS synthetic"
@@ -51,7 +52,7 @@ def test_default_off_and_http_contract(monkeypatch):
                 ({**base,"proof":"1","expected_user_id":"12"},409),
                 ({**base,"proof":"1","channel_id":TENANT},404),
                 ({**base,"limit":"10"},400),
-                ({**base,"expected_route_revision":REV,"before":"1","after":"2"},400),
+                ({**base,"expected_route_revision":REV,"expected_archive_scope":SCOPE,"before":"1","after":"2"},400),
                 (MultiDict([*base.items(),("proof","1"),("thread","spoof")]),400),
             ]:
                 blocked=await client.get(url,params=query)
@@ -64,13 +65,17 @@ def test_default_off_and_http_contract(monkeypatch):
             proof=await client.get(url,params={**base,"proof":"1"})
             got=await proof.json()
             assert proof.status==200 and set(got)=={"scope","route_revision","read_window_ms","archive"}
-            assert got["route_revision"]==REV and got["read_window_ms"]==15000
-            new=await client.get(url,params={**base,"limit":"10","before":"12.5","expected_route_revision":REV})
+            assert got["route_revision"]==REV and got["read_window_ms"]==15000 and got["scope"]==SCOPE
+            missing_scope=await client.get(url,params={**base,"expected_route_revision":REV})
+            assert missing_scope.status==400
+            stale_scope=await client.get(url,params={**base,"expected_route_revision":REV,"expected_archive_scope":"d"*64})
+            assert stale_scope.status==409
+            new=await client.get(url,params={**base,"limit":"10","before":"12.5","expected_route_revision":REV,"expected_archive_scope":SCOPE})
             assert new.status==200 and (await new.json())["can_reply"] is False
-            assert records[-1][2]=={"limit":10,"before":12.5,"after":None,"expected_revision":REV}
-            old=await client.get(url,params={**base,"media":"8","expected_route_revision":"b"*64})
+            assert records[-1][2]=={"limit":10,"before":12.5,"after":None,"expected_revision":REV,"expected_scope":SCOPE}
+            old=await client.get(url,params={**base,"media":"8","expected_route_revision":"b"*64,"expected_archive_scope":SCOPE})
             assert old.status==409 and (await old.json())["error"]=="external_route_changed"
-            audio=await client.get(url,params={**base,"media":"8","expected_route_revision":REV})
+            audio=await client.get(url,params={**base,"media":"8","expected_route_revision":REV,"expected_archive_scope":SCOPE})
             assert audio.status==200 and await audio.read()==b"OggS synthetic"
             assert audio.content_type=="audio/ogg" and audio.headers["Cache-Control"]=="private, no-store"
             assert audio.headers["X-Content-Type-Options"]=="nosniff"

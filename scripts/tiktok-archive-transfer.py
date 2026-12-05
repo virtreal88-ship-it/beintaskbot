@@ -143,16 +143,25 @@ def validate_files(archive, tenant, account, expected_db, expected_manifest):
 def postgres_store(data, manifest, expires, tenant, account, db_digest, manifest_digest):
     import psycopg
     from psycopg.conninfo import conninfo_to_dict
-    cfg = conninfo_to_dict(os.environ["DATABASE_URL"])
+    cfg = conninfo_to_dict(os.environ["TIKTOK_ARCHIVE_OPERATOR_DATABASE_URL"])
     # Pass only normal credential fields; no DSN extras can direct traffic elsewhere.
     if cfg.get("host") != DB_HOST or cfg.get("port", "5432") != "5432" or not all(cfg.get(k) for k in ("dbname","user","password")):
         raise ValueError("Configured PostgreSQL does not match the private service")
+    app_cfg = conninfo_to_dict(os.environ["DATABASE_URL"])
+    if app_cfg.get("host") != DB_HOST or not app_cfg.get("user") or cfg["user"] == app_cfg["user"]:
+        raise ValueError("Raw archive must not use the shared application credential")
     # Pin DNS resolution to a private address; inherited PGHOSTADDR cannot override it.
     address = private_addr(socket.getaddrinfo(DB_HOST, 5432, type=socket.SOCK_STREAM)[0][4][0])
     conn = psycopg.connect(host=DB_HOST, hostaddr=str(address), port=5432, dbname=cfg["dbname"], user=cfg["user"],
-                          password=cfg["password"], connect_timeout=5, application_name="tiktok_archive_operator",
+                          password=cfg["password"], connect_timeout=5, sslmode="require", application_name="tiktok_archive_operator",
                           options="-c statement_timeout=6000 -c lock_timeout=2000 -c idle_in_transaction_session_timeout=8000")
     with conn, conn.cursor() as cur:
+        cur.execute("SELECT rolsuper OR rolcreaterole OR rolcreatedb OR rolbypassrls FROM pg_catalog.pg_roles WHERE rolname=current_user")
+        if cur.fetchone() != (False,):
+            raise ValueError("Raw archive operator must not be privileged")
+        cur.execute("SELECT rolsuper OR rolcreaterole FROM pg_catalog.pg_roles WHERE rolname=%s", (app_cfg["user"],))
+        if cur.fetchone() != (False,):
+            raise ValueError("Raw archive is not isolated from the application role")
         cur.execute("SET LOCAL synchronous_commit=on")
         cur.execute("CREATE TEMP TABLE scoped_tiktok_transfer_input (manifest bytea, archive bytea) ON COMMIT DROP")
         # COPY from stdin does not put archive bytes in SQL statements/bound query logs.

@@ -1,6 +1,6 @@
 # Scoped TikTok archive transfer (review only)
 
-Not a release. This utility is intentionally not wired into the CRM, GitHub CI,
+Not a release. Do not run the plaintext staging variant on production where the shared application credential is a PostgreSQL superuser. A separate ordinary role is not isolation from a superuser. This utility is intentionally not wired into the CRM, GitHub CI,
 or any periodic job. No right to write, role grant, activation, deletion, or
 customer data transfer is implied by the utility. Use only on the two approved
 Railway hosts, under the approved environment and exact tenant + account.
