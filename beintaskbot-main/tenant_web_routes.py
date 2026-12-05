@@ -167,6 +167,14 @@ def feature_routes(context: TenantWebContext) -> list[tuple[str, str, Handler]]:
     zernio=zernio_worker_route()
     if zernio is not None:
         routes.append(zernio)
+    from tenant_zernio_dialog_api import worker_route as zernio_dialog_route
+    zernio_dialogs=zernio_dialog_route(member=member,canonical_origin=origin)
+    if zernio_dialogs is not None:
+        routes.append(zernio_dialogs)
+    from tenant_zernio_comments_api import worker_route as zernio_comments_route
+    zernio_comments=zernio_comments_route(member=member,canonical_origin=origin)
+    if zernio_comments is not None:
+        routes.append(zernio_comments)
     import os
     if os.getenv("TIKTOK_ARCHIVE_READ_ROUTES", "").strip():
         from tenant_tiktok_archive_api import ARCHIVE_ENDPOINT, handler as tiktok_archive_handler
@@ -360,6 +368,8 @@ def register_feature_routes(app: web.Application, context: TenantWebContext) -> 
     install_contact_refresh(app, context.logger)
     from tenant_operator_widget_sync import install as install_widget_queue
     install_widget_queue(app, context.logger)
+    from tenant_zernio_projection_worker import install as install_zernio_projection
+    install_zernio_projection(app)
     for method, path, handle in feature_routes(context):
         # AI agent CRUD also needs PATCH and DELETE; register explicitly so
         # every module route is mounted instead of silently becoming POST-only.

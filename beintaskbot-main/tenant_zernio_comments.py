@@ -37,8 +37,8 @@ def _comment(cur,scope,post,comment):
     return cur.fetchone() or _deny()
 
 
-def posts(cur,profile,source,account,incarnation,*,before=None,limit=30,authorize=None):
-    scope,inc,current=_context(cur,profile,source,account,incarnation)
+def posts(cur,profile,source,account,incarnation,*,before=None,limit=30,authorize=None,fresh_scope=None):
+    scope,inc,current=_context(cur,profile,source,account,incarnation,fresh_scope=fresh_scope)
     # List authorization must explicitly affirm visibility of ALL publications
     # in this exact account. No filtering after pagination and no inferred ACL.
     _acl(cur,current,scope,inc,None,"list_all",authorize)
@@ -58,12 +58,16 @@ def posts(cur,profile,source,account,incarnation,*,before=None,limit=30,authoriz
             "coverage":"observed_only","sync_complete":False}
 
 
-def comments(cur,profile,source,account,incarnation,post,*,parent=None,after=None,limit=40,authorize=None):
-    scope,inc,current=_context(cur,profile,source,account,incarnation)
+def comments(cur,profile,source,account,incarnation,post,*,parent=None,after=None,limit=40,authorize=None,
+             fresh_scope=None,expected_revision=None):
+    scope,inc,current=_context(cur,profile,source,account,incarnation,fresh_scope=fresh_scope)
     post=_id(post)
     parent=_id(parent) if parent is not None else None
     _acl(cur,current,scope,inc,post,"view",authorize)
     _post(cur,scope,post)
+    post_revision=_revision(scope,inc,"post",post)
+    if expected_revision is not None and expected_revision!=post_revision:
+        raise TenantLinearError("external_route_changed",409)
     if parent is not None:
         _comment(cur,scope,post,parent)
     revision=_revision(scope,inc,"page",post,parent)
@@ -76,7 +80,7 @@ def comments(cur,profile,source,account,incarnation,post,*,parent=None,after=Non
         ORDER BY created_at,platform_comment_id LIMIT %s""",(*scope,post,parent,*params,limit+1))
     seen=cur.fetchall()
     last=seen[limit-1] if len(seen)>limit else None
-    return {"video":post,"parent":parent,"source_revision":_revision(scope,inc,"post",post),
+    return {"video":post,"parent":parent,"source_revision":post_revision,
             "comments":[{"comment":r["platform_comment_id"],"parent":r["parent_comment_id"],
                          "text":r["body"],"created_at":_time(r["created_at"]),
                          "own":r["own"],"ad":r["ad"],

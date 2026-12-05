@@ -24,9 +24,11 @@ def _deny():
     raise TenantLinearError("dialog_unavailable",404)
 
 
-def _context(cur,profile,source,account,incarnation):
+def _context(cur,profile,source,account,incarnation,*,fresh_scope=None):
     from tenant_scoped_access_store import read_access_profile
+    from tenant_scoped_access import ACTIVE_TENANT_STATUSES
     from tenant_tiktok_source import source_access,source_for
+    from tenant_zernio_webhook import Receiver
 
     try:
         tenant=_uuid(profile["tenant_id"])
@@ -35,12 +37,23 @@ def _context(cur,profile,source,account,incarnation):
         incarnation=_uuid(incarnation)
     except (KeyError,TypeError,ValueError,OverflowError):
         return _deny()
-    if not 0<actor<2**63 or source_for(tenant)!=source:
+    if not 0<actor<2**63:
+        return _deny()
+    if fresh_scope is None:
+        if source_for(tenant)!=source:
+            return _deny()
+    elif (type(fresh_scope) is not Receiver or
+            (tenant,source,incarnation,account)!=(*fresh_scope.scope,fresh_scope.account_id)):
         return _deny()
     current=read_access_profile(cur,tenant,actor,lock=True)
     if (not current or current.get("active") is not True
             or str(current.get("tenant_id"))!=tenant
-            or not source_access({**current,"telegram_id":actor},"view")):
+            or fresh_scope is not None and current.get("tenant_status") not in ACTIVE_TENANT_STATUSES):
+        return _deny()
+    if fresh_scope is not None:
+        if current.get("role")!="owner":
+            return _deny()
+    elif not source_access({**current,"telegram_id":actor},"view"):
         return _deny()
     cur.execute("""SELECT account_id FROM saas_zernio_tiktok_bindings WHERE
         tenant_id=%s::uuid AND source_id=%s::uuid AND account_id=%s AND incarnation=%s::uuid
@@ -65,9 +78,9 @@ def _limit(value):
 _SCOPE="tenant_id=%s::uuid AND source_id=%s::uuid AND account_id=%s"
 
 
-def list_dialogs(cur,profile,source,account,incarnation,*,limit=30,before=None):
+def list_dialogs(cur,profile,source,account,incarnation,*,limit=30,before=None,fresh_scope=None):
     """Owner pilot list only until authoritative employee queue visibility is wired."""
-    scope,inc,current=_context(cur,profile,source,account,incarnation)
+    scope,inc,current=_context(cur,profile,source,account,incarnation,fresh_scope=fresh_scope)
     if current["role"]!="owner":
         return _deny()
     limit=_limit(limit)
@@ -114,14 +127,14 @@ def _cursor(value,revision):
 
 
 def history(cur,profile,source,account,incarnation,thread,*,expected_revision=None,before=None,after=None,limit=50,
-            authorize_thread=None):
+            authorize_thread=None,fresh_scope=None):
     """Newest/tail/older shadow page; authorization is rechecked on every request.
 
     Staff are denied unless the caller wires current, authoritative route/work access.
     The trusted callback takes (cur,current_profile,source,account,thread,revision),
     must return True explicitly and must not infer any mapping to the old Gateway.
     """
-    scope,inc,current=_context(cur,profile,source,account,incarnation)
+    scope,inc,current=_context(cur,profile,source,account,incarnation,fresh_scope=fresh_scope)
     thread=_id(thread)
     revision=_rev(scope,inc,thread)
     if current["role"]!="owner" and (authorize_thread is None
