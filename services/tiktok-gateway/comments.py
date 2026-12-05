@@ -1,6 +1,7 @@
 """Comments shown on the account's own videos in the ordinary Business Suite."""
 import asyncio
 import json
+import hashlib
 import re
 import time
 from contextlib import closing
@@ -35,6 +36,11 @@ def install(db):
     db.execute("""CREATE TABLE IF NOT EXISTS comment_outbox(tenant TEXT,account TEXT,generation TEXT,
         request TEXT,operator TEXT NOT NULL, video TEXT NOT NULL,comment TEXT NOT NULL,body TEXT NOT NULL,
         status TEXT NOT NULL,receipt TEXT,created REAL NOT NULL,PRIMARY KEY(tenant,account,request))""")
+    fields={row['name'] for row in db.execute("PRAGMA table_info(comment_outbox)")}
+    if 'ai_revision' not in fields:
+        db.execute("ALTER TABLE comment_outbox ADD COLUMN ai_revision TEXT")
+    if 'ai_armed' not in fields:
+        db.execute("ALTER TABLE comment_outbox ADD COLUMN ai_armed INTEGER NOT NULL DEFAULT 0")
 
 
 def generation(db, scope):
@@ -292,7 +298,15 @@ class NativeComments:
 
 
 
-def queue_reply(journal, scope, actor, data):
+def queue_ai_reply(journal,scope,actor,data):
+    """Private exact reservation. The queue item alone grants no send permission."""
+    if (set(data)!={'video','comment','text','generation','request','revision'}
+            or not re.fullmatch(r'[a-f0-9]{64}',str(data['revision']))):
+        raise ValueError('Invalid AI reply')
+    return queue_reply(journal,scope,actor,data,ai_revision=data['revision'])
+
+
+def queue_reply(journal, scope, actor, data, *, ai_revision=None):
     from uuid import UUID
     key=(*scope,str(UUID(data["request"])))
     video,comment,body=identifier(data["video"]),identifier(data["comment"]),text_body(data["text"])
@@ -301,17 +315,59 @@ def queue_reply(journal, scope, actor, data):
         if data["generation"]!=gen:raise Conflict("Account changed")
         prior=db.execute("SELECT * FROM comment_outbox WHERE tenant=? AND account=? AND request=?",key).fetchone()
         if prior:
-            if (prior["generation"],prior["operator"],prior["video"],prior["comment"],prior["body"])!=(gen,actor,video,comment,body):
+            if (prior["generation"],prior["operator"],prior["video"],prior["comment"],prior["body"],prior["ai_revision"])!=(gen,actor,video,comment,body,ai_revision):
                 raise Conflict("Different command")
             return prior["status"]
-        if not db.execute("SELECT 1 FROM video_comments WHERE tenant=? AND account=? AND generation=? AND video=? AND comment=?",
-                          (*scope,gen,video,comment)).fetchone():raise LookupError()
+        target=(*scope,gen,video,comment)
+        current=db.execute("""SELECT fresh,author,owner,author_id FROM video_comments
+            WHERE (tenant,account,generation,video,comment)=(?,?,?,?,?)""",target).fetchone()
+        if not current:raise LookupError()
+        if ai_revision is not None and (not current['fresh'] or current['author']==current['owner'] or not current['author_id']):
+            raise Conflict("AI requires an observed fresh customer comment")
+        if ai_revision is None:
+            # Staff can take over until the AI is atomically admitted for the
+            # single click. Human-to-human publication behavior is unchanged.
+            db.execute("""UPDATE comment_outbox SET status='cancelled'
+                WHERE (tenant,account,generation,video,comment)=(?,?,?,?,?)
+                AND ai_revision IS NOT NULL AND ai_armed=0 AND status IN ('queued','sending')""",target)
+        if db.execute("""SELECT 1 FROM comment_outbox
+                WHERE (tenant,account,generation,video,comment)=(?,?,?,?,?)
+                AND (? IS NOT NULL OR ai_revision IS NOT NULL)
+                AND status IN ('queued','sending','submitted','accepted','sent','unknown')""",
+                (*target,ai_revision)).fetchone():raise Conflict("Reply already pending or sent")
         if db.execute("""SELECT 1 FROM comment_outbox WHERE tenant=? AND account=? AND generation=?
                     AND video=? AND comment=? AND body=? AND status IN ('queued','sending','submitted','unknown')""",
                       (*scope,gen,video,comment,body)).fetchone():raise Conflict("Unconfirmed reply")
-        db.execute("INSERT INTO comment_outbox VALUES(?,?,?,?,?,?,?,?,?,NULL,?)",
-                   (*scope,gen,key[-1],actor,video,comment,body,"queued",time.time()))
+        db.execute("""INSERT INTO comment_outbox
+            (tenant,account,generation,request,operator,video,comment,body,status,receipt,created,ai_revision)
+            VALUES(?,?,?,?,?,?,?,?,?,NULL,?,?)""",
+            (*scope,gen,key[-1],actor,video,comment,body,"queued",time.time(),ai_revision))
         return "queued"
+
+
+def arm_ai_reply(journal,scope,job,item):
+    """Atomically recheck shared reply state after the independent lease check."""
+    with journal.transaction() as db:
+        gen=generation(db,scope)
+        if gen!=job['generation']:return False
+        target=(*scope,gen,job['video'],job['comment'])
+        current=db.execute("""SELECT seq,body,posted,author,author_id,owner,fresh FROM video_comments
+            WHERE (tenant,account,generation,video,comment)=(?,?,?,?,?)""",target).fetchone()
+        if not current or not current['fresh'] or current['author']==current['owner']:
+            return False
+        if (item.get('id'),item.get('text'),item.get('posted'),item.get('author'),item.get('uid'))!=(
+               job['comment'],current['body'],current['posted'],current['author'],current['author_id']):
+            return False
+        payload=['tiktok',gen,job['video'],job['comment'],current['posted'],current['seq'],current['body']]
+        if hashlib.sha256(json.dumps(payload,ensure_ascii=False,separators=(',',':')).encode()).hexdigest()!=job['ai_revision']:
+            return False
+        return db.execute("""UPDATE comment_outbox AS c SET ai_armed=1
+            WHERE (tenant,account,generation,video,comment)=(?,?,?,?,?)
+            AND request=? AND operator=? AND body=? AND ai_revision=? AND ai_armed=0 AND status='sending'
+            AND NOT EXISTS(SELECT 1 FROM comment_outbox r
+                WHERE (r.tenant,r.account,r.generation,r.video,r.comment)=(c.tenant,c.account,c.generation,c.video,c.comment)
+                AND r.request<>c.request AND r.status IN ('queued','sending','submitted','accepted','sent','unknown'))""",
+            (*target,job['request'],job['operator'],job['body'],job['ai_revision'])).rowcount==1
 
 
 def command_status(journal,scope,actor,req):
@@ -396,10 +452,24 @@ async def publish(runtime,page,job):
             if (item not in reader.rows or urlsplit(frame.url).path!=f"/@{runtime.owner}/video/{video}" or await row.count()!=1
                     or (await editor.inner_text()).strip()!=job["body"].strip()
                     or await frame.locator(VERIFICATION).first.is_visible()):raise Conflict("Composer changed")
+            if job.get('ai_revision'):
+                # Normal staff/source access is insufficient for automation.
+                # No private lease verifier is configured until the Worker supports it.
+                permit=getattr(runtime,'comment_ai_dispatch_access',None)
+                if not permit or await permit(dict(job),dict(item)) is not True:
+                    raise Conflict("AI lease no longer allows dispatch")
+                await reader.read(frame,video)
+                if (item not in reader.rows or urlsplit(frame.url).path!=f"/@{runtime.owner}/video/{video}"
+                        or await row.count()!=1 or await post.count()!=1 or not await post.is_enabled()
+                        or (await editor.inner_text()).strip()!=job["body"].strip()
+                        or await frame.locator(VERIFICATION).first.is_visible()):
+                    raise Conflict("Composer changed after AI permission check")
             def published(res):
                 u=urlsplit(res.url)
                 return u.scheme=="https" and u.netloc=="www.tiktok.com" and u.path.rstrip("/")=="/api/comment/publish" and res.request.method=="POST"
             async with comment_page.expect_response(published,timeout=7000) as result:
+                if job.get('ai_revision') and not arm_ai_reply(journal,scope,job,item):
+                    raise Conflict("Comment reply was taken over")
                 attempted=True
                 await post.click(timeout=4000)
                 finish(journal,job,"submitted")

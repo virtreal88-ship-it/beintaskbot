@@ -32,6 +32,15 @@ class NativeActions(Store,unittest.IsolatedAsyncioTestCase):
         self.gen=self.journal.thread_proof(*self.scope,"thread")["generation"]
 
     async def test_only_nested_public_reply_can_submit_and_correlate(self):
+        await self.check_public_reply()
+
+    async def test_automatic_comment_needs_separate_live_lease_and_exact_click(self):
+        await self.check_public_reply(automatic=True)
+
+    async def test_revoked_comment_lease_cannot_click(self):
+        await self.check_public_reply(automatic=True,revoked=True)
+
+    async def check_public_reply(self,*,automatic=False,revoked=False):
         video="12345"
         comment={"cid":"778","aweme_id":video,"text":"Test body","create_time":int(time.time()),"user":{"unique_id":"peer","uid":"4"}}
         published=[]
@@ -54,14 +63,36 @@ class NativeActions(Store,unittest.IsolatedAsyncioTestCase):
                 return await r.fulfill(body=html,content_type="text/html")
             return await r.abort()
         await self.page.context.route("**/*",route)
+        if automatic:
+            save(self.journal,self.scope,self.gen,"owner",video,"Video",[])
+            with self.journal.transaction() as db:
+                db.execute("UPDATE comment_watermarks SET started=? WHERE (tenant,account,generation)=(?,?,?)",
+                           (time.time()-5,*self.scope,self.gen))
         save(self.journal,self.scope,self.gen,"owner",video,"Video",[dict(id="778",uid="4",author="peer",text="Test body",posted=comment["create_time"])])
         data=dict(request=str(uuid4()),video=video,comment="778",text="Public test",generation=self.gen)
-        queue_reply(self.journal,self.scope,"7",data)
+        if automatic:
+            import hashlib,json
+            from comments import ai_candidate,queue_ai_reply
+            c=ai_candidate(self.journal,self.scope,video,"778")
+            exact=["tiktok",self.gen,video,"778",c["posted"],c["arrival"],c["body"]]
+            data["revision"]=hashlib.sha256(json.dumps(exact,ensure_ascii=False,separators=(",",":")).encode()).hexdigest()
+            queue_ai_reply(self.journal,self.scope,"7",data)
+            self.runtime.comment_ai_dispatch_access=AsyncMock(return_value=not revoked)
+        else:
+            queue_reply(self.journal,self.scope,"7",data)
         job=self.journal.claim(set(),time.time(),scope=self.scope)
         with patch("railway_runtime.inbox_identity",AsyncMock(return_value="owner")):
-            await publish(self.runtime,self.page,job)
-        self.assertEqual(published,["Public test"])
-        self.assertEqual(command_status(self.journal,self.scope,"7",data["request"]),{"status":"accepted","receipt":"789"})
+            if revoked:
+                from journal import Conflict
+                with self.assertRaises(Conflict):
+                    await publish(self.runtime,self.page,job)
+            else:
+                await publish(self.runtime,self.page,job)
+        self.assertEqual(published,[] if revoked else ["Public test"])
+        self.assertEqual(command_status(self.journal,self.scope,"7",data["request"]),
+                         {"status":"cancelled","receipt":None} if revoked else {"status":"accepted","receipt":"789"})
+        if automatic:
+            self.runtime.comment_ai_dispatch_access.assert_awaited_once()
 
     async def test_delayed_comment_panel_on_selected_suite_video(self):
         video="54321"

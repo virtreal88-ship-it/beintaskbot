@@ -196,10 +196,48 @@ class TransportTests(Store,unittest.IsolatedAsyncioTestCase):
         self.assertEqual(queue_reply(self.journal,self.scope,"7",data),"queued")
         self.assertTrue(ai_candidate(self.journal,self.scope,video,"13")["pending_or_done"])
 
+    def test_comment_auto_reply_collides_on_exact_target_and_staff_wins_until_armed(self):
+        import hashlib,json
+        from comments import ai_candidate,arm_ai_reply,command_status,finish,queue_ai_reply
+        video="123456"
+        item={"id":"13","uid":"42","author":"peer","text":"Test","posted":int(time.time()+1)}
+        save(self.journal,self.scope,self.gen,"owner",video,"Video",[])
+        save(self.journal,self.scope,self.gen,"owner",video,"Video",[item])
+        c=ai_candidate(self.journal,self.scope,video,"13")
+        revision=hashlib.sha256(json.dumps(["tiktok",self.gen,video,"13",c["posted"],c["arrival"],c["body"]],
+            ensure_ascii=False,separators=(",",":")).encode()).hexdigest()
+        data=dict(request=str(uuid4()),generation=self.gen,video=video,comment="13",text="AI reply",revision=revision)
+        self.assertEqual(queue_ai_reply(self.journal,self.scope,"7",data),"queued")
+        self.assertEqual(queue_ai_reply(self.journal,self.scope,"7",data),"queued")
+        with self.assertRaises(Conflict):
+            queue_ai_reply(self.journal,self.scope,"7",{**data,"request":str(uuid4()),"text":"Different AI text"})
+        job=self.journal.claim(set(),time.time(),scope=self.scope)
+        self.assertFalse(arm_ai_reply(self.journal,self.scope,job,{**item,"uid":"53"}))
+        staff={k:v for k,v in data.items() if k!="revision"}
+        staff.update(request=str(uuid4()),text="Human reply")
+        self.assertEqual(queue_reply(self.journal,self.scope,"10",staff),"queued")
+        self.assertFalse(arm_ai_reply(self.journal,self.scope,job,item))
+        self.assertEqual(command_status(self.journal,self.scope,"7",data["request"])["status"],"cancelled")
+        human=self.journal.claim(set(),time.time(),scope=self.scope)
+        with self.assertRaises(Conflict):
+            queue_ai_reply(self.journal,self.scope,"7",{**data,"request":str(uuid4())})
+        finish(self.journal,human,"cancelled")
+        data["request"]=str(uuid4())
+        self.assertEqual(queue_ai_reply(self.journal,self.scope,"7",data),"queued")
+        job=self.journal.claim(set(),time.time(),scope=self.scope)
+        self.assertTrue(arm_ai_reply(self.journal,self.scope,job,item))
+        self.assertFalse(arm_ai_reply(self.journal,self.scope,job,item))
+        with self.assertRaises(Conflict):
+            queue_reply(self.journal,self.scope,"10",{**staff,"request":str(uuid4())})
+        finish(self.journal,job,"unknown")
+        with self.assertRaises(Conflict):
+            queue_ai_reply(self.journal,self.scope,"7",{**data,"request":str(uuid4())})
+        self.assertEqual(queue_ai_reply(self.journal,self.scope,"7",data),"unknown")
+
     def test_comment_capability_needs_enabled_transport_and_current_receipt(self):
         from comments import ai_capability
         with closing(self.journal.connection()) as db,db:
-            db.execute("""INSERT INTO comment_outbox VALUES(?,?,?,?,?,?,?,?,?,?,?)""",
+            db.execute("""INSERT INTO comment_outbox(tenant,account,generation,request,operator,video,comment,body,status,receipt,created) VALUES(?,?,?,?,?,?,?,?,?,?,?)""",
                        (*self.scope,"old",str(uuid4()),"7","123","13","Test","accepted","55",time.time()))
         self.assertFalse(ai_capability(self.journal,self.scope,can_read=True,can_reply=True)["comments_reply"])
         with closing(self.journal.connection()) as db,db:

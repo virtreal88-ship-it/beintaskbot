@@ -179,3 +179,56 @@ def test_comment_generation_capabilities_require_positive_current_reply(lead):
     assert command(direct,'10',{**base,'action':'public_reply','text':'Synthetic reply'})['state']=='accepted'
     assert ai_capability(direct)['comments_reply']
     graph.request.assert_called_once()
+
+
+def automatic_args(direct,base):
+    import hashlib,json
+    from direct_comments import ai_candidate
+    c=ai_candidate(direct,'301',base['id'])
+    revision=hashlib.sha256(json.dumps(['instagram',base['generation'],'301',base['id'],
+        c['posted'],c['arrival'],c['body']],ensure_ascii=False,separators=(',',':')).encode()).hexdigest()
+    return {**base,'action':'public_reply','text':'AI reply','publication':'301','revision':revision}
+
+
+def test_ai_publication_requires_exact_lease_and_reserves_against_humans(lead):
+    from direct_comments import ai_public_reply
+    direct,base=lead;graph=direct.provider.client.return_value
+    args=automatic_args(direct,base)
+    graph.request.side_effect=[{'data':[]},{'id':'555'}]
+    checks=[]
+    def permit(exact):
+        checks.append(exact)
+        human={**base,'action':'public_reply','request':str(uuid.uuid4()),'text':'Different reply'}
+        assert command(direct,'19',human)['state']=='already_pending_or_sent'
+        return True
+    assert ai_public_reply(direct,'10',args,authorize=permit)=={'state':'accepted','receipt':'555'}
+    assert ai_public_reply(direct,'10',args,authorize=permit)=={'state':'accepted','receipt':'555'}
+    assert checks==[args]
+    assert graph.request.call_count==2
+    assert graph.request.call_args.kwargs['payload']=={'message':'AI reply'}
+    human={**base,'action':'public_reply','request':str(uuid.uuid4()),'text':'Different reply'}
+    assert command(direct,'19',human)['state']=='already_pending_or_sent'
+
+
+@pytest.mark.parametrize('fail',['human','human_unknown','lease','revision','native_reply','partial'])
+def test_ai_publication_stops_before_sending(lead,fail):
+    from direct_comments import ai_public_reply
+    direct,base=lead;graph=direct.provider.client.return_value
+    args=automatic_args(direct,base)
+    if fail in ('human','human_unknown'):
+        if fail=='human_unknown':graph.request.side_effect=TimeoutError()
+        else:graph.request.return_value={'id':'888'}
+        assert command(direct,'19',{**base,'action':'public_reply','text':'Other'})['state'] in ('accepted','unknown')
+        graph.request.reset_mock(side_effect=True)
+        args['request']=str(uuid.uuid4())
+        assert ai_public_reply(direct,'10',args,authorize=lambda _:True)['state']=='already_pending_or_sent'
+        graph.request.assert_not_called()
+        return
+    graph.request.return_value={
+        'native_reply':{'data':[{'id':'801','from':{'id':'42'}}]},
+        'partial':{'data':[],'paging':{'next':'https://example.invalid/elsewhere'}},
+    }.get(fail,{'data':[]})
+    if fail=='revision':args['revision']='f'*64
+    assert ai_public_reply(direct,'10',args,authorize=lambda _:fail!='lease')['state']=='cancelled'
+    assert graph.request.call_count==1
+    assert 'payload' not in graph.request.call_args.kwargs

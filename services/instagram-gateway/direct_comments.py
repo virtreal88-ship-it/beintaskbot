@@ -40,6 +40,8 @@ def install(db):
         db.execute(sql)
     if not any(row['name']=='generation' for row in db.execute('PRAGMA table_info(ig_comment_ops)')):
         db.execute('ALTER TABLE ig_comment_ops ADD COLUMN generation TEXT')
+    if not any(row['name']=='ai' for row in db.execute('PRAGMA table_info(ig_comment_ops)')):
+        db.execute('ALTER TABLE ig_comment_ops ADD COLUMN ai INTEGER NOT NULL DEFAULT 0')
 
 
 def ident(value):
@@ -107,15 +109,16 @@ def ingest_changes(db,owner,changes):
         save(db,owner,key,item)
 
 
-def page(graph,path,fields,cursor):
+def page(graph,path,fields,cursor,*,strict=False):
     params={'limit':25,**({'after':cursor} if cursor else {})}
     try:result=graph.request(path,{**params,'fields':fields})
     except GraphError as error:
         # A deployment may permit reading comments but omit optional profile/moderation fields.
-        if error.code!=100 or fields!=FIELDS:raise
+        if strict or error.code!=100 or fields!=FIELDS:raise
         result=graph.request(path,{**params,'fields':'id,text,timestamp'})
     items=result.get('data');paging=result.get('paging') or {}
     after=(paging.get('cursors') or {}).get('after') if paging.get('next') else None
+    if strict and paging.get('next') and not after:raise ValueError('partial_comment_page')
     if not isinstance(items,list) or len(items)>25 or after is not None and (not isinstance(after,str) or len(after)>4096):
         raise ValueError('invalid_comment_page')
     return items,after
@@ -250,7 +253,7 @@ def ai_capability(direct):
             'comments_read':read,'comments_reply':bool(read and proof),'schema':1}
 
 
-def ai_candidate(direct, media, comment):
+def ai_candidate(direct, media, comment, *, dispatch_request=None):
     """Private read of one active public comment, never a Direct route."""
     if not ident(media) or not ident(comment):
         raise ValueError('invalid_comment')
@@ -263,12 +266,13 @@ def ai_candidate(direct, media, comment):
         row=db.execute("""SELECT c.body,c.created,c.peer,
             (SELECT seq FROM ig_comment_arrivals a WHERE a.owner=c.owner AND a.comment=c.id) AS arrival,
             EXISTS(SELECT 1 FROM ig_comment_ops r WHERE r.owner=c.owner AND r.comment=c.id
-                AND r.action='public_reply' AND r.state IN ('accepted','unknown')) AS pending_or_done,
+                AND r.action='public_reply' AND r.state IN ('accepted','unknown')
+                AND (? IS NULL OR r.request<>? OR r.ai<>1 OR r.state<>'unknown')) AS pending_or_done,
             EXISTS(SELECT 1 FROM ig_comments r WHERE r.owner=c.owner AND r.parent=c.id
                 AND r.peer IN (?,?) AND r.deleted=0) AS owned_reply
           FROM ig_comments c JOIN ig_comment_media m ON (m.owner,m.id)=(c.owner,c.media)
           WHERE c.owner=? AND c.media=? AND c.id=? AND c.deleted=0 AND COALESCE(c.hidden,0)=0""",
-          (owner,settings.get('scoped_id') or owner,owner,media,comment)).fetchone()
+          (dispatch_request,dispatch_request,owner,settings.get('scoped_id') or owner,owner,media,comment)).fetchone()
         if (not row or not ident(row['peer']) or row['peer'] in (owner,settings.get('scoped_id'))
                 or not isinstance(row['body'],str) or not row['body'].strip() or not row['created']):
             raise LookupError('comment_unavailable')
@@ -331,7 +335,23 @@ def reconcile(direct,actor,data):
         return {'state':'unknown','matching_messages':matches}
 
 
-def command(direct,actor,data):
+def ai_public_reply(direct,actor,data,*,authorize):
+    """Private invocation only, while the account command lock is held.
+
+    The authorization callback belongs to the trusted dispatcher, not the
+    ordinary browser command. It must recheck the current lease and staff
+    takeover, and bind the authorization to the full exact publication.
+    """
+    if not callable(authorize) or set(data)!={'id','request','generation','action','text','publication','revision'}:
+        raise ValueError('invalid_ai_command')
+    if data['action']!='public_reply' or not ident(data['publication']) or not re.fullmatch(r'[a-f0-9]{64}',str(data['revision'])):
+        raise ValueError('invalid_ai_command')
+    exact=dict(data)
+    return command(direct,actor,{key:value for key,value in exact.items() if key not in ('publication','revision')},
+                   ai=(exact,authorize))
+
+
+def command(direct,actor,data,*,ai=None):
     action=data.get('action')
     message=action in ('public_reply','private_reply')
     fields={'id','request','generation','action'}|({'text'} if message else set())
@@ -346,7 +366,12 @@ def command(direct,actor,data):
     owner,settings,graph=direct.session()
     if owner!=identity['account_id'] or data['generation']!=identity['generation']:raise LookupError('account_changed')
     if action=='private_reply' and data['proof']!=private_route(direct,key):raise LookupError('comment_route_changed')
-    digest=hashlib.sha256(json.dumps([actor,action,key,text,data['generation']]).encode()).hexdigest()
+    # Human digests stay compatible with existing idempotency/reconciliation.
+    digest_values=[actor,action,key,text,data['generation']]
+    if ai:
+        exact,authorize=ai
+        digest_values.extend((exact['publication'],exact['revision'],'ai'))
+    digest=hashlib.sha256(json.dumps(digest_values).encode()).hexdigest()
     source=direct.provider.source
     with closing(source.connect()) as db,db:
         db.execute('BEGIN IMMEDIATE')
@@ -354,19 +379,25 @@ def command(direct,actor,data):
         if prior:
             if prior['digest']!=digest:raise ValueError('request_changed')
             return {'state':prior['state'],'receipt':prior['receipt']}
-        row=db.execute("""SELECT c.peer,c.media,c.created,m.kind FROM ig_comments c JOIN ig_comment_media m
+        row=db.execute("""SELECT c.peer,c.media,c.created,c.hidden,m.kind FROM ig_comments c JOIN ig_comment_media m
             ON (m.owner,m.id)=(c.owner,c.media) WHERE c.owner=? AND c.id=? AND c.deleted=0""",(owner,key)).fetchone()
         if not row:raise LookupError('comment_unavailable')
         if db.execute("""SELECT 1 FROM ig_comment_ops WHERE owner=? AND comment=? AND action=? AND
-            (state='unknown' OR (action='private_reply' AND state='accepted'))""",(owner,key,action)).fetchone():
+            (state='unknown' OR (state='accepted' AND (action='private_reply' OR ai=1 OR ?=1)))""",(owner,key,action,int(bool(ai)))).fetchone():
             return {'state':'already_pending_or_sent'}
+        if ai:
+            if row['media']!=exact['publication'] or row['hidden'] or not ident(row['peer']) or row['peer'] in (owner,settings.get('scoped_id')):
+                return {'state':'cancelled','receipt':None}
+            if db.execute("""SELECT 1 FROM ig_comments WHERE owner=? AND media=? AND parent=?
+                    AND peer IN (?,?) AND deleted=0""",(owner,row['media'],key,owner,settings.get('scoped_id') or owner)).fetchone():
+                return {'state':'already_pending_or_sent'}
         if action=='private_reply':
             if row['kind'] not in TYPES or not row['peer'] or row['peer'] in (owner,settings.get('scoped_id')):
                 return {'state':'private_reply_unavailable'}
             if row['kind']!='LIVE' and not 0<=time.time()-row['created']<7*86400:
                 return {'state':'private_reply_unavailable'}
-        db.execute("""INSERT INTO ig_comment_ops(owner,request,actor,comment,action,digest,state,created,generation)
-            VALUES(?,?,?,?,?,?,'unknown',?,?)""",(owner,request,actor,key,action,digest,int(time.time()),data['generation']))
+        db.execute("""INSERT INTO ig_comment_ops(owner,request,actor,comment,action,digest,state,created,generation,ai)
+            VALUES(?,?,?,?,?,?,'unknown',?,?,?)""",(owner,request,actor,key,action,digest,int(time.time()),data['generation'],int(bool(ai))))
     receipt=None;state='unknown'
     try:
         if action=='private_reply':
@@ -385,6 +416,30 @@ def command(direct,actor,data):
             if str(res.get('recipient_id'))==row['peer'] and isinstance(res.get('message_id'),str):
                 receipt=res['message_id']
         elif action=='public_reply':
+            if ai:
+                # An outside reply may precede the local journal. If the
+                # live response is partial or ambiguous, don't publish.
+                state='cancelled'
+                try:
+                    items,after=page(graph,'/v27.0/'+key+'/replies',FIELDS,None,strict=True)
+                    authors=[ident((item.get('from') or {}).get('id')) for item in items]
+                    safe=(not after and all(authors)
+                          and not set(authors).intersection({owner,settings.get('scoped_id')})
+                          and authorize(dict(exact)) is True)
+                    if safe:
+                        latest=ai_candidate(direct,row['media'],key,dispatch_request=request)
+                        payload=['instagram',latest['generation'],row['media'],key,
+                                 latest['posted'],latest['arrival'],latest['body']]
+                        revision=hashlib.sha256(json.dumps(payload,ensure_ascii=False,separators=(',',':')).encode()).hexdigest()
+                        safe=(latest['generation']==data['generation'] and latest['arrival'] is not None
+                              and not latest['pending_or_done'] and revision==exact['revision'])
+                except (GraphError,LookupError,AttributeError,TypeError,ValueError,OSError,HTTPException):
+                    safe=False
+                if not safe:
+                    with closing(source.connect()) as db,db:
+                        db.execute("UPDATE ig_comment_ops SET state='cancelled' WHERE owner=? AND request=?",(owner,request))
+                    return {'state':'cancelled','receipt':None}
+                state='unknown'
             receipt=ident(graph.request('/v27.0/'+key+'/replies',payload={'message':text}).get('id'))
         else:
             res=(graph.request('/v27.0/'+key,method='DELETE') if action=='delete' else
