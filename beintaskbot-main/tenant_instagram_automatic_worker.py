@@ -3,6 +3,7 @@ import asyncio
 import hashlib
 import json
 import time
+from dataclasses import dataclass
 from http.client import HTTPConnection,HTTPException
 from urllib.parse import urlsplit
 
@@ -25,6 +26,11 @@ from tenant_platform import _connect,_fernet
 
 CAP=250
 _NOW=lambda:time.time_ns()//1000
+
+
+@dataclass(frozen=True)
+class _Deferred:
+    until_us: int
 
 
 def _poll(active,previous=None,page=None):
@@ -226,8 +232,12 @@ def _authorise(cur,active,item,trace=None):
         return _blocked(trace,'reply_rules_changed')
     agent['reply_rules']=reply_rules
     agent['resumed_us']=(selected or {}).get('resumed_us') or 0
-    if item['seen_us']+agent['delay_seconds']*1_000_000>_NOW():
-        return 'defer'
+    # The notice carries the admitted provider event time and its independent
+    # first-seen time. Only the event time anchors the configured wait;
+    # first-seen still fences policy, resume and gateway dispatch evidence.
+    due_us=item['ts_us']+agent['delay_seconds']*1_000_000
+    if due_us>_NOW():
+        return _Deferred(due_us)
     rules=[row for row in agent['scopes'] if row.get('provider')=='instagram'
            and row.get('channel_id')==source and not row.get('pipeline_id') and not row.get('stage_id')]
     if len(rules)!=1:return _blocked(trace,'exact_agent_scope')
@@ -245,9 +255,9 @@ def _authorise(cur,active,item,trace=None):
 def _prepare(active,item,trace=None):
     with _connect() as conn,conn.cursor() as cur:
         result=_authorise(cur,active,item,trace)
-        if result=='defer':
+        if isinstance(result,_Deferred):
             cur.execute("""UPDATE saas_instagram_automatic_arrivals SET status='queued',not_before_us=%s
-                WHERE tenant_id=%s AND source_id=%s AND fingerprint=%s AND status='processing'""",(_NOW()+10_000_000,*_identity(item)))
+                WHERE tenant_id=%s AND source_id=%s AND fingerprint=%s AND status='processing'""",(result.until_us,*_identity(item)))
         return result
 
 
@@ -331,7 +341,7 @@ def _mark_human(cur,active,item,agent_id,reason):
 def _pause(active,item,version,reason):
     with _connect() as conn,conn.cursor() as cur:
         check=_authorise(cur,active,item)
-        if check and check!='defer' and check[2]==version:
+        if check and not isinstance(check,_Deferred) and check[2]==version:
             _mark_human(cur,active,item,check[1]['id'],reason)
         _finish(cur,item,'skipped','customer_handoff')
 
@@ -376,7 +386,7 @@ def _send(active,item,version,digest,text,url,headers,*,reply_then_handoff=False
         if (cur.fetchone() or {}).get('status')!='processing':return
         trace=[]
         check=_authorise(cur,active,item,trace)
-        if not check or check=='defer' or check[2]!=version:
+        if not check or isinstance(check,_Deferred) or check[2]!=version:
             _finish(cur,item,'skipped',trace[-1] if trace else 'dispatch_context_changed')
             return
         proof={'generation':item['generation'],'peer':item['peer']}
@@ -411,7 +421,7 @@ async def deliver():
         stage='admission'
         try:
             prepared=await asyncio.to_thread(_prepare,active,item,trace)
-            if prepared=='defer':continue
+            if isinstance(prepared,_Deferred):continue
             if not prepared:
                 await asyncio.to_thread(_complete,item,'skipped',trace[-1] if trace else stage)
                 continue
