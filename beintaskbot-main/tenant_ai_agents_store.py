@@ -1892,10 +1892,11 @@ def set_conversation_state(profile,conversation_id,state,reason='',provider='kom
                 summarize_created(tenant,ticket)
                 return {'provider':provider,'channel_id':resolved_channel,'conversation_id':conversation,'state':result['state'],'reason':result['reason']}
 
-            if state == 'human' and provider == 'connect':
+            current={}
+            if provider == 'connect':
                 cur.execute("SELECT state FROM saas_ai_conversation_state WHERE tenant_id=%s::uuid AND provider='connect' AND conversation_id=%s AND channel_id=%s FOR UPDATE", (tenant,conversation,resolved_channel))
                 current = cur.fetchone() or {}
-                if current.get('state') == 'human':
+                if state=='human' and current.get('state')=='human':
                     conn.commit()
                     return {'conversation_id':conversation,'provider':provider,'channel_id':resolved_channel,'state':state,'reason':str(reason)[:240]}
             if state == 'active':
@@ -1945,6 +1946,11 @@ def set_conversation_state(profile,conversation_id,state,reason='',provider='kom
             if state == 'human' and provider == 'connect':
                 ticket = create_in_transaction(cur, tenant, resolved_channel, conversation, reason,
                     'manual-handoff:' + str(uuid.uuid4()), actor=actor)
+            if provider=='connect' and current.get('state')!=state:
+                if state=='active' or current.get('state')=='active':
+                    from tenant_ai_dialog_activity import record
+                    record(cur,tenant,'connect',resolved_channel,conversation,
+                           'ai_agent_resumed' if state=='active' else 'ai_agent_paused',actor=actor)
             _audit(cur,tenant,actor,'ai_conversation_'+state,'conversation',conversation,{'reason':str(reason)[:240],'provider':provider,'channel_id':resolved_channel})
         conn.commit()
     summarize_created(tenant, ticket)

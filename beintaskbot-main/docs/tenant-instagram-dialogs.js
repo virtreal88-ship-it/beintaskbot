@@ -245,10 +245,12 @@
       window.tenantOperator.bindHistoryMessages(log,view.items,()=>current(view));
     }
     const events=(page.operator_events||[]).map(event=>({...event,kind:event.action==='dismiss'?'no_reply':event.action}));
-    const changes=JSON.stringify([events,page.internal_comments||[]]);
+    const activity=Array.isArray(page.ai_activity_events)?page.ai_activity_events:view.aiActivity;
+    const changes=JSON.stringify([events,page.internal_comments||[],activity||[]]);
     if(different||changes!==view.events){
       window.tenantOperator.placeOperatorEvents(log,{messages:view.items,operator_events:events,
-        internal_comments:page.internal_comments||[],showOperatorEventActors:true});
+        internal_comments:page.internal_comments||[],ai_activity_events:activity,showOperatorEventActors:true});
+      view.aiActivity=activity;
       view.events=changes;
       if(follow)log.scrollTop=log.scrollHeight;
       else if(anchor?.isConnected)log.scrollTop+=anchor.getBoundingClientRect().top-oldTop;

@@ -176,6 +176,9 @@ def handoff(job,reason,*,source_message_id='',expected_conversation_revision=Non
             ticket = handoff_ticket(cur,{**job,'source_message_id':source_message_id,
                 'case_message_ids':case_message_ids or []},reason)
             if changed and not preserve_active:
+                if job['provider']=='connect':
+                    from tenant_ai_dialog_activity import record
+                    record(cur,tenant,'connect',job_scope(job),chat,'ai_agent_handoff')
                 cur.execute("UPDATE saas_ai_agent_jobs SET state='skipped',revision=revision+1,lease_token=NULL,lease_until=NULL,error_code='human_handoff',updated_at=now() WHERE tenant_id=%s::uuid AND provider=%s AND conversation_id=%s AND scope_channel_id=%s AND state IN ('queued','processing')",(tenant,job['provider'],chat,job_scope(job)))
                 cur.execute("UPDATE saas_ai_agent_runs SET state='superseded',updated_at=now() WHERE tenant_id=%s::uuid AND event_fingerprint=%s AND state='generating'",(tenant,job['event_fingerprint']))
                 cur.execute("UPDATE saas_tenant_webhook_events SET state='completed',completed_at=now(),error_code='human_handoff' WHERE tenant_id=%s::uuid AND fingerprint=%s",(tenant,job['event_fingerprint']))

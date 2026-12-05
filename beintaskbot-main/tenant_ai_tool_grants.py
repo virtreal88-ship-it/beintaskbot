@@ -35,6 +35,11 @@ def provision_schema(cur):
       ON saas_ai_tool_operations (tenant_id,agent_id,(context->>'trigger_id'),(context->>'conversation_id'))
       WHERE state IN ('pending','applied')''')
 
+    cur.execute('''CREATE INDEX IF NOT EXISTS saas_ai_tool_dialog_timeline_idx
+      ON saas_ai_tool_operations (tenant_id,(context->>'provider'),(context->>'channel_id'),
+          (context->>'conversation_id'),resolved_at DESC,id DESC)
+      WHERE state='applied' AND resolved_at IS NOT NULL''')
+
 
 def validate_grants(value):
     if not isinstance(value, dict) or any(

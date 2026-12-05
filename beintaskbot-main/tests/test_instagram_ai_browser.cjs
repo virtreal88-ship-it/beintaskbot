@@ -15,7 +15,7 @@ const refresh=page=>page.evaluate(identity=>window.tenantInstagramDialogs.openRo
       const agents=[{id:'00000000-0000-0000-0000-000000000113',name:'Manual',mode:'manual'},{id:'00000000-0000-0000-0000-000000000114',name:'Reviewer',mode:'review'}];
       const ai={available:true,review:false,crm_tools:true,agent_name:'Manual',assignment:{agents,revision:0,current_agent_id:agents[0].id}};
       const scenario={id:'follow',name:'Call customer',condition:'Call requested',version:2};
-      const calls=[],staffNotes=[],sends=[],follow=[],decisions=[];
+      const calls=[],staffNotes=[],sends=[],follow=[],decisions=[],activity=[];
       let response='draft',canReply=true,resume,historyCount=0,active=false;
       await page.route('**/*',async request=>{
         const req=request.request(),url=new URL(req.url()),p=url.pathname,q=url.searchParams;
@@ -32,7 +32,7 @@ const refresh=page=>page.evaluate(identity=>window.tenantInstagramDialogs.openRo
           if(req.method()==='GET'&&!q.has('thread'))return reply({dialogs:[{id:'300',title:'Test customer',username:'customer',updated:messages.at(-1).ts,work}]});
           if(req.method()==='GET'){
             assert.equal(q.get('source_revision'),route.source_revision);historyCount++;
-            return reply({messages,work,ai,account_username:'company',can_reply:canReply,can_comment:canReply});
+            return reply({messages,work,ai,ai_activity_events:activity,account_username:'company',can_reply:canReply,can_comment:canReply});
           }
           if(q.has('read'))return reply({state:'read'});
           const mode=q.get('ai'),data=req.postDataJSON();
@@ -72,6 +72,26 @@ const refresh=page=>page.evaluate(identity=>window.tenantInstagramDialogs.openRo
       assert.equal(await text.inputValue(),'Staff draft');assert.deepEqual(decisions,[]);
       await page.locator('#operatorAIToolOperations button').first().click();
       assert.deepEqual(decisions,[['t','approve']]);
+      const editorBefore=await text.elementHandle();
+      const messageBefore=await page.locator('[data-message-id="mid1"]').elementHandle();
+      const created={id:'ai-tool:7d61bf5e-5fa2-4bf2-9d51-415df0635138',kind:'ai_task_created',
+        at:new Date(messages[0].ts/1000+1000).toISOString(),note:'PRIVATE_AUDIT_BODY'};
+      const stopped={id:'ai-transition:ea69ec1d-682c-44e0-a9ba-7408e98a211e',kind:'ai_agent_paused',
+        at:new Date(messages[0].ts/1000+2000).toISOString()};
+      activity.push(created,created,stopped);
+      await refresh(page);
+      const recorded=page.locator('[data-operator-timeline-event^="ai-"]');
+      await recorded.last().waitFor();
+      const labels={ru:['ИИ создал задачу','ИИ приостановлен в этом диалоге'],
+        az:['Süni intellekt tapşırıq yaratdı','Bu dialoqda süni intellekt dayandırıldı'],
+        en:['AI created a task','AI paused in this dialog']}[lang];
+      assert.equal(await recorded.count(),2);
+      for(let i=0;i<labels.length;i++)assert.equal(await recorded.nth(i).locator('span').textContent(),labels[i]);
+      assert(!((await recorded.first().innerText()).includes(created.note)));
+      assert(await editorBefore.evaluate(node=>node===document.querySelector('#operatorConversationContent .operator-composer textarea')));
+      assert(await messageBefore.evaluate(node=>node===document.querySelector('[data-message-id="mid1"]')));
+      assert.equal(await text.inputValue(),'Staff draft');
+
       await page.locator('[data-ig-follow]').click();
       const live=page.locator('#operatorLiveFollowUps');await live.getByRole('combobox').selectOption('follow');
       await live.getByRole('button',{name:/Запустить|Başlat|^Start$/}).click();

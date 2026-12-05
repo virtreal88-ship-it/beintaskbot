@@ -93,6 +93,9 @@ def _pause_direct_agent(cur,tenant,channel,conversation,reason):
              AND s.conversation_id=%s AND s.agent_id=a.id))""",(tenant,str(candidate or ''),channel,conversation))
     if not cur.fetchone():
         return
+    cur.execute("""SELECT state FROM saas_ai_conversation_state WHERE tenant_id=%s::uuid
+        AND provider='connect' AND channel_id=%s AND conversation_id=%s FOR UPDATE""",(tenant,channel,conversation))
+    paused_after_active=(cur.fetchone() or {}).get('state')=='active'
     cur.execute("""INSERT INTO saas_ai_conversation_state AS s
        (tenant_id,provider,channel_id,conversation_id,agent_id,state,reason)
        VALUES(%s::uuid,'connect',%s,%s,%s::uuid,'human',%s)
@@ -102,6 +105,9 @@ def _pause_direct_agent(cur,tenant,channel,conversation,reason):
        WHERE s.state='active' OR s.reason='automatic_assignment_pending'
           OR (s.reason='operator_accepted' AND excluded.reason='manager_replied')""",
        (tenant,channel,conversation,candidate,reason))
+    if paused_after_active:
+        from tenant_ai_dialog_activity import record
+        record(cur,tenant,'connect',channel,conversation,'ai_agent_paused')
     cur.execute("""UPDATE saas_ai_agent_jobs SET state='skipped',revision=revision+1,
        lease_token=NULL,lease_until=NULL,error_code=%s,updated_at=clock_timestamp()
        WHERE tenant_id=%s::uuid AND provider='connect' AND channel_id=%s

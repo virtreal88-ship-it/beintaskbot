@@ -2508,7 +2508,8 @@
         updateGroupParticipantPhones(page,latest,chat,route);
         patchDirectDialogNames(latest,page,chat);
         let placed=false;
-        if(Array.isArray(latest.shared_reminder_events)||Array.isArray(latest.internal_comments)||Array.isArray(latest.case_created_events)){
+        const activityChanged=retainAiActivity(page,latest);
+        if(activityChanged||Array.isArray(latest.shared_reminder_events)||Array.isArray(latest.internal_comments)||Array.isArray(latest.case_created_events)){
           retainInternalComments(page,latest);
           retainSharedReminderEvents(page,latest);
           retainCaseCreatedEvents(page,latest);
@@ -2526,11 +2527,12 @@
       updateVisualEvidence(latest,route);
       const messageKeys=m=>[m.id,m.external_id].filter(Boolean).map(String),seen=new Set((currentPage.messages||[]).flatMap(messageKeys));
       const added=(latest.messages||[]).filter(m=>{const keys=messageKeys(m);if(!keys.length||keys.some(key=>seen.has(key)))return false;keys.forEach(key=>seen.add(key));return true;});
+      const activityChanged=retainAiActivity(currentPage,latest);
       retainOperatorEvents(currentPage,latest);
       window.tenantChatSend?.reconcilePreview(chat,latest.messages||[]);
       if(Array.isArray(latest.group_read_targets))currentPage.group_read_targets=latest.group_read_targets;
       else delete currentPage.group_read_targets;
-      if(!added.length){const follow=atBottom(chat),top=chat.scrollTop;if(Array.isArray(latest.operator_events)||Array.isArray(latest.shared_reminder_events)||Array.isArray(latest.internal_comments)||Array.isArray(latest.case_created_events)){const anchor=follow?null:timelineViewportAnchor(chat),placed=placeOperatorEvents(chat,currentPage);setTimelineScroll(chat,follow?chat.scrollHeight:timelineScrollTop(top,anchor),placed);}if(Object.prototype.hasOwnProperty.call(latest,'read_through_message_id'))currentPage.read_through_message_id=latest.read_through_message_id;else delete currentPage.read_through_message_id;currentPage.dialog=latest.dialog||currentPage.dialog;rememberDialogPage(route,currentPage);if(!suppressRead&&atBottom(chat))void markDialogReadIfVisible(currentPage);return true;}
+      if(!added.length){const follow=atBottom(chat),top=chat.scrollTop;if(Array.isArray(latest.operator_events)||Array.isArray(latest.shared_reminder_events)||Array.isArray(latest.internal_comments)||Array.isArray(latest.case_created_events)||activityChanged){const anchor=follow?null:timelineViewportAnchor(chat),placed=placeOperatorEvents(chat,currentPage);setTimelineScroll(chat,follow?chat.scrollHeight:timelineScrollTop(top,anchor),placed);}if(Object.prototype.hasOwnProperty.call(latest,'read_through_message_id'))currentPage.read_through_message_id=latest.read_through_message_id;else delete currentPage.read_through_message_id;currentPage.dialog=latest.dialog||currentPage.dialog;rememberDialogPage(route,currentPage);if(!suppressRead&&atBottom(chat))void markDialogReadIfVisible(currentPage);return true;}
       const follow=atBottom(chat),oldTop=chat.scrollTop,anchor=follow?null:timelineViewportAnchor(chat);
       const empty=chat.textContent.trim()===t('emptyHistory');if(empty)chat.replaceChildren();
       chat.insertAdjacentHTML('beforeend',dialogMessageMarkup(added,route));
@@ -3037,7 +3039,38 @@
     if(ordered.length>OPERATOR_TIMELINE_LIMIT)noteOperatorEventOmission(page,ordered[ordered.length-OPERATOR_TIMELINE_LIMIT].at);
     page.internalCommentTimeline=ordered.slice(-OPERATOR_TIMELINE_LIMIT);
   }
+  const aiActivityLabels={
+    ai_task_created:["ИИ создал задачу", "Süni intellekt tapşırıq yaratdı", "AI created a task"],
+    ai_task_assigned:["ИИ назначил задачу", "Süni intellekt tapşırığı təyin etdi", "AI assigned a task"],
+    ai_task_status_changed:["ИИ изменил статус задачи", "Süni intellekt tapşırığın statusunu dəyişdi", "AI changed a task status"],
+    ai_case_created:["ИИ создал обращение", "Süni intellekt müraciət yaratdı", "AI created a support case"],
+    ai_case_assigned:["ИИ назначил обращение", "Süni intellekt müraciəti təyin etdi", "AI assigned a support case"],
+    ai_deal_created:["ИИ создал сделку", "Süni intellekt sövdələşmə yaratdı", "AI created a deal"],
+    ai_deal_assigned:["ИИ назначил сделку", "Süni intellekt sövdələşməni təyin etdi", "AI assigned a deal"],
+    ai_deal_moved:["ИИ изменил этап сделки", "Süni intellekt sövdələşmənin mərhələsini dəyişdi", "AI moved a deal"],
+    ai_contact_created:["ИИ создал контакт", "Süni intellekt kontakt yaratdı", "AI created a contact"],
+    ai_company_created:["ИИ создал компанию", "Süni intellekt şirkət yaratdı", "AI created a company"],
+    ai_comment_added:["ИИ добавил комментарий", "Süni intellekt şərh əlavə etdi", "AI added a comment"],
+    ai_phone_saved:["ИИ сохранил номер телефона", "Süni intellekt telefon nömrəsini saxladı", "AI saved a phone number"],
+    ai_dialog_transferred:["ИИ передал диалог", "Süni intellekt dialoqu ötürdü", "AI transferred the dialog"],
+    ai_agent_paused:["ИИ приостановлен в этом диалоге", "Bu dialoqda süni intellekt dayandırıldı", "AI paused in this dialog"],
+    ai_agent_handoff:["ИИ остановился: нужен сотрудник", "Süni intellekt dayandı: əməkdaş tələb olunur", "AI stopped: employee attention needed"],
+    ai_agent_resumed:["ИИ снова активен в этом диалоге", "Süni intellekt bu dialoqda yenidən aktivdir", "AI resumed in this dialog"],
+  };
+  function retainAiActivity(page,fresh){
+    if(!Array.isArray(fresh.ai_activity_events))return;
+    const valid=fresh.ai_activity_events.filter(item=>typeof item?.id==='string'&&
+      /^(?:ai-tool|ai-transition):[0-9a-f-]{36}$/.test(item.id)&&Object.hasOwn(aiActivityLabels,item.kind)&&
+      typeof item.at==='string'&&Number.isFinite(timelineStamp(item.at)));
+    const next=[...new Map(valid.map(item=>[item.id,{id:item.id,kind:item.kind,at:item.at}])).values()]
+      .sort(operatorEventOrder).slice(-40);
+    const prior=page.ai_activity_events||[];
+    if(prior.length===next.length&&next.every((event,i)=>event.id===prior[i].id&&event.kind===prior[i].kind&&event.at===prior[i].at))return false;
+    page.ai_activity_events=next;
+    return true;
+  }
   function retainOperatorEvents(page,fresh,{older=false}={}){
+    retainAiActivity(page,fresh);
     retainInternalComments(page,fresh);
     retainSharedReminderEvents(page,fresh);
     retainCaseCreatedEvents(page,fresh);
@@ -3100,6 +3133,7 @@
   }
 
   function placeOperatorEvents(chat,page){
+    retainAiActivity(page,page);
     page.operator_events=boundedOperatorEvents(page,page.operator_events||[]);
     retainCaseCreatedEvents(page,page);
     delete page.case_created_events;delete page.case_created_events_omitted_at;
@@ -3113,7 +3147,7 @@
       delete page.internal_comments;delete page.internal_comments_omitted_at;
     }
     const comments=(page.internalCommentTimeline||[]).map(item=>({...item,id:'internal-comment:'+item.id,kind:'internal_comment'}));
-    const events=[...page.operator_events,...(page.caseCreatedTimeline||[]),...(page.sharedReminderTimeline||[]),...comments].sort(operatorEventOrder);
+    const events=[...page.operator_events,...(page.ai_activity_events||[]),...(page.caseCreatedTimeline||[]),...(page.sharedReminderTimeline||[]),...comments].sort(operatorEventOrder);
     const omissions=[page.operator_events_omitted_at,page.sharedReminderOmission].map(timelineStamp).filter(Number.isFinite);
     const omission=omissions.length?Math.max(...omissions):NaN;
     if(!events.length&&!Number.isFinite(omission)&&!chat.querySelector('[data-operator-timeline-event]')){syncMessageDays(chat);return false;}
@@ -3146,7 +3180,9 @@
         close:{ru:'Диалог завершён',az:'Dialoq tamamlandı',en:'Dialog completed'},
         case_created:{ru:'Создано обращение',az:'Müraciət yaradıldı',en:'Support case created'}
       }[event.kind];
-      if(event.kind==='internal_comment'){
+      if(Object.hasOwn(aiActivityLabels,event.kind)){
+        node.firstElementChild.textContent=aiActivityLabels[event.kind][({ru:0,az:1,en:2})[i18n.language]??2];
+      }else if(event.kind==='internal_comment'){
         node.classList.add('operator-internal-comment');
         node.firstElementChild.textContent=internalCommentLabel()+' · '+(name||clientCardText('staff'));
         let body=node.querySelector('[data-internal-comment-body]');

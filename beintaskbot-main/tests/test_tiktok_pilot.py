@@ -90,6 +90,31 @@ class OwnerPilotTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual([r["body"] for r in (await res.json())["messages"]], ["hello","test outbound"])
         self.assertEqual(self.dispatches, [command["request"]])
 
+    async def test_activity_proof_piggybacks_on_staff_history_is_private_and_never_sends(self):
+        from tenant_tiktok_source import policy_key
+        self.journal.bind_peer(*self.scope,"peer","peer-identity")
+        self.profile.update(role="operator",active=True,permissions=["dialogs"],
+            workflow={"policies":{policy_key(self.scope[1]):{"employee_ids":[100]}}})
+        evt={"kind":"ai_task_created","id":"ai-tool:"+str(uuid4()),"at":"2030-01-01T00:00:00Z"}
+        with patch("tenant_tiktok_api._activity_timeline",return_value={"ai_activity_events":[evt]}) as projection:
+            response=await self.crm.get(self.path,params={**self.query,"inbox":"1","thread":"peer"})
+            self.assertEqual(response.status,200)
+            projected=await response.json()
+            self.assertEqual([row["body"] for row in projected["messages"]],["hello"])
+            self.assertEqual(projected["ai_activity_events"],[evt])
+            self.assertNotIn("read_proof",projected)
+            self.assertNotIn("independent_read_scope",projected)
+            profile,route,revision=projection.call_args.args
+            self.assertEqual(profile['telegram_id'],100)
+            self.assertEqual(route['channel_id'],self.scope[1])
+            self.assertRegex(revision,r"^[0-9a-f]{64}$")
+            self.assertEqual(route['conversation_id'],"peer")
+            self.profile["workflow"]["policies"][policy_key(self.scope[1])]["employee_ids"]=[]
+            response=await self.crm.get(self.path,params={**self.query,"inbox":"1","thread":"peer"})
+            self.assertEqual(response.status,404)
+            projection.assert_called_once()
+        self.assertEqual(self.dispatches,[])
+
     async def test_native_task_reads_only_the_exact_tiktok_thread(self):
         from tenant_tiktok_api import prove_thread, read_linked_task_thread
         from tenant_linear_policy import TenantLinearError

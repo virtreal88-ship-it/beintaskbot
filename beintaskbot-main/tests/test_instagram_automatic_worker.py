@@ -242,7 +242,9 @@ def test_operator_reply_only_pauses_one_dialog_and_resume_waits_for_new_message(
     assert 'resume_ai' not in call(PROFILE,'history',page)['work']['available_actions']
     resumed=change(STAFF,page,'resume_ai',1)
     assert resumed['revision']==2
-    assert 'resume_ai' not in call(STAFF,'history',page)['work']['available_actions']
+    resumed_page=call(STAFF,'history',page)
+    assert 'resume_ai' not in resumed_page['work']['available_actions']
+    assert [item['kind'] for item in resumed_page['ai_activity_events']]==['ai_agent_resumed']
     asyncio.run(worker.deliver())
     asyncio.run(worker.deliver())
     model.assert_not_called();send.assert_not_called()

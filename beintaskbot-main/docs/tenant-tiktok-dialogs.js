@@ -366,11 +366,12 @@
         if(!follow&&newIncoming.length)view.jump.hidden=false;
       }
       const savedEvents=Array.isArray(result.operator_events)?result.operator_events:view.operatorEvents;
-      const eventKey=JSON.stringify(savedEvents||[]);
+      const aiActivity=Array.isArray(result.ai_activity_events)?result.ai_activity_events:view.aiActivity;
+      const eventKey=JSON.stringify([savedEvents||[],aiActivity||[]]);
       if(fresh.length||eventKey!==view.operatorEventKey){
-        view.operatorEvents=savedEvents;view.operatorEventKey=eventKey;
+        view.operatorEvents=savedEvents;view.operatorEventKey=eventKey;view.aiActivity=aiActivity;
         const messages=view.messages.map(row=>({id:row.message,happened_at:row.sent_at?new Date(row.sent_at*1000).toISOString():null}));
-        window.tenantOperator.placeOperatorEvents(log,{messages,operator_events:savedEvents,showOperatorEventActors:true});
+        window.tenantOperator.placeOperatorEvents(log,{messages,operator_events:savedEvents,ai_activity_events:aiActivity,showOperatorEventActors:true});
       }
       reconcileCommands(view);
       if(!older)view.offerReview?.();
