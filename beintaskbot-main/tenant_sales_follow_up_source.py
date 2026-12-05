@@ -7,7 +7,7 @@ from tenant_sales_follow_up_policy import task_trigger
 
 def completion(cur, profile, route, task_id):
     from tenant_scoped_access_store import read_access_profile
-    if route['provider'] != 'connect':
+    if route['provider'] not in ('connect','instagram'):
         raise TenantLinearError('sales_follow_up_source_unavailable',409)
     actor=profile['telegram_id']
     current=read_access_profile(cur,profile['tenant_id'],actor)
@@ -37,15 +37,32 @@ def completion(cur, profile, route, task_id):
     origin=row['origin']
     evidence=row['evidence']
     event=task_trigger(evidence.get('previous_status'),evidence.get('status'),row['sales_outcome'])
+    route_fields=('provider','channel_id','conversation_id',
+                  'source_revision' if route['provider']=='instagram' else 'lead_id')
     if (not event or evidence.get('sales_outcome')!=row['sales_outcome'] or origin.get('kind')!='dialog'
-            or any(origin.get(key)!=route[key] for key in ('provider','channel_id','conversation_id','lead_id'))):
+            or any(origin.get(key)!=route[key] for key in route_fields)):
         raise TenantLinearError('sales_follow_up_source_unavailable',409)
     return {'event':event,'event_id':row['event_id'],'at':_datetime(row['completed_at'])}
 
 
-def source_seen_before(cur, tenant, message, observed_at):
+def source_seen_before(cur, tenant, message, observed_at, *, route, evidence=None):
     # `message` came from the existing exact source helper, not a request body.
     if not message:
+        return False
+    if route['provider']=='instagram':
+        from datetime import datetime, timezone
+        proof=(evidence or {}).get('proof') or {}
+        if (proof.get('source_revision')!=route.get('source_revision')
+                or message['direction']!='incoming' or message['id']!=evidence.get('last_incoming')):
+            return False
+        sent,seen=evidence.get('incoming_at'),evidence.get('incoming_first_seen_us')
+        if (type(sent) is not int or type(seen) is not int or observed_at.tzinfo is None
+                or not 0<sent<=seen):
+            return False
+        since=observed_at.astimezone(timezone.utc)-datetime(1970,1,1,tzinfo=timezone.utc)
+        completed_us=(since.days*86400+since.seconds)*1_000_000+since.microseconds
+        return seen<completed_us
+    if route['provider']!='connect':
         return False
     cur.execute("""SELECT COALESCE(happened_at,created_at) <= %s AND created_at<=%s AS contemporaneous
         FROM saas_crm_messages WHERE tenant_id=%s::uuid AND id=%s::uuid""",(observed_at,observed_at,tenant,message['id']))

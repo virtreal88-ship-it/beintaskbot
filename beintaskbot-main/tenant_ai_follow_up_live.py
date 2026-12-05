@@ -71,6 +71,17 @@ def _admit(cur,profile,route,evidence=None,*,sales_task=False):
     grants=_allowed_tools(cur,tenant,agent['id'])
     if state is None:
         state=route_state(cur,tenant,route,evidence)
+    if sales_task and route['provider']=='instagram':
+        if evidence.get('actor')!=actor:
+            raise TenantLinearError('ai_follow_up_live_unavailable',409)
+        cur.execute("""SELECT state,reason,revision FROM saas_ai_conversation_state WHERE tenant_id=%s
+          AND provider='instagram' AND channel_id=%s AND conversation_id=%s FOR SHARE""",
+            (tenant,route['source_revision'],route['conversation_id']))
+        ownership=cur.fetchone() or {}
+        if (ownership.get('state')=='paused' or ownership.get('state')=='human'
+                and ownership.get('reason') not in ('instagram_staff_accepted','instagram_staff_replied')):
+            raise TenantLinearError('ai_follow_up_live_unavailable',409)
+        state={**state,'revision':state['revision']+':'+str(ownership.get('revision',0))}
     assignment=_connect_sales_assignment(cur,tenant,actor,route) if sales_task and route['provider']=='connect' else None
     task_during_takeover=assignment is not None and state.get('reason') in ('operator_accepted','manager_replied')
     if (not state and route['provider'] in ('tiktok','instagram')
@@ -128,7 +139,7 @@ def execute(profile,data,*,evidence=None):
     fields={'provider','channel_id','conversation_id','lead_id','action'}
     action = data.get('action')
     extra = {'list':set(),'start':{'scenario_id','scenario_version'},'cancel':{'sequence_id'}}
-    if data.get('provider')=='connect':
+    if data.get('provider') in ('connect','instagram'):
         extra.update(list_sales={'task_id'},start_sales={'task_id','scenario_id','scenario_version'})
     if data.get('provider')=='instagram':
         fields.add('source_revision')
@@ -157,7 +168,7 @@ def execute(profile,data,*,evidence=None):
         if sales:
             from tenant_sales_follow_up_source import source_seen_before
             sales_message=_message(cur,tenant,route,evidence)
-            if not source_seen_before(cur,tenant,sales_message,sales['at']):
+            if not source_seen_before(cur,tenant,sales_message,sales['at'],route=route,evidence=evidence):
                 raise TenantLinearError('ai_follow_up_changed',409)
             scenarios=[row for row in scenarios if sales['at'] >= _datetime(row['updated_at'])]
             cur.execute("""SELECT id::text,state FROM saas_ai_follow_up_live WHERE tenant_id=%s AND source_id=%s
@@ -250,10 +261,12 @@ def _check(cur, row, profile, *, at_approval=False,evidence=None):
         raise TenantLinearError('ai_follow_up_changed',409)
     config=scenario['config']
     if config.get('sales_event'):
-        from tenant_sales_follow_up_source import completion
+        from tenant_sales_follow_up_source import completion,source_seen_before
         evidence_row=completion(cur,profile,route,route.get('sales_task_id'))
         if (evidence_row['event']!=config['sales_event'] or evidence_row['event_id']!=route.get('sales_event_id')
                 or assignment!=route.get('sales_assignment')
+                or (route['provider']=='instagram' and not source_seen_before(cur,tenant,
+                    (evidence or {}).get('message'),evidence_row['at'],route=route,evidence=evidence))
                 or grants['grants'].get('task.create') not in ('approval','automatic')):
             raise TenantLinearError('ai_follow_up_changed',409)
     elif route.get('sales_task_id'):

@@ -506,17 +506,22 @@
     en:{open:'Follow-up',choose:'Select a scenario',start:'Start',empty:'No active scenarios match.',active:'Follow-up scheduled. No message was sent to the customer.',complete:'The follow-up scenario is complete.',stopped:'The follow-up scenario stopped.',approve:'Approve task creation',review:'Task awaiting approval',applied:'Follow-up task created.',unavailable:'Follow-up is unavailable. Reopen the task to check.'}
   };
   const followUpLabels=()=>salesFollowUpCopy[window.tenantI18n?.language]||salesFollowUpCopy.az;
-  function salesFollowUpRoute(state){
+  function salesFollowUpRoute(state,instagramOrigin=null){
     const row=state?.task,route=row?.related_dialog,lead=Number(route?.lead_id);
     if(state?.source!=='native'||state.linked||row?.status!=='completed'||!row.sales_handoff||
-       !['no_answer','callback'].includes(row.sales_outcome)||row.ordinary_dialog_read!==true||
-       String(row.responsible_id)!==identity().expected_user_id||
-       route?.provider!=='connect'||!uuid(route.channel_id)||typeof route.conversation_id!=='string'||
+       !['no_answer','callback'].includes(row.sales_outcome)||
+       String(row.responsible_id)!==identity().expected_user_id)return null;
+    if(instagramOrigin?.provider==='instagram'&&uuid(instagramOrigin.channel_id)&&
+        /^[0-9a-f]{64}$/.test(instagramOrigin.source_revision||'')&&
+        typeof instagramOrigin.conversation_id==='string'&&instagramOrigin.conversation_id)
+      return {provider:'instagram',channel_id:instagramOrigin.channel_id,
+        conversation_id:instagramOrigin.conversation_id,lead_id:0,source_revision:instagramOrigin.source_revision};
+    if(row.ordinary_dialog_read!==true||route?.provider!=='connect'||!uuid(route.channel_id)||typeof route.conversation_id!=='string'||
        !route.conversation_id||!Number.isSafeInteger(lead)||lead<1)return null;
     return {provider:route.provider,channel_id:route.channel_id,conversation_id:route.conversation_id,lead_id:lead};
   }
-  async function showSalesFollowUps(host,trigger){
-    const snapshot=card,route=salesFollowUpRoute(snapshot),scope=capture();
+  async function showSalesFollowUps(host,trigger,instagramOrigin){
+    const snapshot=card,route=salesFollowUpRoute(snapshot,instagramOrigin),scope=capture();
     if(!route||snapshot.stateSaving||!host.isConnected||trigger.disabled)return;
     const valid=()=>current(scope)&&card===snapshot&&host.isConnected&&visible()&&$('taskFlowCard').classList.contains('show');
     const c=followUpLabels();
@@ -681,7 +686,13 @@
     if(source==='kommo'&&card.needsRefresh)add(c.readAgain,async()=>{const value=card,scope=capture();try{const data=await read('kommo',{task_id:row.id},scope);if(card!==value||!current(scope))return;if(!rowValid('kommo',data.task)||data.task.id!==row.id)throw Error('invalid_task');value.task=data.task;value.actions=data.sources?.find(item=>item.source==='kommo')||{};value.needsRefresh=false;value.message='';renderCard();}catch{if(card===value&&current(scope)){value.message=c.unavailable;renderCard();}}});
     if(source==='kommo'&&actions.edit_text===true&&row.status==='open'&&row.source_revision){add(card.saving?f.saving:textUpdatePending(row.id)?c.check:f.save,saveKommoText,'data-task-text-save');footer.lastChild.disabled=!!card.saving||!!pendingMove('kommo',row.id);}
     if(source==='native'){
-      if(!card.linked)void window.tenantInstagramCrm?.origins(footer,'task',String(row.id),()=>card?.task===row,()=>hide($('taskFlowCard'),false));
+      const followUpFor=instagramOrigin=>{
+        if(card?.task!==row||!salesFollowUpRoute(card,instagramOrigin)||body.querySelector('[data-task-sales-follow-up]'))return;
+        const slot=document.createElement('section');
+        slot.dataset.taskSalesFollowUp='';slot.setAttribute('aria-live','polite');body.append(slot);
+        add(followUpLabels().open,event=>showSalesFollowUps(slot,event.currentTarget,instagramOrigin),'data-task-sales-follow-up-open');
+      };
+      if(!card.linked)void window.tenantInstagramCrm?.origins(footer,'task',String(row.id),()=>card?.task===row,()=>hide($('taskFlowCard'),false),followUpFor);
       const related=contextLabels();
       if(card.linked){
         const access=document.createElement('p');access.className='sub';access.textContent=related.readOnly;
@@ -699,11 +710,7 @@
         display.dataset.taskSalesOutcomeSaved='';display.className='task-detail-fields';
         display.innerHTML=field(c.label,c[row.sales_outcome]);body.append(display);
       }
-      if(salesFollowUpRoute(card)){
-        const slot=document.createElement('section');
-        slot.dataset.taskSalesFollowUp='';slot.setAttribute('aria-live','polite');body.append(slot);
-        add(followUpLabels().open,event=>showSalesFollowUps(slot,event.currentTarget),'data-task-sales-follow-up-open');
-      }
+      followUpFor(null);
       if(row.status==='open'&&actions.complete===true){
         renderSalesOutcomeChoice(body,card);
         const result=document.createElement('textarea');result.maxLength=3500;result.id='nativeTaskResolution';result.readOnly=card.stateSaving===true;

@@ -8,6 +8,7 @@ const fixture=()=>{
  const scenario='10000000-0000-4000-8000-000000000001',sequence='10000000-0000-4000-8000-000000000002',operation='10000000-0000-4000-8000-000000000003';
  const decorate=(row,linked=false)=>({
   ...row,
+  ...(outcome.instagramOrigin?{responsible_id:11}:{}),
   ...(outcome.follow?{responsible_id:11,ordinary_dialog_read:true,
     related_dialog:{provider:'connect',channel_id:f.A,conversation_id:'synthetic-thread',lead_id:41}}:{}),
   ...(outcome.sales?{
@@ -109,7 +110,22 @@ const fixture=()=>{
    await slot.locator('button').evaluate(b=>{b.click();b.click();});
    await slot.getByText(/Задача повторного контакта создана/).waitFor();
    assert.equal(await page.evaluate(()=>window.salesOutcomeFixture.followWrites.filter(x=>x.decision==='approve').length),1);
-   await close.click();await state({saved:'demo',follow:false});
+   await close.click();
+   await state({saved:'callback',follow:false,instagramOrigin:true,sequence:null,approve:false});
+   await page.evaluate(()=>{
+     window.tenantInstagramCrm={origins:async(_host,kind,id,isCurrent,_open,onUnique)=>{
+       if(kind==='task'&&id===window.taskFlowFixture.task&&isCurrent())
+         onUnique({provider:'instagram',channel_id:window.taskFlowFixture.A,
+           conversation_id:'exact-ig-thread',source_revision:'b'.repeat(64)});
+     }};
+   });
+   assert(await open());await follow.click();await slot.locator('select').selectOption('10000000-0000-4000-8000-000000000001');
+   await slot.locator('button').click();
+   await slot.getByText(/Сообщение клиенту не отправлено/).waitFor();
+   const igCommand=await page.evaluate(()=>window.salesOutcomeFixture.followWrites.at(-1));
+   assert.equal(igCommand.provider,'instagram');assert.equal(igCommand.source_revision,'b'.repeat(64));
+   assert.equal(igCommand.lead_id,0);
+   await close.click();await state({saved:'demo',follow:false,instagramOrigin:false});
    assert(await linked());await display.waitFor();assert.equal(await action.count(),0);assert.equal(await choose.count(),0);await close.click();
    assert(await open());await action.click();await choose.waitFor();
    assert.equal(await choose.inputValue(),'','reopen does not preselect an old outcome');
