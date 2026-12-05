@@ -163,3 +163,25 @@ def test_connect_publishes_configured_wording_over_defaults_without_dropping_his
         assert [part['text'] for part in args[3]][-3:]==['Здравствуйте','Salam! Buyurun.','Здравствуйте, можно о магазине?']
     finally:
         case.stack.close()
+
+
+def test_kommo_delay_rechecked_against_provider_message_before_any_model_or_handoff(monkeypatch):
+    import asyncio
+    from datetime import datetime,timedelta,timezone
+    received=datetime.now(timezone.utc).replace(microsecond=0)-timedelta(seconds=1)
+    job={'tenant_id':'synthetic','agent_id':'assigned','provider':'kommo','lead_id':12,
+         'talk_id':'talk','chat_id':'chat','payload':{'message_id':'m1','verify_message_clock':True},
+         'configured_delay_seconds':30,'event_received_at':received}
+    monkeypatch.setattr(worker,'assert_job_allowed',Mock())
+    monkeypatch.setattr(worker,'read_talks',AsyncMock(return_value=[{'talk_id':'talk','chat_id':'chat'}]))
+    monkeypatch.setattr(worker,'assert_live_job_allowed',AsyncMock())
+    monkeypatch.setattr(worker,'read_messages',AsyncMock(return_value=[
+        {'id':'m1','created_at':int(received.timestamp()),'type':'incoming','text':'I need a human'}]))
+    defer=Mock();triggers=Mock();model=Mock();handoff=Mock()
+    monkeypatch.setattr(worker,'defer_job',defer)
+    monkeypatch.setattr(worker,'enabled_triggers',triggers)
+    monkeypatch.setattr(worker,'handoff',handoff)
+    monkeypatch.setattr(worker,'generate',model)
+    asyncio.run(worker.process_one(job,AsyncMock(return_value={'id':12}),AsyncMock(),Mock()))
+    defer.assert_called_once_with(job,received+timedelta(seconds=30),reason='reply_delay')
+    triggers.assert_not_called();model.assert_not_called();handoff.assert_not_called()

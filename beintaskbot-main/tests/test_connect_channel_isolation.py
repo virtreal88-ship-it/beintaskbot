@@ -29,12 +29,12 @@ def channels(flow, monkeypatch):
     db.execute("INSERT INTO saas_connect_conversations(tenant_id,connect_channel_id,conversation_id,lead_id) VALUES(%s::uuid,%s::uuid,'client',43)",(A,CB))
     db.execute("INSERT INTO saas_ai_agents(tenant_id,id,name,created_by,enabled,mode,model,delay_seconds,scopes) VALUES(%s::uuid,%s::uuid,'Second agent',11,TRUE,'automatic','test-model',0,%s::jsonb)",(A,AGENT2,json.dumps([{'provider':'connect','channel_id':CB}])))
     db.commit()
-    def incoming(channel, text='hello', kind='text', mid=None):
+    def incoming(channel, text='hello', kind='text', mid=None, *, lag=0, provider_clock=True):
         mid=mid or str(uuid.uuid4());lead=41 if channel==CA else 43
-        db.execute("INSERT INTO saas_crm_messages(id,tenant_id,kommo_lead_id,external_id,channel,direction,body,message_type,happened_at) VALUES(%s::uuid,%s::uuid,%s,%s,%s,'incoming',%s,%s,clock_timestamp()) ON CONFLICT(tenant_id,external_id) DO NOTHING",(str(uuid.uuid4()),A,lead,'connect:'+mid,'connect:'+channel,text,kind));db.commit()
+        db.execute("INSERT INTO saas_crm_messages(id,tenant_id,kommo_lead_id,external_id,channel,direction,body,message_type,happened_at) VALUES(%s::uuid,%s::uuid,%s,%s,%s,'incoming',%s,%s,clock_timestamp()-(%s*interval '1 second')) ON CONFLICT(tenant_id,external_id) DO NOTHING",(str(uuid.uuid4()),A,lead,'connect:'+mid,'connect:'+channel,text,kind,lag));db.commit()
         observed=db.execute("SELECT happened_at FROM saas_crm_messages WHERE tenant_id=%s::uuid AND external_id=%s",(A,'connect:'+mid))[0]['happened_at']
         db.commit()
-        n=connect.enqueue(A,channel_id=channel,conversation_id='client',lead_id=lead,message_id=mid,event_id=mid,text=text,message_type=kind,provider_event_at=observed)
+        n=connect.enqueue(A,channel_id=channel,conversation_id='client',lead_id=lead,message_id=mid,event_id=mid,text=text,message_type=kind,provider_event_at=observed if provider_clock else None)
         return mid,n
     f['incoming']=incoming
     return f
@@ -609,3 +609,32 @@ def test_company_send_disabled_does_not_process_real_customer_messages(channels)
     assert rows(f,'saas_ai_agent_jobs')==jobs_before
     event=db.execute("SELECT state,error_code FROM saas_tenant_webhook_events WHERE tenant_id=%s::uuid AND provider='connect' AND external_id=%s",(A,message_id))[0]
     assert event=={'state':'skipped','error_code':'connect_admission_blocked'}
+
+
+@pytest.mark.parametrize('lag', [0, 50])
+def test_connect_reply_due_is_provider_message_plus_configured_delay(channels,lag):
+    db=channels['db']
+    db.execute("UPDATE saas_ai_agents SET delay_seconds=30 WHERE id=%s",(AGENT,))
+    db.commit()
+    mid,queued=channels['incoming'](CA,lag=lag)
+    assert queued==1
+    proof=db.execute("""SELECT j.due_at=m.happened_at+interval '30 seconds' AS exact,
+                        j.due_at<=now() AS ready FROM saas_ai_agent_jobs j JOIN saas_crm_messages m
+                        ON m.tenant_id=j.tenant_id AND m.external_id=%s
+                        WHERE j.tenant_id=%s AND j.channel_id=%s""",('connect:'+mid,A,CA))[0]
+    assert proof=={'exact':True,'ready':lag>=30}
+    db.commit()
+
+
+def test_connect_without_provider_timestamp_falls_back_to_verified_receipt_time(channels):
+    db=channels['db']
+    db.execute("UPDATE saas_ai_agents SET delay_seconds=30 WHERE id=%s",(AGENT,))
+    db.commit()
+    mid,queued=channels['incoming'](CA,lag=50,provider_clock=False)
+    assert queued==1
+    proof=db.execute("""SELECT j.due_at=e.received_at+interval '30 seconds' AS exact
+      FROM saas_ai_agent_jobs j JOIN saas_tenant_webhook_events e
+      ON (e.tenant_id,e.fingerprint)=(j.tenant_id,j.event_fingerprint)
+      WHERE j.tenant_id=%s AND j.channel_id=%s AND e.external_id=%s""",(A,CA,mid))[0]
+    assert proof=={'exact':True}
+    db.commit()
