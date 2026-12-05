@@ -52,6 +52,27 @@ def handler(member_from_request,origin,logger,*,company_relation=False):
                 return web.json_response({'success':True,'data':_jsonable(result)},
                     headers={'Cache-Control':'no-store'})
             if request.method=='GET':
+                if deal_id and request.query.get('history_evidence')=='1':
+                    if not {'expected_tenant_id','expected_user_id'} <= request.query.keys():
+                        raise CRMContextError('contacts_context_changed',409)
+                    from tenant_sales_deal_evidence import read
+                    result=await record_read_io.run(read,tenant_id,actor,deal_id)
+                    return web.json_response({'success':True,**result},headers={'Cache-Control':'no-store'})
+                if deal_id and request.query.get('history_sources')=='1':
+                    if not {'expected_tenant_id','expected_user_id'} <= request.query.keys():
+                        raise CRMContextError('contacts_context_changed',409)
+                    from tenant_sales_deal_sources import read
+                    result=await read(profile,deal_id)
+                    return web.json_response({'success':True,**result},headers={'Cache-Control':'no-store'})
+                if deal_id and request.query.get('lifecycle')=='1':
+                    if not {'expected_tenant_id','expected_user_id'} <= request.query.keys():
+                        raise CRMContextError('contacts_context_changed',409)
+                    before=request.query.get('before')
+                    if before is not None:
+                        before=str(UUID(before))
+                    from tenant_sales_deal_events import read
+                    result=await record_read_io.run(read,tenant_id,actor,deal_id,before=before)
+                    return web.json_response({'success':True,**result},headers={'Cache-Control':'no-store'})
                 if not deal_id and 'contact_search' in request.query:
                     if not {'expected_tenant_id', 'expected_user_id'} <= set(request.query):
                         raise CRMContextError('contacts_context_changed', 409)
@@ -127,6 +148,12 @@ def handler(member_from_request,origin,logger,*,company_relation=False):
                     fields['operator_profile'] = profile
                 if 'source_task_id' in data:
                     fields['source_task_id'] = str(UUID(data['source_task_id']))
+                if 'expected_source_task_updated_at' in data:
+                    if 'source_task_id' not in fields or not isinstance(data['expected_source_task_updated_at'],str):
+                        raise ValueError('invalid sales task version')
+                    from tenant_crm_native_task_api import _sales_deal_proof
+                    fields['sales_task_version']=data['expected_source_task_updated_at']
+                    fields['sales_route_proof']=await _sales_deal_proof(profile,fields['source_task_id'])
                 result=await asyncio.to_thread(create_deal,tenant_id,**fields,deal_id=data.get('id'),actor_id=actor)
             if deal_id and result is None: return web.json_response({'success':False,'error':'not_found'},status=404)
             try:

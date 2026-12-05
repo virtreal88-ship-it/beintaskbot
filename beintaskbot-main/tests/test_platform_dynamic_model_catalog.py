@@ -13,7 +13,7 @@ TENANT='00000000-0000-4000-8000-000000000100'
 
 @pytest.fixture
 def platform(monkeypatch):
-    for attr,value in {'_signature':None,'_model_ids':(),'_deadline':0.0,
+    for attr,value in {'_signature':None,'_model_ids':(),'_audio_ids':(),'_deadline':0.0,
         '_next_attempt':0.0,'_busy':False,'_revision':0}.items():
         monkeypatch.setattr(catalog,attr,value)
     clock=[1000.0]
@@ -43,7 +43,7 @@ def test_catalog_is_discovered_without_manual_server_model_entry(platform):
         assert policy.choose_api_credential(TENANT,'synthetic',route,'old-byok','gpt-6.2-sol')==('synthetic-platform','platform')
         assert policy.choose_api_credential('no-tariff','synthetic',route,'old-byok','gpt-6.2-sol')==('','platform')
         assert policy.choose_api_credential(TENANT,'synthetic',route,'old-byok','gpt-4.1-2025-04-14')==('','platform')
-    get.assert_called_once_with('synthetic-platform',max_models=2000)
+    get.assert_called_once_with('synthetic-platform',max_models=2000,include_audio=True)
 
 
 def test_snapshot_expires_and_revocation_or_key_rotation_fails_closed(platform,monkeypatch):
@@ -113,3 +113,12 @@ def test_refresh_does_not_silently_change_an_existing_default_agent(platform):
     assert policy.platform_model()==''
     assert policy.choose_api_credential(TENANT,'agent','connect','legacy','')==('','platform')
     assert policy.choose_api_credential(TENANT,'agent','connect','legacy','gpt-6.2-sol')==('synthetic-platform','platform')
+
+def test_audio_capability_has_own_fresh_catalogue_and_is_not_a_text_choice(platform,monkeypatch):
+    _,discover=platform
+    discover.return_value=['gpt-6.2-sol','whisper-1','gpt-4o-mini-transcribe','arbitrary']
+    catalog.refresh()
+    assert catalog.current()==('gpt-6.2-sol',)
+    assert catalog.audio_models()==('gpt-4o-mini-transcribe','whisper-1')
+    monkeypatch.setenv('OPENAI_API_KEY','new-synthetic-key')
+    assert catalog.audio_models()==()

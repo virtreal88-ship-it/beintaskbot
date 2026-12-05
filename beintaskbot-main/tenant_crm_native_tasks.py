@@ -193,6 +193,7 @@ def _row(cur,tenant_id,task_id):
         t.channel_id,t.conversation_id,t.text,t.due_at,t.responsible_id,m.display_name AS responsible_name,
         t.status,t.completed_at,t.created_by,t.created_at,t.updated_at,d.pipeline_id,d.stage_id,
         t.company_id,t.operator_company_ref,t.origin,t.creation_reason,t.priority,t.resolution,t.sales_handoff,
+        t.sales_outcome,d.id IS NOT NULL AND d.archived_at IS NULL AS linked_deal_active,
         t.tenant_id,t.access_responsible_id,owner.department_id AS access_responsible_department_id
         FROM saas_crm_native_tasks t LEFT JOIN saas_crm_native_deals d ON d.tenant_id=t.tenant_id AND d.id=t.deal_id
         LEFT JOIN saas_crm_native_contacts c ON c.tenant_id=t.tenant_id AND c.id=t.contact_id
@@ -250,9 +251,15 @@ def create_task(tenant_id,deal_id,text,responsible_id,*,due_at=None,created_by=N
             if sales:
                 from tenant_sales_handoff import lock_candidate
                 existing_sales=lock_candidate(cur,tenant_id,sales)
+            route_id=None
             if route_proof is not None:
-                from tenant_external_dialog_documents import admit_task_route, link_route_task
+                from tenant_external_dialog_documents import admit_task_route
                 route_id=admit_task_route(cur,tenant_id,actor_id,route_proof)
+            elif sales and origin.get('provider')=='operator_widget':
+                from tenant_ai_tool_source import widget_origin
+                from tenant_external_dialog_documents import _route as save_external_route
+                current=widget_origin(cur,tenant_id,actor_id,origin,write=True)
+                route_id=save_external_route(cur,tenant_id,current)
             company=_tenant(cur,tenant_id,lock=True)
             deal=_deal(cur,tenant_id,deal_id)
             if origin.get('kind') == 'dialog':
@@ -299,7 +306,8 @@ def create_task(tenant_id,deal_id,text,responsible_id,*,due_at=None,created_by=N
                    json.dumps(context['operator_company_ref']) if context['operator_company_ref'] else None,
                    json.dumps(sales['summary']) if sales else None,sales['route_key'] if sales else None,
                    sales['evidence_key'] if sales else None,sales['rule_id'] if sales else None))
-                if route_proof is not None:
+                if route_id is not None:
+                    from tenant_external_dialog_documents import link_route_task
                     link_route_task(cur,tenant_id,actor_id,route_id,task_id)
                 audit(cur,tenant_id,actor_id,task_id,'task_created',
                       {'origin':origin,'case_id':origin.get('id') if origin['kind']=='case' else None,
@@ -456,12 +464,14 @@ def get_task(tenant_id,task_id,*,actor_id=None,operation='view'):
                     row['contact_phone']=contact.get('phone') if contact else None
                 visible_context(cur,policy.profile,row)
                 from tenant_native_task_context import redact_context
+                from tenant_sales_outcome import project
+                project(row)
                 redact_context(row,detail=True)
             return row
 
 
 def _locked_task(cur,tenant_id,task_id):
-    cur.execute('''SELECT id,tenant_id,deal_id,responsible_id,created_by,access_responsible_id,status,updated_at,priority,resolution,origin,due_at FROM saas_crm_native_tasks
+    cur.execute('''SELECT id,tenant_id,deal_id,responsible_id,created_by,access_responsible_id,status,updated_at,priority,resolution,origin,due_at,sales_handoff,sales_outcome FROM saas_crm_native_tasks
       WHERE tenant_id=%s::uuid AND id=%s::uuid AND archived_at IS NULL FOR UPDATE''',(tenant_id,task_id))
     return cur.fetchone()
 
@@ -516,7 +526,7 @@ def update_task(tenant_id,task_id,text,responsible_id,*,due_at=None,priority=Non
         conn.commit()
     return row
 
-def set_task_state(tenant_id,task_id,status,*,resolution=None,actor_id=None,expected_updated_at=None,connection=None):
+def set_task_state(tenant_id,task_id,status,*,resolution=None,sales_outcome=None,actor_id=None,expected_updated_at=None,connection=None):
     if status not in {'open','completed'}:raise ValueError('invalid task status')
     from tenant_crm_transaction import transaction_connection
     with transaction_connection(_connect,connection) as conn:
@@ -536,17 +546,27 @@ def set_task_state(tenant_id,task_id,status,*,resolution=None,actor_id=None,expe
             deal=_deal(cur,tenant_id,task['deal_id'],active_only=False)
             _task_actor(cur,tenant_id,company,task,deal,actor_id,'update',completion=status=='completed')
             _check_version(task,expected_updated_at)
+            if sales_outcome is not None:
+                from tenant_sales_outcome import options
+                if (status!='completed' or not isinstance(sales_outcome,str) or
+                        sales_outcome not in options({**task,'linked_deal_active':bool(deal and not deal['archived_at'])})):
+                    raise NativeTaskAccessError('sales_outcome_unavailable',409)
             if status=='open' and sales_route:
                 cur.execute("""SELECT 1 FROM saas_crm_native_tasks WHERE tenant_id=%s::uuid
                     AND sales_route_key=%s AND id<>%s::uuid AND archived_at IS NULL AND status='open'""",
                     (tenant_id,sales_route,task_id))
                 if cur.fetchone():
                     raise NativeTaskAccessError('ai_tool_existing_task',409)
-            cur.execute("UPDATE saas_crm_native_tasks SET status=%s,resolution=COALESCE(%s,resolution),completed_at=CASE WHEN %s='completed' THEN COALESCE(completed_at,now()) ELSE NULL END,updated_at=clock_timestamp() WHERE tenant_id=%s::uuid AND id=%s::uuid AND archived_at IS NULL RETURNING id",(status,_note(resolution) if resolution is not None else None,status,tenant_id,_id(task_id,'task id')))
+            cur.execute("""UPDATE saas_crm_native_tasks SET status=%s,resolution=COALESCE(%s,resolution),
+                sales_outcome=CASE WHEN %s='open' THEN NULL ELSE COALESCE(%s,sales_outcome) END,
+                completed_at=CASE WHEN %s='completed' THEN COALESCE(completed_at,now()) ELSE NULL END,
+                updated_at=clock_timestamp() WHERE tenant_id=%s::uuid AND id=%s::uuid AND archived_at IS NULL RETURNING id""",
+                (status,_note(resolution) if resolution is not None else None,status,sales_outcome,status,tenant_id,_id(task_id,'task id')))
             row=cur.fetchone()
             result=_row(cur,tenant_id,task_id) if row else None
             if result:
-                audit(cur,tenant_id,actor_id,task_id,'task_'+('completed' if status=='completed' else 'reopened'),{'status':status,'previous_status':task['status'],'resolution_recorded':bool(resolution)})
+                audit(cur,tenant_id,actor_id,task_id,'task_'+('completed' if status=='completed' else 'reopened'),{'status':status,'previous_status':task['status'],'resolution_recorded':bool(resolution),
+                       **({'sales_outcome':sales_outcome} if sales_outcome else {})})
             if result and actor_id is not None:
                 result['capabilities']=task_capabilities(TenantPolicy(_profiles(cur,tenant_id,company,[actor_id])[actor_id]),result,actor_id)
         conn.commit()

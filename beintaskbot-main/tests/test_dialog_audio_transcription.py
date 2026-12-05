@@ -344,3 +344,65 @@ def test_unverified_old_text_cannot_turn_retranscribe_token_into_paid_transcribe
     with pytest.raises(flow.AudioError) as caught:flow.execute(PROFILE,command(data,preview,action='transcribe'))
     assert caught.value.code=='preview_changed' and not sent
     assert db.execute('SELECT count(*) AS n FROM saas_chat_ai_runs')[0]['n']==0
+
+
+@pytest.fixture
+def private_platform_audio(ready,monkeypatch):
+    db,data,provider,download,sent=ready
+    import tenant_platform_model_catalog as catalog
+    monkeypatch.setenv('AI_PLATFORM_DYNAMIC_CATALOG','1')
+    monkeypatch.setenv('AI_TENANT_MONTHLY_SPEND',json.dumps({A:True}))
+    monkeypatch.setenv('OPENAI_API_KEY','synthetic-provider-key')
+    monkeypatch.setattr(catalog,'audio_models',lambda:('whisper-1',))
+    monkeypatch.setattr(catalog,'revision',lambda:42)
+    db.execute("UPDATE saas_tenant_integrations SET secrets=NULL WHERE tenant_id=%s::uuid AND provider='chat_ai'",(A,))
+    db.commit()
+    return ready
+
+
+def test_platform_standalone_audio_uses_one_key_and_common_balance(private_platform_audio):
+    db,data,provider,download,sent=private_platform_audio
+    with db.cursor() as cur:
+        budget.reserve(cur,A,'existing-text','news_classify','gpt-4.1',1000,1000,
+                       _bounded_prices=(7_000_000,28_000_000))
+    db.commit()
+    preview=flow.preview(PROFILE,data)
+    assert preview['effective_model']=='whisper-1' and preview['price']['reserve_microusd']==30000
+    proposal=command(data,preview)
+    done=flow.execute(PROFILE,proposal)
+    assert done['requested_attempt']['state']=='completed' and done['latest_success']['text']=='synthetic speech'
+    assert list(provider.call_args.args[:2])==['synthetic-provider-key','whisper-1']
+    assert 'synthetic-provider-key' not in json.dumps(done)
+    assert sorted(db.execute('SELECT kind,state,reserved_microusd FROM saas_ai_spend_reservations'),key=lambda row:row['kind'])==[
+        {'kind':'dialog_audio_asr','state':'settled','reserved_microusd':30000},
+        {'kind':'news_classify','state':'reserved','reserved_microusd':35000}]
+    with db.cursor() as cur:
+        assert budget.company_limit_status(cur,A)['remaining_microusd']==2935000
+    assert flow.execute(PROFILE,proposal)['requested_attempt']['id']==done['requested_attempt']['id']
+    provider.assert_called_once()
+
+
+def test_platform_audio_unavailable_without_model_or_monthly_allowance(private_platform_audio,monkeypatch):
+    db,data,provider,download,_=private_platform_audio
+    import tenant_platform_model_catalog as catalog
+    monkeypatch.setattr(catalog,'audio_models',lambda:())
+    assert flow.preview(PROFILE,data)['blocked_reason']=='platform_audio_unavailable'
+    monkeypatch.setattr(catalog,'audio_models',lambda:('whisper-1',))
+    monkeypatch.delenv('AI_TENANT_MONTHLY_SPEND')
+    assert flow.preview(PROFILE,data)['blocked_reason']=='platform_audio_unavailable'
+    provider.assert_not_called()
+    download.assert_not_called()
+    assert db.execute('SELECT 1 FROM saas_ai_spend_reservations')==[]
+
+
+def test_platform_audio_pre_dispatch_key_rotation_releases_hold(private_platform_audio,monkeypatch):
+    db,data,provider,_,_=private_platform_audio
+    real=flow.AudioExecution.check
+    def rotate(execution):
+        monkeypatch.setenv('OPENAI_API_KEY','another-synthetic-provider-key')
+        return real(execution)
+    monkeypatch.setattr(flow.AudioExecution,'check',rotate)
+    done=flow.execute(PROFILE,command(data,flow.preview(PROFILE,data)))
+    assert done['requested_attempt']['state']=='failed_safe'
+    provider.assert_not_called()
+    assert db.execute('SELECT state,actual_microusd FROM saas_ai_spend_reservations')==[{'state':'released','actual_microusd':0}]

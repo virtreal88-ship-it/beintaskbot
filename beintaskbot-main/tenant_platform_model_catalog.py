@@ -15,6 +15,7 @@ TTL_SECONDS=15*60
 _guard=Lock()
 _signature=None
 _model_ids=()
+_audio_ids=()
 _deadline=0.0
 _next_attempt=0.0
 _busy=False
@@ -44,6 +45,13 @@ def current():
         return _model_ids if identity and identity==_signature and monotonic()<_deadline else ()
 
 
+def audio_models():
+    """Current credential-bound discovery, separate from selectable text models."""
+    identity=_identity(_key()) if enabled() else None
+    with _guard:
+        return _audio_ids if identity and identity==_signature and monotonic()<_deadline else ()
+
+
 def revision():
     identity=_identity(_key()) if enabled() else None
     with _guard:
@@ -64,7 +72,7 @@ def _candidates(ids):
 def refresh():
     """Single flight. Dropping or rotating credentials invalidates the cached IDs."""
     from tenant_chat_ai_provider import ChatAIProviderError,list_models
-    global _signature,_model_ids,_deadline,_next_attempt,_busy,_revision
+    global _signature,_model_ids,_audio_ids,_deadline,_next_attempt,_busy,_revision
     if not enabled():
         return ()
     key=_key()
@@ -74,17 +82,20 @@ def refresh():
     with _guard:
         now=monotonic()
         if identity!=_signature:
-            _signature,_model_ids,_deadline,_next_attempt=identity,(),0.0,0.0
+            _signature,_model_ids,_audio_ids,_deadline,_next_attempt=identity,(),(),0.0,0.0
             _revision+=1
         if _busy or now<_next_attempt:
             return _model_ids if now<_deadline else ()
         _busy=True
     try:
-        ids=_candidates(list_models(key,max_models=2000))
+        from tenant_ai_asr_model import MODELS
+        models=list_models(key,max_models=2000,include_audio=True)
+        ids=_candidates(models)
+        audio=tuple(sorted(set(models)&set(MODELS)))
     except ChatAIProviderError as error:
         with _guard:
             if _signature==identity and error.status_code in (401,403):
-                _model_ids,_deadline=(),0.0
+                _model_ids,_audio_ids,_deadline=(),(),0.0
                 _revision+=1
         return current()
     except Exception:
@@ -92,9 +103,9 @@ def refresh():
     else:
         with _guard:
             if _signature==identity and _identity(_key())==identity:
-                if ids!=_model_ids or monotonic()>=_deadline:
+                if ids!=_model_ids or audio!=_audio_ids or monotonic()>=_deadline:
                     _revision+=1
-                _model_ids,_deadline=ids,monotonic()+TTL_SECONDS
+                _model_ids,_audio_ids,_deadline=ids,audio,monotonic()+TTL_SECONDS
         return current()
     finally:
         with _guard:

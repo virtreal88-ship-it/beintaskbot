@@ -821,6 +821,133 @@ body[data-app-ui=kwid] .app-avatar-button{position:relative;border-radius:50%}
     const x=(await api('/api/platform/crm/native/deals/'+dealId)).deal;
     return api('/api/platform/crm/native/deals/'+dealId,{method:'POST',body:JSON.stringify({title:x.title,pipeline_id:x.pipeline_id,stage_id:x.stage_id,contact_id:contactId||null,responsible_id:x.responsible_id||null,channel_id:x.channel_id||null,conversation_id:x.conversation_id||'',description:x.description||''})});
   }
+  function mountNativeDealLifecycle(parent,id,current){
+    const lang=window.tenantI18n?.language;
+    const c=({ru:{title:'Изменения сделки',created:'Сделка создана',stage_changed:'Этап изменён',responsible_changed:'Ответственный изменён',empty:'Новые изменения ещё не записаны.',more:'Ранее',again:'Повторить загрузку',error:'Не удалось загрузить изменения.'},
+      en:{title:'Deal changes',created:'Deal created',stage_changed:'Stage changed',responsible_changed:'Assignee changed',empty:'No changes recorded yet.',more:'Earlier',again:'Try again',error:'Could not load changes.'},
+      az:{title:'Sövdələşmə dəyişiklikləri',created:'Sövdələşmə yaradıldı',stage_changed:'Mərhələ dəyişdi',responsible_changed:'Məsul əməkdaş dəyişdi',empty:'Hələ yeni dəyişiklik yoxdur.',more:'Daha əvvəl',again:'Yenidən yoxla',error:'Dəyişikliklər yüklənmədi.'}}[lang]||
+      {title:'Sövdələşmə dəyişiklikləri',created:'Sövdələşmə yaradıldı',stage_changed:'Mərhələ dəyişdi',responsible_changed:'Məsul əməkdaş dəyişdi',empty:'Hələ yeni dəyişiklik yoxdur.',more:'Daha əvvəl',again:'Yenidən yoxla',error:'Dəyişikliklər yüklənmədi.'});
+    const section=document.createElement('section'),title=document.createElement('h3'),list=document.createElement('ol');
+    const notice=document.createElement('p'),button=document.createElement('button');
+    title.textContent=c.title;section.dataset.dealLifecycle='';notice.className='sub';notice.setAttribute('role','status');
+    button.type='button';button.className='outline';button.textContent=c.more;button.hidden=true;
+    section.append(title,list,notice,button);parent.append(section);let before=null,busy=false;
+    const load=async()=>{
+      if(!current()||busy)return;
+      busy=true;button.disabled=true;notice.textContent='…';
+      try{
+        const query=new URLSearchParams({lifecycle:'1',expected_tenant_id:String(state.me?.tenant_id),
+          expected_user_id:String(state.me?.telegram_id),...(before?{before}:{})});
+        const response=await api('/api/platform/crm/native/deals/'+encodeURIComponent(id)+'?'+query);
+        if(!current()||!section.isConnected)return;
+        if(!Array.isArray(response.events)||response.events.length>50)throw Error('invalid_lifecycle');
+        const known=new Set(['created','stage_changed','responsible_changed']);
+        for(const entry of response.events){
+          if(!known.has(entry?.kind)||typeof entry.at!=='string')continue;
+          const at=new Date(entry.at);
+          if(!Number.isFinite(at.getTime()))continue;
+          const row=document.createElement('li');
+          row.textContent=c[entry.kind]+' · '+at.toLocaleString(({ru:'ru-RU',az:'az-AZ',en:'en-GB'})[lang]||'az-AZ');
+          list.append(row);
+        }
+        notice.textContent=list.children.length?'':c.empty;
+        if(response.next_before===before&&before)throw Error('invalid_lifecycle_cursor');
+        before=typeof response.next_before==='string'&&/^[0-9a-f-]{36}$/i.test(response.next_before)?response.next_before:null;
+        button.hidden=!before;button.textContent=c.more;
+      }catch{if(current()&&section.isConnected){notice.textContent=c.error;button.hidden=false;button.textContent=c.again;}}
+      finally{busy=false;button.disabled=false;}
+    };
+    button.onclick=load;void load();
+  }
+  async function mountNativeDealSources(parent,id,current,modal){
+    const c=({ru:{title:'Переписка по сделке',partial:'Показаны не все источники. Проверьте доступность каналов.',widget:'Виджет сайта'},
+      az:{title:'Sövdələşmə üzrə yazışmalar',partial:'Bütün mənbələr göstərilmir. Kanalları yoxlayın.',widget:'Sayt vidceti'},
+      en:{title:'Linked conversations',partial:'Some sources are not listed. Check channel availability.',widget:'Website widget'}}[window.tenantI18n?.language]||
+      {title:'Sövdələşmə üzrə yazışmalar',partial:'Bütün mənbələr göstərilmir. Kanalları yoxlayın.',widget:'Sayt vidceti'});
+    const section=document.createElement('section'),title=document.createElement('h3'),status=document.createElement('p'),choices=document.createElement('div');
+    title.textContent=c.title;status.setAttribute('role','status');status.className='sub';status.textContent='…';
+    section.dataset.dealHistorySources='';section.append(title,choices,status);parent.append(section);
+    const member=state.me,identity={expected_tenant_id:String(member?.tenant_id),expected_user_id:String(member?.telegram_id)};
+    const valid=()=>current()&&section.isConnected&&String(state.me?.tenant_id)===identity.expected_tenant_id&&String(state.me?.telegram_id)===identity.expected_user_id;
+    const labels={connect:'WhatsApp',instagram:'Instagram',tiktok:'TikTok',operator_widget:c.widget};
+    try{
+      const result=await api('/api/platform/crm/native/deals/'+encodeURIComponent(id)+'?'+new URLSearchParams({...identity,history_sources:'1'}));
+      if(!valid())return;
+      if(!Array.isArray(result.routes)||result.routes.length>13)throw Error('invalid_history_sources');
+      const count=new Map(),used=new Set();
+      for(const route of result.routes){
+        if(!Object.hasOwn(labels,route?.provider)||typeof route.channel_id!=='string'||typeof route.conversation_id!=='string')continue;
+        const key=[route.provider,route.channel_id,route.conversation_id].join(':');
+        if(used.has(key))continue;used.add(key);
+        const index=(count.get(route.provider)||0)+1;count.set(route.provider,index);
+        const button=document.createElement('button');button.type='button';button.className='outline';
+        button.textContent=labels[route.provider]+(index===1?'':' '+index);
+        button.onclick=async()=>{
+          if(!valid())return;
+          modal.classList.remove('show');window.tenantAppNavigate?.('dialogs',true);
+          try{
+            if(route.provider==='instagram'||route.provider==='tiktok'){
+              if(!await window.tenantInstagramCrm?.openChannel(route,member))throw Error('source_unavailable');
+            }else await window.tenantOperator?.openDialog(route);
+          }catch{
+            const banner=$('operatorNotice');
+            if(banner&&String(state.me?.tenant_id)===identity.expected_tenant_id&&String(state.me?.telegram_id)===identity.expected_user_id)
+              banner.textContent=c.partial;
+          }
+        };
+        choices.append(button);
+      }
+      status.textContent=result.incomplete||result.limited?c.partial:'';
+      section.hidden=!choices.children.length&&!status.textContent;
+    }catch{if(valid())status.textContent=c.partial;}
+  }
+  async function mountNativeDealEvidence(parent,id,current,modal){
+    const copies={
+      ru:{title:'Связанные события',partial:'В ленте показаны последние записи.',error:'Не удалось загрузить связанные события.',
+        task_created:'Задача создана',task_completed:'Задача выполнена',ai_deal_created:'ИИ создал сделку',ai_deal_stage:'ИИ сменил этап',ai_deal_responsible:'ИИ назначил ответственного',case_opened:'Обращение создано',staff_comment:'Внутренний комментарий',call_missed:'Пропущенный звонок',call_rejected:'Отклонённый звонок',call_observed:'Событие звонка'},
+      az:{title:'Əlaqəli hadisələr',partial:'Son qeydlər göstərilir.',error:'Əlaqəli hadisələr yüklənmədi.',
+        task_created:'Tapşırıq yaradıldı',task_completed:'Tapşırıq tamamlandı',ai_deal_created:'AI sövdələşmə yaratdı',ai_deal_stage:'AI mərhələni dəyişdi',ai_deal_responsible:'AI məsulu təyin etdi',case_opened:'Müraciət yaradıldı',staff_comment:'Daxili şərh',call_missed:'Buraxılmış zəng',call_rejected:'Rədd edilmiş zəng',call_observed:'Zəng hadisəsi'},
+      en:{title:'Related events',partial:'Showing the most recent events.',error:'Could not load related events.',
+        task_created:'Task created',task_completed:'Task completed',ai_deal_created:'AI created the deal',ai_deal_stage:'AI changed the stage',ai_deal_responsible:'AI assigned responsibility',case_opened:'Support case created',staff_comment:'Internal comment',call_missed:'Missed call',call_rejected:'Declined call',call_observed:'Call event'}
+    };
+    const lang=window.tenantI18n?.language||'az',c=copies[lang]||copies.az;
+    const section=document.createElement('section'),title=document.createElement('h3'),list=document.createElement('ol'),status=document.createElement('p');
+    title.textContent=c.title;status.className='sub';status.setAttribute('role','status');status.textContent='…';
+    section.dataset.dealHistoryEvidence='';section.append(title,list,status);parent.append(section);
+    const scope={expected_tenant_id:String(state.me?.tenant_id),expected_user_id:String(state.me?.telegram_id)};
+    const valid=()=>section.isConnected&&current()&&scope.expected_tenant_id===String(state.me?.tenant_id)&&scope.expected_user_id===String(state.me?.telegram_id);
+    const allowed=new Set(['task_created','task_completed','ai_deal_created','ai_deal_stage','ai_deal_responsible','case_opened','staff_comment','call_missed','call_rejected','call_observed']);
+    try{
+      const data=await api('/api/platform/crm/native/deals/'+encodeURIComponent(id)+'?'+new URLSearchParams({...scope,history_evidence:'1'}));
+      if(!valid())return;
+      if(!Array.isArray(data.events)||data.events.length>50)throw Error('invalid_history_evidence');
+      for(const item of data.events){
+        if(!allowed.has(item?.kind)||typeof item.id!=='string'||!/^[0-9a-f-]{36}$/i.test(item.id)||typeof item.at!=='string')continue;
+        const at=new Date(item.at);
+        if(!Number.isFinite(at.getTime()))continue;
+        const row=document.createElement('li'),label=c[item.kind]+' · '+at.toLocaleString(({ru:'ru-RU',az:'az-AZ',en:'en-GB'})[lang]||'az-AZ');
+        if(item.kind.startsWith('task_')){
+          const link=document.createElement('button');link.type='button';link.className='outline';link.textContent=label;
+          link.onclick=()=>{if(valid())void window.tenantTaskFlow?.openLinkedTask(item.id,{kind:'deal',id:String(id)});};
+          row.append(link);
+        }else if(item.kind==='case_opened'){
+          const link=document.createElement('button');link.type='button';link.className='outline';link.textContent=label;
+          link.onclick=()=>{if(valid())void window.tenantSupportInbox?.openLinked(item.id);};
+          row.append(link);
+        }else if((item.kind==='staff_comment'||item.kind.startsWith('call_'))&&item.route?.provider==='connect'){
+          const link=document.createElement('button');link.type='button';link.className='outline';link.textContent=label;
+          link.onclick=()=>{if(valid()){
+            modal.classList.remove('show');window.tenantAppNavigate?.('dialogs',true);
+            void window.tenantOperator?.openDialog(item.route);
+          }};
+          row.append(link);
+        }else row.textContent=label;
+        list.append(row);
+      }
+      status.textContent=data.limited===true?c.partial:'';
+      section.hidden=!list.children.length&&!status.textContent;
+    }catch{if(valid())status.textContent=c.error;}
+  }
   function renderNativeDealCard(x,current,historyContext){
     const body=$('nativeEntityBody'),modal=$('nativeEntityCard'),card=window.tenantKommoDealCard,c=card.copy();
     const labels=({ru:{edit:'Редактировать',link:'Привязать',unlink:'Отвязать',tasks:'Задачи',open:'Открыть',empty:'К сделке пока не привязаны задачи.'},
@@ -924,11 +1051,17 @@ body[data-app-ui=kwid] .app-avatar-button{position:relative;border-radius:50%}
         }catch(error){if(current())node.textContent=error.message;}
       }});
     }
-    if(historyContext&&window.tenantCrmSyncHistory){
+    if(x.actions?.view!==false){
       const node=document.createElement('section');let loaded=false;
       sections.push({key:'history',label:c.history,node,load:()=>{
         if(loaded)return;loaded=true;
-        window.tenantCrmSyncHistory.mount({type:'deal',id:x.id,parent:node,context:historyContext,current,readable:x.actions?.view!==false});
+        void mountNativeDealSources(node,x.id,current,modal);
+        mountNativeDealLifecycle(node,x.id,current);
+        void mountNativeDealEvidence(node,x.id,current,modal);
+        if(historyContext&&window.tenantCrmSyncHistory){
+          const sync=document.createElement('div');node.append(sync);
+          window.tenantCrmSyncHistory.mount({type:'deal',id:x.id,parent:sync,context:historyContext,current,readable:true});
+        }
       }});
     }
     const stage=document.createElement('div');stage.className='deal-stage-bar';
@@ -1184,7 +1317,7 @@ body[data-app-ui=kwid] .app-avatar-button{position:relative;border-radius:50%}
       return accounts.map(({account})=>({account,search:term,label:account.startsWith('@')?account:'@'+account}));
     },item=>draft.operatorCompany=item?{account:item.account,search:item.search}:null,canReadOperator);
   }
-  async function openNativeDealCreate({title='',dialogPhone,sourceTaskId=null,onSaved=null,onClose=null,createRelated=null}={}){
+  async function openNativeDealCreate({title='',dialogPhone,sourceTaskId=null,salesTaskVersion=null,onSaved=null,onClose=null,createRelated=null}={}){
     if(!nativeAction('deals','create')||$('nativeDealModal').classList.contains('show'))return;
     resetNativeDealForm();
     $('nativeDealTitle').value=title.trim().slice(0,240);
@@ -1192,7 +1325,7 @@ body[data-app-ui=kwid] .app-avatar-button{position:relative;border-radius:50%}
     const fromDialog=dialogPhone!==undefined;
     if(fromDialog||sourceTaskId)setupDialogDealDraft(dialogPhone||'');
     if(sourceTaskId||createRelated){
-      Object.assign(dialogDealDraft,{sourceTaskId,onSaved,onClose,createRelated});
+      Object.assign(dialogDealDraft,{sourceTaskId,salesTaskVersion,onSaved,onClose,createRelated});
       $('nativeDealContactLookup').hidden=$('nativeDealOperatorLookup').hidden=$('nativeDealPhoneField').hidden=true;
     }
     notice('nativeDealModalError','');
@@ -1218,7 +1351,7 @@ body[data-app-ui=kwid] .app-avatar-button{position:relative;border-radius:50%}
     $('nativeDealForm').querySelector('[type=submit]').disabled=false;
     nativeDealRelationContext=null;window.tenantCrmSaveReceipt?.clear('nativeDealSyncReceipt');$('nativeDealForm').reset();$('nativeDealId').value='';$('nativeDealChannel').value='';$('nativeDealConversation').value='';$('nativeDealCompany').dataset.current='';fillNativeStages();$('nativeDealForm').dataset.dirty='false'};$('nativeDealPipeline').onchange=()=>fillNativeStages();$('nativeDealForm').onsubmit=async e=>{e.preventDefault();const form=e.currentTarget,button=form.querySelector('[type=submit]');if(button.disabled)return;button.disabled=true;const id=$('nativeDealId').value,draft=dialogDealDraft;const body={title:$('nativeDealTitle').value,pipeline_id:$('nativeDealPipeline').value,stage_id:$('nativeDealStage').value,contact_id:$('nativeDealContact').value||null,responsible_id:$('nativeDealResponsible').value||null,channel_id:$('nativeDealChannel').value||null,conversation_id:$('nativeDealConversation').value,description:$('nativeDealDescription').value};
     if(draft){
-      if(draft.sourceTaskId)Object.assign(body,{id:draft.id,source_task_id:draft.sourceTaskId,contact_id:null});
+      if(draft.sourceTaskId)Object.assign(body,{id:draft.id,source_task_id:draft.sourceTaskId,contact_id:null,...(draft.salesTaskVersion?{expected_source_task_updated_at:draft.salesTaskVersion}:{})});
       else{
         Object.assign(body,{id:draft.id,dialog_phone:draft.phone,contact_id:draft.contact});
         if(draft.operatorCompany)body.operator_company=draft.operatorCompany;
