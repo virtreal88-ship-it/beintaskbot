@@ -317,3 +317,102 @@ def test_diagnostic_schema_upgrade_preserves_prior_terminal_rows(pilot,db):
         {'status':'skipped','stop_reason':None,'model_started_us':None}]
     model.assert_not_called()
     send.assert_not_called()
+
+
+@pytest.mark.parametrize(('platform_available','model_allowed','token_cap','expected_reason'),[
+    (True,True,0,None),
+    (False,True,0,'model_credential_unavailable'),
+    (True,False,0,'platform_model_not_allowed'),
+    (True,True,300,'platform_token_cap_unsupported'),
+])
+def test_automatic_without_chat_ai_integration_uses_only_admitted_platform(
+        pilot,db,monkeypatch,platform_available,model_allowed,token_cap,expected_reason):
+    import tenant_ai_agent_key_policy as policy
+
+    _,_,model,send=pilot
+    db.execute("DELETE FROM saas_tenant_integrations WHERE tenant_id=%s AND provider='chat_ai'",(A,))
+    db.commit()
+    monkeypatch.setenv('OPENAI_API_KEY','synthetic-platform-only')
+    monkeypatch.setattr(policy,'platform_key_ready',lambda tenant,agent,provider: (
+        platform_available and (tenant,agent,provider)==(A,AGENT,'instagram')))
+    monkeypatch.setattr(policy,'platform_model_allowed',lambda _:model_allowed)
+    monkeypatch.setattr(policy,'platform_token_limit',lambda _:token_cap)
+    monkeypatch.setattr(worker,'platform_model_allowed',lambda _:model_allowed)
+    monkeypatch.setattr(worker,'choose_api_credential',policy.choose_api_credential)
+    decrypt=Mock(side_effect=AssertionError('no BYOK for this company'))
+    monkeypatch.setattr(worker,'_fernet',decrypt)
+
+    for _ in range(3):asyncio.run(worker.deliver())
+    row=db.execute("SELECT status,stop_reason,model_started_us FROM saas_instagram_automatic_arrivals WHERE message_id='fresh'")[0]
+    assert row['stop_reason']==expected_reason
+    decrypt.assert_not_called()
+    if expected_reason is None:
+        assert row['status']=='sent' and row['model_started_us'] is not None
+        model.assert_called_once()
+        assert model.call_args.args[0]=='synthetic-platform-only'
+        send.assert_called_once()
+    else:
+        assert row['status']=='skipped' and row['model_started_us'] is None
+        model.assert_not_called()
+        send.assert_not_called()
+
+
+@pytest.mark.parametrize('reason',['wrong-tenant','wrong-provider','integration-replaced','emergency-stop'])
+def test_configured_chat_ai_binding_or_revision_still_blocks_dispatch(pilot,db,monkeypatch,reason):
+    import json
+    from cryptography.fernet import Fernet
+    _,_,model,send=pilot
+    choose=Mock(return_value=('synthetic-platform','platform'))
+    if reason in ('wrong-tenant','wrong-provider'):
+        key=Fernet(Fernet.generate_key())
+        bad={'tenant_id':A if reason=='wrong-provider' else str(uuid4()),
+             'provider':'not-chat-ai' if reason=='wrong-provider' else 'chat_ai',
+             'api_key':'synthetic'}
+        db.execute("UPDATE saas_tenant_integrations SET secrets=%s WHERE tenant_id=%s AND provider='chat_ai'",
+                   (key.encrypt(json.dumps(bad).encode()),A))
+        db.commit()
+        monkeypatch.setattr(worker,'_fernet',lambda:key)
+        monkeypatch.setattr(worker,'choose_api_credential',choose)
+    else:
+        def change_config(*args,**kwargs):
+            if reason=='integration-replaced':
+                db.execute("UPDATE saas_tenant_integrations SET updated_at=clock_timestamp() WHERE tenant_id=%s AND provider='chat_ai'",(A,))
+            else:
+                db.execute("UPDATE saas_ai_agent_settings SET emergency_stop=TRUE WHERE tenant_id=%s",(A,))
+            db.commit()
+            return 'Synthetic draft',{}
+        model.side_effect=change_config
+
+    for _ in range(3):asyncio.run(worker.deliver())
+    if reason in ('wrong-tenant','wrong-provider'):
+        choose.assert_not_called()
+        model.assert_not_called()
+        code='credential_binding'
+    else:
+        model.assert_called_once()
+        code='company_policy_changed' if reason=='integration-replaced' else 'company_policy_blocks'
+    send.assert_not_called()
+    assert db.execute("SELECT status,stop_reason FROM saas_instagram_automatic_arrivals WHERE message_id='fresh'")==[
+        {'status':'skipped','stop_reason':code}]
+
+
+def test_platform_only_auto_does_not_bypass_monetary_reservation(pilot,db,monkeypatch):
+    import tenant_ai_agent_key_policy as policy
+    from tenant_linear_policy import TenantLinearError
+
+    _,_,model,send=pilot
+    db.execute("DELETE FROM saas_tenant_integrations WHERE tenant_id=%s AND provider='chat_ai'",(A,))
+    db.commit()
+    monkeypatch.setattr(policy,'platform_key_ready',lambda *_:True)
+    monkeypatch.setattr(policy,'platform_token_limit',lambda _:0)
+    monkeypatch.setattr(worker,'platform_model_allowed',lambda _:True)
+    monkeypatch.setattr(worker,'choose_api_credential',lambda *_:('synthetic-platform','platform'))
+    reserve=Mock(side_effect=TenantLinearError('ai_spend_budget_exhausted',429))
+    monkeypatch.setattr(worker,'reserve',reserve)
+    for _ in range(3):asyncio.run(worker.deliver())
+    reserve.assert_called_once()
+    assert reserve.call_args.args[1:2]==(A,)
+    model.assert_not_called()
+    send.assert_not_called()
+    assert db.execute("SELECT status,model_started_us FROM saas_instagram_automatic_arrivals WHERE message_id='fresh'")==[
+        {'status':'unknown','model_started_us':None}]
