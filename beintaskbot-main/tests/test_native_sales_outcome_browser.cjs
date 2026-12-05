@@ -10,7 +10,7 @@ const fixture=()=>{
   ...row,
   ...(outcome.instagramOrigin?{responsible_id:11}:{}),
   ...(outcome.follow?{responsible_id:11,ordinary_dialog_read:true,
-    related_dialog:{provider:'connect',channel_id:f.A,conversation_id:'synthetic-thread',lead_id:41}}:{}),
+    related_dialog:{provider:outcome.widget?'operator_widget':'connect',channel_id:f.A,conversation_id:'synthetic-thread',lead_id:41}}:{}),
   ...(outcome.sales?{
     sales_handoff:{product:'CRM',phone_state:'missing'},sales_outcome:outcome.saved,
     // Even a faulty linked read must not expose the ordinary completion picker.
@@ -114,7 +114,7 @@ const fixture=()=>{
    await state({saved:'callback',follow:false,instagramOrigin:true,sequence:null,approve:false});
    await page.evaluate(()=>{
      window.tenantInstagramCrm={origins:async(_host,kind,id,isCurrent,_open,onUnique)=>{
-       if(kind==='task'&&id===window.taskFlowFixture.task&&isCurrent())
+       if(window.salesOutcomeFixture.instagramOrigin&&kind==='task'&&id===window.taskFlowFixture.task&&isCurrent())
          onUnique({provider:'instagram',channel_id:window.taskFlowFixture.A,
            conversation_id:'exact-ig-thread',source_revision:'b'.repeat(64)});
      }};
@@ -125,7 +125,14 @@ const fixture=()=>{
    const igCommand=await page.evaluate(()=>window.salesOutcomeFixture.followWrites.at(-1));
    assert.equal(igCommand.provider,'instagram');assert.equal(igCommand.source_revision,'b'.repeat(64));
    assert.equal(igCommand.lead_id,0);
-   await close.click();await state({saved:'demo',follow:false,instagramOrigin:false});
+   await close.click();
+   await state({saved:'callback',follow:true,widget:true,instagramOrigin:false,sequence:null,approve:false});
+   assert(await open());await follow.click();await slot.locator('select').selectOption('10000000-0000-4000-8000-000000000001');
+   await slot.locator('button').click();await slot.getByText(/Сообщение клиенту не отправлено/).waitFor();
+   const widgetCommand=await page.evaluate(()=>window.salesOutcomeFixture.followWrites.at(-1));
+   assert.equal(widgetCommand.provider,'operator_widget');assert.equal(widgetCommand.lead_id,41);
+   assert.equal(widgetCommand.source_revision,undefined,'current widget source proof is server-owned');
+   await close.click();await state({saved:'demo',follow:false,widget:false,instagramOrigin:false});
    assert(await linked());await display.waitFor();assert.equal(await action.count(),0);assert.equal(await choose.count(),0);await close.click();
    assert(await open());await action.click();await choose.waitFor();
    assert.equal(await choose.inputValue(),'','reopen does not preselect an old outcome');

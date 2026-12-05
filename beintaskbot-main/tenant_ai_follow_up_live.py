@@ -139,7 +139,7 @@ def execute(profile,data,*,evidence=None):
     fields={'provider','channel_id','conversation_id','lead_id','action'}
     action = data.get('action')
     extra = {'list':set(),'start':{'scenario_id','scenario_version'},'cancel':{'sequence_id'}}
-    if data.get('provider') in ('connect','instagram'):
+    if data.get('provider') in ('connect','instagram','operator_widget'):
         extra.update(list_sales={'task_id'},start_sales={'task_id','scenario_id','scenario_version'})
     if data.get('provider')=='instagram':
         fields.add('source_revision')
@@ -265,8 +265,8 @@ def _check(cur, row, profile, *, at_approval=False,evidence=None):
         evidence_row=completion(cur,profile,route,route.get('sales_task_id'))
         if (evidence_row['event']!=config['sales_event'] or evidence_row['event_id']!=route.get('sales_event_id')
                 or assignment!=route.get('sales_assignment')
-                or (route['provider']=='instagram' and not source_seen_before(cur,tenant,
-                    (evidence or {}).get('message'),evidence_row['at'],route=route,evidence=evidence))
+                or (route['provider'] in ('instagram','operator_widget') and not source_seen_before(cur,tenant,
+                    _message(cur,tenant,route,evidence),evidence_row['at'],route=route,evidence=evidence))
                 or grants['grants'].get('task.create') not in ('approval','automatic')):
             raise TenantLinearError('ai_follow_up_changed',409)
     elif route.get('sales_task_id'):

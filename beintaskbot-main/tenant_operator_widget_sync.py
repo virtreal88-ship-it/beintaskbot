@@ -93,18 +93,28 @@ def snapshot(cur, tenant, credentials, routes, login):
         )
 
 
-def ingest(cur, route, messages, full):
+def ingest(cur, route, messages, full, *, source_generation=None):
     key = scope(route)
+    if source_generation is not None:
+        # Network I/O finished before this lock. A login/rebind during history
+        # retrieval cannot attest stale pages to the new source generation.
+        binding = operator._operator_row(cur, key[0])
+        if (not binding or binding["status"] != "connected"
+                or operator._link_connection_scope(binding) != (source_generation, key[1])):
+            return False
     cur.execute("SELECT * FROM saas_widget_dialogs WHERE " + KEY + " AND visible FOR UPDATE", key)
     current = cur.fetchone()
     if not current or any(
         current[k] != route[k] for k in ("revision", "high_id", "before_id", "upstream_at")
     ):
-        return
+        return False
     # Resume an interrupted traversal from its durable page boundary. Newly arriving
     # messages are picked up by the next traversal from the head.
-    cur.execute("SELECT started_at FROM saas_widget_sources WHERE tenant_id=%s AND instance=%s", key[:2])
-    cutoff = stamp(cur.fetchone()["started_at"])
+    cur.execute("SELECT started_at,generation FROM saas_widget_sources WHERE tenant_id=%s AND instance=%s FOR SHARE", key[:2])
+    source = cur.fetchone()
+    if not source or (source_generation is not None and source["generation"] != source_generation):
+        return False
+    cutoff = stamp(source["started_at"])
     reached_cutoff = False
     ids = []
     for msg in messages:
@@ -116,12 +126,16 @@ def ingest(cur, route, messages, full):
         if at <= cutoff:
             reached_cutoff = True
             continue
+        proven = source_generation is not None and msg["sender"] == "client"
         cur.execute(
             """INSERT INTO saas_widget_messages
-            (tenant_id,instance,chat_id,identity,mid,sender,author,body,attachment,at,fresh)
-            VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,true)
+            (tenant_id,instance,chat_id,identity,mid,sender,author,body,attachment,at,fresh,
+             first_seen_at,first_seen_generation,first_seen_revision)
+            VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,true,
+                   CASE WHEN %s THEN clock_timestamp() END,%s,%s)
             ON CONFLICT DO NOTHING RETURNING fresh""",
-            (*key, mid, msg["sender"], msg["name"], msg["text"], msg["attachment"], at),
+            (*key, mid, msg["sender"], msg["name"], msg["text"], msg["attachment"], at,
+             proven, source_generation if proven else None, route["revision"] if proven else None),
         )
         inserted = cur.fetchone()
         if inserted and msg["sender"] == "client":
@@ -152,6 +166,7 @@ def ingest(cur, route, messages, full):
             *key,
         ),
     )
+    return True
 
 
 def _safe_failure(exc):
@@ -232,8 +247,8 @@ def sync_once(tenant, *, stage=None):
                     msgs = _messages(raw, route["chat_id"], row["client_id"])
                     if route["before_id"] and any(int(m["id"]) >= route["before_id"] for m in msgs):
                         raise ValueError("Invalid widget pagination")
-                    ingest(cur, route, msgs, len(raw) >= PAGE)
-                    _reconcile(cur, tenant, route["chat_id"], route["revision"], raw)
+                    if ingest(cur, route, msgs, len(raw) >= PAGE, source_generation=credentials["generation"]):
+                        _reconcile(cur, tenant, route["chat_id"], route["revision"], raw)
                     db.commit()
                 except (operator.OperatorError, ValueError):
                     db.rollback()

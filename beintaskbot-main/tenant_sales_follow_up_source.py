@@ -7,7 +7,7 @@ from tenant_sales_follow_up_policy import task_trigger
 
 def completion(cur, profile, route, task_id):
     from tenant_scoped_access_store import read_access_profile
-    if route['provider'] not in ('connect','instagram'):
+    if route['provider'] not in ('connect','instagram','operator_widget'):
         raise TenantLinearError('sales_follow_up_source_unavailable',409)
     actor=profile['telegram_id']
     current=read_access_profile(cur,profile['tenant_id'],actor)
@@ -39,6 +39,11 @@ def completion(cur, profile, route, task_id):
     event=task_trigger(evidence.get('previous_status'),evidence.get('status'),row['sales_outcome'])
     route_fields=('provider','channel_id','conversation_id',
                   'source_revision' if route['provider']=='instagram' else 'lead_id')
+    if route['provider']=='operator_widget':
+        from tenant_ai_tool_source import widget_origin
+        binding=widget_origin(cur,profile['tenant_id'],actor,route,write=True)
+        if origin.get('source_revision')!=binding['source_revision']:
+            raise TenantLinearError('sales_follow_up_source_unavailable',409)
     if (not event or evidence.get('sales_outcome')!=row['sales_outcome'] or origin.get('kind')!='dialog'
             or any(origin.get(key)!=route[key] for key in route_fields)):
         raise TenantLinearError('sales_follow_up_source_unavailable',409)
@@ -62,6 +67,21 @@ def source_seen_before(cur, tenant, message, observed_at, *, route, evidence=Non
         since=observed_at.astimezone(timezone.utc)-datetime(1970,1,1,tzinfo=timezone.utc)
         completed_us=(since.days*86400+since.seconds)*1_000_000+since.microseconds
         return seen<completed_us
+    if route['provider']=='operator_widget':
+        if message['direction']!='incoming':
+            return False
+        cur.execute("""SELECT 1 FROM saas_widget_dialogs d
+          JOIN saas_widget_sources s USING (tenant_id,instance)
+          JOIN saas_widget_messages m USING (tenant_id,instance,chat_id,identity)
+          WHERE d.tenant_id=%s AND d.instance=%s AND d.chat_id=%s AND d.identity=%s
+            AND d.visible AND d.state='accepted' AND d.before_id IS NULL
+            AND d.fetched_at=d.upstream_at AND d.latest_in=m.mid AND d.high_id>=m.mid
+            AND m.mid::text=%s AND m.sender='client'
+            AND m.first_seen_revision=d.revision AND m.first_seen_generation=s.generation
+            AND m.at<=m.first_seen_at AND m.first_seen_at<%s
+          FOR SHARE OF d,s,m""",
+          (tenant,route['channel_id'],route['lead_id'],route['conversation_id'],message['id'],observed_at))
+        return bool(cur.fetchone())
     if route['provider']!='connect':
         return False
     cur.execute("""SELECT COALESCE(happened_at,created_at) <= %s AND created_at<=%s AS contemporaneous

@@ -66,3 +66,88 @@ def test_widget_follow_up_stops_on_external_deal_change(workspace,monkeypatch,ex
         assert state['state']=='active' and state['operation_state']=='pending'
         moved=runtime.resolve(PROFILE,state['operation_id'],{'decision':'approve'})
         assert moved['result']['deal_id']==result['result']['deal_id']
+
+
+@pytest.mark.parametrize('change',[None,'unattested','pending_page','late_seen','newer','rebind','reassigned'])
+def test_widget_callback_needs_complete_current_first_seen_and_staff_confirmation(workspace,monkeypatch,change):
+    from tenant_beinsystems_operator_schema import migrate_widget_queue
+    from tenant_ai_tool_source import widget_origin
+    from tenant_crm_native_tasks import set_task_state
+    from tenant_linear_policy import TenantLinearError
+    from test_operator_widget import CREDENTIALS
+    from test_sales_outcome import create
+    source=CREDENTIALS['connection_instance_id']
+    generation=CREDENTIALS['generation']
+    route={'kind':'dialog','provider':'operator_widget','channel_id':source,
+           'lead_id':15,'conversation_id':'site-client'}
+    metadata={key:value for key,value in CREDENTIALS.items() if key!='token'}
+    monkeypatch.setenv('BEINSYSTEMS_OPERATOR_TENANT_ID',A)
+    monkeypatch.setenv('BEINSYSTEMS_WIDGET_QUEUE_ENABLED','true')
+    with workspace.cursor() as cur:
+        migrate_widget_queue(cur)
+    workspace.execute("INSERT INTO saas_dialog_rollout(tenant_id,mode,activated_at,admission_enabled,generation) VALUES(%s,'active',now(),true,1)",(A,))
+    workspace.execute("INSERT INTO saas_tenant_integrations(tenant_id,provider,status,metadata) VALUES(%s,'beinsystems_operator','connected',%s::jsonb)",(A,runtime._json(metadata)))
+    workspace.execute("INSERT INTO saas_widget_sources(tenant_id,instance,generation,refreshed_at) VALUES(%s,%s,%s,now())",(A,source,generation))
+    workspace.execute("""INSERT INTO saas_widget_dialogs(tenant_id,instance,chat_id,identity,revision,title,
+        upstream_at,fetched_at,visible,writable,high_id,latest_in,state,operator_id,upstream_status)
+        VALUES(%s,%s,15,'site-client','site-rev','Test','rev','rev',true,true,1,1,'accepted',11,'open')""",(A,source))
+    workspace.execute("""INSERT INTO saas_widget_messages(tenant_id,instance,chat_id,identity,mid,sender,
+        author,body,attachment,at,fresh,first_seen_at,first_seen_generation,first_seen_revision)
+        VALUES(%s,%s,15,'site-client',1,'client','Test','Need help',false,now()-interval '2 minutes',
+        true,now()-interval '1 minute',%s,'site-rev')""",(A,source,generation))
+    configure(workspace,'operator_widget',source)
+    tools.settings(PROFILE,AGENT,{'expected_version':0,'grants':{'task.create':'automatic'}})
+    scenario=str(uuid4())
+    from tenant_ai_follow_up_store import execute as save_scenario
+    save_scenario(PROFILE,AGENT,{'action':'save','id':scenario,'expected_version':0,'config':{
+        'name':'Retry Widget call','condition':'No answer by staff','enabled':True,'sales_event':'no_answer',
+        'message_limit':0,'steps':[{'kind':'task.create','delay':1,'unit':'minutes','content':'Call back'}]}})
+    task=create(workspace,sales=True)
+    with workspace.cursor() as cur:
+        origin=widget_origin(cur,A,11,route,write=True)
+    workspace.execute("UPDATE saas_crm_native_tasks SET origin=%s::jsonb WHERE id=%s",(runtime._json(origin),task))
+    workspace.commit()
+    set_task_state(A,task,'completed',actor_id=11,sales_outcome='no_answer')
+    request={key:value for key,value in route.items() if key!='kind'}
+    command={**request,'action':'start_sales','task_id':task,'scenario_id':scenario,'scenario_version':1}
+    if change in ('unattested','pending_page','late_seen'):
+        sql={
+          'unattested':"UPDATE saas_widget_messages SET first_seen_at=NULL",
+          'pending_page':"UPDATE saas_widget_dialogs SET before_id=50",
+          'late_seen':"UPDATE saas_widget_messages SET first_seen_at=(SELECT completed_at+interval '1 second' FROM saas_crm_native_tasks WHERE id=%s)",
+        }[change]
+        workspace.execute(sql,(task,) if change=='late_seen' else ())
+        workspace.commit()
+        with pytest.raises(TenantLinearError,match='ai_follow_up_changed'):
+            live.execute(PROFILE,command)
+        assert workspace.execute("SELECT id FROM saas_ai_follow_up_live")==[]
+        return
+    first=live.execute(PROFILE,command)['sales_sequence']
+    assert live.execute(PROFILE,command)['sales_sequence']==first
+    workspace.execute("UPDATE saas_ai_follow_up_live SET check_at=now(),last_step_at=now()-interval '2 minutes'")
+    workspace.commit()
+    live.tick()
+    state=live.execute(PROFILE,{**request,'action':'list'})['sequences'][0]
+    assert state['operation_state']=='pending' and state['operation_mode']=='approval'
+    if change=='newer':
+        workspace.execute("""INSERT INTO saas_widget_messages(tenant_id,instance,chat_id,identity,mid,sender,
+          author,body,attachment,at,fresh,first_seen_at,first_seen_generation,first_seen_revision)
+          VALUES(%s,%s,15,'site-client',2,'client','Test','Resolved',false,now(),true,now(),%s,'site-rev')""",(A,source,generation))
+        workspace.execute("UPDATE saas_widget_dialogs SET latest_in=2,high_id=2,version=version+1")
+    elif change=='rebind':
+        workspace.execute("UPDATE saas_tenant_integrations SET metadata=%s::jsonb WHERE provider='beinsystems_operator'",
+                          (runtime._json({**metadata,'generation':'new'}),))
+        workspace.execute("UPDATE saas_widget_sources SET generation='new'")
+    elif change=='reassigned':
+        workspace.execute("UPDATE saas_widget_dialogs SET operator_id=22,version=version+1")
+    workspace.commit()
+    if change:
+        with pytest.raises(TenantLinearError):
+            runtime.resolve(PROFILE,state['operation_id'],{'decision':'approve'})
+        assert len(workspace.execute("SELECT id FROM saas_crm_native_tasks"))==1
+    else:
+        applied=runtime.resolve(PROFILE,state['operation_id'],{'decision':'approve'})
+        assert applied['state']=='applied'
+        assert runtime.resolve(PROFILE,state['operation_id'],{'decision':'approve'})==applied
+        assert len(workspace.execute("SELECT id FROM saas_crm_native_tasks"))==2
+        assert workspace.execute("SELECT request_id FROM saas_operator_widget_replies")==[]
