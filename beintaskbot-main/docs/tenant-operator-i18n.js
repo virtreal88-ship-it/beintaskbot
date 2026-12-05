@@ -151,6 +151,12 @@
     reviewDraftNextIncoming:['ИИ предложит черновик на новое входящее','Yeni mesaja AI qaralama təklif edəcək','AI will suggest a draft for new incoming messages'],
     resumeReview:['Возобновить черновики ИИ','AI qaralamalarını davam etdir','Resume AI drafts'],
     resumeDialogAi:['Возобновить ИИ','AI-ni davam etdir','Resume AI'],
+    resumeCheckIdentity:['Возобновление недоступно: не подтверждён источник или номер диалога.',
+      'Davam etmək olmur: dialoqun mənbəyi və ya nömrəsi təsdiqlənməyib.',
+      'Cannot resume: the conversation source or number is not verified.'],
+    resumeCheckAudio:['Возобновление недоступно: не подтверждён исходящий голосовой ответ.',
+      'Davam etmək olmur: göndərilən səsli cavab təsdiqlənməyib.',
+      'Cannot resume: the outgoing voice response is not verified.'],
     resumeReviewConfirm:['Возобновить черновики ИИ в этом диалоге? Ответы автоматически не отправляются.',
       'Bu dialoqda AI qaralamaları davam etsin? Cavablar avtomatik göndərilmir.',
       'Resume AI drafts in this conversation? Replies will not be sent automatically.']

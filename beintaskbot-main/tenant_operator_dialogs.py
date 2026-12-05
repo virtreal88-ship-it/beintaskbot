@@ -2269,11 +2269,18 @@ def history(profile,provider,lead_id,channel='',conversation='',before=None,anch
             if (not colleague and not shared_archive and not owner_observer and not search_observer
                     and provider=='connect' and not group_dialog and requested_route==history_scope['canonical_route']
                     and lifecycle and lifecycle['state']=='accepted'
-                    and not restricted_ai and dialog.get('agent_mode')=='review'):
+                    and not restricted_ai and dialog.get('agent_mode') in {'automatic','review'}):
                 from tenant_ai_agents_store import can_resume_owned_connect
                 # Exact own-route resumption only; never show on protected safety stops.
                 if can_resume_owned_connect(cur,tenant,policy,channel,conversation):
                     dialog['can_resume_dialog_ai']=True
+            if (group_dialog and not colleague and not shared_archive and not owner_observer and not search_observer
+                    and provider=='connect' and requested_route==history_scope['canonical_route']
+                    and lifecycle and dialog.get('resume_allowed') and 'resume' in dialog.get('available_actions',[])
+                    and action_capabilities.get('update',False) and policy.profile.get('role')=='owner'
+                    and (lifecycle.get('group_work') or {}).get('role')=='leader'):
+                # This is the existing group-resume operation, not a new grant.
+                dialog['can_resume_dialog_ai']=True
             work=(lifecycle or {}).get('group_work') or {}
             group_acceptance=work.get('id') if work.get('can_join') else None
             if (include_operator_events and not shared_archive and provider=='connect' and lifecycle and not anchor

@@ -5169,6 +5169,9 @@
   function dialogCondition(route){
     if(route.handoff_active)return t('handoffActive');
     if(route.agent_mode==='manual'&&route.agent_id)return t('manualCopilotAvailable');
+    if(!route.can_resume_dialog_ai&&['conversation_identity_conflict','legacy_channel_ambiguous','unverified_outbound_audio'].includes(route.reason)){
+      return t(route.reason==='unverified_outbound_audio'?'resumeCheckAudio':'resumeCheckIdentity');
+    }
     if(route.agent_mode==='review'&&route.agent_id&&route.provider==='connect'&&!route.group_coordination){
       if(route.can_resume_dialog_ai)return t('reviewPaused');
       if(reviewDraftPaused(route))return '';
@@ -5649,7 +5652,7 @@
     const actions=new Set(route.lifecycle_enabled?(route.can_resume_dialog_ai===true?['resume']:[]):route.available_actions||[]),primaryHost=$('operatorPrimaryAction'),moreHost=$('operatorMenuExtra');
     const actionButton=(label,action,primary=false)=>{const button=document.createElement('button');button.type='button';button.className=primary?'primary':'outline';button.textContent=t(label);button.dataset.operatorAction=action;button.disabled=!route.controls_allowed;button.onclick=async()=>{button.disabled=true;try{await changeState(route,action);if(same())await openDialog(route);}catch(error){if(same())$('operatorChatError').textContent=error.message;}finally{if(button.isConnected)button.disabled=!route.controls_allowed;}};return button;};
     const resumeUiAllowed=actions.has('resume')&&route.agent_mode!=='manual';
-    const resumeLabel=route.agent_mode==='review'?'resumeReview':route.agent_status==='restricted'?'resumeDialogAi':'resumeAutomatic';
+    const resumeLabel=route.agent_mode==='review'?'resumeReview':route.agent_status==='restricted'||route.lifecycle_enabled?'resumeDialogAi':'resumeAutomatic';
     let primaryAction='';if(actions.has('pause')){primaryAction='pause';primaryHost.append(actionButton('switchToManual','pause',true));}else if(resumeUiAllowed&&!route.lifecycle_enabled){primaryAction='resume';primaryHost.append(actionButton(resumeLabel,'resume',true));}
     if(route.provider==='connect'&&!route.archive_read_only){const configure=document.createElement('button');configure.type='button';configure.className='outline';configure.textContent=t('groupSettingsTitle');configure.dataset.operatorGroupSettings='true';configure.onclick=()=>openGroupSettings(route);primaryHost.append(configure);}
     const menu=$('operatorMoreActions'),menuList=moreHost;

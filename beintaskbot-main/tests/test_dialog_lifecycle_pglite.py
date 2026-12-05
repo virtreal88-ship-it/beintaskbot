@@ -1139,6 +1139,12 @@ def test_scoped_employee_can_resume_owned_chat_without_agent_management(episodes
     with pytest.raises(TenantLinearError):
         store.set_conversation_state(operator,'client','active',provider='connect',channel_id=CB)
     assert state(episodes)['operator_id']==33
+    episodes.execute("UPDATE saas_ai_conversation_state SET state='paused',reason='unverified_outbound_audio' WHERE tenant_id=%s::uuid AND channel_id=%s",(A,CA))
+    episodes.commit()
+    with pytest.raises(TenantLinearError,match='unverified_outbound_audio'):
+        store.set_conversation_state(PROFILE,'client','active',provider='connect',channel_id=CA)
+    assert episodes.execute("SELECT state FROM saas_ai_conversation_state WHERE tenant_id=%s::uuid AND channel_id=%s",(A,CA))[0]['state']=='paused'
+    episodes.commit()
 
 
 @pytest.mark.parametrize('reason,ordinary_draft,resume',[
@@ -1183,5 +1189,5 @@ def test_review_uses_proven_acceptance_and_only_resumes_known_pauses(episodes,mo
         with episodes.cursor() as cur:
             assert _review_acceptance(cur,A,33,('connect',CA,'client',41))
     else:
-        with pytest.raises(TenantLinearError,match='ai_review_dialog_unavailable'):
+        with pytest.raises(TenantLinearError):
             store.set_conversation_state(PROFILE,'client','active',provider='connect',channel_id=CA)

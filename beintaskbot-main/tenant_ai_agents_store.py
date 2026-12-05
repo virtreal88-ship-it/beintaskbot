@@ -1778,10 +1778,15 @@ def _assert_resume_allowed(cur, tenant, provider, conversation, channel_id):
     row = cur.fetchone()
     if not row or str(row.get('state') or '') not in {'human', 'paused'}:
         raise TenantLinearError('Bu dialoq Resume üçün dayandırılmış vəziyyətdə deyil.', 409)
-    if row.get('agent_mode')=='review' and provider=='connect':
-        from tenant_dialog_reply_draft import review_resume_allowed
-        if not review_resume_allowed(row['state'],row.get('reason')):
-            raise TenantLinearError('ai_review_dialog_unavailable',409)
+    if provider=='connect':
+        reason=row.get('reason') or ''
+        if reason in {'conversation_identity_conflict','unverified_outbound_audio','legacy_channel_ambiguous'}:
+            raise TenantLinearError(reason,409)
+        from tenant_ai_group_coordination import group_jid
+        if row.get('agent_mode')=='review' and not group_jid(conversation):
+            from tenant_dialog_reply_draft import review_resume_allowed
+            if not review_resume_allowed(row['state'],reason):
+                raise TenantLinearError('ai_review_dialog_unavailable',409)
     block = _resume_block_reason(row, provider)
     if block:
         messages = {
