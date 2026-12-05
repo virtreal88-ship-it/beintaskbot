@@ -10,6 +10,7 @@ from test_internal_ai_tools import A, B, CA, PROFILE, workspace, db
 from test_ai_customer_intake import channel, database, native_database, pglite_database
 from test_sales_deal_candidates import deal, stage
 from test_sales_outcome import create
+from test_instagram_ai import direct
 
 
 def test_select_ambiguity_and_versioned_link(workspace,monkeypatch):
@@ -182,36 +183,129 @@ def test_native_postgres_concurrent_sales_tasks_share_one_deal(workspace,monkeyp
     assert workspace.execute("SELECT count(*) AS n FROM saas_crm_native_deals WHERE contact_id=%s",(contact,))==[{'n':1}]
 
 
-def test_confirmed_fixture_dialog_can_link_deal_and_widget_reconnect_cannot(channel,workspace,monkeypatch):
+def _convert_fixture(workspace,monkeypatch,route,remote=None):
+    import asyncio
     from datetime import datetime,timedelta,timezone
     import tenant_crm_native_deals as deals
+    import tenant_sales_deal_sources as sources
+    import tenant_sales_deal_evidence as evidence
+    from tenant_crm_native_tasks import set_task_state
     from tenant_sales_handoff import create_manual
     from tenant_linear_policy import TenantLinearError
 
-    route,_,incoming,_,_=channel
-    if route['provider'] not in ('connect','operator_widget'):
-        pytest.skip('External provider scope is tested by exact fresh proof separately')
-    monkeypatch.setattr(deals,'_connect',lambda:workspace)
+    profile={**PROFILE,'role':'owner','active':True}
+    for module in (deals,service,sources,evidence):
+        monkeypatch.setattr(module,'_connect',lambda:workspace)
     monkeypatch.setattr(deals,'_ensure_schema',lambda _:None)
-    monkeypatch.setattr(service,'_connect',lambda:workspace)
     stage(workspace,A)
     workspace.commit()
-    incoming('Please call about a CRM demonstration.')
-    handoff=create_manual(PROFILE,{'origin':route,'request_id':str(uuid4()),'responsible_id':11,
-        'text':'Synthetic call back','due_at':(datetime.now(timezone.utc)+timedelta(hours=1)).isoformat(),
-        'sales_callback':{'product':'CRM','business_type':'retail','contact_request':'demo'}})
+    proof=(remote or {}).get('proof')
+    args={'origin':route,'request_id':str(uuid4()),'responsible_id':11,
+        'text':'Synthetic sales consultation','due_at':(datetime.now(timezone.utc)+timedelta(hours=1)).isoformat(),
+        'sales_callback':{'product':'CRM','business_type':'retail','contact_request':'demo'}}
+    handoff=create_manual(profile,args,remote=remote)
     ident=str(handoff['id'])
-    opts=service.choices(PROFILE,ident)
+    assert str(create_manual(profile,args,remote=remote)['id'])==ident
+    opts=service.choices(profile,ident,remote=proof)
     assert opts['can_create'] is True
     new_id=str(uuid4())
     result=deals.create_deal(A,'Fixture sale','native:sales','active',actor_id=11,deal_id=new_id,
-        source_task_id=ident,sales_task_version=opts['task_version'])
+        source_task_id=ident,sales_task_version=opts['task_version'],sales_route_proof=proof)
     assert str(result['id'])==new_id
+    completed=set_task_state(A,ident,'completed',actor_id=11,sales_outcome='deal_linked')
+    assert completed['sales_outcome']=='deal_linked' and str(completed['deal_id'])==new_id
+
+    gateway={'proof':proof}
+    async def read_synthetic_proof(actor,target,*,timeout):
+        assert str(actor['tenant_id'])==A
+        assert all(gateway['proof'][k]==target[k] for k in ('provider','channel_id','conversation_id'))
+        return gateway['proof']
+    monkeypatch.setattr(sources,'verify',read_synthetic_proof)
+    visible=asyncio.run(sources.read(profile,new_id))
+    assert [(item['provider'],item['channel_id'],item['conversation_id']) for item in visible['routes']]==[
+        (route['provider'],route['channel_id'],route['conversation_id'])]
+    assert {row['kind'] for row in evidence.read(A,11,new_id)['events']} >= {'task_created','task_completed'}
+    persisted=workspace.execute("SELECT kind FROM saas_external_dialog_documents WHERE tenant_id=%s ORDER BY kind",(A,))
+    assert persisted==([{'kind':'deal'},{'kind':'task'}] if route['provider']!='connect' else [])
     if route['provider']=='operator_widget':
-        rows=workspace.execute("""SELECT kind FROM saas_external_dialog_documents
-          WHERE tenant_id=%s ORDER BY kind""",(A,))
-        assert rows==[{'kind':'deal'},{'kind':'task'}]
         workspace.execute("UPDATE saas_widget_sources SET generation='changed' WHERE tenant_id=%s",(A,))
         workspace.commit()
         with pytest.raises((CRMAccessError,TenantLinearError)):
-            service.choices(PROFILE,ident)
+            service.choices(profile,ident)
+        assert asyncio.run(sources.read(profile,new_id))['routes']==[]
+    elif proof:
+        gateway['proof']={**proof,'source_revision':'b'*64}
+        assert asyncio.run(sources.read(profile,new_id))['routes']==[]
+
+
+def test_confirmed_fixture_dialog_can_convert_and_open_scoped_history(channel,workspace,monkeypatch):
+    from tenant_external_dialog_route import attest
+    from tenant_ai_tool_source import tiktok_evidence
+    route,current,incoming,_,_=channel
+    incoming('Please call about a CRM demonstration. My number is +994700000001.')
+    remote=None
+    if route['provider']=='tiktok':
+        target={key:route[key] for key in ('provider','channel_id','conversation_id')}|{'lead_id':0}
+        proof=attest(target,{'thread':route['conversation_id'],'peer':'synthetic-peer','generation':'a'*32})
+        remote=tiktok_evidence(PROFILE,route,{'work':{'state':'accepted','operator':11,'revision':4},
+            'messages':current['messages']},proof)
+    _convert_fixture(workspace,monkeypatch,route,remote)
+
+
+def test_instagram_fixture_can_convert_and_open_scoped_history(direct,workspace,monkeypatch):
+    import asyncio
+    from tenant_instagram_ai import read_evidence
+    profile,route,page,cmd=direct
+    page['messages'][0]['body']='Please call about a CRM demonstration. My number is +994700000001.'
+    remote=asyncio.run(read_evidence(profile,route))
+    _convert_fixture(workspace,monkeypatch,{**route,'source_revision':cmd['source_revision']},remote)
+
+
+@pytest.mark.parametrize('visibility',['self','department'])
+def test_existing_deal_scope_is_rechecked_after_manager_saw_choice(workspace,monkeypatch,visibility):
+    import json
+    import tenant_sales_deal_evidence as evidence
+
+    monkeypatch.setenv('TENANT_SCOPED_ACCESS_ENABLED','true')
+    monkeypatch.setattr(service,'_connect',lambda:workspace)
+    monkeypatch.setattr(evidence,'_connect',lambda:workspace)
+    stage(workspace,A)
+    for code in ('sales','other'):
+        ident=str(uuid4())
+        workspace.execute('INSERT INTO saas_tenant_departments(tenant_id,id,name) VALUES(%s,%s,%s)',(A,ident,code))
+        if code=='sales':
+            sales=ident
+        else:
+            other=ident
+    for employee in (33,44):
+        workspace.execute("""INSERT INTO saas_tenant_members(tenant_id,telegram_id,role,department_id)
+            VALUES(%s,%s,'manager',%s)""",(A,employee,sales))
+    settings={'33':{'access_scopes':{'tasks':{'view':'self','update':'self'},
+        'deals':{'view':visibility,'update':visibility,'create':'self'}}}}
+    workspace.execute("""INSERT INTO saas_tenant_workflow_policies(tenant_id,policy_key,value)
+        VALUES(%s,'members',%s::jsonb) ON CONFLICT(tenant_id,policy_key)
+        DO UPDATE SET value=EXCLUDED.value""",(A,json.dumps(settings)))
+    workspace.commit()
+    ident=create(workspace,sales=True)
+    workspace.execute('UPDATE saas_crm_native_tasks SET access_responsible_id=33,responsible_id=33 WHERE id=%s',(ident,))
+    target=deal(workspace,'Protected match',connect=(CA,'synthetic'))
+    owner=33 if visibility=='self' else 44
+    workspace.execute('UPDATE saas_crm_native_deals SET access_responsible_id=%s WHERE id=%s',(owner,target))
+    workspace.commit()
+    monkeypatch.setattr(service,'_source',lambda *_:((CA,'synthetic'),None,None))
+    employee={'tenant_id':A,'telegram_id':33,'role':'owner'}  # stale input is not trusted
+    allowed=service.choices(employee,ident)
+    assert [row['id'] for row in allowed['choices']]==[target]
+    assert evidence.read(A,33,target)['events']==[]
+    if visibility=='self':
+        workspace.execute('UPDATE saas_crm_native_deals SET access_responsible_id=44 WHERE id=%s',(target,))
+    else:
+        workspace.execute('UPDATE saas_tenant_members SET department_id=%s WHERE tenant_id=%s AND telegram_id=44',(other,A))
+    workspace.commit()
+    denied=service.choices(employee,ident)
+    assert denied['choices']==[] and denied['can_create'] is False
+    with pytest.raises(CRMAccessError,match='deal_unavailable'):
+        service.link(employee,ident,target,allowed['task_version'])
+    with pytest.raises(CRMAccessError,match='deal_unavailable'):
+        evidence.read(A,33,target)
+    assert workspace.execute('SELECT deal_id FROM saas_crm_native_tasks WHERE id=%s',(ident,))==[{'deal_id':None}]
