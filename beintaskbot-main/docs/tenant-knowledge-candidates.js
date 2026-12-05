@@ -482,7 +482,12 @@
   function resizeCaseEditor(editor){editor.style.height='auto';editor.style.overflow='hidden';editor.style.height=Math.max(editor.scrollHeight,42)+'px';}
   function syncCasePreviews(modal){for(const preview of modal.querySelectorAll('[data-case-preview]')){const field=modal.querySelector('#'+preview.dataset.casePreview);if(field)preview.textContent=field.value;}const status=modal.querySelector('#caseWorkStatus'),statusButton=modal.querySelector('[data-case-work-status]');if(status&&statusButton)statusButton.textContent=rt(status.value);const confirmation=modal.querySelector('#caseOutcomeStatus'),confirmationLabel=modal.querySelector('[data-case-outcome-confirmation]');if(confirmation&&confirmationLabel)confirmationLabel.textContent=u(confirmation.value==='confirmed'?'confirmed':'notConfirmed');}
   function openInlineCaseEditor(modal,id){const editor=modal.querySelector('#'+id),preview=modal.querySelector(`[data-case-preview="${id}"]`);if(!editor||!preview||editor.disabled)return;preview.hidden=true;editor.hidden=false;if(editor.matches('textarea'))resizeCaseEditor(editor);editor.focus();if(editor.matches('input'))editor.select();}
-  function renderAgents(){const host=$('caseAgents');if(host)host.innerHTML=agents.map(a=>`<label><input type="checkbox" value="${esc(a.id)}" ${String(selected?.training_target?.agent_id||'')===String(a.id)?'checked':''}>${esc(a.name)}</label>`).join('')||'—';}
+  function renderAgents(){
+    const host=$('caseAgents'),target=selected?.training_target,pinned=target?.pinned_agent_only===true;
+    if(!host)return;
+    const choices=pinned?agents.filter(a=>String(a.id)===String(target.agent_id)):agents;
+    host.innerHTML=choices.map(a=>`<label><input type="checkbox" value="${esc(a.id)}" ${String(target?.agent_id||'')===String(a.id)?'checked':''} ${pinned?'disabled':''}>${esc(a.name)}</label>`).join('')||'—';
+  }
   function openClarificationEditor(modal){if(detailDirty){detailNotice(rt('saveFirst'));return;}const editor=modal.querySelector('[data-clarification-editor]');editor.hidden=false;editor.querySelector('[data-clarification-note]').focus();}
   function guidancePayload(){
     const ids=[...document.querySelectorAll('[data-confirmation]:checked')].map(n=>n.value);

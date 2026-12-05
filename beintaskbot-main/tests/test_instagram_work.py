@@ -359,3 +359,66 @@ def test_queue_revision_wakes_separate_session_and_never_widens_access(workspace
             denied=await client.get(endpoint,headers=other)
             assert denied.status==404
     asyncio.run(run())
+
+
+@pytest.mark.parametrize('change',['none','route_generation','assignment','pre_accept','late_observation','cutoff','duplicate'])
+def test_training_capture_returns_only_verified_current_private_window(monkeypatch,change):
+    import tenant_instagram_training_capture as capture
+    from tenant_external_dialog_route import attest
+    route={'provider':'instagram','channel_id':SOURCE,'conversation_id':THREAD,'lead_id':0}
+    wire={'provider':'instagram','account_id':'999','thread':THREAD,'generation':GENERATION,'peer':PEER,
+          'accepted_us':100,'cutoff_us':200,
+          'messages':[{'id':'m1','ts':120,'first_seen_us':130,'body':'Synthetic question','direction':'incoming'}]}
+    proof=attest(route,wire)
+    anchor={'accepted_us':100,'cutoff_us':200,'agent_id':'exact-agent'}
+    calls=[]
+    def local(*args):
+        calls.append('acl')
+        return {**anchor,**({'agent_id':'another'} if change=='assignment' and len(calls)>1 else {})}
+    async def remote_proof(*args):
+        return proof
+    async def fetch(*args):
+        assert calls==['acl']
+        return wire
+    monkeypatch.setattr(capture,'_anchor',local)
+    monkeypatch.setattr(capture,'verify',remote_proof)
+    monkeypatch.setattr(capture,'_fetch',fetch)
+    if change=='route_generation':wire['generation']='b'*32
+    if change=='pre_accept':wire['messages'][0]['ts']=100
+    if change=='late_observation':wire['messages'][0]['first_seen_us']=201
+    if change=='cutoff':wire['cutoff_us']=201
+    if change=='duplicate':wire['messages'].append(dict(wire['messages'][0]))
+    args={'provider':'instagram','channel_id':SOURCE,'conversation_id':THREAD,'source_revision':proof['source_revision']}
+    if change=='none':
+        result=asyncio.run(capture.capture(PROFILE,args))
+        assert calls==['acl','acl'] and result['anchor']==anchor and result['messages']==wire['messages']
+        assert len(result['digest'])==64
+    else:
+        with pytest.raises(TenantLinearError):
+            asyncio.run(capture.capture(PROFILE,args))
+
+
+def test_training_anchor_requires_latest_accept_and_explicit_dialog_agent(workspace,db,monkeypatch):
+    import tenant_instagram_training_capture as capture
+    from tenant_external_dialog_route import attest
+    from test_tenant_support_inbox import AGENT,seed_job
+    monkeypatch.setattr(capture,'_connect',lambda:db)
+    seed_job(db)
+    db.execute("UPDATE saas_ai_agents SET scopes=%s::jsonb WHERE id=%s",
+               (json.dumps([{'provider':'instagram','channel_id':SOURCE}]),AGENT))
+    db.commit()
+    route={'provider':'instagram','channel_id':SOURCE,'conversation_id':THREAD,'lead_id':0}
+    proof=attest(route,{'thread':THREAD,'peer':PEER,'account_id':'999','generation':GENERATION,'provider':'instagram'})
+    with pytest.raises(TenantLinearError,match='Сначала примите'):
+        capture._anchor(PROFILE,route,proof,capture.now())
+    change(PROFILE,workspace,'accept',0)
+    with pytest.raises(TenantLinearError,match='Сначала назначьте'):
+        capture._anchor(PROFILE,route,proof,capture.now())
+    db.execute("""INSERT INTO saas_ai_conversation_state(tenant_id,provider,channel_id,conversation_id,agent_id,state,agent_assignment_id)
+        VALUES(%s,'instagram',%s,%s,%s,'human',%s)""",(A,proof['source_revision'],THREAD,AGENT,str(uuid4())))
+    db.commit()
+    captured=capture._anchor(PROFILE,route,proof,capture.now())
+    assert captured['agent_id']==AGENT and captured['source_revision']==proof['source_revision']
+    assert captured['accepted_us']<captured['cutoff_us']
+    with pytest.raises(TenantLinearError):
+        capture._anchor(OTHER,route,proof,capture.now())
