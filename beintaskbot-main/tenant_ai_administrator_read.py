@@ -262,7 +262,7 @@ def _simulation_queue_diagnostic(cur, cfg, args):
             'content_is_untrusted': True, 'read_only': True}
 
 
-def _instagram_automatic_trace(cur,tenant,actor,item):
+def _instagram_automatic_trace(cur,tenant,actor,item,receipt_queries=None):
     """Exact owner-visible route only. No message IDs, text or secret material."""
     from tenant_ai_agent_key_policy import platform_key_ready,platform_model_allowed,platform_token_limit
     from tenant_instagram_automatic_queue import scope
@@ -277,14 +277,22 @@ def _instagram_automatic_trace(cur,tenant,actor,item):
     cur.execute("SELECT to_regclass('saas_instagram_automatic_arrivals') IS NOT NULL AS ready")
     if not cur.fetchone()['ready']:
         return {'queue_status':'queue_uninitialised'}
-    cur.execute("""SELECT status,ts_us,seen_us,model_started_us IS NOT NULL AS model_started,
-        to_jsonb(q)->>'stop_reason' AS stop_reason
+    # Private receipt coordinates never enter the projected response.
+    private_columns=',thread,source_id::text,source_revision,generation,peer,message_id' if receipt_queries is not None else ''
+    cur.execute(f"""SELECT status,ts_us,seen_us,model_started_us IS NOT NULL AS model_started,
+        to_jsonb(q)->>'stop_reason' AS stop_reason{private_columns}
       FROM saas_instagram_automatic_arrivals q
       WHERE tenant_id=%s::uuid AND source_id=%s::uuid AND epoch=%s::uuid
         AND thread=%s AND source_revision=%s
       ORDER BY ts_us DESC,seen_us DESC LIMIT 3""",
       (*active,item['conversation_id'],item['channel_id']))
     arrivals=cur.fetchall()
+    if receipt_queries is not None and not receipt_queries:
+        for index,row in enumerate(arrivals):
+            if row['status']=='skipped' and row.get('stop_reason')=='gateway_dispatch' and row['model_started']:
+                receipt_queries.append({'index':index,**{k:row[k] for k in (
+                    'thread','source_id','source_revision','generation','peer','message_id','ts_us','seen_us')}})
+                break
     cur.execute("SELECT model FROM saas_ai_agents WHERE tenant_id=%s::uuid AND id=%s::uuid",
                 (tenant,item['agent_id']))
     model=(cur.fetchone() or {}).get('model')
@@ -298,7 +306,7 @@ def _instagram_automatic_trace(cur,tenant,actor,item):
             'current_platform_cap_blocks_worker':rejects_capped_platform}
 
 
-def read(cur,cfg,name,args):
+def read(cur,cfg,name,args,*,receipt_queries=None):
     if name=='owner_management_eligibility_read':
         if not isinstance(args,dict) or set(args)-{'material_kind'} or ('material_kind' in args and args['material_kind'] not in {'knowledge','instruction','support_case'}):
             raise TenantLinearError('Invalid owner management eligibility request.',400)
@@ -471,7 +479,7 @@ def read(cur,cfg,name,args):
         if (name=='conversation_states_read' and args.get('id') and args.get('channel_id')
                 and item['provider']=='instagram'):
             item['instagram_automatic_trace']=_instagram_automatic_trace(
-                cur,cfg['AI_LEARNING_MCP_TENANT_ID'],cfg.get('actor_id'),item)
+                cur,cfg['AI_LEARNING_MCP_TENANT_ID'],cfg.get('actor_id'),item,receipt_queries)
         rows.append(_sanitize(item))
     result={'available':True,'items':rows[:limit],'next_cursor':_page_key(cfg,name,args,offset+limit) if len(rows)>limit else None,'content_is_untrusted':True}
     if name=='company_ai_settings_read' and args.get('include_content'):
