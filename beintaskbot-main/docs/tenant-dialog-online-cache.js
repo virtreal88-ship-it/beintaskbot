@@ -77,6 +77,7 @@
         tx.objectStore('keys').clear();
         tx.objectStore('values').clear();
         session.delete('sources');
+        session.delete('resume-v1');
         if (owner) {
           owner.generation = crypto.randomUUID();
           session.put({identity, generation:owner.generation}, 'current');
@@ -137,6 +138,7 @@
           tx.objectStore('keys').clear();
           tx.objectStore('values').clear();
           recent.clear();manifests.clear();
+          session.delete('resume-v1');
           revokeViews('sources');
           hit.owner.generation=crypto.randomUUID();
           session.put({identity:hit.owner.identity,generation:hit.owner.generation},'current');
@@ -162,6 +164,62 @@
     };
     await done;
     if (owner === active) return result;
+  }
+  // Work state is not a read lease. This record never contains an access
+  // proof, provider response, message body or credentials (the draft is
+  // text the employee has typed, not a copy taken from a transcript).
+  const workLife=7*86400000;
+  const workOwner=(tenant,user)=>active?.tenant===String(tenant)&&active?.user===String(user)?active:null;
+  const workViews=new Set(['dialogs','support','tasks','customers','companies','deals','hot_orders',
+    'employees','finance','profile','integrations','ai-agents']);
+  const workProviders=new Set(['connect','kommo','tiktok','instagram','operator_widget']);
+  const identifier=(value,max=512)=>typeof value==='string'&&value.length>0&&value.length<=max&&!/[\u0000-\u001f\u007f]/.test(value);
+  const workOffset=value=>Number.isFinite(value)&&Math.abs(value)<=10_000_000?value:0;
+  function cleanWork(work){
+    if(!work||Object.getPrototypeOf(work)!==Object.prototype)return null;
+    const result={};
+    if(workViews.has(work.view))result.view=work.view;
+    if(Number.isFinite(work.listScroll))result.listScroll=Math.max(0,workOffset(work.listScroll));
+    if(work.dialog===null)result.dialog=null;
+    else if(work.dialog){
+      const d=work.dialog,r=d.route;
+      if(!r||!workProviders.has(r.provider)||!identifier(r.channel_id)||!identifier(r.conversation_id)
+          ||!Number.isSafeInteger(r.lead_id)||r.lead_id<0)return null;
+      result.dialog={route:{provider:r.provider,channel_id:r.channel_id,conversation_id:r.conversation_id,lead_id:r.lead_id}};
+      if(identifier(r.source_revision,128))result.dialog.route.source_revision=r.source_revision;
+      if(typeof d.draft==='string')result.dialog.draft=d.draft.slice(0,6000);
+      if(identifier(d.quote,512))result.dialog.quote=d.quote;
+      if(d.position&&identifier(d.position.id,512)){
+        result.dialog.position={id:d.position.id,offset:workOffset(d.position.offset),
+          atBottom:false,loadedCount:Math.min(1000,Math.max(1,Number(d.position.loadedCount)||1))};
+        if(identifier(d.position.oldestId,512))result.dialog.position.oldestId=d.position.oldestId;
+      }else if(d.position?.atBottom===true)result.dialog.position={atBottom:true};
+    }
+    return result;
+  }
+  async function readWork(tenant,user){
+    const owner=workOwner(tenant,user);if(!owner)return null;
+    await activation;
+    try{return await scoped(owner,'readonly',(tx,set)=>{
+      const req=tx.objectStore('session').get('resume-v1');
+      req.onsuccess=()=>{const state=req.result;if(state&&Date.now()>=state.at&&Date.now()-state.at<workLife)set(cleanWork(state.work));};
+    })||null;}catch{return null;}
+  }
+  async function saveWork(tenant,user,work){
+    const owner=workOwner(tenant,user);if(!owner)return;
+    const changes=work===null?null:cleanWork(work);
+    if(work!==null&&!changes)return;
+    await activation;
+    try{await scoped(owner,'readwrite',tx=>{
+      const session=tx.objectStore('session');
+      if(changes===null){session.delete('resume-v1');return;}
+      const req=session.get('resume-v1');
+      req.onsuccess=()=>{
+        const previous=req.result,now=Date.now();
+        const compatible=previous&&now>=previous.at&&now-previous.at<workLife;
+        session.put({at:now,work:{...(compatible?cleanWork(previous.work):null),...changes}},'resume-v1');
+      };
+    });}catch{}
   }
   function peek(kind,key,tenant,user) {
     const owner=active;
@@ -250,5 +308,5 @@
     return {response,hit};
   }
   window.tenantDialogOnlineCache = {lookup, peek, read, write, fetchMedia, revoke, observeSources,
-    startCheck, grant, permission, remaining, flushed:()=>activation};
+    startCheck, grant, permission, remaining, readWork, saveWork, flushed:()=>activation};
 })();

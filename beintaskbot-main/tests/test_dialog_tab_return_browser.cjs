@@ -19,7 +19,7 @@ function gate(){
   const browser=await chromium.launch({args:['--no-sandbox']});
   try{
     const page=await browser.newPage({viewport:{width:1280,height:840}});
-    let meGate,companyGate,templatesGate,historyGate,featuresDenied=false,dialogDenied=false,sessionDenied=false,profileReads=0;
+    let meGate,companyGate,templatesGate,historyGate,featuresDenied=false,dialogDenied=false,sessionDenied=false,profileFailure=null,profileReads=0;
     let savedOpen=false,preferenceReads=0;const preferenceWrites=[];
     const errors=[];page.on('pageerror',error=>errors.push(error.message));
     await page.route('**/*',async route=>{
@@ -33,6 +33,8 @@ function gate(){
       if(name==='/api/platform/me'){
         profileReads++;
         if(meGate)await meGate.hold();
+        if(profileFailure==='transport')return route.abort('failed');
+        if(profileFailure==='service')return fulfill({success:false},503);
         return sessionDenied?fulfill({success:false},401):fulfill(profile);
       }
       if(name.endsWith('/dialogs/company-panel/preferences')){
@@ -91,6 +93,8 @@ function gate(){
       window.initialNodes=['#operatorDialogs','#chatRows','#chatText','.operator-company-unlink','#operatorReplyTemplatesOpen']
         .map(selector=>document.querySelector(selector));
       window.authPauses=0;document.addEventListener('tenant-auth-pending',()=>window.authPauses++);
+      window.returnOutcomes=[];for(const name of ['tenant-dialog-refresh-failed','tenant-auth-invalid','tenant-dialog-reauthorized'])
+        document.addEventListener(name,()=>window.returnOutcomes.push(name));
     });
     const tab=hidden=>page.evaluate(hidden=>{
       Object.defineProperty(document,'hidden',{value:hidden,configurable:true});
@@ -121,6 +125,24 @@ function gate(){
     assert.equal(await input.inputValue(),'Unsaved reply');
     historyGate.release();historyGate=null;
     await page.waitForFunction(()=>document.getElementById('operatorConversationContent').getAttribute('aria-busy')!=='true');
+    // A transient return failure is not a logout. Real grants still expire
+    // independently of these profile refreshes (covered by the split-access suite).
+    for(const failure of ['transport','service']){
+      profileFailure=failure;
+      await page.evaluate(()=>window.returnOutcomes.length=0);
+      const beforeFailure=profileReads;
+      await tab(true);await tab(false);
+      await page.waitForFunction(()=>window.returnOutcomes.length>0);
+      assert.deepEqual(await page.evaluate(()=>window.returnOutcomes),['tenant-dialog-refresh-failed']);
+      assert.equal(profileReads,beforeFailure+1,'visibility and focus coalesce even if the network fails');
+      assert.equal(await input.inputValue(),'Unsaved reply');
+      assert.equal(await page.evaluate(()=>window.tenantProfileSnapshot.member.telegram_id),33);
+    }
+    profileFailure=null;
+    await page.evaluate(()=>window.returnOutcomes.length=0);
+    await tab(true);await tab(false);
+    await page.waitForFunction(()=>window.returnOutcomes.includes('tenant-dialog-reauthorized'));
+    assert.equal(await input.inputValue(),'Unsaved reply');
     // API-level access can disappear while the profile capability still says yes.
     featuresDenied=true;
     await tab(true);await tab(false);

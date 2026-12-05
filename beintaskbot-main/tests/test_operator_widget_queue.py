@@ -86,9 +86,18 @@ def test_queue_lifecycle_replay_filter_and_delivery_boundary(db, monkeypatch):
     send(2, start + timedelta(seconds=1))
     page1 = page()
     assert len(page1["messages"]) == 1
+    assert page1["dialog"]["widget_history_scope"] == "full"
     assert page1["dialog"]["lifecycle"]["state"] == "waiting"
     assert page1["dialog"]["can_add_internal_comment"]
     assert page1["dialog"]["company_status"] == "unlinked"
+    with monkeypatch.context() as assigned_only:
+        assigned_only.setattr(queue, "widget_allowed", lambda profile, action="view", *, assigned=False, provider_action=True: assigned)
+        preview = page()
+        assert preview["dialog"]["widget_history_scope"] == "admission_preview"
+        assert [message["id"] for message in preview["messages"]] == ["2"]
+        assert preview["operator_events"] == []
+        assert not preview["dialog"]["can_send"]
+        assert preview["read_through_message_id"] is None
     _, _, policy = queue.access(cur, PROFILE)
     rows, channel = queue.cards(cur, policy, "active", queue.guard(cur, A))
     assert [(c["lead_id"], c["unread_count"]) for c in rows] == [(15, 1)]

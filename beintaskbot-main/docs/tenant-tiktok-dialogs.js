@@ -303,6 +303,9 @@
       if(access){
         if(!result.independent_read_scope || await access.ready()!=='allowed' || view!==chat
             || access!==view.readAccess || !access.allows(result.independent_read_scope))return;
+        const revision=access.routeRevision();
+        if(view.expectedSource&&revision!==view.expectedSource){window.tenantOperator.closeDialog(false,true);return;}
+        view.verifiedSource=revision;
       }
       if(Array.isArray(result.commands)){
         const existing=new Map(view.commands.map(c=>[c.id,c]));
@@ -318,6 +321,7 @@
         if(result.work.revision===view.workState.revision){
           if(result.send_unavailable_reason)context.sendBlocked=result.send_unavailable_reason;
           view.canReplyKnown=result.can_reply===true;
+          view.freshSendAllowed=result.can_reply===true;
           updateComposer(view,result.can_reply===true);
         }
       }
@@ -373,7 +377,7 @@
       if(older)log.scrollTop+=log.scrollHeight-height;
       else{
         if(follow)log.scrollTop=log.scrollHeight;
-        void markVisibleRead(view);
+        if(!view.restoringWork)void markVisibleRead(view);
       }
       if(access&&!older&&access.allows(result.independent_read_scope))
         void access.save({independent_read_scope:result.independent_read_scope,messages:view.messages.slice(-10)});
@@ -385,17 +389,23 @@
         if([401,403,404].includes(e.status)){window.tenantOperator.closeDialog(false,true);return;}
         view.error.textContent='Не удалось загрузить историю TikTok. '+e.message;
       } }
-    finally {view.busy=false;}
+    finally {
+      view.busy=false;
+      if(!older&&view.restoringWork&&!view.restoreRunning&&view.historyLoaded&&
+          view.readAccess?.routeRevision()===view.expectedSource)void restoreMobilePosition(view,view.restoringWork);
+      else if(!older&&view.isCurrent())mobileWorkChanged();
+    }
   }
   function pendingKey(view) {
     return JSON.stringify(['tiktok-command',context.member.tenant_id,context.member.telegram_id,view.id]);
   }
   function saveCommands(view){
+    if(view.restoringWork&&view.expectedSource)return;
     if(!view.isCurrent())return;
     try{sessionStorage.setItem(pendingKey(view),JSON.stringify(view.commands.slice(-40).map(({posting,...command})=>command)));}catch{}
   }
   function updateComposer(view,allowed){
-    allowed=!!allowed&&!context?.sendBlocked;
+    allowed=!!allowed&&!context?.sendBlocked&&(!view.restoringWork||view.freshSendAllowed===true);
     if(view.connectionNotice){
       const text=transportNotice(context?.sendBlocked);
       if(view.connectionNotice.textContent!==text)view.connectionNotice.textContent=text;
@@ -592,14 +602,74 @@
     search.maxLength=120;search.onkeydown=e=>{if(e.key==='Enter'){e.preventDefault();void find();}};
     host.replaceChildren(save,choices);
   }
-  function open(row) {
+  const mobileWorkChanged=()=>document.dispatchEvent(new Event('tenant-tiktok-work-changed'));
+  function mobileWork(member){
+    const ctx=context,view=chat,revision=view?.readAccess?.routeRevision();
+    if(!ctx?.source||!view?.isCurrent()||!view.historyLoaded||view.restoringWork||!revision||
+        view.verifiedSource!==revision||String(ctx.member.tenant_id)!==String(member?.tenant_id)||
+        String(ctx.member.telegram_id)!==String(member?.telegram_id))return;
+    const log=view.log,top=log.getBoundingClientRect().top;
+    const anchor=atBottom(log)?null:[...log.children].find(node=>node.dataset.messageId&&node.getBoundingClientRect().bottom>top);
+    return {route:{provider:'tiktok',channel_id:ctx.source,conversation_id:view.id,lead_id:0,source_revision:revision},
+      draft:view.allowed?view.input.value:undefined,
+      position:anchor?{id:anchor.dataset.messageId,offset:anchor.getBoundingClientRect().top-top,
+        oldestId:view.messages[0]?.message,loadedCount:view.messages.length}:atBottom(log)?{atBottom:true}:undefined};
+  }
+  async function restoreMobileRoute(work,stillCurrent){
+    const ctx=context,route=work?.route;
+    if(!ctx?.source||route?.provider!=='tiktok'||route.channel_id!==ctx.source||
+        !/^[a-f0-9]{64}$/.test(route.source_revision)||!window.tenantDialogReadAccess?.eligible(ctx.member,route))return;
+    await ctx.initialPoll;
+    if(context!==ctx||!stillCurrent()||chat||ctx.search)return;
+    const row=ctx.rows.find(r=>r.thread===route.conversation_id);
+    if(!row||ctx.own&&String(row.crm_operator)!==String(ctx.member.telegram_id)||
+        ctx.queue==='completed'&&row.state!=='closed'||ctx.queue==='active'&&row.state==='closed')return;
+    // The existing tab ledger has no provider generation. Leave uncertain
+    // sends to an explicit revisit rather than replaying or overwriting it.
+    try{
+      const pending=JSON.parse(sessionStorage.getItem(pendingKey({id:row.thread})));
+      if(Array.isArray(pending)?pending.length:pending?.id)return;
+    }catch{return;}
+    open(row,work);
+  }
+  async function restoreMobilePosition(view,work){
+    const allowed=()=>view.isCurrent()&&view.readAccess?.routeRevision()===work.route.source_revision;
+    let completed=false;view.restoreRunning=true;
+    try{
+      const pos=work.position,seek=id=>view.log.querySelector('[data-message-id="'+CSS.escape(id||'')+'"]');
+      if(!allowed())return;
+      if(view.allowed&&typeof work.draft==='string'&&!view.input.value){
+        view.input.value=work.draft;updateComposer(view,true);
+      }
+      const wants=()=>pos?.id&&!seek(pos.id)||pos?.oldestId&&!seek(pos.oldestId);
+      for(let i=0,max=Math.min(20,Math.ceil((pos?.loadedCount||50)/50)+1);
+          i<max&&allowed()&&wants()&&!view.earlier.hidden;i++){
+        const first=view.messages[0]?.message;
+        await refreshHistory(view,true);
+        if(!first||view.messages[0]?.message===first)break;
+      }
+      if(!allowed())return;
+      const anchor=seek(pos?.id);
+      if(anchor)view.log.scrollTop+=anchor.getBoundingClientRect().top-view.log.getBoundingClientRect().top-pos.offset;
+      else if(pos?.atBottom)view.log.scrollTop=view.log.scrollHeight;
+      completed=true;
+    }finally{
+      view.restoreRunning=false;
+      if(completed&&view.isCurrent()){view.restoringWork=null;mobileWorkChanged();}
+    }
+  }
+  function open(row,mobileResume=null) {
     if(chat?.id===row.thread){void markVisibleRead(chat);return;}
     window.tenantOperator.closeDialog(false,true);
     if(!context)return;
-    const view=chat={id:row.thread,messages:[],readThrough:0,commands:[],submissions:Promise.resolve(),abort:new AbortController()};
+    const view=chat={id:row.thread,messages:[],readThrough:0,commands:[],submissions:Promise.resolve(),abort:new AbortController(),expectedSource:mobileResume?.route.source_revision,restoringWork:mobileResume};
     view.isCurrent=()=>chat===view&&!view.abort.signal.aborted;
     byId('operatorWorkspace').dataset.selected='true';byId('operatorDialogs').dataset.conversationOpen='true';
     const back=node('button','‹','operator-back-to-list');back.type='button';back.dataset.operatorBack='';
+    back.addEventListener('click',()=>{
+      if(window.matchMedia?.('(max-width:900px)').matches)
+        void window.tenantDialogOnlineCache?.saveWork(context.member.tenant_id,context.member.telegram_id,{view:'dialogs',dialog:null});
+    });
     back.setAttribute('aria-label',labels().back);back.title=labels().back;
     const header=byId('operatorConversationHeader');
     window.tenantOperator.renderHistoryHeader(header,{provider:'tiktok',channel_name:'TikTok'},
@@ -649,7 +719,7 @@
     view.pendingHost=node('div');view.pendingHost.dataset.tiktokPending='';view.log.append(view.pendingHost);
     view.jump=node('button',labels().new+' ↓','outline');view.jump.type='button';view.jump.hidden=true;
     view.jump.onclick=()=>{view.log.scrollTop=view.log.scrollHeight;view.jump.hidden=true;void markVisibleRead(view);};
-    view.log.onscroll=()=>{if(atBottom(view.log)){view.jump.hidden=true;void markVisibleRead(view);}};
+    view.log.onscroll=()=>{if(atBottom(view.log)){view.jump.hidden=true;if(!view.restoringWork)void markVisibleRead(view);}mobileWorkChanged();};
     tools.append(view.earlier);scroll.append(tools,view.log,view.jump);
     view.connectionNotice=node('p','','operator-error');view.connectionNotice.hidden=true;view.connectionNotice.dataset.tiktokConnectionNotice='';
     view.error=node('p','','operator-error');view.error.setAttribute('role','alert');
@@ -676,7 +746,7 @@
     view.input=form.querySelector('textarea');
     view.input.oninput=()=>{
       try{sessionStorage.setItem(pendingKey(view)+'-draft',view.input.value);}catch{}
-      updateComposer(view,view.allowed);
+      updateComposer(view,view.allowed);mobileWorkChanged();
     };
     view.input.onkeydown=event=>{
       if(event.key==='Enter'&&!event.shiftKey&&!event.isComposing&&!window.matchMedia?.('(max-width:900px)').matches){
@@ -752,7 +822,7 @@
     }
     view.send=form.querySelector('[type="submit"]');
     view.send.dataset.tiktokSend='';view.send.classList.add('operator-composer-primary');
-    try{
+    if(!mobileResume)try{
       const saved=JSON.parse(sessionStorage.getItem(pendingKey(view)));
       if(Array.isArray(saved))view.commands=saved;
       else if(saved?.id)view.commands=[{...saved,status:'posting'}];
@@ -942,6 +1012,7 @@
       const install=()=>{
         if(!view.isCurrent())return;
         if(!window.tenantDialogReadAccess.eligible(context.member,route)){
+          if(view.expectedSource){window.tenantOperator.closeDialog(false,true);return;}
           view.readAccess=null;host.replaceChildren(shell);void refreshHistory(view);return;
         }
         const access=window.tenantDialogReadAccess.start(context.member,route,{
@@ -950,6 +1021,7 @@
             if(view.readAccess!==access||!view.isCurrent())return;
             withhold();
             if(reason==='legacy'){
+              if(view.expectedSource){window.tenantOperator.closeDialog(false,true);return;}
               view.readAccess=null;host.replaceChildren(shell);void refreshHistory(view);
             }else if(reason!=='expired'){window.tenantOperator.closeDialog(false,true);}
           }
@@ -959,6 +1031,7 @@
       };
       async function show(access){
         if(!view.isCurrent()||view.readAccess!==access||!access.allows())return;
+        if(view.expectedSource&&access.routeRevision()!==view.expectedSource){window.tenantOperator.closeDialog(false,true);return;}
         reveal();
         if(!loadedCache&&!view.messages.length){
           loadedCache=true;
@@ -1000,7 +1073,8 @@
       // The data request is allowed to run in parallel, but it cannot paint
       // before its route generation matches an independently confirmed grant.
       void refreshHistory(view);
-    }else{void refreshHistory(view);void receipt(view);}
+    }else if(view.expectedSource)window.tenantOperator.closeDialog(false,true);
+    else{void refreshHistory(view);void receipt(view);}
     draw();
   }
   async function poll() {
@@ -1115,5 +1189,5 @@
       },
     });
   }
-  window.tenantTikTokDialogs={api,mount,mountComments,close,reset,openRoute,hasActiveChat:()=>!!chat};
+  window.tenantTikTokDialogs={api,mount,mountComments,close,reset,openRoute,mobileWork,restoreMobileRoute,hasActiveChat:()=>!!chat};
 })();

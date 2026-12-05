@@ -142,13 +142,50 @@ def test_endpoint_origin_session_route_and_flags(monkeypatch):
 def test_tiktok_proof_is_generation_specific(monkeypatch):
     import tenant_external_dialog_route as remote
     route = dict(ROUTE, provider='tiktok', lead_id=0)
-    verify = AsyncMock(side_effect=[{'source_revision':'old'}, {'source_revision':'new'}])
+    old, new = 'd'*64, 'e'*64
+    verify = AsyncMock(side_effect=[{'source_revision':old}, {'source_revision':new}])
     monkeypatch.setattr(remote, 'verify', verify)
 
     async def exercise():
-        assert await access.tiktok_confirmation(PROFILE, route) != await access.tiktok_confirmation(PROFILE, route)
+        old_scope = await access.tiktok_confirmation(PROFILE, route)
+        new_scope, revision = await access.tiktok_confirmation(PROFILE, route, include_revision=True)
+        assert revision == new
+        assert old_scope == access.scope_key(A, route, old)
+        assert new_scope == access.scope_key(A, route, new) != old_scope
     asyncio.run(exercise())
     assert all(call.kwargs == {'timeout':1.5} for call in verify.await_args_list)
+
+
+
+def test_tiktok_endpoint_revision_requires_current_exact_source(monkeypatch):
+    import tenant_external_dialog_route as remote
+    import tenant_tiktok_source as source
+
+    route=dict(ROUTE, provider='tiktok', lead_id=0)
+    revision='d'*64
+    class Inline:
+        async def run(self, fn, *args):
+            return fn(*args)
+    monkeypatch.setattr(access, 'dialog_access_io', Inline())
+    monkeypatch.setattr(source, 'source_for', lambda tenant:route['channel_id'])
+    monkeypatch.setattr(source, 'source_access', lambda profile:profile['telegram_id']==33)
+    monkeypatch.setattr(remote, 'verify', AsyncMock(return_value={'source_revision':revision}))
+    enable(monkeypatch)
+    async def exercise():
+        active=PROFILE
+        app=web.Application()
+        def member(request):return active
+        app.router.add_post('/proof',access.handler(member,ORIGIN,None))
+        data=dict(route=route,expected_user_id='33',expected_tenant_id=A)
+        async with TestClient(TestServer(app)) as client:
+            valid=await client.post('/proof',json=data,headers={'Origin':ORIGIN})
+            assert valid.status==200
+            assert await valid.json()=={'scope':access.scope_key(A,route,revision),'route_revision':revision,'read_window_ms':15000}
+            active=dict(PROFILE,active=False)
+            denied=await client.post('/proof',json=data,headers={'Origin':ORIGIN})
+            assert denied.status==401
+            assert 'route_revision' not in await denied.json()
+    asyncio.run(exercise())
 
 
 def test_instagram_proof_opt_in_exact_assignment_and_source(db,monkeypatch):
