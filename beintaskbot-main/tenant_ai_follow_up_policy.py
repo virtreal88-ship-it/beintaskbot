@@ -73,7 +73,7 @@ def _step(value):
 def scenario(value):
     """Validate saved configuration independently of any action adapter."""
     permitted = {'name','enabled','condition','steps','respect_schedule','message_limit',
-                 'stop_on_dialog_change','stop_on_deal_change'}
+                 'stop_on_dialog_change','stop_on_deal_change','sales_event'}
     if not isinstance(value, dict) or set(value) - permitted:
         raise TenantLinearError('invalid_follow_up_scenario', 400)
     steps = value.get('steps')
@@ -97,8 +97,12 @@ def scenario(value):
         if tool in PREDECESSORS and not standalone and (index==0 or steps[index-1]['kind'] not in PREDECESSORS[tool]):
             error='ai_tool_previous_task_required' if tool.startswith('task.') else 'ai_tool_previous_document_required'
             raise TenantLinearError(error,409)
+    sales = {}
+    if 'sales_event' in value:
+        from tenant_sales_follow_up_policy import validate_event
+        sales['sales_event'] = validate_event(value['sales_event'], steps, flags, limit)
     return {'name': _text(value.get('name'), 120), 'condition': _text(value.get('condition'), 700),
-            'steps':steps, 'message_limit': limit, **flags}
+            'steps':steps, 'message_limit': limit, **flags, **sales}
 
 
 @dataclass(frozen=True)
