@@ -12,9 +12,9 @@ const row={id:'300',title:'Example Customer',username:'sample',pending:1,preview
   const browser=await chromium.launch({executablePath:process.env.CHROMIUM_EXECUTABLE_PATH||chromium.executablePath()});
   try {
     for(const [role,width,editor,lang] of [['owner',1280,true,'ru'],['employee',390,true,'az'],['employee',390,false,'en']]){
-      const owner=role==='owner',writes=[],comments=[],events=[],uploads=[],actions=[],receiptChecks=[],interactive=[];
+      const owner=role==='owner',writes=[],comments=[],events=[],uploads=[],actions=[],receiptChecks=[],interactive=[],training=[];
       const noticeId='abcd0000-0000-4000-8000-000000000123';
-      const work={state:'waiting',operator:null,revision:2,source_revision:'source-revision',last_incoming:'1',available_actions:editor?['accept']:[]};
+      const work={state:'waiting',operator:null,revision:2,source_revision:'a'.repeat(64),last_incoming:'1',available_actions:editor?['accept']:[]};
       let blocked=false,access=true,rich=true,holdHistory=null;
       const messages=[
         {id:'1',body:'Hello',kind:'text',direction:'incoming',ts:row.updated,attachments:[{key:'photo-1',name:'picture.png',kind:'image',available:true},{key:'audio-1',name:'voice.m4a',kind:'audio',available:true},{key:'missing',kind:'unsupported',available:false}]},
@@ -33,6 +33,17 @@ const row={id:'300',title:'Example Customer',username:'sample',pending:1,preview
         }
         if(pathname==='/api/platform/me')return route.fulfill({json:{success:true,member:{tenant_id:tenant,telegram_id:123,role,active:true},
           capabilities:{instagram_gateway:owner,instagram_inbox:source,dialog_reply_templates:editor,modules:{dialogs:true,integrations:true}}}});
+        if(pathname==='/api/platform/ai/knowledge-candidates/operator-episode-submit'){
+          const data=req.postDataJSON();
+          assert.equal(req.method(),'POST');assert.equal(work.operator,'123');
+          assert.deepEqual(data,{provider:'instagram',channel_id:source,conversation_id:row.id,lead_id:0,
+            source_revision:work.source_revision,expected_tenant_id:tenant,expected_user_id:123,request_id:data.request_id});
+          assert.match(data.request_id,/^[a-f0-9-]{36}$/);
+          if(training.length)assert.equal(data.request_id,training[0]);
+          training.push(data.request_id);
+          return route.fulfill(training.length===1?{status:503,json:{success:false}}:
+            {json:{success:true,result:{agent_name:'Synthetic assigned agent',request:{execution_status:'completed'},candidate_count:1}}});
+        }
         if(pathname==='/api/platform/ai/dialogs/reply-templates')return route.fulfill({json:{success:true,result:{
           available:true,templates:[{id:'welcome',name:'Welcome',body:'Welcome back.',visibility:'personal'}],allowed_visibility:['personal']}}});
         if(pathname==='/api/platform/integrations/instagram/account'){
@@ -164,8 +175,22 @@ const row={id:'300',title:'Example Customer',username:'sample',pending:1,preview
       await files.first().getByRole('button').click();
       await files.first().locator('img[src^="blob:"]').waitFor();
       assert.equal(actions.length,0);
+      const trainingAction=page.locator('[data-operator-episode-learning]');
+      assert(await trainingAction.isDisabled(),'waiting work cannot be sent for training');
       if(editor){
         await action('accept').click();
+        await page.waitForFunction(()=>!document.querySelector('[data-operator-episode-learning]')?.disabled);
+        const trainingMenu=trainingAction.locator('xpath=ancestor::details');
+        await trainingMenu.locator('summary').click();
+        await trainingAction.click();
+        const dialog=page.locator('#operatorEpisodeLearning');
+        const retry=dialog.locator('button').first();
+        await retry.waitFor();
+        await retry.click();
+        await dialog.getByText(/Synthetic assigned agent/).waitFor();
+        assert.equal(training.length,2);
+        assert.equal(writes.length,0);
+        await dialog.locator('button').last().click();
         const resume=page.locator('[data-resume-ai]');
         await resume.waitFor();
         assert.equal(await resume.textContent(),lang==='ru'?'Возобновить ИИ':'AI-ni bərpa et');

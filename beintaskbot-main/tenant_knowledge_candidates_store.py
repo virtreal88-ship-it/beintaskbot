@@ -866,11 +866,22 @@ def listing(profile,data):
     with _connect() as conn:
         schema(conn)
         with conn.cursor() as cur:
-            tenant,_,_=authorize(cur,profile)
+            tenant,_,policy=authorize(cur,profile)
             try: limit=int(data.get('limit',25))
             except (ValueError,TypeError): raise TenantLinearError('Некорректный limit.') from None
             if not 1<=limit<=50: raise TenantLinearError('limit: 1–50.')
-            clauses=['c.tenant_id=%s::uuid',"(e.route->>'provider') IS DISTINCT FROM 'instagram'"];args=[tenant]
+            clauses=['c.tenant_id=%s::uuid'];args=[tenant]
+            external=None
+            if policy.profile.get('role')=='owner' and not any(data.get(k) for k in ('channel_id','conversation_id','batch_id')):
+                from tenant_instagram_source import allowed,source_for
+                if allowed(policy.profile):
+                    external=source_for(tenant)
+            if external:
+                clauses.append("""((e.route->>'provider') IS DISTINCT FROM 'instagram' OR
+                    (e.route->>'channel_id'=%s AND e.route ? 'external_training_manifest'))""")
+                args.append(external)
+            else:
+                clauses.append("(e.route->>'provider') IS DISTINCT FROM 'instagram'")
             if data.get('channel_id'):
                 channel=identifier(data['channel_id'])
                 cur.execute('SELECT 1 FROM saas_connect_channels WHERE tenant_id=%s::uuid AND connect_channel_id=%s::uuid',(tenant,channel))
@@ -902,8 +913,15 @@ def listing(profile,data):
                 extraction_id=str(row['extraction_id'])
                 if extraction_id not in runs:
                     runs[extraction_id]=extraction_row(cur,tenant,extraction_id)
-                    runs[extraction_id]['_chosen']=route(cur,profile,runs[extraction_id]['route'])[3]
+                    if runs[extraction_id]['route'].get('provider')!='instagram':
+                        runs[extraction_id]['_chosen']=route(cur,profile,runs[extraction_id]['route'])[3]
                 source_route=runs[extraction_id].get('route',{})
+                if source_route.get('provider')=='instagram':
+                    # Generic envelope only. An exact proof is required on open.
+                    cards.append({'id':str(row['id']),'status':row['status'],'external_training_review':True,
+                                  'source_route':{'provider':'instagram'},
+                                  **{key:row[key].isoformat() for key in ('created_at','updated_at') if row.get(key)}})
+                    continue
                 cards.append(public_card(cur,row,source_route.get('language') or 'az',source_route,tenant,runs[extraction_id]['_chosen'],runs[extraction_id].get('media_results') or [],runs[extraction_id].get('status'),runs[extraction_id].get('source_refs')))
     return {'candidates':cards,'limit':limit,'next_before':str(values[limit-1]['id']) if len(values)>limit else None}
 

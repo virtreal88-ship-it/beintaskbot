@@ -176,6 +176,8 @@ def require_reviewer_route(cur,profile,route,proof):
     from tenant_instagram_work import principal,require_route
     from tenant_external_dialog_route import require_source
     tenant,actor,current=principal(cur,profile,'view')
+    if current.get('role')!='owner':
+        raise TenantLinearError('Карточка не найдена.',404)
     require_source(current,route)
     if tenant!=str(profile['tenant_id']) or actor!=int(profile['telegram_id']):
         raise TenantLinearError('training_window_changed',409)
@@ -183,17 +185,25 @@ def require_reviewer_route(cur,profile,route,proof):
 
 
 def _review_metadata(profile,candidate_id):
-    from tenant_knowledge_candidates_store import _connect,authorize
+    from tenant_knowledge_candidates_store import _connect,authorize,schema
     from tenant_linear_policy import identifier
-    with _connect() as conn,conn.cursor() as cur:
-        tenant,_,_=authorize(cur,profile)
-        cur.execute("""SELECT e.route FROM saas_knowledge_candidates c
-          JOIN saas_knowledge_extractions e ON (e.tenant_id,e.id)=(c.tenant_id,c.extraction_id)
-          WHERE c.tenant_id=%s::uuid AND c.id=%s::uuid""",(tenant,identifier(candidate_id)))
-        row=cur.fetchone()
-        if row is None:
-            raise TenantLinearError('Карточка не найдена.',404)
-        return row['route'] if row['route'].get('provider')=='instagram' else None
+    with _connect() as conn:
+        schema(conn)
+        with conn.cursor() as cur:
+            tenant,_,policy=authorize(cur,profile)
+            cur.execute("""SELECT e.route FROM saas_knowledge_candidates c
+              JOIN saas_knowledge_extractions e ON (e.tenant_id,e.id)=(c.tenant_id,c.extraction_id)
+              WHERE c.tenant_id=%s::uuid AND c.id=%s::uuid""",(tenant,identifier(candidate_id)))
+            row=cur.fetchone()
+            if row is None:
+                raise TenantLinearError('Карточка не найдена.',404)
+            if row['route'].get('provider')!='instagram':
+                return None
+            if policy.profile.get('role')!='owner':
+                raise TenantLinearError('Карточка не найдена.',404)
+            from tenant_external_dialog_route import require_source
+            require_source(policy.profile,row['route'])
+            return row['route']
 
 
 def _check_reviewer(profile,route,proof):
@@ -236,3 +246,60 @@ def _current_original(tenant,actor):
         if not current or not current.get('active') or current.get('tenant_status')!='active':
             raise TenantLinearError('training_window_changed',409)
         return {**current,'tenant_id':tenant,'telegram_id':actor}
+
+
+def _load_submission(profile, command, request_id):
+    from tenant_knowledge_candidates_store import _connect, authorize, schema
+    from tenant_operator_case_submission import scoped
+    with _connect() as conn:
+        schema(conn)
+        with conn.cursor() as cur:
+            tenant,actor,_=authorize(cur,scoped(profile))
+            cur.execute("""SELECT route FROM saas_knowledge_extractions
+              WHERE tenant_id=%s::uuid AND id=%s::uuid""",(tenant,request_id))
+            previous=cur.fetchone()
+            if not previous:
+                return None
+            saved=previous['route'].get('external_training_manifest') or {}
+            anchor=saved.get('anchor') or {}
+            if (set(anchor)!=set(_ANCHOR_FIELDS) or anchor['tenant']!=tenant or anchor['actor']!=actor
+                    or any(anchor[key]!=command[key] for key in command)):
+                raise TenantLinearError('training_window_changed',409)
+            return saved
+
+
+async def submit_instagram(profile,data,*,received_at):
+    import asyncio
+    from tenant_external_dialog_route import route_key
+    from tenant_knowledge_candidates_service import analyze
+    from tenant_linear_policy import identifier
+    required={'provider','channel_id','conversation_id','request_id','source_revision'}
+    if (not isinstance(data,dict) or set(data)-{'lead_id'}!=required
+            or data.get('lead_id',0)!=0 or type(data.get('lead_id',0)) is not int
+            or not isinstance(data['source_revision'],str)
+            or not re.fullmatch(r'[a-f0-9]{64}',data['source_revision'])):
+        raise TenantLinearError('training_window_unavailable',400)
+    command=route_key({k:data.get(k,0) for k in ('provider','channel_id','conversation_id','lead_id')})
+    command.pop('lead_id')
+    if command['provider']!='instagram':
+        raise TenantLinearError('training_source_not_attested',409)
+    request_id=str(uuid.uuid5(uuid.UUID(str(profile['tenant_id'])),digest([
+        'instagram-training-click',int(profile['telegram_id']),command['channel_id'],
+        command['conversation_id'],identifier(data['request_id'])])))
+    command['source_revision']=data['source_revision']
+    saved=await asyncio.to_thread(_load_submission,profile,command,request_id)
+    if saved:
+        cutoff=datetime(1970,1,1,tzinfo=timezone.utc)+timedelta(microseconds=saved['anchor']['cutoff_us'])
+    else:
+        cutoff=received_at
+    fresh=await instagram_snapshot(profile,command,cutoff=cutoff)
+    if saved:
+        verify_saved_manifest(saved,fresh)
+    request={k:command[k] for k in ('provider','channel_id','conversation_id')}
+    reply=await asyncio.to_thread(analyze,scope_submission(profile,fresh),{**request,'request_id':request_id})
+    # The submitting operator needs only the receipt, not a privileged case read.
+    # In particular do not return redacted transcript, draft or gateway scope.
+    receipt=reply['request']
+    return {'request':{key:receipt[key] for key in ('id','status','execution_status') if key in receipt},
+            'candidate_count':len(reply.get('candidates',())),
+            'agent_name':fresh.anchor['agent_name'],'already_submitted':saved is not None}

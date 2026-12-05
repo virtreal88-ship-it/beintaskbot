@@ -90,6 +90,9 @@ def test_sealed_instagram_uses_existing_ledger_and_never_creates_crm_messages(re
     from test_tenant_support_inbox import A as TENANT,AGENT,PROFILE
 
     db,generate,_=ready
+    monkeypatch.setenv('INSTAGRAM_INBOX_ENABLED','1')
+    monkeypatch.setenv('INSTAGRAM_TENANT_ID',TENANT)
+    monkeypatch.setenv('INSTAGRAM_SOURCE_ID',SOURCE)
     captured=deepcopy(CAPTURE)
     captured['anchor'].update(tenant=TENANT,actor=11,agent_id=AGENT,agent_version=1)
     actual_version=db.execute("SELECT version FROM saas_ai_agents WHERE id=%s",(AGENT,))[0]['version']
@@ -168,3 +171,98 @@ def test_sealed_instagram_uses_existing_ledger_and_never_creates_crm_messages(re
 
 
 from test_knowledge_candidates import ready,db,database
+
+
+def test_instagram_http_submit_reuses_cutoff_and_owner_get_revalidates(ready,monkeypatch):
+    import json
+    from datetime import datetime, timedelta, timezone
+    from logging import getLogger
+    from uuid import uuid4
+    from aiohttp import web
+    from aiohttp.test_utils import TestClient,TestServer
+    import tenant_external_training_evidence as ext
+    import tenant_instagram_training_capture as ig
+    from tenant_knowledge_candidates_api import handler
+    from test_knowledge_candidates import model_card
+    from test_tenant_support_inbox import A as tenant,AGENT,PROFILE
+
+    db,generate,_=ready
+    for key,value in {'INSTAGRAM_INBOX_ENABLED':'1','INSTAGRAM_TENANT_ID':tenant,'INSTAGRAM_SOURCE_ID':SOURCE}.items():
+        monkeypatch.setenv(key,value)
+    base='https://operator.test'
+    captured=deepcopy(CAPTURE)
+    captured['proof']={'peer_id':'synthetic-peer','generation':'a'*32}
+    captured['anchor'].update(tenant=tenant,actor=11,agent_id=AGENT,
+        agent_version=db.execute("SELECT version FROM saas_ai_agents WHERE id=%s",(AGENT,))[0]['version'])
+    captured['digest']=digest(captured['messages'])
+    db.commit()
+    cutoffs=[]
+    current={}
+    stale=False
+    epoch=datetime(1970,1,1,tzinfo=timezone.utc)
+    async def fetch(profile,route,*,cutoff=None,names=()):
+        assert profile['telegram_id']==11 and route['conversation_id']=='exact-thread'
+        assert epoch<cutoff<=datetime.now(timezone.utc)+timedelta(seconds=1)
+        cutoffs.append(cutoff)
+        item=deepcopy(captured)
+        item['anchor']['cutoff_us']=(cutoff-epoch)//timedelta(microseconds=1)
+        if stale:
+            item['anchor']['assignment_revision']+=1
+        current.update(item['anchor'])
+        return ext._seal_instagram(item)
+    async def verify(_profile,_route): return {'source_revision':'a'*64}
+    monkeypatch.setattr(ext,'instagram_snapshot',fetch)
+    monkeypatch.setattr(ig,'validate_anchor',lambda *args:dict(current))
+    monkeypatch.setattr('tenant_external_dialog_route.verify',verify)
+    monkeypatch.setattr(ext,'require_reviewer_route',lambda *a:None)
+    monkeypatch.setattr('tenant_ai_spend_budget.reserve',lambda *a,**kw:None)
+    monkeypatch.setattr('tenant_ai_spend_budget.settle',lambda *a,**kw:None)
+    generate.return_value=(json.dumps({'suitable':True,'reason':'Approved training available',
+        'cards':[model_card(('m1','m2'),confirmed=False)]}),{'input_tokens':40,'output_tokens':20,'total_tokens':60})
+    cmd={'provider':'instagram','channel_id':SOURCE,'conversation_id':'exact-thread','source_revision':'a'*64,
+         'request_id':str(uuid4()),'lead_id':0,'expected_tenant_id':tenant,'expected_user_id':11}
+    expected='?expected_tenant_id='+tenant+'&expected_user_id=11'
+    app=web.Application()
+    member=lambda _:PROFILE
+    log=getLogger('test.training')
+    app.router.add_post('/submit',handler(member,base,log,'operator_episode_submit'))
+    app.router.add_get('/cases',handler(member,base,log))
+    app.router.add_get('/cases/{candidate_id}',handler(member,base,log,'candidate'))
+    app.router.add_post('/cases/{candidate_id}/publish',handler(member,base,log,'publish_guidance'))
+    async def sequence():
+        nonlocal stale
+        async with TestClient(TestServer(app)) as client:
+            bad=await client.post('/submit',json=cmd,headers={'Origin':'https://other.test'})
+            assert bad.status==403 and not cutoffs
+            bad=await client.post('/submit',json={**cmd,'capture_until':'forged'},headers={'Origin':base})
+            assert bad.status==400 and not cutoffs
+            sent=await client.post('/submit',json=cmd,headers={'Origin':base})
+            result=await sent.json()
+            assert sent.status==200,result
+            receipt=result['result']
+            assert receipt['request']['execution_status']=='completed' and receipt['candidate_count']==1
+            assert 'exact-thread' not in str(receipt)
+            await asyncio.sleep(.01)
+            retry=await client.post('/submit',json=cmd,headers={'Origin':base})
+            assert retry.status==200 and (await retry.json())['result']['already_submitted'] is True
+            assert len(cutoffs)==2 and cutoffs[0]==cutoffs[1] and generate.call_count==1
+            rows=(await (await client.get('/cases'+expected)).json())['result']['candidates']
+            assert len(rows)==1 and rows[0]['external_training_review'] is True
+            assert 'Нет связи' not in str(rows) and 'exact-thread' not in str(rows)
+            url='/cases/'+rows[0]['id']
+            response=await client.get(url+expected)
+            detail=(await response.json())['result']
+            assert detail['candidate']['training_target']['agent_id']==AGENT
+            assert all(row['provider']=='instagram' for row in detail['evidence'])
+            body={'expected_version':detail['candidate']['version'],'agent_ids':[AGENT],
+                  'expected_tenant_id':tenant,'expected_user_id':11}
+            stale=True
+            assert (await client.get(url+expected)).status==409
+            assert (await client.post(url+'/publish',json=body,headers={'Origin':base})).status==409
+            stale=False
+            published=await client.post(url+'/publish',json=body,headers={'Origin':base})
+            assert published.status==200, await published.text()
+            assert (await published.json())['result']['candidate']['status']=='knowledge_published'
+    asyncio.run(sequence())
+    assert generate.call_count==1
+    assert db.execute("SELECT agent_id::text FROM saas_ai_knowledge_sources")==[{'agent_id':AGENT}]

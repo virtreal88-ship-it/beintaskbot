@@ -1302,7 +1302,7 @@
             agent.textContent=episodeLearningCopy('agent')+': '+result.agent_name.slice(0,160);agent.hidden=false;
           }
           if(!completed){pending();return;}
-          const outcome=state==='failed'?'failed':state==='submitted'||state==='completed'&&result.candidates?.length?'sent':'empty';
+          const outcome=state==='failed'?'failed':state==='submitted'||state==='completed'&&(result.candidate_count||result.candidates?.length)?'sent':'empty';
           status.textContent=episodeLearningCopy(outcome);
         }catch{if(stillCurrent()&&modal.isConnected)pending();}
         finally{clearTimeout(timer);if(episodeLearningFlights.get(key)===token)episodeLearningFlights.delete(key);}

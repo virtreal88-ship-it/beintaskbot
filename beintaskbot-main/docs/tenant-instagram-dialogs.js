@@ -349,7 +349,9 @@
     const menuItems=secondary.querySelector('[role=menu]'),templates=el('div');templates.dataset.dialogTemplateMenu='';
     view.menu=el('div');menuItems.append(view.menu,templates);
     view.updateTraining=op.appendEpisodeLearning?.(menuItems,route,ctx.member,()=>current(view)&&context===ctx,
-      {canSubmit:()=>view.historyLoaded===true&&!!view.work&&view.trainingReadOnly!==true});
+      {canSubmit:()=>view.historyLoaded===true&&view.work?.state==='accepted'
+        &&String(view.work.operator)===String(ctx.member.telegram_id)
+        &&view.work.source_revision===route.source_revision&&view.trainingReadOnly!==true});
     view.updateMenu=()=>{menuItems.parentElement.hidden=!menuItems.querySelector('button:not([hidden])');};
     view.updateMenu();
     const menuObserver=new MutationObserver(view.updateMenu);
