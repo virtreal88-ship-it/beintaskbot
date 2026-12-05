@@ -17,6 +17,10 @@ def migrate(cur):
       PRIMARY KEY(tenant_id,provider,source_id,generation,publication,comment),
       FOREIGN KEY(tenant_id,agent_id) REFERENCES saas_ai_agents(tenant_id,id) ON DELETE CASCADE
     )""")
+    cur.execute("""ALTER TABLE saas_ai_comment_work
+      ADD COLUMN IF NOT EXISTS reply_digest TEXT,
+      ADD COLUMN IF NOT EXISTS dispatch_deadline TIMESTAMPTZ,
+      ADD COLUMN IF NOT EXISTS dispatched_at TIMESTAMPTZ""")
     cur.execute("""CREATE INDEX IF NOT EXISTS saas_ai_comment_work_agent_idx
       ON saas_ai_comment_work(tenant_id,agent_id,state)""")
     cur.execute("""CREATE UNIQUE INDEX IF NOT EXISTS saas_ai_comment_work_request_idx
@@ -63,9 +67,13 @@ def accept(cur,tenant,source,comment,agent,version,actor,*,authorized):
     key,row=lock(cur,tenant,source,comment,agent,version)
     if row['accepted_by']==actor:
         return row
-    if row['accepted_by'] or row['state'] not in ('open','generating','draft'):
+    if row['accepted_by'] or row['state'] not in ('open','generating','draft','publishing'):
         raise TenantLinearError('comment_already_handled',409)
-    return _update(cur,key,"accepted_by=%s,state='open',request_id=NULL,execution_actor=NULL,execution_mode=NULL",(actor,))
+    if row['state']=='publishing':
+        cur.execute(f"SELECT dispatched_at FROM saas_ai_comment_work WHERE {_KEY}",key)
+        if cur.fetchone()['dispatched_at'] is not None:
+            raise TenantLinearError('comment_already_handled',409)
+    return _update(cur,key,"accepted_by=%s,state='open',request_id=NULL,execution_actor=NULL,execution_mode=NULL,reply_digest=NULL,dispatch_deadline=NULL,dispatched_at=NULL",(actor,))
 
 
 def lease(cur,tenant,source,comment,agent,version,*,actor,selected,authorized,mode,trigger,now,activated_at,scheduled=True):
@@ -98,7 +106,7 @@ def finish_draft(cur,tenant,source,comment,agent,version,request,actor,*,authori
 
 
 def reserve_automatic_publication(cur,tenant,source,comment,agent,version,request,actor,*,authorized,
-                                 selected,mode,now,activated_at,scheduled=True):
+                                 selected,mode,now,activated_at,reply_text,scheduled=True):
     """One durable publication attempt. A lost provider acknowledgement is not retried."""
     if authorized is not True or selected is not True:
         return None
@@ -110,7 +118,11 @@ def reserve_automatic_publication(cur,tenant,source,comment,agent,version,reques
                     accepted_by=row['accepted_by'],now=now,activated_at=activated_at,generated=True,scheduled=scheduled)
     if action!='send':
         return None
-    return _update(cur,key,"state='publishing'",())
+    from hashlib import sha256
+    if not isinstance(reply_text,str) or not reply_text.strip() or len(reply_text.encode())>1000:
+        raise TenantLinearError('comment_unavailable',409)
+    return _update(cur,key,"state='publishing',reply_digest=%s,dispatch_deadline=clock_timestamp()+interval '90 seconds'",
+                   (sha256(reply_text.encode()).hexdigest(),))
 
 
 def settle_publication(cur,tenant,source,comment,request,*,confirmed):
@@ -118,8 +130,8 @@ def settle_publication(cur,tenant,source,comment,request,*,confirmed):
     key=_scope(tenant,source,comment)
     state='accepted' if confirmed is True else 'unknown'
     cur.execute(f"""UPDATE saas_ai_comment_work SET state=%s,revision=revision+1,updated_at=now()
-      WHERE {_KEY} AND request_id=%s::uuid AND state='publishing' RETURNING {_COLUMNS}""",
-      (state,*key,str(request)))
+      WHERE {_KEY} AND request_id=%s::uuid AND state='publishing' AND (NOT %s OR dispatched_at IS NOT NULL) RETURNING {_COLUMNS}""",
+      (state,*key,str(request),confirmed is True))
     return cur.fetchone()
 
 

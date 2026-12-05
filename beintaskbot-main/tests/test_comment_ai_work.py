@@ -36,7 +36,7 @@ def test_staff_accepts_and_cancels_automatic_draft_before_publication(current):
         assert drafted['state']=='draft'
         accepted=work.accept(cur,*route,33,authorized=True)
         assert accepted['accepted_by']==33 and accepted['request_id'] is None
-        assert work.reserve_automatic_publication(cur,*route,automatic['request_id'],11,
+        assert work.reserve_automatic_publication(cur,*route,automatic['request_id'],11,reply_text='Synthetic reply',
             **{k:v for k,v in COMMON.items() if k!='actor'}) is None
         with pytest.raises(TenantLinearError):
             work.accept(cur,*route,34,authorized=True)
@@ -54,7 +54,7 @@ def test_review_waits_for_exact_acceptance_and_never_publishes(current):
         assert draft['state']=='generating' and draft['execution_mode']=='review'
         base={k:v for k,v in config.items() if k!='actor'}
         assert work.finish_draft(cur,*route,draft['request_id'],33,trigger='accepted',**base)['state']=='draft'
-        assert work.reserve_automatic_publication(cur,*route,draft['request_id'],33,**{**base,'mode':'automatic'}) is None
+        assert work.reserve_automatic_publication(cur,*route,draft['request_id'],33,reply_text='Synthetic reply',**{**base,'mode':'automatic'}) is None
 
 
 def test_auto_dispatch_receipt_unknown_is_terminal_and_route_bound(current):
@@ -64,11 +64,9 @@ def test_auto_dispatch_receipt_unknown_is_terminal_and_route_bound(current):
         request=draft['request_id']
         auth={k:v for k,v in COMMON.items() if k!='actor'}
         work.finish_draft(cur,*route,request,11,trigger='incoming',**auth)
-        assert work.reserve_automatic_publication(cur,*route,request,11,**{**auth,'authorized':False}) is None
-        assert work.reserve_automatic_publication(cur,*route,request,11,**auth)['state']=='publishing'
-        with pytest.raises(TenantLinearError,match='comment_already_handled'):
-            work.accept(cur,*route,33,authorized=True)
-        assert work.reserve_automatic_publication(cur,*route,request,11,**auth) is None
+        assert work.reserve_automatic_publication(cur,*route,request,11,reply_text="Synthetic reply",**{**auth,'authorized':False}) is None
+        assert work.reserve_automatic_publication(cur,*route,request,11,reply_text='Synthetic reply',**auth)['state']=='publishing'
+        assert work.reserve_automatic_publication(cur,*route,request,11,reply_text='Synthetic reply',**auth) is None
         assert work.settle_publication(cur,A,CA,replace(OBSERVED,comment='90'),request,confirmed=True) is None
         assert work.settle_publication(cur,A,CA,OBSERVED,request,confirmed=False)['state']=='unknown'
         assert work.settle_publication(cur,A,CA,OBSERVED,request,confirmed=True) is None
@@ -152,3 +150,100 @@ def test_owner_selection_persists_generation_and_nonretroactive_activation(curre
     monkeypatch.setattr(selection,'time',lambda:1003)
     saved=agents.save_agent(PROFILE,{'expected_version':row['version'],'mode':'review'},agent_id=AGENT)
     assert saved['scopes'][0]['comment_activated_at']==1003
+
+
+def provision_publication(cur,route):
+    draft=work.lease(cur,*route,trigger='incoming',**COMMON)
+    request=draft['request_id']
+    auth={k:v for k,v in COMMON.items() if k!='actor'}
+    work.finish_draft(cur,*route,request,11,trigger='incoming',**auth)
+    work.reserve_automatic_publication(cur,*route,request,11,reply_text='Synthetic reply',**auth)
+    from hashlib import sha256
+    tenant,source,comment,agent,version=route
+    return {'tenant':tenant,'source_id':source,'provider':comment.provider,'generation':comment.generation,
+            'publication':comment.publication,'comment':comment.comment,'proof_revision':comment.revision,
+            'agent_id':agent,'agent_version':version,'request_id':request,'actor':11,
+            'reply_digest':sha256(b'Synthetic reply').hexdigest(),'time':102,'provider_clear':True}
+
+
+def test_dispatch_proof_is_signed_fresh_separated_and_requires_provider_clear(current):
+    from tenant_comment_ai_dispatch import seal,verify_envelope
+    db,route=current
+    with db.cursor() as cur:
+        proof=provision_publication(cur,route)
+    secret='synthetic only'*4
+    raw,signature=seal(secret,proof)
+    assert verify_envelope(secret,raw,signature,'instagram',105)==proof
+    for args in ((secret,raw,signature,'tiktok',102),(secret,raw,signature,'instagram',113),
+                 (secret,raw,signature,'instagram',91),('other'*8,raw,signature,'instagram',102),
+                 (secret,raw.replace(b'42',b'43'),signature,'instagram',102)):
+        with pytest.raises(ValueError):
+            verify_envelope(*args)
+    for wrong in ({'provider_clear':False},{'provider_clear':1},{'actor':True},{'reply_digest':'abc'}):
+        raw,sig=seal(secret,{**proof,**wrong})
+        with pytest.raises(ValueError):
+            verify_envelope(secret,raw,sig,'instagram',102)
+
+
+@pytest.mark.parametrize('block',['none','takeover','expired','changed_mode','wrong_digest','scope','unverified_receipt'])
+def test_one_shot_dispatch_rechecks_current_route_agent_and_takeover(current,monkeypatch,block):
+    import json
+    from tenant_comment_ai_dispatch import consume
+    from test_tenant_support_inbox import PROFILE
+    db,route=current
+    monkeypatch.setenv('AI_AGENTS_ENABLED','1')
+    monkeypatch.setattr('tenant_comment_ai_source._target',lambda *a:None)
+    with db.cursor() as cur:
+        scopes=[{'provider':'instagram_comments','channel_id':CA,'comment_generation':OBSERVED.generation,
+                 'comment_activated_at':100}]
+        cur.execute("UPDATE saas_ai_agents SET scopes=%s::jsonb,mode='automatic',model='test-model' WHERE id=%s",
+                    (json.dumps(scopes),AGENT))
+        proof=provision_publication(cur,route)
+        if block=='takeover':
+            assert work.accept(cur,*route,33,authorized=True)['accepted_by']==33
+        if block=='expired':
+            cur.execute("UPDATE saas_ai_comment_work SET dispatch_deadline=clock_timestamp()-interval '1 second'")
+        if block=='changed_mode':
+            cur.execute("UPDATE saas_ai_agents SET mode='review' WHERE id=%s",(AGENT,))
+        if block=='wrong_digest':
+            proof['reply_digest']='b'*64
+        if block=='scope':
+            proof['comment']='333'
+        if block=='unverified_receipt':
+            assert work.settle_publication(cur,A,CA,OBSERVED,proof['request_id'],confirmed=True) is None
+            return
+        profile={**PROFILE,'role':'owner','active':True}
+        assert consume(cur,profile,proof) is (block=='none')
+        assert not consume(cur,profile,proof)
+        if block=='none':
+            with pytest.raises(TenantLinearError):
+                work.accept(cur,*route,33,authorized=True)
+            assert work.settle_publication(cur,A,CA,OBSERVED,proof['request_id'],confirmed=True)['state']=='accepted'
+
+
+def test_private_dispatch_endpoint_provides_only_a_boolean(monkeypatch):
+    import asyncio
+    from aiohttp.test_utils import make_mocked_request
+    from tenant_comment_ai_dispatch import handler
+    import tenant_comment_ai_dispatch as dispatch_module
+
+    async def read_body(request,limit):
+        assert limit==4096
+        return b'fixture'
+    monkeypatch.setattr('tenant_browser_calls_api.body',read_body)
+    calls=[]
+    def authorize(secret,body,signature,provider):
+        calls.append((secret,body,signature,provider))
+        return signature=='permit'
+    monkeypatch.setattr(dispatch_module,'authorize',authorize)
+    fn=handler('instagram',lambda:'secret')
+    async def test():
+        for method,path,proof,status in [
+            ('GET','/private','permit',403),('POST','/private?browser=1','permit',403),
+            ('POST','/private','denied',403),('POST','/private','permit',204),
+        ]:
+            response=await fn(make_mocked_request(method,path,headers={
+                'Content-Type':'application/json','X-Comment-AI-Proof':proof}))
+            assert response.status==status and not response.body and response.headers['Cache-Control']=='no-store'
+    asyncio.run(test())
+    assert calls==[('secret',b'fixture','denied','instagram'),('secret',b'fixture','permit','instagram')]
