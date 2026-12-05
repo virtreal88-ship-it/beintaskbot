@@ -13,8 +13,12 @@ from test_internal_ai_tools import A, AGENT, CA, PROFILE, ROUTE, REQUEST_ROUTE, 
 from test_sales_outcome import create
 
 
-def prepare(workspace, outcome='no_answer', *, second=False):
-    grant()
+def prepare(workspace, outcome='no_answer', *, second=False, actor=11, automatic=False):
+    if automatic:
+        from tenant_ai_tool_grants import settings
+        settings(PROFILE,AGENT,{'expected_version':0,'grants':{'task.create':'automatic'}})
+    else:
+        grant()
     scenario=str(uuid4())
     payload={'action':'save','id':scenario,'expected_version':0,
       'config':{'name':'Retry the call','condition':'Outcome recorded by responsible employee','enabled':True,
@@ -25,9 +29,9 @@ def prepare(workspace, outcome='no_answer', *, second=False):
     if second:
         editor.execute(PROFILE,AGENT,{**payload,'id':another})
     task=create(workspace,sales=True)
-    workspace.execute('UPDATE saas_crm_native_tasks SET origin=%s::jsonb WHERE id=%s',(json.dumps(ROUTE),task))
+    workspace.execute('UPDATE saas_crm_native_tasks SET origin=%s::jsonb,responsible_id=%s,created_by=%s,access_responsible_id=%s WHERE id=%s',(json.dumps(ROUTE),actor,actor,actor,task))
     workspace.commit()
-    set_task_state(A,task,'completed',actor_id=11,sales_outcome=outcome)
+    set_task_state(A,task,'completed',actor_id=actor,sales_outcome=outcome)
     command={**REQUEST_ROUTE,'action':'start_sales','task_id':task,'scenario_id':scenario,'scenario_version':1}
     return (command,another) if second else command
 
@@ -40,8 +44,8 @@ def test_exact_sales_event_starts_one_task_only_sequence_and_rechecks_approval(w
     assert live.execute(PROFILE,{**REQUEST_ROUTE,'action':'list'})['scenarios']==[]
     listed=live.execute(PROFILE,{**REQUEST_ROUTE,'action':'list_sales','task_id':command['task_id']})
     assert [row['id'] for row in listed['scenarios']]==[command['scenario_id']]
-    first=live.execute(PROFILE,command)['sequences'][0]['id']
-    assert live.execute(PROFILE,command)['sequences'][0]['id']==first
+    first=live.execute(PROFILE,command)['sales_sequence']['id']
+    assert live.execute(PROFILE,command)['sales_sequence']['id']==first
     workspace.execute("UPDATE saas_ai_follow_up_live SET last_step_at=now()-interval '2 minutes' WHERE id=%s",(first,))
     workspace.commit()
     live.tick()
@@ -86,3 +90,58 @@ def test_receipt_is_exact_and_only_one_scenario_starts_for_a_completion(workspac
     set_task_state(A,command['task_id'],'completed',actor_id=11,sales_outcome='no_answer')
     with pytest.raises(TenantLinearError):
         live.execute(PROFILE,command)
+
+
+@pytest.mark.parametrize('state,reason,assign',[
+    ('human','operator_accepted',33),
+    ('human','manager_replied',33),
+    ('human','manager_replied',11),
+    ('human','manually_transferred',33),
+    ('paused','manager_replied',33),
+])
+def test_only_assigned_staff_task_approval_is_available_during_takeover(workspace,monkeypatch,state,reason,assign):
+    from tenant_dialog_lifecycle import migrate
+    from tenant_dialog_rollout import transition
+    staff={'tenant_id':A,'telegram_id':33}
+    with workspace.cursor() as cur:
+        migrate(cur)
+        transition(cur,A,mode='active',admission_enabled=True,expected_generation=0)
+    workspace.execute("""INSERT INTO saas_tenant_members(tenant_id,telegram_id,role,display_name,permissions)
+        VALUES(%s::uuid,33,'manager','Sales manager','["dialogs","tasks:view","tasks:create","tasks:update","deals","customers"]'::jsonb)""",(A,))
+    workspace.execute("""INSERT INTO saas_tenant_workflow_policies(tenant_id,policy_key,value)
+        VALUES(%s::uuid,'members','{"33":{"ai_enabled":true}}'::jsonb)""",(A,))
+    workspace.execute("""INSERT INTO saas_tenant_workflow_policies(tenant_id,policy_key,value)
+        VALUES(%s::uuid,'modules','{"dialogs":true,"tasks":true,"deals":true,"customers":true}'::jsonb)""",(A,))
+    workspace.execute("INSERT INTO saas_dialog_source_members(tenant_id,provider,source_id,employee_id,updated_by) VALUES(%s::uuid,'connect',%s::uuid,33,11)",(A,CA))
+    workspace.execute("""INSERT INTO saas_dialog_workflows(tenant_id,channel_id,conversation_id,id,state,operator_id,revision)
+        VALUES(%s,%s,'client',%s,'accepted',%s,3)""",(A,CA,str(uuid4()),assign))
+    workspace.execute("""UPDATE saas_ai_conversation_state SET state=%s,reason=%s WHERE tenant_id=%s""",(state,reason,A))
+    workspace.commit()
+    command=prepare(workspace,actor=33,automatic=True)
+    if state!='human' or reason not in ('operator_accepted','manager_replied') or assign!=33:
+        with pytest.raises(TenantLinearError):
+            live.execute(staff,command)
+        return
+    with pytest.raises(TenantLinearError):
+        live.execute(staff,{**REQUEST_ROUTE,'action':'list'})
+    ident=live.execute(staff,command)['sales_sequence']['id']
+    workspace.execute("UPDATE saas_ai_follow_up_live SET last_step_at=now()-interval '2 minutes' WHERE id=%s",(ident,))
+    workspace.commit()
+    live.tick()
+    pending=live.execute(staff,{**REQUEST_ROUTE,'action':'list_sales','task_id':command['task_id']})['sales_sequence']
+    assert pending['approval_text']=='Call back'
+    with pytest.raises(TenantLinearError):
+        runtime.resolve(staff,pending['approval_id'],{'decision':'approve'},automatic=True)
+    assert workspace.execute('SELECT count(*) AS n FROM saas_crm_native_tasks')[0]['n']==1
+    if reason=='manager_replied':
+        workspace.execute("UPDATE saas_dialog_workflows SET revision=revision+1 WHERE tenant_id=%s",(A,))
+        workspace.commit()
+        assert 'approval_id' not in live.execute(staff,{**REQUEST_ROUTE,'action':'list_sales','task_id':command['task_id']})['sales_sequence']
+        with pytest.raises(TenantLinearError):
+            runtime.resolve(staff,pending['approval_id'],{'decision':'approve'})
+        assert workspace.execute('SELECT count(*) AS n FROM saas_crm_native_tasks')[0]['n']==1
+    else:
+        assert runtime.resolve(staff,pending['approval_id'],{'decision':'approve'})['state']=='applied'
+        assert workspace.execute('SELECT count(*) AS n FROM saas_crm_native_tasks')[0]['n']==2
+    states=workspace.execute("SELECT state,reason FROM saas_ai_conversation_state WHERE tenant_id=%s",(A,))
+    assert states==[{'state':'human','reason':reason}]

@@ -501,9 +501,9 @@
       ? [...new Set(row.sales_outcome_options.filter(value=>salesOutcomeCodes.has(value)))]:[];
   }
   const salesFollowUpCopy={
-    ru:{open:'Повторный контакт',choose:'Выберите сценарий',start:'Запустить',empty:'Нет подходящих активных сценариев.',active:'Повторный контакт запланирован. Сообщение клиенту не отправлено.',complete:'Сценарий повторного контакта завершён.',stopped:'Сценарий повторного контакта остановлен.',unavailable:'Повторный контакт сейчас недоступен. Откройте задачу заново для проверки.'},
-    az:{open:'Təkrar əlaqə',choose:'Ssenari seçin',start:'Başlat',empty:'Uyğun aktiv ssenari yoxdur.',active:'Təkrar əlaqə planlaşdırılıb. Müştəriyə mesaj göndərilməyib.',complete:'Təkrar əlaqə ssenarisi tamamlanıb.',stopped:'Təkrar əlaqə ssenarisi dayandırılıb.',unavailable:'Təkrar əlaqə hazırda əlçatan deyil. Yoxlamaq üçün tapşırığı yenidən açın.'},
-    en:{open:'Follow-up',choose:'Select a scenario',start:'Start',empty:'No active scenarios match.',active:'Follow-up scheduled. No message was sent to the customer.',complete:'The follow-up scenario is complete.',stopped:'The follow-up scenario stopped.',unavailable:'Follow-up is unavailable. Reopen the task to check.'}
+    ru:{open:'Повторный контакт',choose:'Выберите сценарий',start:'Запустить',empty:'Нет подходящих активных сценариев.',active:'Повторный контакт запланирован. Сообщение клиенту не отправлено.',complete:'Сценарий повторного контакта завершён.',stopped:'Сценарий повторного контакта остановлен.',approve:'Подтвердить создание задачи',review:'Задача ждёт подтверждения',applied:'Задача повторного контакта создана.',unavailable:'Повторный контакт сейчас недоступен. Откройте задачу заново для проверки.'},
+    az:{open:'Təkrar əlaqə',choose:'Ssenari seçin',start:'Başlat',empty:'Uyğun aktiv ssenari yoxdur.',active:'Təkrar əlaqə planlaşdırılıb. Müştəriyə mesaj göndərilməyib.',complete:'Təkrar əlaqə ssenarisi tamamlanıb.',stopped:'Təkrar əlaqə ssenarisi dayandırılıb.',approve:'Tapşırığın yaradılmasını təsdiqlə',review:'Tapşırıq təsdiq gözləyir',applied:'Təkrar əlaqə tapşırığı yaradıldı.',unavailable:'Təkrar əlaqə hazırda əlçatan deyil. Yoxlamaq üçün tapşırığı yenidən açın.'},
+    en:{open:'Follow-up',choose:'Select a scenario',start:'Start',empty:'No active scenarios match.',active:'Follow-up scheduled. No message was sent to the customer.',complete:'The follow-up scenario is complete.',stopped:'The follow-up scenario stopped.',approve:'Approve task creation',review:'Task awaiting approval',applied:'Follow-up task created.',unavailable:'Follow-up is unavailable. Reopen the task to check.'}
   };
   const followUpLabels=()=>salesFollowUpCopy[window.tenantI18n?.language]||salesFollowUpCopy.az;
   function salesFollowUpRoute(state){
@@ -525,6 +525,22 @@
     function receipt(value){
       if(!uuid(value?.id)||!['active','complete','stopped','cancelled'].includes(value.state))throw Error('invalid_follow_up');
       host.textContent=c[value.state==='cancelled'?'stopped':value.state];
+      if(value.state!=='active'||!uuid(value.approval_id)||typeof value.approval_text!=='string')return;
+      const summary=document.createElement('p'),approve=document.createElement('button');
+      summary.textContent=c.review+': '+cleanText(value.approval_text);
+      approve.type='button';approve.className='outline';approve.textContent=c.approve;
+      approve.onclick=async()=>{
+        if(!valid()||approve.disabled)return;
+        approve.disabled=trigger.disabled=true;
+        try{
+          const result=await api('/api/platform/ai/tool-operations/'+encodeURIComponent(value.approval_id),
+            {method:'POST',scope,body:{...identity(),decision:'approve'}});
+          if(valid())host.textContent=result.result?.state==='applied'&&uuid(result.result?.result?.task_id)
+            ?c.applied:c.unavailable;
+        }catch{if(valid())host.textContent=c.unavailable;}
+        finally{if(valid())trigger.disabled=false;}
+      };
+      host.replaceChildren(summary,approve);
     }
     trigger.disabled=true;
     host.textContent=text().loading;

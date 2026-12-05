@@ -5,7 +5,7 @@ const fixture=()=>{
  const f=window.taskFlowFixture,base=window.fetch;
  const outcome=window.salesOutcomeFixture={sales:true,complete:true,allowed:['demo','no_answer','contacted','callback','interested','declined'],saved:null,writes:[],hold:false,fail:null};
  const json=(data,status=200)=>new Response(JSON.stringify(data),{status,headers:{'Content-Type':'application/json'}});
- const scenario='10000000-0000-4000-8000-000000000001',sequence='10000000-0000-4000-8000-000000000002';
+ const scenario='10000000-0000-4000-8000-000000000001',sequence='10000000-0000-4000-8000-000000000002',operation='10000000-0000-4000-8000-000000000003';
  const decorate=(row,linked=false)=>({
   ...row,
   ...(outcome.follow?{responsible_id:11,ordinary_dialog_read:true,
@@ -24,7 +24,11 @@ const fixture=()=>{
    const cmd=JSON.parse(options.body);(outcome.followWrites??=[]).push(cmd);
    if(cmd.action==='start_sales')outcome.sequence={id:sequence,state:'active'};
    return json({success:true,result:{scenarios:[{id:scenario,version:2,name:'Synthetic callback'}],
-     sales_sequence:outcome.sequence}});
+     sales_sequence:outcome.sequence&&{...outcome.sequence,...(outcome.approve?{approval_id:operation,approval_text:'Synthetic task'}:{})}}});
+  }
+  if(url.pathname==='/api/platform/ai/tool-operations/'+operation){
+   const cmd=JSON.parse(options.body);(outcome.followWrites??=[]).push(cmd);
+   return json({success:true,result:{state:'applied',result:{task_id:'10000000-0000-4000-8000-000000000004'}}});
   }
   if(url.pathname.endsWith('/native/tasks/'+f.task)&&url.searchParams.get('sales_deals')==='1'){
    outcome.dealReads=(outcome.dealReads||0)+1;
@@ -101,6 +105,10 @@ const fixture=()=>{
    assert.equal(followWrites[1].task_id,await page.evaluate(()=>window.taskFlowFixture.task));
    await close.click();assert(await open());await follow.click();
    await slot.getByText(/Сообщение клиенту не отправлено/).waitFor();assert.equal(await slot.locator('button').count(),0);
+   await state({approve:true});await follow.click();await slot.getByText(/Synthetic task/).waitFor();
+   await slot.locator('button').evaluate(b=>{b.click();b.click();});
+   await slot.getByText(/Задача повторного контакта создана/).waitFor();
+   assert.equal(await page.evaluate(()=>window.salesOutcomeFixture.followWrites.filter(x=>x.decision==='approve').length),1);
    await close.click();await state({saved:'demo',follow:false});
    assert(await linked());await display.waitFor();assert.equal(await action.count(),0);assert.equal(await choose.count(),0);await close.click();
    assert(await open());await action.click();await choose.waitFor();
