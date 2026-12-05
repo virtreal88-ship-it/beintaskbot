@@ -557,6 +557,9 @@ function percentile(values,p){const sorted=[...values].sort((a,b)=>a-b);return s
       return fulfill({success:true,result:{}});
     });
     await mobile.goto('https://crm.test/app?view=dialogs');
+    // The imperative open call assumes an admitted profile. A real operator
+    // cannot click the list before the first authorized list is rendered.
+    await mobile.locator('.operator-row').first().waitFor();
     const mobileOpen=row=>mobile.evaluate(route=>void window.tenantOperator.openDialog(route,true),row);
     await mobileOpen(dialogs[0]);await mobile.waitForFunction(()=>document.querySelector('#chatRows')?.textContent.includes('Synthetic 01 message 50'));
     await mobileOpen(dialogs[1]);await mobile.waitForFunction(()=>document.querySelector('#chatRows')?.textContent.includes('Synthetic 02 message 50'));
