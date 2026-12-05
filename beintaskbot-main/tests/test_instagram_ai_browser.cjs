@@ -18,7 +18,7 @@ const refresh=page=>page.evaluate(identity=>window.tenantInstagramDialogs.openRo
       const ai={available:true,review:false,crm_tools:true,agent_name:'Manual',assignment:{agents,revision:0,current_agent_id:agents[0].id}};
       const scenario={id:'follow',name:'Call customer',condition:'Call requested',version:2};
       const calls=[],staffNotes=[],sends=[],follow=[],decisions=[],activity=[];
-      let response='draft',canReply=true,resume,historyCount=0,active=false;
+      let response='draft',canReply=true,resume,markHeld,historyCount=0,active=false;
       await page.route('**/*',async request=>{
         const req=request.request(),url=new URL(req.url()),p=url.pathname,q=url.searchParams;
         const reply=(json,status=200)=>request.fulfill({json,status});
@@ -49,7 +49,7 @@ const refresh=page=>page.evaluate(identity=>window.tenantInstagramDialogs.openRo
           }
           if(response==='price')return reply({error:'ai_spend_price_unknown'},409);
           if(response==='budget')return reply({error:'ai_spend_budget_exhausted'},429);
-          if(response==='wait')await new Promise(resolve=>{resume=resolve;});
+          if(response==='wait')await new Promise(resolve=>{resume=resolve;markHeld();});
           if(response==='approval')return reply({approval_required:true,source_message_id:data.source_message_id,tool_operations:[{id:'r',tool_id:'crm.documents',text:'Read'}]});
           return reply({available:true,source_message_id:data.source_message_id,text:'AI proposal',tool_operations:[{id:'t',tool_id:'task.create',text:'Call customer'}]});
         }
@@ -129,7 +129,9 @@ const refresh=page=>page.evaluate(identity=>window.tenantInstagramDialogs.openRo
       await page.waitForFunction(()=>document.querySelector('#operatorConversationContent .operator-composer textarea').value==='AI proposal');
       await refresh(page);assert.equal(calls.filter(v=>v==='review').length,1);
       await text.fill('Keep this');response='wait';
-      const flight=page.waitForRequest(req=>req.url().includes('ai=reply'));await draft.click();await flight;
+      // Wait until the mock server has received and validated the exact old
+      // turn, not just until Chromium emits its outgoing request.
+      const held=new Promise(resolve=>{markHeld=resolve;});await draft.click();await held;
       incoming('mid3');await refresh(page);resume();
       await page.waitForFunction(()=>!document.querySelector('[data-ig-draft]').disabled);
       assert.equal(await text.inputValue(),'Keep this');assert.equal(await page.locator('#operatorAIToolOperations').count(),0);
