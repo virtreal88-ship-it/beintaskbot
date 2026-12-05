@@ -45,17 +45,23 @@ def _arguments(query):
     return detail,args
 
 
-def _read(connection,profile,cfg,detail,args):
+def _read(connection,profile,cfg,detail,args,info_enabled):
     reader=history if detail else list_dialogs
     with connection() as conn,conn.cursor() as cur:
         cur.execute("SET LOCAL statement_timeout='5s'")
-        return reader(cur,profile,cfg.source_id,cfg.account_id,cfg.incarnation,fresh_scope=cfg,**args)
+        data=reader(cur,profile,cfg.source_id,cfg.account_id,cfg.incarnation,fresh_scope=cfg,**args)
+        if not info_enabled:
+            return data
+        from tenant_zernio_direct_info import enrich_authorized_result
+        return enrich_authorized_result(cur,cfg,data,detail=detail)
 
 
 def worker_route(*,member,canonical_origin,env=None,connection=None):
     env=os.environ if env is None else env
     if env.get(ENABLED)!="1":
         return None
+    from tenant_zernio_direct_info import info_enabled
+    wants_info=info_enabled(env)
     cfg=configured_receiver(env)
     if cfg is None:
         return None
@@ -80,7 +86,7 @@ def worker_route(*,member,canonical_origin,env=None,connection=None):
             _expected(request.query,profile)
             if cfg.tenant_id!=str(profile.get("tenant_id")) or request.query["channel_id"]!=cfg.source_id:
                 return error("unavailable",404)
-            data=await session_io.run(partial(_read,connection,profile,cfg,detail,args))
+            data=await session_io.run(partial(_read,connection,profile,cfg,detail,args,wants_info))
             body=json.dumps(data,ensure_ascii=False,allow_nan=False,separators=(",",":")).encode()
             if len(body)>4*1024*1024:
                 return error("response_too_large",413)

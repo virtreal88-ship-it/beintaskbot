@@ -118,6 +118,8 @@ class Message:
     attachments: tuple[Attachment, ...]
     metadata_type: str | None
     standby: bool
+    participant_name: str | None = field(default=None,repr=False)
+    participant_username: str | None = field(default=None,repr=False)
 
 
 @dataclass(frozen=True)
@@ -142,6 +144,23 @@ class Event:
     item: Message | Comment | None
     test: bool
     truncated: bool
+
+
+def _participant_label(value, *, opaque, username=False):
+    from unicodedata import category
+
+    if not isinstance(value,str) or len(value)>256:
+        return None
+    value=value.strip()
+    if username:
+        value=value.removeprefix("@")
+        if not re.fullmatch(r"[A-Za-z0-9_.]{1,64}",value):
+            return None
+    if (not value or any(category(c).startswith("C") for c in value)
+            or value.casefold() in opaque or "://" in value
+            or re.fullmatch(r"(?:[0-9]{10,}|[a-fA-F0-9]{24,})",value)):
+        return None
+    return value
 
 
 def _parse_message(data, kind):
@@ -169,12 +188,21 @@ def _parse_message(data, kind):
     sent_via = m.get("sentVia")
     if direction == "incoming" and sent_via is not None:
         raise ProtocolError("invalid_attribution")
+    sender_id=_id(sender.get("id"))
+    participant_id=_id(conv.get("participantId"),optional=True)
+    name=username=None
+    # Generic Zernio message.received schema documents both fields as
+    # optional. Never format a native key, business sender or guess as a name.
+    if direction=="incoming" and sender_id==participant_id and meta.get("standby") is not True:
+        opaque={value.casefold() for value in (target,sender_id)}
+        name=_participant_label(sender.get("name"),opaque=opaque)
+        username=_participant_label(sender.get("username"),opaque=opaque,username=True)
     return Message(target, _id(m.get("id")), _id(m.get("platformMessageId")), direction,
                    _date(m.get("sentAt")), _text(m.get("text"), optional=True),
-                   _id(sender.get("id")), _id(conv.get("participantId"), optional=True),
+                   sender_id,participant_id,
                    sent_via if isinstance(sent_via, str) and sent_via in SENT_VIA else None,
                    _id(meta.get("quotedMessageId"), optional=True), tuple(assets),
-                   _text(meta.get("messageType"), limit=128, optional=True), meta.get("standby") is True)
+                   _text(meta.get("messageType"), limit=128, optional=True), meta.get("standby") is True,name,username)
 
 
 def _parse_comment(data):
