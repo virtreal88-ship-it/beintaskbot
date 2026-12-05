@@ -114,3 +114,22 @@ def test_private_gateway_requires_scope_operator_and_exact_cutoff(conversation):
             assert valid.status==200,await valid.text()
             assert [value['id'] for value in (await valid.json())['messages']]==['11']
     asyncio.run(check())
+
+
+def test_private_assignment_exposes_only_current_original_employee(conversation):
+    j,scope,t,clock,base,row,page=conversation
+    with pytest.raises(LookupError):
+        training_window.accepted_route(j,*scope,'7')
+    page([base],10,1)
+    clock[0]=t+2
+    j.transition(*scope,'7','accept',0)
+    exact=training_window.accepted_route(j,*scope,'7')
+    assert set(exact)=={'thread','generation','peer','work_revision','accepted_us'}
+    assert exact['work_revision']==1 and exact['accepted_us']==(t+2)*1_000_000
+    assert exact['peer']=='peer'
+    with pytest.raises(LookupError):
+        training_window.accepted_route(j,*scope,'9')
+    j.transition(*scope,'7','transfer',1,target='9')
+    for actor in ('7','9'):
+        with pytest.raises(LookupError):
+            training_window.accepted_route(j,*scope,actor)

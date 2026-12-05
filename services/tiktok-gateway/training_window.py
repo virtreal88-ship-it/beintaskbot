@@ -71,6 +71,27 @@ def capture_acceptance(db,scope,actor,revision):
                (*scope,gen,peer,revision,actor,now,head['message'],head['position']))
 
 
+def accepted_route(journal,tenant,account,thread,actor):
+    """Read an exact current witnessed assignment context without transcript."""
+    scope=(tenant,account,identifier(thread))
+    with closing(journal.connection()) as db:
+        db.execute('BEGIN')
+        journal.active(db,tenant,account)
+        current=_current(db,scope)
+        if not current:
+            raise LookupError('No verified thread')
+        generation,peer=current
+        row=db.execute("""SELECT a.revision,a.accepted_us FROM training_acceptances a JOIN dialog_work w
+          USING(tenant,account,thread,revision)
+          WHERE (a.tenant,a.account,a.thread)=(?,?,?) AND a.generation=? AND a.peer=?
+            AND w.state='accepted' AND w.operator=? AND a.operator=w.operator""",
+          (*scope,generation,peer,actor)).fetchone()
+        if not row:
+            raise LookupError('No witnessed employee acceptance')
+        return {'thread':thread,'generation':generation,'peer':peer,
+                'work_revision':row['revision'],'accepted_us':row['accepted_us']}
+
+
 def read(journal,tenant,account,thread,actor,cutoff_us):
     """Return one exact private episode, or fail without returning partial text."""
     scope=(tenant,account,identifier(thread))

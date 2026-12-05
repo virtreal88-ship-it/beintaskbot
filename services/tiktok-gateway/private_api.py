@@ -81,6 +81,10 @@ def application(journal, tenant, account, token, *, test_thread=None, transport=
                 raise ValueError()
             if operator and request.query.get("account") is not None:
                 return reply({"error":"forbidden"},403)
+            if operator and request.method=="GET" and len(request.query)==1 and set(request.query)=={"training_assignment"}:
+                from training_window import accepted_route
+                return reply(await asyncio.to_thread(accepted_route,journal,*scope,
+                    identifier(request.query["training_assignment"]),operator))
             if operator and request.method=="GET" and set(request.query)=={"training_window","cutoff_us"}:
                 from training_window import read as read_training
                 cutoff=request.query["cutoff_us"]

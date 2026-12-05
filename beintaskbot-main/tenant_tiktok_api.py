@@ -66,6 +66,28 @@ async def verify_company_thread(profile, route):
     raise TenantLinearError("TikTok временно недоступен.", 503)
 
 
+async def fetch_training_assignment(profile, source, thread):
+    """Call the authenticated gateway outside the database transaction."""
+    from tenant_tiktok_source import source_for
+
+    tenant,actor=profile.get("tenant_id"),profile.get("telegram_id")
+    if not tenant or not actor or profile.get("role")!="owner" or not source_access(profile,"update") or source!=source_for(tenant):
+        raise TenantLinearError("ai_permission_required",403)
+    url,headers=gateway_target(tenant,actor)
+    try:
+        async with ClientSession(timeout=ClientTimeout(total=5)) as client:
+            async with client.get(url,params={"training_assignment":thread},headers=headers,allow_redirects=False) as response:
+                if response.status==404:
+                    raise TenantLinearError("ai_dialog_assignment_required",409)
+                if response.status!=200:
+                    raise TenantLinearError("gateway_unavailable",503)
+                row=await response.json()
+    except (ClientError,TimeoutError,ValueError):
+        raise TenantLinearError("gateway_unavailable",503) from None
+    from tenant_tiktok_training_assignment import normalize
+    return normalize(tenant,source,thread,actor,row)
+
+
 async def dispatch_access(request):
     # Private gateway proof. The response contains no member or conversation data.
     from tenant_member_store import member as load_member
@@ -207,7 +229,7 @@ def handler(member, origin, logger):
             if len(request.query) != len(set(request.query)):
                 return error("invalid_request", 400)
             params = {k: v for k, v in request.query.items() if k not in {"expected_tenant_id", "expected_user_id"}}
-            if {"training_window","cutoff_us"} & params.keys():
+            if {"training_window","cutoff_us","training_assignment"} & params.keys():
                 return error("invalid_request",400)  # Private Worker-only transcript endpoint.
             if workspace:
                 params.pop("inbox")
