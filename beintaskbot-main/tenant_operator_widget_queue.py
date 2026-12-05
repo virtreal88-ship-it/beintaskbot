@@ -535,10 +535,16 @@ def mutate(profile, params, *, connection=None):
             "lifecycle": card(updated, actor, True, rollout, online)["lifecycle"],
             "operator_event": event,
         }
+        audit_payload={"event":event,"work_version":updated["version"]}
+        if action in {"accept","start"}:
+            from tenant_widget_training_window import acceptance_receipt
+            training=acceptance_receipt(cur,row,updated,actor=actor)
+            if training:
+                audit_payload["training_window"]=training
         cur.execute(
             """INSERT INTO saas_tenant_audit_events(id,tenant_id,actor_telegram_id,action,entity_type,entity_id,payload)
             VALUES(%s,%s,%s,%s,'operator_widget_dialog',%s,%s::jsonb)""",
-            (req, key[0], actor, "widget_" + action, event_key(key), json.dumps({"event": event})),
+            (req, key[0], actor, "widget_" + action, event_key(key), json.dumps(audit_payload)),
         )
         cur.execute(
             """INSERT INTO saas_dialog_lifecycle_receipts(tenant_id,request_id,actor_id,input_hash,result)

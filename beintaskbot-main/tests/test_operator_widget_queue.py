@@ -524,3 +524,91 @@ def test_owner_alert_only_once_per_current_401_and_rearms_after_success(monkeypa
     row['secrets'] = b'renewed'
     asyncio.run(alerts.deliver(bot, logger))
     assert bot.send_message.await_count == 2
+
+
+@pytest.mark.parametrize('case',['valid','old_accept','late_message','partial','generation','no_binding','transfer','unproved_staff'])
+def test_widget_training_needs_typed_acceptance_and_complete_current_window(db,monkeypatch,case):
+    from tenant_widget_training_window import _scope_revision,read_window
+    from test_tenant_support_inbox import AGENT,seed_job
+    monkeypatch.setenv('BEINSYSTEMS_OPERATOR_TENANT_ID',A)
+    monkeypatch.setenv('BEINSYSTEMS_WIDGET_QUEUE_ENABLED','true')
+    monkeypatch.setattr(op,'_connect',lambda:db)
+    monkeypatch.setattr(op,'_credentials',lambda tenant:CREDENTIALS)
+    monkeypatch.setattr(queue,'_reply_block',lambda *a,**kw:None)
+    instance,generation=CREDENTIALS['connection_instance_id'],CREDENTIALS['generation']
+    identity=widget._hash([CHAT['client_id']])
+    key=(A,instance,15,identity)
+    route={'provider':'operator_widget','channel_id':instance,'conversation_id':identity,'lead_id':15}
+    seed_job(db)
+    with db.cursor() as cur:
+        lifecycle.migrate(cur)
+        cur.execute("""INSERT INTO saas_dialog_rollout(tenant_id,mode,activated_at,admission_enabled,generation)
+          VALUES(%s,'active',now(),true,1)""",(A,))
+        cur.execute("""INSERT INTO saas_tenant_integrations(tenant_id,provider,status,metadata)
+          VALUES(%s,'beinsystems_operator','connected',%s::jsonb)""",
+          (A,json.dumps({k:v for k,v in CREDENTIALS.items() if k!='token'})))
+        sync.snapshot(cur,A,CREDENTIALS,widget._routes([CHAT],CREDENTIALS),'integration')
+        cur.execute("UPDATE saas_widget_sources SET started_at=now()-interval '2 minutes'")
+        binding=str(uuid.uuid4()) if case!='no_binding' else None
+        cur.execute("UPDATE saas_ai_agents SET scopes=%s::jsonb WHERE id=%s",
+            (json.dumps([{'provider':'operator_widget','channel_id':instance}]),AGENT))
+        cur.execute("""INSERT INTO saas_ai_conversation_state(tenant_id,provider,conversation_id,channel_id,
+          agent_id,agent_assignment_id,state) VALUES(%s,'operator_widget',%s,%s,%s,%s,'human')""",
+          (A,identity,instance,AGENT,binding))
+    db.commit()
+    def ingest(messages, *, requested, observed=True):
+        with db.cursor() as cur:
+            cur.execute("SELECT * FROM saas_widget_dialogs WHERE "+sync.KEY,key)
+            sync.ingest(cur,cur.fetchone(),messages,False,
+              observation=(generation,requested) if observed else None)
+        db.commit()
+    def row(mid, time, sender='client', text='Synthetic evidence'):
+        return {'id':str(mid),'name':'Purposely ignored','sender':sender,'text':text,
+                'created_at':time.isoformat(),'attachment':False}
+    start=datetime.now(timezone.utc)
+    first=row(10,start-timedelta(seconds=2),text='Before acceptance')
+    ingest([first],requested=start-timedelta(seconds=1))
+    # Re-reading the previously witnessed head proves its complete overlap.
+    ingest([first],requested=start,observed=case!='old_accept')
+    work=db.execute("SELECT version FROM saas_widget_dialogs")[0]['version']
+    db.commit()
+    request_id=str(uuid.uuid4())
+    receipt=queue.mutate(PROFILE,{**route,'action':'accept','request_id':request_id,'expected_revision':work})
+    assert 'training_window' not in receipt
+    accepted=datetime.fromisoformat(receipt['operator_event']['at'])
+    if case!='old_accept':
+        saved=db.execute("SELECT payload FROM saas_tenant_audit_events WHERE id=%s",(request_id,))[0]['payload']
+        assert saved['training_window']['high_id']==10 and saved['training_window']['accepted_at']==accepted.isoformat()
+    else:
+        assert 'training_window' not in db.execute("SELECT payload FROM saas_tenant_audit_events WHERE id=%s",(request_id,))[0]['payload']
+    cutoff=accepted+timedelta(seconds=6)
+    new=row(11,accepted+timedelta(seconds=1))
+    outgoing=row(12,accepted+timedelta(seconds=2),'operator')
+    later=row(13,accepted+timedelta(seconds=8),text='After click')
+    ingress=[first,new,later]
+    if case=='unproved_staff':ingress.append(outgoing)
+    ingest(ingress,requested=cutoff+timedelta(seconds=3))
+    with db.cursor() as cur:
+        cur.execute("""UPDATE saas_widget_messages SET first_seen_at=%s WHERE mid IN (11,12)""",
+          (cutoff+(timedelta(seconds=1) if case=='late_message' else -timedelta(seconds=1)),))
+        cur.execute("UPDATE saas_widget_messages SET first_seen_at=%s WHERE mid=13",(cutoff+timedelta(seconds=4),))
+        if case=='partial':
+            cur.execute("UPDATE saas_widget_dialogs SET before_id=5")
+        if case=='generation':
+            cur.execute("UPDATE saas_widget_dialogs SET training_checked_generation='another'")
+        if case=='transfer':
+            cur.execute("""INSERT INTO saas_tenant_audit_events(id,tenant_id,actor_telegram_id,action,entity_type,entity_id,payload)
+                VALUES(%s,%s,11,'widget_transfer','operator_widget_dialog',%s,
+                    jsonb_build_object('work_version',(SELECT version FROM saas_widget_dialogs)))""",
+              (str(uuid.uuid4()),A,queue.event_key(key)))
+    db.commit()
+    route={**route,'source_revision':_scope_revision(generation,15,identity)}
+    with db.cursor() as cur:
+        if case not in ('valid','unproved_staff'):
+            with pytest.raises(TenantLinearError): read_window(cur,PROFILE,route,cutoff=cutoff)
+        else:
+            result=read_window(cur,PROFILE,route,cutoff=cutoff)
+            assert result['acceptance_id']==request_id
+            assert result['assignment']['assignment_id']==binding
+            assert [m['mid'] for m in result['messages']]==([11,12] if case=='unproved_staff' else [11])
+            assert [m['role'] for m in result['messages']]==(['customer','unverified'] if case=='unproved_staff' else ['customer'])

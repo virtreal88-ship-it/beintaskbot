@@ -93,7 +93,7 @@ def snapshot(cur, tenant, credentials, routes, login):
         )
 
 
-def ingest(cur, route, messages, full):
+def ingest(cur, route, messages, full, *, observation=None):
     key = scope(route)
     cur.execute("SELECT * FROM saas_widget_dialogs WHERE " + KEY + " AND visible FOR UPDATE", key)
     current = cur.fetchone()
@@ -103,8 +103,10 @@ def ingest(cur, route, messages, full):
         return
     # Resume an interrupted traversal from its durable page boundary. Newly arriving
     # messages are picked up by the next traversal from the head.
-    cur.execute("SELECT started_at FROM saas_widget_sources WHERE tenant_id=%s AND instance=%s", key[:2])
-    cutoff = stamp(cur.fetchone()["started_at"])
+    cur.execute("SELECT started_at,generation FROM saas_widget_sources WHERE tenant_id=%s AND instance=%s", key[:2])
+    source = cur.fetchone()
+    cutoff = stamp(source["started_at"])
+    observed = observation is not None and observation[0]==source["generation"]
     reached_cutoff = False
     ids = []
     for msg in messages:
@@ -118,10 +120,13 @@ def ingest(cur, route, messages, full):
             continue
         cur.execute(
             """INSERT INTO saas_widget_messages
-            (tenant_id,instance,chat_id,identity,mid,sender,author,body,attachment,at,fresh)
-            VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,true)
+            (tenant_id,instance,chat_id,identity,mid,sender,author,body,attachment,at,fresh,
+             first_seen_at,first_seen_generation,first_seen_revision)
+            VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,true,
+              CASE WHEN %s THEN clock_timestamp() END,%s,%s)
             ON CONFLICT DO NOTHING RETURNING fresh""",
-            (*key, mid, msg["sender"], msg["name"], msg["text"], msg["attachment"], at),
+            (*key, mid, msg["sender"], msg["name"], msg["text"], msg["attachment"], at,
+             observed, source["generation"] if observed else None, route["revision"] if observed else None),
         )
         inserted = cur.fetchone()
         if inserted and msg["sender"] == "client":
@@ -152,6 +157,15 @@ def ingest(cur, route, messages, full):
             *key,
         ),
     )
+
+    # Only a successful, exact head response overlapping the committed history
+    # advances this independent training watermark. Ordinary freshness markers
+    # also move on failures and are deliberately not usable as evidence.
+    overlap = any(int(message["id"])==route["high_id"] for message in messages)
+    if observed and not route["before_id"] and not route["active_snapshot"] and not more and overlap:
+        cur.execute("""UPDATE saas_widget_dialogs SET training_checked_through=%s,
+            training_checked_generation=%s,training_checked_revision=%s WHERE """+KEY,
+            (observation[1], source["generation"], route["revision"], *key))
 
 
 def _safe_failure(exc):
@@ -228,11 +242,13 @@ def sync_once(tenant, *, stage=None):
                 if route["before_id"]:
                     query["before_id"] = route["before_id"]
                 try:
+                    requested_at = datetime.now(timezone.utc)
                     raw = _post("/chat/getMessages", query, credentials)
                     msgs = _messages(raw, route["chat_id"], row["client_id"])
                     if route["before_id"] and any(int(m["id"]) >= route["before_id"] for m in msgs):
                         raise ValueError("Invalid widget pagination")
-                    ingest(cur, route, msgs, len(raw) >= PAGE)
+                    proof = (credentials["generation"], requested_at) if len(raw)==len(msgs) else None
+                    ingest(cur, route, msgs, len(raw) >= PAGE, observation=proof)
                     _reconcile(cur, tenant, route["chat_id"], route["revision"], raw)
                     db.commit()
                 except (operator.OperatorError, ValueError):
