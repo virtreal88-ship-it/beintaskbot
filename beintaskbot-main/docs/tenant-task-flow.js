@@ -500,6 +500,64 @@
       &&row.sales_handoff&&Array.isArray(row.sales_outcome_options)
       ? [...new Set(row.sales_outcome_options.filter(value=>salesOutcomeCodes.has(value)))]:[];
   }
+  const salesFollowUpCopy={
+    ru:{open:'Повторный контакт',choose:'Выберите сценарий',start:'Запустить',empty:'Нет подходящих активных сценариев.',active:'Повторный контакт запланирован. Сообщение клиенту не отправлено.',complete:'Сценарий повторного контакта завершён.',stopped:'Сценарий повторного контакта остановлен.',unavailable:'Повторный контакт сейчас недоступен. Откройте задачу заново для проверки.'},
+    az:{open:'Təkrar əlaqə',choose:'Ssenari seçin',start:'Başlat',empty:'Uyğun aktiv ssenari yoxdur.',active:'Təkrar əlaqə planlaşdırılıb. Müştəriyə mesaj göndərilməyib.',complete:'Təkrar əlaqə ssenarisi tamamlanıb.',stopped:'Təkrar əlaqə ssenarisi dayandırılıb.',unavailable:'Təkrar əlaqə hazırda əlçatan deyil. Yoxlamaq üçün tapşırığı yenidən açın.'},
+    en:{open:'Follow-up',choose:'Select a scenario',start:'Start',empty:'No active scenarios match.',active:'Follow-up scheduled. No message was sent to the customer.',complete:'The follow-up scenario is complete.',stopped:'The follow-up scenario stopped.',unavailable:'Follow-up is unavailable. Reopen the task to check.'}
+  };
+  const followUpLabels=()=>salesFollowUpCopy[window.tenantI18n?.language]||salesFollowUpCopy.az;
+  function salesFollowUpRoute(state){
+    const row=state?.task,route=row?.related_dialog,lead=Number(route?.lead_id);
+    if(state?.source!=='native'||state.linked||row?.status!=='completed'||!row.sales_handoff||
+       !['no_answer','callback'].includes(row.sales_outcome)||row.ordinary_dialog_read!==true||
+       String(row.responsible_id)!==identity().expected_user_id||
+       route?.provider!=='connect'||!uuid(route.channel_id)||typeof route.conversation_id!=='string'||
+       !route.conversation_id||!Number.isSafeInteger(lead)||lead<1)return null;
+    return {provider:route.provider,channel_id:route.channel_id,conversation_id:route.conversation_id,lead_id:lead};
+  }
+  async function showSalesFollowUps(host,trigger){
+    const snapshot=card,route=salesFollowUpRoute(snapshot),scope=capture();
+    if(!route||snapshot.stateSaving||!host.isConnected||trigger.disabled)return;
+    const valid=()=>current(scope)&&card===snapshot&&host.isConnected&&visible()&&$('taskFlowCard').classList.contains('show');
+    const c=followUpLabels();
+    const request=(action,extra={})=>api('/api/platform/ai/dialogs/follow-ups',{method:'POST',scope,
+      body:{...identity(),...route,task_id:snapshot.task.id,action,...extra}}).then(data=>data.result);
+    function receipt(value){
+      if(!uuid(value?.id)||!['active','complete','stopped','cancelled'].includes(value.state))throw Error('invalid_follow_up');
+      host.textContent=c[value.state==='cancelled'?'stopped':value.state];
+    }
+    trigger.disabled=true;
+    host.textContent=text().loading;
+    try{
+      const data=await request('list_sales');
+      if(!valid())return;
+      if(data.sales_sequence){receipt(data.sales_sequence);return;}
+      if(!Array.isArray(data.scenarios)||data.scenarios.length>50)throw Error('invalid_follow_up');
+      if(!data.scenarios.length){host.textContent=c.empty;return;}
+      const label=document.createElement('label'),select=document.createElement('select'),start=document.createElement('button');
+      label.className='task-detail-field';label.textContent=c.choose;
+      select.style.maxWidth='100%';select.append(new Option(c.choose,''));
+      for(const option of data.scenarios){
+        if(!uuid(option?.id)||!Number.isSafeInteger(option.version)||option.version<1||typeof option.name!=='string')
+          throw Error('invalid_follow_up');
+        select.append(new Option(cleanText(option.name),option.id));
+      }
+      start.type='button';start.className='outline';start.textContent=c.start;start.disabled=true;
+      select.onchange=()=>{start.disabled=!select.value;};
+      start.onclick=async()=>{
+        const selected=data.scenarios.find(row=>row.id===select.value);
+        if(!valid()||start.disabled||!selected)return;
+        start.disabled=select.disabled=trigger.disabled=true;
+        try{
+          const result=await request('start_sales',{scenario_id:selected.id,scenario_version:selected.version});
+          if(valid())receipt(result.sales_sequence);
+        }catch{if(valid())host.textContent=c.unavailable;}
+        finally{if(valid())trigger.disabled=false;}
+      };
+      label.append(select);host.replaceChildren(label,start);select.focus();
+    }catch{if(valid())host.textContent=c.unavailable;}
+    finally{if(valid())trigger.disabled=false;}
+  }
   function renderSalesOutcomeChoice(host,state){
     const choices=salesOptions(state);if(!choices.length)return;
     const c=salesOutcomes(),label=document.createElement('label'),caption=document.createElement('b'),select=document.createElement('select');
@@ -624,6 +682,11 @@
         const display=document.createElement('div'),c=salesOutcomes();
         display.dataset.taskSalesOutcomeSaved='';display.className='task-detail-fields';
         display.innerHTML=field(c.label,c[row.sales_outcome]);body.append(display);
+      }
+      if(salesFollowUpRoute(card)){
+        const slot=document.createElement('section');
+        slot.dataset.taskSalesFollowUp='';slot.setAttribute('aria-live','polite');body.append(slot);
+        add(followUpLabels().open,event=>showSalesFollowUps(slot,event.currentTarget),'data-task-sales-follow-up-open');
       }
       if(row.status==='open'&&actions.complete===true){
         renderSalesOutcomeChoice(body,card);

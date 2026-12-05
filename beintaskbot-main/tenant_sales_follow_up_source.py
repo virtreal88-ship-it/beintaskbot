@@ -21,7 +21,12 @@ def completion(cur, profile, route, task_id):
       JOIN LATERAL (SELECT id,actor_telegram_id,payload FROM saas_tenant_audit_events a
         WHERE a.tenant_id=t.tenant_id AND a.entity_type='native_task' AND a.entity_id=t.id::text
           AND a.action='task_completed' AND a.payload->>'previous_status'='open'
-          AND a.created_at=t.completed_at ORDER BY a.id LIMIT 2) a ON TRUE
+          AND a.created_at=t.completed_at
+          AND NOT EXISTS (SELECT 1 FROM saas_tenant_audit_events prior
+            WHERE prior.tenant_id=t.tenant_id AND prior.entity_type='native_task'
+              AND prior.entity_id=t.id::text AND prior.action='task_completed'
+              AND prior.payload->>'previous_status'='open' AND prior.created_at<a.created_at)
+          ORDER BY a.id LIMIT 2) a ON TRUE
       WHERE {scope} AND t.id=%s::uuid AND t.status='completed' AND t.sales_handoff IS NOT NULL
         AND t.responsible_id=%s AND a.actor_telegram_id=%s FOR SHARE OF t""",
         (*params,identifier(task_id),actor,actor))

@@ -45,6 +45,9 @@ def provision(cur):
     cur.execute("""CREATE UNIQUE INDEX IF NOT EXISTS saas_ai_follow_up_live_active_idx
       ON saas_ai_follow_up_live (tenant_id,agent_id,scenario_id,channel_id,conversation_id)
       WHERE state='active'""")
+    cur.execute("""CREATE UNIQUE INDEX IF NOT EXISTS saas_ai_follow_up_live_sales_event_idx
+      ON saas_ai_follow_up_live (tenant_id,source_id)
+      WHERE context ? 'sales_event_id'""")
     cur.execute("""CREATE INDEX IF NOT EXISTS saas_ai_follow_up_live_due_idx
       ON saas_ai_follow_up_live (check_at,id) WHERE state='active'""")
 
@@ -137,29 +140,44 @@ def execute(profile,data,*,evidence=None):
             sales=completion(cur,profile,route,data['task_id'])
         scenarios = _task_scenarios(cur,tenant,agent['id'],actor,grants['grants'],route['provider'],
                                     sales_event=sales['event'] if sales else None)
+        receipt=None
         if sales:
+            from tenant_sales_follow_up_source import source_seen_before
+            sales_message=_message(cur,tenant,route,evidence)
+            if not source_seen_before(cur,tenant,sales_message,sales['at']):
+                raise TenantLinearError('ai_follow_up_changed',409)
             scenarios=[row for row in scenarios if sales['at'] >= _datetime(row['updated_at'])]
+            cur.execute("""SELECT id::text,state FROM saas_ai_follow_up_live WHERE tenant_id=%s AND source_id=%s
+                 AND context ? 'sales_event_id' AND agent_id=%s AND channel_id=%s AND conversation_id=%s AND actor_id=%s""",
+                (tenant,'sales:'+sales['event_id'],agent['id'],route['channel_id'],route['conversation_id'],actor))
+            receipt=cur.fetchone()
         if action in ('start','start_sales'):
             chosen = identifier(data['scenario_id'])
             version = data.get('scenario_version')
             if type(version) is not int:
                 raise TenantLinearError('ai_follow_up_changed',409)
             selected = next((row for row in scenarios if row['id']==chosen and row['version']==version),None)
-            message = _message(cur,tenant,route,evidence)
+            message = sales_message if sales else _message(cur,tenant,route,evidence)
             if not selected or not message:
                 raise TenantLinearError('ai_follow_up_changed',409)
             context={**route,'source':message,'facts':_facts(cur,tenant,route,evidence,actor=actor),'ai_revision':revision,
                      'agent_version':agent['version'],'grants_version':grants['version']}
             if sales:
-                from tenant_sales_follow_up_source import source_seen_before
-                if not source_seen_before(cur,tenant,message,sales['at']):
-                    raise TenantLinearError('ai_follow_up_changed',409)
                 context.update(sales_task_id=identifier(data['task_id']),sales_event_id=sales['event_id'])
             cur.execute("""INSERT INTO saas_ai_follow_up_live
                 (tenant_id,agent_id,id,scenario_id,actor_id,channel_id,conversation_id,source_id,context,scenario_version,last_step_at)
                 VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s::jsonb,%s,COALESCE(%s::timestamptz,now())) ON CONFLICT DO NOTHING""",
                 (tenant,agent['id'],uuid4(),chosen,actor,route['channel_id'],route['conversation_id'],
                  'sales:'+sales['event_id'] if sales else message['id'],_json(context),version,sales['at'] if sales else None))
+            if sales:
+                cur.execute("""SELECT id::text,state FROM saas_ai_follow_up_live
+                    WHERE tenant_id=%s AND agent_id=%s AND scenario_id=%s AND channel_id=%s AND conversation_id=%s
+                      AND source_id=%s AND actor_id=%s AND scenario_version=%s""",
+                    (tenant,agent['id'],chosen,route['channel_id'],route['conversation_id'],
+                     'sales:'+sales['event_id'],actor,version))
+                receipt=cur.fetchone()
+                if not receipt:
+                    raise TenantLinearError('ai_follow_up_changed',409)
         elif action=='cancel':
             ident=identifier(data['sequence_id'])
             cur.execute("""UPDATE saas_ai_follow_up_live SET state='cancelled',reason='cancelled_by_staff'
@@ -173,7 +191,8 @@ def execute(profile,data,*,evidence=None):
                 _cancel_operation(cur,tenant,current['operation_id'])
         return {'scenarios':[{'id':row['id'],'name':row['config']['name'],'version':row['version'],
                               'condition':row['config']['condition']} for row in scenarios],
-                'sequences':_dialog_rows(cur,tenant,agent['id'],actor,route)}
+                'sequences':_dialog_rows(cur,tenant,agent['id'],actor,route),
+                **({'sales_sequence':dict(receipt)} if receipt else {})}
 
 
 def _cancel_operation(cur,tenant,operation):

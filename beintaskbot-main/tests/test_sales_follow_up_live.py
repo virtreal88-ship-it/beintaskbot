@@ -13,19 +13,23 @@ from test_internal_ai_tools import A, AGENT, CA, PROFILE, ROUTE, REQUEST_ROUTE, 
 from test_sales_outcome import create
 
 
-def prepare(workspace, outcome='no_answer'):
+def prepare(workspace, outcome='no_answer', *, second=False):
     grant()
     scenario=str(uuid4())
-    editor.execute(PROFILE,AGENT,{'action':'save','id':scenario,'expected_version':0,
+    payload={'action':'save','id':scenario,'expected_version':0,
       'config':{'name':'Retry the call','condition':'Outcome recorded by responsible employee','enabled':True,
                 'sales_event':outcome if outcome!='callback' else 'callback_requested','message_limit':0,
-                'steps':[{'kind':'task.create','delay':1,'unit':'minutes','content':'Call back'}]}})
+                'steps':[{'kind':'task.create','delay':1,'unit':'minutes','content':'Call back'}]}}
+    editor.execute(PROFILE,AGENT,payload)
+    another=str(uuid4())
+    if second:
+        editor.execute(PROFILE,AGENT,{**payload,'id':another})
     task=create(workspace,sales=True)
     workspace.execute('UPDATE saas_crm_native_tasks SET origin=%s::jsonb WHERE id=%s',(json.dumps(ROUTE),task))
     workspace.commit()
     set_task_state(A,task,'completed',actor_id=11,sales_outcome=outcome)
     command={**REQUEST_ROUTE,'action':'start_sales','task_id':task,'scenario_id':scenario,'scenario_version':1}
-    return command
+    return (command,another) if second else command
 
 
 @pytest.mark.parametrize('cancel',[None,'incoming','reopened','reassigned','inactive'])
@@ -65,3 +69,20 @@ def test_exact_sales_event_starts_one_task_only_sequence_and_rechecks_approval(w
         assert result['state']=='applied'
         assert runtime.resolve(PROFILE,state['operation_id'],{'decision':'approve'})==result
         assert workspace.execute('SELECT count(*) AS n FROM saas_crm_native_tasks')[0]['n']==2
+
+
+def test_receipt_is_exact_and_only_one_scenario_starts_for_a_completion(workspace):
+    command,another=prepare(workspace,second=True)
+    listing={**REQUEST_ROUTE,'action':'list_sales','task_id':command['task_id']}
+    assert 'sales_sequence' not in live.execute(PROFILE,listing)
+    receipt=live.execute(PROFILE,command)['sales_sequence']
+    assert receipt['state']=='active'
+    assert live.execute(PROFILE,listing)['sales_sequence']==receipt
+    assert live.execute(PROFILE,command)['sales_sequence']==receipt
+    with pytest.raises(TenantLinearError):
+        live.execute(PROFILE,{**command,'scenario_id':another})
+    assert workspace.execute("SELECT count(*) AS n FROM saas_ai_follow_up_live")[0]['n']==1
+    set_task_state(A,command['task_id'],'open',actor_id=11)
+    set_task_state(A,command['task_id'],'completed',actor_id=11,sales_outcome='no_answer')
+    with pytest.raises(TenantLinearError):
+        live.execute(PROFILE,command)

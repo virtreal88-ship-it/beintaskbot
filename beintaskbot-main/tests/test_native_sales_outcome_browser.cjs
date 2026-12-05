@@ -5,8 +5,11 @@ const fixture=()=>{
  const f=window.taskFlowFixture,base=window.fetch;
  const outcome=window.salesOutcomeFixture={sales:true,complete:true,allowed:['demo','no_answer','contacted','callback','interested','declined'],saved:null,writes:[],hold:false,fail:null};
  const json=(data,status=200)=>new Response(JSON.stringify(data),{status,headers:{'Content-Type':'application/json'}});
+ const scenario='10000000-0000-4000-8000-000000000001',sequence='10000000-0000-4000-8000-000000000002';
  const decorate=(row,linked=false)=>({
   ...row,
+  ...(outcome.follow?{responsible_id:11,ordinary_dialog_read:true,
+    related_dialog:{provider:'connect',channel_id:f.A,conversation_id:'synthetic-thread',lead_id:41}}:{}),
   ...(outcome.sales?{
     sales_handoff:{product:'CRM',phone_state:'missing'},sales_outcome:outcome.saved,
     // Even a faulty linked read must not expose the ordinary completion picker.
@@ -17,6 +20,12 @@ const fixture=()=>{
  });
  window.fetch=async(input,options={})=>{
   const url=new URL(input,location.href),method=options.method||'GET',task=f.native[0];
+  if(url.pathname==='/api/platform/ai/dialogs/follow-ups'){
+   const cmd=JSON.parse(options.body);(outcome.followWrites??=[]).push(cmd);
+   if(cmd.action==='start_sales')outcome.sequence={id:sequence,state:'active'};
+   return json({success:true,result:{scenarios:[{id:scenario,version:2,name:'Synthetic callback'}],
+     sales_sequence:outcome.sequence}});
+  }
   if(url.pathname.endsWith('/native/tasks/'+f.task)&&url.searchParams.get('sales_deals')==='1'){
    outcome.dealReads=(outcome.dealReads||0)+1;
    return json({success:true,choices:outcome.choices||[],can_create:outcome.canCreate===true,task_version:task.updated_at});
@@ -81,6 +90,18 @@ const fixture=()=>{
    assert.equal(await choose.count(),0);
    const measured=await display.boundingBox();assert(measured.x>=0&&measured.x+measured.width<=width+1);
    await close.click();
+   await state({saved:'no_answer',follow:true});assert(await open());
+   const follow=page.locator('[data-task-sales-follow-up-open]'),slot=page.locator('[data-task-sales-follow-up]');
+   await follow.click();await slot.locator('select').selectOption('10000000-0000-4000-8000-000000000001');
+   await slot.locator('button').evaluate(b=>{b.click();b.click();});
+   await slot.getByText(/Сообщение клиенту не отправлено/).waitFor();
+   const followWrites=await page.evaluate(()=>window.salesOutcomeFixture.followWrites);
+   assert.deepEqual(followWrites.map(x=>x.action),['list_sales','start_sales']);
+   assert.equal(followWrites[1].scenario_version,2);assert.equal(followWrites[1].provider,'connect');
+   assert.equal(followWrites[1].task_id,await page.evaluate(()=>window.taskFlowFixture.task));
+   await close.click();assert(await open());await follow.click();
+   await slot.getByText(/Сообщение клиенту не отправлено/).waitFor();assert.equal(await slot.locator('button').count(),0);
+   await close.click();await state({saved:'demo',follow:false});
    assert(await linked());await display.waitFor();assert.equal(await action.count(),0);assert.equal(await choose.count(),0);await close.click();
    assert(await open());await action.click();await choose.waitFor();
    assert.equal(await choose.inputValue(),'','reopen does not preselect an old outcome');

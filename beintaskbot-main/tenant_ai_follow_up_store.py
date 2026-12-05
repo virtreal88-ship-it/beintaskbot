@@ -75,7 +75,14 @@ def _view(cur, tenant, agent, actor):
                     ON (s.tenant_id,s.agent_id,s.id)=(e.tenant_id,e.agent_id,e.simulation_id)
                   WHERE e.tenant_id=%s AND e.agent_id=%s AND s.created_by=%s
                   ORDER BY e.simulated_at DESC,e.version DESC,e.simulation_id LIMIT 100''',(tenant,agent,actor))
-    return {'scenarios':scenarios, 'simulations':simulations, 'history':[_public(row) for row in cur.fetchall()]}
+    history = [_public(row) for row in cur.fetchall()]
+    return {'scenarios':scenarios, 'simulations':simulations, 'history':history,
+            'can_manage_sales': _sales_owner(cur, tenant, actor)}
+
+
+def _sales_owner(cur, tenant, actor):
+    cur.execute("SELECT 1 FROM saas_tenant_members WHERE tenant_id=%s AND telegram_id=%s AND active AND role='owner' FOR SHARE",(tenant,actor))
+    return bool(cur.fetchone())
 
 
 def _save(cur, tenant, agent, actor, data):
@@ -88,8 +95,7 @@ def _save(cur, tenant, agent, actor, data):
                 (tenant,agent,key))
     previous = cur.fetchone()
     if config.get('sales_event') or (previous or {}).get('config',{}).get('sales_event'):
-        cur.execute("SELECT 1 FROM saas_tenant_members WHERE tenant_id=%s AND telegram_id=%s AND active AND role='owner' FOR SHARE",(tenant,actor))
-        if not cur.fetchone():
+        if not _sales_owner(cur, tenant, actor):
             raise TenantLinearError('sales_follow_up_owner_required',403)
     if previous and previous['config'] == config and previous['version'] == version + 1:
         return
