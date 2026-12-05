@@ -9,10 +9,14 @@ const profile={success:true,member:{tenant_id:tenant,telegram_id:33,role:'worker
 (async()=>{
  const browser=await chromium.launch({executablePath:process.env.CHROMIUM_EXECUTABLE_PATH||(fs.existsSync('/usr/bin/chromium')?'/usr/bin/chromium':chromium.executablePath()),args:['--no-sandbox']});
  try{
-  for(const [width,height,language] of [[320,760,'ru'],[320,760,'az'],[360,800,'ru'],[360,800,'az'],[390,844,'ru'],[390,844,'az'],[430,900,'ru'],[430,900,'az'],[1280,900,'ru'],[1280,900,'az'],[390,844,'en']]){
+  for(const [width,height,language] of [[320,760,'ru'],[320,760,'az'],[360,800,'ru'],[360,800,'az'],[390,844,'ru'],[390,844,'az'],[430,900,'ru'],[430,900,'az'],[1280,900,'ru'],[1280,900,'az'],[390,844,'en'],[1280,900,'en']]){
    const page=await browser.newPage({viewport:{width,height}}),errors=[],calls=[];let attachmentPosts=0,mediaRequests=0,mediaStatus=503,mediaGate=null,releaseMedia=null;
    const testsEnter=language==='ru'&&(width===390||width===1280);
    const testsReview=language==='en';
+   if(process.env.DIALOG_TEST_REVIEW_ONLY==='1'&&!testsReview){await page.close();continue;}
+   const independent=testsReview&&width===1280,readScope='d'.repeat(64);
+   const reviewCalls=()=>calls.filter(call=>call.path.endsWith('/dialogs/copilot'));
+   let newIncoming=0,releaseReview=null,reviewGate=null;
    const activeDialog=testsReview?{...dialog,agent_mode:'review',reason:'operator_accepted',
      lifecycle_enabled:true,lifecycle:{id:'00000000-0000-4000-8000-000000000401',revision:1,
        state:'accepted',operator_id:33,can_close:true}}:dialog;
@@ -29,7 +33,8 @@ const profile={success:true,member:{tenant_id:tenant,telegram_id:33,role:'worker
     if(name==='/app')return route.fulfill({contentType:'text/html',body:fs.readFileSync(path.join(root,'docs/tenant-app.html'),'utf8')});
     if(name.startsWith('/assets/')){const file=path.join(root,'docs',path.basename(name));return fs.existsSync(file)?route.fulfill({path:file}):route.fulfill({status:404,body:''});}
     if(name.endsWith('/crm/chat/attachment')){mediaRequests++;if(mediaGate)await mediaGate;if(mediaStatus!==200)return route.fulfill({status:mediaStatus,headers:{'Retry-After':'60'},json:{error:'Synthetic temporary file failure'}});const bytes=Buffer.alloc(44+32000);bytes.write('RIFF');bytes.writeUInt32LE(bytes.length-8,4);bytes.write('WAVEfmt ',8);bytes.writeUInt32LE(16,16);bytes.writeUInt16LE(1,20);bytes.writeUInt16LE(1,22);bytes.writeUInt32LE(8000,24);bytes.writeUInt32LE(16000,28);bytes.writeUInt16LE(2,32);bytes.writeUInt16LE(16,34);bytes.write('data',36);bytes.writeUInt32LE(32000,40);return route.fulfill({contentType:'audio/wav',body:bytes});}
-    if(name==='/api/platform/me')return route.fulfill({json:profile});
+    if(name==='/api/platform/me')return route.fulfill({json:independent?{...profile,capabilities:{...profile.capabilities,dialog_read_access_providers:['connect']}}:profile});
+    if(independent&&name.endsWith('/dialogs/read-access'))return route.fulfill({json:{scope:readScope,read_window_ms:15000}});
     if(name==='/api/platform/crm/chat/send'&&request.method()==='POST'){
      if(testsEnter)await sendGate;
      accepted=true;
@@ -37,7 +42,9 @@ const profile={success:true,member:{tenant_id:tenant,telegram_id:33,role:'worker
     }
     if(testsReview&&name.endsWith('/dialogs/copilot')){
      assert.equal(request.postDataJSON().review,true);
-     return route.fulfill({json:{success:true,result:{available:true,text:'AI suggestion',source_message_id:'after'}}});
+     const observed=newIncoming;
+     if(reviewGate)await reviewGate;
+     return route.fulfill({json:{success:true,result:{available:true,text:observed?'AI suggestion '+observed:'AI suggestion',source_message_id:observed?'follow-up-'+observed:'after'}}});
     }
     if(name.endsWith('/crm/chat/media-capability'))return route.fulfill({json:{success:true,enabled:width===1280&&language==='ru'}});
     if(name.endsWith('/crm/chat/send-media')){
@@ -53,6 +60,10 @@ const profile={success:true,member:{tenant_id:tenant,telegram_id:33,role:'worker
     else if(name.endsWith('/developer-marker'))result={enabled:false};
     else if(name.endsWith('/replies'))result={replies:[],consultations:[]};
     if(name.endsWith('/dialogs/history')&&accepted)result.messages.push({id:'sent-row',external_id:'connect:confirmed-reply',direction:'outgoing',message_type:'text',body:'First line\nSecond line',happened_at:'2026-10-21T10:02:00Z'});
+    if(independent&&name.endsWith('/dialogs/history'))result.independent_read_scope=readScope;
+    if(testsReview&&name.endsWith('/dialogs/history'))for(let i=1;i<=newIncoming;i++)result.messages.push({
+      id:'incoming-'+i,external_id:'follow-up-'+i,direction:'incoming',message_type:'text',body:'Follow-up '+i,happened_at:'2026-10-21T10:0'+(i+2)+':00Z'});
+    if(testsReview&&newIncoming&&name.endsWith('/dialogs'))result.dialogs[0].last_message_id='incoming-'+newIncoming;
     return route.fulfill({json:{success:true,result}});
    });
    try{
@@ -63,14 +74,43 @@ const profile={success:true,member:{tenant_id:tenant,telegram_id:33,role:'worker
     if(testsReview){
       await page.waitForFunction(()=>document.querySelector('#chatText')?.value==='AI suggestion');
       assert.equal(sendCalls().length,0);
-      assert.equal(calls.filter(call=>call.path.endsWith('/dialogs/copilot')).length,1);
+      assert.equal(reviewCalls().length,1);
       await input.fill('Agent approved this edit');
       await primary.click();
       await page.waitForFunction(()=>document.querySelector('#chatRows [data-message-id="sent-row"]'));
       assert.equal(sendCalls().length,1);
       assert.equal(JSON.parse(sendCalls()[0].body).text,'Agent approved this edit');
+      await input.evaluate(element=>{window.reviewComposer=element;window.reviewFirstRow=document.querySelector('[data-message-id="after-voice"]');});
+      newIncoming=1;
+      await page.evaluate(()=>window.tenantOperator.refresh(false,true));
+      await page.locator('[data-message-id="incoming-1"]').waitFor();
+      await page.waitForFunction(()=>document.querySelector('#chatText')?.value==='AI suggestion 1',{},{timeout:3500});
+      assert.equal(reviewCalls().length,2);
+      assert.equal(sendCalls().length,1);
+      assert(await input.evaluate(element=>element===window.reviewComposer&&window.reviewFirstRow===document.querySelector('[data-message-id="after-voice"]')));
+      await input.fill('Employee is typing');await input.focus();await input.evaluate(element=>element.setSelectionRange(2,7));
+      newIncoming=2;
+      await page.evaluate(()=>window.tenantOperator.refresh(false,true));
+      await page.locator('[data-message-id="incoming-2"]').waitFor();
+      assert.equal(await input.inputValue(),'Employee is typing');
+      assert(await input.evaluate(element=>element===window.reviewComposer&&document.activeElement===element&&element.selectionStart===2&&element.selectionEnd===7));
+      assert.equal(reviewCalls().length,2);
+      assert.equal(sendCalls().length,1);
+      await input.fill('');
+      reviewGate=new Promise(resolve=>{releaseReview=resolve;});
+      newIncoming=3;
+      await Promise.all([page.waitForRequest(request=>request.url().endsWith('/dialogs/copilot')),
+        page.evaluate(()=>window.tenantOperator.refresh(false,true))]);
+      await input.fill('Employee typed while draft was pending');
+      const completedReview=page.waitForResponse(response=>response.url().endsWith('/dialogs/copilot'));
+      releaseReview();reviewGate=null;
+      await (await completedReview).finished();
+      await page.evaluate(()=>window.tenantOperator.refresh(false,true));
+      assert.equal(await input.inputValue(),'Employee typed while draft was pending');
+      assert.equal(reviewCalls().length,3);
+      assert.equal(sendCalls().length,1);
       assert.deepEqual(errors,[]);
-      console.log('PASS review draft is editable and requires a single explicit send');
+      console.log('PASS review suggestions on new inbound: same editor, no auto-send or employee draft overwrite at '+width+'px');
       continue;
     }
     const fieldStyle=()=>input.evaluate(el=>{

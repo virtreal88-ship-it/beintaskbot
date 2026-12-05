@@ -2547,6 +2547,7 @@
       chat.insertAdjacentHTML('beforeend',dialogMessageMarkup(added,route));
       currentPage.messages=(currentPage.messages||[]).concat(added);const timelinePlaced=placeOperatorEvents(chat,currentPage);currentPage.dialog=latest.dialog||currentPage.dialog;if(Object.prototype.hasOwnProperty.call(latest,'read_through_message_id'))currentPage.read_through_message_id=latest.read_through_message_id;else delete currentPage.read_through_message_id;rememberDialogPage(route,currentPage);
       document.dispatchEvent(new CustomEvent('tenant-chat-attachments-ready'));
+      if(added.some(message=>message.direction==='incoming'))scheduleExistingDraftReview(currentPage);
       const newArticles=[...chat.querySelectorAll('[data-message-id]')].filter(node=>added.some(message=>String(message.id)===node.dataset.messageId));
       newArticles.forEach(node=>{node.classList.add('operator-message-enter');setTimeout(()=>node.classList.remove('operator-message-enter'),180);});
       if(follow){setTimelineScroll(chat,chat.scrollHeight,timelinePlaced);if(!suppressRead)void markDialogReadIfVisible(currentPage);}
@@ -5501,9 +5502,25 @@
       chat.scrollTop+(anchorNode?anchorNode.getBoundingClientRect().top-anchor.top:0),timelinePlaced||suppressRead);
     if(!follow&&newIncoming){const jump=$('operatorNewMessages');if(jump)jump.hidden=false;}
     document.dispatchEvent(new CustomEvent('tenant-chat-attachments-ready'));
+    if(newIncoming)scheduleExistingDraftReview(old);
     return true;
   }
   const reviewAttempts=new Set(),draftFlights=new Set();
+  function canScheduleExistingDraft(route){
+    return route?.can_send===true&&route.lifecycle?.state==='accepted'
+      &&String(route.lifecycle.operator_id)===String(member?.telegram_id)
+      &&(route.provider==='operator_widget'||route.provider==='connect'&&route.agent_mode==='review');
+  }
+  function scheduleExistingDraftReview(page){
+    const route=page?.dialog,input=$('chatText'),version=epoch,revision=openRevision;
+    if(!input||page.anchor_message_id||!canScheduleExistingDraft(route))return;
+    const scope=dialogRenderScope(route);
+    const same=()=>version===epoch&&revision===openRevision&&$('chatText')===input
+      &&input.isConnected&&!input.disabled&&!pendingDialogRoute&&inDialogsView()
+      &&sameDialog(currentDialog,route)&&canScheduleExistingDraft(currentPage?.dialog)
+      &&displayedRouteScope===scope&&dialogRenderScope(currentPage.dialog)===scope;
+    queueMicrotask(()=>{if(same()&&currentPage===page)existingDraftReview(route,page,same);});
+  }
   function existingDraftReview(route,page,same,{manual=false}={}){
     const input=$('chatText'),status=$('operatorAIReplyStatus');
     if(!input||!same()||!route.can_send||route.colleague_read_only||route.case_attachment||route.owner_overview_read_only)return;
@@ -5721,9 +5738,7 @@
     });
     copilotAsk.onclick=()=>submitCopilot(copilotMode==='instruction'?'instruction':'chat');
     const externalDraft=websiteChat||route.provider==='kommo';
-    if(sendAllowed&&(websiteChat||route.provider==='connect'&&route.agent_mode==='review')){
-      queueMicrotask(()=>existingDraftReview(route,page,same));
-    }
+    if(sendAllowed)scheduleExistingDraftReview(page);
     if(externalDraft&&sendAllowed){
       $('operatorAIReply').disabled=false;$('operatorAIReply').title=t('aiReply');
       $('operatorAIReply').onclick=()=>existingDraftReview(route,page,same,{manual:true});
