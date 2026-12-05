@@ -173,6 +173,29 @@ class TransportTests(Store,unittest.IsolatedAsyncioTestCase):
             self.assertEqual(db.execute("SELECT count(*) FROM outgoing_files").fetchone()[0],0)
         self.assertEqual(self.journal.command(*self.scope,key)["status"],"submitted")
 
+    def test_private_ai_comment_read_does_not_cross_video_ignore_reply_or_send(self):
+        from comments import ai_candidate
+        video="123456"
+        save(self.journal,self.scope,self.gen,"owner",video,"Video",[])
+        save(self.journal,self.scope,self.gen,"owner",video,"Video",[
+            {"id":"13","uid":"42","author":"peer","text":"Test","posted":int(time.time()+1)},
+            {"id":"14","uid":"87","author":"owner","text":"self","posted":int(time.time()+1)}])
+        row=ai_candidate(self.journal,self.scope,video,"13")
+        self.assertEqual(row["generation"],self.gen)
+        self.assertIsNotNone(row["arrival"])
+        self.assertFalse(row["pending_or_done"])
+        self.assertNotIn("author",row)
+        for target in (("99","13"),(video,"14")):
+            with self.assertRaises(LookupError):
+                ai_candidate(self.journal,self.scope,*target)
+        with self.assertRaises(LookupError):
+            ai_candidate(self.journal,(str(uuid4()),self.scope[1]),video,"13")
+        with closing(self.journal.connection()) as db:
+            self.assertEqual(db.execute("SELECT count(*) FROM comment_outbox").fetchone()[0],0)
+        data=dict(request=str(uuid4()),generation=self.gen,video=video,comment="13",text="Test reply")
+        self.assertEqual(queue_reply(self.journal,self.scope,"7",data),"queued")
+        self.assertTrue(ai_candidate(self.journal,self.scope,video,"13")["pending_or_done"])
+
     def test_comment_identity_counter_and_scoped_reply(self):
         video="123456"
         native={"cid":"13","aweme_id":video,"text":"Test","create_time":int(time.time()+1),

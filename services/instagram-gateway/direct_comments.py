@@ -231,6 +231,33 @@ def listing(direct,before=None,*,only_ids=None,actor=None):
                 'sync_status':status[0] if status else 'pending','summary':summary(db,owner,actor) if actor else None}
 
 
+def ai_candidate(direct, media, comment):
+    """Private read of one active public comment, never a Direct route."""
+    if not ident(media) or not ident(comment):
+        raise ValueError('invalid_comment')
+    identity=direct.inbox.page_identity()
+    owner,settings,_=direct.session()
+    if owner!=identity['account_id']:
+        raise LookupError('account_changed')
+    with closing(direct.provider.source.connect()) as db:
+        db.execute('BEGIN')
+        row=db.execute("""SELECT c.body,c.created,c.peer,
+            (SELECT seq FROM ig_comment_arrivals a WHERE a.owner=c.owner AND a.comment=c.id) AS arrival,
+            EXISTS(SELECT 1 FROM ig_comment_ops r WHERE r.owner=c.owner AND r.comment=c.id
+                AND r.action='public_reply' AND r.state IN ('accepted','unknown')) AS pending_or_done,
+            EXISTS(SELECT 1 FROM ig_comments r WHERE r.owner=c.owner AND r.parent=c.id
+                AND r.peer IN (?,?) AND r.deleted=0) AS owned_reply
+          FROM ig_comments c JOIN ig_comment_media m ON (m.owner,m.id)=(c.owner,c.media)
+          WHERE c.owner=? AND c.media=? AND c.id=? AND c.deleted=0 AND COALESCE(c.hidden,0)=0""",
+          (owner,settings.get('scoped_id') or owner,owner,media,comment)).fetchone()
+        if (not row or not ident(row['peer']) or row['peer'] in (owner,settings.get('scoped_id'))
+                or not isinstance(row['body'],str) or not row['body'].strip() or not row['created']):
+            raise LookupError('comment_unavailable')
+        return {'provider':'instagram','generation':identity['generation'],'publication':media,
+                'comment':comment,'body':row['body'],'posted':row['created'],'arrival':row['arrival'],
+                'pending_or_done':bool(row['pending_or_done'] or row['owned_reply'])}
+
+
 def private_route(direct,comment):
     identity=direct.inbox.page_identity()
     with closing(direct.provider.source.connect()) as db:

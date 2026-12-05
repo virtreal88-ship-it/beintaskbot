@@ -1,0 +1,64 @@
+"""Private gateway reader for one authorized public comment. No sends or DM reads."""
+from aiohttp import ClientError, ClientSession, ClientTimeout
+from tenant_comment_ai_policy import observation, target_fields
+from tenant_linear_policy import TenantLinearError
+
+
+def _target(profile,provider,source,publication,comment):
+    if provider=='instagram':
+        from tenant_instagram_api import target
+        from tenant_instagram_source import allowed,source_for
+        if not source or source!=source_for(profile['tenant_id']) or not allowed(profile,'update'):
+            raise TenantLinearError('comment_source_unavailable',404)
+        url,headers=target(profile,'comments')
+        params={'publication':publication,'ai_candidate':comment}
+    else:
+        from tenant_tiktok_api import gateway_target
+        from tenant_tiktok_source import source_access,source_for
+        if not source or source!=source_for(profile['tenant_id']) or not source_access(profile,'update'):
+            raise TenantLinearError('comment_source_unavailable',404)
+        url,headers=gateway_target(profile['tenant_id'],profile['telegram_id'])
+        params={'comments':'ai_candidate','video':publication,'comment':comment}
+    return url,headers,params
+
+
+async def _get(url, headers, params):
+    import json
+    try:
+        async with ClientSession(timeout=ClientTimeout(total=6),trust_env=False) as client:
+            async with client.get(url,params=params,headers=headers,allow_redirects=False) as remote:
+                if remote.status in (403,404,409):
+                    raise TenantLinearError('comment_source_unavailable',remote.status)
+                if remote.status!=200 or remote.content_type!='application/json':
+                    raise ValueError()
+                payload=bytearray()
+                async for part in remote.content.iter_chunked(4096):
+                    payload.extend(part)
+                    if len(payload)>32768:
+                        raise ValueError()
+                return json.loads(payload)
+    except (ClientError,TimeoutError,ValueError) as error:
+        raise TenantLinearError('comment_source_unavailable',503) from error
+
+
+async def read(profile, provider, source, generation, publication, comment):
+    """Caller must also hold a fresh company/agent admission before invoking."""
+    target_fields(provider,generation,publication,comment)
+    url,headers,params=_target(profile,provider,source,publication,comment)
+    data=await _get(url,headers,params)
+    return observation(provider,generation,publication,comment,data)
+
+
+def generate_draft(profile, source, current, request_id, context, recheck):
+    """Reuse the metered draft path without opening a Direct chat or CRM tools."""
+    from tenant_comment_ai_policy import Comment
+    from tenant_tiktok_ai_draft import generate_for_route
+    from tenant_knowledge_candidates_policy import redact
+
+    if type(current) is not Comment or current.pending_or_done or not callable(recheck):
+        raise TenantLinearError('comment_route_changed',409)
+    action_key='public-comment:'+current.revision
+    text=redact(current.body,(),max_chars=1500)
+    return generate_for_route(profile,current.provider,source,action_key,request_id,
+        [{'external_id':current.comment,'direction':'incoming','body':text}],
+        context,recheck=recheck,public_comment=True)

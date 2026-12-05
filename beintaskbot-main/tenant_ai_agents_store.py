@@ -88,6 +88,10 @@ def _scopes_overlap(left, right):
             if {a.get('provider'),b.get('provider')} & {'native_stage','kommo_stage'}:
                 continue
             provider_a, provider_b = a.get('provider', 'kommo'), b.get('provider', 'kommo')
+            from tenant_comment_ai_policy import COMMENT_SCOPES
+            if (provider_a in COMMENT_SCOPES or provider_b in COMMENT_SCOPES) and provider_a!=provider_b:
+                # An explicit public-comment scope never overlaps Direct or its wildcard.
+                continue
             if 'all_channels' in {provider_a, provider_b}:
                 return True
             if (provider_a == provider_b
@@ -557,6 +561,11 @@ def save_agent(profile, data, *, agent_id=None, connection=None):
                                               or config.get('consent') is not True or not company_selected):
                     raise TenantLinearError('Model yalnız aktiv mövcud Chat AI provayderindən seçilə bilər.', 409)
             for scope in patch.get('scopes', []):
+                from tenant_comment_ai_policy import COMMENT_SCOPES
+                if scope.get('provider') in COMMENT_SCOPES:
+                    # Fail closed until the verified options/readiness and
+                    # lifecycle are wired. No partial rollout may activate it.
+                    raise TenantLinearError('comment_source_unavailable',409)
                 if scope.get('provider') == 'all_channels':
                     cur.execute('''SELECT 1 FROM saas_tenant_members WHERE tenant_id=%s::uuid
                       AND telegram_id=%s AND active AND role='owner' FOR SHARE''', (tenant,actor))
