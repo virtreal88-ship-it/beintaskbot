@@ -179,3 +179,124 @@ def history(cur,profile,source,account,incarnation,thread,*,expected_revision=No
             "next_before":key(rows[0]) if latest_first and more else None,
             "next_after":key(rows[-1]) if rows else None,
             "more_after":not latest_first and more,"shadow":True,"archive":False,"history_complete":False}
+
+
+# The message row doesn't yet record the first incarnation separately. An
+# identical event ID can be received again after a reconnect (the inbox PK
+# includes incarnation). Treat the witness as ambiguous if ANY retained other
+# incarnation has that ID; do not silently upgrade old data to the new ACL.
+# Read-only staff access relies on retaining prior ingress identity rows; a
+# future cleanup must add an immutable first-incarnation marker before pruning.
+_STAFF_MESSAGE_PROOF = """
+  EXISTS (SELECT 1 FROM saas_zernio_tiktok_inbox i
+          WHERE i.tenant_id=m.tenant_id AND i.source_id=m.source_id AND i.account_id=m.account_id
+            AND i.incarnation=b.incarnation AND i.event_id=m.first_event_id
+            AND i.state='done' AND i.live_arrival AND NOT m.standby
+            AND i.kind=CASE m.direction WHEN 'incoming' THEN 'message.received' ELSE 'message.sent' END
+            AND m.sent_at BETWEEN b.activated_at AND i.received_at
+            AND m.first_observed_at BETWEEN b.activated_at AND i.received_at
+            AND NOT EXISTS (SELECT 1 FROM saas_zernio_tiktok_inbox alias
+                            WHERE alias.tenant_id=i.tenant_id AND alias.source_id=i.source_id
+                              AND alias.account_id=i.account_id AND alias.event_id=i.event_id
+                              AND alias.incarnation<>i.incarnation))
+"""
+
+_STAFF_BINDING = """SELECT tenant_id,source_id,account_id,incarnation,activated_at
+    FROM saas_zernio_tiktok_bindings
+    WHERE tenant_id=%s::uuid AND source_id=%s::uuid AND account_id=%s
+      AND incarnation=%s::uuid AND state='active' AND activated_at IS NOT NULL"""
+
+
+def _staff(cur, profile, receiver):
+    from tenant_zernio_direct_work import ready
+    from tenant_zernio_staff_access import principal
+    subject = principal(cur, profile, receiver.source_id, receiver.account_id, receiver.incarnation,
+                        receiver=receiver)
+    if subject.owner or not ready(cur):
+        _deny()
+    return subject
+
+
+def staff_list_dialogs(cur, profile, receiver, *, limit=30, before=None):
+    """Texts, status and ordering come only from the current eligible queue."""
+    from tenant_zernio_staff_access import list_visibility
+    subject = _staff(cur, profile, receiver)
+    limit = _limit(limit)
+    revision = _rev(subject.route[:3], subject.incarnation, ["staff-read-queue", subject.actor])
+    visibility, visibility_params = list_visibility(subject)
+    before_params, before_clause = (), ""
+    if before is not None:
+        before_params = _cursor(before,revision)
+        before_clause = "WHERE (latest.sent_at,w.conversation_id)<(%s,%s)"
+    cur.execute(f"""WITH binding AS ({_STAFF_BINDING}),
+       eligible AS MATERIALIZED (
+           SELECT w.* FROM saas_zernio_tiktok_direct_work w JOIN binding b
+             USING(tenant_id,source_id,account_id,incarnation) WHERE {visibility})
+       SELECT w.conversation_id,w.state,latest.sent_at,left(latest.body,160) AS preview
+       FROM eligible w CROSS JOIN binding b
+       JOIN LATERAL (
+           SELECT m.sent_at,m.body FROM saas_zernio_tiktok_messages m
+           WHERE (m.tenant_id,m.source_id,m.account_id,m.conversation_id)
+                 =(w.tenant_id,w.source_id,w.account_id,w.conversation_id)
+             AND {_STAFF_MESSAGE_PROOF}
+           ORDER BY m.sent_at DESC,m.platform_message_id DESC LIMIT 1
+       ) latest ON TRUE
+       {before_clause}
+       ORDER BY latest.sent_at DESC,w.conversation_id DESC LIMIT %s""",
+       (*subject.route,*visibility_params,*before_params,limit+1))
+    seen = cur.fetchall()
+    rows = [{"thread":r["conversation_id"],"title":None,"preview":r["preview"],
+             "last_message_at":_time(r["sent_at"]),"journal_source_revision":subject.revision(r["conversation_id"]),
+             "read_only":True,"can_reply":False,"work_state":r["state"]} for r in seen[:limit]]
+    last = seen[limit-1] if len(seen)>limit else None
+    return {"dialogs":rows,"next_before":_key(revision,last["sent_at"],last["conversation_id"]) if last else None,
+            "shadow":True,"archive":False,"history_complete":False}
+
+
+def staff_history(cur, profile, receiver, thread, *, expected_revision=None, before=None, after=None, limit=50):
+    """Exact current Zernio Direct history; no staff mutations or archive.
+
+    Roster and route/work entitlement are checked again on every page, and
+    every returned row needs a nonambiguous signed current-epoch witness.
+    """
+    from tenant_zernio_staff_access import route_work
+    subject = _staff(cur, profile, receiver)
+    thread = _id(thread)
+    work = route_work(cur, subject, thread, expected_revision=expected_revision)
+    revision = subject.revision(thread)
+    if before is not None and after is not None:
+        raise TenantLinearError("invalid_shadow_page",400)
+    limit = _limit(limit)
+    cursor_params, clause = (), ""
+    latest_first = after is None
+    direction = "DESC" if latest_first else "ASC"
+    if before is not None or after is not None:
+        cursor_params = _cursor(before if latest_first else after,revision)
+        clause = "AND (m.sent_at,m.platform_message_id)"+("<" if latest_first else ">")+"(%s,%s)"
+    cur.execute(f"""WITH binding AS ({_STAFF_BINDING})
+        SELECT m.platform_message_id,m.direction,m.sent_at,m.body,m.sender_id,m.quote_id,m.attachments
+        FROM saas_zernio_tiktok_messages m JOIN binding b USING(tenant_id,source_id,account_id)
+        WHERE m.conversation_id=%s AND {_STAFF_MESSAGE_PROOF} {clause}
+        ORDER BY m.sent_at {direction},m.platform_message_id {direction} LIMIT %s""",
+        (*subject.route,thread,*cursor_params,limit+1))
+    seen = cur.fetchall()
+    rows = seen[:limit]
+    if latest_first:
+        rows.reverse()
+    # Do not expose references to unproven/older messages (including IDs).
+    visible = {r["platform_message_id"] for r in rows}
+    messages = []
+    for row in rows:
+        media = [{"kind":a.get("kind"),"mime":a.get("mime"),"available":False} for a in (row["attachments"] or [])]
+        messages.append({"message":row["platform_message_id"],"sender":row["sender_id"],"body":row["body"],
+            "outgoing":int(row["direction"]=="outgoing"),"sent_at":_time(row["sent_at"]),
+            "quoted_id":row["quote_id"] if row["quote_id"] in visible else None,"attachments":media,"media_ready":False})
+
+    def key(row):
+        return _key(revision,row["sent_at"],row["platform_message_id"])
+    return {"thread":thread,"messages":messages,"title":None,"read_only":True,"can_reply":False,
+            "work_state":work["state"],"work_actions":[],"journal_source_revision":revision,
+            "earlier_available":latest_first and len(seen)>limit,
+            "next_before":key(rows[0]) if latest_first and len(seen)>limit else None,
+            "next_after":key(rows[-1]) if rows else None,"more_after":not latest_first and len(seen)>limit,
+            "shadow":True,"archive":False,"history_complete":False}

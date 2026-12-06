@@ -14,6 +14,8 @@ from tenant_zernio_webhook import configured_receiver
 from worker_crm_capacity import session_io,with_capacity_response
 
 ENDPOINT = "/api/platform/integrations/tiktok/zernio/dialogs"
+STAFF_ENDPOINT = ENDPOINT + "/staff"
+STAFF_ENABLED = "ZERNIO_TIKTOK_STAFF_READ_ENABLED"
 ENABLED = "ZERNIO_TIKTOK_FRESH_READ_ENABLED"
 HEADERS = {"Cache-Control":"private, no-store","X-Content-Type-Options":"nosniff",
            "Cross-Origin-Resource-Policy":"same-origin"}
@@ -122,3 +124,64 @@ def worker_route(*,member,canonical_origin,env=None,connection=None):
             return error("unavailable",503)
 
     return ("GET",ENDPOINT,handler)
+
+
+def staff_receiver(env):
+    from tenant_zernio_direct_work import enabled as work_enabled
+    if env.get(STAFF_ENABLED)=="1" and work_enabled(env):
+        return configured_receiver(env)
+    return None
+
+
+def staff_worker_route(*,member,canonical_origin,env=None,connection=None):
+    """Separately opted-in GET-only staff route."""
+    env = os.environ if env is None else env
+    from tenant_zernio_dialog_read import staff_history, staff_list_dialogs
+    cfg = staff_receiver(env)
+    if cfg is None:
+        return None
+    if connection is None:
+        from tenant_platform_core import _connect
+        connection = _connect
+
+    def read(profile,detail,args):
+        reader = staff_history if detail else staff_list_dialogs
+        with connection() as conn,conn.cursor() as cur:
+            cur.execute("SET LOCAL lock_timeout='1s'")
+            cur.execute("SET LOCAL statement_timeout='5s'")
+            return reader(cur,profile,cfg,**args)
+
+    def error(code,status):
+        return web.json_response({"error":code},status=status,headers=HEADERS)
+
+    @with_capacity_response
+    async def handler(request):
+        if request.method!="GET":
+            return error("method_not_allowed",405)
+        origin=request.headers.get("Origin")
+        if ((origin and origin.rstrip("/")!=canonical_origin.rstrip("/"))
+                or request.headers.get("Sec-Fetch-Site")=="cross-site"):
+            return error("unavailable",403)
+        try:
+            profile=await session_io.run(member,request,owner_only=False)
+            if not isinstance(profile,dict) or not profile or cfg.tenant_id!=str(profile.get("tenant_id")):
+                return error("unavailable",404)
+            detail,args=_arguments(request.query)
+            _expected(request.query,profile)
+            if request.query["channel_id"]!=cfg.source_id:
+                return error("unavailable",404)
+            data=await session_io.run(partial(read,profile,detail,args))
+            body=json.dumps(data,ensure_ascii=False,allow_nan=False,separators=(",",":")).encode()
+            if len(body)>4*1024*1024:
+                return error("response_too_large",413)
+            return web.Response(body=body,content_type="application/json",headers=HEADERS)
+        except TenantLinearError as exc:
+            status=exc.status
+            code={400:"invalid_request",409:"external_route_changed"}.get(status,"unavailable")
+            return error(code,status)
+        except (ValueError,TypeError,KeyError,RecursionError):
+            return error("invalid_request",400)
+        except PostgresError:
+            return error("unavailable",503)
+
+    return ("GET",STAFF_ENDPOINT,handler)

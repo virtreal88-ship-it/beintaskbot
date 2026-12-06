@@ -247,6 +247,28 @@ class Routes(unittest.IsolatedAsyncioTestCase):
         match = await self.app.router.resolve(request)
         return request, match
 
+    async def test_zernio_staff_route_only_mounts_get_after_exact_opt_in(self):
+        import os
+        from unittest.mock import patch
+        from tenant_zernio_dialog_api import ENDPOINT, STAFF_ENABLED, STAFF_ENDPOINT
+        from uuid import UUID
+
+        env={"ZERNIO_TIKTOK_WEBHOOK_ENABLED":"1","ZERNIO_TIKTOK_FRESH_READ_ENABLED":"1",
+             "ZERNIO_TIKTOK_DIRECT_WORK_ENABLED":"1","ZERNIO_TIKTOK_ACCOUNT_ID":"synthetic-account",
+             "ZERNIO_TIKTOK_WEBHOOK_RECEIVER_ID":"a"*64,"ZERNIO_TIKTOK_WEBHOOK_SECRET":"b"*64}
+        for name,num in (("TENANT_ID",101),("SOURCE_ID",201),("INCARNATION",301)):
+            env["ZERNIO_TIKTOK_"+name]=str(UUID(int=num))
+        for enabled in (False,True):
+            with patch.dict(os.environ,{**env,STAFF_ENABLED:"1" if enabled else "0"}):
+                local=web.Application()
+                self.module.register_feature_routes(local,self.context)
+                owned=await local.router.resolve(make_mocked_request("GET",ENDPOINT,app=local))
+                staff=await local.router.resolve(make_mocked_request("GET",STAFF_ENDPOINT,app=local))
+                write=await local.router.resolve(make_mocked_request("POST",STAFF_ENDPOINT,app=local))
+                self.assertIsNone(owned.http_exception)
+                self.assertEqual(staff.http_exception is None,enabled)
+                self.assertIsNotNone(write.http_exception)
+
     async def test_exact_previous_api_methods_and_automatic_head(self):
         actual = {(route.method, route.resource.canonical) for route in self.app.router.routes()}
         expected = set(EXPECTED_API)
