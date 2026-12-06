@@ -378,6 +378,7 @@
   const scrollPanel=name=>$('supportPanel-'+(name==='history'||name==='activity'?'overview':name));
   const caseRoute=ticket=>ticket.external_dialog||({provider:'connect',lead_id:ticket.lead_id,channel_id:ticket.channel_id,conversation_id:ticket.conversation_id});
   const canOpenCaseDialog=ticket=>{
+    if(ticket.dialog_unavailable===true)return false;
     const route=caseRoute(ticket);
     return Boolean(route.lead_id&&route.channel_id&&route.conversation_id&&window.tenantOperator?.hasRight('dialogs'));
   };
@@ -569,7 +570,12 @@
         if(selected())message.textContent='';
       }catch{unavailable();}
     }
-    if(!routeAvailable){renderSources();message.textContent=tabText('noDialog');return;}
+    if(!routeAvailable){
+      if(state.ticket.dialog_unavailable===true){
+        sidebar?.replaceChildren();if(sidebar)sidebar.hidden=true;$('supportCaseNewMessage')?.remove();
+      }else renderSources();
+      message.textContent=tabText('noDialog');return;
+    }
     message.textContent=t('loading');
     try{
       if(state.ticket.external_dialog?.provider==='operator_widget'){

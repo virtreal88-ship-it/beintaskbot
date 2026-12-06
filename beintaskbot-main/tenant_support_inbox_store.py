@@ -646,6 +646,11 @@ def detail(profile, ticket_id, before=None, message_id=None, *, notification_id=
                     'original_description','created_at','updated_at','created_by','history_scope','source')}}
                 ticket.update(channel_name={'tiktok':'TikTok','instagram':'Instagram'}.get(origin['provider'],'Чат сайта'),
                               support_update_allowed=False,controls_allowed=False,resume_allowed=False)
+                # The browser-owned external route is retained only as the
+                # case's origin. It is no longer authority to open a dialogue.
+                # A namespaced Zernio record is not a retired browser route.
+                if origin['provider']=='tiktok' and not origin['thread_id'].startswith('zernio:'):
+                    ticket['dialog_unavailable']=True
                 if origin['provider']=='operator_widget':
                     from tenant_ai_tool_source import widget_origin
                     route={'kind':'dialog','provider':'operator_widget','channel_id':origin['account_id'],
