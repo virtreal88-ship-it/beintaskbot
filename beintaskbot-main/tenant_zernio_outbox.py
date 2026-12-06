@@ -331,11 +331,13 @@ def authorize_dispatch(cur,tenant,source,incarnation,request_id,lease_token,*,au
             'dispatch_deadline':permit['dispatch_deadline']}
 
 
-def record_result(cur,tenant,source,incarnation,request_id,lease_token,*,provider_message_id=None,confirmed=False,verify_receipt=None):
-    """Store a received exact provider ID if available; unknown is never re-leased."""
+def record_result(cur,tenant,source,incarnation,request_id,lease_token,*,provider_message_id=None,confirmed=False,not_sent=False,verify_receipt=None):
+    """Only the trusted dispatcher may report a proven non-send; no outcome is re-leased."""
     scope=tuple(map(_uuid,(tenant,source,incarnation)))
     request_id,lease_token=_uuid(request_id),_uuid(lease_token)
-    if type(confirmed) is not bool or confirmed and provider_message_id is None:
+    if (type(confirmed) is not bool or type(not_sent) is not bool
+            or confirmed and provider_message_id is None
+            or not_sent and (confirmed or provider_message_id is not None)):
         raise OutboxError('invalid_provider_receipt')
     if provider_message_id is not None:
         provider_message_id=_id(provider_message_id)
@@ -347,7 +349,7 @@ def record_result(cur,tenant,source,incarnation,request_id,lease_token,*,provide
             raise OutboxError('unverified_provider_receipt')
     # Finishing an already-dispatched request may record its disposition after
     # cutover, but never allows new network work. It is pinned to the old token.
-    state='accepted' if confirmed else 'unknown'
+    state='accepted' if confirmed else 'cancelled' if not_sent else 'unknown'
     cur.execute("""UPDATE saas_zernio_tiktok_outbox SET state=%s,provider_message_id=%s,body=NULL,
        lease_token=NULL,dispatch_deadline=NULL
        WHERE tenant_id=%s::uuid AND source_id=%s::uuid AND incarnation=%s::uuid AND request_id=%s::uuid

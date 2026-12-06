@@ -124,7 +124,7 @@ def test_only_verified_receipt_and_no_retry(staged, provider_response, reason):
     pending = setup(staged)
     db, scope, *_ = pending
     session = Session(provider_response)
-    assert run(pending, session) == {'state': 'unknown', 'reason': reason}
+    assert run(pending, session) == {'state': 'cancelled' if reason=='provider_restricted' else 'unknown', 'reason': reason}
     with pytest.raises(outbox.OutboxError, match='lease_changed'):
         run(pending, session)
     with db.cursor() as cur:
@@ -174,5 +174,5 @@ def test_suspended_worker_cannot_dispatch_old_permit(staged, monkeypatch):
     clock = iter((0, 4))
     monkeypatch.setattr(worker, 'monotonic', lambda: next(clock))
     session = Session()
-    assert run(pending, session) == {'state': 'unknown', 'reason': 'dispatch_permit_expired'}
+    assert run(pending, session) == {'state': 'cancelled', 'reason': 'dispatch_permit_expired'}
     assert session.calls == []

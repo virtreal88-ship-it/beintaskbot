@@ -8,7 +8,7 @@ from tenant_linear_policy import TenantLinearError
 from tenant_platform import _connect, _fernet
 
 
-def candidates(cur, profile, source, *, respect_schedule=True, provider='tiktok', assignment=False):
+def candidates(cur, profile, source, *, respect_schedule=True, provider='tiktok', assignment=False, dialog_authority=None):
     from tenant_ai_agent_schedule import is_open
     from tenant_dialog_access import require_independent_ai
     from tenant_operator_access import access
@@ -26,8 +26,12 @@ def candidates(cur, profile, source, *, respect_schedule=True, provider='tiktok'
         require_independent_ai(policy)
     elif assignment or not policy.can_format_support_case_with_ai():
         raise TenantLinearError('ai_permission_required', 403)
-    if not source or source != source_for(tenant) or not source_access(policy.profile, 'update'):
-        raise TenantLinearError('ai_permission_required', 403)
+    if dialog_authority is not None and provider=='tiktok' and not assignment:
+        if not source or dialog_authority(cur,tenant,actor,source) is not True:
+            raise TenantLinearError('ai_permission_required',403)
+        text_only = True
+    elif not source or source != source_for(tenant) or not source_access(policy.profile, 'update'):
+        raise TenantLinearError('ai_permission_required',403)
     cur.execute("""SELECT s.enabled,s.emergency_stop,i.secrets,i.metadata,i.updated_at
         FROM saas_ai_agent_settings s LEFT JOIN saas_tenant_integrations i
           ON i.tenant_id=s.tenant_id AND i.provider='chat_ai'
@@ -45,8 +49,9 @@ def candidates(cur, profile, source, *, respect_schedule=True, provider='tiktok'
     return tenant,actor,config,agents
 
 
-def _context(cur,profile,source,*,respect_schedule=True,provider='tiktok',route=None):
-    tenant,actor,config,agents=candidates(cur,profile,source,respect_schedule=respect_schedule,provider=provider)
+def _context(cur,profile,source,*,respect_schedule=True,provider='tiktok',route=None,dialog_authority=None):
+    tenant,actor,config,agents=candidates(cur,profile,source,respect_schedule=respect_schedule,provider=provider,
+                                      dialog_authority=dialog_authority)
     if provider=='instagram':
         from tenant_instagram_ai import binding
         selected=binding(cur,tenant,route)
