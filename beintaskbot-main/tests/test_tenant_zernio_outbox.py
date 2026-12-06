@@ -1,4 +1,7 @@
 """Synthetic PGlite SQL only; no transport or public calls."""
+from dataclasses import replace
+from datetime import datetime, timedelta, timezone
+
 import pytest
 from uuid import uuid4
 from test_tenant_support_inbox import A, CA, db, database
@@ -136,3 +139,44 @@ def test_only_predispatch_lease_recovery_and_known_positive_receipt(staged):
         assert ob.record_result(cur,*scope,req,new,provider_message_id='confirmed-exact',confirmed=True,
               verify_receipt=lambda cur,cmd,receipt: cmd.provider_conversation==NATIVE and receipt=='confirmed-exact')=='accepted'
         assert ob.claim(cur,*scope) is None
+
+
+def test_fresh_setup_requires_exact_current_retirement_but_no_archive(staged):
+    db,scope=staged
+    with db.cursor() as cur:
+        set_active(cur,*scope,active=True)
+        old=(*scope[:2],"shared-legacy-account",uuid4().hex)
+        new=(*scope,ACCOUNT)
+        deploy=str(uuid4())
+        fresh=ob.FreshRetirementReceipt(str(uuid4()),old,new,deploy,datetime.now(timezone.utc),
+                                       True,True,True,True)
+        env={"TIKTOK_PILOT_ENABLED":"0","RAILWAY_DEPLOYMENT_ID":deploy}
+
+        def init(candidate, *, config=env):
+            def read(_cur, legacy_scope, new_scope, deployment_id):
+                assert (legacy_scope,new_scope,deployment_id)==(old,new,deploy)
+                return candidate
+            ob.enable_fresh(cur,*scope,legacy_account=old[2],legacy_generation=old[3],
+                            env=config,read_retirement=read)
+        for bad in (True,None,
+                    replace(fresh,legacy_scope=(str(uuid4()),*old[1:])),
+                    replace(fresh,legacy_scope=(*old[:3],str(uuid4()))),
+                    replace(fresh,new_scope=(*new[:2],str(uuid4()),ACCOUNT)),
+                    replace(fresh,new_scope=(*new[:3],"foreign")),
+                    replace(fresh,deployment_id=str(uuid4())),
+                    replace(fresh,checked_at=fresh.checked_at-timedelta(seconds=121)),
+                    replace(fresh,disabled=False),replace(fresh,queue_drained=False),
+                    replace(fresh,send_revoked=False),replace(fresh,pair_revoked=False)):
+            with pytest.raises(ob.OutboxError,match="legacy_fence_unverified"):
+                init(bad)
+        with pytest.raises(ob.OutboxError,match="legacy_fence_unverified"):
+            init(fresh,config={**env,"TIKTOK_PILOT_ENABLED":"1"})
+        cur.execute("SELECT count(*) AS n FROM saas_zernio_tiktok_send_fences")
+        assert cur.fetchone()["n"]==0
+        init(fresh)
+        cur.execute("SELECT legacy_fence_receipt::text,archive_manifest_digest,state FROM saas_zernio_tiktok_send_fences")
+        row=cur.fetchone()
+        assert row=={"legacy_fence_receipt":fresh.id,"archive_manifest_digest":None,"state":"enabled"}
+        assert ob.claim(cur,*scope) is None
+        with pytest.raises(ob.OutboxError,match="sender_already_enabled"):
+            init(fresh)

@@ -8,6 +8,7 @@ always uncertain, including a crash before writing to the socket. Never
 re-lease it.
 """
 from dataclasses import dataclass
+from datetime import datetime, timedelta, timezone
 from hashlib import sha256
 import json
 import re
@@ -47,7 +48,8 @@ def migrate(cur):
     """Unregistered migration, after the receive binding schema is installed."""
     cur.execute("""CREATE TABLE IF NOT EXISTS saas_zernio_tiktok_send_fences(
       tenant_id UUID NOT NULL,source_id UUID NOT NULL,account_id TEXT NOT NULL,incarnation UUID NOT NULL,
-      legacy_fence_receipt UUID NOT NULL UNIQUE, archive_manifest_digest TEXT NOT NULL,
+      legacy_fence_receipt UUID NOT NULL UNIQUE, archive_manifest_digest TEXT
+        CHECK(archive_manifest_digest IS NULL OR archive_manifest_digest ~ '^[a-f0-9]{64}$'),
       state TEXT NOT NULL CHECK(state IN ('enabled','stopped')),
       PRIMARY KEY(tenant_id,source_id,incarnation),
       FOREIGN KEY(tenant_id,source_id,account_id)
@@ -116,6 +118,51 @@ def enable_after_cutover(cur,tenant,source,incarnation,*,legacy_fence_receipt,ar
     if (not callable(verify_legacy_fence) or
             verify_legacy_fence(cur,scope,account,receipt,digest) is not True):
         raise OutboxError('legacy_fence_unverified')
+    _enable_fence(cur, scope, account, receipt, digest)
+
+
+@dataclass(frozen=True)
+class FreshRetirementReceipt:
+    """Typed output of a trusted operational reader, not client input."""
+    id: str
+    legacy_scope: tuple[str, str, str, str]  # tenant, source, legacy account, generation
+    new_scope: tuple[str, str, str, str]    # tenant, source, incarnation, Zernio account
+    deployment_id: str
+    checked_at: datetime
+    disabled: bool
+    queue_drained: bool
+    send_revoked: bool
+    pair_revoked: bool
+
+
+def enable_fresh(cur,tenant,source,incarnation,*,legacy_account,legacy_generation,env,read_retirement):
+    """Coordinator only, no archive for explicitly fresh connections.
+
+    Caller must be server-owned. The bounded, local reader must validate the
+    current durable legacy tombstone and privileges for the exact identity.
+    A deployment flag, a historical receipt, or an empty query cannot serve
+    as this proof. Dispatch still needs its independent current checks.
+    """
+    scope=tuple(map(_uuid,(tenant,source,incarnation)))
+    old=(*scope[:2],_id(legacy_account),_id(legacy_generation))
+    if env.get("TIKTOK_PILOT_ENABLED")!="0" or not callable(read_retirement):
+        raise OutboxError("legacy_fence_unverified")
+    deployment=_uuid(env.get("RAILWAY_DEPLOYMENT_ID"))
+    account=_bound(cur,scope,lock="UPDATE")
+    new=(*scope,account)
+    proof=read_retirement(cur,old,new,deployment)
+    now=datetime.now(timezone.utc)
+    if (type(proof) is not FreshRetirementReceipt or proof.legacy_scope!=old
+            or proof.new_scope!=new or proof.deployment_id!=deployment
+            or not isinstance(proof.checked_at,datetime) or proof.checked_at.utcoffset() is None
+            or not now-timedelta(seconds=120)<=proof.checked_at<=now
+            or not all(v is True for v in (proof.disabled,proof.queue_drained,
+                                           proof.send_revoked,proof.pair_revoked))):
+        raise OutboxError("legacy_fence_unverified")
+    _enable_fence(cur,scope,account,_uuid(proof.id),None)
+
+
+def _enable_fence(cur,scope,account,receipt,digest):
     cur.execute("""SELECT 1 FROM saas_zernio_tiktok_send_fences WHERE tenant_id=%s::uuid AND source_id=%s::uuid
       AND state='enabled' LIMIT 1""",scope[:2])
     if cur.fetchone():
