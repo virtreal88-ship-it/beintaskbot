@@ -9,7 +9,7 @@ from psycopg import Error as PostgresError
 
 from tenant_ai_agents_api import _expected
 from tenant_linear_policy import TenantLinearError
-from tenant_zernio_comments import comments, posts
+from tenant_zernio_comments import _revision, comments, posts
 import tenant_zernio_comment_recovery_view as recovery_view
 from tenant_zernio_webhook import configured_receiver
 from worker_crm_capacity import session_io, with_capacity_response
@@ -108,12 +108,27 @@ def worker_route(*, member, canonical_origin, env=None, connection=None):
             # recovery migration, validate provider shapes and observe recovery
             # and query cost. This GET never fetches provider data or migrates.
             # Without the table, keep the current signed-only response/cursors.
-            if recovery_view.enabled(env) and recovery_view.ready(cur):
+            selected = reader
+            history = recovery_view.enabled(env) and recovery_view.ready(cur)
+            if history:
                 selected = recovery_view.posts if reader is posts else recovery_view.comments
-                return selected(cur, profile, scope.source_id, scope.account_id,
-                                scope.incarnation, fresh_scope=scope, allow_history=True, **kwargs)
-            return reader(cur, profile, scope.source_id, scope.account_id,
-                          scope.incarnation, fresh_scope=scope, **kwargs)
+            result = selected(cur, profile, scope.source_id, scope.account_id, scope.incarnation,
+                              fresh_scope=scope, **({"allow_history":True} if history else {}), **kwargs)
+            if reader is comments and env.get("ZERNIO_TIKTOK_PUBLIC_REPLY_ENABLED")=="1":
+                from tenant_zernio_public_reply_dispatch import approved_scope
+                from tenant_zernio_permanent_retirement import is_permanently_retired
+                if approved_scope(env)==scope and is_permanently_retired(cur,(*scope.scope,scope.account_id)):
+                    cur.execute("SELECT to_regclass('saas_zernio_tiktok_public_replies') IS NOT NULL AS ready")
+                    if cur.fetchone()["ready"]:
+                        post=result["video"]
+                        for row in result["comments"]:
+                            if (row.get("own") is not True and row.get("ad") is False and
+                                row.get("historical_only") is not True and re.fullmatch(r"[1-9][0-9]{0,24}",post)
+                                and re.fullmatch(r"[1-9][0-9]{0,24}",row["comment"])):
+                                row["public_reply_revision"]=_revision(
+                                    (scope.tenant_id,scope.source_id,scope.account_id),scope.incarnation,
+                                    "comment",post,row["comment"])
+            return result
 
     @with_capacity_response
     async def handle(request):
@@ -135,7 +150,7 @@ def worker_route(*, member, canonical_origin, env=None, connection=None):
                 return error("comments_unavailable", 404)
             _expected(query, profile)
             result = await session_io.run(read, profile, reader, kwargs)
-            body = json.dumps({**result,"read_only":True}, ensure_ascii=False, allow_nan=False, separators=(",",":")).encode()
+            body = json.dumps({**result,"read_only":not any(row.get("public_reply_revision") for row in result.get("comments",()))}, ensure_ascii=False, allow_nan=False, separators=(",",":")).encode()
             if len(body) > 1024 * 1024:
                 return error("comments_response_too_large", 413)
             return web.Response(body=body, content_type="application/json", headers=HEADERS)

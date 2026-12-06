@@ -209,6 +209,10 @@ def feature_routes(context: TenantWebContext) -> list[tuple[str, str, Handler]]:
             zernio_comments = zernio_comments_route(member=member, canonical_origin=origin)
             if zernio_comments is not None:
                 routes.append(zernio_comments)
+            if os.getenv("ZERNIO_TIKTOK_PUBLIC_REPLY_ENABLED") == "1":
+                from tenant_zernio_public_reply_api import production_route as zernio_public_reply
+                if (public_reply := zernio_public_reply(member=member, canonical_origin=origin)) is not None:
+                    routes.append(public_reply)
     routes.extend(ai_agent_routes(context,message_updates=message_updates))
     routes.extend(learning_mcp_routes(context.member))
     return routes

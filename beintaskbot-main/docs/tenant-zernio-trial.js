@@ -803,12 +803,68 @@
     if(host.parentElement!==id('operatorRows'))id('operatorRows')?.append(host);
     if(!state.started){state.started=true;void list(state,null);} else draw(state);
   }
+  const publicLabels={
+    ru:['Ответить публично','Опубликовать ответ','Отмена','Публичный ответ в TikTok','TikTok принял ответ.','Отправка не подтверждена. Проверьте TikTok и не повторяйте ответ.','Ответ не отправлен. Проверьте доступ и обновите комментарии.','Комментарии TikTok'],
+    az:['Açıq cavab ver','Cavabı dərc et','Ləğv et','TikTok-da açıq cavab','TikTok cavabı qəbul etdi.','Göndəriş təsdiqlənməyib. TikTok-u yoxlayın və cavabı təkrarlamayın.','Cavab göndərilmədi. Girişi yoxlayın və şərhləri yeniləyin.','TikTok şərhləri'],
+    en:['Reply publicly','Publish reply','Cancel','Public reply on TikTok','TikTok accepted the reply.','Send not confirmed. Check TikTok and do not resend.','No reply sent. Check access and refresh the comments.','TikTok comments'],
+  };
+  function commentComposer(ctx,row,comment,current,onAccepted,attempts){
+    const language=publicLabels[window.tenantI18n?.language]||publicLabels.ru;
+    const name=row.video+':'+comment.comment;
+    const wrap=el('div'), note=el('p'), form=el('form');
+    const input=el('textarea');input.maxLength=1000;input.rows=2;
+    input.style.width='100%';input.setAttribute('aria-label',language[3]);
+    note.setAttribute('role','status');
+    form.hidden=true;
+    const start=button(language[0],()=>{form.hidden=false;start.hidden=true;input.focus();});
+    const close=button(language[2],()=>{form.hidden=true;start.hidden=false;start.focus();});
+    const send=el('button',language[1]);send.type='submit';
+    form.append(input,send,close);
+    const prior=attempts.get(name);
+    if(prior){
+      start.hidden=true;
+      note.textContent=prior==='confirmed'?language[4]:language[5];
+    }
+    form.onsubmit=async event=>{
+      event.preventDefault();
+      if(!current()||attempts.has(name)||send.disabled||!input.value.trim())return;
+      const request_id=globalThis.crypto?.randomUUID?.();
+      if(!request_id){note.textContent=language[6];return;}
+      send.disabled=close.disabled=input.disabled=true;
+      attempts.set(name,'pending');
+      const payload={expected_tenant_id:ctx.member.tenant_id,expected_user_id:String(ctx.member.telegram_id),
+        channel_id:ctx.source,request_id,post:row.video,comment:comment.comment,
+        expected_source_revision:comment.public_reply_revision,text:input.value.trim()};
+      let state='unknown';
+      try{
+        const response=await fetch(prefix+'comments/reply',{method:'POST',credentials:'same-origin',
+          cache:'no-store',signal:ctx.abort.signal,redirect:'error',
+          headers:{'Content-Type':'application/json','Accept':'application/json'},body:JSON.stringify(payload)});
+        const result=await response.json();
+        if(response.ok&&result.request_id===request_id&&result.state==='confirmed')state='confirmed';
+        else if(!response.ok&&[400,403,404,409].includes(response.status)&&
+          ['invalid_request','invalid_comment_request','invalid_comment_reply','comments_unavailable',
+           'external_route_changed','route_context_changed','public_reply_target_unverified',
+           'public_reply_capability_unverified'].includes(result.error))state='not_sent';
+      }catch{}
+      if(state==='not_sent')attempts.delete(name);else attempts.set(name,state);
+      if(!current())return;
+      if(state==='confirmed'){
+        input.value='';form.hidden=true;start.hidden=true;note.textContent=language[4];
+        onAccepted();
+      }else if(state==='not_sent'){
+        input.disabled=close.disabled=send.disabled=false;note.textContent=language[6];
+      }else note.textContent=language[5];
+    };
+    wrap.append(start,form,note);
+    return wrap;
+  }
   function mountComments(member,source,signal,panel) {
     if(!valid(member,source) || signal.aborted)return;
     const ctx={member,source,abort:new AbortController()};
     signal.addEventListener('abort',()=>ctx.abort.abort(),{once:true});
     const scope=ctx.abort.signal;
-    const posts=el('div'), active=el('div');
+    const posts=el('div'), active=el('div'), attempts=new Map();
     let selected=null, version=0, loading=false;
     const postPage=async before=>{
       if(loading||scope.aborted)return; loading=true;
@@ -841,13 +897,17 @@
           let loaded=false;
           copy.append(el('div',comment.text || ''),el('time',date(comment.created_at)),
             button(words()[7],()=>{children.hidden=!children.hidden;if(!loaded&&!children.hidden){loaded=true;void branch(row,children,comment.comment,null,stamp);}}),children);
+          if(page.read_only===false&&/^[a-f0-9]{64}$/.test(comment.public_reply_revision||'')){
+            copy.append(commentComposer(ctx,row,comment,()=>!scope.aborted&&selected===row&&stamp===version&&copy.isConnected,
+              ()=>{loaded=true;children.hidden=false;void branch(row,children,comment.comment,null,stamp);},attempts));
+          }
           line.append(copy); target.append(line);
         }
         if(!target.children.length)target.append(el('p',words()[5]));
         if(page.next_after){const more=button(words()[2],()=>branch(row,target,parent,page.next_after,stamp));more.dataset.zernioMore='';target.append(more);}
       }catch{if(!scope.aborted&&selected===row&&stamp===version)active.replaceChildren(el('p',words()[6]));}
     };
-    panel.list.append(el('small',words()[3]),button(words()[1],()=>postPage(null)),posts);
+    panel.list.append(el('small',(publicLabels[window.tenantI18n?.language]||publicLabels.ru)[7]),button(words()[1],()=>postPage(null)),posts);
     panel.detail.append(el('p',words()[4]),active);
     for(const event of ['tenant-auth-pending','tenant-auth-invalid'])
       document.addEventListener(event,()=>{ctx.abort.abort();posts.replaceChildren();active.replaceChildren();},{signal:scope});
