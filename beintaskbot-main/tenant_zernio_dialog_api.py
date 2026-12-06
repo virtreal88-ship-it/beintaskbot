@@ -47,7 +47,7 @@ def _arguments(query):
     return detail,args
 
 
-def _read(connection,profile,cfg,detail,args,info_enabled,work_enabled=False):
+def _read(connection,profile,cfg,detail,args,info_enabled,work_enabled=False,contact_enabled=False,company_enabled=False):
     reader=history if detail else list_dialogs
     with connection() as conn,conn.cursor() as cur:
         cur.execute("SET LOCAL statement_timeout='5s'")
@@ -75,6 +75,12 @@ def _read(connection,profile,cfg,detail,args,info_enabled,work_enabled=False):
                     for row in rows:
                         if row["thread"] in states:
                             row["work_state"] = states[row["thread"]]
+        if detail and company_enabled:
+            data["zernio_company"]=True
+        if detail and contact_enabled:
+            from tenant_zernio_contact import view as contact_view
+            if (contact:=contact_view(cur,cfg,data["thread"],can_edit="close" in data.get("work_actions",[]))) is not None:
+                data["contact"]=contact
         return data
 
 
@@ -84,6 +90,8 @@ def worker_route(*,member,canonical_origin,env=None,connection=None):
         return None
     from tenant_zernio_direct_info import info_enabled
     from tenant_zernio_direct_work import enabled as work_enabled
+    from tenant_zernio_contact import enabled as contact_enabled
+    from tenant_zernio_company import enabled as company_enabled
     wants_info,wants_work=info_enabled(env),work_enabled(env)
     cfg=configured_receiver(env)
     if cfg is None:
@@ -109,7 +117,7 @@ def worker_route(*,member,canonical_origin,env=None,connection=None):
             _expected(request.query,profile)
             if cfg.tenant_id!=str(profile.get("tenant_id")) or request.query["channel_id"]!=cfg.source_id:
                 return error("unavailable",404)
-            data=await session_io.run(partial(_read,connection,profile,cfg,detail,args,wants_info,wants_work))
+            data=await session_io.run(partial(_read,connection,profile,cfg,detail,args,wants_info,wants_work,contact_enabled(env),company_enabled(env)))
             body=json.dumps(data,ensure_ascii=False,allow_nan=False,separators=(",",":")).encode()
             if len(body)>4*1024*1024:
                 return error("response_too_large",413)
@@ -151,10 +159,35 @@ def staff_worker_route(*,member,canonical_origin,env=None,connection=None):
             cur.execute("SET LOCAL lock_timeout='1s'")
             cur.execute("SET LOCAL statement_timeout='5s'")
             data=reader(cur,profile,cfg,**args,**({"offer_work":work_enabled(env)} if detail else {}))
+            from tenant_zernio_direct_info import enrich_authorized_result, info_enabled
+            if info_enabled(env):
+                # The staff reader already emitted its signed preview. The
+                # enrichment here must not read wider fallback message data.
+                data=enrich_authorized_result(cur,cfg,data,detail=detail,include_preview=False)
             if detail and env.get("ZERNIO_TIKTOK_STAFF_SEND_PILOT")=="1":
                 from tenant_zernio_staff_send_pilot import browser_offer
                 if (offer := browser_offer(cur,profile,cfg,data,env)) is not None:
                     data["staff_send_test"]=offer
+            if detail and env.get("ZERNIO_TIKTOK_STAFF_REPLY_ENABLED")=="1":
+                from tenant_zernio_staff_reply import can_reopen, offer as staff_reply_offer
+                if (manual := staff_reply_offer(cur,profile,cfg,data,env)) is not None:
+                    data["manual_reply"]=manual
+                    data["can_reply"]=True
+                elif data.get("work_state")=="closed":
+                    from tenant_zernio_staff_access import principal, route_work, work_payload
+                    subject=principal(cur,profile,cfg.source_id,cfg.account_id,cfg.incarnation,receiver=cfg)
+                    row=route_work(cur,subject,data["thread"],expected_revision=data["journal_source_revision"])
+                    if can_reopen(cur,subject,cfg,data["thread"],row,env):
+                        data.update(work_payload(subject,row,reopen=True))
+            if detail:
+                from tenant_zernio_company import enabled as company_enabled
+                if company_enabled(env):
+                    data["zernio_company"]=True
+                from tenant_zernio_contact import enabled as contact_enabled, view as contact_view
+                if contact_enabled(env):
+                    contact=contact_view(cur,cfg,data["thread"],can_edit="close" in data.get("work_actions",[]))
+                    if contact is not None:
+                        data["contact"]=contact
             return data
 
     def error(code,status):

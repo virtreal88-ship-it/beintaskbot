@@ -178,6 +178,13 @@ def feature_routes(context: TenantWebContext) -> list[tuple[str, str, Handler]]:
                 zernio_work = zernio_work_route(member=member, canonical_origin=origin)
                 if zernio_work is not None:
                     routes.append(zernio_work)
+                if os.getenv("ZERNIO_TIKTOK_COMPANY_ENABLED")=="1":
+                    from tenant_zernio_company import worker_routes as company_routes
+                    routes.extend(company_routes(member=member,canonical_origin=origin))
+                if os.getenv("ZERNIO_TIKTOK_CONTACT_ENABLED")=="1":
+                    from tenant_zernio_contact import worker_route as contact_route
+                    if (zernio_contact := contact_route(member=member,canonical_origin=origin)) is not None:
+                        routes.append(zernio_contact)
                 if os.getenv("ZERNIO_TIKTOK_STAFF_SEND_PILOT")=="1":
                     from tenant_zernio_staff_send_pilot import pilot_worker_route
                     zernio_send = pilot_worker_route(member=member, canonical_origin=origin)
@@ -187,6 +194,11 @@ def feature_routes(context: TenantWebContext) -> list[tuple[str, str, Handler]]:
                     from tenant_zernio_dialog_api import staff_worker_route as zernio_staff_route
                     if (zernio_staff := zernio_staff_route(member=member, canonical_origin=origin)) is not None:
                         routes.append(zernio_staff)
+                if os.getenv("ZERNIO_TIKTOK_STAFF_REPLY_ENABLED")=="1":
+                    from tenant_platform_core import _connect
+                    from tenant_zernio_staff_reply import route as manual_reply_route
+                    if (manual_reply := manual_reply_route(member=member,canonical_origin=origin,connection=_connect)) is not None:
+                        routes.append(manual_reply)
                 if os.getenv("ZERNIO_TIKTOK_STAFF_ROSTER_ENABLED")=="1":
                     from tenant_zernio_roster_api import worker_routes as zernio_roster_routes
                     routes.extend(zernio_roster_routes(member=member, canonical_origin=origin))

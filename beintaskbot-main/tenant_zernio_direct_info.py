@@ -47,8 +47,8 @@ def apply_projection(cur,cfg,event,result):
        (*cfg.scope[:2],cfg.account_id,cfg.incarnation,m.conversation_id,m.participant_name,m.participant_username,event.occurred_at))
 
 
-def enrich_authorized_result(cur,cfg,data,*,detail):
-    """Only after the Direct reader verifies the exact owner/binding/revision."""
+def enrich_authorized_result(cur,cfg,data,*,detail,include_preview=True):
+    """Only after the Direct reader verifies the exact viewer/binding/revision."""
     rows=[data] if detail else data["dialogs"]
     if not rows:
         return data
@@ -61,7 +61,7 @@ def enrich_authorized_result(cur,cfg,data,*,detail):
            AND incarnation=%s::uuid AND conversation_id=ANY(%s::text[])""",
            (*cfg.scope[:2],cfg.account_id,cfg.incarnation,threads))
         labels={r["conversation_id"]:(r["participant_name"],r["participant_username"]) for r in cur.fetchall()}
-    if not detail:
+    if not detail and include_preview:
         # This uses the existing shadow table. Missing optional label schema
         # never hides a preview or interrupts the existing inbound projection.
         cur.execute("""SELECT t.conversation_id,left(m.body,160) AS preview
@@ -77,6 +77,6 @@ def enrich_authorized_result(cur,cfg,data,*,detail):
         name,username=labels.get(row["thread"],(None,None))
         row.update(title=name or ("@"+username if username else None),
                    peer={"verified":True,"display_name":name,"username":username} if name or username else None)
-        if not detail:
+        if not detail and include_preview:
             row["preview"]=previews.get(row["thread"])
     return data

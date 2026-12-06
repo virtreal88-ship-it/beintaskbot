@@ -200,7 +200,7 @@ def legacy_member_removed(cur, tenant, route, company_id):
     return False
 
 
-def _access(cur, profile, route, *, write=False, tiktok_verified=False):
+def _access(cur, profile, route, *, write=False, tiktok_verified=False, zernio_access=None):
     tenant, actor, policy = access(cur, profile, 'dialogs', 'view')
     if not dialogue.feature_for(policy.profile):
         raise operator.OperatorError('Компании диалога недоступны.', 404)
@@ -209,20 +209,24 @@ def _access(cur, profile, route, *, write=False, tiktok_verified=False):
         raise operator.OperatorError('Нет доступа к аккаунтам Operator.', 403)
     if route[0] == 'tiktok':
         from tenant_tiktok_source import source_access, source_for
-        if (not tiktok_verified or route[2] != source_for(tenant)
-                or not source_access(policy.profile, 'update' if write else 'view')):
+        if callable(zernio_access):
+            if zernio_access(cur, policy.profile, route, write=write) is not True:
+                raise operator.OperatorError('Диалог TikTok недоступен.', 404)
+        elif (not tiktok_verified or route[2] != source_for(tenant)
+              or not source_access(policy.profile, 'update' if write else 'view')):
             raise operator.OperatorError('Диалог TikTok недоступен.', 404)
     else:
         dialogue._prove(cur, tenant, policy, route, owner_overview=not write)
     return tenant, actor, policy
 
 
-def _can_edit(cur, tenant, actor, policy, route, *, write=False):
+def _can_edit(cur, tenant, actor, policy, route, *, write=False, zernio_access=None):
     if route[0] == 'tiktok':
         from tenant_tiktok_source import source_access
-        allowed = source_access(policy.profile, 'update') and (
-            policy.allows_action('operator_data', 'view') if dialogue_chooser_enabled(tenant)
-            else policy.allows_action('companies', 'update'))
+        is_editor = (zernio_access(cur,policy.profile,route,write=True) is True
+                     if callable(zernio_access) else source_access(policy.profile,'update'))
+        allowed = is_editor and (policy.allows_action('operator_data','view') if dialogue_chooser_enabled(tenant)
+                                 else policy.allows_action('companies','update'))
     elif dialogue_chooser_enabled(tenant):
         allowed = dialogue._operator_choice_allowed(cur, tenant, policy, route, enforce=write)
     else:
@@ -545,8 +549,8 @@ def _listed_sets(cur, tenant, routes, *, chooser, policy, restrict_sources=False
             [row for key in set_keys for row in choices[key]])
 
 
-def _projection(cur, tenant, actor, policy, route, current):
-    editable = _can_edit(cur, tenant, actor, policy, route)
+def _projection(cur, tenant, actor, policy, route, current, *, zernio_access=None):
+    editable = _can_edit(cur, tenant, actor, policy, route, zernio_access=zernio_access)
     companies = [{'id': m.company.id, 'name': m.company.name, 'revision': m.revision}
                  for m in sorted(current.companies.values(),
                                  key=lambda m: (m.company.name.casefold(), m.company.id))]
@@ -618,9 +622,9 @@ def add_verified_account(cur, tenant, actor, policy, route, account, credentials
     return True
 
 
-def snapshot(cur, tenant, actor, policy, route, *, write=False):
+def snapshot(cur, tenant, actor, policy, route, *, write=False, zernio_access=None):
     current = read_set(cur, tenant, route, write=write, policy=policy)
-    return _projection(cur, tenant, actor, policy, route, current)
+    return _projection(cur, tenant, actor, policy, route, current, zernio_access=zernio_access)
 
 
 def case_read_set(cur, profile, route, case_id):
@@ -663,16 +667,16 @@ def case_endpoint(profile, *, provider, lead_id, channel_id, conversation_id, ca
 
 
 def endpoint(profile, *, provider, lead_id, channel_id, conversation_id, action='list',
-             company_id=None, revision=None, search=None, tiktok_verified=False):
+             company_id=None, revision=None, search=None, tiktok_verified=False, zernio_access=None):
     route = dialogue._key(provider, lead_id, channel_id, conversation_id)
     writing = action in {'remove_company', 'add_crm_company', 'select_company'}
     requires_editor = writing or action == 'search_companies'
     try:
         with dialogue._connect() as conn, conn.cursor() as cur:
             budget(cur)
-            tenant, actor, policy = _access(cur, profile, route, write=requires_editor, tiktok_verified=tiktok_verified)
+            tenant, actor, policy = _access(cur, profile, route, write=requires_editor, tiktok_verified=tiktok_verified,zernio_access=zernio_access)
             if requires_editor:
-                _can_edit(cur, tenant, actor, policy, route, write=True)
+                _can_edit(cur, tenant, actor, policy, route, write=True,zernio_access=zernio_access)
             if action == 'search_companies':
                 if provider == 'tiktok':
                     from tenant_crm_native_access import scoped_sql
@@ -687,7 +691,7 @@ def endpoint(profile, *, provider, lead_id, channel_id, conversation_id, action=
                     return {'companies': cur.fetchall()}
                 return {'companies': dialogue._company_choices(cur, tenant, search)}
             if action == 'list':
-                return {'company_set': snapshot(cur, tenant, actor, policy, route)}
+                return {'company_set': snapshot(cur, tenant, actor, policy, route,zernio_access=zernio_access)}
             current = read_set(cur, tenant, route, write=writing, policy=policy)
             if action != 'list':
                 ident = dialogue.normalize_company_id(company_id)
@@ -720,7 +724,7 @@ def endpoint(profile, *, provider, lead_id, channel_id, conversation_id, action=
                 elif action == 'select_company':
                     subject = current.origin if _group_id(route) else current.subject
                     _save_choice(cur, tenant, subject, ident)
-            result = {'company_set': snapshot(cur, tenant, actor, policy, route, write=writing)}
+            result = {'company_set': snapshot(cur, tenant, actor, policy, route, write=writing,zernio_access=zernio_access)}
             if writing:
                 mark_changed(cur, tenant)
             return result

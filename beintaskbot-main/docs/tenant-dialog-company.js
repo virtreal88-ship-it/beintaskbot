@@ -2,6 +2,7 @@
 (()=>{
   'use strict';
   const endpoint='/api/platform/operator/dialog-company';
+  const zernioEndpoint='/api/platform/integrations/tiktok/zernio/dialogs/company';
   const dealEndpoint='/api/platform/operator/deal-company';
   const labels={
     ru:{label:'Компания',unknown:'Компания не выбрана',unavailable:'Недоступна',loading:'Загрузка…',search:'Найти компанию',restricted:'Нет доступа к выбору компании',remove:'Снять связь',confirm:'Снять привязку компании с этого диалога?',error:'Не удалось получить или изменить компанию.'},
@@ -1260,17 +1261,17 @@
 
   function mount({host,nameHost,partnerHost,route,member,isCurrent,onChanged,deal=false,onClear,caseId=null,
       embedded=false,visible=true,crmEnabled=false,casesEnabled=false,bindingEnabled=true,multiCompany=false,
-      selectionOnly=false,onCrmOpen,onCrmClear,onCompanySetChanged}){
+      selectionOnly=false,zernio=false,onCrmOpen,onCrmClear,onCompanySetChanged}){
     const existing=embedded?embeddedState:state;
     const validRoute=deal?['native','kommo'].includes(route?.source)&&route.deal_id
       :route?.provider&&route.lead_id&&typeof route.conversation_id==='string'&&typeof route.channel_id==='string'
         &&(route.provider!=='connect'||route.channel_id&&route.conversation_id);
-    if(!host?.isConnected||!validRoute
+    if(!host?.isConnected||!validRoute||zernio&&(!selectionOnly||deal||route.provider!=='tiktok')
         ||!member?.tenant_id||member?.telegram_id==null||!isCurrent()){if(existing)clear(existing);return;}
     const exact=deal?{source:route.source,deal_id:String(route.deal_id)}:{provider:String(route.provider),lead_id:String(route.lead_id),
       channel_id:route.channel_id,conversation_id:route.conversation_id};
     const multi=multiCompany&&bindingEnabled&&!deal;
-    const key=JSON.stringify([String(member.tenant_id),String(member.telegram_id),exact,embedded,crmEnabled,casesEnabled,bindingEnabled,multi,caseId,selectionOnly]);
+    const key=JSON.stringify([String(member.tenant_id),String(member.telegram_id),exact,embedded,crmEnabled,casesEnabled,bindingEnabled,multi,caseId,selectionOnly,zernio]);
     const snapshot=bindingEnabled&&!multi?route.company_binding:undefined;
     const lifecycle=JSON.stringify([route.lifecycle?.state,route.lifecycle?.operator_id]);
     if(existing?.key===key){
@@ -1293,7 +1294,7 @@
     status.className='operator-company-link-status';status.setAttribute('role','status');
     const initialCompanyName=String(route.dialog_company_name||'').trim();
     const s={section,value,status,member,isCurrent,onChanged,onClear,deal,embedded,crmEnabled,casesEnabled,bindingEnabled,multi,selectionOnly,
-      onCrmOpen,onCrmClear,onCompanySetChanged,endpoint:deal?dealEndpoint:endpoint,
+      onCrmOpen,onCrmClear,onCompanySetChanged,endpoint:zernio?zernioEndpoint:deal?dealEndpoint:endpoint,
       route:exact,key,snapshot,lifecycle,caseId,caseRead:false,initialCompanyName,read:null,panelEpoch:0};
     if(embedded){
       embeddedState=s;
