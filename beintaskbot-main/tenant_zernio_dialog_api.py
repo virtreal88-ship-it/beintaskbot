@@ -155,6 +155,11 @@ def staff_worker_route(*,member,canonical_origin,env=None,connection=None):
                 from tenant_zernio_staff_send_pilot import browser_offer
                 if (offer := browser_offer(cur,profile,cfg,data,env)) is not None:
                     data["staff_send_test"]=offer
+            if detail and env.get("ZERNIO_TIKTOK_STAFF_REPLY_ENABLED")=="1":
+                from tenant_zernio_staff_reply import offer as staff_reply_offer
+                if (manual := staff_reply_offer(cur,profile,cfg,data,env)) is not None:
+                    data["manual_reply"]=manual
+                    data["can_reply"]=True
             return data
 
     def error(code,status):

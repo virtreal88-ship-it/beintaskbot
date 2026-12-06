@@ -187,6 +187,11 @@ def feature_routes(context: TenantWebContext) -> list[tuple[str, str, Handler]]:
                     from tenant_zernio_dialog_api import staff_worker_route as zernio_staff_route
                     if (zernio_staff := zernio_staff_route(member=member, canonical_origin=origin)) is not None:
                         routes.append(zernio_staff)
+                if os.getenv("ZERNIO_TIKTOK_STAFF_REPLY_ENABLED")=="1":
+                    from tenant_platform_core import _connect
+                    from tenant_zernio_staff_reply import route as manual_reply_route
+                    if (manual_reply := manual_reply_route(member=member,canonical_origin=origin,connection=_connect)) is not None:
+                        routes.append(manual_reply)
                 if os.getenv("ZERNIO_TIKTOK_STAFF_ROSTER_ENABLED")=="1":
                     from tenant_zernio_roster_api import worker_routes as zernio_roster_routes
                     routes.extend(zernio_roster_routes(member=member, canonical_origin=origin))
