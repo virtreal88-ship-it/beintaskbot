@@ -149,3 +149,74 @@ def test_zernio_ai_draft_rechecks_exact_claim_and_returns_editable_text(setup, m
             assert changed.status>=400 and "text" not in await changed.json()
             assert len(calls)==2
     asyncio.run(exercise())
+
+
+def test_scoped_image_reply_has_one_native_post_and_sensitive_bytes_are_not_persisted(setup):
+    import base64
+    from aiohttp import FormData
+    from tenant_zernio_staff_reply import IMAGE_FLAG
+
+    db, initial_scope, _=setup
+    env={**config(initial_scope.incarnation),"TIKTOK_PILOT_ENABLED":"0","RAILWAY_DEPLOYMENT_ID":str(uuid4()),
+         "ZERNIO_TIKTOK_DIRECT_API_KEY":"fixture-zernio-credential","ZERNIO_TIKTOK_STAFF_WORK_ENABLED":"1",
+         "ZERNIO_TIKTOK_STAFF_READ_ENABLED":"1",FLAG:"1",IMAGE_FLAG:"1"}
+    scope=configured_receiver(env)
+    thread="new"
+    fence=uuid4()
+    with db.cursor() as cur:
+        o.migrate(cur);migrate_retirement(cur)
+        o.enable_after_cutover(cur,*scope.scope,legacy_fence_receipt=fence,
+                              archive_manifest_digest="a"*64,verify_legacy_fence=lambda *_:True)
+        cur.execute("""INSERT INTO saas_zernio_tiktok_staff_retirement
+                VALUES(%s::uuid,%s::uuid,%s::uuid,%s::uuid,%s,%s::uuid,%s::uuid,'synthetic',%s,true,true,true)""",
+                (str(fence),*scope.scope,scope.account_id,env["RAILWAY_DEPLOYMENT_ID"],str(uuid4()),datetime.now(timezone.utc)))
+        actor=_actor(cur,scope,31)
+        rev=actor.revision(thread)
+        apply_work(cur,actor,thread,expected_revision=rev,action="accept",expected_work_revision=1)
+        page={"thread":thread,"journal_source_revision":rev,"work":{"state":"accepted","revision":2}}
+        assert offer(cur,_auth(31),scope,page,env)=={"version":1,"work_revision":2,"image":True}
+    db.commit()
+    attempts=[]
+    image=base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+j2ioAAAAASUVORK5CYII=")
+
+    class Provider:
+        def request(self,method,url,**kw):
+            if method=="POST":
+                assert "json" not in kw
+                attempts.append(kw["data"])
+                val={"success":True,"data":{"messageId":"fixture-image-id","conversationId":thread}}
+            else:
+                val={"data":{"id":thread,"accountId":scope.account_id,"platform":"tiktok",
+                             "status":"active","participantId":"native-contact"}}
+            return Response(body=json.dumps(val).encode())
+
+    request_id=str(uuid4())
+    intent={"expected_tenant_id":scope.tenant_id,"expected_user_id":"31","channel_id":scope.source_id,
+            "thread":thread,"expected_source_revision":rev,"expected_work_revision":2,"request_id":request_id}
+
+    def form(data,raw=image,mime="image/png"):
+        payload=FormData()
+        payload.add_field("intent",json.dumps(data))
+        payload.add_field("file",raw,filename="fixture.png",content_type=mime)
+        return payload
+
+    async def scenario():
+        app=web.Application()
+        app.router.add_route(*route(member=lambda *_args,**_opts:_auth(31),canonical_origin=ORIGIN,connection=lambda:db,
+                                    session=Provider(),env=env))
+        async with TestClient(TestServer(app)) as client:
+            headers={"Origin":ORIGIN}
+            assert (await client.post(ENDPOINT,data=form({**intent,"text":"text and image"}),headers=headers)).status==400
+            assert (await client.post(ENDPOINT,data=form(intent,b"not an image"),headers=headers)).status==400
+            assert (await client.post(ENDPOINT,data=form(intent,mime="image/webp"),headers=headers)).status==400
+            assert (await client.post(ENDPOINT,data=form(intent,image+b"x"*3_000_000),headers=headers)).status==413
+            assert not attempts
+            for _ in range(2):
+                response=await client.post(ENDPOINT,data=form(intent),headers=headers)
+                assert await response.json()=={"request_id":request_id,"state":"accepted"}
+            assert len(attempts)==1
+            assert any(headers.get("name")=="file" and value==image for headers,_,value in attempts[0]._fields)
+    asyncio.run(scenario())
+    with db.cursor() as cur:
+        result=o._row(cur,scope.scope,request_id)
+        assert result["state"]=="accepted" and result["body"] is None

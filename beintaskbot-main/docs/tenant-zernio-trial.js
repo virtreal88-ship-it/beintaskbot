@@ -29,6 +29,12 @@
     en:['TikTok accepted the reply','Send not confirmed. Resending is unavailable.','Reply was not sent.'],
   };
   const replyWords=()=>replyLabels[window.tenantI18n?.language]||replyLabels.ru;
+  const imageLabels={
+    ru:['Прикрепить фото','Убрать фото','Выбери одно фото JPG или PNG до 3 МБ.'],
+    az:['Şəkil əlavə et','Şəkli sil','3 MB-a qədər bir JPG və ya PNG şəkli seçin.'],
+    en:['Attach photo','Remove photo','Choose one JPG or PNG image up to 3 MB.'],
+  };
+  const imageWords=()=>imageLabels[window.tenantI18n?.language]||imageLabels.ru;
   const pilotWords=()=>pilotLabels[window.tenantI18n?.language]||pilotLabels.ru;
   const directWords = {
     ru:['Отправка из CRM пока недоступна','Новый','В работе','Завершён','Не требует ответа'],
@@ -481,6 +487,8 @@
     view.replyRevision=replyRevision(page);
     view.reply.hidden=view.replyRevision===null;
     view.canDraft=view.replyRevision!==null&&page.manual_reply.draft===true;
+    view.canImage=view.replyRevision!==null&&page.manual_reply.image===true;
+    if(!view.canImage)view.replyImage=null;
     if (view.replyRevision===null) {
       if(view.replyInput){view.replyInput.value='';view.replyInput.disabled=true;view.replySend.disabled=true;}
       return;
@@ -491,6 +499,22 @@
       if(view.draftButton)view.draftButton.addEventListener('click',()=>void requestDraft(view));
       view.replyInput=view.reply.querySelector('textarea');
       view.replySend=view.reply.querySelector('[type=submit]');
+      view.imagePicker=document.createElement('input');
+      view.imagePicker.type='file';view.imagePicker.accept='image/jpeg,image/png';view.imagePicker.hidden=true;
+      view.attachImage=button('＋',()=>view.imagePicker.click());
+      view.attachImage.title=imageWords()[0];view.attachImage.setAttribute('aria-label',imageWords()[0]);
+      view.removeImage=button(imageWords()[1],()=>{view.replyImage=null;updateReplyButton(view);});
+      view.imageName=el('span','','sub');
+      view.replySend.before(view.imagePicker,view.attachImage,view.imageName,view.removeImage);
+      view.imagePicker.addEventListener('change',()=>{
+        const file=view.imagePicker.files?.[0];view.imagePicker.value='';
+        if(chat!==view||!still(view.ctx)||view.attachImage.disabled||!file)return;
+        if(!['image/jpeg','image/png'].includes(file.type)||!file.size||file.size>3000000){
+          setText(view.workStatus,imageWords()[2]);view.workStatus.hidden=false;return;
+        }
+        view.replyImage=file;
+        updateReplyButton(view);
+      });
       view.replyInput.addEventListener('input',()=>{
         if(chat!==view||!still(view.ctx)||view.reply.hidden)return;
         const value=view.replyInput.value;
@@ -504,12 +528,20 @@
   }
   function updateReplyButton(view) {
     if(!view.replyInput)return;
-    view.replyInput.readOnly=!!view.mutating;
+    view.replyInput.readOnly=!!(view.mutating||view.replyImage);
+    if(view.imagePicker){
+      view.attachImage.hidden=!view.canImage;
+      view.attachImage.disabled=!view.canImage||view.reply.hidden||!!(view.mutating||view.pending||view.drafting||view.replyImage
+        ||view.replyInput.value.trim()||unconfirmed.has(view.draftKey));
+      view.imageName.hidden=view.removeImage.hidden=!view.replyImage;
+      view.removeImage.disabled=!!(view.mutating||unconfirmed.has(view.draftKey));
+      setText(view.imageName,view.replyImage?.name?.slice(0,80)||'');
+    }
     if(view.draftButton){
       view.draftButton.hidden=!view.canDraft;
-      view.draftButton.disabled=!view.canDraft||!!(view.mutating||view.pending||view.drafting)||!!view.replyInput.value.trim();
+      view.draftButton.disabled=!view.canDraft||!!(view.mutating||view.pending||view.drafting)||!!(view.replyInput.value.trim()||view.replyImage);
     }
-    view.replySend.disabled=!!(view.mutating||view.pending||view.reply.hidden||!view.replyInput.value.trim()
+    view.replySend.disabled=!!(view.mutating||view.pending||view.reply.hidden||!(view.replyInput.value.trim()||view.replyImage)
       ||unconfirmed.has(view.draftKey));
   }
   async function requestDraft(view) {
@@ -546,22 +578,27 @@
   async function sendReply(view) {
     if(chat!==view||!still(view.ctx)||!view.replyRevision||view.reply.hidden||view.pending||view.mutating
       ||unconfirmed.has(view.draftKey)||document.hidden||Date.now()>=(view.grantedUntil||0))return;
-    const value=view.replyInput.value;
-    if(!value.trim()||value.length>6000||!globalThis.crypto?.randomUUID)return;
+    const value=view.replyInput.value, file=view.replyImage;
+    if((!file&&!value.trim())||(file&&(!view.canImage||value.trim()))||value.length>6000||!globalThis.crypto?.randomUUID)return;
     const {ctx}=view;
     const requestId=crypto.randomUUID();
     const payload={expected_tenant_id:ctx.member.tenant_id,expected_user_id:String(ctx.member.telegram_id),
       channel_id:ctx.source,thread:view.row.thread,expected_source_revision:view.row.journal_source_revision,
-      expected_work_revision:view.replyRevision,request_id:requestId,text:value};
+      expected_work_revision:view.replyRevision,request_id:requestId};
+    let wire={headers:{'Content-Type':'application/json'},body:JSON.stringify({...payload,text:value})};
+    if(file){
+      const form=new FormData();form.append('intent',JSON.stringify(payload));form.append('file',file);
+      wire={body:form};
+    }
     view.mutating=true; unconfirmed.add(view.draftKey); updateReplyButton(view); clearTimeout(view.refresh);
     let status=1;
     try{
       const response=await fetch(prefix+'dialogs/reply',{method:'POST',credentials:'same-origin',cache:'no-store',
-        redirect:'error',signal:view.abort.signal,headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)});
+        redirect:'error',signal:view.abort.signal,...wire});
       const result=response.ok?await response.json():null;
       if([401,403,404].includes(response.status)){if(chat===view)hideHistory(view);return;}
       if(result?.request_id===requestId&&result.state==='accepted'){
-        status=0;unconfirmed.delete(view.draftKey);drafts.delete(view.draftKey);
+        status=0;unconfirmed.delete(view.draftKey);drafts.delete(view.draftKey);view.replyImage=null;
         if(chat===view)view.replyInput.value='';
       }else if(result?.request_id===requestId&&result.state==='not_sent'){
         status=2;unconfirmed.delete(view.draftKey);

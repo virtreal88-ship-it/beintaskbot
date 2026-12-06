@@ -32,6 +32,7 @@ class CurrentSendAccess:
     outbound_since_inbound: int | None
     image: bytes | None = field(default=None, repr=False)
     provider_owns_quota: bool = False
+    provider_owns_image_quota: bool = False
 
 
 _MAX_HTTP_SECONDS = 13
@@ -47,7 +48,8 @@ def _send_arguments(access, command, body, now):
             or not (
                 (type(access.outbound_since_inbound) is int and 0 <= access.outbound_since_inbound < 10)
                 or (access.provider_owns_quota is True and access.outbound_since_inbound is None
-                    and type(body) is dict and body.keys() == {'text'})
+                    and type(body) is dict and (body.keys()=={'text'}
+                        or access.provider_owns_image_quota is True and body.keys()=={'image'}))
             )):
         return None
     if 'text' in body:

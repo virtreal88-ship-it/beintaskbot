@@ -30,12 +30,12 @@ HEADERS = {"Cache-Control": "private, no-store", "X-Content-Type-Options": "nosn
            "Cross-Origin-Resource-Policy": "same-origin"}
 
 
-async def submit(scope, command, *, client, transaction, current, worker=dispatch_lease):
+async def submit(scope, command, *, client, transaction, current, worker=dispatch_lease, image=None):
     """Durably record one request before dispatch; a replay never changes its body."""
     thread, request_id, actor, revision, text = command
 
     def prepare(cur):
-        item = outbox.enqueue(cur, *scope.scope, thread, request_id, actor, revision, text=text,
+        item = outbox.enqueue(cur, *scope.scope, thread, request_id, actor, revision, text=text, image=image,
                               authorize=lambda cur, cmd, body: current(cur, cmd, body) is not None)
         if item["state"] != "queued":
             return item["state"], None
