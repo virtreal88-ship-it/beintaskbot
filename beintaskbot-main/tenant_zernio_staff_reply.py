@@ -23,6 +23,7 @@ from tenant_zernio_direct_work_api import _object
 from tenant_zernio_dispatch import CurrentSendAccess, _send_arguments
 from tenant_zernio_staff_access import principal, reply_claim, work_enabled
 from tenant_zernio_staff_send_pilot import ScopedSession, read_retirement
+from tenant_zernio_permanent_retirement import is_permanently_retired
 from tenant_zernio_webhook import configured_receiver
 import tenant_zernio_outbox as outbox
 from worker_crm_capacity import session_io, with_capacity_response
@@ -41,19 +42,30 @@ class _StaleBeforeAdmission(Exception):
 
 
 def configured_scope(env):
-    if (env.get(FLAG)!="1" or env.get("TIKTOK_PILOT_ENABLED")!="0"
+    if (env.get(FLAG)!="1" or env.get("TIKTOK_PILOT_ENABLED") not in (None,"0")
             or not work_enabled(env) or not work_feature(env)):
         return None
     return configured_receiver(env)
 
 
 def _available(cur, scope, env):
+    # Legacy must never be enabled alongside either Zernio cutover path.
+    legacy_setting=env.get("TIKTOK_PILOT_ENABLED")
+    if legacy_setting not in (None,"0"):
+        return False
+    exact=(*scope.scope, scope.account_id)
+    if is_permanently_retired(cur,exact):
+        return True
+    # Without durable proof, only the previous explicit-off, time-limited
+    # operational receipt may authorize the rollout; unset is not proof.
+    if legacy_setting!="0":
+        return False
     # Probe existence only on this opt-in path; no migration from a request.
     cur.execute("""SELECT to_regclass('saas_zernio_tiktok_staff_retirement') IS NOT NULL
                  AND to_regclass('saas_zernio_tiktok_send_fences') IS NOT NULL AS ready""")
     if not cur.fetchone()["ready"]:
         return False
-    proof=read_retirement(cur,(*scope.scope,scope.account_id))
+    proof=read_retirement(cur,exact)
     now=datetime.now(timezone.utc)
     # Temporary rollout: after a change of Worker deployment, or after a
     # day without verifying the separate retired sandbox, deny new messages.

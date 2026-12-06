@@ -1,6 +1,6 @@
 """Loopback CRM staff replies with isolated database and synthetic provider."""
 import asyncio
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 import json
 from uuid import uuid4
 
@@ -10,34 +10,57 @@ import pytest
 
 import tenant_zernio_outbox as o
 from tenant_zernio_staff_access import apply_work
-from tenant_zernio_staff_reply import ENDPOINT, FLAG, can_reopen, offer, route
+from tenant_zernio_staff_reply import ENDPOINT, FLAG, _available, can_reopen, offer, route
 from tenant_zernio_staff_send_pilot import migrate_retirement
+from tenant_zernio_permanent_retirement import migrate as migrate_permanent, record_verified
 from tenant_zernio_webhook import configured_receiver
 from test_tenant_zernio_client import Response
 from test_tenant_zernio_direct_actions import ORIGIN, config
 from test_tenant_zernio_staff_access import _actor, _auth, db, database, setup
 
 
-@pytest.mark.parametrize("outcome",["accepted","unknown","not_sent"])
-def test_staff_reply_persists_intent_across_requests(setup,outcome):
+@pytest.mark.parametrize("outcome,permanent",[("accepted",False),("unknown",False),("not_sent",False),("accepted",True)])
+def test_staff_reply_persists_intent_across_requests(setup,outcome,permanent):
     db, initial_scope, _=setup
     env={**config(initial_scope.incarnation),"TIKTOK_PILOT_ENABLED":"0","RAILWAY_DEPLOYMENT_ID":str(uuid4()),
          "ZERNIO_TIKTOK_DIRECT_API_KEY":"fixture-zernio-credential","ZERNIO_TIKTOK_STAFF_WORK_ENABLED":"1",
          "ZERNIO_TIKTOK_STAFF_READ_ENABLED":"1",FLAG:"1"}
     scope=configured_receiver(env)
     thread="new"
-    fence=uuid4()
+    fence,legacy_account=uuid4(),str(uuid4())
     with db.cursor() as cur:
         o.migrate(cur);migrate_retirement(cur)
         o.enable_after_cutover(cur,*scope.scope,legacy_fence_receipt=fence,
                               archive_manifest_digest="a"*64,verify_legacy_fence=lambda *_:True)
         cur.execute("""INSERT INTO saas_zernio_tiktok_staff_retirement
                 VALUES(%s::uuid,%s::uuid,%s::uuid,%s::uuid,%s,%s::uuid,%s::uuid,'synthetic',%s,true,true,true)""",
-                (str(fence),*scope.scope,scope.account_id,env["RAILWAY_DEPLOYMENT_ID"],str(uuid4()),datetime.now(timezone.utc)))
+                (str(fence),*scope.scope,scope.account_id,env["RAILWAY_DEPLOYMENT_ID"],legacy_account,datetime.now(timezone.utc)-timedelta(days=2 if permanent else 0)))
         operator=_actor(cur,scope,31)
         source_rev=operator.revision(thread)
         apply_work(cur,operator,thread,expected_revision=source_rev,action="accept",expected_work_revision=1)
         page={"thread":thread,"journal_source_revision":source_rev,"work":{"state":"accepted","revision":2}}
+        if permanent:
+            migrate_permanent(cur)
+            exact=(*scope.scope,scope.account_id)
+            verified=dict(old_account_id=legacy_account,old_generation="synthetic",
+                deleted_resource_id=str(uuid4()),verification_reference="control-plane-operation:synthetic")
+            assert not _available(cur,scope,env)  # old receipt is already expired
+            with pytest.raises(o.OutboxError,match="unmatched"):
+                record_verified(cur,exact,**{**verified,"old_generation":"another"})
+            with pytest.raises(o.OutboxError,match="unmatched"):
+                record_verified(cur,exact,**{**verified,"old_account_id":str(uuid4())})
+            record_verified(cur,exact,**verified)
+            # No dependency on the old record or deployment environment.
+            cur.execute("DELETE FROM saas_zernio_tiktok_staff_retirement WHERE receipt_id=%s::uuid",(str(fence),))
+            env.pop("TIKTOK_PILOT_ENABLED")
+            env.pop("RAILWAY_DEPLOYMENT_ID")
+            assert _available(cur,scope,{**env,"RAILWAY_DEPLOYMENT_ID":str(uuid4())})
+            assert not _available(cur,scope,{**env,"TIKTOK_PILOT_ENABLED":"1"})
+            assert route(member=lambda *_:None,canonical_origin=ORIGIN,connection=lambda:db,
+                         env={**env,"TIKTOK_PILOT_ENABLED":"1"}) is None
+            cur.execute("UPDATE saas_zernio_tiktok_send_fences SET state='stopped' WHERE legacy_fence_receipt=%s::uuid",(str(fence),))
+            assert not _available(cur,scope,env)
+            cur.execute("UPDATE saas_zernio_tiktok_send_fences SET state='enabled' WHERE legacy_fence_receipt=%s::uuid",(str(fence),))
         assert offer(cur,_auth(31),scope,page,env)=={"version":1,"work_revision":2}
         assert offer(cur,_auth(32),scope,page,env) is None
     db.commit()
