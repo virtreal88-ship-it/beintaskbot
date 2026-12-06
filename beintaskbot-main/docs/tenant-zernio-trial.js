@@ -17,6 +17,12 @@
     az:['Sınaq cavabını göndər','TikTok göndərişi təsdiqlədi','Göndəriş təsdiqlənməyib. Təkrar göndərməyin.'],
     en:['Send test reply','TikTok accepted the reply','Send not confirmed. Do not resend.'],
   };
+  const replyLabels={
+    ru:['Ответ принят TikTok','Отправка не подтверждена. Повтор пока недоступен.','Ответ не отправлен.'],
+    az:['Cavabı TikTok qəbul etdi','Göndəriş təsdiqlənmədi. Təkrar göndərmək hələ mümkün deyil.','Cavab göndərilmədi.'],
+    en:['TikTok accepted the reply','Send not confirmed. Resending is unavailable.','Reply was not sent.'],
+  };
+  const replyWords=()=>replyLabels[window.tenantI18n?.language]||replyLabels.ru;
   const pilotWords=()=>pilotLabels[window.tenantI18n?.language]||pilotLabels.ru;
   const directWords = {
     ru:['Отправка из CRM пока недоступна','Новый','В работе','Завершён','Не требует ответа'],
@@ -96,6 +102,7 @@
   host.dataset.tiktokDialogs = '';
   host.dataset.zernioTrialRows = '';
   let state, chat;
+  const drafts=new Map(), unconfirmed=new Set();
   function close() {
     if (!chat) return;
     const ctx=chat.ctx;
@@ -107,6 +114,7 @@
   }
   function reset() {
     const opened = chat;
+    drafts.clear();unconfirmed.clear();
     close();
     if(state){
       clearTimeout(state.listTimer);
@@ -279,7 +287,12 @@
     workBar.append(workButton);
     tools.append(status,workBadge,workStatus,pilotButton,earlier,refresh); scroll.append(log); main.append(workBar,tools,scroll); body.append(main); shell.append(body); content.replaceChildren(shell);
     id('operatorWorkspace').dataset.selected='true'; id('operatorDialogs').dataset.conversationOpen='true';
-    const view=chat={ctx,row,route,peer,header,profile,shell,log,scroll:log,status,earlier,workBar,workButton,workBadge,workStatus,pilotButton,abort:new AbortController(),nodes:new Map(),messages:[]};
+    const reply=el('form','','operator-composer'); reply.hidden=true;
+    reply.dataset.zernioReply='';
+    main.append(reply);
+    const draftKey=JSON.stringify([ctx.key,row.thread,row.journal_source_revision]);
+    const view=chat={ctx,row,route,peer,header,profile,shell,log,scroll:log,status,earlier,workBar,workButton,workBadge,workStatus,pilotButton,
+      reply,draftKey,abort:new AbortController(),nodes:new Map(),messages:[]};
     showPeer(view); draw(ctx);
     window.tenantOperator.bindHistoryMessages(log,view.messages,()=>chat===view&&still(ctx));
     void readHistory(view,'latest');
@@ -352,7 +365,7 @@
     const payload={expected_tenant_id:ctx.member.tenant_id,expected_user_id:String(ctx.member.telegram_id),
       channel_id:ctx.source,thread:view.row.thread,expected_source_revision:view.row.journal_source_revision,
       expected_work_revision:work.revision,action};
-    view.mutating=true; view.workConflict=false; view.workButton.disabled=true; view.workStatus.hidden=true;
+    view.mutating=true; view.workConflict=false; view.workButton.disabled=true; view.workStatus.hidden=true; updateReplyButton(view);
     clearTimeout(view.refresh);
     try{
       const res=await fetch(prefix+'dialogs/work',{method:'POST',credentials:'same-origin',cache:'no-store',
@@ -368,7 +381,7 @@
           ||next.work?.revision!==work.revision+1){
         throw new Error('Unexpected TikTok work state');
       }
-      showWork(view,next);
+      showWork(view,next); showReply(view,null);
       setText(view.workStatus,workWords()[action==='accept'?2:3]); view.workStatus.hidden=false;
     }catch(err){
       if(chat!==view||!still(ctx)||document.hidden||Date.now()>=proof)return;
@@ -429,10 +442,78 @@
     }
   }
 
+  const replyRevision=page=>page?.can_reply===true&&page?.work?.state==='accepted'
+    && page?.manual_reply?.version===1&&Number.isSafeInteger(page.work.revision)&&page.work.revision>0
+    && page.manual_reply.work_revision===page.work.revision ? page.work.revision : null;
+
+  function showReply(view, page) {
+    view.replyRevision=replyRevision(page);
+    view.reply.hidden=view.replyRevision===null;
+    if (view.replyRevision===null) {
+      if(view.replyInput){view.replyInput.value='';view.replyInput.disabled=true;view.replySend.disabled=true;}
+      return;
+    }
+    if(!view.replyInput){
+      view.reply.innerHTML=window.tenantOperator.composerContents({nativeTools:false});
+      view.reply.querySelector('[data-external-draft]')?.remove();
+      view.replyInput=view.reply.querySelector('textarea');
+      view.replySend=view.reply.querySelector('[type=submit]');
+      view.replyInput.addEventListener('input',()=>{
+        if(chat!==view||!still(view.ctx)||view.reply.hidden)return;
+        const value=view.replyInput.value;
+        if(value)drafts.set(view.draftKey,value);else drafts.delete(view.draftKey);
+        updateReplyButton(view);
+      });
+      view.reply.addEventListener('submit',event=>{event.preventDefault();void sendReply(view);});
+    }
+    if(view.replyInput.disabled||!view.replyInput.value)view.replyInput.value=drafts.get(view.draftKey)||'';
+    view.replyInput.disabled=false; updateReplyButton(view);
+  }
+  function updateReplyButton(view) {
+    if(!view.replyInput)return;
+    view.replyInput.readOnly=!!view.mutating;
+    view.replySend.disabled=!!(view.mutating||view.pending||view.reply.hidden||!view.replyInput.value.trim()
+      ||unconfirmed.has(view.draftKey));
+  }
+  async function sendReply(view) {
+    if(chat!==view||!still(view.ctx)||!view.replyRevision||view.reply.hidden||view.pending||view.mutating
+      ||unconfirmed.has(view.draftKey)||document.hidden||Date.now()>=(view.grantedUntil||0))return;
+    const value=view.replyInput.value;
+    if(!value.trim()||value.length>6000||!globalThis.crypto?.randomUUID)return;
+    const {ctx}=view;
+    const requestId=crypto.randomUUID();
+    const payload={expected_tenant_id:ctx.member.tenant_id,expected_user_id:String(ctx.member.telegram_id),
+      channel_id:ctx.source,thread:view.row.thread,expected_source_revision:view.row.journal_source_revision,
+      expected_work_revision:view.replyRevision,request_id:requestId,text:value};
+    view.mutating=true; unconfirmed.add(view.draftKey); updateReplyButton(view); clearTimeout(view.refresh);
+    let status=1;
+    try{
+      const response=await fetch(prefix+'dialogs/reply',{method:'POST',credentials:'same-origin',cache:'no-store',
+        redirect:'error',signal:view.abort.signal,headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)});
+      const result=response.ok?await response.json():null;
+      if([401,403,404].includes(response.status)){if(chat===view)hideHistory(view);return;}
+      if(result?.request_id===requestId&&result.state==='accepted'){
+        status=0;unconfirmed.delete(view.draftKey);drafts.delete(view.draftKey);
+        if(chat===view)view.replyInput.value='';
+      }else if(result?.request_id===requestId&&result.state==='not_sent'){
+        status=2;unconfirmed.delete(view.draftKey);
+      }
+    }catch{/* Preserve draft and do not repeat after an uncertain POST. */}
+    finally{
+      view.mutating=false;
+      if(chat===view&&still(ctx)&&!document.hidden){
+        updateReplyButton(view);
+        if(view.grantedUntil>Date.now()){
+          setText(view.workStatus,replyWords()[status]);view.workStatus.hidden=false;
+        }
+        void readHistory(view,view.tail?'after':'latest');
+      }
+    }
+  }
   function hideHistory(view) {
     view.grantedUntil=0;
     view.workConflict=false;
-    showWork(view,null); showPilot(view,null);
+    showWork(view,null); showPilot(view,null); showReply(view,null);
     setText(view.workStatus,''); view.workStatus.hidden=true;
     view.peer=null; showPeer(view);
     view.log.replaceChildren(); view.nodes.clear(); view.messages.length=0; view.checked=false; view.next=null; view.tail=null; view.earlier.hidden=true;
@@ -440,7 +521,7 @@
   }
   async function readHistory(view, direction) {
     if (chat!==view || view.pending || view.mutating || document.hidden) return;
-    view.pending=true; view.workButton.disabled=true; view.pilotButton.disabled=true;
+    view.pending=true; view.workButton.disabled=true; view.pilotButton.disabled=true; updateReplyButton(view);
     clearTimeout(view.refresh);
     const older=direction==='before'?view.next:null;
     const after=direction==='after'?view.tail:null;
@@ -451,7 +532,7 @@
       if (chat!==view || !still(view.ctx)) return;
       if (Date.now()-started>=15000 || page.thread!==view.row.thread
           || page.journal_source_revision!==view.row.journal_source_revision || page.read_only!==true
-          || view.ctx.staff&&page.can_reply!==false) {
+          || view.ctx.staff&&page.can_reply!==false&&replyRevision(page)===null) {
         hideHistory(view); return;
       }
       const prevHeight=view.scroll.scrollHeight, prevTop=view.scroll.scrollTop;
@@ -501,7 +582,7 @@
       setText(view.status,direct()[0]); view.status.hidden=false;
       clearTimeout(view.expiry);
       view.grantedUntil=started+15000;
-      showWork(view,page); showPilot(view,page);
+      showWork(view,page); showPilot(view,page); showReply(view,page);
       if(view.workConflict){
         view.workConflict=false;
         const current=page.work?.state;
@@ -511,13 +592,14 @@
       view.expiry=setTimeout(()=>hideHistory(view),Math.max(1,view.grantedUntil-Date.now()));
     } catch(err){
       if(chat===view && [401,403,404,409].includes(err.status)){
+        drafts.delete(view.draftKey);
         hideHistory(view);
         if(err.status===404)view.ctx.rows.delete(view.row.thread);
         else view.ctx.rows.clear();
         draw(view.ctx);
       }
     } finally {
-      view.pending=false; view.workButton.disabled=!!view.mutating; view.pilotButton.disabled=!!(view.mutating||view.pilotAttempted);
+      view.pending=false; view.workButton.disabled=!!view.mutating; view.pilotButton.disabled=!!(view.mutating||view.pilotAttempted); updateReplyButton(view);
       if(chat===view && !view.abort.signal.aborted)view.refresh=setTimeout(()=>readHistory(view,view.tail?'after':'latest'),view.moreAfter&&view.burst<3?100:10000);
     }
   }
