@@ -60,17 +60,23 @@ def _send_arguments(access, command, body, now):
 
 
 def _native_receipt(response, command):
-    # See https://docs.zernio.com/messages/send-inbox-message. Do not assume a
-    # status code proves receipt, or substitute Zernio's internal message ID.
+    """Return a native candidate and whether the response echoes the exact route.
+
+    The send API may omit conversationId on success. Retain the candidate for
+    exact scoped readback, but never confirm it from that response alone.
+    """
     if not isinstance(response, dict) or response.get('success') is not True:
-        return None
+        return None, False
     data = response.get('data')
-    if (not isinstance(data, dict) or data.get('conversationId') != command.provider_conversation
-            or 'partialFailure' in data or 'messageIds' in data
+    if (not isinstance(data, dict) or 'partialFailure' in data or 'messageIds' in data
+            or 'conversationId' in data and data['conversationId'] != command.provider_conversation
             or 'accountId' in data and data['accountId'] != command.account):
-        return None
+        return None, False
     native = data.get('messageId')
-    return native if isinstance(native, str) and 0 < len(native) <= 256 and all(33 <= ord(ch) <= 126 for ch in native) else None
+    if not (isinstance(native, str) and 0 < len(native) <= 256
+            and all(33 <= ord(ch) <= 126 for ch in native)):
+        return None, False
+    return native, 'conversationId' in data
 
 
 async def dispatch_lease(scope, request_id, lease_token, *, transaction, load_current, client):
@@ -100,7 +106,7 @@ async def dispatch_lease(scope, request_id, lease_token, *, transaction, load_cu
     if permit is None:
         return {'state': 'cancelled', 'reason': 'preflight_denied'}
     command = permit['command']
-    receipt, reason = None, 'unconfirmed_response'
+    receipt, confirmed, reason = None, False, 'unconfirmed_response'
     deadline = permit['dispatch_deadline']
     # PGlite's bridge and native psycopg expose the same timestamp in different forms.
     if isinstance(deadline, str):
@@ -115,7 +121,7 @@ async def dispatch_lease(scope, request_id, lease_token, *, transaction, load_cu
         try:
             async with asyncio.timeout(_MAX_HTTP_SECONDS):
                 response = await client.send_message(command.provider_conversation, key=permit['idempotency_key'], **args)
-            receipt = _native_receipt(response, command)
+            receipt, confirmed = _native_receipt(response, command)
         except APIError as error:
             if not error.uncertain:
                 # A stable diagnostic only; the durable ledger never re-leases
@@ -129,8 +135,8 @@ async def dispatch_lease(scope, request_id, lease_token, *, transaction, load_cu
     def finish(cur):
         return outbox.record_result(
             cur, *scope, request_id, lease_token, provider_message_id=receipt,
-            confirmed=receipt is not None, verify_receipt=lambda _cur, cmd, mid: cmd == command and mid == receipt,
+            confirmed=confirmed, verify_receipt=lambda _cur, cmd, mid: cmd == command and mid == receipt,
         )
 
     state = await transaction(finish)
-    return {'state': state, 'provider_message_id': receipt} if receipt is not None else {'state': state, 'reason': reason}
+    return {'state': state, 'provider_message_id': receipt} if confirmed else {'state': state, 'reason': reason}

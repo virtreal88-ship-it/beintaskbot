@@ -118,7 +118,6 @@ def test_manual_dispatch_rejects_agent_before_reading_authority(staged):
     (Response(status=400,body=b'{"code":"PLATFORM_LIMITATION"}'), 'provider_restricted'),
     (Response(body=b'{"success":true,"data":{"conversationId":"unmatched","messageId":"valid-id"}}'), 'unconfirmed_response'),
     (Response(body=json.dumps(receipt(accountId='another-account')).encode()), 'unconfirmed_response'),
-    (Response(body=b'{"success":true,"data":{"messageId":"valid-id"}}'), 'unconfirmed_response'),
     (Response(body=b'{"success":true,"data":{"messageId":"bad id"}}'), 'unconfirmed_response'),
 ])
 def test_only_verified_receipt_and_no_retry(staged, provider_response, reason):
@@ -130,6 +129,30 @@ def test_only_verified_receipt_and_no_retry(staged, provider_response, reason):
         run(pending, session)
     with db.cursor() as cur:
         assert outbox.claim(cur, *scope) is None
+    assert len(session.calls) == 1
+
+
+def test_missing_thread_echo_waits_for_exact_readback_without_resending(staged):
+    pending = setup(staged)
+    db, scope, request, _ = pending
+    native = 'valid-native-id'
+    session = Session(Response(body=json.dumps({'success': True, 'data': {'messageId': native}}).encode()))
+    assert run(pending, session) == {'state': 'unknown', 'reason': 'unconfirmed_response'}
+
+    def verify(_cur, observed_scope, account, remote, message):
+        return (observed_scope, account, remote, message) == (scope, ACCOUNT, NATIVE, native)
+
+    with db.cursor() as cur:
+        row = outbox._row(cur, scope, request)
+        assert row['state'] == 'unknown' and row['provider_message_id'] == native
+        assert outbox.claim(cur, *scope) is None
+        with pytest.raises(outbox.OutboxError, match='unverified_provider_receipt'):
+            outbox.reconcile(cur, *scope, ACCOUNT, 'other-thread', native, verify_observation=verify)
+        with pytest.raises(outbox.OutboxError, match='unverified_provider_receipt'):
+            outbox.reconcile(cur, *scope, ACCOUNT, NATIVE, 'other-id', verify_observation=verify)
+        assert outbox.reconcile(cur, *scope, ACCOUNT, NATIVE, native, verify_observation=verify)
+        assert outbox._row(cur, scope, request)['state'] == 'accepted'
+        assert not outbox.reconcile(cur, *scope, ACCOUNT, NATIVE, native, verify_observation=verify)
     assert len(session.calls) == 1
 
 
