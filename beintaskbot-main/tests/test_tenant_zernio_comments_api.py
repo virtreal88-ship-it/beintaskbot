@@ -9,8 +9,12 @@ from multidict import MultiDict
 from test_tenant_support_inbox import database, db
 from test_tenant_zernio_projection import A, B, CA, CB, ACCOUNT, fixture
 from test_tenant_zernio_comments import observe
+from test_tenant_zernio_comment_recovery_store import bound
+from test_tenant_zernio_comment_recovery_view import discover, roots, signed
+from test_tenant_zernio_comment_read import ACCOUNT as RECOVERY_ACCOUNT, VIDEO, entry
 from tenant_linear_policy import TenantLinearError
 import tenant_zernio_comments_api as api
+import tenant_zernio_comment_recovery_view as recovery_view
 import tenant_zernio_inbox as inbox
 
 
@@ -77,7 +81,9 @@ def test_exact_owner_scope_only_with_observed_partial_coverage(db, monkeypatch):
             (tenant_id,source_id,account_id,platform_post_id,first_seen_at)
             VALUES(%s::uuid,%s::uuid,%s,'foreign-video',CURRENT_TIMESTAMP)""", (B, CB, "foreign-synthetic-account"))
     db.commit()
-    env = {**config(ep), api.ENABLED: "1"}
+    # Even an early recovery-view flag must keep the old API shape and
+    # pagination if its migration was not applied.
+    env = {**config(ep), api.ENABLED:"1", recovery_view.FLAG:"1"}
     route = api.worker_route(member=member, canonical_origin=ORIGIN, env=env, connection=lambda:db)
     assert route[:2] == ("GET", api.COMMENTS_ENDPOINT)
     _, url, handle = route
@@ -120,6 +126,7 @@ def test_exact_owner_scope_only_with_observed_partial_coverage(db, monkeypatch):
             assert rest.status == 200
             by_post={r["video"]:r for r in [*data["posts"],*(await rest.json())["posts"]]}
             assert set(by_post) == {"video-a","video-b"}
+            assert all("historical_only" not in row for row in by_post.values())
             revision=by_post["video-a"]["source_revision"]
             detail={**base,"post":"video-a","expected_source_revision":revision}
             response=await client.get(url,params={**detail,"limit":"1"})
@@ -149,5 +156,61 @@ def test_exact_owner_scope_only_with_observed_partial_coverage(db, monkeypatch):
             db.commit()
             blocked=await client.get(url,params=detail)
             assert blocked.status == 404
+
+    asyncio.run(exercise())
+
+
+def test_recovery_get_selector_off_by_default_keeps_signed_path_and_opt_in_rechecks_permissions(bound,monkeypatch):
+    db,scope=bound
+    owner={"tenant_id":A,"telegram_id":11,"role":"owner","active":True,"tenant_status":"active"}
+    discover(db,scope,"external",VIDEO)
+    roots(db,scope,"external",entry("same",message="cached overlap"),entry("historic",message="cached comment"))
+    signed(db,scope,VIDEO,"same")
+    signed(db,scope,"signed-only-video","other",seq=2)
+    env={**config(scope.incarnation),api.ENABLED:"1","ZERNIO_TIKTOK_ACCOUNT_ID":RECOVERY_ACCOUNT}
+    verb,url,handle=api.worker_route(member=lambda request,**kw:owner,canonical_origin=ORIGIN,
+                                     env=env,connection=lambda:db)
+    assert verb=="GET"
+    app=web.Application()
+    app.router.add_route("*",url,handle)
+    base={"expected_tenant_id":A,"expected_user_id":"11","channel_id":CA}
+
+    async def exercise():
+        async with TestClient(TestServer(app)) as client:
+            previous=await client.get(url,params={**base,"limit":"1"})
+            assert previous.status==200
+            prior=await previous.json()
+            assert prior["next_before"] and "historical_only" not in prior["posts"][0]
+            legacy=await client.get(url,params=base)
+            assert legacy.status==200
+            legacy_post=next(row for row in (await legacy.json())["posts"] if row["video"]==VIDEO)
+            no_recovery=await client.get(url,params={**base,"post":VIDEO,
+                                        "expected_source_revision":legacy_post["source_revision"]})
+            assert [c["comment"] for c in (await no_recovery.json())["comments"]]==["same"]
+
+            env[recovery_view.FLAG]="1"
+            old=await client.get(url,params={**base,"before":json.dumps(prior["next_before"])})
+            assert old.status==409
+            result=await client.get(url,params=base)
+            merged=await result.json()
+            assert result.status==200 and merged["read_only"] and not merged["sync_complete"]
+            assert len(merged["posts"])==2
+            post_view=next(row for row in merged["posts"] if row["video"]==VIDEO)
+            args={**base,"post":VIDEO,"expected_source_revision":post_view["source_revision"]}
+            result=await client.get(url,params=args)
+            assert result.status==200
+            comments={row["comment"]:row for row in (await result.json())["comments"]}
+            assert comments["same"]["text"]=="signed body"
+            assert comments["historic"]["historical_only"] and not comments["historic"]["can_reply"]
+            assert (await client.post(url,params=args)).status==405
+            with monkeypatch.context() as mp:
+                mp.setattr("tenant_scoped_access_store.read_access_profile",lambda *a,**k:{**owner,"active":False})
+                blocked=await client.get(url,params=args)
+                assert blocked.status==404 and "cached comment" not in await blocked.text()
+            env[recovery_view.FLAG]="0"
+            reset=await client.get(url,params=args)
+            assert reset.status==409
+            back=await client.get(url,params={**args,"expected_source_revision":legacy_post["source_revision"]})
+            assert back.status==200 and [c["comment"] for c in (await back.json())["comments"]]==["same"]
 
     asyncio.run(exercise())
