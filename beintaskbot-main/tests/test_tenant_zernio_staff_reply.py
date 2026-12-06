@@ -67,9 +67,17 @@ def test_staff_reply_persists_intent_across_requests(setup,outcome):
             headers={"Origin":ORIGIN}
             assert (await client.post(ENDPOINT,json=body)).status==403
             assert (await client.post(ENDPOINT,json={**body,"thread":"closed"},headers=headers)).status>=400
+            stale={**body,"request_id":str(uuid4()),"expected_work_revision":1}
+            rejected=await client.post(ENDPOINT,json=stale,headers=headers)
+            assert rejected.status==200
+            assert await rejected.json()=={"state":"not_sent","request_id":stale["request_id"]}
+            assert not attempts
             for _ in range(2):
                 started=await client.post(ENDPOINT,json=body,headers=headers)
                 assert await started.json()=={"state":outcome,"request_id":body["request_id"]}
+            assert len(attempts)==1
+            stale_replay=await client.post(ENDPOINT,json={**body,"expected_work_revision":1},headers=headers)
+            assert stale_replay.status==409
             assert len(attempts)==1
             second={**body,"request_id":str(uuid4()),"text":"Synthetic second"}
             attempted=await client.post(ENDPOINT,json=second,headers=headers)

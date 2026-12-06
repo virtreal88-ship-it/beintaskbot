@@ -36,6 +36,10 @@ _IMAGE_TYPES = {"image/jpeg":b"\xff\xd8\xff","image/png":b"\x89PNG\r\n\x1a\n"}
 ENDPOINT = "/api/platform/integrations/tiktok/zernio/dialogs/reply"
 
 
+class _StaleBeforeAdmission(Exception):
+    """An authorized browser used an older work revision; nothing was queued."""
+
+
 def configured_scope(env):
     if (env.get(FLAG)!="1" or env.get("TIKTOK_PILOT_ENABLED")!="0"
             or not work_enabled(env) or not work_feature(env)):
@@ -196,7 +200,25 @@ def route(*,member,canonical_origin,connection,env=None,session=None):
                 if not _available(cur,scope,env):
                     raise TenantLinearError("dialog_unavailable",404)
                 return _claim(cur,profile,scope,thread,source_revision,rev,allow_owner=env.get(OWNER_FLAG)=="1")
-            subject,_,_=await transaction(check)
+            def before_admission(cur):
+                try:
+                    return check(cur)
+                except TenantLinearError as error:
+                    if error.status!=409 or str(error)!="work_revision_changed":
+                        raise
+                    # The authorized work row is already locked by reply_claim.
+                    # A future revision or any reuse of a durable UUID stays
+                    # unconfirmed; only an older, never-admitted request is safe.
+                    cur.execute("""SELECT 1 FROM saas_zernio_tiktok_direct_work w
+                      WHERE w.tenant_id=%s AND w.source_id=%s AND w.account_id=%s
+                        AND w.incarnation=%s AND w.conversation_id=%s AND w.revision>%s
+                        AND NOT EXISTS(SELECT 1 FROM saas_zernio_tiktok_outbox o
+                          WHERE o.tenant_id=w.tenant_id AND o.source_id=w.source_id AND o.request_id=%s::uuid)""",
+                      (*scope.scope[:2],scope.account_id,scope.incarnation,thread,rev,request_id))
+                    if cur.fetchone():
+                        raise _StaleBeforeAdmission() from error
+                    raise
+            subject,_,_=await transaction(before_admission)
             actor=subject.actor
             raw_image=image_meta=None
             if multipart:
@@ -245,7 +267,7 @@ def route(*,member,canonical_origin,connection,env=None,session=None):
                     return None
 
             def prepare(cur):
-                _subject,observed,_inbound=check(cur)
+                _subject,observed,_inbound=before_admission(cur)
                 if observed["participant_id"]!=identity.participant:
                     raise TenantLinearError("dialog_unavailable",404)
                 outbox.bind_verified_route(cur,*scope.scope,thread,thread,identity_receipt=uuid4(),
@@ -265,6 +287,8 @@ def route(*,member,canonical_origin,connection,env=None,session=None):
                 return await (admission(fn) if calls==1 else transaction(fn))
             state=await submit(scope,(thread,request_id,actor,rev,text),client=client,transaction=staged,current=current,image=image_meta)
             return response(200,request_id=request_id,state="not_sent" if state=="cancelled" else state)
+        except _StaleBeforeAdmission:
+            return response(200,state="not_sent",request_id=request_id)
         except TenantLinearError as error:
             return response(error.status,error="unavailable")
         except outbox.OutboxError as error:
