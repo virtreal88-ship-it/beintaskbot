@@ -17,6 +17,19 @@
     az:['CRM-dən göndəriş hələ mümkün deyil','Yeni','İcradadır','Tamamlanıb','Cavab tələb etmir'],
     en:['Sending from CRM is not available yet','New','In progress','Closed','No reply needed'],
   };
+  const directStyle=document.createElement('style');
+  directStyle.textContent=`
+    [data-zernio-direct] .operator-history-tools{flex-wrap:wrap;min-width:0;padding:4px 10px}
+    [data-zernio-direct] .zernio-direct-notice{flex:1 1 100%;min-width:0;white-space:normal;overflow-wrap:anywhere;margin:0}
+    [data-zernio-direct] .zernio-direct-notice[hidden]{display:none}
+    @media(max-width:900px){
+      [data-zernio-direct] .operator-history-tools button{min-height:44px;max-width:100%;white-space:normal}
+    }
+  `;
+  document.head.append(directStyle);
+  const profileLabels = {
+    ru:'Открыть профиль в TikTok', az:'TikTok profilini aç', en:'Open TikTok profile',
+  };
   const direct = () => directWords[window.tenantI18n?.language] || directWords.ru;
   const listInterval=10000;
   const workWords = () => workLabels[window.tenantI18n?.language] || workLabels.ru;
@@ -240,10 +253,11 @@
     const profile=el('a','','operator-client-source'); profile.target='_blank'; profile.rel='noopener noreferrer'; profile.hidden=true;
     header.querySelector('[data-header-meta]')?.append(profile);
     const shell=el('section','','operator-dialog-shell'), body=el('div','','operator-dialog-body');
+    shell.dataset.zernioDirect='';
     const main=el('div','','operator-chat-main'), tools=el('div','','operator-history-tools');
     const scroll=el('div','','operator-chat-scrollarea'), log=el('div','','operator-chat-history');
     log.setAttribute('role','log'); log.setAttribute('aria-live','off');
-    const status=el('p',words()[4],'operator-ai-context'); status.setAttribute('role','status');
+    const status=el('p','','operator-ai-context zernio-direct-notice'); status.setAttribute('role','status'); status.hidden=true;
     const earlier=button(words()[2],()=>readHistory(view,'before'));
     earlier.hidden=true;
     const refresh=button(words()[1],()=>readHistory(view,view.tail?'after':'latest'));
@@ -270,6 +284,7 @@
     view.profile.hidden=!handle;
     if(handle){
       setText(view.profile,'@'+handle);
+      view.profile.title=view.profile.ariaLabel=profileLabels[window.tenantI18n?.language]||profileLabels.ru;
       view.profile.href='https://www.tiktok.com/@'+handle;
     }else view.profile.removeAttribute('href');
   }
@@ -373,7 +388,7 @@
     setText(view.workStatus,''); view.workStatus.hidden=true;
     view.peer=null; showPeer(view);
     view.log.replaceChildren(); view.nodes.clear(); view.messages.length=0; view.checked=false; view.next=null; view.tail=null; view.earlier.hidden=true;
-    view.status.textContent=words()[6];
+    view.status.textContent=words()[6]; view.status.hidden=false;
   }
   async function readHistory(view, direction) {
     if (chat!==view || view.pending || view.mutating || document.hidden) return;
@@ -435,7 +450,7 @@
       view.moreAfter=page.more_after===true;
       view.burst=view.moreAfter?(view.burst||0)+1:0;
       view.earlier.hidden=!view.next;
-      view.status.textContent=words()[4];
+      setText(view.status,direct()[0]); view.status.hidden=false;
       clearTimeout(view.expiry);
       view.grantedUntil=started+15000;
       showWork(view,page);

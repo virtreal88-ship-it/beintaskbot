@@ -170,6 +170,16 @@ def test_owner_reads_both_existing_panes_and_never_polls_old_gateway(width,actio
             assert not await inbox.get_by_text("opaque-private-sender-id").count()
             assert await page.locator('#operatorConversationHeader a').get_attribute('href')=="https://www.tiktok.com/@synthetic_peer"
             assert await inbox.get_by_text('Вложение недоступно').count()==1
+            assert await page.get_by_role("link",name="Открыть профиль в TikTok").is_visible()
+            notice=inbox.get_by_text("Отправка из CRM пока недоступна",exact=True)
+            refresh=inbox.get_by_role("button",name="Обновить")
+            assert await notice.is_visible() and await refresh.is_visible()
+            for control in (notice,refresh):
+                assert await control.evaluate("""node=>{
+                    const box=node.getBoundingClientRect();
+                    return box.width>0 && box.height>0 && box.left>=0 &&
+                        box.right<=innerWidth+1 && node.scrollWidth<=node.clientWidth+1;
+                }""")
             await page.evaluate("window.tenantOperator.refresh(false,false,{listOnly:true})")
             assert await shell.evaluate("el=>el===window.oldTrialShell")
             assert not await page.locator("#operatorConversationContent img[src=x]").count()
