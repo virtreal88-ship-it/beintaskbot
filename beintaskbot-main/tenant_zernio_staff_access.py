@@ -156,24 +156,25 @@ def _writable(subject):
             and (subject.update_scope != "department" or bool(subject.department)))
 
 
-def work_payload(subject, row):
+def work_payload(subject, row, *, reopen=False):
     """Expose only a current action and revision, never another employee's ID."""
     if not row or not _writable(subject):
         return {"work_actions": []}
     eligible = ("accept" if row["state"] == "waiting" and row["operator_id"] is None else
-                "close" if row["state"] == "accepted" and row["operator_id"] == subject.actor else None)
+                "close" if row["state"] == "accepted" and row["operator_id"] == subject.actor else
+                "start" if reopen and row["state"] == "closed" and row["operator_id"] == subject.actor else None)
     if eligible is None:
         return {"work_actions": []}
     return {"work_actions": [eligible], "work": {"state": row["state"], "revision": row["revision"]}}
 
 
-def apply_work(cur, subject, thread, *, expected_revision, action, expected_work_revision):
+def apply_work(cur, subject, thread, *, expected_revision, action, expected_work_revision, reopen=None):
     """Apply staff claim/close under the same locks as the current roster and work proof."""
-    if action not in ("accept", "close"):
+    if action not in ("accept", "close") and not (action=="start" and callable(reopen)):
         _deny()
     row = route_work(cur, subject, thread, expected_revision=expected_revision,
-                     action=action, expected_work_revision=expected_work_revision)
-    target = "accepted" if action == "accept" else "closed"
+                     action=action, expected_work_revision=expected_work_revision, reopen=reopen)
+    target = "closed" if action == "close" else "accepted"
     cur.execute(f"""UPDATE {TABLE} SET state=%s, operator_id=%s,
         ended_at=CASE WHEN %s THEN clock_timestamp() ELSE NULL END, revision=revision+1
         WHERE {KEY} AND revision=%s RETURNING state,operator_id,revision""",
@@ -185,7 +186,7 @@ def apply_work(cur, subject, thread, *, expected_revision, action, expected_work
             "work_state": changed["state"], "work_actions": work_payload(subject, changed)["work_actions"]}
 
 
-def route_work(cur, subject, thread, *, expected_revision, action=None, expected_work_revision=None):
+def route_work(cur, subject, thread, *, expected_revision, action=None, expected_work_revision=None, reopen=None):
     """Read a current-generation work row, or lock one for accept/close.
 
     A mutation must supply both revisions and hold the lock until completion.
@@ -193,7 +194,7 @@ def route_work(cur, subject, thread, *, expected_revision, action=None, expected
     provider access. For staff lists, apply these semantics before pagination
     using a real SQL projection; don't load broad history and filter afterward.
     """
-    if type(subject) is not Principal or action not in (None, "accept", "close"):
+    if type(subject) is not Principal or action not in (None,"accept","close","start"):
         _deny()
     thread = _id(thread)
     if expected_revision != subject.revision(thread):
@@ -206,7 +207,9 @@ def route_work(cur, subject, thread, *, expected_revision, action=None, expected
     if not row or not _writable(subject):
         _deny()
     allowed = (action == "accept" and row["state"] == "waiting" and row["operator_id"] is None
-               or action == "close" and row["state"] == "accepted" and row["operator_id"] == subject.actor)
+               or action == "close" and row["state"] == "accepted" and row["operator_id"] == subject.actor
+               or action == "start" and row["state"] == "closed" and row["operator_id"] == subject.actor
+                  and callable(reopen) and reopen(cur,subject,thread,row) is True)
     if not allowed:
         _deny()
     if type(expected_work_revision) is not int or not 0 < expected_work_revision < 2**63:

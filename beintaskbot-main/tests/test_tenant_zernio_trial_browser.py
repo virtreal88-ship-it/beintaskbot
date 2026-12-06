@@ -111,7 +111,8 @@ def test_owner_reads_both_existing_panes_and_never_polls_old_gateway(width,actio
             await page.get_by_role("button",name="Собеседник TikTok",exact=False).wait_for()
             assert not await page.get_by_text(THREAD,exact=True).count()
             assert not await page.get_by_text(UNKNOWN,exact=True).count()
-            assert await page.get_by_text("Отправка из CRM пока недоступна",exact=True).is_visible()
+            assert not await page.get_by_text("Отправка из CRM пока недоступна",exact=True).is_visible()
+            assert (await page.locator("#operatorResultsCount").text_content()).endswith("2")
             assert await row.get_by_text("Новый",exact=True).is_visible() is bool(actions)
             assert not await page.get_by_role("button",name="Собеседник TikTok",exact=False).locator(
                 "[data-zernio-list-status]").is_visible()
@@ -239,7 +240,7 @@ def test_owner_reads_both_existing_panes_and_never_polls_old_gateway(width,actio
 
 
 @pytest.mark.parametrize("width",[1366,390])
-@pytest.mark.parametrize("offer",[False,True,"pilot","pilot-timeout"])
+@pytest.mark.parametrize("offer",[False,True,"pilot","pilot-timeout","reply","reply-timeout","contact","company"])
 def test_staff_work_hints_and_revocation(width,offer):
     async def browser_test():
         docs=ROOT/"docs"
@@ -248,7 +249,10 @@ def test_staff_work_hints_and_revocation(width,offer):
         writes=[]
         claimed=False
         sends=[]
+        contacts=[]
+        phone=None
         pilot=offer in ("pilot","pilot-timeout")
+        reply=offer in ("reply","reply-timeout")
         pilot_payload={"request_id":"00000000-0000-0000-0000-000000001111",
                        "text":"BEIN TEST: CRM TikTok reply","work_revision":2}
         profile={
@@ -264,7 +268,7 @@ def test_staff_work_hints_and_revocation(width,offer):
             page.set_default_timeout(8000)
 
             async def respond(route):
-                nonlocal claimed
+                nonlocal claimed,phone
                 req=route.request
                 url=urlsplit(req.url)
                 if url.netloc!="crm.example":
@@ -294,6 +298,21 @@ def test_staff_work_hints_and_revocation(width,offer):
                         if offer=="pilot-timeout":
                             return await route.abort()
                         return await route.fulfill(json={"state":"accepted","request_id":pilot_payload["request_id"]})
+                    if paths==TRIAL+"dialogs/reply" and reply and claimed and not revoked:
+                        assert req.method=="POST"
+                        data=req.post_data_json
+                        sends.append(data)
+                        if offer=="reply-timeout":
+                            return await route.abort()
+                        return await route.fulfill(json={"state":"accepted","request_id":data["request_id"]})
+                    if paths==TRIAL+"dialogs/contact" and offer=="contact" and claimed and not revoked:
+                        assert req.method=="POST"
+                        data=req.post_data_json;contacts.append(data);phone=data["phone"]
+                        return await route.fulfill(json={"contact":{"phone":phone,"revision":1,"can_edit":True,"origin":"staff_recorded"}})
+                    if paths==TRIAL+"dialogs/company" and offer=="company" and claimed and not revoked:
+                        assert req.method=="GET"
+                        assert query["provider"]=="tiktok" and query["conversation_id"]==THREAD
+                        return await route.fulfill(json={"success":True,"company_set":{"companies":[],"can_manage":True}})
                     if paths!=TRIAL+"dialogs/staff":
                         return await route.fulfill(status=500)
                     if revoked:
@@ -306,7 +325,11 @@ def test_staff_work_hints_and_revocation(width,offer):
                              "outgoing":0,"attachments":[]}],
                             # Hints alone cannot open staff mutation UI.
                             **({"staff_work":True} if offer else {}),
+                            **({"zernio_company":True} if offer=="company" else {}),
                             **({"staff_send_test":pilot_payload} if pilot and claimed else {}),
+                            **({"contact":{"phone":phone,"revision":int(bool(phone)),"can_edit":claimed}}
+                                if offer=="contact" else {}),
+                            **({"can_reply":True,"manual_reply":{"version":1,"work_revision":2}} if reply and claimed else {}),
                             "work":{"state":"accepted" if claimed or not offer else "waiting",
                                     "revision":2 if claimed or not offer else 1},
                             "work_actions":["close" if claimed or not offer else "accept"]})
@@ -325,6 +348,19 @@ def test_staff_work_hints_and_revocation(width,offer):
             await page.evaluate("window.tenantOperator.refresh(false,false,{listOnly:true})")
             row=page.get_by_role("button",name=re.compile("Scoped staff preview"))
             await row.wait_for()
+            assert (await page.locator("#operatorResultsCount").text_content()).endswith("1")
+            await page.locator("#operatorRows").evaluate("""parent=>{
+              const mixed=document.createElement('button');
+              mixed.className='operator-row';
+              mixed.dataset.listMessageAt='2026-12-05T12:00:00Z';
+              mixed.id='synthetic-older-native';
+              parent.prepend(mixed);
+              const ctx=window.tenantOperator.member;
+              window.tenantZernioTrial.mount(ctx,document.querySelector('#operatorChannel').value.slice(7),
+                                              '',{staff:true});
+            }""")
+            assert await row.evaluate("""el=>el.getBoundingClientRect().top<
+                  document.querySelector('#synthetic-older-native').getBoundingClientRect().top""")
             await row.click()
             inbox=page.locator("#operatorConversationContent")
             await inbox.get_by_text("Read-only staff detail").wait_for()
@@ -335,7 +371,8 @@ def test_staff_work_hints_and_revocation(width,offer):
                 assert writes==[{"expected_tenant_id":TENANT,"expected_user_id":"31","channel_id":SOURCE,
                     "thread":THREAD,"expected_source_revision":REV,"expected_work_revision":1,"action":"accept"}]
             await inbox.get_by_text("В работе",exact=True).wait_for()
-            assert not await inbox.locator("textarea,[data-reply-message]").count()
+            if not reply:
+                assert not await inbox.locator("textarea,[data-reply-message]").count()
             assert await inbox.get_by_role("button",name="Завершить диалог").is_visible() == bool(offer)
             if pilot:
                 send_button=inbox.get_by_role("button",name="Отправить тестовый ответ")
@@ -347,6 +384,31 @@ def test_staff_work_hints_and_revocation(width,offer):
                     "thread":THREAD,"expected_source_revision":REV,"expected_work_revision":2,
                     "request_id":pilot_payload["request_id"],"text":pilot_payload["text"]}
                 assert not await send_button.is_visible()
+            elif reply:
+                await inbox.locator("[data-zernio-reply] textarea").fill("Пример ответа")
+                reply_button=inbox.locator("[data-zernio-reply] button[type=submit]")
+                await reply_button.click()
+                verdict="Ответ принят TikTok" if offer=="reply" else "Отправка не подтверждена. Повтор пока недоступен."
+                await inbox.get_by_text(verdict).wait_for()
+                assert len(sends)==1
+                assert {k:v for k,v in sends[0].items() if k!="request_id"}=={
+                    "expected_tenant_id":TENANT,"expected_user_id":"31","channel_id":SOURCE,
+                    "thread":THREAD,"expected_source_revision":REV,"expected_work_revision":2,"text":"Пример ответа"}
+                assert await reply_button.is_disabled()
+                assert await inbox.locator("[data-zernio-reply] textarea").input_value()==("" if offer=="reply" else "Пример ответа")
+            elif offer=="contact":
+                await inbox.locator("[data-zernio-contact] summary").click()
+                await inbox.locator("[data-zernio-contact] input").fill("+12025550149")
+                await inbox.locator("[data-zernio-contact] button").click()
+                await inbox.get_by_text("Номер сохранён",exact=True).wait_for()
+                assert contacts==[{"expected_tenant_id":TENANT,"expected_user_id":"31","channel_id":SOURCE,
+                    "thread":THREAD,"expected_source_revision":REV,"expected_work_revision":2,
+                    "expected_contact_revision":0,"phone":"+12025550149"}]
+                assert not sends
+            elif offer=="company":
+                async with page.expect_response(lambda r:r.url.startswith(ORIGIN+TRIAL+"dialogs/company?") and r.status==200):
+                    await inbox.locator("[data-zernio-company] summary").click()
+                assert await inbox.locator("[data-zernio-company] [data-operator-dialog-company]").is_visible()
             else:
                 assert not sends
             assert not await inbox.get_by_role("button",name="Принять диалог").is_visible()
@@ -357,7 +419,7 @@ def test_staff_work_hints_and_revocation(width,offer):
             await row.wait_for(state="hidden")
             assert seen and all(method=="GET" and resource==TRIAL+"dialogs/staff"
                 and q["expected_tenant_id"]==TENANT and q["expected_user_id"]=="31" and q["channel_id"]==SOURCE
-                and ("thread" not in q or q["expected_revision"]==REV) for method,resource,q in seen if resource not in {TRIAL+"dialogs/work",TRIAL+"dialogs/send"})
+                and ("thread" not in q or q["expected_revision"]==REV) for method,resource,q in seen if resource not in {TRIAL+"dialogs/work",TRIAL+"dialogs/send",TRIAL+"dialogs/reply",TRIAL+"dialogs/contact",TRIAL+"dialogs/company"})
             assert len(writes)==int(bool(offer))
             await browser.close()
     asyncio.run(browser_test())

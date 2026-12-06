@@ -1,0 +1,228 @@
+"""Exact, manual TikTok text replies for the opted-in source.
+
+Separate from the one-shot canary. Disabled until the production canary and
+the source's durable single-sender fence have been validated.
+"""
+from datetime import datetime, timedelta, timezone
+import json
+import os
+from uuid import uuid4
+
+from aiohttp import web
+from psycopg import Error as PostgresError
+
+from tenant_ai_agents_api import _expected
+from tenant_linear_policy import TenantLinearError
+from tenant_zernio_client import APIError, ProtocolError
+from tenant_zernio_direct_fresh_guard import _latest, direct_client, read_pilot_identity
+from tenant_zernio_direct_send_api import FIELDS, HEADERS, submit
+from tenant_zernio_direct_work import _at, enabled as work_feature
+from tenant_zernio_direct_work_api import _object
+from tenant_zernio_dispatch import CurrentSendAccess, _send_arguments
+from tenant_zernio_staff_access import principal, reply_claim, work_enabled
+from tenant_zernio_staff_send_pilot import ScopedSession, read_retirement
+from tenant_zernio_webhook import configured_receiver
+import tenant_zernio_outbox as outbox
+from worker_crm_capacity import session_io, with_capacity_response
+
+
+FLAG = "ZERNIO_TIKTOK_STAFF_REPLY_ENABLED"
+ENDPOINT = "/api/platform/integrations/tiktok/zernio/dialogs/reply"
+
+
+def configured_scope(env):
+    if (env.get(FLAG)!="1" or env.get("TIKTOK_PILOT_ENABLED")!="0"
+            or not work_enabled(env) or not work_feature(env)):
+        return None
+    return configured_receiver(env)
+
+
+def _available(cur, scope, env):
+    # Probe existence only on this opt-in path; no migration from a request.
+    cur.execute("""SELECT to_regclass('saas_zernio_tiktok_staff_retirement') IS NOT NULL
+                 AND to_regclass('saas_zernio_tiktok_send_fences') IS NOT NULL AS ready""")
+    if not cur.fetchone()["ready"]:
+        return False
+    proof=read_retirement(cur,(*scope.scope,scope.account_id))
+    now=datetime.now(timezone.utc)
+    # Temporary rollout: after a change of Worker deployment, or after a
+    # day without verifying the separate retired sandbox, deny new messages.
+    try:
+        deployment=outbox._uuid(env.get("RAILWAY_DEPLOYMENT_ID"))
+    except ValueError:
+        return False
+    return bool(proof and proof.deployment_id==deployment
+                and now-timedelta(days=1)<=proof.checked_at<=now
+                and proof.retired is True and proof.drained is True and proof.revoked is True)
+
+
+def _claim(cur, profile, scope, thread, source_revision, work_revision):
+    subject=principal(cur,profile,scope.source_id,scope.account_id,scope.incarnation,receiver=scope)
+    if subject.owner:
+        raise TenantLinearError("dialog_unavailable",404)
+    work=reply_claim(cur,subject,thread,expected_revision=source_revision,expected_work_revision=work_revision)
+    observed=_latest(cur,scope,thread)
+    if not observed or observed["platform_message_id"]!=work["last_inbound_id"]:
+        raise TenantLinearError("dialog_unavailable",404)
+    inbound=_at(observed["sent_at"])
+    now=datetime.now(timezone.utc)
+    if inbound!=_at(work["last_inbound_at"]) or not now-timedelta(hours=48)+timedelta(seconds=13)<inbound<=now:
+        raise TenantLinearError("reply_window_unavailable",409)
+    return subject,observed,inbound
+
+
+def _remaining_local(cur, scope, cmd, inbound):
+    # Unknown or in-flight previous network result cannot be ignored by even
+    # a new browser session or a different client request UUID.
+    cur.execute("""SELECT 1 FROM saas_zernio_tiktok_outbox WHERE tenant_id=%s::uuid AND source_id=%s::uuid
+        AND incarnation=%s::uuid AND account_id=%s AND conversation_id=%s
+        AND request_id<>%s::uuid AND state IN ('queued','leased','dispatching','unknown') LIMIT 1""",
+        (*scope.scope,scope.account_id,cmd.conversation,cmd.request_id))
+    if cur.fetchone():
+        return False
+    cur.execute("""SELECT DISTINCT provider_id FROM (
+        SELECT platform_message_id AS provider_id FROM saas_zernio_tiktok_messages
+          WHERE tenant_id=%s::uuid AND source_id=%s::uuid AND account_id=%s AND conversation_id=%s
+            AND direction='outgoing' AND sent_at>=%s
+        UNION ALL
+        SELECT provider_message_id FROM saas_zernio_tiktok_outbox
+          WHERE tenant_id=%s::uuid AND source_id=%s::uuid AND incarnation=%s::uuid
+            AND account_id=%s AND conversation_id=%s AND provider_message_id IS NOT NULL
+            AND state='accepted' AND created_at>=%s
+        ) known LIMIT 10""",
+        (*scope.scope[:2],scope.account_id,cmd.conversation,inbound,
+         *scope.scope,scope.account_id,cmd.conversation,inbound))
+    return len(cur.fetchall())<10
+
+
+def can_reopen(cur,subject,scope,thread,row,env):
+    if (configured_scope(env)!=scope or row["state"]!="closed"
+            or row["operator_id"]!=subject.actor or not _available(cur,scope,env)):
+        return False
+    observed=_latest(cur,scope,thread)
+    now=datetime.now(timezone.utc)
+    return bool(observed and observed["platform_message_id"]==row["last_inbound_id"]
+                and now-timedelta(hours=48)+timedelta(seconds=13)<_at(observed["sent_at"])<=now)
+
+
+def offer(cur, profile, scope, page, env):
+    work=page.get("work")
+    if (configured_scope(env)!=scope or not work or work.get("state")!="accepted"
+            or profile.get("role")=="owner" or not direct_client(None,scope,env=env)
+            or not _available(cur,scope,env)):
+        return None
+    try:
+        _claim(cur,profile,scope,page["thread"],page["journal_source_revision"],work["revision"])
+    except TenantLinearError:
+        return None
+    return {"version":1,"work_revision":work["revision"]}
+
+
+def route(*,member,canonical_origin,connection,env=None,session=None):
+    env=os.environ if env is None else env
+    scope=configured_scope(env)
+    if not canonical_origin or scope is None:
+        return None
+    client=direct_client(ScopedSession() if session is None else session,scope,env=env)
+    if not client:
+        return None
+
+    def response(status,**body):
+        return web.json_response(body,status=status,headers=HEADERS)
+
+    async def transaction(fn):
+        def run():
+            with connection() as conn, conn.cursor() as cur:
+                cur.execute("SET LOCAL lock_timeout='1s'")
+                cur.execute("SET LOCAL statement_timeout='5s'")
+                return fn(cur)
+        return await session_io.run(run)
+
+    @with_capacity_response
+    async def handler(request):
+        if request.method!="POST":
+            return response(405,error="method_not_allowed")
+        if (request.headers.get("Origin","").rstrip("/")!=canonical_origin.rstrip("/")
+                or request.headers.get("Sec-Fetch-Site")=="cross-site"):
+            return response(403,error="unavailable")
+        if request.content_type!="application/json" or request.query_string:
+            return response(400,error="invalid_request")
+        try:
+            profile=await session_io.run(member,request,owner_only=False)
+            if not isinstance(profile,dict) or str(profile.get("tenant_id"))!=scope.tenant_id:
+                return response(404,error="unavailable")
+            buf=bytearray()
+            async for chunk in request.content.iter_chunked(1024):
+                buf.extend(chunk)
+                if len(buf)>32768:
+                    return response(400,error="invalid_request")
+            body=json.loads(buf,object_pairs_hook=_object)
+            if type(body) is not dict or body.keys()!=FIELDS:
+                return response(400,error="invalid_request")
+            _expected(body,profile)
+            if body["channel_id"]!=scope.source_id:
+                return response(404,error="unavailable")
+            thread=outbox._id(body["thread"])
+            rev=outbox._positive(body["expected_work_revision"])
+            request_id=outbox._uuid(body["request_id"])
+            text=outbox._body(body["text"],None)["text"]
+            source_revision=body["expected_source_revision"]
+            def check(cur):
+                if not _available(cur,scope,env):
+                    raise TenantLinearError("dialog_unavailable",404)
+                return _claim(cur,profile,scope,thread,source_revision,rev)
+            subject,_,_=await transaction(check)
+            actor=subject.actor
+            identity=await read_pilot_identity(client,(*scope.scope,scope.account_id,thread))
+            if identity is None:
+                return response(200,state="not_sent",request_id=request_id)
+
+            def current(cur,cmd,data):
+                try:
+                    matched,observed,inbound=check(cur)
+                    now=datetime.now(timezone.utc)
+                    if (matched.actor!=cmd.actor or cmd.actor!=actor or cmd.conversation!=thread
+                            or cmd.provider_conversation!=thread or observed["participant_id"]!=identity.participant
+                            or not now-timedelta(seconds=30)<=identity.checked_at<=now
+                            or not _remaining_local(cur,scope,cmd,inbound)):
+                        return None
+                    proof=CurrentSendAccess(cmd,True,True,inbound,None,provider_owns_quota=True)
+                    return proof if _send_arguments(proof,cmd,data,now) is not None else None
+                except (TenantLinearError,ValueError):
+                    return None
+
+            def prepare(cur):
+                _subject,observed,_inbound=check(cur)
+                if observed["participant_id"]!=identity.participant:
+                    raise TenantLinearError("dialog_unavailable",404)
+                outbox.bind_verified_route(cur,*scope.scope,thread,thread,identity_receipt=uuid4(),
+                    verify_identity=lambda _cur,s,a,i,p,_r:(s,a,i,p)==(scope.scope,scope.account_id,thread,thread))
+                # Serialize command admission across currently authorized tabs.
+                outbox._route(cur,scope.scope,thread,lock="UPDATE")
+
+            async def admission(fn):
+                def run(cur):
+                    prepare(cur)
+                    return fn(cur)
+                return await transaction(run)
+            calls=0
+            async def staged(fn):
+                nonlocal calls
+                calls+=1
+                return await (admission(fn) if calls==1 else transaction(fn))
+            state=await submit(scope,(thread,request_id,actor,rev,text),client=client,transaction=staged,current=current)
+            return response(200,request_id=request_id,state="not_sent" if state=="cancelled" else state)
+        except TenantLinearError as error:
+            return response(error.status,error="unavailable")
+        except outbox.OutboxError as error:
+            if str(error)=="request_conflict":
+                return response(409,error="request_conflict")
+            if str(error)=="send_not_authorized":
+                return response(409,error="outstanding_or_stale")
+            return response(409,error="outcome_not_confirmed")
+        except (ValueError,TypeError,KeyError,RecursionError):
+            return response(400,error="invalid_request")
+        except (PostgresError,APIError,ProtocolError):
+            return response(503,error="outcome_not_confirmed")
+
+    return "POST",ENDPOINT,handler

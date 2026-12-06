@@ -175,7 +175,8 @@ def _ensure_catalogue_company(cur, tenant, actor, account, credentials):
 
 
 def chooser(profile, *, provider, lead_id, channel_id, conversation_id, term, choice=False,
-            expected_company_id=dialogue._UNCHECKED, selection_search=None, company_set=False, tiktok_verified=False):
+            expected_company_id=dialogue._UNCHECKED, selection_search=None, company_set=False, tiktok_verified=False,
+            zernio_access=None):
     route=dialogue._key(provider,lead_id,channel_id,conversation_id)
     term=_term(term,exact=choice)
     if selection_search is not None:
@@ -186,15 +187,15 @@ def chooser(profile, *, provider, lead_id, channel_id, conversation_id, term, ch
         dialogue.normalize_company_id(expected_company_id)
     authorize = None
     if provider == 'tiktok':
-        if not company_set or not tiktok_verified:
+        if not company_set or not (tiktok_verified or callable(zernio_access)):
             raise operator.OperatorError('Диалог TikTok недоступен.', 404)
         from tenant_dialog_company_set import _access, _can_edit
 
         def authorize(cur, profile, route):
-            tenant, actor, policy = _access(cur, profile, route, write=True, tiktok_verified=True)
+            tenant, actor, policy = _access(cur, profile, route, write=True,tiktok_verified=tiktok_verified,zernio_access=zernio_access)
             if not dialogue_chooser_enabled(tenant):
                 raise operator.OperatorError('Выбор аккаунта Operator пока недоступен.', 404)
-            _can_edit(cur, tenant, actor, policy, route, write=True)
+            _can_edit(cur, tenant, actor, policy, route, write=True,zernio_access=zernio_access)
             return tenant, actor, policy
     try:
         tenant,actor,source,credentials,verified=_read_live(profile,route,term,choice=choice,
@@ -238,7 +239,7 @@ def chooser(profile, *, provider, lead_id, channel_id, conversation_id, term, ch
                   (str(uuid.uuid4()),tenant,actor,account_hash,
                    operator._json({'account_hash':account_hash,'source':source,'catalogue_result':materialized})))
             if company_set:
-                result = {'company_set': set_snapshot(cur, tenant, actor, policy, route, write=True)}
+                result = {'company_set': set_snapshot(cur, tenant, actor, policy, route, write=True,zernio_access=zernio_access)}
                 if changed or materialized in {'create', 'bind'}:
                     mark_changed(cur, tenant)
             else:

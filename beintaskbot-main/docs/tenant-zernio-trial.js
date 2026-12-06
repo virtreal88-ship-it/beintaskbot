@@ -17,6 +17,18 @@
     az:['Sınaq cavabını göndər','TikTok göndərişi təsdiqlədi','Göndəriş təsdiqlənməyib. Təkrar göndərməyin.'],
     en:['Send test reply','TikTok accepted the reply','Send not confirmed. Do not resend.'],
   };
+  const contactLabels={
+    ru:['Номер телефона','Сохранить','Номер сохранён','Не удалось сохранить номер. Обнови данные.'],
+    az:['Telefon nömrəsi','Saxla','Nömrə saxlanıldı','Nömrə saxlanılmadı. Məlumatı yeniləyin.'],
+    en:['Phone number','Save','Number saved','Could not save the number. Refresh the dialogue.'],
+  };
+  const contactWords=()=>contactLabels[window.tenantI18n?.language]||contactLabels.ru;
+  const replyLabels={
+    ru:['Ответ принят TikTok','Отправка не подтверждена. Повтор пока недоступен.','Ответ не отправлен.'],
+    az:['Cavabı TikTok qəbul etdi','Göndəriş təsdiqlənmədi. Təkrar göndərmək hələ mümkün deyil.','Cavab göndərilmədi.'],
+    en:['TikTok accepted the reply','Send not confirmed. Resending is unavailable.','Reply was not sent.'],
+  };
+  const replyWords=()=>replyLabels[window.tenantI18n?.language]||replyLabels.ru;
   const pilotWords=()=>pilotLabels[window.tenantI18n?.language]||pilotLabels.ru;
   const directWords = {
     ru:['Отправка из CRM пока недоступна','Новый','В работе','Завершён','Не требует ответа'],
@@ -25,6 +37,7 @@
   };
   const directStyle=document.createElement('style');
   directStyle.textContent=`
+    [data-zernio-trial-rows]>p,[data-zernio-trial-rows]>button:not(.operator-row){order:10000}
     [data-zernio-direct] .operator-history-tools{flex-wrap:wrap;min-width:0;padding:4px 10px}
     [data-zernio-direct] .zernio-direct-notice{flex:1 1 100%;min-width:0;white-space:normal;overflow-wrap:anywhere;margin:0}
     [data-zernio-direct] .zernio-direct-notice[hidden]{display:none}
@@ -38,6 +51,7 @@
   };
   const direct = () => directWords[window.tenantI18n?.language] || directWords.ru;
   const listInterval=10000;
+  const resumeLabel=()=>({ru:"Начать разговор",az:"Söhbətə başla",en:"Start conversation"})[window.tenantI18n?.language]||"Начать разговор";
   const workWords = () => workLabels[window.tenantI18n?.language] || workLabels.ru;
   const words = () => labels[window.tenantI18n?.language] || labels.ru;
   function el(tag, value = '', cls = '') {
@@ -96,9 +110,11 @@
   host.dataset.tiktokDialogs = '';
   host.dataset.zernioTrialRows = '';
   let state, chat;
+  const drafts=new Map(), unconfirmed=new Set();
   function close() {
     if (!chat) return;
     const ctx=chat.ctx;
+    chat.companyHandle?.clear();
     chat.abort.abort();
     clearTimeout(chat.refresh);
     clearTimeout(chat.expiry);
@@ -107,6 +123,7 @@
   }
   function reset() {
     const opened = chat;
+    drafts.clear();unconfirmed.clear();
     close();
     if(state){
       clearTimeout(state.listTimer);
@@ -115,6 +132,7 @@
       state.abort.abort(); state=null;
     }
     host.replaceChildren(); host.remove();
+    window.tenantOperator?.setZernioListCount?.(0,false);
     if (opened && id('operatorConversationContent')?.contains(opened.shell))
       window.tenantOperator?.closeDialog(false,true,true);
   }
@@ -126,15 +144,15 @@
   }
   function draw(ctx) {
     if (!still(ctx)) return;
-    ctx.elements ||= {hint:el('small'),status:el('p'),rows:new Map(),
+    ctx.elements ||= {status:el('p'),rows:new Map(),
       more:button('',()=>{if(ctx.next)void list(ctx,ctx.next);})};
-    const {hint,status,rows,more}=ctx.elements;
-    setText(hint,direct()[0]); setText(more,words()[2]);
+    const {status,rows,more}=ctx.elements;
+    setText(more,words()[2]);
     const visible=[...ctx.rows.values()].filter(row=>{
       const peer=verifiedPeer(row.peer);
       return [participantName(peer),peer?.handle,'TikTok'].filter(Boolean).join(' ').toLowerCase().includes(ctx.search);
     });
-    const needed=[hint];
+    const needed=[];
     if(ctx.failed || !visible.length&&!ctx.loading){
       setText(status,words()[ctx.failed?6:5]); needed.push(status);
     }
@@ -158,6 +176,7 @@
       setText(link.querySelector('.operator-row-time'),window.tenantOperator.formatDialogListTime(row.last_message_at));
       setText(link.querySelector('.operator-row-preview'),typeof row.preview==='string'?row.preview.trim().slice(0,160):'');
       paintWorkBadge(link.querySelector('[data-zernio-list-status]'),row.work_state);
+      link.dataset.zernioListRow='';
       const stamp=row.last_message_at||'';
       if(link.dataset.listMessageAt!==stamp)link.dataset.listMessageAt=stamp;
       link.setAttribute('aria-pressed',String(chat?.row.thread===thread));
@@ -172,6 +191,16 @@
       if(node===slot)slot=slot.nextSibling;
       else host.insertBefore(node,slot);
     }
+    const parent=host.parentElement;
+    if(parent&&visible.length){
+      // TikTok and Instagram share the existing flat flex order with native cards.
+      // Update the order without detaching rows or interrupting the open conversation.
+      const at=node=>Date.parse(node.dataset.listMessageAt)||0;
+      [...parent.querySelectorAll('button.operator-row[data-list-message-at]')]
+        .sort((a,b)=>at(b)-at(a))
+        .forEach((node,index)=>{if(node.style.order!==String(index))node.style.order=index;});
+    }
+    window.tenantOperator?.setZernioListCount?.(visible.length,!!ctx.next);
   }
   function scheduleList(ctx,delay=listInterval) {
     clearTimeout(ctx.listTimer);
@@ -279,7 +308,21 @@
     workBar.append(workButton);
     tools.append(status,workBadge,workStatus,pilotButton,earlier,refresh); scroll.append(log); main.append(workBar,tools,scroll); body.append(main); shell.append(body); content.replaceChildren(shell);
     id('operatorWorkspace').dataset.selected='true'; id('operatorDialogs').dataset.conversationOpen='true';
-    const view=chat={ctx,row,route,peer,header,profile,shell,log,scroll:log,status,earlier,workBar,workButton,workBadge,workStatus,pilotButton,abort:new AbortController(),nodes:new Map(),messages:[]};
+    const contact=el('details','','zernio-contact'); contact.hidden=true;
+    contact.dataset.zernioContact='';
+    const company=el('details','','zernio-contact');company.hidden=true;
+    company.dataset.zernioCompany='';
+    const companyLabel=({ru:'Компания',az:'Şirkət',en:'Company'})[window.tenantI18n?.language]||'Компания';
+    const companySummary=el('summary',companyLabel), companyBody=el('div');
+    company.append(companySummary,companyBody);
+    main.prepend(contact,company);
+    const reply=el('form','','operator-composer'); reply.hidden=true;
+    reply.dataset.zernioReply='';
+    main.append(reply);
+    const draftKey=JSON.stringify([ctx.key,row.thread,row.journal_source_revision]);
+    const view=chat={ctx,row,route,peer,header,profile,shell,log,scroll:log,status,earlier,workBar,workButton,workBadge,workStatus,pilotButton,
+      reply,contact,company,companyLabel,companySummary,companyBody,draftKey,abort:new AbortController(),nodes:new Map(),messages:[]};
+    company.addEventListener('toggle',()=>{if(company.open)paintCompany(view);else view.companyHandle?.clear();});
     showPeer(view); draw(ctx);
     window.tenantOperator.bindHistoryMessages(log,view.messages,()=>chat===view&&still(ctx));
     void readHistory(view,'latest');
@@ -333,7 +376,8 @@
     if((!view.ctx.staff||data?.staff_work===true)&&work&&Number.isSafeInteger(work.revision)&&work.revision>0&&Array.isArray(offered)){
       const [action]=offered;
       if(offered.length===1&&((action==='accept'&&work.state==='waiting')
-                         ||(action==='close'&&work.state==='accepted'))){
+                         ||(action==='close'&&work.state==='accepted')
+                         ||(action==='start'&&view.ctx.staff&&work.state==='closed'))){
         view.work=work; view.action=action;
       }
     }
@@ -341,7 +385,7 @@
     view.workButton.disabled=!!(view.pending||view.mutating);
     view.workBar.hidden=!view.action;
     view.workBar.style.display=view.action?'':'none';
-    if(view.action)setText(view.workButton,workWords()[view.action==='accept'?0:1]);
+    if(view.action)setText(view.workButton,view.action==='start'?resumeLabel():workWords()[view.action==='accept'?0:1]);
   }
 
   async function runWork(view) {
@@ -352,7 +396,7 @@
     const payload={expected_tenant_id:ctx.member.tenant_id,expected_user_id:String(ctx.member.telegram_id),
       channel_id:ctx.source,thread:view.row.thread,expected_source_revision:view.row.journal_source_revision,
       expected_work_revision:work.revision,action};
-    view.mutating=true; view.workConflict=false; view.workButton.disabled=true; view.workStatus.hidden=true;
+    view.mutating=true; view.workConflict=false; view.workButton.disabled=true; view.workStatus.hidden=true; updateReplyButton(view);
     clearTimeout(view.refresh);
     try{
       const res=await fetch(prefix+'dialogs/work',{method:'POST',credentials:'same-origin',cache:'no-store',
@@ -364,12 +408,12 @@
       }
       const next=await res.json();
       if(chat!==view||!still(ctx)||document.hidden||Date.now()>=proof)return;
-      if(next.can_reply!==false||next.work?.state!==(action==='accept'?'accepted':'closed')
+      if(next.can_reply!==false||next.work?.state!==(action==='close'?'closed':'accepted')
           ||next.work?.revision!==work.revision+1){
         throw new Error('Unexpected TikTok work state');
       }
-      showWork(view,next);
-      setText(view.workStatus,workWords()[action==='accept'?2:3]); view.workStatus.hidden=false;
+      showWork(view,next); showReply(view,null);
+      setText(view.workStatus,workWords()[action==='close'?3:2]); view.workStatus.hidden=false;
     }catch(err){
       if(chat!==view||!still(ctx)||document.hidden||Date.now()>=proof)return;
       if([401,403,404].includes(err.status))hideHistory(view);
@@ -429,10 +473,164 @@
     }
   }
 
+  const replyRevision=page=>page?.can_reply===true&&page?.work?.state==='accepted'
+    && page?.manual_reply?.version===1&&Number.isSafeInteger(page.work.revision)&&page.work.revision>0
+    && page.manual_reply.work_revision===page.work.revision ? page.work.revision : null;
+
+  function showReply(view, page) {
+    view.replyRevision=replyRevision(page);
+    view.reply.hidden=view.replyRevision===null;
+    if (view.replyRevision===null) {
+      if(view.replyInput){view.replyInput.value='';view.replyInput.disabled=true;view.replySend.disabled=true;}
+      return;
+    }
+    if(!view.replyInput){
+      view.reply.innerHTML=window.tenantOperator.composerContents({nativeTools:false});
+      view.reply.querySelector('[data-external-draft]')?.remove();
+      view.replyInput=view.reply.querySelector('textarea');
+      view.replySend=view.reply.querySelector('[type=submit]');
+      view.replyInput.addEventListener('input',()=>{
+        if(chat!==view||!still(view.ctx)||view.reply.hidden)return;
+        const value=view.replyInput.value;
+        if(value)drafts.set(view.draftKey,value);else drafts.delete(view.draftKey);
+        updateReplyButton(view);
+      });
+      view.reply.addEventListener('submit',event=>{event.preventDefault();void sendReply(view);});
+    }
+    if(view.replyInput.disabled||!view.replyInput.value)view.replyInput.value=drafts.get(view.draftKey)||'';
+    view.replyInput.disabled=false; updateReplyButton(view);
+  }
+  function updateReplyButton(view) {
+    if(!view.replyInput)return;
+    view.replyInput.readOnly=!!view.mutating;
+    view.replySend.disabled=!!(view.mutating||view.pending||view.reply.hidden||!view.replyInput.value.trim()
+      ||unconfirmed.has(view.draftKey));
+  }
+  async function sendReply(view) {
+    if(chat!==view||!still(view.ctx)||!view.replyRevision||view.reply.hidden||view.pending||view.mutating
+      ||unconfirmed.has(view.draftKey)||document.hidden||Date.now()>=(view.grantedUntil||0))return;
+    const value=view.replyInput.value;
+    if(!value.trim()||value.length>6000||!globalThis.crypto?.randomUUID)return;
+    const {ctx}=view;
+    const requestId=crypto.randomUUID();
+    const payload={expected_tenant_id:ctx.member.tenant_id,expected_user_id:String(ctx.member.telegram_id),
+      channel_id:ctx.source,thread:view.row.thread,expected_source_revision:view.row.journal_source_revision,
+      expected_work_revision:view.replyRevision,request_id:requestId,text:value};
+    view.mutating=true; unconfirmed.add(view.draftKey); updateReplyButton(view); clearTimeout(view.refresh);
+    let status=1;
+    try{
+      const response=await fetch(prefix+'dialogs/reply',{method:'POST',credentials:'same-origin',cache:'no-store',
+        redirect:'error',signal:view.abort.signal,headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)});
+      const result=response.ok?await response.json():null;
+      if([401,403,404].includes(response.status)){if(chat===view)hideHistory(view);return;}
+      if(result?.request_id===requestId&&result.state==='accepted'){
+        status=0;unconfirmed.delete(view.draftKey);drafts.delete(view.draftKey);
+        if(chat===view)view.replyInput.value='';
+      }else if(result?.request_id===requestId&&result.state==='not_sent'){
+        status=2;unconfirmed.delete(view.draftKey);
+      }
+    }catch{/* Preserve draft and do not repeat after an uncertain POST. */}
+    finally{
+      view.mutating=false;
+      if(chat===view&&still(ctx)&&!document.hidden){
+        updateReplyButton(view);
+        if(view.grantedUntil>Date.now()){
+          setText(view.workStatus,replyWords()[status]);view.workStatus.hidden=false;
+        }
+        void readHistory(view,view.tail?'after':'latest');
+      }
+    }
+  }
+  function showContact(view,page) {
+    const data=page?.contact;
+    const valid=Number.isSafeInteger(data?.revision)&&data.revision>=0
+      &&(data.phone===null||(typeof data.phone==='string'&&/^\+[1-9][0-9]{5,14}$/.test(data.phone)));
+    view.contact.hidden=!valid;
+    if(!valid) {
+      view.contactState=null;
+      if(view.phoneInput){view.phoneInput.value='';view.contact.open=false;view.phoneStatus.textContent='';}
+      return;
+    }
+    if(!view.phoneInput) {
+      const summary=el('summary',contactWords()[0]);
+      const form=el('form');
+      const input=el('input'); input.type='tel';input.autocomplete='off';input.maxLength=40;
+      input.setAttribute('aria-label',contactWords()[0]);
+      const save=el('button',contactWords()[1],'outline');save.type='submit';
+      const status=el('span');status.setAttribute('role','status');
+      form.append(input,save,status);view.contact.append(summary,form);
+      Object.assign(view,{phoneSummary:summary,phoneInput:input,phoneSave:save,phoneStatus:status});
+      form.addEventListener('submit',ev=>{ev.preventDefault();void saveContact(view);});
+    }
+    const edit=data.can_edit===true&&page.work?.state==='accepted'&&Number.isSafeInteger(page.work.revision);
+    if(!view.contactState||document.activeElement!==view.phoneInput||!edit){
+      view.phoneInput.value=data.phone||'';
+      view.contactState={revision:data.revision,workRevision:edit?page.work.revision:null};
+    } else if(view.contactState.workRevision!==page.work.revision){
+      view.contactState={revision:view.contactState.revision,workRevision:page.work.revision};
+    }
+    view.phoneInput.readOnly=!edit||!!view.savingContact;
+    view.phoneSave.hidden=!edit;
+    view.phoneSave.disabled=!edit||!!view.savingContact;
+    setText(view.phoneSummary,contactWords()[0]+(data.phone?' · '+data.phone:''));
+  }
+  async function saveContact(view) {
+    if(chat!==view||!still(view.ctx)||view.savingContact||view.mutating||view.contact.hidden
+      ||!view.contactState?.workRevision||document.hidden||Date.now()>=(view.grantedUntil||0))return;
+    const {ctx,contactState}=view, value=view.phoneInput.value.trim();
+    const payload={expected_tenant_id:ctx.member.tenant_id,expected_user_id:String(ctx.member.telegram_id),
+      channel_id:ctx.source,thread:view.row.thread,expected_source_revision:view.row.journal_source_revision,
+      expected_work_revision:contactState.workRevision,expected_contact_revision:contactState.revision,phone:value||null};
+    view.savingContact=true;view.phoneSave.disabled=true;view.phoneInput.readOnly=true;
+    clearTimeout(view.refresh);
+    try{
+      const response=await fetch(prefix+'dialogs/contact',{method:'POST',credentials:'same-origin',cache:'no-store',
+        redirect:'error',signal:view.abort.signal,headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)});
+      if(chat!==view||!still(ctx)||Date.now()>=(view.grantedUntil||0))return;
+      if(!response.ok){
+        if([401,403,404].includes(response.status))hideHistory(view);
+        else setText(view.phoneStatus,contactWords()[3]);
+        return;
+      }
+      const result=await response.json();
+      if(chat!==view||!still(ctx)||Date.now()>=(view.grantedUntil||0))return;
+      view.contactState=null;
+      showContact(view,{contact:result.contact,work:{state:'accepted',revision:contactState.workRevision}});
+      setText(view.phoneStatus,contactWords()[2]);
+    }catch{
+      if(chat===view&&!view.contact.hidden)setText(view.phoneStatus,contactWords()[3]);
+    }finally{
+      view.savingContact=false;
+      if(chat===view&&still(ctx))void readHistory(view,view.tail?'after':'latest');
+    }
+  }
+  function paintCompany(view) {
+    if(chat!==view||!still(view.ctx)||view.company.hidden||!view.company.open
+        ||document.hidden||Date.now()>=(view.grantedUntil||0))return;
+    const work=view.companyWork;
+    view.companyHandle=window.tenantDialogueCompany?.mount({
+      host:view.companyBody, route:{...view.route,lead_id:'0',lifecycle:work},
+      member:view.ctx.member, embedded:true, multiCompany:true, selectionOnly:true, zernio:true,
+      isCurrent:()=>chat===view&&still(view.ctx)&&!view.company.hidden&&view.company.open
+        &&!document.hidden&&Date.now()<(view.grantedUntil||0),
+      onCompanySetChanged:name=>{
+        if(chat===view&&still(view.ctx)&&!view.company.hidden&&Date.now()<(view.grantedUntil||0))
+          setText(view.companySummary,view.companyLabel+(name?' · '+name:''));
+      }
+    });
+  }
+  function showCompany(view,page) {
+    view.company.hidden=page?.zernio_company!==true;
+    view.companyWork=page?.work?.state?{state:page.work.state,operator_id:page.work.revision}:null;
+    if(view.company.hidden){
+      view.companyHandle?.clear();view.companyHandle=null;view.company.open=false;
+      setText(view.companySummary,view.companyLabel);
+    }else if(view.company.open)paintCompany(view);
+  }
   function hideHistory(view) {
     view.grantedUntil=0;
     view.workConflict=false;
-    showWork(view,null); showPilot(view,null);
+    showWork(view,null); showPilot(view,null); showReply(view,null); showContact(view,null); showCompany(view,null);
     setText(view.workStatus,''); view.workStatus.hidden=true;
     view.peer=null; showPeer(view);
     view.log.replaceChildren(); view.nodes.clear(); view.messages.length=0; view.checked=false; view.next=null; view.tail=null; view.earlier.hidden=true;
@@ -440,7 +638,7 @@
   }
   async function readHistory(view, direction) {
     if (chat!==view || view.pending || view.mutating || document.hidden) return;
-    view.pending=true; view.workButton.disabled=true; view.pilotButton.disabled=true;
+    view.pending=true; view.workButton.disabled=true; view.pilotButton.disabled=true; updateReplyButton(view);
     clearTimeout(view.refresh);
     const older=direction==='before'?view.next:null;
     const after=direction==='after'?view.tail:null;
@@ -451,7 +649,7 @@
       if (chat!==view || !still(view.ctx)) return;
       if (Date.now()-started>=15000 || page.thread!==view.row.thread
           || page.journal_source_revision!==view.row.journal_source_revision || page.read_only!==true
-          || view.ctx.staff&&page.can_reply!==false) {
+          || view.ctx.staff&&page.can_reply!==false&&replyRevision(page)===null) {
         hideHistory(view); return;
       }
       const prevHeight=view.scroll.scrollHeight, prevTop=view.scroll.scrollTop;
@@ -501,7 +699,7 @@
       setText(view.status,direct()[0]); view.status.hidden=false;
       clearTimeout(view.expiry);
       view.grantedUntil=started+15000;
-      showWork(view,page); showPilot(view,page);
+      showWork(view,page); showPilot(view,page); showReply(view,page); showContact(view,page); showCompany(view,page);
       if(view.workConflict){
         view.workConflict=false;
         const current=page.work?.state;
@@ -511,13 +709,14 @@
       view.expiry=setTimeout(()=>hideHistory(view),Math.max(1,view.grantedUntil-Date.now()));
     } catch(err){
       if(chat===view && [401,403,404,409].includes(err.status)){
+        drafts.delete(view.draftKey);
         hideHistory(view);
         if(err.status===404)view.ctx.rows.delete(view.row.thread);
         else view.ctx.rows.clear();
         draw(view.ctx);
       }
     } finally {
-      view.pending=false; view.workButton.disabled=!!view.mutating; view.pilotButton.disabled=!!(view.mutating||view.pilotAttempted);
+      view.pending=false; view.workButton.disabled=!!view.mutating; view.pilotButton.disabled=!!(view.mutating||view.pilotAttempted); updateReplyButton(view);
       if(chat===view && !view.abort.signal.aborted)view.refresh=setTimeout(()=>readHistory(view,view.tail?'after':'latest'),view.moreAfter&&view.burst<3?100:10000);
     }
   }
