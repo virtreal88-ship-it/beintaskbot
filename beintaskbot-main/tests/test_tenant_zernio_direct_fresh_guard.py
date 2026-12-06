@@ -140,3 +140,37 @@ def test_unknown_attempt_blocks_even_a_different_request_and_empty_provider(pilo
         assert outbox.record_result(cur,*scope.scope,pending["request_id"],lease["lease_token"])=="unknown"
     connection.commit()
     assert result(pilot) is None
+
+
+@pytest.mark.parametrize(("age","expected"),[
+    (timedelta(hours=23,minutes=59),"available"),
+    (timedelta(hours=24,minutes=1),"available"),
+    (timedelta(hours=47,minutes=59),"available"),
+    (timedelta(hours=48),"expired"),
+])
+def test_tiktok_window_does_not_reset_on_crm_reopen_or_end_at_24_hours(age,expected):
+    now=datetime(2026,12,6,12,tzinfo=timezone.utc)
+    inbound=now-age
+    route=("tenant","source","generation","provider-account","opaque-thread")
+    proof=guard.CompleteProviderWindow(route,"incoming",inbound,now,(),True,True)
+    assert guard.reply_window(route,"incoming",inbound,proof,set(),now)[0]==expected
+
+
+def test_tiktok_window_does_not_guess_from_incomplete_or_stale_history():
+    now=datetime(2026,12,6,12,tzinfo=timezone.utc)
+    inbound=now-timedelta(hours=1)
+    route=("tenant","source","generation","provider-account","opaque-thread")
+    proof=guard.CompleteProviderWindow(route,"incoming",inbound,now,tuple(
+        f"syn-{i}" for i in range(9)),True,True)
+    status=lambda proof,local:guard.reply_window(route,"incoming",inbound,proof,local,now)
+    assert status(proof,{"syn-0"})==("available",9)
+    assert status(proof,{"local-10"})==("quota_reached",10)
+    for p in (None, replace(proof,checked_at=now-timedelta(seconds=31)),
+              replace(proof,complete=False),replace(proof,route=(*route[:4],"other")),
+              replace(proof,outbound_ids=("syn-0","syn-0"))):
+        assert status(p,set())==("unknown",None)
+    assert status(proof,None)==("unknown",None)
+    assert status(replace(proof,direct_available=False),set())==("unavailable",None)
+    assert guard.reply_window(route,"new-inbound",now,proof,set(),now)==("unknown",None)
+    new=replace(proof,inbound_id="new-inbound",inbound_at=now,outbound_ids=())
+    assert guard.reply_window(route,"new-inbound",now,new,set(),now)==("available",0)

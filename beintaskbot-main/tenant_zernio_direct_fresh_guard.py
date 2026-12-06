@@ -70,6 +70,40 @@ def _fresh(value, now, seconds):
     return _timestamp(value) and now - timedelta(seconds=seconds) <= value <= now
 
 
+def reply_window(route, inbound_id, inbound, proof, local_outgoing, now):
+    """Shared, server-only eligibility for an existing conversation.
+
+    A locally observed inbound can close the known window, not prove replies remain.
+    Only fresh, exact and complete provider evidence can authorize reopening.
+    The separate send gate still checks ACL, ownership, and dispatch deadline.
+    Return a stable status and the proven conservative count (when known).
+    """
+    if not _timestamp(inbound) or not _timestamp(now) or inbound > now:
+        return "unknown", None
+    if now-inbound >= timedelta(hours=48):
+        return "expired", None
+    if (type(proof) is not CompleteProviderWindow or proof.route!=route
+            or proof.inbound_id!=inbound_id or proof.inbound_at!=inbound
+            or not _fresh(proof.checked_at,now,30) or proof.checked_at<inbound
+            or type(proof.direct_available) is not bool):
+        return "unknown", None
+    if proof.direct_available is False:
+        return "unavailable", None
+    if (proof.complete is not True or type(proof.outbound_ids) is not tuple
+            or len(proof.outbound_ids)>10 or not isinstance(local_outgoing,(set,frozenset))):
+        return "unknown", None
+    try:
+        inbound_id=outbox._id(inbound_id)
+        provider={outbox._id(mid) for mid in proof.outbound_ids}
+        local={outbox._id(mid) for mid in local_outgoing}
+    except (ValueError,TypeError):
+        return "unknown", None
+    if len(provider)!=len(proof.outbound_ids) or inbound_id in provider|local:
+        return "unknown", None
+    count=len(provider|local)
+    return ("quota_reached" if count>=10 else "available"), count
+
+
 def _body_digest(body):
     if type(body) is not dict or body.keys() != {"text"}:
         raise outbox.OutboxError("text_only")
@@ -166,23 +200,17 @@ def load_current(scope, *, env, approved=None, read_retirement=None, read_window
                 return None
 
             proof=read_window(cur,route)
-            if (type(proof) is not CompleteProviderWindow or proof.route!=route
-                    or proof.complete is not True or proof.direct_available is not True
-                    or proof.inbound_id!=approved.inbound_id or proof.inbound_at!=inbound
-                    or not _fresh(proof.checked_at,now,30) or proof.checked_at<inbound
-                    or type(proof.outbound_ids) is not tuple or len(proof.outbound_ids)>10):
-                return None
-            outgoing={outbox._id(mid) for mid in proof.outbound_ids}
-            if len(outgoing)!=len(proof.outbound_ids) or approved.inbound_id in outgoing:
+            if reply_window(route,approved.inbound_id,inbound,proof,set(),_now())[0]!="available":
                 return None
             local=_locally_safe(cur,scope,conversation,command,inbound)
-            if local is None:
-                return None
             current=_now()
-            if (not _fresh(proof.checked_at,current,30) or not _fresh(retired.checked_at,current,120)
+            if (not _fresh(retired.checked_at,current,120)
                     or current+timedelta(seconds=13)>=approved.expires_at):
                 return None
-            access=CurrentSendAccess(command,True,True,inbound,len(local|outgoing))
+            status, count=reply_window(route,approved.inbound_id,inbound,proof,local,current)
+            if status!="available":
+                return None
+            access=CurrentSendAccess(command,True,True,inbound,count)
             return access if _send_arguments(access,command,body,current) is not None else None
         except (TenantLinearError, ValueError, TypeError, AttributeError, KeyError, OverflowError):
             return None
