@@ -18,8 +18,8 @@ from test_tenant_zernio_direct_actions import ORIGIN, config
 from test_tenant_zernio_staff_access import _actor, _auth, db, database, setup
 
 
-@pytest.mark.parametrize("timeout",[False,True])
-def test_staff_reply_persists_intent_across_requests(setup,timeout):
+@pytest.mark.parametrize("outcome",["accepted","unknown","not_sent"])
+def test_staff_reply_persists_intent_across_requests(setup,outcome):
     db, initial_scope, _=setup
     env={**config(initial_scope.incarnation),"TIKTOK_PILOT_ENABLED":"0","RAILWAY_DEPLOYMENT_ID":str(uuid4()),
          "ZERNIO_TIKTOK_DIRECT_API_KEY":"fixture-zernio-credential","ZERNIO_TIKTOK_STAFF_WORK_ENABLED":"1",
@@ -47,8 +47,10 @@ def test_staff_reply_persists_intent_across_requests(setup,timeout):
         def request(self,method,url,**kwargs):
             if method=="POST":
                 attempts.append(kwargs["json"]["message"])
-                if timeout:
+                if outcome=="unknown":
                     raise TimeoutError()
+                if outcome=="not_sent" and len(attempts)==1:
+                    return Response(status=429,body=b'{"code":"provider_rate_limit"}')
                 value={"success":True,"data":{"messageId":str(len(attempts)),"conversationId":thread}}
             else:
                 value={"data":{"id":thread,"accountId":scope.account_id,"platform":"tiktok",
@@ -67,12 +69,12 @@ def test_staff_reply_persists_intent_across_requests(setup,timeout):
             assert (await client.post(ENDPOINT,json={**body,"thread":"closed"},headers=headers)).status>=400
             for _ in range(2):
                 started=await client.post(ENDPOINT,json=body,headers=headers)
-                assert await started.json()=={"state":"unknown" if timeout else "accepted","request_id":body["request_id"]}
+                assert await started.json()=={"state":outcome,"request_id":body["request_id"]}
             assert len(attempts)==1
             second={**body,"request_id":str(uuid4()),"text":"Synthetic second"}
             attempted=await client.post(ENDPOINT,json=second,headers=headers)
-            assert attempted.status==(409 if timeout else 200)
-            assert len(attempts)==(1 if timeout else 2)
+            assert attempted.status==(409 if outcome=="unknown" else 200)
+            assert len(attempts)==(1 if outcome=="unknown" else 2)
     asyncio.run(exercise())
     with db.cursor() as cur:
         own=_actor(cur,scope,31)
@@ -86,4 +88,199 @@ def test_staff_reply_persists_intent_across_requests(setup,timeout):
             apply_work(cur,own,thread,expected_revision=source_rev,action="start",expected_work_revision=2,reopen=reopen)
         updated=apply_work(cur,own,thread,expected_revision=source_rev,action="start",expected_work_revision=3,reopen=reopen)
         assert updated["work"]["state"]=="accepted" and updated["work"]["revision"]==4
-    assert len(attempts)==(1 if timeout else 2)
+    assert len(attempts)==(1 if outcome=="unknown" else 2)
+
+
+def test_zernio_ai_draft_rechecks_exact_claim_and_returns_editable_text(setup, monkeypatch):
+    import tenant_zernio_staff_draft as ai
+    db, initial, _=setup
+    env={**config(initial.incarnation),"TIKTOK_PILOT_ENABLED":"0", "RAILWAY_DEPLOYMENT_ID":str(uuid4()),
+         "ZERNIO_TIKTOK_STAFF_WORK_ENABLED":"1","ZERNIO_TIKTOK_STAFF_READ_ENABLED":"1",
+         FLAG:"1",ai.FLAG:"1"}
+    scope=configured_receiver(env)
+    with db.cursor() as cur:
+        operator=_actor(cur,scope,31)
+        rev=operator.revision("new")
+        apply_work(cur,operator,"new",expected_revision=rev,action="accept",expected_work_revision=1)
+    db.commit()
+    monkeypatch.setattr(ai,"_available",lambda *_:True)
+    current={"actor":31,"changes":False}
+    calls=[]
+
+    def context(cur,profile,source,*,dialog_authority):
+        assert dialog_authority(cur,scope.tenant_id,31,scope.source_id) is True
+        assert dialog_authority(cur,scope.tenant_id,31,str(uuid4())) is False
+        return scope.tenant_id,31,{"manual_text_only":True},{"id":"fixture"}
+
+    def draft(profile,provider,source,thread,request_id,evidence,recheck):
+        calls.append((provider,source,thread))
+        assert provider=="tiktok" and source==scope.source_id and thread=="new" and evidence
+        with db.cursor() as cur:
+            assert recheck(cur)[2]["manual_text_only"]
+            if current["changes"]:
+                operator=_actor(cur,scope,31)
+                apply_work(cur,operator,"new",expected_revision=rev,action="close",expected_work_revision=2)
+                db.commit()
+                recheck(cur)
+        return {"text":"Suggested synthetic sentence"}
+
+    monkeypatch.setattr(ai,"_context",context)
+    monkeypatch.setattr(ai,"generate_for_route",draft)
+    async def exercise():
+        member=lambda *_args,**_opts:_auth(current["actor"])
+        args=dict(member=member,canonical_origin=ORIGIN,connection=lambda:db)
+        assert ai.route(**args,env={**env,ai.FLAG:"0"}) is None
+        app=web.Application();app.router.add_route(*ai.route(**args,env=env))
+        body={"expected_tenant_id":scope.tenant_id,"expected_user_id":"31","channel_id":scope.source_id,
+              "thread":"new","expected_source_revision":rev,"expected_work_revision":2,"request_id":str(uuid4())}
+        async with TestClient(TestServer(app)) as client:
+            assert (await client.post(ai.ENDPOINT,json=body)).status==403
+            headers={"Origin":ORIGIN}
+            assert (await client.post(ai.ENDPOINT,json={**body,"text":"user supplied"},headers=headers)).status==400
+            assert (await client.post(ai.ENDPOINT,json={**body,"expected_work_revision":1},headers=headers)).status>=400
+            current["actor"]=32
+            assert (await client.post(ai.ENDPOINT,json={**body,"expected_user_id":"32"},headers=headers)).status>=400
+            assert not calls
+            current["actor"]=31
+            result=await client.post(ai.ENDPOINT,json=body,headers=headers)
+            assert await result.json()=={"request_id":body["request_id"],"text":"Suggested synthetic sentence"}
+            current["changes"]=True
+            changed=await client.post(ai.ENDPOINT,json={**body,"request_id":str(uuid4())},headers=headers)
+            assert changed.status>=400 and "text" not in await changed.json()
+            assert len(calls)==2
+    asyncio.run(exercise())
+
+
+def test_scoped_image_reply_has_one_native_post_and_sensitive_bytes_are_not_persisted(setup):
+    import base64
+    from aiohttp import FormData
+    from tenant_zernio_staff_reply import IMAGE_FLAG
+
+    db, initial_scope, _=setup
+    env={**config(initial_scope.incarnation),"TIKTOK_PILOT_ENABLED":"0","RAILWAY_DEPLOYMENT_ID":str(uuid4()),
+         "ZERNIO_TIKTOK_DIRECT_API_KEY":"fixture-zernio-credential","ZERNIO_TIKTOK_STAFF_WORK_ENABLED":"1",
+         "ZERNIO_TIKTOK_STAFF_READ_ENABLED":"1",FLAG:"1",IMAGE_FLAG:"1"}
+    scope=configured_receiver(env)
+    thread="new"
+    fence=uuid4()
+    with db.cursor() as cur:
+        o.migrate(cur);migrate_retirement(cur)
+        o.enable_after_cutover(cur,*scope.scope,legacy_fence_receipt=fence,
+                              archive_manifest_digest="a"*64,verify_legacy_fence=lambda *_:True)
+        cur.execute("""INSERT INTO saas_zernio_tiktok_staff_retirement
+                VALUES(%s::uuid,%s::uuid,%s::uuid,%s::uuid,%s,%s::uuid,%s::uuid,'synthetic',%s,true,true,true)""",
+                (str(fence),*scope.scope,scope.account_id,env["RAILWAY_DEPLOYMENT_ID"],str(uuid4()),datetime.now(timezone.utc)))
+        actor=_actor(cur,scope,31)
+        rev=actor.revision(thread)
+        apply_work(cur,actor,thread,expected_revision=rev,action="accept",expected_work_revision=1)
+        page={"thread":thread,"journal_source_revision":rev,"work":{"state":"accepted","revision":2}}
+        assert offer(cur,_auth(31),scope,page,env)=={"version":1,"work_revision":2,"image":True}
+    db.commit()
+    attempts=[]
+    image=base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+j2ioAAAAASUVORK5CYII=")
+
+    class Provider:
+        def request(self,method,url,**kw):
+            if method=="POST":
+                assert "json" not in kw
+                attempts.append(kw["data"])
+                val={"success":True,"data":{"messageId":"fixture-image-id","conversationId":thread}}
+            else:
+                val={"data":{"id":thread,"accountId":scope.account_id,"platform":"tiktok",
+                             "status":"active","participantId":"native-contact"}}
+            return Response(body=json.dumps(val).encode())
+
+    request_id=str(uuid4())
+    intent={"expected_tenant_id":scope.tenant_id,"expected_user_id":"31","channel_id":scope.source_id,
+            "thread":thread,"expected_source_revision":rev,"expected_work_revision":2,"request_id":request_id}
+
+    def form(data,raw=image,mime="image/png"):
+        payload=FormData()
+        payload.add_field("intent",json.dumps(data))
+        payload.add_field("file",raw,filename="fixture.png",content_type=mime)
+        return payload
+
+    async def scenario():
+        app=web.Application()
+        app.router.add_route(*route(member=lambda *_args,**_opts:_auth(31),canonical_origin=ORIGIN,connection=lambda:db,
+                                    session=Provider(),env=env))
+        async with TestClient(TestServer(app)) as client:
+            headers={"Origin":ORIGIN}
+            assert (await client.post(ENDPOINT,data=form({**intent,"text":"text and image"}),headers=headers)).status==400
+            assert (await client.post(ENDPOINT,data=form(intent,b"not an image"),headers=headers)).status==400
+            assert (await client.post(ENDPOINT,data=form(intent,mime="image/webp"),headers=headers)).status==400
+            assert (await client.post(ENDPOINT,data=form(intent,image+b"x"*3_000_000),headers=headers)).status==413
+            assert not attempts
+            for _ in range(2):
+                response=await client.post(ENDPOINT,data=form(intent),headers=headers)
+                assert await response.json()=={"request_id":request_id,"state":"accepted"}
+            assert len(attempts)==1
+            assert any(headers.get("name")=="file" and value==image for headers,_,value in attempts[0]._fields)
+    asyncio.run(scenario())
+    with db.cursor() as cur:
+        result=o._row(cur,scope.scope,request_id)
+        assert result["state"]=="accepted" and result["body"] is None
+
+
+def test_owner_can_reply_and_reopen_only_own_claim_when_explicitly_enabled(setup):
+    from tenant_zernio_staff_reply import OWNER_FLAG
+    from tenant_zernio_dialog_api import worker_route as reads, ENDPOINT as READ
+    from tenant_zernio_direct_work_api import worker_route as actions, ENDPOINT as WORK
+
+    db, initial, _=setup
+    env={**config(initial.incarnation),"TIKTOK_PILOT_ENABLED":"0","RAILWAY_DEPLOYMENT_ID":str(uuid4()),
+         "ZERNIO_TIKTOK_DIRECT_API_KEY":"fixture-zernio-credential","ZERNIO_TIKTOK_STAFF_WORK_ENABLED":"1",
+         "ZERNIO_TIKTOK_STAFF_READ_ENABLED":"1",FLAG:"1",OWNER_FLAG:"1"}
+    scope=configured_receiver(env)
+    thread="new"
+    fence=uuid4()
+    with db.cursor() as cur:
+        o.migrate(cur);migrate_retirement(cur)
+        o.enable_after_cutover(cur,*scope.scope,legacy_fence_receipt=fence,
+                              archive_manifest_digest="a"*64,verify_legacy_fence=lambda *_:True)
+        cur.execute("""INSERT INTO saas_zernio_tiktok_staff_retirement
+                VALUES(%s::uuid,%s::uuid,%s::uuid,%s::uuid,%s,%s::uuid,%s::uuid,'synthetic',%s,true,true,true)""",
+                (str(fence),*scope.scope,scope.account_id,env["RAILWAY_DEPLOYMENT_ID"],str(uuid4()),datetime.now(timezone.utc)))
+        owner=_actor(cur,scope,11)
+        rev=owner.revision(thread)
+        apply_work(cur,owner,thread,expected_revision=rev,action="accept",expected_work_revision=1)
+        page={"thread":thread,"journal_source_revision":rev,"work":{"state":"accepted","revision":2}}
+        assert offer(cur,_auth(11,role="owner"),scope,page,{**env,OWNER_FLAG:"0"}) is None
+        assert offer(cur,_auth(11,role="owner"),scope,page,env)["version"]==1
+        assert offer(cur,_auth(11,role="owner"),scope,{**page,"thread":"assigned",
+                     "journal_source_revision":owner.revision("assigned")},env) is None
+    db.commit()
+    sends=[]
+    class Provider:
+        def request(self,method,url,**kw):
+            if method=="POST":
+                sends.append(kw["json"]["message"])
+                val={"success":True,"data":{"messageId":"synthetic-owner-send","conversationId":thread}}
+            else:
+                val={"data":{"id":thread,"accountId":scope.account_id,"platform":"tiktok",
+                             "status":"active","participantId":"native-contact"}}
+            return Response(body=json.dumps(val).encode())
+    async def scenario():
+        args=dict(member=lambda *_args,**_opts:_auth(11,role="owner",active=True,tenant_status="active",company_owner_id=11),
+                  canonical_origin=ORIGIN,connection=lambda:db,env=env)
+        app=web.Application()
+        app.router.add_route(*route(**args,session=Provider()))
+        app.router.add_route(*reads(**args));app.router.add_route(*actions(**args))
+        base={"expected_tenant_id":scope.tenant_id,"expected_user_id":"11","channel_id":scope.source_id,"thread":thread}
+        props={**base,"expected_source_revision":rev,"expected_work_revision":2}
+        async with TestClient(TestServer(app)) as client:
+            headers={"Origin":ORIGIN}
+            def read():
+                return client.get(READ,params={**base,"expected_revision":rev})
+            info=await read()
+            assert (await info.json())["can_reply"] is True
+            sent=await client.post(ENDPOINT,json={**props,"request_id":str(uuid4()),"text":"Synthetic owner's reply"},
+                                   headers=headers)
+            assert (await sent.json())["state"]=="accepted" and len(sends)==1
+            closed=await client.post(WORK,json={**props,"action":"close"},headers=headers)
+            assert (await closed.json())["work"]["state"]=="closed"
+            info=await read()
+            assert (await info.json())["work_actions"]==["start"]
+            opened=await client.post(WORK,json={**props,"action":"start","expected_work_revision":3},headers=headers)
+            assert (await opened.json())["work"]["state"]=="accepted" and len(sends)==1
+    asyncio.run(scenario())

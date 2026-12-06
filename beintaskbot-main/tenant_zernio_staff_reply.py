@@ -3,6 +3,8 @@
 Separate from the one-shot canary. Disabled until the production canary and
 the source's durable single-sender fence have been validated.
 """
+import asyncio
+from hashlib import sha256
 from datetime import datetime, timedelta, timezone
 import json
 import os
@@ -27,6 +29,10 @@ from worker_crm_capacity import session_io, with_capacity_response
 
 
 FLAG = "ZERNIO_TIKTOK_STAFF_REPLY_ENABLED"
+OWNER_FLAG = "ZERNIO_TIKTOK_OWNER_REPLY_ENABLED"
+IMAGE_FLAG = "ZERNIO_TIKTOK_STAFF_REPLY_IMAGE_ENABLED"
+MAX_IMAGE = 3_000_000
+_IMAGE_TYPES = {"image/jpeg":b"\xff\xd8\xff","image/png":b"\x89PNG\r\n\x1a\n"}
 ENDPOINT = "/api/platform/integrations/tiktok/zernio/dialogs/reply"
 
 
@@ -56,9 +62,9 @@ def _available(cur, scope, env):
                 and proof.retired is True and proof.drained is True and proof.revoked is True)
 
 
-def _claim(cur, profile, scope, thread, source_revision, work_revision):
+def _claim(cur, profile, scope, thread, source_revision, work_revision, *, allow_owner=False):
     subject=principal(cur,profile,scope.source_id,scope.account_id,scope.incarnation,receiver=scope)
-    if subject.owner:
+    if subject.owner and not allow_owner:
         raise TenantLinearError("dialog_unavailable",404)
     work=reply_claim(cur,subject,thread,expected_revision=source_revision,expected_work_revision=work_revision)
     observed=_latest(cur,scope,thread)
@@ -96,7 +102,7 @@ def _remaining_local(cur, scope, cmd, inbound):
 
 
 def can_reopen(cur,subject,scope,thread,row,env):
-    if (configured_scope(env)!=scope or row["state"]!="closed"
+    if (configured_scope(env)!=scope or subject.owner and env.get(OWNER_FLAG)!="1" or row["state"]!="closed"
             or row["operator_id"]!=subject.actor or not _available(cur,scope,env)):
         return False
     observed=_latest(cur,scope,thread)
@@ -108,14 +114,15 @@ def can_reopen(cur,subject,scope,thread,row,env):
 def offer(cur, profile, scope, page, env):
     work=page.get("work")
     if (configured_scope(env)!=scope or not work or work.get("state")!="accepted"
-            or profile.get("role")=="owner" or not direct_client(None,scope,env=env)
+            or profile.get("role")=="owner" and env.get(OWNER_FLAG)!="1" or not direct_client(None,scope,env=env)
             or not _available(cur,scope,env)):
         return None
     try:
-        _claim(cur,profile,scope,page["thread"],page["journal_source_revision"],work["revision"])
+        _claim(cur,profile,scope,page["thread"],page["journal_source_revision"],work["revision"],
+               allow_owner=env.get(OWNER_FLAG)=="1")
     except TenantLinearError:
         return None
-    return {"version":1,"work_revision":work["revision"]}
+    return {"version":1,"work_revision":work["revision"], **({"image":True} if env.get(IMAGE_FLAG)=="1" else {})}
 
 
 def route(*,member,canonical_origin,connection,env=None,session=None):
@@ -126,6 +133,8 @@ def route(*,member,canonical_origin,connection,env=None,session=None):
     client=direct_client(ScopedSession() if session is None else session,scope,env=env)
     if not client:
         return None
+
+    uploads=asyncio.Semaphore(4)
 
     def response(status,**body):
         return web.json_response(body,status=status,headers=HEADERS)
@@ -145,19 +154,35 @@ def route(*,member,canonical_origin,connection,env=None,session=None):
         if (request.headers.get("Origin","").rstrip("/")!=canonical_origin.rstrip("/")
                 or request.headers.get("Sec-Fetch-Site")=="cross-site"):
             return response(403,error="unavailable")
-        if request.content_type!="application/json" or request.query_string:
+        multipart=request.content_type=="multipart/form-data" and env.get(IMAGE_FLAG)=="1"
+        if not (multipart or request.content_type=="application/json") or request.query_string:
             return response(400,error="invalid_request")
         try:
             profile=await session_io.run(member,request,owner_only=False)
             if not isinstance(profile,dict) or str(profile.get("tenant_id"))!=scope.tenant_id:
                 return response(404,error="unavailable")
-            buf=bytearray()
-            async for chunk in request.content.iter_chunked(1024):
-                buf.extend(chunk)
-                if len(buf)>32768:
-                    return response(400,error="invalid_request")
+            reader=None
+            if multipart:
+                if request.content_length is not None and request.content_length>MAX_IMAGE+8192:
+                    return response(413,error="invalid_request")
+                if uploads.locked():
+                    return response(503,error="unavailable")
+                async with asyncio.timeout(8):
+                    reader=await request.multipart()
+                    data=await reader.next()
+                    if data is None or getattr(data,"name",None)!="intent" or data.filename is not None:
+                        return response(400,error="invalid_request")
+                    buf=await data.read_chunk(4096)
+                    if len(buf)>2048 or not data.at_eof():
+                        return response(400,error="invalid_request")
+            else:
+                buf=bytearray()
+                async for chunk in request.content.iter_chunked(1024):
+                    buf.extend(chunk)
+                    if len(buf)>32768:
+                        return response(400,error="invalid_request")
             body=json.loads(buf,object_pairs_hook=_object)
-            if type(body) is not dict or body.keys()!=FIELDS:
+            if type(body) is not dict or body.keys()!=(FIELDS-{"text"} if multipart else FIELDS):
                 return response(400,error="invalid_request")
             _expected(body,profile)
             if body["channel_id"]!=scope.source_id:
@@ -165,15 +190,42 @@ def route(*,member,canonical_origin,connection,env=None,session=None):
             thread=outbox._id(body["thread"])
             rev=outbox._positive(body["expected_work_revision"])
             request_id=outbox._uuid(body["request_id"])
-            text=outbox._body(body["text"],None)["text"]
+            text=None if multipart else outbox._body(body["text"],None)["text"]
             source_revision=body["expected_source_revision"]
             def check(cur):
                 if not _available(cur,scope,env):
                     raise TenantLinearError("dialog_unavailable",404)
-                return _claim(cur,profile,scope,thread,source_revision,rev)
+                return _claim(cur,profile,scope,thread,source_revision,rev,allow_owner=env.get(OWNER_FLAG)=="1")
             subject,_,_=await transaction(check)
             actor=subject.actor
-            identity=await read_pilot_identity(client,(*scope.scope,scope.account_id,thread))
+            raw_image=image_meta=None
+            if multipart:
+                if uploads.locked():
+                    return response(200,state="not_sent",request_id=request_id)
+                async with uploads,asyncio.timeout(15):
+                    file=await reader.next()
+                    if file is None or getattr(file,"name",None)!="file" or not file.filename:
+                        return response(400,error="invalid_request")
+                    mime=file.headers.get("Content-Type")
+                    if mime not in _IMAGE_TYPES or file.headers.get("Content-Transfer-Encoding"):
+                        return response(400,error="invalid_request")
+                    binary=bytearray()
+                    while block:=await file.read_chunk(65536):
+                        binary.extend(block)
+                        if len(binary)>MAX_IMAGE:
+                            return response(413,error="invalid_request")
+                    if not binary.startswith(_IMAGE_TYPES[mime]) or await reader.next() is not None:
+                        return response(400,error="invalid_request")
+                    raw_image=bytes(binary)
+                    # Raw image lives in the authorized request only. Persist
+                    # a deterministic digest and keep one provider call.
+                    image_meta={"attachment_id":request_id,"mime":mime,"size":len(raw_image),
+                                "digest":sha256(raw_image).hexdigest()}
+            try:
+                identity=await read_pilot_identity(client,(*scope.scope,scope.account_id,thread))
+            except (APIError,ProtocolError):
+                # This is a GET before admitting any outbound command.
+                return response(200,state="not_sent",request_id=request_id)
             if identity is None:
                 return response(200,state="not_sent",request_id=request_id)
 
@@ -186,7 +238,8 @@ def route(*,member,canonical_origin,connection,env=None,session=None):
                             or not now-timedelta(seconds=30)<=identity.checked_at<=now
                             or not _remaining_local(cur,scope,cmd,inbound)):
                         return None
-                    proof=CurrentSendAccess(cmd,True,True,inbound,None,provider_owns_quota=True)
+                    proof=CurrentSendAccess(cmd,True,True,inbound,None,image=raw_image,provider_owns_quota=True,
+                                            provider_owns_image_quota=multipart)
                     return proof if _send_arguments(proof,cmd,data,now) is not None else None
                 except (TenantLinearError,ValueError):
                     return None
@@ -210,7 +263,7 @@ def route(*,member,canonical_origin,connection,env=None,session=None):
                 nonlocal calls
                 calls+=1
                 return await (admission(fn) if calls==1 else transaction(fn))
-            state=await submit(scope,(thread,request_id,actor,rev,text),client=client,transaction=staged,current=current)
+            state=await submit(scope,(thread,request_id,actor,rev,text),client=client,transaction=staged,current=current,image=image_meta)
             return response(200,request_id=request_id,state="not_sent" if state=="cancelled" else state)
         except TenantLinearError as error:
             return response(error.status,error="unavailable")
@@ -220,7 +273,7 @@ def route(*,member,canonical_origin,connection,env=None,session=None):
             if str(error)=="send_not_authorized":
                 return response(409,error="outstanding_or_stale")
             return response(409,error="outcome_not_confirmed")
-        except (ValueError,TypeError,KeyError,RecursionError):
+        except (ValueError,TypeError,KeyError,RecursionError,TimeoutError):
             return response(400,error="invalid_request")
         except (PostgresError,APIError,ProtocolError):
             return response(503,error="outcome_not_confirmed")

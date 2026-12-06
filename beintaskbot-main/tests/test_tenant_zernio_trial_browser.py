@@ -240,7 +240,7 @@ def test_owner_reads_both_existing_panes_and_never_polls_old_gateway(width,actio
 
 
 @pytest.mark.parametrize("width",[1366,390])
-@pytest.mark.parametrize("offer",[False,True,"pilot","pilot-timeout","reply","reply-timeout","contact","company"])
+@pytest.mark.parametrize("offer",[False,True,"pilot","pilot-timeout","reply","reply-timeout","contact","company","draft","image"])
 def test_staff_work_hints_and_revocation(width,offer):
     async def browser_test():
         docs=ROOT/"docs"
@@ -252,7 +252,9 @@ def test_staff_work_hints_and_revocation(width,offer):
         contacts=[]
         phone=None
         pilot=offer in ("pilot","pilot-timeout")
-        reply=offer in ("reply","reply-timeout")
+        reply=offer in ("reply","reply-timeout","draft","image")
+        ai_calls=[]
+        draft_gate=asyncio.Event()
         pilot_payload={"request_id":"00000000-0000-0000-0000-000000001111",
                        "text":"BEIN TEST: CRM TikTok reply","work_revision":2}
         profile={
@@ -298,9 +300,25 @@ def test_staff_work_hints_and_revocation(width,offer):
                         if offer=="pilot-timeout":
                             return await route.abort()
                         return await route.fulfill(json={"state":"accepted","request_id":pilot_payload["request_id"]})
-                    if paths==TRIAL+"dialogs/reply" and reply and claimed and not revoked:
+                    if paths==TRIAL+"dialogs/draft" and offer=="draft" and claimed and not revoked:
                         assert req.method=="POST"
                         data=req.post_data_json
+                        assert "text" not in data and data["expected_work_revision"]==2
+                        ai_calls.append(data)
+                        if len(ai_calls)==2:
+                            await draft_gate.wait()
+                        return await route.fulfill(json={"request_id":data["request_id"],"text":"Черновик ИИ"})
+                    if paths==TRIAL+"dialogs/reply" and reply and claimed and not revoked:
+                        assert req.method=="POST"
+                        if offer=="image":
+                            assert req.headers['content-type'].startswith('multipart/form-data;')
+                            body=req.post_data_buffer
+                            match=re.search(rb'\{"expected_tenant_id":.+?\}',body)
+                            data=json.loads(match.group())
+                            assert 'text' not in data and b'name="file"; filename="fixture.png"' in body
+                            assert b'Content-Type: image/png' in body and b'Synthetic PNG' in body
+                        else:
+                            data=req.post_data_json
                         sends.append(data)
                         if offer=="reply-timeout":
                             return await route.abort()
@@ -329,7 +347,7 @@ def test_staff_work_hints_and_revocation(width,offer):
                             **({"staff_send_test":pilot_payload} if pilot and claimed else {}),
                             **({"contact":{"phone":phone,"revision":int(bool(phone)),"can_edit":claimed}}
                                 if offer=="contact" else {}),
-                            **({"can_reply":True,"manual_reply":{"version":1,"work_revision":2}} if reply and claimed else {}),
+                            **({"can_reply":True,"manual_reply":{"version":1,"work_revision":2,"draft":offer=="draft","image":offer=="image"}} if reply and claimed else {}),
                             "work":{"state":"accepted" if claimed or not offer else "waiting",
                                     "revision":2 if claimed or not offer else 1},
                             "work_actions":["close" if claimed or not offer else "accept"]})
@@ -384,6 +402,29 @@ def test_staff_work_hints_and_revocation(width,offer):
                     "thread":THREAD,"expected_source_revision":REV,"expected_work_revision":2,
                     "request_id":pilot_payload["request_id"],"text":pilot_payload["text"]}
                 assert not await send_button.is_visible()
+            elif offer=="draft":
+                composer=inbox.locator("[data-zernio-reply] textarea")
+                ai_button=inbox.locator("[data-external-draft]")
+                await ai_button.click()
+                await page.wait_for_function("document.querySelector('[data-zernio-reply] textarea').value==='Черновик ИИ'")
+                assert not sends and len(ai_calls)==1
+                assert await ai_button.is_disabled()
+                await composer.fill("")
+                await ai_button.click()
+                await composer.fill("Свой ответ")
+                draft_gate.set()
+                await page.wait_for_function("!document.querySelector('[data-external-draft]').hasAttribute('aria-busy')")
+                assert await composer.input_value()=="Свой ответ" and len(ai_calls)==2 and not sends
+            elif offer=="image":
+                picker=inbox.locator('[data-zernio-reply] input[type=file]')
+                submit=inbox.locator('[data-zernio-reply] button[type=submit]')
+                await picker.set_input_files({"name":"fixture.png","mimeType":"image/png","buffer":b"Synthetic PNG"})
+                await inbox.get_by_text("fixture.png",exact=True).wait_for()
+                assert not sends
+                await submit.click()
+                await inbox.get_by_text("Ответ принят TikTok").wait_for()
+                assert len(sends)==1 and sends[0]["thread"]==THREAD
+                assert not await inbox.get_by_text("fixture.png",exact=True).is_visible()
             elif reply:
                 await inbox.locator("[data-zernio-reply] textarea").fill("Пример ответа")
                 reply_button=inbox.locator("[data-zernio-reply] button[type=submit]")
@@ -419,7 +460,7 @@ def test_staff_work_hints_and_revocation(width,offer):
             await row.wait_for(state="hidden")
             assert seen and all(method=="GET" and resource==TRIAL+"dialogs/staff"
                 and q["expected_tenant_id"]==TENANT and q["expected_user_id"]=="31" and q["channel_id"]==SOURCE
-                and ("thread" not in q or q["expected_revision"]==REV) for method,resource,q in seen if resource not in {TRIAL+"dialogs/work",TRIAL+"dialogs/send",TRIAL+"dialogs/reply",TRIAL+"dialogs/contact",TRIAL+"dialogs/company"})
+                and ("thread" not in q or q["expected_revision"]==REV) for method,resource,q in seen if resource not in {TRIAL+"dialogs/work",TRIAL+"dialogs/send",TRIAL+"dialogs/reply",TRIAL+"dialogs/draft",TRIAL+"dialogs/contact",TRIAL+"dialogs/company"})
             assert len(writes)==int(bool(offer))
             await browser.close()
     asyncio.run(browser_test())

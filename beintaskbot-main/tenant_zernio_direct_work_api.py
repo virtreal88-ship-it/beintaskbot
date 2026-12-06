@@ -40,7 +40,7 @@ def _update(connection,profile,cfg,payload,*,staff_enabled=False,reopen_env=None
         cur.execute("SET LOCAL statement_timeout='5s'")
         if not ready(cur):
             raise TenantLinearError("unavailable",503)
-        if staff_enabled and profile.get("role") != "owner":
+        if staff_enabled and (profile.get("role")!="owner" or payload["action"]=="start"):
             from tenant_zernio_staff_access import apply_work, principal
             subject=principal(cur,profile,cfg.source_id,cfg.account_id,cfg.incarnation,receiver=cfg)
             reopen=None
@@ -89,8 +89,8 @@ def worker_route(*,member,canonical_origin,env=None,connection=None):
             if type(args) is not dict or args.keys()!=FIELDS:
                 return reply({"error":"invalid_request"},400)
             if args["action"] not in ("accept", "close") and not (
-                    args["action"]=="start" and staff_enabled and profile.get("role")!="owner"
-                    and env.get("ZERNIO_TIKTOK_STAFF_REPLY_ENABLED")=="1"):
+                    args["action"]=="start" and staff_enabled and env.get("ZERNIO_TIKTOK_STAFF_REPLY_ENABLED")=="1"
+                    and (profile.get("role")!="owner" or env.get("ZERNIO_TIKTOK_OWNER_REPLY_ENABLED")=="1")):
                 return reply({"error":"invalid_request"},400)
             _expected(args,profile)
             if args["channel_id"]!=cfg.source_id:
