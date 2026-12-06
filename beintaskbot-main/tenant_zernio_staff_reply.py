@@ -23,6 +23,7 @@ from tenant_zernio_direct_work_api import _object
 from tenant_zernio_dispatch import CurrentSendAccess, _send_arguments
 from tenant_zernio_staff_access import principal, reply_claim, work_enabled
 from tenant_zernio_staff_send_pilot import ScopedSession, read_retirement
+from tenant_zernio_permanent_retirement import is_permanently_retired
 from tenant_zernio_webhook import configured_receiver
 import tenant_zernio_outbox as outbox
 from worker_crm_capacity import session_io, with_capacity_response
@@ -36,20 +37,35 @@ _IMAGE_TYPES = {"image/jpeg":b"\xff\xd8\xff","image/png":b"\x89PNG\r\n\x1a\n"}
 ENDPOINT = "/api/platform/integrations/tiktok/zernio/dialogs/reply"
 
 
+class _StaleBeforeAdmission(Exception):
+    """An authorized browser used an older work revision; nothing was queued."""
+
+
 def configured_scope(env):
-    if (env.get(FLAG)!="1" or env.get("TIKTOK_PILOT_ENABLED")!="0"
+    if (env.get(FLAG)!="1" or env.get("TIKTOK_PILOT_ENABLED") not in (None,"0")
             or not work_enabled(env) or not work_feature(env)):
         return None
     return configured_receiver(env)
 
 
 def _available(cur, scope, env):
+    # Legacy must never be enabled alongside either Zernio cutover path.
+    legacy_setting=env.get("TIKTOK_PILOT_ENABLED")
+    if legacy_setting not in (None,"0"):
+        return False
+    exact=(*scope.scope, scope.account_id)
+    if is_permanently_retired(cur,exact):
+        return True
+    # Without durable proof, only the previous explicit-off, time-limited
+    # operational receipt may authorize the rollout; unset is not proof.
+    if legacy_setting!="0":
+        return False
     # Probe existence only on this opt-in path; no migration from a request.
     cur.execute("""SELECT to_regclass('saas_zernio_tiktok_staff_retirement') IS NOT NULL
                  AND to_regclass('saas_zernio_tiktok_send_fences') IS NOT NULL AS ready""")
     if not cur.fetchone()["ready"]:
         return False
-    proof=read_retirement(cur,(*scope.scope,scope.account_id))
+    proof=read_retirement(cur,exact)
     now=datetime.now(timezone.utc)
     # Temporary rollout: after a change of Worker deployment, or after a
     # day without verifying the separate retired sandbox, deny new messages.
@@ -196,7 +212,25 @@ def route(*,member,canonical_origin,connection,env=None,session=None):
                 if not _available(cur,scope,env):
                     raise TenantLinearError("dialog_unavailable",404)
                 return _claim(cur,profile,scope,thread,source_revision,rev,allow_owner=env.get(OWNER_FLAG)=="1")
-            subject,_,_=await transaction(check)
+            def before_admission(cur):
+                try:
+                    return check(cur)
+                except TenantLinearError as error:
+                    if error.status!=409 or str(error)!="work_revision_changed":
+                        raise
+                    # The authorized work row is already locked by reply_claim.
+                    # A future revision or any reuse of a durable UUID stays
+                    # unconfirmed; only an older, never-admitted request is safe.
+                    cur.execute("""SELECT 1 FROM saas_zernio_tiktok_direct_work w
+                      WHERE w.tenant_id=%s AND w.source_id=%s AND w.account_id=%s
+                        AND w.incarnation=%s AND w.conversation_id=%s AND w.revision>%s
+                        AND NOT EXISTS(SELECT 1 FROM saas_zernio_tiktok_outbox o
+                          WHERE o.tenant_id=w.tenant_id AND o.source_id=w.source_id AND o.request_id=%s::uuid)""",
+                      (*scope.scope[:2],scope.account_id,scope.incarnation,thread,rev,request_id))
+                    if cur.fetchone():
+                        raise _StaleBeforeAdmission() from error
+                    raise
+            subject,_,_=await transaction(before_admission)
             actor=subject.actor
             raw_image=image_meta=None
             if multipart:
@@ -245,7 +279,7 @@ def route(*,member,canonical_origin,connection,env=None,session=None):
                     return None
 
             def prepare(cur):
-                _subject,observed,_inbound=check(cur)
+                _subject,observed,_inbound=before_admission(cur)
                 if observed["participant_id"]!=identity.participant:
                     raise TenantLinearError("dialog_unavailable",404)
                 outbox.bind_verified_route(cur,*scope.scope,thread,thread,identity_receipt=uuid4(),
@@ -265,6 +299,8 @@ def route(*,member,canonical_origin,connection,env=None,session=None):
                 return await (admission(fn) if calls==1 else transaction(fn))
             state=await submit(scope,(thread,request_id,actor,rev,text),client=client,transaction=staged,current=current,image=image_meta)
             return response(200,request_id=request_id,state="not_sent" if state=="cancelled" else state)
+        except _StaleBeforeAdmission:
+            return response(200,state="not_sent",request_id=request_id)
         except TenantLinearError as error:
             return response(error.status,error="unavailable")
         except outbox.OutboxError as error:
