@@ -67,8 +67,14 @@ async def deliver(*, env=None, connection=None):
     try:
         from tenant_zernio_direct_info import info_enabled
         from tenant_zernio_direct_work import enabled as work_enabled
-        return await asyncio.to_thread(batch,connection,receiver,
+        result = await asyncio.to_thread(batch,connection,receiver,
                                        direct_info=info_enabled(env),direct_work=work_enabled(env))
+        if result["failed"]:
+            # Webhook 204 proves durable receipt, not projection. Warn once
+            # per batch after committed terminal failures, with no payload,
+            # route identifiers, or exception text. Quiet on normal retries.
+            log.warning("TikTok Zernio projection terminal failures: %d", result["failed"])
+        return result
     except InboxError:
         # Before activation this job intentionally does nothing.
         return None
