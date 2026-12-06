@@ -56,7 +56,16 @@ def test_all_document_types_inherit_exact_route_without_connect_or_ai(external):
     page=inbox.listing(PROFILE,search='Synthetic case')
     assert [(row['id'],row['channel_name']) for row in page['tickets']]==[(ticket['id'],'TikTok')]
     assert page['unresolved_count']>=1
-    assert inbox.detail(PROFILE,ticket['id'])['ticket']['original_description']=='Synthetic issue'
+    archived=inbox.detail(PROFILE,ticket['id'])['ticket']
+    assert archived['original_description']=='Synthetic issue'
+    assert archived['dialog_unavailable'] is True and 'external_dialog' not in archived
+    assert db.execute('SELECT external_route_id FROM saas_support_tickets WHERE id=%s::uuid',(ticket['id'],))[0]['external_route_id']==case['external_route_id']
+    assert len(documents.operate(PROFILE,proof,{'action':'list'})['documents']['tickets'])==1
+    # A format used by Zernio is never labeled a retired browser link here.
+    db.execute("UPDATE saas_external_dialog_routes SET thread_id=%s WHERE tenant_id=%s AND id=%s",
+               ('zernio:'+str(uuid.uuid4())+':'+'a'*64,A,case['external_route_id']))
+    db.commit()
+    assert 'dialog_unavailable' not in inbox.detail(PROFILE,ticket['id'])['ticket']
 
 
 def test_task_from_tiktok_dialog_is_visible_in_crm_after_reopen(external):

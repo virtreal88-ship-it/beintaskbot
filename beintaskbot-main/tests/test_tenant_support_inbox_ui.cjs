@@ -139,6 +139,28 @@ function setup(fetch,url='https://crm.test/app',rights=true,realOperator=false){
  const deniedCalls=[];
  const denied=setup(async(url)=>{deniedCalls.push(url);return {ok:true,json:async()=>({member:profile})};},'https://crm.test/app?view=support&support_ticket_id='+id,false);
  await settle();assert.ok(!deniedCalls.some(url=>url.includes('/support-tickets')));denied.window.close();
+ const retiredCalls=[];
+ const retired=setup(async(url,init={})=>{
+   retiredCalls.push({url,init});
+   if(url==='/api/platform/me')return {ok:true,json:async()=>({member:profile})};
+   if(url.startsWith('/api/platform/ai/internal-consultations'))return response({consultations:[]});
+   if(url.split('?')[0]==='/api/platform/ai/support-tickets/ticket-1')
+     return response({ticket:{...ticket,channel_name:'TikTok',channel_id:'stale-channel',lead_id:21,
+       conversation_id:'stale-thread',dialog_unavailable:true},messages:[],next_before:null,external_source:true});
+   return response({tickets:[ticket],members,next_offset:null});
+ },'https://crm.test/app?view=support&support_ticket_id=ticket-1');
+ await settle();
+ const retiredDoc=retired.window.document;
+ retiredDoc.querySelector('[data-support-id]').click();await settle();
+ retired.window.tenantOperator.mountConversation=()=>assert.fail('retired TikTok must not open a stale route');
+ retiredDoc.querySelector('#supportTab-dialog').click();await settle();
+ assert.match(retiredDoc.querySelector('#supportLinkedNotice').textContent,/Связанный диалог недоступен/);
+ assert.equal(retiredDoc.querySelector('#supportCaseNewMessage'),null);
+ assert.equal(retiredCalls.some(call=>call.url.includes('linked_dialogues=1')),false);
+ assert.equal(retiredCalls.some(call=>call.init.method==='POST'),false);
+ retiredDoc.querySelector('#supportTab-overview').click();
+ assert.match(retiredDoc.querySelector('#supportDetail').textContent,/Нет связи/);
+ retired.window.close();
  const oldMediaId='afdf2239-babc-44cc-a703-3d1df394e099',historyCalls=[],attachCalls=[];
  const linkedRoute={provider:'connect',lead_id:41,channel_id:'channel-a',conversation_id:'client',original:true};
  let originalRestricted=false,persistedRoute=null;
