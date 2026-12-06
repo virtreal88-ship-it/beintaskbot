@@ -8,6 +8,7 @@ from uuid import UUID, NAMESPACE_URL, uuid5
 from phone_evidence import install as install_phone_evidence, index_pending as index_phone_evidence
 import direct_media
 import direct_events
+import history_floor
 import retained_voice
 
 
@@ -40,6 +41,7 @@ class Inbox:
             """)
             direct_media.provision(db)
             direct_events.provision(db)
+            history_floor.provision(db)
             retained_voice.provision(db)
             db.execute("""CREATE TABLE IF NOT EXISTS direct_history_pages(
                 thread TEXT NOT NULL, cursor TEXT NOT NULL, due INTEGER NOT NULL DEFAULT 0,
@@ -64,12 +66,20 @@ class Inbox:
     def save_page(self, folder, threads, cursor, owners):
         observed_us = time.time_ns() // 1000
         with closing(self.source.connect()) as db, db:
+            # Lock before reading the floor so a concurrent reset cannot commit
+            # between this check and persisting the next Graph page.
+            db.execute("BEGIN IMMEDIATE")
+            boundary = history_floor.cutoff(db)
             for thread in threads:
                 thread_id = thread['id']
                 if not isinstance(thread_id, str) or not thread_id:
                     raise ValueError('invalid_thread')
                 participants = {str(p['id']): p for p in (thread.get('participants') or {}).get('data', [])}
                 items = (thread.get('messages') or {}).get('data', [])
+                if boundary:
+                    items = [item for item in items if self.timestamp(item['created_time']) >= boundary]
+                    if not items:
+                        continue
                 if not participants:
                     # Some responses contain only message endpoints. Use verified sender/recipient IDs.
                     for item in items:

@@ -2,6 +2,8 @@
 import json
 import time
 
+import history_floor
+
 
 def provision(db):
     db.execute("""CREATE TABLE IF NOT EXISTS direct_message_events (
@@ -56,6 +58,7 @@ def _items(event):
 
 
 def ingest(db, entries, owners, on_comments=None, *, canonical_owner=None):
+    boundary=history_floor.cutoff(db)
     for entry in entries:
         if not isinstance(entry,dict) or str(entry.get('id') or '') not in owners: continue
         if on_comments:
@@ -71,6 +74,7 @@ def ingest(db, entries, owners, on_comments=None, *, canonical_owner=None):
             actor='operator' if sender in owners else 'customer'
             stamp=event.get('timestamp')
             if type(stamp) is not int or not 0<stamp<=int(time.time()*1000)+300000:continue
+            if stamp*1000 < boundary:continue
             item=_message(event,sender,recipient,stamp)
             if item:
                 saved=db.execute("""SELECT 1 FROM messages m JOIN threads t ON t.id=m.thread
