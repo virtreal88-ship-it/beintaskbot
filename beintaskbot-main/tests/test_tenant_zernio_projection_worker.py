@@ -50,3 +50,35 @@ def test_worker_disabled_never_opens_database():
 
     assert asyncio.run(deliver(env={},connection=fail)) is None
     assert asyncio.run(deliver(env={"ZERNIO_TIKTOK_PROJECTION_ENABLED":"1"},connection=fail)) is None
+
+
+def test_accepted_truncated_event_reports_terminal_failure_without_logging_data(db, caplog):
+    with db.cursor() as cur:
+        epoch = fixture(cur)
+        set_active(cur, A, CA, epoch, active=True)
+        incomplete = {**event(), "truncated": True}
+        assert event_deliver(cur, epoch, incomplete) == "accepted"
+        # Start at the penultimate attempt instead of waiting for backoff.
+        cur.execute("UPDATE saas_zernio_tiktok_inbox SET attempts=7 WHERE event_id='e1'")
+    db.commit()
+    env = {
+        "ZERNIO_TIKTOK_PROJECTION_ENABLED": "1",
+        "ZERNIO_TIKTOK_WEBHOOK_ENABLED": "1",
+        "ZERNIO_TIKTOK_WEBHOOK_RECEIVER_ID": "a" * 64,
+        "ZERNIO_TIKTOK_WEBHOOK_SECRET": "b" * 64,
+        "ZERNIO_TIKTOK_ACCOUNT_ID": ACCOUNT,
+        "ZERNIO_TIKTOK_TENANT_ID": A,
+        "ZERNIO_TIKTOK_SOURCE_ID": CA,
+        "ZERNIO_TIKTOK_INCARNATION": epoch,
+    }
+    assert asyncio.run(deliver(env=env, connection=lambda: db)) == {"projected": 0, "requeued": 0, "failed": 1}
+    assert caplog.messages == ["TikTok Zernio projection terminal failures: 1"]
+    with db.cursor() as cur:
+        assert event_deliver(cur, epoch, incomplete) == "duplicate"
+        cur.execute("SELECT state FROM saas_zernio_tiktok_inbox WHERE event_id='e1'")
+        assert cur.fetchone()["state"] == "dead"
+        cur.execute("SELECT count(*) AS n FROM saas_zernio_tiktok_conversations")
+        assert cur.fetchone()["n"] == 0
+    db.commit()
+    assert asyncio.run(deliver(env=env, connection=lambda: db)) == {"projected": 0, "requeued": 0, "failed": 0}
+    assert len(caplog.messages) == 1
