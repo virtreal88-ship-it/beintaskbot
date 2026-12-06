@@ -317,3 +317,70 @@ def test_company_rollout_keeps_fresh_source_ownership_and_tenant_boundaries(gate
     assert calls.sync(cfg,snapshot(2))['commands'][0]['cancelled']
     db.execute('UPDATE saas_tenant_members SET active=FALSE WHERE tenant_id=%s::uuid AND telegram_id=33',(A,));db.commit()
     with pytest.raises(TenantLinearError):calls.status(person)
+
+
+def test_terminal_command_scrubbing_repairs_only_dirty_rows_of_this_gateway(gateway):
+    db, _, cfg = gateway
+    other = str(uuid.UUID(int=604))
+    fixtures = [
+        ("empty-null", GATEWAY, "ended", {}, None),
+        ("empty-no-sdp", GATEWAY, "failed", {}, {"ok": False}),
+        ("dirty-null", GATEWAY, "ended", {"sdp_offer": SDP}, None),
+        ("dirty-sdp", GATEWAY, "failed", {}, {"ok": True, "sdp_answer": SDP}),
+        ("other-gateway", other, "ended", {"sdp_offer": SDP}, {"ok": True, "sdp_answer": SDP}),
+        ("live", GATEWAY, "connected", {"sdp_offer": SDP}, {"ok": True, "sdp_answer": SDP}),
+    ]
+    for key, gateway_id, state, payload, result in fixtures:
+        call_id = str(uuid.uuid4())
+        # Repair also covers terminal rows inherited from an earlier engine boot.
+        db.execute("""INSERT INTO saas_browser_calls
+          (id,tenant_id,gateway_id,boot_id,channel_id,conversation_id,lead_id,peer_jid,direction,state,provider_id)
+          VALUES (%s,%s,%s,%s,%s,%s,41,%s,'outbound',%s,%s)""",
+          (call_id,A,gateway_id,OTHER_BOOT,CA,CONVERSATION,CONVERSATION,state,key))
+        db.execute("""INSERT INTO saas_browser_call_commands(id,tenant_id,call_id,boot_id,op,payload,state,result)
+          VALUES(%s,%s,%s,%s,'start',%s::jsonb,'done',%s::jsonb)""",
+          (str(uuid.uuid4()),A,call_id,OTHER_BOOT,json.dumps(payload),None if result is None else json.dumps(result)))
+    db.commit()
+
+    def versions():
+        value={r['provider_id']:r for r in db.execute("""SELECT c.provider_id,q.xmin::text AS version,q.payload,q.result
+          FROM saas_browser_call_commands q JOIN saas_browser_calls c ON c.id=q.call_id""")}
+        db.commit()
+        return value
+
+    before=versions()
+    # A failed cleanup remains discoverable on the next successful poll.
+    with db.cursor() as cur:
+        calls._scrub_terminal_commands(cur,cfg)
+    db.rollback()
+    assert versions()==before
+    calls.sync(cfg,snapshot(2))
+    first=versions()
+    assert {k for k in first if first[k]['version']!=before[k]['version']}=={"dirty-null","dirty-sdp"}
+    assert first["dirty-null"]["payload"]=={} and first["dirty-null"]["result"] is None
+    assert first["dirty-sdp"]["result"]=={"ok":True}
+    calls.sync(cfg,snapshot(3))
+    assert versions()==first
+
+
+def test_recording_offer_cooldown_does_not_slow_command_replay(gateway):
+    db, _, cfg=gateway
+    started=calls.action(PROFILE,command())
+    first=calls.sync(cfg,snapshot(2))['commands'][0]
+    def dispatch_version():
+        row=db.execute("SELECT xmin::text AS version FROM saas_browser_call_commands WHERE id=%s::uuid",(first['id'],))[0]
+        db.commit()
+        return row['version']
+    version=dispatch_version()
+    retry=calls.sync(cfg,snapshot(3))
+    assert retry['commands']==[first] and retry['recordings']==[]
+    assert dispatch_version()==version
+    calls.sync(cfg,snapshot(4,results=[{'id':first['id'],'ok':True,'provider_id':'outgoing-test','sdp_answer':SDP}]))
+    ended=provider('ended',CONVERSATION,'outbound','outgoing-test')
+    expected=[{'call_id':started['id'],'provider_id':'outgoing-test','saved':False}]
+    # A real transition offers uploads at once; replay does not scan history.
+    assert calls.sync(cfg,snapshot(5,ended=[ended]))['recordings']==expected
+    assert calls.sync(cfg,snapshot(6,ended=[ended]))['recordings']==[]
+    db.execute("""UPDATE saas_browser_call_gateways SET recordings_offered_at=now()-interval '6 seconds'
+       WHERE tenant_id=%s::uuid AND gateway_id=%s::uuid""",(A,GATEWAY));db.commit()
+    assert calls.sync(cfg,snapshot(7))['recordings']==expected
