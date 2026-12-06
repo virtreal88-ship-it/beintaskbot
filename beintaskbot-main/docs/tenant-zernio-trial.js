@@ -121,9 +121,9 @@
   function draw(ctx) {
     if (!still(ctx)) return;
     ctx.elements ||= {hint:el('small'),status:el('p'),rows:new Map(),
-      refresh:button('',()=>list(ctx,null)),more:button('',()=>{if(ctx.next)void list(ctx,ctx.next);})};
-    const {hint,status,rows,refresh,more}=ctx.elements;
-    setText(hint,direct()[0]); setText(refresh,words()[1]); setText(more,words()[2]);
+      more:button('',()=>{if(ctx.next)void list(ctx,ctx.next);})};
+    const {hint,status,rows,more}=ctx.elements;
+    setText(hint,direct()[0]); setText(more,words()[2]);
     const visible=[...ctx.rows.values()].filter(row=>{
       const peer=verifiedPeer(row.peer);
       return [participantName(peer),peer?.handle,'TikTok'].filter(Boolean).join(' ').toLowerCase().includes(ctx.search);
@@ -158,7 +158,7 @@
       needed.push(link);
     }
     for(const thread of rows.keys())if(!ctx.rows.has(thread))rows.delete(thread);
-    needed.push(refresh); if(ctx.next)needed.push(more);
+    if(ctx.next)needed.push(more);
     const keep=new Set(needed);
     for(const node of [...host.childNodes])if(!keep.has(node))node.remove();
     let slot=host.firstChild;

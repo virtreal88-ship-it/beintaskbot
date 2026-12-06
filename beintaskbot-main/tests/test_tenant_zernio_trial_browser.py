@@ -107,6 +107,7 @@ def test_owner_reads_both_existing_panes_and_never_polls_old_gateway(width,actio
             await page.evaluate("window.tenantOperator.refresh(false,false,{listOnly:true})")
             row=page.get_by_role("button",name=PEER["display_name"],exact=False)
             await row.wait_for()
+            assert not await page.locator("#operatorRows").get_by_role("button",name="Обновить",exact=True).count()
             await page.get_by_role("button",name="Собеседник TikTok",exact=False).wait_for()
             assert not await page.get_by_text(THREAD,exact=True).count()
             assert not await page.get_by_text(UNKNOWN,exact=True).count()
