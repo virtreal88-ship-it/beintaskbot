@@ -137,6 +137,7 @@ def staff_worker_route(*,member,canonical_origin,env=None,connection=None):
     """Separately opted-in GET-only staff route."""
     env = os.environ if env is None else env
     from tenant_zernio_dialog_read import staff_history, staff_list_dialogs
+    from tenant_zernio_staff_access import work_enabled
     cfg = staff_receiver(env)
     if cfg is None:
         return None
@@ -149,7 +150,7 @@ def staff_worker_route(*,member,canonical_origin,env=None,connection=None):
         with connection() as conn,conn.cursor() as cur:
             cur.execute("SET LOCAL lock_timeout='1s'")
             cur.execute("SET LOCAL statement_timeout='5s'")
-            return reader(cur,profile,cfg,**args)
+            return reader(cur,profile,cfg,**args,**({"offer_work":work_enabled(env)} if detail else {}))
 
     def error(code,status):
         return web.json_response({"error":code},status=status,headers=HEADERS)

@@ -13,7 +13,7 @@ from tenant_scoped_access import ACTIVE_TENANT_STATUSES, allows_owned_resource, 
 from tenant_scoped_access_store import read_access_profile
 from tenant_tiktok_source import policy_key
 from tenant_zernio_dialog_read import _id, _rev
-from tenant_zernio_direct_work import _get
+from tenant_zernio_direct_work import KEY, TABLE, _get
 from tenant_zernio_webhook import Receiver
 
 
@@ -143,6 +143,48 @@ def _can_view(cur, subject, row):
                                  subject.view_scope)
 
 
+STAFF_WORK_FLAG = "ZERNIO_TIKTOK_STAFF_WORK_ENABLED"
+
+
+def work_enabled(env):
+    return (env.get(STAFF_WORK_FLAG) == "1"
+            and env.get("ZERNIO_TIKTOK_STAFF_READ_ENABLED") == "1")
+
+
+def _writable(subject):
+    return (subject.update_scope != "none"
+            and (subject.update_scope != "department" or bool(subject.department)))
+
+
+def work_payload(subject, row):
+    """Expose only a current action and revision, never another employee's ID."""
+    if not row or not _writable(subject):
+        return {"work_actions": []}
+    eligible = ("accept" if row["state"] == "waiting" and row["operator_id"] is None else
+                "close" if row["state"] == "accepted" and row["operator_id"] == subject.actor else None)
+    if eligible is None:
+        return {"work_actions": []}
+    return {"work_actions": [eligible], "work": {"state": row["state"], "revision": row["revision"]}}
+
+
+def apply_work(cur, subject, thread, *, expected_revision, action, expected_work_revision):
+    """Apply staff claim/close under the same locks as the current roster and work proof."""
+    if action not in ("accept", "close"):
+        _deny()
+    row = route_work(cur, subject, thread, expected_revision=expected_revision,
+                     action=action, expected_work_revision=expected_work_revision)
+    target = "accepted" if action == "accept" else "closed"
+    cur.execute(f"""UPDATE {TABLE} SET state=%s, operator_id=%s,
+        ended_at=CASE WHEN %s THEN clock_timestamp() ELSE NULL END, revision=revision+1
+        WHERE {KEY} AND revision=%s RETURNING state,operator_id,revision""",
+        (target, subject.actor, action == "close", *subject.route, _id(thread), row["revision"]))
+    changed = cur.fetchone()
+    if not changed:
+        raise TenantLinearError("work_revision_changed", 409)
+    return {"work": {"state": changed["state"], "revision": changed["revision"]},
+            "work_state": changed["state"], "work_actions": work_payload(subject, changed)["work_actions"]}
+
+
 def route_work(cur, subject, thread, *, expected_revision, action=None, expected_work_revision=None):
     """Read a current-generation work row, or lock one for accept/close.
 
@@ -161,8 +203,7 @@ def route_work(cur, subject, thread, *, expected_revision, action=None, expected
         _deny()
     if action is None:
         return row
-    if (not row or subject.update_scope == "none"
-            or subject.update_scope == "department" and not subject.department):
+    if not row or not _writable(subject):
         _deny()
     allowed = (action == "accept" and row["state"] == "waiting" and row["operator_id"] is None
                or action == "close" and row["state"] == "accepted" and row["operator_id"] == subject.actor)

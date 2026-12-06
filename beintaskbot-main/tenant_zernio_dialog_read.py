@@ -253,13 +253,13 @@ def staff_list_dialogs(cur, profile, receiver, *, limit=30, before=None):
             "shadow":True,"archive":False,"history_complete":False}
 
 
-def staff_history(cur, profile, receiver, thread, *, expected_revision=None, before=None, after=None, limit=50):
+def staff_history(cur, profile, receiver, thread, *, expected_revision=None, before=None, after=None, limit=50, offer_work=False):
     """Exact current Zernio Direct history; no staff mutations or archive.
 
     Roster and route/work entitlement are checked again on every page, and
     every returned row needs a nonambiguous signed current-epoch witness.
     """
-    from tenant_zernio_staff_access import route_work
+    from tenant_zernio_staff_access import route_work, work_payload
     subject = _staff(cur, profile, receiver)
     thread = _id(thread)
     work = route_work(cur, subject, thread, expected_revision=expected_revision)
@@ -295,7 +295,8 @@ def staff_history(cur, profile, receiver, thread, *, expected_revision=None, bef
     def key(row):
         return _key(revision,row["sent_at"],row["platform_message_id"])
     return {"thread":thread,"messages":messages,"title":None,"read_only":True,"can_reply":False,
-            "work_state":work["state"],"work_actions":[],"journal_source_revision":revision,
+            "work_state":work["state"],"journal_source_revision":revision,
+            **({"staff_work":True,**work_payload(subject,work)} if offer_work else {"work_actions":[]}),
             "earlier_available":latest_first and len(seen)>limit,
             "next_before":key(rows[0]) if latest_first and len(seen)>limit else None,
             "next_after":key(rows[-1]) if rows else None,"more_after":not latest_first and len(seen)>limit,
