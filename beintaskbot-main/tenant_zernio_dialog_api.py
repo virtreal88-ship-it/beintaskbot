@@ -173,6 +173,9 @@ def staff_worker_route(*,member,canonical_origin,env=None,connection=None):
                 if (manual := staff_reply_offer(cur,profile,cfg,data,env)) is not None:
                     data["manual_reply"]=manual
                     data["can_reply"]=True
+                    if env.get("ZERNIO_TIKTOK_STAFF_DRAFT_ENABLED")=="1":
+                        from tenant_zernio_staff_draft import offer as draft_offer
+                        data["manual_reply"]["draft"]=draft_offer(cur,profile,cfg,data,env)
                 elif data.get("work_state")=="closed":
                     from tenant_zernio_staff_access import principal, route_work, work_payload
                     subject=principal(cur,profile,cfg.source_id,cfg.account_id,cfg.incarnation,receiver=cfg)

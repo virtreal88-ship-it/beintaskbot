@@ -480,13 +480,15 @@
   function showReply(view, page) {
     view.replyRevision=replyRevision(page);
     view.reply.hidden=view.replyRevision===null;
+    view.canDraft=view.replyRevision!==null&&page.manual_reply.draft===true;
     if (view.replyRevision===null) {
       if(view.replyInput){view.replyInput.value='';view.replyInput.disabled=true;view.replySend.disabled=true;}
       return;
     }
     if(!view.replyInput){
       view.reply.innerHTML=window.tenantOperator.composerContents({nativeTools:false});
-      view.reply.querySelector('[data-external-draft]')?.remove();
+      view.draftButton=view.reply.querySelector('[data-external-draft]');
+      if(view.draftButton)view.draftButton.addEventListener('click',()=>void requestDraft(view));
       view.replyInput=view.reply.querySelector('textarea');
       view.replySend=view.reply.querySelector('[type=submit]');
       view.replyInput.addEventListener('input',()=>{
@@ -503,8 +505,43 @@
   function updateReplyButton(view) {
     if(!view.replyInput)return;
     view.replyInput.readOnly=!!view.mutating;
+    if(view.draftButton){
+      view.draftButton.hidden=!view.canDraft;
+      view.draftButton.disabled=!view.canDraft||!!(view.mutating||view.pending||view.drafting)||!!view.replyInput.value.trim();
+    }
     view.replySend.disabled=!!(view.mutating||view.pending||view.reply.hidden||!view.replyInput.value.trim()
       ||unconfirmed.has(view.draftKey));
+  }
+  async function requestDraft(view) {
+    if(chat!==view||!still(view.ctx)||!view.canDraft||view.draftButton.disabled||view.reply.hidden||
+      view.drafting||document.hidden||Date.now()>=(view.grantedUntil||0)||!globalThis.crypto?.randomUUID)return;
+    const revision=view.replyRevision, {ctx}=view, request_id=crypto.randomUUID();
+    const stillAllowed=()=>chat===view&&still(ctx)&&!document.hidden&&!view.reply.hidden&&view.canDraft
+      &&view.replyRevision===revision&&Date.now()<view.grantedUntil;
+    const brief=({ru:['ИИ готовит черновик…','Не удалось подготовить черновик ИИ.'],
+      az:['Süni intellekt qaralama hazırlayır…','Süni intellekt qaralaması hazırlanmadı.'],
+      en:['Preparing AI draft…','Could not prepare an AI draft.']})[window.tenantI18n?.language]||
+      ['ИИ готовит черновик…','Не удалось подготовить черновик ИИ.'];
+    const button=view.draftButton, label=button.title;
+    view.drafting=true;button.title=brief[0];button.setAttribute('aria-busy','true');updateReplyButton(view);
+    try {
+      const response=await fetch(prefix+'dialogs/draft',{method:'POST',credentials:'same-origin',cache:'no-store',
+        redirect:'error',signal:view.abort.signal,headers:{'Content-Type':'application/json'},
+        body:JSON.stringify({expected_tenant_id:ctx.member.tenant_id,expected_user_id:String(ctx.member.telegram_id),
+          channel_id:ctx.source,thread:view.row.thread,expected_source_revision:view.row.journal_source_revision,
+          expected_work_revision:revision,request_id})});
+      if(!stillAllowed())return;
+      const result=response.ok?await response.json():null;
+      if(!stillAllowed()||view.replyInput.value.trim())return;
+      if(result?.request_id!==request_id||typeof result.text!=='string'||!result.text.trim())throw new Error('draft');
+      view.replyInput.value=result.text;
+      drafts.set(view.draftKey,result.text);
+    } catch {
+      if(stillAllowed()){setText(view.workStatus,brief[1]);view.workStatus.hidden=false;}
+    } finally {
+      view.drafting=false;button.title=label;button.removeAttribute('aria-busy');
+      if(chat===view&&still(ctx))updateReplyButton(view);
+    }
   }
   async function sendReply(view) {
     if(chat!==view||!still(view.ctx)||!view.replyRevision||view.reply.hidden||view.pending||view.mutating

@@ -110,7 +110,7 @@ async def dispatch_lease(scope, request_id, lease_token, *, transaction, load_cu
     if permit is None:
         return {'state': 'cancelled', 'reason': 'preflight_denied'}
     command = permit['command']
-    receipt, confirmed, reason = None, False, 'unconfirmed_response'
+    receipt, confirmed, not_sent, reason = None, False, False, 'unconfirmed_response'
     deadline = permit['dispatch_deadline']
     # PGlite's bridge and native psycopg expose the same timestamp in different forms.
     if isinstance(deadline, str):
@@ -127,14 +127,17 @@ async def dispatch_lease(scope, request_id, lease_token, *, transaction, load_cu
                 response = await client.send_message(command.provider_conversation, key=permit['idempotency_key'], **args)
             receipt, confirmed = _native_receipt(response, command)
         except APIError as error:
-            if not error.uncertain:
-                # A stable diagnostic only; the durable ledger never re-leases
-                # any attempted request, even after a known provider refusal.
-                reason = 'provider_restricted' if error.status in (400, 401, 403, 404, 429) else 'provider_rejected'
+            if not error.uncertain and (
+                error.status in (401, 403, 404, 413, 415, 429)
+                or error.status == 400 and error.code in ('PLATFORM_LIMITATION', 'invalid_content')
+            ):
+                # These refusals never authorize repeating the same request.
+                # They are not ambiguous sends that should block future work.
+                not_sent, reason = True, 'provider_restricted'
         except (TimeoutError, OSError, ValueError):
             pass
     else:
-        reason = 'dispatch_permit_expired'
+        not_sent, reason = True, 'dispatch_permit_expired'
 
     if receipt and not confirmed and callable(getattr(client, 'list_messages', None)):
         try:
@@ -154,7 +157,7 @@ async def dispatch_lease(scope, request_id, lease_token, *, transaction, load_cu
     def finish(cur):
         return outbox.record_result(
             cur, *scope, request_id, lease_token, provider_message_id=receipt,
-            confirmed=confirmed, verify_receipt=lambda _cur, cmd, mid: cmd == command and mid == receipt,
+            confirmed=confirmed, not_sent=not_sent, verify_receipt=lambda _cur, cmd, mid: cmd == command and mid == receipt,
         )
 
     state = await transaction(finish)

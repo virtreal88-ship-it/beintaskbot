@@ -116,6 +116,8 @@ def test_manual_dispatch_rejects_agent_before_reading_authority(staged):
     (Response(status=500,body=b'{"code":"upstream_ambiguous"}'), 'unconfirmed_response'),
     (Response(status=429,body=b'{"code":"provider_rate_limit"}'), 'provider_restricted'),
     (Response(status=400,body=b'{"code":"PLATFORM_LIMITATION"}'), 'provider_restricted'),
+    (Response(status=400,body=b'{"code":"platform_api_error"}'), 'unconfirmed_response'),
+    (Response(status=422,body=b'{"code":"idempotency_conflict"}'), 'unconfirmed_response'),
     (Response(body=b'{"success":true,"data":{"conversationId":"unmatched","messageId":"valid-id"}}'), 'unconfirmed_response'),
     (Response(body=json.dumps(receipt(accountId='another-account')).encode()), 'unconfirmed_response'),
     (Response(body=b'{"success":true,"data":{"messageId":"bad id"}}'), 'unconfirmed_response'),
@@ -124,7 +126,7 @@ def test_only_verified_receipt_and_no_retry(staged, provider_response, reason):
     pending = setup(staged)
     db, scope, *_ = pending
     session = Session(provider_response)
-    assert run(pending, session) == {'state': 'unknown', 'reason': reason}
+    assert run(pending, session) == {'state': 'cancelled' if reason=='provider_restricted' else 'unknown', 'reason': reason}
     with pytest.raises(outbox.OutboxError, match='lease_changed'):
         run(pending, session)
     with db.cursor() as cur:
@@ -174,5 +176,5 @@ def test_suspended_worker_cannot_dispatch_old_permit(staged, monkeypatch):
     clock = iter((0, 4))
     monkeypatch.setattr(worker, 'monotonic', lambda: next(clock))
     session = Session()
-    assert run(pending, session) == {'state': 'unknown', 'reason': 'dispatch_permit_expired'}
+    assert run(pending, session) == {'state': 'cancelled', 'reason': 'dispatch_permit_expired'}
     assert session.calls == []

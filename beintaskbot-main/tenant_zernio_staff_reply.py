@@ -173,7 +173,11 @@ def route(*,member,canonical_origin,connection,env=None,session=None):
                 return _claim(cur,profile,scope,thread,source_revision,rev)
             subject,_,_=await transaction(check)
             actor=subject.actor
-            identity=await read_pilot_identity(client,(*scope.scope,scope.account_id,thread))
+            try:
+                identity=await read_pilot_identity(client,(*scope.scope,scope.account_id,thread))
+            except (APIError,ProtocolError):
+                # This is a GET before admitting any outbound command.
+                return response(200,state="not_sent",request_id=request_id)
             if identity is None:
                 return response(200,state="not_sent",request_id=request_id)
 
