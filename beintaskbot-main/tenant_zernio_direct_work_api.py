@@ -27,7 +27,7 @@ def _object(pairs):
     return d
 
 
-def _update(connection,profile,cfg,payload,*,staff_enabled=False):
+def _update(connection,profile,cfg,payload,*,staff_enabled=False,reopen_env=None):
     thread=_id(payload["thread"])
     revision=payload["expected_source_revision"]
     bound=(cfg.tenant_id,cfg.source_id,cfg.account_id)
@@ -43,8 +43,13 @@ def _update(connection,profile,cfg,payload,*,staff_enabled=False):
         if staff_enabled and profile.get("role") != "owner":
             from tenant_zernio_staff_access import apply_work, principal
             subject=principal(cur,profile,cfg.source_id,cfg.account_id,cfg.incarnation,receiver=cfg)
+            reopen=None
+            if payload["action"]=="start" and reopen_env is not None:
+                from tenant_zernio_staff_reply import can_reopen
+                reopen=lambda c,a,t,row:can_reopen(c,a,cfg,t,row,reopen_env)
             return {**apply_work(cur,subject,thread,expected_revision=revision,action=payload["action"],
-                                expected_work_revision=payload["expected_work_revision"]),"staff_work":True,"can_reply":False}
+                                expected_work_revision=payload["expected_work_revision"],reopen=reopen),
+                    "staff_work":True,"can_reply":False}
         result=transition(cur,profile,cfg,thread,payload["action"],payload["expected_work_revision"])
         return {"work":result,"work_actions":allowed_actions(result,profile["telegram_id"]),"can_reply":False}
 
@@ -83,12 +88,14 @@ def worker_route(*,member,canonical_origin,env=None,connection=None):
             args=json.loads(body,object_pairs_hook=_object)
             if type(args) is not dict or args.keys()!=FIELDS:
                 return reply({"error":"invalid_request"},400)
-            if args["action"] not in ("accept", "close"):
+            if args["action"] not in ("accept", "close") and not (
+                    args["action"]=="start" and staff_enabled and profile.get("role")!="owner"
+                    and env.get("ZERNIO_TIKTOK_STAFF_REPLY_ENABLED")=="1"):
                 return reply({"error":"invalid_request"},400)
             _expected(args,profile)
             if args["channel_id"]!=cfg.source_id:
                 return reply({"error":"unavailable"},404)
-            result=await session_io.run(partial(_update,connection,profile,cfg,args,staff_enabled=staff_enabled))
+            result=await session_io.run(partial(_update,connection,profile,cfg,args,staff_enabled=staff_enabled,reopen_env=env))
             return reply(result)
         except TenantLinearError as exc:
             code=str(exc)

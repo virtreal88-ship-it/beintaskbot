@@ -10,7 +10,7 @@ import pytest
 
 import tenant_zernio_outbox as o
 from tenant_zernio_staff_access import apply_work
-from tenant_zernio_staff_reply import ENDPOINT, FLAG, offer, route
+from tenant_zernio_staff_reply import ENDPOINT, FLAG, can_reopen, offer, route
 from tenant_zernio_staff_send_pilot import migrate_retirement
 from tenant_zernio_webhook import configured_receiver
 from test_tenant_zernio_client import Response
@@ -74,3 +74,16 @@ def test_staff_reply_persists_intent_across_requests(setup,timeout):
             assert attempted.status==(409 if timeout else 200)
             assert len(attempts)==(1 if timeout else 2)
     asyncio.run(exercise())
+    with db.cursor() as cur:
+        own=_actor(cur,scope,31)
+        other=_actor(cur,scope,32)
+        assert apply_work(cur,own,thread,expected_revision=source_rev,action="close",expected_work_revision=2)["work"]["state"]=="closed"
+        reopen=lambda c,a,t,w:can_reopen(c,a,scope,t,w,env)
+        from tenant_linear_policy import TenantLinearError
+        with pytest.raises(TenantLinearError):
+            apply_work(cur,other,thread,expected_revision=source_rev,action="start",expected_work_revision=3,reopen=reopen)
+        with pytest.raises(TenantLinearError):
+            apply_work(cur,own,thread,expected_revision=source_rev,action="start",expected_work_revision=2,reopen=reopen)
+        updated=apply_work(cur,own,thread,expected_revision=source_rev,action="start",expected_work_revision=3,reopen=reopen)
+        assert updated["work"]["state"]=="accepted" and updated["work"]["revision"]==4
+    assert len(attempts)==(1 if timeout else 2)

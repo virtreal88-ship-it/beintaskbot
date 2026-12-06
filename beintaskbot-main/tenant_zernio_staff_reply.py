@@ -95,6 +95,16 @@ def _remaining_local(cur, scope, cmd, inbound):
     return len(cur.fetchall())<10
 
 
+def can_reopen(cur,subject,scope,thread,row,env):
+    if (configured_scope(env)!=scope or row["state"]!="closed"
+            or row["operator_id"]!=subject.actor or not _available(cur,scope,env)):
+        return False
+    observed=_latest(cur,scope,thread)
+    now=datetime.now(timezone.utc)
+    return bool(observed and observed["platform_message_id"]==row["last_inbound_id"]
+                and now-timedelta(hours=48)+timedelta(seconds=13)<_at(observed["sent_at"])<=now)
+
+
 def offer(cur, profile, scope, page, env):
     work=page.get("work")
     if (configured_scope(env)!=scope or not work or work.get("state")!="accepted"

@@ -44,6 +44,7 @@
   };
   const direct = () => directWords[window.tenantI18n?.language] || directWords.ru;
   const listInterval=10000;
+  const resumeLabel=()=>({ru:"Начать разговор",az:"Söhbətə başla",en:"Start conversation"})[window.tenantI18n?.language]||"Начать разговор";
   const workWords = () => workLabels[window.tenantI18n?.language] || workLabels.ru;
   const words = () => labels[window.tenantI18n?.language] || labels.ru;
   function el(tag, value = '', cls = '') {
@@ -346,7 +347,8 @@
     if((!view.ctx.staff||data?.staff_work===true)&&work&&Number.isSafeInteger(work.revision)&&work.revision>0&&Array.isArray(offered)){
       const [action]=offered;
       if(offered.length===1&&((action==='accept'&&work.state==='waiting')
-                         ||(action==='close'&&work.state==='accepted'))){
+                         ||(action==='close'&&work.state==='accepted')
+                         ||(action==='start'&&view.ctx.staff&&work.state==='closed'))){
         view.work=work; view.action=action;
       }
     }
@@ -354,7 +356,7 @@
     view.workButton.disabled=!!(view.pending||view.mutating);
     view.workBar.hidden=!view.action;
     view.workBar.style.display=view.action?'':'none';
-    if(view.action)setText(view.workButton,workWords()[view.action==='accept'?0:1]);
+    if(view.action)setText(view.workButton,view.action==='start'?resumeLabel():workWords()[view.action==='accept'?0:1]);
   }
 
   async function runWork(view) {
@@ -377,12 +379,12 @@
       }
       const next=await res.json();
       if(chat!==view||!still(ctx)||document.hidden||Date.now()>=proof)return;
-      if(next.can_reply!==false||next.work?.state!==(action==='accept'?'accepted':'closed')
+      if(next.can_reply!==false||next.work?.state!==(action==='close'?'closed':'accepted')
           ||next.work?.revision!==work.revision+1){
         throw new Error('Unexpected TikTok work state');
       }
       showWork(view,next); showReply(view,null);
-      setText(view.workStatus,workWords()[action==='accept'?2:3]); view.workStatus.hidden=false;
+      setText(view.workStatus,workWords()[action==='close'?3:2]); view.workStatus.hidden=false;
     }catch(err){
       if(chat!==view||!still(ctx)||document.hidden||Date.now()>=proof)return;
       if([401,403,404].includes(err.status))hideHistory(view);

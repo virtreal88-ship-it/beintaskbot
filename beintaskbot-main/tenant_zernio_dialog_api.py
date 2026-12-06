@@ -151,15 +151,26 @@ def staff_worker_route(*,member,canonical_origin,env=None,connection=None):
             cur.execute("SET LOCAL lock_timeout='1s'")
             cur.execute("SET LOCAL statement_timeout='5s'")
             data=reader(cur,profile,cfg,**args,**({"offer_work":work_enabled(env)} if detail else {}))
+            from tenant_zernio_direct_info import enrich_authorized_result, info_enabled
+            if info_enabled(env):
+                # The staff reader already emitted its signed preview. The
+                # enrichment here must not read wider fallback message data.
+                data=enrich_authorized_result(cur,cfg,data,detail=detail,include_preview=False)
             if detail and env.get("ZERNIO_TIKTOK_STAFF_SEND_PILOT")=="1":
                 from tenant_zernio_staff_send_pilot import browser_offer
                 if (offer := browser_offer(cur,profile,cfg,data,env)) is not None:
                     data["staff_send_test"]=offer
             if detail and env.get("ZERNIO_TIKTOK_STAFF_REPLY_ENABLED")=="1":
-                from tenant_zernio_staff_reply import offer as staff_reply_offer
+                from tenant_zernio_staff_reply import can_reopen, offer as staff_reply_offer
                 if (manual := staff_reply_offer(cur,profile,cfg,data,env)) is not None:
                     data["manual_reply"]=manual
                     data["can_reply"]=True
+                elif data.get("work_state")=="closed":
+                    from tenant_zernio_staff_access import principal, route_work, work_payload
+                    subject=principal(cur,profile,cfg.source_id,cfg.account_id,cfg.incarnation,receiver=cfg)
+                    row=route_work(cur,subject,data["thread"],expected_revision=data["journal_source_revision"])
+                    if can_reopen(cur,subject,cfg,data["thread"],row,env):
+                        data.update(work_payload(subject,row,reopen=True))
             return data
 
     def error(code,status):
