@@ -15,7 +15,7 @@ class Workspace(Handler):
         if not self.path.startswith('/app?'):
             return super().do_GET()
         boot = BOOT.replace("window.tenantProfileSnapshot=profile", """
-            profile.capabilities.tiktok_inbox=channel;
+            profile.capabilities.tiktok_zernio_read={source_id:channel,dialogs:true,staff_read:true};
             profile.capabilities.dialog_company_binding=true;
             window.tenantProfileSnapshot=profile""")
         boot += """
@@ -28,17 +28,18 @@ class Workspace(Handler):
             return new Response(JSON.stringify({success:true,company_set:{companies:[{id:tenant,name:'Demo company',revision:'1'}],
               active_company_id:tenant,can_manage:true,can_search_operator:false}}),{headers:{'Content-Type':'application/json'}});
           }
-          if(!url.pathname.endsWith('/integrations/tiktok/dialogs'))return originalFetch(target,options);
-          const state={thread:'demo',title:'Synthetic customer',state:'accepted',operator:'33',
-            revision:1,unread:2,preview:'Synthetic preview',last_message_at:1792749660,
-            dialog_company_name:'Demo company',confirmed_phone:'+994501234567',can_reply:true};
-          const history=messages.map((m,index)=>({message:String(index+1),sender:index?'operator':'customer',
-            outgoing:!!index,body:m.body,sent_at:Date.parse(m.happened_at)/1000,sequence:index+1}));
-          const result=q.has('thread')?{messages:history,work:state,can_reply:true}:
-            {dialogs:[state],related_documents_available:true};
+          if(!url.pathname.endsWith('/integrations/tiktok/zernio/dialogs/staff'))return originalFetch(target,options);
+          const state={thread:'demo',peer:{verified:true,display_name:'Synthetic customer',username:'demo_peer'},
+            journal_source_revision:'a'.repeat(64),work_state:'accepted',preview:'Synthetic preview',
+            last_message_at:'2026-11-20T13:00:00Z',shadow:true};
+          const history=messages.map((m,index)=>({message:String(index+1),
+            outgoing:Number(!!index),body:m.body,sent_at:m.happened_at,attachments:[]}));
+          const result=q.has('thread')?{...state,messages:history,read_only:true,can_reply:true,staff_work:true,
+            work:{state:'accepted',revision:2},manual_reply:{version:1,work_revision:2},
+            work_actions:['close'],next_before:null}:{shadow:true,dialogs:[state],next_before:null};
           return new Response(JSON.stringify(result),{headers:{'Content-Type':'application/json'}});
         };"""
-        assets=['tenant-operator-i18n','tenant-dialog-company','tenant-dialog-composer','tenant-dialog-source-tabs','tenant-tiktok-dialogs','tenant-operator-dialogs']
+        assets=['tenant-operator-i18n','tenant-dialog-company','tenant-dialog-composer','tenant-dialog-source-tabs','tenant-zernio-trial','tenant-operator-dialogs']
         html=re.sub(r'<script\b[^>]*>[\s\S]*?</script>','',(ROOT/'docs/tenant-app.html').read_text('utf8'))
         body=html.replace('</body>','<script>'+boot+'</script>'+''.join(
             '<script src="/assets/'+asset+'.js"></script>' for asset in assets)+'</body>').encode()
@@ -60,11 +61,12 @@ def test_dialog_provider_layout(width,height,theme):
     output=os.getenv('DIALOG_SCREENSHOTS')
     try:
         with sync_playwright() as client:
-            browser=client.chromium.launch(channel='chrome')
+            executable=os.getenv('PLAYWRIGHT_CHROMIUM_EXECUTABLE')
+            browser=client.chromium.launch(**({'executable_path':executable,'args':['--no-sandbox']} if executable else {'channel':'chrome'}))
             page=browser.new_page(viewport={'width':width,'height':height},color_scheme=theme)
             try:
                 url=f'http://127.0.0.1:{server.server_port}/app?view=dialogs&theme={theme}'
-                for provider,selector in [('whatsapp','[data-open-operator]'),('tiktok','[data-thread-key]')]:
+                for provider,selector in [('whatsapp','[data-open-operator]'),('tiktok','[data-zernio-list-row]')]:
                     if provider=='tiktok':
                         page.close()
                         page=browser.new_page(viewport={'width':width,'height':height},color_scheme=theme)
@@ -88,8 +90,12 @@ def test_dialog_provider_layout(width,height,theme):
                     page.locator('.operator-message').filter(has_text='Synthetic employee reply').first.wait_for()
                     composer=page.locator('.operator-composer:visible').first
                     assert composer.locator('textarea[rows="1"]').count()==1
-                    assert composer.locator('.operator-composer-actions .operator-active-lifecycle-actions').count()==1
-                    assert composer.locator('.operator-composer-actions button.operator-icon-action svg').count()>=1
+                    if provider=='tiktok':
+                        assert page.locator('[data-zernio-work]:visible').count()==1
+                        assert page.locator('[data-zernio-reply] button[type="submit"]').count()==1
+                    else:
+                        assert composer.locator('.operator-composer-actions .operator-active-lifecycle-actions').count()==1
+                        assert composer.locator('.operator-composer-actions button.operator-icon-action svg').count()>=1
                     if output:
                         page.screenshot(path=str(dest/(stem+'-chat.png')))
             finally:

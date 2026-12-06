@@ -389,18 +389,12 @@ def handlers(context: AuthApiContext) -> dict[str, Callable]:
                 from tenant_zernio_roster_api import configured_capability as zernio_roster_capability
                 if zernio_roster:=await session_io.run(zernio_roster_capability,profile):
                     capabilities["tiktok_zernio_roster"]=zernio_roster
-            from tenant_tiktok_api import pilot_owner
             from tenant_instagram_api import owner_access as instagram_owner
             if instagram_owner(profile):
                 capabilities['instagram_gateway'] = True
             import tenant_instagram_source
             if tenant_instagram_source.allowed(profile):
                 capabilities['instagram_inbox'] = tenant_instagram_source.source_for(profile['tenant_id'])
-            from tenant_tiktok_source import source_access, source_for
-            if source_access(profile):
-                capabilities["tiktok_inbox"] = source_for(profile["tenant_id"])
-            if pilot_owner(profile):
-                capabilities["tiktok_gateway"] = True
             from tenant_dialog_company_binding import feature_for as dialog_company_feature_for
             from tenant_beinsystems_operator_access import widget_allowed
             if widget_allowed(profile) and any(r.get("provider") == "beinsystems_operator" and

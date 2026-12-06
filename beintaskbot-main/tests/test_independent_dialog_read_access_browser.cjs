@@ -484,9 +484,9 @@ async function scenario(browser,kind,{mobileResume=false}={}){
 }
 (async()=>{const browser=await chromium.launch({args:['--no-sandbox'],...(process.env.PLAYWRIGHT_CHROME_PATH?{executablePath:process.env.PLAYWRIGHT_CHROME_PATH}:{})});try{
  if(process.env.DIALOG_TEST_MOBILE_RESUME!=='1'){
-   for(const provider of (process.env.DIALOG_TEST_PROVIDER?[process.env.DIALOG_TEST_PROVIDER]:['connect','connect-group','tiktok','instagram']))await scenario(browser,provider);
+   for(const provider of (process.env.DIALOG_TEST_PROVIDER?[process.env.DIALOG_TEST_PROVIDER]:['connect','connect-group','instagram']))await scenario(browser,provider);
  }
  if(process.env.DIALOG_TEST_MOBILE_RESUME==='1'||!process.env.DIALOG_TEST_PROVIDER)
-   for(const provider of (process.env.DIALOG_TEST_PROVIDER?[process.env.DIALOG_TEST_PROVIDER]:['connect','instagram','tiktok']))
+   for(const provider of (process.env.DIALOG_TEST_PROVIDER?[process.env.DIALOG_TEST_PROVIDER]:['connect','instagram']))
      await scenario(browser,provider,{mobileResume:true});
 }finally{await browser.close();}})().catch(error=>{console.error(error);process.exitCode=1;});

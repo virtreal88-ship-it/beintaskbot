@@ -145,52 +145,20 @@ async function marketplaceRemembered(){
  }finally{b.close();}
  console.log('PASS marketplace card retention: browser tab, app navigation/TTL, credential clearing, explicit Close, role change, logout');
 }
-async function tiktokPairingSurvivesProfileRefresh(){
- const profile={...owner,capabilities:{...owner.capabilities,tiktok_gateway:true}};
+async function tiktokNoLongerOpensBrowserPairing(){
+ const profile={...owner,capabilities:{...owner.capabilities,tiktok_gateway:true,tiktok_zernio_read:{dialogs:true}}};
  const b=fixture({view:'integrations',core:true,workspace:true,profile});
- const d=b.w.document, calls=[];
- let pairing=null;
- b.w.tenantTikTokDialogs={api:async(member,params,body)=>{
-  const action=body?.action||'read';
-  calls.push({action,card:params.card});
-  if(action==='connect')pairing=params.card;
-  if(action==='close'&&pairing===params.card)pairing=null;
-  return pairing===params.card
-   ? {state:'pairing',qr:'dGVzdA==',qr_remaining_ms:55000}
-   : {state:pairing?'pairing_elsewhere':'disconnected'};
- }};
- const panel=()=>d.querySelector('[data-tiktok-connection]');
- const closes=()=>calls.filter(call=>call.action==='close');
- async function open(){
+ const d=b.w.document;
+ try {
   await until(()=>d.querySelector('#chakra-integrations-root button'),'catalog');
   let card=[...d.querySelectorAll('#chakra-integrations-root *')].find(n=>!n.childElementCount&&n.textContent==='TikTok');
   while(card&&!card.querySelector('button'))card=card.parentElement;
   card.querySelector('button').click();
-  await until(()=>panel()?.querySelector('button'),'TikTok connect button');
-  panel().querySelector('button').click();
-  await until(()=>panel()?.querySelector('[role="timer"]'),'active QR');
-  return pairing;
- }
- try {
-  const first=await open();
-  const fresh={...profile,member:{...profile.member,updated_at:'updated'}};
-  b.profile(fresh);await tick();
-  assert.equal(closes().length,0,'background profile refresh cancelled the QR');
-  b.emit('tenant-auth-pending');
-  assert.ok(d.documentElement.hasAttribute('data-tenant-panels-pending'));
-  b.profile(fresh);await tick();
-  assert.equal(closes().length,0,'same-owner reauthorization cancelled the QR');
-  assert.ok(panel().querySelector('[role="timer"]'));
-  assert.ok(calls.every(call=>call.card===first),'the same card must own the attempt throughout');
-  [...d.querySelectorAll('#integrationMarketplaceDialog button')].find(n=>n.textContent==='Close').click();
-  await until(()=>closes().length===1,'explicit close cancels the attempt');
-  const second=await open();
-  assert.notEqual(second,first);
-  b.profile({...profile,capabilities:{...profile.capabilities,tiktok_gateway:false}});
-  await until(()=>!panel()&&closes().length===2,'revoking access releases the second attempt');
-  assert.deepEqual(closes().map(call=>call.card),[first,second]);
+  await until(()=>d.querySelector('[data-tiktok-zernio-status]'),'Zernio-only connection status');
+  assert.match(d.querySelector('[data-tiktok-zernio-status]').textContent,/Zernio/);
+  assert.ok(!d.querySelector('[data-tiktok-connection]'));
+  assert.ok(b.requests.every(r=>!String(r.url).includes('/tiktok/dialogs')));
  }finally{b.close();}
- console.log('PASS TikTok QR survives refresh and reauthorization, explicit close and permission revocation cancel it');
 }
 async function operatorCredentialsNeverRetained(){
  const profile={...owner,integrations:[{provider:'beinsystems_operator',status:'connected',updated_at:'old-status'}]};
@@ -324,4 +292,4 @@ async function isolation(){
   const focus=fixture({view:'integrations',core:true,reactDelay:150});try{await until(()=>focus.nonProfile().length>=5&&focus.w.document.querySelector('#chakra-integrations-root input'),'integration form after asynchronous React commit');const before=focus.nonProfile().length;assert.ok(before>=5);for(const path of ['/api/platform/connect/access','/api/platform/integrations/connect','/api/platform/integrations/connect/diagnostics','/api/platform/linear/settings','/api/platform/chat/ai/settings'])assert.ok(focus.nonProfile().some(r=>r.url===path),'permitted Integrations view loads '+path);const search=focus.w.document.querySelector('#chakra-integrations-root input');focus.resumeReact();search.value='OpenAI';search.dispatchEvent(new focus.w.Event('input',{bubbles:true}));focus.w.dispatchEvent(new focus.w.Event('focus'));await until(()=>focus.nonProfile().length>=before+5,'same-scope integration refresh');assert.equal(focus.nonProfile().length,before+5,'same-scope reauthorization reloads visible integration status');focus.profile({...owner,member:{...owner.member,tenant_id:'tenant-b'},account:{first_name:'Synthetic B'}});await tick();assert.ok(!focus.w.document.body.textContent.includes('Synthetic A'));}finally{focus.close();}
  console.log('PASS tenant/user switch, delayed responses, logout, common news visibility with independent reviewer revocation, same-scope focus');
 }
-(async()=>{const index=process.argv.indexOf('--baseline-ref');if(index>=0)return measurement(process.argv[index+1]);await tiktokPairingSurvivesProfileRefresh();await measurement();await profileShape();await delayedBootstrap();await navigation();await integrations();await marketplaceModal();await marketplaceRemembered();await operatorCredentialsNeverRetained();await nativeWhatsAppReturn();await dirtyReauthorization();await isolation();})().catch(e=>{console.error(e);process.exitCode=1;});
+(async()=>{const index=process.argv.indexOf('--baseline-ref');if(index>=0)return measurement(process.argv[index+1]);await tiktokNoLongerOpensBrowserPairing();await measurement();await profileShape();await delayedBootstrap();await navigation();await integrations();await marketplaceModal();await marketplaceRemembered();await operatorCredentialsNeverRetained();await nativeWhatsAppReturn();await dirtyReauthorization();await isolation();})().catch(e=>{console.error(e);process.exitCode=1;});

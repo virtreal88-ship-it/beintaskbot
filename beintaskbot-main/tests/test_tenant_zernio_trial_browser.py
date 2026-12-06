@@ -97,8 +97,8 @@ def test_owner_reads_both_existing_panes_and_never_polls_old_gateway(width,actio
 
             await page.route("**/*",route_)
             await page.goto(ORIGIN+"/app?view=dialogs&lang=ru")
-            for script in ("tenant-operator-i18n.js","tenant-dialog-company.js","tenant-tiktok-comments.js",
-                           "tenant-tiktok-dialogs.js","tenant-zernio-trial.js","tenant-operator-dialogs.js"):
+            for script in ("tenant-operator-i18n.js","tenant-dialog-company.js",
+                           "tenant-zernio-trial.js","tenant-operator-dialogs.js"):
                 await page.add_script_tag(path=str(docs/script))
             selected=await page.locator("#operatorChannel").evaluate("""(el,value)=>{
               el.value=value;el.dispatchEvent(new Event('change',{bubbles:true}));return el.value;
@@ -240,7 +240,7 @@ def test_owner_reads_both_existing_panes_and_never_polls_old_gateway(width,actio
 
 
 @pytest.mark.parametrize("width",[1366,390])
-@pytest.mark.parametrize("offer",[False,True,"pilot","pilot-timeout","reply","reply-timeout","contact","company","draft","image"])
+@pytest.mark.parametrize("offer",[False,True,"pilot","pilot-timeout","reply","reply-timeout","reply-stale","contact","company","draft","image"])
 def test_staff_work_hints_and_revocation(width,offer):
     async def browser_test():
         docs=ROOT/"docs"
@@ -252,7 +252,8 @@ def test_staff_work_hints_and_revocation(width,offer):
         contacts=[]
         phone=None
         pilot=offer in ("pilot","pilot-timeout")
-        reply=offer in ("reply","reply-timeout","draft","image")
+        reply=offer in ("reply","reply-timeout","reply-stale","draft","image")
+        work_revision=2
         ai_calls=[]
         draft_gate=asyncio.Event()
         pilot_payload={"request_id":"00000000-0000-0000-0000-000000001111",
@@ -270,7 +271,7 @@ def test_staff_work_hints_and_revocation(width,offer):
             page.set_default_timeout(8000)
 
             async def respond(route):
-                nonlocal claimed,phone
+                nonlocal claimed,phone,work_revision
                 req=route.request
                 url=urlsplit(req.url)
                 if url.netloc!="crm.example":
@@ -322,6 +323,9 @@ def test_staff_work_hints_and_revocation(width,offer):
                         sends.append(data)
                         if offer=="reply-timeout":
                             return await route.abort()
+                        if offer=="reply-stale" and len(sends)==1:
+                            work_revision=3
+                            return await route.fulfill(json={"state":"not_sent","request_id":data["request_id"]})
                         return await route.fulfill(json={"state":"accepted","request_id":data["request_id"]})
                     if paths==TRIAL+"dialogs/contact" and offer=="contact" and claimed and not revoked:
                         assert req.method=="POST"
@@ -347,9 +351,9 @@ def test_staff_work_hints_and_revocation(width,offer):
                             **({"staff_send_test":pilot_payload} if pilot and claimed else {}),
                             **({"contact":{"phone":phone,"revision":int(bool(phone)),"can_edit":claimed}}
                                 if offer=="contact" else {}),
-                            **({"can_reply":True,"manual_reply":{"version":1,"work_revision":2,"draft":offer=="draft","image":offer=="image"}} if reply and claimed else {}),
+                            **({"can_reply":True,"manual_reply":{"version":1,"work_revision":work_revision,"draft":offer=="draft","image":offer=="image"}} if reply and claimed else {}),
                             "work":{"state":"accepted" if claimed or not offer else "waiting",
-                                    "revision":2 if claimed or not offer else 1},
+                                    "revision":work_revision if claimed or not offer else 1},
                             "work_actions":["close" if claimed or not offer else "accept"]})
                     return await route.fulfill(json={"shadow":True,"next_before":None,"dialogs":[
                         {**payload,"last_message_at":"2026-12-05T13:00:00Z","preview":"Scoped staff preview"}]})
@@ -357,8 +361,8 @@ def test_staff_work_hints_and_revocation(width,offer):
 
             await page.route("**/*",respond)
             await page.goto(ORIGIN+"/app?view=dialogs&lang=ru")
-            for script in ("tenant-operator-i18n.js","tenant-dialog-company.js","tenant-tiktok-comments.js",
-                           "tenant-tiktok-dialogs.js","tenant-zernio-trial.js","tenant-operator-dialogs.js"):
+            for script in ("tenant-operator-i18n.js","tenant-dialog-company.js",
+                           "tenant-zernio-trial.js","tenant-operator-dialogs.js"):
                 await page.add_script_tag(path=str(docs/script))
             await page.locator("#operatorChannel").evaluate("""(el,v)=>{
                 el.value=v;el.dispatchEvent(new Event('change',{bubbles:true}));
@@ -425,6 +429,19 @@ def test_staff_work_hints_and_revocation(width,offer):
                 await inbox.get_by_text("Ответ принят TikTok").wait_for()
                 assert len(sends)==1 and sends[0]["thread"]==THREAD
                 assert not await inbox.get_by_text("fixture.png",exact=True).is_visible()
+            elif offer=="reply-stale":
+                composer=inbox.locator("[data-zernio-reply] textarea")
+                submit=inbox.locator("[data-zernio-reply] button[type=submit]")
+                await composer.fill("Пример ответа")
+                async with page.expect_response(lambda r:r.request.method=="GET" and r.url.startswith(ORIGIN+TRIAL+"dialogs/staff?") and "thread=" in r.url) as history:
+                    await submit.click()
+                    await inbox.get_by_text("Ответ не отправлен.",exact=True).wait_for()
+                assert (await (await history.value).json())["manual_reply"]["work_revision"]==3
+                assert len(sends)==1 and await composer.input_value()=="Пример ответа"
+                await submit.click()
+                await inbox.get_by_text("Ответ принят TikTok").wait_for()
+                assert len(sends)==2 and sends[0]["expected_work_revision"]==2 and sends[1]["expected_work_revision"]==3
+                assert sends[0]["request_id"]!=sends[1]["request_id"] and sends[1]["text"]=="Пример ответа"
             elif reply:
                 await inbox.locator("[data-zernio-reply] textarea").fill("Пример ответа")
                 reply_button=inbox.locator("[data-zernio-reply] button[type=submit]")
