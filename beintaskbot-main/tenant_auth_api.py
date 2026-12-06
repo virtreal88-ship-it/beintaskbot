@@ -385,6 +385,10 @@ def handlers(context: AuthApiContext) -> dict[str, Callable]:
                     zernio_staff=await session_io.run(configured_staff_capability,profile)
                     if zernio_staff:
                         capabilities["tiktok_zernio_read"]=zernio_staff
+            if os.getenv("ZERNIO_TIKTOK_STAFF_ROSTER_ENABLED")=="1" and profile.get("role")=="owner":
+                from tenant_zernio_roster_api import configured_capability as zernio_roster_capability
+                if zernio_roster:=await session_io.run(zernio_roster_capability,profile):
+                    capabilities["tiktok_zernio_roster"]=zernio_roster
             from tenant_tiktok_api import pilot_owner
             from tenant_instagram_api import owner_access as instagram_owner
             if instagram_owner(profile):
