@@ -262,6 +262,25 @@ class TenantAuthTests(unittest.IsolatedAsyncioTestCase):
         response = await self.api["me"](Request())
         self.assertEqual(payload(response)["members"], [])
 
+    async def test_me_advertises_zernio_roster_only_for_owner_behind_flag(self):
+        import os
+        from unittest.mock import patch
+        from tenant_zernio_roster_api import ENABLED
+
+        roster={"source_id":"00000000-0000-4000-8000-000000000201"}
+        with patch("tenant_zernio_roster_api.configured_capability",return_value=roster) as cap:
+            with patch.dict(os.environ,{ENABLED:"0"}):
+                self.assertNotIn("tiktok_zernio_roster",payload(await self.api["me"](Request()))["capabilities"])
+                cap.assert_not_called()
+            with patch.dict(os.environ,{ENABLED:"1"}):
+                body=payload(await self.api["me"](Request()))
+                self.assertEqual(body["capabilities"]["tiktok_zernio_roster"],roster)
+                cap.assert_called_once_with(self.profile)
+                cap.reset_mock()
+                self.profile["role"]="admin"
+                self.assertNotIn("tiktok_zernio_roster",payload(await self.api["me"](Request()))["capabilities"])
+                cap.assert_not_called()
+
     async def test_me_fails_closed_only_for_templates_when_readiness_probe_fails(self):
         def unavailable(_profile):
             raise RuntimeError("synthetic schema probe failure")
