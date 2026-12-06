@@ -20,6 +20,10 @@ MANAGED_CALL_MAX_SECONDS = 3600
 FINAL = {'ended', 'failed'}
 LIVE = {'incoming', 'starting', 'ringing', 'connected', 'ending', 'unknown'}
 ID = re.compile(r'^[A-Za-z0-9_-]{5,160}$')
+# Identical predicate for the sparse index and the repair pass. NULL result,
+# or a result with no SDP, does not require an update on its own.
+_DIRTY_CALL_COMMAND = "(payload <> '{}'::jsonb OR result ? 'sdp_answer')"
+_RECORDING_OFFER_INTERVAL_SECONDS = 5
 
 
 def _advertised_live_call_limit(config, snapshot):
@@ -36,6 +40,7 @@ def migrate(cur):
       last_seen TIMESTAMPTZ NOT NULL DEFAULT now(), seq BIGINT NOT NULL DEFAULT 0,
       connected BOOLEAN NOT NULL DEFAULT FALSE, PRIMARY KEY(tenant_id,gateway_id))''')
     cur.execute('ALTER TABLE saas_browser_call_gateways ADD COLUMN IF NOT EXISTS max_seconds INTEGER NOT NULL DEFAULT 120')
+    cur.execute('ALTER TABLE saas_browser_call_gateways ADD COLUMN IF NOT EXISTS recordings_offered_at TIMESTAMPTZ')
     cur.execute('''CREATE TABLE IF NOT EXISTS saas_browser_calls (
       id UUID PRIMARY KEY, tenant_id UUID NOT NULL REFERENCES saas_tenants(id) ON DELETE CASCADE, gateway_id UUID NOT NULL,
       boot_id UUID NOT NULL, channel_id UUID NOT NULL, conversation_id TEXT NOT NULL,
@@ -52,6 +57,8 @@ def migrate(cur):
       boot_id UUID NOT NULL, op TEXT NOT NULL, payload JSONB NOT NULL,
       state TEXT NOT NULL DEFAULT 'pending', result JSONB,
       created_at TIMESTAMPTZ NOT NULL DEFAULT now(), UNIQUE(call_id,op))''')
+    cur.execute(f'''CREATE INDEX IF NOT EXISTS saas_browser_call_commands_dirty
+      ON saas_browser_call_commands(tenant_id,call_id) WHERE {_DIRTY_CALL_COMMAND}''')
     cur.execute('''CREATE TABLE IF NOT EXISTS saas_browser_call_cancellations (
       tenant_id UUID NOT NULL REFERENCES saas_tenants(id) ON DELETE CASCADE,
       actor_id BIGINT NOT NULL, client_request UUID NOT NULL,
@@ -386,6 +393,17 @@ def _action(profile,data,c):
         return _public(row,actor)
 
 
+def _scrub_terminal_commands(cur, config):
+    # Use this gateway, but not this boot: a restart must repair dirty terminal
+    # commands left by an earlier boot, without visiting clean history rows.
+    cur.execute(f"""UPDATE saas_browser_call_commands q
+      SET payload='{{}}'::jsonb, result=q.result-'sdp_answer'
+      FROM saas_browser_calls c
+      WHERE q.tenant_id=%s::uuid AND c.id=q.call_id AND c.tenant_id=q.tenant_id
+        AND c.gateway_id=%s::uuid AND c.state IN ('ended','failed')
+        AND {_DIRTY_CALL_COMMAND}""",(config['tenant_id'],config['gateway_id']))
+
+
 def sync(c,data):
     """Ordered gateway snapshot plus durable command acknowledgements.
 
@@ -423,7 +441,10 @@ def sync(c,data):
         _lock(cur,c)
         cur.execute('SELECT 1 FROM saas_browser_call_retired_boots WHERE tenant_id=%s::uuid AND gateway_id=%s::uuid AND boot_id=%s::uuid',(c['tenant_id'],c['gateway_id'],boot))
         if cur.fetchone():raise TenantLinearError('gateway_retired_process',409)
-        cur.execute('SELECT *,last_seen>now()-interval \'20 seconds\' AS fresh FROM saas_browser_call_gateways WHERE tenant_id=%s::uuid AND gateway_id=%s::uuid FOR UPDATE',(c['tenant_id'],c['gateway_id']))
+        cur.execute("""SELECT *,last_seen>now()-interval '20 seconds' AS fresh,
+          recordings_offered_at IS NULL OR recordings_offered_at<=now()-(%s * interval '1 second') AS recordings_due
+          FROM saas_browser_call_gateways WHERE tenant_id=%s::uuid AND gateway_id=%s::uuid FOR UPDATE""",
+          (_RECORDING_OFFER_INTERVAL_SECONDS,c['tenant_id'],c['gateway_id']))
         old=cur.fetchone()
         if old and str(old['boot_id'])!=boot:
             if c.get('managed') and str(old['boot_id']) in closed:
@@ -449,6 +470,7 @@ def sync(c,data):
             cur.execute('INSERT INTO saas_browser_call_retired_boots(tenant_id,gateway_id,boot_id) VALUES(%s,%s,%s) ON CONFLICT DO NOTHING',(c['tenant_id'],c['gateway_id'],str(old['boot_id'])))
         if old and str(old['boot_id'])==boot and seq<int(old['seq']):raise TenantLinearError('gateway_stale_snapshot',409)
         fresh=not old or str(old['boot_id'])!=boot or seq>int(old['seq'])
+        offer_recordings=fresh and (not old or str(old['boot_id'])!=boot or old['recordings_due'])
         if fresh:
             for result in results:
                 cur.execute('''SELECT q.*,c.provider_id,c.state AS call_state FROM saas_browser_call_commands q
@@ -479,6 +501,8 @@ def sync(c,data):
                   RETURNING id,tenant_id,channel_id,conversation_id,lead_id,direction,actor_id,ended_at''',
                   (c['tenant_id'],c['gateway_id'],boot,item['provider_id'],item['peer_jid']))
                 ended_call=cur.fetchone()
+                if ended_call:
+                    offer_recordings=True
                 if c.get('managed') and item.get('caller'):
                     from tenant_call_identity import enrich
                     # Identity can arrive after the first ended snapshot. Only
@@ -536,13 +560,13 @@ def sync(c,data):
                         note_inbound_call(cur,c['tenant_id'],c['channel_id'],target['conversation_id'],incoming_id)
             from tenant_call_diagnostics import save_gateway
             save_gateway(cur,c,boot,active+ended)
-            cur.execute('''UPDATE saas_browser_call_commands q SET payload='{}'::jsonb,result=result-'sdp_answer'
-              FROM saas_browser_calls c WHERE c.id=q.call_id AND c.tenant_id=%s::uuid AND c.state IN ('ended','failed')''',(c['tenant_id'],))
-            cur.execute('''INSERT INTO saas_browser_call_gateways(tenant_id,gateway_id,boot_id,seq,connected,max_seconds)
-              VALUES(%s,%s,%s,%s,%s,%s) ON CONFLICT(tenant_id,gateway_id) DO UPDATE SET
-              boot_id=EXCLUDED.boot_id,seq=EXCLUDED.seq,connected=EXCLUDED.connected,max_seconds=EXCLUDED.max_seconds,last_seen=now()''',
+            _scrub_terminal_commands(cur,c)
+            cur.execute('''INSERT INTO saas_browser_call_gateways(tenant_id,gateway_id,boot_id,seq,connected,max_seconds,recordings_offered_at)
+              VALUES(%s,%s,%s,%s,%s,%s,CASE WHEN %s THEN now() ELSE NULL END) ON CONFLICT(tenant_id,gateway_id) DO UPDATE SET
+              boot_id=EXCLUDED.boot_id,seq=EXCLUDED.seq,connected=EXCLUDED.connected,max_seconds=EXCLUDED.max_seconds,last_seen=now(),
+              recordings_offered_at=COALESCE(EXCLUDED.recordings_offered_at,saas_browser_call_gateways.recordings_offered_at)''',
               (c['tenant_id'],c['gateway_id'],boot,seq,data['connected'],
-               _advertised_live_call_limit(c, data)))
+               _advertised_live_call_limit(c, data),offer_recordings))
         cur.execute("SELECT *,browser_seen<now()-interval '15 seconds' AS browser_gone FROM saas_browser_calls WHERE tenant_id=%s::uuid AND gateway_id=%s::uuid AND boot_id=%s::uuid AND state NOT IN ('ended','failed') AND actor_id IS NOT NULL",(c['tenant_id'],c['gateway_id'],boot))
         for row in cur.fetchall():
             try:
@@ -557,20 +581,25 @@ def sync(c,data):
                   (cause,c['tenant_id'],str(row['id'])))
                 _command(cur,c,row,'end')
                 cur.execute("UPDATE saas_browser_calls SET state='ending',updated_at=now() WHERE id=%s::uuid",(str(row['id']),))
-        cur.execute('''SELECT q.id,q.call_id,q.op,q.payload,c.provider_id,c.peer_jid,c.actor_id,c.state AS call_state
+        cur.execute('''SELECT q.id,q.call_id,q.op,q.payload,q.state,c.provider_id,c.peer_jid,c.actor_id,c.state AS call_state
           FROM saas_browser_call_commands q JOIN saas_browser_calls c ON c.id=q.call_id
           WHERE q.tenant_id=%s::uuid AND q.boot_id=%s::uuid AND c.gateway_id=%s::uuid AND q.state<>'done'
           ORDER BY q.created_at,q.id LIMIT 1''',(c['tenant_id'],boot,c['gateway_id']))
         commands=[]
         for row in cur.fetchall():
-            cur.execute("UPDATE saas_browser_call_commands SET state='dispatched' WHERE id=%s::uuid",(str(row['id']),))
+            if row['state']=='pending':
+                cur.execute("UPDATE saas_browser_call_commands SET state='dispatched' WHERE id=%s::uuid AND state='pending'",(str(row['id']),))
             commands.append({'id':str(row['id']),'call_id':str(row['call_id']),'op':row['op'],
                 'provider_id':row['provider_id'],'peer_jid':row['peer_jid'],'payload':row['payload'],
                 'cancelled':row['call_state'] in FINAL or (row['call_state']=='ending' and row['op'] in {'start','accept'})})
-        cur.execute('''SELECT id,provider_id,recording_id FROM saas_browser_calls WHERE tenant_id=%s::uuid AND gateway_id=%s::uuid
-          AND (boot_id=%s::uuid OR %s) AND consent=TRUE AND provider_id IS NOT NULL
-          AND created_at>now()-interval '24 hours' ORDER BY (recording_id IS NULL) DESC,created_at ASC LIMIT 20''',(c['tenant_id'],c['gateway_id'],boot,bool(c.get('managed'))))
-        recordings=[{'call_id':str(r['id']),'provider_id':r['provider_id'],'saved':bool(r['recording_id'])} for r in cur.fetchall()]
+        recordings=[]
+        # Upload offers are not on the signaling path. The engine retries
+        # unacknowledged uploads; keep recovery across restarts and lost polls.
+        if offer_recordings:
+            cur.execute('''SELECT id,provider_id,recording_id FROM saas_browser_calls WHERE tenant_id=%s::uuid AND gateway_id=%s::uuid
+              AND (boot_id=%s::uuid OR %s) AND consent=TRUE AND provider_id IS NOT NULL
+              AND created_at>now()-interval '24 hours' ORDER BY (recording_id IS NULL) DESC,created_at ASC LIMIT 20''',(c['tenant_id'],c['gateway_id'],boot,bool(c.get('managed'))))
+            recordings=[{'call_id':str(r['id']),'provider_id':r['provider_id'],'saved':bool(r['recording_id'])} for r in cur.fetchall()]
         return {'commands':commands,'recordings':recordings,'ack_seq':seq}
 
 
