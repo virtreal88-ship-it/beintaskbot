@@ -12,7 +12,7 @@ from tenant_tiktok_source import policy_key, save_external_source_members
 from tenant_zernio_direct_fresh_guard import CompleteProviderWindow, LegacyRetirement, PilotApproval, _body_digest
 from tenant_zernio_direct_send_api import ENDPOINT, worker_route
 from tenant_zernio_direct_work import _at
-from tenant_zernio_staff_send_pilot import migrate_retirement, pilot_worker_route
+from tenant_zernio_staff_send_pilot import TEST_TEXT, browser_offer, migrate_retirement, pilot_worker_route
 from tenant_zernio_outbox import bind_verified_route, enable_after_cutover, migrate
 from tenant_zernio_staff_access import apply_work
 from test_tenant_zernio_client import Response, Session
@@ -33,7 +33,7 @@ def test_current_staff_post_is_one_attempt_and_scope_is_checked(setup,provider_t
     thread="new"
     route=(*scope.scope,scope.account_id,thread)
     request=str(uuid4())
-    text="Controlled synthetic reply"
+    text=TEST_TEXT
     receipt=uuid4()
     with db.cursor() as cur:
         migrate(cur)
@@ -48,6 +48,7 @@ def test_current_staff_post_is_one_attempt_and_scope_is_checked(setup,provider_t
         cur.execute("SELECT last_inbound_id, last_inbound_at FROM saas_zernio_tiktok_direct_work WHERE conversation_id=%s",(thread,))
         work=cur.fetchone()
     db.commit()
+    page={"thread":thread,"journal_source_revision":rev,"work":{"state":"accepted","revision":2}}
     now=datetime.now(timezone.utc)
     permit=PilotApproval(route,request,31,2,work["last_inbound_id"],_body_digest({"text":text}),
                          now+timedelta(minutes=10),actor_scope="staff")
@@ -81,6 +82,11 @@ def test_current_staff_post_is_one_attempt_and_scope_is_checked(setup,provider_t
                               "participantId":self.participant,"status":"active"}}
             return Response(body=json.dumps(data).encode())
 
+    with db.cursor() as cur:
+        assert browser_offer(cur,_auth(32),scope,page,env) is None
+        assert browser_offer(cur,_auth(31),scope,page,env)=={"request_id":request,"text":text,"work_revision":2}
+        assert browser_offer(cur,_auth(31),scope,{**page,"thread":"closed"},env) is None
+    db.commit()
     session=Provider()
     def post_count():
         return sum(args[0]=="POST" for args,_ in session.calls)
@@ -129,6 +135,7 @@ def test_current_staff_post_is_one_attempt_and_scope_is_checked(setup,provider_t
                 assert await response.json()=={"state":"unknown" if provider_timeout else "accepted","request_id":request}
             assert post_count()==1
             with db.cursor() as cur:
+                assert browser_offer(cur,_auth(31),scope,page,env) is None
                 save_external_source_members(cur,scope.tenant_id,11,policy_key(scope.source_id),[32,34],1)
             db.commit()
             assert (await client.post(ENDPOINT,json=base,headers=h)).status==404

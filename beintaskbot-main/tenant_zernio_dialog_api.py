@@ -150,7 +150,12 @@ def staff_worker_route(*,member,canonical_origin,env=None,connection=None):
         with connection() as conn,conn.cursor() as cur:
             cur.execute("SET LOCAL lock_timeout='1s'")
             cur.execute("SET LOCAL statement_timeout='5s'")
-            return reader(cur,profile,cfg,**args,**({"offer_work":work_enabled(env)} if detail else {}))
+            data=reader(cur,profile,cfg,**args,**({"offer_work":work_enabled(env)} if detail else {}))
+            if detail and env.get("ZERNIO_TIKTOK_STAFF_SEND_PILOT")=="1":
+                from tenant_zernio_staff_send_pilot import browser_offer
+                if (offer := browser_offer(cur,profile,cfg,data,env)) is not None:
+                    data["staff_send_test"]=offer
+            return data
 
     def error(code,status):
         return web.json_response({"error":code},status=status,headers=HEADERS)

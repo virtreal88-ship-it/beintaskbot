@@ -11,6 +11,7 @@ import os
 
 from aiohttp import ClientSession
 
+from tenant_linear_policy import TenantLinearError
 from tenant_zernio_direct_fresh_guard import LegacyRetirement, PilotApproval
 from tenant_zernio_direct_send_api import worker_route
 from tenant_zernio_direct_work_api import _object
@@ -106,3 +107,54 @@ def pilot_worker_route(*,member,canonical_origin,env=None,connection=None,sessio
     return worker_route(member=member,canonical_origin=canonical_origin,env=env,
                         connection=connection, session=ScopedSession() if session is None else session,
                         approval=approval,read_retirement=read_retirement,provider_quota_pilot=True)
+
+
+TEST_TEXT = "BEIN TEST: CRM TikTok reply"
+
+
+def browser_offer(cur, profile, scope, page, env):
+    """Expose the fixed synthetic action only to the current accepted claimant."""
+    from tenant_zernio_direct_fresh_guard import _body_digest, _latest
+    from tenant_zernio_direct_work import _at
+    from tenant_zernio_staff_access import principal, reply_claim, work_enabled
+
+    approval = configured_approval(env)
+    route = (*scope.scope, scope.account_id, page.get("thread"))
+    work = page.get("work")
+    if (approval is None or approval.route != route or profile.get("role") == "owner"
+            or str(profile.get("telegram_id")) != str(approval.actor)
+            or not work_enabled(env) or direct_credential_missing(env, scope)
+            or not work or work.get("state") != "accepted" or work.get("revision") != approval.work_revision
+            or approval.text_digest != _body_digest({"text": TEST_TEXT})):
+        return None
+    cur.execute("""SELECT to_regclass('saas_zernio_tiktok_staff_retirement') IS NOT NULL
+        AND to_regclass('saas_zernio_tiktok_outbox') IS NOT NULL AS ready""")
+    if not cur.fetchone()["ready"]:
+        return None
+    retired = read_retirement(cur, route[:4])
+    now = datetime.now(timezone.utc)
+    if (retired is None or retired.deployment_id != outbox._uuid(env["RAILWAY_DEPLOYMENT_ID"])
+            or not now-timedelta(seconds=120) <= retired.checked_at <= now
+            or not all(x is True for x in (retired.retired,retired.drained,retired.revoked))):
+        return None
+    subject=principal(cur,profile,scope.source_id,scope.account_id,scope.incarnation,receiver=scope)
+    try:
+        claim=reply_claim(cur,subject,route[4],expected_revision=page["journal_source_revision"],
+                          expected_work_revision=approval.work_revision)
+    except TenantLinearError:
+        return None
+    if claim["last_inbound_id"] != approval.inbound_id:
+        return None
+    observed=_latest(cur,scope,route[4])
+    if (not observed or observed["platform_message_id"] != approval.inbound_id
+            or not now-timedelta(hours=48)+timedelta(seconds=13) < _at(observed["sent_at"]) <= now):
+        return None
+    previous = outbox._row(cur,scope.scope,approval.request_id,lock=None)
+    if previous:
+        return None
+    return {"request_id":approval.request_id,"text":TEST_TEXT,"work_revision":approval.work_revision}
+
+
+def direct_credential_missing(env, scope):
+    from tenant_zernio_direct_fresh_guard import direct_client
+    return direct_client(None,scope,env=env) is None

@@ -12,6 +12,12 @@
     az: ['Dialoqu qəbul et','Dialoqu bitir','Dialoq qəbul edildi','Dialoq bitirildi','Dialoqun vəziyyətini yeniləmək mümkün olmadı.','Vəziyyət dəyişib. Yoxlanılır…','Dialoqun vəziyyəti yeniləndi.'],
     en: ['Accept dialogue','Close dialogue','Dialogue accepted','Dialogue closed','Could not update the dialogue status.','The status changed. Checking…','Dialogue status refreshed.'],
   };
+  const pilotLabels = {
+    ru:['Отправить тестовый ответ','TikTok подтвердил отправку','Отправка не подтверждена. Не отправляйте повторно.'],
+    az:['Sınaq cavabını göndər','TikTok göndərişi təsdiqlədi','Göndəriş təsdiqlənməyib. Təkrar göndərməyin.'],
+    en:['Send test reply','TikTok accepted the reply','Send not confirmed. Do not resend.'],
+  };
+  const pilotWords=()=>pilotLabels[window.tenantI18n?.language]||pilotLabels.ru;
   const directWords = {
     ru:['Отправка из CRM пока недоступна','Новый','В работе','Завершён','Не требует ответа'],
     az:['CRM-dən göndəriş hələ mümkün deyil','Yeni','İcradadır','Tamamlanıb','Cavab tələb etmir'],
@@ -264,14 +270,16 @@
     const workBar=el('div','','operator-accept-action'); workBar.hidden=true;
     const workButton=button('',()=>void runWork(view));
     workButton.hidden=true; workButton.dataset.zernioWork='';
+    const pilotButton=button(pilotWords()[0],()=>void runPilot(view));
+    pilotButton.hidden=true; pilotButton.dataset.zernioTestSend='';
     const workBadge=el('span','','operator-lifecycle-badge');
     workBadge.hidden=true;workBadge.dataset.zernioDetailStatus='';
     const workStatus=el('span','','operator-ai-context');
     workStatus.setAttribute('role','status'); workStatus.hidden=true;
     workBar.append(workButton);
-    tools.append(status,workBadge,workStatus,earlier,refresh); scroll.append(log); main.append(workBar,tools,scroll); body.append(main); shell.append(body); content.replaceChildren(shell);
+    tools.append(status,workBadge,workStatus,pilotButton,earlier,refresh); scroll.append(log); main.append(workBar,tools,scroll); body.append(main); shell.append(body); content.replaceChildren(shell);
     id('operatorWorkspace').dataset.selected='true'; id('operatorDialogs').dataset.conversationOpen='true';
-    const view=chat={ctx,row,route,peer,header,profile,shell,log,scroll:log,status,earlier,workBar,workButton,workBadge,workStatus,abort:new AbortController(),nodes:new Map(),messages:[]};
+    const view=chat={ctx,row,route,peer,header,profile,shell,log,scroll:log,status,earlier,workBar,workButton,workBadge,workStatus,pilotButton,abort:new AbortController(),nodes:new Map(),messages:[]};
     showPeer(view); draw(ctx);
     window.tenantOperator.bindHistoryMessages(log,view.messages,()=>chat===view&&still(ctx));
     void readHistory(view,'latest');
@@ -381,10 +389,50 @@
     }
   }
 
+  function showPilot(view, page) {
+    const offer=page?.staff_send_test;
+    view.pilot=null;
+    if(view.ctx.staff && !view.pilotAttempted && page?.staff_work===true
+       && page.work?.state==='accepted' && page.work.revision===offer?.work_revision
+       && typeof offer.request_id==='string'
+       && /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(offer.request_id)
+       && offer.text==='BEIN TEST: CRM TikTok reply'){
+      view.pilot=offer;
+    }
+    view.pilotButton.hidden=!view.pilot;
+    view.pilotButton.disabled=!!(view.pending||view.mutating||view.pilotAttempted);
+  }
+
+  async function runPilot(view) {
+    if(chat!==view||!still(view.ctx)||!view.pilot||view.pending||view.mutating
+        ||view.pilotAttempted||document.hidden||Date.now()>=(view.grantedUntil||0))return;
+    const {ctx,pilot}=view;
+    view.pilotAttempted=true; view.mutating=true; showPilot(view,null);
+    clearTimeout(view.refresh);
+    try{
+      const response=await fetch(prefix+'dialogs/send',{method:'POST',credentials:'same-origin',cache:'no-store',
+        redirect:'error',signal:view.abort.signal,headers:{'Content-Type':'application/json'},
+        body:JSON.stringify({expected_tenant_id:ctx.member.tenant_id,expected_user_id:String(ctx.member.telegram_id),
+          channel_id:ctx.source,thread:view.row.thread,expected_source_revision:view.row.journal_source_revision,
+          expected_work_revision:pilot.work_revision,request_id:pilot.request_id,text:pilot.text})});
+      const result=response.ok?await response.json():null;
+      if(chat!==view||!still(ctx)||document.hidden)return;
+      if([401,403,404].includes(response.status)){hideHistory(view);return;}
+      setText(view.workStatus,pilotWords()[result?.request_id===pilot.request_id&&result.state==='accepted'?1:2]);
+      view.workStatus.hidden=false;
+    }catch{
+      if(chat!==view||!still(ctx)||document.hidden)return;
+      setText(view.workStatus,pilotWords()[2]); view.workStatus.hidden=false;
+    }finally{
+      view.mutating=false;
+      if(chat===view&&still(ctx))void readHistory(view,view.tail?'after':'latest');
+    }
+  }
+
   function hideHistory(view) {
     view.grantedUntil=0;
     view.workConflict=false;
-    showWork(view,null);
+    showWork(view,null); showPilot(view,null);
     setText(view.workStatus,''); view.workStatus.hidden=true;
     view.peer=null; showPeer(view);
     view.log.replaceChildren(); view.nodes.clear(); view.messages.length=0; view.checked=false; view.next=null; view.tail=null; view.earlier.hidden=true;
@@ -392,7 +440,7 @@
   }
   async function readHistory(view, direction) {
     if (chat!==view || view.pending || view.mutating || document.hidden) return;
-    view.pending=true; view.workButton.disabled=true;
+    view.pending=true; view.workButton.disabled=true; view.pilotButton.disabled=true;
     clearTimeout(view.refresh);
     const older=direction==='before'?view.next:null;
     const after=direction==='after'?view.tail:null;
@@ -453,7 +501,7 @@
       setText(view.status,direct()[0]); view.status.hidden=false;
       clearTimeout(view.expiry);
       view.grantedUntil=started+15000;
-      showWork(view,page);
+      showWork(view,page); showPilot(view,page);
       if(view.workConflict){
         view.workConflict=false;
         const current=page.work?.state;
@@ -469,7 +517,7 @@
         draw(view.ctx);
       }
     } finally {
-      view.pending=false; view.workButton.disabled=!!view.mutating;
+      view.pending=false; view.workButton.disabled=!!view.mutating; view.pilotButton.disabled=!!(view.mutating||view.pilotAttempted);
       if(chat===view && !view.abort.signal.aborted)view.refresh=setTimeout(()=>readHistory(view,view.tail?'after':'latest'),view.moreAfter&&view.burst<3?100:10000);
     }
   }
