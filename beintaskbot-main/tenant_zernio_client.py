@@ -326,6 +326,18 @@ class ZernioClient:
         return await self._request("GET", "/inbox/conversations",
                                    params={"accountId": self.account_id, **_paging(limit, cursor)})
 
+    async def get_conversation(self, conversation_id):
+        """Scoped read; a successful metadata response is not a send permit."""
+        thread = _id(conversation_id)
+        result = await self._request("GET", f"/inbox/conversations/{_path(thread)}",
+                                     params={"accountId": self.account_id})
+        row = _object(result.get("data"))
+        if (row.get("id") != thread or row.get("accountId") != self.account_id
+                or row.get("platform") != "tiktok"):
+            raise ProtocolError("conversation_identity_mismatch")
+        _id(row.get("participantId"))
+        return row
+
     async def list_messages(self, conversation_id, *, limit=50, cursor=None):
         return await self._request("GET", f"/inbox/conversations/{_path(conversation_id)}/messages",
                                    params={"accountId": self.account_id, "sortOrder": "desc", **_paging(limit, cursor)})

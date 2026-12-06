@@ -216,6 +216,23 @@ def route_work(cur, subject, thread, *, expected_revision, action=None, expected
     return row
 
 
+def reply_claim(cur, subject, thread, *, expected_revision, expected_work_revision):
+    """Locked CRM claim only. Provider eligibility and outbox fence are separate."""
+    if type(subject) is not Principal or not _writable(subject):
+        _deny()
+    thread = _id(thread)
+    if expected_revision != subject.revision(thread):
+        _deny()
+    row = _get(cur, (*subject.route, thread), lock=True)
+    if not row or row["state"] != "accepted" or row["operator_id"] != subject.actor:
+        _deny()
+    if type(expected_work_revision) is not int or not 0 < expected_work_revision < 2**63:
+        raise TenantLinearError("invalid_work_revision", 400)
+    if expected_work_revision != row["revision"]:
+        raise TenantLinearError("work_revision_changed", 409)
+    return row
+
+
 def list_visibility(subject):
     """SQL on the internal work alias 'w'; never load broad rows then filter.
 
