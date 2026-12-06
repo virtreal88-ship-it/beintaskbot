@@ -239,7 +239,7 @@ def test_owner_reads_both_existing_panes_and_never_polls_old_gateway(width,actio
 
 
 @pytest.mark.parametrize("width",[1366,390])
-@pytest.mark.parametrize("offer",[False,True])
+@pytest.mark.parametrize("offer",[False,True,"pilot","pilot-timeout"])
 def test_staff_work_hints_and_revocation(width,offer):
     async def browser_test():
         docs=ROOT/"docs"
@@ -247,6 +247,10 @@ def test_staff_work_hints_and_revocation(width,offer):
         revoked=False
         writes=[]
         claimed=False
+        sends=[]
+        pilot=offer in ("pilot","pilot-timeout")
+        pilot_payload={"request_id":"00000000-0000-0000-0000-000000001111",
+                       "text":"BEIN TEST: CRM TikTok reply","work_revision":2}
         profile={
             "member":{"tenant_id":TENANT,"telegram_id":31,"role":"operator","permissions":[],"active":True},
             "capabilities":{"pages":{"dialogs":True},"modules":{"dialogs":False},"tiktok_inbox":SOURCE,
@@ -284,6 +288,12 @@ def test_staff_work_hints_and_revocation(width,offer):
                         claimed=True
                         return await route.fulfill(json={"staff_work":True,"can_reply":False,
                             "work":{"state":"accepted","revision":2},"work_actions":["close"]})
+                    if paths==TRIAL+"dialogs/send" and pilot and claimed and not revoked:
+                        assert req.method=="POST"
+                        sends.append(req.post_data_json)
+                        if offer=="pilot-timeout":
+                            return await route.abort()
+                        return await route.fulfill(json={"state":"accepted","request_id":pilot_payload["request_id"]})
                     if paths!=TRIAL+"dialogs/staff":
                         return await route.fulfill(status=500)
                     if revoked:
@@ -296,6 +306,7 @@ def test_staff_work_hints_and_revocation(width,offer):
                              "outgoing":0,"attachments":[]}],
                             # Hints alone cannot open staff mutation UI.
                             **({"staff_work":True} if offer else {}),
+                            **({"staff_send_test":pilot_payload} if pilot and claimed else {}),
                             "work":{"state":"accepted" if claimed or not offer else "waiting",
                                     "revision":2 if claimed or not offer else 1},
                             "work_actions":["close" if claimed or not offer else "accept"]})
@@ -317,6 +328,7 @@ def test_staff_work_hints_and_revocation(width,offer):
             await row.click()
             inbox=page.locator("#operatorConversationContent")
             await inbox.get_by_text("Read-only staff detail").wait_for()
+            assert not await inbox.locator("[data-zernio-test-send]").is_visible()
             if offer:
                 await inbox.get_by_role("button",name="Принять диалог").click()
                 await inbox.get_by_role("button",name="Завершить диалог").wait_for()
@@ -324,7 +336,19 @@ def test_staff_work_hints_and_revocation(width,offer):
                     "thread":THREAD,"expected_source_revision":REV,"expected_work_revision":1,"action":"accept"}]
             await inbox.get_by_text("В работе",exact=True).wait_for()
             assert not await inbox.locator("textarea,[data-reply-message]").count()
-            assert await inbox.get_by_role("button",name="Завершить диалог").is_visible() == offer
+            assert await inbox.get_by_role("button",name="Завершить диалог").is_visible() == bool(offer)
+            if pilot:
+                send_button=inbox.get_by_role("button",name="Отправить тестовый ответ")
+                await send_button.click()
+                verdict="TikTok подтвердил отправку" if offer=="pilot" else "Отправка не подтверждена. Не отправляйте повторно."
+                await inbox.get_by_text(verdict).wait_for()
+                assert len(sends)==1
+                assert sends[0]=={"expected_tenant_id":TENANT,"expected_user_id":"31","channel_id":SOURCE,
+                    "thread":THREAD,"expected_source_revision":REV,"expected_work_revision":2,
+                    "request_id":pilot_payload["request_id"],"text":pilot_payload["text"]}
+                assert not await send_button.is_visible()
+            else:
+                assert not sends
             assert not await inbox.get_by_role("button",name="Принять диалог").is_visible()
             assert not await page.get_by_text(THREAD,exact=True).count()
             revoked=True
@@ -333,7 +357,7 @@ def test_staff_work_hints_and_revocation(width,offer):
             await row.wait_for(state="hidden")
             assert seen and all(method=="GET" and resource==TRIAL+"dialogs/staff"
                 and q["expected_tenant_id"]==TENANT and q["expected_user_id"]=="31" and q["channel_id"]==SOURCE
-                and ("thread" not in q or q["expected_revision"]==REV) for method,resource,q in seen if resource!=TRIAL+"dialogs/work")
-            assert len(writes)==int(offer)
+                and ("thread" not in q or q["expected_revision"]==REV) for method,resource,q in seen if resource not in {TRIAL+"dialogs/work",TRIAL+"dialogs/send"})
+            assert len(writes)==int(bool(offer))
             await browser.close()
     asyncio.run(browser_test())
