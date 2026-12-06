@@ -220,3 +220,67 @@ def test_scoped_image_reply_has_one_native_post_and_sensitive_bytes_are_not_pers
     with db.cursor() as cur:
         result=o._row(cur,scope.scope,request_id)
         assert result["state"]=="accepted" and result["body"] is None
+
+
+def test_owner_can_reply_and_reopen_only_own_claim_when_explicitly_enabled(setup):
+    from tenant_zernio_staff_reply import OWNER_FLAG
+    from tenant_zernio_dialog_api import worker_route as reads, ENDPOINT as READ
+    from tenant_zernio_direct_work_api import worker_route as actions, ENDPOINT as WORK
+
+    db, initial, _=setup
+    env={**config(initial.incarnation),"TIKTOK_PILOT_ENABLED":"0","RAILWAY_DEPLOYMENT_ID":str(uuid4()),
+         "ZERNIO_TIKTOK_DIRECT_API_KEY":"fixture-zernio-credential","ZERNIO_TIKTOK_STAFF_WORK_ENABLED":"1",
+         "ZERNIO_TIKTOK_STAFF_READ_ENABLED":"1",FLAG:"1",OWNER_FLAG:"1"}
+    scope=configured_receiver(env)
+    thread="new"
+    fence=uuid4()
+    with db.cursor() as cur:
+        o.migrate(cur);migrate_retirement(cur)
+        o.enable_after_cutover(cur,*scope.scope,legacy_fence_receipt=fence,
+                              archive_manifest_digest="a"*64,verify_legacy_fence=lambda *_:True)
+        cur.execute("""INSERT INTO saas_zernio_tiktok_staff_retirement
+                VALUES(%s::uuid,%s::uuid,%s::uuid,%s::uuid,%s,%s::uuid,%s::uuid,'synthetic',%s,true,true,true)""",
+                (str(fence),*scope.scope,scope.account_id,env["RAILWAY_DEPLOYMENT_ID"],str(uuid4()),datetime.now(timezone.utc)))
+        owner=_actor(cur,scope,11)
+        rev=owner.revision(thread)
+        apply_work(cur,owner,thread,expected_revision=rev,action="accept",expected_work_revision=1)
+        page={"thread":thread,"journal_source_revision":rev,"work":{"state":"accepted","revision":2}}
+        assert offer(cur,_auth(11,role="owner"),scope,page,{**env,OWNER_FLAG:"0"}) is None
+        assert offer(cur,_auth(11,role="owner"),scope,page,env)["version"]==1
+        assert offer(cur,_auth(11,role="owner"),scope,{**page,"thread":"assigned",
+                     "journal_source_revision":owner.revision("assigned")},env) is None
+    db.commit()
+    sends=[]
+    class Provider:
+        def request(self,method,url,**kw):
+            if method=="POST":
+                sends.append(kw["json"]["message"])
+                val={"success":True,"data":{"messageId":"synthetic-owner-send","conversationId":thread}}
+            else:
+                val={"data":{"id":thread,"accountId":scope.account_id,"platform":"tiktok",
+                             "status":"active","participantId":"native-contact"}}
+            return Response(body=json.dumps(val).encode())
+    async def scenario():
+        args=dict(member=lambda *_args,**_opts:_auth(11,role="owner",active=True,tenant_status="active",company_owner_id=11),
+                  canonical_origin=ORIGIN,connection=lambda:db,env=env)
+        app=web.Application()
+        app.router.add_route(*route(**args,session=Provider()))
+        app.router.add_route(*reads(**args));app.router.add_route(*actions(**args))
+        base={"expected_tenant_id":scope.tenant_id,"expected_user_id":"11","channel_id":scope.source_id,"thread":thread}
+        props={**base,"expected_source_revision":rev,"expected_work_revision":2}
+        async with TestClient(TestServer(app)) as client:
+            headers={"Origin":ORIGIN}
+            def read():
+                return client.get(READ,params={**base,"expected_revision":rev})
+            info=await read()
+            assert (await info.json())["can_reply"] is True
+            sent=await client.post(ENDPOINT,json={**props,"request_id":str(uuid4()),"text":"Synthetic owner's reply"},
+                                   headers=headers)
+            assert (await sent.json())["state"]=="accepted" and len(sends)==1
+            closed=await client.post(WORK,json={**props,"action":"close"},headers=headers)
+            assert (await closed.json())["work"]["state"]=="closed"
+            info=await read()
+            assert (await info.json())["work_actions"]==["start"]
+            opened=await client.post(WORK,json={**props,"action":"start","expected_work_revision":3},headers=headers)
+            assert (await opened.json())["work"]["state"]=="accepted" and len(sends)==1
+    asyncio.run(scenario())

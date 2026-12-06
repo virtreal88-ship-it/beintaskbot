@@ -29,6 +29,7 @@ from worker_crm_capacity import session_io, with_capacity_response
 
 
 FLAG = "ZERNIO_TIKTOK_STAFF_REPLY_ENABLED"
+OWNER_FLAG = "ZERNIO_TIKTOK_OWNER_REPLY_ENABLED"
 IMAGE_FLAG = "ZERNIO_TIKTOK_STAFF_REPLY_IMAGE_ENABLED"
 MAX_IMAGE = 3_000_000
 _IMAGE_TYPES = {"image/jpeg":b"\xff\xd8\xff","image/png":b"\x89PNG\r\n\x1a\n"}
@@ -61,9 +62,9 @@ def _available(cur, scope, env):
                 and proof.retired is True and proof.drained is True and proof.revoked is True)
 
 
-def _claim(cur, profile, scope, thread, source_revision, work_revision):
+def _claim(cur, profile, scope, thread, source_revision, work_revision, *, allow_owner=False):
     subject=principal(cur,profile,scope.source_id,scope.account_id,scope.incarnation,receiver=scope)
-    if subject.owner:
+    if subject.owner and not allow_owner:
         raise TenantLinearError("dialog_unavailable",404)
     work=reply_claim(cur,subject,thread,expected_revision=source_revision,expected_work_revision=work_revision)
     observed=_latest(cur,scope,thread)
@@ -101,7 +102,7 @@ def _remaining_local(cur, scope, cmd, inbound):
 
 
 def can_reopen(cur,subject,scope,thread,row,env):
-    if (configured_scope(env)!=scope or row["state"]!="closed"
+    if (configured_scope(env)!=scope or subject.owner and env.get(OWNER_FLAG)!="1" or row["state"]!="closed"
             or row["operator_id"]!=subject.actor or not _available(cur,scope,env)):
         return False
     observed=_latest(cur,scope,thread)
@@ -113,11 +114,12 @@ def can_reopen(cur,subject,scope,thread,row,env):
 def offer(cur, profile, scope, page, env):
     work=page.get("work")
     if (configured_scope(env)!=scope or not work or work.get("state")!="accepted"
-            or profile.get("role")=="owner" or not direct_client(None,scope,env=env)
+            or profile.get("role")=="owner" and env.get(OWNER_FLAG)!="1" or not direct_client(None,scope,env=env)
             or not _available(cur,scope,env)):
         return None
     try:
-        _claim(cur,profile,scope,page["thread"],page["journal_source_revision"],work["revision"])
+        _claim(cur,profile,scope,page["thread"],page["journal_source_revision"],work["revision"],
+               allow_owner=env.get(OWNER_FLAG)=="1")
     except TenantLinearError:
         return None
     return {"version":1,"work_revision":work["revision"], **({"image":True} if env.get(IMAGE_FLAG)=="1" else {})}
@@ -193,7 +195,7 @@ def route(*,member,canonical_origin,connection,env=None,session=None):
             def check(cur):
                 if not _available(cur,scope,env):
                     raise TenantLinearError("dialog_unavailable",404)
-                return _claim(cur,profile,scope,thread,source_revision,rev)
+                return _claim(cur,profile,scope,thread,source_revision,rev,allow_owner=env.get(OWNER_FLAG)=="1")
             subject,_,_=await transaction(check)
             actor=subject.actor
             raw_image=image_meta=None

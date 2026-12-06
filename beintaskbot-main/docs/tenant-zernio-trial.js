@@ -383,7 +383,7 @@
       const [action]=offered;
       if(offered.length===1&&((action==='accept'&&work.state==='waiting')
                          ||(action==='close'&&work.state==='accepted')
-                         ||(action==='start'&&view.ctx.staff&&work.state==='closed'))){
+                         ||(action==='start'&&work.state==='closed'))){
         view.work=work; view.action=action;
       }
     }
