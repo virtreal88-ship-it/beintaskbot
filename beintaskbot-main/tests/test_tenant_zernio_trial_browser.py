@@ -97,8 +97,8 @@ def test_owner_reads_both_existing_panes_and_never_polls_old_gateway(width,actio
 
             await page.route("**/*",route_)
             await page.goto(ORIGIN+"/app?view=dialogs&lang=ru")
-            for script in ("tenant-operator-i18n.js","tenant-dialog-company.js","tenant-tiktok-comments.js",
-                           "tenant-tiktok-dialogs.js","tenant-zernio-trial.js","tenant-operator-dialogs.js"):
+            for script in ("tenant-operator-i18n.js","tenant-dialog-company.js",
+                           "tenant-zernio-trial.js","tenant-operator-dialogs.js"):
                 await page.add_script_tag(path=str(docs/script))
             selected=await page.locator("#operatorChannel").evaluate("""(el,value)=>{
               el.value=value;el.dispatchEvent(new Event('change',{bubbles:true}));return el.value;
@@ -357,8 +357,8 @@ def test_staff_work_hints_and_revocation(width,offer):
 
             await page.route("**/*",respond)
             await page.goto(ORIGIN+"/app?view=dialogs&lang=ru")
-            for script in ("tenant-operator-i18n.js","tenant-dialog-company.js","tenant-tiktok-comments.js",
-                           "tenant-tiktok-dialogs.js","tenant-zernio-trial.js","tenant-operator-dialogs.js"):
+            for script in ("tenant-operator-i18n.js","tenant-dialog-company.js",
+                           "tenant-zernio-trial.js","tenant-operator-dialogs.js"):
                 await page.add_script_tag(path=str(docs/script))
             await page.locator("#operatorChannel").evaluate("""(el,v)=>{
                 el.value=v;el.dispatchEvent(new Event('change',{bubbles:true}));

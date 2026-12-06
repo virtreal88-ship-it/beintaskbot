@@ -31,7 +31,6 @@ from tenant_browser_calls_api import handler as browser_calls_handler
 from tenant_whatsapp_native_api import handler as native_whatsapp_handler
 from tenant_call_sources_api import handler as call_sources_handler
 from tenant_whatsapp_integration_api import handler as whatsapp_integration_handler
-from tenant_tiktok_api import handler as tiktok_handler
 from tenant_instagram_api import handler as instagram_handler, inbox_handler as instagram_inbox_handler
 from tenant_instagram_attachments import handler as instagram_attachment_handler
 from tenant_instagram_transcription import handler as instagram_transcription_handler
@@ -97,7 +96,6 @@ def feature_routes(context: TenantWebContext) -> list[tuple[str, str, Handler]]:
         ('/api/platform/browser-calls', browser_calls_handler(member,origin,logger), ('GET','POST')),
         ('/api/platform/call-sources/{channel_id:[0-9a-fA-F-]{36}}', call_sources_handler(member,origin,logger), ('GET','POST')),
         ('/api/platform/integrations/whatsapp', whatsapp_integration_handler(member,origin,logger), ('GET','POST')),
-        ('/api/platform/integrations/tiktok/dialogs', tiktok_handler(member,origin,logger), ('GET','POST')),
         ('/api/platform/integrations/instagram/account', instagram_handler(member,origin), ('GET','POST')),
         ('/api/platform/integrations/instagram/dialogs', instagram_inbox_handler(member,origin), ('GET','POST')),
         ('/api/platform/integrations/instagram/attachment', instagram_attachment_handler(member,origin), ('GET','POST')),
