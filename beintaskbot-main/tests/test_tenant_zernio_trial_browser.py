@@ -225,3 +225,85 @@ def test_owner_reads_both_existing_panes_and_never_polls_old_gateway(width,actio
             await browser.close()
 
     asyncio.run(browser_test())
+
+
+@pytest.mark.parametrize("width",[1366,390])
+def test_staff_can_only_read_staff_route_and_revocation_clears_view(width):
+    async def browser_test():
+        docs=ROOT/"docs"
+        seen=[]
+        revoked=False
+        profile={
+            "member":{"tenant_id":TENANT,"telegram_id":31,"role":"operator","permissions":[],"active":True},
+            "capabilities":{"pages":{"dialogs":True},"modules":{"dialogs":False},"tiktok_inbox":SOURCE,
+                "tiktok_zernio_read":{"source_id":SOURCE,"dialogs":True,"comments":False,"staff_read":True}},
+        }
+        async with async_playwright() as tools:
+            executable=os.getenv("PLAYWRIGHT_CHROMIUM_EXECUTABLE")
+            browser=await tools.chromium.launch(**({"executable_path":executable} if executable else {}),
+                                                args=["--no-sandbox"])
+            page=await browser.new_page(viewport={"width":width,"height":850})
+            page.set_default_timeout(8000)
+
+            async def respond(route):
+                req=route.request
+                url=urlsplit(req.url)
+                if url.netloc!="crm.example":
+                    return await route.abort()
+                if url.path=="/app":
+                    html=re.sub(r"<script\b[^>]*>[\s\S]*?</script>","",(docs/"tenant-app.html").read_text())
+                    boot=BOOT.replace("window.tenantProfileSnapshot=profile",
+                        "Object.assign(profile,"+json.dumps(profile)+");window.tenantProfileSnapshot=profile")
+                    boot=boot.replace("window.fetch=async(target,options={})=>{",
+                        "const original=window.fetch.bind(window);window.fetch=async(target,options={})=>{"
+                        "if(String(target).startsWith('/api/platform/integrations/tiktok/'))"
+                        "return original(target,options);")
+                    return await route.fulfill(content_type="text/html",body=html.replace("</body>","<script>"+boot+"</script></body>"))
+                paths=url.path
+                if paths==GATEWAY or paths.startswith(TRIAL):
+                    query={k:v[0] for k,v in parse_qs(url.query).items()}
+                    seen.append((req.method,paths,query))
+                    if paths!=TRIAL+"dialogs/staff":
+                        return await route.fulfill(status=500)
+                    if revoked:
+                        return await route.fulfill(status=404)
+                    payload={"thread":THREAD,"journal_source_revision":REV,"work_state":"accepted",
+                             "read_only":True,"can_reply":False,"shadow":True}
+                    if "thread" in query:
+                        return await route.fulfill(json={**payload,"next_before":None,"messages":[
+                            {"message":"fresh","body":"Read-only staff detail","sent_at":"2026-12-05T13:00:00Z",
+                             "outgoing":0,"attachments":[]}],
+                            # A malformed server action hint must not open staff mutation UI.
+                            "work":{"state":"accepted","revision":2},"work_actions":["close"]})
+                    return await route.fulfill(json={"shadow":True,"next_before":None,"dialogs":[
+                        {**payload,"last_message_at":"2026-12-05T13:00:00Z","preview":"Scoped staff preview"}]})
+                return await route.abort()
+
+            await page.route("**/*",respond)
+            await page.goto(ORIGIN+"/app?view=dialogs&lang=ru")
+            for script in ("tenant-operator-i18n.js","tenant-dialog-company.js","tenant-tiktok-comments.js",
+                           "tenant-tiktok-dialogs.js","tenant-zernio-trial.js","tenant-operator-dialogs.js"):
+                await page.add_script_tag(path=str(docs/script))
+            await page.locator("#operatorChannel").evaluate("""(el,v)=>{
+                el.value=v;el.dispatchEvent(new Event('change',{bubbles:true}));
+            }""","tiktok:"+SOURCE)
+            await page.evaluate("window.tenantOperator.refresh(false,false,{listOnly:true})")
+            row=page.get_by_role("button",name=re.compile("Scoped staff preview"))
+            await row.wait_for()
+            await row.click()
+            inbox=page.locator("#operatorConversationContent")
+            await inbox.get_by_text("Read-only staff detail").wait_for()
+            await inbox.get_by_text("В работе",exact=True).wait_for()
+            assert not await inbox.locator("textarea,[data-reply-message]").count()
+            assert not await inbox.get_by_role("button",name="Завершить диалог").is_visible()
+            assert not await inbox.get_by_role("button",name="Принять диалог").is_visible()
+            assert not await page.get_by_text(THREAD,exact=True).count()
+            revoked=True
+            await inbox.get_by_role("button",name="Обновить").click()
+            await inbox.get_by_text("Read-only staff detail").wait_for(state="hidden")
+            await row.wait_for(state="hidden")
+            assert seen and all(method=="GET" and resource==TRIAL+"dialogs/staff"
+                and q["expected_tenant_id"]==TENANT and q["expected_user_id"]=="31" and q["channel_id"]==SOURCE
+                and ("thread" not in q or q["expected_revision"]==REV) for method,resource,q in seen)
+            await browser.close()
+    asyncio.run(browser_test())

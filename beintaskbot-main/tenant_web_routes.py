@@ -178,6 +178,10 @@ def feature_routes(context: TenantWebContext) -> list[tuple[str, str, Handler]]:
                 zernio_work = zernio_work_route(member=member, canonical_origin=origin)
                 if zernio_work is not None:
                     routes.append(zernio_work)
+                if os.getenv("ZERNIO_TIKTOK_STAFF_READ_ENABLED")=="1":
+                    from tenant_zernio_dialog_api import staff_worker_route as zernio_staff_route
+                    if (zernio_staff := zernio_staff_route(member=member, canonical_origin=origin)) is not None:
+                        routes.append(zernio_staff)
         if os.getenv("ZERNIO_TIKTOK_COMMENTS_READ_ENABLED") == "1":
             from tenant_zernio_comments_api import worker_route as zernio_comments_route
             zernio_comments = zernio_comments_route(member=member, canonical_origin=origin)

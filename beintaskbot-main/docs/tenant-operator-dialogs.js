@@ -2972,7 +2972,7 @@
     window.tenantZernioTrial?.mount(member,zernio?.dialogs&&!embeddedConversation&&!colleagueId()&&!workScope
       && (!tikTokChannel||tikTokChannel==='tiktok:'+zernio.source_id)
       && !$('operatorAgent')?.value&&!$('operatorState')?.value&&queueMode()==='all'?zernio.source_id:null,
-      searchValue($('operatorSearch')).trim());
+      searchValue($('operatorSearch')).trim(),{staff:zernio?.staff_read===true});
     if(!colleagueId()){
       hydrateAvatars();
       hydrateRowContacts();

@@ -1,4 +1,4 @@
-/* Scoped owner pilot in the existing CRM panes. Never falls back to the Gateway. */
+/* Scoped Zernio pilot in the existing CRM panes. Never falls back to the Gateway. */
 (() => {
   const id = name => document.getElementById(name);
   const prefix = '/api/platform/integrations/tiktok/zernio/';
@@ -55,8 +55,9 @@
     else if(node.dataset.lifecycleState!==state)node.dataset.lifecycleState=state;
     setText(node,index<0?'':direct()[index+1]);
   }
-  function valid(member, source) {
-    return member?.role === 'owner' && member.active !== false && member.tenant_id
+  function valid(member, source, staff=false) {
+    return (staff?member?.active===true&&member.role!=='owner':member?.role==='owner'&&member.active!==false)
+      && member.tenant_id
       && /^\d{1,19}$/.test(String(member.telegram_id || ''))
       && /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(source || '');
   }
@@ -66,7 +67,8 @@
     for (const [key,value] of Object.entries(values)) {
       if (value != null) query.set(key, typeof value === 'object' ? JSON.stringify(value) : value);
     }
-    const response = await fetch(prefix + kind + '?' + query,
+    const path=context.staff&&kind==='dialogs'?'dialogs/staff':kind;
+    const response = await fetch(prefix + path + '?' + query,
       {method:'GET',credentials:'same-origin',cache:'no-store',signal,redirect:'error'});
     if (!response.ok) throw Object.assign(new Error('Zernio pilot read unavailable'),{status:response.status});
     return response.json();
@@ -89,6 +91,7 @@
     close();
     if(state){
       clearTimeout(state.listTimer);
+      clearTimeout(state.listExpiry);
       state.listRequest?.abort();
       state.abort.abort(); state=null;
     }
@@ -156,25 +159,38 @@
     if(still(ctx)&&!document.hidden)
       ctx.listTimer=setTimeout(()=>void list(ctx,null,true),delay);
   }
+  function expireStaffRows(ctx) {
+    if(!ctx.staff||!still(ctx)||Date.now()<(ctx.listGrantedUntil||0))return;
+    ctx.rows.clear(); ctx.next=null; ctx.paged=false; draw(ctx);
+  }
   async function list(ctx,before,background=false) {
     if(!still(ctx)||ctx.loading||document.hidden)return;
     if(background&&!host.parentElement?.getClientRects().length){scheduleList(ctx);return;}
     clearTimeout(ctx.listTimer);
     const request=ctx.listRequest=new AbortController();
+    const started=Date.now(), previousProof=ctx.listGrantedUntil||0;
     ctx.loading=true;
     try {
       const page=await get(ctx,'dialogs',{before,limit:25},request.signal);
       if(!still(ctx)||request.signal.aborted||document.hidden)return;
+      if(ctx.staff&&(Date.now()-started>=15000||page.shadow!==true)){
+        throw Object.assign(new Error('TikTok staff queue proof unavailable'),{status:409});
+      }
       const fresh=new Map(page.dialogs
         .filter(row=>typeof row.thread==='string'&&/^[a-f0-9]{64}$/.test(row.journal_source_revision))
         .map(row=>[row.thread,row]));
       if(before){
-        for(const [thread,row] of fresh)ctx.rows.set(thread,row);
-        ctx.paged=true;
+        if(!ctx.staff||previousProof>Date.now()){
+          for(const [thread,row] of fresh)ctx.rows.set(thread,row);
+          ctx.paged=true;
+        }else{
+          ctx.rows=fresh;
+          ctx.paged=false;
+        }
       }else{
-        // An automatic head refresh must not discard manually loaded rows.
-        // Preserve only the existing tail and do not grow it on every tick.
-        if(background&&ctx.paged){
+        // Only the owner can retain a tail beyond head revalidation. An
+        // employee no longer entitled to a tail row must not keep its preview.
+        if(!ctx.staff&&background&&ctx.paged){
           const limit=ctx.rows.size;
           for(const [thread,row] of ctx.rows){
             if(fresh.size>=limit)break;
@@ -184,6 +200,12 @@
         ctx.rows=fresh;
       }
       if(before||!ctx.paged)ctx.next=page.next_before;
+      if(ctx.staff){
+        // A later page cannot extend the lease of the visible older rows.
+        ctx.listGrantedUntil=before&&ctx.paged?Math.min(started+15000,previousProof):started+15000;
+        clearTimeout(ctx.listExpiry);
+        ctx.listExpiry=setTimeout(()=>expireStaffRows(ctx),Math.max(1,ctx.listGrantedUntil-Date.now()));
+      }
       ctx.failed=false;
       if(chat?.ctx===ctx){
         const current=fresh.get(chat.row.thread);
@@ -202,6 +224,7 @@
   }
   function open(ctx, row) {
     if (!still(ctx) || chat?.row.thread === row.thread) return;
+    if(ctx.staff&&Date.now()>=(ctx.listGrantedUntil||0)){expireStaffRows(ctx);return;}
     window.tenantOperator.closeDialog(false,true,true);
     if (!still(ctx)) return;
     const header = id('operatorConversationHeader'), content = id('operatorConversationContent');
@@ -281,9 +304,10 @@
   }
   function showWork(view, data) {
     const work=data?.work, offered=data?.work_actions;
-    paintWorkBadge(view.workBadge,Number.isSafeInteger(work?.revision)&&work.revision>0?work.state:null);
+    paintWorkBadge(view.workBadge,view.ctx.staff?data?.work_state:
+      Number.isSafeInteger(work?.revision)&&work.revision>0?work.state:null);
     view.work=null; view.action=null;
-    if(work&&Number.isSafeInteger(work.revision)&&work.revision>0&&Array.isArray(offered)){
+    if(!view.ctx.staff&&work&&Number.isSafeInteger(work.revision)&&work.revision>0&&Array.isArray(offered)){
       const [action]=offered;
       if(offered.length===1&&((action==='accept'&&work.state==='waiting')
                          ||(action==='close'&&work.state==='accepted'))){
@@ -298,7 +322,7 @@
   }
 
   async function runWork(view) {
-    if(chat!==view||!still(view.ctx)||view.pending||view.mutating||!view.action
+    if(chat!==view||!still(view.ctx)||view.ctx.staff||view.pending||view.mutating||!view.action
         ||document.hidden||Date.now()>=(view.grantedUntil||0))return;
     const {ctx,action,work}=view;
     const proof=view.grantedUntil;
@@ -363,7 +387,8 @@
         view.abort.signal);
       if (chat!==view || !still(view.ctx)) return;
       if (Date.now()-started>=15000 || page.thread!==view.row.thread
-          || page.journal_source_revision!==view.row.journal_source_revision || page.read_only!==true) {
+          || page.journal_source_revision!==view.row.journal_source_revision || page.read_only!==true
+          || view.ctx.staff&&page.can_reply!==false) {
         hideHistory(view); return;
       }
       const prevHeight=view.scroll.scrollHeight, prevTop=view.scroll.scrollTop;
@@ -433,10 +458,11 @@
       if(chat===view && !view.abort.signal.aborted)view.refresh=setTimeout(()=>readHistory(view,view.tail?'after':'latest'),view.moreAfter&&view.burst<3?100:10000);
     }
   }
-  function mount(member,source,search) {
-    if(!valid(member,source) || !id('view-dialogs')?.classList.contains('active')){if(state)reset();return;}
-    const key=JSON.stringify([member.tenant_id,member.telegram_id,source]);
-    if(state?.key!==key){reset();state={member,source,key,rows:new Map(),abort:new AbortController()};}
+  function mount(member,source,search,options={}) {
+    const staff=options.staff===true;
+    if(!valid(member,source,staff) || !id('view-dialogs')?.classList.contains('active')){if(state)reset();return;}
+    const key=JSON.stringify([member.tenant_id,member.telegram_id,source,staff]);
+    if(state?.key!==key){reset();state={member,source,key,staff,rows:new Map(),abort:new AbortController()};}
     state.search=String(search||'').toLowerCase();
     if(host.parentElement!==id('operatorRows'))id('operatorRows')?.append(host);
     if(!state.started){state.started=true;void list(state,null);} else draw(state);
@@ -497,8 +523,11 @@
     if(state){
       clearTimeout(state.listTimer);
       if(document.hidden)state.listRequest?.abort();
-      else if(state.loading)scheduleList(state);
-      else void list(state,null,true);
+      else{
+        expireStaffRows(state);
+        if(state.loading)scheduleList(state);
+        else void list(state,null,true);
+      }
     }
     if(!chat)return;
     if(!document.hidden){
