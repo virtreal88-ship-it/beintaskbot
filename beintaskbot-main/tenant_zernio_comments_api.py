@@ -10,6 +10,7 @@ from psycopg import Error as PostgresError
 from tenant_ai_agents_api import _expected
 from tenant_linear_policy import TenantLinearError
 from tenant_zernio_comments import comments, posts
+import tenant_zernio_comment_recovery_view as recovery_view
 from tenant_zernio_webhook import configured_receiver
 from worker_crm_capacity import session_io, with_capacity_response
 
@@ -103,6 +104,14 @@ def worker_route(*, member, canonical_origin, env=None, connection=None):
             # Keep fresh profile/binding share locks for this request only.
             cur.execute("SET LOCAL lock_timeout='1500ms'")
             cur.execute("SET LOCAL statement_timeout='5s'")
+            # Independent default-off flag. Before activation apply the
+            # recovery migration, validate provider shapes and observe recovery
+            # and query cost. This GET never fetches provider data or migrates.
+            # Without the table, keep the current signed-only response/cursors.
+            if recovery_view.enabled(env) and recovery_view.ready(cur):
+                selected = recovery_view.posts if reader is posts else recovery_view.comments
+                return selected(cur, profile, scope.source_id, scope.account_id,
+                                scope.incarnation, fresh_scope=scope, allow_history=True, **kwargs)
             return reader(cur, profile, scope.source_id, scope.account_id,
                           scope.incarnation, fresh_scope=scope, **kwargs)
 
