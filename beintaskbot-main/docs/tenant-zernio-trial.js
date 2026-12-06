@@ -19,6 +19,7 @@
   };
   const directStyle=document.createElement('style');
   directStyle.textContent=`
+    [data-zernio-trial-rows]>p,[data-zernio-trial-rows]>button:not(.operator-row){order:10000}
     [data-zernio-direct] .operator-history-tools{flex-wrap:wrap;min-width:0;padding:4px 10px}
     [data-zernio-direct] .zernio-direct-notice{flex:1 1 100%;min-width:0;white-space:normal;overflow-wrap:anywhere;margin:0}
     [data-zernio-direct] .zernio-direct-notice[hidden]{display:none}
@@ -109,6 +110,7 @@
       state.abort.abort(); state=null;
     }
     host.replaceChildren(); host.remove();
+    window.tenantOperator?.setZernioListCount?.(0,false);
     if (opened && id('operatorConversationContent')?.contains(opened.shell))
       window.tenantOperator?.closeDialog(false,true,true);
   }
@@ -120,15 +122,15 @@
   }
   function draw(ctx) {
     if (!still(ctx)) return;
-    ctx.elements ||= {hint:el('small'),status:el('p'),rows:new Map(),
+    ctx.elements ||= {status:el('p'),rows:new Map(),
       more:button('',()=>{if(ctx.next)void list(ctx,ctx.next);})};
-    const {hint,status,rows,more}=ctx.elements;
-    setText(hint,direct()[0]); setText(more,words()[2]);
+    const {status,rows,more}=ctx.elements;
+    setText(more,words()[2]);
     const visible=[...ctx.rows.values()].filter(row=>{
       const peer=verifiedPeer(row.peer);
       return [participantName(peer),peer?.handle,'TikTok'].filter(Boolean).join(' ').toLowerCase().includes(ctx.search);
     });
-    const needed=[hint];
+    const needed=[];
     if(ctx.failed || !visible.length&&!ctx.loading){
       setText(status,words()[ctx.failed?6:5]); needed.push(status);
     }
@@ -152,6 +154,7 @@
       setText(link.querySelector('.operator-row-time'),window.tenantOperator.formatDialogListTime(row.last_message_at));
       setText(link.querySelector('.operator-row-preview'),typeof row.preview==='string'?row.preview.trim().slice(0,160):'');
       paintWorkBadge(link.querySelector('[data-zernio-list-status]'),row.work_state);
+      link.dataset.zernioListRow='';
       const stamp=row.last_message_at||'';
       if(link.dataset.listMessageAt!==stamp)link.dataset.listMessageAt=stamp;
       link.setAttribute('aria-pressed',String(chat?.row.thread===thread));
@@ -166,6 +169,16 @@
       if(node===slot)slot=slot.nextSibling;
       else host.insertBefore(node,slot);
     }
+    const parent=host.parentElement;
+    if(parent&&visible.length){
+      // TikTok and Instagram share the existing flat flex order with native cards.
+      // Update the order without detaching rows or interrupting the open conversation.
+      const at=node=>Date.parse(node.dataset.listMessageAt)||0;
+      [...parent.querySelectorAll('button.operator-row[data-list-message-at]')]
+        .sort((a,b)=>at(b)-at(a))
+        .forEach((node,index)=>{if(node.style.order!==String(index))node.style.order=index;});
+    }
+    window.tenantOperator?.setZernioListCount?.(visible.length,!!ctx.next);
   }
   function scheduleList(ctx,delay=listInterval) {
     clearTimeout(ctx.listTimer);
