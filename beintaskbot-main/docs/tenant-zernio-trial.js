@@ -319,10 +319,10 @@
   }
   function showWork(view, data) {
     const work=data?.work, offered=data?.work_actions;
-    paintWorkBadge(view.workBadge,view.ctx.staff?data?.work_state:
-      Number.isSafeInteger(work?.revision)&&work.revision>0?work.state:null);
+    paintWorkBadge(view.workBadge,Number.isSafeInteger(work?.revision)&&work.revision>0?work.state:
+      view.ctx.staff?data?.work_state:null);
     view.work=null; view.action=null;
-    if(!view.ctx.staff&&work&&Number.isSafeInteger(work.revision)&&work.revision>0&&Array.isArray(offered)){
+    if((!view.ctx.staff||data?.staff_work===true)&&work&&Number.isSafeInteger(work.revision)&&work.revision>0&&Array.isArray(offered)){
       const [action]=offered;
       if(offered.length===1&&((action==='accept'&&work.state==='waiting')
                          ||(action==='close'&&work.state==='accepted'))){
@@ -337,7 +337,7 @@
   }
 
   async function runWork(view) {
-    if(chat!==view||!still(view.ctx)||view.ctx.staff||view.pending||view.mutating||!view.action
+    if(chat!==view||!still(view.ctx)||view.pending||view.mutating||!view.action
         ||document.hidden||Date.now()>=(view.grantedUntil||0))return;
     const {ctx,action,work}=view;
     const proof=view.grantedUntil;

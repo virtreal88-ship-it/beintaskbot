@@ -1,4 +1,4 @@
-"""Owner pilot work actions only; never claims a right to send."""
+"""Exact TikTok Direct work actions; never grant sending."""
 from functools import partial
 import hmac
 import json
@@ -27,7 +27,7 @@ def _object(pairs):
     return d
 
 
-def _update(connection,profile,cfg,payload):
+def _update(connection,profile,cfg,payload,*,staff_enabled=False):
     thread=_id(payload["thread"])
     revision=payload["expected_source_revision"]
     bound=(cfg.tenant_id,cfg.source_id,cfg.account_id)
@@ -40,13 +40,21 @@ def _update(connection,profile,cfg,payload):
         cur.execute("SET LOCAL statement_timeout='5s'")
         if not ready(cur):
             raise TenantLinearError("unavailable",503)
-        return transition(cur,profile,cfg,thread,payload["action"],payload["expected_work_revision"])
+        if staff_enabled and profile.get("role") != "owner":
+            from tenant_zernio_staff_access import apply_work, principal
+            subject=principal(cur,profile,cfg.source_id,cfg.account_id,cfg.incarnation,receiver=cfg)
+            return {**apply_work(cur,subject,thread,expected_revision=revision,action=payload["action"],
+                                expected_work_revision=payload["expected_work_revision"]),"staff_work":True,"can_reply":False}
+        result=transition(cur,profile,cfg,thread,payload["action"],payload["expected_work_revision"])
+        return {"work":result,"work_actions":allowed_actions(result,profile["telegram_id"]),"can_reply":False}
 
 
 def worker_route(*,member,canonical_origin,env=None,connection=None):
     env=os.environ if env is None else env
     if not enabled(env) or (cfg:=configured_receiver(env)) is None:
         return None
+    from tenant_zernio_staff_access import work_enabled
+    staff_enabled=work_enabled(env)
     if connection is None:
         from tenant_platform_core import _connect
         connection=_connect
@@ -64,7 +72,7 @@ def worker_route(*,member,canonical_origin,env=None,connection=None):
         if request.content_type!="application/json" or request.query_string:
             return reply({"error":"invalid_request"},400)
         try:
-            profile=await session_io.run(member,request,owner_only=True)
+            profile=await session_io.run(member,request,owner_only=not staff_enabled)
             if not isinstance(profile,dict) or str(profile.get("tenant_id"))!=cfg.tenant_id:
                 return reply({"error":"unavailable"},404)
             body=bytearray()
@@ -80,8 +88,8 @@ def worker_route(*,member,canonical_origin,env=None,connection=None):
             _expected(args,profile)
             if args["channel_id"]!=cfg.source_id:
                 return reply({"error":"unavailable"},404)
-            result=await session_io.run(partial(_update,connection,profile,cfg,args))
-            return reply({"work":result,"work_actions":allowed_actions(result,profile["telegram_id"]),"can_reply":False})
+            result=await session_io.run(partial(_update,connection,profile,cfg,args,staff_enabled=staff_enabled))
+            return reply(result)
         except TenantLinearError as exc:
             code=str(exc)
             allowed={"work_revision_changed","work_transition_unavailable","external_route_changed"}

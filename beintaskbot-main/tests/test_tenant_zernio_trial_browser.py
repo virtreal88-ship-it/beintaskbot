@@ -239,11 +239,14 @@ def test_owner_reads_both_existing_panes_and_never_polls_old_gateway(width,actio
 
 
 @pytest.mark.parametrize("width",[1366,390])
-def test_staff_can_only_read_staff_route_and_revocation_clears_view(width):
+@pytest.mark.parametrize("offer",[False,True])
+def test_staff_work_hints_and_revocation(width,offer):
     async def browser_test():
         docs=ROOT/"docs"
         seen=[]
         revoked=False
+        writes=[]
+        claimed=False
         profile={
             "member":{"tenant_id":TENANT,"telegram_id":31,"role":"operator","permissions":[],"active":True},
             "capabilities":{"pages":{"dialogs":True},"modules":{"dialogs":False},"tiktok_inbox":SOURCE,
@@ -257,6 +260,7 @@ def test_staff_can_only_read_staff_route_and_revocation_clears_view(width):
             page.set_default_timeout(8000)
 
             async def respond(route):
+                nonlocal claimed
                 req=route.request
                 url=urlsplit(req.url)
                 if url.netloc!="crm.example":
@@ -274,18 +278,27 @@ def test_staff_can_only_read_staff_route_and_revocation_clears_view(width):
                 if paths==GATEWAY or paths.startswith(TRIAL):
                     query={k:v[0] for k,v in parse_qs(url.query).items()}
                     seen.append((req.method,paths,query))
+                    if paths==TRIAL+"dialogs/work" and offer and not revoked:
+                        assert req.method=="POST"
+                        writes.append(req.post_data_json)
+                        claimed=True
+                        return await route.fulfill(json={"staff_work":True,"can_reply":False,
+                            "work":{"state":"accepted","revision":2},"work_actions":["close"]})
                     if paths!=TRIAL+"dialogs/staff":
                         return await route.fulfill(status=500)
                     if revoked:
                         return await route.fulfill(status=404)
-                    payload={"thread":THREAD,"journal_source_revision":REV,"work_state":"accepted",
+                    payload={"thread":THREAD,"journal_source_revision":REV,"work_state":"accepted" if claimed or not offer else "waiting",
                              "read_only":True,"can_reply":False,"shadow":True}
                     if "thread" in query:
                         return await route.fulfill(json={**payload,"next_before":None,"messages":[
                             {"message":"fresh","body":"Read-only staff detail","sent_at":"2026-12-05T13:00:00Z",
                              "outgoing":0,"attachments":[]}],
-                            # A malformed server action hint must not open staff mutation UI.
-                            "work":{"state":"accepted","revision":2},"work_actions":["close"]})
+                            # Hints alone cannot open staff mutation UI.
+                            **({"staff_work":True} if offer else {}),
+                            "work":{"state":"accepted" if claimed or not offer else "waiting",
+                                    "revision":2 if claimed or not offer else 1},
+                            "work_actions":["close" if claimed or not offer else "accept"]})
                     return await route.fulfill(json={"shadow":True,"next_before":None,"dialogs":[
                         {**payload,"last_message_at":"2026-12-05T13:00:00Z","preview":"Scoped staff preview"}]})
                 return await route.abort()
@@ -304,9 +317,14 @@ def test_staff_can_only_read_staff_route_and_revocation_clears_view(width):
             await row.click()
             inbox=page.locator("#operatorConversationContent")
             await inbox.get_by_text("Read-only staff detail").wait_for()
+            if offer:
+                await inbox.get_by_role("button",name="Принять диалог").click()
+                await inbox.get_by_role("button",name="Завершить диалог").wait_for()
+                assert writes==[{"expected_tenant_id":TENANT,"expected_user_id":"31","channel_id":SOURCE,
+                    "thread":THREAD,"expected_source_revision":REV,"expected_work_revision":1,"action":"accept"}]
             await inbox.get_by_text("В работе",exact=True).wait_for()
             assert not await inbox.locator("textarea,[data-reply-message]").count()
-            assert not await inbox.get_by_role("button",name="Завершить диалог").is_visible()
+            assert await inbox.get_by_role("button",name="Завершить диалог").is_visible() == offer
             assert not await inbox.get_by_role("button",name="Принять диалог").is_visible()
             assert not await page.get_by_text(THREAD,exact=True).count()
             revoked=True
@@ -315,6 +333,7 @@ def test_staff_can_only_read_staff_route_and_revocation_clears_view(width):
             await row.wait_for(state="hidden")
             assert seen and all(method=="GET" and resource==TRIAL+"dialogs/staff"
                 and q["expected_tenant_id"]==TENANT and q["expected_user_id"]=="31" and q["channel_id"]==SOURCE
-                and ("thread" not in q or q["expected_revision"]==REV) for method,resource,q in seen)
+                and ("thread" not in q or q["expected_revision"]==REV) for method,resource,q in seen if resource!=TRIAL+"dialogs/work")
+            assert len(writes)==int(offer)
             await browser.close()
     asyncio.run(browser_test())

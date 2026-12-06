@@ -322,3 +322,46 @@ def test_staff_capability_rechecks_current_source_roster_and_never_grants_action
         set_active(cur,A,CA,receiver.incarnation,active=False)
     db.commit()
     assert expose(member) is None
+
+
+def test_staff_claim_close_current_revision_and_revoke(setup):
+    from tenant_zernio_dialog_read import staff_history
+    from tenant_zernio_staff_access import apply_work
+
+    db, receiver, _ = setup
+    with db.cursor() as cur:
+        staff = _actor(cur, receiver, 31)
+        readonly = _actor(cur, receiver, 36)
+        colleague = _actor(cur, receiver, 34)
+        thread = "new"
+        revision = staff.revision(thread)
+
+        def act(actor, action, rev, source_revision=revision):
+            return apply_work(cur, actor, thread, expected_revision=source_revision,
+                              action=action, expected_work_revision=rev)
+
+        def read(actor, *, show_actions=True):
+            return staff_history(cur, _auth(actor), receiver, thread,
+                                 expected_revision=revision, offer_work=show_actions)
+
+        assert read(31, show_actions=False)["work_actions"] == []
+        assert read(31)["work_actions"] == ["accept"]
+        assert read(36)["work_actions"] == []
+        _deny(lambda: act(readonly, "accept", 1))
+        _deny(lambda: act(staff, "accept", 1, staff.revision("assigned")))
+        assert act(staff, "accept", 1) == {
+            "work": {"state": "accepted", "revision": 2},
+            "work_state": "accepted", "work_actions": ["close"],
+        }
+        # A different eligible employee can see the claimed chat but cannot take it or close it.
+        assert read(34)["work_actions"] == []
+        _deny(lambda: act(colleague, "accept", 1))
+        _deny(lambda: act(colleague, "close", 2))
+        with pytest.raises(TenantLinearError, match="work_revision_changed") as stale:
+            act(staff, "close", 1)
+        assert stale.value.status == 409
+        assert act(staff, "close", 2)["work"] == {"state": "closed", "revision": 3}
+        _deny(lambda: act(staff, "start", 3))
+        save_external_source_members(cur, A, 11, policy_key(CA), [32,33,34,35,36,37], 1)
+        _deny(lambda: read(31))
+        _deny(lambda: _actor(cur, receiver, 31))
