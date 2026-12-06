@@ -159,6 +159,23 @@ function startApi(){
       await page.locator('[data-fu-editor] button[type="submit"]').click();
       await page.locator('[data-fu-editor]').waitFor({state:'hidden'});
       assert.deepEqual(commands.at(-1).config.steps[0].parameters,{responsible_id:11,target:'existing'});
+      await page.locator('[data-fu-new-sales]').click();
+      const editor=page.locator('[data-fu-editor]');
+      assert.equal(await editor.locator('[name=enabled]').isChecked(),false);
+      assert.equal(await editor.locator('[name=message_limit],[data-fu-add],[name=kind0]').count(),0);
+      await editor.locator('[name=name]').fill('Synthetic sales callback');
+      await editor.locator('[name=condition]').fill('Synthetic outcome metadata');
+      await editor.locator('[name=sales_event]').selectOption('callback_requested');
+      await editor.locator('[name=content0]').fill('Call back');
+      await editor.locator('[type=submit]').click();
+      await page.getByText('Synthetic sales callback',{exact:true}).waitFor();
+      const savedSales=commands.at(-1);
+      assert.deepEqual(savedSales.config,{name:'Synthetic sales callback',condition:'Synthetic outcome metadata',
+        enabled:false,respect_schedule:true,message_limit:0,stop_on_dialog_change:true,stop_on_deal_change:true,
+        sales_event:'callback_requested',steps:[{kind:'task.create',delay:1,unit:'hours',content:'Call back'}]});
+      await page.locator('[data-fu-edit="'+savedSales.id+'"]').click();
+      assert.equal(await editor.locator('[name=sales_event]').inputValue(),'callback_requested');
+
       assert.deepEqual(outbound,[]);
       assert.deepEqual(errors,[]);
       console.log(`PASS Follow-ups ${width}px ${locale}: edit, order, simulate without deal, history, cancel`);

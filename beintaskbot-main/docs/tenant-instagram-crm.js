@@ -176,7 +176,7 @@
       }});
     signal?.addEventListener('abort',()=>binding.abort(),{once:true});return binding;
   }
-  async function origins(host,kind,id,isCurrent,onOpen){
+  async function origins(host,kind,id,isCurrent,onOpen,onUniqueRoute){
     const member=memberNow();
     if(!member?.tenant_id||!member?.telegram_id||!host||!window.tenantProfileSnapshot?.capabilities?.instagram_inbox)return;
     const marker=el('span');host.append(marker);
@@ -187,7 +187,9 @@
           expected_tenant_id:member.tenant_id,expected_user_id:member.telegram_id})});
       if(!response.ok||!valid())return;
       const result=await response.json();if(!valid())return;
-      for(const route of result.result?.routes||[]){
+      const routes=result.result?.routes||[];
+      if(routes.length===1)onUniqueRoute?.(routes[0]);
+      for(const route of routes){
         const open=button(c('Диалог Instagram','Instagram dialoqu','Instagram conversation'),async()=>{
           if(!valid())return;
           onOpen?.();window.tenantAppNavigate?.('dialogs',false);

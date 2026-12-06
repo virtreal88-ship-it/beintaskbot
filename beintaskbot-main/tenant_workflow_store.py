@@ -244,6 +244,8 @@ def save_tenant_workflow_config(*, tenant_id: str, owner_id: int,
                                    for key, value in policies.items()), key=lambda item: item[0])
             for policy_key, value in policy_items:
                 if not policy_key: continue
+                if policy_key in {'sales_contact_monitor','sales_repeat_monitor','sales_callback_monitor'} and value==locked_policies.get(policy_key):
+                    continue  # An unrelated save must not reset the opt-in baseline.
                 cur.execute("""
                     INSERT INTO saas_tenant_workflow_policies (tenant_id,policy_key,value,updated_by)
                     VALUES (%s::uuid,%s,%s::jsonb,%s)

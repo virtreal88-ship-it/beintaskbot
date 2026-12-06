@@ -450,3 +450,63 @@ def test_sales_callback_review_uses_native_task_and_exact_instagram_origin(direc
     assert saved['responsible_id']==11
     assert saved['sales_handoff']=={'product':'Inventory','business_type':'Retail',
         'contact_request':'demo','phone':'+15550150101','phone_state':'customer_supplied'}
+
+
+@pytest.mark.parametrize('invalidate',['none','seen-missing','late-arrival','later-inbound','new-generation','reassigned','revoked','paused'])
+def test_instagram_sales_task_followup_requires_exact_original_completion_and_fresh_attestation(direct,workspace,invalidate):
+    from tenant_crm_native_tasks import set_task_state
+    from test_sales_outcome import create
+    profile,route,page,cmd=direct
+    grant()
+    scenario_id=str(uuid4())
+    simulations.execute(profile,AGENT,{'action':'save','id':scenario_id,'expected_version':0,'config':{
+        'name':'Follow up a call','condition':'No answer','enabled':True,'sales_event':'no_answer',
+        'message_limit':0,'steps':[{'kind':'task.create','delay':1,'unit':'minutes','content':'Try another call'}]}})
+    task=create(workspace,sales=True)
+    origin={key:route[key] for key in ('kind','provider','channel_id','conversation_id')}
+    origin['source_revision']=cmd['source_revision']
+    workspace.execute("UPDATE saas_crm_native_tasks SET origin=%s::jsonb WHERE id=%s",(json.dumps(origin),task))
+    workspace.commit()
+    set_task_state(A,task,'completed',actor_id=11,sales_outcome='no_answer')
+    stamp=page['dialog']['incoming_at']
+    if invalidate!='seen-missing':
+        page['dialog']['incoming_first_seen_us']=stamp
+    command={**{k:v for k,v in route.items() if k!='kind'},'lead_id':0,'source_revision':cmd['source_revision'],
+             'task_id':task,'action':'start_sales','scenario_id':scenario_id,'scenario_version':1}
+    if invalidate=='late-arrival':
+        page['dialog']['incoming_first_seen_us']=int(time.time()*1e6)+500_000
+    if invalidate in ('seen-missing','late-arrival'):
+        with pytest.raises(TenantLinearError,match='ai_follow_up_changed'):
+            asyncio.run(live.execute_request(profile,command))
+        assert not workspace.execute("SELECT id FROM saas_ai_follow_up_live")
+        return
+    created=asyncio.run(live.execute_request(profile,command))['sales_sequence']
+    assert created['state']=='active'
+    workspace.execute("UPDATE saas_ai_follow_up_live SET last_step_at=now()-interval '2 minutes' WHERE id=%s",(created['id'],))
+    workspace.commit()
+    asyncio.run(live.tick_remote(Mock()))
+    listing={k:v for k,v in command.items() if k not in {'scenario_id','scenario_version'}}
+    listing['action']='list_sales'
+    pending=asyncio.run(live.execute_request(profile,listing))['sales_sequence']
+    assert pending['approval_text']=='Try another call'
+    if invalidate=='later-inbound':
+        page['messages'].append({**page['messages'][0],'id':'new'})
+        page['dialog']['last_incoming']='new'
+    elif invalidate=='new-generation':
+        page['dialog']['generation']='b'*32
+    elif invalidate=='reassigned':
+        workspace.execute("INSERT INTO saas_tenant_members(tenant_id,telegram_id,role,display_name) VALUES(%s,33,'manager','Other')",(A,))
+        workspace.execute("UPDATE saas_instagram_dialog_work SET operator_id=33,revision=revision+1 WHERE tenant_id=%s",(A,))
+    elif invalidate=='revoked':
+        workspace.execute("UPDATE saas_tenant_members SET active=false WHERE tenant_id=%s AND telegram_id=11",(A,))
+    elif invalidate=='paused':
+        workspace.execute("""INSERT INTO saas_ai_conversation_state(tenant_id,provider,channel_id,conversation_id,agent_id,state)
+           VALUES(%s,'instagram',%s,%s,%s,'paused')""",(A,cmd['source_revision'],route['conversation_id'],AGENT))
+    workspace.commit()
+    if invalidate=='none':
+        assert asyncio.run(runtime.resolve_request(profile,pending['approval_id'],{'decision':'approve'}))['state']=='applied'
+        assert task_count(workspace)==2
+    else:
+        with pytest.raises(TenantLinearError):
+            asyncio.run(runtime.resolve_request(profile,pending['approval_id'],{'decision':'approve'}))
+        assert task_count(workspace)==1

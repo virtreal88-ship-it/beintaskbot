@@ -524,3 +524,52 @@ def test_owner_alert_only_once_per_current_401_and_rearms_after_success(monkeypa
     row['secrets'] = b'renewed'
     asyncio.run(alerts.deliver(bot, logger))
     assert bot.send_message.await_count == 2
+
+
+def test_first_seen_proof_is_immutable_and_fenced_to_the_current_widget_binding(db):
+    cur = db.cursor()
+    generation = CREDENTIALS["generation"]
+    instance = CREDENTIALS["connection_instance_id"]
+    metadata = {k: v for k, v in CREDENTIALS.items() if k != "token"}
+    cur.execute("""INSERT INTO saas_tenant_integrations(tenant_id,provider,status,metadata)
+        VALUES(%s,'beinsystems_operator','connected',%s::jsonb)""", (A, json.dumps(metadata)))
+    sync.snapshot(cur, A, CREDENTIALS, widget._routes([CHAT], CREDENTIALS), "integration")
+    cur.execute("""UPDATE saas_widget_sources SET started_at=now()-interval '1 day'
+                WHERE tenant_id=%s AND instance=%s""", (A,instance))
+    key = (A, instance, 15, widget._hash([CHAT["client_id"]]))
+    def route():
+        cur.execute("SELECT * FROM saas_widget_dialogs WHERE " + sync.KEY, key)
+        return cur.fetchone()
+    def ingest(mid, generation=None, sender="client", *, using=None):
+        return sync.ingest(cur, using or route(), [{
+            "id": str(mid), "sender": sender, "name": "", "text": "synthetic",
+            "created_at": (datetime.now(timezone.utc)-timedelta(seconds=1)).isoformat(),
+            "attachment": False,
+        }], False, source_generation=generation)
+    def proof():
+        cur.execute("""SELECT mid,first_seen_at,first_seen_generation,first_seen_revision,
+            at<=first_seen_at AS ordered FROM saas_widget_messages
+            WHERE """ + sync.KEY + " ORDER BY mid", key)
+        return cur.fetchall()
+
+    assert ingest(91)  # Historic provenance was never attested.
+    assert ingest(92,generation)
+    assert ingest(93,generation,"operator")
+    original = proof()
+    assert original[0]["first_seen_at"] is None and original[2]["first_seen_at"] is None
+    assert original[1]["ordered"] is True
+    assert original[1]["first_seen_generation"] == generation
+    assert original[1]["first_seen_revision"] == route()["revision"]
+    assert ingest(91,generation) and ingest(92,generation)  # Never backfill or move first-seen.
+    assert proof() == original
+    stale = route()
+    next_credentials = {**CREDENTIALS,"generation":"replacement"}
+    cur.execute("""UPDATE saas_tenant_integrations SET metadata=%s::jsonb
+        WHERE tenant_id=%s AND provider='beinsystems_operator'""", (json.dumps({**metadata,"generation":"replacement"}),A))
+    assert ingest(94,generation,using=stale) is False  # Rebind occurred while the page was fetched.
+    sync.snapshot(cur, A, next_credentials, widget._routes([CHAT], next_credentials), "integration")
+    assert ingest(94,"replacement",using=stale) is False  # Old route revision under a valid new login.
+    assert proof() == original
+    assert ingest(94,"replacement")
+    assert proof()[-1]["first_seen_generation"] == "replacement"
+    assert proof()[-1]["first_seen_revision"] != original[1]["first_seen_revision"]

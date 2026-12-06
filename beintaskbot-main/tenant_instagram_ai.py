@@ -87,6 +87,7 @@ def _snapshot(profile,route,page):
     latest=messages[-1] if messages and rows[-1].get('direction')!='unknown' else {}
     evidence={'actor':int(profile['telegram_id']),'proof':proof,'message':message_identity(latest,max_id_length=MESSAGE_ID_LIMIT),
               'last_incoming':dialog.get('last_incoming'),'incoming_at':dialog.get('incoming_at'),
+              'incoming_first_seen_us':dialog.get('incoming_first_seen_us'),
               'incoming_body':latest.get('body') if latest.get('direction')=='incoming' and latest.get('message_type')=='text' else None}
     return evidence,messages
 

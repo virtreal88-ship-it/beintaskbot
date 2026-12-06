@@ -45,11 +45,24 @@ def provision(cur):
     cur.execute("""CREATE UNIQUE INDEX IF NOT EXISTS saas_ai_follow_up_live_active_idx
       ON saas_ai_follow_up_live (tenant_id,agent_id,scenario_id,channel_id,conversation_id)
       WHERE state='active'""")
+    cur.execute("""CREATE UNIQUE INDEX IF NOT EXISTS saas_ai_follow_up_live_sales_event_idx
+      ON saas_ai_follow_up_live (tenant_id,source_id)
+      WHERE context ? 'sales_event_id'""")
     cur.execute("""CREATE INDEX IF NOT EXISTS saas_ai_follow_up_live_due_idx
       ON saas_ai_follow_up_live (check_at,id) WHERE state='active'""")
 
 
-def _admit(cur,profile,route,evidence=None):
+def _connect_sales_assignment(cur,tenant,actor,route):
+    from tenant_dialog_lifecycle import enabled as enforced, _row
+    if not enforced(cur,tenant):
+        return None
+    row=_row(cur,tenant,route['channel_id'],route['conversation_id'])
+    if not row or row['state']!='accepted' or row['operator_id']!=actor:
+        raise TenantLinearError('ai_follow_up_live_unavailable',409)
+    return [str(row['id']),row['revision']]
+
+
+def _admit(cur,profile,route,evidence=None,*,sales_task=False):
     if not enabled('AI_AGENTS_ENABLED'):
         raise TenantLinearError('ai_follow_up_live_unavailable',409)
     # On Direct the workflow lock precedes the agent binding lock, as it does for reassignment.
@@ -58,18 +71,36 @@ def _admit(cur,profile,route,evidence=None):
     grants=_allowed_tools(cur,tenant,agent['id'])
     if state is None:
         state=route_state(cur,tenant,route,evidence)
+    if sales_task and route['provider']=='instagram':
+        if evidence.get('actor')!=actor:
+            raise TenantLinearError('ai_follow_up_live_unavailable',409)
+        cur.execute("""SELECT state,reason,revision FROM saas_ai_conversation_state WHERE tenant_id=%s
+          AND provider='instagram' AND channel_id=%s AND conversation_id=%s FOR SHARE""",
+            (tenant,route['source_revision'],route['conversation_id']))
+        ownership=cur.fetchone() or {}
+        if (ownership.get('state')=='paused' or ownership.get('state')=='human'
+                and ownership.get('reason') not in ('instagram_staff_accepted','instagram_staff_replied')):
+            raise TenantLinearError('ai_follow_up_live_unavailable',409)
+        state={**state,'revision':state['revision']+':'+str(ownership.get('revision',0))}
+    if sales_task and route['provider']=='tiktok' and (
+            not evidence or evidence.get('actor')!=actor
+            or (evidence.get('proof') or {}).get('source_revision')!=route.get('source_revision')):
+        raise TenantLinearError('ai_follow_up_live_unavailable',409)
+    assignment=_connect_sales_assignment(cur,tenant,actor,route) if sales_task and route['provider']=='connect' else None
+    task_during_takeover=assignment is not None and state.get('reason') in ('operator_accepted','manager_replied')
     if (not state and route['provider'] in ('tiktok','instagram')
             or state.get('state')=='paused'
-            or (state.get('state')=='human' and state.get('reason')!='manual_mode')):
+            or (state.get('state')=='human' and state.get('reason')!='manual_mode' and not task_during_takeover)):
         raise TenantLinearError('ai_follow_up_live_unavailable',409)
-    return tenant,actor,agent,grants,state.get('revision')
+    return tenant,actor,agent,grants,state.get('revision'),assignment
 
 
-def _task_scenarios(cur,tenant,agent,actor,grants,provider):
+def _task_scenarios(cur,tenant,agent,actor,grants,provider,*,sales_event=None):
     from tenant_ai_crm_adapters import PERMISSIONS
-    cur.execute("""SELECT id::text,version,config FROM saas_ai_follow_up_scenarios
+    cur.execute("""SELECT id::text,version,config,updated_at FROM saas_ai_follow_up_scenarios
         WHERE tenant_id=%s AND agent_id=%s AND config @> '{"enabled":true}'
-        ORDER BY updated_at DESC,id LIMIT 50""", (tenant,agent))
+          AND config->>'sales_event' IS NOT DISTINCT FROM %s::text
+        ORDER BY updated_at DESC,id LIMIT 50""", (tenant,agent,sales_event))
     rows=cur.fetchall()
     policy=_actor_policy(cur,tenant,actor)
     return [row for row in rows if not (row['config']['steps'][0]['kind']=='deal.assign'
@@ -99,7 +130,10 @@ def _dialog_rows(cur,tenant,agent,actor,route):
 
 async def execute_request(profile,data):
     evidence=None
-    if data.get('provider') in ('tiktok','instagram'):
+    if data.get('provider')=='tiktok' and data.get('action') in ('list_sales','start_sales'):
+        from tenant_tiktok_sales_evidence import read
+        evidence=await read(profile,_route(data))
+    elif data.get('provider') in ('tiktok','instagram'):
         evidence=await read_remote_source(profile,_route(data))
     return await asyncio.to_thread(execute,profile,data,evidence=evidence)
 
@@ -112,6 +146,8 @@ def execute(profile,data,*,evidence=None):
     fields={'provider','channel_id','conversation_id','lead_id','action'}
     action = data.get('action')
     extra = {'list':set(),'start':{'scenario_id','scenario_version'},'cancel':{'sequence_id'}}
+    if data.get('provider') in ('connect','instagram','operator_widget','tiktok'):
+        extra.update(list_sales={'task_id'},start_sales={'task_id','scenario_id','scenario_version'})
     if data.get('provider')=='instagram':
         fields.add('source_revision')
         extra['start'].update(('revision','source_message_id'))
@@ -124,27 +160,61 @@ def execute(profile,data,*,evidence=None):
                 or data['source_message_id']!=(evidence.get('message') or {}).get('id'))):
             raise TenantLinearError('ai_follow_up_changed',409)
         route['source_revision']=data['source_revision']
+    if route['provider']=='tiktok' and action in ('list_sales','start_sales'):
+        if (not evidence or evidence.get('actor')!=profile.get('telegram_id')
+                or any(evidence['proof'].get(k)!=route[k] for k in ('provider','channel_id','conversation_id'))):
+            raise TenantLinearError('ai_follow_up_changed',409)
+        route['source_revision']=evidence['proof']['source_revision']
     with _connect() as conn, conn.cursor() as cur:
         tenant=identifier(profile.get('tenant_id'))
         lock_source(cur,tenant,route)
-        tenant,actor,agent,grants,revision = _admit(cur,profile,route,evidence)
-        scenarios = _task_scenarios(cur,tenant,agent['id'],actor,grants['grants'],route['provider'])
-        if action=='start':
+        task_flow=action in ('list_sales','start_sales')
+        tenant,actor,agent,grants,revision,assignment = _admit(cur,profile,route,evidence,sales_task=task_flow)
+        sales=None
+        if task_flow:
+            from tenant_sales_follow_up_source import completion
+            sales=completion(cur,profile,route,data['task_id'])
+        scenarios = _task_scenarios(cur,tenant,agent['id'],actor,grants['grants'],route['provider'],
+                                    sales_event=sales['event'] if sales else None)
+        receipt=None
+        if sales:
+            from tenant_sales_follow_up_source import source_seen_before
+            sales_message=_message(cur,tenant,route,evidence)
+            if not source_seen_before(cur,tenant,sales_message,sales['at'],route=route,evidence=evidence):
+                raise TenantLinearError('ai_follow_up_changed',409)
+            scenarios=[row for row in scenarios if sales['at'] >= _datetime(row['updated_at'])]
+            cur.execute("""SELECT id::text,state FROM saas_ai_follow_up_live WHERE tenant_id=%s AND source_id=%s
+                 AND context ? 'sales_event_id' AND agent_id=%s AND channel_id=%s AND conversation_id=%s AND actor_id=%s""",
+                (tenant,'sales:'+sales['event_id'],agent['id'],route['channel_id'],route['conversation_id'],actor))
+            receipt=cur.fetchone()
+        if action in ('start','start_sales'):
             chosen = identifier(data['scenario_id'])
             version = data.get('scenario_version')
             if type(version) is not int:
                 raise TenantLinearError('ai_follow_up_changed',409)
             selected = next((row for row in scenarios if row['id']==chosen and row['version']==version),None)
-            message = _message(cur,tenant,route,evidence)
+            message = sales_message if sales else _message(cur,tenant,route,evidence)
             if not selected or not message:
                 raise TenantLinearError('ai_follow_up_changed',409)
             context={**route,'source':message,'facts':_facts(cur,tenant,route,evidence,actor=actor),'ai_revision':revision,
                      'agent_version':agent['version'],'grants_version':grants['version']}
+            if sales:
+                context.update(sales_task_id=identifier(data['task_id']),sales_event_id=sales['event_id'],
+                               sales_assignment=assignment)
             cur.execute("""INSERT INTO saas_ai_follow_up_live
-                (tenant_id,agent_id,id,scenario_id,actor_id,channel_id,conversation_id,source_id,context,scenario_version)
-                VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s::jsonb,%s) ON CONFLICT DO NOTHING""",
+                (tenant_id,agent_id,id,scenario_id,actor_id,channel_id,conversation_id,source_id,context,scenario_version,last_step_at)
+                VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s::jsonb,%s,COALESCE(%s::timestamptz,now())) ON CONFLICT DO NOTHING""",
                 (tenant,agent['id'],uuid4(),chosen,actor,route['channel_id'],route['conversation_id'],
-                 message['id'],_json(context),version))
+                 'sales:'+sales['event_id'] if sales else message['id'],_json(context),version,sales['at'] if sales else None))
+            if sales:
+                cur.execute("""SELECT id::text,state FROM saas_ai_follow_up_live
+                    WHERE tenant_id=%s AND agent_id=%s AND scenario_id=%s AND channel_id=%s AND conversation_id=%s
+                      AND source_id=%s AND actor_id=%s AND scenario_version=%s""",
+                    (tenant,agent['id'],chosen,route['channel_id'],route['conversation_id'],
+                     'sales:'+sales['event_id'],actor,version))
+                receipt=cur.fetchone()
+                if not receipt:
+                    raise TenantLinearError('ai_follow_up_changed',409)
         elif action=='cancel':
             ident=identifier(data['sequence_id'])
             cur.execute("""UPDATE saas_ai_follow_up_live SET state='cancelled',reason='cancelled_by_staff'
@@ -156,9 +226,29 @@ def execute(profile,data,*,evidence=None):
             current=cur.fetchone()
             if current:
                 _cancel_operation(cur,tenant,current['operation_id'])
+        if receipt and grants['grants'].get('task.create') in ('approval','automatic'):
+            from tenant_ai_crm_adapters import PERMISSIONS
+            may_approve=_actor_policy(cur,tenant,actor).allows_action(*PERMISSIONS['task.create'])
+            cur.execute("""SELECT o.id::text AS approval_id,o.arguments->>'text' AS approval_text
+                FROM saas_ai_follow_up_live f JOIN saas_ai_tool_operations o
+                  ON (o.tenant_id,o.agent_id,o.id)=(f.tenant_id,f.agent_id,f.operation_id)
+                WHERE f.tenant_id=%s AND f.agent_id=%s AND f.id=%s
+                  AND f.actor_id=%s AND o.actor_id=f.actor_id AND f.state='active' AND %s
+                  AND f.context->'sales_assignment' IS NOT DISTINCT FROM %s::jsonb
+                  AND f.context->>'ai_revision' IS NOT DISTINCT FROM %s::text
+                  AND f.scenario_version=(SELECT version FROM saas_ai_follow_up_scenarios
+                    WHERE (tenant_id,agent_id,id)=(f.tenant_id,f.agent_id,f.scenario_id)
+                      AND config @> '{"enabled":true}')
+                  AND o.tool_id='task.create' AND o.context->>'mode'='approval'
+                  AND o.state='pending' AND o.expires_at>now()""",
+                        (tenant,agent['id'],receipt['id'],actor,may_approve,_json(assignment),revision))
+            pending=cur.fetchone()
+            if pending:
+                receipt={**receipt,**pending}
         return {'scenarios':[{'id':row['id'],'name':row['config']['name'],'version':row['version'],
                               'condition':row['config']['condition']} for row in scenarios],
-                'sequences':_dialog_rows(cur,tenant,agent['id'],actor,route)}
+                'sequences':[] if task_flow else _dialog_rows(cur,tenant,agent['id'],actor,route),
+                **({'sales_sequence':dict(receipt)} if receipt else {})}
 
 
 def _cancel_operation(cur,tenant,operation):
@@ -169,7 +259,7 @@ def _cancel_operation(cur,tenant,operation):
 
 def _check(cur, row, profile, *, at_approval=False,evidence=None):
     route=row['context']
-    tenant,actor,agent,grants,revision=_admit(cur,profile,route,evidence)
+    tenant,actor,agent,grants,revision,assignment=_admit(cur,profile,route,evidence,sales_task=bool(route.get('sales_task_id')))
     cur.execute("""SELECT version,config FROM saas_ai_follow_up_scenarios
       WHERE tenant_id=%s AND agent_id=%s AND id=%s FOR SHARE""", (tenant,row['agent_id'],row['scenario_id']))
     scenario=cur.fetchone()
@@ -182,6 +272,17 @@ def _check(cur, row, profile, *, at_approval=False,evidence=None):
             or not scenario or scenario['version']!=row['scenario_version']):
         raise TenantLinearError('ai_follow_up_changed',409)
     config=scenario['config']
+    if config.get('sales_event'):
+        from tenant_sales_follow_up_source import completion,source_seen_before
+        evidence_row=completion(cur,profile,route,route.get('sales_task_id'))
+        if (evidence_row['event']!=config['sales_event'] or evidence_row['event_id']!=route.get('sales_event_id')
+                or assignment!=route.get('sales_assignment')
+                or (route['provider'] in ('instagram','operator_widget','tiktok') and not source_seen_before(cur,tenant,
+                    _message(cur,tenant,route,evidence),evidence_row['at'],route=route,evidence=evidence))
+                or grants['grants'].get('task.create') not in ('approval','automatic')):
+            raise TenantLinearError('ai_follow_up_changed',409)
+    elif route.get('sales_task_id'):
+        raise TenantLinearError('ai_follow_up_changed',409)
     message=_message(cur,tenant,route,evidence)
     facts=_facts(cur,tenant,route,evidence,actor=actor)
     from tenant_ai_crm_adapters import PERMISSIONS
@@ -290,7 +391,7 @@ def _due_row(conn,identity,*,evidence=None):
                 args=({'text':step['content'],'responsible_id':row['actor_id']} if tool=='task.create'
                       else {('text' if tool=='dialog.comment' else 'name'):step['content']})
             previous=row.get('previous_operation_id')
-            context={**row['context'],'sequence_id':str(ident),'mode':grants[tool],
+            context={**row['context'],'sequence_id':str(ident),'mode':'approval' if config.get('sales_event') else grants[tool],
                      'audit_reason':{'kind':'follow_up','name':config['name'],
                                      'condition':config['condition'],'step':row['step_index']},
                      'previous_operation':str(previous) if previous else None}
@@ -371,7 +472,11 @@ async def tick_remote(logger):
     async def one(row):
         try:
             actor=await asyncio.to_thread(_remote_actor,row)
-            evidence=await read_remote_source(actor,row['context'])
+            if row['context']['provider']=='tiktok' and row['context'].get('sales_task_id'):
+                from tenant_tiktok_sales_evidence import read
+                evidence=await read(actor,row['context'])
+            else:
+                evidence=await read_remote_source(actor,row['context'])
             await asyncio.to_thread(_execute_due,row,evidence)
         except Exception as error:
             await asyncio.to_thread(_defer_or_stop,row,error,logger)

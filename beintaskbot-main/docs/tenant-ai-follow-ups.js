@@ -16,6 +16,13 @@
   const reasonKeys = [...eventKeys, ...'started condition_confirmed condition_not_met not_due simulated skipped message_limit stopped permission_or_ai_unavailable scenario_disabled manual_cancel complete'.split(' ')];
   const labels = (table, keyList, key) => (table[window.tenantI18n?.language] || table.az)[keyList.indexOf(key)] || key;
   const t = key => labels(words, keys, key);
+  const salesLabels = {
+    ru:{create:'Новый сценарий продаж',trigger:'Результат задачи',no_answer:'Не дозвонились',callback_requested:'Нужно перезвонить',hint:'Сотрудник запускает сценарий из завершённой задачи. Он создаёт запрос на новую задачу, без сообщения клиенту.', unsupported:'Условие пока не поддерживается',owner:'Настройку сценария продаж меняет только владелец.'},
+    az:{create:'Yeni satış ssenarisi',trigger:'Tapşırığın nəticəsi',no_answer:'Zəngə cavab verilmədi',callback_requested:'Geri zəng etmək lazımdır',hint:'Əməkdaş ssenarini tamamlanmış tapşırıqdan başladır. Müştəriyə mesaj göndərilmədən yeni tapşırıq sorğusu yaranır.',unsupported:'Bu şərt hələ dəstəklənmir',owner:'Satış ssenarisini yalnız sahib dəyişə bilər.'},
+    en:{create:'New sales scenario',trigger:'Task outcome',no_answer:'No answer',callback_requested:'Callback needed',hint:'Staff start this from a completed task. It requests a new task without messaging the customer.',unsupported:'Condition not yet supported',owner:'Only the owner can edit this sales scenario.'}
+  };
+  const sales = () => salesLabels[window.tenantI18n?.language] || salesLabels.az;
+  const salesEvents = ['no_answer','callback_requested'];
   const why = key => labels(reasons,reasonKeys,({scenario_no_longer_relevant:'irrelevant',wait:'not_due',cancelled:'manual_cancel',stop:'stopped'})[key]||key);
   const esc = value => String(value ?? '').replace(/[&<>"']/g, ch => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'})[ch]);
   const options = (rows,selected) => rows.map(([value,label]) => `<option value="${esc(value)}" ${value===selected?'selected':''}>${esc(label)}</option>`).join('');
@@ -57,6 +64,15 @@
     const form=root.querySelector('[data-fu-editor]');
     if (!draft || !form) return;
     const data=new FormData(form), config=draft.config;
+    if(config.sales_event){
+      const event=data.get('sales_event');
+      if(!salesEvents.includes(event) || result?.can_manage_sales!==true)return;
+      Object.assign(config,{sales_event:event,name:data.get('name'),condition:data.get('condition'),
+        enabled:data.has('enabled'),respect_schedule:data.has('respect_schedule'),message_limit:0,
+        stop_on_dialog_change:true,stop_on_deal_change:true,steps:[{kind:'task.create',
+          delay:Number(data.get('delay0')),unit:data.get('unit0'),content:data.get('content0')||''}]});
+      return;
+    }
     for(const key of ['name','condition'])config[key]=data.get(key);
     for(const key of ['enabled','respect_schedule','stop_on_dialog_change','stop_on_deal_change'])config[key]=data.has(key);
     config.message_limit=Number(data.get('message_limit'));
@@ -72,7 +88,7 @@
   }
 
   const signature = config => JSON.stringify([
-    ...['name','condition','enabled','respect_schedule','stop_on_dialog_change','stop_on_deal_change','message_limit'].map(key=>config[key]),
+    ...['sales_event','name','condition','enabled','respect_schedule','stop_on_dialog_change','stop_on_deal_change','message_limit'].map(key=>config[key]),
     config.steps.map(step=>[step.kind,step.delay,step.unit,step.content,step.parameters])
   ]);
 
@@ -93,6 +109,19 @@
   function editor() {
     if(!draft)return '';
     const c=draft.config;
+    if(c.sales_event){
+      const l=sales(),step=c.steps[0];
+      if(result?.can_manage_sales!==true || !salesEvents.includes(c.sales_event))return '';
+      return `<form class="fu-card fu-editor" data-fu-editor><p class="sub">${esc(l.hint)}</p><div class="fu-grid">
+        <label>${t('name')}<input name="name" maxlength="120" required value="${esc(c.name)}"></label>
+        <label>${esc(l.trigger)}<select name="sales_event">${options(salesEvents.map(key=>[key,l[key]]),c.sales_event)}</select></label>
+        </div><label>${t('condition')}<textarea name="condition" maxlength="700" rows="2" required>${esc(c.condition)}</textarea></label>
+        <div class="fu-inline">${check('enabled','enabled',c.enabled)}${check('respect_schedule','schedule',c.respect_schedule)}</div>
+        <h4>${t('task')}</h4><div class="fu-step-top">
+        <label>${t('delay')}<input name="delay0" type="number" min="1" required value="${esc(step.delay)}"></label>
+        <select name="unit0" aria-label="${t('delay')}">${options(['minutes','hours','days'].map(u=>[u,t(u)]),step.unit)}</select>
+        </div>${fieldsForStep(step,0)}<button class="primary" type="submit">${t('save')}</button></form>`;
+    }
     return `<form class="fu-card fu-editor" data-fu-editor><div class="fu-grid">
       <label>${t('name')}<input name="name" maxlength="120" required value="${esc(c.name)}"></label>
       <label>${t('limit')}<input name="message_limit" type="number" min="0" max="10" required value="${c.message_limit}"></label>
@@ -127,11 +156,11 @@
     const current=result||{scenarios:[],simulations:[],history:[]};
     const active=current.simulations.filter(row=>row.state==='active');
     root.innerHTML=`<div class="fu-heading"><div><h3>${t('title')}</h3><p class="sub">${t('warning')}</p></div>
-    <div class="fu-inline"><button class="outline" type="button" data-fu-refresh>${t('refresh')}</button><button class="primary" type="button" data-fu-new>${t('create')}</button></div></div>
+    <div class="fu-inline"><button class="outline" type="button" data-fu-refresh>${t('refresh')}</button><button class="primary" type="button" data-fu-new>${t('create')}</button>${current.can_manage_sales===true?`<button class="outline" type="button" data-fu-new-sales>${esc(sales().create)}</button>`:''}</div></div>
     <p role="status" class="sub" data-fu-status>${esc(error)}</p>
     <div class="fu-workspace"><div>
       <h4>${t('scenarios')}</h4><ul class="fu-list">${current.scenarios.map(row=>`<li class="fu-card"><div class="fu-heading"><div><b>${esc(row.config.name)}</b>
-        <span class="fu-chip">${t(row.config.enabled?'on':'off')}</span></div><div class="fu-inline"><button class="outline" data-fu-edit="${esc(row.id)}">${t('edit')}</button>
+        <span class="fu-chip">${t(row.config.enabled?'on':'off')}</span>${row.config.sales_event?` <span class="fu-chip">${esc(sales()[row.config.sales_event]||sales().unsupported)}</span>`:''}</div><div class="fu-inline">${!row.config.sales_event||(current.can_manage_sales===true&&salesEvents.includes(row.config.sales_event))?`<button class="outline" data-fu-edit="${esc(row.id)}">${t('edit')}</button>`:''}
         <button class="outline" data-fu-test="${esc(row.id)}">${t('test')}</button></div></div><p>${esc(row.config.condition)}</p></li>`).join('')||`<li class="sub">${t('empty')}</li>`}</ul>
       ${editor()}${runForm()}
     </div><div>
@@ -172,8 +201,11 @@
     const b=e.target.closest('button');if(!b||busy)return;
     const row=result?.scenarios.find(x=>x.id===(b.dataset.fuEdit||b.dataset.fuTest));
     if(b.hasAttribute('data-fu-refresh')){readDraft();load();return;}
+    if(b.hasAttribute('data-fu-new-sales')&&result?.can_manage_sales===true){
+      openDraft({id:crypto.randomUUID(),version:0,config:{...fields(),sales_event:'no_answer',message_limit:0,steps:[{...blank(),kind:'task.create'}]}});return;
+    }
     if(b.hasAttribute('data-fu-new')){openDraft({id:crypto.randomUUID(),version:0,config:fields()});return;}
-    if(row&&b.dataset.fuEdit){openDraft(row);return;}
+    if(row&&b.dataset.fuEdit&&(!row.config.sales_event||(result?.can_manage_sales===true&&salesEvents.includes(row.config.sales_event)))){openDraft(row);return;}
     if(row&&b.dataset.fuTest){readDraft();simulation=structuredClone(row);simulation.runId=crypto.randomUUID();render();root.querySelector('[data-fu-start] select').focus();return;}
     if(b.dataset.fuCancel){
       const run=result.simulations.find(x=>x.id===b.dataset.fuCancel);
@@ -209,6 +241,7 @@
     const form=e.target,data=new FormData(form);
     readDraft();
     if(form.hasAttribute('data-fu-editor')&&draft){
+      if(draft.config.sales_event&&result?.can_manage_sales!==true)return;
       if(draft.config.steps.some((step,i)=>step.kind==='deal.assign'&&(!(step.parameters?.target==='existing'?i===0:['deal.create','deal.move'].includes(draft.config.steps[i-1]?.kind))||!Number.isSafeInteger(step.parameters?.responsible_id)||step.parameters.responsible_id<1))){error=({ru:'Для первого шага явно выберите существующую сделку. Иначе назначение должно идти после создания или смены этапа. Укажите ID ответственного.',az:'İlk addım üçün mövcud sövdələşməni açıq seçin. Digər hallarda təyinat yaratma və ya mərhələ dəyişikliyindən sonra olmalıdır. Əməkdaş ID-sini göstərin.',en:'Explicitly choose an existing deal for the first step; otherwise assignment must follow creation or stage change. Enter a responsible employee ID.'})[window.tenantI18n?.language||'az'];render();return;}
       load({action:'save',id:draft.id,expected_version:draft.version,config:draft.config},()=>{draft=null;baseline='';root.dispatchEvent(new Event('change',{bubbles:true}));});
     }else if(form.hasAttribute('data-fu-start')&&simulation){
