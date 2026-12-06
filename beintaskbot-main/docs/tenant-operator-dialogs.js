@@ -2229,6 +2229,18 @@
     if(id==='operatorChannel')renderSourceBar();
   }
   let lastUnreadCount=null,readRefreshAfterListFlight=false,tikTokUnread=0,instagramUnread=0;
+  let nativeListCount=0,zernioListCount=0,zernioListHasMore=false;
+  function paintDialogueListCount(){
+    const label=$('operatorResultsCount');if(!label)return;
+    const zernio=capabilities.tiktok_zernio_read;
+    const directOnly=zernio?.dialogs&&$('operatorChannel')?.value==='tiktok:'+zernio.source_id;
+    const count=(directOnly?0:nativeListCount)+zernioListCount;
+    const text=t('dialogResultCount').replace('{count}',String(count)+(zernioListHasMore?'+':''));
+    if(label.textContent!==text)label.textContent=text;
+  }
+  function setZernioListCount(count,hasMore){
+    zernioListCount=count;zernioListHasMore=hasMore;paintDialogueListCount();
+  }
   function badge(count){const node=$('dialogsAttentionCount');lastUnreadCount=Number(count)||0;const value=lastUnreadCount+tikTokUnread+instagramUnread;if(node){node.textContent=value>99?'99+':String(value);node.hidden=value===0;node.setAttribute('aria-label',({ru:'Непрочитанные сообщения',az:'Oxunmamış mesajlar',en:'Unread messages'})[i18n.language]||'Unread messages')+': '+value;}}
   function setTikTokUnread(count){tikTokUnread=count;badge(lastUnreadCount);}
   function setInstagramUnread(count){instagramUnread=count;badge(lastUnreadCount);}
@@ -2294,7 +2306,7 @@
       if(observed){
         rows=(append?rows:[]).concat((result.dialogs||[]).map(row=>({...row,observed_operator_id:observed})));
         nextOffset=result.next_offset;lastListKey=key;lastListAt=Date.now();
-        $('operatorResultsCount').textContent=t('dialogResultCount').replace('{count}',String(result.total_count||0));
+        nativeListCount=Number(result.total_count)||0;paintDialogueListCount();
         setOptions('operatorChannel',result.channels,'allChannels');renderRows();notice('');
         if(currentDialog?.colleague_read_only&&!pendingDialogRoute)
           await openColleagueDialog(currentDialog,true);
@@ -2302,7 +2314,7 @@
       }
       const selectedChanged=observeLatestMessages(result.dialogs);rows=append?[...new Map(rows.concat(result.dialogs).map(row=>[dialogListKey(row),row])).values()]:result.dialogs;nextOffset=result.next_offset;
       reconcileLifecycleRows();lastListKey=key;lastListAt=Date.now();
-      $('operatorResultsCount').textContent=t('dialogResultCount').replace('{count}',String(result.total_count||0));badge(result.unread_count);setOptions('operatorChannel',result.channels,'allChannels');setOptions('operatorAgent',result.agents,'allAgents');renderRows(groupsPending,options.messageChangeOnly===true);notice(groupsPending&&rows.length?t('dialogGroupsPending'):'');
+      nativeListCount=Number(result.total_count)||0;paintDialogueListCount();badge(result.unread_count);setOptions('operatorChannel',result.channels,'allChannels');setOptions('operatorAgent',result.agents,'allAgents');renderRows(groupsPending,options.messageChangeOnly===true);notice(groupsPending&&rows.length?t('dialogGroupsPending'):'');
       if(options.listOnly)return result;
       const liveHistory=options.liveHistory;
       const historyUpdated=liveHistory&&sameDialog(liveHistory.route,currentDialog)&&await liveHistory.promise;
@@ -6301,7 +6313,7 @@ function closeDialog(forget=true,fromHistory=false,preserveRows=false,preserveCo
   function profileChanged(data){
     if($('operatorDialogs'))$('operatorDialogs').style.visibility='';
     const next=data.member||null,changed=identity(next)!==identity(member)||JSON.stringify(next?.permissions)!==JSON.stringify(member?.permissions)||next?.role!==member?.role||next?.active!==member?.active||next?.department_id!==member?.department_id||JSON.stringify(data.capabilities)!==JSON.stringify(capabilities)||JSON.stringify(data.role_permissions)!==permissionScope;
-    if(changed){window.tenantTikTokDialogs?.reset();window.tenantZernioTrial?.reset();setTikTokUnread(0);}
+    if(changed){nativeListCount=0;window.tenantTikTokDialogs?.reset();window.tenantZernioTrial?.reset();setTikTokUnread(0);}
     permissionScope=JSON.stringify(data.role_permissions);
     member=next;capabilities=data.capabilities||{};loadSoundPreference();
     if(changed){stopMessageUpdates();messageRevision='';companyRevision='';mergeRequests.clear();closeDuplicateSearch(true);avatarRetryAfter.clear();}syncDuplicateButton();
@@ -6447,7 +6459,7 @@ if(changed){colleagueChoicesFlight=null;if($('operatorColleague')){$('operatorCo
     const link=document.createElement('a');link.href=profile;link.target='_blank';link.rel='noopener noreferrer';link.textContent=label+network+' · @'+handle;
     line.append(link);host.append(line);return link;
   }
-  window.tenantOperator={appendNativeProfile,canCreateSupport,lifecycleText,composerContents,companyPanelFrame,companyPanelButton,headerActionMenu,dialogRowContent,cardLifecycleBadge,formatDialogListTime,messageMarkup,attachmentLabel,decorateLifecycleAction,placeOperatorEvents,bindHistoryMessages,syncMessageDays,renderHistoryHeader,openDialog,openManualCaseCreate,showReplyContext,openCaseLink,openLearningReviewLink,openLocationCaseLink,closeDialog,changeState,refresh,refreshSentAttachment:refreshSentMessage,hasRight,updateCustomerVoiceDelivery,mountConversation,parkConversation,inDialogsView,setTikTokUnread,soundTikTokIncoming,setInstagramUnread,soundInstagramIncoming,get resolvingCaseLink(){return caseLinkPending},get dialogRevision(){return openRevision},get member(){return member},get currentDialog(){return currentDialog?{...currentDialog}:null}};
+  window.tenantOperator={appendNativeProfile,canCreateSupport,lifecycleText,composerContents,companyPanelFrame,companyPanelButton,headerActionMenu,dialogRowContent,cardLifecycleBadge,formatDialogListTime,messageMarkup,attachmentLabel,decorateLifecycleAction,placeOperatorEvents,bindHistoryMessages,syncMessageDays,renderHistoryHeader,openDialog,openManualCaseCreate,showReplyContext,openCaseLink,openLearningReviewLink,openLocationCaseLink,closeDialog,changeState,refresh,refreshSentAttachment:refreshSentMessage,hasRight,updateCustomerVoiceDelivery,mountConversation,parkConversation,inDialogsView,setTikTokUnread,setZernioListCount,soundTikTokIncoming,setInstagramUnread,soundInstagramIncoming,get resolvingCaseLink(){return caseLinkPending},get dialogRevision(){return openRevision},get member(){return member},get currentDialog(){return currentDialog?{...currentDialog}:null}};
   if(window.tenantProfileSnapshot){profileChanged(window.tenantProfileSnapshot);scheduleMessageUpdates();}else fetch(window.TENANT_AI_AGENTS_CONFIG?.profileUrl||'/api/platform/me',{credentials:'same-origin',cache:'no-store'}).then(r=>r.ok?r.json():null).then(data=>{if(!member&&data?.member){profileChanged(data);scheduleMessageUpdates();}}).catch(()=>{});
 document.addEventListener('click',event=>{if(event.target?.closest?.('#operatorNotificationToggle'))void requestBrowserNoticePermission();if(event.target?.closest?.('#operatorSoundToggle'))void (async()=>{if(!soundEnabled){soundEnabled=true;await unlockMessageSound();}else if(!soundUnlocked){await unlockMessageSound();}else soundEnabled=false;try{localStorage.setItem(soundPrefKey(),soundEnabled?'on':'off');}catch{}updateSoundButton();})();});document.addEventListener('tenant-view',()=>{if(document.getElementById('view-profile')?.classList.contains('active')){loadSoundPreference();updateBrowserNoticeButton();}});})();
 

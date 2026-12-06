@@ -111,7 +111,8 @@ def test_owner_reads_both_existing_panes_and_never_polls_old_gateway(width,actio
             await page.get_by_role("button",name="Собеседник TikTok",exact=False).wait_for()
             assert not await page.get_by_text(THREAD,exact=True).count()
             assert not await page.get_by_text(UNKNOWN,exact=True).count()
-            assert await page.get_by_text("Отправка из CRM пока недоступна",exact=True).is_visible()
+            assert not await page.get_by_text("Отправка из CRM пока недоступна",exact=True).is_visible()
+            assert (await page.locator("#operatorResultsCount").text_content()).endswith("2")
             assert await row.get_by_text("Новый",exact=True).is_visible() is bool(actions)
             assert not await page.get_by_role("button",name="Собеседник TikTok",exact=False).locator(
                 "[data-zernio-list-status]").is_visible()
@@ -325,6 +326,19 @@ def test_staff_work_hints_and_revocation(width,offer):
             await page.evaluate("window.tenantOperator.refresh(false,false,{listOnly:true})")
             row=page.get_by_role("button",name=re.compile("Scoped staff preview"))
             await row.wait_for()
+            assert (await page.locator("#operatorResultsCount").text_content()).endswith("1")
+            await page.locator("#operatorRows").evaluate("""parent=>{
+              const mixed=document.createElement('button');
+              mixed.className='operator-row';
+              mixed.dataset.listMessageAt='2026-12-05T12:00:00Z';
+              mixed.id='synthetic-older-native';
+              parent.prepend(mixed);
+              const ctx=window.tenantOperator.member;
+              window.tenantZernioTrial.mount(ctx,document.querySelector('#operatorChannel').value.slice(7),
+                                              '',{staff:true});
+            }""")
+            assert await row.evaluate("""el=>el.getBoundingClientRect().top<
+                  document.querySelector('#synthetic-older-native').getBoundingClientRect().top""")
             await row.click()
             inbox=page.locator("#operatorConversationContent")
             await inbox.get_by_text("Read-only staff detail").wait_for()
