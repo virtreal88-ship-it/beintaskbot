@@ -127,7 +127,10 @@ async def dispatch_lease(scope, request_id, lease_token, *, transaction, load_cu
                 response = await client.send_message(command.provider_conversation, key=permit['idempotency_key'], **args)
             receipt, confirmed = _native_receipt(response, command)
         except APIError as error:
-            if not error.uncertain and error.status in (400, 401, 403, 404, 413, 415, 422, 429):
+            if not error.uncertain and (
+                error.status in (401, 403, 404, 413, 415, 429)
+                or error.status == 400 and error.code in ('PLATFORM_LIMITATION', 'invalid_content')
+            ):
                 # These refusals never authorize repeating the same request.
                 # They are not ambiguous sends that should block future work.
                 not_sent, reason = True, 'provider_restricted'

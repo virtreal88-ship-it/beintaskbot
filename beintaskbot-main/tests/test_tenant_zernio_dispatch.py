@@ -116,6 +116,8 @@ def test_manual_dispatch_rejects_agent_before_reading_authority(staged):
     (Response(status=500,body=b'{"code":"upstream_ambiguous"}'), 'unconfirmed_response'),
     (Response(status=429,body=b'{"code":"provider_rate_limit"}'), 'provider_restricted'),
     (Response(status=400,body=b'{"code":"PLATFORM_LIMITATION"}'), 'provider_restricted'),
+    (Response(status=400,body=b'{"code":"platform_api_error"}'), 'unconfirmed_response'),
+    (Response(status=422,body=b'{"code":"idempotency_conflict"}'), 'unconfirmed_response'),
     (Response(body=b'{"success":true,"data":{"conversationId":"unmatched","messageId":"valid-id"}}'), 'unconfirmed_response'),
     (Response(body=json.dumps(receipt(accountId='another-account')).encode()), 'unconfirmed_response'),
     (Response(body=b'{"success":true,"data":{"messageId":"bad id"}}'), 'unconfirmed_response'),
