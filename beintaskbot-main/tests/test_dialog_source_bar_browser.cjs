@@ -9,7 +9,7 @@ const html=fs.readFileSync(path.join(root,'docs/tenant-app.html'),'utf8').replac
    const page=await browser.newPage({viewport:{width,height:800}});
    page.setDefaultTimeout(8000);
    let preference={channel:'',agent:'',state:'',lifecycle:'all'},posts=[];
-   const profile={member:{tenant_id:'tenant',telegram_id:33,role:'operator',active:true},capabilities:{modules:{dialogs:true},tiktok_inbox:'tt',instagram_inbox:'ig'}};
+   const profile={member:{tenant_id:'tenant',telegram_id:33,role:'owner',active:true},capabilities:{modules:{dialogs:true},tiktok_zernio_read:{source_id:'00000000-0000-0000-0000-000000000123',dialogs:true,comments:true},instagram_inbox:'ig'}};
    await page.route('**/*',async route=>{
     const request=route.request(),url=new URL(request.url());
     if(request.isNavigationRequest())return route.fulfill({contentType:'text/html',body:html});
@@ -26,10 +26,11 @@ const html=fs.readFileSync(path.join(root,'docs/tenant-app.html'),'utf8').replac
         make('13','21','Post One','Another first comment'),
       ]}});
     }
-    if(url.pathname.endsWith('/tiktok/dialogs')&&url.searchParams.has('comments'))
-      return route.fulfill({json:{generation:'abc',sync_state:'available',read_only:true,comments:[
-        {comment:'1',video:'33',title:'Video Three',owner:'owner',author:'peer',posted:100,body:'TikTok fixture comment'}
-      ]}});
+    if(url.pathname.endsWith('/tiktok/zernio/dialogs'))return route.fulfill({json:{dialogs:[],next_before:null}});
+    if(url.pathname.endsWith('/tiktok/zernio/comments')){
+      if(url.searchParams.has('post'))return route.fulfill({json:{comments:[{comment:'1',text:'TikTok fixture comment'}],next_after:null}});
+      return route.fulfill({json:{posts:[{video:'Video Three',source_revision:'a'.repeat(64)}],next_before:null}});
+    }
     if(url.pathname.endsWith('/dialogs'))return ok({dialogs:[],agents:[],channels:[
       {id:'connect:a',name:'Texniki'},{id:'connect:b',name:'Other'},
       {id:'kommo:tt',name:'Kommo TikTok'},{id:'kommo:ig',name:'Instagram'},{id:'operator_widget:chat',name:'Chat'}
@@ -39,7 +40,7 @@ const html=fs.readFileSync(path.join(root,'docs/tenant-app.html'),'utf8').replac
    await page.goto('https://dialog-test.example/app?view=dialogs');
    await page.evaluate(()=>{const view=document.querySelector('#view-dialogs');view.classList.add('active');view.style.display='block';document.querySelectorAll('aside').forEach(node=>node.style.display='none');document.querySelector('.shell').style.gridTemplateColumns='minmax(0,1fr)';});
    async function scripts(){
-     for(const name of ['tenant-operator-i18n','tenant-comment-publications','tenant-instagram-comments','tenant-tiktok-comments','tenant-tiktok-dialogs','tenant-operator-dialogs'])
+     for(const name of ['tenant-operator-i18n','tenant-comment-publications','tenant-instagram-comments','tenant-zernio-trial','tenant-operator-dialogs'])
        await page.addScriptTag({path:path.join(root,'docs/'+name+'.js')});
    }
    await scripts();
@@ -56,7 +57,7 @@ const html=fs.readFileSync(path.join(root,'docs/tenant-app.html'),'utf8').replac
    assert.equal(await page.locator(':focus').getAttribute('id'),'operatorChannel');
    assert.equal(await filterChannel.locator('..').locator('span').textContent(),'Kanal');
    assert.deepEqual(await filterChannel.locator('option').evaluateAll(options=>options.map(o=>o.value)),
-     ['', 'connect:*', 'tiktok:tt','kommo:tt','kommo:ig','instagram:ig','operator_widget:chat','connect:a','connect:b']);
+     ['', 'connect:*', 'tiktok:00000000-0000-0000-0000-000000000123','kommo:tt','kommo:ig','instagram:ig','operator_widget:chat','connect:a','connect:b']);
    await filterChannel.selectOption('connect:a');
    await page.waitForFunction(()=>window.savedSource==='connect:a');
    await filterChannel.press('Escape');

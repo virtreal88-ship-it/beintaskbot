@@ -14,7 +14,6 @@ import {DealStageBadge, DealStageSelect} from "./deal-stage-badge.jsx";
 import {BoardColumnTools, useBoardColumnTools} from "./board-column-tools.jsx";
 import { AIDashboard } from "./ai-dashboard.jsx";
 import { WhatsAppIntegration } from "./whatsapp-integration.jsx";
-import { TikTokConnection } from "./tiktok-connection.jsx";
 import { InstagramConnection } from "./instagram-connection.jsx";
 import {
   Badge,
@@ -1617,7 +1616,7 @@ function IntegrationMarketplace() {
   };
   const tx = (key) => localeCopy[language]?.[key] || localeCopy.en[key];
   const visibleProviders = new Set((profile?.integrations || []).map((row) => row.provider));
-  const canManageTikTok = profile?.member?.role === "owner" && profile?.capabilities?.tiktok_gateway === true;
+  const hasZernioTikTok = profile?.capabilities?.tiktok_zernio_read?.dialogs === true;
   const items = integrationCatalog
     .filter(item => item.id !== "instagram" || profile?.capabilities?.instagram_gateway === true)
     .filter((item) => !item.privateProvider || visibleProviders.has(item.id))
@@ -1868,7 +1867,7 @@ function IntegrationMarketplace() {
                     variant={itemState.connected ? "outline" : "solid"}
                     onClick={() => choose(item)}
                   >
-                    {item.id === "tiktok" && !canManageTikTok
+                    {item.id === "tiktok"
                       ? ({ru:"Подробнее", az:"Ətraflı", en:"Details"}[language] || "Details")
                       : itemState.connected || ["connect","tiktok","instagram"].includes(item.id)
                       ? tx("manage")
@@ -1954,13 +1953,11 @@ function IntegrationMarketplace() {
                   )}
                   <Dialog.Body data-kommo-pane={selected.id === "kommo" ? tab : undefined} p={{ base: "5", md: "6" }} overflowY="auto">
                     {selected.id === "instagram" ? <InstagramConnection key={providerAuthGeneration} profile={profile} language={language} api={api}/> : selected.id === "tiktok" ? (
-                      canManageTikTok
-                        ? <TikTokConnection key={profile.member.tenant_id+"-"+profile.member.telegram_id} profile={profile}/>
-                        : <Text role="status">{{
-                            ru: "Подключение TikTok доступно только владельцу компании с доступом к пилоту.",
-                            az: "TikTok bağlantısı yalnız pilot proqramına qoşulmuş şirkətin sahibinə açıqdır.",
-                            en: "Only the owner of a company in the pilot can connect TikTok.",
-                          }[language] || "Only the owner of a company in the pilot can connect TikTok."}</Text>
+                      <Text role="status" data-tiktok-zernio-status>
+                        {hasZernioTikTok
+                          ? ({ru:"TikTok подключён через Zernio.", az:"TikTok Zernio vasitəsilə qoşulub.", en:"TikTok is connected through Zernio."}[language] || "TikTok is connected through Zernio.")
+                          : ({ru:"Подключение через Zernio недоступно.", az:"Zernio bağlantısı əlçatan deyil.", en:"A Zernio connection is not available."}[language] || "A Zernio connection is not available.")}
+                      </Text>
                     ) : <>
                     {selected.id === "whatsapp" ? <WhatsAppIntegration key={providerAuthGeneration} profile={profile} onStatus={connected=>setDetails(d=>({...d,whatsapp:{connected}}))}/> : window.tenantSharedIntegrations?.scoped(profile, selected.id) ? (<Box>{!["connect","beinsystems_operator"].includes(selected.id) && <Text>Şirkətin ortaq bağlantısı · {state.label || "not_connected"}</Text>}{selected.id !== "beinsystems_operator" && !Object.values(window.tenantSharedIntegrations.row(profile, selected.id).management_actions).some(Boolean) && <Text>Yalnız bağlantı statusu görünür.</Text>}<Box id="integrationSettingsHost" className="integration-settings-host" /></Box>) : tab === "connection" && (
                       <Stack gap="4">
@@ -2872,8 +2869,6 @@ for (const [view, host, component] of [
   window.tenantViewDemand.watch({
     view, host, editable: host === "chakra-notification-settings-root" ? "#chakra-notification-settings-root" : host === "chakra-settings-root" ? "#chakra-settings-root" : "#integrationMarketplaceDialog",
     excludeEditable: ".integration-modal-panel", preserveProviderDrafts: view === "integrations",
-    // Unmounting this card tells the gateway to cancel its QR attempt.
-    retainWhile: view === "integrations" ? "[data-tiktok-connection]" : null,
     activate: () => mount(host, component),
     reset: () => {
       if (view === "integrations") window.tenantViewDemand.clearIntegrationSecrets();

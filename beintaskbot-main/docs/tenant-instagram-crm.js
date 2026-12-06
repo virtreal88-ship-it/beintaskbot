@@ -20,7 +20,7 @@
     await window.tenantOperator?.refresh?.();
     const current=memberNow();
     if(!current||member.tenant_id!==current.tenant_id||String(member.telegram_id)!==String(current.telegram_id))return false;
-    const adapter=route.provider==='instagram'?window.tenantInstagramDialogs:window.tenantTikTokDialogs;
+    const adapter=route.provider==='instagram'?window.tenantInstagramDialogs:null;
     return !!await adapter?.openRoute(route);
   }
   async function pendingRequest(key,fields){
