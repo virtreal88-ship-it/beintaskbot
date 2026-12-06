@@ -60,6 +60,21 @@ class CompleteProviderWindow:
     direct_available: bool
 
 
+@dataclass(frozen=True)
+class ProviderPilotIdentity:
+    """Fresh exact-route observation, not a claim about remaining quota."""
+    route: tuple[str, str, str, str, str]
+    participant: str
+    checked_at: datetime
+
+
+async def read_pilot_identity(client, route):
+    row = await client.get_conversation(route[4])
+    if row.get("status") != "active":
+        return None
+    return ProviderPilotIdentity(route, outbox._id(row.get("participantId")), _now())
+
+
 def direct_client(session, scope, *, env):
     """Use only the dedicated Messages credential on the exact active receiver.
 
@@ -133,7 +148,7 @@ def _body_digest(body):
 def _latest(cur, scope, conversation):
     # Select the newest exact genuine participant observation, never staged,
     # generic test handshake, outgoing echo, or data from a previous binding.
-    cur.execute("""SELECT m.platform_message_id,m.sent_at
+    cur.execute("""SELECT m.platform_message_id,m.sent_at,c.participant_id
       FROM saas_zernio_tiktok_messages m
       JOIN saas_zernio_tiktok_conversations c USING(tenant_id,source_id,account_id,conversation_id)
       JOIN saas_zernio_tiktok_inbox i ON (i.tenant_id,i.source_id,i.account_id,i.event_id)
@@ -169,7 +184,7 @@ def _locally_safe(cur, scope, conversation, command, inbound):
     return {row["platform_message_id"] for row in cur.fetchall()}
 
 
-def load_current(scope, *, env, approved=None, read_retirement=None, read_window=None):
+def load_current(scope, *, env, approved=None, read_retirement=None, read_window=None, provider_identity=None):
     """Return a dispatcher callback, not a route, privilege, or rollout switch.
 
     env must be the current deployment's trusted environment, and both proof
@@ -181,7 +196,8 @@ def load_current(scope, *, env, approved=None, read_retirement=None, read_window
             if (type(scope) is not Receiver or configured_receiver(env) != scope
                     or env.get("TIKTOK_PILOT_ENABLED") != "0"
                     or type(command) is not outbox.Command or type(approved) is not PilotApproval
-                    or not callable(read_retirement) or not callable(read_window)):
+                    or not callable(read_retirement)
+                    or not (callable(read_window) or type(provider_identity) is ProviderPilotIdentity)):
                 return None
             route_scope=(*scope.scope,scope.account_id)
             conversation=outbox._id(command.conversation)
@@ -230,6 +246,25 @@ def load_current(scope, *, env, approved=None, read_retirement=None, read_window
             inbound=_at(observed["sent_at"])
             if inbound!=_at(work["last_inbound_at"]):
                 return None
+
+            if type(provider_identity) is ProviderPilotIdentity:
+                # TikTok owns and enforces the actual reply quota. An exact
+                # signed inbound + exact fresh participant read is necessary
+                # for this single approved text attempt, not a guarantee that
+                # TikTok will accept it. No inference from truncated history.
+                if (approved.actor_scope != "staff" or provider_identity.route != route
+                        or provider_identity.participant != observed["participant_id"]
+                        or not _fresh(provider_identity.checked_at, now, 30)):
+                    return None
+                local=_locally_safe(cur,scope,conversation,command,inbound)
+                current=_now()
+                if (local is None or len(local)>=10
+                        or not _fresh(retired.checked_at,current,120)
+                        or not _fresh(provider_identity.checked_at,current,30)
+                        or current+timedelta(seconds=13)>=approved.expires_at):
+                    return None
+                access=CurrentSendAccess(command,True,True,inbound,None,provider_owns_quota=True)
+                return access if _send_arguments(access,command,body,current) is not None else None
 
             proof=read_window(cur,route)
             if reply_window(route,approved.inbound_id,inbound,proof,set(),_now())[0]!="available":

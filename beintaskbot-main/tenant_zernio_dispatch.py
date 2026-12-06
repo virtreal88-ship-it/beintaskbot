@@ -29,8 +29,9 @@ class CurrentSendAccess:
     may_reply: bool
     dm_enabled: bool
     latest_inbound_at: datetime
-    outbound_since_inbound: int
+    outbound_since_inbound: int | None
     image: bytes | None = field(default=None, repr=False)
+    provider_owns_quota: bool = False
 
 
 _MAX_HTTP_SECONDS = 13
@@ -43,8 +44,11 @@ def _send_arguments(access, command, body, now):
             or not isinstance(access.latest_inbound_at, datetime)
             or access.latest_inbound_at.utcoffset() is None
             or not now - (timedelta(hours=48) - timedelta(seconds=_MAX_HTTP_SECONDS)) < access.latest_inbound_at <= now
-            or type(access.outbound_since_inbound) is not int
-            or not 0 <= access.outbound_since_inbound < 10):
+            or not (
+                (type(access.outbound_since_inbound) is int and 0 <= access.outbound_since_inbound < 10)
+                or (access.provider_owns_quota is True and access.outbound_since_inbound is None
+                    and type(body) is dict and body.keys() == {'text'})
+            )):
         return None
     if 'text' in body:
         return {'text': body['text']}
@@ -131,6 +135,21 @@ async def dispatch_lease(scope, request_id, lease_token, *, transaction, load_cu
             pass
     else:
         reason = 'dispatch_permit_expired'
+
+    if receipt and not confirmed and callable(getattr(client, 'list_messages', None)):
+        try:
+            async with asyncio.timeout(4):
+                observation = await client.list_messages(command.provider_conversation, limit=20)
+            rows = observation.get('messages') if type(observation) is dict else None
+            if isinstance(rows, list):
+                matched = [row for row in rows if type(row) is dict and row.get('id') == receipt]
+                confirmed = len(matched) == 1 and all(
+                    row.get('conversationId') == command.provider_conversation
+                    and row.get('accountId') == command.account and row.get('platform') == 'tiktok'
+                    and row.get('direction') == 'outgoing' for row in matched
+                )
+        except (APIError, TimeoutError, OSError, ValueError):
+            pass
 
     def finish(cur):
         return outbox.record_result(

@@ -153,7 +153,7 @@ def test_missing_thread_echo_waits_for_exact_readback_without_resending(staged):
         assert outbox.reconcile(cur, *scope, ACCOUNT, NATIVE, native, verify_observation=verify)
         assert outbox._row(cur, scope, request)['state'] == 'accepted'
         assert not outbox.reconcile(cur, *scope, ACCOUNT, NATIVE, native, verify_observation=verify)
-    assert len(session.calls) == 1
+    assert [args[0] for args, _ in session.calls] == ["POST", "GET"]
 
 
 @pytest.mark.parametrize('match', [False, True])
