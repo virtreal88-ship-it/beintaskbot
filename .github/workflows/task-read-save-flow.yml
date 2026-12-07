@@ -101,6 +101,7 @@ jobs:
       - name: Task states, interrupted saves and retained native task form
         run: |
           node tests/test_task_read_save_flow_ui.cjs
+          node tests/test_tenant_task_dialog_tab.cjs
           node tests/test_task_move_flow.cjs
           node tests/test_kommo_task_move_flow.cjs
           node tests/test_task_move_ui.cjs

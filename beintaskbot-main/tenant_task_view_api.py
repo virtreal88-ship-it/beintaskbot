@@ -15,6 +15,7 @@ class TaskViewContext:
     platform_error: type[Exception]
     invalid_message: str = 'Tapşırıq mənbəyi düzgün deyil.'
     failure_message: str = 'Tapşırıq görünüşü yüklənmədi və ya saxlanmadı.'
+    sources: tuple[str, ...] = ('native', 'kommo', 'all')
 
 
 def handler(context: TaskViewContext):
@@ -39,7 +40,7 @@ def handler(context: TaskViewContext):
                 data = await request.json()
                 if not isinstance(data, dict) or not data or set(data) - {'source', 'status'}:
                     raise ValueError()
-                if 'source' in data and data['source'] not in ('native', 'kommo'):
+                if 'source' in data and data['source'] not in context.sources:
                     raise ValueError()
                 if 'status' in data and data['status'] not in TASK_STATUSES:
                     raise ValueError()

@@ -22,12 +22,14 @@ def source_preferences(*, kind, tenant_id, actor_id, policy, allowed, connect, s
     if not isinstance(existing, dict):
         existing = {}
     saved = existing.get('source')
-    if not isinstance(saved, str) or saved not in ('native', 'kommo'):
+    choices = ('native', 'kommo', 'all') if kind == 'tasks' else ('native', 'kommo')
+    if not isinstance(saved, str) or saved not in choices:
         saved = 'kommo' if kind == 'deals' else 'native'
     result = {'source': saved}
     updates = {}
     if source is not None:
-        source = validate_source(source, invalid_message)
+        if kind != 'tasks' or source != 'all':
+            source = validate_source(source, invalid_message)
         if source not in allowed:
             raise TenantPlatformError(forbidden_message)
         updates['source'] = source

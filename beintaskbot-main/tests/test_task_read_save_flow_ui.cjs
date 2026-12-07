@@ -20,6 +20,66 @@ async function create(b,source){
 }
 async function refreshProfile(b,change){change(b.f);b.w.tenantRequestCoordinator.reset();await b.w.tenantReloadProfile();await settle();}
 const tests=[];function test(name,fn){tests.push([name,fn]);}
+test('All sources keeps both authorized feeds and does not become a task identity',async()=>{
+ const b=await mount({taskSource:'all'});try{
+  assert.equal(el(b,'taskFeedSource').value,'all');
+  assert.equal(el(b,'nativeTasksList').closest('.task-source-panel').hidden,false);
+  assert.equal(el(b,'tasksList').closest('.task-source-panel').hidden,false);
+  assert.match(el(b,'nativeTasksList').textContent,/PRIVATE task A/);
+  assert.match(el(b,'tasksList').textContent,/Saved external task/);
+  await b.w.tenantTaskFlow.open('kommo','9007199254740993');
+  assert.equal(new URL(b.w.location.href).searchParams.get('task_source'),'kommo');
+  assert.equal(el(b,'taskFeedSource').value,'all');
+  el(b,'taskFlowCard').querySelector('[data-task-card-close]').click();
+  const start=b.f.calls.length;
+  el(b,'taskStatus').value='completed';el(b,'taskStatus').dispatchEvent(new b.w.Event('change'));
+  for(let i=0;i<80&&b.f.calls.slice(start).filter(call=>call.url.includes('status=completed')).length<2;i++)await new Promise(r=>setTimeout(r,10));
+  const reads=b.f.calls.slice(start).map(c=>new URL(c.url,'https://fixture.test')).filter(u=>u.searchParams.get('status')==='completed');
+  assert.deepEqual([...new Set(reads.map(u=>u.searchParams.get('source')))].sort(),['kommo','native']);
+  assert.deepEqual(b.errors,[]);
+ }finally{b.w.close();}
+});
+test('task tabs mount only on demand and dispose immediately on switch or close',async()=>{
+ const b=await mount();try{
+  const calls=[];
+  function fake(key){return {mount(host,opts){
+   calls.push('mount:'+key);assert(opts.isCurrent());
+   const spinner=b.d.createElement('i');spinner.className='spinner';host.append(spinner);
+   return {[key==='company'?'destroy':'release'](){assert(!opts.isCurrent());calls.push('release:'+key);}};
+  }};}
+  b.w.tenantTaskDialogTab=fake('dialog');b.w.tenantTaskCompanyTab=fake('company');
+  await b.w.tenantTaskFlow.open('native',b.f.task);
+  assert.deepEqual(calls,[]);assert(!el(b,'taskFlowCardBody').hidden);
+  el(b,'task-detail-tab-dialog').click();assert(el(b,'taskFlowCardBody').hidden);
+  assert(el(b,'taskAlternatePanel').querySelector('.spinner'));assert.deepEqual(calls,['mount:dialog']);
+  el(b,'task-detail-tab-company').click();assert.deepEqual(calls,['mount:dialog','release:dialog','mount:company']);
+  el(b,'taskFlowCard').querySelector('[data-task-card-close]').click();
+  assert.deepEqual(calls,['mount:dialog','release:dialog','mount:company','release:company']);
+  assert(el(b,'taskAlternatePanel').hidden);
+ }finally{b.w.close();}
+});
+test('customer fields are editable only with exact permission and refresh the current card',async()=>{
+ const b=await mount();try{
+  Object.assign(b.f.native[0],{customer_name:'Inherited customer',customer_phone:'+994501234567',customer_revision:'rev-1',can_edit_customer:true});
+  const original=b.w.fetch;let submitted;
+  b.w.fetch=(input,options={})=>{
+   const url=new URL(String(input),'https://fixture.test');
+   if(!url.pathname.endsWith('/tasks/customer'))return original(input,options);
+   assert.equal(options.method,'PUT');assert.equal(url.searchParams.get('expected_tenant_id'),b.f.A);
+   assert.equal(url.searchParams.get('expected_user_id'),'11');submitted=JSON.parse(options.body);
+   return Promise.resolve(new Response(JSON.stringify({success:true,task:{customer_name:submitted.customer_name,customer_phone:submitted.customer_phone,customer_revision:'rev-2',can_edit_customer:true}})));
+  };
+  await b.w.tenantTaskFlow.open('native',b.f.task);
+  const field=()=>el(b,'taskFlowCardBody').querySelector('[name=customer_name]');
+  assert.equal(field().value,'Inherited customer');
+  field().value='Updated customer';field().dispatchEvent(new b.w.Event('input'));
+  field().form.dispatchEvent(new b.w.Event('submit',{cancelable:true}));
+  await settle();assert.deepEqual(submitted,{source:'native',task_id:b.f.task,customer_name:'Updated customer',customer_phone:'+994501234567',expected_customer_revision:'rev-1'});
+  assert.equal(field().value,'Updated customer');
+  b.f.native[0].can_edit_customer=false;await b.w.tenantTaskFlow.open('native',b.f.task,{push:false});
+  assert.equal(field(),null);assert.match(el(b,'taskFlowCardBody').textContent,/Inherited customer/);
+ }finally{b.w.close();}
+});
 test('dialog task opens the full native card in place only after a current ordinary read',async()=>{
  const b=await mount();try{
   const flow=b.w.tenantTaskFlow,location=b.w.location.href;

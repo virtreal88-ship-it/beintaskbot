@@ -7,3 +7,4 @@ from tenant_task_view_api import TaskViewContext, handler
 class DealViewContext(TaskViewContext):
     invalid_message: str = 'Sövdələşmə mənbəyi düzgün deyil.'
     failure_message: str = 'Sövdələşmə görünüşü yüklənmədi və ya saxlanmadı.'
+    sources: tuple[str, ...] = ('native', 'kommo')

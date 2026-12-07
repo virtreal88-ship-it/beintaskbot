@@ -68,5 +68,13 @@ const {appHtml,installFixture}=require('./task_read_save_flow_fixture.cjs');
  assert.equal(await page.locator('#nativeTaskCount').isVisible(),false);
  if(width<=700) await page.locator('#view-tasks .crm-mobile-filter').click();
  await assertBoardGap();
+ if(width<=700) await page.locator('#view-tasks .crm-mobile-filter').click();
+ await page.selectOption('#taskFeedSource','all');
+ await page.waitForFunction(()=>taskFeedSource.value==='all'&&!taskFeedSource.disabled);
+ assert.equal(await page.locator('.task-source-panel:visible').count(),2);
+ assert.equal(await page.locator('#nativeTasksList').isVisible(),true);
+ assert.equal(await page.locator('#tasksList').isVisible(),true);
+ assert.equal(saved,'all');
+ assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1));
  await context.close();}
 }console.log('PASS real app + shipped board: source persistence/reload, one panel, table mode retained, mobile bounds');}finally{await browser.close()}})().catch(e=>{console.error(e);process.exitCode=1});

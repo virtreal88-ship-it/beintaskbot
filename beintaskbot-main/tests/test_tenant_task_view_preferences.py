@@ -37,7 +37,7 @@ def test_api_auth_csrf_input_and_context():
     assert asyncio.run(call(Request('DELETE'))).status == 405
     for origin in ('', 'https://foreign.test'):
         assert asyncio.run(call(Request('POST', {'source': 'native'}, origin))).status == 403
-    for data in ({'source': None}, {'source': []}, {'source': 'all'}, [], {'source': 'native', 'actor_id': 18}, {}, {'status': 'closed'}, {'status': []}, {'status': None}):
+    for data in ({'source': None}, {'source': []}, {'source': 'unknown'}, [], {'source': 'native', 'actor_id': 18}, {}, {'status': 'closed'}, {'status': []}, {'status': None}):
         assert asyncio.run(call(Request('POST', data))).status == 400
     for request in (Request(tenant=OTHER), Request(actor='18')):
         assert asyncio.run(call(request)).status == 409
@@ -57,6 +57,9 @@ def test_api_only_authenticated_identity_and_no_store():
         assert result.headers['Cache-Control'] == 'no-store'
         assert json.loads(result.body) == {'success': True, 'source': 'native'}
         preferences.assert_called_with(tenant_id=TENANT, actor_id=17, source=source)
+    result = asyncio.run(call(Request('POST', {'source': 'all'})))
+    assert result.status==200
+    preferences.assert_called_with(tenant_id=TENANT, actor_id=17, source='all')
     result = asyncio.run(call(Request('POST', {'status': 'completed'})))
     assert result.status == 200
     preferences.assert_called_with(tenant_id=TENANT, actor_id=17, source=None, status='completed')
@@ -143,6 +146,10 @@ def test_jsonb_tenant_user_isolation_and_roundtrip(monkeypatch):
             'source': 'native', 'status': 'completed'}
         assert store.preferences(tenant_id=TENANT, actor_id=17) == {
             'source': 'native', 'status': 'completed'}
+        assert store.preferences(tenant_id=TENANT, actor_id=17, source='all') == {
+            'source': 'all', 'status': 'completed'}
+        assert store.preferences(tenant_id=TENANT, actor_id=17) == {
+            'source': 'all', 'status': 'completed'}
         assert store.preferences(tenant_id=TENANT, actor_id=19)['status'] == 'open'
         assert store.preferences(tenant_id=OTHER, actor_id=17)['status'] == 'open'
         fresh = '00000000-0000-0000-0000-000000000103'
