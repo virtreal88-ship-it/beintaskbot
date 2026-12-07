@@ -17,7 +17,17 @@ def test_native_uses_saved_route_within_actor_source_scope(db, monkeypatch):
     monkeypatch.setattr(crm_relations, '_connect', lambda: db)
     monkeypatch.setenv('TENANT_SCOPED_ACCESS_ENABLED', 'true')
     deal_id = str(uuid.uuid4())
-    fixture = {'channel_id': CA, 'conversation_id': 'client'}
+    number = '12025550127'
+    fixture = {'channel_id': CA, 'conversation_id': 'client', 'dialog_phone': '+' + number}
+    db.execute("""INSERT INTO saas_connect_conversations
+        (tenant_id,connect_channel_id,conversation_id,lead_id,contact_name,phone,conversation_kind,last_message_at)
+        VALUES (%s::uuid,%s::uuid,'other-client',43,'Unlinked caller',%s,'contact',now())""",
+        (A, CA, '+' + number))
+    db.execute("""INSERT INTO saas_connect_direct_identities
+        (tenant_id,connect_channel_id,identity_key,canonical_conversation_id)
+        VALUES (%s::uuid,%s::uuid,%s,'other-client')""",
+        (A, CA, number + '@s.whatsapp.net'))
+    db.commit()
 
     def read_deal(cur, tenant, requested, *, actor_id):
         assert requested == deal_id

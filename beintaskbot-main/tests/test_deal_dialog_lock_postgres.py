@@ -296,7 +296,7 @@ def test_native_and_restricted_employee(workspace, monkeypatch):
     response = linked_dialogs(f['owner'], 'native', native)
     assert len(connections) == 1 and connections[0].closed
     assert {(row['conversation_id'], row['relation']) for row in response['dialogs']} == {
-        (DIRECT_CHAT, 'direct'), (RELATED_CHAT, 'contact')}
+        (DIRECT_CHAT, 'direct')}
     with pytest.raises(TenantLinearError) as denied:
         linked_dialogs(f['employee'], 'native', native)
     assert denied.value.status == 404

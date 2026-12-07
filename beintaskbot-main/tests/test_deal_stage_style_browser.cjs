@@ -26,8 +26,15 @@ const geometry=await page.evaluate(()=>{
   return {taskType:typography(heading),dealType:typography(deal.querySelector('h2,h3')),taskLabel:typography(task.querySelector('p')),dealLabel:typography(deal.querySelector('p')),task:values(task),deal:values(deal),countRight:b.left>=h.right,headingLeft:h.left===task.getBoundingClientRect().left,count:count.textContent};
 });
 assert.deepEqual(geometry.taskType,geometry.dealType);assert.deepEqual(geometry.taskLabel,geometry.dealLabel);
-assert.equal(await page.locator('[data-task-title]').first().evaluate(n=>getComputedStyle(n).fontWeight),'400');
-assert.deepEqual(geometry.task,geometry.deal,'task columns share deal header spacing and surface');
+assert.equal(await page.locator('[data-task-card] [data-task-description]').first().evaluate(n=>getComputedStyle(n).fontWeight),'400');
+const {columnWidth:taskColumnWidth,...taskGeometry}=geometry.task;
+const {columnWidth:dealColumnWidth,...dealGeometry}=geometry.deal;
+assert.deepEqual(taskGeometry,dealGeometry,'task columns share deal header spacing and surface');
+const taskBoard=await page.locator('[data-task-kanban]').evaluate(node=>({
+  fits:node.scrollWidth<=node.clientWidth+1,columns:node.querySelectorAll(':scope > [data-task-column]').length
+}));
+if(width>=701&&taskBoard.columns<=4)assert(taskBoard.fits,'up to four desktop task columns fit without horizontal scroll');
+else assert.equal(taskColumnWidth,dealColumnWidth,'swipe columns retain the shared lane width');
 assert(geometry.countRight,'count sits to the right, not a second centred row');
 assert(geometry.headingLeft,'task title aligns with left edge like deal title');
 assert.equal(geometry.count,'1');

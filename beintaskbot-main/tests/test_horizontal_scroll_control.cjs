@@ -4,7 +4,11 @@ assert(fs.readFileSync(path.join(__dirname,'../tenant_web_assets.py'),'utf8').in
 assert(fs.readFileSync(path.join(__dirname,'../docs/tenant-app.html'),'utf8').includes('<script src="/assets/tenant-horizontal-scroll.js"></script>'),'page loads scroll controller');
 const reactSource=fs.readFileSync(path.join(__dirname,'../ui/src/main.jsx'),'utf8');
 assert(reactSource.includes('<Table.ScrollArea data-horizontal-scroll="">'),'Chakra table scroll wrapper is discoverable');
-assert(reactSource.includes('<Flex data-horizontal-scroll="" gap="4" align="flex-start" overflowX="auto"'),'CRM kanban is discoverable');
+for(const board of ['task','deal']){
+ const start=reactSource.indexOf('<Flex data-'+board+'-kanban=""');
+ const opening=reactSource.slice(start,start+220).split('onDragOver=')[0];
+ assert(start>=0&&opening.includes('data-horizontal-scroll=""')&&opening.includes('overflowX="auto"'),board+' kanban is discoverable');
+}
 const dom=new JSDOM('<body><main><section class="view"><h1>Linear</h1><div class="tl-board" id="board"></div><div class="table" id="list"><div class="row"></div></div></section></main><div class="modal" id="dealModal"></div></body>',{runScripts:'outside-only',pretendToBeVisual:true});
 const w=dom.window,d=w.document,board=d.getElementById('board'),list=d.getElementById('list');
 let shown=true,contentWidth=1600;

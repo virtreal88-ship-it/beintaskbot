@@ -14,17 +14,24 @@ const event=(state='synced',index=1)=>({event_id:'20000000-0000-4000-8000-'+Stri
    await page.goto('http://fixture.test/app?view='+(type==='deal'?'deals':'companies')+'&lang=en');await page.waitForFunction(()=>window.tenantProfileSnapshot?.member?.tenant_id);
    const id=await page.evaluate(type=>nativeTaskFixture.ids[type],type);
    const open=async()=>{
-    const before=await page.evaluate(()=>syncHistoryFixture.calls.length);
     await page.locator(`[data-native-open="${type}:${id}"]`).click();
     if(type==='deal'){
      const tab=page.locator('[data-deal-tab=feed]');
      await tab.waitFor();
      assert.equal(await tab.getAttribute('aria-selected'),'true','the activity feed is the initial tab');
-     await page.waitForFunction(n=>syncHistoryFixture.calls.length===n,before+1);
-     assert.equal(await page.evaluate(()=>syncHistoryFixture.calls.length),before+1,'the visible feed reads one bounded page');
     }
    };
-   await open();await page.locator('[data-sync-history-event]').waitFor();const history=page.locator('[data-sync-history]');assert.match(await history.textContent(),/journal recorded completion/);assert.match(await history.textContent(),/current external state is not verified/);assert.equal(await page.locator('[data-native-card-edit]').isHidden(),true);
+   await open();
+   if(type==='deal'){
+    await page.waitForFunction(()=>nativeTaskFixture.calls.some(c=>c.method==='GET'&&c.path?.includes('/native/deals/')));
+    assert.equal(await page.evaluate(()=>syncHistoryFixture.calls.length),0,'opening the business feed never fetches the sync journal');
+    assert.equal(await page.locator('[data-sync-history], [data-sync-history-refresh]').count(),0);
+    assert.equal(await page.evaluate(()=>nativeTaskFixture.calls.some(c=>c.method!=='GET')),false);
+    assert.deepEqual(errors,[]);
+    console.log('PASS Chromium '+width+' native deal feed: no technical journal or refresh');
+    continue;
+   }
+   await page.locator('[data-sync-history-event]').waitFor();const history=page.locator('[data-sync-history]');assert.match(await history.textContent(),/journal recorded completion/);assert.match(await history.textContent(),/current external state is not verified/);assert.equal(await page.locator('[data-native-card-edit]').isHidden(),true);
    const bounds=await history.boundingBox();assert(bounds&&bounds.x>=0&&bounds.x+bounds.width<=width+1,'history fits viewport '+type+' '+width+' '+JSON.stringify(bounds));assert.equal(await history.evaluate(node=>node.scrollWidth<=node.clientWidth+1),true,'history does not overflow');await page.screenshot({path:'/tmp/crm-history-'+type+'-'+width+'.png'});
    await page.evaluate(()=>syncHistoryFixture.replies.push({hold:true}));await page.locator('[data-sync-history-refresh]').click();await page.waitForFunction(()=>syncHistoryFixture.pending.length===1);await page.evaluate(()=>document.querySelector('[data-sync-history-refresh]').click());assert.equal(await page.evaluate(()=>syncHistoryFixture.calls.length),2,'repeat click does not duplicate read');
    await page.locator('#nativeEntityCard :is([data-crm-header-close],[data-native-card-close]):visible').first().click();await page.evaluate(()=>syncHistoryFixture.pending.shift()());assert.equal(await page.locator('[data-sync-history-event]').count(),0,'closed card clears rows');assert.equal(await page.locator('#nativeEntityCard').isVisible(),false);

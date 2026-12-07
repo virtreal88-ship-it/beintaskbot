@@ -489,9 +489,15 @@ test('Delete archives only the displayed native task after confirmation',async()
   await b.w.tenantTaskFlow.open('native',b.f.task);
   const remove=b.d.querySelector('[data-task-card-archive]');
   assert.equal(remove.textContent,'Удалить');
-  b.w.confirm=()=>false;remove.click();await settle();
+  b.w.confirm=()=>{throw new Error('browser confirmation is blocked');};
+  const choose=b.d.querySelector.bind(b.d);
+  remove.click();await settle();
+  assert.ok(choose('#crmRecordRemoval [data-crm-removal-cancel]'));
   assert.equal(posts(b).length,0);
-  b.w.confirm=()=>true;remove.click();await settle();
+  choose('[data-crm-removal-cancel]').click();await settle();
+  assert.equal(posts(b).length,0);
+  remove.click();await settle();
+  choose('[data-crm-removal-confirm]').click();await settle();
   assert.equal(posts(b).length,1);
   assert.ok(new URL(posts(b)[0].url,'https://fixture.test').pathname.endsWith('/'+b.f.task));
   assert.equal(posts(b)[0].body.action,'archive');

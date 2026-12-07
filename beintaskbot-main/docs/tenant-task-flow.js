@@ -1368,8 +1368,12 @@
   function edit(id){if(card?.source==='native'&&card.actions?.update===true){hide($('taskFlowCard'),false);return window.tenantTaskBridge?.edit(id);}}
   async function changeState(id,action){
     if(!card||card.stateSaving||card.nativeSaving||card.contactSaving||card.source!=='native'||card.id!==id||!allowed()||!(card.actions?.[action]===true||(action==='reopen'&&!card.task?.capabilities&&card.actions?.complete===true)))return;const snapshot=card,scope=capture(),serial=cardRevision;
-    if(nativeCardDirty(snapshot)&&!confirm(text().cancel+'?'))return;
-    if(action==='archive'&&!confirm(text().confirmArchive))return;
+    const dirty=nativeCardDirty(snapshot);
+    if(action==='archive'){
+      const ask=window.tenantConfirmRecordRemoval;
+      const accepted=ask?await ask(text().confirmArchive,dirty):confirm(text().confirmArchive);
+      if(!accepted||!current(scope)||serial!==cardRevision||card!==snapshot||snapshot.stateSaving||snapshot.nativeSaving||snapshot.contactSaving||card.actions?.archive!==true)return;
+    }else if(dirty&&!confirm(text().cancel+'?'))return;
     snapshot.nativeDraft=null;
     const salesOutcome=action==='complete'&&salesOptions(snapshot).includes(snapshot.salesOutcomeDraft)?snapshot.salesOutcomeDraft:null;
     snapshot.stateSaving=true;
