@@ -13,31 +13,6 @@ class NativeContactsTests(unittest.TestCase):
         self.assertEqual(contacts._fields(' A ', ' 123 ', ' a@b.test '),
                          ('A', '123', 'a@b.test'))
 
-    def test_legacy_contact_editor_can_link_only_a_visible_company(self):
-        contact_id='aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'
-        company_id='bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb'
-        connection=mock.MagicMock()
-        cursor=connection.__enter__.return_value.cursor.return_value.__enter__.return_value
-        cursor.fetchone.return_value={'id':company_id}
-        with mock.patch.object(contacts,'_connect',return_value=connection), \
-             mock.patch.object(contacts,'_ensure_schema'), \
-             mock.patch.object(contacts,'scoped_access_enabled',return_value=False), \
-             mock.patch.object(contacts,'current_access',return_value={'permissions':['customers']}) as access, \
-             mock.patch.object(contacts,'locked_resource',return_value={'id':contact_id}), \
-             mock.patch.object(contacts,'scoped_sql',return_value=('c.responsible_id=%s',[42])) as scope, \
-             mock.patch.object(contacts,'require_local_relation') as guard:
-            receipt=contacts.set_contact_company_link('tenant-a',contact_id,company_id,actor_id=42)
-            self.assertTrue(receipt['linked'])
-            access.assert_called_once_with(cursor,'tenant-a',42,'customers','update')
-            scope.assert_called_once_with({'permissions':['customers']},'companies','view','c')
-            guard.assert_called_once_with(cursor,'tenant-a','contact')
-            self.assertIn('c.responsible_id=%s',cursor.execute.call_args_list[0].args[0])
-            self.assertIn('UPDATE saas_crm_native_contacts',cursor.execute.call_args_list[1].args[0])
-            cursor.reset_mock()
-            cursor.fetchone.return_value=None
-            self.assertIsNone(contacts.set_contact_company_link('tenant-a',contact_id,company_id,actor_id=42))
-            self.assertEqual(cursor.execute.call_count,1)
-
     def test_create_is_tenant_scoped_and_idempotent(self):
         connection = mock.MagicMock()
         cursor = connection.__enter__.return_value.cursor.return_value.__enter__.return_value

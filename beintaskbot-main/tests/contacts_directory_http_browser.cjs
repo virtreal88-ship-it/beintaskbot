@@ -398,14 +398,17 @@ assert(origin && mode && actor && nativeId, 'Required isolated HTTP fixture is m
         await nativeCard();
         await screenshot('native-card');
         if(actor===11) {
-          await page.locator('#nativeEntityCard :is([data-crm-header-save],[data-native-card-edit]):visible').click();
-          await page.waitForFunction(()=>!document.querySelector('#nativeContactForm [type=submit]').disabled);
+          await page.locator('#nativeEntityCard #nativeContactName:enabled').waitFor();
+          assert(await page.locator('#nativeEntityCard [data-crm-header-save]:visible').isEnabled());
+          assert.equal(await page.locator('#nativeContactModal.show,#nativeEntityCard [data-native-card-edit]:visible').count(),0);
           await page.locator('#nativeContactName').click();
           assert.equal(await page.locator('#nativeContactName').evaluate(node=> {
             const box=node.getBoundingClientRect();
             return document.elementFromPoint(box.left+box.width/2,box.top+box.height/2)===node;
           }),true,'Owned card must not cover the editor');
           await page.keyboard.press('Escape');
+          await page.locator('#nativeEntityCard.show').waitFor({state:'hidden'});
+          await open('native:'+nativeId);
           await nativeCard();
           // A modal intentionally covers the topbar. This is the actual
           // application's public route entry, used by direct navigation,
@@ -463,7 +466,10 @@ assert(origin && mode && actor && nativeId, 'Required isolated HTTP fixture is m
         assert.equal(await page.locator('#nativeContactForm [type=submit]').isDisabled(),true);
         assert.equal(writes.length,1,'Malformed successful HTTP confirmation cannot cause a second create');
         await page.locator('#contactsCheckSave').click();
-        await page.waitForFunction(()=>!document.getElementById('nativeContactModal').classList.contains('show'));
+        await page.locator('#nativeContactForm[data-dirty=false]').waitFor();
+        assert(await page.locator('#nativeContactModal').isVisible(),'save keeps the editor open');
+        await page.locator('#nativeContactModal [data-crm-header-close]:visible').click();
+        await page.locator('#nativeContactModal').waitFor({state:'hidden'});
         await settled();
         assert.equal(writes.length,1,'Exact UUID readback confirms the existing create');
         await open('native:'+newId);
@@ -488,12 +494,16 @@ assert(origin && mode && actor && nativeId, 'Required isolated HTTP fixture is m
         await page.waitForFunction(()=>!document.querySelector('#nativeContactForm [type=submit]').disabled);
         await page.locator('#nativeContactName').fill('Browser isolated edited');
         await page.locator('#nativeContactModal :is([data-crm-header-save], #nativeContactForm [type=submit]):visible').click();
-        await page.waitForFunction(()=>!document.getElementById('nativeContactModal').classList.contains('show'));
+        await page.locator('#nativeContactForm[data-dirty=false]').waitFor();
+        assert(await page.locator('#nativeContactModal').isVisible(),'save keeps the editor open');
+        await page.locator('#nativeContactModal [data-crm-header-close]:visible').click();
+        await page.locator('#nativeContactModal').waitFor({state:'hidden'});
         await settled();
         await open('native:'+newId);
         await page.locator('#nativeEntityBody').filter({hasText:'Browser isolated edited'}).waitFor();
         const archiveReceipt=page.waitForResponse(response=>response.request().method()==='POST' && new URL(response.url()).pathname==='/api/platform/crm/native/contacts/'+newId);
-        await page.locator('#nativeEntityCard [data-native-card-archive]').click();
+        await page.locator('#nativeEntityCard .crm-header-menu > button').click();
+        await page.locator('#nativeEntityCard .crm-header-menu-panel > button').click();
         const archived=await archiveReceipt;
         assert.equal(archived.status(),200);
         assert.deepEqual(archived.request().postDataJSON(),{action:'archive'});

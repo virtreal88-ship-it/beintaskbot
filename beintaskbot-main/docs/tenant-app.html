@@ -245,7 +245,8 @@
  .crm-record-name{padding:0;min-height:32px;background:transparent;color:inherit;font:inherit;font-weight:650;text-align:start;overflow-wrap:anywhere}
  .crm-record-name:hover,.crm-record-name:focus-visible{text-decoration:underline}
  :is(#nativeContactModal,#nativeCompanyModal)[data-deal-link-editor].show{z-index:10003}
- #nativeEntityCard [data-native-card-edit]{display:none}
+ #nativeEntityCard:is([data-embedded-contact-editor],.deal-conversation) [data-native-card-edit]{display:none}
+ #nativeEntityCard[data-embedded-contact-editor] #nativeContactForm .crm-modal-actions{display:none}
  /* Compact the outer gutters of the CRM directories without widening boards or cards. */
 main { --crm-table-gutter-savings: clamp(6px, 2vw, 26px); }
 #view-deals #dealsList:has(table),
@@ -1233,49 +1234,45 @@ body[data-app-ui=kwid] .app-avatar-button{position:relative;border-radius:50%}
     const general=document.createElement('section');
     general.innerHTML=card.overview({...x,pipeline_name:names.pipeline});
     const sections=[{key:'general',label:c.general,node:general}];
-    const relationActions={
-      contacts:{label:c.contact,allowed:()=>nativeAction('deals','update')&&x.actions?.update===true,read:()=>nativeAction('customers','view'),
-        endpoint:'/api/platform/crm/native/contacts',items:'data',id:x.contact_id,name:x.contact_name},
-      company:{label:c.company,allowed:()=>nativeDealCompanyRelationAllowed(false,x),read:()=>nativeCompanyAction('view'),
-        endpoint:'/api/platform/crm/native/companies',items:'companies',id:x.company_id,name:x.company_name}
-    };
-    let relationPending=false;
-    for(const [key,relation] of Object.entries(relationActions)){
-      if(key==='company'&&nativeAction('deals','update')&&x.actions?.update===true)continue;
-      const unlink=key==='company'?nativeDealCompanyRelationAllowed(true,x):relation.allowed();
-      if(!relation.allowed()&&(!unlink||!relation.id))continue;
+    const mayLinkContact=()=>nativeAction('deals','update')&&x.actions?.update===true;
+    if(mayLinkContact()){
       const node=document.createElement('section');
-      const kind=key==='contacts'?'contact':'company';
-      node.innerHTML=`${relation.id&&unlink?`<button type="button" class="outline danger" data-deal-unlink-${kind}>${esc(labels.unlink)}</button>`:''}<div class="crm-relation-add"${relation.allowed()?'':' hidden'}><select data-deal-${kind}-select aria-label="${esc(relation.label)}"><option value="">${esc(relation.label)}</option></select><button type="button" class="outline" data-deal-link-${kind} ${relation.allowed()?'':'hidden'}>${esc(labels.link)}</button></div><p class="sub" role="status"></p>`;
-      const select=node.querySelector('select'),status=node.querySelector('[role=status]');
-      let loaded=false;
-      const change=async(target,remove)=>{
-        if(!current()||relationPending||!target)return;
-        if(key==='company'&&!nativeDealCompanyRelationAllowed(remove,x)||key==='contacts'&&!relation.allowed())return;
-        if(remove&&!confirm(key==='company'?'Sövdələşməni şirkətdən ayırmaq? Sövdələşmə özü saxlanılacaq.':'Müştəri əlaqəsi ayırılsın? Sövdələşmə saxlanılacaq.'))return;
+      if(x.contact_id)node.innerHTML='<button type="button" class="outline danger" data-deal-unlink-contact>'+esc(labels.unlink)+'</button>';
+      const add=document.createElement('div');
+      add.className='crm-relation-add';
+      const select=document.createElement('select');
+      select.setAttribute('aria-label',c.contact);
+      select.add(new Option(c.contact,''));
+      const link=document.createElement('button'),status=document.createElement('p');
+      link.type='button';link.className='outline';link.dataset.dealLinkContact='';link.textContent=labels.link;
+      status.className='sub';status.setAttribute('role','status');
+      add.append(select,link);node.append(add,status);
+      let relationPending=false,loaded=false;
+      const change=async(id,remove)=>{
+        if(!current()||relationPending||!id||!mayLinkContact())return;
+        if(remove&&!confirm('Müştəri əlaqəsi ayırılsın? Sövdələşmə saxlanılacaq.'))return;
         relationPending=true;status.textContent='';status.setAttribute('role','status');node.querySelectorAll('button').forEach(button=>button.disabled=true);
         try{
-          if(key==='company')await changeNativeDealCompany(x,target,remove);
-          else await changeNativeDealContact(x.id,remove?null:target);
+          await changeNativeDealContact(x.id,remove?null:id);
           if(!current())return;
           await openNativeEntityCard('deal',x.id);
           if(nativeAction('deals','view'))await loadNativeDeals();
-        }catch(error){if(current()){status.setAttribute('role','alert');status.textContent=nativeRelationError(error);}}
-        finally{relationPending=false;if(current())node.querySelectorAll('button').forEach(button=>button.disabled=false);}
+        }catch(e){if(current()){status.setAttribute('role','alert');status.textContent=nativeRelationError(e);}}
+        finally{if(current()){relationPending=false;node.querySelectorAll('button').forEach(button=>button.disabled=false);}}
       };
-      node.querySelector('[data-deal-link-'+kind+']').onclick=()=>void change(select.value,false);
-      const remove=node.querySelector('[data-deal-unlink-'+kind+']');
-      if(remove)remove.onclick=()=>void change(relation.id,true);
-      sections.push({key,label:relation.label,node,data:true,load:async()=>{
-        if(loaded||!relation.allowed()&&!unlink)return;
+      link.onclick=()=>void change(select.value,false);
+      const remove=node.querySelector('[data-deal-unlink-contact]');
+      if(remove)remove.onclick=()=>void change(x.contact_id,true);
+      sections.push({key:'contacts',label:c.contact,node,data:true,load:async()=>{
+        if(loaded||!mayLinkContact())return;
         loaded=true;
         try{
-          if(!relation.read())throw Error('forbidden');
-          const result=await api(relation.endpoint);
+          if(!nativeAction('customers','view'))throw Error('forbidden');
+          const result=await api('/api/platform/crm/native/contacts');
           if(!current())return;
-          for(const item of result[relation.items]||[])if(String(item.id)!==String(relation.id||''))
+          for(const item of result.data||[])if(String(item.id)!==String(x.contact_id||''))
             select.add(new Option(item.display_name||item.name,String(item.id)));
-        }catch{if(!current())return;status.textContent=key==='company'?'Şirkət siyahısı əlçatan deyil.':'Əlaqə siyahısı əlçatan deyil.';if(key==='company')status.dataset.dealCompaniesUnavailable='';}
+        }catch{if(current())status.textContent='Əlaqə siyahısı əlçatan deyil.';}
       }});
     }
     if(window.tenantTaskFlow){
@@ -2609,7 +2606,7 @@ body[data-app-ui=kwid] .app-avatar-button{position:relative;border-radius:50%}
     nativeDealModal:['#nativeDealForm [type=submit]','[data-crm-close]','[data-crm-editor-delete]'],
     nativeCompanyModal:['#nativeCompanySave','[data-crm-close]','[data-crm-editor-delete]'],
     nativeContactModal:['#nativeContactForm [type=submit]','[data-crm-close]','[data-crm-editor-delete]'],
-    nativeEntityCard:['[data-native-deal-inline-save]','[data-native-card-close]','[data-native-card-archive]'],
+    nativeEntityCard:['[data-native-deal-inline-save],#nativeContactForm [type=submit]','[data-native-card-close]','[data-native-card-archive]'],
     dealModal:['[data-crm-kommo-save]','#closeModal,[data-crm-kommo-close]','[data-crm-kommo-delete]'],
   };
   const ids=Object.keys(maps), panels=new WeakMap();

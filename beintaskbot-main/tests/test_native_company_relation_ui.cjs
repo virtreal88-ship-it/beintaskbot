@@ -20,21 +20,17 @@ async function scenario(updateCustomers,updateDeals,del){
  var api=async(path,opts)=>{if(opts){writes.push(JSON.parse(opts.body));return {}};return {companies:[{id:'company-2',name:'Company 2'}],data:[{id:'contact-2',display_name:'Contact 2'}],deals:[{id:'deal-2',title:'Deal 2'}],company:{id:'company-1'}}};
  var notice=()=>{},confirm=()=>true,openNativeEntityCard=async()=>{},loadNativeDeals=async()=>{},loadNativeCompanies=async()=>{};
  var nativeDealMoveScope=()=>({current:()=>true}),loadNativeDealBoardCatalog=async()=>{},nativeDealBoardCatalog={workflows:[]};
- var bindDealDialogue=()=>{};
+ var bindDealDialogue=()=>{},mountNativeDealInline=()=>false;
+ var mountNativeDealSources=()=>{},mountNativeDealLifecycle=()=>{},mountNativeDealEvidence=()=>{};
  ${helpers}${deal}${company}`);
  w.eval(`renderNativeDealCard({id:'deal-1',company_id:'company-1',company_name:'Company 1',contact_id:'contact-1'},()=>true)`);
  const q=s=>w.document.querySelector(s);
  q('[data-deal-pane=data]').click();
- q('[data-deal-tab=company]')?.click();
  await tick();
- assert.equal(q('[data-deal-link-company]')?.hidden??true,!(updateCustomers&&updateDeals));
- assert.equal(q('[data-deal-company-select]')?.closest('.crm-relation-add').hidden??true,!(updateCustomers&&updateDeals));
- assert.equal(q('[data-deal-unlink-company]')?.hidden??true,!del);
- const companySelect=q('[data-deal-company-select]');
- if(companySelect)companySelect.value='company-2';
- q('[data-deal-link-company]')?.click();await tick();
- assert.equal(w.writes.length,updateCustomers&&updateDeals?1:0,'hidden link click is guarded');
- w.writes.length=0;
+ assert.equal(q('[data-deal-link-company],[data-deal-unlink-company],[data-deal-company-select]'),null,
+   'a deal cannot change the company; only the linked contact determines its displayed company');
+ assert.equal(q('.deal-company-from-contact')?.getAttribute('aria-disabled'),'true');
+ assert.equal(w.writes.length,0,'read-only company projection never issues a write');
  const modal=q('#nativeEntityCard');modal.dataset.type='company';modal.dataset.id='company-1';
  await w.eval(`renderNativeCompanyCard({id:'company-1',contacts:[{id:'contact-1'}],deals:[{id:'deal-1'}]})`);
  for(const kind of ['contact','deal']){

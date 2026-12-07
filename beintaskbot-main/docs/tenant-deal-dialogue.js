@@ -60,7 +60,10 @@
     main.append(back,linkedHeader,tools,body);
     layout.append(sidebar,main);
     panel.append(sourceControl,layout);
-    const slot=document.createComment('deal chat position');
+    // The legacy and embedded composers share historical element IDs.
+    // Keep the inactive legacy nodes off-document rather than merely hidden.
+    chat.remove();
+    let legacyMounted=false;
     let active=false,disposed=false,request,conversation,routes,selection,historyRequest;
     let relationshipError=false;
     let phoneRequest,autoLinkRequest,sourceRequest,autoSettings,canFindWhatsApp=false;
@@ -161,7 +164,7 @@
         if(keep&&snapshot&&selection)snapshots.set(routeKey(selection),snapshot);
         conversation=null;
       }
-      if(slot.parentNode)slot.replaceWith(chat);
+      chat.remove();
       linkedHeader.hidden=true;
       linkedHeader.replaceChildren();
       body.replaceChildren();
@@ -375,7 +378,9 @@
       updateSelection(route);
       if(route.legacy){
         showHeader(route);tools.replaceChildren();
-        chat.replaceWith(slot);body.append(chat);openLegacyChat?.();
+        body.append(chat);
+        if(legacyMounted)chat.dispatchEvent(new CustomEvent('deal-chat-resume'));
+        else{legacyMounted=true;openLegacyChat?.();}
         return;
       }
       if(route.deal_link_id&&!full){void showLinked(route);return;}

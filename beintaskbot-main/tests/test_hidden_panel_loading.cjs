@@ -103,8 +103,9 @@ async function marketplaceModal(){
 }
 async function marketplaceRemembered(){
  const b=fixture({view:'integrations',core:true,workspace:true});const d=b.w.document;try{
-  await until(()=>d.querySelector('#chakra-integrations-root button'),'catalog');
-  const title=[...d.querySelectorAll('#chakra-integrations-root *')].find(n=>n.childElementCount===0&&n.textContent==='OpenAI');
+  const cardTitle=()=>[...d.querySelectorAll('#chakra-integrations-root *')].find(n=>n.childElementCount===0&&n.textContent==='OpenAI');
+  await until(cardTitle,'authorized OpenAI card');
+  const title=cardTitle();
   let card=title;while(card&&!card.querySelector('button'))card=card.parentElement;
   const dialog=()=>d.querySelector('#integrationMarketplaceDialog[data-state="open"]');
   const settings=()=>[...(dialog()?.querySelectorAll('[role="tab"]')||[])].find(n=>n.textContent==='Settings');
@@ -129,14 +130,16 @@ async function marketplaceRemembered(){
   assert.equal(settings().getAttribute('aria-selected'),'true');
   [...dialog().querySelectorAll('button')].find(n=>n.textContent==='Close').click();await until(()=>!dialog(),'explicit Close');
   b.show('dialogs');b.show('integrations');await tick();assert.equal(dialog(),null,'explicit Close forgets selection');
-  const currentTitle=[...d.querySelectorAll('#chakra-integrations-root *')].find(n=>n.childElementCount===0&&n.textContent==='OpenAI');
+  await until(cardTitle,'card after explicit close');
+  const currentTitle=cardTitle();
   card=currentTitle;while(card&&!card.querySelector('button'))card=card.parentElement;
   await open();const downgradeKey=draft();
   b.profile({...owner,member:{...owner.member,role:'admin'}});
   await until(()=>!dialog(),'role change forgets the selection');
   assert.equal(downgradeKey.value,'');
   b.profile(owner);await tick();assert.equal(dialog(),null,'a later role restoration does not reopen the old card');
-  const nextTitle=[...d.querySelectorAll('#chakra-integrations-root *')].find(n=>n.childElementCount===0&&n.textContent==='OpenAI');
+  await until(cardTitle,'card after restoring owner role');
+  const nextTitle=cardTitle();
   card=nextTitle;while(card&&!card.querySelector('button'))card=card.parentElement;
   await open();const logoutKey=draft();
   b.emit('tenant-auth-invalid');await until(()=>!dialog(),'logout closes card');
