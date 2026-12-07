@@ -18924,6 +18924,10 @@ def _register_tenant_web_routes(app_web: web.Application) -> None:
         dialog_company_action_handler(_tenant_member_from_request, CANONICAL_WEB_ORIGIN, logger))
     app_web.router.add_post("/api/platform/operator/dialog-company/public-link",
         tenant_operator_dialog_company_public_link_handler(_tenant_member_from_request, CANONICAL_WEB_ORIGIN, logger))
+    from tenant_task_operator_company import handler as task_operator_company_handler
+    task_company = task_operator_company_handler(_tenant_member_from_request, CANONICAL_WEB_ORIGIN, logger)
+    app_web.router.add_get("/api/platform/operator/task-company", task_company)
+    app_web.router.add_post("/api/platform/operator/task-company", task_company)
     deal_company = deal_company_handler(_tenant_member_from_request, CANONICAL_WEB_ORIGIN, logger)
     app_web.router.add_get("/api/platform/operator/deal-company", deal_company)
     app_web.router.add_post("/api/platform/operator/deal-company", deal_company)

@@ -4,6 +4,7 @@
   const endpoint='/api/platform/operator/dialog-company';
   const zernioEndpoint='/api/platform/integrations/tiktok/zernio/dialogs/company';
   const dealEndpoint='/api/platform/operator/deal-company';
+  const taskEndpoint='/api/platform/operator/task-company';
   const labels={
     ru:{label:'Компания',unknown:'Компания не выбрана',unavailable:'Недоступна',loading:'Загрузка…',search:'Найти компанию',restricted:'Нет доступа к выбору компании',remove:'Снять связь',confirm:'Снять привязку компании с этого диалога?',error:'Не удалось получить или изменить компанию.'},
     az:{label:'Şirkət',unknown:'Şirkət seçilməyib',unavailable:'Əlçatan deyil',loading:'Yüklənir…',search:'Şirkət axtar',restricted:'Şirkət seçmək üçün icazə yoxdur',remove:'Əlaqəni sil',confirm:'Bu dialoqun şirkətlə əlaqəsini silmək istəyirsiniz?',error:'Şirkət məlumatını almaq və ya dəyişmək mümkün olmadı.'},
@@ -36,11 +37,11 @@
   const copy=key=>(operatorLabels[window.tenantI18n?.language]||operatorLabels.az)[key];
   const node=(tag,txt)=>{const e=document.createElement(tag);if(txt!=null)e.textContent=txt;return e;};
   const button=(txt,fn)=>{const b=node('button',txt);b.type='button';b.onclick=fn;return b;};
-  let state=null,embeddedState=null;
+  let state=null,embeddedState=null,taskState=null;
   const headerHosts=new WeakMap();
-  const current=s=>(s.embedded?s===embeddedState:s===state&&s.section.isConnected)&&s.isCurrent();
+  const current=s=>(s.task?s===taskState&&s.section.isConnected:s.embedded?s===embeddedState:s===state&&s.section.isConnected)&&s.isCurrent();
   const companyName=binding=>binding?.company_id&&typeof binding.company_name==='string'?binding.company_name:'';
-  const panelOpen=s=>s.selectionOnly||s.embedded||s.section.closest('dialog')?.open===true;
+  const panelOpen=s=>s.selectionOnly||s.embedded||s.task||s.section.closest('dialog')?.open===true;
   const companyContext=(s,company)=>({expected_company_id:company,...(s.multi?{company_set:true}:{}),...(s.caseRead?{case_id:s.caseId}:{})});
   function paintHeaderLabel(el,name){
     if(!el?.isConnected)return;
@@ -65,6 +66,7 @@
     if(!old)return;
     if(old===state)state=null;
     else if(old===embeddedState)embeddedState=null;
+    else if(old===taskState)taskState=null;
     else return;
     closeCaseProgress(old);cancelCaseRead(old.cases);
     paintHeader(old);old.tabs.remove();clearPublicLink(old);clearProfile(old);old.read?.abort();old.cancelSearch?.();old.onCrmClear?.();old.section.remove();old.onClear?.();
@@ -93,7 +95,7 @@
     if(s.linkAnchor){s.linkAnchor.hidden=true;s.linkAnchor.removeAttribute('href');s.linkAnchor.textContent='';}
   }
   function syncPublicLink(s,force=false){
-    if(!s.bindingEnabled||s.selectionOnly)return;
+    if(!s.bindingEnabled||s.selectionOnly||s.task)return;
     if(s.caseRead){clearPublicLink(s);return;}
     const company=s.binding?.company_id;
     if(force||s.linkCompany!==company||!company||!linkCurrent(s,company))clearPublicLink(s);
@@ -232,8 +234,8 @@
     }
   }
   function attachTabs(s){
-    const header=s.section.closest('dialog')?.querySelector('.operator-client-panel-header');
-    const host=header||(s.embedded||s.selectionOnly?s.section:null);
+    const header=!s.task&&s.section.closest('dialog')?.querySelector('.operator-client-panel-header');
+    const host=header||(s.embedded||s.selectionOnly||s.task?s.section:null);
     if(host&&s.tabs.parentElement!==host){if(header)host.append(s.tabs);else host.prepend(s.tabs);}
   }
   function mountOperatorTabs(s){
@@ -241,8 +243,8 @@
       ...(s.crmEnabled?[['crm',null]]:[])];
     s.tabs=node('div');s.tabs.className='operator-company-tabs';s.tabs.setAttribute('role','tablist');
     s.panels=tabs.map(([id,action])=>{
-      const panel=node('div');panel.id='operatorCompanyView-'+id;panel.setAttribute('role','tabpanel');
-      const tab=button('',()=>selectTab(s,id));tab.id='operatorCompanyTab-'+id;tab.setAttribute('role','tab');
+      const panel=node('div');panel.id=(s.task?'taskCompanyView-':'operatorCompanyView-')+id;panel.setAttribute('role','tabpanel');
+      const tab=button('',()=>selectTab(s,id));tab.id=(s.task?'taskCompanyTab-':'operatorCompanyTab-')+id;tab.setAttribute('role','tab');
       tab.setAttribute('aria-controls',panel.id);panel.setAttribute('aria-labelledby',tab.id);
       let body=null,toolbar=null;
       if(action||id==='crm'){
@@ -532,7 +534,7 @@
     if(!s.bindingEnabled||s.selectionOnly)return;
     s.profileRequest?.abort();s.profileRequest=null;s.profileCompany=null;s.profileEpoch=(s.profileEpoch||0)+1;
     s.refreshProfileOnOpen=false;
-    s.profileBox.hidden=true;s.profileStatus.textContent='';if(s.refreshStatus)s.refreshStatus.textContent='';syncProfileRefreshButton(s);
+    s.profileBox.hidden=true;if(s.task)s.profileBox.removeAttribute('aria-busy');s.profileStatus.textContent='';if(s.refreshStatus)s.refreshStatus.textContent='';syncProfileRefreshButton(s);
     s.registrationPhone.textContent=s.balance.textContent='—';
     if(!keepPartner)paintPartner(s,'');
   }
@@ -562,6 +564,11 @@
     if(!sameCompany||!manual)clearProfile(s,sameCompany);
     s.profileCompany=company;s.profileBox.hidden=false;
     const read=new AbortController();s.profileRequest=read;syncProfileRefreshButton(s);
+    if(s.task){
+      s.profileBox.setAttribute('aria-busy','true');
+      const spinner=node('i');spinner.className='spinner';spinner.setAttribute('aria-hidden','true');
+      s.profileStatus.replaceChildren(spinner,document.createTextNode(t('loading')));
+    }
     const active=()=>s.profileRequest===read&&(manual?linkCurrent(s,company):profileCurrent(s,company));
     return request(s.endpoint,s.member,{...s.route,action:'company_profile',...companyContext(s,company)},true,read.signal)
       .then(({company_profile:profile})=>{
@@ -596,7 +603,7 @@
         s.profileStatus.textContent=profileText(denied?'denied':'error');
         if(manual&&s.activeTab!=='main')s.refreshStatus.textContent=s.profileStatus.textContent;
       })
-      .finally(()=>{if(s.profileRequest===read){s.profileRequest=null;syncProfileRefreshButton(s);}});
+      .finally(()=>{if(s.profileRequest===read){s.profileRequest=null;if(s.task)s.profileBox.removeAttribute('aria-busy');syncProfileRefreshButton(s);}});
   }
   const actionLabels={
     ru:['Создать задачу','Начислить кредит','Название','Описание','Проект','Приоритет','Высокий','Обычный','Низкий','Сумма (AZN)','Причина','Подтвердить','Готово','Operator отклонил операцию','Результат не подтверждён. Проверьте историю в Operator перед повтором.','Компания или подключение изменились. Откройте панель заново.'],
@@ -826,6 +833,7 @@
     s.panels.find(item=>item.id==='tasks').panel.prepend(s.linkBox);
   }
   function labelPublicLink(s){
+    if(!s.linkLabel)return;
     s.linkLabel.textContent=linkText('label');s.linkCopy.title=linkText('copy');
     s.linkCopy.setAttribute('aria-label',linkText('copy'));
   }
@@ -835,6 +843,7 @@
     s.binding=s.embedded&&binding&&!binding.company_id?{...binding,can_manage:false}:binding;
     if(same)paintHeader(s);else paintPartner(s,'');
     const name=companyName(binding);
+    if(s.task)s.section.removeAttribute('aria-busy');
     s.value.textContent=name||t(binding?'unknown':'unavailable');
     s.value.hidden=s.embedded&&Boolean(binding?.company_id);
     s.value.title=s.value.textContent;
@@ -914,7 +923,7 @@
     suggestions.id='operatorDialogueCompanySuggestions';suggestions.append(results);panel.append(suggestions);
     panel.addEventListener('focusout',event=>{
       if(panel.contains(event.relatedTarget)||!active()||s.writing||!s.editing)return;
-      const confirmText=s.deal?({ru:'Снять привязку компании с этой сделки?',az:'Sövdələşmənin şirkətlə əlaqəsini silmək istəyirsiniz?',en:'Remove the company link from this deal?'}[window.tenantI18n?.language]||'Sövdələşmənin şirkətlə əlaqəsini silmək istəyirsiniz?'):t('confirm');
+      const confirmText=s.task?({ru:'Снять привязку компании с этой задачи?',az:'Tapşırığın şirkətlə əlaqəsini silmək istəyirsiniz?',en:'Remove the company link from this task?'}[window.tenantI18n?.language]||'Tapşırığın şirkətlə əlaqəsini silmək istəyirsiniz?'):s.deal?({ru:'Снять привязку компании с этой сделки?',az:'Sövdələşmənin şirkətlə əlaqəsini silmək istəyirsiniz?',en:'Remove the company link from this deal?'}[window.tenantI18n?.language]||'Sövdələşmənin şirkətlə əlaqəsini silmək istəyirsiniz?'):t('confirm');
       if(!input.value.trim()&&s.binding?.company_id&&s.binding.can_unlink!==false&&window.confirm(confirmText)){
         void changeBinding(s,{company_id:null});
       }else{s.reset();s.sync();}
@@ -1261,14 +1270,14 @@
 
   function mount({host,nameHost,partnerHost,route,member,isCurrent,onChanged,deal=false,onClear,caseId=null,
       embedded=false,visible=true,crmEnabled=false,casesEnabled=false,bindingEnabled=true,multiCompany=false,
-      selectionOnly=false,zernio=false,onCrmOpen,onCrmClear,onCompanySetChanged}){
-    const existing=embedded?embeddedState:state;
-    const validRoute=deal?['native','kommo'].includes(route?.source)&&route.deal_id
+      selectionOnly=false,zernio=false,task=false,onCrmOpen,onCrmClear,onCompanySetChanged}){
+    const existing=task?taskState:embedded?embeddedState:state;
+    const validRoute=task?['native','kommo'].includes(route?.source)&&route.task_id:deal?['native','kommo'].includes(route?.source)&&route.deal_id
       :route?.provider&&route.lead_id&&typeof route.conversation_id==='string'&&typeof route.channel_id==='string'
         &&(route.provider!=='connect'||route.channel_id&&route.conversation_id);
     if(!host?.isConnected||!validRoute||zernio&&(!selectionOnly||deal||route.provider!=='tiktok')
         ||!member?.tenant_id||member?.telegram_id==null||!isCurrent()){if(existing)clear(existing);return;}
-    const exact=deal?{source:route.source,deal_id:String(route.deal_id)}:{provider:String(route.provider),lead_id:String(route.lead_id),
+    const exact=task?{source:route.source,task_id:String(route.task_id)}:deal?{source:route.source,deal_id:String(route.deal_id)}:{provider:String(route.provider),lead_id:String(route.lead_id),
       channel_id:route.channel_id,conversation_id:route.conversation_id};
     const multi=multiCompany&&bindingEnabled&&!deal;
     const key=JSON.stringify([String(member.tenant_id),String(member.telegram_id),exact,embedded,crmEnabled,casesEnabled,bindingEnabled,multi,caseId,selectionOnly,zernio]);
@@ -1293,10 +1302,17 @@
     value.dataset.companyValue='';value.setAttribute('role','status');value.setAttribute('aria-live','polite');
     status.className='operator-company-link-status';status.setAttribute('role','status');
     const initialCompanyName=String(route.dialog_company_name||'').trim();
-    const s={section,value,status,member,isCurrent,onChanged,onClear,deal,embedded,crmEnabled,casesEnabled,bindingEnabled,multi,selectionOnly,
-      onCrmOpen,onCrmClear,onCompanySetChanged,endpoint:zernio?zernioEndpoint:deal?dealEndpoint:endpoint,
+    const s={section,value,status,member,isCurrent,onChanged,onClear,deal,task,embedded,crmEnabled,casesEnabled,bindingEnabled,multi,selectionOnly,
+      onCrmOpen,onCrmClear,onCompanySetChanged,endpoint:task?taskEndpoint:zernio?zernioEndpoint:deal?dealEndpoint:endpoint,
       route:exact,key,snapshot,lifecycle,caseId,caseRead:false,initialCompanyName,read:null,panelEpoch:0};
-    if(embedded){
+    if(task){
+      taskState=s;
+      s.handle={destroy:()=>clear(s)};
+      section.classList.add('operator-task-company');
+      section.setAttribute('aria-busy','true');
+      const busy=node('i');busy.className='spinner';busy.setAttribute('aria-hidden','true');
+      value.prepend(busy);
+    }else if(embedded){
       embeddedState=s;
       s.handle={
         setVisible(next){
@@ -1312,7 +1328,7 @@
     mountOperatorTabs(s);s.main.append(value,status);
     if(bindingEnabled){
       if(multi)mountCompanySet(s);else mountEditor(s);
-      if(!selectionOnly){mountProfile(s);mountPublicLink(s);}
+      if(!selectionOnly){mountProfile(s);if(!task)mountPublicLink(s);}
     }
     if(casesEnabled)mountCases(s);
     paintHeader(s);
@@ -1366,6 +1382,7 @@
   }
   const style=node('style');
   style.textContent=`
+    .operator-task-company [aria-busy=true] .spinner,.operator-task-company[aria-busy=true] .spinner{display:inline-block;margin-inline-end:6px}
     .operator-deal-company-panel{position:fixed;box-sizing:border-box;inset:0;width:min(540px,calc(100% - 24px));max-width:none;max-height:min(760px,calc(100dvh - 24px));padding:0;border:1px solid var(--line);border-radius:12px;background:var(--card);color:var(--ink);overflow:auto;overscroll-behavior:contain}
     .operator-deal-company-panel::backdrop{background:#0006}
     .operator-deal-company-panel>.operator-client-panel-header{position:sticky;top:0;z-index:2;display:flex;align-items:center;background:var(--card);border-bottom:1px solid var(--line)}
@@ -1377,28 +1394,28 @@
     [data-dialog-active-cases] h3{margin:0 0 8px;font-size:14px}
     [data-dialog-active-cases] p{margin:0;color:var(--muted);font-size:13px}
 
-    :is(#operatorCompanyPanel,.operator-deal-company-panel,#supportCompanyHost) [role=tabpanel][hidden]{display:none!important}
+    :is(#operatorCompanyPanel,.operator-deal-company-panel,#supportCompanyHost,.operator-task-company) [role=tabpanel][hidden]{display:none!important}
     dialog:is(#operatorCompanyPanel,.operator-deal-company-panel) > .operator-client-panel-header{min-width:0;gap:6px;padding-block:4px}
-    :is(#operatorCompanyPanel,.operator-deal-company-panel,#supportCompanyHost) .operator-company-tabs{display:flex;align-items:center;flex:1 1 0;gap:2px;min-width:0;overflow-x:auto;scrollbar-width:none;overscroll-behavior-inline:contain}
-    :is(#operatorCompanyPanel,.operator-deal-company-panel,#supportCompanyHost) .operator-company-tabs::-webkit-scrollbar{display:none}
-    :is(#operatorCompanyPanel,.operator-deal-company-panel,#supportCompanyHost) .operator-company-tabs button{flex:none;border:0;border-radius:0;min-height:32px;padding:0 5px;background:transparent;font-size:13px;white-space:nowrap;overflow-wrap:normal}
-    :is(#operatorCompanyPanel,.operator-deal-company-panel,#supportCompanyHost) .operator-company-tabs button[aria-selected=true]{color:var(--brand);box-shadow:inset 0 -2px var(--brand)}
+    :is(#operatorCompanyPanel,.operator-deal-company-panel,#supportCompanyHost,.operator-task-company) .operator-company-tabs{display:flex;align-items:center;flex:1 1 0;gap:2px;min-width:0;overflow-x:auto;scrollbar-width:none;overscroll-behavior-inline:contain}
+    :is(#operatorCompanyPanel,.operator-deal-company-panel,#supportCompanyHost,.operator-task-company) .operator-company-tabs::-webkit-scrollbar{display:none}
+    :is(#operatorCompanyPanel,.operator-deal-company-panel,#supportCompanyHost,.operator-task-company) .operator-company-tabs button{flex:none;border:0;border-radius:0;min-height:32px;padding:0 5px;background:transparent;font-size:13px;white-space:nowrap;overflow-wrap:normal}
+    :is(#operatorCompanyPanel,.operator-deal-company-panel,#supportCompanyHost,.operator-task-company) .operator-company-tabs button[aria-selected=true]{color:var(--brand);box-shadow:inset 0 -2px var(--brand)}
     dialog:is(#operatorCompanyPanel,.operator-deal-company-panel)>.operator-client-panel-header{box-sizing:border-box;height:60px;min-height:60px;padding:0 8px}
-    :is(#operatorCompanyPanel,.operator-deal-company-panel,#supportCompanyHost) .operator-company-tabs{height:100%;align-items:stretch}
-    :is(#operatorCompanyPanel,.operator-deal-company-panel,#supportCompanyHost) .operator-company-tabs button{height:100%;min-height:0}
+    :is(#operatorCompanyPanel,.operator-deal-company-panel,#supportCompanyHost,.operator-task-company) .operator-company-tabs{height:100%;align-items:stretch}
+    :is(#operatorCompanyPanel,.operator-deal-company-panel,#supportCompanyHost,.operator-task-company) .operator-company-tabs button{height:100%;min-height:0}
     @media(max-width:900px){dialog:is(#operatorCompanyPanel,.operator-deal-company-panel)>.operator-client-panel-header{height:56px;min-height:56px;padding:0 4px}}
-    :is(#operatorCompanyPanel,.operator-deal-company-panel,#supportCompanyHost) .operator-company-section-list{display:grid;gap:6px;list-style:none;padding:0;margin:0}
-    :is(#operatorCompanyPanel,.operator-deal-company-panel,#supportCompanyHost) .operator-company-section-list li{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,auto);align-items:start;gap:8px;padding:8px;border:1px solid var(--line);border-radius:8px;background:var(--card);font-size:14px;line-height:1.35;overflow-wrap:anywhere}
-    :is(#operatorCompanyPanel,.operator-deal-company-panel,#supportCompanyHost) .operator-company-section-list li>div{min-width:0;display:grid;gap:3px}
-    :is(#operatorCompanyPanel,.operator-deal-company-panel,#supportCompanyHost) .operator-company-section-list small{color:var(--muted);font-size:12px;line-height:1.35}
-    :is(#operatorCompanyPanel,.operator-deal-company-panel,#supportCompanyHost) .operator-company-badge{justify-self:start;border-radius:6px;padding:3px 6px;font-size:12px;line-height:1.35;background:var(--paper);color:var(--ink);border:1px solid var(--line)}
-    :is(#operatorCompanyPanel,.operator-deal-company-panel,#supportCompanyHost) .operator-company-badge[data-tone=success]{color:#114d30;background:#dcf5e6;border-color:#a5d7ba}
-    :is(#operatorCompanyPanel,.operator-deal-company-panel,#supportCompanyHost) .operator-company-badge[data-tone=progress]{color:#234680;background:#e5edff;border-color:#b6c9f0}
-    :is(#operatorCompanyPanel,.operator-deal-company-panel,#supportCompanyHost) .operator-company-badge[data-tone=danger]{color:#7b282e;background:#fce5e5;border-color:#e5b4b8}
-    :is(#operatorCompanyPanel,.operator-deal-company-panel,#supportCompanyHost) .operator-company-badge[data-tone=pending]{color:#644713;background:#fff0d0;border-color:#e8cca0}
-    :is(#operatorCompanyPanel,.operator-deal-company-panel,#supportCompanyHost) [data-company-actions]{display:flex;justify-content:flex-start;margin-block-end:8px}
-    :is(#operatorCompanyPanel,.operator-deal-company-panel,#supportCompanyHost) .operator-company-pagination{display:flex;align-items:center;justify-content:center;gap:8px;padding-block-start:10px}
-    :is(#operatorCompanyPanel,.operator-deal-company-panel,#supportCompanyHost) .operator-company-pagination button{min-width:40px}
+    :is(#operatorCompanyPanel,.operator-deal-company-panel,#supportCompanyHost,.operator-task-company) .operator-company-section-list{display:grid;gap:6px;list-style:none;padding:0;margin:0}
+    :is(#operatorCompanyPanel,.operator-deal-company-panel,#supportCompanyHost,.operator-task-company) .operator-company-section-list li{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,auto);align-items:start;gap:8px;padding:8px;border:1px solid var(--line);border-radius:8px;background:var(--card);font-size:14px;line-height:1.35;overflow-wrap:anywhere}
+    :is(#operatorCompanyPanel,.operator-deal-company-panel,#supportCompanyHost,.operator-task-company) .operator-company-section-list li>div{min-width:0;display:grid;gap:3px}
+    :is(#operatorCompanyPanel,.operator-deal-company-panel,#supportCompanyHost,.operator-task-company) .operator-company-section-list small{color:var(--muted);font-size:12px;line-height:1.35}
+    :is(#operatorCompanyPanel,.operator-deal-company-panel,#supportCompanyHost,.operator-task-company) .operator-company-badge{justify-self:start;border-radius:6px;padding:3px 6px;font-size:12px;line-height:1.35;background:var(--paper);color:var(--ink);border:1px solid var(--line)}
+    :is(#operatorCompanyPanel,.operator-deal-company-panel,#supportCompanyHost,.operator-task-company) .operator-company-badge[data-tone=success]{color:#114d30;background:#dcf5e6;border-color:#a5d7ba}
+    :is(#operatorCompanyPanel,.operator-deal-company-panel,#supportCompanyHost,.operator-task-company) .operator-company-badge[data-tone=progress]{color:#234680;background:#e5edff;border-color:#b6c9f0}
+    :is(#operatorCompanyPanel,.operator-deal-company-panel,#supportCompanyHost,.operator-task-company) .operator-company-badge[data-tone=danger]{color:#7b282e;background:#fce5e5;border-color:#e5b4b8}
+    :is(#operatorCompanyPanel,.operator-deal-company-panel,#supportCompanyHost,.operator-task-company) .operator-company-badge[data-tone=pending]{color:#644713;background:#fff0d0;border-color:#e8cca0}
+    :is(#operatorCompanyPanel,.operator-deal-company-panel,#supportCompanyHost,.operator-task-company) [data-company-actions]{display:flex;justify-content:flex-start;margin-block-end:8px}
+    :is(#operatorCompanyPanel,.operator-deal-company-panel,#supportCompanyHost,.operator-task-company) .operator-company-pagination{display:flex;align-items:center;justify-content:center;gap:8px;padding-block-start:10px}
+    :is(#operatorCompanyPanel,.operator-deal-company-panel,#supportCompanyHost,.operator-task-company) .operator-company-pagination button{min-width:40px}
     .operator-company-action-modal{position:fixed;inset:0;margin:auto;height:fit-content;box-sizing:border-box;max-width:calc(100vw - 24px);max-height:calc(100dvh - 24px);width:min(700px,100%);padding:0;background:var(--card);color:var(--ink);border:1px solid var(--line);border-radius:14px;box-shadow:0 18px 56px #0005;overflow:auto;overscroll-behavior:contain}
     .operator-company-action-modal[data-company-action-modal=credit]{width:min(400px,100%)}
     .operator-company-action-modal::backdrop{background:#071d1688}
@@ -1435,33 +1452,33 @@
       .operator-company-action-modal[data-company-action-modal=task] footer button{width:100%}
     }
     @media(max-width:600px){.operator-company-action-modal .operator-company-action-grid{grid-template-columns:minmax(0,1fr)}.operator-company-action-modal input,.operator-company-action-modal select,.operator-company-action-modal textarea{font-size:16px}}
-    :is(#operatorCompanyPanel,.operator-deal-company-panel,#supportCompanyHost) .operator-company-payment-history{min-width:0;overflow:hidden;border:1px solid var(--line);border-radius:9px;background:var(--card);font-size:13px;--payment-credit:#14543b;--payment-credit-bg:#e3f6ec;--payment-expense:#7c2932;--payment-expense-bg:#fcebed}
-    html[data-app-theme=dark] :is(#operatorCompanyPanel,.operator-deal-company-panel,#supportCompanyHost) .operator-company-payment-history{--payment-credit:#87d9af;--payment-credit-bg:#203d31;--payment-expense:#ffadb5;--payment-expense-bg:#4b282f}
-    :is(#operatorCompanyPanel,.operator-deal-company-panel,#supportCompanyHost) .operator-company-payment-intro{padding:9px 10px}
-    :is(#operatorCompanyPanel,.operator-deal-company-panel,#supportCompanyHost) .operator-company-payment-intro h3{margin:0;font-size:14px;line-height:1.3}
-    :is(#operatorCompanyPanel,.operator-deal-company-panel,#supportCompanyHost) .operator-company-payment-intro p{margin:3px 0 0;color:var(--muted);font-size:12px}
-    :is(#operatorCompanyPanel,.operator-deal-company-panel,#supportCompanyHost) .operator-company-payment-history table{box-sizing:border-box;width:100%;table-layout:fixed;border-collapse:collapse;margin:0}
-    :is(#operatorCompanyPanel,.operator-deal-company-panel,#supportCompanyHost) .operator-company-payment-history :is(th,td){padding:7px 8px;text-align:start;border-block-start:1px solid var(--line);background:transparent;overflow-wrap:anywhere;vertical-align:middle;line-height:1.35}
-    :is(#operatorCompanyPanel,.operator-deal-company-panel,#supportCompanyHost) .operator-company-payment-history th{color:var(--muted);font-weight:600;background:var(--paper)}
-    :is(#operatorCompanyPanel,.operator-deal-company-panel,#supportCompanyHost) .operator-company-payment-history :is(th,td):last-child{text-align:end;width:43%}
-    :is(#operatorCompanyPanel,.operator-deal-company-panel,#supportCompanyHost) .operator-company-payment-kind{box-sizing:border-box;display:inline-flex;align-items:center;gap:3px;max-width:100%;padding:2px 5px;border-radius:999px;background:var(--paper);color:var(--ink);font-size:12px;font-weight:600}
-    :is(#operatorCompanyPanel,.operator-deal-company-panel,#supportCompanyHost) .operator-company-payment-kind>span{min-width:0;overflow-wrap:anywhere}
-    :is(#operatorCompanyPanel,.operator-deal-company-panel,#supportCompanyHost) .operator-company-payment-kind svg{width:12px;height:12px;flex:none}
-    :is(#operatorCompanyPanel,.operator-deal-company-panel,#supportCompanyHost) .operator-company-payment-kind[data-kind=credit]{color:var(--payment-credit);background:var(--payment-credit-bg)}
-    :is(#operatorCompanyPanel,.operator-deal-company-panel,#supportCompanyHost) .operator-company-payment-kind[data-kind=expense]{color:var(--payment-expense);background:var(--payment-expense-bg)}
-    :is(#operatorCompanyPanel,.operator-deal-company-panel,#supportCompanyHost) .operator-company-payment-history :is(time,small){display:block;margin-block-start:3px;color:var(--muted);font-size:12px}
-    :is(#operatorCompanyPanel,.operator-deal-company-panel,#supportCompanyHost) .operator-company-section-amount{text-align:end;font-weight:600;font-variant-numeric:tabular-nums}
-    :is(#operatorCompanyPanel,.operator-deal-company-panel,#supportCompanyHost) .operator-company-section-amount[data-positive-credit]{color:var(--payment-credit)}
-    :is(#operatorCompanyPanel,.operator-deal-company-panel,#supportCompanyHost) .operator-company-payment-history .operator-company-pagination{padding:8px;border-block-start:1px solid var(--line)}
-    :is(#operatorCompanyPanel,.operator-deal-company-panel,#supportCompanyHost) [role=tabpanel]>p{overflow-wrap:anywhere}
+    :is(#operatorCompanyPanel,.operator-deal-company-panel,#supportCompanyHost,.operator-task-company) .operator-company-payment-history{min-width:0;overflow:hidden;border:1px solid var(--line);border-radius:9px;background:var(--card);font-size:13px;--payment-credit:#14543b;--payment-credit-bg:#e3f6ec;--payment-expense:#7c2932;--payment-expense-bg:#fcebed}
+    html[data-app-theme=dark] :is(#operatorCompanyPanel,.operator-deal-company-panel,#supportCompanyHost,.operator-task-company) .operator-company-payment-history{--payment-credit:#87d9af;--payment-credit-bg:#203d31;--payment-expense:#ffadb5;--payment-expense-bg:#4b282f}
+    :is(#operatorCompanyPanel,.operator-deal-company-panel,#supportCompanyHost,.operator-task-company) .operator-company-payment-intro{padding:9px 10px}
+    :is(#operatorCompanyPanel,.operator-deal-company-panel,#supportCompanyHost,.operator-task-company) .operator-company-payment-intro h3{margin:0;font-size:14px;line-height:1.3}
+    :is(#operatorCompanyPanel,.operator-deal-company-panel,#supportCompanyHost,.operator-task-company) .operator-company-payment-intro p{margin:3px 0 0;color:var(--muted);font-size:12px}
+    :is(#operatorCompanyPanel,.operator-deal-company-panel,#supportCompanyHost,.operator-task-company) .operator-company-payment-history table{box-sizing:border-box;width:100%;table-layout:fixed;border-collapse:collapse;margin:0}
+    :is(#operatorCompanyPanel,.operator-deal-company-panel,#supportCompanyHost,.operator-task-company) .operator-company-payment-history :is(th,td){padding:7px 8px;text-align:start;border-block-start:1px solid var(--line);background:transparent;overflow-wrap:anywhere;vertical-align:middle;line-height:1.35}
+    :is(#operatorCompanyPanel,.operator-deal-company-panel,#supportCompanyHost,.operator-task-company) .operator-company-payment-history th{color:var(--muted);font-weight:600;background:var(--paper)}
+    :is(#operatorCompanyPanel,.operator-deal-company-panel,#supportCompanyHost,.operator-task-company) .operator-company-payment-history :is(th,td):last-child{text-align:end;width:43%}
+    :is(#operatorCompanyPanel,.operator-deal-company-panel,#supportCompanyHost,.operator-task-company) .operator-company-payment-kind{box-sizing:border-box;display:inline-flex;align-items:center;gap:3px;max-width:100%;padding:2px 5px;border-radius:999px;background:var(--paper);color:var(--ink);font-size:12px;font-weight:600}
+    :is(#operatorCompanyPanel,.operator-deal-company-panel,#supportCompanyHost,.operator-task-company) .operator-company-payment-kind>span{min-width:0;overflow-wrap:anywhere}
+    :is(#operatorCompanyPanel,.operator-deal-company-panel,#supportCompanyHost,.operator-task-company) .operator-company-payment-kind svg{width:12px;height:12px;flex:none}
+    :is(#operatorCompanyPanel,.operator-deal-company-panel,#supportCompanyHost,.operator-task-company) .operator-company-payment-kind[data-kind=credit]{color:var(--payment-credit);background:var(--payment-credit-bg)}
+    :is(#operatorCompanyPanel,.operator-deal-company-panel,#supportCompanyHost,.operator-task-company) .operator-company-payment-kind[data-kind=expense]{color:var(--payment-expense);background:var(--payment-expense-bg)}
+    :is(#operatorCompanyPanel,.operator-deal-company-panel,#supportCompanyHost,.operator-task-company) .operator-company-payment-history :is(time,small){display:block;margin-block-start:3px;color:var(--muted);font-size:12px}
+    :is(#operatorCompanyPanel,.operator-deal-company-panel,#supportCompanyHost,.operator-task-company) .operator-company-section-amount{text-align:end;font-weight:600;font-variant-numeric:tabular-nums}
+    :is(#operatorCompanyPanel,.operator-deal-company-panel,#supportCompanyHost,.operator-task-company) .operator-company-section-amount[data-positive-credit]{color:var(--payment-credit)}
+    :is(#operatorCompanyPanel,.operator-deal-company-panel,#supportCompanyHost,.operator-task-company) .operator-company-payment-history .operator-company-pagination{padding:8px;border-block-start:1px solid var(--line)}
+    :is(#operatorCompanyPanel,.operator-deal-company-panel,#supportCompanyHost,.operator-task-company) [role=tabpanel]>p{overflow-wrap:anywhere}
     #operatorDialogueCompanyPicker [hidden]{display:none!important}
     #operatorDialogueCompanyPicker{display:grid;gap:5px;min-width:0}
     #operatorDialogueCompanyPicker .operator-company-suggestions{display:grid;gap:6px;min-width:0;padding:4px;border:1px solid var(--line);border-radius:8px;background:var(--card)}
     #operatorDialogueCompanyPicker [role=status]{margin:0;color:var(--muted);font-size:.75rem}
     #operatorDialogueCompanyPicker [role=status]:empty,#operatorDialogueCompanyPicker .operator-dialog-company-results>div:empty{display:none}
     #operatorDialogueCompanyPicker .operator-dialog-company-results{display:grid;gap:4px;max-height:clamp(112px,35dvh,205px);overflow:auto;overscroll-behavior:auto}
-    :is(#operatorCompanyPanel,.operator-deal-company-panel,#supportCompanyHost) #operatorDialogueCompanyPicker .operator-dialog-company-results button{display:block;width:100%;min-height:36px;text-align:start;border:0;color:inherit;background:var(--card)}
-    :is(#operatorCompanyPanel,.operator-deal-company-panel,#supportCompanyHost) #operatorDialogueCompanyPicker .operator-dialog-company-results button:hover{background:var(--paper)}
+    :is(#operatorCompanyPanel,.operator-deal-company-panel,#supportCompanyHost,.operator-task-company) #operatorDialogueCompanyPicker .operator-dialog-company-results button{display:block;width:100%;min-height:36px;text-align:start;border:0;color:inherit;background:var(--card)}
+    :is(#operatorCompanyPanel,.operator-deal-company-panel,#supportCompanyHost,.operator-task-company) #operatorDialogueCompanyPicker .operator-dialog-company-results button:hover{background:var(--paper)}
     .operator-company-set-picker,.operator-company-set-options{display:grid;gap:6px;min-width:0}
     .operator-company-set-picker{margin-block:0 8px}
     .operator-company-set-heading{display:flex;align-items:center;justify-content:space-between;gap:6px;min-height:28px}
@@ -1479,12 +1496,12 @@
     .operator-company-set-options[hidden]{display:none!important}
     .operator-company-set-chip{display:inline-flex;align-items:center;max-width:100%;border:1px solid var(--line);border-radius:8px;color:var(--muted);background:var(--card)}
     .operator-company-set-chip[data-active]{border-color:var(--brand);color:var(--ink);background:color-mix(in srgb,var(--brand) 24%,var(--card))}
-    :is(#operatorCompanyPanel,#supportCompanyHost) .operator-company-set-chip button{min-height:32px;padding:2px 7px;border:0;box-shadow:none;background:transparent;color:inherit}
-    :is(#operatorCompanyPanel,#supportCompanyHost) .operator-company-set-chip button[aria-pressed=true]{font-weight:650}
-    :is(#operatorCompanyPanel,#supportCompanyHost) .operator-company-set-name{min-width:0;overflow-wrap:anywhere;text-align:start}
-    :is(#operatorCompanyPanel,#supportCompanyHost) .operator-company-set-chip button:not(.operator-company-set-name){flex:none;min-width:30px}
-    :is(#operatorCompanyPanel,#supportCompanyHost) .operator-company-set-field textarea[role=searchbox]{flex:1 1 120px;width:0;min-width:0;min-height:32px;height:32px;margin:0;padding:0 3px;border:0;outline:0;box-shadow:none;background:transparent;resize:none;white-space:nowrap;overflow:hidden;font:inherit;line-height:32px}
-    @media(max-width:900px){:is(#operatorCompanyPanel,#supportCompanyHost) .operator-company-set-chip button,:is(#operatorCompanyPanel,#supportCompanyHost) .operator-company-set-field textarea[role=searchbox]{min-height:40px;height:40px;line-height:40px}}
+    :is(#operatorCompanyPanel,#supportCompanyHost,.operator-task-company) .operator-company-set-chip button{min-height:32px;padding:2px 7px;border:0;box-shadow:none;background:transparent;color:inherit}
+    :is(#operatorCompanyPanel,#supportCompanyHost,.operator-task-company) .operator-company-set-chip button[aria-pressed=true]{font-weight:650}
+    :is(#operatorCompanyPanel,#supportCompanyHost,.operator-task-company) .operator-company-set-name{min-width:0;overflow-wrap:anywhere;text-align:start}
+    :is(#operatorCompanyPanel,#supportCompanyHost,.operator-task-company) .operator-company-set-chip button:not(.operator-company-set-name){flex:none;min-width:30px}
+    :is(#operatorCompanyPanel,#supportCompanyHost,.operator-task-company) .operator-company-set-field textarea[role=searchbox]{flex:1 1 120px;width:0;min-width:0;min-height:32px;height:32px;margin:0;padding:0 3px;border:0;outline:0;box-shadow:none;background:transparent;resize:none;white-space:nowrap;overflow:hidden;font:inherit;line-height:32px}
+    @media(max-width:900px){:is(#operatorCompanyPanel,#supportCompanyHost,.operator-task-company) .operator-company-set-chip button,:is(#operatorCompanyPanel,#supportCompanyHost,.operator-task-company) .operator-company-set-field textarea[role=searchbox]{min-height:40px;height:40px;line-height:40px}}
     .operator-company-set-options{padding:6px}
     .operator-company-set-options:has(>div:empty){background:transparent;border:0;padding:0 3px}
     .operator-company-set-options>p{margin:0;color:var(--muted);font-size:.8rem}
@@ -1493,13 +1510,13 @@
     .operator-company-set-options button{text-align:start}
     .operator-company-link-row{position:relative;display:block;min-width:0}
     [data-operator-dialog-company] [data-company-value]{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
-    :is(#operatorCompanyPanel,.operator-deal-company-panel,#supportCompanyHost) #operatorDialogueCompanySearch{padding-inline-end:32px}
-    :is(#operatorCompanyPanel,.operator-deal-company-panel,#supportCompanyHost) #operatorDialogueCompanySearch::-webkit-search-cancel-button{display:none}
+    :is(#operatorCompanyPanel,.operator-deal-company-panel,#supportCompanyHost,.operator-task-company) #operatorDialogueCompanySearch{padding-inline-end:32px}
+    :is(#operatorCompanyPanel,.operator-deal-company-panel,#supportCompanyHost,.operator-task-company) #operatorDialogueCompanySearch::-webkit-search-cancel-button{display:none}
     @keyframes operatorCompanyAutofill{from{opacity:1}to{opacity:1}}
     #operatorDialogueCompanySearch:autofill{animation:operatorCompanyAutofill .01s}
     #operatorDialogueCompanySearch:-webkit-autofill{animation:operatorCompanyAutofill .01s}
-    :is(#operatorCompanyPanel,.operator-deal-company-panel,#supportCompanyHost) .operator-company-unlink{display:inline-grid;position:absolute;inset-inline-end:3px;top:50%;transform:translateY(-50%);place-items:center;width:26px;min-height:26px;padding:0;border:0;background:transparent;color:var(--muted);font-size:18px}
-    :is(#operatorCompanyPanel,.operator-deal-company-panel,#supportCompanyHost) .operator-company-unlink[hidden],.operator-company-link-status:empty{display:none}
+    :is(#operatorCompanyPanel,.operator-deal-company-panel,#supportCompanyHost,.operator-task-company) .operator-company-unlink{display:inline-grid;position:absolute;inset-inline-end:3px;top:50%;transform:translateY(-50%);place-items:center;width:26px;min-height:26px;padding:0;border:0;background:transparent;color:var(--muted);font-size:18px}
+    :is(#operatorCompanyPanel,.operator-deal-company-panel,#supportCompanyHost,.operator-task-company) .operator-company-unlink[hidden],.operator-company-link-status:empty{display:none}
     .operator-company-link-status{margin:0;color:var(--muted);font-size:.75rem}
     [data-company-profile]>div{display:grid;gap:3px;padding:7px 0;border-block-start:1px solid var(--line)}
     [data-company-profile]>[data-company-partner][hidden]{display:none}
@@ -1518,18 +1535,18 @@
     [data-company-public-link][hidden],[data-company-public-link] button[hidden],
     [data-company-public-link] p:empty{display:none!important}
     [data-company-public-link] p{grid-column:1/-1;margin:0;color:var(--muted);font-size:12px;line-height:1.35}
-    :is(#operatorCompanyPanel,.operator-deal-company-panel,#supportCompanyHost) .operator-company-public-url{grid-column:1;min-width:0;overflow:hidden;color:var(--brand);font-size:13px;line-height:1.35;text-overflow:ellipsis;white-space:nowrap}
-    :is(#operatorCompanyPanel,.operator-deal-company-panel,#supportCompanyHost) .operator-company-public-url[hidden]{display:none!important}
-    :is(#operatorCompanyPanel,.operator-deal-company-panel,#supportCompanyHost) .operator-company-copy-icon{grid-column:2;display:grid;place-items:center;width:36px;min-width:36px;height:36px;min-height:36px;padding:0}
+    :is(#operatorCompanyPanel,.operator-deal-company-panel,#supportCompanyHost,.operator-task-company) .operator-company-public-url{grid-column:1;min-width:0;overflow:hidden;color:var(--brand);font-size:13px;line-height:1.35;text-overflow:ellipsis;white-space:nowrap}
+    :is(#operatorCompanyPanel,.operator-deal-company-panel,#supportCompanyHost,.operator-task-company) .operator-company-public-url[hidden]{display:none!important}
+    :is(#operatorCompanyPanel,.operator-deal-company-panel,#supportCompanyHost,.operator-task-company) .operator-company-copy-icon{grid-column:2;display:grid;place-items:center;width:36px;min-width:36px;height:36px;min-height:36px;padding:0}
   `;document.head.append(style);
   for(const event of ['tenant-auth-invalid','tenant-auth-pending'])document.addEventListener(event,()=>{
-    clear();if(embeddedState)clear(embeddedState);
+    clear();if(embeddedState)clear(embeddedState);if(taskState)clear(taskState);
   });
   for(const event of ['tenant-chat-open','tenant-chat-close'])document.addEventListener(event,()=>{if(!state?.deal)clear();});
   document.addEventListener('tenant-profile',event=>{
     const next=event.detail?.member,caps=event.detail?.capabilities;
-    for(const s of [state,embeddedState].filter(Boolean)){
-      if((s.bindingEnabled&&caps?.[s.deal?'deal_operator_company':'dialog_company_binding']!==true)||
+    for(const s of [state,embeddedState,taskState].filter(Boolean)){
+      if((s.bindingEnabled&&!s.task&&caps?.[s.deal?'deal_operator_company':'dialog_company_binding']!==true)||
           (s.multi&&caps?.dialog_company_set!==true)||
           (s.casesEnabled&&(caps?.support?.view??caps?.modules?.support)!==true)||!next?.active||
           String(next.tenant_id)!==String(s.member.tenant_id)||String(next.telegram_id)!==String(s.member.telegram_id))clear(s);
@@ -1538,9 +1555,10 @@
   document.addEventListener('tenant-view',event=>{
     if(state?.deal||event.detail?.view!=='dialogs')clear();
     if(embeddedState&&event.detail?.view!=='support')clear(embeddedState);
+    if(taskState&&event.detail?.view!=='tasks')clear(taskState);
   });
   document.addEventListener('tenant-language',()=>{
-    for(const s of [state,embeddedState].filter(Boolean)){
+    for(const s of [state,embeddedState,taskState].filter(Boolean)){
       s.labelTabs();
       if(s.bindingEnabled){s.labelProfile?.();labelPublicLink(s);s.labelPicker?.();}
     }
@@ -1565,6 +1583,11 @@
     if(force&&s.read){s.read.abort();s.read=null;}
     return refresh(s);
   }
+  window.tenantTaskCompanyTab={mount(host,{source,row,scope,isCurrent,onSaved}){
+    if(!host?.isConnected||!isCurrent()||!['native','kommo'].includes(source))return;
+    return mount({host,task:true,route:{source,task_id:row.id},
+      member:{tenant_id:scope.expected_tenant_id,telegram_id:scope.expected_user_id},isCurrent,onChanged:onSaved});
+  }};
   window.tenantDialogueCompany={mount,attachDeal,clear,refresh,closePicker(){state?.reset?.();state?.sync?.();},
     refreshActiveCompany(force=false){return refreshActiveCompany(state,force);},
     refreshPublicLink(force=false){void refreshCases();if(state?.bindingEnabled){if(state.multi){refresh(state);return;}syncPublicLink(state,force);syncProfile(state);}},
