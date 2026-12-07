@@ -23,10 +23,12 @@ const tests=[];function test(name,fn){tests.push([name,fn]);}
 test('All sources keeps both authorized feeds and does not become a task identity',async()=>{
  const b=await mount({taskSource:'all'});try{
   assert.equal(el(b,'taskFeedSource').value,'all');
-  assert.equal(el(b,'nativeTasksList').closest('.task-source-panel').hidden,false);
-  assert.equal(el(b,'tasksList').closest('.task-source-panel').hidden,false);
-  assert.match(el(b,'nativeTasksList').textContent,/PRIVATE task A/);
-  assert.match(el(b,'tasksList').textContent,/Saved external task/);
+  assert.equal(el(b,'nativeTasksList').closest('.task-source-panel').hidden,true);
+  assert.equal(el(b,'tasksList').closest('.task-source-panel').hidden,true);
+  assert.equal(el(b,'allTasksList').closest('.task-source-panel').hidden,false);
+  assert.match(el(b,'allTasksList').textContent,/PRIVATE task A/);
+  assert.match(el(b,'allTasksList').textContent,/Saved external task/);
+  assert.equal(el(b,'allTasksList').querySelectorAll('[data-task-flow-open]').length,2);
   await b.w.tenantTaskFlow.open('kommo','9007199254740993');
   assert.equal(new URL(b.w.location.href).searchParams.get('task_source'),'kommo');
   assert.equal(el(b,'taskFeedSource').value,'all');

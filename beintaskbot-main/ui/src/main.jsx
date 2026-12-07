@@ -486,6 +486,12 @@ function IntegrationLogo({ provider, size = "md" }) {
     </Flex>
   );
 }
+const taskSourceOf = (task, settings) => settings.source === 'all' ? task?.source : settings.source;
+const taskKeyOf = (task, settings) => {
+  const id=String(task.id || task.kommo_task_id);
+  return settings.source === 'all' ? taskSourceOf(task,settings)+':'+id : id;
+};
+
 function TasksTable({ rows = [], settings = {} }) {
   const labels = settings.labels || {open:'Açıq',completed:'Tamamlandı',view:'Aç',complete:'Tamamla',deal:'Sövdələşmə',status:'Vəziyyət',due:'Son tarix',text:'Tapşırıq',none:'Göstərilməyib'};
   const dragged = useRef(false);
@@ -494,29 +500,30 @@ function TasksTable({ rows = [], settings = {} }) {
     <Flex direction="column" divideY="1px" borderColor="app.line">
       {rows.map(task => {
         const id = String(task.id || task.kommo_task_id), status = task.status || (task.completed ? 'completed' : 'open');
-        const native = settings.source === 'native';
-        const clientName = task.deal_title || task.contact_name || '';
+        const source = taskSourceOf(task,settings), native = source === 'native';
+        const clientName = task.contact_name || task.deal_title || '';
         const clientText = [clientName, task.phone && !clientName.includes(task.phone) ? task.phone : ''].filter(Boolean).join(' · ');
-        return <Flex key={id} data-task-open-surface={id} role={settings.onOpen ? "group" : undefined} tabIndex={settings.onOpen ? 0 : undefined} aria-label={String(task.display_title || task.text || labels.text)} cursor={settings.onOpen ? "pointer" : undefined}
+        return <Flex key={taskKeyOf(task,settings)} data-task-open-surface={id} data-task-feed-source={source} role={settings.onOpen ? "group" : undefined} tabIndex={settings.onOpen ? 0 : undefined} aria-label={String(task.display_title || task.text || labels.text)} cursor={settings.onOpen ? "pointer" : undefined}
           onDragStartCapture={()=>{dragged.current=true;}} onDragEndCapture={()=>{setTimeout(()=>{dragged.current=false;},0);}}
-          onClick={event=>{if(!settings.onOpen || dragged.current || event.defaultPrevented || event.target.closest('button,a,input,select,textarea,label,[role="button"]'))return;settings.onOpen(id);}}
-          onKeyDown={event=>{if(event.target===event.currentTarget && settings.onOpen && ['Enter',' '].includes(event.key)){event.preventDefault();settings.onOpen(id);}}}
+          onClick={event=>{if(!settings.onOpen || dragged.current || event.defaultPrevented || event.target.closest('button,a,input,select,textarea,label,[role="button"]'))return;settings.onOpen(id,task);}}
+          onKeyDown={event=>{if(event.target===event.currentTarget && settings.onOpen && ['Enter',' '].includes(event.key)){event.preventDefault();settings.onOpen(id,task);}}}
           p="4" gap="3" justify="space-between" wrap="wrap" align="start">
           <Box flex="1" minW="180px" display="flex" flexDirection="column" alignItems="flex-start">
-            {settings.onOpen ? <Button variant="plain" h="auto" minH="44px" p="0" maxW="100%" whiteSpace="normal" textAlign="start" justifyContent="start" data-task-flow-open={id} onClick={event => {event.stopPropagation();settings.onOpen(id);}}>
+            {settings.onOpen ? <Button variant="plain" h="auto" minH="44px" p="0" maxW="100%" whiteSpace="normal" textAlign="start" justifyContent="start" data-task-flow-open={id} onClick={event => {event.stopPropagation();settings.onOpen(id,task);}}>
               <Text data-task-title="" fontWeight="400" color="app.ink" overflowWrap="anywhere">{String(task.display_title || task.text || '').replace(/\n?\[CRM:[a-f0-9]{32}\]/g, '')}</Text>
             </Button> : <Text data-task-title="" fontWeight="400" color="app.ink">{String(task.display_title || task.text || '').replace(/\n?\[CRM:[a-f0-9]{32}\]/g, '')}</Text>}
             {clientText && (settings.canOpenDeal?.(task) && settings.onOpenDeal ?
-              <Button data-task-client="" data-task-deal-open={id} type="button" variant="plain" minH="44px" h="auto" p="0" maxW="100%" whiteSpace="normal" textAlign="start" justifyContent="start" style={{color:"var(--app-accent, #0369a1)"}} textDecoration="none" title={labels.deal} onClick={event=>{event.stopPropagation();settings.onOpenDeal(id);}} onPointerDown={event=>event.stopPropagation()} draggable={false}>
+              <Button data-task-client="" data-task-deal-open={id} type="button" variant="plain" minH="44px" h="auto" p="0" maxW="100%" whiteSpace="normal" textAlign="start" justifyContent="start" style={{color:"var(--app-accent, #0369a1)"}} textDecoration="none" title={labels.deal} onClick={event=>{event.stopPropagation();settings.onOpenDeal(id,task);}} onPointerDown={event=>event.stopPropagation()} draggable={false}>
                 <Text as="span" fontSize="sm" style={{color:"inherit"}} fontWeight="500" overflowWrap="anywhere">{clientText}</Text>
               </Button> : <Text data-task-client="" fontSize="sm" color="app.ink">{clientText}</Text>)}
             {task.responsible_name && <Text fontSize="sm" color="app.muted">{task.responsible_name}</Text>}
             <Text fontSize="sm" color="app.muted">{labels.due}: {task.due_at ? formatDate(task.due_at) : labels.none}</Text>
           </Box>
           <Flex gap="2" wrap="wrap" align="center">
+            {settings.source === 'all' && <Badge data-task-source-label='' colorPalette='gray'>{source === 'kommo' ? 'Kommo' : 'Beintaskbot'}</Badge>}
             <StatusBadge tone={status === 'completed' ? 'gray' : 'green'}>{labels[status]}</StatusBadge>
-            {settings.pendingMove?.(task) && <Button minH="44px" variant="outline" onClick={event=>{event.stopPropagation();settings.onCheckMove?.(id);}}>{labels.check || 'Check original request'}</Button>}
-            {!native && status === 'open' && settings.complete !== false && Number.isSafeInteger(Number(id)) && <Button minH="44px" colorPalette="brand" variant="outline" data-task-complete={id}>{labels.complete}</Button>}
+            {settings.pendingMove?.(task) && <Button minH="44px" variant="outline" onClick={event=>{event.stopPropagation();settings.onCheckMove?.(id,task);}}>{labels.check || 'Check original request'}</Button>}
+            {!native && status === 'open' && (settings.canComplete ? settings.canComplete(task) === true : settings.complete !== false) && Number.isSafeInteger(Number(id)) && <Button minH="44px" colorPalette="brand" variant="outline" data-task-complete={id}>{labels.complete}</Button>}
             {!native && status === 'open' && !Number.isSafeInteger(Number(id)) && <Text fontSize="sm">{labels.unsafeComplete}</Text>}
           </Flex>
           {!native && String(task.text || '').replace(/\n?\[CRM:[a-f0-9]{32}\]/g, '').trim() && <Text data-task-description="" w="100%" fontSize="sm" fontWeight="400" color="app.ink" whiteSpace="pre-wrap" overflowWrap="anywhere">{String(task.text || '').replace(/\n?\[CRM:[a-f0-9]{32}\]/g, '')}</Text>}
@@ -542,7 +549,7 @@ function TasksView({ rows = [], settings = {} }) {
   const copy = {ru:{move:'Перенести срок',date:'Новый срок',save:'Сохранить',cancel:'Отмена',error:'Не удалось изменить срок. Обновите список перед повторной попыткой.'},az:{move:'Son tarixi dəyiş',date:'Yeni son tarix',save:'Saxla',cancel:'Ləğv et',error:'Tarix dəyişmədi. Yenidən cəhddən əvvəl siyahını yeniləyin.'},en:{move:'Move due date',date:'New due date',save:'Save',cancel:'Cancel',error:'Could not change the due date. Refresh before retrying.'}}[window.tenantI18n?.language] || {move:'Move due date',date:'New due date',save:'Save',cancel:'Cancel',error:'Could not change due date.'};
   const editable = task => !busy && task.status !== 'completed' && typeof settings.onMove === 'function' && settings.canMove?.(task) === true;
   const choose = (task, bucket) => {
-    if (!editable(task) || !['today','tomorrow','upcoming','later','undated'].includes(bucket) || settings.source === 'kommo' && bucket === 'undated') return;
+    if (!editable(task) || !['today','tomorrow','upcoming','later','undated'].includes(bucket) || taskSourceOf(task,settings) === 'kommo' && bucket === 'undated') return;
     const d = new Date(); d.setSeconds(0, 0);
     if (bucket === 'today') {d.setHours(18, 0, 0, 0);if(d.getTime() <= Date.now())d.setTime(Date.now()+60000);}
     if (bucket === 'tomorrow') {d.setDate(d.getDate()+1);d.setHours(10,0,0,0);}
@@ -551,19 +558,19 @@ function TasksView({ rows = [], settings = {} }) {
     if (bucket === 'later') {d.setDate(d.getDate()+14);d.setHours(10,0,0,0);}
     moveOpener.current = document.activeElement;
     setDeadline(bucket === 'undated' ? '' : new Date(d.getTime()-d.getTimezoneOffset()*60000).toISOString().slice(0,16));
-    setMoving({id:String(task.id || task.kommo_task_id),bucket,source:settings.source});setMoveError('');
+    setMoving({id:String(task.id || task.kommo_task_id),key:taskKeyOf(task,settings),bucket,view:settings.source});setMoveError('');
   };
-  useEffect(() => {if (moving && (moving.source !== settings.source || !rows.some(row => String(row.id || row.kommo_task_id) === moving.id && settings.canMove?.(row) === true))) {setMoving(null);setBusy(false);} }, [rows, settings.source]);
+  useEffect(() => {if (moving && (moving.view !== settings.source || !rows.some(row => taskKeyOf(row,settings) === moving.key && settings.canMove?.(row) === true))) {setMoving(null);setBusy(false);} }, [rows, settings.source]);
   const closeMove = () => {const id=moving?.id;setMoving(null);if(moveOpener.current?.isConnected)moveOpener.current.focus();else if(id)setTimeout(()=>document.querySelector(`[data-task-flow-open="${id}"]`)?.focus(),0);};
   const submitMove = async () => {
     if (busy || !moving) return;
-    const row = rows.find(row => String(row.id || row.kommo_task_id) === moving.id);
+    const row = rows.find(row => taskKeyOf(row,settings) === moving.key);
     if (!row || !editable(row)) {setMoving(null);return;}
     const due = moving.bucket === 'undated' ? null : new Date(deadline);
-    if (settings.source === 'kommo' && (!due || due.getTime() <= Date.now())) {setMoveError(copy.error);return;}
+    if (taskSourceOf(row,settings) === 'kommo' && (!due || due.getTime() <= Date.now())) {setMoveError(copy.error);return;}
     if (due && (Number.isNaN(due.getTime()) || taskColumns([{due_at:due.toISOString()}], new Date()).find(g => g.rows.length)?.key !== moving.bucket)) {setMoveError(copy.error);return;}
     setBusy(true);setMoveError('');
-    try {await settings.onMove(moving.id,due?.toISOString() || null);closeMove();}
+    try {await settings.onMove(moving.id,due?.toISOString() || null,row);closeMove();}
     catch {setMoveError(copy.error);}
     finally {setBusy(false);}
   };
@@ -578,7 +585,7 @@ function TasksView({ rows = [], settings = {} }) {
   const controls = <Flex role="group" aria-label={c.view} data-task-view-controls="" gap="2" wrap="nowrap">
     {['kanban', 'table'].map(value => <Button key={value} size="sm" h="44px" w="44px" minW="44px" p="0" aria-label={c[value]} title={c[value]} aria-pressed={mode === value} variant={mode === value ? 'solid' : 'outline'} onClick={() => setMode(value)}><BoardControlIcon kind={value}/></Button>)}
   </Flex>;
-  const controlsTarget = document.getElementById(settings.source === 'native' ? 'nativeTaskViewControls' : 'kommoTaskViewControls');
+  const controlsTarget = document.getElementById(settings.source === 'all' ? 'allTaskViewControls' : settings.source === 'native' ? 'nativeTaskViewControls' : 'kommoTaskViewControls');
   return <Box data-task-view={mode} minW="0">
     {moving && <Box role="region" aria-label={copy.move} borderWidth="1px" borderColor="app.line" p="3" mb="3">
       <Text>{copy.move}: {c[moving.bucket]}</Text>
@@ -591,14 +598,14 @@ function TasksView({ rows = [], settings = {} }) {
       <Flex data-task-kanban="" data-horizontal-scroll="" gap="4" align="flex-start" overflowX="auto" pb="3" scrollSnapType="x proximity">
         {groups.map(group => <Box key={group.key} data-task-column={group.key}
           onDragOver={event=>{if(drag.current && ['today','tomorrow','upcoming','later','undated'].includes(group.key))event.preventDefault();}}
-          onDrop={event=>{event.preventDefault();const task=rows.find(row=>String(row.id || row.kommo_task_id)===drag.current);drag.current=null;if(task && !group.rows.includes(task))choose(task,group.key);}} flex="0 0 300px" minW="300px" w="300px" bg="app.raised" borderRadius="xl" p="3" scrollSnapAlign="start">
+          onDrop={event=>{event.preventDefault();const task=rows.find(row=>taskKeyOf(row,settings)===drag.current);drag.current=null;if(task && !group.rows.includes(task))choose(task,group.key);}} flex="0 0 300px" minW="300px" w="300px" bg="app.raised" borderRadius="xl" p="3" scrollSnapAlign="start">
           <Flex data-task-stage-header="" align="center" justify="space-between" mb="3" pb="3" borderBottomWidth="2px" borderColor={group.key === 'overdue' ? 'red.400' : group.key === 'today' ? 'green.400' : 'app.line'} gap="2">
             <Box minW="0"><Text fontSize="xs" color="app.muted">{c.count}</Text><Heading size="sm" overflowWrap="anywhere">{c[group.key]}</Heading></Box>
             <Badge data-task-stage-count="" borderRadius="full" aria-label={`${c.count}: ${group.rows.length}`}>{group.rows.length}</Badge>
           </Flex>
-          <Stack gap="3">{group.rows.length ? group.rows.map(task => <Box key={String(task.id || task.kommo_task_id)} data-task-card="" draggable={editable(task)} onDragStart={event=>{if(!editable(task)){event.preventDefault();return;}drag.current=String(task.id || task.kommo_task_id);event.dataTransfer.effectAllowed='move';event.dataTransfer.setData('text/plain',drag.current);}} onDragEnd={()=>{drag.current=null;}}><TasksTable rows={[task]} settings={settings}/>
-            {editable(task) && <Button data-task-move-handle="" variant="outline" size="sm" minH="44px" aria-label={copy.move} title={copy.move} style={{touchAction:'none'}} onKeyDown={event=>{if(window.matchMedia('(max-width:700px)').matches && ['Enter',' '].includes(event.key) && settings.onOpen){event.preventDefault();settings.onOpen(String(task.id || task.kommo_task_id));}}} onPointerDown={event=>{if(event.pointerType==='mouse')return;drag.current=String(task.id || task.kommo_task_id);event.currentTarget.setPointerCapture(event.pointerId);}} onPointerUp={event=>{const id=drag.current;drag.current=null;if(!id||event.pointerType==='mouse')return;const column=document.elementFromPoint(event.clientX,event.clientY)?.closest('[data-task-column]');if(column&&column.dataset.taskColumn!==group.key)choose(task,column.dataset.taskColumn);}} onPointerCancel={()=>{drag.current=null;}}><svg data-task-move-grip="" aria-hidden="true" viewBox="0 0 24 24" width="20" height="20" fill="currentColor"><circle cx="8" cy="5" r="1.7"/><circle cx="16" cy="5" r="1.7"/><circle cx="8" cy="12" r="1.7"/><circle cx="16" cy="12" r="1.7"/><circle cx="8" cy="19" r="1.7"/><circle cx="16" cy="19" r="1.7"/></svg><span data-task-move-caption="">↔ {copy.move}</span></Button>}
-            {editable(task) && <label data-task-move-select=""><Text fontSize="sm">{copy.move}</Text><select aria-label={copy.move} value="" style={{minHeight:44,maxWidth:'100%'}} onChange={event=>choose(task,event.target.value)}><option value="">{copy.move}</option>{['today','tomorrow','upcoming','later','undated'].filter(key=>key!==group.key && !(settings.source==='kommo' && key==='undated')).map(key=><option key={key} value={key}>{c[key]}</option>)}</select></label>}
+          <Stack gap="3">{group.rows.length ? group.rows.map(task => <Box key={taskKeyOf(task,settings)} data-task-card="" draggable={editable(task)} onDragStart={event=>{if(!editable(task)){event.preventDefault();return;}drag.current=taskKeyOf(task,settings);event.dataTransfer.effectAllowed='move';event.dataTransfer.setData('text/plain',drag.current);}} onDragEnd={()=>{drag.current=null;}}><TasksTable rows={[task]} settings={settings}/>
+            {editable(task) && <Button data-task-move-handle="" variant="outline" size="sm" minH="44px" aria-label={copy.move} title={copy.move} style={{touchAction:'none'}} onKeyDown={event=>{if(window.matchMedia('(max-width:700px)').matches && ['Enter',' '].includes(event.key) && settings.onOpen){event.preventDefault();settings.onOpen(String(task.id || task.kommo_task_id),task);}}} onPointerDown={event=>{if(event.pointerType==='mouse')return;drag.current=taskKeyOf(task,settings);event.currentTarget.setPointerCapture(event.pointerId);}} onPointerUp={event=>{const id=drag.current;drag.current=null;if(!id||event.pointerType==='mouse')return;const column=document.elementFromPoint(event.clientX,event.clientY)?.closest('[data-task-column]');if(column&&column.dataset.taskColumn!==group.key)choose(task,column.dataset.taskColumn);}} onPointerCancel={()=>{drag.current=null;}}><svg data-task-move-grip="" aria-hidden="true" viewBox="0 0 24 24" width="20" height="20" fill="currentColor"><circle cx="8" cy="5" r="1.7"/><circle cx="16" cy="5" r="1.7"/><circle cx="8" cy="12" r="1.7"/><circle cx="16" cy="12" r="1.7"/><circle cx="8" cy="19" r="1.7"/><circle cx="16" cy="19" r="1.7"/></svg><span data-task-move-caption="">↔ {copy.move}</span></Button>}
+            {editable(task) && <label data-task-move-select=""><Text fontSize="sm">{copy.move}</Text><select aria-label={copy.move} value="" style={{minHeight:44,maxWidth:'100%'}} onChange={event=>choose(task,event.target.value)}><option value="">{copy.move}</option>{['today','tomorrow','upcoming','later','undated'].filter(key=>key!==group.key && !(taskSourceOf(task,settings)==='kommo' && key==='undated')).map(key=><option key={key} value={key}>{c[key]}</option>)}</select></label>}
           </Box>) : <Text textAlign="center" fontSize="sm" color="app.muted" py="4">{c.empty}</Text>}</Stack>
         </Box>)}
       </Flex>}
