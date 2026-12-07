@@ -640,7 +640,7 @@
       if(row.related_case_id)add(related.case,row.ordinary_case_read===false?()=>openLinkedDocument(row,'case'):openRelated(()=>window.tenantSupportInbox?.openLinked(row.related_case_id)),'data-task-open-case');
       if(row.related_dialog)add(related.dialog,row.ordinary_dialog_read===false?()=>openLinkedDocument(row,'dialog'):openRelated(()=>{
         window.tenantAppNavigate?.('dialogs',true);
-        return window.tenantOperator?.openDialog(row.related_dialog);
+        return window.tenantOperator?.openDialog(row.related_dialog,false,'',{replaceHistoryEntry:true});
       }),'data-task-open-dialog');
       if(row.related_deal_id)add(related.deal,row.ordinary_deal_read===false?()=>openLinkedDocument(row,'deal'):openRelated(()=>window.tenantTaskBridge?.restoreOrigin('deal',row.related_deal_id)),'data-task-open-deal');
       else if(!card.linked&&row.sales_handoff&&actions.update===true){

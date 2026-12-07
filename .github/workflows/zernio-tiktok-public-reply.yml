@@ -37,4 +37,5 @@ jobs:
           tests/test_tenant_zernio_public_reply_api.py
           tests/test_tenant_zernio_public_reply_dispatch.py
           tests/test_tenant_zernio_public_reply_browser.py
+          tests/test_tenant_zernio_trial_browser.py
           tests/test_tenant_zernio_comments_api.py

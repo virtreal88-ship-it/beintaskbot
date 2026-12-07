@@ -39,7 +39,7 @@ def test_owner_reads_both_existing_panes_and_never_polls_old_gateway(width,actio
             executable=os.getenv("PLAYWRIGHT_CHROMIUM_EXECUTABLE")
             options={"executable_path":executable} if executable else {}
             browser=await tools.chromium.launch(**options,args=["--no-sandbox"])
-            page=await browser.new_page(viewport={"width":width,"height":850})
+            page=await browser.new_page(viewport={"width":width,"height":850},is_mobile=width<900,has_touch=width<900)
             page.set_default_timeout(8000)
             if actions=="conflict":
                 await page.clock.install()
@@ -207,10 +207,35 @@ def test_owner_reads_both_existing_panes_and_never_polls_old_gateway(width,actio
             else:
                 assert not await inbox.locator("[data-zernio-work]").is_visible()
             if width < 900:
+                before=await page.evaluate("history.length")
+                state=await page.evaluate("history.state.operatorDialog")
+                assert state["zernio"] and state["source_revision"]==REV
+                await page.evaluate("route=>window.tenantOperator.openDialog(route)",
+                    {**state,"conversation_id":UNKNOWN,"source_revision":"b"*64})
+                assert await page.evaluate("history.length")==before
+                assert await page.evaluate("history.state.operatorDialog.conversation_id")==UNKNOWN
+                await page.evaluate("route=>window.tenantOperator.openDialog(route)",state)
+                assert await page.evaluate("history.length")==before
+                await page.go_back()
+                await shell.wait_for(state="hidden")
+                assert await page.locator("#operatorChannel").input_value()=="tiktok:"+SOURCE
+                await page.go_forward()
+                await shell.wait_for()
+                await page.get_by_text("Synthetic DM <img src=x>",exact=True).first.wait_for()
+                assert await page.evaluate("history.length")==before
                 await page.get_by_role("button",name="Назад к диалогам").click()
+                await shell.wait_for(state="hidden")
             await page.locator("#operatorInboxModes").get_by_role("button",name="Комментарии TikTok").click()
             await page.get_by_role("button",name="Synthetic post").click()
             await page.get_by_text("Synthetic top-level comment").wait_for()
+            if width < 900:
+                assert await page.evaluate("history.state.operatorPublication.provider")=="tiktok"
+                await page.go_back()
+                await page.get_by_role("button",name="Synthetic post").wait_for()
+                assert not await page.get_by_text("Synthetic top-level comment").is_visible()
+                assert await page.locator('[data-inbox-tab="tiktok"]').get_attribute("aria-pressed")=="true"
+                await page.go_forward()
+                await page.get_by_text("Synthetic top-level comment").wait_for()
             await page.get_by_role("button",name="Ответы").first.click()
             await page.get_by_text("Synthetic threaded reply").wait_for()
             await page.evaluate("document.dispatchEvent(new Event('tenant-auth-invalid'))")

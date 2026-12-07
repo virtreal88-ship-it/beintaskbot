@@ -116,10 +116,19 @@
   host.dataset.tiktokDialogs = '';
   host.dataset.zernioTrialRows = '';
   let state, chat;
-  const drafts=new Map(), unconfirmed=new Set();
+  const drafts=new Map(), readingPositions=new Map(), unconfirmed=new Set();
   function close() {
     if (!chat) return;
-    const ctx=chat.ctx;
+    const ctx=chat.ctx,box=chat.scroll;
+    if(chat.checked&&chat.grantedUntil>Date.now()&&box.scrollHeight-box.clientHeight-box.scrollTop>=24){
+      const top=box.getBoundingClientRect().top;
+      const anchor=[...chat.nodes].find(([,node])=>node.getBoundingClientRect().bottom>top);
+      if(anchor){
+        readingPositions.delete(chat.draftKey);
+        readingPositions.set(chat.draftKey,{id:anchor[0],offset:anchor[1].getBoundingClientRect().top-top});
+        if(readingPositions.size>50)readingPositions.delete(readingPositions.keys().next().value);
+      }
+    }else if(chat.checked)readingPositions.delete(chat.draftKey);
     chat.companyHandle?.clear();
     chat.abort.abort();
     clearTimeout(chat.refresh);
@@ -130,7 +139,7 @@
   function reset() {
     const opened = chat;
     drafts.clear();unconfirmed.clear();
-    close();
+    close();readingPositions.clear();
     if(state){
       clearTimeout(state.listTimer);
       clearTimeout(state.listExpiry);
@@ -276,7 +285,7 @@
       ctx.loading=false;draw(ctx);scheduleList(ctx);
     }
   }
-  function open(ctx, row, exactRoute=false) {
+  function open(ctx, row, exactRoute=false, navigation={}) {
     if (!still(ctx)) return false;
     if(chat?.ctx===ctx&&chat.row.thread===row.thread&&chat.row.journal_source_revision===row.journal_source_revision)return true;
     // A task link may address a row not on the current list page. It starts
@@ -286,9 +295,10 @@
     if (!still(ctx)) return;
     const header = id('operatorConversationHeader'), content = id('operatorConversationContent');
     if (!header || !content || !id('operatorWorkspace') || !id('operatorDialogs')) return;
-    const back=button('‹',event=>{event.stopPropagation();window.tenantOperator.closeDialog(false,true,true);},'operator-back-to-list');
+    const back=button('‹',event=>{event.stopPropagation();window.tenantOperator.closeDialog();},'operator-back-to-list');
     back.title=back.ariaLabel=words()[0]; back.dataset.operatorBack='';
-    const route={provider:'tiktok',channel_id:ctx.source,conversation_id:row.thread,channel_name:'TikTok'};
+    const route={provider:'tiktok',zernio:true,channel_id:ctx.source,conversation_id:row.thread,channel_name:'TikTok',source_revision:row.journal_source_revision};
+    if(!navigation.fromHistory)window.tenantOperator.rememberDialogHistory?.(route,navigation);
     // Reveal the profile in the header only after the independent exact
     // history response, rather than transferring the list's presentation.
     const peer=null;
@@ -333,7 +343,19 @@
     const draftKey=JSON.stringify([ctx.key,row.thread,row.journal_source_revision]);
     const view=chat={ctx,row,route,exactRoute,peer,header,profile,shell,log,scroll:log,status,earlier,workBar,workButton,workBadge,workStatus,pilotButton,
       reply,contact,company,companyLabel,companySummary,companyBody,taskButton,taskStatus,draftKey,abort:new AbortController(),nodes:new Map(),messages:[]};
-    company.addEventListener('toggle',()=>{if(company.open)paintCompany(view);else view.companyHandle?.clear();});
+    for(const panel of [contact,company]){
+      let leaveLayer;
+      panel.addEventListener('toggle',()=>{
+        if(chat!==view)return;
+        if(panel.open){
+          leaveLayer=window.tenantOperator.registerDialogLayer?.(()=>{panel.open=false;});
+          if(panel===company)paintCompany(view);
+        }else{
+          leaveLayer?.();leaveLayer=null;
+          if(panel===company)view.companyHandle?.clear();
+        }
+      });
+    }
     showPeer(view); draw(ctx);
     window.tenantOperator.bindHistoryMessages(log,view.messages,()=>chat===view&&still(ctx));
     void readHistory(view,'latest');
@@ -805,6 +827,10 @@
       }
       if(older)view.scroll.scrollTop=prevTop+view.scroll.scrollHeight-prevHeight;
       else if(pinned||!prevHeight)view.scroll.scrollTop=view.scroll.scrollHeight;
+      if(!view.checked&&replaced){
+        const position=readingPositions.get(view.draftKey),anchor=view.nodes.get(position?.id);
+        if(anchor)view.scroll.scrollTop+=anchor.getBoundingClientRect().top-view.scroll.getBoundingClientRect().top-position.offset;
+      }
       if(older || !view.checked || replaced){view.next=page.next_before;view.checked=true;}
       if(!older&&page.next_after)view.tail=page.next_after;
       view.moreAfter=page.more_after===true;
@@ -860,7 +886,7 @@
     if(state?.key!==key){
       reset();state={member,source,key,staff,rows:new Map(),search:'',abort:new AbortController()};
     }
-    return open(state,{thread:route.conversation_id,journal_source_revision:route.source_revision},true);
+    return open(state,{thread:route.conversation_id,journal_source_revision:route.source_revision},true,options);
   }
   const publicLabels={
     ru:['Ответить публично','Опубликовать ответ','Отмена','Публичный ответ в TikTok','TikTok принял ответ.','Отправка не подтверждена. Проверьте TikTok и не повторяйте ответ.','Ответ не отправлен. Проверьте доступ и обновите комментарии.','Комментарии TikTok'],
@@ -934,7 +960,9 @@
     const header=el('header','','operator-publication-head'),heading=el('h3');header.hidden=true;header.append(heading);
     const fallback=({ru:'Без названия',az:'Başlıqsız',en:'Untitled'})[window.tenantI18n?.language]||'Untitled';
     const title=(row)=>String(row.title||row.caption||'').trim()||fallback;
-    let selected=null, version=0, loading=false;
+    let selected=null, version=0, loading=false,restoreKey='';
+    const restoreEntries=new Map();
+    panel.bindRestore?.(key=>{restoreKey=key;const entry=restoreEntries.get(key);if(entry){restoreKey='';entry(false);}});
     const postPage=async before=>{
       if(loading||scope.aborted)return; loading=true;
       try{
@@ -942,19 +970,22 @@
         if(scope.aborted)return;
         posts.querySelector('[data-zernio-more]')?.remove();
         if(!before){
-          posts.replaceChildren();selected=null;version++;header.hidden=true;panel.footer?.replaceChildren();
+          posts.replaceChildren();restoreEntries.clear();selected=null;version++;header.hidden=true;panel.footer?.replaceChildren();
           active.replaceChildren(el('p',words()[4]));
         }
         for(const row of page.posts){
           const entry=el('button','','operator-row');entry.type='button';
           entry.append(el('span',title(row),'operator-publication-name'),el('span',date(row.observed_at),'operator-publication-date'));
-          entry.onclick=()=>{posts.querySelectorAll('[aria-pressed]').forEach(b=>b.setAttribute('aria-pressed',String(b===entry)));
+          const key=JSON.stringify([source,row.video,row.source_revision]);
+          const select=focus=>{posts.querySelectorAll('[aria-pressed]').forEach(b=>b.setAttribute('aria-pressed',String(b===entry)));
             selected=row;version++;heading.textContent=title(row);header.hidden=false;
             panel.footer?.replaceChildren();active.replaceChildren();
-            panel.select({focus:true}); void branch(row,active,null,null,version);
+            panel.select({focus,key}); void branch(row,active,null,null,version);
           };
+          entry.onclick=()=>select(true);restoreEntries.set(key,select);
           entry.setAttribute('aria-pressed','false'); posts.append(entry);
         }
+        if(restoreKey&&restoreEntries.has(restoreKey)){const select=restoreEntries.get(restoreKey);restoreKey='';select(false);}
         if(!posts.children.length)posts.append(el('p',words()[5]));
         if(page.next_before){const more=button(words()[2],()=>postPage(page.next_before));more.dataset.zernioMore='';posts.append(more);}
       }catch{if(!scope.aborted){posts.replaceChildren(el('p',words()[6]));active.replaceChildren();}}finally{loading=false;}
@@ -1015,5 +1046,5 @@
       void readHistory(chat,chat.tail?'after':'latest');
     }
   });
-  window.tenantZernioTrial={mount,mountComments,openRoute,close,reset,hasActiveChat:()=>!!chat};
+  window.tenantZernioTrial={mount,mountComments,openRoute,close,reset,hasActiveChat:()=>!!chat,activeRoute:()=>chat?{provider:'tiktok',zernio:true,channel_id:chat.ctx.source,conversation_id:chat.row.thread,source_revision:chat.row.journal_source_revision}:null};
 })();

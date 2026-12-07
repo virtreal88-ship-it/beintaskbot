@@ -25,8 +25,10 @@
       if(selected!==id)panel.footer?.replaceChildren();
       selected=id;head.hidden=false;heading.textContent=group.title;headingMenu.hidden=false;headingMenu.open=false;
       for(const [key,item] of groups)item.button.setAttribute('aria-pressed',String(key===id));
-      body.replaceChildren(group.contents);panel.select({focus});
+      body.replaceChildren(group.contents);panel.select({focus,key:id});
     }
+    let restoreId=null;
+    panel.bindRestore?.(id=>{restoreId=id;if(groups.has(id)){restoreId=null;choose(id);}});
     function clear(){
       for(const group of groups.values())group.contents.replaceChildren();
       groups.clear();list.replaceChildren();body.replaceChildren();panel.footer?.replaceChildren();head.hidden=true;heading.textContent='';headingMenu.hidden=true;headingMenu.open=false;
@@ -52,7 +54,8 @@
           group.contents.append(render(row));
         }
         const candidate=groups.has(prior)?prior:groups.keys().next().value;
-        if(candidate&&(!append||!selected))choose(candidate);
+        if(restoreId&&groups.has(restoreId)){const id=restoreId;restoreId=null;choose(id);}
+        else if(candidate&&(!append||!selected))choose(candidate);
         return groups.size;
       },
       clear,

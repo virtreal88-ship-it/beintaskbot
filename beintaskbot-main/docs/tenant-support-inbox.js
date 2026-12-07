@@ -428,8 +428,8 @@
         crmMount??=window.tenantDialogCrm.mount({host:crmHost,route,member,api:crmApi,actions,actionCurrent,
           isCurrent:()=>current()&&crmHost.isConnected,
           onOpenConversation:target=>{
-            window.tenantAppNavigate?.('dialogs',false);
-            window.tenantOperator?.openDialog(target);
+            if(!window.tenantAppNavigate?.('dialogs',true))return;
+            window.tenantOperator?.openDialog(target,false,'',{replaceHistoryEntry:true});
           }});
         crmMount?.load();
       },

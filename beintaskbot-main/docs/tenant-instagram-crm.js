@@ -11,7 +11,7 @@
     'Əməliyyat alınmadı. Məlumatları yeniləyin və icazəni yoxlayın.','Action unavailable. Refresh and check access.');
   const kinds=()=>({contact:c('Контакт','Əlaqə','Contact'),company:c('Компания','Şirkət','Company'),deal:c('Сделка','Sövdələşmə','Deal')});
   const memberNow=()=>window.tenantProfileSnapshot?.member||window.tenantOperator?.member;
-  async function openChannel(route,member){
+  async function openChannel(route,member,navigation={}){
     const select=document.getElementById('operatorChannel'),target=route.provider+':'+route.channel_id;
     if(select?.value&&select.value!==target){
       if(![...select.options].some(option=>option.value===target))return false;
@@ -19,7 +19,9 @@
     }
     await window.tenantOperator?.refresh?.();
     const current=memberNow();
-    if(!current||member.tenant_id!==current.tenant_id||String(member.telegram_id)!==String(current.telegram_id))return false;
+    if(!current||member.tenant_id!==current.tenant_id||String(member.telegram_id)!==String(current.telegram_id)
+        ||navigation.entry&&history.state?.operatorDocumentNavigation!==navigation.entry)return false;
+    if(navigation.entry)return await window.tenantOperator?.openDialog({...route,nativeInstagram:true},false,'',{replaceHistoryEntry:true})===true;
     const adapter=route.provider==='instagram'?window.tenantInstagramDialogs:null;
     return !!await adapter?.openRoute(route);
   }
@@ -190,8 +192,13 @@
       for(const route of result.result?.routes||[]){
         const open=button(c('Диалог Instagram','Instagram dialoqu','Instagram conversation'),async()=>{
           if(!valid())return;
-          onOpen?.();window.tenantAppNavigate?.('dialogs',false);
-          if(!await openChannel(route,member)){
+          if(['deal','company'].includes(kind)&&/^[0-9a-f-]{36}$/i.test(id)){
+            history.replaceState({...history.state,taskOrigin:{type:kind,id,tenant:member.tenant_id,actor:String(member.telegram_id)}},'');
+          }
+          if(!window.tenantAppNavigate?.('dialogs',true))return;
+          if(kind!=='ticket')onOpen?.();
+          const entry=crypto.randomUUID();history.replaceState({...history.state,operatorDocumentNavigation:entry},'');
+          if(!await openChannel(route,member,{entry})&&history.state?.operatorDocumentNavigation===entry){
             const notice=document.getElementById('operatorNotice');if(notice)notice.textContent=failed();
           }
         });marker.append(open);
