@@ -1146,7 +1146,7 @@ body[data-app-ui=kwid] .app-avatar-button{position:relative;border-radius:50%}
       section.hidden=!choices.children.length&&!status.textContent;
     }catch{if(valid())status.textContent=c.partial;}
   }
-  async function mountNativeDealEvidence(parent,id,current,modal){
+  async function mountNativeDealEvidence(parent,id,current,modal,feed=null){
     const copies={
       ru:{title:'Связанные события',partial:'В ленте показаны последние записи.',error:'Не удалось загрузить связанные события.',
         task_created:'Задача создана',task_completed:'Задача выполнена',ai_deal_created:'ИИ создал сделку',ai_deal_stage:'ИИ сменил этап',ai_deal_responsible:'ИИ назначил ответственного',case_opened:'Обращение создано',staff_comment:'Внутренний комментарий',call_missed:'Пропущенный звонок',call_rejected:'Отклонённый звонок',call_observed:'Событие звонка'},
@@ -1167,6 +1167,8 @@ body[data-app-ui=kwid] .app-avatar-button{position:relative;border-radius:50%}
       if(!valid())return;
       if(!Array.isArray(data.events)||data.events.length>50)throw Error('invalid_history_evidence');
       for(const item of data.events){
+        // The unified feed already renders the full task and case cards.
+        if(feed&&['task_created','case_opened'].includes(item?.kind))continue;
         if(!allowed.has(item?.kind)||typeof item.id!=='string'||!/^[0-9a-f-]{36}$/i.test(item.id)||typeof item.at!=='string')continue;
         const at=new Date(item.at);
         if(!Number.isFinite(at.getTime()))continue;
@@ -1187,7 +1189,10 @@ body[data-app-ui=kwid] .app-avatar-button{position:relative;border-radius:50%}
           }};
           row.append(link);
         }else row.textContent=label;
-        list.append(row);
+        if(feed){
+          const event=document.createElement('div');event.className='deal-feed-system';
+          event.append(...row.childNodes);feed.entry(event,item.at);
+        }else list.append(row);
       }
       status.textContent=data.limited===true?c.partial:'';
       section.hidden=!list.children.length&&!status.textContent;
@@ -1334,8 +1339,8 @@ body[data-app-ui=kwid] .app-avatar-button{position:relative;border-radius:50%}
       sections.push({key:'history',label:c.history,node,load:()=>{
         if(loaded)return;loaded=true;
         void mountNativeDealSources(node,x.id,current,modal);
-        if(!Array.isArray(x.feed_events))mountNativeDealLifecycle(node,x.id,current);
-        void mountNativeDealEvidence(node,x.id,current,modal);
+        // Lifecycle records arrive in the normal feed with notes, not a separate list.
+        void mountNativeDealEvidence(node,x.id,current,modal,view);
       }});
     }
     const stage=document.createElement('div');stage.className='deal-stage-bar';

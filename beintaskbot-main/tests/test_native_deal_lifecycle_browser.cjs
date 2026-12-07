@@ -89,6 +89,16 @@ const evidence=html.slice(html.indexOf('  async function mountNativeDealEvidence
    assert.deepEqual(await page.evaluate(()=>opened),[
     ['92641cae-cb75-46f8-8959-149d96d30d5a',{kind:'deal',id:'deal'}],
     ['case','92641cae-cb75-46f8-8959-149d96d30d5a']]);
+   await page.evaluate(code=>{
+    const state={me:{tenant_id:'fixture-company',telegram_id:11}};
+    const id='92641cae-cb75-46f8-8959-149d96d30d5a',at='2026-12-05T08:00:00Z';
+    const api=async()=>({events:['task_created','case_opened','ai_deal_stage'].map(kind=>({id,at,kind}))});
+    const mount=new Function('state','api',code+';return mountNativeDealEvidence;')(state,api);
+    window.unifiedEntries=[];
+    return mount(document.querySelector('main'),'deal',()=>true,document.querySelector('main'),
+      {entry:(event,when)=>window.unifiedEntries.push([event.textContent,when])});
+   },evidence);
+   assert.deepEqual((await page.evaluate(()=>unifiedEntries)).map(([text])=>text.split(' · ')[0]),['ИИ сменил этап']);
    await page.close();
   }
   console.log('PASS native deal lifecycle view 390 and 1440');
