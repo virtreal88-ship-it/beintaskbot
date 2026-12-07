@@ -83,7 +83,7 @@ assert(origin&&mode&&actor&&initialTask,'Isolated task fixture is required');
    const response=page.waitForResponse(r=>r.request().method()==='POST'&&new URL(r.url()).pathname.endsWith(initialTask));await save.click();const actual=await response;assert.equal(actual.status(),409);assert.equal((await actual.json()).error,'task_conflict');
    const reload=editor.locator('[data-native-card-reload]:not([hidden])');await reload.waitFor();
    assert.equal(await input.inputValue(),'PRIVATE stale browser draft');assert.equal(await save.isDisabled(),true);
-   page.once('dialog',dialog=>dialog.accept());await reload.click();
+   await reload.click();
    await page.waitForFunction(()=>document.querySelector('#taskFlowCard [data-task-description]')?.value==='Newer server task version');
    assert.equal(writes.length,1,'Conflict review never auto-resubmits');
   }else if(mode==='unknown_committed'||mode==='retry_original'){
@@ -97,7 +97,7 @@ assert(origin&&mode&&actor&&initialTask,'Isolated task fixture is required');
   }else if(mode==='object_revoke'){
    await openRow('native',initialTask);await page.locator('#taskFlowCard [data-task-description]').fill('PRIVATE OBJECT SCOPED DRAFT');await control('object-revoke');
    const options=await page.request.get(origin+'/api/platform/crm/native/tasks?'+new URLSearchParams({options:'1',task_id:initialTask,expected_tenant_id:tenantA,expected_user_id:String(actor)}));assert.equal(options.status(),404);assert.equal((await options.json()).error,'task_unavailable');const primary=page.waitForResponse(r=>new URL(r.url()).pathname==='/api/platform/crm/tasks'&&new URL(r.url()).searchParams.get('task_id')===initialTask);await page.evaluate(()=>window.tenantRequestCoordinator.revalidateProfile());const denied=await primary;assert.equal(denied.status(),404);assert.equal((await denied.json()).error,'task_not_found');
-   await page.waitForFunction(()=>!document.querySelector('#taskFlowCard.show')&&!document.querySelector('#taskFlowCardBody [data-task-description]'));assert.equal(await page.locator('#nativeTaskRequest').inputValue(),'');assert.equal(writes.length,0);
+   await page.waitForFunction(()=>!document.querySelector('#taskFlowCardBody [data-task-description]')&&!document.getElementById('taskFlowCard')?.textContent.includes('PRIVATE OBJECT SCOPED DRAFT'));assert.equal(await page.locator('#nativeTaskRequest').inputValue(),'');assert.equal(writes.length,0);
   }else if(mode==='external_unknown'||mode==='approval_pending'){
    await choose('kommo');await page.waitForFunction(()=>!document.getElementById('taskSubmit').disabled);await page.locator('#taskExecutor').selectOption(String(actor));if(mode==='external_unknown')await page.locator('#taskLead').selectOption('101');await page.locator('#taskBody').fill('Durable external '+mode);await page.locator('#taskDue').fill('2099-11-10T10:30');
    const sent=page.waitForResponse(r=>r.request().method()==='POST'&&new URL(r.url()).pathname==='/api/platform/crm/tasks');await page.locator('#taskSubmit').click();const response=await sent;const original=writes.at(-1).body;
