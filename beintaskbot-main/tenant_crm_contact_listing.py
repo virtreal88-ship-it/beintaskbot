@@ -220,6 +220,7 @@ def _directory_snapshot(profile, *, source=None, search='', limit=50, offset=0, 
             actions['update_deals'] = policy.allows_action('deals', 'update')
             from tenant_scoped_access import scoped_access_enabled
             actions['scoped_relations'] = scoped_access_enabled()
+            actions['contact_company_relation'] = True
             readonly = {key: key == 'view' for key in actions}
             for index, entry in enumerate(result['data']):
                 if entry['source'] == 'native':

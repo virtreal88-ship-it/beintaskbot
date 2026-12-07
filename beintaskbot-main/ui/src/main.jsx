@@ -517,7 +517,7 @@ function TasksTable({ rows = [], settings = {} }) {
               <Button as="a" href="#nativeEntityCard" data-task-client="" data-task-contact-open={id} variant="plain" minH="44px" h="auto" p="0" maxW="100%" whiteSpace="normal" textAlign="start" justifyContent="start" style={{color:"var(--app-accent, #0369a1)"}} textDecoration="none" onClick={event=>{event.preventDefault();event.stopPropagation();settings.onOpenContact(id,task);}} onPointerDown={event=>event.stopPropagation()} draggable={false}>
                 <Text as="span" fontSize="sm" style={{color:"inherit"}} fontWeight="500" overflowWrap="anywhere">{clientText}</Text>
               </Button> : <Text data-task-client="" fontSize="sm" color="app.ink">{clientText}</Text>)}
-            {task.company_name && <Text data-task-company-name="" fontSize="sm" color="app.muted" overflowWrap="anywhere">{task.company_name}</Text>}
+            {task.company_name && <Text data-task-company-name="" className="task-feed-company" fontSize="sm" color="app.ink">{task.company_name}</Text>}
             {task.responsible_name && <Text fontSize="sm" color="app.muted">{task.responsible_name}</Text>}
             <Text fontSize="sm" color="app.muted">{labels.due}: {task.due_at ? formatDate(task.due_at) : labels.none}</Text>
           </Box>

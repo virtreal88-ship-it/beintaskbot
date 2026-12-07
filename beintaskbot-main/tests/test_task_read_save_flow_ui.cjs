@@ -66,7 +66,7 @@ test('customer name and phone share one read-only field that opens only an exact
   const row=b.f.native[0], id='00000000-0000-4000-8000-000000000851';
   Object.assign(row,{customer_name:'Linked customer',customer_phone:'+994501234567',customer_revision:'rev-1',can_edit_customer:true});
   const calls=[];
-  b.w.tenantContactsBridge.openEntity=(kind,ref,options)=>calls.push([kind,ref,options.editOnOpen]);
+  b.w.tenantContactsDirectory={openNative:(ref,options)=>calls.push([ref,options.editOnOpen,options.returnToOrigin,options.isCurrent()])};
   await b.w.tenantTaskFlow.open('native',b.f.task);
   const group=()=>el(b,'taskFlowCardBody').querySelector('[data-task-customer]');
   assert.equal(group().querySelector('[data-task-contact-search]').value,'+994501234567');
@@ -77,8 +77,8 @@ test('customer name and phone share one read-only field that opens only an exact
   assert.equal(el(b,'taskFlowCardActions').querySelector('[data-task-open-contact]'),null);
   const link=group().querySelector('[data-task-customer-link]');
   assert.equal(link.textContent,'Linked customer · +994501234567');
-  link.click();assert.deepEqual(calls,[['contact',id,true]]);
-  assert.equal(el(b,'taskFlowCard').classList.contains('show'),false);
+  link.click();assert.deepEqual(calls,[[id,true,true,true]]);
+  assert.equal(el(b,'taskFlowCard').classList.contains('show'),true);
   assert.equal(posts(b).length,0);
  }finally{b.w.close();}
 });
@@ -263,8 +263,8 @@ test('related deal opens above the task card and the deal can reopen the task',a
   b.f.native[0].related_deal_id=b.f.deal;
   await b.w.tenantTaskFlow.open('native',b.f.task);await settle();
   let opened;
-  b.w.tenantTaskBridge.restoreOrigin=(type,id)=>{
-    assert.equal(el(b,'taskFlowCard').classList.contains('show'),false);
+  b.w.tenantTaskBridge.restoreOrigin=(type,id,options)=>{
+    assert.equal(el(b,'taskFlowCard').classList.contains('show'),true);assert.equal(options.fromTask,true);
     opened={type,id};
   };
   b.d.querySelector('[data-task-open-deal]').click();

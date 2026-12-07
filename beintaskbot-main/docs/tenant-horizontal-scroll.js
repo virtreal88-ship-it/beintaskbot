@@ -9,6 +9,7 @@
     .app-horizontal-scrollport{scrollbar-width:none}
     .app-horizontal-scrollport::-webkit-scrollbar{display:none}
     #appHorizontalScroll{position:fixed;right:20px;bottom:calc(18px + env(safe-area-inset-bottom));width:25vw;min-width:100px;max-width:360px;z-index:45;padding:4px 10px;border:1px solid var(--app-line,var(--line));border-radius:14px;background:var(--app-surface,var(--card,#fff));box-shadow:0 3px 14px #0002}
+    #appHorizontalScroll[data-compact]{box-sizing:border-box;width:clamp(60px,15vw,216px);min-width:0;max-width:none}
     #appHorizontalScroll[hidden]{display:none}
     #appHorizontalScroll input{display:block;width:100%;height:32px;margin:0;cursor:ew-resize;accent-color:var(--app-accent,var(--brand));touch-action:pan-y}
     @media(max-width:700px){
@@ -50,6 +51,7 @@
     const modalOpen=active&&[...document.querySelectorAll('.modal.show,[role="dialog"][aria-modal="true"]')].some(visible);
     control.hidden=!active||modalOpen||document.body.dataset.mobileMenu==='open';
     if(control.hidden)return;
+    control.toggleAttribute('data-compact',!!active.closest('#view-tasks,#view-deals'));
     const max=active.scrollWidth-active.clientWidth;
     slider.value=String(Math.round(Math.max(0,active.scrollLeft)/max*1000));
     slider.setAttribute('aria-valuetext',`${Math.round(Number(slider.value)/10)}%`);

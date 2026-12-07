@@ -75,4 +75,19 @@ class ApiTests(unittest.TestCase):
                 self.assertEqual(create.call_args.kwargs['customer_contact_id'],expected)
                 self.assertNotIn('customer_phone',create.call_args.kwargs)
 
+    def test_customer_search_name_and_local_phone_use_bounded_parameters(self):
+        from tenant_crm_native_tasks import NativeTaskAccessError, _task_customer_search
+        predicate,args=_task_customer_search('Orlov Al')
+        self.assertEqual(predicate.count('c.display_name ILIKE'),2)
+        self.assertIn(' AND ',predicate)
+        self.assertNotIn('Orlov',predicate)
+        self.assertEqual(args,['%Orlov%','%Al%'])
+        self.assertEqual(_task_customer_search('Əli_%')[1],[r'%Əli\_\%%'])
+        predicate,args=_task_customer_search('050 123 45 67')
+        self.assertIn('c.phone',predicate)
+        self.assertEqual(args,[['%0501234567%','%994501234567%']])
+        for value in ('A','123','%_','A'*101,'word '*6):
+            with self.assertRaises(NativeTaskAccessError):
+                _task_customer_search(value)
+
 if __name__=='__main__':unittest.main()

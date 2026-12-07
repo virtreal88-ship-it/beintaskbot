@@ -189,8 +189,6 @@ def set_contact_deal_link(tenant_id, contact_id, deal_id, *, unlink=False, actor
 
 def set_contact_company_link(tenant_id, contact_id, company_id, *, unlink=False, actor_id):
     """Change only an authorized contact's company relation, never company data."""
-    if not scoped_access_enabled():
-        raise CRMAccessError('scoped_relation_unavailable', 403)
     contact = _valid_id(contact_id)
     company = _valid_id(company_id)
     with _connect() as conn:
@@ -201,11 +199,12 @@ def set_contact_company_link(tenant_id, contact_id, company_id, *, unlink=False,
                 'saas_crm_native_contacts', tenant_id, contact)
             if not row or (unlink and str(row.get('company_id') or '') != company):
                 return None
-            # A target's membership and active state are required, not its R/U/D.
-            # Do not fetch or expose target contents or mutate any company field.
-            cur.execute("""SELECT id FROM saas_crm_native_companies
-                WHERE tenant_id=%s::uuid AND id=%s::uuid AND archived_at IS NULL FOR SHARE""",
-                (tenant_id, company))
+            # The legacy rollout must not permit targeting a hidden company by ID.
+            # Removing the exact current link does not reveal the target.
+            predicate,params=('TRUE',[]) if unlink or scoped_access_enabled() else scoped_sql(profile,'companies','view','c')
+            cur.execute(f"""SELECT c.id FROM saas_crm_native_companies c
+                WHERE c.tenant_id=%s::uuid AND c.id=%s::uuid AND c.archived_at IS NULL
+                AND ({predicate}) FOR SHARE OF c""",[tenant_id,company,*params])
             if not cur.fetchone():
                 return None
             require_local_relation(cur, tenant_id, 'contact')

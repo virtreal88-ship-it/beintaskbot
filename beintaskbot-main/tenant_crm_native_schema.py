@@ -83,6 +83,7 @@ def migrate_native_contacts(cur):
     )""")
     cur.execute("ALTER TABLE saas_crm_native_deals ADD COLUMN IF NOT EXISTS company_id UUID NULL")
     cur.execute("ALTER TABLE saas_crm_native_deals ADD COLUMN IF NOT EXISTS dialog_phone TEXT NOT NULL DEFAULT ''")
+    cur.execute("ALTER TABLE saas_crm_native_deals ADD COLUMN IF NOT EXISTS client_name_override TEXT, ADD COLUMN IF NOT EXISTS client_phone_override TEXT")
     cur.execute("ALTER TABLE saas_crm_native_deals DROP CONSTRAINT IF EXISTS saas_crm_native_deals_company_fk")
     cur.execute("ALTER TABLE saas_crm_native_deals ADD CONSTRAINT saas_crm_native_deals_company_fk FOREIGN KEY(tenant_id,company_id) REFERENCES saas_crm_native_companies(tenant_id,id)")
     cur.execute("""CREATE INDEX IF NOT EXISTS saas_crm_native_deals_tenant_idx

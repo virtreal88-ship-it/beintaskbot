@@ -134,7 +134,13 @@ def handler(member_from_request,origin,logger,*,company_relation=False):
                 result = None
             fields={k:data.get(k) for k in ('title','pipeline_id','stage_id','contact_id','responsible_id','channel_id','conversation_id','description')}
             if action == 'move_stage': pass
-            elif deal_id: result=await asyncio.to_thread(update_deal,tenant_id,deal_id,**fields,actor_id=actor)
+            elif deal_id:
+                for key in ('client_name_override', 'client_phone_override'):
+                    if key in data:
+                        if not isinstance(data[key], str):
+                            raise ValueError('invalid client details')
+                        fields[key] = data[key]
+                result=await asyncio.to_thread(update_deal,tenant_id,deal_id,**fields,actor_id=actor)
             else:
                 if {'dialog_phone', 'operator_company','source_task_id'} & data.keys() and not {
                         'expected_tenant_id', 'expected_user_id'} <= set(request.query):

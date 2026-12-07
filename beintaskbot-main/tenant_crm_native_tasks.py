@@ -214,14 +214,30 @@ def _note(value):
     return value.strip()
 
 
-def find_task_customers(tenant_id, actor_id, phone, task_id=None):
+def _task_customer_search(query):
     import re
-    from tenant_crm_native_access import current_access, scoped_sql
-    if not isinstance(phone,str) or not re.fullmatch(r'[0-9]{4,18}',phone):
+    from tenant_crm_queries import search_predicate
+    query=query.strip() if isinstance(query,str) else ''
+    if not query or len(query)>100 or any(ord(ch)<32 or ord(ch)==127 for ch in query):
         raise NativeTaskAccessError('task_invalid_customer',400)
-    patterns=['%'+phone+'%']
-    if phone.startswith('0'):patterns.append('%994'+phone[1:]+'%')
-    elif phone.startswith('994') and len(phone)>5:patterns.append('%0'+phone[3:]+'%')
+    if re.fullmatch(r'[+0-9() .\-]+',query):
+        phone=re.sub(r'[^0-9]','',query)
+        if not 4<=len(phone)<=18:
+            raise NativeTaskAccessError('task_invalid_customer',400)
+        patterns=['%'+phone+'%']
+        if phone.startswith('0'):patterns.append('%994'+phone[1:]+'%')
+        elif phone.startswith('994') and len(phone)>5:patterns.append('%0'+phone[3:]+'%')
+        return "regexp_replace(COALESCE(c.phone,''),'[^0-9]','','g') LIKE ANY(%s)",[patterns]
+    parts=query.split()
+    if sum(ch.isalpha() for ch in query)<2 or len(parts)>5:
+        raise NativeTaskAccessError('task_invalid_customer',400)
+    matches=[search_predicate(part,('c.display_name',)) for part in parts]
+    return ' AND '.join(predicate for predicate,_ in matches),[p for _,params in matches for p in params]
+
+
+def find_task_customers(tenant_id, actor_id, query, task_id=None):
+    from tenant_crm_native_access import current_access, scoped_sql
+    search,search_args=_task_customer_search(query)
     with _connect() as conn:
         _require_schema(conn)
         with conn.cursor() as cur:
@@ -237,10 +253,10 @@ def find_task_customers(tenant_id, actor_id, phone, task_id=None):
             policy=TenantPolicy(profile)
             if not policy.allows_action('customers','view'):raise NativeTaskAccessError('task_contact_unavailable',403)
             scope,params=scoped_sql(profile,'customers','view','c')
-            cur.execute(f"""SELECT c.id::text,c.display_name,c.phone FROM saas_crm_native_contacts c
+            cur.execute(f"""SELECT c.id::text,c.display_name,COALESCE(c.phone,'') AS phone FROM saas_crm_native_contacts c
                 WHERE c.tenant_id=%s::uuid AND c.archived_at IS NULL AND ({scope})
-                AND regexp_replace(COALESCE(c.phone,''),'[^0-9]','','g') LIKE ANY(%s)
-                ORDER BY c.display_name,c.id LIMIT 8""",[tenant_id,*params,patterns])
+                AND ({search})
+                ORDER BY c.display_name,c.id LIMIT 8""",[tenant_id,*params,*search_args])
             return {'customers':cur.fetchall(),'can_create_customer':policy.allows_action('customers','create')}
 
 

@@ -361,7 +361,7 @@
   }
   const style=node('style');
   style.textContent=`
-    #taskFlowCard[data-task-dialog-active] .crm-modal-card{width:min(1080px,calc(100% - 32px));max-width:none;padding:0;display:flex;flex-direction:column;overflow:hidden;height:min(800px,calc(100dvh - 32px))}
+    #taskFlowCard[data-task-dialog-active] .crm-modal-card{padding:0;overflow:hidden}
     #taskFlowCard[data-task-dialog-active] .modal-head{flex:none;padding:8px 16px}
     #taskFlowCard[data-task-dialog-active] #taskDetailTabs{flex:none;margin:0;padding-inline:12px}
     #taskFlowCard[data-task-dialog-active] #taskAlternatePanel{min-height:0;flex:1;display:flex;flex-direction:column}
@@ -403,7 +403,6 @@
     .task-chat-message-meta time{flex:none}
     .task-chat-read-only:not([hidden]){padding:12px 16px;border-top:1px solid var(--line)}
     @media(max-width:700px){
-      #taskFlowCard[data-task-dialog-active] .crm-modal-card{width:100%;height:100dvh;max-height:100dvh}
       .task-dialog-layout{display:flex;flex-direction:column}
       .task-dialog-layout .task-dialog-sources{flex:none;overflow:hidden;border-inline-end:0;border-bottom:1px solid var(--line)}
       .task-dialog-layout .support-linked-sources-header{padding:6px 12px}
