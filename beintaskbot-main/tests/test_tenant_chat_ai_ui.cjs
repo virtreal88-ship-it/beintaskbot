@@ -25,7 +25,9 @@ assert(settings.includes('preserve_models:true')&&settings.includes("tenantAppNa
 assert(settings.includes('expected_tenant_id:profile.tenant_id,expected_user_id:profile.telegram_id'));
 assert(!settings.includes('model-probe')&&!settings.includes('/api/platform/crm/chat/send'));
 assert(settings.includes('tenant-language'));
-const currentGuard=app.match(/const active=(.*);/)[1];
+const guards=[...app.matchAll(/const active=(.*);/g)].filter(match=>match[1].includes('chatRevision')&&match[1].includes('chatIdentity()'));
+assert.equal(guards.length,1,'exercise the deal chat authority guard, not a different active callback');
+const currentGuard=guards[0][1];
 const guardEnv={revision:1,chatRevision:1,identity:'tenant:11',chatIdentity:()=> 'tenant:11',profileKey:'permission-v1',dealProfileKey:'permission-v1',controller:{signal:{aborted:false}}};
 const valid=change=>vm.runInNewContext('('+currentGuard+')()', {...guardEnv,...change});
 assert(valid({}));
