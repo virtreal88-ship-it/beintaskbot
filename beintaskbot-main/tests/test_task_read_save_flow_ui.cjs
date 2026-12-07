@@ -17,6 +17,7 @@ async function create(b,source){
  el(b,'nativeTaskCreate').click();await settle();
  assert.equal(el(b,'taskSourceModal'),null);
  assert(el(b,source==='native'?'nativeTaskModal':'tenantTaskModal').classList.contains('show'));
+ if(source==='native')el(b,'nativeTaskDue').value='2031-01-01T10:00';
 }
 async function refreshProfile(b,change){change(b.f);b.w.tenantRequestCoordinator.reset();await b.w.tenantReloadProfile();await settle();}
 const tests=[];function test(name,fn){tests.push([name,fn]);}
@@ -234,23 +235,26 @@ test('reviewer assignment options cannot substitute another synthetic actor',asy
  }finally{b.w.close();}
 });
 test('native task create and edit show read-only client context without changing its write source',async()=>{
- const created=await mount({empty:true});try{await created.w.tenantTaskFlow.createForNativeDeal({id:created.f.deal,title:'Sales deal'},()=>true);await settle();assert.equal(el(created,'nativeTaskDeal').type,'hidden');assert.equal(el(created,'nativeTaskDealContext').hidden,false);assert.equal(el(created,'nativeTaskDealLink').textContent,'#'+created.f.deal);assert.equal(el(created,'nativeTaskCustomerName').value,'Client A');assert.equal(el(created,'nativeTaskCustomerPhone').value,'+994501234567');assert.equal(el(created,'nativeTaskCustomerName').readOnly,false);assert.equal(el(created,'nativeTaskCustomerPhone').readOnly,false);el(created,'nativeTaskText').value='New task';el(created,'nativeTaskResponsible').value='22';el(created,'nativeTaskResponsible').dispatchEvent(new created.w.Event('change'));el(created,'nativeTaskForm').requestSubmit();await settle();const write=posts(created).at(-1);assert.equal(write.path,'/api/platform/crm/native/tasks');assert.equal(write.body.text,'New task');assert.equal(write.body.deal_id,created.f.deal);assert.equal(Object.hasOwn(write.body,'contact_name'),false);assert.equal(Object.hasOwn(write.body,'contact_phone'),false);assert.deepEqual(created.errors,[]);}finally{created.w.close();}
- const edited=await mount();try{await edited.w.tenantTaskFlow.open('native',edited.f.task);await settle();await edited.w.tenantTaskFlow.edit(edited.f.task);await settle();assert.equal(el(edited,'nativeTaskCustomerName').value,'Client A');assert.equal(el(edited,'nativeTaskCustomerPhone').value,'+994501234567');assert.equal(el(edited,'nativeTaskText').value,'PRIVATE task A');assert.equal(posts(edited).length,0);assert.deepEqual(edited.errors,[]);}finally{edited.w.close();}
+ const created=await mount({empty:true});try{await created.w.tenantTaskFlow.createForNativeDeal({id:created.f.deal,title:'Sales deal'},()=>true);await settle();assert.equal(el(created,'nativeTaskDeal').type,'hidden');assert.equal(el(created,'nativeTaskDealContext').hidden,false);assert.equal(el(created,'nativeTaskDealLink').textContent,'#'+created.f.deal);assert.equal(el(created,'nativeTaskCustomerValue').textContent,'Client A · +994501234567');assert.equal(el(created,'nativeTaskCustomerPhone').value,'+994501234567');assert.equal(el(created,'nativeTaskCustomerPhone').parentElement.hidden,true);assert.equal(el(created,'nativeTaskCustomerPhone').readOnly,false);el(created,'nativeTaskText').value='New task';el(created,'nativeTaskDue').value='2031-01-01T10:00';el(created,'nativeTaskResponsible').value='22';el(created,'nativeTaskResponsible').dispatchEvent(new created.w.Event('change'));el(created,'nativeTaskForm').requestSubmit();await settle();const write=posts(created).at(-1);assert.equal(write.path,'/api/platform/crm/native/tasks');assert.equal(write.body.text,'New task');assert.equal(write.body.deal_id,created.f.deal);assert.equal(Object.hasOwn(write.body,'contact_name'),false);assert.equal(Object.hasOwn(write.body,'contact_phone'),false);assert.deepEqual(created.errors,[]);}finally{created.w.close();}
+ const edited=await mount();try{await edited.w.tenantTaskFlow.open('native',edited.f.task);await settle();await edited.w.tenantTaskFlow.edit(edited.f.task);await settle();assert.equal(el(edited,'nativeTaskCustomerValue').textContent,'Client A · +994501234567');assert.equal(el(edited,'nativeTaskCustomerPhone').value,'+994501234567');assert.equal(el(edited,'nativeTaskText').value,'PRIVATE task A');assert.equal(el(edited,'nativeTaskAuthor').value,'Original author');assert(el(edited,'nativeTaskAuthor').disabled);assert.equal(posts(edited).length,0);assert.deepEqual(edited.errors,[]);}finally{edited.w.close();}
 });
 test('standalone native task submits without a deal and keeps the reason and priority',async()=>{
  const b=await mount({empty:true,standalone:true});try{
   await create(b,'native');assert.equal(el(b,'nativeTaskDeal').value,'');
+  assert.equal(el(b,'nativeTaskAuthor').value,'Task author');assert.equal(el(b,'nativeTaskAuthor').readOnly,true);assert.equal(el(b,'nativeTaskAuthor').disabled,true);
   assert.equal(el(b,'nativeTaskDeal').type,'hidden');assert.equal(el(b,'nativeTaskDealContext').hidden,true);
   el(b,'nativeTaskText').value='Standalone follow-up';
-  for(const [id,value] of [['nativeTaskCustomerName','Manual Customer'],['nativeTaskCustomerPhone','+994509123456']]){const input=el(b,id);assert.equal(input.readOnly,false);input.value=value;input.dispatchEvent(new b.w.Event('input',{bubbles:true}));}
+  assert.deepEqual([...el(b,'nativeTaskForm').querySelectorAll('[required]')].map(node=>node.id),['nativeTaskResponsible','nativeTaskDue','nativeTaskText']);
+  el(b,'nativeTaskDue').value='';assert.equal(el(b,'nativeTaskDue').validity.valueMissing,true);el(b,'nativeTaskDue').value='2031-01-01T10:00';
+  for(const [id,value] of [['nativeTaskCustomerPhone','+994509123456']]){const input=el(b,id);assert.equal(input.readOnly,false);input.value=value;input.dispatchEvent(new b.w.Event('input',{bubbles:true}));}
   await b.w.tenantTaskBridge.refreshOptions();
-  assert.equal(el(b,'nativeTaskCustomerName').value,'Manual Customer');assert.equal(el(b,'nativeTaskCustomerPhone').value,'+994509123456');
+  assert.equal(el(b,'nativeTaskCustomer').querySelectorAll('input').length,1);assert.equal(el(b,'nativeTaskCustomerPhone').value,'+994509123456');
   el(b,'nativeTaskPriority').value='high';el(b,'nativeTaskReason').value='Requested by the customer';
   el(b,'nativeTaskResponsible').value='22';el(b,'nativeTaskResponsible').dispatchEvent(new b.w.Event('change'));
   el(b,'nativeTaskForm').requestSubmit();await settle();
   assert.equal(posts(b).length,1);assert.equal(posts(b)[0].body.deal_id,null);
-  assert.equal(posts(b)[0].body.customer_name,'Manual Customer');assert.equal(posts(b)[0].body.customer_phone,'+994509123456');
-  assert.equal(posts(b)[0].body.priority,'high');assert.equal(posts(b)[0].body.creation_reason,'Requested by the customer');
+  assert.equal(Object.hasOwn(posts(b)[0].body,'customer_name'),false);assert.equal(posts(b)[0].body.customer_phone,'+994509123456');
+  assert.equal(Object.hasOwn(posts(b)[0].body,'created_by'),false);assert.equal(posts(b)[0].body.priority,'high');assert.equal(posts(b)[0].body.creation_reason,'Requested by the customer');
   assert.deepEqual(b.errors,[]);
  }finally{b.w.close();}
 });
