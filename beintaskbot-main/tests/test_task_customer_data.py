@@ -111,7 +111,9 @@ def test_kommo_updates_only_current_account_with_proof(task_flow,monkeypatch):
 def test_kommo_task_contact_link_and_detach_are_local_and_generation_bound(task_flow,monkeypatch):
     f=task_flow
     monkeypatch.setenv('KOMMO_LOCAL_ACTION_TENANTS', A)
-    raw=_task_local_observe(f,A,501)
+    # This fixture already has authenticated provenance for cached task 501.
+    with f['factory']() as conn:
+        raw=conn.execute("SELECT raw FROM saas_crm_tasks WHERE tenant_id=%s::uuid AND kommo_task_id=501",(A,)).fetchone()['raw']
     owner=f['session'].issue(A,11)
     outsider=f['session'].issue(A,83)
     tenant_b=f['session'].issue(B,22)
