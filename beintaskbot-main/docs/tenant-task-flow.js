@@ -665,7 +665,7 @@
       window.tenantAppNavigate?.('dialogs',true);
       return window.tenantOperator?.openDialog(route,false,'',{replaceHistoryEntry:true});
     };
-    if(key==='dialog')mountedTaskTab=window.tenantTaskDialogTab.mount(host,{source:value.source,row:value.task,isCurrent,api:scopedApi,scope,openFull});
+    if(key==='dialog')mountedTaskTab=window.tenantTaskDialogTab.mount(host,{source:value.source,row:value.task,isCurrent,api:scopedApi,scope,member:profile.member,openFull});
     else mountedTaskTab=window.tenantTaskCompanyTab.mount(host,{source:value.source,row:value.task,scope,isCurrent,onSaved:receipt=>{
       if(!isCurrent()||!receipt||typeof receipt!=='object')return;
       if(typeof receipt.company_name==='string'||receipt.company_name===null){value.task={...value.task,operator_company_name:receipt.company_name};renderCard();}
