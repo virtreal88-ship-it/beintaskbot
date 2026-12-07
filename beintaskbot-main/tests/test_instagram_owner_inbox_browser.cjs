@@ -14,7 +14,7 @@ const row={id:'300',title:'Example Customer',username:'sample',pending:1,preview
     for(const [role,width,editor,lang] of [['owner',1280,true,'ru'],['employee',390,true,'az'],['employee',390,false,'en']]){
       const owner=role==='owner',writes=[],comments=[],events=[],uploads=[],actions=[],receiptChecks=[],interactive=[];
       const noticeId='abcd0000-0000-4000-8000-000000000123';
-      const work={state:'waiting',operator:null,revision:2,source_revision:'source-revision',last_incoming:'1',available_actions:editor?['accept']:[]};
+      const work={state:'waiting',operator:null,revision:2,source_revision:'a'.repeat(64),last_incoming:'1',available_actions:editor?['accept']:[]};
       let blocked=false,access=true,rich=true,holdHistory=null;
       const messages=[
         {id:'1',body:'Hello',kind:'text',direction:'incoming',ts:row.updated,attachments:[{key:'photo-1',name:'picture.png',kind:'image',available:true},{key:'audio-1',name:'voice.m4a',kind:'audio',available:true},{key:'missing',kind:'unsupported',available:false}]},
@@ -22,7 +22,7 @@ const row={id:'300',title:'Example Customer',username:'sample',pending:1,preview
         {id:'seen',body:'Previous reply',kind:'text',direction:'outgoing',ts:row.updated+2,seen_at:row.updated+3},
       ];
       const picture=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jH3kAAAAASUVORK5CYII=','base64');
-      const page=await browser.newPage({viewport:{width,height:850}});
+      const page=await browser.newPage({viewport:{width,height:850},isMobile:width<900,hasTouch:width<900});
       const errors=[];page.on('pageerror',e=>errors.push(e.message));
       await page.route('**/*',async route=>{
         const req=route.request(), {pathname,searchParams}=new URL(req.url());
@@ -148,6 +148,20 @@ const row={id:'300',title:'Example Customer',username:'sample',pending:1,preview
         throw new Error([error.message,...errors,await page.locator('#operatorConversationContent').innerText()].join('\n'));
       });
       const content=page.locator('#operatorConversationContent');
+      if(width<900){
+        const expected=await page.evaluate(()=>history.state?.operatorDialog);
+        assert.equal(expected?.provider,'instagram');assert.equal(expected?.source_revision,work.source_revision);
+        const depth=await page.evaluate(()=>history.length);
+        await page.goBack();
+        await text.waitFor({state:'hidden'});
+        await page.goForward();
+        await text.waitFor();
+        assert.equal(await page.evaluate(()=>history.length),depth);
+        await page.locator('#operatorConversationHeader .operator-back-to-list').click();
+        await text.waitFor({state:'hidden'});
+        await page.goForward();
+        await text.waitFor();
+      }
       const commentTab=content.locator('.dialog-source-tabs button').last();
       const action=name=>page.locator('[data-operator-lifecycle="'+name+'"]');
       assert(await text.isDisabled());
@@ -279,7 +293,11 @@ const row={id:'300',title:'Example Customer',username:'sample',pending:1,preview
         await content.getByText(/24/).last().waitFor();
         await page.locator('#operatorCompanyPanelOpen').click();
         assert(await page.locator('#operatorCompanyPanel[open]').isVisible());
-        await page.locator('#operatorCompanyPanelClose').click();
+        if(width<900){
+          await page.goBack();
+          await page.locator('#operatorCompanyPanel').waitFor({state:'hidden'});
+          assert(await text.isVisible());
+        }else await page.locator('#operatorCompanyPanelClose').click();
         await page.locator('#operatorMoreActions summary').click();
         await action('transfer').click();await page.locator('#operatorMoreActions select').selectOption('456');
         await action('transfer').click();
@@ -291,7 +309,8 @@ const row={id:'300',title:'Example Customer',username:'sample',pending:1,preview
           await action('close').waitFor();assert.equal(work.operator,'123');
         }
         await page.reload();
-        await page.locator('[data-thread-key*="instagram"]').click();
+        if(width<900)await text.waitFor();
+        else await page.locator('[data-thread-key*="instagram"]').click();
         await content.locator('[data-internal-comment-body]').filter({hasText:'Internal note'}).waitFor();
         assert.equal(await text.inputValue(),'Test reply');assert(await text.isDisabled());
       }
