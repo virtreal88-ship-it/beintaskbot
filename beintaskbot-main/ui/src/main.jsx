@@ -539,6 +539,33 @@ function BoardControlIcon({ kind }) {
   </svg>;
 }
 
+function TaskMoveDialog({ copy, bucketLabel, undated, deadline, busy, error, onChange, onSubmit, onClose }) {
+  const dialogRef = useRef(null);
+  useEffect(() => {
+    const dialog = dialogRef.current;
+    if(typeof dialog.showModal==='function')dialog.showModal();else dialog.setAttribute('open','');
+    return () => { if (dialog.open && typeof dialog.close==='function') dialog.close(); };
+  }, []);
+  return createPortal(
+    <dialog ref={dialogRef} data-task-move-dialog="" aria-label={copy.move}
+      style={{position:'fixed',inset:0,margin:'auto',boxSizing:'border-box',
+        width:'min(420px, calc(100% - 32px))',maxHeight:'calc(100dvh - 32px)',overflow:'auto',
+        padding:20,border:'1px solid var(--app-line,#ddd)',borderRadius:14,
+        background:'var(--app-surface,#fff)',color:'var(--app-ink,#171717)',boxShadow:'0 16px 45px #0004'}}
+      onCancel={event => {event.preventDefault();if (!busy) onClose();}}>
+      <Heading as="h2" size="md" mb="3">{copy.move}: {bucketLabel}</Heading>
+      <form onSubmit={event => {event.preventDefault();void onSubmit();}}>
+        {!undated && <label>{copy.date}<Input autoFocus type="datetime-local" value={deadline} disabled={busy} required onChange={event=>onChange(event.target.value)} /></label>}
+        {error && <Text role="alert" color="red.600" mt="2">{error}</Text>}
+        <Flex gap="2" mt="4" justify="flex-end" wrap="wrap">
+          <Button type="button" minH="44px" disabled={busy} variant="outline" onClick={onClose}>{copy.cancel}</Button>
+          <Button type="submit" minH="44px" disabled={busy || !undated && !deadline}>{copy.save}</Button>
+        </Flex>
+      </form>
+    </dialog>, document.body
+  );
+}
+
 function TasksView({ rows = [], settings = {} }) {
   const [mode, setMode] = useState('kanban');
   const [now, setNow] = useState(() => new Date());
@@ -561,7 +588,16 @@ function TasksView({ rows = [], settings = {} }) {
     setMoving({id:String(task.id || task.kommo_task_id),key:taskKeyOf(task,settings),bucket,view:settings.source});setMoveError('');
   };
   useEffect(() => {if (moving && (moving.view !== settings.source || !rows.some(row => taskKeyOf(row,settings) === moving.key && settings.canMove?.(row) === true))) {setMoving(null);setBusy(false);} }, [rows, settings.source]);
-  const closeMove = () => {const id=moving?.id;setMoving(null);if(moveOpener.current?.isConnected)moveOpener.current.focus();else if(id)setTimeout(()=>document.querySelector(`[data-task-flow-open="${id}"]`)?.focus(),0);};
+  const closeMove = () => {
+    const opener=moveOpener.current,id=moving?.id;
+    setMoving(null);
+    setTimeout(()=>{
+      const host=document.getElementById(settings.target || 'tasksList');
+      if(document.querySelector('[data-task-move-dialog][open]')||!host?.isConnected||host.closest('.view:not(.active)'))return;
+      if(opener?.isConnected&&opener!==document.body)opener.focus({preventScroll:true});
+      else if(id)[...host.querySelectorAll('[data-task-flow-open]')].find(node=>node.dataset.taskFlowOpen===id)?.focus({preventScroll:true});
+    },0);
+  };
   const submitMove = async () => {
     if (busy || !moving) return;
     const row = rows.find(row => taskKeyOf(row,settings) === moving.key);
@@ -577,8 +613,14 @@ function TasksView({ rows = [], settings = {} }) {
   useEffect(() => {
     let timer;
     const resume = () => {clearInterval(timer);const host=document.getElementById(settings.target || 'tasksList');if(!document.hidden&&host?.closest('.view')?.classList.contains('active'))timer=setInterval(()=>setNow(new Date()),60000);};
-    resume();document.addEventListener('tenant-view',resume);document.addEventListener('visibilitychange',resume);
-    return () => {clearInterval(timer);document.removeEventListener('tenant-view',resume);document.removeEventListener('visibilitychange',resume);};
+    const viewChanged = () => {
+      resume();
+      if (document.getElementById(settings.target || 'tasksList')?.closest('.view:not(.active)')) {
+        setMoving(null);setBusy(false);
+      }
+    };
+    resume();document.addEventListener('tenant-view',viewChanged);document.addEventListener('visibilitychange',resume);
+    return () => {clearInterval(timer);document.removeEventListener('tenant-view',viewChanged);document.removeEventListener('visibilitychange',resume);};
   }, [settings.target]);
   const c = taskBoardLabels[window.tenantI18n?.language] || taskBoardLabels.az;
   const groups = taskColumns(rows, now);
@@ -587,12 +629,8 @@ function TasksView({ rows = [], settings = {} }) {
   </Flex>;
   const controlsTarget = document.getElementById(settings.source === 'all' ? 'allTaskViewControls' : settings.source === 'native' ? 'nativeTaskViewControls' : 'kommoTaskViewControls');
   return <Box data-task-view={mode} minW="0">
-    {moving && <Box role="region" aria-label={copy.move} borderWidth="1px" borderColor="app.line" p="3" mb="3">
-      <Text>{copy.move}: {c[moving.bucket]}</Text>
-      {moving.bucket !== 'undated' && <label>{copy.date}<Input autoFocus type="datetime-local" value={deadline} disabled={busy} onChange={e=>setDeadline(e.target.value)} /></label>}
-      <Flex gap="2" mt="2"><Button disabled={busy || moving.bucket !== 'undated' && !deadline} onClick={submitMove}>{copy.save}</Button><Button disabled={busy} variant="outline" onClick={closeMove}>{copy.cancel}</Button></Flex>
-      {moveError && <Text role="alert" color="red.600">{moveError}</Text>}
-    </Box>}
+    {moving && <TaskMoveDialog copy={copy} bucketLabel={c[moving.bucket]} undated={moving.bucket === 'undated'}
+      deadline={deadline} busy={busy} error={moveError} onChange={setDeadline} onSubmit={submitMove} onClose={closeMove}/>}
     {controlsTarget ? createPortal(controls, controlsTarget) : <Box mb="4">{controls}</Box>}
     {mode === 'table' ? <TasksTable rows={rows} settings={settings}/> : !rows.length ? <Empty>{settings.empty || c.empty}</Empty> :
       <Flex data-task-kanban="" data-horizontal-scroll="" gap="4" align="flex-start" overflowX="auto" pb="3" scrollSnapType="x proximity">

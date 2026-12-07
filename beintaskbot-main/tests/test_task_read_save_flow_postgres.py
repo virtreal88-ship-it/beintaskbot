@@ -1225,6 +1225,14 @@ def test_native_task_phone_lookup_and_explicit_customer_binding(task_flow):
             assert result['can_create_customer'] is True
             status, result = await search(other_cookie, B, 22, '0501112233')
             assert status == 200 and result['customers'] == []
+            raw_phone = {key: value for key, value in payload.items() if key != 'customer_contact_id'}
+            raw_phone['customer_phone'] = '+994509123456'
+            rejected, error = await _post(http, tenant_cookie, raw_phone, path=route, query=_identity())
+            assert rejected == 400 and error['error'] == 'invalid_fields'
+            no_customer = {key: value for key, value in raw_phone.items() if key != 'customer_phone'}
+            ok, plain = await _post(http, tenant_cookie, no_customer, path=route, query=_identity())
+            assert ok == 200 and plain['task']['contact_id'] is None
+            payload['request_id'] = _uuid('select-confirmed-customer-task')
             status, response = await _post(http, tenant_cookie, payload, path=route, query=_identity())
             assert status == 200 and response['task']['deal_id'] is None
             ident = response['task']['id']

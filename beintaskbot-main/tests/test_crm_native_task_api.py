@@ -58,4 +58,21 @@ class ApiTests(unittest.TestCase):
             r=asyncio.run(h(self.request('POST',{'deal_id':'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa','text':'Do','responsible_id':1,'request_id':'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb'})))
         self.assertEqual(r.status,200);self.assertEqual(create.call_args.kwargs['idempotency_key'],'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb')
 
+    def test_create_accepts_contact_id_or_no_contact_not_arbitrary_number(self):
+        profile={'tenant_id':'t','telegram_id':1,'role':'owner'}
+        h=api.handler(lambda _:profile,'https://crm.test',mock.MagicMock())
+        contact='aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'
+        payload={'text':'Call customer','responsible_id':1}
+        with mock.patch.object(api,'create_task',return_value={'id':'task'}) as create:
+            for extra in ({'customer_phone':'+994509123456'},
+                          {'customer_contact_id':contact,'customer_phone':'+994509123456'}):
+                response=asyncio.run(h(self.request('POST',{**payload,**extra})))
+                self.assertEqual(response.status,400)
+            create.assert_not_called()
+            for extra,expected in (({},None),({'customer_contact_id':contact},contact)):
+                response=asyncio.run(h(self.request('POST',{**payload,**extra})))
+                self.assertEqual(response.status,200)
+                self.assertEqual(create.call_args.kwargs['customer_contact_id'],expected)
+                self.assertNotIn('customer_phone',create.call_args.kwargs)
+
 if __name__=='__main__':unittest.main()

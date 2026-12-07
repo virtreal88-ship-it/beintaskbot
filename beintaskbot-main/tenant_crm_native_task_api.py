@@ -145,7 +145,7 @@ def handler(member_from_request,origin,logger):
             if (data.get('action')!='complete' or not scoped_access_enabled()) and not policy.allows_action('tasks',permission_action):
                 return web.json_response({'success':False,'error':'forbidden'},status=403,headers={'Cache-Control':'no-store'})
             if not task_id:
-                if set(data)-{'deal_id','text','responsible_id','due_at','request_id','origin','creation_reason','priority','sales_callback','customer_name','customer_phone','customer_contact_id'}:return web.json_response({'success':False,'error':'invalid_fields'},status=400)
+                if set(data)-{'deal_id','text','responsible_id','due_at','request_id','origin','creation_reason','priority','sales_callback','customer_contact_id'}:return web.json_response({'success':False,'error':'invalid_fields'},status=400)
                 responsible=int(data.get('responsible_id') or actor)
                 if not policy.privileged and responsible!=actor:return web.json_response({'success':False,'error':'forbidden_assignment'},status=403)
                 if not policy.privileged and policy.requires_task_approval(creator_id=actor,executor_id=responsible):return web.json_response({'success':False,'error':'approval_required'},status=403)
@@ -174,7 +174,7 @@ def handler(member_from_request,origin,logger):
                         'channel_id':source.get('channel_id'),'conversation_id':source.get('conversation_id')})
                 row=await asyncio.to_thread(create_task,tenant,data.get('deal_id'),data.get('text'),responsible,due_at=data.get('due_at'),created_by=actor,idempotency_key=data.get('request_id'),actor_id=actor,origin=data.get('origin'),
                     creation_reason=data.get('creation_reason',''),priority=data.get('priority','normal'),route_proof=route_proof,
-                    customer_name=data.get('customer_name',''),customer_phone=data.get('customer_phone',''),customer_contact_id=data.get('customer_contact_id'))
+                    customer_contact_id=data.get('customer_contact_id'))
             else:
                 if data.get('action')=='set_contact':
                     if not expected_context or not version:

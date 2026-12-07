@@ -253,7 +253,7 @@ test('standalone native task submits without a deal and keeps the reason and pri
   el(b,'nativeTaskResponsible').value='22';el(b,'nativeTaskResponsible').dispatchEvent(new b.w.Event('change'));
   el(b,'nativeTaskForm').requestSubmit();await settle();
   assert.equal(posts(b).length,1);assert.equal(posts(b)[0].body.deal_id,null);
-  assert.equal(Object.hasOwn(posts(b)[0].body,'customer_name'),false);assert.equal(posts(b)[0].body.customer_phone,'+994509123456');
+  assert.equal(Object.hasOwn(posts(b)[0].body,'customer_name'),false);assert.equal(Object.hasOwn(posts(b)[0].body,'customer_phone'),false);assert.equal(Object.hasOwn(posts(b)[0].body,'customer_contact_id'),false);
   assert.equal(Object.hasOwn(posts(b)[0].body,'created_by'),false);assert.equal(posts(b)[0].body.priority,'high');assert.equal(posts(b)[0].body.creation_reason,'Requested by the customer');
   assert.deepEqual(b.errors,[]);
  }finally{b.w.close();}
