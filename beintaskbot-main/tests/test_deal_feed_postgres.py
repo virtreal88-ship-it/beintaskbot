@@ -92,5 +92,5 @@ def test_kommo_feed_task_notes_and_events_are_local_and_account_bound(task_flow,
     assert kn.local_notes(profile,'101',None,no_provider)['notes']==[edited]
     assert kn.local_notes(profile,'101',{'action':'delete_note','id':note['id'],'revision':edited['revision']},no_provider)['deleted']==note['id']
     result=kn.local_notes(profile,'101',None,no_provider)
-    assert not result['notes'] and {event['kind'] for event in result['events']}=={'note_edited','note_deleted'}
+    assert not result['notes'] and {event['kind'] for event in result['events']}=={'note_created','note_edited','note_deleted'}
     assert not f['provider'].calls

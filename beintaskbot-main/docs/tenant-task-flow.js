@@ -395,7 +395,16 @@
   }
   function clearTarget(){if(new URL(location.href).searchParams.get('view')!=='tasks')return;const url=new URL(location.href);for(const name of targetParams)url.searchParams.delete(name);const next={...history.state};delete next.taskTenant;history.replaceState(next,'',url);}
   function ensureCard(){let modal=$('taskFlowCard');if(modal)return modal;modal=document.createElement('div');modal.id='taskFlowCard';modal.className='modal crm-modal task-flow-modal';modal.innerHTML='<section class="modal-card crm-modal-card" role="dialog" aria-modal="true" aria-labelledby="taskFlowCardTitle"><div class="modal-head"><h2 id="taskFlowCardTitle"></h2><button type="button" class="close" data-task-card-close>×</button></div><div id="taskDetailTabs" class="task-detail-tabs" role="tablist" hidden></div><div id="taskAlternatePanel" role="tabpanel" hidden></div><div id="taskFlowCardNotice" class="notice" role="status"></div><div id="taskFlowCardBody"></div><div id="taskFlowCardActions" class="crm-modal-actions"></div></section>';document.body.append(modal);modal.querySelector('[data-task-card-close]').onclick=closeCard;modal.onclick=event=>{if(event.target===modal)closeCard();};return modal;}
-  async function openFromLink(source,id){id=taskId(source,id);if(!allowed()||!id)return false;if(!visible()){const origin=window.tenantTaskBridge?.origin();if(origin)history.replaceState({...history.state,taskOrigin:{...origin,tenant:profile.member.tenant_id,actor:String(profile.member.telegram_id)}},'',location.href);window.tenantTaskBridge?.hideOrigin();updateRoute(source,id);if(!window.tenantAppNavigate('tasks',false))return false;return true;}window.tenantTaskBridge?.hideOrigin();return open(source,id);}
+  function activeRecordOrigin(){
+    const button=document.activeElement,modal=button?.closest?.('#nativeEntityCard.show,#dealModal.show');
+    if(!modal)return null;
+    const view=modal.dataset.type,id=modal.dataset.id,rev=modal.dataset.revision,
+      branch=button.closest('.deal-card-layout')||button.parentElement;
+    return {button,current:()=>modal.classList.contains('show')&&branch?.isConnected&&modal.dataset.revision===rev&&modal.dataset.id===id,
+      ...(view==='deal'?{dealSource:'native',dealId:id}:{})};
+  }
+  async function openFromLink(source,id){id=taskId(source,id);if(!allowed()||!id)return false;
+    const context=activeRecordOrigin();if(context)return openFromDeal(source,id,context);if(!visible()){const origin=window.tenantTaskBridge?.origin();if(origin)history.replaceState({...history.state,taskOrigin:{...origin,tenant:profile.member.tenant_id,actor:String(profile.member.telegram_id)}},'',location.href);window.tenantTaskBridge?.hideOrigin();updateRoute(source,id);if(!window.tenantAppNavigate('tasks',false))return false;return true;}window.tenantTaskBridge?.hideOrigin();return open(source,id);}
   function attachDealOrigin(modal,origin){
     dealOrigin=origin||null;modal.toggleAttribute('data-task-deal-origin',Boolean(origin));
   }
@@ -500,6 +509,7 @@
     }
   }
   async function openLinkedTask(id,source,origin=null){
+    origin=origin||activeRecordOrigin();
     if(!taskId('native',id)||!allowed())return false;
     const scope=capture(),serial=++cardRevision,modal=ensureCard();
     resetCardTabs();opener=document.activeElement;card=null;attachDealOrigin(modal,origin);

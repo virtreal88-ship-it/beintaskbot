@@ -1289,7 +1289,7 @@ body[data-app-ui=kwid] .app-avatar-button{position:relative;border-radius:50%}
         button.type='button';button.className='outline';button.textContent=labels.open;
         button.dataset.dealLinkedTask=id;
         button.onclick=()=>window.tenantTaskFlow?.openFromDeal('native',id,{current,button,dealSource:'native',dealId:String(x.id)},{kind:'deal',id:String(x.id)});
-        entry.append(document.createElement('br'),button);view.entry(entry,when);
+        entry.append(document.createElement('br'),button);view.entry(entry,when);view.taskEvent(task);
       };
       sections.push({key:'tasks',label:labels.tasks,node,load:async()=>{
         if(loaded)return;

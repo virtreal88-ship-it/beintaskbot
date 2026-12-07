@@ -134,21 +134,26 @@ export function BoardColumnTools({tools, pipeline, stage, appearance, source, pr
     ...(nameChanged?{name:stageName}:{}),...(colorChanged?{color:automatic?null:color}:{})
   });
   const forms=<Stack gap="3">
-          <form onSubmit={event=>{event.preventDefault();void closeAfter(tools.save(pipeline.pipeline_id,{action:'rename_pipeline',name:pipelineName}));}}>
+          {!inline&&<form onSubmit={event=>{event.preventDefault();void closeAfter(tools.save(pipeline.pipeline_id,{action:'rename_pipeline',name:pipelineName}));}}>
             <Stack gap="2"><label>{c.pipeline}<input value={pipelineName} required maxLength={180} onChange={event=>setPipelineName(event.target.value)}/></label>
               <Button type="submit" disabled={tools.busy||!pipelineName.trim()||pipelineName.trim()===pipeline.name.trim()}>{c.save}</Button></Stack>
-          </form>
+          </form>}
           <form onSubmit={event=>{event.preventDefault();void closeAfter(editStage());}}>
-            <Stack gap="2"><label>{c.stage}<input value={stageName} required maxLength={180} onChange={event=>setStageName(event.target.value)}/></label>
-              <label>{c.color} <input type="color" value={color} disabled={automatic} onChange={event=>setColor(event.target.value)}/></label>
-              <label><input type="checkbox" checked={automatic} onChange={event=>setAutomatic(event.target.checked)}/> {c.auto}</label>
+            <Stack gap="3" data-stage-form-fields="">
+              <label style={{display:'grid',gap:6}}><span>{c.stage}</span><input value={stageName} required maxLength={180}
+                style={{width:'100%',padding:'8px 10px',border:'1px solid var(--line)',borderRadius:8,background:'var(--card)'}}
+                onChange={event=>setStageName(event.target.value)}/></label>
+              <label style={{display:'flex',alignItems:'center',gap:10}}><span>{c.color}</span><input type="color" value={color} disabled={automatic}
+                style={{width:44,height:32,padding:3,border:'1px solid var(--line)',borderRadius:7,background:'var(--card)',cursor:automatic?'default':'pointer'}}
+                onChange={event=>setColor(event.target.value)}/></label>
+              <label style={{display:'flex',alignItems:'center',gap:8}}><input type="checkbox" checked={automatic} onChange={event=>setAutomatic(event.target.checked)}/> <span>{c.auto}</span></label>
               <Button type="submit" disabled={tools.busy||!stageName.trim()||!nameChanged&&!colorChanged}>{c.save}</Button></Stack>
           </form>
-          <div style={{display:'flex',flexWrap:'wrap',gap:8}}>
+          {!inline&&<div style={{display:'flex',flexWrap:'wrap',gap:8}}>
             {previous&&<Button variant="outline" disabled={tools.busy} onClick={()=>void closeAfter(tools.moveRelative(pipeline.pipeline_id,stage.stage_id,previous,'before'))}>{inline?({ru:'Выше',en:'Move up',az:'Yuxarı'})[document.documentElement.lang]||'Yuxarı':c.left}</Button>}
             {next&&<Button variant="outline" disabled={tools.busy} onClick={()=>void closeAfter(tools.moveRelative(pipeline.pipeline_id,stage.stage_id,next,'after'))}>{inline?({ru:'Ниже',en:'Move down',az:'Aşağı'})[document.documentElement.lang]||'Aşağı':c.right}</Button>}
-          </div>
-          {source==='kommo'&&pipeline.has_column_overrides&&<Button variant="outline" whiteSpace="normal" height="auto" minH="44px"
+          </div>}
+          {!inline&&source==='kommo'&&pipeline.has_column_overrides&&<Button variant="outline" whiteSpace="normal" height="auto" minH="44px"
             disabled={tools.busy} onClick={()=>void closeAfter(tools.save(pipeline.pipeline_id,{action:'reset'}))}>{c.reset}</Button>}
           {tools.error&&<p role="alert">{tools.error}</p>}
         </Stack>;
@@ -166,13 +171,13 @@ export function BoardColumnTools({tools, pipeline, stage, appearance, source, pr
       }}>⋮⋮</button>
     {children}
     <button type="button" className="outline" ref={trigger} disabled={tools.busy} title={c.settings} aria-label={c.settings}
-      style={{padding:'4px 7px',...(inline?{border:0,background:'transparent',color:'var(--muted)'}:{})}} aria-expanded={open} onClick={()=>changeOpen(inline?!open:true)}>{inline?<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true"><path d="M14.5 5.5 18.5 9.5M4 20l4.6-1.1L20 7.5 16.5 4 5.1 15.4 4 20Z"/></svg>:'⋯'}</button>
-    {inline?(open&&<div data-stage-inline-editor="" style={{padding:8,width:'100%'}}>{forms}<Button mt="2" variant="outline" disabled={tools.busy} onClick={()=>changeOpen(false)}>{c.cancel}</Button></div>):<Dialog.Root open={open} onOpenChange={event=>{if(!tools.busy)changeOpen(event.open);}} finalFocusEl={()=>trigger.current} placement="center" size="sm">
-      <Portal><Dialog.Backdrop/><Dialog.Positioner><Dialog.Content bg="app.surface" color="app.ink">
+      style={{padding:'4px 7px',...(inline?{border:0,background:'transparent',color:'var(--muted)'}:{})}} aria-expanded={open} onClick={()=>changeOpen(true)}>{inline?<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true"><path d="M14.5 5.5 18.5 9.5M4 20l4.6-1.1L20 7.5 16.5 4 5.1 15.4 4 20Z"/></svg>:'⋯'}</button>
+    <Dialog.Root open={open} onOpenChange={event=>{if(!tools.busy)changeOpen(event.open);}} finalFocusEl={()=>trigger.current} placement="center" size="sm">
+      <Portal><Dialog.Backdrop/><Dialog.Positioner><Dialog.Content bg="app.surface" color="app.ink" borderRadius="lg">
         <Dialog.Header><Dialog.Title>{c.settings}</Dialog.Title></Dialog.Header>
-        <Dialog.Body>{forms}</Dialog.Body>
+        <Dialog.Body px="5" py="3" css={{'& input[type="color"]::-webkit-color-swatch':{borderRadius:"4px",border:0}}}>{forms}</Dialog.Body>
         <Dialog.Footer><Button variant="outline" disabled={tools.busy} onClick={()=>changeOpen(false)}>{c.cancel}</Button></Dialog.Footer>
       </Dialog.Content></Dialog.Positioner></Portal>
-    </Dialog.Root>}
+    </Dialog.Root>
   </div>;
 }

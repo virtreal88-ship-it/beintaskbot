@@ -67,16 +67,19 @@ def read(tenant,actor,deal_id,*,before=None):
 
 def feed_events(cur,tenant,entity_type,entity_id,binding=None):
     """Return only known event kinds after the caller proves access to this deal."""
-    kinds={'crm_deal_edit_note':'note_edited','crm_deal_delete_note':'note_deleted',
+    kinds={'crm_deal_note':'note_created','crm_deal_add_note':'note_created',
+           'crm_deal_edit_note':'note_edited','crm_deal_delete_note':'note_deleted',
            'kommo_deal_stage_local':'stage_changed','kommo_deal_customer_local':None,ACTION:None}
     params=[tenant,entity_type,str(entity_id),list(kinds)]
     scope=''
     if binding:
         scope=" AND e.payload->>'account_id'=%s AND e.payload->>'connection_generation'=%s"
         params += [binding.account_id,binding.connection_generation]
-    cur.execute("""SELECT e.id::text AS id,e.action,e.payload->>'kind' AS kind,e.payload->'updated_fields' AS fields,e.created_at,m.display_name AS actor
+    cur.execute("""SELECT e.id::text AS id,e.action,e.payload->>'kind' AS kind,e.payload->'updated_fields' AS fields,e.created_at,m.display_name AS actor,assigned.display_name AS responsible
           FROM saas_tenant_audit_events e LEFT JOIN saas_tenant_members m
             ON m.tenant_id=e.tenant_id AND m.telegram_id=e.actor_telegram_id
+          LEFT JOIN saas_tenant_members assigned ON assigned.tenant_id=e.tenant_id AND e.action='deal_lifecycle_recorded'
+            AND e.payload->>'kind'='responsible_changed' AND assigned.telegram_id::text=e.payload->>'after'
           WHERE e.tenant_id=%s::uuid AND e.entity_type=%s AND e.entity_id=%s AND e.action=ANY(%s::text[])"""
           +scope+' ORDER BY e.created_at DESC,e.id DESC LIMIT 50',params)
     result=[]
@@ -85,8 +88,8 @@ def feed_events(cur,tenant,entity_type,entity_id,binding=None):
         if row['action']=='kommo_deal_customer_local':
             fields=row['fields'] or []
             kind='stage_changed' if set(fields)&{'pipeline_id','stage_id'} else 'responsible_changed' if 'responsible_id' in fields else None
-        if kind in {'note_edited','note_deleted','stage_changed','created','responsible_changed'}:
-            result.append({'id':row['id'],'kind':kind,'actor':row['actor'],'created_at':row['created_at'].isoformat()})
+        if kind in {'note_created','note_edited','note_deleted','stage_changed','created','responsible_changed'}:
+            result.append({'id':row['id'],'kind':kind,'actor':row['actor'],'responsible':row['responsible'],'created_at':row['created_at'].isoformat()})
     return result
 
 

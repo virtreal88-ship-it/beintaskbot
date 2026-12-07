@@ -437,11 +437,27 @@
     const eventsSeen=new Set();
     function events(rows=[]){
       if(!isCurrent())return;
-      const names=({ru:{note_edited:'Примечание изменено',note_deleted:'Примечание удалено',stage_changed:'Этап изменён',created:'Сделка создана',responsible_changed:'Ответственный изменён'},en:{note_edited:'Note edited',note_deleted:'Note deleted',stage_changed:'Stage changed',created:'Deal created',responsible_changed:'Assignee changed'},az:{note_edited:'Qeyd dəyişdirildi',note_deleted:'Qeyd silindi',stage_changed:'Mərhələ dəyişdirildi',created:'Sövdələşmə yaradıldı',responsible_changed:'Məsul şəxs dəyişdirildi'}})[window.tenantI18n?.language||'az'];
-      for(const event of rows){const label=names?.[event.kind];if(!label||!event.id||eventsSeen.has(event.id))continue;
-        eventsSeen.add(event.id);const row=activity([label,event.actor].filter(Boolean).join(' · '),'',event.created_at);
-        row.classList.add('deal-feed-system');row.dataset.dealEvent=event.kind;entry(row,event.created_at);
+      const eventLang=window.tenantI18n?.language||'az';
+      const names=({ru:{note_created:'Примечание добавлено',note_edited:'Примечание изменено',note_deleted:'Примечание удалено',stage_changed:'Этап изменён',created:'Сделка создана',responsible_changed:'Ответственный изменён',task_created:'Задача создана',responsible:'Ответственный'},
+        en:{note_created:'Note added',note_edited:'Note edited',note_deleted:'Note deleted',stage_changed:'Stage changed',created:'Deal created',responsible_changed:'Assignee changed',task_created:'Task created',responsible:'Assignee'},
+        az:{note_created:'Qeyd əlavə edildi',note_edited:'Qeyd dəyişdirildi',note_deleted:'Qeyd silindi',stage_changed:'Mərhələ dəyişdirildi',created:'Sövdələşmə yaradıldı',responsible_changed:'Məsul şəxs dəyişdirildi',task_created:'Tapşırıq yaradıldı',responsible:'Məsul şəxs'}})[eventLang];
+      for(const event of rows){
+        const label=names?.[event.kind];
+        if(!label||!event.id||eventsSeen.has(event.id))continue;
+        eventsSeen.add(event.id);
+        const row=document.createElement('div');row.className='kommo-related-card deal-feed-system';row.dataset.dealEvent=event.kind;
+        const meta=document.createElement('small'),time=document.createElement('time');
+        meta.textContent=[label,event.actor,event.responsible?names.responsible+': '+event.responsible:''].filter(Boolean).join(' · ');
+        if(event.created_at&&epoch(event.created_at)){
+          time.dateTime=new Date(epoch(event.created_at)).toISOString();
+          time.textContent=date(event.created_at);meta.append(' · ',time);
+        }
+        row.append(meta);entry(row,event.created_at);
       }
+    }
+    function taskEvent(task){
+      if(task.created_at)events([{id:'created-task:'+task.id,kind:'task_created',created_at:task.created_at,
+        actor:task.created_by_name,responsible:task.responsible_name}]);
     }
     const noteRows=new Map();
     function note(item,mutate){
@@ -499,7 +515,7 @@
       }
       empty.hidden=timeline.children.length>1;
     }
-    return {dialog,chat,history,composer,entry,note,events,chatCalls,companyHost,feedComposer,select};
+    return {dialog,chat,history,composer,entry,note,events,taskEvent,chatCalls,companyHost,feedComposer,select};
   }
   function createFeedComposer(current){
     const lang=window.tenantI18n?.language;
@@ -988,7 +1004,7 @@
       const button=document.createElement('button');button.type='button';button.className='kommo-related-card';button.dataset.relatedTask=item.id;
       button.append(...activity(c.tasks,item.text,when).childNodes);
       button.onclick=()=>{if(current())void flow.openFromDeal(item.source||'native',item.id,{current,button,dealSource:'kommo',dealId:ref.id},ref);};
-      view.entry(button,when);
+      view.entry(button,when);view.taskEvent(item);
     };
     if(flow?.feedTask){
       const handler=flow.feedTask({source:'kommo',id:ref.id},add,current);
@@ -1010,7 +1026,7 @@
         const text=String(item.description||item.text||item.display_title||'').replace(/\n?\[CRM:[a-f0-9]{32}\]/g,'');
         button.append(...activity(item.task_type_name||c.tasks,text,when).childNodes);
         button.onclick=()=>{if(current())void flow.openFromDeal('kommo',item.id,{current,button,dealSource:'kommo',dealId:ref.id});};
-        view.entry(button,when);
+        view.entry(button,when);view.taskEvent(item);
       }
     }).catch(()=>{if(current())tasks.textContent=c.error;}).finally(()=>tasks.removeAttribute('aria-busy'));
     }
@@ -1020,7 +1036,7 @@
       const leadId=String(deal.kommo_lead_id),path='/api/platform/crm/deal/notes?local=1&lead_id='+encodeURIComponent(leadId);
       const refreshEvents=()=>{if(current())void flow.api(path,{scope}).then(result=>view.events(result.events)).catch(()=>{});};
       modal.addEventListener('deal-feed-refresh',refreshEvents,{signal:feedLifecycle.signal});
-      const change=async body=>{const receipt=await flow.api(path,{scope,method:'POST',body});if(body.action!=='add_note')refreshEvents();return receipt;};
+      const change=async body=>{const receipt=await flow.api(path,{scope,method:'POST',body});refreshEvents();return receipt;};
       const addNote=item=>view.note(item,change);
       let legacyAvailable=false,localAvailable=false;
       const local=flow?.api(path,{scope}).then(result=>{
