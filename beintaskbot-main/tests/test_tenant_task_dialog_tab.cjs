@@ -27,7 +27,7 @@ test('only starts on tab selection, keeps its spinner until reply and preserves 
     return Promise.resolve(response({success:true,document:{kind:'dialog',messages:[{id:'2',body:'older'}]}}));
   });
   assert.equal(calls.length,0);
-  const handle=mount({source:'native',row:{id:task,related_dialog:route,ordinary_dialog_read:false}});
+  const handle=mount({source:'native',row:{id:task,related_dialog:route,ordinary_dialog_read:false,customer_name:'Synthetic customer'}});
   assert.equal(calls.length,1);
   assert.equal(host.getAttribute('aria-busy'),'true');
   assert.equal(host.querySelectorAll('.task-dialog-spinner').length,1);
@@ -44,6 +44,11 @@ test('only starts on tab selection, keeps its spinner until reply and preserves 
   assert.equal(host.querySelector('img'),null);
   assert.equal(host.querySelectorAll('a').length,1);
   assert.match(host.textContent,/read-only/);
+  assert.equal(host.querySelector('.task-dialog-sources h3').textContent,'Conversations');
+  assert.equal(host.querySelectorAll('.task-dialog-sources button[aria-pressed=true]').length,1);
+  assert.equal(host.querySelector('.task-chat-header strong').textContent,'Synthetic customer');
+  host.querySelector('.task-dialog-sources button').click();
+  assert.equal(calls.length,1,'selecting the active conversation does not reload it');
   host.querySelector('.task-chat-tools button').click();
   await flush();
   assert.equal(calls[1][0].searchParams.get('before'),task);

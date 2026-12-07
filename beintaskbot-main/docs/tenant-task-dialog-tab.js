@@ -2,9 +2,9 @@
 (() => {
   'use strict';
   const labels = {
-    ru:{loading:'Загружаем диалог…',unavailable:'К задаче не привязан доступный диалог.',error:'Не удалось загрузить диалог.',retry:'Повторить',earlier:'Более ранние сообщения',readOnly:'Переписка доступна только для просмотра.',empty:'В этой переписке пока нет сообщений.',open:'Открыть полный диалог',attachment:'Открыть вложение',media:'Вложение',sources:'Связанные диалоги',choose:'Выберите связанный диалог.',participant:'Собеседник TikTok',account:'Аккаунт TikTok'},
-    az:{loading:'Dialoq yüklənir…',unavailable:'Tapşırığa əlçatan dialoq bağlanmayıb.',error:'Dialoqu yükləmək mümkün olmadı.',retry:'Təkrar et',earlier:'Əvvəlki mesajlar',readOnly:'Yazışma yalnız baxış üçün əlçatandır.',empty:'Hələ mesaj yoxdur.',open:'Tam dialoqu aç',attachment:'Qoşmanı aç',media:'Qoşma',sources:'Əlaqəli dialoqlar',choose:'Əlaqəli dialoqu seçin.',participant:'TikTok həmsöhbəti',account:'TikTok hesabı'},
-    en:{loading:'Loading conversation…',unavailable:'No accessible conversation is linked to this task.',error:'Could not load the conversation.',retry:'Retry',earlier:'Earlier messages',readOnly:'This conversation is read-only.',empty:'There are no messages yet.',open:'Open full conversation',attachment:'Open attachment',media:'Attachment',sources:'Linked conversations',choose:'Choose a linked conversation.',participant:'TikTok participant',account:'TikTok account'},
+    ru:{loading:'Загружаем диалог…',unavailable:'К задаче не привязан доступный диалог.',error:'Не удалось загрузить диалог.',retry:'Повторить',earlier:'Более ранние сообщения',readOnly:'Переписка доступна только для просмотра.',empty:'В этой переписке пока нет сообщений.',open:'Открыть полный диалог',attachment:'Открыть вложение',media:'Вложение',sources:'Диалоги',original:'Из задачи',caseSource:'Из обращения',choose:'Выберите связанный диалог.',participant:'Собеседник TikTok',account:'Аккаунт TikTok'},
+    az:{loading:'Dialoq yüklənir…',unavailable:'Tapşırığa əlçatan dialoq bağlanmayıb.',error:'Dialoqu yükləmək mümkün olmadı.',retry:'Təkrar et',earlier:'Əvvəlki mesajlar',readOnly:'Yazışma yalnız baxış üçün əlçatandır.',empty:'Hələ mesaj yoxdur.',open:'Tam dialoqu aç',attachment:'Qoşmanı aç',media:'Qoşma',sources:'Dialoqlar',original:'Tapşırıqdan',caseSource:'Müraciətdən',choose:'Əlaqəli dialoqu seçin.',participant:'TikTok həmsöhbəti',account:'TikTok hesabı'},
+    en:{loading:'Loading conversation…',unavailable:'No accessible conversation is linked to this task.',error:'Could not load the conversation.',retry:'Retry',earlier:'Earlier messages',readOnly:'This conversation is read-only.',empty:'There are no messages yet.',open:'Open full conversation',attachment:'Open attachment',media:'Attachment',sources:'Conversations',original:'From the task',caseSource:'From the case',choose:'Choose a linked conversation.',participant:'TikTok participant',account:'TikTok account'},
   };
   const words=()=>labels[window.tenantI18n?.language]||labels.az;
   const uuid=value=>typeof value==='string'&&/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(value);
@@ -19,9 +19,6 @@
   function button(copy,fn){
     const item=node('button','outline',copy);item.type='button';item.onclick=fn;return item;
   }
-  function date(value){
-    const stamp=new Date(value||'');return Number.isFinite(+stamp)?stamp.toLocaleString(window.tenantI18n?.language||undefined):'';
-  }
   const panes=new WeakMap();
   function mount(host,{source,row,scope,isCurrent=()=>true,openFull,member}={}){
     panes.get(host)?.release();
@@ -29,9 +26,9 @@
     const alive=()=>!released&&host.isConnected&&isCurrent();
     const c=words();
     const notice=node('div','task-dialog-notice');notice.setAttribute('role','status');notice.setAttribute('aria-live','polite');
-    const choices=node('div','support-linked-sources');choices.setAttribute('aria-label',c.sources);choices.hidden=true;
+    const choices=node('div','support-linked-sources task-dialog-sources');choices.setAttribute('role','complementary');choices.setAttribute('aria-label',c.sources);choices.hidden=true;
     const conversation=node('div','support-linked-dialog task-linked-dialog-content');
-    const layout=node('div','support-linked-layout');layout.append(choices,conversation);
+    const layout=node('div','support-linked-layout task-dialog-layout');layout.append(choices,conversation);
     host.replaceChildren(notice,layout);
     function setNotice(copy='',busy=false,action=null){
       if(!alive())return;
@@ -130,17 +127,34 @@
       return {accessUntil:started+15000,messages:page.messages,
         next_before:page.more===true?String(page.messages[0]?.id||''):null};
     };
+    const channelName=route=>route?.channel_name||
+      ({connect:'WhatsApp',tiktok:'TikTok',instagram:'Instagram',kommo:'Kommo',operator_widget:'Operator'}[route?.provider])||'';
+    const isTaskRoute=route=>!route||directKey===routeKey(route);
+    const customerName=route=>route?.customer_name||(isTaskRoute(route)?row?.customer_name||row?.contact_name:'')||channelName(route)||c.sources;
+    const customerPhone=route=>route?.customer_phone||route?.phone||(isTaskRoute(route)?row?.customer_phone||row?.phone:'')||'';
+    const avatar=(name,cls)=>{const icon=node('span',cls,[...String(name).trim()][0]?.toLocaleUpperCase()||'•');icon.setAttribute('aria-hidden','true');return icon;};
+    function transcriptHeader(route){
+      const title=customerName(route),name=node('strong','',title),heading=node('header','task-chat-header');
+      const text=node('div','task-chat-person');
+      text.append(name,node('small','',[customerPhone(route),channelName(route)].filter(Boolean).join(' · ')));
+      heading.append(avatar(title,'support-linked-source-avatar'),text);
+      return heading;
+    }
     function bubble(item,allowAttachment){
       const article=node('article','operator-message task-chat-message');
       article.dataset.direction=item.direction==='outgoing'?'outgoing':'incoming';
-      const title=node('small','',[item.author_name,date(item.at||item.happened_at||item.created_at)].filter(Boolean).join(' · '));
-      const text=node('p','task-chat-message-body',item.body||item.message_type||'');article.append(title,text);
+      const stamp=item.at||item.happened_at||item.created_at;
+      const title=node('footer','task-chat-message-meta');
+      const when=new Date(stamp||'');
+      title.append(node('small','',item.author_name||''),node('time','',Number.isFinite(+when)?when.toLocaleTimeString(window.tenantI18n?.language||undefined,{hour:'2-digit',minute:'2-digit'}):''));
+      const text=node('p','task-chat-message-body',item.body||item.message_type||'');article.append(text);
       if(allowAttachment&&typeof item.attachment_url==='string'&&item.attachment_url.startsWith('/api/platform/crm/chat/attachment?')){
         const link=node('a','',c.attachment);link.href=item.attachment_url;link.target='_blank';link.rel='noopener noreferrer';article.append(link);
       }
+      article.append(title);
       return article;
     }
-    function transcript(readPage,selected,{route=null,attachments=false,retry,openGuard=null}={}){
+    function transcript(readPage,selected,{route=null,attachments=false,retry,openGuard=null,allowOpen=true}={}){
       const controller=new AbortController();
       request=controller;
       const toolbar=node('div','operator-history-tools task-chat-tools');
@@ -148,8 +162,9 @@
       log.setAttribute('role','log');
       const earlier=button(c.earlier,()=>void load(cursor));earlier.hidden=true;
       toolbar.append(earlier);
-      if(route&&openFull)toolbar.append(button(c.open,()=>{if(selected())void openFull(route);}));
-      conversation.replaceChildren(toolbar,log);
+      if(allowOpen&&route&&openFull)toolbar.append(button(c.open,()=>{if(selected())void openFull(route);}));
+      const footer=node('div','task-chat-read-only',c.readOnly);footer.hidden=true;
+      conversation.replaceChildren(transcriptHeader(route),toolbar,log,footer);
       const seen=new Set();
       let cursor=null,pending=false,accessUntil=0,accessTimer=0,guard=null;
       const protectedRoute=route?.zernio===true||route?.nativeInstagram===true;
@@ -195,7 +210,7 @@
           earlier.hidden=!cursor;
           if(!log.children.length){const empty=node('p','sub',c.empty);empty.dataset.taskDialogEmpty='';log.append(empty);}
           log.scrollTop=before?top+log.scrollHeight-height:log.scrollHeight;
-          setNotice(c.readOnly);
+          footer.hidden=false;setNotice();
         }catch(error){
           if(!selected()||controller.signal.aborted)return;
           const denied=[401,403,404,409].includes(error.status);
@@ -213,7 +228,7 @@
       const {route}=entry;
       const retry=()=>select(entry);
       if(entry.kind==='case-history'){transcript(caseHistory,active,{retry});return;}
-      if(entry.kind==='task-history'){transcript(taskHistory(route),active,{retry,attachments:true});return;}
+      if(entry.kind==='task-history'){transcript(taskHistory(route),active,{route,retry,attachments:true,allowOpen:false});return;}
       if(entry.kind==='deal-history'){transcript(dealHistory(route),active,{route,retry});return;}
       if(route.provider==='tiktok'&&route.zernio===true){transcript(zernioHistory(route),active,{route,retry});return;}
       if(route.provider==='instagram'&&route.nativeInstagram===true){
@@ -230,7 +245,7 @@
       function unavailable(error){
         if(!active())return;
         embedded?.release();if(session===embedded)session=null;
-        if(entry.taskFallback){transcript(taskHistory(route),active,{retry,attachments:true});return;}
+        if(entry.taskFallback){transcript(taskHistory(route),active,{route,retry,attachments:true,allowOpen:false});return;}
         if(openFull&&!error&&route.provider==='tiktok'){
           conversation.append(button(c.open,()=>{if(active())void openFull(route);}));
           setNotice('');return;
@@ -250,17 +265,26 @@
       }catch(error){unavailable(error);}
     }
     const direct=exactRoute(row?.related_dialog)?row.related_dialog:null;
+    const directKey=direct?routeKey(direct):null;
     function render(entries){
       if(!alive())return;
       const found=new Map();
       for(const entry of entries)if(!found.has(entry.key))found.set(entry.key,entry);
       const all=[...found.values()];
-      choices.replaceChildren();choices.hidden=all.length<2;
+      choices.replaceChildren();choices.hidden=!all.length;
+      const title=node('div','support-linked-sources-header');
+      title.append(node('h3','support-linked-sources-title',c.sources));
+      choices.append(title);
+      const list=node('div','task-dialog-source-list');choices.append(list);
       for(const entry of all){
-        const label=entry.route?.customer_name||entry.route?.channel_name||
-          ({connect:'WhatsApp',tiktok:'TikTok',instagram:'Instagram',kommo:'Kommo'}[entry.route?.provider])||c.readOnly;
-        const item=button(label,()=>select(entry));item.classList.add('support-linked-source');item.dataset.routeKey=entry.key;
-        item.setAttribute('aria-pressed','false');choices.append(item);
+        const {route}=entry,label=customerName(route),sub=[channelName(route),customerPhone(route)].filter(Boolean).join(' · ');
+        const item=button('',()=>{if(item.getAttribute('aria-pressed')!=='true')select(entry);});item.className='support-linked-source';item.dataset.routeKey=entry.key;
+        const body=node('span','support-linked-source-body');
+        body.append(node('span','support-linked-source-title',label),node('span','support-linked-source-sub',sub));
+        const origin=route?.original||route?.case_linked||entry.kind==='case-history'?c.caseSource:entry.key===directKey?c.original:'';
+        if(origin)body.append(node('span','support-linked-source-preview',origin));
+        item.append(avatar(label,'support-linked-source-avatar'),body);
+        item.setAttribute('aria-pressed','false');list.append(item);
       }
       if(all.length===1||all.length&&direct)select(all[0]);
       else setNotice(all.length?c.choose:c.unavailable);
@@ -310,7 +334,58 @@
     return handle;
   }
   const style=node('style');
-  style.textContent='.task-dialog-notice{display:flex;align-items:center;gap:8px}.task-dialog-notice .task-dialog-spinner{display:inline-block;width:16px;height:16px;border:2px solid var(--line);border-top-color:var(--brand);border-radius:50%;animation:task-dialog-spin .8s linear infinite}@keyframes task-dialog-spin{to{transform:rotate(360deg)}}.task-linked-dialog-content:not(:empty){min-height:min(48dvh,430px)}.task-linked-dialog-content #operatorConversationPane{min-height:min(50dvh,470px);width:100%}.task-chat-tools{flex-wrap:wrap}.task-chat-transcript{max-height:48dvh;overflow:auto}.task-chat-message-body{white-space:pre-wrap;overflow-wrap:anywhere}.task-chat-message[data-direction=outgoing]{margin-inline-start:12%}.task-chat-message[data-direction=incoming]{margin-inline-end:12%}';
+  style.textContent=`
+    #taskFlowCard[data-task-dialog-active] .crm-modal-card{width:min(1080px,calc(100% - 32px));max-width:none;padding:0;display:flex;flex-direction:column;overflow:hidden;height:min(800px,calc(100dvh - 32px))}
+    #taskFlowCard[data-task-dialog-active] .modal-head{flex:none;padding:8px 16px}
+    #taskFlowCard[data-task-dialog-active] #taskDetailTabs{flex:none;margin:0;padding-inline:12px}
+    #taskFlowCard[data-task-dialog-active] #taskAlternatePanel{min-height:0;flex:1;display:flex;flex-direction:column}
+    .task-dialog-notice{display:flex;align-items:center;gap:8px;min-height:40px;padding:8px 14px;flex:none}
+    .task-dialog-notice:empty{display:none}
+    .task-dialog-notice .task-dialog-spinner{display:inline-block;width:16px;height:16px;border:2px solid var(--line);border-top-color:var(--brand);border-radius:50%;animation:task-dialog-spin .8s linear infinite}
+    @keyframes task-dialog-spin{to{transform:rotate(360deg)}}
+    .task-dialog-layout{display:grid;grid-template-columns:minmax(210px,29%) minmax(0,1fr);grid-template-rows:minmax(0,1fr);min-height:0;min-width:0;flex:1}
+    .task-dialog-layout:has(.task-dialog-sources[hidden]){grid-template-columns:minmax(0,1fr)}
+    .task-dialog-layout .task-dialog-sources{display:flex;flex-direction:column;min-width:0;min-height:0;background:var(--app-raised,var(--paper));border-inline-end:1px solid var(--line);overflow:auto}
+    .task-dialog-layout .task-dialog-sources[hidden]{display:none}
+    .task-dialog-source-list{display:flex;flex-direction:column;gap:4px;padding:8px 10px;min-width:0}
+    .task-dialog-layout .support-linked-source{margin:0;width:100%;text-align:start;display:grid;grid-template-columns:40px minmax(0,1fr);align-items:center;gap:12px;padding:12px;min-height:66px;background:transparent;border:1px solid transparent;border-radius:13px;box-shadow:none;color:var(--ink)}
+    .task-dialog-layout .support-linked-source[aria-pressed=true]{background:color-mix(in srgb,var(--brand) 24%,var(--card));border-color:color-mix(in srgb,var(--brand) 70%,var(--line))}
+    .task-dialog-layout .support-linked-source-avatar{display:grid;place-items:center;border-radius:50%;background:color-mix(in srgb,var(--brand) 13%,var(--card));color:var(--brand);font-weight:700;width:40px;height:40px}
+    .task-dialog-layout .support-linked-source-body{display:grid;gap:4px;min-width:0}
+    .task-dialog-layout .support-linked-source-title,.task-dialog-layout .support-linked-source-sub,.task-dialog-layout .support-linked-source-preview{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+    .task-dialog-layout .support-linked-source-title{font-size:14px;font-weight:700}
+    .task-dialog-layout .support-linked-source-sub,.task-dialog-layout .support-linked-source-preview{color:var(--muted);font-size:12px}
+    .task-dialog-layout .support-linked-sources-header{padding:12px 15px;border-bottom:1px solid var(--line)}
+    .task-dialog-layout .support-linked-sources-title{margin:0;font-size:15px;font-weight:700}
+    .task-linked-dialog-content{display:flex;flex-direction:column;min-width:0;min-height:0;overflow:hidden;background:var(--card)}
+    .task-linked-dialog-content #operatorConversationPane{width:100%;flex:1;min-height:0;min-width:0;border:0;border-radius:0}
+    .task-linked-dialog-content [data-operator-back]{display:none!important}
+    .task-chat-header{display:flex;align-items:center;gap:10px;padding:12px 16px;border-bottom:1px solid var(--line)}
+    .task-chat-header .support-linked-source-avatar{width:48px;height:48px;flex:none;font-size:18px}
+    .task-chat-person{display:grid;gap:3px;min-width:0;overflow-wrap:anywhere;font-size:17px}
+    .task-chat-person small,.task-chat-message-meta,.task-chat-read-only{font-size:12px;color:var(--muted)}
+    .task-chat-tools{display:flex;flex-wrap:wrap;gap:6px;padding-inline:12px}
+    .task-chat-tools:not(:has(button:not([hidden]))){display:none}
+    .task-chat-transcript{display:flex;flex-direction:column;gap:12px;flex:1;min-height:0;overflow:auto;padding:12px}
+    .task-chat-transcript .task-chat-message{width:fit-content;max-width:85%;padding:12px 14px;border:1px solid var(--line);border-radius:14px;background:var(--app-raised,var(--paper))}
+    .task-chat-transcript .task-chat-message[data-direction=outgoing]{align-self:flex-end;background:color-mix(in srgb,var(--brand) 11%,var(--card))}
+    .task-chat-transcript .task-chat-message[data-direction=incoming]{align-self:flex-start}
+    .task-chat-message-body{margin:0;white-space:pre-wrap;overflow-wrap:anywhere}
+    .task-chat-message-meta{display:flex;justify-content:space-between;gap:12px;margin-top:10px}
+    .task-chat-message-meta time{flex:none}
+    .task-chat-read-only:not([hidden]){padding:12px 16px;border-top:1px solid var(--line)}
+    @media(max-width:700px){
+      #taskFlowCard[data-task-dialog-active] .crm-modal-card{width:100%;height:100dvh;max-height:100dvh}
+      .task-dialog-layout{display:flex;flex-direction:column}
+      .task-dialog-layout .task-dialog-sources{flex:none;overflow:hidden;border-inline-end:0;border-bottom:1px solid var(--line)}
+      .task-dialog-layout .support-linked-sources-header{padding:6px 12px}
+      .task-dialog-source-list{flex-direction:row;overflow:auto;padding:5px 8px}
+      .task-dialog-layout .support-linked-source{width:auto;flex:0 0 auto;max-width:min(220px,70vw);min-height:50px;padding:6px 8px;grid-template-columns:32px minmax(0,1fr)}
+      .task-dialog-source-list .support-linked-source-avatar{width:32px;height:32px}
+      .task-linked-dialog-content{flex:1}
+      .task-chat-transcript .task-chat-message{max-width:92%}
+    }
+  `;
   document.head.append(style);
   window.tenantTaskDialogTab={mount};
 })();

@@ -672,6 +672,7 @@
   function resetCardTabs({keepCompletion=false}={}){
     if(!keepCompletion)closeNativeCompletion();
     taskTabOwner=null;activeTaskTab='details';releaseTaskTab();
+    $('taskFlowCard')?.removeAttribute('data-task-dialog-active');
     for(const id of ['taskDetailTabs','taskAlternatePanel']){const node=$(id);if(node){node.hidden=true;node.replaceChildren();}}
     for(const id of ['taskFlowCardBody','taskFlowCardActions'])if($(id))$(id).hidden=false;
   }
@@ -703,6 +704,7 @@
     for(const b of nav.children){const key=b.dataset.taskDetailTab;b.textContent=words[key];b.setAttribute('aria-selected',String(key===activeTaskTab));b.tabIndex=key===activeTaskTab?0:-1;}
     const body=$('taskFlowCardBody');body.setAttribute('role','tabpanel');body.setAttribute('aria-labelledby','task-detail-tab-details');
     body.hidden=activeTaskTab!=='details';$('taskFlowCardActions').hidden=body.hidden;host.hidden=!body.hidden;
+    $('taskFlowCard').toggleAttribute('data-task-dialog-active',activeTaskTab==='dialog');
   }
   function selectTaskTab(key){
     if(!card?.task||taskTabOwner!==card||key===activeTaskTab||!allowed())return;
