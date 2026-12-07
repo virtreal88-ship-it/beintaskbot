@@ -71,7 +71,7 @@ def handler(member_from_request,origin,logger):
                     if not {'expected_tenant_id','expected_user_id'} <= request.query.keys():
                         raise NativeTaskAccessError('task_context_changed',409)
                     from tenant_crm_native_tasks import find_task_customers
-                    found=await record_read_io.run(find_task_customers,tenant,actor,request.query['customer_search'])
+                    found=await record_read_io.run(find_task_customers,tenant,actor,request.query['customer_search'],request.query.get('task_id'))
                     return web.json_response({'success':True,**_jsonable(found)},headers={'Cache-Control':'no-store'})
                 if task_id and request.query.get('sales_deals')=='1' and not linked_read:
                     if not {'expected_tenant_id','expected_user_id'} <= request.query.keys():
@@ -176,6 +176,14 @@ def handler(member_from_request,origin,logger):
                     creation_reason=data.get('creation_reason',''),priority=data.get('priority','normal'),route_proof=route_proof,
                     customer_name=data.get('customer_name',''),customer_phone=data.get('customer_phone',''),customer_contact_id=data.get('customer_contact_id'))
             else:
+                if data.get('action')=='set_contact':
+                    if not expected_context or not version:
+                        raise NativeTaskAccessError('task_context_changed',409)
+                    if set(data)!={'action','contact_id'}:
+                        raise ValueError('invalid fields')
+                    from tenant_crm_native_tasks import set_task_customer
+                    result=await asyncio.to_thread(set_task_customer,tenant,task_id,data['contact_id'],actor_id=actor,**version)
+                    return web.json_response({'success':True,**_jsonable(result)},headers={'Cache-Control':'no-store'})
                 if data.get('action')=='link_sales_deal':
                     if not expected_context or not version:
                         raise NativeTaskAccessError('task_context_changed',409)

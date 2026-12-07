@@ -60,44 +60,58 @@ test('task tabs mount only on demand and dispose immediately on switch or close'
   assert(el(b,'taskAlternatePanel').hidden);
  }finally{b.w.close();}
 });
-test('customer edits save only on blur, serially, without replacing the active fields',async()=>{
+test('customer name and phone share one read-only field that opens only an exact linked contact',async()=>{
  const b=await mount();try{
-  const row=b.f.native[0];
-  Object.assign(row,{customer_name:'Inherited customer',customer_phone:'+994501234567',customer_revision:'rev-1',can_edit_customer:true});
-  const original=b.w.fetch,submitted=[],responses=[];
-  b.w.fetch=(input,options={})=>{
-   const url=new URL(String(input),'https://fixture.test');
-   if(!url.pathname.endsWith('/tasks/customer'))return original(input,options);
-   assert.equal(options.method,'PUT');assert.equal(url.searchParams.get('expected_tenant_id'),b.f.A);
-   assert.equal(url.searchParams.get('expected_user_id'),'11');submitted.push(JSON.parse(options.body));
-   return new Promise(resolve=>responses.push(resolve));
-  };
-  const receipt=(seq,phone='+994501234567')=>new Response(JSON.stringify({success:true,task:{customer_name:'Updated customer',
-    customer_phone:phone,customer_revision:'rev-'+seq,can_edit_customer:true}}));
+  const row=b.f.native[0], id='00000000-0000-4000-8000-000000000851';
+  Object.assign(row,{customer_name:'Linked customer',customer_phone:'+994501234567',customer_revision:'rev-1',can_edit_customer:true});
+  const calls=[];
+  b.w.tenantContactsBridge.openEntity=(kind,ref)=>calls.push([kind,ref]);
   await b.w.tenantTaskFlow.open('native',b.f.task);
-  const body=el(b,'taskFlowCardBody'),field=name=>body.querySelector('[name=customer_'+name+']'),
-        status=()=>body.querySelector('[data-task-customer-status]').textContent;
-  assert.equal(field('name').value,'Inherited customer');
-  assert.equal(body.querySelector('[data-task-customer] button'),null);
-  const change=(input,value)=>{input.focus();input.value=value;input.dispatchEvent(new b.w.Event('input'));};
-  field('name').focus();field('name').blur();await settle();assert.equal(submitted.length,0);
-  change(field('name'),'Updated customer');await settle();assert.equal(submitted.length,0);
-  const phone=field('phone');
-  change(phone,'+994509876543');await settle();
-  assert.deepEqual(submitted,[{source:'native',task_id:b.f.task,customer_name:'Updated customer',customer_phone:'+994501234567',expected_customer_revision:'rev-1'}]);
-  assert.notEqual(status(),'');
-  responses.shift()(receipt(2));await settle();
-  assert.equal(field('phone'),phone);assert.equal(b.d.activeElement,phone);assert.equal(phone.value,'+994509876543');
-  assert.equal(submitted.length,1,'focused phone stays unsaved');
-  phone.blur();await settle();
-  assert.deepEqual(submitted[1],{source:'native',task_id:b.f.task,customer_name:'Updated customer',customer_phone:'+994509876543',expected_customer_revision:'rev-2'});
-  responses.shift()(new Response(JSON.stringify({success:false,error:'task_invalid_customer'}),{status:400}));await settle();
-  assert.equal(phone.value,'+994509876543','failed draft remains editable');
-  assert.notEqual(status(),'');
-  phone.focus();phone.blur();await settle();assert.deepEqual(submitted[2],submitted[1]);
-  responses.shift()(receipt(3,'+994509876543'));await settle();assert.equal(phone.value,'+994509876543');
-  row.can_edit_customer=false;await b.w.tenantTaskFlow.open('native',b.f.task,{push:false});
-  assert.equal(field('name'),null);assert.match(body.textContent,/Inherited customer/);assert.equal(submitted.length,3);
+  const group=()=>el(b,'taskFlowCardBody').querySelector('[data-task-customer]');
+  assert.equal(group().querySelector('[data-task-contact-search]').value,'+994501234567');
+  assert.equal(group().querySelector('a'),null,'do not guess a contact from a phone');
+  row.related_contact={id,name:'Linked customer',ordinary_read:true};
+  await b.w.tenantTaskFlow.open('native',b.f.task,{push:false});
+  assert.equal(group().querySelectorAll('input,textarea').length,0);
+  assert.equal(el(b,'taskFlowCardActions').querySelector('[data-task-open-contact]'),null);
+  const link=group().querySelector('[data-task-customer-link]');
+  assert.equal(link.textContent,'Linked customer · +994501234567');
+  link.click();assert.deepEqual(calls,[['contact',id]]);
+  assert.equal(el(b,'taskFlowCard').classList.contains('show'),false);
+  assert.equal(posts(b).length,0);
+ }finally{b.w.close();}
+});
+test('task contact unlinks without deleting the customer and searching attaches only the selected exact record',async()=>{
+ const b=await mount();try{
+  const row=b.f.native[0],previous='00000000-0000-4000-8000-000000000851', next='00000000-0000-4000-8000-000000000852';
+  const customer={id:next,display_name:'Replacement',phone:'+994509000200'};
+  Object.assign(row,{related_contact:{id:previous,name:'Old contact'},customer_name:'Old contact',customer_phone:'+994509000100'});
+  const original=b.w.fetch,sent=[];
+  b.w.fetch=(path,options={})=>{
+   const url=new URL(String(path),b.w.location.href),body=options.body&&JSON.parse(options.body);
+   if(url.searchParams.has('customer_search')){
+    assert.equal(url.searchParams.get('task_id'),b.f.task);
+    return Promise.resolve(new Response(JSON.stringify({success:true,customers:[customer]})));
+   }
+   if(body?.action==='set_contact'){
+    sent.push(body);
+    const contact=body.contact_id===null?null:customer;
+    return Promise.resolve(new Response(JSON.stringify({success:true,task_id:b.f.task,updated_at:'2026-11-03T01:0'+sent.length+':00+00:00',contact})));
+   }
+   return original(path,options);
+  };
+  await b.w.tenantTaskFlow.open('native',b.f.task);
+  b.d.querySelector('[data-task-contact-detach]').click();await settle();
+  assert.equal(sent[0].contact_id,null);assert.equal(sent[0].expected_updated_at,row.updated_at);
+  const field=b.d.querySelector('[data-task-contact-search]');assert.ok(field);assert.equal(field.value,'');
+  assert.equal(b.d.querySelector('[data-task-customer-link]'),null);
+  field.value='509000200';field.dispatchEvent(new b.w.Event('input'));
+  await new Promise(resolve=>setTimeout(resolve,320));await settle();
+  b.d.querySelector('[data-task-contact-matches] button').click();await settle();
+  assert.equal(sent[1].contact_id,next);assert.equal(sent[1].expected_updated_at,'2026-11-03T01:01:00+00:00');
+  assert.match(b.d.querySelector('[data-task-customer-link]').textContent,/Replacement.*994509000200/);
+  assert.equal(b.d.querySelector('[data-task-contact-search]'),null);
+  assert.equal(posts(b).length,0,'no other records are written');
  }finally{b.w.close();}
 });
 test('native card edits fields directly, no second editor, and verifies the saved version',async()=>{

@@ -214,7 +214,7 @@ def _note(value):
     return value.strip()
 
 
-def find_task_customers(tenant_id, actor_id, phone):
+def find_task_customers(tenant_id, actor_id, phone, task_id=None):
     import re
     from tenant_crm_native_access import current_access, scoped_sql
     if not isinstance(phone,str) or not re.fullmatch(r'[0-9]{4,18}',phone):
@@ -225,7 +225,15 @@ def find_task_customers(tenant_id, actor_id, phone):
     with _connect() as conn:
         _require_schema(conn)
         with conn.cursor() as cur:
-            profile=current_access(cur,tenant_id,actor_id,'tasks','create')
+            if task_id:
+                company=_tenant(cur,tenant_id,lock=True)
+                task=_row(cur,tenant_id,_id(task_id,'task id'))
+                if not task:raise NativeTaskAccessError('task_unavailable',404)
+                deal=_deal(cur,tenant_id,task['deal_id'],active_only=False)
+                _task_actor(cur,tenant_id,company,task,deal,actor_id,'update')
+                profile=_profiles(cur,tenant_id,company,[actor_id])[int(actor_id)]
+            else:
+                profile=current_access(cur,tenant_id,actor_id,'tasks','create')
             policy=TenantPolicy(profile)
             if not policy.allows_action('customers','view'):raise NativeTaskAccessError('task_contact_unavailable',403)
             scope,params=scoped_sql(profile,'customers','view','c')
@@ -526,7 +534,7 @@ def get_task(tenant_id,task_id,*,actor_id=None,operation='view'):
 
 
 def _locked_task(cur,tenant_id,task_id):
-    cur.execute('''SELECT id,tenant_id,deal_id,responsible_id,created_by,access_responsible_id,status,updated_at,priority,resolution,origin,due_at,sales_handoff,sales_outcome FROM saas_crm_native_tasks
+    cur.execute('''SELECT id,tenant_id,deal_id,contact_id,responsible_id,created_by,access_responsible_id,status,updated_at,priority,resolution,origin,due_at,sales_handoff,sales_outcome FROM saas_crm_native_tasks
       WHERE tenant_id=%s::uuid AND id=%s::uuid AND archived_at IS NULL FOR UPDATE''',(tenant_id,task_id))
     return cur.fetchone()
 
@@ -580,6 +588,44 @@ def update_task(tenant_id,task_id,text,responsible_id,*,due_at=None,priority=Non
                 row['capabilities']=task_capabilities(TenantPolicy(_profiles(cur,tenant_id,company,[actor_id])[actor_id]),row,actor_id)
         conn.commit()
     return row
+
+def set_task_customer(tenant_id,task_id,contact_id,*,actor_id,expected_updated_at):
+    """Change only the task's contact; the selected record and deal stay unchanged."""
+    from tenant_crm_native_access import scoped_sql
+    task_id=_id(task_id,'task id')
+    contact_id=_id(contact_id,'contact id') if contact_id is not None else None
+    with _connect() as conn:
+        _require_schema(conn)
+        with conn.cursor() as cur:
+            company=_tenant(cur,tenant_id,lock=True)
+            task=_locked_task(cur,tenant_id,task_id)
+            if not task:raise NativeTaskAccessError('task_unavailable',404)
+            deal=_deal(cur,tenant_id,task['deal_id'],active_only=False)
+            _task_actor(cur,tenant_id,company,task,deal,actor_id,'update')
+            _check_version(task,expected_updated_at)
+            selected=None
+            if contact_id:
+                profile=_profiles(cur,tenant_id,company,[actor_id])[int(actor_id)]
+                predicate,args=scoped_sql(profile,'customers','view','c')
+                cur.execute(f"""SELECT c.id::text,c.display_name,c.phone FROM saas_crm_native_contacts c
+                  WHERE c.tenant_id=%s::uuid AND c.id=%s::uuid AND c.archived_at IS NULL
+                  AND ({predicate}) FOR SHARE OF c""",[tenant_id,contact_id,*args])
+                selected=cur.fetchone()
+                if selected is None:raise NativeTaskAccessError('task_contact_unavailable',404)
+            previous=str(task['contact_id']) if task.get('contact_id') else None
+            version=task['updated_at']
+            if previous!=contact_id:
+                cur.execute("""UPDATE saas_crm_native_tasks SET contact_id=%s::uuid,updated_at=clock_timestamp()
+                    WHERE tenant_id=%s::uuid AND id=%s::uuid RETURNING updated_at""",(contact_id,tenant_id,task_id))
+                version=cur.fetchone()['updated_at']
+                # Overrides belong to the former client, not to the new association.
+                cur.execute("""DELETE FROM saas_crm_task_customer_overrides
+                    WHERE tenant_id=%s::uuid AND source='native' AND task_ref=%s""",(tenant_id,task_id))
+                audit(cur,tenant_id,actor_id,task_id,'task_contact_changed',
+                      {'previous_contact_id':previous,'contact_id':contact_id})
+        conn.commit()
+    return {'task_id':task_id,'updated_at':version,'contact':selected}
+
 
 def set_task_state(tenant_id,task_id,status,*,resolution=None,sales_outcome=None,actor_id=None,expected_updated_at=None,connection=None):
     if status not in {'open','completed'}:raise ValueError('invalid task status')

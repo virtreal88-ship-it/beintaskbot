@@ -1232,6 +1232,20 @@ def test_native_task_phone_lookup_and_explicit_customer_binding(task_flow):
             assert status == 200 and card['task']['related_contact']['id'] == CONTACT
             assert card['task']['customer_name'] == 'Synthetic task client'
             assert card['task']['customer_phone'] == '+994 (50) 111-22-33'
+            old_version=card['task']['updated_at']
+            status, detached=await _post(http,tenant_cookie,{'action':'set_contact','contact_id':None,'expected_updated_at':old_version},
+                                        path=route+'/'+ident,query=_identity())
+            assert status==200 and detached['contact'] is None
+            _, card=await _get(http,tenant_cookie,extra={'task_id':ident})
+            assert card['task'].get('related_contact') is None and card['task']['deal_id'] is None
+            with f['factory']() as conn:
+                assert conn.execute('SELECT phone FROM saas_crm_native_contacts WHERE id=%s::uuid',(CONTACT,)).fetchone()['phone']=='+994 (50) 111-22-33'
+            command={'action':'set_contact','contact_id':CONTACT,'expected_updated_at':old_version}
+            status, _=await _post(http,tenant_cookie,command,path=route+'/'+ident,query=_identity())
+            assert status==409
+            command['expected_updated_at']=detached['updated_at']
+            status, attached=await _post(http,tenant_cookie,command,path=route+'/'+ident,query=_identity())
+            assert status==200 and attached['contact']['id']==CONTACT
             wrong = {**payload, 'customer_contact_id': _uuid('not-a-contact'), 'request_id': _uuid('no-contact-link')}
             status, _ = await _post(http, tenant_cookie, wrong, path=route, query=_identity())
             assert status == 404
