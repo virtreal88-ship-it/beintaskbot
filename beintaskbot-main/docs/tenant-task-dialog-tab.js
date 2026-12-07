@@ -341,6 +341,17 @@
           if(Array.isArray(result?.dialogs))for(const route of result.dialogs.filter(exactRoute))
             entries.push({key:routeKey(route),kind:route.deal_link_id?'deal-history':'operator',route});
         }
+        if(source==='native'&&uuid(row?.id)&&row?.contact_card_id){
+          try{
+            const {result}=await get(linkedTaskUrl(),{linked_dialogues:'1'},controller.signal);
+            if(!relevant())return;
+            if(Array.isArray(result?.dialogs))for(const route of result.dialogs.filter(exactRoute))
+              entries.push({key:routeKey(route),kind:'operator',route});
+          }catch(error){
+            if(!relevant())return;
+            if(!entries.length&&![401,403,404,409].includes(error.status))throw error;
+          }
+        }
         if(relevant())render(entries);
       }catch(error){
         if(!relevant())return;

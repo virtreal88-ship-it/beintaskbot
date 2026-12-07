@@ -166,3 +166,28 @@ test('Instagram task origin is looked up lazily and exact history waits for its 
   assert.equal(stopped,1);
   h.release();dom.window.close();
 });
+
+
+test('reopened task loads its saved WhatsApp route from the server again',async()=>{
+  let reads=0,opens=0;
+  const {mount,host,dom}=fixture(async url=>{
+    const u=new URL(url,'https://crm.test');
+    assert.equal(u.pathname,'/api/platform/crm/native/tasks/'+task);
+    assert.equal(u.searchParams.get('linked_dialogues'),'1');
+    assert.equal(u.searchParams.get('expected_tenant_id'),scope.expected_tenant_id);
+    reads++;
+    return response({success:true,result:{dialogs:[route,route]}});
+  },{mountConversation:(_,selected)=>{
+    assert.equal(selected.conversation_id,route.conversation_id);
+    return {open:async()=>{opens++;return true},release(){}};
+  }});
+  for(let i=0;i<2;i++){
+    const session=mount({source:'native',row:{id:task,contact_card_id:'00000000-0000-4000-8000-000000000010'}});
+    await flush();
+    assert.equal(host.querySelectorAll('[data-route-key]').length,1);
+    assert.equal(reads,i+1);
+    assert.equal(opens,i+1);
+    session.release();
+  }
+  dom.window.close();
+});

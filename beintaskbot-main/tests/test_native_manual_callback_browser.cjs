@@ -22,7 +22,7 @@ const getOrigin=provider=>({kind:'dialog',provider,channel_id:channel,conversati
    async function prepare(text){await waitForOptions();await modal.locator('#nativeTaskResponsible').selectOption('22');await modal.locator('#nativeTaskText').fill(text);}
    async function clear(){
     if(await modal.isVisible())await close.click();
-    const card=page.locator('#taskFlowCard.show [data-task-card-close]');
+    const card=page.locator('#taskFlowCard.show :is([data-crm-header-close],[data-task-card-close]):visible');
     if(await card.count())await card.click();
    }
    for(const origin of [null,{kind:'case',id:'support-case'},getOrigin('kommo'),{...getOrigin('connect'),conversation_id:''},{...getOrigin('instagram'),source_revision:''}]){
@@ -38,7 +38,7 @@ const getOrigin=provider=>({kind:'dialog',provider,channel_id:channel,conversati
    await waitForOptions();assert(!await field.isVisible());await clear();
    const connect=getOrigin('connect');
    assert(await open({origin:connect}));await prepare('Ordinary dialog task');
-   await modal.locator('#nativeTaskSave').click();await modal.waitFor({state:'hidden'});
+   await modal.locator(':is(#nativeTaskModal [data-crm-header-save],#nativeTaskSave):visible').click();await modal.waitFor({state:'hidden'});
    let posted=await writes();assert.equal(posted.length,1);assert.equal(posted[0].sales_callback,undefined);
    await clear();
    const source=getOrigin('instagram');
@@ -48,7 +48,7 @@ const getOrigin=provider=>({kind:'dialog',provider,channel_id:channel,conversati
    await product.fill('  Retail CRM  ');await business.fill('Retail');
    await request.selectOption('demo');
    await page.evaluate(()=>window.taskFlowFixture.dropNextWrite=true);
-   await modal.locator('#nativeTaskSave').click();
+   await modal.locator(':is(#nativeTaskModal [data-crm-header-save],#nativeTaskSave):visible').click();
    await modal.locator('#nativeTaskCheckSave:not([hidden])').waitFor();
    posted=await writes();assert.equal(posted.length,2);
    assert.deepEqual(posted[1].sales_callback,{product:'Retail CRM',business_type:'Retail',contact_request:'demo'});

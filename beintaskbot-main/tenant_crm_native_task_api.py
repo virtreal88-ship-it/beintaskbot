@@ -73,6 +73,12 @@ def handler(member_from_request,origin,logger):
                     from tenant_crm_native_tasks import find_task_customers
                     found=await record_read_io.run(find_task_customers,tenant,actor,request.query['customer_search'],request.query.get('task_id'))
                     return web.json_response({'success':True,**_jsonable(found)},headers={'Cache-Control':'no-store'})
+                if task_id and request.query.get('linked_dialogues')=='1' and not linked_read:
+                    if not {'expected_tenant_id','expected_user_id'} <= request.query.keys():
+                        raise NativeTaskAccessError('task_context_changed',409)
+                    from tenant_native_task_links import task_dialogs
+                    dialogs=await record_read_io.run(task_dialogs,profile,task_id)
+                    return web.json_response({'success':True,'result':{'dialogs':dialogs}},headers={'Cache-Control':'no-store'})
                 if task_id and request.query.get('sales_deals')=='1' and not linked_read:
                     if not {'expected_tenant_id','expected_user_id'} <= request.query.keys():
                         raise NativeTaskAccessError('task_context_changed',409)

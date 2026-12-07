@@ -27,6 +27,51 @@ def task_for_read(cur, profile, task_id):
     return profile,row
 
 
+def task_dialogs(profile, task_id):
+    """Return only ordinary-access WhatsApp routes for the task's current contact."""
+    import re
+    from tenant_crm_native_access import scoped_sql
+    from tenant_native_task_context import authorized_route
+    from tenant_dialog_compose_api import _display_route
+    from tenant_connect_direct_identity import verified_phone_jid
+    from tenant_connect_identity import conflicted
+    with _connect() as conn, conn.cursor() as cur:
+        current,task=task_for_read(cur,profile,task_id)
+        tenant=current['tenant_id']
+        if not task.get('contact_id'):
+            return []
+        predicate,args=scoped_sql(current,'customers','view','c')
+        cur.execute(f"""SELECT c.phone FROM saas_crm_native_contacts c
+            WHERE c.tenant_id=%s::uuid AND c.id=%s::uuid AND c.archived_at IS NULL AND ({predicate})""",
+            [tenant,task['contact_id'],*args])
+        phone=re.sub(r'[\s().-]','',str((cur.fetchone() or {}).get('phone') or ''))
+        if not re.fullmatch(r'\+[1-9][0-9]{5,14}',phone):
+            return []
+        cur.execute("""SELECT c.*,ch.name AS channel_name FROM saas_native_task_dialog_routes l
+            JOIN saas_connect_conversations c ON c.tenant_id=l.tenant_id AND c.connect_channel_id=l.channel_id
+              AND c.conversation_id=l.conversation_id AND c.lead_id=l.lead_id
+            JOIN saas_connect_channels ch ON ch.tenant_id=l.tenant_id AND ch.connect_channel_id=l.channel_id AND ch.active
+            WHERE l.tenant_id=%s::uuid AND l.task_id=%s::uuid AND l.contact_id=%s::uuid AND l.phone=%s
+            ORDER BY l.linked_at DESC,l.lead_id LIMIT 50""",(tenant,task_id,task['contact_id'],phone[1:]))
+        rows=cur.fetchall()
+        routes=[]
+        for row in rows:
+            route=_display_route(row)
+            if (verified_phone_jid(cur,tenant,route['channel_id'],route['conversation_id'])!=phone[1:]+'@s.whatsapp.net'
+                    or conflicted(cur,tenant,route['channel_id'],route['conversation_id'])):
+                continue
+            try:
+                _,_,_,visible=authorized_route(cur,current,route)
+            except TenantLinearError as error:
+                if error.status not in (401,403,404,409):
+                    raise
+                continue
+            if visible.get('owner_overview_read_only'):
+                route['owner_overview_read_only']=True
+            routes.append(route)
+        return routes
+
+
 def proof(cur, profile, ref, *, tiktok_thread=None):
     from tenant_crm_native_access import scoped_sql
     from tenant_native_task_context import authorized_route

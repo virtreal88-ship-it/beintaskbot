@@ -122,6 +122,18 @@ def migrate_native_contacts(cur):
         CHECK (length(trim(text)) > 0),
         CHECK ((channel_id IS NULL AND conversation_id='') OR (channel_id IS NOT NULL AND conversation_id<>''))
     )""")
+    cur.execute("""CREATE TABLE IF NOT EXISTS saas_native_task_dialog_routes (
+        tenant_id UUID NOT NULL REFERENCES saas_tenants(id) ON DELETE CASCADE,
+        task_id UUID NOT NULL REFERENCES saas_crm_native_tasks(id) ON DELETE CASCADE,
+        contact_id UUID NOT NULL,
+        phone TEXT NOT NULL,
+        channel_id UUID NOT NULL,
+        conversation_id TEXT NOT NULL,
+        lead_id BIGINT NOT NULL,
+        linked_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+        PRIMARY KEY (tenant_id,task_id,contact_id,phone,channel_id,conversation_id),
+        FOREIGN KEY (tenant_id,contact_id) REFERENCES saas_crm_native_contacts(tenant_id,id) ON DELETE CASCADE
+    )""")
     cur.execute("ALTER TABLE saas_crm_native_tasks ALTER COLUMN deal_id DROP NOT NULL")
     cur.execute("""ALTER TABLE saas_crm_native_tasks
         ADD COLUMN IF NOT EXISTS company_id UUID NULL,

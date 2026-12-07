@@ -1241,7 +1241,7 @@ def test_native_task_phone_lookup_and_explicit_customer_binding(task_flow):
             assert card['task']['customer_name'] == 'Synthetic task client'
             assert card['task']['customer_phone'] == '+994 (50) 111-22-33'
             old_version=card['task']['updated_at']
-            status, detached=await _post(http,tenant_cookie,{'action':'set_contact','contact_id':None,'expected_updated_at':old_version},
+            status, detached=await _post(http,tenant_cookie,{'action':'set_contact','contact_id':None,'expected_updated_at':old_version,**_identity()},
                                         path=route+'/'+ident,query=_identity())
             assert status==200 and detached['contact'] is None
             _, card=await _get(http,tenant_cookie,extra={'task_id':ident})

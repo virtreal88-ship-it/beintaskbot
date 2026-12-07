@@ -32,7 +32,7 @@ const initial=()=>{
       await page.route('https://fixture.test/app**',r=>r.fulfill({contentType:'text/html',body:appHtml()}));
       await page.goto('https://fixture.test/app?view=tasks&lang=ru');
       await page.waitForFunction(()=>window.tenantTaskFlow?.sourceActions('native').view);
-      const section=page.locator('[data-task-sales-handoff]'),phone=section.locator('[data-task-sales-phone]'),close=page.locator('[data-task-card-close]');
+      const section=page.locator('[data-task-sales-handoff]'),phone=section.locator('[data-task-sales-phone]'),close=page.locator('#taskFlowCard :is([data-crm-header-close],[data-task-card-close]):visible');
       const open=()=>page.evaluate(()=>window.tenantTaskFlow.open('native',window.taskFlowFixture.task,{push:false}));
       assert(!await section.count(),'list does not render sales detail fields');
       assert(await open());await section.waitFor();

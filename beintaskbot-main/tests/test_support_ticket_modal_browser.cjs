@@ -446,7 +446,7 @@ function installCardFixture(){
    await page.locator('#nativeEntityCard .close').click();
    await page.getByRole('button',{name:/Kommo fixture deal/}).click();
    await page.locator('#dealModal').getByText(/Сделка недоступна/).waitFor();
-   await page.locator('#closeModal').click();
+   await page.locator('#dealModal :is([data-crm-header-close],#closeModal):visible').click();
    assert.deepEqual(await page.evaluate(()=>notificationCaseFixture.openedRecords),[
      '/api/platform/crm/native/deals/native-id','/api/platform/crm/deal?lead_id=42'
    ]);

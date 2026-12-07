@@ -247,7 +247,7 @@ async function checkCreateTaskFromDeal(browser,native){
       await create.click();
       await form.locator('#nativeTaskText').fill('Задача из карточки сделки');
       await form.locator('#nativeTaskResponsible').selectOption('22');
-      await form.locator('#nativeTaskSave').click();
+      await form.locator(':is(#nativeTaskModal [data-crm-header-save],#nativeTaskSave):visible').click();
       await deal.getByText('Задача из карточки сделки').waitFor();
       const write=await page.evaluate(()=>taskFlowFixture.calls.find(call=>call.method==='POST'&&call.path.includes('/tasks')));
       assert.equal(write.path,'/api/platform/crm/native/tasks');
@@ -696,7 +696,7 @@ async function checkDealDialogueRecovery(browser){
           await open(page,true);
           assert.equal(await stage.inputValue(),'3');
           if(width<900)await modal.locator('[data-deal-pane=data]').click();
-          await modal.locator('[data-native-card-edit]').click();
+          await modal.locator(':is([data-crm-header-save],[data-native-card-edit]):visible').click();
           await page.locator('#nativeDealModal.show').waitFor();
           assert.equal(await page.locator('#nativeDealTitle').inputValue(),'Подключение кассового модуля');
         }else{

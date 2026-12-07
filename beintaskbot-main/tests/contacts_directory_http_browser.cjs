@@ -89,7 +89,7 @@ assert(origin && mode && actor && nativeId, 'Required isolated HTTP fixture is m
     await cardBounds();
   };
   const closeCard = async () => {
-    await page.locator('#nativeEntityCard.show [data-native-card-close]').first().click();
+    await page.locator('#nativeEntityCard.show :is([data-crm-header-close],[data-native-card-close]):visible').first().click();
     await page.waitForFunction(() => !document.getElementById('nativeEntityCard').classList.contains('show'));
   };
   const source = async value => {
@@ -398,7 +398,7 @@ assert(origin && mode && actor && nativeId, 'Required isolated HTTP fixture is m
         await nativeCard();
         await screenshot('native-card');
         if(actor===11) {
-          await page.locator('#nativeEntityCard [data-native-card-edit]').click();
+          await page.locator('#nativeEntityCard :is([data-crm-header-save],[data-native-card-edit]):visible').click();
           await page.waitForFunction(()=>!document.querySelector('#nativeContactForm [type=submit]').disabled);
           await page.locator('#nativeContactName').click();
           assert.equal(await page.locator('#nativeContactName').evaluate(node=> {

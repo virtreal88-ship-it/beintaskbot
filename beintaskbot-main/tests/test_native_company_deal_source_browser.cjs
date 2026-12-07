@@ -26,7 +26,7 @@ const server=http.createServer((req,res)=>{const u=new URL(req.url,'http://fixtu
    assert.deepEqual((await posts(page))[0].body,{company_id:ids.otherCompany,unlink:false});assert.equal((await posts(page))[0].path,'/api/platform/crm/native/deals/'+ids.deal+'/company-link');
    const bounds=await page.locator('#nativeEntityCard .modal-card').boundingBox();assert(bounds&&bounds.x>=0&&bounds.x+bounds.width<=width+1,'card fits viewport');await page.screenshot({path:'/tmp/crm-source-deal-'+width+'.png'});
    await page.evaluate(()=>{nativeTaskFixture.relationError='scoped_relation_sync_not_configured'});await page.locator('[data-deal-unlink-company]').click();await page.locator('#nativeEntityBody [role=alert]').waitFor();assert.match(await page.locator('#nativeEntityBody [role=alert]').textContent(),/Əlaqə dəyişdirilmədi/);assert.equal((await posts(page)).length,2);assert.equal(await page.evaluate(()=>nativeTaskFixture.deals[0].company_id),ids.otherCompany,'409 leaves link unchanged');
-   await page.evaluate(()=>{nativeTaskFixture.relationError=null;nativeTaskFixture.holdRelations=true});await page.locator('[data-deal-unlink-company]').click();await page.evaluate(()=>document.querySelector('[data-deal-unlink-company]').click());await page.waitForFunction(()=>nativeTaskFixture.pendingRelations.length===1);assert.equal((await posts(page)).length,3);await page.locator('[data-native-card-close]').first().click();await page.evaluate(()=>nativeTaskFixture.pendingRelations.shift()());await page.waitForTimeout(50);assert.equal(await page.locator('#nativeEntityCard').isVisible(),false,'late response cannot reopen');assert.deepEqual(b.errors,[]);
+   await page.evaluate(()=>{nativeTaskFixture.relationError=null;nativeTaskFixture.holdRelations=true});await page.locator('[data-deal-unlink-company]').click();await page.evaluate(()=>document.querySelector('[data-deal-unlink-company]').click());await page.waitForFunction(()=>nativeTaskFixture.pendingRelations.length===1);assert.equal((await posts(page)).length,3);await page.locator('#nativeEntityCard :is([data-crm-header-close],[data-native-card-close]):visible').first().click();await page.evaluate(()=>nativeTaskFixture.pendingRelations.shift()());await page.waitForTimeout(50);assert.equal(await page.locator('#nativeEntityCard').isVisible(),false,'late response cannot reopen');assert.deepEqual(b.errors,[]);
   }catch(error){throw await diagnose(b.page,error)}finally{await b.context.close()}
   b=await setup(width,{companyUpdate:true,dealUpdate:false});try{const{page,ids}=b;if(await page.locator('#nativeCrmNav').getAttribute('open')===null)await page.locator('#nativeCrmNav > summary').click();await page.locator('.nav [data-view=companies]').click();await page.locator(`[data-native-open="company:${ids.company}"]`).click();await page.locator('[data-company-tab=deals]').click();await page.locator('#companyCardDealSelect').selectOption(ids.otherDeal);await page.locator('[data-company-link=deal]').click();await page.waitForFunction(()=>nativeTaskFixture.deals[1].company_id===nativeTaskFixture.ids.company);assert.deepEqual((await posts(page))[0].body,{action:'link_deal',entity_id:ids.otherDeal});await page.locator('[data-company-tab=deals]').click();await page.locator('[data-company-unlink=deal]').first().click();await page.waitForFunction(()=>nativeTaskFixture.deals[0].company_id===null);assert.equal((await posts(page))[1].body.action,'unlink_deal');await page.screenshot({path:'/tmp/crm-source-company-'+width+'.png'});assert.deepEqual(b.errors,[]);}catch(error){throw await diagnose(b.page,error)}finally{await b.context.close()}
   b=await setup(width,{companyUpdate:true});try{const{page,ids}=b;
@@ -38,7 +38,7 @@ const server=http.createServer((req,res)=>{const u=new URL(req.url,'http://fixtu
    const companyNumber=page.locator('[data-company-panel=general] [data-i18n=companyRegistrationNumber]');
    assert.equal(await companyNumber.innerText(),'Qeydiyyat nömrəsi');
    assert.match(await page.locator('#companySearch').getAttribute('placeholder'),/qeydiyyat nömrəsi/);
-   await page.locator('#nativeEntityCard [data-native-card-edit]').click();
+   await page.locator('#nativeEntityCard :is([data-crm-header-save],[data-native-card-edit]):visible').click();
    const account=page.locator('#nativeCompanyOperatorAccount');
    await account.waitFor();assert.equal(await account.inputValue(),'@test');
    assert(await page.locator('#nativeCompanyModal').getByLabel('Qeydiyyat nömrəsi',{exact:true}).isVisible());
@@ -48,10 +48,10 @@ const server=http.createServer((req,res)=>{const u=new URL(req.url,'http://fixtu
    await page.locator('#nativeCompanyModal').waitFor({state:'hidden'});
    const writes=await posts(page);assert.equal(writes.length,1);
    assert.equal(writes[0].body.name,'Local display name');assert(!('operator_account' in writes[0].body));
-   if(await page.locator('#nativeEntityCard').isVisible())await page.locator('#nativeEntityCard button.close[data-native-card-close]').click();
+   if(await page.locator('#nativeEntityCard').isVisible())await page.locator('#nativeEntityCard :is([data-crm-header-close],button.close[data-native-card-close]):visible').click();
    await openCompany(ids.company);await page.locator('[data-company-operator-account]').waitFor();
    assert.equal(await page.locator('#nativeEntityTitle').textContent(),'Local display name');
-   await page.locator('#nativeEntityCard button.close[data-native-card-close]').click();
+   await page.locator('#nativeEntityCard :is([data-crm-header-close],button.close[data-native-card-close]):visible').click();
    await openCompany(ids.otherCompany);await page.locator('[data-company-panel=general]').waitFor();
    assert.equal(await page.locator('[data-company-operator-account]').count(),0);
    assert.deepEqual(b.errors,[]);

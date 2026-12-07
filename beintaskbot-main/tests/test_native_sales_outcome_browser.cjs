@@ -61,7 +61,7 @@ const fixture=()=>{
    await page.goto('https://fixture.test/app?view=tasks&lang=ru');
    await page.waitForFunction(()=>window.tenantTaskFlow?.sourceActions('native').view);
    const choose=page.locator('#nativeTaskSalesOutcome'),note=page.locator('#nativeTaskResolution'),display=page.locator('[data-task-sales-outcome-saved]');
-   const action=page.locator('[data-task-card-state]'),submit=page.locator('[data-native-complete-confirm]'),cancel=page.locator('[data-task-cancel-complete]'),popup=page.locator('#nativeTaskCompletionDialog'),close=page.locator('#taskFlowCard [data-task-card-close]');
+   const action=page.locator('[data-task-card-state]'),submit=page.locator('[data-native-complete-confirm]'),cancel=page.locator('[data-task-cancel-complete]'),popup=page.locator('#nativeTaskCompletionDialog'),close=page.locator('#taskFlowCard :is([data-crm-header-close],[data-task-card-close]):visible');
    const open=()=>page.evaluate(()=>window.tenantTaskFlow.open('native',window.taskFlowFixture.task,{push:false}));
    const linked=()=>page.evaluate(()=>window.tenantTaskFlow.openLinkedTask(window.taskFlowFixture.task,{type:'deal',id:window.taskFlowFixture.deal}));
    const state=params=>page.evaluate(params=>Object.assign(window.salesOutcomeFixture,params),params);
