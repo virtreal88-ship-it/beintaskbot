@@ -1248,7 +1248,7 @@ def test_native_task_phone_lookup_and_explicit_customer_binding(task_flow):
             assert card['task'].get('related_contact') is None and card['task']['deal_id'] is None
             with f['factory']() as conn:
                 assert conn.execute('SELECT phone FROM saas_crm_native_contacts WHERE id=%s::uuid',(CONTACT,)).fetchone()['phone']=='+994 (50) 111-22-33'
-            command={'action':'set_contact','contact_id':CONTACT,'expected_updated_at':old_version}
+            command={'action':'set_contact','contact_id':CONTACT,'expected_updated_at':old_version,**_identity()}
             status, _=await _post(http,tenant_cookie,command,path=route+'/'+ident,query=_identity())
             assert status==409
             command['expected_updated_at']=detached['updated_at']
@@ -1315,3 +1315,31 @@ def test_external_completion_local_approval_and_rollback_never_dispatch(task_flo
                                (A, command['request_id'])).fetchone()
         assert decided['outcome'] == 'approved'
     assert not f['provider'].calls
+
+
+def test_task_whatsapp_link_persists_without_duplicate_and_hides_after_client_change(task_flow, monkeypatch):
+    from tenant_dialog_compose_api import _link_task_dialog
+    import tenant_native_task_links as links
+    factory=task_flow['factory']
+    monkeypatch.setattr(links,'_connect',factory)
+    monkeypatch.setattr('tenant_native_task_context.authorized_route',lambda *a:(A,11,None,{}))
+    monkeypatch.setattr('tenant_connect_direct_identity.verified_phone_jid',lambda *a:'994501112233@s.whatsapp.net')
+    monkeypatch.setattr('tenant_connect_identity.conflicted',lambda *a:False)
+    task=native_tasks.create_task(A,None,'Synthetic saved WhatsApp conversation',11,actor_id=11,created_by=11,
+                                  customer_contact_id=CONTACT,idempotency_key=_uuid('whatsapp-link-task'))
+    task_id=str(task['id'])
+    jid='994501112233@s.whatsapp.net'
+    with factory() as conn, conn.cursor() as cur:
+        cur.execute("UPDATE saas_crm_native_contacts SET phone='+994 (50) 111-22-33' WHERE id=%s::uuid",(CONTACT,))
+        cur.execute("INSERT INTO saas_connect_conversations(tenant_id,connect_channel_id,conversation_id,contact_name)"
+                    " VALUES (%s::uuid,%s::uuid,%s,'Synthetic client') RETURNING lead_id",(A,CA,jid))
+        lead=cur.fetchone()['lead_id']
+        for _ in range(2):
+            _link_task_dialog(cur,A,{'task_id':task_id,'phone':'994501112233'},CONTACT,
+                              {'channel_id':CA,'conversation_id':jid,'lead_id':lead})
+    profile={'tenant_id':A,'telegram_id':11}
+    assert [row['lead_id'] for row in links.task_dialogs(profile,task_id)]==[lead]
+    with factory() as conn:
+        conn.execute("UPDATE saas_crm_native_contacts SET phone='+994501000000' WHERE id=%s::uuid",(CONTACT,))
+    assert links.task_dialogs(profile,task_id)==[]
+    assert not task_flow['provider'].calls

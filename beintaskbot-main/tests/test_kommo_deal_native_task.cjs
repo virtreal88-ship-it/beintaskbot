@@ -31,6 +31,7 @@ const dealTitle='<b>Exact title & original text</b>';
     await settle();
     const taskText=$('nativeTaskText').value+'Call the client.';
     $('nativeTaskText').value=taskText;
+    $('nativeTaskDue').value='2099-11-10T10:30';
     $('nativeTaskResponsible').value='11';
     $('nativeTaskResponsible').dispatchEvent(new w.Event('change'));
     $('nativeTaskForm').dispatchEvent(new w.Event('submit',{cancelable:true}));

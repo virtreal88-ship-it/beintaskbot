@@ -443,7 +443,7 @@ function installCardFixture(){
    await page.getByRole('button',{name:/Native fixture deal/}).click();
    await page.locator('#nativeEntityCard').getByText(/Сделка недоступна/).waitFor();
    assert.equal(await page.locator('#nativeEntityCard').getAttribute('data-type'),'deal');
-   await page.locator('#nativeEntityCard .close').click();
+   await page.locator('#nativeEntityCard :is([data-crm-header-close],.close):visible').click();
    await page.getByRole('button',{name:/Kommo fixture deal/}).click();
    await page.locator('#dealModal').getByText(/Сделка недоступна/).waitFor();
    await page.locator('#dealModal :is([data-crm-header-close],#closeModal):visible').click();

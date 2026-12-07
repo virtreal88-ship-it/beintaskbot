@@ -170,7 +170,7 @@ assert(origin && mode && actor && nativeId, 'Required isolated HTTP fixture is m
       await control('native-revoke');
       const currentProof=page.waitForResponse(response=>new URL(response.url()).pathname==='/api/platform/me');
       const receipt=page.waitForResponse(response=>response.request().method()==='POST' && new URL(response.url()).pathname==='/api/platform/crm/native/contacts/'+nativeId);
-      await page.locator('#nativeContactForm [type=submit]').click();
+      await page.locator('#nativeContactModal :is([data-crm-header-save], #nativeContactForm [type=submit]):visible').click();
       assert.equal((await receipt).status(),403);
       assert.equal((await currentProof).status(),200);
       await page.waitForFunction(mode=>JSON.stringify([...(window.tenantProfileSnapshot?.member?.permissions||[])].sort())===
@@ -458,7 +458,7 @@ assert(origin && mode && actor && nativeId, 'Required isolated HTTP fixture is m
         await page.waitForFunction(()=>!document.querySelector('#nativeContactForm [type=submit]').disabled);
         const newId=await page.locator('#nativeContactId').inputValue();
         await control('malformed-write');
-        await page.locator('#nativeContactForm [type=submit]').click();
+        await page.locator('#nativeContactModal :is([data-crm-header-save], #nativeContactForm [type=submit]):visible').click();
         await page.locator('#contactsCheckSave').waitFor();
         assert.equal(await page.locator('#nativeContactForm [type=submit]').isDisabled(),true);
         assert.equal(writes.length,1,'Malformed successful HTTP confirmation cannot cause a second create');
@@ -487,7 +487,7 @@ assert(origin && mode && actor && nativeId, 'Required isolated HTTP fixture is m
         await page.locator('[data-contact-edit="'+newId+'"]').click();
         await page.waitForFunction(()=>!document.querySelector('#nativeContactForm [type=submit]').disabled);
         await page.locator('#nativeContactName').fill('Browser isolated edited');
-        await page.locator('#nativeContactForm [type=submit]').click();
+        await page.locator('#nativeContactModal :is([data-crm-header-save], #nativeContactForm [type=submit]):visible').click();
         await page.waitForFunction(()=>!document.getElementById('nativeContactModal').classList.contains('show'));
         await settled();
         await open('native:'+newId);
