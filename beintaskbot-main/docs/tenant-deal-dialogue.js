@@ -1,6 +1,6 @@
 /* The deal owns selection and visibility. The operator pane owns the conversation. */
 (() => {
-  function mount({panel,chat,modal,source,id,member,api,current,resumeChat}){
+  function mount({panel,chat,modal,source,id,member,api,current,legacyChat,openLegacyChat}){
     const c=({
       ru:{title:'Диалоги',loading:'Загружаем диалог…',empty:'К сделке не привязан доступный диалог.',error:'Не удалось загрузить диалог.',retry:'Повторить',choose:'Выберите диалог',back:'К выбору диалога',direct:'Напрямую',contact:'По контакту',company:'По компании',relationshipError:'Часть связей CRM временно недоступна.',responsible:'Ответственный'},
       az:{title:'Dialoqlar',loading:'Dialoq yüklənir…',empty:'Sövdələşməyə əlçatan dialoq bağlanmayıb.',error:'Dialoqu yükləmək mümkün olmadı.',retry:'Təkrar et',choose:'Dialoq seçin',back:'Dialoq seçiminə qayıt',direct:'Birbaşa',contact:'Əlaqəyə görə',company:'Şirkətə görə',relationshipError:'CRM əlaqələrinin bir qismi müvəqqəti əlçatan deyil.',responsible:'Məsul şəxs'},
@@ -61,12 +61,13 @@
     layout.append(sidebar,main);
     panel.append(sourceControl,layout);
     const slot=document.createComment('deal chat position');
-    let active=false,disposed=false,resumeNeeded=false,request,conversation,routes,selection,historyRequest;
+    let active=false,disposed=false,request,conversation,routes,selection,historyRequest;
     let relationshipError=false;
     let phoneRequest,autoLinkRequest,sourceRequest,autoSettings,canFindWhatsApp=false;
     const snapshots=new Map();
     const routeButtons=new Map();
-    const routeKey=route=>JSON.stringify([route.provider,String(route.lead_id),route.channel_id,route.conversation_id,route.deal_link_id||'']);
+    const legacy=legacyChat?{...legacyChat,provider:'kommo',lead_id:String(id),legacy:true}:null;
+    const routeKey=route=>JSON.stringify([route.legacy?'legacy_kommo':route.provider,String(route.lead_id),route.channel_id,route.conversation_id,route.deal_link_id||'']);
     const relationLabel=route=>route.relation==='company'?c.company:route.relation==='contact'?c.contact:route.relation==='direct'?c.direct:'';
     const visible=()=>active&&!disposed&&current()&&panel.isConnected&&!panel.hidden;
     function button(label,callback){
@@ -75,7 +76,7 @@
       return node;
     }
     const routeName=route=>route.customer_name||route.channel_name||(route.provider==='connect'?'WhatsApp':c.title);
-    const routeMeta=route=>[route.provider==='connect'?'WhatsApp':'',route.channel_name,route.customer_phone]
+    const routeMeta=route=>[route.provider==='connect'?'WhatsApp':route.provider==='kommo'?'Kommo':'',route.channel_name,route.customer_phone]
       .filter((part,index,all)=>part&&all.indexOf(part)===index).join(' · ');
     function routeIdentity(route){
       const name=routeName(route), avatar=document.createElement('span'), content=document.createElement('span'),
@@ -90,6 +91,7 @@
       if(details&&details!==name){meta.textContent=details;content.append(meta);}
       return {avatar,content};
     }
+    const mergeLegacy=items=>legacy&&!items.some(route=>route.provider==='kommo'&&String(route.lead_id)===String(id))?[legacy,...items]:items;
     function updateSelection(route){
       selection=route;
       const selected=route?routeKey(route):null;
@@ -290,7 +292,7 @@
         const next=refreshed.result?.dialogs||[];
         const linked=next.find(item=>item.deal_link_id===linkId);
         if(!linked)return;
-        routes=next;
+        routes=mergeLegacy(next);
         renderChoices();
         autoSettings=refreshed.result?.auto_whatsapp||(autoSettings&&{...autoSettings,locked:true});
         renderSource();
@@ -361,12 +363,15 @@
       if(!visible())return;
       stopConversation();
       updateSelection(route);
+      if(route.legacy){
+        tools.replaceChildren();
+        chat.replaceWith(slot);body.append(chat);openLegacyChat?.();
+        return;
+      }
       if(route.deal_link_id&&!full){void showLinked(route);return;}
       tools.replaceChildren();
       appendResponsible(route);const notice=relationshipNotice();if(notice)tools.append(notice);
       if(route.deal_link_id)tools.append(button(linkedCopy.scoped,()=>show(route)));
-      chat.replaceWith(slot);
-      resumeNeeded=true;
       const cached=snapshots.get(routeKey(route));
       conversation=window.tenantOperator?.mountConversation(body,cached?.dialog||route,{
         snapshot:cached,
@@ -392,7 +397,7 @@
     }
     async function resolve(preferredLink=null){
       if(!visible()||request)return;
-      if(!member||!window.tenantOperator?.hasRight('dialogs')){message(c.empty);return;}
+      if(!member||!window.tenantOperator?.hasRight('dialogs')){if(legacy){routes=[legacy];renderChoices();void show(legacy);}else message(c.empty);return;}
       const controller=new AbortController();
       request=controller;
       relationshipError=false;
@@ -409,7 +414,7 @@
       try{
         const response=await api('/api/platform/ai/dialogs/for-deal?'+query,{signal:controller.signal});
         if(!visible()||controller.signal.aborted)return;
-        routes=response.result?.dialogs||[];
+        routes=mergeLegacy(response.result?.dialogs||[]);
         renderChoices();
         relationshipError=!!Object.keys(response.result?.source_errors||{}).length;
         canFindWhatsApp=response.result?.can_find_whatsapp===true;
@@ -417,13 +422,13 @@
         renderSource();
         const selected=typeof preferredLink==='string'&&routes.find(route=>route.deal_link_id===preferredLink);
         if(selected)void show(selected);
-        else if(routes.length===1)void show(routes[0]);
-        else if(routes.length)choose();
+        else if(routes.length)void show(routes.find(item=>item.provider==='kommo'&&String(item.lead_id)===String(id))||routes[0]);
         else if(relationshipError)message(c.error,resolve);
         else message(c.empty);
       }catch(error){
         if(!visible()||controller.signal.aborted)return;
-        if([401,403,404].includes(error.status))message(c.empty);
+        if(legacy){routes=[legacy];renderChoices();void show(legacy);}
+        else if([401,403,404].includes(error.status))message(c.empty);
         else message(c.error,resolve);
       }finally{
         clearTimeout(timeout);
@@ -445,7 +450,7 @@
       hide();
       snapshots.clear();
       observer.disconnect();
-      panel.removeEventListener('deal-pane-changed',changePane);
+      panel.removeEventListener('deal-pane-changed',changePane);modal.removeEventListener('deal-dialogues-refresh',refreshRelations);
     }
     function changePane(event){
       if(event.detail.selected==='dialog'){
@@ -456,15 +461,20 @@
         else void resolve();
       }else{
         if(active)hide();
-        if(event.detail.selected==='chat'&&resumeNeeded){
-          resumeNeeded=false;
-          resumeChat();
-        }
+
       }
     }
-    const observer=new MutationObserver(()=>{if(!current()||!panel.isConnected)dispose();});
+    function refreshRelations(){
+      if(!current()||disposed)return;
+      request?.abort();request=null;stopConversation(false);snapshots.clear();
+      routes=null;updateSelection(null);renderChoices();
+      if(visible())void resolve();
+    }
+    modal.addEventListener('deal-dialogues-refresh',refreshRelations);
+    const observer=new MutationObserver(()=>{if(!panel.isConnected||!current()&&modal.dataset.dealTaskCover!=='true')dispose();});
     observer.observe(modal,{attributes:true,attributeFilter:['class','data-revision','data-type'],subtree:true,childList:true});
     panel.addEventListener('deal-pane-changed',changePane);
+    if(!panel.hidden){active=true;void resolve();}
     return {dispose};
   }
   window.tenantDealDialogue={mount};

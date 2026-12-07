@@ -63,3 +63,43 @@ def read(tenant,actor,deal_id,*,before=None):
         # A deal read is not permission to enumerate old staff identities.
         entries.append(event)
     return {'events':entries,'next_before':rows[49]['id'] if len(rows)>50 else None}
+
+
+def notes(tenant,actor,deal_id,*,request_id=None,text=None):
+    """Local internal notes for an exact native deal; do not send them to its client."""
+    ident=identifier(deal_id)
+    writing=request_id is not None
+    if writing:
+        request_id=identifier(request_id)
+        if not isinstance(text,str) or not text.strip() or len(text)>10000:
+            raise ValueError('invalid note')
+        text=text.strip()
+    with _connect() as conn,conn.cursor() as cur:
+        profile=current_access(cur,tenant,actor,'deals','update' if writing else 'view')
+        access,params=scoped_sql(profile,'deals','update' if writing else 'view','d')
+        cur.execute(f"""SELECT 1 FROM saas_crm_native_deals d
+          WHERE d.tenant_id=%s::uuid AND d.id=%s::uuid AND d.archived_at IS NULL AND ({access}) FOR SHARE OF d""",[tenant,ident,*params])
+        if not cur.fetchone():
+            raise CRMAccessError('deal_unavailable',404)
+        if writing:
+            cur.execute("""INSERT INTO saas_tenant_audit_events
+              (id,tenant_id,actor_telegram_id,action,entity_type,entity_id,payload,created_at)
+              VALUES(%s::uuid,%s::uuid,%s,'crm_deal_note','native_deal',%s,%s::jsonb,clock_timestamp())
+              ON CONFLICT(id) DO NOTHING""",(request_id,tenant,actor,ident,json.dumps({'text':text})))
+            cur.execute("""SELECT id::text AS id,created_at,payload->>'text' AS text FROM saas_tenant_audit_events
+              WHERE id=%s::uuid AND tenant_id=%s::uuid AND actor_telegram_id=%s AND entity_id=%s
+                AND entity_type='native_deal' AND action='crm_deal_note'""",(request_id,tenant,actor,ident))
+            saved=cur.fetchone()
+            if not saved or saved['text']!=text:raise CRMAccessError('deal_note_conflict',409)
+            conn.commit()
+            return {'note':saved}
+        from tenant_policy import TenantPolicy
+        can_create=False
+        if TenantPolicy(profile).allows_action('deals','update'):
+            update,update_args=scoped_sql(profile,'deals','update','d')
+            cur.execute(f"SELECT 1 FROM saas_crm_native_deals d WHERE d.tenant_id=%s::uuid AND d.id=%s::uuid AND d.archived_at IS NULL AND ({update})",[tenant,ident,*update_args])
+            can_create=bool(cur.fetchone())
+        cur.execute("""SELECT id::text AS id,created_at,payload->>'text' AS text FROM saas_tenant_audit_events
+          WHERE tenant_id=%s::uuid AND entity_id=%s AND entity_type='native_deal' AND action='crm_deal_note'
+          ORDER BY created_at DESC,id DESC LIMIT 50""",(tenant,ident))
+        return {'notes':cur.fetchall(),'can_create':can_create}

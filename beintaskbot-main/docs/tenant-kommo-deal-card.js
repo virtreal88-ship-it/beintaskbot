@@ -108,7 +108,19 @@
     .deal-operator-company-entry>h3{margin-bottom:9px}
     :is(#dealInfoPanel,#nativeDealInfoPanel) .deal-operator-company-entry>button{box-sizing:border-box;width:100%;min-height:44px;text-align:start;white-space:normal;overflow-wrap:anywhere}
     .deal-card-layout .chat-placeholder{display:flex;flex:1;min-height:0;min-width:0;flex-direction:column;overflow:hidden;padding:0;margin:0;border:0;border-radius:0}
-    .deal-feed-panel{flex:1;min-height:0;overflow:auto;overscroll-behavior:contain;padding:12px 16px}
+    .deal-feed-panel{display:flex;flex-direction:column;flex:1;min-height:0;overflow:hidden}
+    .deal-feed-scroll{min-height:0;flex:1;overflow:auto;overscroll-behavior:contain;padding:12px 16px}
+    .deal-feed-compose{flex:none;margin:0 12px 12px;padding:10px 12px;border:1px solid var(--line);border-radius:16px;display:grid;gap:8px}
+    .deal-feed-compose[hidden]{display:none}
+    .deal-feed-compose-nav{display:flex;gap:12px}
+    .deal-feed-compose-nav button{font:inherit;padding:4px 2px;color:var(--muted);border:0;border-bottom:2px solid transparent;border-radius:0;background:transparent}
+    .deal-feed-compose-nav [aria-pressed=true]{color:var(--ink);border-bottom-color:currentColor}
+    .deal-feed-compose textarea{box-sizing:border-box;display:block;width:100%;min-height:56px;resize:vertical;border:0;background:transparent;color:var(--ink);font:inherit;padding:6px}
+    .deal-feed-compose-footer{display:flex;gap:8px;justify-content:flex-end;align-items:center;flex-wrap:wrap}
+    .deal-feed-compose-footer [role=status]:empty{display:none}
+    [data-deal-timeline]>.deal-feed-entry:not(.deal-feed-system){width:min(85%,100%);margin-inline-start:auto;border-radius:16px}
+    [data-deal-timeline]>.deal-feed-system{width:100%;text-align:center;border:0;background:transparent;padding-block:3px}
+    .deal-feed-system small{margin:0}
     .deal-feed-panel :is([data-related-tasks],[data-related-notes]):empty,.deal-feed-actions>section:empty{display:none}
     .deal-feed-panel:has([aria-busy=true]) [data-deal-timeline]>.deal-card-empty{display:none}
     .deal-feed-actions{display:flex;justify-content:flex-end;align-items:flex-start;flex-wrap:wrap;gap:8px}
@@ -279,7 +291,8 @@
     const feedActions=document.createElement('div');feedActions.className='deal-feed-actions';
     const timeline=document.createElement('div');timeline.dataset.dealTimeline='';
     const empty=document.createElement('p');empty.className='deal-card-empty';empty.textContent=locale.emptyFeed;timeline.append(empty);
-    feed.append(feedActions,timeline);
+    const scroll=document.createElement('div');scroll.className='deal-feed-scroll';scroll.append(feedActions,timeline);
+    const feedComposer=createFeedComposer(isCurrent);feed.append(scroll,feedComposer.form);
     for(const section of sections){
       section.node.dataset.dealPanel=section.key;
       if(section.key==='general'){info.append(section.node);continue;}
@@ -295,22 +308,23 @@
     const dialog=document.createElement('section');
     dialog.id=host.id+'LinkedDialog';dialog.className='deal-linked-dialog';
     const dialogueName=({ru:'Диалог',az:'Dialoq',en:'Dialogue'})[window.tenantI18n?.language]||'Dialoq';
-    main.append(chat,feed,dialog);
+    const parking=document.createElement('div');parking.hidden=true;parking.append(chat);
+    main.append(parking,feed,dialog);
     host.classList.add('deal-card-layout');host.replaceChildren(columns);
     chatHeader.append(...actions);
-    const panels={chat,data:info,feed,dialog},names={chat:c.chat,data:c.data,feed:locale.feed,dialog:dialogueName};
-    const mobileOrder=['chat','data','feed','dialog'],desktopOrder=['chat','feed','dialog'];
+    const panels={data:info,feed,dialog},names={data:c.data,feed:locale.feed,dialog:dialogueName};
+    const mobileOrder=['data','feed','dialog'],desktopOrder=['feed','dialog'];
     const buttons=Object.fromEntries(mobileOrder.map(key=>{
       const button=document.createElement('button');button.type='button';button.textContent=names[key];button.dataset.dealPane=key;
       button.dataset.dealTab=key;button.id=host.id+'Tab'+key;button.setAttribute('role','tab');button.setAttribute('aria-controls',panels[key].id);
       button.onclick=()=>select(key);tabs.append(button);return [key,button];
     }));
     const media=window.matchMedia?.('(min-width:900px)');
-    let selected='chat',feedStarted=false;
+    let selected='feed',feedStarted=false;
     function display(){
       const desktop=media?.matches===true;
-      if(desktop&&selected==='data')selected='chat';
-      info.hidden=!desktop&&selected!=='data';chat.hidden=selected!=='chat';feed.hidden=selected!=='feed';dialog.hidden=selected!=='dialog';
+      if(desktop&&selected==='data')selected='feed';
+      info.hidden=!desktop&&selected!=='data';feed.hidden=selected!=='feed';dialog.hidden=selected!=='dialog';
       for(const key of mobileOrder){
         buttons[key].setAttribute('aria-selected',String(key===selected));buttons[key].tabIndex=key===selected?0:-1;
         panels[key].setAttribute('role',key==='data'&&desktop?'region':'tabpanel');
@@ -327,11 +341,14 @@
       const previous=selected;
       selected=key;display();
       dialog.dispatchEvent(new CustomEvent('deal-pane-changed',{detail:{selected:key,previous}}));
-      if(key==='feed'&&!feedStarted){
-        feedStarted=true;
-        for(const section of sections)if(!section.data)section.load?.();
-      }
+      if(key==='feed')startFeed();
     }
+    function startFeed(){
+      if(feedStarted||!isCurrent()||!host.contains(feed))return;
+      feedStarted=true;
+      for(const section of sections)if(!section.data)section.load?.();
+    }
+    Promise.resolve().then(()=>{if(window.document?.body?.isConnected&&selected==='feed')startFeed();});
     tabs.onkeydown=event=>{
       const order=media?.matches?desktopOrder:mobileOrder,index=order.indexOf(selected);
       const next={ArrowLeft:(index+order.length-1)%order.length,ArrowRight:(index+1)%order.length,Home:0,End:order.length-1}[event.key];
@@ -374,8 +391,10 @@
     function entry(node,when){
       node.classList.add('deal-feed-entry');
       node.dataset.dealWhen=String(epoch(when)||0);
-      const before=Array.from(timeline.children).find(other=>Number(other.dataset.dealWhen)<Number(node.dataset.dealWhen));
+      const nearEnd=scroll.scrollHeight-scroll.scrollTop-scroll.clientHeight<56;
+      const before=Array.from(timeline.children).find(other=>other!==empty&&Number(other.dataset.dealWhen)>Number(node.dataset.dealWhen));
       timeline.insertBefore(node,before||null);empty.hidden=true;
+      if(nearEnd&&!feed.hidden&&!before)scroll.scrollTop=scroll.scrollHeight;
     }
     const calls=new Map();
     function chatCalls(messages,reset){
@@ -388,7 +407,52 @@
       }
       empty.hidden=timeline.children.length>1;
     }
-    return {dialog,chat,history,composer,entry,chatCalls,companyHost,select};
+    return {dialog,chat,history,composer,entry,chatCalls,companyHost,feedComposer,select};
+  }
+  function createFeedComposer(current){
+    const lang=window.tenantI18n?.language;
+    const c=({ru:{task:'Задача',note:'Примечание',taskHint:'Описание задачи',noteHint:'Текст примечания',next:'Далее',save:'Сохранить'},az:{task:'Tapşırıq',note:'Qeyd',taskHint:'Tapşırığın təsviri',noteHint:'Qeydin mətni',next:'Davam et',save:'Yadda saxla'},en:{task:'Task',note:'Note',taskHint:'Task description',noteHint:'Note text',next:'Continue',save:'Save'}})[lang]||{task:'Tapşırıq',note:'Qeyd',taskHint:'Tapşırığın təsviri',noteHint:'Qeydin mətni',next:'Davam et',save:'Yadda saxla'};
+    const form=document.createElement('form'),nav=document.createElement('div'),footer=document.createElement('div'),status=document.createElement('span'),input=document.createElement('textarea'),submit=document.createElement('button');
+    form.className='deal-feed-compose';nav.className='deal-feed-compose-nav';footer.className='deal-feed-compose-footer';
+    status.setAttribute('role','status');input.rows=2;input.required=true;submit.type='submit';submit.className='primary';
+    footer.append(status,submit);form.append(nav,input,footer);
+    const handlers={},drafts={},messages={},controls={};
+    let mode,busy=false;
+    function render(){
+      form.hidden=!mode;
+      if(!mode)return;
+      for(const key of ['task','note']){
+        controls[key].hidden=!handlers[key];controls[key].disabled=busy;
+        controls[key].setAttribute('aria-pressed',String(mode===key));
+      }
+      const handler=handlers[mode],hint=c[mode+'Hint'];
+      if(!busy)input.value=handler.pendingText?.()??drafts[mode]??'';
+      input.placeholder=hint;input.setAttribute('aria-label',hint);input.maxLength=mode==='task'?3500:10000;
+      input.disabled=busy||!!handler.pendingText?.();submit.disabled=busy||(!handler.canSubmit?.()&&!input.value.trim());
+      submit.textContent=handler.label?.()||(mode==='task'?c.next:c.save);
+      if(busy)submit.dataset.saving='true';else delete submit.dataset.saving;
+      status.textContent=messages[mode]||'';
+    }
+    for(const key of ['task','note']){
+      const button=document.createElement('button');button.type='button';button.textContent=c[key];
+      button.onclick=()=>{if(!busy&&handlers[key]){mode=key;render();if(!input.disabled)input.focus();}};
+      controls[key]=button;nav.append(button);
+    }
+    input.oninput=()=>{drafts[mode]=input.value;submit.disabled=!input.value.trim();};
+    form.onsubmit=async event=>{
+      event.preventDefault();if(busy||!mode||!current())return;
+      const key=mode,value=input.value.trim();
+      if(!value&&!handlers[key].canSubmit?.())return;
+      busy=true;messages[key]='';render();
+      try{
+        const result=await handlers[key].submit(value);
+        if(result?.clear)drafts[key]='';
+        messages[key]=result?.message||'';
+      }catch(error){messages[key]=error.message;}
+      finally{busy=false;if(form.isConnected)render();}
+    };
+    render();
+    return {form,register(key,handler){handlers[key]=handler;if(!mode)mode=key;render();}};
   }
   function mountDealLinks(editor,{api,identity,current,initial,saveLink,mayLink={},open,changed}){
     const c=copy(),locale=window.tenantI18n?.language;
@@ -675,7 +739,7 @@
         linkBusy=true;save.disabled=true;
         try{const updated=await write({relation:{field:key,id}});if(String(updated[key]||'')!==String(id||''))throw Error('invalid_relation_receipt');}
         finally{linkBusy=false;if(stillCurrent())save.disabled=false;}
-      },changed:(field,id)=>{clean[field]=id;dirty();}});
+      },changed:(field,id)=>{clean[field]=id;dirty();host.closest('.modal')?.dispatchEvent(new Event('deal-dialogues-refresh'));}});
     void Promise.allSettled([api('/api/platform/crm/deal-board-preferences'),api('/api/platform/crm/native/deals?options=1')]).then(([board,native])=>{
       if(!stillCurrent())return;
       const choices=board.value?.move_stage_targets||[],sources=board.value?.move_stage_sources||[];
@@ -699,7 +763,7 @@
     const c=labels(),words=copy(),locale=detailsCopy(),general=document.createElement('section'),tasksPanel=document.createElement('section'),notesPanel=document.createElement('section');
     general.innerHTML=overview(deal,words);
     tasksPanel.className=notesPanel.className='kommo-deal-section';
-    tasksPanel.innerHTML=`<header><button type="button" class="primary" data-related-create hidden>+ ${esc(c.create)}</button></header><div data-related-tasks role="status" aria-busy="true">${esc(c.loading)}</div>`;
+    tasksPanel.innerHTML=`<div data-related-tasks role="status" aria-busy="true">${esc(c.loading)}</div>`;
     notesPanel.innerHTML=`<header></header><div data-related-notes role="status" aria-busy="true">${esc(c.loading)}</div>`;
     const chat=host.querySelector('.chat-placeholder'),modal=host.closest('#dealModal');
     modal.querySelectorAll('.deal-stage-picker').forEach(node=>node.remove());
@@ -815,23 +879,16 @@
     let tasksStarted=false,notesStarted=false;
     function loadTasks(){
     if(tasksStarted||!current())return;tasksStarted=true;
-    const tasks=tasksPanel.querySelector('[data-related-tasks]'),create=tasksPanel.querySelector('[data-related-create]');
-    const nativeCreate=()=>window.tenantTaskBridge?.canCreate?.()===true;
-    create.hidden=!nativeCreate();
-    create.onclick=async()=>{
+    const tasks=tasksPanel.querySelector('[data-related-tasks]');
+    if(flow?.createForKommoDeal&&window.tenantTaskBridge?.canCreate?.())registerTask();
+    function registerTask(){view.feedComposer.register('task',{submit:async text=>{
       if(!current()||!flow?.createForKommoDeal)return;
-      create.disabled=true;
-      try{
-        const opened=await flow.createForKommoDeal(deal.kommo_lead_id,current,task=>{
-          if(!task&&tasksPanel.isConnected&&isCurrent()){
-            document.getElementById('dealModal').classList.add('show');create.focus();
-          }
-        },String(deal.name||deal.title||''));
-        if(opened&&current())document.getElementById('dealModal').classList.remove('show');
-        else if(!opened&&current())tasks.textContent=c.error;
-      }catch(error){if(current())tasks.textContent=error.message||c.error;}
-      finally{create.disabled=false;}
-    };
+      const opened=await flow.createForKommoDeal(deal.kommo_lead_id,current,()=>{
+        if(tasksPanel.isConnected&&isCurrent()){modal.classList.add('show');delete modal.dataset.dealTaskCover;}
+      },String(deal.name||deal.title||''),text);
+      if(opened&&current()){modal.dataset.dealTaskCover='true';modal.classList.remove('show');}
+      return opened?{}:{message:c.error};
+    }});}
     if(!flow){tasks.textContent=c.error;tasks.removeAttribute('aria-busy');}else void flow.read('kommo',{deal_filter:String(deal.kommo_lead_id)},scope).then(result=>{
       if(!current()||!flow.current(scope))return;
       if(result.source!=='kommo'||!Array.isArray(result.tasks)||result.sources?.find(item=>item.source==='kommo')?.view!==true)throw Error('invalid_tasks');
@@ -846,7 +903,7 @@
         button.onclick=()=>{if(!current())return;document.getElementById('dealModal').classList.remove('show');void flow.openFromLink('kommo',item.id);};
         view.entry(button,when);
       }
-      create.hidden=!(nativeCreate()||result.sources.find(item=>item.source==='kommo')?.create===true);
+      if(result.sources.find(item=>(item.source==='native'||item.source==='kommo')&&item.create===true))registerTask();
     }).catch(()=>{if(current())tasks.textContent=c.error;}).finally(()=>tasks.removeAttribute('aria-busy'));
     }
     function loadNotes(){
@@ -862,14 +919,14 @@
       void (flow?flow.api('/api/platform/crm/deal/notes?include_events=1&lead_id='+encodeURIComponent(deal.kommo_lead_id),{scope}):Promise.reject(Error('scope_unavailable'))).then(result=>{
         if(!current()||!flow.current(scope))return;
         if(!Array.isArray(result.notes))throw Error('invalid_notes');
-        window.tenantKommoDealNoteCreate?.mount({container:notesPanel,leadId:deal.kommo_lead_id,scope,current,canCreate:result.can_create===true,flow,onSaved:addNote});
+        window.tenantKommoDealNoteCreate?.mount({container:notesPanel,leadId:deal.kommo_lead_id,scope,current,canCreate:result.can_create===true,flow,onSaved:addNote,inline:view.feedComposer});
         notes.replaceChildren();
         result.notes.forEach(addNote);
-        for(const call of result.calls||[])view.entry(activity(call.type==='call_in'?locale.incoming:locale.outgoing,'',call.created_at),call.created_at);
+        for(const call of result.calls||[]){const row=activity(call.type==='call_in'?locale.incoming:locale.outgoing,'',call.created_at);row.classList.add('deal-feed-system');view.entry(row,call.created_at);}
         for(const event of result.stages||[]){
           const pipeline=stageCatalog.find(p=>String(p.pipeline_id)===event.pipeline_id);
           const stage=pipeline?.stages?.find(s=>String(s.stage_id)===event.stage_id);
-          view.entry(activity(locale.stageChange,stage?.name,event.created_at),event.created_at);
+          const row=activity(locale.stageChange,stage?.name,event.created_at);row.classList.add('deal-feed-system');view.entry(row,event.created_at);
         }
         if(result.has_more||result.stages_has_more)notes.textContent=c.limited;
         if(result.stages_unavailable)notes.append(document.createTextNode(' '+locale.stageChange+' · '+c.error));

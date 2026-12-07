@@ -1199,11 +1199,11 @@
   document.addEventListener('tenant-crm-cache-refresh',event=>{if(event.detail?.resource==='tasks'&&event.detail.tenant_id===profile?.member?.tenant_id&&event.detail.expected_user_id===String(profile?.member?.telegram_id)&&sourceVisible('native'))void refreshSource('native');});
   document.addEventListener('tenant-crm-sync-complete',event=>{if(event.detail?.tenant_id===profile?.member?.tenant_id&&event.detail?.resources?.includes('tasks'))void refresh();});
   document.addEventListener('keydown',event=>{const modal=$('taskFlowCard');if(!modal?.classList.contains('show')||window.tenantUnsavedClose?.active()||$('nativeContactModal')?.classList.contains('show')||$('nativeEntityCard')?.matches('.show[data-contact-return-to-origin]')||document.querySelector('.show[data-task-deal-overlay]'))return;if(nativeCompletion){if(event.key==='Escape'){event.preventDefault();event.stopImmediatePropagation();if(!nativeCompletion.state.stateSaving)closeNativeCompletion({restoreFocus:true});}return;}if(event.key==='Escape'){event.preventDefault();event.stopImmediatePropagation();closeCard();}else if(event.key==='Tab'){const controls=[...modal.querySelectorAll('button,a,input,select,textarea')].filter(node=>!node.disabled&&node.tabIndex>=0&&!node.closest('[hidden],.crm-header-original')),first=controls[0],last=controls.at(-1);if(event.shiftKey&&document.activeElement===first){event.preventDefault();last?.focus();}else if(!event.shiftKey&&document.activeElement===last){event.preventDefault();first?.focus();}}},true);
-  async function createForKommoDeal(leadId,isCurrent=()=>true,onDismiss=null,dealTitle=null){
+  async function createForKommoDeal(leadId,isCurrent=()=>true,onDismiss=null,dealTitle=null,initialText=''){
     const scope=capture(),ident=taskId('kommo',leadId),bridge=window.tenantTaskBridge,external=window.tenantExternalTasks;
     const stillHere=()=>current(scope)&&isCurrent();
     if(!ident||!allowed()||!stillHere())return false;
-    const canFallback=()=>typeof dealTitle==='string'&&bridge?.canCreate()===true;
+    const canFallback=()=>typeof dealTitle==='string'&&typeof bridge?.openCreate==='function';
     const local=async()=>{
       if(!stillHere()||!canFallback())return false;
       // A new local task is not recovery for a previous (possibly accepted)
@@ -1216,9 +1216,10 @@
       if(!stillHere()||!canFallback()||result.source!=='native'||permissions?.view!==true||permissions.create!==true)return false;
       if(external?.hasPending()||pending('native'))throw Error(text().unknown);
       rows.native.page={...rows.native.page,sources:result.sources};
+      if(bridge.canCreate?.()!==true)return false;
       const caption=({ru:'Сделка Kommo',az:'Kommo sövdələşməsi',en:'Kommo deal'}[window.tenantI18n?.language]||'Kommo');
       const reference=caption+' #'+ident+(dealTitle?' — '+dealTitle:'');
-      return bridge.openCreate({initialText:reference.slice(0,3498)+'\n\n',
+      return bridge.openCreate({initialText:(reference.slice(0,3498)+'\n\n'+initialText).slice(0,3500),
         onClose:task=>{
           if(!current(scope))return;
           if(!task){onDismiss?.();return;}
@@ -1234,13 +1235,13 @@
     rows.kommo.page={...rows.kommo.page,sources:result.sources};
     if(external?.hasPending())throw Error(text().unknown);
     let opened;
-    try{opened=await external?.open({initial:{lead_id:ident},isOriginCurrent:isCurrent,onDismiss,
+    try{opened=await external?.open({initial:{lead_id:ident,...(initialText?{text:initialText}:{})},isOriginCurrent:isCurrent,onDismiss,
       fallBackBeforeWrite:canFallback()});}
     catch(error){if(error.stale||error.code==='task_context_changed'||!stillHere())return false;throw error;}
     if(opened||!stillHere()||!canFallback())return !!opened;
     return local();
   }
-  async function createForNativeDeal(deal,isCurrent,onClose){
+  async function createForNativeDeal(deal,isCurrent,onClose,initialText=''){
     const scope=capture();
     if(!allowed()||!isCurrent())return false;
     const result=await read('native',{deal_filter:String(deal.id)},scope);
@@ -1248,7 +1249,7 @@
     const draft=pending('native');
     if(draft&&draft.command.deal_id!==String(deal.id))throw new Error(text().unknown);
     rows.native.page={...rows.native.page,sources:result.sources};
-    return window.tenantTaskBridge?.openCreate({deal,onClose});
+    return window.tenantTaskBridge?.openCreate({deal,onClose,initialText});
   }
   async function createFromDialog(isCurrent,origin,reload){
     const bridge=window.tenantTaskBridge,scope=capture();

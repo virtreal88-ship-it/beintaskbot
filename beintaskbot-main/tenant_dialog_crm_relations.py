@@ -833,6 +833,18 @@ def related_dialogs_for_deal(cur, tenant, policy, source, deal, *, binding=None,
                   AND account_id=%s AND connection_generation=%s AND external_id=ANY(%s::text[])""",
                 (tenant, binding.account_id, binding.connection_generation, external_ids))
             contact_ids = [row['internal_id'] for row in cur.fetchall()]
+    canonical_override=False
+    if source=='kommo' and binding:
+        from tenant_kommo_local_state import read as read_local
+        overlay=read_local(cur,binding,'leads',str(deal['kommo_lead_id'])) or {}
+        linked=overlay.get('deal_fields') or {}
+        if 'contact_id' in linked:
+            canonical_override=True
+            contact_ids=[linked['contact_id']] if linked['contact_id'] else []
+            # A manually linked CRM customer supersedes inherited provider
+            # associations. Do not look up unrelated history by an old phone.
+            number=''
+            company_id=''
     contact_scope,contact_args=_contact_view_scope(cur,tenant,actor,'c')
     if contact_ids:
         cur.execute(f"""SELECT c.id::text AS id,c.phone FROM saas_crm_native_contacts c
@@ -841,7 +853,7 @@ def related_dialogs_for_deal(cur, tenant, policy, source, deal, *, binding=None,
           [tenant,contact_ids,*contact_args])
         visible_contacts=cur.fetchall()
         contact_ids=[row['id'] for row in visible_contacts]
-        if source=='native' and not number and visible_contacts:
+        if (source=='native' or canonical_override) and not number and visible_contacts:
             number=visible_contacts[0]['phone']
     canonical,numbers=_phone_digits(number)
     predicates=[];params=[]
