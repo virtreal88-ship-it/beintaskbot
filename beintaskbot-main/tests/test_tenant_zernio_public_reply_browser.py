@@ -7,6 +7,7 @@ import pytest
 from playwright.async_api import async_playwright
 from tenant_dialog_integrity_browser import ROOT
 from test_tenant_zernio_trial_browser import ORIGIN,PROFILE,REV,SOURCE,TRIAL
+from test_tenant_zernio_trial_browser import test_staff_work_hints_and_revocation
 
 
 @pytest.mark.parametrize("width,outcome",[(1366,"confirmed"),(390,"unknown"),(390,"disabled")])
