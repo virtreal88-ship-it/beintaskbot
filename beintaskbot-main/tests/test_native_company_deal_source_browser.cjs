@@ -77,7 +77,8 @@ const server=http.createServer((req,res)=>{const u=new URL(req.url,'http://fixtu
      await window.tenantDealCreate.open({dialogPhone:'',createRelated:()=>{throw Error('unexpected save')}});
    });
    await modal.getByRole('dialog',{name:'Создать сделку'}).waitFor();
-   for(const label of ['Этап','Ответственный','Описание'])
+   await modal.locator('#nativeDealCreateStagePicker button[aria-controls=nativeDealCreateStageOptions]').waitFor();
+   for(const label of ['Ответственный','Описание'])
      await modal.getByText(label,{exact:true}).waitFor();
    assert.equal(await modal.locator('#nativeDealResponsible option').first().textContent(),'Не назначен');
    await modal.getByRole('button',{name:'Сохранить',exact:true}).waitFor();
