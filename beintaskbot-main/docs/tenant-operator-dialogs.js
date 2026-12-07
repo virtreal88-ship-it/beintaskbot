@@ -2026,13 +2026,38 @@
     workspaceStyle.textContent+=`@media(max-width:520px){.operator-conversation-head-copy{flex-direction:column;align-items:stretch;gap:2px}.operator-conversation-header .operator-dialog-head-main{flex:1 1 150px;min-width:150px;flex-wrap:wrap}.operator-conversation-header .operator-dialog-title{flex:0 1 auto;max-width:46vw}.operator-conversation-header .operator-client-phone{font-size:10px}}`;workspaceStyle.textContent+=`@media(max-width:600px){.operator-advanced{display:none}.operator-advanced[data-open=true]{display:grid;grid-template-columns:1fr}}.operator-list-pane [hidden]{display:none!important}.operator-conversation-content>[data-operator-dialog]{width:100%}.operator-row:focus-visible{outline:2px solid var(--brand);outline-offset:-2px}.operator-row-preview:empty{display:none}.operator-search-label{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}.operator-conversation-head-copy{display:flex;flex:1;min-width:0;align-items:center;gap:10px}.operator-conversation-header .operator-dialog-head{display:flex;flex:1;min-width:0;flex-direction:column;gap:2px}.operator-conversation-header .operator-dialog-head-row{width:100%;min-height:25px;gap:7px}.operator-conversation-header .operator-dialog-head-main{gap:6px}.operator-conversation-header .operator-client-phone{flex:none;color:var(--muted);font-size:12px;white-space:nowrap}.operator-conversation-header .operator-dialog-head-secondary{min-width:0;gap:7px}.operator-conversation-header .operator-more-actions{flex:none}.operator-conversation-header .operator-more-actions summary{display:grid;place-items:center;width:30px;height:30px;padding:0;border-radius:7px;font-size:20px}.operator-conversation-header .operator-action-menu{display:none;position:absolute;right:0;top:calc(100% + 4px);z-index:10;min-width:220px;padding:7px;border:1px solid var(--line);border-radius:10px;background:var(--card);box-shadow:0 8px 24px #0003}.operator-conversation-header .operator-more-actions[open] .operator-action-menu{display:grid}.operator-conversation-header .operator-action-menu #operatorMenuExtra{display:grid}.operator-conversation-header .operator-primary-action{display:grid;min-width:0}.operator-conversation-header .operator-primary-action button{white-space:normal}.operator-conversation-header .operator-assignment-form{padding:8px}.operator-dialog-body #operatorChatError:not(:empty){flex:none;padding:5px 10px}.operator-chat-main{overflow:hidden}.operator-chat-scrollarea>#operatorEarlier{flex:none}.operator-chat-history{overflow-y:auto;overscroll-behavior:contain;scrollbar-gutter:stable}`;
     workspaceStyle.textContent+=`.operator-lifecycle-badge{align-self:center;flex:none;display:inline-flex;align-items:center;white-space:nowrap;border-radius:999px;padding:3px 8px;font-size:11px;font-weight:600;line-height:1.25;background:var(--panel);color:var(--text);border:1px solid var(--border)}.operator-lifecycle-badge[data-lifecycle-state="waiting"]{background:#be123c;color:#fff;border-color:transparent}.operator-lifecycle-badge[data-lifecycle-state="accepted"]{background:#1d4ed8;color:#fff;border-color:transparent}.operator-lifecycle-badge[data-lifecycle-state="closed"]{color:var(--muted)}.operator-unread-count{align-self:center;flex:none;min-width:22px;height:22px;padding:0 6px;display:inline-flex;align-items:center;justify-content:center;border-radius:999px;background:#b91c1c;color:#fff;font-size:11px;font-weight:700;line-height:1;font-variant-numeric:tabular-nums}.operator-tools-menu #operatorSoundStatus{display:block;max-width:240px;padding:4px 8px;color:var(--muted);font-size:12px}.operator-tools-menu[open] #operatorSoundStatus:empty{display:none}`;
     workspaceStyle.textContent+=`
-      #operatorInboxModes{display:flex;flex:none;gap:4px;margin:0 0 8px}
+      #operatorInboxModes{display:grid;grid-template-columns:auto minmax(0,1fr) minmax(0,1fr);flex:none;gap:4px;margin:0 0 8px}
+      #operatorInboxModes button{min-width:0;min-height:42px;padding:4px 6px;line-height:1.15;font-size:12px;overflow-wrap:anywhere}
+      #operatorInboxModes button[aria-pressed=true]{background:var(--brand);color:var(--on-brand,#fff)}
       #operatorWorkspace[data-inbox-mode=comments] .operator-list-pane>:not(#operatorInboxModes):not(#operatorCommentPublications),
       #operatorWorkspace[data-inbox-mode=comments] #operatorConversationPane>:not(#operatorPublicationConversation){display:none!important}
-      #operatorCommentPublications,#operatorPublicationConversation{overflow:auto;min-height:0;flex:1;padding:8px}
-      #operatorCommentPublications button.operator-row{width:100%;text-align:start;margin:4px 0}
-      #operatorCommentPublications button[aria-pressed=true]{background:var(--paper);font-weight:700}
-      #operatorPublicationConversation article{max-width:100%;align-self:stretch;margin-bottom:8px}
+      #operatorCommentPublications{overflow:auto;min-height:0;min-width:0;width:100%;box-sizing:border-box;flex:1}
+      #operatorCommentPublications button.operator-row{display:block;width:100%;box-sizing:border-box;text-align:start;margin:0;white-space:normal;overflow-wrap:anywhere}
+      #operatorCommentPublications .operator-publication-name{display:block;font-size:14px;font-weight:600}
+      #operatorCommentPublications .operator-publication-date{display:block;font-size:11px;color:var(--muted)}
+      #operatorCommentPublications button[aria-pressed=true]{background:color-mix(in srgb,var(--brand) 10%,var(--card));box-shadow:inset 3px 0 var(--brand)}
+      #operatorPublicationConversation:not([hidden]),.operator-publication-pane:not([hidden]){display:flex;flex-direction:column;flex:1;min-height:0;min-width:0;overflow:hidden}
+      .operator-publication-head{display:flex;align-items:center;gap:8px;padding:8px 12px;border-bottom:1px solid var(--line);min-width:0}
+      .operator-publication-head h3{flex:1;margin:0;font-size:15px;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+      .operator-publication-pane>.operator-chat-history{box-sizing:border-box;background:var(--paper);padding:12px}
+      .operator-comment-entry{display:flex;align-items:flex-start;gap:8px;margin:0 0 14px;min-width:0}
+      .operator-comment-entry>.operator-row-avatar{flex:none}
+      .operator-comment-content{min-width:0;flex:1}
+      .operator-comment-bubble{display:inline-block;max-width:min(100%,660px);box-sizing:border-box;padding:8px 12px;border-radius:4px 14px 14px 14px;background:var(--card);color:var(--ink);overflow-wrap:anywhere}
+      .operator-comment-bubble p{margin:3px 0;white-space:pre-wrap}
+      .operator-comment-bubble :is(strong,time){display:block}
+      .operator-comment-bubble time,.operator-comment-meta{font-size:11px;color:var(--muted)}
+      .operator-comment-actions{display:flex;gap:4px;flex-wrap:wrap;align-items:center;margin-top:3px}
+      .operator-comment-actions button{padding:3px 6px;min-height:26px;font-size:11px}
+      .operator-comment-replies{margin:8px 0 0 8px;padding-left:8px;border-left:1px solid var(--line);min-width:0}
+      .operator-comment-replies .operator-comment-replies{margin-left:0;padding-left:4px}
+      .operator-publication-footer:empty,.operator-comment-note:empty{display:none}
+      .operator-publication-footer{flex:none;border-top:1px solid var(--line);background:var(--card)}
+      .operator-comment-composer textarea{box-sizing:border-box;width:100%;min-height:38px;max-height:100px;resize:vertical;border:0;background:transparent;color:var(--ink)}
+      .operator-comment-composer .operator-composer-actions{justify-content:space-between}
+      .operator-comment-composer .operator-comment-send{border-radius:20px;background:var(--brand);color:var(--on-brand,#fff)}
+      .operator-comment-composer .operator-comment-send:disabled{opacity:.55}
+      .operator-comment-target,.operator-comment-note{display:block;color:var(--muted);font-size:12px;overflow-wrap:anywhere}
       #operatorPublicationConversation [data-publications-back]{display:none}
       #operatorPublicationConversation [hidden]{display:none!important}
       @media(max-width:900px){
@@ -2040,7 +2065,8 @@
         #operatorWorkspace[data-inbox-mode=comments]:not([data-publication-open=true]) #operatorConversationPane{display:none!important}
         #operatorWorkspace[data-inbox-mode=comments][data-publication-open=true] .operator-list-pane{display:none!important}
         #operatorWorkspace[data-inbox-mode=comments][data-publication-open=true] #operatorConversationPane{display:flex!important}
-        #operatorPublicationConversation [data-publications-back]{display:inline-flex;margin-bottom:8px}
+        #operatorPublicationConversation [data-publications-back]{display:inline-flex;align-self:flex-start;margin:4px 8px}
+        .operator-comment-composer textarea{font-size:16px}
       }`;
     document.head.appendChild(workspaceStyle);
     style.textContent+=`.operator-group-composer-source:not([hidden]){display:flex;align-items:center;flex-wrap:wrap;gap:6px 10px;margin:0 2px 4px}.operator-group-composer-source label,.operator-group-composer-source select{max-width:100%;min-width:0}.operator-group-composer-source [data-group-reply-source]{display:flex;align-items:center;gap:8px;flex:1 0 100%}.operator-group-composer-source button{padding:5px 9px;font-size:12px}`;
@@ -2139,11 +2165,12 @@
     return 6;
   }
   let inboxMode='chats',commentsSession=null;
+  const inboxModes=['chats','tiktok','instagram'];
   const inboxText=()=>({
-    ru:['Чаты','Комментарии','Публикации','Нет доступных источников комментариев','К публикациям'],
-    az:['Çatlar','Şərhlər','Paylaşımlar','Şərh mənbələri əlçatan deyil','Paylaşımlara qayıt'],
-    en:['Chats','Comments','Publications','No comment sources available','Back to publications']
-  }[i18n.language]||['Chats','Comments','Publications','No comment sources available','Back to publications']);
+    ru:['Чаты','Комментарии TikTok','Комментарии Instagram','Комментарии этого источника недоступны','К публикациям'],
+    az:['Çatlar','TikTok şərhləri','Instagram şərhləri','Bu mənbənin şərhləri əlçatan deyil','Paylaşımlara qayıt'],
+    en:['Chats','TikTok comments','Instagram comments','Comments for this source are unavailable','Back to publications']
+  }[i18n.language]||['Chats','TikTok comments','Instagram comments','Comments for this source are unavailable','Back to publications']);
   function closeComments(){
     const hadComments=!!commentsSession;
     commentsSession?.abort.abort();commentsSession=null;inboxMode='chats';
@@ -2152,59 +2179,53 @@
     if(hadComments){$('operatorCommentPublications')?.replaceChildren();$('operatorPublicationConversation')?.replaceChildren();}
     renderSourceBar();
   }
-  function openComments(trigger){
-    if(commentsSession||!member||embeddedConversation||colleagueId())return;
-    if(window.tenantZernioTrial?.hasActiveChat())closeDialog(false,true,true);
-    const session=commentsSession={abort:new AbortController(),active:null};
+  function openComments(provider,trigger){
+    if(commentsSession?.provider===provider||!member||embeddedConversation||colleagueId())return;
     const list=$('operatorCommentPublications'),pane=$('operatorPublicationConversation'),workspace=$('operatorWorkspace');
+    if(!list||!pane||!workspace)return;
+    if(window.tenantZernioTrial?.hasActiveChat())closeDialog(false,true,true);
+    closeComments();
+    const session=commentsSession={provider,abort:new AbortController()};
     const labels=inboxText();
-    const headline=document.createElement('h3');headline.textContent=labels[2];list.append(headline);
-    function providerMount(name,mount){
-      const section=document.createElement('section'),title=document.createElement('h4'),detail=document.createElement('section');
-      title.textContent=name;section.append(title);list.append(section);pane.append(detail);
-      const panel={
-        list:section,detail,
-        openChat:()=>{closeComments();},
-        select:({focus=false}={})=>{
-          if(commentsSession!==session)return;
-          if(session.active!==null&&session.active!==detail&&!focus)return;
-          session.active=detail;
-          for(const item of pane.children)if(item!==back)item.hidden=item!==detail;
-          for(const button of list.querySelectorAll('button.operator-row[aria-pressed=true]'))
-            if(!section.contains(button))button.setAttribute('aria-pressed','false');
-          if(focus&&window.matchMedia('(max-width:900px)').matches){workspace.dataset.publicationOpen='true';back.focus({preventScroll:true});}
-        },
-      };
-      detail.hidden=true;
-      // Each provider retains its permissions, idempotency checks and abort signal.
-      mount(panel);
-    }
     const back=document.createElement('button');back.type='button';back.className='outline';back.dataset.publicationsBack='';
     back.textContent=labels[4];back.onclick=()=>{delete workspace.dataset.publicationOpen;
       (list.querySelector('[aria-pressed=true]')||trigger).focus({preventScroll:true});};pane.append(back);
-    const ig=capabilities.instagram_inbox;
-    if(ig&&window.tenantInstagramComments)providerMount('Instagram',panel=>window.tenantInstagramComments.open(member,session.abort.signal,panel));
-    const zernio=capabilities.tiktok_zernio_read;
-    if(zernio?.comments&&window.tenantZernioTrial)
-      providerMount('TikTok',panel=>window.tenantZernioTrial.mountComments(member,zernio.source_id,session.abort.signal,panel));
-    if(list.childElementCount===1){const empty=document.createElement('p');empty.textContent=labels[3];list.append(empty);}
-    inboxMode='comments';renderSourceBar();
+    const detail=document.createElement('section');detail.className='operator-publication-pane';pane.append(detail);
+    const footer=document.createElement('div');footer.className='operator-publication-footer';
+    const panel={
+      list,detail,footer,
+      openChat:()=>{closeComments();},
+      select:({focus=false}={})=>{
+        if(commentsSession!==session)return;
+        if(focus&&window.matchMedia('(max-width:900px)').matches){workspace.dataset.publicationOpen='true';back.focus({preventScroll:true});}
+      },
+    };
+    const ig=capabilities.instagram_inbox,zernio=capabilities.tiktok_zernio_read;
+    if(provider==='instagram'&&ig&&window.tenantInstagramComments){
+      window.tenantInstagramComments.open(member,session.abort.signal,panel);
+    }else if(provider==='tiktok'&&zernio?.comments&&window.tenantZernioTrial){
+      window.tenantZernioTrial.mountComments(member,zernio.source_id,session.abort.signal,panel);
+    }else{
+      const empty=document.createElement('p');empty.textContent=labels[3];list.append(empty);
+    }
+    detail.append(footer);
+    inboxMode=provider;renderSourceBar();
   }
   function renderSourceBar(){
     const bar=$('operatorInboxModes'),workspace=$('operatorWorkspace');
     if(!bar||!workspace)return;
     const labels=inboxText();
-    if(!bar.children.length)for(const mode of ['chats','comments']){
-      const button=document.createElement('button');button.type='button';
-      button.onclick=()=>mode==='chats'?closeComments():openComments(button);bar.append(button);
+    if(!bar.children.length)for(const mode of inboxModes){
+      const button=document.createElement('button');button.type='button';button.dataset.inboxTab=mode;
+      button.onclick=()=>mode==='chats'?closeComments():openComments(mode,button);bar.append(button);
     }
-    for(const [i,mode] of ['chats','comments'].entries()){
+    for(const [i,mode] of inboxModes.entries()){
       const button=bar.children[i];button.textContent=labels[i];
       button.setAttribute('aria-pressed',String(inboxMode===mode));
-      button.disabled=mode==='comments'&&!!(embeddedConversation||colleagueId());
+      button.disabled=mode!=='chats'&&!!(embeddedConversation||colleagueId());
     }
-    workspace.dataset.inboxMode=inboxMode;
-    for(const id of ['operatorCommentPublications','operatorPublicationConversation'])$(id).hidden=inboxMode!=='comments';
+    workspace.dataset.inboxMode=inboxMode==='chats'?'chats':'comments';
+    for(const id of ['operatorCommentPublications','operatorPublicationConversation'])$(id).hidden=inboxMode==='chats';
   }
   function setOptions(id,items,placeholder){
     const select=$(id),value=select.value,selected=select.selectedOptions[0]?.textContent;

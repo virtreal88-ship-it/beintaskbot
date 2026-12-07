@@ -27,6 +27,7 @@ class ObservedPost:
     account_id: str
     video_id: str
     published_at: datetime
+    title: str = field(default='', repr=False, compare=False)
 
 
 @dataclass(frozen=True)
@@ -95,8 +96,15 @@ def _post(raw, account):
     if item.get("status") != "published":
         # Pending destinations can have an opaque publish ID, not a video ID.
         return None
+    title = ""
+    if raw.get("contentNotRetained") is not True:
+        for candidate in (raw.get("title"), raw.get("content")):
+            if isinstance(candidate,str) and not any(ch=="\x00" or 0xD800<=ord(ch)<=0xDFFF for ch in candidate):
+                title=" ".join(candidate.split())[:240]
+                if title:
+                    break
     return ObservedPost(account, _numeric(item.get("platformPostId"), "invalid_video_id"),
-                        _date(item.get("publishedAt")))
+                        _date(item.get("publishedAt")), title)
 
 
 def _comment(raw, parent):

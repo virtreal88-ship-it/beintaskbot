@@ -89,7 +89,7 @@ def test_owner_reads_both_existing_panes_and_never_polls_old_gateway(width,actio
                             "read_only":True,"next_before":None,
                             **({"work":work,"work_actions":work_actions} if actions else {})})
                     if "post" not in q:
-                        return await route.fulfill(json={"posts":[{"video":"Synthetic post","source_revision":REV}],"next_before":None})
+                        return await route.fulfill(json={"posts":[{"video":"1234","title":"Synthetic post","source_revision":REV}],"next_before":None})
                     comments=[{"comment":"reply","text":"Synthetic threaded reply"}] if q.get("parent") else [
                         {"comment":"root","text":"Synthetic top-level comment"}]
                     return await route.fulfill(json={"comments":comments,"next_after":None})
@@ -208,7 +208,7 @@ def test_owner_reads_both_existing_panes_and_never_polls_old_gateway(width,actio
                 assert not await inbox.locator("[data-zernio-work]").is_visible()
             if width < 900:
                 await page.get_by_role("button",name="Назад к диалогам").click()
-            await page.locator("#operatorInboxModes").get_by_role("button",name="Комментарии").click()
+            await page.locator("#operatorInboxModes").get_by_role("button",name="Комментарии TikTok").click()
             await page.get_by_role("button",name="Synthetic post").click()
             await page.get_by_text("Synthetic top-level comment").wait_for()
             await page.get_by_role("button",name="Ответы").first.click()
@@ -393,6 +393,7 @@ def test_staff_work_hints_and_revocation(width,offer):
                 assert writes==[{"expected_tenant_id":TENANT,"expected_user_id":"31","channel_id":SOURCE,
                     "thread":THREAD,"expected_source_revision":REV,"expected_work_revision":1,"action":"accept"}]
             await inbox.get_by_text("В работе",exact=True).wait_for()
+            assert await inbox.locator(".zernio-direct-notice").is_visible() == (not reply)
             if not reply:
                 assert not await inbox.locator("textarea,[data-reply-message]").count()
             assert await inbox.get_by_role("button",name="Завершить диалог").is_visible() == bool(offer)

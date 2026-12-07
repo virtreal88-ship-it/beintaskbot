@@ -225,6 +225,11 @@ def _payload(plan,result):
                 return _reject()
             ident=_video(row.video_id)
             row_data={"video_id":ident,"published_at":_stamp(row.published_at)}
+            if row.title:
+                if (not isinstance(row.title,str) or len(row.title)>240 or
+                        any(ch=="\x00" or 0xD800<=ord(ch)<=0xDFFF for ch in row.title)):
+                    return _reject()
+                row_data["title"]=row.title
         else:
             if (type(row) is not ObservedComment or row.parent_id!=plan.parent
                     or type(row.image_observed) is not bool or type(row.has_inline_replies) is not bool
