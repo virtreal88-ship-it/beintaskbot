@@ -276,9 +276,12 @@
       ctx.loading=false;draw(ctx);scheduleList(ctx);
     }
   }
-  function open(ctx, row) {
-    if (!still(ctx) || chat?.row.thread === row.thread) return;
-    if(ctx.staff&&Date.now()>=(ctx.listGrantedUntil||0)){expireStaffRows(ctx);return;}
+  function open(ctx, row, exactRoute=false) {
+    if (!still(ctx)) return false;
+    if(chat?.ctx===ctx&&chat.row.thread===row.thread&&chat.row.journal_source_revision===row.journal_source_revision)return true;
+    // A task link may address a row not on the current list page. It starts
+    // with no messages, peer or actions until its exact history GET succeeds.
+    if(!exactRoute&&ctx.staff&&Date.now()>=(ctx.listGrantedUntil||0)){expireStaffRows(ctx);return false;}
     window.tenantOperator.closeDialog(false,true,true);
     if (!still(ctx)) return;
     const header = id('operatorConversationHeader'), content = id('operatorConversationContent');
@@ -299,6 +302,8 @@
     const scroll=el('div','','operator-chat-scrollarea'), log=el('div','','operator-chat-history');
     log.setAttribute('role','log'); log.setAttribute('aria-live','off');
     const status=el('p','','operator-ai-context zernio-direct-notice'); status.setAttribute('role','status'); status.hidden=true;
+    const taskButton=button('',()=>void createTask(view));taskButton.hidden=true;taskButton.dataset.zernioTaskCreate='';
+    const taskStatus=el('p','','operator-ai-context');taskStatus.hidden=true;taskStatus.setAttribute('role','status');
     const earlier=button(words()[2],()=>readHistory(view,'before'));
     earlier.hidden=true;
     const refresh=button(words()[1],()=>readHistory(view,view.tail?'after':'latest'));
@@ -312,7 +317,7 @@
     const workStatus=el('span','','operator-ai-context');
     workStatus.setAttribute('role','status'); workStatus.hidden=true;
     workBar.append(workButton);
-    tools.append(status,workBadge,workStatus,pilotButton,earlier,refresh); scroll.append(log); main.append(workBar,tools,scroll); body.append(main); shell.append(body); content.replaceChildren(shell);
+    tools.append(status,workBadge,workStatus,taskButton,taskStatus,pilotButton,earlier,refresh); scroll.append(log); main.append(workBar,tools,scroll); body.append(main); shell.append(body); content.replaceChildren(shell);
     id('operatorWorkspace').dataset.selected='true'; id('operatorDialogs').dataset.conversationOpen='true';
     const contact=el('details','','zernio-contact'); contact.hidden=true;
     contact.dataset.zernioContact='';
@@ -326,12 +331,13 @@
     reply.dataset.zernioReply='';
     main.append(reply);
     const draftKey=JSON.stringify([ctx.key,row.thread,row.journal_source_revision]);
-    const view=chat={ctx,row,route,peer,header,profile,shell,log,scroll:log,status,earlier,workBar,workButton,workBadge,workStatus,pilotButton,
-      reply,contact,company,companyLabel,companySummary,companyBody,draftKey,abort:new AbortController(),nodes:new Map(),messages:[]};
+    const view=chat={ctx,row,route,exactRoute,peer,header,profile,shell,log,scroll:log,status,earlier,workBar,workButton,workBadge,workStatus,pilotButton,
+      reply,contact,company,companyLabel,companySummary,companyBody,taskButton,taskStatus,draftKey,abort:new AbortController(),nodes:new Map(),messages:[]};
     company.addEventListener('toggle',()=>{if(company.open)paintCompany(view);else view.companyHandle?.clear();});
     showPeer(view); draw(ctx);
     window.tenantOperator.bindHistoryMessages(log,view.messages,()=>chat===view&&still(ctx));
     void readHistory(view,'latest');
+    return true;
   }
   function showPeer(view) {
     const name=participantName(view.peer);
@@ -418,14 +424,14 @@
           ||next.work?.revision!==work.revision+1){
         throw new Error('Unexpected TikTok work state');
       }
-      showWork(view,next); showReply(view,null);
+      showWork(view,next); showTaskAction(view,next); showReply(view,null);
       setText(view.workStatus,workWords()[action==='close'?3:2]); view.workStatus.hidden=false;
     }catch(err){
       if(chat!==view||!still(ctx)||document.hidden||Date.now()>=proof)return;
       if([401,403,404].includes(err.status))hideHistory(view);
       else {
         // Re-read authoritative state. Never retry an ambiguous write.
-        showWork(view,null);
+        showWork(view,null); showTaskAction(view,null);
         view.workConflict=err.stale===true;
         setText(view.workStatus,workWords()[view.workConflict?5:4]); view.workStatus.hidden=false;
       }
@@ -701,10 +707,44 @@
       setText(view.companySummary,view.companyLabel);
     }else if(view.company.open)paintCompany(view);
   }
+  const taskCopy=()=>({
+    ru:['Создать задачу','Не удалось открыть форму задачи. Проверьте доступ.','Задача создана.'],
+    az:['Tapşırıq yarat','Tapşırıq forması açılmadı. İcazəni yoxlayın.','Tapşırıq yaradıldı.'],
+    en:['Create task','Could not open the task form. Check access.','Task created.']
+  }[window.tenantI18n?.language]||['Create task','Could not open the task form. Check access.','Task created.']);
+  function showTaskAction(view,page) {
+    const rev=view.row.journal_source_revision;
+    view.taskOffered=page?.work?.state==='accepted'&&page.work_actions?.includes('close')===true
+      &&/^[a-f0-9]{64}$/.test(rev||'')&&window.tenantTaskBridge?.canCreate?.()===true
+      &&typeof window.tenantTaskFlow?.createFromDialog==='function';
+    view.taskButton.hidden=!view.taskOffered;
+    view.taskButton.disabled=!!(view.taskOpening||view.mutating);
+    setText(view.taskButton,window.tenantTaskBridge?.label?.()||taskCopy()[0]);
+    if(!view.taskOffered){view.taskStatus.hidden=true;setText(view.taskStatus,'');}
+  }
+  async function createTask(view) {
+    const live=()=>chat===view&&still(view.ctx)&&view.shell.isConnected&&!document.hidden
+      &&view.taskOffered&&!view.mutating&&Date.now()<(view.grantedUntil||0)
+      &&window.tenantTaskBridge?.canCreate?.()===true;
+    if(!live()||view.taskOpening)return;
+    view.taskOpening=view.taskButton.disabled=true;view.taskStatus.hidden=true;
+    const origin={kind:'dialog',provider:'tiktok',channel_id:view.ctx.source,
+      conversation_id:view.row.thread,source_revision:view.row.journal_source_revision};
+    try{
+      if(!await window.tenantTaskFlow.createFromDialog(live,origin,()=>{
+        if(live()){setText(view.taskStatus,taskCopy()[2]);view.taskStatus.hidden=false;}
+      }))throw new Error('Task form unavailable');
+    }catch{
+      if(live()){setText(view.taskStatus,taskCopy()[1]);view.taskStatus.hidden=false;}
+    }finally{
+      view.taskOpening=false;
+      if(chat===view)view.taskButton.disabled=!!view.mutating;
+    }
+  }
   function hideHistory(view) {
     view.grantedUntil=0;
     view.workConflict=false;
-    showWork(view,null); showPilot(view,null); showReply(view,null); showContact(view,null); showCompany(view,null);
+    showWork(view,null); showPilot(view,null); showReply(view,null); showContact(view,null); showCompany(view,null); showTaskAction(view,null);
     setText(view.workStatus,''); view.workStatus.hidden=true;
     view.peer=null; showPeer(view);
     view.log.replaceChildren(); view.nodes.clear(); view.messages.length=0; view.checked=false; view.next=null; view.tail=null; view.earlier.hidden=true;
@@ -772,7 +812,7 @@
       view.earlier.hidden=!view.next;
       clearTimeout(view.expiry);
       view.grantedUntil=started+15000;
-      showWork(view,page); showPilot(view,page); showReply(view,page); showContact(view,page); showCompany(view,page);
+      showWork(view,page); showPilot(view,page); showReply(view,page); showContact(view,page); showCompany(view,page); showTaskAction(view,page);
       const replyOffered=view.replyRevision!==null;
       setText(view.status,replyOffered?'':direct()[0]); view.status.hidden=replyOffered;
       if(view.workConflict){
@@ -797,12 +837,30 @@
   }
   function mount(member,source,search,options={}) {
     const staff=options.staff===true;
-    if(!valid(member,source,staff) || !id('view-dialogs')?.classList.contains('active')){if(state)reset();return;}
+    if(!valid(member,source,staff) || !id('view-dialogs')?.classList.contains('active')){
+      // An exact task link does not change queue filters or add a list row.
+      if(!source&&chat?.exactRoute&&chat.ctx===state&&id('view-dialogs')?.classList.contains('active')
+          &&member?.tenant_id===state.member.tenant_id&&member?.telegram_id===state.member.telegram_id&&staff===state.staff){
+        host.remove();return;
+      }
+      if(state)reset();return;
+    }
     const key=JSON.stringify([member.tenant_id,member.telegram_id,source,staff]);
     if(state?.key!==key){reset();state={member,source,key,staff,rows:new Map(),abort:new AbortController()};}
     state.search=String(search||'').toLowerCase();
     if(host.parentElement!==id('operatorRows'))id('operatorRows')?.append(host);
     if(!state.started){state.started=true;void list(state,null);} else draw(state);
+  }
+  function openRoute(member,source,route,options={}) {
+    const staff=options.staff===true;
+    if(!valid(member,source,staff)||route?.provider!=='tiktok'||route.channel_id!==source
+        ||typeof route.conversation_id!=='string'||!route.conversation_id
+        ||!/^[a-f0-9]{64}$/.test(route.source_revision||'')||!id('view-dialogs')?.classList.contains('active'))return false;
+    const key=JSON.stringify([member.tenant_id,member.telegram_id,source,staff]);
+    if(state?.key!==key){
+      reset();state={member,source,key,staff,rows:new Map(),search:'',abort:new AbortController()};
+    }
+    return open(state,{thread:route.conversation_id,journal_source_revision:route.source_revision},true);
   }
   const publicLabels={
     ru:['Ответить публично','Опубликовать ответ','Отмена','Публичный ответ в TikTok','TikTok принял ответ.','Отправка не подтверждена. Проверьте TikTok и не повторяйте ответ.','Ответ не отправлен. Проверьте доступ и обновите комментарии.','Комментарии TikTok'],
@@ -957,5 +1015,5 @@
       void readHistory(chat,chat.tail?'after':'latest');
     }
   });
-  window.tenantZernioTrial={mount,mountComments,close,reset,hasActiveChat:()=>!!chat};
+  window.tenantZernioTrial={mount,mountComments,openRoute,close,reset,hasActiveChat:()=>!!chat};
 })();

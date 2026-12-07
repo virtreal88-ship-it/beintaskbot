@@ -165,3 +165,7 @@ def test_comment_tabs_keep_publications_and_composers_separate(width):
             assert "instagram" in observed
             await browser.close()
     asyncio.run(run())
+
+
+# Reuse the isolated desktop/mobile Chromium job for the Direct task entrypoint.
+from test_tenant_zernio_task_browser import test_exact_task_origin_is_offered_only_for_accepted_reader  # noqa: E402,F401

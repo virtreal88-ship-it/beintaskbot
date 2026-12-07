@@ -86,8 +86,12 @@ def handler(member_from_request,origin,logger):
                             raise ValueError('invalid source')
                         thread=None
                         if ref.get('kind')=='dialog' and ref.get('provider')=='tiktok':
-                            from tenant_tiktok_api import prove_thread
-                            thread=await prove_thread(profile,ref)
+                            from tenant_zernio_task_origin import matches, reserved_source
+                            if not matches(ref):
+                                if reserved_source(profile,ref):
+                                    raise TenantLinearError('task_origin_unavailable',404)
+                                from tenant_tiktok_api import prove_thread
+                                thread=await prove_thread(profile,ref)
                         result=await record_read_io.run(linked_tasks,profile,ref,target_id=task_id,tiktok_thread=thread)
                         return web.json_response({'success':True,'task' if task_id else 'tasks':result},
                                                  headers={'Cache-Control':'no-store'})
@@ -139,6 +143,14 @@ def handler(member_from_request,origin,logger):
                 responsible=int(data.get('responsible_id') or actor)
                 if not policy.privileged and responsible!=actor:return web.json_response({'success':False,'error':'forbidden_assignment'},status=403)
                 if not policy.privileged and policy.requires_task_approval(creator_id=actor,executor_id=responsible):return web.json_response({'success':False,'error':'approval_required'},status=403)
+                source=data.get('origin')
+                zernio_origin=False
+                if isinstance(source,dict) and source.get('provider')=='tiktok':
+                    from tenant_zernio_task_origin import matches, reserved_source
+                    zernio_origin=matches(source)
+                    if (zernio_origin and (not expected_context or 'sales_callback' in data)
+                            or not zernio_origin and reserved_source(profile,source)):
+                        raise NativeTaskAccessError('task_origin_unavailable',409)
                 if 'sales_callback' in data:
                     from tenant_native_task_context import normalize_origin
                     from tenant_sales_handoff import create_manual
@@ -150,9 +162,8 @@ def handler(member_from_request,origin,logger):
                     row=await asyncio.to_thread(create_manual,profile,data,remote=remote)
                     return web.json_response({'success':True,'task':_jsonable(row)},headers={'Cache-Control':'no-store'})
                 route_proof=None
-                if isinstance(data.get('origin'),dict) and data['origin'].get('provider') in ('tiktok','instagram'):
+                if not zernio_origin and isinstance(source,dict) and source.get('provider') in ('tiktok','instagram'):
                     from tenant_external_dialog_route import verify
-                    source=data['origin']
                     route_proof=await verify(profile,{'provider':source['provider'],'lead_id':0,
                         'channel_id':source.get('channel_id'),'conversation_id':source.get('conversation_id')})
                 row=await asyncio.to_thread(create_task,tenant,data.get('deal_id'),data.get('text'),responsible,due_at=data.get('due_at'),created_by=actor,idempotency_key=data.get('request_id'),actor_id=actor,origin=data.get('origin'),

@@ -4233,6 +4233,13 @@
         customer_name:dialog.customer_name,customer_kind:dialog.customer_kind}});
   }
   async function openDialog(route,fromHistory=false,caseLocationKey='',options={}){
+    if(route?.provider==='tiktok'&&route.zernio===true){
+      const source=capabilities.tiktok_zernio_read;
+      if(!hasRight('dialogs')||colleagueId()||embeddedConversation||!source?.dialogs
+          ||source.source_id!==route.channel_id)return false;
+      closeComments();
+      return window.tenantZernioTrial?.openRoute(member,source.source_id,route,{staff:source.staff_read===true})===true;
+    }
     if(window.tenantZernioTrial?.hasActiveChat())closeDialog(false,true,true);
     if(colleagueId()||route.colleague_read_only)return openColleagueDialog(route,fromHistory);
     if(!hasRight('dialogs')){notice(t('noAccess'));return false;}

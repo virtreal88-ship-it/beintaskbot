@@ -218,6 +218,9 @@ def create_task(tenant_id,deal_id,text,responsible_id,*,due_at=None,created_by=N
                 actor_id=None,origin=None,creation_reason='',priority='normal',tiktok_thread=None,connection=None,route_proof=None, reject_existing=False,sales=None):
     deal_id=_id(deal_id,'deal id') if deal_id else None
     origin=normalize_origin(origin,deal_id)
+    zernio=origin.get('provider')=='tiktok' and 'source_revision' in origin
+    if zernio and (route_proof is not None or tiktok_thread is not None or sales is not None):
+        raise NativeTaskAccessError('task_origin_unavailable',409)
     reason,priority=_note(creation_reason),_priority(priority)
     text=_text(text)
     if not text:raise ValueError('invalid task text')
@@ -252,7 +255,12 @@ def create_task(tenant_id,deal_id,text,responsible_id,*,due_at=None,created_by=N
                 from tenant_sales_handoff import lock_candidate
                 existing_sales=lock_candidate(cur,tenant_id,sales)
             route_id=None
-            if route_proof is not None:
+            if zernio:
+                from tenant_external_dialog_documents import _route as save_external_route
+                from tenant_zernio_task_origin import authorize as zernio_authorize
+                proof=zernio_authorize(cur,{'tenant_id':tenant_id,'telegram_id':actor_id},origin,write=True)
+                route_id=save_external_route(cur,tenant_id,proof)
+            elif route_proof is not None:
                 from tenant_external_dialog_documents import admit_task_route
                 route_id=admit_task_route(cur,tenant_id,actor_id,route_proof)
             elif sales and origin.get('provider')=='operator_widget':
@@ -286,7 +294,11 @@ def create_task(tenant_id,deal_id,text,responsible_id,*,due_at=None,created_by=N
                         AND archived_at IS NULL AND status='open' AND origin=%s::jsonb
                         AND lower(btrim(text))=lower(btrim(%s)) LIMIT 1""",(tenant_id,json.dumps(origin),text))
                     if cur.fetchone(): raise NativeTaskAccessError('ai_tool_existing_task',409)
-                if origin.get('provider')=='instagram':
+                if zernio:
+                    from tenant_zernio_task_origin import inherit_company
+                    context=inherit_company(cur,tenant_id,actor_id,proof,
+                        inherit(cur,tenant_id,actor_id,{'kind':'standalone'},None))
+                elif origin.get('provider')=='instagram':
                     from tenant_external_dialog_documents import _references
                     context=inherit(cur,tenant_id,actor_id,{'kind':'standalone'},None)
                     refs=_references(cur,tenant_id,route_id)

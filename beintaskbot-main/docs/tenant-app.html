@@ -1428,7 +1428,7 @@ body[data-app-ui=kwid] .app-avatar-button{position:relative;border-radius:50%}
     if(!/^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(origin.channel_id||'')||
       typeof origin.conversation_id!=='string'||!origin.conversation_id.trim()||/[\u0000-\u001f]/.test(origin.conversation_id))return false;
     if(origin.provider==='instagram')return /^[a-f0-9]{64}$/.test(origin.source_revision||'');
-    if(origin.provider==='tiktok')return true;
+    if(origin.provider==='tiktok')return !origin.source_revision;
     return ['connect','operator_widget'].includes(origin.provider)&&/^[1-9]\d{0,18}$/.test(String(origin.lead_id||''));
   }
   function renderNativeTaskSales(form,locked){
