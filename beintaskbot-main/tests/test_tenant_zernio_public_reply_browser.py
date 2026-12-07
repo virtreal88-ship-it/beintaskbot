@@ -97,7 +97,8 @@ def test_comment_tabs_keep_publications_and_composers_separate(width):
                 url=urlsplit(r.request.url)
                 if url.path=="/app":
                     html=re.sub(r"<script\b[^>]*>[\s\S]*?</script>","",(docs/"tenant-app.html").read_text())
-                    cfg=BOOT.replace("window.tenantProfileSnapshot=profile",
+                    cfg=BOOT+"document.querySelectorAll('aside details[open]').forEach(node=>node.open=false);"
+                    cfg=cfg.replace("window.tenantProfileSnapshot=profile",
                         "Object.assign(profile,"+json.dumps(profile)+");window.tenantProfileSnapshot=profile")
                     cfg=cfg.replace("window.fetch=async(target,options={})=>{",
                         "const fetchNative=window.fetch.bind(window);window.fetch=async(target,options={})=>{"
