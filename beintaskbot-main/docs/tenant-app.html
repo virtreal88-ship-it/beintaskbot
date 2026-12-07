@@ -2673,5 +2673,24 @@ body[data-app-ui=kwid] .app-avatar-button{position:relative;border-radius:50%}
   document.addEventListener('tenant-language',schedule);schedule();
 })();
 </script>
-</body></html>
+<style>
+ #taskFlowCardBody .task-deal-binding{display:flex;align-items:center;justify-content:space-between;gap:8px;min-height:44px;box-sizing:border-box;padding:3px 10px 3px 13px;border:1px solid var(--line);border-radius:10px;background:var(--paper);position:relative}
+ #taskFlowCardBody .task-deal-binding a{color:var(--app-accent,#007fbd);text-decoration:none;overflow-wrap:anywhere}
+ #taskFlowCardBody .task-deal-binding a:hover{text-decoration:underline}
+ #taskFlowCardBody .task-deal-binding button{min-height:28px;padding:4px 8px}
+ #taskFlowCardBody .task-deal-binding .task-deal-detach{color:var(--app-accent,#007fbd);background:transparent;border:0;box-shadow:none;font:inherit;min-height:40px}
+ #taskFlowCardBody .task-deal-binding .task-deal-detach:hover:enabled{text-decoration:underline}
+ #taskFlowCardBody .task-deal-binding .task-deal-detach:focus-visible{outline:2px solid currentColor;outline-offset:1px}
+ #taskFlowCard #taskFlowCardBody [data-task-deal-binding] .task-deal-binding-empty{padding:0;border:0;background:transparent;min-height:0}
+ #taskFlowCardBody .task-deal-binding-empty input{box-sizing:border-box;width:100%;min-width:0;min-height:44px}
+ #taskFlowCardBody [data-task-deal-binding]>small{display:block;margin-top:4px;color:var(--muted)}
+ #taskFlowCardBody [data-task-deal-binding]>small:empty{display:none}
+ #taskFlowCard #taskFlowCardBody .task-detail-fields:has(>[data-task-deal-binding])>.task-detail-field{display:flex;flex-direction:column;align-self:start;gap:0;margin:0}
+ #taskFlowCard #taskFlowCardBody .task-detail-fields:has(>[data-task-deal-binding])>.task-detail-field>b{margin:0 0 7px;font-size:14px;line-height:20px}
+ #taskFlowCard #taskFlowCardBody .task-detail-fields:has(>[data-task-deal-binding])>.task-detail-field>select{margin:0}
+ #taskFlowCardBody .task-deal-results:not([hidden]){position:absolute;top:100%;left:0;right:0;z-index:5;display:grid;max-height:180px;overflow:auto;background:var(--card);border:1px solid var(--line);border-radius:8px;padding:4px}
+ #taskFlowCardBody .task-deal-results button{background:transparent;color:var(--ink);text-align:left;white-space:normal}
+ #taskFlowCardBody .task-deal-results button:hover{background:var(--paper)}
 
+</style>
+</body></html>
