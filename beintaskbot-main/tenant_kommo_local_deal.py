@@ -126,6 +126,18 @@ def deal_projection(profile, row, *, include_events=False):
         from tenant_kommo_deal_customer import display
         result=display(binding,ident,proof,profile,row,candidate,overlay)
         policy=TenantPolicy(profile)
+        # A visible CRM contact projection for this exact authorized deal. Do
+        # not reuse Kommo's reported phone as the linked native client's phone.
+        initial_contact=((result.get('form_details') or {}).get('contact_id') or result.get('linked_contact_id'))
+        if include_events and proof and initial_contact:
+            from tenant_crm_native_access import scoped_sql
+            predicate,params=scoped_sql(profile,'customers','view','c')
+            cur.execute(f"""SELECT c.id::text,c.display_name,c.phone FROM saas_crm_native_contacts c
+              WHERE c.tenant_id=%s::uuid AND c.id::text=%s AND c.archived_at IS NULL AND ({predicate})""",
+              [profile['tenant_id'],str(initial_contact),*params])
+            preview=cur.fetchone()
+            if preview:
+                result={**result,'linked_contact_preview':preview}
         if (include_events and proof and policy.action_scope('deals','view') in (None,'all')
                 and policy.can_read_kommo_chat(row) and policy.can_read_kommo_chat(candidate)):
             from tenant_sales_deal_events import feed_events

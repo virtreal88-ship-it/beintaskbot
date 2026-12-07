@@ -1212,7 +1212,8 @@ body[data-app-ui=kwid] .app-avatar-button{position:relative;border-radius:50%}
         return updated;
       },changed:(stage,receipt)=>{clean={...clean,...stage};check();if(Array.isArray(receipt.feed_events))view.events(receipt.feed_events);else modal.dispatchEvent(new Event('deal-feed-refresh'));},
       failed:nativeRelationError});
-    card.mountDealLinks(editor,{api,identity:context,current:alive,initial,open:(...args)=>window.tenantDealLinkCards.open(...args),
+    card.mountDealLinks(editor,{api,identity:context,current:alive,initial,
+      initialContact:x.contact_id&&(x.contact_name||x.contact_phone)?{id:x.contact_id,display_name:x.contact_name,phone:x.contact_phone}:null,open:(...args)=>window.tenantDealLinkCards.open(...args),
       saveLink:async(key,id,old)=>{
         if(linkBusy||button.disabled||!alive())throw Error('save_in_progress');
         linkBusy=true;button.disabled=true;

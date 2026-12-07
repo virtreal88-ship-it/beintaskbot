@@ -846,7 +846,7 @@
     if(!popup.row.isConnected){activeContactPopup=null;return;}
     if(!popup.row.contains(event.target))popup.close();
   },true);
-  function mountDealLinks(editor,{api,identity,current,initial,saveLink,mayLink={},open,changed}){
+  function mountDealLinks(editor,{api,identity,current,initial,initialContact=null,saveLink,mayLink={},open,changed}){
     const c=copy(),locale=window.tenantI18n?.language;
     const text=({ru:{customer:'Клиент',detach:'Открепить',clientSearch:'Имя или номер клиента',companySearch:'Найти компанию',empty:'Ничего не найдено',unavailable:'Карточка недоступна',failed:'Связь не сохранена',create:'Создать клиента'},en:{customer:'Customer',detach:'Unlink',clientSearch:'Customer name or phone',companySearch:'Find company',empty:'No results',unavailable:'Record unavailable',failed:'Link was not saved',create:'Create customer'},az:{customer:'Müştəri',detach:'Ayır',clientSearch:'Müştərinin adı və ya nömrəsi',companySearch:'Şirkət axtar',empty:'Nəticə tapılmadı',unavailable:'Kart əlçatan deyil',failed:'Əlaqə saxlanılmadı',create:'Müştəri yarat'}})[locale]||{customer:c.customer,detach:'Ayır',clientSearch:'Müştəri axtar',companySearch:'Şirkət axtar',empty:'Nəticə tapılmadı',unavailable:'Kart əlçatan deyil',failed:'Əlaqə saxlanılmadı',create:'Müştəri yarat'};
     const root=params=>new URLSearchParams({...Object.fromEntries(new URLSearchParams(identity)),...params});
@@ -872,17 +872,27 @@
       field.parentElement.replaceWith(host);
       field.hidden=true;field.tabIndex=-1;
       let ref=String(initial[key]||''),record=null,serial=0,busy=false,timer;
+      let snapshot=ref&&String(initialContact?.id)===ref?initialContact:null;
       const setValue=id=>{field.replaceChildren(new Option('',id));field.value=id;};
       const endpoint='/api/platform/crm/native/'+(customer?'contacts':'companies');
       const editAllowed=()=>mayLink[kind]!==false;
       async function load(){
-        const id=ref,generation=++serial;record=null;companyOutput.textContent=noCompany;render();
+        const id=ref,generation=++serial;
+        if(String(record?.id)!==id)record=null;
+        if(String(snapshot?.id)!==id)snapshot=null;
+        companyOutput.textContent=record?.company_name||snapshot?.company_name||noCompany;render();
         if(!id)return;
         try{
           const result=await api(endpoint+'/'+encodeURIComponent(id)+'?'+root());
           if(!current()||generation!==serial||id!==ref)return;
-          const row=customer?result.data:result.company;if(String(row?.id)===id){record=row;companyOutput.textContent=row.company_name||noCompany;render();}
-        }catch{}
+          const row=customer?result.data:result.company;
+          record=String(row?.id)===id?row:null;snapshot=null;
+          companyOutput.textContent=record?.company_name||noCompany;render();
+        }catch(error){
+          if(current()&&generation===serial&&id===ref&&[403,404,409].includes(error?.status)){
+            record=null;snapshot=null;companyOutput.textContent=noCompany;render();
+          }
+        }
       }
       async function link(id){
         if(busy||!current()||!editAllowed()||String(id||'')===ref)return false;
@@ -903,7 +913,8 @@
         host.replaceChildren(caption,row,status,field);
         if(ref){
           const button=document.createElement('button');button.type='button';button.className='outline deal-entity-linked';
-          if(record){button.classList.add('deal-person');button.innerHTML=personMarkup(record.display_name||record.name,record.phone);}
+          const contact=record||snapshot;
+          if(contact){button.classList.add('deal-person');button.innerHTML=personMarkup(contact.display_name||contact.name,contact.phone);}
           else button.textContent=text.unavailable;
           button.disabled=!record||busy;
           button.onclick=()=>open?.(kind,ref,()=>void load(),record);
@@ -1240,7 +1251,7 @@
         else parent?.dispatchEvent(new Event('deal-feed-refresh'));
         document.dispatchEvent(new CustomEvent('tenant-kommo-deal-contact-changed',{detail:{identity}}));
       },failed:error=>error.status===409?words.conflict:words.error});
-    mountDealLinks(editor,{api,identity,current:stillCurrent,initial,open:(...args)=>window.tenantDealLinkCards?.open(...args),
+    mountDealLinks(editor,{api,identity,current:stillCurrent,initial,initialContact:deal.linked_contact_preview,open:(...args)=>window.tenantDealLinkCards?.open(...args),
       saveLink:async(key,id)=>{
         if(busy||linkBusy||!stillCurrent())throw Error('save_in_progress');
         linkBusy=true;save.disabled=true;
@@ -1295,7 +1306,10 @@
       const query=new URLSearchParams({expected_tenant_id:tenant,expected_user_id:actor,notes:'1'});
       if(api)reads.notes=start(()=>api('/api/platform/crm/native/deals/'+encodeURIComponent(key)+'?'+query,{signal}));
     }else if(source==='kommo'&&scope){
-      if(flow?.api)reads.notes=start(()=>flow.api('/api/platform/crm/deal/notes?local=1&lead_id='+encodeURIComponent(key),{scope,signal}));
+      if(flow?.api){
+        reads.notes=start(()=>flow.api('/api/platform/crm/deal/notes?local=1&lead_id='+encodeURIComponent(key),{scope,signal}));
+        reads.legacyNotes=start(()=>flow.api('/api/platform/crm/deal/notes?include_events=1&lead_id='+encodeURIComponent(key),{scope,signal}));
+      }
     }
     return reads;
   }
@@ -1483,7 +1497,7 @@
             return receipt.note?{state:'confirmed',request_id:id,lead_id:leadId,note:receipt.note}:{state:'unknown'};
           }}});
       });
-      const legacy=flow?.api('/api/platform/crm/deal/notes?include_events=1&lead_id='+encodeURIComponent(leadId),{scope}).then(result=>{
+      const legacy=(primed?.legacyNotes||flow?.api('/api/platform/crm/deal/notes?include_events=1&lead_id='+encodeURIComponent(leadId),{scope}))?.then(result=>{
         if(!current()||!Array.isArray(result.notes))return;
         legacyAvailable=true;notes.replaceChildren();
         result.notes.forEach(item=>view.note(item,change));
