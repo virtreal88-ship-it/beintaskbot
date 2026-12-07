@@ -249,7 +249,7 @@ async function checkCreateTaskFromDeal(browser,native){
     const composer=deal.locator('.deal-feed-compose');
     await composer.getByRole('button',{name:'Задача',exact:true}).click();
     await composer.getByRole('textbox',{name:'Описание задачи'}).fill('Задача из карточки сделки');
-    const save=composer.getByRole('button',{name:'Сохранить'});
+    const save=composer.getByRole('button',{name:'Подтвердить',exact:true});
     assert(await save.isDisabled(),'a deadline is required');
     await composer.locator('input[type=datetime-local]').fill('2031-01-01T10:00');
     await save.click();
@@ -592,7 +592,10 @@ async function checkDealDialogueRecovery(browser){
       }else{
         if(!limited)await info.locator('.deal-company-from-contact').filter({hasText:'Araz Retail'}).waitFor();
         if(native&&!limited){
-          await info.getByRole('button',{name:'Айгюн Мамедова · +994 50 123 45 67',exact:true}).waitFor();
+          const linkedContact=info.locator('[data-deal-entity-link=customer] button.deal-person');
+          await linkedContact.locator('[data-deal-client-name]').getByText('Айгюн Мамедова',{exact:true}).waitFor();
+          assert.equal(await linkedContact.locator('[data-deal-client-phone]').innerText(),'+994 50 123 45 67');
+          assert.equal(await linkedContact.isEnabled(),true);
         }else{
           assert(await info.getByText('Айгюн Мамедова',{exact:true}).isVisible());
           assert(await info.getByText('+994 50 123 45 67',{exact:true}).isVisible());
@@ -669,15 +672,15 @@ async function checkDealDialogueRecovery(browser){
         }
         if(native){
           if(width<900)await modal.locator('[data-deal-pane=data]').click();
-          const stage=modal.locator('[data-deal-stage-selection]'),save=modal.locator('[data-crm-header-save]');
+          const stage=modal.locator('[data-deal-stage-selection]');
+          const requested=await stage.locator('option[data-stage="3"]').getAttribute('value');
           await page.evaluate(()=>{dealProof.rejectMove=true;});
-          await stage.selectOption(await stage.locator('option[data-stage="3"]').getAttribute('value'),{force:true});
-          await save.click();
+          await stage.selectOption(requested,{force:true});
           await modal.getByText('Смена этапа отклонена',{exact:true}).waitFor();
-          assert.equal(JSON.parse(await stage.inputValue())[1],'3','failed save keeps the requested value');
+          assert.equal(JSON.parse(await stage.inputValue())[1],'2','a rejected automatic stage save restores the last confirmed stage');
           await page.evaluate(()=>{dealProof.rejectMove=false;});
-          await save.click();
-          await page.locator('#crmSaveSuccess:visible').waitFor();
+          await stage.selectOption(requested,{force:true});
+          await page.waitForFunction(()=>document.querySelector('#nativeEntityCard [data-deal-stage-selection]')?.value===JSON.stringify(['1','3'])&&!document.querySelector('#nativeEntityCard [data-crm-header-save]')?.disabled);
           assert.equal(JSON.parse(await stage.inputValue())[1],'3');
           const title=modal.locator('#nativeEntityTitle input');
           assert.equal(await title.inputValue(),'Подключение кассового модуля');
