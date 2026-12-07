@@ -944,6 +944,9 @@ function DealsView({ rows = [], customer = false, onOpen, feed }) {
   const nativeBoardHidden=nativeCatalog.flatMap(p=>p.stages
     .filter(stage=>nativeHidden.includes(nativeStageKey(p,stage)))
     .map(stage=>String(p.pipeline_id)+':'+stage.stage_id));
+  const visibleKeys = new Set(visibleDealColumns(fullRows,fullCatalog,[...hidden,...nativeBoardHidden],
+    feed?.sources.includes('native')&&feed?.sources.includes('kommo')).flatMap(column=>column.rows.map(dealCardKey)));
+  const visibleRows = fullRows.filter(row=>visibleKeys.has(dealCardKey(row)));
   const controls = <Flex data-deal-view-controls="" justify="flex-end" gap="2" wrap="nowrap">
       {(loadKommo||canChooseNative)&&<Button ref={columnTrigger} size="sm" h="44px" w="44px" minW="44px" p="0" aria-label={copy.columns} title={copy.columns} variant="outline" disabled={(loadKommo&&!data)||columnBusy} onClick={() => {setDraft([...hidden]);setNativeDraft([...nativeHidden]);setStageQuery('');setOpen(true);}}><BoardControlIcon kind="settings"/></Button>}
       <Button size="sm" h="44px" w="44px" minW="44px" p="0" aria-label={copy.table} title={copy.table} aria-pressed={mode === "table"} disabled={!!feed?.preferenceBusy} variant={mode === "table" ? "solid" : "outline"} onClick={() => changeMode("table")}><BoardControlIcon kind="table"/></Button>
@@ -953,7 +956,7 @@ function DealsView({ rows = [], customer = false, onOpen, feed }) {
   return <Stack gap="3">
     {controlsTarget ? createPortal(controls, controlsTarget) : controls}
     {loadKommo&&error && <Box role="alert"><Text color="red.500">{error}</Text>{!open && <Button onClick={load}>{copy.retry}</Button>}</Box>}
-    {mode === "kanban" ? <DealKanban rows={fullRows} catalog={fullCatalog} hidden={[...hidden,...nativeBoardHidden]} onOpen={click} feed={feed} moveTargets={data?.move_stage_targets || []} moveSources={data?.move_stage_sources || []} completionApproval={loadKommo&&data?.move_stage_completion_requires_approval===true} moveContext={loadKommo?data?.move_context:null}/> : <DealTable rows={fullRows} onOpen={click} catalog={fullCatalog} feed={!!feed}/>}
+    {mode === "kanban" ? <DealKanban rows={fullRows} catalog={fullCatalog} hidden={[...hidden,...nativeBoardHidden]} onOpen={click} feed={feed} moveTargets={data?.move_stage_targets || []} moveSources={data?.move_stage_sources || []} completionApproval={loadKommo&&data?.move_stage_completion_requires_approval===true} moveContext={loadKommo?data?.move_context:null}/> : <DealTable rows={visibleRows} onOpen={click} catalog={fullCatalog} feed={!!feed}/>}
     <Dialog.Root finalFocusEl={() => columnTrigger.current} open={open} onOpenChange={e => {if (!columnBusy) setOpen(e.open);}} placement="center" size="sm">
       <Portal><Dialog.Backdrop/><Dialog.Positioner><Dialog.Content bg="app.surface" color="app.ink">
         <Dialog.Header><Dialog.Title>{copy.columns}</Dialog.Title></Dialog.Header>

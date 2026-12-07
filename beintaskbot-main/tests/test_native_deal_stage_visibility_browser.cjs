@@ -4,17 +4,27 @@ const {installFixture,installDeals,html}=require('./deal_source_picker_fixture.c
 function stageFixture(){
   const base=window.fetch;
   const key='fixture-native-stage-visibility';
+  const customer={id:'20000000-0000-4000-8000-000000000201',display_name:'Fixture Customer',phone:'0505054455'};
+  taskFlowFixture.profile.capabilities.actions.customers={view:true};
+  window.fixtureDealPosts=[];
   const id='10000000-0000-4000-8000-000000000101';
   const deal={id,title:'Native Alpha',pipeline_id:'1',stage_id:'10',stage_name:'Working',pipeline_name:'Native pipeline',actions:{view:true,update:true},updated_at:'2026-12-01T08:00:00Z'};
-  const workflows=['10','11','12'].map((stage_id,i)=>({pipeline_id:'1',pipeline_name:'Native pipeline',stage_id,stage_name:['Working','Hidden stage','Keep visible'][i]}));
+  const workflows=['10','11','12','13'].map((stage_id,i)=>({pipeline_id:'1',pipeline_name:'Native pipeline',stage_id,stage_name:['Working','Hidden stage','Keep visible','Mirrored hidden stage'][i]}));
   window.fetch=(url,opt={})=>{
     const u=new URL(url,location.href), reply=value=>Promise.resolve(new Response(JSON.stringify({success:true,...value}),{headers:{'Content-Type':'application/json'}}));
+    if(u.pathname==='/api/platform/crm/deal-board-preferences')
+      return reply({catalog:[{pipeline_id:25,name:' Native pipeline ',stages:[{stage_id:63,name:'Mirrored hidden stage'}]}],hidden_stage_keys:['25:63']});
     if(u.pathname==='/api/platform/crm/deal-view-preferences'){
       const saved=JSON.parse(sessionStorage.getItem(key)||'[]');
       if(opt.method==='POST'){const body=JSON.parse(opt.body);if(body.hidden_native_stages)sessionStorage.setItem(key,JSON.stringify(body.hidden_native_stages));}
       return reply({source:'native',mode:'kanban',hidden_native_stages:JSON.parse(sessionStorage.getItem(key)||JSON.stringify(saved))});
     }
-    if(u.pathname==='/api/platform/crm/native/deals')return u.searchParams.has('options')?reply({workflows,contacts:[],members:[]}):reply({deals:[deal]});
+    if(u.pathname==='/api/platform/crm/native/deals'){
+      if(u.searchParams.has('options'))return reply({workflows,contacts:[],members:[]});
+      if(u.searchParams.has('contact_search'))return reply({contacts:[customer]});
+      if(opt.method==='POST'){const body=JSON.parse(opt.body);fixtureDealPosts.push(body);return reply({deal:{...deal,...body,title:'Fixture deal'}});}
+      return reply({deals:[deal]});
+    }
     if(u.pathname==='/api/platform/crm/native/deals/'+id)return reply({deal});
     return base(url,opt);
   };
@@ -44,7 +54,30 @@ function stageFixture(){
   await card.locator('.deal-stage-menu-group button').last().waitFor({state:'attached'});
   assert.deepEqual(await card.locator('.deal-stage-menu-group button').allTextContents(),['Working✓','Keep visible✓']);
   assert.equal(await visibleColumn.count(),0);
+  await card.getByRole('button',{name:'Close',exact:true}).first().click();
+  await page.locator('#nativeDealCreate').click();
+  const stage=page.locator('#nativeDealStageCombined');
+  await stage.locator('option').last().waitFor({state:'attached'});
+  assert.deepEqual(await stage.locator('option').allTextContents(),['Working','Keep visible']);
+  assert.equal(await stage.inputValue(),JSON.stringify(['1','10']));
+  const create=page.locator('#nativeDealModal');
+  const stagePicker=create.getByRole('button',{name:'Pipeline and stage'});
+  await stagePicker.click();
+  await create.getByRole('option',{name:/Keep visible/}).click();
+  assert.equal(await stage.inputValue(),JSON.stringify(['1','12']));
+  const form=create.locator('#nativeDealForm');
+  await form.evaluate(node=>node.requestSubmit());
+  await create.getByText('Select a customer from the search results.',{exact:true}).waitFor();
+  assert.equal(await page.evaluate(()=>fixtureDealPosts.length),0);
+  const field=create.locator('#nativeDealContactLookup input');
+  await field.fill('Fixture');
+  await create.getByRole('button',{name:/Fixture Customer/}).click();
+  await form.evaluate(node=>node.requestSubmit());
+  await page.waitForFunction(()=>fixtureDealPosts.length===1);
+  const submitted=await page.evaluate(()=>fixtureDealPosts[0]);
+  assert.equal(submitted.contact_id,'20000000-0000-4000-8000-000000000201');
+  assert.equal(submitted.stage_id,'12');
   await page.close();
-  console.log('PASS native stage visibility saved, restored, and applied to board and deal picker');
+  console.log('PASS native stage visibility saved, restored, and applied to board, edit picker, and create picker');
  }finally{await browser.close();}
 })().catch(e=>{console.error(e);process.exitCode=1});

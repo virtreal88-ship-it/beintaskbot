@@ -50,6 +50,17 @@
     #nativeDealModal.deal-create-card #nativeDealForm{display:flex;flex-direction:column}
     #nativeDealModal.deal-create-card .native-deal-fields{display:grid;grid-template-columns:minmax(0,1fr);gap:10px}
     #nativeDealModal.deal-create-card .native-deal-fields>label{display:grid;gap:4px}
+    #nativeDealModal.deal-create-card .deal-create-fields-surface{display:grid;gap:10px;padding:12px;border:1px solid var(--line);border-radius:12px;background:var(--app-raised,var(--paper))}
+    #nativeDealModal.deal-create-card .deal-create-fields-surface label{margin:0}
+    #nativeDealModal.deal-create-card label:has(#nativeDealResponsible){grid-template-columns:minmax(96px,44%) minmax(0,1fr);align-items:center;padding-block:9px;border-block:1px solid var(--line);color:var(--muted)}
+    #nativeDealModal.deal-create-card #nativeDealDescription{min-height:62px;height:62px}
+    #nativeDealModal.deal-create-card .deal-create-date{display:grid;grid-template-columns:minmax(96px,44%) minmax(0,1fr);align-items:center;color:var(--muted);padding:2px 0 9px;border-bottom:1px solid var(--line)}
+    #nativeDealModal.deal-create-card .deal-create-date output{color:var(--ink)}
+    #nativeDealCreateCompany h3{font-size:inherit;font-weight:400;margin:0 0 5px}
+    #nativeDealModal.deal-create-card .deal-card-main{background-image:radial-gradient(circle,color-mix(in srgb,var(--line) 65%,transparent) 1px,transparent 1.2px);background-size:18px 18px}
+    #nativeDealModal.deal-create-card .deal-card-tabbar{background:transparent}
+    #nativeDealModal.deal-create-card .native-deal-choice:not([hidden]){min-height:44px;padding:8px 12px}
+    @media(max-width:420px){#nativeDealModal.deal-create-card label:has(#nativeDealResponsible){grid-template-columns:minmax(0,1fr)}}
     #nativeDealModal.deal-create-card .native-deal-fields>[hidden]{display:none!important}
     #nativeDealModal.deal-create-card .native-deal-create-title{flex:1;min-width:0;max-width:max(280px,36%);display:grid}
     #nativeDealModalTitle.visually-hidden{position:absolute;inline-size:1px;block-size:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
