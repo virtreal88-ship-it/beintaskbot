@@ -21,6 +21,7 @@ def public(row):
     row.pop('access_responsible_id', None)
     row.pop('deleted_at', None)
     row.pop('manual_input_hash', None)
+    row.pop('deal_origin', None)
     if 'ai_state' in row:
         effective=_decorate_conversation_state({**row,'provider':'connect','state':row.get('ai_state') or 'active'})
         row['ai_state']=effective['display_state'] if row.get('agent_id') or row.get('ai_state') in {'human','paused'} else 'unmanaged'
@@ -460,7 +461,7 @@ def _case_companies(cur, tenant, policy, tickets):
     # These rows have already passed the support ticket predicate. This
     # projection contains company labels only, never dialog access.
     routes = {('connect', row['lead_id'], str(row['channel_id']), row['conversation_id'])
-              for row in tickets if not row.get('external_route_id')}
+              for row in tickets if not row.get('external_route_id') and not row.get('deal_origin')}
     if not routes:
         return {}
     return list_company_badges(cur, tenant, routes, policy=policy, authorized_cases=case_read)
@@ -476,7 +477,7 @@ def listing(profile, status='unresolved', assignee='', offset=0, search='', chan
             tenant, actor, policy = policy_access(cur, profile)
             scope_sql, scope_args = predicate(policy)
             where, args = ['t.tenant_id=%s::uuid', scope_sql,
-                '(origin.id IS NOT NULL OR (ch.connect_channel_id IS NOT NULL AND c.conversation_id IS NOT NULL))'], [tenant, *scope_args]
+                '(t.deal_origin IS NOT NULL OR origin.id IS NOT NULL OR (ch.connect_channel_id IS NOT NULL AND c.conversation_id IS NOT NULL))'], [tenant, *scope_args]
             if status == 'unresolved':
                 where.append("t.status<>'resolved'")
             elif status == 'attention':
@@ -664,6 +665,10 @@ def detail(profile, ticket_id, before=None, message_id=None, *, notification_id=
                         if current['source_revision']==origin['source_revision']:
                             ticket['external_dialog']=route
                 return {'ticket':ticket,'messages':[],'next_before':None,'external_source':True}
+            cur.execute('SELECT 1 FROM saas_support_tickets WHERE tenant_id=%s::uuid AND id=%s::uuid AND deal_origin IS NOT NULL',(tenant,ticket_id))
+            if cur.fetchone():
+                from tenant_support_deal_cases import detail as deal_detail
+                return deal_detail(cur,profile,tenant,ticket_id,policy)
             select = _CARD_SELECT if compact or case_activity else _SELECT
             cur.execute(select + ' WHERE t.tenant_id=%s::uuid AND t.id=%s::uuid AND t.deleted_at IS NULL', (tenant,ticket_id))
             ticket = cur.fetchone()
@@ -898,6 +903,9 @@ def _attach_case_materials(profile,ticket_id,message_ids,*,media_only):
 
 
 def create(profile, data):
+    if isinstance(data,dict) and 'from_deal' in data:
+        from tenant_support_deal_cases import create as create_deal_case
+        return create_deal_case(profile,data)
     if not isinstance(data, dict) or set(data) - {'request_id','lead_id','channel_id','conversation_id','reason','title','description','message_ids',
         'assigned_developer_channel_id','assigned_developer_conversation_id','developer_confirmed','episode_id','expected_revision','priority','next_steps','original_description','employee_request'}:
         raise TenantLinearError('Некорректные поля обращения.')

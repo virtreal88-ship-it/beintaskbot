@@ -89,3 +89,41 @@ def test_task_dialog_links_are_exact_and_survive_reopening(monkeypatch):
         assert cursor.execute.call_args.args[1]==('tenant-a','task-a','contact-a','994501234567')
     allowed['value']=False
     assert task_dialogs(profile,'task-a')==[]
+
+
+def test_document_compose_validates_origin_and_never_mixes_targets(monkeypatch):
+    import pytest
+    from tenant_dialog_compose_api import _validate_payload
+    monkeypatch.setattr('tenant_dialog_compose_api._expected',lambda *a:None)
+    context='aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'
+    base={'channel_id':context,'request_id':context,'phone':'+994501234567','text':'fixture'}
+    native=_validate_payload({},dict(base,deal_source='native',deal_id=context))
+    assert (native['deal_source'],native['deal_id'])==('native',context)
+    imported=_validate_payload({},dict(base,task_source='kommo',task_id='72'))
+    assert imported['task_ref']=='72' and 'deal_id' not in imported
+    with pytest.raises(TenantLinearError):
+        _validate_payload({},dict(base,deal_source='native',deal_id=context,task_source='kommo',task_id='72'))
+    with pytest.raises(TenantLinearError):
+        _validate_payload({},dict(base,deal_source='kommo_task',deal_id='72'))
+
+
+def test_deal_compose_route_is_bound_to_exact_origin_and_read_access(monkeypatch):
+    from unittest.mock import Mock
+    from tenant_dialog_compose_api import _link_deal_dialog
+    from tenant_deal_dialogs import composed_routes
+    cur=Mock()
+    policy=Mock(profile={'tenant_id':'tenant-a','role':'employee'})
+    target=('contact-a','994501234567','account','generation')
+    route={'channel_id':'channel-a','conversation_id':'peer','lead_id':61}
+    _link_deal_dialog(cur,'tenant-a',{'deal_source':'kommo','deal_id':'17'},target,route)
+    assert cur.execute.call_args.args[1]==('tenant-a','kommo','17','account','generation',
+        'contact-a','994501234567','channel-a','peer',61)
+    cur.fetchall.return_value=[dict(lead_id=61,connect_channel_id='channel-a',conversation_id='peer')]
+    monkeypatch.setattr('tenant_connect_direct_identity.verified_phone_jid',lambda *a:'994501234567@s.whatsapp.net')
+    monkeypatch.setattr('tenant_connect_identity.conflicted',lambda *a:False)
+    proof=Mock()
+    monkeypatch.setattr('tenant_deal_dialogs.assert_route',proof)
+    assert composed_routes(cur,policy,'kommo','17',target)[0]['lead_id']==61
+    assert cur.execute.call_args.args[1]==('tenant-a','kommo','17','account','generation','contact-a','994501234567')
+    proof.side_effect=TenantLinearError('revoked',403)
+    assert not composed_routes(cur,policy,'kommo','17',target)

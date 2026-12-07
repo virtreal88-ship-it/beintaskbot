@@ -7,12 +7,15 @@ const scope={expected_tenant_id:'00000000-0000-4000-8000-000000000001',expected_
 const task='00000000-0000-4000-8000-000000000009';
 const channel='00000000-0000-4000-8000-000000000077';
 const route={provider:'connect',lead_id:'47',channel_id:channel,conversation_id:'test-chat'};
+const attachmentUrl=(message,overrides={})=>'/api/platform/crm/chat/attachment?'+new URLSearchParams({
+  ...scope,linked_task_id:task,channel_id:channel,conversation_id:route.conversation_id,lead_id:route.lead_id,message_id:message,...overrides
+});
 const response=data=>({ok:true,json:async()=>data});
 const flush=()=>new Promise(resolve=>setImmediate(resolve));
 function fixture(fetch,operator={}){
   const dom=new JSDOM('<main class="modal show"><section id="host"></section></main>',
     {url:'https://crm.test/app',runScripts:'outside-only'});
-  Object.assign(dom.window,{tenantI18n:{language:'en'},tenantOperator:operator,fetch});
+  Object.assign(dom.window,{tenantI18n:{language:'en',t:()=>''},tenantOperator:operator,fetch});
   dom.window.eval(code);
   const host=dom.window.document.querySelector('#host');
   return {host,dom,mount:options=>dom.window.tenantTaskDialogTab.mount(host,{scope,isCurrent:()=>true,...options})};
@@ -37,12 +40,13 @@ test('only starts on tab selection, keeps its spinner until reply and preserves 
   assert.equal(calls[0][1].method,'GET');
   finish(response({success:true,document:{kind:'dialog',next_before:task,messages:[
     {id:'1',body:'<img src=x onerror=alert(1)>',attachment_url:'https://outside.test/file'},
-    {id:'3',body:'file',attachment_url:'/api/platform/crm/chat/attachment?rc=1'}
+    {id:'3',body:'file',message_type:'document',attachment_url:attachmentUrl('doc')}
   ]}}));
   await flush();
   assert.equal(host.getAttribute('aria-busy'),'false');
   assert.equal(host.querySelector('img'),null);
-  assert.equal(host.querySelectorAll('a').length,1);
+  assert.equal(host.querySelectorAll('[data-chat-attachment]').length,1);
+  assert.equal(host.querySelector('[data-chat-attachment]').dataset.linkedTaskId,task);
   assert.match(host.textContent,/read-only/);
   assert.equal(host.querySelector('.task-dialog-sources h3').textContent,'Conversations');
   assert.equal(host.querySelectorAll('.task-dialog-sources button[aria-pressed=true]').length,1);
@@ -190,4 +194,39 @@ test('reopened task loads its saved WhatsApp route from the server again',async(
     session.release();
   }
   dom.window.close();
+});
+
+
+test('task transcript uses the shared loader for photos, voice and files and rejects attachments outside its route',async()=>{
+  const media=[];
+  const mime={photo:'image/png',voice:'audio/ogg',doc:'application/pdf'};
+  const {mount,host,dom}=fixture(async url=>{
+    const req=new URL(url,'https://crm.test');
+    if(req.pathname==='/api/platform/me')return response({member:{tenant_id:scope.expected_tenant_id,telegram_id:42}});
+    if(req.pathname==='/api/platform/crm/chat/attachment'){
+      media.push(req);return new Response(new Uint8Array([1,2,3]),{headers:{'Content-Type':mime[req.searchParams.get('message_id')]}});
+    }
+    return response({success:true,document:{kind:'dialog',messages:[
+      ...[['photo','image'],['voice','voice'],['doc','document']].map(([id,message_type])=>({id,message_type,attachment_url:attachmentUrl(id)})),
+      {id:'other',message_type:'image',attachment_url:attachmentUrl('other',{conversation_id:'foreign-chat'})}
+    ]}});
+  });
+  dom.window.URL.createObjectURL=()=> 'blob:media-'+media.length;
+  dom.window.URL.revokeObjectURL=()=>{};
+  dom.window.HTMLMediaElement.prototype.pause=function(){};
+  dom.window.eval(fs.readFileSync(require('node:path').join(__dirname,'../docs/tenant-chat-attachments.js'),'utf8'));
+  const handle=mount({source:'native',row:{id:task,related_dialog:route,ordinary_dialog_read:false}});
+  await flush();
+  assert.equal(host.querySelectorAll('[data-chat-attachment]').length,3);
+  assert.equal(media.length,0);
+  for(const button of host.querySelectorAll('[data-media-open]'))await button.onclick();
+  assert.deepEqual(media.map(url=>url.searchParams.get('message_id')),['photo','voice','doc']);
+  for(const url of media){
+    assert.equal(url.searchParams.get('linked_task_id'),task);
+    assert.equal(url.searchParams.get('expected_tenant_id'),scope.expected_tenant_id);
+    assert.equal(url.searchParams.get('expected_user_id'),'42');
+    assert.equal(url.searchParams.get('conversation_id'),route.conversation_id);
+  }
+  assert.equal(host.querySelectorAll('img[data-media-preview=image], [data-media-preview=audio] audio, a[data-media-preview=file]').length,3);
+  handle.release();dom.window.close();
 });

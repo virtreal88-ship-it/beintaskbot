@@ -255,7 +255,7 @@ def _rows(cur, profile, source, *, task_id=None, request_id=None, limit=None, se
             args = [*local_args, *args]
             where = 'saas_crm_tasks.' + where
             completed = "(saas_crm_tasks.completed OR COALESCE(local_kommo.value->'completed' = 'true'::jsonb,FALSE))"
-            local_columns = ", local_kommo.value->>'result_text' AS local_result_text"
+            local_columns = ", local_kommo.value->>'result_text' AS local_result_text, local_kommo.value->>'text' AS local_task_text"
         if task_id:
             where += ' AND kommo_task_id=%s'; args.append(_positive(task_id))
         if deal_filter:
@@ -300,6 +300,7 @@ def _rows(cur, profile, source, *, task_id=None, request_id=None, limit=None, se
     proof = revisions(cur,profile['tenant_id'],'tasks',[row['kommo_task_id'] for row in selected_rows],binding=binding,expected_raw={str(row['kommo_task_id']):row.get('raw') for row in selected_rows}) if source=='kommo' and binding else {}
     result = []
     companies=_task_company_names(cur,profile,source,selected_rows,proof,binding=binding)
+    creator_names = _kommo_task_creator_names(cur, profile, selected_rows, proof) if source == 'kommo' else {}
     for row in selected_rows:
         row = dict(row)
         row['company_name']=companies.get(str(row.get('id') if source=='native' else row.get('kommo_task_id')),'')
@@ -311,10 +312,20 @@ def _rows(cur, profile, source, *, task_id=None, request_id=None, limit=None, se
                 row.pop('local_result_text', None)
             row['kommo_task_id'] = str(row['kommo_task_id'])
             row['source_revision'] = proof.get(row['kommo_task_id'])
+            local_text = row.pop('local_task_text', None)
+            raw = row.get('raw') or {}
+            if local_text is not None and row['source_revision']:
+                row['text'] = local_text
+            cached_text = row.get('text') or ''
+            row['description'] = row['text'] if local_text is not None and row['source_revision'] else (
+                raw.get('text') or raw.get('description') or (cached_text if cached_text != str(raw.get('complete_till_at') or '') else ''))
+            row['created_by_name'] = creator_names.get(str(raw.get('created_by') or ''), '') if row['source_revision'] else ''
             from tenant_task_titles import task_title_fields
             from tenant_crm_sync_data import timestamp
             row['created_at'] = timestamp((row.get('raw') or {}).get('created_at'))
             task_title_fields(row)
+            # Catalog labels are presentation only. Both readers use the same confirmed text.
+            row['text']=str(row['description'] or '')[:4000]
             row.pop('raw',None)
             row['kommo_lead_id'] = str(row['kommo_lead_id']) if row.get('kommo_lead_id') else None
         if source == 'native':
@@ -338,6 +349,29 @@ def _rows(cur, profile, source, *, task_id=None, request_id=None, limit=None, se
         from tenant_task_deal_binding import project as project_deal_binding
         project_deal_binding(cur,profile,result[0],binding=binding)
     return result
+
+
+def _kommo_task_creator_names(cur, profile, rows, proof):
+    external_ids = {str((row.get('raw') or {}).get('created_by') or '') for row in rows
+                    if str(row['kommo_task_id']) in proof}
+    if not external_ids - {''}:
+        return {}
+    settings = TenantPolicy(profile).policies.get('members') or {}
+    by_external = {}
+    for member_id, config in settings.items():
+        if not isinstance(config, dict):
+            continue
+        external = str(config.get('kommo_user_id') or '')
+        if external in external_ids and external and str(member_id).isdigit():
+            by_external.setdefault(external, []).append(int(member_id))
+    unique = {external: ids[0] for external, ids in by_external.items() if len(ids) == 1}
+    if not unique:
+        return {}
+    cur.execute("""SELECT telegram_id,display_name FROM saas_tenant_members
+        WHERE tenant_id=%s::uuid AND telegram_id=ANY(%s::bigint[])""",
+        (profile['tenant_id'], list(unique.values())))
+    names = {row['telegram_id']: row['display_name'] for row in cur.fetchall()}
+    return {external: names[member] for external, member in unique.items() if names.get(member)}
 
 
 def _task_company_names(cur, profile, source, rows, proof, *, binding=None):

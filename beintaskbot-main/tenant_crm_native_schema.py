@@ -83,7 +83,7 @@ def migrate_native_contacts(cur):
     )""")
     cur.execute("ALTER TABLE saas_crm_native_deals ADD COLUMN IF NOT EXISTS company_id UUID NULL")
     cur.execute("ALTER TABLE saas_crm_native_deals ADD COLUMN IF NOT EXISTS dialog_phone TEXT NOT NULL DEFAULT ''")
-    cur.execute("ALTER TABLE saas_crm_native_deals ADD COLUMN IF NOT EXISTS client_name_override TEXT, ADD COLUMN IF NOT EXISTS client_phone_override TEXT")
+    cur.execute("ALTER TABLE saas_crm_native_deals ADD COLUMN IF NOT EXISTS client_name_override TEXT, ADD COLUMN IF NOT EXISTS client_phone_override TEXT, ADD COLUMN IF NOT EXISTS budget TEXT")
     cur.execute("ALTER TABLE saas_crm_native_deals DROP CONSTRAINT IF EXISTS saas_crm_native_deals_company_fk")
     cur.execute("ALTER TABLE saas_crm_native_deals ADD CONSTRAINT saas_crm_native_deals_company_fk FOREIGN KEY(tenant_id,company_id) REFERENCES saas_crm_native_companies(tenant_id,id)")
     cur.execute("""CREATE INDEX IF NOT EXISTS saas_crm_native_deals_tenant_idx
@@ -132,6 +132,16 @@ def migrate_native_contacts(cur):
         lead_id BIGINT NOT NULL,
         linked_at TIMESTAMPTZ NOT NULL DEFAULT now(),
         PRIMARY KEY (tenant_id,task_id,contact_id,phone,channel_id,conversation_id),
+        FOREIGN KEY (tenant_id,contact_id) REFERENCES saas_crm_native_contacts(tenant_id,id) ON DELETE CASCADE
+    )""")
+    cur.execute("""CREATE TABLE IF NOT EXISTS saas_crm_composed_deal_routes (
+        tenant_id UUID NOT NULL REFERENCES saas_tenants(id) ON DELETE CASCADE,
+        deal_source TEXT NOT NULL CHECK (deal_source IN ('native','kommo','kommo_task')),
+        deal_id TEXT NOT NULL, account_id TEXT NOT NULL, generation TEXT NOT NULL,
+        contact_id UUID NOT NULL, phone TEXT NOT NULL, channel_id UUID NOT NULL,
+        conversation_id TEXT NOT NULL, lead_id BIGINT NOT NULL,
+        linked_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+        PRIMARY KEY (tenant_id,deal_source,deal_id,account_id,generation,channel_id,conversation_id),
         FOREIGN KEY (tenant_id,contact_id) REFERENCES saas_crm_native_contacts(tenant_id,id) ON DELETE CASCADE
     )""")
     cur.execute("ALTER TABLE saas_crm_native_tasks ALTER COLUMN deal_id DROP NOT NULL")
