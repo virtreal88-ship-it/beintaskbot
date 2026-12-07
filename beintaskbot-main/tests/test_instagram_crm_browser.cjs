@@ -54,8 +54,14 @@ async function scenario(browser,width,language){
       window.tenantI18n={language};window.tenantProfileSnapshot={member,capabilities:{instagram_inbox:route.channel_id}};
       window.tenantTaskBridge={canCreate:()=>true,label:()=>'Task form'};
       window.tenantTaskFlow={createFromDialog:(_current,origin)=>window.taskOrigin=origin};
-      window.tenantOperator={openDialog:target=>window.related=target};
-      window.tenantInstagramDialogs={openRoute:async target=>{window.backlink=target;return true;}};
+      window.tenantAppNavigate=(view,push)=>{
+        if(view!=='dialogs'||push!==true)return false;
+        history.pushState({view},'', '/app?view=dialogs');return true;
+      };
+      window.tenantOperator={openDialog:async(target,fromHistory,key,options)=>{
+        if(target.provider==='connect'){window.related=target;return true;}
+        window.backlink={target,fromHistory,key,options};return true;
+      }};
       window.mountCrm=()=>{
         window.abort?.abort();window.abort=new AbortController();
         window.tenantInstagramCrm.mount({host:document.querySelector('#records'),route,member,
@@ -85,7 +91,12 @@ async function scenario(browser,width,language){
     assert.equal(requests.filter(r=>r.action==='link').length,1);
     await page.evaluate(record=>window.tenantInstagramCrm.origins(document.querySelector('#origin'),'contact',record,()=>true),record);
     await page.getByRole('button',{name:origin,exact:true}).click();
-    assert.deepEqual(await page.evaluate(()=>window.backlink),route);
+    await page.waitForFunction(()=>Boolean(window.backlink));
+    assert.deepEqual(await page.evaluate(()=>window.backlink),
+      {target:{...route,nativeInstagram:true},fromHistory:false,key:'',options:{replaceHistoryEntry:true}});
+    assert.equal(new URL(page.url()).searchParams.get('view'),'dialogs');
+    await page.goBack();
+    assert.equal(new URL(page.url()).searchParams.get('view'),null);
     canManage=false;await page.evaluate(()=>window.mountCrm());
     await page.getByText(staff,{exact:true}).waitFor();
     assert.equal(await page.getByRole('button',{name:save,exact:true}).count(),0);
