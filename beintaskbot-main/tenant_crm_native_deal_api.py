@@ -118,7 +118,7 @@ def handler(member_from_request,origin,logger,*,company_relation=False):
             # Resolve a valid operation before choosing its permission. An
             # item-only archive on the collection must never fall through to
             # create under a delete grant.
-            allowed_actions = (None, 'update', 'archive', 'move_stage', 'set_contact', 'add_note') if deal_id else (None, 'create')
+            allowed_actions = (None, 'update', 'archive', 'move_stage', 'set_contact', 'add_note','edit_note','delete_note') if deal_id else (None, 'create')
             if action not in allowed_actions:
                 return web.json_response({'success': False, 'error': 'invalid_action'}, status=400)
             permission_action='delete' if action=='archive' else ('create' if not deal_id else 'update')
@@ -127,6 +127,16 @@ def handler(member_from_request,origin,logger,*,company_relation=False):
             if data.get('action')=='archive' and deal_id:
                 result=await asyncio.to_thread(archive_deal,tenant_id,deal_id,actor_id=actor)
                 return web.json_response({'success':True,'archived':result})
+            if action in ('edit_note','delete_note'):
+                from tenant_sales_deal_events import notes
+                keys={'action','id','revision'}|({'text'} if action=='edit_note' else set())
+                if set(data)!=keys or not isinstance(data['id'],str):
+                    raise ValueError('invalid note fields')
+                if not {'expected_tenant_id','expected_user_id'} <= set(request.query):
+                    raise CRMContextError('contacts_context_changed',409)
+                receipt=await asyncio.to_thread(notes,tenant_id,actor,deal_id,action=action,note_id=data['id'],
+                    revision=data['revision'],text=data.get('text'))
+                return web.json_response({'success':True,**_jsonable(receipt)},headers={'Cache-Control':'no-store'})
             if action == 'add_note':
                 from tenant_sales_deal_events import notes
                 if set(data)!={'action','request_id','text'} or not isinstance(data['request_id'],str):
@@ -166,6 +176,12 @@ def handler(member_from_request,origin,logger,*,company_relation=False):
                 if {'dialog_phone', 'operator_company','source_task_id'} & data.keys() and not {
                         'expected_tenant_id', 'expected_user_id'} <= set(request.query):
                     raise CRMContextError('contacts_context_changed', 409)
+                if 'standard_form' in data:
+                    if data['standard_form'] is not True or 'source_task_id' in data:
+                        raise ValueError('invalid create form')
+                    if not {'expected_tenant_id','expected_user_id'} <= set(request.query):
+                        raise CRMContextError('contacts_context_changed',409)
+                    fields['standard_form']=True
                 if 'dialog_phone' in data:
                     if not isinstance(data['dialog_phone'], str):
                         raise ValueError('invalid dialog phone')

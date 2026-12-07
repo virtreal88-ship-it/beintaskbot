@@ -274,7 +274,7 @@ def find_task_customers(tenant_id, actor_id, query, task_id=None):
 
 
 def create_task(tenant_id,deal_id,text,responsible_id,*,due_at=None,created_by=None,idempotency_key=None,
-                actor_id=None,origin=None,creation_reason='',priority='normal',tiktok_thread=None,connection=None,route_proof=None, reject_existing=False,sales=None,customer_name='',customer_phone='',customer_contact_id=None):
+                actor_id=None,origin=None,creation_reason='',priority='normal',tiktok_thread=None,connection=None,route_proof=None, reject_existing=False,sales=None,customer_name='',customer_phone='',customer_contact_id=None,feed_deal=None):
     deal_id=_id(deal_id,'deal id') if deal_id else None
     origin=normalize_origin(origin,deal_id)
     zernio=origin.get('provider')=='tiktok' and 'source_revision' in origin
@@ -287,7 +287,11 @@ def create_task(tenant_id,deal_id,text,responsible_id,*,due_at=None,created_by=N
     created_by=int(created_by) if created_by else None
     actor_id=int(actor_id) if actor_id is not None else created_by
     if actor_id is not None and created_by!=actor_id:raise NativeTaskAccessError('task_access_revoked')
+    if feed_deal and (not actor_id or not due):
+        raise NativeTaskAccessError('task_access_revoked')
     facts=[deal_id,origin,text,int(responsible_id),str(due),created_by,reason,priority]
+    if feed_deal:
+        facts.append({'from_deal':feed_deal})
     if origin.get('provider')=='instagram' and not route_proof:
         raise NativeTaskAccessError('task_origin_unavailable',409)
     if route_proof is not None:
@@ -338,6 +342,21 @@ def create_task(tenant_id,deal_id,text,responsible_id,*,due_at=None,created_by=N
                 route_id=save_external_route(cur,tenant_id,current)
             company=_tenant(cur,tenant_id,lock=True)
             deal=_deal(cur,tenant_id,deal_id)
+            feed_context=None
+            if feed_deal:
+                if feed_deal['source']=='native':
+                    responsible_id=deal.get('responsible_id')
+                    if not responsible_id:
+                        cur.execute("""SELECT actor_telegram_id FROM saas_tenant_audit_events WHERE tenant_id=%s::uuid
+                            AND entity_type='native_deal' AND entity_id=%s AND action='deal_lifecycle_recorded'
+                            AND payload->>'kind'='created' ORDER BY created_at,id LIMIT 1""",(tenant_id,deal_id))
+                        responsible_id=(cur.fetchone() or {}).get('actor_telegram_id')
+                    if not responsible_id:
+                        raise NativeTaskAccessError('deal_assignee_unavailable',409)
+                else:
+                    from tenant_deal_feed_tasks import resolve_kommo
+                    origin,responsible_id,feed_context=resolve_kommo(cur,tenant_id,company,actor_id,feed_deal['id'])
+                    fingerprint=hashlib.sha256((fingerprint+json.dumps(origin,sort_keys=True)).encode()).hexdigest()
             if origin.get('kind') == 'dialog':
                 scope=json.dumps([str(tenant_id),origin],sort_keys=True)
                 cur.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s,0))",('native-task-dialog:'+scope,))
@@ -362,7 +381,9 @@ def create_task(tenant_id,deal_id,text,responsible_id,*,due_at=None,created_by=N
                         AND archived_at IS NULL AND status='open' AND origin=%s::jsonb
                         AND lower(btrim(text))=lower(btrim(%s)) LIMIT 1""",(tenant_id,json.dumps(origin),text))
                     if cur.fetchone(): raise NativeTaskAccessError('ai_tool_existing_task',409)
-                if zernio:
+                if feed_context is not None:
+                    context=feed_context
+                elif zernio:
                     from tenant_zernio_task_origin import inherit_company
                     context=inherit_company(cur,tenant_id,actor_id,proof,
                         inherit(cur,tenant_id,actor_id,{'kind':'standalone'},None))

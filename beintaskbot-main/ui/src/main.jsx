@@ -712,7 +712,7 @@ function DealTable({ rows = [], customer = false, onOpen, catalog = [], feed = f
                     {customer ? deal.contact_name || deal.name : deal.name}
                   </Text>
                   <Text fontSize="xs" color="app.muted">
-                    {deal.phone || deal.contact_name || "Məlumat yoxdur"}{feed&&<span> · {dealSourceName(deal)}</span>}
+                    {(customer ? deal.phone : [deal.contact_name,deal.phone].filter(Boolean).join(" · ")) || "Məlumat yoxdur"}{feed&&<span> · {dealSourceName(deal)}</span>}
                   </Text>
                 </Table.Cell>
                 <Table.Cell>
@@ -741,10 +741,8 @@ function dealCardPreview(deal) {
   return name === `Lead #${deal.kommo_lead_id}` ? '' : name;
 }
 
-function DealKanban({ rows = [], catalog = [], hidden = [], onOpen, moveTargets = [], moveSources = [], completionApproval = false, moveContext, onColumnsSaved, feed }) {
+function DealKanban({ rows = [], catalog = [], hidden = [], onOpen, moveTargets = [], moveSources = [], completionApproval = false, moveContext, feed }) {
   const cardActivation=useDealCardActivation(onOpen);
-  const columnTools=useBoardColumnTools('kommo',onColumnsSaved);
-  const nativeTools=useBoardColumnTools('native',feed?.onNativeColumnsSaved);
   const [displayRows,setDisplayRows]=useState(rows),[pending,setPending]=useState(''),[moveError,setMoveError]=useState('');
   const moveFailure=useRef(null);
   const drag=useRef(null),busy=useRef(false),moveSnapshots=useRef(new Map()),revision=useRef(0),alive=useRef(true);
@@ -806,7 +804,6 @@ function DealKanban({ rows = [], catalog = [], hidden = [], onOpen, moveTargets 
           data-combined-deal-stage={aliases?.length===2?'':undefined}
           data-native-stage={pipelineRecord?.original_pipeline_id?stageRecord.stage_id:undefined}
           data-native-pipeline={pipelineRecord?.original_pipeline_id}
-          {...(!aliases&&pipelineRecord?.can_manage_columns===true?(pipelineRecord.original_pipeline_id?nativeTools:columnTools).dropProps(pipelineRecord.original_pipeline_id||pipelineRecord.pipeline_id,stageRecord.stage_id):{})}
           onDragOver={event=>{if(dropStage(drag.current,key)!=null){event.preventDefault();event.dataTransfer.dropEffect='move';}}}
           onDrop={event=>{event.preventDefault();const row=drag.current;drag.current=null;const stage=dropStage(row,key);if(stage!=null)move(row,String(stage));}}
           minW="300px"
@@ -818,9 +815,7 @@ function DealKanban({ rows = [], catalog = [], hidden = [], onOpen, moveTargets 
           <Flex data-deal-stage-header="" align="center" justify="space-between" mb="3" pb="3" borderBottomWidth="2px" borderColor={appearance.color} gap="2">
             <Box minW="0"><Text fontSize="xs" color="app.muted">{pipeline}</Text><Heading size="sm" overflowWrap="anywhere">{stage}</Heading></Box>
             <Badge borderRadius="full">{items.length}</Badge>
-            {pipelineRecord&&!aliases&&<BoardColumnTools tools={pipelineRecord.original_pipeline_id?nativeTools:columnTools} pipeline={pipelineRecord.original_pipeline_id?{...pipelineRecord,pipeline_id:pipelineRecord.original_pipeline_id}:pipelineRecord} stage={stageRecord} appearance={appearance}
-              source={pipelineRecord.original_pipeline_id?"native":"kommo"} previous={groups[index-1]?.pipelineRecord===pipelineRecord?groups[index-1].stageRecord.stage_id:null}
-              next={groups[index+1]?.pipelineRecord===pipelineRecord?groups[index+1].stageRecord.stage_id:null}/>}
+
           </Flex>
           <Stack gap="3">
             {items.map((deal) => (
@@ -868,7 +863,7 @@ function DealKanban({ rows = [], catalog = [], hidden = [], onOpen, moveTargets 
           </Stack>
         </Box>
       ))}
-    </Flex>{(columnTools.error||nativeTools.error)&&<Text role="alert">{columnTools.error||nativeTools.error}</Text>}</Box>
+    </Flex></Box>
   );
 }
 
@@ -883,7 +878,7 @@ function DealsView({ rows = [], customer = false, onOpen, feed }) {
   const mode=feed?.mode||localMode;
   const changeMode = value => {if(feed){feed.onMode?.(value);return;}setMode(value); try {localStorage.setItem("tenant-deal-view", value);} catch {}};
   const [data, setData] = useState(null), [error, setError] = useState("");
-  const [open, setOpen] = useState(false), [draft, setDraft] = useState([]), [saving, setSaving] = useState(false);
+  const [open, setOpen] = useState(false), [draft, setDraft] = useState([]), [saving, setSaving] = useState(false), [stageQuery,setStageQuery]=useState('');
   const [language, setLanguage] = useState(document.documentElement.lang || "az");
   const generation = useRef(0), catalogRead = useRef(0), alive = useRef(false), columnTrigger = useRef(null);
   const load = async (retain = false) => {
@@ -920,6 +915,13 @@ function DealsView({ rows = [], customer = false, onOpen, feed }) {
     } catch(e) {if (alive.current && token === generation.current) setError(e.message);}
     finally {if (alive.current && token === generation.current) setSaving(false);}
   };
+  const saveKommoColumns=pipeline=>{
+    catalogRead.current++;
+    setData(previous=>previous?{...previous,catalog:previous.catalog.map(item=>String(item.pipeline_id)===String(pipeline.pipeline_id)?pipeline:item)}:previous);
+  };
+  const kommoColumnTools=useBoardColumnTools('kommo',saveKommoColumns);
+  const nativeColumnTools=useBoardColumnTools('native',pipeline=>feed?.onNativeColumnsSaved?.(pipeline));
+  const columnBusy=saving||kommoColumnTools.busy||nativeColumnTools.busy;
   const nativeCatalog = useMemo(()=>nativeDealCatalog(feed?.nativeWorkflows),[feed?.nativeWorkflows]);
   const fullRows = useMemo(()=>feed?[...rows,...feed.nativeRows.map(row=>nativeDealDisplay(row))]:rows,[rows,feed?.nativeRows]);
   const click = key => feed?onOpen(String(key).slice(0,String(key).indexOf('|')),String(key).slice(String(key).indexOf('|')+1)):onOpen(key);
@@ -928,7 +930,7 @@ function DealsView({ rows = [], customer = false, onOpen, feed }) {
   if (customer) return <DealTable rows={rows} customer onOpen={onOpen} />;
   const hidden = data?.hidden_stage_keys || [];
   const controls = <Flex data-deal-view-controls="" justify="flex-end" gap="2" wrap="nowrap">
-      {loadKommo&&<Button ref={columnTrigger} size="sm" h="44px" w="44px" minW="44px" p="0" aria-label={copy.columns} title={copy.columns} variant="outline" disabled={!data || saving} onClick={() => {setDraft([...hidden]); setOpen(true);}}><BoardControlIcon kind="settings"/></Button>}
+      {(loadKommo||nativeCatalog.some(p=>p.can_manage_columns))&&<Button ref={columnTrigger} size="sm" h="44px" w="44px" minW="44px" p="0" aria-label={copy.columns} title={copy.columns} variant="outline" disabled={(loadKommo&&!data)||columnBusy} onClick={() => {setDraft([...hidden]);setStageQuery('');setOpen(true);}}><BoardControlIcon kind="settings"/></Button>}
       <Button size="sm" h="44px" w="44px" minW="44px" p="0" aria-label={copy.table} title={copy.table} aria-pressed={mode === "table"} disabled={!!feed?.preferenceBusy} variant={mode === "table" ? "solid" : "outline"} onClick={() => changeMode("table")}><BoardControlIcon kind="table"/></Button>
       <Button size="sm" h="44px" w="44px" minW="44px" p="0" aria-label="Kanban" title="Kanban" aria-pressed={mode === "kanban"} disabled={!!feed?.preferenceBusy} variant={mode === "kanban" ? "solid" : "outline"} onClick={() => changeMode("kanban")}><BoardControlIcon kind="kanban"/></Button>
     </Flex>;
@@ -936,18 +938,39 @@ function DealsView({ rows = [], customer = false, onOpen, feed }) {
   return <Stack gap="3">
     {controlsTarget ? createPortal(controls, controlsTarget) : controls}
     {loadKommo&&error && <Box role="alert"><Text color="red.500">{error}</Text>{!open && <Button onClick={load}>{copy.retry}</Button>}</Box>}
-    {mode === "kanban" ? <DealKanban rows={fullRows} catalog={fullCatalog} hidden={hidden} onOpen={click} feed={feed} moveTargets={data?.move_stage_targets || []} moveSources={data?.move_stage_sources || []} completionApproval={loadKommo&&data?.move_stage_completion_requires_approval===true} moveContext={loadKommo?data?.move_context:null}
-      onColumnsSaved={pipeline=>{
-        catalogRead.current++;
-        setData(previous=>previous?{...previous,catalog:previous.catalog.map(item=>String(item.pipeline_id)===String(pipeline.pipeline_id)?pipeline:item)}:previous);
-      }}/> : <DealTable rows={fullRows} onOpen={click} catalog={fullCatalog} feed={!!feed}/>}
-    <Dialog.Root finalFocusEl={() => columnTrigger.current} open={open} onOpenChange={e => {if (!saving) setOpen(e.open);}} placement="center" size="sm">
+    {mode === "kanban" ? <DealKanban rows={fullRows} catalog={fullCatalog} hidden={hidden} onOpen={click} feed={feed} moveTargets={data?.move_stage_targets || []} moveSources={data?.move_stage_sources || []} completionApproval={loadKommo&&data?.move_stage_completion_requires_approval===true} moveContext={loadKommo?data?.move_context:null}/> : <DealTable rows={fullRows} onOpen={click} catalog={fullCatalog} feed={!!feed}/>}
+    <Dialog.Root finalFocusEl={() => columnTrigger.current} open={open} onOpenChange={e => {if (!columnBusy) setOpen(e.open);}} placement="center" size="sm">
       <Portal><Dialog.Backdrop/><Dialog.Positioner><Dialog.Content bg="app.surface" color="app.ink">
         <Dialog.Header><Dialog.Title>{copy.columns}</Dialog.Title></Dialog.Header>
-        <Dialog.Body><Text fontSize="sm" mb="3">{copy.hint}</Text><Stack maxH="55vh" overflowY="auto">
-          {catalog.flatMap(p => (p.stages || []).map(stage => {const key = `${p.pipeline_id}:${stage.stage_id}`; return <PermissionCheckbox key={key} value={key} label={`${p.name} · ${stage.name}`} checked={!draft.includes(key)} disabled={saving} onChange={(key, checked) => setDraft(previous => checked ? previous.filter(x => x !== key) : [...previous, key])}/>;}))}
-        </Stack>{error && <Text role="alert" color="red.500">{error}</Text>}</Dialog.Body>
-        <Dialog.Footer flexWrap="wrap"><Button variant="outline" disabled={saving} onClick={() => setDraft([])}>{copy.all}</Button><Button variant="outline" disabled={saving} onClick={() => setOpen(false)}>{copy.cancel}</Button><Button colorPalette="brand" loading={saving} onClick={save}>{copy.save}</Button></Dialog.Footer>
+        <Dialog.Body><Text fontSize="sm" mb="3">{copy.hint}</Text>
+          <Input type="search" size="sm" my="2" value={stageQuery} onChange={event=>setStageQuery(event.target.value)}
+            placeholder={language==='ru'?'Найти этап':language==='en'?'Find stage':'Mərhələ axtar'}
+            aria-label={language==='ru'?'Найти этап':language==='en'?'Find stage':'Mərhələ axtar'}/>
+          <Stack maxH="55vh" overflowY="auto">
+          {fullCatalog.map(p=>{
+            const native=!!p.original_pipeline_id,tools=native?nativeColumnTools:kommoColumnTools;
+            const pipeline=native?{...p,pipeline_id:p.original_pipeline_id}:p;
+            const matches=stage=>[p.name,stage.name].some(value=>String(value||'').toLocaleLowerCase().includes(stageQuery.trim().toLocaleLowerCase()));
+            if(native&&p.can_manage_columns!==true||!(p.stages||[]).some(matches))return null;
+            return <Box key={String(p.pipeline_id)} borderBottomWidth="1px" borderColor="app.line" pb="2">
+              <Text fontWeight="600" fontSize="sm" mb="1">{p.name}</Text>
+              {(p.stages||[]).map((stage,index)=>{
+                if(!matches(stage))return null;
+                const key=String(p.pipeline_id)+':'+stage.stage_id,appearance=stageStyle(stage.color||stage.stage_color,index);
+                const body=<Flex flex="1" gap="2" align="center" minW="0"><Box w="8px" h="8px" flexShrink="0" borderRadius="full" bg={appearance.color} title={appearance.color} data-stage-color-dot=""/>
+                  {native?<Text fontSize="sm">{stage.name}</Text>:<PermissionCheckbox value={key} label={stage.name} checked={!draft.includes(key)} disabled={saving}
+                    onChange={(key,checked)=>setDraft(previous=>checked?previous.filter(x=>x!==key):[...previous,key])}/>}</Flex>;
+                return <Box key={key} data-stage-settings-row="" data-stage-settings-id={String(stage.stage_id)}
+                    borderRadius="md" px="1" py="1" css={{'&[data-column-drop-target]':{background:'var(--app-accent-soft)'}}}
+                    {...(p.can_manage_columns?tools.dropProps(pipeline.pipeline_id,stage.stage_id,'y'):{})}>
+                  {p.can_manage_columns?<BoardColumnTools inline tools={tools} pipeline={pipeline} stage={stage} appearance={appearance} source={native?'native':'kommo'}
+                    previous={p.stages[index-1]?.stage_id} next={p.stages[index+1]?.stage_id}>{body}</BoardColumnTools>:body}
+                </Box>;
+              })}
+            </Box>;
+          })}
+        </Stack>{(error||kommoColumnTools.error||nativeColumnTools.error) && <Text role="alert" color="red.500">{error||kommoColumnTools.error||nativeColumnTools.error}</Text>}</Dialog.Body>
+        <Dialog.Footer flexWrap="wrap">{loadKommo&&<Button variant="outline" disabled={columnBusy} onClick={() => setDraft([])}>{copy.all}</Button>}<Button variant="outline" disabled={columnBusy} onClick={() => setOpen(false)}>{copy.cancel}</Button>{loadKommo&&<Button colorPalette="brand" loading={saving} disabled={columnBusy&&!saving} onClick={save}>{copy.save}</Button>}</Dialog.Footer>
       </Dialog.Content></Dialog.Positioner></Portal>
     </Dialog.Root>
   </Stack>;

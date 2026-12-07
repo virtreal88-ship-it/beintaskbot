@@ -18701,11 +18701,12 @@ def _register_tenant_web_routes(app_web: web.Application) -> None:
         logger=logger,
     ))
     from tenant_kommo_deal_details import DealDetails
+    from tenant_kommo_local_deal import project_linked_contacts
     deal_details = DealDetails(_tenant_kommo_service.request_bound)
     deal_api = tenant_deal_handlers(DealApiContext(
         member=_tenant_member_from_request, policy=TenantPolicy,
         sync_crm=_sync_tenant_crm, sync_status=tenant_crm_sync_status,
-        list_deals=list_tenant_crm_deals, get_deal=get_tenant_crm_deal, deal_details=deal_details.read,
+        list_deals=list_tenant_crm_deals, get_deal=get_tenant_crm_deal, deal_details=deal_details.read, linked_contacts=project_linked_contacts,
         platform_error=TenantPlatformError, logger=logger,
     ))
     workflow_api = tenant_workflow_handlers(WorkflowApiContext(
@@ -18956,8 +18957,6 @@ def _register_tenant_web_routes(app_web: web.Application) -> None:
     app_web.router.add_post('/api/platform/hot-orders', hot_order_api)
     app_web.router.add_get('/assets/deal-tags.js', serve_deal_tags_script)
     app_web.router.add_get('/assets/landing-language.js', serve_landing_language_script)
-    app_web.router.add_get('/assets/deal-phone-duplicates.js', lambda request: web.FileResponse(
-        os.path.join(os.path.dirname(os.path.abspath(__file__)), 'docs', 'deal-phone-duplicates.js'), headers={'Cache-Control': 'no-cache'}))
     app_web.router.add_get('/api/deal/duplicates', handle_api_deal_duplicates)
     app_web.router.add_get('/api/platform/crm/deals/duplicates', duplicate_api)
     deal_tags_api = tags_handler(identify=_deal_request_user, authorize=_authorized_deal_lead,

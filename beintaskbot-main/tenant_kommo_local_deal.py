@@ -88,7 +88,8 @@ def move(profile, payload, *, verify_only=False):
                 overlay = {**(overlay or {}),**stage_value(current,destination(payload),payload['stage_id'])}
                 write(cur,binding,'leads',ident,overlay)
                 audit(cur,binding,actor,'kommo_deal_stage_local','kommo_lead',ident,
-                      {'from':visible,'to':target,'request_id':payload['request_id']})
+                      {'from':visible,'to':target,'request_id':payload['request_id'],
+                       'account_id':binding.account_id,'connection_generation':binding.connection_generation})
                 actual = project(source,overlay,proof)
             result = receipt(ident,actual,payload)
         store.save({'step':'done','board_binding':asdict(binding),'board_operation':'deal_stage_local',
@@ -124,3 +125,42 @@ def deal_projection(profile, row):
             return row
         from tenant_kommo_deal_customer import display
         return display(binding,ident,proof,profile,row,candidate,overlay)
+
+
+def project_linked_contacts(profile, rows):
+    """Batch only explicit, proven Kommo-to-CRM contacts on the authorized page."""
+    from tenant_crm_native_access import scoped_sql
+    from tenant_crm_relation_identity import lock_read_binding
+    from tenant_kommo_board_provenance import revisions
+    from tenant_kommo_local_state import enabled, join
+    from tenant_platform_core import _connect
+    tenant, actor = str(profile['tenant_id']), int(profile['telegram_id'])
+    if not rows or not enabled(tenant):
+        return rows
+    expected={str(row['kommo_lead_id']):row['raw'] for row in rows
+              if row.get('kommo_lead_id') and isinstance(row.get('raw'),dict)}
+    if not expected:
+        return rows
+    with _connect() as conn,conn.cursor() as cur:
+        binding=lock_read_binding(cur,tenant)
+        if not binding:
+            return rows
+        fresh,_=_profiles(cur,tenant,actor)
+        predicate,params=scoped_sql(fresh,'customers','view','c')
+        proof=revisions(cur,tenant,'leads',list(expected),binding,expected_raw=expected)
+        if not proof:
+            return rows
+        overlay,bind=join('leads',binding,'d')
+        cur.execute(f"""SELECT d.kommo_lead_id::text AS id,c.id::text AS contact_id,c.display_name,c.phone
+          FROM saas_crm_deals d {overlay}
+          LEFT JOIN saas_crm_native_contacts c ON c.tenant_id=d.tenant_id AND c.archived_at IS NULL
+            AND c.id::text=local_kommo.value->'deal_fields'->>'contact_id' AND ({predicate})
+          WHERE d.tenant_id=%s::uuid AND d.kommo_lead_id=ANY(%s::bigint[])
+            AND d.deleted_at IS NULL AND (local_kommo.value->'deal_fields') ? 'contact_id'""",
+          [*bind,*params,tenant,[int(ident) for ident in proof]])
+        linked={item['id']:item for item in cur.fetchall()}
+        if current_binding(cur,tenant,lock=False)!=binding:
+            return rows
+        return [{**row,'linked_contact_id':item['contact_id'],'contact_name':item['display_name'] or '',
+                 'contact_phone':item['phone'] or '', 'phone':item['phone'] or ''}
+                if (item:=linked.get(str(row.get('kommo_lead_id')))) is not None else row for row in rows]

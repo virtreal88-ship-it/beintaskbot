@@ -150,6 +150,18 @@ def handler(member_from_request,origin,logger):
             permission_action='create' if not task_id else ('delete' if data.get('action')=='archive' else 'update')
             if (data.get('action')!='complete' or not scoped_access_enabled()) and not policy.allows_action('tasks',permission_action):
                 return web.json_response({'success':False,'error':'forbidden'},status=403,headers={'Cache-Control':'no-store'})
+            if not task_id and 'from_deal' in data:
+                source=data['from_deal']
+                if (not expected_context or set(data)!={'from_deal','text','due_at','request_id'}
+                        or not isinstance(source,dict) or set(source)!={'source','id'}
+                        or source['source'] not in ('native','kommo') or not isinstance(source['id'],str)
+                        or not isinstance(data['request_id'],str) or not data['due_at']):
+                    raise ValueError('invalid task fields')
+                deal_id=source['id'] if source['source']=='native' else None
+                row=await asyncio.to_thread(create_task,tenant,deal_id,data['text'],0,due_at=data['due_at'],
+                    created_by=actor,actor_id=actor,idempotency_key=data['request_id'],feed_deal=source)
+                return web.json_response({'success':True,'task':_jsonable(row),'linked_deal':source},
+                                         headers={'Cache-Control':'no-store'})
             if not task_id:
                 if set(data)-{'deal_id','text','responsible_id','due_at','request_id','origin','creation_reason','priority','sales_callback','customer_contact_id'}:return web.json_response({'success':False,'error':'invalid_fields'},status=400)
                 responsible=int(data.get('responsible_id') or actor)

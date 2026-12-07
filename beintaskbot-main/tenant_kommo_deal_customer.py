@@ -218,7 +218,8 @@ def update(profile,data):
         if changed:
             next_overlay['customer']={**next_values,'revision':str(uuid4())}
             write(cur,binding,'leads',ident,next_overlay)
-            audit(cur,binding,actor,'kommo_deal_customer_local','kommo_lead',ident,{'updated_fields':changed})
+            audit(cur,binding,actor,'kommo_deal_customer_local','kommo_lead',ident,{'updated_fields':changed,'account_id':binding.account_id,
+                          'connection_generation':binding.connection_generation})
             fields,_=_parts(binding,ident,proof,original,next_overlay)
         result={**fields,'can_edit_customer':True}
         if patch is not None or relation is not None:

@@ -80,6 +80,9 @@ def proof(cur, profile, ref, *, tiktok_thread=None):
     profile=current_profile(cur,profile)
     tenant=profile['tenant_id']
     kind=ref.get('kind')
+    if kind=='kommo_deal':
+        from tenant_deal_feed_tasks import kommo_target
+        return kommo_target(cur,profile,ref.get('id'))[0]
     if kind=='case':
         from tenant_support_access import require
         require(cur,profile,identifier(ref.get('id')))
@@ -123,12 +126,15 @@ def linked_tasks(profile,ref,*,target_id=None,tiktok_thread=None):
     from tenant_task_flow import public
     tenant=profile['tenant_id']
     with _connect() as conn,conn.cursor() as cur:
-        proof(cur,profile,ref,tiktok_thread=tiktok_thread)
+        origin_binding=proof(cur,profile,ref,tiktok_thread=tiktok_thread)
         args=[tenant]
         kind=ref['kind']
         if kind in {'deal','contact','company'}:
             match=f"t.{kind}_id=%s::uuid"
             args.append(identifier(ref['id']))
+        elif kind=='kommo_deal':
+            match="t.origin->>'kind'='kommo_deal' AND t.origin->>'id'=%s AND t.origin->>'account_id'=%s AND t.origin->>'connection_generation'=%s"
+            args.extend([str(ref['id']),origin_binding.account_id,origin_binding.connection_generation])
         elif kind=='case':
             match="t.origin->>'kind'='case' AND t.origin->>'id'=%s"
             args.append(identifier(ref['id']))

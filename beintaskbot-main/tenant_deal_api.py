@@ -18,6 +18,7 @@ class DealApiContext:
     platform_error: type[Exception]
     logger: object
     deal_details: Callable[..., object] | None = None
+    linked_contacts: Callable[..., list] | None = None
 
 
 def _deal_access(context: DealApiContext, profile: dict | None) -> bool:
@@ -96,6 +97,8 @@ def handlers(context: DealApiContext) -> dict[str, Callable]:
             scope=context.policy(profile).kommo_pipeline_scope(),
             creator_id=context.policy(profile).kommo_user_id(),
         )
+        if context.linked_contacts and rows:
+            rows=await record_read_io.run(context.linked_contacts,profile,rows)
         return web.json_response({"success": True, "deals": rows, "total": total,
                                   "stale": bool(sync_error), "warning": sync_error})
 

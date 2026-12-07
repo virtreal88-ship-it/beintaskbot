@@ -134,7 +134,9 @@ def linked_dialogs(profile, source, deal_id, *, cancellation=None):
             owner_overview = policy.profile.get('role') == 'owner'
             sql, scopes = projection(cur, policy, allow_closed_archive=True, owner_overview=owner_overview)
             cur.execute(sql + f"""
-                SELECT provider, lead_id, channel_id, conversation_id, customer_name, channel_name, assigned_to, assignee_name
+                SELECT provider, lead_id, channel_id, conversation_id, customer_name,
+                       CASE WHEN conversation_kind!='group' THEN phone ELSE '' END AS customer_phone,
+                       channel_name, assigned_to, assignee_name
                 FROM visible WHERE {predicate}
                 ORDER BY channel_name, channel_id, conversation_id
                 """, (tenant, tenant, *scopes, runtime_flag('AI_AGENTS_ENABLED'), *params))

@@ -76,7 +76,7 @@ export function useBoardColumnTools(source, onSaved) {
   const moveRelative = (pipelineId, stageId, anchorId, position) =>
     save(pipelineId,{action:'move_stage',stage_id:String(stageId),anchor_id:String(anchorId),position});
 
-  function dropProps(pipelineId, stageId) {
+  function dropProps(pipelineId, stageId, axis='x') {
     return {
       'data-column-drop-target':target(dragging,pipelineId,stageId)?'':undefined,
       onDragOverCapture:event=>{
@@ -90,7 +90,7 @@ export function useBoardColumnTools(source, onSaved) {
         const column=drag.current;clearDrag();
         if(busy||!target(column,pipelineId,stageId))return;
         const bounds=event.currentTarget.getBoundingClientRect();
-        void moveRelative(pipelineId,column.stageId,stageId,event.clientX<bounds.left+bounds.width/2?'before':'after');
+        void moveRelative(pipelineId,column.stageId,stageId,(axis==='y'?event.clientY<bounds.top+bounds.height/2:event.clientX<bounds.left+bounds.width/2)?'before':'after');
       },
     };
   }
@@ -102,13 +102,13 @@ export function useBoardColumnTools(source, onSaved) {
     drag.current=column;setDragging(column);
     event.dataTransfer.effectAllowed='move';
     event.dataTransfer.setData(dragType,column.stageId);
-    const wholeColumn = event.currentTarget.closest('[data-native-stage],[data-kommo-stage-key]');
+    const wholeColumn = event.currentTarget.closest('[data-native-stage],[data-kommo-stage-key],[data-stage-settings-row]');
     if(wholeColumn&&event.dataTransfer.setDragImage)event.dataTransfer.setDragImage(wholeColumn,20,20);
   }
   return {busy,error,save,startDrag,clearDrag,dropProps,moveRelative};
 }
 
-export function BoardColumnTools({tools, pipeline, stage, appearance, source, previous, next}) {
+export function BoardColumnTools({tools, pipeline, stage, appearance, source, previous, next, inline=false, children}) {
   const [open,setOpen] = useState(false);
   const [pipelineName,setPipelineName] = useState('');
   const [stageName,setStageName] = useState('');
@@ -133,23 +133,7 @@ export function BoardColumnTools({tools, pipeline, stage, appearance, source, pr
     action:'edit_stage',stage_id:String(stage.stage_id),
     ...(nameChanged?{name:stageName}:{}),...(colorChanged?{color:automatic?null:color}:{})
   });
-  return <div data-board-column-tools="" style={{display:'flex',alignItems:'center',gap:4,flexShrink:0}}>
-    <button type="button" className="outline" draggable={!tools.busy} disabled={tools.busy} title={c.drag} aria-label={c.drag}
-      style={{cursor:'grab',padding:'4px 7px'}}
-      onDragStart={event=>tools.startDrag(event,pipeline.pipeline_id,stage.stage_id)}
-      onDragEnd={tools.clearDrag}
-      onKeyDown={event=>{
-        const anchor = event.key==='ArrowLeft'?previous:event.key==='ArrowRight'?next:null;
-        if(!anchor)return;
-        event.preventDefault();
-        void tools.moveRelative(pipeline.pipeline_id,stage.stage_id,anchor,event.key==='ArrowLeft'?'before':'after');
-      }}>⋮⋮</button>
-    <button type="button" className="outline" ref={trigger} disabled={tools.busy} title={c.settings} aria-label={c.settings}
-      style={{padding:'4px 7px'}} onClick={()=>changeOpen(true)}>⋯</button>
-    <Dialog.Root open={open} onOpenChange={event=>{if(!tools.busy)changeOpen(event.open);}} finalFocusEl={()=>trigger.current} placement="center" size="sm">
-      <Portal><Dialog.Backdrop/><Dialog.Positioner><Dialog.Content bg="app.surface" color="app.ink">
-        <Dialog.Header><Dialog.Title>{c.settings}</Dialog.Title></Dialog.Header>
-        <Dialog.Body><Stack gap="3">
+  const forms=<Stack gap="3">
           <form onSubmit={event=>{event.preventDefault();void closeAfter(tools.save(pipeline.pipeline_id,{action:'rename_pipeline',name:pipelineName}));}}>
             <Stack gap="2"><label>{c.pipeline}<input value={pipelineName} required maxLength={180} onChange={event=>setPipelineName(event.target.value)}/></label>
               <Button type="submit" disabled={tools.busy||!pipelineName.trim()||pipelineName.trim()===pipeline.name.trim()}>{c.save}</Button></Stack>
@@ -161,15 +145,34 @@ export function BoardColumnTools({tools, pipeline, stage, appearance, source, pr
               <Button type="submit" disabled={tools.busy||!stageName.trim()||!nameChanged&&!colorChanged}>{c.save}</Button></Stack>
           </form>
           <div style={{display:'flex',flexWrap:'wrap',gap:8}}>
-            {previous&&<Button variant="outline" disabled={tools.busy} onClick={()=>void closeAfter(tools.moveRelative(pipeline.pipeline_id,stage.stage_id,previous,'before'))}>{c.left}</Button>}
-            {next&&<Button variant="outline" disabled={tools.busy} onClick={()=>void closeAfter(tools.moveRelative(pipeline.pipeline_id,stage.stage_id,next,'after'))}>{c.right}</Button>}
+            {previous&&<Button variant="outline" disabled={tools.busy} onClick={()=>void closeAfter(tools.moveRelative(pipeline.pipeline_id,stage.stage_id,previous,'before'))}>{inline?({ru:'Выше',en:'Move up',az:'Yuxarı'})[document.documentElement.lang]||'Yuxarı':c.left}</Button>}
+            {next&&<Button variant="outline" disabled={tools.busy} onClick={()=>void closeAfter(tools.moveRelative(pipeline.pipeline_id,stage.stage_id,next,'after'))}>{inline?({ru:'Ниже',en:'Move down',az:'Aşağı'})[document.documentElement.lang]||'Aşağı':c.right}</Button>}
           </div>
           {source==='kommo'&&pipeline.has_column_overrides&&<Button variant="outline" whiteSpace="normal" height="auto" minH="44px"
             disabled={tools.busy} onClick={()=>void closeAfter(tools.save(pipeline.pipeline_id,{action:'reset'}))}>{c.reset}</Button>}
           {tools.error&&<p role="alert">{tools.error}</p>}
-        </Stack></Dialog.Body>
+        </Stack>;
+  return <div data-board-column-tools="" style={{display:'flex',alignItems:'center',gap:4,flexShrink:0,flexWrap:'wrap',justifyContent:'flex-end'}}>
+    <button type="button" className="outline" draggable={!tools.busy} disabled={tools.busy} title={c.drag} aria-label={c.drag}
+      style={{cursor:'grab',padding:'4px 7px',...(inline?{border:0,background:'transparent',color:'var(--muted)'}:{})}}
+      onDragStart={event=>tools.startDrag(event,pipeline.pipeline_id,stage.stage_id)}
+      onDragEnd={tools.clearDrag}
+      onKeyDown={event=>{
+        const before=event.key==='ArrowLeft'||inline&&event.key==='ArrowUp',after=event.key==='ArrowRight'||inline&&event.key==='ArrowDown';
+        const anchor=before?previous:after?next:null;
+        if(!anchor)return;
+        event.preventDefault();
+        void tools.moveRelative(pipeline.pipeline_id,stage.stage_id,anchor,before?'before':'after');
+      }}>⋮⋮</button>
+    {children}
+    <button type="button" className="outline" ref={trigger} disabled={tools.busy} title={c.settings} aria-label={c.settings}
+      style={{padding:'4px 7px',...(inline?{border:0,background:'transparent',color:'var(--muted)'}:{})}} aria-expanded={open} onClick={()=>changeOpen(inline?!open:true)}>{inline?<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true"><path d="M14.5 5.5 18.5 9.5M4 20l4.6-1.1L20 7.5 16.5 4 5.1 15.4 4 20Z"/></svg>:'⋯'}</button>
+    {inline?(open&&<div data-stage-inline-editor="" style={{padding:8,width:'100%'}}>{forms}<Button mt="2" variant="outline" disabled={tools.busy} onClick={()=>changeOpen(false)}>{c.cancel}</Button></div>):<Dialog.Root open={open} onOpenChange={event=>{if(!tools.busy)changeOpen(event.open);}} finalFocusEl={()=>trigger.current} placement="center" size="sm">
+      <Portal><Dialog.Backdrop/><Dialog.Positioner><Dialog.Content bg="app.surface" color="app.ink">
+        <Dialog.Header><Dialog.Title>{c.settings}</Dialog.Title></Dialog.Header>
+        <Dialog.Body>{forms}</Dialog.Body>
         <Dialog.Footer><Button variant="outline" disabled={tools.busy} onClick={()=>changeOpen(false)}>{c.cancel}</Button></Dialog.Footer>
       </Dialog.Content></Dialog.Positioner></Portal>
-    </Dialog.Root>
+    </Dialog.Root>}
   </div>;
 }

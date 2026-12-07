@@ -214,7 +214,7 @@ async function open(page, native) {
     }
     if(native){const trigger=document.createElement('button');trigger.dataset.nativeOpen='deal:'+taskFlowFixture.deal;
       document.body.append(trigger);trigger.click();trigger.remove();}
-    else document.dispatchEvent(new CustomEvent('tenant-duplicate-open',{detail:{lead_id:7}}));
+    else void window.tenantContactsBridge.openLegacyDeal(7);
   },native);
   const modal=page.locator(native?'#nativeEntityCard':'#dealModal');
   await modal.getByRole('tab',{name:'Чат',exact:true}).waitFor();

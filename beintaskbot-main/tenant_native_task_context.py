@@ -229,6 +229,17 @@ def visible_context(cur, profile, task):
                     task.pop('related_dialog',None)
             else:
                 task['ordinary_dialog_read']=True
+    if origin.get('kind')=='kommo_deal':
+        from tenant_deal_feed_tasks import kommo_origin,kommo_target
+        try:
+            binding,deal,_=kommo_target(cur,profile,origin.get('id'))
+        except CRMAccessError as error:
+            if error.status not in (403,404,409):
+                raise
+        else:
+            if origin==kommo_origin(binding,origin['id']):
+                task['related_kommo_deal_id']=origin['id']
+                task['related_kommo_deal_title']=deal.get('name')
     if task.get('deal_id'):
         cur.execute("SELECT id FROM saas_crm_native_deals WHERE tenant_id=%s::uuid AND id=%s::uuid AND archived_at IS NULL",
                     (tenant,task['deal_id']))
@@ -249,7 +260,7 @@ def visible_context(cur, profile, task):
     bound=current_operator_company(cur,tenant,profile,task.get('operator_company_ref'))
     if bound:
         task['operator_company_name']=bound['account']
-    task['can_create_deal'] = (not task.get('deal_id')
+    task['can_create_deal'] = (origin.get('kind')!='kommo_deal' and not task.get('deal_id')
         and (not task.get('company_id') or bool(task.get('related_company')))
         and (not task.get('operator_company_ref') or bool(bound))
         and (not task.get('contact_id') or bool(task.get('related_contact')))

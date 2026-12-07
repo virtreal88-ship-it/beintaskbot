@@ -1,15 +1,15 @@
 /* The deal owns selection and visibility. The operator pane owns the conversation. */
 (() => {
-  function mount({panel,chat,modal,source,id,member,api,current,legacyChat,openLegacyChat}){
+  function mount({panel,chat,modal,source,id,member,api,current,legacyChat,openLegacyChat,selectDialog}){
     const c=({
       ru:{title:'Диалоги',loading:'Загружаем диалог…',empty:'К сделке не привязан доступный диалог.',error:'Не удалось загрузить диалог.',retry:'Повторить',choose:'Выберите диалог',back:'К выбору диалога',direct:'Напрямую',contact:'По контакту',company:'По компании',relationshipError:'Часть связей CRM временно недоступна.',responsible:'Ответственный'},
       az:{title:'Dialoqlar',loading:'Dialoq yüklənir…',empty:'Sövdələşməyə əlçatan dialoq bağlanmayıb.',error:'Dialoqu yükləmək mümkün olmadı.',retry:'Təkrar et',choose:'Dialoq seçin',back:'Dialoq seçiminə qayıt',direct:'Birbaşa',contact:'Əlaqəyə görə',company:'Şirkətə görə',relationshipError:'CRM əlaqələrinin bir qismi müvəqqəti əlçatan deyil.',responsible:'Məsul şəxs'},
       en:{title:'Conversations',loading:'Loading conversation…',empty:'There is no accessible conversation linked to this deal.',error:'Could not load conversation.',retry:'Retry',choose:'Choose a conversation',back:'Choose another conversation',direct:'Direct',contact:'By contact',company:'By company',relationshipError:'Some CRM relationships are temporarily unavailable.',responsible:'Responsible'}
     })[window.tenantI18n?.language||'az'];
     const linkedCopy=({
-      ru:{full:'Открыть полную историю чата',scoped:'К переписке по сделке',earlier:'Более ранние сообщения',empty:'В сделке пока нет сообщений этого чата.'},
-      az:{full:'Söhbətin tam tarixçəsini aç',scoped:'Sövdələşmənin yazışmasına qayıt',earlier:'Əvvəlki mesajlar',empty:'Bu sövdələşmədə hələ mesaj yoxdur.'},
-      en:{full:'Open full conversation history',scoped:'Back to deal messages',earlier:'Earlier messages',empty:'This deal has no messages from this conversation yet.'}
+      ru:{full:'Более ранние сообщения',scoped:'К переписке по сделке',earlier:'Более ранние сообщения',empty:'В сделке пока нет сообщений этого чата.'},
+      az:{full:'Əvvəlki mesajlar',scoped:'Sövdələşmənin yazışmasına qayıt',earlier:'Əvvəlki mesajlar',empty:'Bu sövdələşmədə hələ mesaj yoxdur.'},
+      en:{full:'Earlier messages',scoped:'Back to deal messages',earlier:'Earlier messages',empty:'This deal has no messages from this conversation yet.'}
     })[window.tenantI18n?.language||'az'];
     const whatsappCopy=({
       ru:{loading:'Ищем WhatsApp-диалог…',empty:'По этому номеру пока нет доступного WhatsApp-диалога.',
@@ -76,7 +76,7 @@
       return node;
     }
     const routeName=route=>route.customer_name||route.channel_name||(route.provider==='connect'?'WhatsApp':c.title);
-    const routeMeta=route=>[route.provider==='connect'?'WhatsApp':route.provider==='kommo'?'Kommo':'',route.channel_name,route.customer_phone]
+    const routeMeta=route=>[route.customer_phone,route.assignee_name,route.provider==='connect'?'WhatsApp':route.provider==='kommo'?'Kommo':'',route.channel_name]
       .filter((part,index,all)=>part&&all.indexOf(part)===index).join(' · ');
     function routeIdentity(route){
       const name=routeName(route), avatar=document.createElement('span'), content=document.createElement('span'),
@@ -91,9 +91,20 @@
       if(details&&details!==name){meta.textContent=details;content.append(meta);}
       return {avatar,content};
     }
+    function showHeader(route){
+      const {avatar,content}=routeIdentity(route);
+      linkedHeader.replaceChildren(avatar,content);
+      linkedHeader.hidden=false;
+    }
     const mergeLegacy=items=>legacy&&!items.some(route=>route.provider==='kommo'&&String(route.lead_id)===String(id))?[legacy,...items]:items;
     function updateSelection(route){
+      const previous=selection;
       selection=route;
+      if(previous!==route){
+        const support=route?.provider==='connect'&&route.channel_id&&route.conversation_id
+          ?{provider:'connect',lead_id:route.lead_id,channel_id:route.channel_id,conversation_id:route.conversation_id}:null;
+        document.dispatchEvent(new CustomEvent('tenant-deal-support-route',{detail:{host:modal,source:support,picker:selectDialog,current:()=>current()&&selection===route&&panel.isConnected}}));
+      }
       const selected=route?routeKey(route):null;
       panel.dataset.dialogSelected=String(Boolean(route));
       back.hidden=!route||!routeButtons.size;
@@ -108,7 +119,7 @@
         const item=button('',()=>{if(!selection||routeKey(selection)!==key)void show(route);});
         item.className='deal-dialogue-choice';
         const {avatar,content}=routeIdentity(route);
-        const detail=[route.assignee_name?c.responsible+': '+route.assignee_name:'',relationLabel(route)].filter(Boolean);
+        const detail=[relationLabel(route)].filter(Boolean);
         if(detail.length){
           const subtitle=document.createElement('small');
           subtitle.textContent=detail.join(' · ');
@@ -316,9 +327,7 @@
       const transcript=document.createElement('div');
       transcript.className='operator-chat-history deal-linked-transcript';
       transcript.setAttribute('aria-label','WhatsApp');
-      const {avatar,content}=routeIdentity(route);
-      linkedHeader.replaceChildren(avatar,content);
-      linkedHeader.hidden=false;
+      showHeader(route);
       const messages=[];
       let cursor=null,loading=false;
       async function load(before=null){
@@ -332,6 +341,7 @@
           if(!currentHistory())return;
           const page=reply.result;
           if(page?.dialog?.deal_link_id!==route.deal_link_id)throw Error(c.error);
+          if(page.dialog.customer_name||page.dialog.customer_phone||page.dialog.assignee_name)showHeader({...route,...page.dialog});
           cursor=page.next_before;
           const height=transcript.scrollHeight,top=transcript.scrollTop;
           messages.unshift(...(page.messages||[]));
@@ -342,9 +352,9 @@
           document.dispatchEvent(new CustomEvent('tenant-chat-attachments-ready'));
           transcript.scrollTop=before?top+transcript.scrollHeight-height:transcript.scrollHeight;
           tools.replaceChildren();
-          appendResponsible(route);const notice=relationshipNotice();if(notice)tools.append(notice);
-          tools.append(button(linkedCopy.full,()=>show(route,true)));
-          if(cursor)tools.append(button(linkedCopy.earlier,()=>load(cursor)));
+          const notice=relationshipNotice();if(notice)tools.append(notice);
+          const earlier=cursor?button(linkedCopy.earlier,()=>load(cursor)):button(linkedCopy.full,()=>show(route,true));
+          earlier.classList.add('deal-history-earlier');tools.append(earlier);
         }catch(error){
           if(!currentHistory())return;
           if([401,403,404,409].includes(error.status)){
@@ -364,7 +374,7 @@
       stopConversation();
       updateSelection(route);
       if(route.legacy){
-        tools.replaceChildren();
+        showHeader(route);tools.replaceChildren();
         chat.replaceWith(slot);body.append(chat);openLegacyChat?.();
         return;
       }
@@ -474,6 +484,7 @@
     const observer=new MutationObserver(()=>{if(!panel.isConnected||!current()&&modal.dataset.dealTaskCover!=='true')dispose();});
     observer.observe(modal,{attributes:true,attributeFilter:['class','data-revision','data-type'],subtree:true,childList:true});
     panel.addEventListener('deal-pane-changed',changePane);
+    document.dispatchEvent(new CustomEvent('tenant-deal-support-route',{detail:{host:modal,picker:selectDialog,current}}));
     if(!panel.hidden){active=true;void resolve();}
     return {dispose};
   }

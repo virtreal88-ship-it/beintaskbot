@@ -1,10 +1,10 @@
 /* Tenant-scoped note creation. Unknown outcomes are checked, never resubmitted. */
 (() => {
   const labels=()=>({ru:{add:'Добавить заметку',save:'Сохранить',cancel:'Отмена',check:'Проверить сохранение',unknown:'Результат пока не подтверждён. Проверьте сохранение, не создавая заметку повторно.',error:'Не удалось сохранить. Текст сохранён.',saved:'Заметка сохранена.'},en:{add:'Add note',save:'Save',cancel:'Cancel',check:'Check save',unknown:'Result unconfirmed. Check the saved request without creating another note.',error:'Could not save. Your text is preserved.',saved:'Note saved.'},az:{add:'Qeyd əlavə et',save:'Yadda saxla',cancel:'Ləğv et',check:'Saxlamanı yoxla',unknown:'Nəticə təsdiqlənməyib. Yenidən yaratmadan saxlamanı yoxlayın.',error:'Saxlama alınmadı. Mətn saxlanılıb.',saved:'Qeyd saxlanıldı.'}}[window.tenantI18n?.language]||{add:'Qeyd əlavə et',save:'Yadda saxla',cancel:'Ləğv et',check:'Saxlamanı yoxla',unknown:'Nəticə təsdiqlənməyib.',error:'Saxlama alınmadı.',saved:'Qeyd saxlanıldı.'});
-  function mount({container,leadId,scope,current,canCreate,flow,onSaved,inline=null}){
+  function mount({container,leadId,scope,current,canCreate,flow,onSaved,inline=null,namespace=''}){
     const notes=container.querySelector('[data-related-notes]'),header=notes?.previousElementSibling;
     if(!header||!current()||!flow)return;
-    const key=`deal-note:${scope.expected_tenant_id}:${scope.expected_user_id}:${leadId}`,c=labels();
+    const key=`deal-note${namespace?':'+namespace:''}:${scope.expected_tenant_id}:${scope.expected_user_id}:${leadId}`,c=labels();
     let pending=null,busy=false;try{pending=JSON.parse(sessionStorage.getItem(key)||'null');if(pending&&String(pending.lead_id)!==String(leadId))pending=null;}catch{}
     if(!canCreate&&!pending)return;
     async function submitNote(text){

@@ -3,9 +3,9 @@
   const esc=value=>String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
   const labels=()=>({ru:{tasks:'Задачи',notes:'Заметки',create:'Создать задачу',emptyTasks:'В загруженной части списка задач этой сделки нет.',emptyNotes:'Заметок нет.',loading:'Загружаем…',error:'Не удалось загрузить. Повторите открытие карточки.',limited:'Показана только загруженная часть списка.',chat:'Переписка'},az:{tasks:'Tapşırıqlar',notes:'Qeydlər',create:'Tapşırıq yarat',emptyTasks:'Yüklənmiş siyahıda bu sövdələşmənin tapşırığı yoxdur.',emptyNotes:'Qeyd yoxdur.',loading:'Yüklənir…',error:'Yükləmək mümkün olmadı. Kartı yenidən açın.',limited:'Siyahının yalnız yüklənmiş hissəsi göstərilir.',chat:'Yazışma'},en:{tasks:'Tasks',notes:'Notes',create:'Create task',emptyTasks:'No tasks for this deal in the loaded list.',emptyNotes:'No notes.',loading:'Loading…',error:'Could not load. Reopen the card to retry.',limited:'Only the loaded part of the list is shown.',chat:'Conversation'}}[window.tenantI18n?.language]||{tasks:'Tapşırıqlar',notes:'Qeydlər',create:'Tapşırıq yarat',emptyTasks:'Tapşırıq yoxdur.',emptyNotes:'Qeyd yoxdur.',loading:'Yüklənir…',error:'Yükləmə xətası',limited:'Yüklənmiş hissə',chat:'Yazışma'});
   const cardCopy={
-    ru:{general:'Общее',data:'Данные',chat:'Чат',dialog:'Открыть диалог',noChat:'К сделке не привязан доступный диалог.',company:'Компания',pipeline:'Воронка',responsible:'Ответственный',description:'Описание',customer:'Клиент',deal:'Сделка',stage:'Стадия сделки',close:'Закрыть',duplicate:'Найти дубликат',contact:'Контакт',history:'История',amount:'Сумма',fields:'Сделка',send:'Отправить',compose:'Сообщение клиенту',customerMessage:'Клиент',operator:'Оператор',file:'Открыть файл',media:'Вложение'},
-    az:{general:'Ümumi',data:'Məlumat',chat:'Söhbət',dialog:'Dialoqu aç',noChat:'Sövdələşməyə əlçatan dialoq bağlanmayıb.',company:'Şirkət',pipeline:'Satış xətti',responsible:'Məsul əməkdaş',description:'Təsvir',customer:'Müştəri',deal:'Sövdələşmə',stage:'Sövdələşmə mərhələsi',close:'Bağla',duplicate:'Dublikatları tap',contact:'Əlaqə',history:'Tarixçə',amount:'Məbləğ',fields:'Sövdələşmə',send:'Göndər',compose:'Mesaj yazın',customerMessage:'Müştəri',operator:'Operator',file:'Faylı aç',media:'Qoşma'},
-    en:{general:'Overview',data:'Details',chat:'Chat',dialog:'Open conversation',noChat:'There is no accessible conversation linked to this deal.',company:'Company',pipeline:'Pipeline',responsible:'Responsible employee',description:'Description',customer:'Customer',deal:'Deal',stage:'Deal stage',close:'Close',duplicate:'Find duplicate',contact:'Contact',history:'History',amount:'Amount',fields:'Deal details',send:'Send',compose:'Message to customer',customerMessage:'Customer',operator:'Operator',file:'Open attachment',media:'Attachment'}
+    ru:{general:'Общее',data:'Данные',chat:'Чат',dialog:'Открыть диалог',noChat:'К сделке не привязан доступный диалог.',company:'Компания',pipeline:'Воронка',responsible:'Ответственный',description:'Описание',customer:'Клиент',deal:'Сделка',stage:'Стадия сделки',close:'Закрыть',contact:'Контакт',history:'История',amount:'Сумма',fields:'Сделка',send:'Отправить',compose:'Сообщение клиенту',customerMessage:'Клиент',operator:'Оператор',file:'Открыть файл',media:'Вложение'},
+    az:{general:'Ümumi',data:'Məlumat',chat:'Söhbət',dialog:'Dialoqu aç',noChat:'Sövdələşməyə əlçatan dialoq bağlanmayıb.',company:'Şirkət',pipeline:'Satış xətti',responsible:'Məsul əməkdaş',description:'Təsvir',customer:'Müştəri',deal:'Sövdələşmə',stage:'Sövdələşmə mərhələsi',close:'Bağla',contact:'Əlaqə',history:'Tarixçə',amount:'Məbləğ',fields:'Sövdələşmə',send:'Göndər',compose:'Mesaj yazın',customerMessage:'Müştəri',operator:'Operator',file:'Faylı aç',media:'Qoşma'},
+    en:{general:'Overview',data:'Details',chat:'Chat',dialog:'Open conversation',noChat:'There is no accessible conversation linked to this deal.',company:'Company',pipeline:'Pipeline',responsible:'Responsible employee',description:'Description',customer:'Customer',deal:'Deal',stage:'Deal stage',close:'Close',contact:'Contact',history:'History',amount:'Amount',fields:'Deal details',send:'Send',compose:'Message to customer',customerMessage:'Customer',operator:'Operator',file:'Open attachment',media:'Attachment'}
   };
   const copy=()=>cardCopy[window.tenantI18n?.language]||cardCopy.az;
   const detailsCopy=()=>({
@@ -15,13 +15,13 @@
   }[window.tenantI18n?.language]||{feed:'Lent',name:'Ad',phone:'Telefon',companyUnavailable:'Şirkətin adı əlçatan deyil',unassigned:'Təyin edilməyib',assigneeUnavailable:'Ad əlçatan deyil',emptyFeed:'Hadisə yoxdur.',incoming:'Gələn zəng',outgoing:'Gedən zəng',stageChange:'Mərhələ dəyişikliyi'});
   const css=document.createElement('style');
   css.textContent=`
-    :is(#dealModal,#nativeEntityCard[data-type=deal]){padding:0;overflow:hidden}
-    :is(#dealModal,#nativeEntityCard[data-type=deal])>.modal-card{position:relative;box-sizing:border-box;width:100%;height:var(--deal-viewport-height,100dvh);max-width:none!important;max-height:100dvh!important;margin:0;padding:0;border:0;border-radius:0!important;box-shadow:none;display:flex;flex-direction:column;overflow:hidden}
+    :is(#dealModal,#nativeEntityCard[data-type=deal],#nativeDealModal.deal-create-card){padding:0;overflow:hidden}
+    :is(#dealModal,#nativeEntityCard[data-type=deal],#nativeDealModal.deal-create-card)>.modal-card{position:relative;box-sizing:border-box;width:100%;height:var(--deal-viewport-height,100dvh);max-width:none!important;max-height:100dvh!important;margin:0;padding:0;border:0;border-radius:0!important;box-shadow:none;display:flex;flex-direction:column;overflow:hidden}
     #dealModal.show>.modal-card{animation:deal-slide-in 180ms ease-out}
     @keyframes deal-slide-in{from{transform:translateX(100%)}to{transform:none}}
     @media(prefers-reduced-motion:reduce){#dealModal.show>.modal-card{animation:none}}
-    :is(#dealModal,#nativeEntityCard[data-type=deal])>.modal-card>.modal-head{position:static;flex:none;display:flex;align-items:center;gap:10px;padding:9px 18px;margin:0;border-bottom:1px solid var(--line)}
-    :is(#dealModal,#nativeEntityCard[data-type=deal]) :is(#modalContent,#nativeEntityBody){flex:1;min-height:0;min-width:0;overflow:auto}
+    :is(#dealModal,#nativeEntityCard[data-type=deal],#nativeDealModal.deal-create-card)>.modal-card>.modal-head{position:static;flex:none;display:flex;align-items:center;gap:10px;padding:9px 18px;margin:0;border-bottom:1px solid var(--line)}
+    :is(#dealModal,#nativeEntityCard[data-type=deal],#nativeDealModal.deal-create-card) :is(#modalContent,#nativeEntityBody,#nativeDealForm){flex:1;min-height:0;min-width:0;overflow:auto}
     .deal-conversation .deal-chat-identity{flex:1;min-width:0}
     .deal-conversation .deal-chat-identity h2{font-size:17px;margin:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
     .deal-conversation .modal-head .close{flex:none;min-width:44px;min-height:44px}
@@ -40,7 +40,25 @@
     .deal-stage-dot{height:16px;width:16px;border-radius:50%;flex:none;background:var(--stage-color,var(--brand))}.deal-stage-choice-name{flex:1;min-width:0;overflow-wrap:anywhere}
     #dealModal #modalContent.deal-card-layout,#nativeEntityCard[data-type=deal] #nativeEntityBody.deal-card-layout{display:flex;flex-direction:column;overflow:hidden}
     .deal-card-layout [hidden],.deal-conversation .deal-stage-picker[hidden]{display:none!important}
-    .deal-card-tabs{display:flex;align-items:stretch;gap:4px;padding:0 18px;border-bottom:1px solid var(--line);min-width:0;flex:none}
+    .deal-card-tabbar{display:flex;align-items:center;gap:8px;min-width:0;flex:none;border-bottom:1px solid var(--line);padding-inline-end:12px}
+    .deal-card-tabs{display:flex;align-items:stretch;gap:4px;padding:0 18px;min-width:0}
+    .deal-card-tab-actions{margin-inline-start:auto;display:flex;align-items:center;min-width:0}
+    .deal-card-tab-actions button{white-space:normal;min-height:32px}
+    .deal-card-tab-actions [data-deal-support-action]{border:0!important;background:transparent;box-shadow:none;color:var(--brand);padding:5px 8px}
+    .deal-card-tab-actions [data-deal-support-action]:hover{text-decoration:underline}
+    #nativeDealModal.deal-create-card .modal-head{align-items:center;padding:9px 18px}
+    #nativeDealModal.deal-create-card #nativeDealForm{display:flex;flex-direction:column}
+    #nativeDealModal.deal-create-card .native-deal-fields{display:grid;grid-template-columns:minmax(0,1fr);gap:10px}
+    #nativeDealModal.deal-create-card .native-deal-fields>label{display:grid;gap:4px}
+    #nativeDealModal.deal-create-card .native-deal-fields>[hidden]{display:none!important}
+    #nativeDealModal.deal-create-card .native-deal-create-title{flex:1;min-width:0;max-width:max(280px,36%);display:grid}
+    #nativeDealModalTitle.visually-hidden{position:absolute;inline-size:1px;block-size:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+    #nativeDealModal.deal-create-card .native-deal-create-title .deal-title-input{width:100%;font-size:17px;font-weight:600}
+    #nativeDealModal.deal-create-card [data-native-deal-label=createEmpty]{margin:0;padding:14px 16px}
+    #nativeDealModal.deal-create-card .crm-modal-actions{margin:0;padding:0}
+    #nativeDealModal.deal-create-card[data-crm-header] .crm-modal-actions{display:none}
+    @media(max-width:899px){#nativeDealModal.deal-create-card .deal-card-main{display:none}#nativeDealModal.deal-create-card .native-deal-create-title{max-width:100%}}
+    .deal-card-tabbar:has([data-deal-support-action])~.deal-linked-dialog [data-operator-create-ticket]{display:none}
     .deal-card-tabs button{border:0;background:none;color:var(--muted);font:inherit;border-radius:0;min-height:42px;max-width:100%;padding:4px 12px;white-space:normal}
     .deal-card-tabs button[aria-selected=true]{color:var(--brand);box-shadow:inset 0 -2px var(--brand);font-weight:600}
     .deal-card-tabs [data-deal-pane=data]{display:none}
@@ -110,11 +128,22 @@
     .deal-card-layout .chat-placeholder{display:flex;flex:1;min-height:0;min-width:0;flex-direction:column;overflow:hidden;padding:0;margin:0;border:0;border-radius:0}
     .deal-feed-panel{display:flex;flex-direction:column;flex:1;min-height:0;overflow:hidden}
     .deal-feed-scroll{min-height:0;flex:1;overflow:auto;overscroll-behavior:contain;padding:12px 16px}
-    .deal-feed-compose{flex:none;margin:0 12px 12px;padding:10px 12px;border:1px solid var(--line);border-radius:16px;display:grid;gap:8px}
+    .deal-feed-compose{flex:none;margin:0 12px 12px;display:grid;gap:6px}
+    .deal-feed-compose-input{display:grid;gap:8px;padding:10px 12px;border:1px solid var(--line);background:var(--card);border-radius:16px}
+    .deal-feed-compose-due{margin-inline-end:auto;display:flex;align-items:center;gap:6px;flex-wrap:wrap;color:var(--muted);font-size:.88rem;max-width:100%}
+    .deal-feed-compose-due[hidden]{display:none}
+    .deal-feed-compose-due input{max-width:100%}
     .deal-feed-compose[hidden]{display:none}
     .deal-feed-compose-nav{display:flex;gap:12px}
     .deal-feed-compose-nav button{font:inherit;padding:4px 2px;color:var(--muted);border:0;border-bottom:2px solid transparent;border-radius:0;background:transparent}
     .deal-feed-compose-nav [aria-pressed=true]{color:var(--ink);border-bottom-color:currentColor}
+    .deal-conversation .deal-feed-compose-input textarea:is(:hover,:focus,:focus-visible),.deal-conversation .deal-chat-compose textarea:is(:hover,:focus,:focus-visible){border:0!important;outline:0!important;box-shadow:none!important}
+    .deal-conversation .deal-feed-compose-input textarea,.deal-conversation .deal-chat-compose textarea{border:0!important;outline:0!important;box-shadow:none!important;resize:none}
+    .deal-feed-compose-input:focus-within{border-color:var(--line)}
+    .deal-feed-note-open{display:block;text-align:start;width:100%;font:inherit;white-space:pre-wrap;color:inherit;background:none;border:0;padding:0}
+    .deal-feed-note-edit{display:grid;gap:8px}
+    .deal-feed-note-edit textarea{width:100%;min-height:80px;box-sizing:border-box}
+    .deal-feed-note-edit [role=status]:empty{display:none}
     .deal-feed-compose textarea{box-sizing:border-box;display:block;width:100%;min-height:56px;resize:vertical;border:0;background:transparent;color:var(--ink);font:inherit;padding:6px}
     .deal-feed-compose-footer{display:flex;gap:8px;justify-content:flex-end;align-items:center;flex-wrap:wrap}
     .deal-feed-compose-footer [role=status]:empty{display:none}
@@ -153,6 +182,9 @@
     .deal-linked-chat-header[hidden],.deal-linked-dialog-back{display:none}
     .deal-linked-dialog-tools{display:flex;align-items:center;gap:6px;flex-wrap:wrap;padding:8px 12px}
     .deal-linked-dialog-tools:empty{display:none}
+    .deal-linked-dialog-tools .deal-history-earlier{background:transparent;border:0;box-shadow:none;color:var(--accent,#0088c6);font-size:.875rem;font-weight:600;padding:6px 2px;min-height:28px}
+    .deal-linked-dialog-tools .deal-history-earlier:hover{text-decoration:underline}
+    .deal-linked-transcript .operator-msg{max-width:84%;margin-block:7px}
     .deal-linked-dialog-tools [data-choose-dialogue]{color:var(--muted)}
     .deal-whatsapp-source:not([hidden]){display:flex;align-items:center;gap:6px 12px;flex-wrap:wrap;padding:6px 12px;border-bottom:1px solid var(--line);font-size:.85rem}
     .deal-whatsapp-source label{display:flex;align-items:center;gap:6px;flex-wrap:wrap;max-width:100%}
@@ -170,9 +202,9 @@
       :is(.deal-info-panel,.deal-feed-panel,.deal-chat-history,.deal-linked-dialog-body .operator-chat-history){scrollbar-width:auto}
     }
     .deal-card-layout .deal-chat-compose{flex:0 1 auto;min-height:0;max-height:60%;overflow:auto;overscroll-behavior:contain;padding:8px 12px max(8px,env(safe-area-inset-bottom));border-top:1px solid var(--line)}
-    .deal-card-layout .deal-chat-compose .operator-composer{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px;align-items:end;margin:0}
-    .deal-card-layout .deal-chat-compose .operator-composer-actions{display:flex;align-items:center;gap:6px}
-    .deal-card-layout .deal-chat-compose textarea{width:100%;margin:0;padding:9px 10px;border:1px solid var(--line);border-radius:8px;background:var(--card);color:var(--ink);font:inherit;resize:none;max-height:min(160px,20dvh);overflow-y:auto!important;min-height:44px;min-width:0;box-sizing:border-box}
+    .deal-card-layout .deal-chat-compose .operator-composer{display:grid;grid-template-columns:minmax(0,1fr);gap:8px;align-items:end;margin:0;padding:10px 12px;border:1px solid var(--line);border-radius:16px;background:var(--card)}
+    .deal-card-layout .deal-chat-compose .operator-composer-actions{display:flex;align-items:center;justify-content:flex-end;gap:6px;flex-wrap:wrap}
+    .deal-card-layout .deal-chat-compose textarea{width:100%;margin:0;padding:9px 6px;border:0;background:transparent;color:var(--ink);font:inherit;resize:none;max-height:min(160px,20dvh);overflow-y:auto!important;min-height:44px;min-width:0;box-sizing:border-box}
     .deal-card-layout #tcAiResult{min-width:0;overflow-wrap:anywhere}
     .deal-card-layout :is(.deal-card-empty,.deal-card-status){margin:0;padding:10px 0;color:var(--muted)}
     .deal-data-block+.deal-data-block{margin-top:18px}
@@ -203,7 +235,7 @@
     .deal-conversation .deal-support-caption{display:none}
     @media(min-width:900px){.deal-conversation .deal-support-caption{display:inline}}
     @media(max-width:899px){
-      :is(#dealModal,#nativeEntityCard[data-type=deal]).deal-conversation>.modal-card{align-self:start;top:var(--deal-viewport-top,0px)}
+      :is(#dealModal,#nativeEntityCard[data-type=deal],#nativeDealModal.deal-create-card).deal-conversation>.modal-card{align-self:start;top:var(--deal-viewport-top,0px)}
       .deal-card-tabs{padding:0 8px}.deal-card-tabs button{flex:1;min-width:0;min-height:38px;font-size:13px;padding-inline:7px;overflow-wrap:anywhere}
       .deal-card-tabs [data-deal-pane=data]{display:block}
       .deal-card-columns{display:flex;flex-direction:column;padding:0;gap:0}
@@ -220,7 +252,7 @@
       .deal-linked-dialog-tools [data-choose-dialogue]{display:none}
       #nativeEntityCard.deal-conversation[data-type=deal]:not(:has([data-deal-pane=data][aria-selected=true])) .crm-modal-actions{display:none}
       .deal-card-layout .deal-chat-compose textarea{font-size:16px}
-      :is(#dealModal,#nativeEntityCard[data-type=deal])>.modal-card>.modal-head{gap:6px;padding:6px 8px}
+      :is(#dealModal,#nativeEntityCard[data-type=deal],#nativeDealModal.deal-create-card)>.modal-card>.modal-head{gap:6px;padding:6px 8px}
       .deal-conversation .deal-stage-bar{max-width:40%;margin:0}
       .deal-stage-picker{position:fixed;left:12px;right:12px;width:auto}.deal-conversation .deal-stage-trigger{font-size:12px;padding-inline:7px}
       .deal-conversation .deal-chat-identity h2{font-size:15px;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;white-space:normal;overflow-wrap:anywhere}
@@ -268,6 +300,9 @@
     closeButton.setAttribute('aria-label',c.close);
     if(stage)stage.dataset.dealHeaderExtra='';
     const locale=detailsCopy(),tabs=document.createElement('div');tabs.className='deal-card-tabs';tabs.setAttribute('role','tablist');tabs.setAttribute('aria-label',c.deal);
+    const tabbar=document.createElement('div'),tabActions=document.createElement('div');
+    tabbar.className='deal-card-tabbar';tabActions.className='deal-card-tab-actions';tabActions.dataset.dealTabActions='';
+    tabbar.append(tabs,tabActions);
     const info=document.createElement('section');info.id=host.id==='modalContent'?'dealInfoPanel':'nativeDealInfoPanel';info.className='deal-info-panel';
     const infoTitle=document.createElement('h3');infoTitle.textContent=c.data;info.append(infoTitle);
     const companyHost=document.createElement('section');companyHost.className='deal-operator-company-entry deal-data-block';
@@ -284,7 +319,10 @@
     const history=document.createElement('div');history.className='deal-chat-history';
     const composer=document.createElement('div');composer.className='deal-chat-compose';composer.hidden=true;
     const rows=chat.querySelector('#chatRows');
-    if(rows){history.append(rows);composer.hidden=!chat.children.length;composer.append(...chat.children);}
+    if(rows){history.append(rows);
+      const field=chat.querySelector('#chatText');
+      if(field)for(const [name,value] of [['border','0'],['outline','0'],['box-shadow','none'],['background','transparent']])field.style.setProperty(name,value,'important');
+      composer.hidden=!chat.children.length;composer.append(...chat.children);}
     else{const status=document.createElement('p');status.className='deal-card-empty';status.textContent=c.noChat;history.append(status);}
     chat.replaceChildren(chatHeader,history,composer);
     const feed=document.createElement('section');feed.id=host.id+'Activity';feed.className='deal-feed-panel';
@@ -331,7 +369,7 @@
         panels[key].setAttribute('aria-labelledby',key==='data'&&desktop?infoTitle.id:buttons[key].id);
       }
       const tabHost=desktop?main:host;
-      if(tabs.parentNode!==tabHost)tabHost.prepend(tabs);
+      if(tabbar.parentNode!==tabHost)tabHost.prepend(tabbar);
       const stageHost=desktop?info:head;
       if(stage&&stage.parentNode!==stageHost)stageHost.insertBefore(stage,desktop?companyHost:closeButton);
     }
@@ -396,6 +434,60 @@
       timeline.insertBefore(node,before||null);empty.hidden=true;
       if(nearEnd&&!feed.hidden&&!before)scroll.scrollTop=scroll.scrollHeight;
     }
+    const eventsSeen=new Set();
+    function events(rows=[]){
+      if(!isCurrent())return;
+      const names=({ru:{note_edited:'Примечание изменено',note_deleted:'Примечание удалено',stage_changed:'Этап изменён',created:'Сделка создана',responsible_changed:'Ответственный изменён'},en:{note_edited:'Note edited',note_deleted:'Note deleted',stage_changed:'Stage changed',created:'Deal created',responsible_changed:'Assignee changed'},az:{note_edited:'Qeyd dəyişdirildi',note_deleted:'Qeyd silindi',stage_changed:'Mərhələ dəyişdirildi',created:'Sövdələşmə yaradıldı',responsible_changed:'Məsul şəxs dəyişdirildi'}})[window.tenantI18n?.language||'az'];
+      for(const event of rows){const label=names?.[event.kind];if(!label||!event.id||eventsSeen.has(event.id))continue;
+        eventsSeen.add(event.id);const row=activity([label,event.actor].filter(Boolean).join(' · '),'',event.created_at);
+        row.classList.add('deal-feed-system');row.dataset.dealEvent=event.kind;entry(row,event.created_at);
+      }
+    }
+    const noteRows=new Map();
+    function note(item,mutate){
+      if(!item?.id||noteRows.has(item.id))return;
+      const words=({ru:{note:'Примечание',save:'Сохранить',remove:'Удалить',cancel:'Отмена',confirm:'Удалить это примечание из CRM?',failed:'Примечание не изменено. Обновите ленту и проверьте результат.'},
+        en:{note:'Note',save:'Save',remove:'Delete',cancel:'Cancel',confirm:'Remove this note from CRM?',failed:'Could not confirm the change. Refresh the feed and check.'},
+        az:{note:'Qeyd',save:'Yadda saxla',remove:'Sil',cancel:'Ləğv et',confirm:'Qeyd CRM-dən silinsin?',failed:'Dəyişiklik təsdiqlənmədi. Lenti yeniləyin.'}})[window.tenantI18n?.language];
+      const copy=words||{note:'Qeyd',save:'Yadda saxla',remove:'Sil',cancel:'Ləğv et',confirm:'Qeyd silinsin?',failed:'Dəyişiklik təsdiqlənmədi'};
+      const row=activity(copy.note,'',item.created_at);row.classList.add('kommo-note-card');row.dataset.noteId=item.id;
+      const meta=row.firstChild;let value=item;
+      function reset(focus=false){
+        const editable=value.editable===true&&value.revision&&mutate;
+        const summary=document.createElement(editable?'button':'span');
+        summary.textContent=value.text;
+        if(editable){summary.type='button';summary.className='deal-feed-note-open';summary.onclick=edit;}
+        row.replaceChildren(meta,summary);if(focus)summary.focus();
+      }
+      function edit(){
+        if(!isCurrent())return;
+        const form=document.createElement('form');form.className='deal-feed-note-edit';
+        const field=document.createElement('textarea');field.value=value.text;field.required=true;field.maxLength=10000;field.setAttribute('aria-label',copy.note);
+        const bar=document.createElement('div');bar.className='deal-feed-compose-footer';
+        const status=document.createElement('span');status.setAttribute('role','status');
+        const mk=(label,type)=>{const b=document.createElement('button');b.type=type;b.textContent=label;b.className=type==='submit'?'primary':'outline';return b;};
+        const save=mk(copy.save,'submit'),remove=mk(copy.remove,'button'),cancel=mk(copy.cancel,'button');
+        cancel.onclick=()=>reset(true);remove.onclick=()=>{if(confirm(copy.confirm))void change(true);};
+        form.onsubmit=event=>{event.preventDefault();if(field.value.trim())void change(false);};
+        bar.append(status,cancel,remove,save);form.append(field,bar);row.replaceChildren(meta,form);field.focus();
+        let busy=false;
+        async function change(deleting){
+          if(busy||!isCurrent())return;
+          const text=field.value.trim();
+          busy=true;[field,save,remove,cancel].forEach(el=>el.disabled=true);
+          try{
+            const result=await mutate({action:deleting?'delete_note':'edit_note',id:value.id,revision:value.revision,...(deleting?{}:{text})});
+            if(!isCurrent())return;
+            if(deleting&&result.deleted===value.id){noteRows.delete(value.id);row.remove();empty.hidden=timeline.children.length>1;}
+            else if(!deleting&&result.note?.id===value.id&&result.note.text===text&&result.note.revision){value=result.note;reset(true);}
+            else throw Error('invalid_note_receipt');
+            window.tenantCrmSaveFeedback?.saved();
+          }catch{if(isCurrent())status.textContent=copy.failed;}
+          finally{busy=false;[field,save,remove,cancel].forEach(el=>el.disabled=false);}
+        }
+      }
+      reset();noteRows.set(item.id,row);entry(row,item.created_at);
+    }
     const calls=new Map();
     function chatCalls(messages,reset){
       if(reset){for(const node of calls.values())node.remove();calls.clear();}
@@ -407,52 +499,65 @@
       }
       empty.hidden=timeline.children.length>1;
     }
-    return {dialog,chat,history,composer,entry,chatCalls,companyHost,feedComposer,select};
+    return {dialog,chat,history,composer,entry,note,events,chatCalls,companyHost,feedComposer,select};
   }
   function createFeedComposer(current){
     const lang=window.tenantI18n?.language;
-    const c=({ru:{task:'Задача',note:'Примечание',taskHint:'Описание задачи',noteHint:'Текст примечания',next:'Далее',save:'Сохранить'},az:{task:'Tapşırıq',note:'Qeyd',taskHint:'Tapşırığın təsviri',noteHint:'Qeydin mətni',next:'Davam et',save:'Yadda saxla'},en:{task:'Task',note:'Note',taskHint:'Task description',noteHint:'Note text',next:'Continue',save:'Save'}})[lang]||{task:'Tapşırıq',note:'Qeyd',taskHint:'Tapşırığın təsviri',noteHint:'Qeydin mətni',next:'Davam et',save:'Yadda saxla'};
+    const c=({ru:{task:'Задача',note:'Примечание',taskHint:'Описание задачи',noteHint:'Текст примечания',due:'Срок',save:'Сохранить'},az:{task:'Tapşırıq',note:'Qeyd',taskHint:'Tapşırığın təsviri',noteHint:'Qeydin mətni',due:'Son tarix',save:'Yadda saxla'},en:{task:'Task',note:'Note',taskHint:'Task description',noteHint:'Note text',due:'Due',save:'Save'}})[lang]||{task:'Tapşırıq',note:'Qeyd',taskHint:'Tapşırığın təsviri',noteHint:'Qeydin mətni',due:'Son tarix',save:'Yadda saxla'};
     const form=document.createElement('form'),nav=document.createElement('div'),footer=document.createElement('div'),status=document.createElement('span'),input=document.createElement('textarea'),submit=document.createElement('button');
     form.className='deal-feed-compose';nav.className='deal-feed-compose-nav';footer.className='deal-feed-compose-footer';
+    for(const [name,value] of [['border','0'],['outline','0'],['box-shadow','none'],['background','transparent']])input.style.setProperty(name,value,'important');
     status.setAttribute('role','status');input.rows=2;input.required=true;submit.type='submit';submit.className='primary';
-    footer.append(status,submit);form.append(nav,input,footer);
+    const box=document.createElement('div'),dueLabel=document.createElement('label'),due=document.createElement('input');
+    box.className='deal-feed-compose-input';
+    dueLabel.className='deal-feed-compose-due';dueLabel.append(c.due,due);due.type='datetime-local';
+    footer.append(dueLabel,status,submit);box.append(input,footer);form.append(nav,box);
     const handlers={},drafts={},messages={},controls={};
-    let mode,busy=false;
+    let mode,busy=false,chosen=false;
+    const local=value=>{const d=new Date(value);return new Date(d.getTime()-d.getTimezoneOffset()*60000).toISOString().slice(0,16);};
+    function validInput(){return !!handlers[mode]?.canSubmit?.()||!!input.value.trim()&&(mode!=='task'||!!due.value);}
     function render(){
       form.hidden=!mode;
       if(!mode)return;
-      for(const key of ['task','note']){
+      for(const key of ['note','task']){
         controls[key].hidden=!handlers[key];controls[key].disabled=busy;
         controls[key].setAttribute('aria-pressed',String(mode===key));
       }
       const handler=handlers[mode],hint=c[mode+'Hint'];
       if(!busy)input.value=handler.pendingText?.()??drafts[mode]??'';
       input.placeholder=hint;input.setAttribute('aria-label',hint);input.maxLength=mode==='task'?3500:10000;
-      input.disabled=busy||!!handler.pendingText?.();submit.disabled=busy||(!handler.canSubmit?.()&&!input.value.trim());
-      submit.textContent=handler.label?.()||(mode==='task'?c.next:c.save);
+      input.disabled=busy||!!handler.pendingText?.();dueLabel.hidden=mode!=='task';
+      const pendingDue=handler.pendingDue?.();
+      if(!busy&&mode==='task')due.value=pendingDue?local(pendingDue):drafts.due||'';
+      due.disabled=busy||mode!=='task'||!!pendingDue;
+      due.required=mode==='task';
+      submit.disabled=busy||!validInput();
+      submit.textContent=handler.label?.()||c.save;
       if(busy)submit.dataset.saving='true';else delete submit.dataset.saving;
       status.textContent=messages[mode]||'';
     }
-    for(const key of ['task','note']){
+    for(const key of ['note','task']){
       const button=document.createElement('button');button.type='button';button.textContent=c[key];
-      button.onclick=()=>{if(!busy&&handlers[key]){mode=key;render();if(!input.disabled)input.focus();}};
+      button.onclick=()=>{if(!busy&&handlers[key]){chosen=true;mode=key;render();if(!input.disabled)input.focus();}};
       controls[key]=button;nav.append(button);
     }
-    input.oninput=()=>{drafts[mode]=input.value;submit.disabled=!input.value.trim();};
+    input.oninput=()=>{chosen=true;drafts[mode]=input.value;submit.disabled=!validInput();};
+    due.oninput=()=>{chosen=true;drafts.due=due.value;submit.disabled=!validInput();};
     form.onsubmit=async event=>{
       event.preventDefault();if(busy||!mode||!current())return;
       const key=mode,value=input.value.trim();
-      if(!value&&!handlers[key].canSubmit?.())return;
+      if(!validInput())return;
+      const deadline=due.value;
       busy=true;messages[key]='';render();
       try{
-        const result=await handlers[key].submit(value);
-        if(result?.clear)drafts[key]='';
+        const result=await handlers[key].submit(value,deadline);
+        if(result?.clear){drafts[key]='';if(key==='task')drafts.due='';}
         messages[key]=result?.message||'';
       }catch(error){messages[key]=error.message;}
       finally{busy=false;if(form.isConnected)render();}
     };
     render();
-    return {form,register(key,handler){handlers[key]=handler;if(!mode)mode=key;render();}};
+    return {form,register(key,handler){handlers[key]=handler;if(!mode||key==='note'&&!chosen&&!busy)mode=key;render();}};
   }
   function mountDealLinks(editor,{api,identity,current,initial,saveLink,mayLink={},open,changed}){
     const c=copy(),locale=window.tenantI18n?.language;
@@ -739,7 +844,7 @@
         linkBusy=true;save.disabled=true;
         try{const updated=await write({relation:{field:key,id}});if(String(updated[key]||'')!==String(id||''))throw Error('invalid_relation_receipt');}
         finally{linkBusy=false;if(stillCurrent())save.disabled=false;}
-      },changed:(field,id)=>{clean[field]=id;dirty();host.closest('.modal')?.dispatchEvent(new Event('deal-dialogues-refresh'));}});
+      },changed:(field,id)=>{clean[field]=id;dirty();host.closest('.modal')?.dispatchEvent(new Event('deal-dialogues-refresh'));document.dispatchEvent(new CustomEvent('tenant-kommo-deal-contact-changed',{detail:{identity}}));}});
     void Promise.allSettled([api('/api/platform/crm/deal-board-preferences'),api('/api/platform/crm/native/deals?options=1')]).then(([board,native])=>{
       if(!stillCurrent())return;
       const choices=board.value?.move_stage_targets||[],sources=board.value?.move_stage_sources||[];
@@ -753,7 +858,7 @@
       locked.forEach(input=>input.disabled=true);save.disabled=true;save.dataset.saving='true';let saved=false;
       try{
         const receipt=await write({fields});if(!stillCurrent())return;
-        editor.fields.title.value=receipt.title;deal.name=receipt.title;clean=editor.read();dirty();
+        editor.fields.title.value=receipt.title;deal.name=receipt.title;clean=editor.read();dirty();host.closest('.modal')?.dispatchEvent(new Event('deal-feed-refresh'));
         status.textContent='';saved=true;window.tenantCrmSaveFeedback?.saved();
       }catch(error){if(stillCurrent())status.textContent=error.status===409?words.conflict:words.error;}
       finally{busy=false;if(stillCurrent()){delete save.dataset.saving;locked.forEach(input=>input.disabled=false);save.disabled=false;form.dispatchEvent(new CustomEvent('crm-customer-settled',{detail:{saved}}));}}
@@ -767,13 +872,6 @@
     notesPanel.innerHTML=`<header></header><div data-related-notes role="status" aria-busy="true">${esc(c.loading)}</div>`;
     const chat=host.querySelector('.chat-placeholder'),modal=host.closest('#dealModal');
     modal.querySelectorAll('.deal-stage-picker').forEach(node=>node.remove());
-    const duplicate=host.querySelector('[data-duplicate-search]');
-    if(duplicate){duplicate.classList.add('deal-duplicate-action');duplicate.textContent=words.duplicate;duplicate.style.marginTop='0';
-      const media=window.matchMedia?.('(min-width:900px)');
-      const syncDuplicate=()=>{if(media?.matches)duplicate.dataset.duplicateAuto='true';else delete duplicate.dataset.duplicateAuto;};
-      media?.addEventListener?.('change',syncDuplicate);syncDuplicate();
-      const observer=new MutationObserver(()=>{if(!host.contains(duplicate)){media?.removeEventListener?.('change',syncDuplicate);observer.disconnect();}});observer.observe(host,{subtree:true,childList:true});
-    }
     const current=()=>general.isConnected&&isCurrent()&&modal.classList.contains('show');
     const flow=window.tenantTaskFlow,scope=flow?.capture();
     const sections=[{key:'general',label:words.general,node:general}];
@@ -787,7 +885,7 @@
     trigger.type='button';trigger.className='deal-stage-trigger';trigger.setAttribute('aria-label',stageLabel);trigger.setAttribute('aria-haspopup','listbox');trigger.setAttribute('aria-expanded','false');trigger.disabled=true;
     const triggerLabel=document.createElement('span');triggerLabel.className='deal-stage-trigger-label';triggerLabel.textContent=deal.stage_name||stageLabel;trigger.title=triggerLabel.textContent;trigger.replaceChildren(triggerLabel);
     feedback.setAttribute('role','status');stageBar.append(trigger,feedback);
-    const view=layout({host,deal,sections,chat,stage:stageBar,isCurrent,actions:duplicate?[duplicate]:[]});
+    const view=layout({host,deal,sections,chat,stage:stageBar,isCurrent});
     customerEditor({general,deal,api,current,view,autoOpen:editCustomer,identity:flow?.identity?.()});
     if(!general.querySelector('[data-deal-customer-form]'))showReadOnlyCompany({host:view.companyHost,contactId:deal.form_details?.contact_id||deal.linked_contact_id,identity:flow?.identity?.(),api,current});
     if(deal.responsible_id&&flow?.api&&scope)void flow.api('/api/platform/crm/deal?details=1&lead_id='+encodeURIComponent(deal.kommo_lead_id),{scope}).then(result=>{
@@ -868,7 +966,7 @@
           const updated=await window.tenantKommoStageMove.move(stageRow,target,policy.move_context,targetPipeline);
           if(!current())return;
           stageRow={...updated,pipeline_name:catalog?.name||stageRow.pipeline_name,stage_name:catalog?.stages?.find(t=>String(t.stage_id)===target)?.name||stageRow.stage_name};
-          patchDealStage(stageRow);
+          patchDealStage(stageRow);modal.dispatchEvent(new Event('deal-feed-refresh'));
 
         }catch(error){if(current())feedback.textContent=error.message||'Stage update failed';}
         finally{busy=false;if(current()){render();if(!trigger.disabled&&(picker.contains(document.activeElement)||document.activeElement===document.body))trigger.focus();}}
@@ -877,18 +975,29 @@
     }).catch(()=>{if(current())trigger.disabled=true;});
 
     let tasksStarted=false,notesStarted=false;
+    const feedLifecycle=new AbortController();
+    const feedObserver=new MutationObserver(()=>{if(!host.contains(general)){feedLifecycle.abort();feedObserver.disconnect();}});
+    feedObserver.observe(host,{subtree:true,childList:true});
     function loadTasks(){
     if(tasksStarted||!current())return;tasksStarted=true;
     const tasks=tasksPanel.querySelector('[data-related-tasks]');
-    if(flow?.createForKommoDeal&&window.tenantTaskBridge?.canCreate?.())registerTask();
-    function registerTask(){view.feedComposer.register('task',{submit:async text=>{
-      if(!current()||!flow?.createForKommoDeal)return;
-      const opened=await flow.createForKommoDeal(deal.kommo_lead_id,current,()=>{
-        if(tasksPanel.isConnected&&isCurrent()){modal.classList.add('show');delete modal.dataset.dealTaskCover;}
-      },String(deal.name||deal.title||''),text);
-      if(opened&&current()){modal.dataset.dealTaskCover='true';modal.classList.remove('show');}
-      return opened?{}:{message:c.error};
-    }});}
+    const ref={kind:'kommo_deal',id:String(deal.kommo_lead_id)},ids=new Set();
+    const add=item=>{
+      if(ids.has(item.id)||!current())return;ids.add(item.id);
+      const when=item.created_at||item.due_at;
+      const button=document.createElement('button');button.type='button';button.className='kommo-related-card';button.dataset.relatedTask=item.id;
+      button.append(...activity(c.tasks,item.text,when).childNodes);
+      button.onclick=()=>{if(current())void flow.openFromDeal(item.source||'native',item.id,{current,button,dealSource:'kommo',dealId:ref.id},ref);};
+      view.entry(button,when);
+    };
+    if(flow?.feedTask){
+      const handler=flow.feedTask({source:'kommo',id:ref.id},add,current);
+      if(handler.canSubmit()||window.tenantTaskBridge?.canCreate?.())view.feedComposer.register('task',handler);
+      void flow.read('native',{},scope).then(result=>{
+        if(current()&&result.sources?.find(item=>item.source==='native')?.create===true)view.feedComposer.register('task',handler);
+      }).catch(()=>{});
+      void flow.readLinkedTasks(ref).then(result=>{for(const item of result.tasks||[])add(item);}).catch(()=>{});
+    }
     if(!flow){tasks.textContent=c.error;tasks.removeAttribute('aria-busy');}else void flow.read('kommo',{deal_filter:String(deal.kommo_lead_id)},scope).then(result=>{
       if(!current()||!flow.current(scope))return;
       if(result.source!=='kommo'||!Array.isArray(result.tasks)||result.sources?.find(item=>item.source==='kommo')?.view!==true)throw Error('invalid_tasks');
@@ -900,27 +1009,36 @@
         const button=document.createElement('button');button.type='button';button.className='kommo-related-card';button.dataset.relatedTask=item.id;
         const text=String(item.description||item.text||item.display_title||'').replace(/\n?\[CRM:[a-f0-9]{32}\]/g,'');
         button.append(...activity(item.task_type_name||c.tasks,text,when).childNodes);
-        button.onclick=()=>{if(!current())return;document.getElementById('dealModal').classList.remove('show');void flow.openFromLink('kommo',item.id);};
+        button.onclick=()=>{if(current())void flow.openFromDeal('kommo',item.id,{current,button,dealSource:'kommo',dealId:ref.id});};
         view.entry(button,when);
       }
-      if(result.sources.find(item=>(item.source==='native'||item.source==='kommo')&&item.create===true))registerTask();
     }).catch(()=>{if(current())tasks.textContent=c.error;}).finally(()=>tasks.removeAttribute('aria-busy'));
     }
     function loadNotes(){
       if(notesStarted||!current())return;notesStarted=true;
       const notes=notesPanel.querySelector('[data-related-notes]');
-      const noteIds=new Set();
-      const addNote=item=>{
-        if(noteIds.has(item.id))return;
-        noteIds.add(item.id);
-        const row=activity(c.notes,item.text,item.created_at);row.classList.add('kommo-note-card');row.dataset.noteId=item.id;
-        view.entry(row,item.created_at);
-      };
-      void (flow?flow.api('/api/platform/crm/deal/notes?include_events=1&lead_id='+encodeURIComponent(deal.kommo_lead_id),{scope}):Promise.reject(Error('scope_unavailable'))).then(result=>{
-        if(!current()||!flow.current(scope))return;
-        if(!Array.isArray(result.notes))throw Error('invalid_notes');
-        window.tenantKommoDealNoteCreate?.mount({container:notesPanel,leadId:deal.kommo_lead_id,scope,current,canCreate:result.can_create===true,flow,onSaved:addNote,inline:view.feedComposer});
-        notes.replaceChildren();
+      const leadId=String(deal.kommo_lead_id),path='/api/platform/crm/deal/notes?local=1&lead_id='+encodeURIComponent(leadId);
+      const refreshEvents=()=>{if(current())void flow.api(path,{scope}).then(result=>view.events(result.events)).catch(()=>{});};
+      modal.addEventListener('deal-feed-refresh',refreshEvents,{signal:feedLifecycle.signal});
+      const change=async body=>{const receipt=await flow.api(path,{scope,method:'POST',body});if(body.action!=='add_note')refreshEvents();return receipt;};
+      const addNote=item=>view.note(item,change);
+      let legacyAvailable=false,localAvailable=false;
+      const local=flow?.api(path,{scope}).then(result=>{
+        if(!current())return;
+        localAvailable=true;notes.replaceChildren();view.events(result.events);
+        for(const item of result.notes||[])addNote(item);
+        window.tenantKommoDealNoteCreate?.mount({container:notesPanel,leadId,scope,current,canCreate:result.can_create===true,
+          namespace:'kommo-local',onSaved:addNote,inline:view.feedComposer,flow:{api:async(url,options)=>{
+            const id=options.body?.request_id||new URL(url,location.href).searchParams.get('request_id');
+            const receipt=options.method==='POST'
+              ?await change({action:'add_note',request_id:id,text:options.body.text})
+              :{note:(await flow.api(path,{scope})).notes?.find(item=>item.id===id)};
+            return receipt.note?{state:'confirmed',request_id:id,lead_id:leadId,note:receipt.note}:{state:'unknown'};
+          }}});
+      });
+      const legacy=flow?.api('/api/platform/crm/deal/notes?include_events=1&lead_id='+encodeURIComponent(leadId),{scope}).then(result=>{
+        if(!current()||!Array.isArray(result.notes))return;
+        legacyAvailable=true;notes.replaceChildren();
         result.notes.forEach(addNote);
         for(const call of result.calls||[]){const row=activity(call.type==='call_in'?locale.incoming:locale.outgoing,'',call.created_at);row.classList.add('deal-feed-system');view.entry(row,call.created_at);}
         for(const event of result.stages||[]){
@@ -930,7 +1048,10 @@
         }
         if(result.has_more||result.stages_has_more)notes.textContent=c.limited;
         if(result.stages_unavailable)notes.append(document.createTextNode(' '+locale.stageChange+' · '+c.error));
-      }).catch(()=>{if(current())notes.textContent=c.error;}).finally(()=>notes.removeAttribute('aria-busy'));
+      });
+      void Promise.allSettled([local,legacy]).then(()=>{
+        if(current()&&!legacyAvailable&&!localAvailable)notes.textContent=c.error;
+      }).finally(()=>notes.removeAttribute('aria-busy'));
     }
     return view;
   }

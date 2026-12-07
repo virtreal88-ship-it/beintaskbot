@@ -1373,14 +1373,34 @@
       if(version===epoch&&!modalOpen)notice(deleteCopy('done'));
     }catch(error){if(current()){notice(error.message);button.disabled=false;}}
   }
-  document.addEventListener('tenant-chat-open',event=>{
-    const lead=event.detail.lead_id,version=epoch;if(!member||!allowed())return;
-    const host=$('modalContent');if(!host||$('supportCreateFromChat')||event.detail.surface==='operator'||event.detail.surface==='native-deal')return;
-    const button=document.createElement('button');button.type='button';button.className='outline';button.id='supportCreateFromChat';
+  function mountDealSupport(host,source,guard,picker){
+    const actions=host?.querySelector('[data-deal-tab-actions]');
+    if(!actions)return;
+    actions.querySelector('[data-deal-support-action]')?.remove();
+    if((!source&&!picker)||!member||!allowed())return;
+    const version=epoch,valid=()=>version===epoch&&button.isConnected&&guard();
+    const button=document.createElement('button');button.type='button';button.className='outline';button.dataset.dealSupportAction='';button.id='supportCreateFromChat';
     button.textContent=t('createTicket');button.title=t('createTicket');button.setAttribute('aria-label',t('createTicket'));
-    (host.querySelector('.deal-chat-header')||host.querySelector('.deal-card-data-actions')||host).append(button);
-    button.onclick=async()=>{if(button.disabled)return;button.disabled=true;try{const operator=await ensureManualCaseUI();if(version!==epoch||!button.isConnected)return;if(!operator.hasRight('support')||!operator.hasRight('dialogs'))throw Error(t('noAccess'));button.disabled=false;await operator.openManualCaseCreate({provider:'connect',lead_id:lead,...(event.detail.channel_id?{channel_id:event.detail.channel_id}:{}),...(event.detail.conversation_id?{conversation_id:event.detail.conversation_id}:{})},button,()=>version===epoch&&button.isConnected);}catch(error){if(version===epoch&&button.isConnected){button.disabled=false;notice(error.message);}}};
-
+    actions.append(button);
+    button.onclick=async()=>{if(button.disabled||!valid())return;if(!source){picker();return;}button.disabled=true;
+      try{const operator=await ensureManualCaseUI();if(!valid())return;
+        if(!operator.hasRight('support')||!operator.hasRight('dialogs'))throw Error(t('noAccess'));
+        button.disabled=false;await operator.openManualCaseCreate(source,button,valid);
+      }catch(error){if(valid()){button.disabled=false;notice(error.message);}}
+    };
+  }
+  document.addEventListener('tenant-chat-open',event=>{
+    const data=event.detail||{};
+    if(!data.lead_id||data.surface==='operator'||data.surface==='native-deal')return;
+    const host=$('modalContent');
+    if(!host?.querySelector('[data-deal-tab-actions]'))return;
+    mountDealSupport(host,{provider:'connect',lead_id:data.lead_id,
+      ...(data.channel_id?{channel_id:data.channel_id}:{}),...(data.conversation_id?{conversation_id:data.conversation_id}:{})},
+      ()=>host.closest('.modal')?.classList.contains('show'));
+  });
+  document.addEventListener('tenant-deal-support-route',event=>{
+    const {host,source,current,picker}=event.detail||{};
+    if(host?.isConnected&&typeof current==='function')mountDealSupport(host,source,current,picker);
   });
   function clearSupport(){epoch++;supportPreferenceLoaded=false;supportPreferenceFlight=null;supportPreferenceSave=Promise.resolve();listRevision++;detailRevision++;listSnapshot=null;listFlight=null;listDirty=false;lastListMarkup='';directTicketKey='';pendingQueueRoute=null;selected=null;disposeDetail();drafts.clear();caseTabs.clear();rows=[];members=[];channels=[];nextOffset=null;
     if($('supportRows')){
