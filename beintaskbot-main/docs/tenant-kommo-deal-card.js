@@ -405,7 +405,7 @@
     const current=()=>general.isConnected&&isCurrent()&&modal.classList.contains('show');
     const flow=window.tenantTaskFlow,scope=flow?.capture();
     const sections=[{key:'general',label:words.general,node:general}];
-    if(flow?.sourceActions?.('kommo')?.view!==false)sections.push({key:'tasks',label:c.tasks,node:tasksPanel,load:loadTasks});
+    if(flow?.sourceActions?.('kommo')?.view!==false||window.tenantTaskBridge?.canCreate?.())sections.push({key:'tasks',label:c.tasks,node:tasksPanel,load:loadTasks});
     sections.push({key:'notes',label:c.notes,node:notesPanel,load:loadNotes});
     // Reuse the board's policy catalog and immutable, receipt-verified move command.
 
@@ -504,7 +504,23 @@
     let tasksStarted=false,notesStarted=false;
     function loadTasks(){
     if(tasksStarted||!current())return;tasksStarted=true;
-    const tasks=tasksPanel.querySelector('[data-related-tasks]');
+    const tasks=tasksPanel.querySelector('[data-related-tasks]'),create=tasksPanel.querySelector('[data-related-create]');
+    const nativeCreate=()=>window.tenantTaskBridge?.canCreate?.()===true;
+    create.hidden=!nativeCreate();
+    create.onclick=async()=>{
+      if(!current()||!flow?.createForKommoDeal)return;
+      create.disabled=true;
+      try{
+        const opened=await flow.createForKommoDeal(deal.kommo_lead_id,current,task=>{
+          if(!task&&tasksPanel.isConnected&&isCurrent()){
+            document.getElementById('dealModal').classList.add('show');create.focus();
+          }
+        },String(deal.name||deal.title||''));
+        if(opened&&current())document.getElementById('dealModal').classList.remove('show');
+        else if(!opened&&current())tasks.textContent=c.error;
+      }catch(error){if(current())tasks.textContent=error.message||c.error;}
+      finally{create.disabled=false;}
+    };
     if(!flow){tasks.textContent=c.error;tasks.removeAttribute('aria-busy');}else void flow.read('kommo',{deal_filter:String(deal.kommo_lead_id)},scope).then(result=>{
       if(!current()||!flow.current(scope))return;
       if(result.source!=='kommo'||!Array.isArray(result.tasks)||result.sources?.find(item=>item.source==='kommo')?.view!==true)throw Error('invalid_tasks');
@@ -519,8 +535,7 @@
         button.onclick=()=>{if(!current())return;document.getElementById('dealModal').classList.remove('show');void flow.openFromLink('kommo',item.id);};
         view.entry(button,when);
       }
-      const create=tasksPanel.querySelector('[data-related-create]');create.hidden=result.sources.find(item=>item.source==='kommo')?.create!==true;
-      create.onclick=async()=>{if(!current())return;create.disabled=true;try{const opened=await flow.createForKommoDeal(deal.kommo_lead_id,current,()=>{if(tasksPanel.isConnected&&isCurrent()){document.getElementById('dealModal').classList.add('show');create.focus();}});if(opened&&current())document.getElementById('dealModal').classList.remove('show');}catch{if(current())tasks.textContent=c.error;}finally{create.disabled=false;}};
+      create.hidden=!(nativeCreate()||result.sources.find(item=>item.source==='kommo')?.create===true);
     }).catch(()=>{if(current())tasks.textContent=c.error;}).finally(()=>tasks.removeAttribute('aria-busy'));
     }
     function loadNotes(){
