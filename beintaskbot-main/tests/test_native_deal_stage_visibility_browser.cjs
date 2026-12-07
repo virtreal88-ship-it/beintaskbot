@@ -24,7 +24,7 @@ function stageFixture(){
       if(u.searchParams.has('contact_search'))return reply({contacts:[customer]});
       if(opt.method==='POST'){
         if(window.rejectFixtureSave)return Promise.resolve(new Response(JSON.stringify({success:false,error:'scoped_relation_sync_not_configured'}),{status:409,headers:{'Content-Type':'application/json'}}));
-        const body=JSON.parse(opt.body);fixtureDealPosts.push(body);return reply({deal:{...deal,...body,title:'Fixture deal'}});
+        const body=JSON.parse(opt.body);fixtureDealPosts.push(body);return reply({deal:{...deal,...body,title:'Fixture deal',sync:{mode:'scoped_scalar',state:body.contact_id?'needs_verification':'unchanged',local_saved:true}}});
       }
       return reply({deals:[deal,{...deal,id:'10000000-0000-4000-8000-000000000102',stage_id:'14',stage_name:'Неразобранное',title:'Inbox fixture'}]});
     }
@@ -37,7 +37,7 @@ function stageFixture(){
  try{
   const page=await browser.newPage({viewport:{width:1440,height:900}});
   await page.addInitScript('('+installFixture.toString()+')({});('+installDeals.toString()+')({});('+stageFixture.toString()+')()');
-  const dealController=fs.readFileSync('docs/tenant-kommo-deal-card.js','utf8');
+  const dealController=fs.readFileSync('docs/tenant-kommo-deal-card.js','utf8')+'\n'+fs.readFileSync('docs/tenant-crm-save-receipt.js','utf8');
   const shell=html().replace('</body>',()=>'<script>'+dealController.replace(/<\/script/gi,'<\\/script')+'</script></body>');
   await page.route('https://fixture.test/**',r=>r.request().isNavigationRequest()?r.fulfill({contentType:'text/html',body:shell}):r.abort());
   await page.goto('https://fixture.test/app?view=deals&lang=en');
@@ -75,6 +75,7 @@ function stageFixture(){
   await page.waitForFunction(()=>fixtureDealPosts.length===1);
   assert.equal(await page.evaluate(()=>fixtureDealPosts[0].contact_id),null);
   assert.equal(await page.evaluate(()=>fixtureDealPosts[0].stage_id),'12');
+  assert.equal(await create.locator('#nativeDealSyncReceipt').isVisible(),false);
   await create.getByRole('button',{name:'Close',exact:true}).first().click();
   await page.locator('#nativeDealCreate').click();
   await stagePicker.click();
@@ -92,6 +93,8 @@ function stageFixture(){
   const warning=create.locator('#nativeDealModalError');
   await warning.waitFor();
   assert.equal(await warning.evaluate(node=>getComputedStyle(node).position),'fixed');
+  assert.equal(await warning.innerText(),'Deal not saved: the server rejected the customer link.');
+  assert.equal(await page.locator('#crmSaveSuccess').isVisible(),false);
   const after=await panel.boundingBox();
   assert.deepEqual(after,before);
   assert.equal(await page.evaluate(()=>fixtureDealPosts.length),1);
@@ -101,6 +104,13 @@ function stageFixture(){
   const submitted=await page.evaluate(()=>fixtureDealPosts[1]);
   assert.equal(submitted.contact_id,'20000000-0000-4000-8000-000000000201');
   assert.equal(submitted.stage_id,'12');
+  const success=page.getByText('Deal saved',{exact:true});
+  await success.waitFor();
+  assert.equal(await warning.isVisible(),false);
+  const receipt=create.locator('#nativeDealSyncReceipt');
+  await receipt.waitFor();
+  const [ok,info]=await Promise.all([success.boundingBox(),receipt.boundingBox()]);
+  assert.ok(info.y>=ok.y+ok.height,'The sync alert must be below the save confirmation');
   await page.close();
   console.log('PASS native stage visibility saved, restored, and applied to board, edit picker, and create picker');
  }finally{await browser.close();}
