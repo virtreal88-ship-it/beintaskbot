@@ -1095,8 +1095,8 @@ body[data-app-ui=kwid] .app-avatar-button{position:relative;border-radius:50%}
       az:'Sövdələşmə əlçatan deyil. Sövdələşməyə və mənbəyə giriş hüquqlarını yoxlayın.',
       en:'This deal is unavailable. Check your access to the deal and its source.'})[window.tenantI18n?.language||'az'];
   }
-  async function openNativeEntityCard(type,id){
-    if(type==='contact')return window.tenantContactsDirectory?.openNative(id);
+  async function openNativeEntityCard(type,id,options){
+    if(type==='contact')return window.tenantContactsDirectory?.openNative(id,options);
     if(type==='deal'&&chatController)closeDeal();
     if(type==='task'&&window.tenantTaskFlow)return window.tenantTaskFlow.openFromLink('native',id);
     window.tenantContactsDirectory?.leaveCard();
@@ -1441,7 +1441,11 @@ body[data-app-ui=kwid] .app-avatar-button{position:relative;border-radius:50%}
     event.preventDefault();
     if(nativeTaskPickedContact&&nativeTaskAllowed()&&!nativeTaskSaving&&!nativeTaskHold){
       const picked=nativeTaskPickedContact,epoch=nativeTaskFormEpoch,key=nativeTaskProfileKey;
-      void window.tenantContactsDirectory?.openNative(picked.id,{push:false,isCurrent:()=>epoch===nativeTaskFormEpoch&&key===nativeTaskProfileKey&&nativeTaskPickedContact===picked&&$('nativeTaskModal').classList.contains('show')&&nativeTaskAllowed()});
+      const isCurrent=()=>epoch===nativeTaskFormEpoch&&key===nativeTaskProfileKey&&nativeTaskPickedContact?.id===picked.id&&$('nativeTaskModal').classList.contains('show')&&nativeTaskAllowed();
+      void window.tenantContactsDirectory?.openNative(picked.id,{push:false,isCurrent,editOnOpen:true,onEdited:contact=>{
+        if(!isCurrent()||contact.id!==picked.id)return;
+        nativeTaskPickedContact=contact;renderNativeTaskContact(nativeTaskCustomerBase);
+      }});
     }
   };
   $('nativeTaskCustomerDetach').onclick=()=>{

@@ -4,6 +4,28 @@ const list=b=>b.d.getElementById('customersList'),count=b=>b.d.getElementById('c
 const submit=b=>b.d.getElementById('nativeContactForm').dispatchEvent(new b.w.Event('submit',{bubbles:true,cancelable:true}));
 (async()=>{
  {
+  const b=await mount({view:'tasks'});
+  try{
+   let saved;
+   assert(await b.w.tenantContactsDirectory.openNative(contactA,{push:false,isCurrent:()=>true,editOnOpen:true,onEdited:row=>saved=row}));
+   assert.equal(b.d.getElementById('nativeContactPhone').disabled,false);
+   const phone='+994506789010';formInput(b,'nativeContactPhone',phone);submit(b);await until(()=>saved?.phone===phone);
+   assert.equal(saved.id,contactA);assert.equal(writes(b).length,1);
+   assert.equal(writes(b)[0].path,'/api/platform/crm/native/contacts/'+contactA);
+   assert.equal(writes(b)[0].body.action,'update');
+   assert.equal(Object.hasOwn(writes(b)[0].body,'require_empty_phone'),false);
+   await settle();
+  }finally{b.close()}
+  const c=await mount({view:'tasks',recordActions:{update:false}});
+  try{
+   assert(await c.w.tenantContactsDirectory.openNative(contactA,{push:false,isCurrent:()=>true,editOnOpen:true}));
+   assert(modal(c).classList.contains('show'));assert(!c.d.getElementById('nativeContactModal').classList.contains('show'));
+   assert.equal(writes(c).length,0);
+   await settle();
+  }finally{c.close()}
+ }
+ console.log('PASS linked contact opens editable only with permission and saves the exact existing contact');
+ {
   const b=await mount({view:'dialogs'});
   try {
     const phone='+12025550123', current=()=>true;
