@@ -17,7 +17,7 @@ const html = fs.readFileSync(path.join(docs, 'tenant-app.html'), 'utf8').replace
       fs.readFileSync(path.join(docs, file), 'utf8').replace(/<\/script/gi, '<\\/script') + '</script>' : '';
   });
 
-function installDealResponses({native, linking, limited, operatorCompany, longDetails, pilot, phoneInChat, autoLink, dialogPhone, dialogCompany}) {
+function installDealResponses({native, linking, limited, operatorCompany, longDetails, pilot, phoneInChat, autoLink, dialogPhone, dialogCompany, firstPaint}) {
   const f = window.taskFlowFixture, originalFetch = window.fetch;
   const channel = '10000000-0000-4000-8000-000000000301';
   const route = {provider:'connect', channel_id:channel,
@@ -61,6 +61,9 @@ function installDealResponses({native, linking, limited, operatorCompany, longDe
   if(dialogPhone)route.phone=dialogPhone;
   const contact='10000000-0000-4000-8000-000000000302';
   if(!longDetails&&!limited){local.contact_id=contact;kommo.linked_contact_id=contact;}
+  if(firstPaint)Object.assign(kommo,{can_edit_customer:true,customer_revision:'a'.repeat(64),
+    form_details:{title:detail.title,pipeline_id:'1',stage_id:'2',contact_id:contact,company_id:null,responsible_id:null,description:detail.description},
+    linked_contact_preview:{id:contact,display_name:detail.contact_name,phone:detail.contact_phone}});
   const access = {view:true, create:!limited, update:!limited, delete:!limited};
   Object.assign(f.profile.capabilities.modules,{deals:true,dialogs:true});
   f.profile.capabilities.actions={deals:access,tasks:access,customers:{view:!limited}};
@@ -96,7 +99,10 @@ function installDealResponses({native, linking, limited, operatorCompany, longDe
       if(rows[fields.action])return json({company_section:{state:'available',rows:rows[fields.action]}});
       return json({},400);
     }
-    if(p==='/api/platform/crm/native/contacts/'+contact&&method==='GET')return limited?json({},403):json({data:{id:contact,display_name:detail.contact_name,phone:detail.contact_phone,company_name:detail.company_name}});
+    if(p==='/api/platform/crm/native/contacts/'+contact&&method==='GET'){
+      if(firstPaint)await new Promise(done=>{dealProof.releaseContact=done;});
+      return limited?json({},403):json({data:{id:contact,display_name:detail.contact_name,phone:detail.contact_phone,company_name:detail.company_name}});
+    }
     if(p==='/api/platform/crm/native/tasks'&&method==='POST'){
       const command=JSON.parse(options.body);
       if(command.from_deal){
@@ -128,8 +134,10 @@ function installDealResponses({native, linking, limited, operatorCompany, longDe
         local.updated_at='2026-11-25T16:10:00Z';}
       return json({deal:local});
     }
-    if(p==='/api/platform/crm/deal')return url.searchParams.has('details')?
-      json({details:limited?{}:{responsible_name:'Айдан Алиева'}}):json({deal:kommo});
+    if(p==='/api/platform/crm/deal'){
+      if(firstPaint&&url.searchParams.has('feed'))await new Promise(done=>{dealProof.releaseDeal=done;});
+      return url.searchParams.has('details')?json({details:limited?{}:{responsible_name:'Айдан Алиева'}}):json({deal:kommo});
+    }
     if(p==='/api/platform/crm/deal/notes')return json({notes:[{id:'note-1',text:'Клиент подтвердил время установки.',created_at:'2026-11-25T16:00:00Z'}],
       calls:[{type:'call_in',created_at:'2026-11-25T16:01:00Z'}],stages:[{stage_id:'2',pipeline_id:'1',created_at:'2026-11-25T15:00:00Z'}]});
     if(p==='/api/platform/crm/deal-board-preferences')return json({catalog:[]});
@@ -234,6 +242,32 @@ async function open(page, native) {
   const modal=page.locator(native?'#nativeEntityCard':'#dealModal');
   await modal.getByRole('tab',{name:'Лента',exact:true}).waitFor();
   return modal;
+}
+
+async function checkDealFirstPaint(browser,native){
+  const page=await browser.newPage({viewport:{width:1440,height:900}});
+  page.setDefaultTimeout(6500);
+  try{
+    await page.addInitScript(installFixture,{});
+    await page.addInitScript(installDealResponses,{native,linking:'none',firstPaint:true});
+    await page.route('https://fixture.test/**',r=>r.request().isNavigationRequest()?r.fulfill({contentType:'text/html',body:html}):r.abort());
+    await page.goto('https://fixture.test/app?view=deals&lang=ru');
+    await page.waitForFunction(()=>window.tenantProfileSnapshot?.member?.active===true);
+    if(native)await page.evaluate(()=>void window.tenantContactsBridge.openEntity('deal',taskFlowFixture.deal));
+    else{
+      await page.evaluate(()=>void window.tenantContactsBridge.openLegacyDeal(7,{editCustomer:true}));
+      await page.waitForFunction(()=>dealProof.releaseDeal&&dealProof.requests.some(r=>r.p.endsWith('/deal/notes')&&r.query.includes('include_events=1')));
+      await page.evaluate(()=>dealProof.releaseDeal());
+    }
+    const modal=page.locator(native?'#nativeEntityCard':'#dealModal');
+    const link=modal.locator('[data-deal-entity-link=customer] .deal-person');
+    await link.getByText('+994 50 123 45 67',{exact:true}).waitFor();
+    assert.equal(await link.isDisabled(),true);
+    await page.waitForFunction(()=>dealProof.releaseContact);
+    await page.evaluate(()=>dealProof.releaseContact());
+    await page.waitForFunction(()=>Array.from(document.querySelectorAll('.modal.show [data-deal-entity-link=customer] .deal-person')).some(node=>!node.disabled));
+    assert.equal(await link.getByText('+994 50 123 45 67',{exact:true}).count(),1);
+  }finally{await page.close();}
 }
 
 async function checkCreateTaskFromDeal(browser,native){
@@ -557,6 +591,8 @@ async function checkDealDialogueRecovery(browser){
   const screenshots=process.env.DEAL_CARD_SCREENSHOTS;
   if(screenshots)fs.mkdirSync(screenshots,{recursive:true});
   try{
+    for(const native of [true,false])await checkDealFirstPaint(browser,native);
+    if(process.env.DEAL_FIRST_PAINT_ONLY){console.log('PASS deal feed requests and linked phone before delayed lookup');return;}
     const variants=[[false,360,'none',false,'dark',true],
         [false,1440,'empty'],[false,1440,'none'],[true,390,'none'],[true,390,'wrong'],[true,390,'denied',true],[false,390,'none',true]];
     for(const native of [false,true])for(const width of [1440,390])for(const theme of ['light','dark'])variants.push([native,width,'linked',false,theme]);
