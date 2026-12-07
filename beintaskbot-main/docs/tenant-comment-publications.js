@@ -5,6 +5,7 @@
   }[window.tenantI18n?.language]||['Untitled','Open publication']);
   window.tenantCommentPublications=({panel,body,identify,render,ownerJournal=false})=>{
     const groups=new Map(),heading=document.createElement('h3'),list=document.createElement('div');
+    heading.dataset.publicationCaption='';
     const head=document.createElement('header');head.className='operator-publication-head';head.hidden=true;
     head.append(heading);panel.detail.prepend(head);panel.list.append(list);
     const headingMenu=document.createElement('details');
@@ -23,7 +24,7 @@
     function choose(id,focus=false){
       const group=groups.get(id);if(!group)return;
       if(selected!==id)panel.footer?.replaceChildren();
-      selected=id;head.hidden=false;heading.textContent=group.title;headingMenu.hidden=false;headingMenu.open=false;
+      selected=id;head.hidden=false;heading.textContent=group.caption||group.title;headingMenu.hidden=false;headingMenu.open=false;
       for(const [key,item] of groups)item.button.setAttribute('aria-pressed',String(key===id));
       body.replaceChildren(group.contents);panel.select({focus,key:id});
     }
@@ -43,13 +44,14 @@
           if(!group){
             const title=typeof item.title==='string'&&item.title.trim()||text()[0];
             const button=document.createElement('button');button.type='button';button.className='operator-row';
-            const name=document.createElement('span');name.className='operator-publication-name';name.textContent=title;button.append(name);button.setAttribute('aria-pressed','false');
+            const name=document.createElement('span');name.className='operator-publication-name';name.textContent=title;button.append(name);panel.markPublication?.(button);button.setAttribute('aria-pressed','false');
             button.onclick=()=>choose(item.id,true);
-            const contents=document.createElement('div');group={button,contents,title};
+            const contents=document.createElement('div');group={button,contents,title,caption:typeof item.caption==='string'?item.caption.trim():''};
             groups.set(item.id,group);list.append(button);
           }else if(typeof item.title==='string'&&item.title.trim()&&group.title===text()[0]){
             group.title=item.title.trim();group.button.firstElementChild.textContent=group.title;
-            if(selected===item.id)heading.textContent=group.title;
+            if(typeof item.caption==='string'&&item.caption.trim())group.caption=item.caption.trim();
+            if(selected===item.id)heading.textContent=group.caption||group.title;
           }
           group.contents.append(render(row));
         }

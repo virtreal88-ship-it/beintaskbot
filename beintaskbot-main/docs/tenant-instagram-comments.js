@@ -135,36 +135,67 @@
         }catch{if(active())note.textContent=t[17];}
         finally{busy=false;if(active()){buttons.forEach(node=>node.disabled=false);pendingChecks();}}
       }
-      function reply(action,label,send){
-        return button(label,()=>{
-          if(!active())return;
-          const edit=el('textarea');edit.rows=2;edit.placeholder=label;edit.setAttribute('aria-label',label);
-          const actions=el('div','','operator-composer-actions'),publish=el('button',send,'operator-comment-send');
-          publish.type='submit';publish.disabled=true;edit.oninput=()=>{publish.disabled=!edit.value.trim();};
-          actions.append(button(t[22],()=>panel?.footer?panel.footer.replaceChildren():form.remove()),publish);
-          form.onsubmit=event=>{event.preventDefault();if(edit.value.trim())void submit(action,edit.value.trim());};
-          const target=el('strong',username+' · '+label,'operator-comment-target');
-          form.replaceChildren(target,edit,actions);
-          (panel?.footer||content).append(form);
-          if(panel?.footer)panel.footer.replaceChildren(form);
-          edit.focus();
+      const menuActions=[];
+      const moveToReply=(action,label,send)=>{
+        if(!active()||busy)return;
+        const edit=el('textarea');edit.rows=panel?1:2;edit.placeholder=label;edit.setAttribute('aria-label',label);
+        const actions=el('div','','operator-composer-actions'),publish=el('button',panel?'↑':send,'operator-comment-send');
+        publish.type='submit';publish.disabled=true;edit.oninput=()=>{publish.disabled=!edit.value.trim();};
+        const cancel=button(t[22],()=>{
+          if(panel?.footer?.firstElementChild===form)panel.footer.replaceChildren();
+          else form.remove();
         });
+        form.onsubmit=event=>{event.preventDefault();if(edit.value.trim())void submit(action,edit.value.trim());};
+        const target=el('strong',username+' · '+label,'operator-comment-target');
+        if(panel){
+          publish.classList.add('primary');publish.setAttribute('aria-label',send);publish.title=send;
+          const context=el('div','','operator-comment-context');
+          const quote=el('div','','operator-comment-quote');
+          quote.append(target,el('div',String(row.body||'').slice(0,240)));
+          context.append(quote,cancel);
+          const field=el('div','','operator-comment-field');
+          field.append(edit,publish);
+          form.replaceChildren(context,field);
+        }else{
+          actions.append(cancel,publish);
+          form.replaceChildren(target,edit,actions);
+        }
+        if(panel?.footer)panel.footer.replaceChildren(form);else content.append(form);
+        edit.focus();
+      };
+      function reply(action,label,send){
+        const actionFn=()=>moveToReply(action,label,send);
+        menuActions.push([label,actionFn]);
+        return button(label,actionFn);
+      }
+      function moderation(label,action){
+        if(panel)menuActions.push([label,action]);
+        else controls.append(button(label,action));
       }
       if(page.can_reply){
         controls.append(reply('public_reply',t[6],t[8]));
         if(row.private_available && (row.kind==='LIVE'||row.created>0 && Date.now()/1000-row.created<7*86400)){
           controls.append(reply('private_reply',t[7],t[9]));
         }
-        controls.append(button(row.hidden?t[11]:t[10],()=>submit(row.hidden?'unhide':'hide')));
+        moderation(row.hidden?t[11]:t[10],()=>submit(row.hidden?'unhide':'hide'));
       }
-      if(page.can_delete)controls.append(button(t[12],()=>{
+      if(page.can_delete)moderation(t[12],()=>{
         if(window.confirm(t[13]))void submit('delete');
-      }));
+      });
+      if(panel&&menuActions.length){
+        const label=({ru:'Действия с комментарием',az:'Şərh əməliyyatları',en:'Comment actions'})[window.tenantI18n?.language]||'Comment actions';
+        const details=el('details','','operator-more-actions operator-comment-menu'),summary=el('summary','⋯');
+        summary.setAttribute('aria-label',label);summary.title=label;
+        const items=el('div','','operator-action-menu');
+        for(const [caption,run] of menuActions)items.append(button(caption,()=>{details.open=false;if(active()&&!busy)run();}));
+        details.append(summary,items);controls.append(details);
+        window.tenantOperator?.bindPublicCommentMenu?.(bubble,details,ctrl.signal);
+      }
       pendingChecks();content.append(controls,note,checks,responses);return article;
     }
     let activePage;
     const publications=panel&&window.tenantCommentPublications({panel,body,ownerJournal:member?.role==='owner',
-      identify:row=>({id:row.media,title:row.caption}),
+      identify:row=>({id:row.media,title:row.caption,caption:row.caption}),
       render:row=>card(row,activePage)
     });
     async function load(append=false){

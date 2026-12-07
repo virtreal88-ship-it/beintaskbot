@@ -225,15 +225,16 @@ def test_owner_reads_both_existing_panes_and_never_polls_old_gateway(width,actio
                 assert await page.evaluate("history.length")==before
                 await page.get_by_role("button",name="Назад к диалогам").click()
                 await shell.wait_for(state="hidden")
-            await page.locator("#operatorInboxModes").get_by_role("button",name="Комментарии TikTok").click()
-            await page.get_by_role("button",name="Synthetic post").click()
+            await page.evaluate("document.querySelectorAll('aside details[open]').forEach(node=>node.open=false)")
+            await page.locator("#operatorInboxModes").get_by_role("button",name="Комментарии",exact=True).click()
+            await page.get_by_role("button",name="Synthetic post TikTok").click()
             await page.get_by_text("Synthetic top-level comment").wait_for()
             if width < 900:
                 assert await page.evaluate("history.state.operatorPublication.provider")=="tiktok"
                 await page.go_back()
-                await page.get_by_role("button",name="Synthetic post").wait_for()
+                await page.get_by_role("button",name="Synthetic post TikTok").wait_for()
                 assert not await page.get_by_text("Synthetic top-level comment").is_visible()
-                assert await page.locator('[data-inbox-tab="tiktok"]').get_attribute("aria-pressed")=="true"
+                assert await page.locator('[data-inbox-tab="comments"]').get_attribute("aria-pressed")=="true"
                 await page.go_forward()
                 await page.get_by_text("Synthetic top-level comment").wait_for()
             await page.get_by_role("button",name="Ответы").first.click()
