@@ -297,8 +297,11 @@ def route(*,member,canonical_origin,connection,env=None,session=None):
                 nonlocal calls
                 calls+=1
                 return await (admission(fn) if calls==1 else transaction(fn))
-            state=await submit(scope,(thread,request_id,actor,rev,text),client=client,transaction=staged,current=current,image=image_meta)
-            return response(200,request_id=request_id,state="not_sent" if state=="cancelled" else state)
+            result=await submit(scope,(thread,request_id,actor,rev,text),client=client,transaction=staged,
+                                current=current,image=image_meta,return_receipt=True)
+            if result["state"]=="cancelled":
+                result["state"]="not_sent"
+            return response(200,request_id=request_id,**result)
         except _StaleBeforeAdmission:
             return response(200,state="not_sent",request_id=request_id)
         except TenantLinearError as error:

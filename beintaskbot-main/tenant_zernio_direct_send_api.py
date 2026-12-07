@@ -30,7 +30,7 @@ HEADERS = {"Cache-Control": "private, no-store", "X-Content-Type-Options": "nosn
            "Cross-Origin-Resource-Policy": "same-origin"}
 
 
-async def submit(scope, command, *, client, transaction, current, worker=dispatch_lease, image=None):
+async def submit(scope, command, *, client, transaction, current, worker=dispatch_lease, image=None, return_receipt=False):
     """Durably record one request before dispatch; a replay never changes its body."""
     thread, request_id, actor, revision, text = command
 
@@ -38,16 +38,22 @@ async def submit(scope, command, *, client, transaction, current, worker=dispatc
         item = outbox.enqueue(cur, *scope.scope, thread, request_id, actor, revision, text=text, image=image,
                               authorize=lambda cur, cmd, body: current(cur, cmd, body) is not None)
         if item["state"] != "queued":
-            return item["state"], None
-        return item["state"], outbox.claim(cur, *scope.scope, request_id=request_id)
+            return item, None
+        return item, outbox.claim(cur, *scope.scope, request_id=request_id)
 
-    state, lease = await transaction(prepare)
+    item, lease = await transaction(prepare)
     if lease is None:
         # dispatching/leased means not confirmed; it is never a reason to POST again.
-        return "accepted" if state == "accepted" else "cancelled" if state == "cancelled" else "unknown"
-    result = await worker(scope.scope, request_id, lease["lease_token"], transaction=transaction,
-                          load_current=current, client=client)
-    return result["state"]
+        state = item["state"] if item["state"] in {"accepted", "cancelled"} else "unknown"
+        result = {**item, "state": state}
+    else:
+        result = await worker(scope.scope, request_id, lease["lease_token"], transaction=transaction,
+                              load_current=current, client=client)
+    if not return_receipt:
+        return result["state"]
+    state = result["state"]
+    return {"state": state, **({"provider_message_id": result["provider_message_id"]}
+                                if state == "accepted" and result.get("provider_message_id") else {})}
 
 
 def worker_route(*, member, canonical_origin, session, connection, approval, read_retirement,

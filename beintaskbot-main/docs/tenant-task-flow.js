@@ -882,7 +882,7 @@
           if(!currentField()||ticket!==search)return;
           results.hidden=false;results.textContent=labels.loading;
           try{
-            const data=await api('/api/platform/crm/native/tasks?'+new URLSearchParams({task_id:row.id,customer_search:number||query}),{scope});
+            const data=await api('/api/platform/crm/native/tasks?'+new URLSearchParams({task_id:row.id,customer_search:query}),{scope});
             if(!currentField()||ticket!==search)return;
             if(!Array.isArray(data.customers))throw Error('invalid_customers');
             results.replaceChildren();

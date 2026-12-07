@@ -2017,7 +2017,7 @@ body[data-app-ui=kwid] .app-avatar-button{position:relative;border-radius:50%}
       const box=$('nativeTaskCustomerMatches'),labels=nativeCustomerSearchWords(),ctl=new AbortController();
       nativeCustomerRequest=ctl;box.hidden=false;box.textContent=labels.search;input.setAttribute('aria-expanded','true');
       try{
-        const data=await api('/api/platform/crm/native/tasks?'+new URLSearchParams({...nativeTaskIdentity(),customer_search:number||query}),{signal:ctl.signal});
+        const data=await api('/api/platform/crm/native/tasks?'+new URLSearchParams({...nativeTaskIdentity(),customer_search:query}),{signal:ctl.signal});
         if(!stillCurrent()||ctl.signal.aborted)return;
         if(!Array.isArray(data.customers))throw Error('invalid_customer_search');
         box.replaceChildren();

@@ -520,7 +520,7 @@ def _message(item, *, group=False, participant_names=None, employee_participants
     return public(value)
 
 
-def projection(cur, policy, *, include_read_cursors=False, include_contact_names=True, allow_closed_archive=False, owner_overview=False, search_overview=False, duplicate_metadata_only=False, hide_removed=False):
+def projection(cur, policy, *, include_read_cursors=False, include_contact_names=True, allow_closed_archive=False, owner_overview=False, search_overview=False, duplicate_metadata_only=False, hide_removed=False, hide_kommo=False):
     from tenant_operator_dialog_removal import CONNECT_VISIBLE_SQL
     removal_filter = ' AND ' + CONNECT_VISIBLE_SQL if hide_removed else ''
     scope,params=[],[]
@@ -533,6 +533,8 @@ def projection(cur, policy, *, include_read_cursors=False, include_contact_names
     kommo_scope='TRUE' if policy.profile.get('role')=='owner' else '('+' OR '.join(scope)+')' if scope else 'FALSE'
     if policy.action_scope('dialogs','view') is not None:
         kommo_scope='TRUE';params=[]
+    if hide_kommo:
+        kommo_scope='FALSE';params=[]
     from tenant_dialog_access import sql_filter
     from tenant_dialog_lifecycle import visibility_sql
     dialog_filter='('+sql_filter(policy)+') AND '+visibility_sql(cur, policy,'routes.provider','routes.channel_id','routes.conversation_id',
@@ -1303,6 +1305,15 @@ def _colleague_listing(cur,tenant,policy,target,search,channel,lifecycle,offset)
             'next_offset':offset+50 if len(rows)>50 else None}
 
 
+def _kommo_explicitly_disconnected(cur, tenant):
+    # OAuth and manually connected accounts are independent connection rows.
+    # Old installations with no recorded state are not an explicit disconnect.
+    cur.execute('''SELECT COALESCE(bool_or(status IN ('not_connected','disconnected','disabled')),FALSE)
+          AND NOT COALESCE(bool_or(status='connected'),FALSE) AS disconnected
+        FROM saas_tenant_integrations WHERE tenant_id=%s::uuid AND provider IN ('kommo','kommo_manual')''', (tenant,))
+    return cur.fetchone()['disconnected'] is True
+
+
 def listing(profile,search='',channel='',agent='',state='',offset=0,*,all_rows=False,completion_preview=False,lifecycle="active",include_read_cursors=False,combine_history=False,
             owner_overview=False,search_overview=False,allow_mixed_history_card=False,observed_operator_id=None,
             include_message_revision=False,defer_busy_groups=False,own_work=False,work_operator_id=None):
@@ -1344,6 +1355,10 @@ def listing(profile,search='',channel='',agent='',state='',offset=0,*,all_rows=F
             if restricted_ai and (agent or state):
                 raise TenantLinearError('ai_shared_filter_requires_unscoped_management',403)
             interactive=not (all_rows or completion_preview or include_read_cursors)
+            kommo_disconnected=interactive and _kommo_explicitly_disconnected(cur,tenant)
+            reset_channel=kommo_disconnected and channel.startswith('kommo:')
+            if reset_channel:
+                channel=''
             search_overview=bool(search_overview and str(search or '').strip() and interactive)
             owner_search_overview=bool(str(search or '').strip() and interactive and policy.profile.get('role')=='owner')
             owner_overview=bool(((owner_overview and lifecycle=='all') or owner_search_overview or work_operator_id is not None)
@@ -1353,7 +1368,7 @@ def listing(profile,search='',channel='',agent='',state='',offset=0,*,all_rows=F
             allow_closed_archive=interactive and (lifecycle=='completed' or employee_all or owner_overview or search_overview)
             sql,scopes=projection(cur, policy,include_read_cursors=include_read_cursors,
                 allow_closed_archive=allow_closed_archive,owner_overview=owner_overview,
-                search_overview=search_overview,hide_removed=True);params=(tenant,tenant,*scopes,runtime_flag('AI_AGENTS_ENABLED'))
+                search_overview=search_overview,hide_removed=True,hide_kommo=kommo_disconnected and lifecycle=='active');params=(tenant,tenant,*scopes,runtime_flag('AI_AGENTS_ENABLED'))
             # All metadata and logical routes share one materialized, authorized projection.
             sql=sql.replace('visible AS (','visible AS MATERIALIZED (')
             from tenant_dialog_rollout import guard as rollout_guard
@@ -1638,6 +1653,9 @@ def listing(profile,search='',channel='',agent='',state='',offset=0,*,all_rows=F
                     [r for r,match in search_rows if not match],query_text,
                     show_archive_labels=show_archive_labels) if interactive else set()
                 rows=[r for r,match in search_rows if match or (company_matches and list_route_key(r) in company_matches)]
+            if kommo_disconnected:
+                # Archive remains readable, but don't advertise its routes as active choices.
+                channels=[c for c in channels if not c['id'].startswith('kommo:')]
             if channel:
                 rows=[r for r in rows if (r.get('provider')=='connect' if channel=='connect:*' else
                       str(r.get('provider') or '')+':'+str(r.get('channel_id') or '')==str(channel)[:250])]
@@ -1698,6 +1716,7 @@ def listing(profile,search='',channel='',agent='',state='',offset=0,*,all_rows=F
     return {**({'completion_preview':True} if completion_preview else {}),
             **revisions,
             **({'groups_pending':True} if pending_groups else {}),
+            **({'reset_channel':True} if reset_channel else {}),
             'dialogs':rows if all_rows else rows[:50],'channels':channels,'agents':agents,
             'ai_management_restricted':restricted_ai,
             'attention_count':count,'unread_count':unread_total,'total_count':total_count,

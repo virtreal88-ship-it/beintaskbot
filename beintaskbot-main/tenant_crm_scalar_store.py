@@ -8,7 +8,7 @@ from datetime import datetime, timezone
 from tenant_policy import TenantPolicy
 from tenant_crm_native_access import CRMAccessError, current_access, locked_resource
 from tenant_crm_relation_contract import ProviderBinding, RecordRef
-from tenant_crm_relation_identity import current_binding, read_identity
+from tenant_crm_relation_identity import current_binding, kommo_connected, read_identity
 
 TABLES = {'contact': ('customers','saas_crm_native_contacts'), 'deal': ('deals','saas_crm_native_deals')}
 FIELDS = {'contact': {'name':'display_name','phone':'phone','email':'email'},
@@ -74,6 +74,10 @@ def queue_edit(cur, tenant, actor, profile, entity, row, previous, *, action='up
     if policy.get('sync_direction') not in ('to_external','bidirectional') or not policy.get('allowed_fields'):
         return status
     provider = policy['provider']
+    if provider=='kommo' and not kommo_connected(cur,tenant):
+        # Intentional disconnection is not an ambiguous sync failure.
+        # The revision fence above still supersedes earlier unsent edits.
+        return {**status,'state':'local_only'}
     previous = previous or {}
     mask = sorted(field for field in set(policy['allowed_fields']) & PROVIDER_FIELDS.get((provider,entity),set())
                   if action == 'create' or str(local.get(FIELDS[entity][field]) or '') != str(previous.get(FIELDS[entity][field]) or ''))

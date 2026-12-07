@@ -237,10 +237,11 @@ def _task_customer_search(query):
         phone=re.sub(r'[^0-9]','',query)
         if not 4<=len(phone)<=18:
             raise NativeTaskAccessError('task_invalid_customer',400)
-        patterns=['%'+phone+'%']
-        if phone.startswith('0'):patterns.append('%994'+phone[1:]+'%')
-        elif phone.startswith('994') and len(phone)>5:patterns.append('%0'+phone[3:]+'%')
-        return "regexp_replace(COALESCE(c.phone,''),'[^0-9]','','g') LIKE ANY(%s)",[patterns]
+        from tenant_crm_queries import phone_search
+        terms,values,_=phone_search(query,("COALESCE(c.phone,'')",))
+        if not terms:
+            raise NativeTaskAccessError('task_invalid_customer',400)
+        return ' OR '.join(terms),values
     parts=query.split()
     if sum(ch.isalpha() for ch in query)<2 or len(parts)>5:
         raise NativeTaskAccessError('task_invalid_customer',400)

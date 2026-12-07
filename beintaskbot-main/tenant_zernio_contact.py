@@ -1,7 +1,8 @@
-"""Manually recorded TikTok contact numbers; never verified identity evidence."""
+"""Exact TikTok dialogue contacts. Recorded phones are never verified identity."""
 import json
 import os
 import re
+from uuid import uuid4
 
 from aiohttp import web
 from psycopg import Error as PostgresError
@@ -9,6 +10,7 @@ from psycopg import Error as PostgresError
 from tenant_ai_agents_api import _expected
 from tenant_connect_phone_evidence import normalize_phone
 from tenant_linear_policy import TenantLinearError
+from tenant_crm_native_access import CRMAccessError, authorize_create, current_access, locked_resource, scoped_sql
 from tenant_zernio_dialog_read import _id, _rev
 from tenant_zernio_direct_work import _authorized, _get, enabled as work_feature
 from tenant_zernio_direct_work_api import _object
@@ -51,18 +53,74 @@ def _key(scope, thread):
     return (*scope.scope[:2],scope.account_id,scope.incarnation,_id(thread))
 
 
+def _route_key(scope, thread):
+    from tenant_zernio_company import scoped_route
+    return scope.tenant_id, scope.source_id, scoped_route(scope, thread)[3]
+
+
+def _linked(cur, route):
+    cur.execute("""SELECT c.id::text,c.phone,c.archived_at FROM saas_crm_native_contact_conversations l
+        JOIN saas_crm_native_contacts c ON (c.tenant_id,c.id)=(l.tenant_id,l.contact_id)
+        WHERE l.tenant_id=%s::uuid AND l.provider='tiktok' AND l.channel_id=%s::uuid
+          AND l.conversation_id=%s""",route)
+    return cur.fetchone()
+
+
+def _lock_route(cur, route):
+    cur.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s,0))",("tiktok-contact:"+":".join(route),))
+
+
+def _create_link(cur, route, phone, label, actor):
+    ident = str(uuid4())
+    tenant, source, thread = route
+    clean = "".join(ch for ch in (label or "") if ch.isprintable()).strip()
+    cur.execute("""INSERT INTO saas_crm_native_contacts(id,tenant_id,display_name,phone,access_responsible_id)
+        VALUES(%s::uuid,%s::uuid,%s,%s,%s)""",(ident,tenant,clean[:180] or "TikTok",phone or "",actor))
+    cur.execute("""INSERT INTO saas_crm_native_contact_conversations
+        (tenant_id,provider,channel_id,conversation_id,contact_id)
+        VALUES(%s::uuid,'tiktok',%s::uuid,%s,%s::uuid)""",(*route,ident))
+    return ident
+
+
+def materialize_observed(cur,scope,thread,label=None):
+    """Internal projection only, after durable live work observation in this transaction."""
+    route = _route_key(scope, thread)
+    if linked := _linked(cur,route):
+        return linked["id"]
+    _lock_route(cur,route)
+    if linked := _linked(cur,route):
+        return linked["id"]
+    return _create_link(cur,route,"",label,None)
+
+
 def _public(row, can_edit):
     return {"phone":"+"+row["manual_phone"] if row and row["manual_phone"] else None,
             "revision":row["revision"] if row else 0,"can_edit":bool(can_edit),
             "origin":"staff_recorded" if row and row["manual_phone"] else None}
 
 
-def view(cur,scope,thread,*,can_edit):
+def view(cur,scope,thread,*,can_edit,actor=None):
     """Caller must already hold the exact authorized history locks."""
     if not ready(cur):
         return None
     cur.execute(f"SELECT manual_phone,revision FROM {TABLE} WHERE {_KEY}",_key(scope,thread))
-    return _public(cur.fetchone(),can_edit)
+    record = cur.fetchone()
+    if can_edit and actor is not None:
+        linked = _linked(cur,_route_key(scope,thread))
+        action = "update" if linked else "create"
+        try:
+            access = current_access(cur,scope.tenant_id,actor,"customers",action)
+            if linked:
+                predicate,args = scoped_sql(access,"customers",action,"c")
+                cur.execute(f"""SELECT 1 FROM saas_crm_native_contacts c WHERE c.tenant_id=%s::uuid
+                    AND c.id=%s::uuid AND c.archived_at IS NULL AND ({predicate})""",
+                    (scope.tenant_id,linked["id"],*args))
+                can_edit = cur.fetchone() is not None
+            else:
+                authorize_create(cur,access,"customers",scope.tenant_id,actor)
+        except CRMAccessError:
+            can_edit = False
+    return _public(record,can_edit)
 
 
 def _editable(cur,profile,scope,thread,source_revision,work_revision,env):
@@ -90,11 +148,17 @@ def update(cur,profile,scope,params,env):
     actor=_editable(cur,profile,scope,thread,params["expected_source_revision"],params["expected_work_revision"],env)
     expected=params["expected_contact_revision"]
     phone=params["phone"]
-    if (type(expected) is not int or not 0<=expected<2**63-1 or
-            (phone is not None and (not isinstance(phone,str) or not phone.startswith("+")
-             or not 7<=len(phone)<=40 or not normalize_phone(phone)))):
+    if type(expected) is not int or not 0<=expected<2**63-1:
         raise TenantLinearError("invalid_phone",400)
-    phone=normalize_phone(phone) if phone is not None else None
+    if phone is not None:
+        if not isinstance(phone,str) or not 7<=len(phone)<=40:
+            raise TenantLinearError("invalid_phone",400)
+        if not phone.startswith("+"):
+            from tenant_external_dialog_phone import normalize
+            phone=normalize(phone)
+        phone=normalize_phone(phone)
+        if not phone:
+            raise TenantLinearError("invalid_phone",400)
     if not ready(cur):
         raise TenantLinearError("contact_unavailable",404)
     key=_key(scope,thread)
@@ -102,7 +166,29 @@ def update(cur,profile,scope,params,env):
     current=cur.fetchone()
     if expected!=(current["revision"] if current else 0):
         raise TenantLinearError("contact_revision_changed",409)
-    if current and current["manual_phone"]==phone:
+    route = _route_key(scope,thread)
+    _lock_route(cur,route)
+    linked = _linked(cur,route)
+    native_phone = "+"+phone if phone else ""
+    changed_native = False
+    try:
+        action = "update" if linked else "create"
+        access = current_access(cur,scope.tenant_id,actor,"customers",action)
+        if linked:
+            row = locked_resource(cur,access,"customers",action,"saas_crm_native_contacts",
+                                  scope.tenant_id,linked["id"])
+            if not row:
+                raise CRMAccessError()
+            if row["phone"] != native_phone:
+                cur.execute("""UPDATE saas_crm_native_contacts SET phone=%s,updated_at=clock_timestamp()
+                    WHERE tenant_id=%s::uuid AND id=%s::uuid""",(native_phone,scope.tenant_id,linked["id"]))
+                changed_native = True
+        else:
+            authorize_create(cur,access,"customers",scope.tenant_id,actor)
+            _create_link(cur,route,native_phone,None,actor)
+    except CRMAccessError as e:
+        raise TenantLinearError("contact_permission_denied",403) from e
+    if current and current["manual_phone"]==phone and not changed_native:
         return _public(current,True)
     if not current:
         cur.execute(f"""INSERT INTO {TABLE}
@@ -164,7 +250,8 @@ def worker_route(*,member,canonical_origin,env=None,connection=None):
                     return update(cur,profile,scope,args,env)
             return answer(200,contact=await session_io.run(run))
         except TenantLinearError as e:
-            return answer(e.status,error="contact_revision_changed" if str(e)=="contact_revision_changed" else "unavailable")
+            code=str(e)
+            return answer(e.status,error=code if code in {"contact_revision_changed","work_revision_changed","invalid_phone","contact_permission_denied"} else "unavailable")
         except (ValueError,TypeError,KeyError,RecursionError):
             return answer(400,error="invalid_request")
         except PostgresError:
