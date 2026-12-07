@@ -78,7 +78,8 @@ def get_contact(tenant_id: str, contact_id: str, *, actor_id=None):
 
 
 def list_contacts(tenant_id: str, search: str = '', limit: int = 50, *, actor_id=None):
-    query = '%' + str(search or '').strip()[:120].replace('\\', '\\\\').replace('%', '\\%').replace('_', '\\_') + '%'
+    from tenant_crm_queries import search_predicate
+    predicate, terms=search_predicate(str(search or '')[:120],('c.display_name','c.phone','c.email'),('c.phone',)) if search else ('TRUE',[])
     with _connect() as conn:
         _ensure_schema(conn)
         with conn.cursor() as cur:
@@ -90,9 +91,8 @@ def list_contacts(tenant_id: str, search: str = '', limit: int = 50, *, actor_id
                 FROM saas_crm_native_contacts c
                 LEFT JOIN saas_crm_native_companies co ON co.tenant_id=c.tenant_id AND co.id=c.company_id
                 WHERE c.tenant_id=%s::uuid AND c.archived_at IS NULL AND ({where})
-                AND (c.display_name ILIKE %s ESCAPE '\\' OR c.phone ILIKE %s ESCAPE '\\' OR c.email ILIKE %s ESCAPE '\\')
-                ORDER BY c.updated_at DESC, c.id LIMIT %s""",
-                [*action_params, tenant_id, *params, query, query, query, max(1, min(int(limit), 100))])
+                AND ({predicate})
+                ORDER BY c.updated_at DESC, c.id LIMIT %s""", [*action_params, tenant_id, *params, *terms, max(1, min(int(limit), 100))])
             return [public_row(row) for row in cur.fetchall()]
 
 
