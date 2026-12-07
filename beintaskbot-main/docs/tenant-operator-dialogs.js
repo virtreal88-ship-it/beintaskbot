@@ -109,9 +109,9 @@
 
   const sourceBarStyle=document.createElement('style');
   sourceBarStyle.textContent=`
-    #operatorRows:has([data-zernio-trial-rows] .operator-row){display:flex;flex-direction:column}
-    #operatorRows:has([data-zernio-trial-rows] .operator-row)>.operator-conversation-placeholder{display:none}
-    #operatorRows:has([data-zernio-trial-rows] .operator-row)>.operator-row,[data-zernio-trial-rows]>.operator-row{flex:none}
+    #operatorRows:has(:is([data-zernio-trial-rows],[data-instagram-dialog-rows]) .operator-row){display:flex;flex-direction:column}
+    #operatorRows:has(:is([data-zernio-trial-rows],[data-instagram-dialog-rows]) .operator-row)>.operator-conversation-placeholder{display:none}
+    #operatorRows:has(:is([data-zernio-trial-rows],[data-instagram-dialog-rows]) .operator-row)>.operator-row,:is([data-zernio-trial-rows],[data-instagram-dialog-rows])>.operator-row{flex:none}
     [data-zernio-trial-rows]{display:contents}
     .operator-source-bar{position:relative;display:flex;flex:none;align-items:center;gap:6px;min-width:0;margin:0 0 8px}
     .operator-source-items{display:flex;flex:1;min-width:0;gap:6px;overflow:hidden}
@@ -2362,6 +2362,7 @@
     }
     if(!hasRight('dialogs'))return Promise.resolve();install();
     if(!filterPreferencesLoaded){const version=epoch;return loadFilterPreferences().then(()=>{if(version===epoch&&hasRight('dialogs'))return refresh(append,reuse,options);});}
+    if(inDialogsView()&&!document.hidden)syncNativeDialogSources();
     const work=ownerWorkFilter();
     const workOptions=work==='own-work'?{own_work:'1'}:work?{work_operator_id:work}:{paired_history:'1'};
     const search=searchValue($('operatorSearch')).trim(),overview=ownerOverviewMode()||Boolean(search)||Boolean(work);
@@ -3014,6 +3015,21 @@
         </span>`;
   }
 
+  function syncNativeDialogSources(){
+    const tikTokChannel=$('operatorChannel')?.value;
+    const workScope=ownerWorkFilter();
+    const instagram=capabilities.instagram_inbox;
+    window.tenantInstagramDialogs?.mount(member,instagram && !embeddedConversation && !colleagueId() && (!workScope || workScope==='own-work')
+      && (!tikTokChannel || tikTokChannel==='instagram:'+instagram)
+      && !$('operatorAgent')?.value && !$('operatorState')?.value ? instagram : null,
+      searchValue($('operatorSearch')).trim(),queueMode(),workScope==='own-work',!embeddedConversation&&!colleagueId()&&instagram);
+    const zernio=capabilities.tiktok_zernio_read;
+    window.tenantZernioTrial?.mount(member,zernio?.dialogs&&!embeddedConversation&&!colleagueId()&&!workScope
+      && (!tikTokChannel||tikTokChannel==='tiktok:'+zernio.source_id)
+      && !$('operatorAgent')?.value&&!$('operatorState')?.value&&queueMode()==='all'?zernio.source_id:null,
+      searchValue($('operatorSearch')).trim(),{staff:zernio?.staff_read===true});
+  }
+
   function renderRows(groupsPending=false,incremental=false){
     const dayContext=messageDayContext();
     const host=$('operatorRows'),markup=rows.map((row,index)=>{
@@ -3052,12 +3068,11 @@
       });
     }else{
       const nativeMarkup=markup.join('')||`<p class="operator-conversation-placeholder">${t(groupsPending?'dialogGroupsPending':'empty')}</p>`;
-      const zernioRows=host.querySelector(':scope > [data-zernio-trial-rows]');
-      if(zernioRows){
-        // Only replace native rows. A detached pointer target loses clicks
-        // even when the same trial host is reattached in this render.
-        for(const node of [...host.childNodes])if(node!==zernioRows)node.remove();
-        zernioRows.insertAdjacentHTML('beforebegin',nativeMarkup);
+      const externalRows=[...host.querySelectorAll(':scope > :is([data-zernio-trial-rows],[data-instagram-dialog-rows])')];
+      if(externalRows.length){
+        // Preserve live adapter rows; detaching even the same nodes loses an in-flight click.
+        for(const node of [...host.childNodes])if(!externalRows.includes(node))node.remove();
+        externalRows[0].insertAdjacentHTML('beforebegin',nativeMarkup);
       }else host.innerHTML=nativeMarkup;
     }
     for(const node of host.querySelectorAll(':scope > [data-open-operator]')){
@@ -3065,18 +3080,7 @@
       if(!rowPaints.has(node))rowPaints.set(node,{key:dialogListKey(rows[i]),html:markup[i]});
     }
     rowPaintObserver?.observe(host,{subtree:true,childList:true,attributes:true,characterData:true});
-    const tikTokChannel=$('operatorChannel')?.value;
-    const workScope=ownerWorkFilter();
-    const instagram=capabilities.instagram_inbox;
-    window.tenantInstagramDialogs?.mount(member,instagram && !embeddedConversation && !colleagueId() && (!workScope || workScope==='own-work')
-      && (!tikTokChannel || tikTokChannel==='instagram:'+instagram)
-      && !$('operatorAgent')?.value && !$('operatorState')?.value ? instagram : null,
-      searchValue($('operatorSearch')).trim(),queueMode(),workScope==='own-work',!embeddedConversation&&!colleagueId()&&instagram);
-    const zernio=capabilities.tiktok_zernio_read;
-    window.tenantZernioTrial?.mount(member,zernio?.dialogs&&!embeddedConversation&&!colleagueId()&&!workScope
-      && (!tikTokChannel||tikTokChannel==='tiktok:'+zernio.source_id)
-      && !$('operatorAgent')?.value&&!$('operatorState')?.value&&queueMode()==='all'?zernio.source_id:null,
-      searchValue($('operatorSearch')).trim(),{staff:zernio?.staff_read===true});
+    if(inDialogsView()&&!document.hidden)syncNativeDialogSources();
     if(!colleagueId()){
       hydrateAvatars();
       hydrateRowContacts();
