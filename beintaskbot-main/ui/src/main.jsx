@@ -535,7 +535,10 @@ function TasksTable({ rows = [], settings = {}, hideCompletion = false }) {
             {!hideCompletion && !native && status === 'open' && (settings.canComplete ? settings.canComplete(task) === true : settings.complete !== false) && (settings.completionId ? settings.completionId(id)!==null : Number.isSafeInteger(Number(id))) && <Button minH="44px" colorPalette="brand" variant="outline" data-task-complete={id}>{labels.complete}</Button>}
             {!native && status === 'open' && !(settings.completionId ? settings.completionId(id)!==null : Number.isSafeInteger(Number(id))) && <Text fontSize="sm">{labels.unsafeComplete}</Text>}
           </Flex>}
-          {(!native||hideCompletion)&&description.trim()&&<Text data-task-description="" w="100%" fontSize="sm" fontWeight="400" color="app.ink" whiteSpace="pre-wrap" overflowWrap="anywhere">{description}</Text>}
+          {(!native||hideCompletion)&&description.trim()&&(hideCompletion&&!title&&settings.onOpen ?
+            <Button data-task-flow-open={id} variant="plain" h="auto" minH="44px" p="0" w="100%" whiteSpace="normal" textAlign="start" justifyContent="start" onClick={event=>{event.stopPropagation();settings.onOpen(id,task);}}>
+              <Text as="span" data-task-description="" w="100%" fontSize="sm" fontWeight="400" color="app.ink" whiteSpace="pre-wrap" overflowWrap="anywhere">{description}</Text>
+            </Button> : <Text data-task-description="" w="100%" fontSize="sm" fontWeight="400" color="app.ink" whiteSpace="pre-wrap" overflowWrap="anywhere">{description}</Text>)}
         </Flex>;
       })}
     </Flex>
