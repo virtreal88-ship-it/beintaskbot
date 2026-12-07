@@ -214,7 +214,10 @@ def route(*,member,canonical_origin,connection,env=None,session=None):
                 return _claim(cur,profile,scope,thread,source_revision,rev,allow_owner=env.get(OWNER_FLAG)=="1")
             def before_admission(cur):
                 try:
-                    return check(cur)
+                    claimed=check(cur)
+                    from tenant_zernio_review_state import freeze
+                    freeze(cur,scope,thread,env)
+                    return claimed
                 except TenantLinearError as error:
                     if error.status!=409 or str(error)!="work_revision_changed":
                         raise
