@@ -26,8 +26,9 @@ for (const [viewId, createId, formId, modalId] of [
   assert.equal((modal.match(/type="submit"/g)||[]).length,1,`${modalId}: exactly one save action`);
   assert(modal.includes('crm-modal-actions') && modal.includes('Ləğv et') && modal.includes('Yadda saxla'),`${modalId}: cancel and save share the action row`);
 }
-const taskForm=app.slice(app.indexOf('id="nativeTaskForm"'),app.indexOf('id="nativeTaskAssignmentCriterion"'));
-assert(taskForm.indexOf('id="nativeTaskDeal"')<taskForm.indexOf('id="nativeTaskCustomerName"')&&taskForm.indexOf('id="nativeTaskCustomerName"')<taskForm.indexOf('id="nativeTaskResponsible"')&&taskForm.indexOf('id="nativeTaskResponsible"')<taskForm.indexOf('id="nativeTaskDue"')&&taskForm.indexOf('id="nativeTaskDue"')<taskForm.indexOf('id="nativeTaskText"'),'task creation and editing keep linked client context, assignee, deadline, then task text');
+const taskForm=app.slice(app.indexOf('id="nativeTaskForm"'),app.indexOf('id="nativeTaskAssignmentScope"'));
+const taskFields=['nativeTaskDeal','nativeTaskResponsible','nativeTaskDue','nativeTaskPriority','nativeTaskCustomerName','nativeTaskCustomerPhone','nativeTaskText'].map(id=>taskForm.indexOf('id="'+id+'"'));
+assert(taskFields.every((pos,i)=>pos>=0&&(!i||pos>taskFields[i-1])),'task fields follow the two-column layout with the description last');
 assert(taskForm.includes('<textarea id="nativeTaskText"')&&app.includes('contact_phone')&&app.includes('function renderNativeTaskContact'),'task text stays multiline and client fields come from the linked deal');
 assert(app.includes('#nativeTaskModal .native-task-fields')&&app.includes('@media(max-width:639px){#nativeTaskModal .native-task-fields')&&app.includes('#nativeDealModal .native-deal-fields'),'task and deal forms reflow on mobile using the existing page theme');
 const externalTaskForm=fs.readFileSync(`${__dirname}/../docs/tenant-tasks.js`,'utf8');
