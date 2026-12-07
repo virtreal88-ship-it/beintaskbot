@@ -61,7 +61,11 @@ const profile={success:true,member:{tenant_id:tenant,telegram_id:33,role:'worker
     if(name.endsWith('/crm/chat/voice-capability'))return route.fulfill({json:{success:true,enabled:true,recovery_enabled:true}});
     let result={};
     if(name.endsWith('/dialogs/history'))result={dialog:activeDialog,messages:[{id:'voice-row',external_id:'voice-1',source:'connect',source_lead_id:41,source_channel_id:channel,source_conversation_id:dialog.conversation_id,direction:'incoming',message_type:'audio',body:'',media_version:'a'.repeat(64),duration_seconds:2,media_size_bytes:0,analysis_state:'failed',happened_at:'2026-10-21T10:00:00Z'},{id:'after-voice',external_id:'after',direction:'incoming',message_type:'text',body:'Message below the voice',happened_at:'2026-10-21T10:01:00Z'}],next_before:null};
-    else if(name.endsWith('/dialogs'))result={dialogs:[{...activeDialog,last_message_id:'m1',last_message_direction:'incoming',last_message_text:'Customer question',last_message_at:'2026-10-21T10:00:00Z'}],channels:[{id:'connect:'+channel,name:'WhatsApp'}],agents:[],next_offset:null};
+    else if(name.endsWith('/dialogs')){
+     // The cheap queue does not evaluate the exact-route Resume action.
+     const {can_resume_dialog_ai,...listDialog}=activeDialog;
+     result={dialogs:[{...listDialog,last_message_id:'m1',last_message_direction:'incoming',last_message_text:'Customer question',last_message_at:'2026-10-21T10:00:00Z'}],channels:[{id:'connect:'+channel,name:'WhatsApp'}],agents:[],next_offset:null};
+    }
     else if(name.endsWith('/developer-marker'))result={enabled:false};
     else if(name.endsWith('/replies'))result={replies:[],consultations:[]};
     if(name.endsWith('/dialogs/history')&&accepted)result.messages.push({id:'sent-row',external_id:'connect:confirmed-reply',direction:'outgoing',message_type:'text',body:'First line\nSecond line',happened_at:'2026-10-21T10:02:00Z'});
@@ -80,9 +84,34 @@ const profile={success:true,member:{tenant_id:tenant,telegram_id:33,role:'worker
       assert.match(await page.locator('.operator-row-status').first().textContent(),/Semi-automatic/);
       if(independent){
         await page.locator('#operatorMoreActions summary').click();
-        await page.getByRole('menuitem',{name:'Resume AI drafts'}).waitFor();
+        const resume=page.getByRole('menuitem',{name:'Resume AI drafts'});
+        const bg=()=>page.evaluate(()=>window.tenantOperator.refresh(false,false,{messageChangeOnly:true}));
+        await resume.waitFor();
+        await bg();
+        assert.equal(await resume.isVisible(),true);
+        // Exercise the exact history returned by the incremental polling path,
+        // first revoking Resume, then restoring it on the same dialog.
+        await input.fill('Preserved WhatsApp draft');
+        Object.assign(activeDialog,{can_resume_dialog_ai:false});
+        newIncoming=1;
+        await bg();
+        await page.locator('[data-message-id="incoming-1"]').waitFor();
+        await resume.waitFor({state:'detached'});
+        assert.equal(await input.inputValue(),'Preserved WhatsApp draft');
+        Object.assign(activeDialog,{can_resume_dialog_ai:true});
+        newIncoming=2;
+        await bg();
+        await page.locator('[data-message-id="incoming-2"]').waitFor();
+        if(!await resume.isVisible())await page.locator('#operatorMoreActions summary').click();
+        await resume.waitFor();
+        assert.equal(await input.inputValue(),'Preserved WhatsApp draft');
+        await input.fill('');
+        newIncoming=0;
+        await page.evaluate(()=>window.tenantOperator.refresh(false,false));
+        if(!await resume.isVisible())await page.locator('#operatorMoreActions summary').click();
+        await resume.waitFor();
         assert.equal(reviewCalls().length,0);
-        await page.getByRole('menuitem',{name:'Resume AI drafts'}).click();
+        await resume.click();
       }
       await page.waitForFunction(()=>document.querySelector('#chatText')?.value==='AI suggestion');
       assert.equal(sendCalls().length,0);
