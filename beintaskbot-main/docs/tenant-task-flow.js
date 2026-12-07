@@ -728,7 +728,7 @@
     if(source==='kommo'&&card.needsRefresh)add(c.readAgain,async()=>{const value=card,scope=capture();try{const data=await read('kommo',{task_id:row.id},scope);if(card!==value||!current(scope))return;if(!rowValid('kommo',data.task)||data.task.id!==row.id)throw Error('invalid_task');value.task=data.task;value.actions=data.sources?.find(item=>item.source==='kommo')||{};value.needsRefresh=false;value.message='';renderCard();}catch{if(card===value&&current(scope)){value.message=c.unavailable;renderCard();}}});
     if(source==='kommo'&&actions.edit_text===true&&row.status==='open'&&row.source_revision){add(card.saving?f.saving:textUpdatePending(row.id)?c.check:f.save,saveKommoText,'data-task-text-save');footer.lastChild.disabled=!!card.saving||!!pendingMove('kommo',row.id);}
     if(source==='native'){
-      if(!card.linked)void window.tenantInstagramCrm?.origins(footer,'task',String(row.id),()=>card?.task===row,()=>hide($('taskFlowCard'),false));
+      if(!card.linked&&!window.tenantTaskDialogTab)void window.tenantInstagramCrm?.origins(footer,'task',String(row.id),()=>card?.task===row,()=>hide($('taskFlowCard'),false));
       const related=contextLabels();
       if(card.linked){
         const access=document.createElement('p');access.className='sub';access.textContent=related.readOnly;
