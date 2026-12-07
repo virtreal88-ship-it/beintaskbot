@@ -55,6 +55,9 @@ async def complete_task(profile: dict, data: dict, request: KommoRequest, *, rev
             raise TenantPlatformError('Təsdiq üçün icazəniz yoxdur.')
     payload = normalize_completion_input(data)
     tenant, actor_id = str(profile['tenant_id']), int(profile['telegram_id'])
+    from tenant_kommo_local_state import enabled
+    if enabled(tenant):
+        return await asyncio.to_thread(complete_locally, profile, payload, reviewer)
     cached = await asyncio.to_thread(get_crm_task, tenant_id=tenant, kommo_task_id=payload['task_id'])
     if not cached or str(cached.get('tenant_id')) != tenant:
         raise TenantPlatformError('Tapşırıq tapılmadı. Siyahını yeniləyin.')
@@ -69,6 +72,8 @@ async def complete_task(profile: dict, data: dict, request: KommoRequest, *, rev
             raise TenantPlatformError('Tamamlama sorğusu administrator tərəfindən rədd edilib.')
         if store.state.get('step') == 'task_completing':
             raise TaskCommandPending('Kommo nəticəsini administrator yoxlamalıdır. Sorğu: ' + payload['request_id'])
+        if (store.state.get('completion_input') or {}).get('local_kommo_binding'):
+            raise TenantPlatformError('CRM-də yerli tamamlama hazırda əlçatan deyil.')
         if reviewer is not None and not store.state.get('completion_input'):
             raise TenantPlatformError('Tamamlama təsdiqi tapılmadı.')
         live_task = await request(tenant, 'GET', f"tasks/{payload['task_id']}")
@@ -132,3 +137,105 @@ async def complete_task(profile: dict, data: dict, request: KommoRequest, *, rev
         raise
     finally:
         await asyncio.to_thread(store.close)
+
+
+def complete_locally(profile: dict, payload: dict, reviewer: dict | None = None) -> dict:
+    """Complete an observed Kommo task in CRM only, without a provider request."""
+    from tenant_crm_queries import task_filters
+    from tenant_crm_relation_identity import current_binding
+    from tenant_kommo_board_provenance import require, revisions
+    from tenant_kommo_local_state import audit, read, write
+    from tenant_task_flow import TaskFlowError, _profiles
+
+    tenant, actor = str(profile['tenant_id']), int(profile['telegram_id'])
+    task_id = payload['task_id']
+    fingerprint = hashlib.sha256(json.dumps(payload, sort_keys=True).encode()).hexdigest()
+    store = TaskCommandStore(tenant, actor, payload['request_id'], fingerprint)
+    try:
+        store.lock_task(task_id)
+        step = store.state.get('step')
+        # A pre-existing remote attempt may already have acted. Do not turn it
+        # into a local success or resubmit it to the provider.
+        if step == 'task_completing':
+            raise TaskCommandPending('Kommo nəticəsini administrator yoxlamalıdır. Sorğu: ' + payload['request_id'])
+        if step == 'rejected':
+            raise TenantPlatformError('Tamamlama sorğusu administrator tərəfindən rədd edilib.')
+        saved_input = store.state.get('completion_input') or {}
+        if step == 'waiting_approval' and not saved_input.get('local_kommo_binding'):
+            raise TenantPlatformError('Əvvəlki Kommo təsdiq sorğusunu bağlayın və yeni sorğu göndərin.')
+        if reviewer is not None and step not in ('waiting_approval', 'done'):
+            raise TenantPlatformError('Tamamlama təsdiqi tapılmadı.')
+
+        if reviewer is not None:
+            # This migration can commit on first use. Run it before taking
+            # authority locks or changing the overlay.
+            from tenant_task_decision_schema import ensure_schema
+            ensure_schema(store.conn)
+            store.conn.commit()
+        with store.conn.cursor() as cur:
+            binding = current_binding(cur, tenant)
+            if not binding:
+                raise TaskFlowError('board_source_sync_required', 409)
+            identity = [binding.account_id, binding.connection_generation]
+            if saved_input.get('local_kommo_binding', identity) != identity:
+                raise TaskFlowError('board_source_sync_required', 409)
+            current, people = _profiles(cur, tenant, actor, everyone=reviewer is not None)
+            policy = TenantPolicy(current)
+            if not policy.allows('tasks'):
+                raise TaskFlowError('task_forbidden', 403)
+            if reviewer is not None:
+                fresh_reviewer = people.get(int(reviewer['telegram_id']))
+                authority = TenantPolicy(fresh_reviewer or {})
+                if not fresh_reviewer or fresh_reviewer.get('active') is not True or not authority.privileged or not authority.allows('tasks'):
+                    raise TaskFlowError('task_forbidden', 403)
+            require(cur, binding, 'tasks', task_id, None, allow_latest=True)
+            where, values = task_filters(tenant_id=tenant)
+            cur.execute('SELECT kommo_task_id,kommo_lead_id,text,completed FROM saas_crm_tasks WHERE '
+                        + where + ' AND kommo_task_id=%s', [*values, task_id])
+            cached = cur.fetchone()
+            if not cached:
+                raise TaskFlowError('task_not_found', 404)
+            scope = policy.task_scope()
+            allowed = scope['kind'] == 'all' or (scope['kind'] == 'marker' and scope['marker'] in str(cached['text'] or ''))
+            lead_id = positive_id(cached['kommo_lead_id'])
+            if scope['kind'] == 'pipelines' and lead_id:
+                cur.execute('''SELECT pipeline_id,status_id,raw FROM saas_crm_deals
+                    WHERE tenant_id=%s::uuid AND kommo_lead_id=%s AND deleted_at IS NULL FOR SHARE''', (tenant, lead_id))
+                lead = cur.fetchone()
+                allowed = bool(lead and in_scope(policy, lead)
+                    and str(lead_id) in revisions(cur, tenant, 'leads', [lead_id], binding, {str(lead_id): lead['raw']}, lock_proof=True))
+            if not allowed:
+                raise TaskFlowError('task_forbidden', 403)
+            if step == 'done':
+                return store.state['result']
+
+            result = {'task_id': task_id, 'completed': True, 'local_only': True}
+            existing = read(cur, binding, 'tasks', task_id) or {}
+            if existing.get('completed') is True or cached['completed']:
+                result['already_completed'] = True
+            pending = {**payload, 'text': str(cached['text'] or ''), 'executor_id': actor,
+                       'lead_id': lead_id, 'local_kommo_binding': identity}
+            if not result.get('already_completed'):
+                store.check_task_completion(task_id)
+                review_required = not policy.privileged and policy.requires_task_approval(
+                    creator_id=actor, executor_id=actor, completion=True)
+                if reviewer is None and (review_required or step == 'waiting_approval'):
+                    if step != 'waiting_approval':
+                        store.save({'step': 'waiting_approval', 'completion_input': pending,
+                                    'approval': {'status': 'pending', 'kind': 'completion'}})
+                    return {'approval_pending': True, 'request_id': payload['request_id'], 'local_only': True}
+                write(cur, binding, 'tasks', task_id,
+                      {'completed': True, 'result_text': payload['result_text']})
+                audit(cur, binding, actor, 'task_completed_locally', 'kommo_task', task_id,
+                      {**result, 'request_id': payload['request_id'],
+                       'reviewer_id': int(reviewer['telegram_id']) if reviewer else None})
+            final_state = {'step': 'done', 'result': result, 'completion_input': pending}
+            if reviewer is not None:
+                final_state['approval'] = {'status': 'approved', 'kind': 'completion',
+                                           'reviewer_id': int(reviewer['telegram_id'])}
+            # save() commits the local overlay, audit, receipt and any approval
+            # decision notification together on this same dedicated connection.
+            store.save(final_state, decision_schema_prepared=reviewer is not None)
+            return result
+    finally:
+        store.close()

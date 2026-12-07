@@ -49,12 +49,12 @@ class TaskCommandStore:
             self.conn.close()
             raise
 
-    def save(self, state: dict) -> None:
+    def save(self, state: dict, *, decision_schema_prepared=False) -> None:
         # Keep the review envelope through provider checkpoints and retries.
         state = {**{key: self.state[key] for key in ('approval', 'task_input', 'completion_input') if key in self.state}, **state}
         from tenant_task_decision_policy import outcome
         decision = outcome(state) if self.state.get('step') not in {'done', 'rejected'} else None
-        if decision:
+        if decision and not decision_schema_prepared:
             from tenant_task_decision_schema import ensure_schema
             ensure_schema(self.conn)
         with self.conn.cursor() as cur:

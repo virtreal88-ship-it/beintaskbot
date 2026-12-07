@@ -180,6 +180,7 @@ def authority_key(profile):
 
 
 def _sources(policy):
+    from tenant_kommo_local_state import enabled
     native = policy.profile.get('active') is not False if scoped_access_enabled() else policy.allows_action('tasks','view')
     external = policy.kommo_task_access()
     external_write = external and policy.allows('tasks')
@@ -187,7 +188,8 @@ def _sources(policy):
         create=policy.allows_action('tasks', 'create'), update=policy.allows_action('tasks', 'update'),
         complete=native if scoped_access_enabled() else policy.allows_action('tasks','update'), archive=policy.allows_action('tasks', 'delete'), sync=False),
         dict(source='kommo', view=external, create=external_write, update=False, edit_text=external, reschedule=external,
-            complete=external_write, archive=False, sync=external_write and policy.privileged)]
+            complete=external_write, archive=False, sync=external_write and policy.privileged,
+            **({'local_completion': True} if enabled(policy.profile.get('tenant_id')) else {}))]
 
 
 def _native_where(profile):
@@ -242,14 +244,24 @@ def _rows(cur, profile, source, *, task_id=None, request_id=None, limit=None, se
         order = ('t.created_at DESC,t.id DESC' if recent else
                  "(t.status='open') DESC,t.due_at ASC NULLS LAST,t.created_at DESC,t.id")
     else:
+        from tenant_crm_relation_identity import current_binding
+        from tenant_kommo_local_state import enabled, join
         where, args = task_filters(tenant_id=profile['tenant_id'], scope=TenantPolicy(profile).kommo_task_scope())
+        completed, local_join, local_columns = 'saas_crm_tasks.completed', '', ''
+        binding = current_binding(cur, profile['tenant_id'], lock=False) if enabled(profile['tenant_id']) else None
+        if binding:
+            local_join, local_args = join('tasks', binding, 'saas_crm_tasks')
+            args = [*local_args, *args]
+            where = 'saas_crm_tasks.' + where
+            completed = "(saas_crm_tasks.completed OR COALESCE(local_kommo.value->'completed' = 'true'::jsonb,FALSE))"
+            local_columns = ", local_kommo.value->>'result_text' AS local_result_text"
         if task_id:
             where += ' AND kommo_task_id=%s'; args.append(_positive(task_id))
         if deal_filter:
             where += ' AND kommo_lead_id=%s'
             args.append(_positive(deal_filter))
         if status:
-            where += ' AND completed=%s'
+            where += f' AND {completed}=%s'
             args.append(status == 'completed')
         if search:
             from tenant_crm_queries import search_predicate
@@ -264,8 +276,9 @@ def _rows(cur, profile, source, *, task_id=None, request_id=None, limit=None, se
             where += f""" AND ({text_match} OR EXISTS (SELECT 1 FROM saas_crm_deals
                 WHERE kommo_lead_id=saas_crm_tasks.kommo_lead_id AND {deals}))"""
             args.extend([*terms,*deal_args])
-        sql = '''SELECT kommo_task_id,kommo_lead_id,text,due_at,responsible_id,completed,synced_at,raw
-          FROM saas_crm_tasks WHERE '''+where
+        sql = f'''SELECT kommo_task_id,kommo_lead_id,text,due_at,responsible_id,
+          {completed} AS completed,synced_at,raw{local_columns}
+          FROM saas_crm_tasks {local_join} WHERE '''+where
         if recent:
             order = """
               CASE WHEN raw->>'created_at' ~ '^[0-9]{1,12}$'
@@ -289,6 +302,10 @@ def _rows(cur, profile, source, *, task_id=None, request_id=None, limit=None, se
         row = dict(row)
         if source == 'kommo':
             row.update(id=str(row['kommo_task_id']), status='completed' if row['completed'] else 'open')
+            if row.get('local_result_text'):
+                row['completed_locally'] = True
+            if not task_id:
+                row.pop('local_result_text', None)
             row['kommo_task_id'] = str(row['kommo_task_id'])
             row['source_revision'] = proof.get(row['kommo_task_id'])
             from tenant_task_titles import task_title_fields
