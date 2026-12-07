@@ -8,8 +8,10 @@ from aiohttp.test_utils import TestClient, TestServer
 from test_task_read_save_flow_postgres import A, B, CONTACT, DEALS, DUE, _app, _get, _identity, _post, task_flow, staff, db, database
 
 
-def test_inline_native_deal_task_inherits_and_persists_exact_relation(task_flow):
+def test_inline_native_deal_task_inherits_and_persists_exact_relation(task_flow,monkeypatch):
+    import tenant_native_task_links
     f=task_flow
+    monkeypatch.setattr(tenant_native_task_links,'_connect',f['factory'])
     cookie=f['session'].issue(A,11)
     from tenant_crm_native_deals import create_deal
     import pytest
