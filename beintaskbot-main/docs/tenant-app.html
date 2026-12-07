@@ -2661,6 +2661,11 @@ body[data-app-ui=kwid] .app-avatar-button{position:relative;border-radius:50%}
    background-position:right 12px center!important;background-repeat:no-repeat!important;background-size:12px 12px!important;
    background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12'%3E%3Cpath d='m2.5 4.5 3.5 3.5 3.5-3.5' fill='none' stroke='%23677380' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E")!important;
  }
+#taskFlowCard #taskFlowCardBody:has(.task-detail-completion-native) .task-detail-description textarea[data-task-description]{flex:none}
+#taskFlowCard #taskFlowCardBody .task-detail-description :is(textarea[data-task-description],#kommoTaskText),
+#nativeTaskModal:has(#nativeTaskId:not([value=""])) #nativeTaskText{
+  box-sizing:border-box;height:76px;min-height:64px;resize:vertical
+}
 .crm-header-actions [hidden],.crm-header-original{display:none!important}
 .crm-header-actions button{width:auto;min-width:44px;min-height:44px;padding:8px 14px;border-radius:11px;white-space:nowrap}
 #nativeTaskModal #nativeTaskText{box-sizing:border-box;height:92px;min-height:68px;resize:vertical}
