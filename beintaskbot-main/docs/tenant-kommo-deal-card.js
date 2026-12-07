@@ -95,6 +95,15 @@
     .deal-stage-menu button:is(:hover,:focus-visible,[aria-selected=true]){background:var(--app-raised,var(--paper))}
     .deal-stage-menu button[aria-selected=true]{font-weight:650}
     .deal-entity-link-label{display:block;margin-bottom:4px}
+    .deal-person:not(:empty){display:flex;align-items:center;gap:14px;min-width:0;margin:4px 0 14px;text-align:start}
+    .deal-person-avatar{display:grid;place-items:center;width:36px;height:36px;flex:none;border-radius:50%;background:var(--app-accent-soft,#dceff8);color:var(--app-accent,#007fbd);font-size:15px;font-weight:700}
+    .deal-person-copy{display:grid;gap:3px;min-width:0;overflow-wrap:anywhere}.deal-person-copy>strong{font-size:16px;color:var(--ink);font-weight:650}
+    .deal-conversation .deal-detach-link{color:var(--app-accent,#007fbd);background:transparent!important;border:0!important;box-shadow:none!important;font:inherit;min-height:40px}
+    .deal-conversation .deal-detach-link:hover:enabled{text-decoration:underline}
+    .deal-conversation .deal-detach-link:focus-visible{outline:2px solid currentColor;outline-offset:1px}
+    .deal-person-copy [data-deal-client-phone]{font-size:14px}.deal-person-email{margin-block:0 10px;color:var(--muted)}
+    .deal-conversation .deal-entity-link-row button.deal-person{background:transparent!important;border:0!important;box-shadow:none!important}
+    .deal-entity-link-row .deal-person{margin:0;flex:1;background:none;border:0;box-shadow:none;padding:2px 0}
     .deal-entity-link-row{display:flex;position:relative;gap:6px;min-width:0}
     .deal-entity-linked{flex:1;min-width:0;text-align:start;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--app-accent,var(--brand))}
     .deal-entity-linked:not(:disabled):hover{text-decoration:underline}
@@ -279,6 +288,13 @@
     node.append(meta);
     if(text)node.append(document.createTextNode(text));
     return node;
+  }
+  function personMarkup(name,phone){
+    if(!name&&!phone)return '';
+    const mark=[...String(name||'').trim()][0]?.toLocaleUpperCase()||'•';
+    return '<span class="deal-person-avatar" aria-hidden="true">'+esc(mark)+'</span>'+
+      '<span class="deal-person-copy"><strong data-deal-client-name>'+esc(name||copy().customer)+'</strong>'+
+      (phone?'<span data-deal-client-phone>'+esc(phone)+'</span>':'')+'</span>';
   }
   function overview(deal,c=copy()){
     const l=detailsCopy();
@@ -1082,5 +1098,5 @@
     }
     return view;
   }
-  window.tenantKommoDealCard={mount,layout,overview,copy,activity,mountFields,mountDealLinks,hideEditableSummary,showReadOnlyCompany};
+  window.tenantKommoDealCard={personMarkup,mount,layout,overview,copy,activity,mountFields,mountDealLinks,hideEditableSummary,showReadOnlyCompany};
 })();

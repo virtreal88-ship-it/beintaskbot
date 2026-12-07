@@ -23,7 +23,7 @@ function stageFixture(){
       if(u.searchParams.has('options'))return reply({workflows,contacts:[],members:[]});
       if(u.searchParams.has('contact_search'))return reply({contacts:[customer]});
       if(opt.method==='POST'){const body=JSON.parse(opt.body);fixtureDealPosts.push(body);return reply({deal:{...deal,...body,title:'Fixture deal'}});}
-      return reply({deals:[deal]});
+      return reply({deals:[deal,{...deal,id:'10000000-0000-4000-8000-000000000102',stage_id:'14',stage_name:'Неразобранное',title:'Inbox fixture'}]});
     }
     if(u.pathname==='/api/platform/crm/native/deals/'+id)return reply({deal});
     return base(url,opt);
@@ -40,6 +40,8 @@ function stageFixture(){
   await page.goto('https://fixture.test/app?view=deals&lang=en');
   const visibleColumn=page.getByRole('heading',{name:'Hidden stage',exact:true});
   await visibleColumn.waitFor();
+  assert.equal(await page.getByRole('heading',{name:'Неразобранное',exact:true}).count(),0);
+  assert.equal(await page.getByText('Inbox fixture',{exact:true}).count(),0);
   await page.getByRole('button',{name:'Columns',exact:true}).click();
   const settings=page.getByRole('dialog',{name:'Columns',exact:true});
   const check=settings.getByRole('checkbox',{name:'Hidden stage',exact:true});
@@ -77,6 +79,9 @@ function stageFixture(){
   const field=create.locator('#nativeDealContactLookup input');
   await field.fill('Fixture');
   await create.getByRole('button',{name:/Fixture Customer/}).click();
+  await create.locator('[data-native-deal-selected-person] .deal-person-avatar').waitFor();
+  assert.equal(await create.locator('[data-native-deal-selected-person] [data-deal-client-phone]').innerText(),'0505054455');
+  assert.equal(await create.getByRole('button',{name:'Detach',exact:true}).isVisible(),true);
   await form.evaluate(node=>node.requestSubmit());
   await page.waitForFunction(()=>fixtureDealPosts.length===2);
   const submitted=await page.evaluate(()=>fixtureDealPosts[1]);

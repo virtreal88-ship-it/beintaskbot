@@ -44,14 +44,14 @@ def lock_admission(cur, tenant, actor):
         if not cur.fetchone(): raise CRMAccessError()
 
 
-def queue_edit(cur, tenant, actor, profile, entity, row, previous, *, action='update'):
+def queue_edit(cur, tenant, actor, profile, entity, row, previous, *, action='update', local_only=False):
     """Return public sync status or None for the unchanged legacy path.
 
     A scoped record head is written even when no export is configured. It stops
     an older actorless legacy event from exporting this new scoped revision.
     Only actually changed, currently allowed scalar fields enter the event.
     """
-    if not managed(profile, entity): return None
+    if not local_only and not managed(profile, entity): return None
     module, table = TABLES[entity]
     ident = str(row['id'])
     cur.execute(f'SELECT * FROM {table} WHERE tenant_id=%s::uuid AND id=%s::uuid FOR UPDATE', (tenant, ident))
@@ -71,6 +71,10 @@ def queue_edit(cur, tenant, actor, profile, entity, row, previous, *, action='up
     superseded=[str(item['id']) for item in cur.fetchall()]
     status = {'mode':'scoped_scalar','state':'off','local_saved':True,
               'review_required':bool(superseded),'superseded_unsent_event_ids':superseded}
+    if local_only:
+        # A local relation has no safe outbound representation. Keep the
+        # revision fence and never dispatch this creation to a provider.
+        return {**status,'state':'local_only'}
     if policy.get('sync_direction') not in ('to_external','bidirectional') or not policy.get('allowed_fields'):
         return status
     provider = policy['provider']
