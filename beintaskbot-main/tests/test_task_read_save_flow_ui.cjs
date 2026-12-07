@@ -60,26 +60,44 @@ test('task tabs mount only on demand and dispose immediately on switch or close'
   assert(el(b,'taskAlternatePanel').hidden);
  }finally{b.w.close();}
 });
-test('customer fields are editable only with exact permission and refresh the current card',async()=>{
+test('customer edits save only on blur, serially, without replacing the active fields',async()=>{
  const b=await mount();try{
-  Object.assign(b.f.native[0],{customer_name:'Inherited customer',customer_phone:'+994501234567',customer_revision:'rev-1',can_edit_customer:true});
-  const original=b.w.fetch;let submitted;
+  const row=b.f.native[0];
+  Object.assign(row,{customer_name:'Inherited customer',customer_phone:'+994501234567',customer_revision:'rev-1',can_edit_customer:true});
+  const original=b.w.fetch,submitted=[],responses=[];
   b.w.fetch=(input,options={})=>{
    const url=new URL(String(input),'https://fixture.test');
    if(!url.pathname.endsWith('/tasks/customer'))return original(input,options);
    assert.equal(options.method,'PUT');assert.equal(url.searchParams.get('expected_tenant_id'),b.f.A);
-   assert.equal(url.searchParams.get('expected_user_id'),'11');submitted=JSON.parse(options.body);
-   return Promise.resolve(new Response(JSON.stringify({success:true,task:{customer_name:submitted.customer_name,customer_phone:submitted.customer_phone,customer_revision:'rev-2',can_edit_customer:true}})));
+   assert.equal(url.searchParams.get('expected_user_id'),'11');submitted.push(JSON.parse(options.body));
+   return new Promise(resolve=>responses.push(resolve));
   };
+  const receipt=(seq,phone='+994501234567')=>new Response(JSON.stringify({success:true,task:{customer_name:'Updated customer',
+    customer_phone:phone,customer_revision:'rev-'+seq,can_edit_customer:true}}));
   await b.w.tenantTaskFlow.open('native',b.f.task);
-  const field=()=>el(b,'taskFlowCardBody').querySelector('[name=customer_name]');
-  assert.equal(field().value,'Inherited customer');
-  field().value='Updated customer';field().dispatchEvent(new b.w.Event('input'));
-  field().form.dispatchEvent(new b.w.Event('submit',{cancelable:true}));
-  await settle();assert.deepEqual(submitted,{source:'native',task_id:b.f.task,customer_name:'Updated customer',customer_phone:'+994501234567',expected_customer_revision:'rev-1'});
-  assert.equal(field().value,'Updated customer');
-  b.f.native[0].can_edit_customer=false;await b.w.tenantTaskFlow.open('native',b.f.task,{push:false});
-  assert.equal(field(),null);assert.match(el(b,'taskFlowCardBody').textContent,/Inherited customer/);
+  const body=el(b,'taskFlowCardBody'),field=name=>body.querySelector('[name=customer_'+name+']'),
+        status=()=>body.querySelector('[data-task-customer-status]').textContent;
+  assert.equal(field('name').value,'Inherited customer');
+  assert.equal(body.querySelector('[data-task-customer] button'),null);
+  const change=(input,value)=>{input.focus();input.value=value;input.dispatchEvent(new b.w.Event('input'));};
+  field('name').focus();field('name').blur();await settle();assert.equal(submitted.length,0);
+  change(field('name'),'Updated customer');await settle();assert.equal(submitted.length,0);
+  const phone=field('phone');
+  change(phone,'+994509876543');await settle();
+  assert.deepEqual(submitted,[{source:'native',task_id:b.f.task,customer_name:'Updated customer',customer_phone:'+994501234567',expected_customer_revision:'rev-1'}]);
+  assert.notEqual(status(),'');
+  responses.shift()(receipt(2));await settle();
+  assert.equal(field('phone'),phone);assert.equal(b.d.activeElement,phone);assert.equal(phone.value,'+994509876543');
+  assert.equal(submitted.length,1,'focused phone stays unsaved');
+  phone.blur();await settle();
+  assert.deepEqual(submitted[1],{source:'native',task_id:b.f.task,customer_name:'Updated customer',customer_phone:'+994509876543',expected_customer_revision:'rev-2'});
+  responses.shift()(new Response(JSON.stringify({success:false,error:'task_invalid_customer'}),{status:400}));await settle();
+  assert.equal(phone.value,'+994509876543','failed draft remains editable');
+  assert.notEqual(status(),'');
+  phone.focus();phone.blur();await settle();assert.deepEqual(submitted[2],submitted[1]);
+  responses.shift()(receipt(3,'+994509876543'));await settle();assert.equal(phone.value,'+994509876543');
+  row.can_edit_customer=false;await b.w.tenantTaskFlow.open('native',b.f.task,{push:false});
+  assert.equal(field('name'),null);assert.match(body.textContent,/Inherited customer/);assert.equal(submitted.length,3);
  }finally{b.w.close();}
 });
 test('dialog task opens the full native card in place only after a current ordinary read',async()=>{
