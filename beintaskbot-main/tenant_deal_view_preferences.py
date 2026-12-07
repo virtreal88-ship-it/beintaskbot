@@ -7,7 +7,7 @@ from tenant_crm_request_context import native_policy_profile
 from tenant_crm_view_preferences import source_preferences
 
 
-def preferences(*, tenant_id: str, actor_id: int, source=None, mode=None) -> dict:
+def preferences(*, tenant_id: str, actor_id: int, source=None, mode=None, hidden_native_stages=None) -> dict:
     current = member(tenant_id, int(actor_id))
     if (not current or current.get('active') is not True
             or current.get('tenant_status', 'active') not in ACTIVE_TENANT_STATUSES):
@@ -22,6 +22,6 @@ def preferences(*, tenant_id: str, actor_id: int, source=None, mode=None) -> dic
     if allowed:
         allowed.add('all')
     return source_preferences(kind='deals', tenant_id=tenant_id, actor_id=actor_id,
-        policy=policy, allowed=allowed, connect=_connect, source=source, mode=mode,
+        policy=policy, allowed=allowed, connect=_connect, source=source, mode=mode, hidden_native_stages=hidden_native_stages,
         invalid_message='Sövdələşmə mənbəyi düzgün deyil.',
         forbidden_message='Sövdələşmə mənbəyi üçün icazə yoxdur.')

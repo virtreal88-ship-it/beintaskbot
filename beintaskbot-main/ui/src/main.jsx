@@ -879,6 +879,7 @@ function DealsView({ rows = [], customer = false, onOpen, feed }) {
   const changeMode = value => {if(feed){feed.onMode?.(value);return;}setMode(value); try {localStorage.setItem("tenant-deal-view", value);} catch {}};
   const [data, setData] = useState(null), [error, setError] = useState("");
   const [open, setOpen] = useState(false), [draft, setDraft] = useState([]), [saving, setSaving] = useState(false), [stageQuery,setStageQuery]=useState('');
+  const [nativeDraft,setNativeDraft]=useState([]);
   const [language, setLanguage] = useState(document.documentElement.lang || "az");
   const generation = useRef(0), catalogRead = useRef(0), alive = useRef(false), columnTrigger = useRef(null);
   const load = async (retain = false) => {
@@ -890,19 +891,19 @@ function DealsView({ rows = [], customer = false, onOpen, feed }) {
     } catch (e) { if(current()&&retain!==true)setError(e.message); }
   };
   useEffect(() => {
-    if (customer || !loadKommo) return;
+    if (customer) return;
     alive.current = true;
     const scope = profile => dealProfileScope(profile||{});
     let identity = scope(window.tenantProfileSnapshot);
-    const changed = event => {const next = scope(event.detail);if (next !== identity) {identity = next;setDraft([]);load();}};
-    const invalid = () => {identity = '';generation.current++;setData(null);setDraft([]);setOpen(false);setSaving(false);setError('');};
+    const changed = event => {const next = scope(event.detail);if (next !== identity) {identity = next;setDraft([]);setNativeDraft([]);setOpen(false);setSaving(false);setError('');if(loadKommo)load();}};
+    const invalid = () => {identity = '';generation.current++;setData(null);setDraft([]);setNativeDraft([]);setOpen(false);setSaving(false);setError('');};
     const relabel = () => setLanguage(document.documentElement.lang || "az");
     const refreshed = event => {
       const member=window.tenantProfileSnapshot?.member;
-      if(member&&event.detail?.resources?.includes('leads')&&event.detail.tenant_id===member.tenant_id
+      if(loadKommo&&member&&event.detail?.resources?.includes('leads')&&event.detail.tenant_id===member.tenant_id
           &&event.detail.expected_user_id===String(member.telegram_id))void load(true);
     };
-    load(); document.addEventListener("tenant-profile", changed); document.addEventListener("tenant-auth-invalid", invalid); document.addEventListener("tenant-language", relabel);
+    if(loadKommo)load(); document.addEventListener("tenant-profile", changed); document.addEventListener("tenant-auth-invalid", invalid); document.addEventListener("tenant-language", relabel);
     document.addEventListener("tenant-crm-sync-complete",refreshed);
     return () => {alive.current = false; generation.current++; document.removeEventListener("tenant-profile", changed); document.removeEventListener("tenant-auth-invalid", invalid); document.removeEventListener("tenant-language", relabel);document.removeEventListener("tenant-crm-sync-complete",refreshed);};
   }, [customer,loadKommo]);
@@ -910,8 +911,16 @@ function DealsView({ rows = [], customer = false, onOpen, feed }) {
   const save = async () => {
     if (saving) return;
     const token = generation.current; setSaving(true); setError("");
-    try { const response = await api("/api/platform/crm/deal-board-preferences", {method:"POST", body:JSON.stringify({hidden_stage_keys:draft})});
-      if (alive.current && token === generation.current) {catalogRead.current++;setData(response); setOpen(false);}
+    try {
+      if(loadKommo&&JSON.stringify(draft)!==JSON.stringify(data?.hidden_stage_keys||[])){
+        const response=await api("/api/platform/crm/deal-board-preferences", {method:"POST",body:JSON.stringify({hidden_stage_keys:draft})});
+        if(alive.current&&token===generation.current){catalogRead.current++;setData(response);}
+      }
+      if(!alive.current||token!==generation.current)return;
+      if(feed?.onNativeStageVisibility&&JSON.stringify(nativeDraft)!==JSON.stringify(feed.nativeHiddenStages||[])){
+        if(!await feed.onNativeStageVisibility(nativeDraft))throw Error(copy.error);
+      }
+      if(alive.current&&token===generation.current)setOpen(false);
     } catch(e) {if (alive.current && token === generation.current) setError(e.message);}
     finally {if (alive.current && token === generation.current) setSaving(false);}
   };
@@ -929,8 +938,14 @@ function DealsView({ rows = [], customer = false, onOpen, feed }) {
   const fullCatalog = [...catalog,...nativeCatalog];
   if (customer) return <DealTable rows={rows} customer onOpen={onOpen} />;
   const hidden = data?.hidden_stage_keys || [];
+  const nativeHidden=feed?.nativeHiddenStages||[];
+  const canChooseNative=Boolean(feed?.onNativeStageVisibility&&nativeCatalog.length);
+  const nativeStageKey=(p,stage)=>JSON.stringify([String(p.original_pipeline_id),String(stage.stage_id)]);
+  const nativeBoardHidden=nativeCatalog.flatMap(p=>p.stages
+    .filter(stage=>nativeHidden.includes(nativeStageKey(p,stage)))
+    .map(stage=>String(p.pipeline_id)+':'+stage.stage_id));
   const controls = <Flex data-deal-view-controls="" justify="flex-end" gap="2" wrap="nowrap">
-      {(loadKommo||nativeCatalog.some(p=>p.can_manage_columns))&&<Button ref={columnTrigger} size="sm" h="44px" w="44px" minW="44px" p="0" aria-label={copy.columns} title={copy.columns} variant="outline" disabled={(loadKommo&&!data)||columnBusy} onClick={() => {setDraft([...hidden]);setStageQuery('');setOpen(true);}}><BoardControlIcon kind="settings"/></Button>}
+      {(loadKommo||canChooseNative)&&<Button ref={columnTrigger} size="sm" h="44px" w="44px" minW="44px" p="0" aria-label={copy.columns} title={copy.columns} variant="outline" disabled={(loadKommo&&!data)||columnBusy} onClick={() => {setDraft([...hidden]);setNativeDraft([...nativeHidden]);setStageQuery('');setOpen(true);}}><BoardControlIcon kind="settings"/></Button>}
       <Button size="sm" h="44px" w="44px" minW="44px" p="0" aria-label={copy.table} title={copy.table} aria-pressed={mode === "table"} disabled={!!feed?.preferenceBusy} variant={mode === "table" ? "solid" : "outline"} onClick={() => changeMode("table")}><BoardControlIcon kind="table"/></Button>
       <Button size="sm" h="44px" w="44px" minW="44px" p="0" aria-label="Kanban" title="Kanban" aria-pressed={mode === "kanban"} disabled={!!feed?.preferenceBusy} variant={mode === "kanban" ? "solid" : "outline"} onClick={() => changeMode("kanban")}><BoardControlIcon kind="kanban"/></Button>
     </Flex>;
@@ -938,7 +953,7 @@ function DealsView({ rows = [], customer = false, onOpen, feed }) {
   return <Stack gap="3">
     {controlsTarget ? createPortal(controls, controlsTarget) : controls}
     {loadKommo&&error && <Box role="alert"><Text color="red.500">{error}</Text>{!open && <Button onClick={load}>{copy.retry}</Button>}</Box>}
-    {mode === "kanban" ? <DealKanban rows={fullRows} catalog={fullCatalog} hidden={hidden} onOpen={click} feed={feed} moveTargets={data?.move_stage_targets || []} moveSources={data?.move_stage_sources || []} completionApproval={loadKommo&&data?.move_stage_completion_requires_approval===true} moveContext={loadKommo?data?.move_context:null}/> : <DealTable rows={fullRows} onOpen={click} catalog={fullCatalog} feed={!!feed}/>}
+    {mode === "kanban" ? <DealKanban rows={fullRows} catalog={fullCatalog} hidden={[...hidden,...nativeBoardHidden]} onOpen={click} feed={feed} moveTargets={data?.move_stage_targets || []} moveSources={data?.move_stage_sources || []} completionApproval={loadKommo&&data?.move_stage_completion_requires_approval===true} moveContext={loadKommo?data?.move_context:null}/> : <DealTable rows={fullRows} onOpen={click} catalog={fullCatalog} feed={!!feed}/>}
     <Dialog.Root finalFocusEl={() => columnTrigger.current} open={open} onOpenChange={e => {if (!columnBusy) setOpen(e.open);}} placement="center" size="sm">
       <Portal><Dialog.Backdrop/><Dialog.Positioner><Dialog.Content bg="app.surface" color="app.ink">
         <Dialog.Header><Dialog.Title>{copy.columns}</Dialog.Title></Dialog.Header>
@@ -951,7 +966,7 @@ function DealsView({ rows = [], customer = false, onOpen, feed }) {
             const native=!!p.original_pipeline_id,tools=native?nativeColumnTools:kommoColumnTools;
             const pipeline=native?{...p,pipeline_id:p.original_pipeline_id}:p;
             const matches=stage=>[p.name,stage.name].some(value=>String(value||'').toLocaleLowerCase().includes(stageQuery.trim().toLocaleLowerCase()));
-            if(native&&p.can_manage_columns!==true||!(p.stages||[]).some(matches))return null;
+            if(!(p.stages||[]).some(matches))return null;
             return <Box key={String(p.pipeline_id)} data-pipeline-settings-id={String(pipeline.pipeline_id)} borderBottomWidth="1px" borderColor="app.line" pb="2">
               <Flex align="center" justify="space-between" gap="2" mb="1">
                 <Text fontWeight="600" fontSize="sm">{p.name}</Text>
@@ -961,7 +976,9 @@ function DealsView({ rows = [], customer = false, onOpen, feed }) {
                 if(!matches(stage))return null;
                 const key=String(p.pipeline_id)+':'+stage.stage_id,appearance=stageStyle(stage.color||stage.stage_color,index);
                 const body=<Flex flex="1" gap="2" align="center" minW="0"><Box w="8px" h="8px" flexShrink="0" borderRadius="full" bg={appearance.color} title={appearance.color} data-stage-color-dot=""/>
-                  {native?<Text fontSize="sm">{stage.name}</Text>:<PermissionCheckbox value={key} label={stage.name} checked={!draft.includes(key)} disabled={saving}
+                  {native?<PermissionCheckbox value={nativeStageKey(p,stage)} label={stage.name} checked={!nativeDraft.includes(nativeStageKey(p,stage))} disabled={saving}
+                    onChange={(key,checked)=>setNativeDraft(previous=>checked?previous.filter(x=>x!==key):[...previous,key])}/>
+                  :<PermissionCheckbox value={key} label={stage.name} checked={!draft.includes(key)} disabled={saving}
                     onChange={(key,checked)=>setDraft(previous=>checked?previous.filter(x=>x!==key):[...previous,key])}/>}</Flex>;
                 return <Box key={key} data-stage-settings-row="" data-stage-settings-id={String(stage.stage_id)}
                     borderRadius="md" px="1" py="1" css={{'&[data-column-drop-target]':{background:'var(--app-accent-soft)'}}}
@@ -973,7 +990,7 @@ function DealsView({ rows = [], customer = false, onOpen, feed }) {
             </Box>;
           })}
         </Stack>{(error||kommoColumnTools.error||nativeColumnTools.error) && <Text role="alert" color="red.500">{error||kommoColumnTools.error||nativeColumnTools.error}</Text>}</Dialog.Body>
-        <Dialog.Footer flexWrap="wrap">{loadKommo&&<Button variant="outline" disabled={columnBusy} onClick={() => setDraft([])}>{copy.all}</Button>}<Button variant="outline" disabled={columnBusy} onClick={() => setOpen(false)}>{copy.cancel}</Button>{loadKommo&&<Button colorPalette="brand" loading={saving} disabled={columnBusy&&!saving} onClick={save}>{copy.save}</Button>}</Dialog.Footer>
+        <Dialog.Footer flexWrap="wrap">{(loadKommo||canChooseNative)&&<Button variant="outline" disabled={columnBusy} onClick={() => {setDraft([]);setNativeDraft([]);}}>{copy.all}</Button>}<Button variant="outline" disabled={columnBusy} onClick={() => setOpen(false)}>{copy.cancel}</Button>{(loadKommo||canChooseNative)&&<Button colorPalette="brand" loading={saving} disabled={columnBusy&&!saving} onClick={save}>{copy.save}</Button>}</Dialog.Footer>
       </Dialog.Content></Dialog.Positioner></Portal>
     </Dialog.Root>
   </Stack>;

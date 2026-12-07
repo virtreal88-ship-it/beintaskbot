@@ -35,6 +35,11 @@ def test_deal_api_authenticated_identity_csrf_and_input():
     layout = asyncio.run(call(Request('POST', {'mode':'table'})))
     assert layout.status == 200 and json.loads(layout.body)['mode']=='table'
     save.assert_called_with(tenant_id=TENANT, actor_id=17, source=None, mode='table')
+    stages = ['["pipeline","closed"]']
+    save.return_value = {'source':'all','mode':'table','hidden_native_stages':stages}
+    selection = asyncio.run(call(Request('POST', {'hidden_native_stages':stages})))
+    assert selection.status == 200 and json.loads(selection.body)['hidden_native_stages'] == stages
+    save.assert_called_with(tenant_id=TENANT, actor_id=17, source=None, hidden_native_stages=stages)
     save.reset_mock()
     assert asyncio.run(call(Request('POST', {'source': 'native'}, 'https://foreign.test'))).status == 403
     for data in ({'mode':'grid'}, {'status':'open'}, {'source': None}, {'source': []}, {'source': 'unexpected'}, {'source': 'native', 'tenant_id': OTHER}):
@@ -62,6 +67,8 @@ def test_source_access_is_native_scoped_and_kommo_independent(monkeypatch):
     member.return_value = profile()
     with pytest.raises(TenantPlatformError):
         store.preferences(tenant_id=TENANT, actor_id=17)
+    with pytest.raises(TenantPlatformError):
+        store.preferences(tenant_id=TENANT, actor_id=17, hidden_native_stages=[])
     connect.assert_not_called()
 
 
@@ -113,6 +120,15 @@ def test_shared_storage_keeps_task_deal_preferences_grants_and_tenants_independe
         store.preferences(tenant_id=TENANT, actor_id=17, source='all')
         assert store.preferences(tenant_id=TENANT, actor_id=17) == {'source':'all','mode':'kanban'}
         assert saved(TENANT)['17'] == {**initial['17'], 'task_view': {'source': 'native'}, 'deal_view': {'source': 'all'}}
+        key = '["pipeline:with-colon","hidden"]'
+        assert store.preferences(tenant_id=TENANT, actor_id=17, hidden_native_stages=[key,key])['hidden_native_stages'] == [key]
+        assert store.preferences(tenant_id=TENANT, actor_id=17)['hidden_native_stages'] == [key]
+        assert 'hidden_native_stages' not in store.preferences(tenant_id=OTHER, actor_id=17)
+        assert 'hidden_native_stages' not in store.preferences(tenant_id=TENANT, actor_id=18)
+        assert saved(TENANT)['17']['kommo_deal_board'] == initial['17']['kommo_deal_board']
+        with pytest.raises(TenantPlatformError):
+            store.preferences(tenant_id=TENANT, actor_id=17, hidden_native_stages=['unscoped'])
+        assert store.preferences(tenant_id=TENANT, actor_id=17, hidden_native_stages=[])['hidden_native_stages'] == []
     finally:
         database.close()
 

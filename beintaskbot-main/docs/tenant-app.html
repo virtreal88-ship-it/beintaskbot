@@ -722,6 +722,9 @@ body[data-app-ui=kwid] .app-avatar-button{position:relative;border-radius:50%}
     };
   };
 
+  let nativeHiddenDealStages=[];
+  const nativeDealStageKey=(pipeline,stage)=>JSON.stringify([String(pipeline),String(stage)]);
+  const showNativeDealStage=(pipeline,stage)=>!nativeHiddenDealStages.includes(nativeDealStageKey(pipeline,stage));
   let dealPreferred='all',dealActive='all',dealPrefBusy=false,dealPrefMessage='',dealFeedEpoch=0,dealPrefSerial=0,dealTotal=0,dealMode='kanban';
   let dealFeeds={native:[],kommo:[]},dealLoaded={native:false,kommo:false},dealDenied={native:false,kommo:false},dealProfileKey='',dealIdentityKey='',dealPreferenceEpoch=-1;
   const dealFeedScope=()=>({epoch:dealFeedEpoch,tenant:state.me?.tenant_id,actor:state.me?.telegram_id});
@@ -756,11 +759,12 @@ body[data-app-ui=kwid] .app-avatar-button{position:relative;border-radius:50%}
     $('nativeDealSourcePanel').hidden=true;renderDealNotice();
     if(renderRows){
       const kommo=selected.includes('kommo')&&dealLoaded.kommo?filteredDealFeed('kommo'):[];
-      const native=selected.includes('native')&&dealLoaded.native?filteredDealFeed('native'):[];
+      const native=selected.includes('native')&&dealLoaded.native?filteredDealFeed('native').filter(row=>showNativeDealStage(row.pipeline_id,row.stage_id)):[];
       const openNative=id=>openNativeEntityCard('deal',id);
       const open=(source,id)=>source==='native'?openNative(id):openDeal(id,{editCustomer:true});
       const move=nativeDealMoveScope(),{tenant,actor}=move;
       const options={sources:selected,mode:dealMode,preferenceBusy:dealPrefBusy,onMode:mode=>{if(!dealPrefBusy&&mode!==dealMode)void dealPreference(undefined,mode);},nativeRows:native,nativeWorkflows:nativeDealBoardCatalog.identity===`${tenant}:${actor}`?nativeDealBoardCatalog.workflows:[],
+        nativeHiddenStages:nativeHiddenDealStages,onNativeStageVisibility:keys=>dealPreference(undefined,undefined,keys),
         nativeUpdate:nativeAction('deals','update'),onNativeMove:(row,stage)=>moveNativeDealStage(row,stage,move),
         onNativeDetail:id=>openNativeEntityCard('deal',id),onNativeColumnsSaved:pipeline=>saveNativeDealColumns(pipeline,move)};
       if(window.tenantChakraCRM?.renderDealFeed)window.tenantChakraCRM.renderDealFeed(kommo,open,options);
@@ -780,22 +784,34 @@ body[data-app-ui=kwid] .app-avatar-button{position:relative;border-radius:50%}
     const total=selected.reduce((sum,source)=>sum+(source==='kommo'?Math.max(dealTotal,dealFeeds.kommo.length):dealFeeds.native.length),0);
     $('dealCount').textContent=dealAccessState==='loading'||!availableRows&&waiting?c.loading:!availableRows?c.denied:count===total?`${count} ${c.deals}`:`${count} / ${total} ${c.deals}`;
   }
-  async function dealPreference(source,mode){
+  async function dealPreference(source,mode,hiddenNative){
     const own=dealFeedScope(),serial=++dealPrefSerial,previousMode=dealMode;
     if(!state.me?.active)return;
-    const saving=source!==undefined||mode!==undefined;
+    const saving=source!==undefined||mode!==undefined||hiddenNative!==undefined;
     if(mode)dealMode=mode;
     dealPrefBusy=true;dealPrefMessage='';renderDealFeeds();
     try{
       const query=new URLSearchParams({expected_tenant_id:own.tenant,expected_user_id:String(own.actor)});
-      const result=await api('/api/platform/crm/deal-view-preferences?'+query,saving?{method:'POST',body:JSON.stringify({...source&&{source},...mode&&{mode}})}:undefined);
+      const result=await api('/api/platform/crm/deal-view-preferences?'+query,saving?{method:'POST',body:JSON.stringify({...source&&{source},...mode&&{mode},...hiddenNative!==undefined&&{hidden_native_stages:hiddenNative}})}:undefined);
       if(!dealFeedCurrent(own)||serial!==dealPrefSerial)return;
       if(!['all','native','kommo'].includes(result.source)||source&&result.source!==source||mode&&mode!==result.mode)throw Error('invalid_preference');
       dealPreferred=result.source;
       if(['kanban','table'].includes(result.mode))dealMode=result.mode;
+      const next=Array.isArray(result.hidden_native_stages)?result.hidden_native_stages:[];
+      if(hiddenNative!==undefined&&JSON.stringify(next)!==JSON.stringify(hiddenNative))throw Error('invalid_native_stage_preferences');
+      nativeHiddenDealStages=next;
+      return true;
     }catch{
       if(dealFeedCurrent(own)&&serial===dealPrefSerial){if(mode)dealMode=previousMode;dealPrefMessage=saving?dealFeedCopy().saveError:dealFeedCopy().loadError;}
     }finally{if(dealFeedCurrent(own)&&serial===dealPrefSerial){dealPrefBusy=false;renderDealFeeds()}}
+  }
+  async function loadNativeStageVisibility(){
+    const own=dealFeedScope(),serial=dealPrefSerial;
+    if(!state.me?.active)return;
+    const query=new URLSearchParams({expected_tenant_id:own.tenant,expected_user_id:String(own.actor)});
+    const result=await api('/api/platform/crm/deal-view-preferences?'+query);
+    if(dealFeedCurrent(own)&&serial===dealPrefSerial)
+      nativeHiddenDealStages=Array.isArray(result.hidden_native_stages)?result.hidden_native_stages:[];
   }
   function ensureDealPreference(){if(dealPreferenceEpoch===dealFeedEpoch||!state.me?.active)return;dealPreferenceEpoch=dealFeedEpoch;void dealPreference()}
   function revisitDeals(force=false){
@@ -876,7 +892,7 @@ body[data-app-ui=kwid] .app-avatar-button{position:relative;border-radius:50%}
 
   $('dealFeedSource').onchange=()=>{const source=$('dealFeedSource').value;if(dealPrefBusy||!(source==='all'||dealFeedAllowed(source)))return;dealPreferred=source;renderDealFeeds();revisitDeals();void dealPreference(source)};
   const dealProfileFingerprint=data=>JSON.stringify([data.member,data.capabilities,data.role_permissions,(Array.isArray(data.integrations)?data.integrations.map(({updated_at,...binding})=>binding):data.integrations)]);
-  document.addEventListener('tenant-profile',event=>{dealAccessState='ready';const next=dealProfileFingerprint(event.detail);if(next===dealProfileKey)return;const identity=String(state.me?.tenant_id)+':'+String(state.me?.telegram_id);if(dealIdentityKey&&dealIdentityKey!==identity)$('dealSearch').value='';dealIdentityKey=identity;dealProfileKey=next;dealReadFailed={native:false,kommo:false};dealWarnings={};nativeDealQuery='';nativeDealsOffset=null;nativeDealsBusy=false;dealFeedEpoch++;dealsFlights.clear();dealOffset=0;dealQuery='';dealsBusy=false;clearTimeout(dealSearchTimer);dealPrefSerial++;dealPrefBusy=false;dealFeeds={native:[],kommo:[]};state.deals=[];$('dealModal').classList.remove('show');$('modalContent').replaceChildren();dealLoaded={native:false,kommo:false};dealDenied={native:false,kommo:false};dealTotal=0;dealPreferred='all';dealMode='kanban';dealPrefMessage='';renderDealFeeds();if(state.view==='deals'){ensureDealPreference();if(dealFeedAllowed('kommo'))void loadDeals(false);if(dealFeedAllowed('native'))void loadNativeDeals()}});
+  document.addEventListener('tenant-profile',event=>{dealAccessState='ready';const next=dealProfileFingerprint(event.detail);if(next===dealProfileKey)return;const identity=String(state.me?.tenant_id)+':'+String(state.me?.telegram_id);if(dealIdentityKey&&dealIdentityKey!==identity)$('dealSearch').value='';dealIdentityKey=identity;nativeHiddenDealStages=[];dealProfileKey=next;dealReadFailed={native:false,kommo:false};dealWarnings={};nativeDealQuery='';nativeDealsOffset=null;nativeDealsBusy=false;dealFeedEpoch++;dealsFlights.clear();dealOffset=0;dealQuery='';dealsBusy=false;clearTimeout(dealSearchTimer);dealPrefSerial++;dealPrefBusy=false;dealFeeds={native:[],kommo:[]};state.deals=[];$('dealModal').classList.remove('show');$('modalContent').replaceChildren();dealLoaded={native:false,kommo:false};dealDenied={native:false,kommo:false};dealTotal=0;dealPreferred='all';dealMode='kanban';dealPrefMessage='';renderDealFeeds();if(state.view==='deals'){ensureDealPreference();if(dealFeedAllowed('kommo'))void loadDeals(false);if(dealFeedAllowed('native'))void loadNativeDeals()}});
   document.addEventListener('tenant-profile',()=>Promise.resolve().then(()=>{if(window.document?.body?.isConnected)restoreDealCard();}));
   document.addEventListener('tenant-language',renderDealFeeds);
   document.addEventListener('tenant-auth-pending',()=>{dealAccessState='loading';dealProfileKey='pending:'+dealProfileKey;nativeDealQuery='';nativeDealsOffset=null;nativeDealsBusy=false;dealFeedEpoch++;dealsFlights.clear();dealOffset=0;dealQuery='';dealsBusy=false;clearTimeout(dealSearchTimer);dealPrefSerial++;dealPrefBusy=false;dealFeeds={native:[],kommo:[]};dealLoaded={native:false,kommo:false};dealDenied={native:true,kommo:true};state.deals=[];$('dealModal').classList.remove('show');$('modalContent').replaceChildren();renderDealFeeds()});
@@ -1203,10 +1219,10 @@ body[data-app-ui=kwid] .app-avatar-button{position:relative;border-radius:50%}
           Object.assign(x,result.deal);
         }finally{linkBusy=false;if(alive())button.disabled=false;}
       },changed:(key,id)=>{clean[key]=id;check();modal.dispatchEvent(new Event('deal-dialogues-refresh'));void loadNativeDeals();}});
-    void api('/api/platform/crm/native/deals?options=1&'+context).then(options=>{
+    void Promise.all([api('/api/platform/crm/native/deals?options=1&'+context),loadNativeStageVisibility()]).then(([options])=>{
       if(!alive())return;
       const workflow=new Map();
-      for(const row of options.workflows||[]){const id=String(row.pipeline_id);if(!workflow.has(id))workflow.set(id,{id,name:row.pipeline_name,stages:[]});const stages=workflow.get(id).stages;stages.push([row.stage_id,row.stage_name,row.color||row.stage_color,stages.length]);}
+      for(const row of options.workflows||[]){const id=String(row.pipeline_id);if(!showNativeDealStage(id,row.stage_id))continue;if(!workflow.has(id))workflow.set(id,{id,name:row.pipeline_name,stages:[]});const stages=workflow.get(id).stages;stages.push([row.stage_id,row.stage_name,row.color||row.stage_color,stages.length]);}
       editor.fill({pipelines:[...workflow.values()],members:options.members?.map(row=>[row.telegram_id,row.display_name])});
     }).catch(()=>{});
     form.onsubmit=async event=>{
@@ -1363,12 +1379,15 @@ body[data-app-ui=kwid] .app-avatar-button{position:relative;border-radius:50%}
     bindDealDialogue(view,'native',x.id,current,modal);
     if(inline)view.companyHost.hidden=true;
     else card.showReadOnlyCompany({host:view.companyHost,contactId:x.contact_id,identity:{expected_tenant_id:state.me.tenant_id,expected_user_id:String(state.me.telegram_id)},api,current});
-    if(!inline)void loadNativeDealBoardCatalog().then(()=>{
+    if(!inline)void Promise.all([loadNativeDealBoardCatalog(),loadNativeStageVisibility()]).then(()=>{
       if(!current()||!guard.current())return;
-      const stages=nativeDealBoardCatalog.workflows.filter(row=>String(row.pipeline_id)===String(x.pipeline_id));
+      const stages=nativeDealBoardCatalog.workflows.filter(row=>String(row.pipeline_id)===String(x.pipeline_id)&&showNativeDealStage(row.pipeline_id,row.stage_id));
       general.querySelector('[data-deal-pipeline]').textContent=stages[0]?.pipeline_name||names.pipeline;
-      if(stages.some(row=>String(row.stage_id)===String(x.stage_id))){
+      if(stages.length){
         select.replaceChildren(...stages.map(row=>new Option(row.stage_name,String(row.stage_id))));
+        if(!stages.some(row=>String(row.stage_id)===String(x.stage_id))){
+          const selected=new Option(names.stage,String(x.stage_id));selected.disabled=true;select.prepend(selected);
+        }
         select.value=String(x.stage_id);
       }
       const permitted=nativeAction('deals','update')&&x.actions?.update===true&&x.updated_at&&select.options.length>1;
@@ -1501,20 +1520,29 @@ body[data-app-ui=kwid] .app-avatar-button{position:relative;border-radius:50%}
       }
     }
   }
-  async function loadNativeDealOptions({fromDialog=false}={}){try{const [options,companyData]=await Promise.all([api('/api/platform/crm/native/deals?options=1'),!fromDialog&&nativeCompanyAction('view')?api('/api/platform/crm/native/companies').catch(()=>({companies:[]})):{companies:[]}]);nativeDealOptions=options;nativeDealOptions.companies=companyData.companies||[];$('nativeDealCompany').disabled=!nativeDealCompanyRelationAllowed(false,nativeDealRelationContext||nativeDealOptions); $('nativeDealCompany').innerHTML='<option value="">Şirkət seçilməyib</option>'+nativeDealOptions.companies.map(c=>`<option value="${esc(c.id)}">${esc(c.name)}</option>`).join('');$('nativeDealPipeline').innerHTML=[...new Map(nativeDealOptions.workflows.map(x=>[x.pipeline_id,x])).values()].map(x=>`<option value="${esc(x.pipeline_id)}">${esc(x.pipeline_name)}</option>`).join('');if(!fromDialog)$('nativeDealContact').innerHTML='<option value="">Əlaqəsiz</option>'+nativeDealOptions.contacts.map(x=>`<option value="${esc(x.id)}">${esc(x.display_name)}</option>`).join('');$('nativeDealResponsible').innerHTML='<option value="">Təyin edilməyib</option>'+nativeDealOptions.members.map(x=>`<option value="${esc(x.telegram_id)}">${esc(x.display_name)}</option>`).join('');$('nativeCompanyResponsible').innerHTML='<option value="">Təyin edilməyib</option>'+nativeDealOptions.members.map(x=>`<option value="${esc(x.telegram_id)}">${esc(x.display_name)}</option>`).join('');fillNativeStages();localizeNativeDealForm();return null}catch(e){notice('nativeDealsNotice',e.message);return e}}
+  async function loadNativeDealOptions({fromDialog=false}={}){try{const [options,companyData]=await Promise.all([api('/api/platform/crm/native/deals?options=1'),!fromDialog&&nativeCompanyAction('view')?api('/api/platform/crm/native/companies').catch(()=>({companies:[]})):{companies:[]},loadNativeStageVisibility()]);nativeDealOptions=options;nativeDealOptions.companies=companyData.companies||[];$('nativeDealCompany').disabled=!nativeDealCompanyRelationAllowed(false,nativeDealRelationContext||nativeDealOptions); $('nativeDealCompany').innerHTML='<option value="">Şirkət seçilməyib</option>'+nativeDealOptions.companies.map(c=>`<option value="${esc(c.id)}">${esc(c.name)}</option>`).join('');$('nativeDealPipeline').innerHTML=[...new Map(nativeDealOptions.workflows.map(x=>[x.pipeline_id,x])).values()].map(x=>`<option value="${esc(x.pipeline_id)}">${esc(x.pipeline_name)}</option>`).join('');if(!fromDialog)$('nativeDealContact').innerHTML='<option value="">Əlaqəsiz</option>'+nativeDealOptions.contacts.map(x=>`<option value="${esc(x.id)}">${esc(x.display_name)}</option>`).join('');$('nativeDealResponsible').innerHTML='<option value="">Təyin edilməyib</option>'+nativeDealOptions.members.map(x=>`<option value="${esc(x.telegram_id)}">${esc(x.display_name)}</option>`).join('');$('nativeCompanyResponsible').innerHTML='<option value="">Təyin edilməyib</option>'+nativeDealOptions.members.map(x=>`<option value="${esc(x.telegram_id)}">${esc(x.display_name)}</option>`).join('');fillNativeStages();localizeNativeDealForm();return null}catch(e){notice('nativeDealsNotice',e.message);return e}}
   function nativeDealLabels(pipeline,stage){const wf=(nativeDealOptions.workflows||[]).filter(x=>String(x.pipeline_id)===String(pipeline));return {pipeline:wf[0]?.pipeline_name||'Satış xətti',stage:wf.find(x=>String(x.stage_id)===String(stage))?.stage_name||'Mərhələ'};}
-  function fillNativeStages(selected=''){const p=$('nativeDealPipeline').value,rows=nativeDealOptions.workflows.filter(x=>String(x.pipeline_id)===p);$('nativeDealStage').innerHTML=rows.map(x=>`<option value="${esc(x.stage_id)}">${esc(x.stage_name)}</option>`).join('');if(selected)$('nativeDealStage').value=selected;syncNativeCreateStages()}
+  function fillNativeStages(selected=''){const p=$('nativeDealPipeline').value,rows=nativeDealOptions.workflows.filter(x=>String(x.pipeline_id)===p&&(showNativeDealStage(p,x.stage_id)||$('nativeDealId').value&&String(x.stage_id)===String(selected)));$('nativeDealStage').innerHTML=rows.map(x=>`<option value="${esc(x.stage_id)}">${esc(x.stage_name)}</option>`).join('');if(selected)$('nativeDealStage').value=selected;syncNativeCreateStages()}
   function syncNativeCreateStages(){
     const field=$('nativeDealStageCombined'),value=JSON.stringify([$('nativeDealPipeline').value,$('nativeDealStage').value]),groups=new Map();
     field.replaceChildren();
     for(const row of nativeDealOptions.workflows||[]){
       const id=String(row.pipeline_id);
+      if(!showNativeDealStage(id,row.stage_id)&&(!($('nativeDealId').value)||nativeDealStageKey(id,row.stage_id)!==value))continue;
       if(!groups.has(id)){const group=document.createElement('optgroup');group.label=row.pipeline_name;groups.set(id,group);field.append(group);}
       groups.get(id).append(new Option(row.stage_name,JSON.stringify([id,String(row.stage_id)])));
     }
     field.disabled=!field.options.length;
     field.value=value;
-    if(!field.value&&field.options[0])field.value=field.options[0].value;
+    if(!field.value&&field.options[0]){
+      field.value=field.options[0].value;
+      const [pipeline,stage]=JSON.parse(field.value);
+      $('nativeDealPipeline').value=pipeline;
+      $('nativeDealStage').replaceChildren(...nativeDealOptions.workflows
+        .filter(row=>String(row.pipeline_id)===pipeline&&showNativeDealStage(pipeline,row.stage_id))
+        .map(row=>new Option(row.stage_name,String(row.stage_id))));
+      $('nativeDealStage').value=stage;
+    }
   }
   async function editNativeDeal(id){if(!nativeAction('deals','update'))return;resetNativeDealForm();try{await loadNativeDealOptions();const d=await api('/api/platform/crm/native/deals/'+id),x=d.deal;nativeDealRelationContext={...x,expected_tenant_id:state.me?.tenant_id,expected_user_id:String(state.me?.telegram_id||'')};configureEditorDeletion('nativeDealModal','deal',x,x.actions?.delete??nativeAction('deals','delete'));$('nativeDealCompany').disabled=!nativeDealCompanyRelationAllowed(false,x)&&!nativeDealCompanyRelationAllowed(true,x);$('nativeDealId').value=x.id;
     $('nativeDealClientNameField').hidden=$('nativeDealClientPhoneField').hidden=false;
@@ -1748,7 +1776,11 @@ body[data-app-ui=kwid] .app-avatar-button{position:relative;border-radius:50%}
     nativeDealRelationContext=null;window.tenantCrmSaveReceipt?.clear('nativeDealSyncReceipt');$('nativeDealForm').reset();$('nativeDealId').value='';$('nativeDealChannel').value='';$('nativeDealConversation').value='';$('nativeDealCompany').dataset.current='';fillNativeStages();$('nativeDealForm').dataset.dirty='false'};$('nativeDealPipeline').onchange=()=>fillNativeStages();
   $('nativeDealStageCombined').onchange=event=>{
     const [pipeline,stage]=JSON.parse(event.target.value);$('nativeDealPipeline').value=pipeline;fillNativeStages(stage);
-  };$('nativeDealForm').onsubmit=async e=>{e.preventDefault();const form=e.currentTarget,button=form.querySelector('[type=submit]');if(button.disabled)return;button.disabled=true;button.dataset.saving='true';const id=$('nativeDealId').value,draft=dialogDealDraft;const body={title:$('nativeDealTitle').value,pipeline_id:$('nativeDealPipeline').value,stage_id:$('nativeDealStage').value,contact_id:$('nativeDealContact').value||null,responsible_id:$('nativeDealResponsible').value||null,channel_id:$('nativeDealChannel').value||null,conversation_id:$('nativeDealConversation').value,description:$('nativeDealDescription').value};
+  };$('nativeDealForm').onsubmit=async e=>{e.preventDefault();const form=e.currentTarget,button=form.querySelector('[type=submit]');if(button.disabled)return;
+    if(!$('nativeDealId').value&&!$('nativeDealStageCombined').value){
+      notice('nativeDealModalError',({ru:'Нет выбранных этапов. Включите нужный этап в настройках столбцов.',en:'No stages selected. Enable a stage in column settings.',az:'Mərhələ seçilməyib. Sütun ayarlarında mərhələni aktiv edin.'})[window.tenantI18n?.language]||'Mərhələ seçilməyib.');return;
+    }
+    button.disabled=true;button.dataset.saving='true';const id=$('nativeDealId').value,draft=dialogDealDraft;const body={title:$('nativeDealTitle').value,pipeline_id:$('nativeDealPipeline').value,stage_id:$('nativeDealStage').value,contact_id:$('nativeDealContact').value||null,responsible_id:$('nativeDealResponsible').value||null,channel_id:$('nativeDealChannel').value||null,conversation_id:$('nativeDealConversation').value,description:$('nativeDealDescription').value};
     if(id&&nativeDealRelationContext){
       const x=nativeDealRelationContext,name=$('nativeDealClientName').value.trim(),phone=$('nativeDealClientPhone').value.trim();
       if(name!==(x.client_name_override??x.contact_name??''))body.client_name_override=name;
