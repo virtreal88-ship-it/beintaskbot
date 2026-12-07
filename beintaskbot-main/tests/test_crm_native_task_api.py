@@ -104,7 +104,11 @@ class ApiTests(unittest.TestCase):
         self.assertEqual(_task_customer_search('Əli_%')[1],[r'%Əli\_\%%'])
         predicate,args=_task_customer_search('050 123 45 67')
         self.assertIn('c.phone',predicate)
-        self.assertEqual(args,[['%0501234567%','%994501234567%']])
+        self.assertIn('= ANY(%s)',predicate)
+        self.assertEqual(args,[['994501234567','0501234567','501234567']])
+        partial, partial_args=_task_customer_search('050 123')
+        self.assertIn('LIKE ANY(%s)',partial)
+        self.assertEqual(partial_args,[['%050123%','%99450123%']])
         for value in ('A','123','%_','A'*101,'word '*6):
             with self.assertRaises(NativeTaskAccessError):
                 _task_customer_search(value)
