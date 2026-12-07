@@ -29,7 +29,9 @@ def migrate(cur):
 
 def _inherited(cur, profile, row):
     name, phone = row.get('contact_name') or '', row.get('phone') or ''
-    if row['source'] != 'native':
+    # Once the task has a readable linked contact, related documents
+    # cannot substitute a different customer's name or phone in the detail.
+    if row['source'] != 'native' or row.get('contact_card_id'):
         return name, phone
     tenant = profile['tenant_id']
     case = row.get('related_case_id')

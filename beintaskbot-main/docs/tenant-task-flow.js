@@ -188,7 +188,8 @@
       window.tenantContactsDirectory.openLegacyContext(target,{isCurrent});
   }
   function taskContactMarkup(source,row){
-    const label=esc([row.contact_name,row.phone].filter(Boolean).join(' · '));
+    const name=row.customer_name??row.contact_name??'',phone=row.customer_phone??row.phone??'';
+    const label=esc([name,phone&&!name.includes(phone)?phone:''].filter(Boolean).join(' · '));
     return label&&taskContactTarget(source,row)?'<a class="task-feed-client" href="#nativeEntityCard" data-task-contact-open="'+esc(row.id)+'">'+label+'</a>':label;
   }
   function bindFallbackTaskCards(host,source){

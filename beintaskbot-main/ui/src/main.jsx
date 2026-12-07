@@ -501,8 +501,9 @@ function TasksTable({ rows = [], settings = {} }) {
       {rows.map(task => {
         const id = String(task.id || task.kommo_task_id), status = task.status || (task.completed ? 'completed' : 'open');
         const source = taskSourceOf(task,settings), native = source === 'native';
-        const clientName = task.contact_name || task.deal_title || '';
-        const clientText = [clientName, task.phone && !clientName.includes(task.phone) ? task.phone : ''].filter(Boolean).join(' · ');
+        const clientName = task.customer_name ?? task.contact_name ?? '';
+        const clientPhone = task.customer_phone ?? task.phone ?? '';
+        const clientText = [clientName, clientPhone && !clientName.includes(clientPhone) ? clientPhone : ''].filter(Boolean).join(' · ');
         return <Flex key={taskKeyOf(task,settings)} data-task-open-surface={id} data-task-feed-source={source} role={settings.onOpen ? "group" : undefined} tabIndex={settings.onOpen ? 0 : undefined} aria-label={String(task.display_title || task.text || labels.text)} cursor={settings.onOpen ? "pointer" : undefined}
           onDragStartCapture={()=>{dragged.current=true;}} onDragEndCapture={()=>{setTimeout(()=>{dragged.current=false;},0);}}
           onClick={event=>{if(!settings.onOpen || dragged.current || event.defaultPrevented || event.target.closest('button,a,input,select,textarea,label,[role="button"]'))return;settings.onOpen(id,task);}}

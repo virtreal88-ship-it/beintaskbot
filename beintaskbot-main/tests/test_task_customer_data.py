@@ -11,6 +11,17 @@ from tenant_task_customer import handler, _input
 from tenant_task_flow import TaskFlowError
 
 
+def test_linked_task_customer_not_replaced_by_another_document():
+    from unittest.mock import Mock
+    from tenant_task_customer import _inherited
+    cursor = Mock()
+    task = dict(source='native', contact_card_id=CONTACT, contact_name='Selected customer', phone='',
+                related_case_id='different-customer-case', ordinary_case_read=True,
+                related_deal_id='different-customer-deal', ordinary_deal_read=True)
+    assert _inherited(cursor, {'tenant_id':A}, task) == ('Selected customer', '')
+    cursor.execute.assert_not_called()
+
+
 def _app(f):
     app=web.Application()
     external,_=_task_apis(f)
