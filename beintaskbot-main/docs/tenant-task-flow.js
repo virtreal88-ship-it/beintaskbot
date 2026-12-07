@@ -666,10 +666,24 @@
       return window.tenantOperator?.openDialog(route,false,'',{replaceHistoryEntry:true});
     };
     if(key==='dialog')mountedTaskTab=window.tenantTaskDialogTab.mount(host,{source:value.source,row:value.task,isCurrent,api:scopedApi,scope,member:profile.member,openFull});
-    else mountedTaskTab=window.tenantTaskCompanyTab.mount(host,{source:value.source,row:value.task,scope,isCurrent,onSaved:receipt=>{
-      if(!isCurrent()||!receipt||typeof receipt!=='object')return;
-      if(typeof receipt.company_name==='string'||receipt.company_name===null){value.task={...value.task,operator_company_name:receipt.company_name};renderCard();}
-    }});
+    else {
+      const workspace=document.createElement('div');host.append(workspace);
+      mountedTaskTab=window.tenantTaskCompanyTab.mount(workspace,{source:value.source,row:value.task,scope,isCurrent,onSaved:receipt=>{
+        if(!isCurrent()||!receipt||typeof receipt!=='object')return;
+        if(typeof receipt.company_name==='string'||receipt.company_name===null){value.task={...value.task,operator_company_name:receipt.company_name};renderCard();}
+      }});
+      if(value.source==='native'&&value.task.related_company){
+        const link=document.createElement('button');link.type='button';link.className='outline';
+        link.textContent=({ru:'Открыть карточку компании',az:'Şirkət kartını aç',en:'Open company card'}[window.tenantI18n?.language]||'Şirkət kartını aç');
+        link.onclick=()=>{
+          if(!isCurrent())return;
+          if(value.task.related_company.ordinary_read===false)return openLinkedDocument(value.task,'company');
+          hide($('taskFlowCard'),false);
+          return window.tenantTaskBridge?.restoreOrigin('company',value.task.related_company.id);
+        };
+        host.append(link);
+      }
+    }
   }
   function renderCustomer(body,value){
     const row=value.task,words=tabWords(),labels=formLabels(),c=text();
