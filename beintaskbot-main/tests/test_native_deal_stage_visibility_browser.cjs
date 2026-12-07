@@ -22,7 +22,10 @@ function stageFixture(){
     if(u.pathname==='/api/platform/crm/native/deals'){
       if(u.searchParams.has('options'))return reply({workflows,contacts:[],members:[]});
       if(u.searchParams.has('contact_search'))return reply({contacts:[customer]});
-      if(opt.method==='POST'){const body=JSON.parse(opt.body);fixtureDealPosts.push(body);return reply({deal:{...deal,...body,title:'Fixture deal'}});}
+      if(opt.method==='POST'){
+        if(window.rejectFixtureSave)return Promise.resolve(new Response(JSON.stringify({success:false,error:'scoped_relation_sync_not_configured'}),{status:409,headers:{'Content-Type':'application/json'}}));
+        const body=JSON.parse(opt.body);fixtureDealPosts.push(body);return reply({deal:{...deal,...body,title:'Fixture deal'}});
+      }
       return reply({deals:[deal,{...deal,id:'10000000-0000-4000-8000-000000000102',stage_id:'14',stage_name:'Неразобранное',title:'Inbox fixture'}]});
     }
     if(u.pathname==='/api/platform/crm/native/deals/'+id)return reply({deal});
@@ -82,6 +85,17 @@ function stageFixture(){
   await create.locator('[data-native-deal-selected-person] .deal-person-avatar').waitFor();
   assert.equal(await create.locator('[data-native-deal-selected-person] [data-deal-client-phone]').innerText(),'0505054455');
   assert.equal(await create.getByRole('button',{name:'Detach',exact:true}).isVisible(),true);
+  const panel=create.locator('.deal-info-panel');
+  const before=await panel.boundingBox();
+  await page.evaluate(()=>window.rejectFixtureSave=true);
+  await form.evaluate(node=>node.requestSubmit());
+  const warning=create.locator('#nativeDealModalError');
+  await warning.waitFor();
+  assert.equal(await warning.evaluate(node=>getComputedStyle(node).position),'fixed');
+  const after=await panel.boundingBox();
+  assert.deepEqual(after,before);
+  assert.equal(await page.evaluate(()=>fixtureDealPosts.length),1);
+  await page.evaluate(()=>window.rejectFixtureSave=false);
   await form.evaluate(node=>node.requestSubmit());
   await page.waitForFunction(()=>fixtureDealPosts.length===2);
   const submitted=await page.evaluate(()=>fixtureDealPosts[1]);
