@@ -198,10 +198,12 @@ def test_postgres_exact_verified_phone_links_unbound_whatsapp_and_deal_both_ways
     assert linked_dialogs(f['profile'], 'native', deal)['dialogs'] == []
     contact = _contact(f, 'Explicitly linked client', number)
     other = '+12025550128'
-    _dialog(f, '12025550128@s.whatsapp.net', 9006,
+    _dialog(f, '12025550128@s.whatsapp.net', 9098,
             phone=other[1:], identity='12025550128@s.whatsapp.net')
-    linked_deal = _deal(f, 'Deal with client and stale source phone', contact=contact, phone=other)
-    related = linked_dialogs(f['profile'], 'native', linked_deal)['dialogs']
+    f['db'].execute('UPDATE saas_crm_native_deals SET contact_id=%s::uuid,dialog_phone=%s WHERE tenant_id=%s::uuid AND id=%s::uuid',
+                    (contact, other, f['tenant'], deal))
+    f['db'].commit()
+    related = linked_dialogs(f['profile'], 'native', deal)['dialogs']
     assert [(row['conversation_id'], row['customer_phone'], row['relation'])
             for row in related] == [(route['conversation_id'], number, 'contact')]
 

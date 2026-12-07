@@ -1095,11 +1095,11 @@ body[data-app-ui=kwid] .app-avatar-button{position:relative;border-radius:50%}
           row.textContent=c[entry.kind]+' · '+at.toLocaleString(({ru:'ru-RU',az:'az-AZ',en:'en-GB'})[lang]||'az-AZ');
           list.append(row);
         }
-        notice.textContent=list.children.length?'':c.empty;
+        notice.textContent='';section.hidden=!list.children.length;
         if(response.next_before===before&&before)throw Error('invalid_lifecycle_cursor');
         before=typeof response.next_before==='string'&&/^[0-9a-f-]{36}$/i.test(response.next_before)?response.next_before:null;
         button.hidden=!before;button.textContent=c.more;
-      }catch{if(current()&&section.isConnected){notice.textContent=c.error;button.hidden=false;button.textContent=c.again;}}
+      }catch{if(current()&&section.isConnected){notice.textContent=c.error;button.hidden=true;}}
       finally{busy=false;button.disabled=false;}
     };
     button.onclick=load;void load();
@@ -1257,7 +1257,7 @@ body[data-app-ui=kwid] .app-avatar-button{position:relative;border-radius:50%}
     };
     return true;
   }
-  function renderNativeDealCard(x,current,historyContext){
+  function renderNativeDealCard(x,current,_historyContext){
     const body=$('nativeEntityBody'),modal=$('nativeEntityCard'),card=window.tenantKommoDealCard,c=card.copy();
     const labels=({ru:{edit:'Редактировать',link:'Привязать',unlink:'Отвязать',tasks:'Задачи',open:'Открыть',empty:'К сделке пока не привязаны задачи.'},
       en:{edit:'Edit',link:'Link',unlink:'Unlink',tasks:'Tasks',open:'Open',empty:'No tasks linked to this deal.'},
@@ -1334,12 +1334,8 @@ body[data-app-ui=kwid] .app-avatar-button{position:relative;border-radius:50%}
       sections.push({key:'history',label:c.history,node,load:()=>{
         if(loaded)return;loaded=true;
         void mountNativeDealSources(node,x.id,current,modal);
-        mountNativeDealLifecycle(node,x.id,current);
+        if(!Array.isArray(x.feed_events))mountNativeDealLifecycle(node,x.id,current);
         void mountNativeDealEvidence(node,x.id,current,modal);
-        if(historyContext&&window.tenantCrmSyncHistory){
-          const sync=document.createElement('div');node.append(sync);
-          window.tenantCrmSyncHistory.mount({type:'deal',id:x.id,parent:sync,context:historyContext,current,readable:true});
-        }
       }});
     }
     const stage=document.createElement('div');stage.className='deal-stage-bar';

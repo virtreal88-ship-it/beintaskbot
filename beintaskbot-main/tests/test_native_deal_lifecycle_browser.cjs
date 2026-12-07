@@ -3,6 +3,10 @@ const {chromium}=require(process.env.PLAYWRIGHT_PATH||'../.support-test-deps/nod
 const html=fs.readFileSync('docs/tenant-app.html','utf8');
 const section=html.slice(html.indexOf('  function mountNativeDealLifecycle('),html.indexOf('  async function mountNativeDealSources('));
 assert.match(section,/mountNativeDealLifecycle/);
+const nativeCard=html.slice(html.indexOf('  function renderNativeDealCard('),html.indexOf('  function dealOpenError('));
+assert.match(nativeCard,/mountNativeDealInline/, 'keep the top customer editor');
+assert.doesNotMatch(nativeCard,/data-deal-unlink-contact|tenantCrmSyncHistory\.mount/, 'do not mount duplicate contact or technical history in the deal card');
+
 const sourceLinks=html.slice(html.indexOf('  async function mountNativeDealSources('),html.indexOf('  async function mountNativeDealEvidence('));
 const evidence=html.slice(html.indexOf('  async function mountNativeDealEvidence('),html.indexOf('  function renderNativeDealCard('));
 (async()=>{
