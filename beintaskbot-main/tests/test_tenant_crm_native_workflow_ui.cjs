@@ -18,6 +18,7 @@ const dom=new JSDOM(html,{
    if(path==='/api/platform/crm/native/companies')return result({companies:[]});
    if(optionFailure&&method==='GET'&&new URL(url,'https://example.test').searchParams.has('options')&&(path.endsWith('/native/deals')||path.endsWith('/native/tasks')))return {ok:false,status:503,json:async()=>({success:false,error:'Mock option service unavailable'})};
    if(path==='/api/platform/crm/native/deals'&&method==='GET'&&new URL(url,'https://example.test').searchParams.has('options'))return result({workflows:[{pipeline_id:'pipeline-1',pipeline_name:'Pipeline A',stage_id:'stage-1',stage_name:'New'}],contacts,companies:[],members:[{telegram_id:7,display_name:'Operator'}]});
+   if(path==='/api/platform/crm/native/deals'&&method==='GET'&&new URL(url,'https://example.test').searchParams.has('contact_search'))return result({contacts});
    if(path==='/api/platform/crm/native/deals'&&method==='GET')return result({deals});
    if(path==='/api/platform/crm/native/deals'&&method==='POST'){const x={id:'deal-'+(deals.length+1),title:body.title,pipeline_id:body.pipeline_id,stage_id:body.stage_id};deals.push(x);return result({deal:x});}
    if(path==='/api/platform/crm/native/tasks'&&method==='GET'&&new URL(url,'https://example.test').searchParams.has('options')){const query=new URL(url,'https://example.test').searchParams;assert.equal(query.get('expected_tenant_id'),member.tenant_id);assert.equal(query.get('expected_user_id'),String(member.telegram_id));return result({deals:[{id:'deal-1',title:'Deal A'}],members:[{telegram_id:7,display_name:'Operator'}],selected_deal_id:query.get('deal_id'),assignment:{scope:'self',criterion:'active_tasks_view_update',status:'ready',can_manage_employees:false,settings_available:false}});}
@@ -42,8 +43,13 @@ const w=dom.window,d=w.document,wait=()=>new Promise(resolve=>setTimeout(resolve
  d.getElementById('nativeContactName').value='New contact';d.getElementById('nativeContactPhone').value='+994501234567';d.getElementById('nativeContactForm').requestSubmit();await wait();await wait();
  assert.equal(contacts.length,1);assert(d.getElementById('customersList').textContent.includes('New contact'),'contact list refreshes after API save');
  w.tenantAppNavigate('deals',true);await wait();d.getElementById('nativeDealCreate').click();await wait();
- d.getElementById('nativeDealTitle').value='New deal';d.getElementById('nativeDealPipeline').value='pipeline-1';d.getElementById('nativeDealStage').value='stage-1';d.getElementById('nativeDealForm').requestSubmit();await wait();await wait();
+ const search=d.querySelector('#nativeDealContactLookup input');search.value='New contact';search.dispatchEvent(new w.Event('input',{bubbles:true}));
+ for(let i=0;i<30&&!d.querySelector('#nativeDealContactLookup .native-deal-results button');i++)await wait();
+ d.querySelector('#nativeDealContactLookup .native-deal-results button').click();
+ d.getElementById('nativeDealTitle').value='New deal';d.getElementById('nativeDealForm').requestSubmit();await wait();await wait();
  assert.equal(deals.length,1);assert(d.getElementById('dealsList').textContent.includes('New deal'),'deal list refreshes after API save');
+ assert.equal(writes.find(x=>x.path==='/api/platform/crm/native/deals'&&x.method==='POST').body.contact_id,contacts[0].id);
+ d.querySelector('[data-crm-close="nativeDealModal"]').click();
  w.tenantAppNavigate('tasks',true);await wait();d.getElementById('nativeTaskCreate').click();await wait();
  d.getElementById('nativeTaskText').value='Past due test task';d.getElementById('nativeTaskResponsible').value='7';d.getElementById('nativeTaskDue').value='2020-01-01T10:00';d.getElementById('nativeTaskForm').requestSubmit();await wait();await wait();
  assert.equal(tasks.length,1);assert.equal(writes.find(x=>x.path==='/api/platform/crm/native/tasks'&&x.method==='POST').body.due_at,'2020-01-01T06:00:00.000Z');assert(d.getElementById('nativeTasksList').textContent.includes('Past due test task'),'task list refreshes after API save');
