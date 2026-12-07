@@ -2167,9 +2167,9 @@ body[data-app-ui=kwid] .app-avatar-button{position:relative;border-radius:50%}
 <script src="/assets/tenant-horizontal-scroll.js"></script>
 <script src="/assets/tenant-mobile-crm-toolbar.js"></script>
 <style>
-/* Task tabs share the same viewport as the embedded conversation. */
-:is(#taskFlowCard,#nativeCompanyModal,#nativeEntityCard[data-type="company"]) .crm-modal-card{
-  width:min(1080px,calc(100% - 32px))!important;height:min(800px,calc(100dvh - 32px));
+/* The create form and every task tab use the same modal dimensions. */
+:is(#nativeTaskModal,#taskFlowCard,#nativeCompanyModal,#nativeEntityCard[data-type="company"]) .crm-modal-card{
+  width:min(680px,100%)!important;height:min(564px,calc(100dvh - 40px));
   max-width:none;max-height:100%;box-sizing:border-box;display:flex;flex-direction:column;
 }
 #taskFlowCard .modal-head,#taskFlowCard #taskDetailTabs{flex:none}
@@ -2178,9 +2178,12 @@ body[data-app-ui=kwid] .app-avatar-button{position:relative;border-radius:50%}
 }
 #taskFlowCard[data-task-dialog-active] #taskAlternatePanel:not([hidden]){overflow:hidden}
 @media(max-width:700px){
-  :is(#taskFlowCard,#nativeCompanyModal,#nativeEntityCard[data-type="company"]){padding:0}
-  :is(#taskFlowCard,#nativeCompanyModal,#nativeEntityCard[data-type="company"]) .crm-modal-card{
-    width:100%!important;height:100dvh;max-height:100dvh;
+  :is(#nativeTaskModal,#taskFlowCard,#nativeCompanyModal,#nativeEntityCard[data-type="company"]){
+    padding:max(12px,env(safe-area-inset-top)) 0 max(12px,env(safe-area-inset-bottom));align-items:center;
+  }
+  :is(#nativeTaskModal,#taskFlowCard,#nativeCompanyModal,#nativeEntityCard[data-type="company"]) .crm-modal-card{
+    width:100%!important;height:min(640px,calc(100dvh - max(12px,env(safe-area-inset-top)) - max(12px,env(safe-area-inset-bottom))));
+    max-height:100%;
   }
 }
 .crm-header-actions{display:flex;align-items:center;justify-content:flex-end;gap:10px;margin-inline-start:auto;flex-shrink:0}
