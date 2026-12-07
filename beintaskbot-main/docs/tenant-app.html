@@ -2583,6 +2583,11 @@ body[data-app-ui=kwid] .app-avatar-button{position:relative;border-radius:50%}
 #nativeDealInlineForm .deal-info-edit-grid{margin-block-end:4px}
 #nativeDealInfoPanel:has(#nativeDealInlineForm){padding-block:12px}
 #nativeEntityCard.deal-conversation[data-type=deal][data-crm-header]>.modal-card>.crm-modal-actions{display:none}
+/* The native modal's general label styles must not override the shared composer. */
+#nativeEntityCard[data-type=deal] .deal-feed-compose-footer>.deal-feed-compose-due:not([hidden]){
+  display:flex;align-items:center;gap:6px;flex:0 1 auto;flex-wrap:nowrap;width:max-content;min-width:0;margin:0 auto 0 0
+}
+#nativeEntityCard[data-type=deal] .deal-feed-compose-footer>.deal-feed-compose-due input{margin-block:0}
 :is(#nativeDealInlineForm,#kommoDealInlineForm) .deal-info-metadata-row select[name=responsible_id]{box-sizing:border-box;height:36px;min-height:36px;padding-block:6px}
 #nativeDealInlineForm .deal-info-metadata>.deal-info-metadata-row:not(label):has(+ .deal-info-metadata-row [data-deal-created-at]){padding-block:4px}
 #crmRecordRemoval{position:fixed;inset:0;margin:auto;box-sizing:border-box;width:min(420px,calc(100% - 32px));max-height:calc(100dvh - 32px);overflow:auto;padding:20px;border:1px solid var(--line);border-radius:14px;background:var(--card,#fff);color:var(--ink)}
