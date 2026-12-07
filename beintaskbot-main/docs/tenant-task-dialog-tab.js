@@ -59,8 +59,9 @@
       observer=new MutationObserver(()=>{if(!alive())release();});
       observer.observe(modal,{subtree:true,childList:true,attributes:true,attributeFilter:['class','hidden']});
     }
+    const validScope=()=>uuid(scope?.expected_tenant_id)&&/^[-]?[1-9][0-9]{0,18}$/.test(String(scope?.expected_user_id||''));
     async function get(path,params,signal){
-      if(!uuid(scope?.expected_tenant_id)||!/^[-]?[1-9][0-9]{0,18}$/.test(String(scope?.expected_user_id||'')))throw Object.assign(new Error('scope'),{status:403});
+      if(!validScope())throw Object.assign(new Error('scope'),{status:403});
       const query=new URLSearchParams({...params,expected_tenant_id:scope.expected_tenant_id,expected_user_id:scope.expected_user_id});
       const res=await fetch(path+'?'+query,{method:'GET',cache:'no-store',credentials:'same-origin',redirect:'error',signal});
       if(!res.ok)throw Object.assign(new Error('linked_dialog_unavailable'),{status:res.status});
@@ -105,6 +106,30 @@
         author_name:item.outgoing===1?c.account:peer||c.participant,happened_at:item.sent_at,body:item.body,
         message_type:Array.isArray(item.attachments)&&item.attachments.length?c.media:''}))};
     };
+    async function instagramOrigins(signal){
+      if(!validScope())throw Object.assign(new Error('scope'),{status:403});
+      // The existing document-origin resolver is a read-only action behind
+      // POST: it independently reauthorizes the task and each native route.
+      const res=await fetch('/api/platform/dialog-documents',{method:'POST',credentials:'same-origin',cache:'no-store',
+        redirect:'error',signal,headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'instagram_origins',
+          kind:'task',id:row.id,expected_tenant_id:scope.expected_tenant_id,expected_user_id:scope.expected_user_id})});
+      if(!res.ok)throw Object.assign(new Error('instagram_origin_unavailable'),{status:res.status});
+      const data=await res.json();
+      if(data?.success!==true||!Array.isArray(data.result?.routes))throw new Error('invalid_instagram_routes');
+      return data.result.routes.filter(r=>r?.provider==='instagram'&&exactRoute(r)&&
+        r.channel_id===window.tenantProfileSnapshot?.capabilities?.instagram_inbox&&/^[a-f0-9]{64}$/.test(r.source_revision||''))
+        .map(r=>({...r,nativeInstagram:true}));
+    }
+    const instagramHistory=(route,access)=>async(before,signal)=>{
+      const started=Date.now();
+      const page=await get('/api/platform/integrations/instagram/dialogs',{thread:route.conversation_id,
+        source_revision:route.source_revision,limit:'50',...(before?{before}:{})},signal);
+      if(Date.now()-started>=15000||page.work?.source_revision!==route.source_revision||!Array.isArray(page.messages)
+          ||access&&(!page.independent_read_scope||await access.ready()!=='allowed'||!access.allows(page.independent_read_scope)))
+        throw Object.assign(new Error('invalid_instagram_receipt'),{status:409});
+      return {accessUntil:started+15000,messages:page.messages,
+        next_before:page.more===true?String(page.messages[0]?.id||''):null};
+    };
     function bubble(item,allowAttachment){
       const article=node('article','operator-message task-chat-message');
       article.dataset.direction=item.direction==='outgoing'?'outgoing':'incoming';
@@ -115,7 +140,7 @@
       }
       return article;
     }
-    function transcript(readPage,selected,{route=null,attachments=false,retry}={}){
+    function transcript(readPage,selected,{route=null,attachments=false,retry,openGuard=null}={}){
       const controller=new AbortController();
       request=controller;
       const toolbar=node('div','operator-history-tools task-chat-tools');
@@ -126,25 +151,31 @@
       if(route&&openFull)toolbar.append(button(c.open,()=>{if(selected())void openFull(route);}));
       conversation.replaceChildren(toolbar,log);
       const seen=new Set();
-      let cursor=null,pending=false,accessUntil=0,accessTimer=0;
+      let cursor=null,pending=false,accessUntil=0,accessTimer=0,guard=null;
+      const protectedRoute=route?.zernio===true||route?.nativeInstagram===true;
       function expire(){
         if(!selected()||!accessUntil||Date.now()<accessUntil)return;
         conversation.replaceChildren();
         setNotice(c.unavailable,false,retry);
         cancel();
       }
-      if(route?.zernio===true){
-        clearAccess=()=>{clearTimeout(accessTimer);document.removeEventListener('visibilitychange',expire);};
+      if(protectedRoute){
+        clearAccess=()=>{clearTimeout(accessTimer);guard?.close();document.removeEventListener('visibilitychange',expire);};
         document.addEventListener('visibilitychange',expire);
       }
+      function revoke(){
+        if(!selected())return;
+        cancel();setNotice(c.unavailable,false,retry);
+      }
+      if(openGuard)guard=openGuard(revoke);
       async function load(before=null){
         if(pending||!selected())return;
         pending=true;earlier.disabled=true;setNotice(c.loading,true);
         try{
-          const page=await readPage(before,controller.signal);
+          const page=await readPage(before,controller.signal,guard);
           if(!selected()||controller.signal.aborted)return;
           if(!Array.isArray(page?.messages)||page.messages.length>100)throw new Error('invalid_history');
-          if(route?.zernio===true){
+          if(protectedRoute){
             accessUntil=page.accessUntil;
             if(Date.now()>=accessUntil){expire();return;}
             clearTimeout(accessTimer);accessTimer=setTimeout(expire,accessUntil-Date.now());
@@ -168,7 +199,7 @@
         }catch(error){
           if(!selected()||controller.signal.aborted)return;
           const denied=[401,403,404,409].includes(error.status);
-          if(denied){conversation.replaceChildren();setNotice(c.unavailable);}
+          if(denied){cancel();setNotice(c.unavailable);}
           else setNotice(c.error,false,before?()=>void load(before):retry);
         }finally{pending=false;if(selected())earlier.disabled=false;}
       }
@@ -186,8 +217,13 @@
       if(entry.kind==='deal-history'){transcript(dealHistory(route),active,{route,retry});return;}
       if(route.provider==='tiktok'&&route.zernio===true){transcript(zernioHistory(route),active,{route,retry});return;}
       if(route.provider==='instagram'&&route.nativeInstagram===true){
-        if(openFull)conversation.append(button(c.open,()=>{if(active())void openFull(route);}));
-        setNotice(openFull?'':c.unavailable);
+        const actor=member||window.tenantProfileSnapshot?.member||window.tenantOperator?.member;
+        const rights=window.tenantDialogReadAccess;
+        if(actor?.tenant_id!==scope?.expected_tenant_id||String(actor?.telegram_id)!==String(scope?.expected_user_id)){
+          setNotice(c.unavailable);return;
+        }
+        const openGuard=rights?.eligible(actor,route)?onLost=>rights.start(actor,route,{onLost}):null;
+        transcript((before,signal,access)=>instagramHistory(route,access)(before,signal),active,{route,retry,openGuard});
         return;
       }
       let embedded;
@@ -245,6 +281,16 @@
           if(Array.isArray(result?.dialogs))for(const route of result.dialogs.filter(exactRoute))
             entries.push({key:routeKey(route),kind:'operator',route});
           if(!entries.length&&result?.case_history_only===true)entries.push({key:'case-history',kind:'case-history'});
+        }
+        if(!entries.length&&source==='native'&&uuid(row?.id)&&window.tenantProfileSnapshot?.capabilities?.instagram_inbox){
+          try{
+            const routes=await instagramOrigins(controller.signal);
+            if(!relevant())return;
+            for(const route of routes)entries.push({key:routeKey(route),route,kind:'operator'});
+          }catch(error){
+            if(!relevant())return;
+            if(!readableDeal&&![401,403,404,409].includes(error.status))throw error;
+          }
         }
         if(!entries.length&&readableDeal){
           const {result}=await get('/api/platform/ai/dialogs/for-deal',{source,deal_id:deal},controller.signal);

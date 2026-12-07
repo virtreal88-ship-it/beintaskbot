@@ -123,3 +123,41 @@ test('multiple verified deals require selecting a conversation, even on the Komm
   assert.equal(selected.conversation_id,'other');
   h.release();dom.window.close();
 });
+test('Instagram task origin is looked up lazily and exact history waits for its independent read proof',async()=>{
+  const revision='b'.repeat(64), requests=[];
+  const instagram={provider:'instagram',channel_id:channel,conversation_id:'ig-thread',source_revision:revision};
+  const actor={tenant_id:scope.expected_tenant_id,telegram_id:42,role:'owner'};
+  let open, revoke, stopped=0;
+  const {mount,host,dom}=fixture(async(url,opts)=>{
+    requests.push(url);
+    if(url==='/api/platform/dialog-documents'){
+      assert.equal(opts.method,'POST');
+      assert.equal(JSON.parse(opts.body).action,'instagram_origins');
+      assert.equal(JSON.parse(opts.body).id,task);
+      return response({success:true,result:{routes:[{...instagram,channel_id:'wrong'},instagram]}});
+    }
+    const query=new URL(url,'https://crm.test').searchParams;
+    assert.equal(query.get('thread'),'ig-thread');
+    assert.equal(query.get('source_revision'),revision);
+    return response({work:{source_revision:revision},independent_read_scope:'the-scope',
+      messages:[{id:'i1',body:'verified text'}]});
+  });
+  dom.window.tenantProfileSnapshot={member:actor,capabilities:{instagram_inbox:channel}};
+  dom.window.tenantDialogReadAccess={eligible:()=>true,start:(_,r,callbacks)=>{
+    assert.equal(r.conversation_id,instagram.conversation_id);
+    revoke=callbacks.onLost;
+    return {ready:()=>new Promise(resolve=>{open=resolve;}),allows:s=>s==='the-scope',close(){stopped++;}};
+  }};
+  assert.equal(requests.length,0);
+  const h=mount({source:'native',row:{id:task}});
+  await flush();
+  assert.equal(requests.length,2);
+  assert.equal(host.getAttribute('aria-busy'),'true');
+  assert.doesNotMatch(host.textContent,/verified text/);
+  open('allowed');await flush();
+  assert.match(host.textContent,/verified text/);
+  revoke('revoked');
+  assert.doesNotMatch(host.textContent,/verified text/);
+  assert.equal(stopped,1);
+  h.release();dom.window.close();
+});
