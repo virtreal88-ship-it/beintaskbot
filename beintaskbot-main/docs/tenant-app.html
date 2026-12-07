@@ -2747,7 +2747,7 @@ body:has(#crmSaveSuccess:not([hidden])) :is(#nativeEntityCard,#dealModal,#taskFl
 :is(#nativeEntityCard,#dealModal,#taskFlowCard).show [role="alert"].notice:not([hidden]):not(:empty){
   position:fixed;inset:max(12px,env(safe-area-inset-top)) auto auto 50%;transform:translateX(-50%);z-index:16010;
   box-sizing:border-box;width:max-content;max-width:min(640px,calc(100vw - 28px));margin:0;
-  padding:10px 16px;border:1px solid var(--danger,#ad3e37);border-radius:9px;
+  padding:10px 16px;border:1px solid var(--danger,#ad3e37);border-radius:9px;pointer-events:none;
   color:var(--ink);background:var(--card);box-shadow:0 5px 24px #0003;overflow-wrap:anywhere;
 }
 body:has(.modal.show) :is(#nativeTasksNotice,#nativeDealsNotice,#nativeCompaniesNotice,#taskFeedPreferenceNotice,#dealFeedPreferenceNotice,#contactsSyncReceipt,#dealFeedSyncReceipt){display:none}
