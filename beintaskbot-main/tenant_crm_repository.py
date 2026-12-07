@@ -99,7 +99,8 @@ class CRMRepository:
                 rows = cur.fetchall()
                 from tenant_kommo_board_provenance import revisions
                 proof = revisions(cur,tenant_id,'leads',[row['kommo_lead_id'] for row in rows],
-                    expected_raw={str(row['kommo_lead_id']):row.get('raw') or {} for row in rows})
+                    expected_raw={str(row['kommo_lead_id']):row.get('raw') or {} for row in rows},
+                    **({'binding':binding} if binding else {}))
                 if binding:
                     from tenant_kommo_local_deal import project
                     rows = [project(row,row.pop('local_value'),proof.get(str(row['kommo_lead_id']))) for row in rows]

@@ -18654,6 +18654,8 @@ def _register_tenant_web_routes(app_web: web.Application) -> None:
         tenant_notification_settings_handler(NotificationSettingsContext(
             member=_tenant_member_from_request,preferences=tenant_notification_preferences,
             origin=CANONICAL_WEB_ORIGIN,platform_error=TenantPlatformError)))
+    from tenant_kommo_deal_customer import handler as kommo_deal_customer_handler
+    app_web.router.add_put('/api/platform/crm/deals/customer',kommo_deal_customer_handler(member=_tenant_member_from_request,origin=CANONICAL_WEB_ORIGIN,logger=logger))
     from tenant_kommo_deal_move_api import handler as kommo_deal_move_handler
     app_web.router.add_route('*','/api/platform/crm/deals/move-stage',
         kommo_deal_move_handler(_tenant_member_from_request,CANONICAL_WEB_ORIGIN,_tenant_kommo_service.request_bound,logger))

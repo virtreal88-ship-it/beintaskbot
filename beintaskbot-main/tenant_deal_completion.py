@@ -169,7 +169,7 @@ def _complete_local(store, profile, payload, reviewer):
                         (not policy.privileged and policy.requires_deal_approval())):
                     store.save({**envelope,'step':'waiting_approval'})
                     return {'approval_pending':True,'request_id':payload['request_id'],'local_only':True}
-                value = stage_value(primary,actual['pipeline_id'],142)
+                value = {**(overlay or {}),**stage_value(primary,actual['pipeline_id'],142)}
                 write(cur,binding,'leads',lead,value)
                 audit(cur,binding,actor,'kommo_deal_completed_local','kommo_lead',lead,
                       {'request_id':payload['request_id'],'reviewer_id':int(reviewer['telegram_id']) if reviewer else None})

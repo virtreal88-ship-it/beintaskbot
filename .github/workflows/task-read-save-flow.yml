@@ -79,6 +79,7 @@ jobs:
           tests/test_tenant_deal_view_preferences.py
           tests/test_task_read_save_flow_postgres.py
           tests/test_kommo_task_reschedule.py
+          tests/test_kommo_deal_customer_data.py
           tests/test_kommo_board_preflight.py
           tests/test_task_operator_company.py
           tests/test_task_customer_data.py
@@ -107,6 +108,7 @@ jobs:
           node tests/test_task_company_tab_ui.cjs
           node tests/test_task_move_flow.cjs
           node tests/test_kommo_task_move_flow.cjs
+          node tests/test_kommo_deal_customer_ui.cjs
           node tests/test_task_move_ui.cjs
           node tests/test_native_deal_board_ui.cjs
           node tests/test_kommo_board_columns.mjs

@@ -14,12 +14,21 @@ from tenant_policy import TenantPolicy
 
 
 def revision(proof, overlay):
-    return digest([proof, overlay['revision']]) if overlay else proof
+    return digest([proof, overlay['revision']]) if overlay and overlay.get('revision') else proof
 
 
 def project(row, overlay, proof):
-    if overlay:
+    if overlay and overlay.get('revision'):
         row = {**row, **{k: overlay[k] for k in ('status_id','pipeline_id','stage_name')}, 'local_only': True}
+    if proof and overlay and isinstance(overlay.get('customer'),dict):
+        customer=overlay['customer']
+        changes={}
+        if isinstance(customer.get('name'),str):
+            changes['contact_name']=customer['name']
+        if isinstance(customer.get('phone'),str):
+            changes.update(phone=customer['phone'],contact_phone=customer['phone'])
+        if changes:
+            row={**row,**changes}
     return {**row, 'source_revision': revision(proof, overlay) if proof else None}
 
 
@@ -32,7 +41,7 @@ def stage_value(profile, pipeline, stage):
 
 def locked_snapshot(cur, binding, ident):
     proof = require(cur, binding, 'leads', ident, None, allow_latest=True)
-    cur.execute("""SELECT tenant_id,pipeline_id,status_id,raw,deleted_at FROM saas_crm_deals
+    cur.execute("""SELECT tenant_id,pipeline_id,status_id,raw,deleted_at,contact_name,phone FROM saas_crm_deals
       WHERE tenant_id=%s::uuid AND kommo_lead_id=%s""",(binding.tenant_id,ident))
     row = cur.fetchone()
     if not row or row['deleted_at'] or not isinstance(row['raw'],dict) or row['raw'].get('source')=='connect':
@@ -72,7 +81,7 @@ def move(profile, payload, *, verify_only=False):
                 or (destination(payload)!=payload['expected_pipeline_id'] and payload['stage_id']==142)):
                 raise TaskFlowError('kommo_deal_changed',409)
             if visible != target:
-                overlay = stage_value(current,destination(payload),payload['stage_id'])
+                overlay = {**(overlay or {}),**stage_value(current,destination(payload),payload['stage_id'])}
                 write(cur,binding,'leads',ident,overlay)
                 audit(cur,binding,actor,'kommo_deal_stage_local','kommo_lead',ident,
                       {'from':visible,'to':target,'request_id':payload['request_id']})
@@ -98,9 +107,16 @@ def deal_projection(profile, row):
     # The base row has already passed the provider ACL. Do not grant visibility
     # solely because an overlay stage happens to be assigned to this actor.
     with _connect() as conn, conn.cursor() as cur:
+        cur.execute('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ')
         binding = current_binding(cur,profile['tenant_id'],lock=False)
         if not binding:
             return row
-        overlay = read(cur,binding,'leads',row['kommo_lead_id'])
-        candidate = project(row,overlay,row.get('source_revision'))
-        return candidate if TenantPolicy(profile).can_access_kommo_deal(candidate) else row
+        ident=str(row['kommo_lead_id'])
+        from tenant_kommo_board_provenance import revisions
+        proof=revisions(cur,binding.tenant_id,'leads',[ident],binding,expected_raw={ident:row['raw']}).get(ident)
+        overlay=read(cur,binding,'leads',ident) if proof else None
+        candidate=project(row,overlay,proof)
+        if not TenantPolicy(profile).can_access_kommo_deal(candidate):
+            return row
+        from tenant_kommo_deal_customer import display
+        return display(binding,ident,proof,profile,row,candidate,overlay)
