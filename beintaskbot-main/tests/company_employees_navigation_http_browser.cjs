@@ -276,8 +276,9 @@ assert(origin && actor && tenantA && tenantB, 'The real HTTP fixture must supply
           await page.locator('#nativeTaskCreate').click();
           await page.locator('#nativeTaskModal.show').waitFor();
           assert.equal(await page.locator('#taskSourceModal').count(), 0);
-          await page.locator('#nativeTaskStaff:not([hidden])').waitFor();
-          await page.locator('#nativeTaskStaff').click();
+          assert.equal(await page.locator('#nativeTaskStaff').count(), 0);
+          await page.locator('#nativeTaskModal :is([data-crm-header-close], .close):visible').click();
+          await page.evaluate(()=>tenantOpenSettingsSection('employees'));
           await visibleStaff(tenantA);
           assert.equal(await page.locator('#nativeTaskModal.show').count(), 0);
         }

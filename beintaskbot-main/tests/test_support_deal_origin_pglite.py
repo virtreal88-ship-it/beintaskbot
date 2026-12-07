@@ -151,6 +151,8 @@ def test_task_create_deal_commits_one_exact_link_and_replay_is_idempotent(db,mon
     assert str(first['deal']['id'])==ident
     assert first['binding']['link']['id']==ident
     assert binding.create_linked(PROFILE,'native',task,payload)['binding']==first['binding']
+    with pytest.raises(TaskFlowError):
+        binding.create_linked(PROFILE,'native',task,{**payload,'new_deal':{**payload['new_deal'],'title':'Changed after response loss'}})
     with pytest.raises(TaskFlowError) as err:
         binding.create_linked(PROFILE,'native',task,{**payload,'new_deal':{**payload['new_deal'],'id':new_id}})
     assert err.value.status==409

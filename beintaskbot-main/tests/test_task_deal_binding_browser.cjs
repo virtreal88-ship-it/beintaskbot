@@ -42,8 +42,14 @@ const native='f3f50296-96c2-4f4a-b9d3-39c7752d979c',kommo='78788011',task='90071
    },{source,task,native,kommo});
    await page.evaluate(({source,id})=>window.tenantTaskFlow.open(source,id),{source,id});
    const field=page.locator('[data-task-deal-binding]');
-   await field.getByRole('link',{name:'#78788011',exact:true}).waitFor();
+   const link=field.getByRole('link',{name:'#78788011',exact:true});
+   await link.waitFor();
    const detach=field.getByRole('button',{name:'Открепить'});
+   const bounds=await Promise.all([link.boundingBox(),detach.boundingBox()]);
+   assert(bounds[0].x+bounds[0].width<=bounds[1].x && bounds[0].width>bounds[1].width);
+   await page.evaluate(()=>{window.tenantContactsBridge={openLegacyDeal:id=>{window.openedDeal=id}};});
+   await link.click();
+   assert.equal(await page.evaluate(()=>window.openedDeal),'78788011');
    assert.equal(await detach.evaluate(button=>getComputedStyle(button).backgroundColor),'rgba(0, 0, 0, 0)');
    assert.equal(await detach.evaluate(button=>getComputedStyle(button).borderRightWidth),'0px');
    await detach.click();

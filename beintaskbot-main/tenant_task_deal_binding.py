@@ -195,7 +195,12 @@ def create_linked(profile,source,ident,payload):
             if link and link['source']=='native' and link['id']==deal_id:
                 row=read_deal(cur,tenant,deal_id,actor_id=actor)
                 if row:
-                    return {'deal':row,'binding':model}
+                    expected=(str(fields['title'] or '').strip(),str(fields['pipeline_id'] or '').strip(),
+                              str(fields['stage_id'] or '').strip(),str(fields['description'] or '').strip(),
+                              str(fields['responsible_id'] or actor))
+                    received=tuple(str(row.get(k) or '') for k in ('title','pipeline_id','stage_id','description','responsible_id'))
+                    if received==expected:
+                        return {'deal':row,'binding':model}
             raise TaskFlowError('task_stale',409)
         if model['revision']!=payload['revision']:
             raise TaskFlowError('task_stale',409)
@@ -237,14 +242,16 @@ def handler(member, origin, logger):
             else:
                 if request.headers.get('Origin','').rstrip('/')!=origin.rstrip('/') or request.content_type!='application/json':
                     raise TaskFlowError('task_forbidden',403)
-                if request.content_length is not None and request.content_length>4096:
+                if request.content_length is not None and request.content_length>60000:
                     raise TaskFlowError('task_invalid_query',413)
                 raw=await request.read()
-                if len(raw)>4096:
+                if len(raw)>60000:
                     raise TaskFlowError('task_invalid_query',413)
                 payload=json.loads(raw)
                 if not isinstance(payload,dict):
                     raise TaskFlowError('task_invalid_query')
+                if 'new_deal' not in payload and len(raw)>4096:
+                    raise TaskFlowError('task_invalid_query',413)
                 data=(await record_read_io.run(create_linked,profile,source,ident,payload) if 'new_deal' in payload
                       else {'binding':await record_read_io.run(change,profile,source,ident,payload)})
                 if 'deal' in data:
