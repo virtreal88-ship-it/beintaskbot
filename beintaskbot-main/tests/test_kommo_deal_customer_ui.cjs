@@ -1,0 +1,51 @@
+/* Local Kommo customer editor: editable opens, viewer denied, stale save fenced. */
+const {JSDOM,VirtualConsole}=require('jsdom');
+const fs=require('node:fs'),assert=require('node:assert/strict');
+const vc=new VirtualConsole();vc.on('jsdomError',e=>{if(!String(e.type).includes('css'))throw e;});
+const dom=new JSDOM('<body><div id="dealModal" class="modal show"><div class="modal-card"><div class="modal-head"><h2 id="modalTitle"></h2><button class="close">x</button></div><div id="modalContent"><div class="chat-placeholder"></div></div></div></div></body>',{url:'https://fixture.test/app',runScripts:'outside-only',pretendToBeVisual:true,virtualConsole:vc});
+const w=dom.window,d=w.document,host=d.getElementById('modalContent'),tick=()=>new Promise(r=>setTimeout(r,30));
+w.matchMedia=()=>({matches:false,addEventListener(){},removeEventListener(){}});
+w.tenantI18n={language:'en'};
+w.tenantTaskFlow={capture:()=>({}),identity:()=>({expected_tenant_id:'synthetic-company',expected_user_id:'7'}),sourceActions:()=>({view:false}),api:async()=>({notes:[],events:[]}),current:()=>true};
+w.eval(fs.readFileSync('docs/tenant-kommo-deal-card.js','utf8'));
+const active=()=>true;
+const base={kommo_lead_id:'42',name:'Synthetic deal',contact_name:'Provider name',contact_phone:'+994501234567',customer_revision:'a'.repeat(64)};
+const calls=[];
+let finish;
+const api=(path,opt)=>{
+  if(!path.includes('/deals/customer?'))return Promise.resolve({catalog:[]});
+  calls.push({path,method:opt.method,body:JSON.parse(opt.body)});
+  return new Promise(resolve=>{finish=resolve;});
+};
+(async()=>{
+  w.tenantKommoDealCard.mount({host,deal:{...base,can_edit_customer:false},api,isCurrent:active,editCustomer:true});
+  assert.equal(d.querySelector('[data-deal-customer-form]'),null);
+  assert.equal(d.querySelector('[data-deal-customer-edit]'),null);
+  assert(d.body.textContent.includes('Provider name'));
+  const details={title:'Synthetic deal',pipeline_id:'10',stage_id:'20',contact_id:null,company_id:null,responsible_id:null,description:''};
+  w.tenantKommoDealCard.mount({host,deal:{...base,form_details:details,can_edit_customer:true},api,isCurrent:active,editCustomer:true});
+  const form=d.querySelector('[data-deal-customer-form]');
+  assert(form);
+  assert.equal(form.querySelectorAll('input[type=text],input[type=tel]').length,0);
+  assert.equal(form.querySelectorAll('[data-deal-entity-link]').length,2);
+  const title=d.querySelector('#modalTitle input');
+  assert.equal(title.value,'Synthetic deal');
+  title.value='CRM <literal>';
+  form.dispatchEvent(new w.Event('submit',{bubbles:true,cancelable:true}));
+  assert.equal(calls.length,1);
+  assert.equal(calls[0].method,'PUT');
+  assert(calls[0].path.includes('expected_tenant_id=synthetic-company&expected_user_id=7'));
+  assert.deepEqual(calls[0].body,{lead_id:'42',contact_name:'Provider name',contact_phone:'+994501234567',expected_customer_revision:'a'.repeat(64),fields:{...details,title:'CRM <literal>'}});
+  finish({customer:{contact_name:'Provider name',contact_phone:'+994501234567',customer_revision:'b'.repeat(64),customer_local_fields:[],form_details:{...details,title:'CRM <literal>'}}});
+  await tick();
+  assert.equal(title.value,'CRM <literal>');
+  assert.equal(d.querySelector('[data-deal-customer-form]'),form);
+  form.dispatchEvent(new w.Event('submit',{bubbles:true,cancelable:true}));
+  assert.equal(calls[1].body.expected_customer_revision,'b'.repeat(64));
+  w.tenantKommoDealCard.mount({host,deal:{...base,can_edit_customer:false},api,isCurrent:active});
+  finish({customer:{form_details:{...details,title:'Late prior card'},customer_revision:'c'.repeat(64)}});
+  await tick();
+  assert(!d.body.textContent.includes('Late prior card'));
+  console.log('PASS Kommo deal customer editor, session intent and stale response');
+})().catch(e=>{console.error(e);process.exitCode=1;}).finally(()=>dom.window.close());
+

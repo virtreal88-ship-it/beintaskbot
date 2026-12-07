@@ -19,15 +19,18 @@ for (const [viewId, createId, formId, modalId] of [
   assert(!view(viewId).includes(`id="${formId}"`), `${viewId}: inline form remains`);
   const modalStart = app.indexOf(`id="${modalId}"`);
   const formAt = app.indexOf(`id="${formId}"`);
-  const modalEnd = app.indexOf('</section></div>', modalStart);
+  const formEnd = app.indexOf('</form>', formAt);
+  const modalEnd = app.indexOf('</section></div>', formEnd);
+  assert(formEnd > formAt, 'form closes before the modal does');
   assert(modalStart >= 0 && formAt > modalStart && formAt < modalEnd, `${formId} must be inside modal`);
   assert(app.includes(`data-crm-close="${modalId}"`), `${modalId}: cancel/close missing`);
   const modal=app.slice(modalStart,modalEnd);
   assert.equal((modal.match(/type="submit"/g)||[]).length,1,`${modalId}: exactly one save action`);
   assert(modal.includes('crm-modal-actions') && modal.includes('Ləğv et') && modal.includes('Yadda saxla'),`${modalId}: cancel and save share the action row`);
 }
-const taskForm=app.slice(app.indexOf('id="nativeTaskForm"'),app.indexOf('id="nativeTaskAssignmentCriterion"'));
-assert(taskForm.indexOf('id="nativeTaskDeal"')<taskForm.indexOf('id="nativeTaskCustomerName"')&&taskForm.indexOf('id="nativeTaskCustomerName"')<taskForm.indexOf('id="nativeTaskResponsible"')&&taskForm.indexOf('id="nativeTaskResponsible"')<taskForm.indexOf('id="nativeTaskDue"')&&taskForm.indexOf('id="nativeTaskDue"')<taskForm.indexOf('id="nativeTaskText"'),'task creation and editing keep linked client context, assignee, deadline, then task text');
+const taskForm=app.slice(app.indexOf('id="nativeTaskForm"'),app.indexOf('id="nativeTaskAssignmentScope"'));
+const taskFields=['nativeTaskCustomerPhone','nativeTaskCustomerSelected','nativeTaskDeal','nativeTaskResponsible','nativeTaskDue','nativeTaskPriority','nativeTaskText'].map(id=>taskForm.indexOf('id="'+id+'"'));
+assert(taskFields.every((pos,i)=>pos>=0&&(!i||pos>taskFields[i-1])),'task fields follow the two-column layout with the description last');
 assert(taskForm.includes('<textarea id="nativeTaskText"')&&app.includes('contact_phone')&&app.includes('function renderNativeTaskContact'),'task text stays multiline and client fields come from the linked deal');
 assert(app.includes('#nativeTaskModal .native-task-fields')&&app.includes('@media(max-width:639px){#nativeTaskModal .native-task-fields')&&app.includes('#nativeDealModal .native-deal-fields'),'task and deal forms reflow on mobile using the existing page theme');
 const externalTaskForm=fs.readFileSync(`${__dirname}/../docs/tenant-tasks.js`,'utf8');
@@ -48,7 +51,7 @@ assert(view('companies').includes('companySearch') && view('companies').includes
 assert(!view('companies').includes('nativeCompanyLinkContact') && !view('companies').includes('nativeCompanyLinkDeal'), 'company associations belong inside the company card');
 assert(app.includes('nativeEntityCard') && app.includes('data-company-tab=\"contacts\"') && app.includes('data-company-tab=\"deals\"'), 'company card exposes relationship tabs');
 assert(contacts.includes("['general','companies','deals','dialogs']") && contacts.includes('data-contact-panel="companies"') && contacts.includes('data-contact-panel="deals"') && contacts.includes('data-contact-panel="dialogs"') && contacts.includes("t('dialogsHelp')"), 'the current contact card retains company/deal relations and explains its dialog limitation');
-assert(app.includes('contacts:{label:c.contact') && app.includes('company:{label:c.company') && app.includes("key:'tasks'"), 'deal card exposes contact/company/task relations');
+assert(app.includes('card.mountDealLinks(editor') && app.includes('card.showReadOnlyCompany(') && app.includes("key:'tasks'"), 'deal card manages the contact, reads its company, and exposes the task link');
 assert(app.includes('data-task-tab=\"related\"') && app.includes('başqa sövdələşməyə keçirmək hazırkı API-də mövcud deyil'), 'task card shows its real links and reports that reassignment is unsupported');
 assert(app.includes('.top{align-items:center;flex-wrap:wrap}') && app.includes('.crm-toolbar-actions{width:100%;justify-content:flex-start;flex-wrap:wrap}'), 'CRM action rows wrap at mobile widths without horizontal overflow');
 assert(app.includes("Arxivlənsin?\\n\\nQeyd: ${title}"), 'archive confirmation identifies the record title');

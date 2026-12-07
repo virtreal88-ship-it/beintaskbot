@@ -94,7 +94,7 @@ async function checkDeals(browser, width) {
   const page = await browser.newPage({ viewport: { width, height: 800 } });
   try {
     await page.addInitScript(installFixture, {});
-    await page.addInitScript(installDeals, {});
+    await page.addInitScript(installDeals, {saved:'kommo'});
     await page.addInitScript(() => {
       const mock = window.fetch;
       window.dealPageReads = [];
@@ -132,10 +132,10 @@ async function checkDeals(browser, width) {
     await page.locator('#dealFeedSource').scrollIntoViewIfNeeded();
     await page.selectOption('#dealFeedSource', 'native');
     await page.waitForFunction(() => dealCount.textContent === '50 сделок');
-    await reachNextPage(page, '#nativeDealsMore');
+    await reachNextPage(page, '#dealsMore');
     await page.waitForFunction(() => ['100 сделок', '112 сделок'].includes(dealCount.textContent));
-    await reachNextPage(page, '#nativeDealsMore');
-    await page.waitForFunction(() => dealCount.textContent === '112 сделок' && nativeDealsMore.hidden);
+    await reachNextPage(page, '#dealsMore');
+    await page.waitForFunction(() => dealCount.textContent === '112 сделок' && dealsMore.hidden);
     assert.deepEqual(await page.evaluate(() => window.dealPageReads), [
       {native:false, offset:100}, {native:true, offset:50}, {native:true, offset:100}
     ]);

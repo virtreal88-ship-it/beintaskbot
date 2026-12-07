@@ -17,4 +17,4 @@ def preferences(*, tenant_id: str, actor_id: int, source=None, status=None) -> d
     if not allowed:
         raise TenantPlatformError('Tapşırıqlar üçün icazə yoxdur.')
     return source_preferences(kind='tasks', tenant_id=tenant_id, actor_id=actor_id,
-        policy=policy, allowed=allowed, connect=_connect, source=source, status=status)
+        policy=policy, allowed=allowed | {'all'}, connect=_connect, source=source, status=status)

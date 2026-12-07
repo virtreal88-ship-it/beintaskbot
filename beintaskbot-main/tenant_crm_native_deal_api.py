@@ -91,6 +91,10 @@ def handler(member_from_request,origin,logger,*,company_relation=False):
                     return web.json_response({'success':True,**_jsonable(result)},headers={'Cache-Control':'no-store'})
                 if not policy.allows_action('deals','view'):
                     return web.json_response({'success':False,'error':'forbidden'},status=403,headers={'Cache-Control':'no-store'})
+                if deal_id and request.query.get('notes')=='1':
+                    from tenant_sales_deal_events import notes
+                    result=await record_read_io.run(notes,tenant_id,actor,deal_id)
+                    return web.json_response({'success':True,**_jsonable(result)},headers={'Cache-Control':'no-store'})
                 if deal_id:
                     deal = await record_read_io.run(get_deal, tenant_id, deal_id, actor_id=actor)
                     if deal is None:
@@ -114,7 +118,7 @@ def handler(member_from_request,origin,logger,*,company_relation=False):
             # Resolve a valid operation before choosing its permission. An
             # item-only archive on the collection must never fall through to
             # create under a delete grant.
-            allowed_actions = (None, 'update', 'archive', 'move_stage') if deal_id else (None, 'create')
+            allowed_actions = (None, 'update', 'archive', 'move_stage', 'set_contact', 'add_note','edit_note','delete_note') if deal_id else (None, 'create')
             if action not in allowed_actions:
                 return web.json_response({'success': False, 'error': 'invalid_action'}, status=400)
             permission_action='delete' if action=='archive' else ('create' if not deal_id else 'update')
@@ -123,6 +127,33 @@ def handler(member_from_request,origin,logger,*,company_relation=False):
             if data.get('action')=='archive' and deal_id:
                 result=await asyncio.to_thread(archive_deal,tenant_id,deal_id,actor_id=actor)
                 return web.json_response({'success':True,'archived':result})
+            if action in ('edit_note','delete_note'):
+                from tenant_sales_deal_events import notes
+                keys={'action','id','revision'}|({'text'} if action=='edit_note' else set())
+                if set(data)!=keys or not isinstance(data['id'],str):
+                    raise ValueError('invalid note fields')
+                if not {'expected_tenant_id','expected_user_id'} <= set(request.query):
+                    raise CRMContextError('contacts_context_changed',409)
+                receipt=await asyncio.to_thread(notes,tenant_id,actor,deal_id,action=action,note_id=data['id'],
+                    revision=data['revision'],text=data.get('text'))
+                return web.json_response({'success':True,**_jsonable(receipt)},headers={'Cache-Control':'no-store'})
+            if action == 'add_note':
+                from tenant_sales_deal_events import notes
+                if set(data)!={'action','request_id','text'} or not isinstance(data['request_id'],str):
+                    raise ValueError('invalid note fields')
+                if not {'expected_tenant_id','expected_user_id'} <= set(request.query):
+                    raise CRMContextError('contacts_context_changed',409)
+                receipt=await asyncio.to_thread(notes,tenant_id,actor,deal_id,request_id=data['request_id'],text=data['text'])
+                return web.json_response({'success':True,**_jsonable(receipt)},headers={'Cache-Control':'no-store'})
+            if action == 'set_contact':
+                from tenant_crm_native_deals import set_deal_contact
+                if set(data)!={'action','contact_id','expected_contact_id'} or any(value is not None and not isinstance(value,str) for value in (data['contact_id'],data['expected_contact_id'])):
+                    raise ValueError('invalid relation fields')
+                if not {'expected_tenant_id','expected_user_id'} <= set(request.query):
+                    raise CRMContextError('contacts_context_changed',409)
+                result=await asyncio.to_thread(set_deal_contact,tenant_id,deal_id,data['contact_id'],data['expected_contact_id'],actor_id=actor)
+                if not result:return web.json_response({'success':False,'error':'not_found'},status=404)
+                return web.json_response({'success':True,'deal':_jsonable(result)},headers={'Cache-Control':'no-store'})
             if action == 'move_stage':
                 if set(data) != {'action', 'stage_id', 'expected_updated_at'}:
                     raise ValueError('invalid stage fields')
@@ -134,11 +165,23 @@ def handler(member_from_request,origin,logger,*,company_relation=False):
                 result = None
             fields={k:data.get(k) for k in ('title','pipeline_id','stage_id','contact_id','responsible_id','channel_id','conversation_id','description')}
             if action == 'move_stage': pass
-            elif deal_id: result=await asyncio.to_thread(update_deal,tenant_id,deal_id,**fields,actor_id=actor)
+            elif deal_id:
+                for key in ('client_name_override', 'client_phone_override'):
+                    if key in data:
+                        if not isinstance(data[key], str):
+                            raise ValueError('invalid client details')
+                        fields[key] = data[key]
+                result=await asyncio.to_thread(update_deal,tenant_id,deal_id,**fields,actor_id=actor)
             else:
                 if {'dialog_phone', 'operator_company','source_task_id'} & data.keys() and not {
                         'expected_tenant_id', 'expected_user_id'} <= set(request.query):
                     raise CRMContextError('contacts_context_changed', 409)
+                if 'standard_form' in data:
+                    if data['standard_form'] is not True or 'source_task_id' in data:
+                        raise ValueError('invalid create form')
+                    if not {'expected_tenant_id','expected_user_id'} <= set(request.query):
+                        raise CRMContextError('contacts_context_changed',409)
+                    fields['standard_form']=True
                 if 'dialog_phone' in data:
                     if not isinstance(data['dialog_phone'], str):
                         raise ValueError('invalid dialog phone')

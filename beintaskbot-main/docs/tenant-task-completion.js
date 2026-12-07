@@ -26,12 +26,12 @@
   document.addEventListener('click', event => {
     const button = event.target.closest?.('[data-task-complete]');
     if(!button || busy || !profile || taskFlow() && taskFlow().sourceActions('kommo').complete!==true) return;
-    const taskId = Number(button.dataset.taskComplete);
-    if(!Number.isSafeInteger(taskId) || taskId <= 0) return;
+    const taskId=taskFlow()?.completionId(button.dataset.taskComplete)??(!taskFlow()?Number(button.dataset.taskComplete):null);
+    if(taskId===null||typeof taskId==='number'&&(!Number.isSafeInteger(taskId)||taskId<=0))return;
     returnFocus=document.activeElement;origin=taskFlow()?.suspendForCompletion(String(taskId));
     key = `crm-task-complete:${identity()}:${taskId}`;
     try {pending=JSON.parse(sessionStorage.getItem(key)||'null');} catch {pending=null;}
-    if(pending && pending.task_id !== taskId) pending=null;
+    if(pending && String(pending.task_id)!==String(taskId)) pending=null;
     $('completeForm').dataset.taskId = String(taskId);
     $('completeText').value = pending?.result_text || '';
     $('completeText').disabled = !!pending;
@@ -47,7 +47,9 @@
     const current = () => identity()===originalIdentity && generation===originalGeneration && (!taskFlow() || taskFlow().current(flowScope));
     const resultText = $('completeText').value.trim();
     if(!pending && !resultText) return;
-    pending ||= {request_id:crypto.randomUUID(),task_id:Number($('completeForm').dataset.taskId),result_text:resultText};
+    const id=$('completeForm').dataset.taskId,taskId=taskFlow()?.completionId(id)??(!taskFlow()?Number(id):null);
+    if(taskId===null||typeof taskId==='number'&&(!Number.isSafeInteger(taskId)||taskId<=0))return;
+    pending ||= {request_id:crypto.randomUUID(),task_id:taskId,result_text:resultText};
     try {sessionStorage.setItem(originalKey,JSON.stringify(pending));}
     catch { $('completeNotice').textContent=taskFlow()?copy().storage:'Brauzerdə sorğunu saxlamaq alınmadı. Əməliyyat göndərilmədi.';$('completeNotice').classList.add('show');return; }
     busy=true;$('completeText').disabled=true;$('completeSubmit').disabled=true;

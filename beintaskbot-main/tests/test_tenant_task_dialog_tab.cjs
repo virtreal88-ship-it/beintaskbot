@@ -1,0 +1,193 @@
+const {test}=require('node:test');
+const assert=require('node:assert/strict');
+const fs=require('node:fs');
+const {JSDOM}=require('jsdom');
+const code=fs.readFileSync(require('node:path').join(__dirname,'../docs/tenant-task-dialog-tab.js'),'utf8');
+const scope={expected_tenant_id:'00000000-0000-4000-8000-000000000001',expected_user_id:'42'};
+const task='00000000-0000-4000-8000-000000000009';
+const channel='00000000-0000-4000-8000-000000000077';
+const route={provider:'connect',lead_id:'47',channel_id:channel,conversation_id:'test-chat'};
+const response=data=>({ok:true,json:async()=>data});
+const flush=()=>new Promise(resolve=>setImmediate(resolve));
+function fixture(fetch,operator={}){
+  const dom=new JSDOM('<main class="modal show"><section id="host"></section></main>',
+    {url:'https://crm.test/app',runScripts:'outside-only'});
+  Object.assign(dom.window,{tenantI18n:{language:'en'},tenantOperator:operator,fetch});
+  dom.window.eval(code);
+  const host=dom.window.document.querySelector('#host');
+  return {host,dom,mount:options=>dom.window.tenantTaskDialogTab.mount(host,{scope,isCurrent:()=>true,...options})};
+}
+test('only starts on tab selection, keeps its spinner until reply and preserves older messages',async()=>{
+  let finish;
+  const pending=new Promise(resolve=>{finish=resolve;});
+  const calls=[];
+  const {mount,host,dom}=fixture((url,options)=>{
+    calls.push([new URL(url,'https://crm.test'),options]);
+    if(calls.length===1)return pending;
+    return Promise.resolve(response({success:true,document:{kind:'dialog',messages:[{id:'2',body:'older'}]}}));
+  });
+  assert.equal(calls.length,0);
+  const handle=mount({source:'native',row:{id:task,related_dialog:route,ordinary_dialog_read:false,customer_name:'Synthetic customer'}});
+  assert.equal(calls.length,1);
+  assert.equal(host.getAttribute('aria-busy'),'true');
+  assert.equal(host.querySelectorAll('.task-dialog-spinner').length,1);
+  assert.equal(calls[0][0].pathname,'/api/platform/crm/native/tasks/'+task);
+  assert.equal(calls[0][0].searchParams.get('linked_kind'),'dialog');
+  assert.equal(calls[0][0].searchParams.get('expected_user_id'),'42');
+  assert.equal(calls[0][1].method,'GET');
+  finish(response({success:true,document:{kind:'dialog',next_before:task,messages:[
+    {id:'1',body:'<img src=x onerror=alert(1)>',attachment_url:'https://outside.test/file'},
+    {id:'3',body:'file',attachment_url:'/api/platform/crm/chat/attachment?rc=1'}
+  ]}}));
+  await flush();
+  assert.equal(host.getAttribute('aria-busy'),'false');
+  assert.equal(host.querySelector('img'),null);
+  assert.equal(host.querySelectorAll('a').length,1);
+  assert.match(host.textContent,/read-only/);
+  assert.equal(host.querySelector('.task-dialog-sources h3').textContent,'Conversations');
+  assert.equal(host.querySelectorAll('.task-dialog-sources button[aria-pressed=true]').length,1);
+  assert.equal(host.querySelector('.task-chat-header strong').textContent,'Synthetic customer');
+  host.querySelector('.task-dialog-sources button').click();
+  assert.equal(calls.length,1,'selecting the active conversation does not reload it');
+  host.querySelector('.task-chat-tools button').click();
+  await flush();
+  assert.equal(calls[1][0].searchParams.get('before'),task);
+  assert.deepEqual([...host.querySelectorAll('article p')].map(n=>n.textContent),['older','<img src=x onerror=alert(1)>','file']);
+  handle.release();dom.window.close();
+});
+test('exact normally readable route mounts the same operator session as a support case, releases when superseded',async()=>{
+  const events=[];
+  let open;
+  const {mount,host,dom}=fixture(()=>assert.fail('no speculative task request'),{
+    mountConversation:(_,current,options)=>{
+      assert.equal(current,route);
+      assert.equal(options.supportCase,true);
+      return {open:()=>new Promise(resolve=>{open=resolve;}),release:()=>events.push('released')};
+    }
+  });
+  const previous=mount({source:'native',row:{id:task,related_dialog:route,ordinary_dialog_read:true}});
+  assert.equal(host.getAttribute('aria-busy'),'true');
+  const replacement=mount({source:'native',row:{id:task}});
+  open(true);await flush();
+  assert.deepEqual(events,['released']);
+  assert.match(host.textContent,/No accessible conversation/);
+  previous.release();
+  assert.match(host.textContent,/No accessible conversation/);
+  replacement.release();dom.window.close();
+});
+test('requests deal routes only for an authorized Kommo deal and ignores late replies after release',async()=>{
+  let finish;
+  const signals=[];
+  const {mount,host,dom}=fixture((url,{signal})=>{
+    assert.equal(new URL(url,'https://crm.test').searchParams.get('deal_id'),'84');
+    assert.match(url,/for-deal\?/);
+    signals.push(signal);
+    return new Promise(resolve=>{finish=resolve;});
+  },{mountConversation:()=>assert.fail('must not mount after closing')});
+  let handle=mount({source:'kommo',row:{id:'51',kommo_lead_id:'84',deal_readable:false}});
+  assert.equal(signals.length,0);handle.release();
+  handle=mount({source:'kommo',row:{id:'51',kommo_lead_id:'84',deal_readable:true}});
+  assert.equal(signals.length,1);
+  handle.release();
+  assert.equal(signals[0].aborted,true);
+  finish(response({success:true,result:{dialogs:[route]}}));
+  await flush();
+  assert.equal(host.textContent,'');dom.window.close();
+});
+test('Zernio history verifies exact channel, thread, revision and account before rendering',async()=>{
+  const revision='a'.repeat(64);
+  const tiktok={provider:'tiktok',zernio:true,channel_id:channel,conversation_id:'thread',source_revision:revision};
+  const {mount,host,dom}=fixture(async url=>{
+    const u=new URL(url,'https://crm.test');
+    assert.match(u.pathname,/zernio\/dialogs\/staff$/);
+    assert.equal(u.searchParams.get('channel_id'),channel);
+    assert.equal(u.searchParams.get('expected_revision'),revision);
+    assert.equal(u.searchParams.get('thread'),'thread');
+    return response({thread:'wrong',journal_source_revision:revision,read_only:true,messages:[{message:'first',body:'secret'}]});
+  });
+  const h=mount({source:'native',row:{id:task,related_dialog:tiktok,ordinary_dialog_read:true},
+    member:{tenant_id:scope.expected_tenant_id,telegram_id:42,role:'employee'}});
+  await flush();
+  assert.doesNotMatch(host.textContent,/secret/);
+  assert.match(host.textContent,/No accessible conversation/);
+  h.release();dom.window.close();
+});
+
+test('multiple verified deals require selecting a conversation, even on the Kommo feed',async()=>{
+  let selected=null;
+  const {mount,host,dom}=fixture(async url=>{
+    assert.match(url,/for-deal\?/);
+    return response({success:true,result:{dialogs:[route,{...route,lead_id:'48',conversation_id:'other'}]}});
+  },{mountConversation:(_,value)=>{selected=value;return {open:async()=>true,release(){}};}});
+  const h=mount({source:'kommo',row:{id:'51',kommo_lead_id:'84',deal_readable:true}});
+  await flush();
+  assert.equal(selected,null);
+  assert.match(host.textContent,/Choose a linked conversation/);
+  host.querySelectorAll('.support-linked-sources button')[1].click();
+  await flush();
+  assert.equal(selected.conversation_id,'other');
+  h.release();dom.window.close();
+});
+test('Instagram task origin is looked up lazily and exact history waits for its independent read proof',async()=>{
+  const revision='b'.repeat(64), requests=[];
+  const instagram={provider:'instagram',channel_id:channel,conversation_id:'ig-thread',source_revision:revision};
+  const actor={tenant_id:scope.expected_tenant_id,telegram_id:42,role:'owner'};
+  let open, revoke, stopped=0;
+  const {mount,host,dom}=fixture(async(url,opts)=>{
+    requests.push(url);
+    if(url==='/api/platform/dialog-documents'){
+      assert.equal(opts.method,'POST');
+      assert.equal(JSON.parse(opts.body).action,'instagram_origins');
+      assert.equal(JSON.parse(opts.body).id,task);
+      return response({success:true,result:{routes:[{...instagram,channel_id:'wrong'},instagram]}});
+    }
+    const query=new URL(url,'https://crm.test').searchParams;
+    assert.equal(query.get('thread'),'ig-thread');
+    assert.equal(query.get('source_revision'),revision);
+    return response({work:{source_revision:revision},independent_read_scope:'the-scope',
+      messages:[{id:'i1',body:'verified text'}]});
+  });
+  dom.window.tenantProfileSnapshot={member:actor,capabilities:{instagram_inbox:channel}};
+  dom.window.tenantDialogReadAccess={eligible:()=>true,start:(_,r,callbacks)=>{
+    assert.equal(r.conversation_id,instagram.conversation_id);
+    revoke=callbacks.onLost;
+    return {ready:()=>new Promise(resolve=>{open=resolve;}),allows:s=>s==='the-scope',close(){stopped++;}};
+  }};
+  assert.equal(requests.length,0);
+  const h=mount({source:'native',row:{id:task}});
+  await flush();
+  assert.equal(requests.length,2);
+  assert.equal(host.getAttribute('aria-busy'),'true');
+  assert.doesNotMatch(host.textContent,/verified text/);
+  open('allowed');await flush();
+  assert.match(host.textContent,/verified text/);
+  revoke('revoked');
+  assert.doesNotMatch(host.textContent,/verified text/);
+  assert.equal(stopped,1);
+  h.release();dom.window.close();
+});
+
+
+test('reopened task loads its saved WhatsApp route from the server again',async()=>{
+  let reads=0,opens=0;
+  const {mount,host,dom}=fixture(async url=>{
+    const u=new URL(url,'https://crm.test');
+    assert.equal(u.pathname,'/api/platform/crm/native/tasks/'+task);
+    assert.equal(u.searchParams.get('linked_dialogues'),'1');
+    assert.equal(u.searchParams.get('expected_tenant_id'),scope.expected_tenant_id);
+    reads++;
+    return response({success:true,result:{dialogs:[route,route]}});
+  },{mountConversation:(_,selected)=>{
+    assert.equal(selected.conversation_id,route.conversation_id);
+    return {open:async()=>{opens++;return true},release(){}};
+  }});
+  for(let i=0;i<2;i++){
+    const session=mount({source:'native',row:{id:task,contact_card_id:'00000000-0000-4000-8000-000000000010'}});
+    await flush();
+    assert.equal(host.querySelectorAll('[data-route-key]').length,1);
+    assert.equal(reads,i+1);
+    assert.equal(opens,i+1);
+    session.release();
+  }
+  dom.window.close();
+});

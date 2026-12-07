@@ -47,9 +47,13 @@ async function navigation(){
    await tick();await tick();const resolvedView=view==='settings'?'profile':view;assert.ok(b.w.document.getElementById('view-'+resolvedView).classList.contains('active'),`direct ${view} resolves to ${resolvedView}`);
    if(view==='news')assert.match(b.w.document.getElementById('tnRows').textContent,/Synthetic tenant-a/);
    if(view==='integrations')assert.ok(b.requests.some(r=>r.url.endsWith('/integrations/connect')));
-   if(view==='settings')assert.ok(!b.requests.some(r=>r.url.endsWith('/integrations/connect/diagnostics')),'legacy Settings URL resolves to Profile without eagerly loading Connect diagnostics');
-   const before=b.nonProfile().length;b.show('dialogs');b.w.history.back();await tick();assert.ok(b.w.document.getElementById('view-'+resolvedView).classList.contains('active'),'real back restores view');
-   assert.equal(b.nonProfile().length,before,'warm back reuses rendered data');
+   if(view==='settings'){
+    await until(()=>b.requests.some(r=>r.url==='/api/platform/sessions'),'initial profile sessions request finishes mounting');
+    assert.ok(!b.requests.some(r=>r.url.endsWith('/integrations/connect/diagnostics')),'legacy Settings URL resolves to Profile without eagerly loading Connect diagnostics');
+   }
+   const before=b.nonProfile().map(r=>r.url);b.show('dialogs');b.w.history.back();await until(()=>b.w.document.getElementById('view-'+resolvedView).classList.contains('active'),'real back restores view');
+   await tick();
+   assert.deepEqual(b.nonProfile().map(r=>r.url),before,'warm back reuses rendered '+view+' data');
    b.w.history.forward();await tick();assert.ok(b.w.document.getElementById('view-dialogs').classList.contains('active'),'real forward');
   }finally{b.close();}
  }
@@ -103,8 +107,9 @@ async function marketplaceModal(){
 }
 async function marketplaceRemembered(){
  const b=fixture({view:'integrations',core:true,workspace:true});const d=b.w.document;try{
-  await until(()=>d.querySelector('#chakra-integrations-root button'),'catalog');
-  const title=[...d.querySelectorAll('#chakra-integrations-root *')].find(n=>n.childElementCount===0&&n.textContent==='OpenAI');
+  const cardTitle=()=>[...d.querySelectorAll('#chakra-integrations-root *')].find(n=>n.childElementCount===0&&n.textContent==='OpenAI');
+  await until(cardTitle,'authorized OpenAI card');
+  const title=cardTitle();
   let card=title;while(card&&!card.querySelector('button'))card=card.parentElement;
   const dialog=()=>d.querySelector('#integrationMarketplaceDialog[data-state="open"]');
   const settings=()=>[...(dialog()?.querySelectorAll('[role="tab"]')||[])].find(n=>n.textContent==='Settings');
@@ -129,14 +134,16 @@ async function marketplaceRemembered(){
   assert.equal(settings().getAttribute('aria-selected'),'true');
   [...dialog().querySelectorAll('button')].find(n=>n.textContent==='Close').click();await until(()=>!dialog(),'explicit Close');
   b.show('dialogs');b.show('integrations');await tick();assert.equal(dialog(),null,'explicit Close forgets selection');
-  const currentTitle=[...d.querySelectorAll('#chakra-integrations-root *')].find(n=>n.childElementCount===0&&n.textContent==='OpenAI');
+  await until(cardTitle,'card after explicit close');
+  const currentTitle=cardTitle();
   card=currentTitle;while(card&&!card.querySelector('button'))card=card.parentElement;
   await open();const downgradeKey=draft();
   b.profile({...owner,member:{...owner.member,role:'admin'}});
   await until(()=>!dialog(),'role change forgets the selection');
   assert.equal(downgradeKey.value,'');
   b.profile(owner);await tick();assert.equal(dialog(),null,'a later role restoration does not reopen the old card');
-  const nextTitle=[...d.querySelectorAll('#chakra-integrations-root *')].find(n=>n.childElementCount===0&&n.textContent==='OpenAI');
+  await until(cardTitle,'card after restoring owner role');
+  const nextTitle=cardTitle();
   card=nextTitle;while(card&&!card.querySelector('button'))card=card.parentElement;
   await open();const logoutKey=draft();
   b.emit('tenant-auth-invalid');await until(()=>!dialog(),'logout closes card');

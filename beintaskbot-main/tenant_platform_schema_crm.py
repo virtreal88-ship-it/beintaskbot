@@ -15,6 +15,8 @@ def migrate_crm_schema(cur) -> None:
     migrate_board_provenance(cur)
     from tenant_kommo_local_state import migrate as migrate_local_kommo
     migrate_local_kommo(cur)
+    from tenant_task_customer import migrate as migrate_task_customer
+    migrate_task_customer(cur)
     migrate_board_columns(cur)
     migrate_crm_identity_schema(cur)
     migrate_native_contacts(cur)
@@ -25,6 +27,8 @@ def migrate_crm_schema(cur) -> None:
     migrate_operator_identity_links(cur)
     from tenant_dialog_company_set import migrate as migrate_dialog_companies
     migrate_dialog_companies(cur)
+    from tenant_task_operator_kommo import migrate as migrate_task_operator_companies
+    migrate_task_operator_companies(cur)
     from tenant_dialog_quick_reply_schema import migrate as migrate_quick_reply_dismissals
     migrate_quick_reply_dismissals(cur)
     cur.execute("""

@@ -14,12 +14,25 @@ from tenant_policy import TenantPolicy
 
 
 def revision(proof, overlay):
-    return digest([proof, overlay['revision']]) if overlay else proof
+    return digest([proof, overlay['revision']]) if overlay and overlay.get('revision') else proof
 
 
 def project(row, overlay, proof):
-    if overlay:
+    if overlay and overlay.get('revision'):
         row = {**row, **{k: overlay[k] for k in ('status_id','pipeline_id','stage_name')}, 'local_only': True}
+    if proof and overlay and isinstance(overlay.get('customer'),dict):
+        customer=overlay['customer']
+        changes={}
+        if isinstance(customer.get('name'),str):
+            changes['contact_name']=customer['name']
+        if isinstance(customer.get('phone'),str):
+            changes.update(phone=customer['phone'],contact_phone=customer['phone'])
+        if changes:
+            row={**row,**changes}
+    if proof and isinstance((overlay or {}).get('deal_fields'),dict):
+        title=overlay['deal_fields'].get('title')
+        if isinstance(title,str) and title:
+            row={**row,'name':title}
     return {**row, 'source_revision': revision(proof, overlay) if proof else None}
 
 
@@ -32,7 +45,7 @@ def stage_value(profile, pipeline, stage):
 
 def locked_snapshot(cur, binding, ident):
     proof = require(cur, binding, 'leads', ident, None, allow_latest=True)
-    cur.execute("""SELECT tenant_id,pipeline_id,status_id,raw,deleted_at FROM saas_crm_deals
+    cur.execute("""SELECT tenant_id,pipeline_id,status_id,raw,deleted_at,contact_name,phone,name FROM saas_crm_deals
       WHERE tenant_id=%s::uuid AND kommo_lead_id=%s""",(binding.tenant_id,ident))
     row = cur.fetchone()
     if not row or row['deleted_at'] or not isinstance(row['raw'],dict) or row['raw'].get('source')=='connect':
@@ -72,10 +85,11 @@ def move(profile, payload, *, verify_only=False):
                 or (destination(payload)!=payload['expected_pipeline_id'] and payload['stage_id']==142)):
                 raise TaskFlowError('kommo_deal_changed',409)
             if visible != target:
-                overlay = stage_value(current,destination(payload),payload['stage_id'])
+                overlay = {**(overlay or {}),**stage_value(current,destination(payload),payload['stage_id'])}
                 write(cur,binding,'leads',ident,overlay)
                 audit(cur,binding,actor,'kommo_deal_stage_local','kommo_lead',ident,
-                      {'from':visible,'to':target,'request_id':payload['request_id']})
+                      {'from':visible,'to':target,'request_id':payload['request_id'],
+                       'account_id':binding.account_id,'connection_generation':binding.connection_generation})
                 actual = project(source,overlay,proof)
             result = receipt(ident,actual,payload)
         store.save({'step':'done','board_binding':asdict(binding),'board_operation':'deal_stage_local',
@@ -98,9 +112,55 @@ def deal_projection(profile, row):
     # The base row has already passed the provider ACL. Do not grant visibility
     # solely because an overlay stage happens to be assigned to this actor.
     with _connect() as conn, conn.cursor() as cur:
+        cur.execute('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ')
         binding = current_binding(cur,profile['tenant_id'],lock=False)
         if not binding:
             return row
-        overlay = read(cur,binding,'leads',row['kommo_lead_id'])
-        candidate = project(row,overlay,row.get('source_revision'))
-        return candidate if TenantPolicy(profile).can_access_kommo_deal(candidate) else row
+        ident=str(row['kommo_lead_id'])
+        from tenant_kommo_board_provenance import revisions
+        proof=revisions(cur,binding.tenant_id,'leads',[ident],binding,expected_raw={ident:row['raw']}).get(ident)
+        overlay=read(cur,binding,'leads',ident) if proof else None
+        candidate=project(row,overlay,proof)
+        if not TenantPolicy(profile).can_access_kommo_deal(candidate):
+            return row
+        from tenant_kommo_deal_customer import display
+        return display(binding,ident,proof,profile,row,candidate,overlay)
+
+
+def project_linked_contacts(profile, rows):
+    """Batch only explicit, proven Kommo-to-CRM contacts on the authorized page."""
+    from tenant_crm_native_access import scoped_sql
+    from tenant_crm_relation_identity import lock_read_binding
+    from tenant_kommo_board_provenance import revisions
+    from tenant_kommo_local_state import enabled, join
+    from tenant_platform_core import _connect
+    tenant, actor = str(profile['tenant_id']), int(profile['telegram_id'])
+    if not rows or not enabled(tenant):
+        return rows
+    expected={str(row['kommo_lead_id']):row['raw'] for row in rows
+              if row.get('kommo_lead_id') and isinstance(row.get('raw'),dict)}
+    if not expected:
+        return rows
+    with _connect() as conn,conn.cursor() as cur:
+        binding=lock_read_binding(cur,tenant)
+        if not binding:
+            return rows
+        fresh,_=_profiles(cur,tenant,actor)
+        predicate,params=scoped_sql(fresh,'customers','view','c')
+        proof=revisions(cur,tenant,'leads',list(expected),binding,expected_raw=expected)
+        if not proof:
+            return rows
+        overlay,bind=join('leads',binding,'d')
+        cur.execute(f"""SELECT d.kommo_lead_id::text AS id,c.id::text AS contact_id,c.display_name,c.phone
+          FROM saas_crm_deals d {overlay}
+          LEFT JOIN saas_crm_native_contacts c ON c.tenant_id=d.tenant_id AND c.archived_at IS NULL
+            AND c.id::text=local_kommo.value->'deal_fields'->>'contact_id' AND ({predicate})
+          WHERE d.tenant_id=%s::uuid AND d.kommo_lead_id=ANY(%s::bigint[])
+            AND d.deleted_at IS NULL AND (local_kommo.value->'deal_fields') ? 'contact_id'""",
+          [*bind,*params,tenant,[int(ident) for ident in proof]])
+        linked={item['id']:item for item in cur.fetchall()}
+        if current_binding(cur,tenant,lock=False)!=binding:
+            return rows
+        return [{**row,'linked_contact_id':item['contact_id'],'contact_name':item['display_name'] or '',
+                 'contact_phone':item['phone'] or '', 'phone':item['phone'] or ''}
+                if (item:=linked.get(str(row.get('kommo_lead_id')))) is not None else row for row in rows]

@@ -69,6 +69,18 @@ def can_transfer_to_manager(policy):
             and bool({'tasks:assign','tasks:manage'} & set(policy.profile.get('permissions') or ())))
 
 
+def task_assignee_scope(policy):
+    view = policy.action_scope('tasks', 'view')
+    return 'tenant' if view == 'all' or view is None and policy.privileged else 'self'
+
+
+def task_can_assign_others(policy):
+    # A view scope only exposes eligible names; writes keep the independent
+    # assignment grant and existing task/approval checks.
+    return task_assignee_scope(policy) == 'tenant' and (
+        policy.privileged or policy.allows_action('tasks', 'assign'))
+
+
 def _actor(profiles,actor_id,action):
     policy=TenantPolicy(profiles.get(int(actor_id)) or {})
     # API creator authority retains its existing granular-action contract.
@@ -135,10 +147,11 @@ def _admit(cur,tenant_id,company,deal,responsible_id,actor_id=None,*,task=None,a
         # Creation always owns the new document. Assignment scope is a separate
         # unresolved policy: preserve the existing self-only non-admin rule.
         changing_assignee=not scoped_access_enabled() or task is None or int(task['responsible_id'])!=int(responsible_id)
-        if changing_assignee and not policy.privileged and int(responsible_id)!=int(actor_id):
+        if changing_assignee and not task_can_assign_others(policy) and int(responsible_id)!=int(actor_id):
             target=profiles.get(int(responsible_id)) or {}
             if not (task and int(task['responsible_id'])==int(actor_id)
-                    and target.get('role')=='manager' and can_transfer_to_manager(policy)):
+                    and target.get('role')=='manager' and can_transfer_to_manager(policy)
+                    and policy.action_scope('tasks','view') in (None,'all')):
                 raise NativeTaskAccessError('forbidden_assignment')
         if action=='create' and not policy.privileged and policy.requires_task_approval(
                 creator_id=int(actor_id),executor_id=int(responsible_id)):
@@ -214,8 +227,54 @@ def _note(value):
     return value.strip()
 
 
+def _task_customer_search(query):
+    import re
+    from tenant_crm_queries import search_predicate
+    query=query.strip() if isinstance(query,str) else ''
+    if not query or len(query)>100 or any(ord(ch)<32 or ord(ch)==127 for ch in query):
+        raise NativeTaskAccessError('task_invalid_customer',400)
+    if re.fullmatch(r'[+0-9() .\-]+',query):
+        phone=re.sub(r'[^0-9]','',query)
+        if not 4<=len(phone)<=18:
+            raise NativeTaskAccessError('task_invalid_customer',400)
+        patterns=['%'+phone+'%']
+        if phone.startswith('0'):patterns.append('%994'+phone[1:]+'%')
+        elif phone.startswith('994') and len(phone)>5:patterns.append('%0'+phone[3:]+'%')
+        return "regexp_replace(COALESCE(c.phone,''),'[^0-9]','','g') LIKE ANY(%s)",[patterns]
+    parts=query.split()
+    if sum(ch.isalpha() for ch in query)<2 or len(parts)>5:
+        raise NativeTaskAccessError('task_invalid_customer',400)
+    matches=[search_predicate(part,('c.display_name',)) for part in parts]
+    return ' AND '.join(predicate for predicate,_ in matches),[p for _,params in matches for p in params]
+
+
+def find_task_customers(tenant_id, actor_id, query, task_id=None):
+    from tenant_crm_native_access import current_access, scoped_sql
+    search,search_args=_task_customer_search(query)
+    with _connect() as conn:
+        _require_schema(conn)
+        with conn.cursor() as cur:
+            if task_id:
+                company=_tenant(cur,tenant_id,lock=True)
+                task=_row(cur,tenant_id,_id(task_id,'task id'))
+                if not task:raise NativeTaskAccessError('task_unavailable',404)
+                deal=_deal(cur,tenant_id,task['deal_id'],active_only=False)
+                _task_actor(cur,tenant_id,company,task,deal,actor_id,'update')
+                profile=_profiles(cur,tenant_id,company,[actor_id])[int(actor_id)]
+            else:
+                profile=current_access(cur,tenant_id,actor_id,'tasks','create')
+            policy=TenantPolicy(profile)
+            if not policy.allows_action('customers','view'):raise NativeTaskAccessError('task_contact_unavailable',403)
+            scope,params=scoped_sql(profile,'customers','view','c')
+            cur.execute(f"""SELECT c.id::text,c.display_name,COALESCE(c.phone,'') AS phone FROM saas_crm_native_contacts c
+                WHERE c.tenant_id=%s::uuid AND c.archived_at IS NULL AND ({scope})
+                AND ({search})
+                ORDER BY c.display_name,c.id LIMIT 8""",[tenant_id,*params,*search_args])
+            return {'customers':cur.fetchall(),'can_create_customer':policy.allows_action('customers','create')}
+
+
 def create_task(tenant_id,deal_id,text,responsible_id,*,due_at=None,created_by=None,idempotency_key=None,
-                actor_id=None,origin=None,creation_reason='',priority='normal',tiktok_thread=None,connection=None,route_proof=None, reject_existing=False,sales=None):
+                actor_id=None,origin=None,creation_reason='',priority='normal',tiktok_thread=None,connection=None,route_proof=None, reject_existing=False,sales=None,customer_name='',customer_phone='',customer_contact_id=None,feed_deal=None):
     deal_id=_id(deal_id,'deal id') if deal_id else None
     origin=normalize_origin(origin,deal_id)
     zernio=origin.get('provider')=='tiktok' and 'source_revision' in origin
@@ -228,7 +287,11 @@ def create_task(tenant_id,deal_id,text,responsible_id,*,due_at=None,created_by=N
     created_by=int(created_by) if created_by else None
     actor_id=int(actor_id) if actor_id is not None else created_by
     if actor_id is not None and created_by!=actor_id:raise NativeTaskAccessError('task_access_revoked')
+    if feed_deal and (not actor_id or not due):
+        raise NativeTaskAccessError('task_access_revoked')
     facts=[deal_id,origin,text,int(responsible_id),str(due),created_by,reason,priority]
+    if feed_deal:
+        facts.append({'from_deal':feed_deal})
     if origin.get('provider')=='instagram' and not route_proof:
         raise NativeTaskAccessError('task_origin_unavailable',409)
     if route_proof is not None:
@@ -245,6 +308,15 @@ def create_task(tenant_id,deal_id,text,responsible_id,*,due_at=None,created_by=N
         from tenant_sales_handoff import task_metadata
         sales=task_metadata(sales,tenant_id,origin)
         facts.append(sales)
+    customer_contact_id=_id(customer_contact_id,'contact id') if customer_contact_id is not None else None
+    if customer_contact_id:
+        if actor_id is None:raise NativeTaskAccessError('task_contact_unavailable',404)
+        facts.append({'customer_contact_id':customer_contact_id})
+    customer_values=('', '')
+    if customer_name != '' or customer_phone != '':
+        from tenant_task_customer import initial_values
+        customer_values=initial_values(customer_name,customer_phone)
+        if any(customer_values):facts.append({'customer':customer_values})
     fingerprint=hashlib.sha256(json.dumps(facts,sort_keys=True).encode()).hexdigest()
     from tenant_crm_transaction import transaction_connection
     with transaction_connection(_connect, connection) as conn:
@@ -270,6 +342,21 @@ def create_task(tenant_id,deal_id,text,responsible_id,*,due_at=None,created_by=N
                 route_id=save_external_route(cur,tenant_id,current)
             company=_tenant(cur,tenant_id,lock=True)
             deal=_deal(cur,tenant_id,deal_id)
+            feed_context=None
+            if feed_deal:
+                if feed_deal['source']=='native':
+                    responsible_id=deal.get('responsible_id')
+                    if not responsible_id:
+                        cur.execute("""SELECT actor_telegram_id FROM saas_tenant_audit_events WHERE tenant_id=%s::uuid
+                            AND entity_type='native_deal' AND entity_id=%s AND action='deal_lifecycle_recorded'
+                            AND payload->>'kind'='created' ORDER BY created_at,id LIMIT 1""",(tenant_id,deal_id))
+                        responsible_id=(cur.fetchone() or {}).get('actor_telegram_id')
+                    if not responsible_id:
+                        raise NativeTaskAccessError('deal_assignee_unavailable',409)
+                else:
+                    from tenant_deal_feed_tasks import resolve_kommo
+                    origin,responsible_id,feed_context=resolve_kommo(cur,tenant_id,company,actor_id,feed_deal['id'])
+                    fingerprint=hashlib.sha256((fingerprint+json.dumps(origin,sort_keys=True)).encode()).hexdigest()
             if origin.get('kind') == 'dialog':
                 scope=json.dumps([str(tenant_id),origin],sort_keys=True)
                 cur.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s,0))",('native-task-dialog:'+scope,))
@@ -278,7 +365,7 @@ def create_task(tenant_id,deal_id,text,responsible_id,*,due_at=None,created_by=N
             cur.execute("SELECT * FROM saas_crm_native_tasks WHERE tenant_id=%s::uuid AND idempotency_key=%s",(tenant_id,key))
             previous=cur.fetchone()
             if previous:
-                legacy_match=(not previous['creation_fingerprint'] and not reason and priority=='normal'
+                legacy_match=(not customer_contact_id and not any(customer_values) and not previous['creation_fingerprint'] and not reason and priority=='normal'
                     and origin=={'kind':'deal','id':deal_id}
                     and (str(previous['deal_id']),previous['text'],previous['responsible_id'],
                          previous['due_at'],previous['created_by'])==(deal_id,text,assignee,due,created_by))
@@ -294,7 +381,9 @@ def create_task(tenant_id,deal_id,text,responsible_id,*,due_at=None,created_by=N
                         AND archived_at IS NULL AND status='open' AND origin=%s::jsonb
                         AND lower(btrim(text))=lower(btrim(%s)) LIMIT 1""",(tenant_id,json.dumps(origin),text))
                     if cur.fetchone(): raise NativeTaskAccessError('ai_tool_existing_task',409)
-                if zernio:
+                if feed_context is not None:
+                    context=feed_context
+                elif zernio:
                     from tenant_zernio_task_origin import inherit_company
                     context=inherit_company(cur,tenant_id,actor_id,proof,
                         inherit(cur,tenant_id,actor_id,{'kind':'standalone'},None))
@@ -307,6 +396,15 @@ def create_task(tenant_id,deal_id,text,responsible_id,*,due_at=None,created_by=N
                         if len(ids)==1:context[kind+'_id']=ids[0]
                 else:
                     context=inherit(cur,tenant_id,actor_id,origin,deal,tiktok_thread=tiktok_thread)
+                if customer_contact_id:
+                    from tenant_crm_native_access import scoped_sql
+                    contact_profile=_profiles(cur,tenant_id,company,[actor_id])[actor_id]
+                    contact_scope,contact_args=scoped_sql(contact_profile,'customers','view','c')
+                    cur.execute(f"""SELECT c.id FROM saas_crm_native_contacts c WHERE c.tenant_id=%s::uuid
+                        AND c.id=%s::uuid AND c.archived_at IS NULL AND ({contact_scope}) FOR SHARE OF c""",
+                        [tenant_id,customer_contact_id,*contact_args])
+                    if not cur.fetchone():raise NativeTaskAccessError('task_contact_unavailable',404)
+                    context['contact_id']=customer_contact_id
                 task_id=str(uuid.uuid4())
                 cur.execute("""INSERT INTO saas_crm_native_tasks
                   (id,tenant_id,deal_id,contact_id,company_id,channel_id,conversation_id,text,due_at,
@@ -318,6 +416,9 @@ def create_task(tenant_id,deal_id,text,responsible_id,*,due_at=None,created_by=N
                    json.dumps(context['operator_company_ref']) if context['operator_company_ref'] else None,
                    json.dumps(sales['summary']) if sales else None,sales['route_key'] if sales else None,
                    sales['evidence_key'] if sales else None,sales['rule_id'] if sales else None))
+                if any(customer_values):
+                    from tenant_task_customer import insert_native
+                    insert_native(cur,tenant_id,task_id,customer_values)
                 if route_id is not None:
                     from tenant_external_dialog_documents import link_route_task
                     link_route_task(cur,tenant_id,actor_id,route_id,task_id)
@@ -436,15 +537,19 @@ def task_options(tenant_id,actor_id,privileged=False,*,deal_id=None,task_id=None
             if selected and not any(str(row['id'])==str(selected['id']) for row in deals):
                 deals=[selected,*deals[:199]]
             transfer=bool(task_id and int(task['responsible_id'])==actor_id and can_transfer_to_manager(policy))
-            people=profiles.values() if policy.privileged else [profiles[actor_id],*(
-                [person for person in profiles.values() if person.get('role')=='manager'] if transfer else [])]
-            members=[{'telegram_id':person['telegram_id'],'display_name':person['display_name']}
+            picker_scope=task_assignee_scope(policy)
+            full_assignment=task_can_assign_others(policy)
+            people=profiles.values() if picker_scope=='tenant' else [profiles[actor_id]]
+            members=[{'telegram_id':person['telegram_id'],'display_name':person['display_name'],
+                'assignable':int(person['telegram_id'])==actor_id or full_assignment or
+                    (transfer and person.get('role')=='manager') or
+                    bool(task_id and scoped_access_enabled() and int(person['telegram_id'])==int(task['responsible_id']))}
               for person in people if _eligible(person,{} if independent else assignment_deal)]
             members.sort(key=lambda row:(row['display_name'],int(row['telegram_id'])))
     fields=('id','title','contact_id','contact_name','contact_phone','channel_id','conversation_id')
     return {'deals':[{key:row.get(key) for key in fields} for row in deals], 'members':members,
       'selected_deal_id':str(selected['id']) if selected else None,
-      'assignment':{'scope':'tenant' if policy.privileged else 'manager' if transfer else 'self','criterion':'active_tasks_assignment' if scoped_access_enabled() else 'active_tasks_view_update',
+      'assignment':{'scope':picker_scope,'criterion':'active_tasks_assignment' if scoped_access_enabled() else 'active_tasks_view_update',
         'status':'ready' if members else 'no_eligible_members',
         'can_manage_employees':policy.allows_action('employees','manage'),
         'settings_available':policy.allows('settings')}}
@@ -483,7 +588,7 @@ def get_task(tenant_id,task_id,*,actor_id=None,operation='view'):
 
 
 def _locked_task(cur,tenant_id,task_id):
-    cur.execute('''SELECT id,tenant_id,deal_id,responsible_id,created_by,access_responsible_id,status,updated_at,priority,resolution,origin,due_at,sales_handoff,sales_outcome FROM saas_crm_native_tasks
+    cur.execute('''SELECT id,tenant_id,deal_id,contact_id,responsible_id,created_by,access_responsible_id,status,updated_at,priority,resolution,origin,due_at,sales_handoff,sales_outcome FROM saas_crm_native_tasks
       WHERE tenant_id=%s::uuid AND id=%s::uuid AND archived_at IS NULL FOR UPDATE''',(tenant_id,task_id))
     return cur.fetchone()
 
@@ -537,6 +642,44 @@ def update_task(tenant_id,task_id,text,responsible_id,*,due_at=None,priority=Non
                 row['capabilities']=task_capabilities(TenantPolicy(_profiles(cur,tenant_id,company,[actor_id])[actor_id]),row,actor_id)
         conn.commit()
     return row
+
+def set_task_customer(tenant_id,task_id,contact_id,*,actor_id,expected_updated_at):
+    """Change only the task's contact; the selected record and deal stay unchanged."""
+    from tenant_crm_native_access import scoped_sql
+    task_id=_id(task_id,'task id')
+    contact_id=_id(contact_id,'contact id') if contact_id is not None else None
+    with _connect() as conn:
+        _require_schema(conn)
+        with conn.cursor() as cur:
+            company=_tenant(cur,tenant_id,lock=True)
+            task=_locked_task(cur,tenant_id,task_id)
+            if not task:raise NativeTaskAccessError('task_unavailable',404)
+            deal=_deal(cur,tenant_id,task['deal_id'],active_only=False)
+            _task_actor(cur,tenant_id,company,task,deal,actor_id,'update')
+            _check_version(task,expected_updated_at)
+            selected=None
+            if contact_id:
+                profile=_profiles(cur,tenant_id,company,[actor_id])[int(actor_id)]
+                predicate,args=scoped_sql(profile,'customers','view','c')
+                cur.execute(f"""SELECT c.id::text,c.display_name,c.phone FROM saas_crm_native_contacts c
+                  WHERE c.tenant_id=%s::uuid AND c.id=%s::uuid AND c.archived_at IS NULL
+                  AND ({predicate}) FOR SHARE OF c""",[tenant_id,contact_id,*args])
+                selected=cur.fetchone()
+                if selected is None:raise NativeTaskAccessError('task_contact_unavailable',404)
+            previous=str(task['contact_id']) if task.get('contact_id') else None
+            version=task['updated_at']
+            if previous!=contact_id:
+                cur.execute("""UPDATE saas_crm_native_tasks SET contact_id=%s::uuid,updated_at=clock_timestamp()
+                    WHERE tenant_id=%s::uuid AND id=%s::uuid RETURNING updated_at""",(contact_id,tenant_id,task_id))
+                version=cur.fetchone()['updated_at']
+                # Overrides belong to the former client, not to the new association.
+                cur.execute("""DELETE FROM saas_crm_task_customer_overrides
+                    WHERE tenant_id=%s::uuid AND source='native' AND task_ref=%s""",(tenant_id,task_id))
+                audit(cur,tenant_id,actor_id,task_id,'task_contact_changed',
+                      {'previous_contact_id':previous,'contact_id':contact_id})
+        conn.commit()
+    return {'task_id':task_id,'updated_at':version,'contact':selected}
+
 
 def set_task_state(tenant_id,task_id,status,*,resolution=None,sales_outcome=None,actor_id=None,expected_updated_at=None,connection=None):
     if status not in {'open','completed'}:raise ValueError('invalid task status')

@@ -24,7 +24,7 @@ function installNativeTaskFixture(config={}){
       if(identity.expected_tenant_id&&identity.expected_tenant_id!==fixture.profile.member.tenant_id||identity.expected_user_id&&String(identity.expected_user_id)!==String(fixture.profile.member.telegram_id))return response({success:false,error:'request_scope_changed'},409);
       if(method==='GET'&&url.searchParams.get('options')==='1'){
         if(fixture.optionError)return response({success:false,error:fixture.optionError},503);
-        const requested=url.searchParams.get('deal_id')||(url.searchParams.get('task_id')?dealB:dealA),result=JSON.parse(JSON.stringify({...fixture.options,selected_deal_id:fixture.options.assignment?.status==='no_deals'?null:requested,...fixture.optionOverrides[requested]}));
+        const requested=url.searchParams.get('deal_id')||(url.searchParams.get('task_id')?dealB:null),result=JSON.parse(JSON.stringify({...fixture.options,selected_deal_id:fixture.options.assignment?.status==='no_deals'?null:requested,...fixture.optionOverrides[requested]}));
         if(fixture.holdNextOptions){fixture.holdNextOptions=false;return await new Promise(resolve=>fixture.pendingOptions.push(()=>resolve(success(result))))}return success(result);
       }
       if(method==='GET'&&url.pathname.endsWith('/'+taskId)){const result={task:JSON.parse(JSON.stringify(fixture.tasks.find(row=>row.id===taskId)))};if(fixture.holdNextDetail){fixture.holdNextDetail=false;return await new Promise(resolve=>(fixture.pendingDetails||(fixture.pendingDetails=[])).push(()=>resolve(success(result))))}return success(result);}

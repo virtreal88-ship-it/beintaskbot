@@ -21,6 +21,22 @@ class NativeDealTests(unittest.TestCase):
         self.assertEqual(cur.execute.call_count,2)
         self.assertNotIn('INSERT INTO saas_crm_native_deals',cur.execute.call_args.args[0])
 
+    def test_client_details_update_only_the_deal_and_validate_phone(self):
+        connection=mock.MagicMock()
+        cur=connection.__enter__.return_value.cursor.return_value.__enter__.return_value
+        ident='aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'
+        with mock.patch.object(deals,'_connect',return_value=connection), mock.patch.object(deals,'_ensure_schema'), mock.patch.object(deals,'_related'):
+            deals.update_deal('tenant-a',ident,'Deal','pipe','stage',
+                              client_name_override=' Müştəri ',client_phone_override='+994 50 000 00 10')
+            sql,args=cur.execute.call_args.args
+            self.assertIn('UPDATE saas_crm_native_deals',sql)
+            self.assertNotIn('dialog_phone=',sql)
+            self.assertEqual(args[-4:],('Müştəri','+994 50 000 00 10','tenant-a',ident))
+            with self.assertRaisesRegex(ValueError,'invalid client phone'):
+                deals.update_deal('tenant-a',ident,'Deal','pipe','stage',client_phone_override='sms:123')
+            self.assertEqual(deals._client_override('',phone=True),'')
+            self.assertIsNone(deals._client_override(None))
+
     def test_update_and_archive_are_tenant_scoped(self):
         connection=mock.MagicMock(); cur=connection.__enter__.return_value.cursor.return_value.__enter__.return_value
         with mock.patch.object(deals,'_connect',return_value=connection),mock.patch.object(deals,'_ensure_schema'),mock.patch.object(deals,'_related'):

@@ -89,7 +89,7 @@ assert(origin && mode && actor && nativeId, 'Required isolated HTTP fixture is m
     await cardBounds();
   };
   const closeCard = async () => {
-    await page.locator('#nativeEntityCard.show [data-native-card-close]').first().click();
+    await page.locator('#nativeEntityCard.show :is([data-crm-header-close],[data-native-card-close]):visible').first().click();
     await page.waitForFunction(() => !document.getElementById('nativeEntityCard').classList.contains('show'));
   };
   const source = async value => {
@@ -158,7 +158,7 @@ assert(origin && mode && actor && nativeId, 'Required isolated HTTP fixture is m
     assert.deepEqual(await page.locator('#view-customers .top .crm-toolbar-actions button').evaluateAll(nodes=>nodes.map(node=>node.id).sort()),
       ['customersRefresh','nativeContactCreate'],'Contacts have no legacy force-sync control');
     assert.deepEqual(await page.locator('#contactsSource option').evaluateAll(nodes=>nodes.map(node=>node.value)),['native','kommo']);
-    assert.equal(await page.locator('#view-customers').evaluate(node=>node.scrollWidth<=node.clientWidth+1),true,'No horizontal clipping');
+    assert.equal(await page.locator('#customersList').evaluate(node=>{const box=node.getBoundingClientRect();return document.documentElement.scrollWidth<=innerWidth+1&&box.left>=-1&&box.right<=innerWidth+1;}),true,'No horizontal clipping');
 
     await screenshot('native-list');
     if(mode.startsWith('native403_')) {
@@ -170,7 +170,7 @@ assert(origin && mode && actor && nativeId, 'Required isolated HTTP fixture is m
       await control('native-revoke');
       const currentProof=page.waitForResponse(response=>new URL(response.url()).pathname==='/api/platform/me');
       const receipt=page.waitForResponse(response=>response.request().method()==='POST' && new URL(response.url()).pathname==='/api/platform/crm/native/contacts/'+nativeId);
-      await page.locator('#nativeContactForm [type=submit]').click();
+      await page.locator('#nativeContactModal :is([data-crm-header-save], #nativeContactForm [type=submit]):visible').click();
       assert.equal((await receipt).status(),403);
       assert.equal((await currentProof).status(),200);
       await page.waitForFunction(mode=>JSON.stringify([...(window.tenantProfileSnapshot?.member?.permissions||[])].sort())===
@@ -398,14 +398,17 @@ assert(origin && mode && actor && nativeId, 'Required isolated HTTP fixture is m
         await nativeCard();
         await screenshot('native-card');
         if(actor===11) {
-          await page.locator('#nativeEntityCard [data-native-card-edit]').click();
-          await page.waitForFunction(()=>!document.querySelector('#nativeContactForm [type=submit]').disabled);
+          await page.locator('#nativeEntityCard #nativeContactName:enabled').waitFor();
+          assert(await page.locator('#nativeEntityCard [data-crm-header-save]:visible').isEnabled());
+          assert.equal(await page.locator('#nativeContactModal.show,#nativeEntityCard [data-native-card-edit]:visible').count(),0);
           await page.locator('#nativeContactName').click();
           assert.equal(await page.locator('#nativeContactName').evaluate(node=> {
             const box=node.getBoundingClientRect();
             return document.elementFromPoint(box.left+box.width/2,box.top+box.height/2)===node;
           }),true,'Owned card must not cover the editor');
           await page.keyboard.press('Escape');
+          await page.locator('#nativeEntityCard.show').waitFor({state:'hidden'});
+          await open('native:'+nativeId);
           await nativeCard();
           // A modal intentionally covers the topbar. This is the actual
           // application's public route entry, used by direct navigation,
@@ -458,12 +461,15 @@ assert(origin && mode && actor && nativeId, 'Required isolated HTTP fixture is m
         await page.waitForFunction(()=>!document.querySelector('#nativeContactForm [type=submit]').disabled);
         const newId=await page.locator('#nativeContactId').inputValue();
         await control('malformed-write');
-        await page.locator('#nativeContactForm [type=submit]').click();
+        await page.locator('#nativeContactModal :is([data-crm-header-save], #nativeContactForm [type=submit]):visible').click();
         await page.locator('#contactsCheckSave').waitFor();
         assert.equal(await page.locator('#nativeContactForm [type=submit]').isDisabled(),true);
         assert.equal(writes.length,1,'Malformed successful HTTP confirmation cannot cause a second create');
         await page.locator('#contactsCheckSave').click();
-        await page.waitForFunction(()=>!document.getElementById('nativeContactModal').classList.contains('show'));
+        await page.locator('#nativeContactForm[data-dirty=false]').waitFor();
+        assert(await page.locator('#nativeContactModal').isVisible(),'save keeps the editor open');
+        await page.locator('#nativeContactModal [data-crm-header-close]:visible').click();
+        await page.locator('#nativeContactModal').waitFor({state:'hidden'});
         await settled();
         assert.equal(writes.length,1,'Exact UUID readback confirms the existing create');
         await open('native:'+newId);
@@ -487,14 +493,23 @@ assert(origin && mode && actor && nativeId, 'Required isolated HTTP fixture is m
         await page.locator('[data-contact-edit="'+newId+'"]').click();
         await page.waitForFunction(()=>!document.querySelector('#nativeContactForm [type=submit]').disabled);
         await page.locator('#nativeContactName').fill('Browser isolated edited');
-        await page.locator('#nativeContactForm [type=submit]').click();
-        await page.waitForFunction(()=>!document.getElementById('nativeContactModal').classList.contains('show'));
+        await page.locator('#nativeContactModal :is([data-crm-header-save], #nativeContactForm [type=submit]):visible').click();
+        await page.locator('#nativeContactForm[data-dirty=false]').waitFor();
+        assert(await page.locator('#nativeContactModal').isVisible(),'save keeps the editor open');
+        await page.locator('#nativeContactModal [data-crm-header-close]:visible').click();
+        await page.locator('#nativeContactModal').waitFor({state:'hidden'});
         await settled();
         await open('native:'+newId);
         await page.locator('#nativeEntityBody').filter({hasText:'Browser isolated edited'}).waitFor();
-        const archiveReceipt=page.waitForResponse(response=>response.request().method()==='POST' && new URL(response.url()).pathname==='/api/platform/crm/native/contacts/'+newId);
-        await page.locator('#nativeEntityCard [data-native-card-archive]').click();
-        const archived=await archiveReceipt;
+        const exactCard=page.locator('#nativeEntityCard.show[data-id="'+newId+'"]');
+        await exactCard.locator('#nativeContactName:enabled').waitFor();
+        await exactCard.locator('.crm-header-menu > button').click();
+        const action=exactCard.locator('.crm-header-menu-panel > button:visible');
+        await action.waitFor();
+        const [archived]=await Promise.all([
+          page.waitForResponse(response=>response.request().method()==='POST' && new URL(response.url()).pathname==='/api/platform/crm/native/contacts/'+newId),
+          action.click()
+        ]);
         assert.equal(archived.status(),200);
         assert.deepEqual(archived.request().postDataJSON(),{action:'archive'});
         await page.waitForFunction(()=>!document.getElementById('nativeEntityCard').classList.contains('show'));

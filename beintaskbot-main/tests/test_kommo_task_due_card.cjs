@@ -6,5 +6,12 @@ assert(d.querySelector('#taskFlowCardBody [data-task-complete]'));assert.equal(d
 const input=d.getElementById('kommoTaskDue');assert(input);assert.equal(input.disabled,false);
 input.value='2032-02-02T10:00';input.dispatchEvent(new w.Event('change'));await pause();assert.equal(writes,1);assert(d.getElementById('kommoTaskDue').disabled);assert(d.querySelector('[data-task-due-check]'));assert(d.querySelector('#taskFlowCardBody [data-task-complete]').disabled);
 d.querySelector('[data-task-due-check]').click();await pause();assert.equal(writes,1);assert.equal(reads,1);assert.equal(d.getElementById('kommoTaskDue').value,'2032-02-02T10:00');assert.equal(d.getElementById('kommoTaskDue').disabled,false);
-const draft=d.getElementById('kommoTaskText');draft.value='Unsaved change';draft.dispatchEvent(new w.Event('input'));let confirmations=0;w.confirm=()=>{confirmations++;return false;};d.querySelector('[data-task-card-dismiss]').click();assert.equal(confirmations,1);assert(d.getElementById('taskFlowCard').classList.contains('show'));w.confirm=()=>true;d.querySelector('[data-task-card-dismiss]').click();assert(!d.getElementById('taskFlowCard').classList.contains('show'));
+const draft=d.getElementById('kommoTaskText');draft.value='Unsaved change';draft.dispatchEvent(new w.Event('input'));d.querySelector('[data-task-card-dismiss]').click();
+assert(d.getElementById('tenantUnsavedDialog')?.open,'dirty task offers the unsaved changes dialog');
+d.querySelector('[data-unsaved-action=continue]').click();
+assert(d.getElementById('taskFlowCard').classList.contains('show'));
+assert.equal(d.getElementById('kommoTaskText').value,'Unsaved change');
+d.querySelector('[data-task-card-dismiss]').click();
+d.querySelector('[data-unsaved-action=discard]').click();
+assert(!d.getElementById('taskFlowCard').classList.contains('show'));
 console.log('PASS task card editable due: scoped reschedule, unknown lock, GET-only check');}finally{w.close();}})().catch(e=>{console.error(e);process.exitCode=1});

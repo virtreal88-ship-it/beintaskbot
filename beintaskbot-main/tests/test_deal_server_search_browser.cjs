@@ -134,7 +134,7 @@ async function verifyTableReturn(browser) {
       await page.waitForFunction(p => searchRequests.some(r => r.pathname === p && r.search === 'juniper'), path);
       await result.waitFor();
       await page.evaluate(() => finishOldSearch());
-      const notice = source === 'native' ? '#nativeDealsNotice' : '#dealsNotice';
+      const notice = '#dealsNotice';
       await page.evaluate(source => {
         window.failDealRead = true;
         document.dispatchEvent(new CustomEvent(source === 'native' ? 'tenant-crm-cache-refresh' : 'tenant-crm-sync-complete', {

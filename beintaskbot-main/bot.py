@@ -18654,6 +18654,8 @@ def _register_tenant_web_routes(app_web: web.Application) -> None:
         tenant_notification_settings_handler(NotificationSettingsContext(
             member=_tenant_member_from_request,preferences=tenant_notification_preferences,
             origin=CANONICAL_WEB_ORIGIN,platform_error=TenantPlatformError)))
+    from tenant_kommo_deal_customer import handler as kommo_deal_customer_handler
+    app_web.router.add_put('/api/platform/crm/deals/customer',kommo_deal_customer_handler(member=_tenant_member_from_request,origin=CANONICAL_WEB_ORIGIN,logger=logger))
     from tenant_kommo_deal_move_api import handler as kommo_deal_move_handler
     app_web.router.add_route('*','/api/platform/crm/deals/move-stage',
         kommo_deal_move_handler(_tenant_member_from_request,CANONICAL_WEB_ORIGIN,_tenant_kommo_service.request_bound,logger))
@@ -18699,11 +18701,12 @@ def _register_tenant_web_routes(app_web: web.Application) -> None:
         logger=logger,
     ))
     from tenant_kommo_deal_details import DealDetails
+    from tenant_kommo_local_deal import project_linked_contacts
     deal_details = DealDetails(_tenant_kommo_service.request_bound)
     deal_api = tenant_deal_handlers(DealApiContext(
         member=_tenant_member_from_request, policy=TenantPolicy,
         sync_crm=_sync_tenant_crm, sync_status=tenant_crm_sync_status,
-        list_deals=list_tenant_crm_deals, get_deal=get_tenant_crm_deal, deal_details=deal_details.read,
+        list_deals=list_tenant_crm_deals, get_deal=get_tenant_crm_deal, deal_details=deal_details.read, linked_contacts=project_linked_contacts,
         platform_error=TenantPlatformError, logger=logger,
     ))
     workflow_api = tenant_workflow_handlers(WorkflowApiContext(
@@ -18853,6 +18856,8 @@ def _register_tenant_web_routes(app_web: web.Application) -> None:
     app_web.router.add_get('/api/platform/crm/task-approvals', task_api["approvals"])
     app_web.router.add_post('/api/platform/crm/task-approvals', task_api["approvals"])
     app_web.router.add_post('/api/platform/crm/tasks/complete', task_api["complete"])
+    from tenant_task_customer import handler as task_customer_handler
+    app_web.router.add_put("/api/platform/crm/tasks/customer",task_customer_handler(member=_tenant_member_from_request,origin=CANONICAL_WEB_ORIGIN,logger=logger))
     from tenant_kommo_task_reschedule import handlers as kommo_reschedule_handlers
     kommo_reschedule = kommo_reschedule_handlers(member=_tenant_member_from_request,
         bound_request=_tenant_kommo_service.request_bound, origin=CANONICAL_WEB_ORIGIN, logger=logger)
@@ -18924,6 +18929,10 @@ def _register_tenant_web_routes(app_web: web.Application) -> None:
         dialog_company_action_handler(_tenant_member_from_request, CANONICAL_WEB_ORIGIN, logger))
     app_web.router.add_post("/api/platform/operator/dialog-company/public-link",
         tenant_operator_dialog_company_public_link_handler(_tenant_member_from_request, CANONICAL_WEB_ORIGIN, logger))
+    from tenant_task_operator_company import handler as task_operator_company_handler
+    task_company = task_operator_company_handler(_tenant_member_from_request, CANONICAL_WEB_ORIGIN, logger)
+    app_web.router.add_get("/api/platform/operator/task-company", task_company)
+    app_web.router.add_post("/api/platform/operator/task-company", task_company)
     deal_company = deal_company_handler(_tenant_member_from_request, CANONICAL_WEB_ORIGIN, logger)
     app_web.router.add_get("/api/platform/operator/deal-company", deal_company)
     app_web.router.add_post("/api/platform/operator/deal-company", deal_company)
@@ -18948,8 +18957,6 @@ def _register_tenant_web_routes(app_web: web.Application) -> None:
     app_web.router.add_post('/api/platform/hot-orders', hot_order_api)
     app_web.router.add_get('/assets/deal-tags.js', serve_deal_tags_script)
     app_web.router.add_get('/assets/landing-language.js', serve_landing_language_script)
-    app_web.router.add_get('/assets/deal-phone-duplicates.js', lambda request: web.FileResponse(
-        os.path.join(os.path.dirname(os.path.abspath(__file__)), 'docs', 'deal-phone-duplicates.js'), headers={'Cache-Control': 'no-cache'}))
     app_web.router.add_get('/api/deal/duplicates', handle_api_deal_duplicates)
     app_web.router.add_get('/api/platform/crm/deals/duplicates', duplicate_api)
     deal_tags_api = tags_handler(identify=_deal_request_user, authorize=_authorized_deal_lead,

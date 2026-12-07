@@ -17,9 +17,128 @@ async function create(b,source){
  el(b,'nativeTaskCreate').click();await settle();
  assert.equal(el(b,'taskSourceModal'),null);
  assert(el(b,source==='native'?'nativeTaskModal':'tenantTaskModal').classList.contains('show'));
+ if(source==='native')el(b,'nativeTaskDue').value='2031-01-01T10:00';
 }
 async function refreshProfile(b,change){change(b.f);b.w.tenantRequestCoordinator.reset();await b.w.tenantReloadProfile();await settle();}
 const tests=[];function test(name,fn){tests.push([name,fn]);}
+test('All sources keeps both authorized feeds and does not become a task identity',async()=>{
+ const b=await mount({taskSource:'all'});try{
+  assert.equal(el(b,'taskFeedSource').value,'all');
+  assert.equal(el(b,'nativeTasksList').closest('.task-source-panel').hidden,true);
+  assert.equal(el(b,'tasksList').closest('.task-source-panel').hidden,true);
+  assert.equal(el(b,'allTasksList').closest('.task-source-panel').hidden,false);
+  assert.match(el(b,'allTasksList').textContent,/PRIVATE task A/);
+  assert.match(el(b,'allTasksList').textContent,/Saved external task/);
+  assert.equal(el(b,'allTasksList').querySelectorAll('[data-task-flow-open]').length,2);
+  await b.w.tenantTaskFlow.open('kommo','9007199254740993');
+  assert.equal(new URL(b.w.location.href).searchParams.get('task_source'),'kommo');
+  assert.equal(el(b,'taskFeedSource').value,'all');
+  el(b,'taskFlowCard').querySelector('[data-task-card-close]').click();
+  const start=b.f.calls.length;
+  el(b,'taskStatus').value='completed';el(b,'taskStatus').dispatchEvent(new b.w.Event('change'));
+  for(let i=0;i<80&&b.f.calls.slice(start).filter(call=>call.url.includes('status=completed')).length<2;i++)await new Promise(r=>setTimeout(r,10));
+  const reads=b.f.calls.slice(start).map(c=>new URL(c.url,'https://fixture.test')).filter(u=>u.searchParams.get('status')==='completed');
+  assert.deepEqual([...new Set(reads.map(u=>u.searchParams.get('source')))].sort(),['kommo','native']);
+  assert.deepEqual(b.errors,[]);
+ }finally{b.w.close();}
+});
+test('task tabs mount only on demand and dispose immediately on switch or close',async()=>{
+ const b=await mount();try{
+  const calls=[];
+  function fake(key){return {mount(host,opts){
+   calls.push('mount:'+key);assert(opts.isCurrent());
+   const spinner=b.d.createElement('i');spinner.className='spinner';host.append(spinner);
+   return {[key==='company'?'destroy':'release'](){assert(!opts.isCurrent());calls.push('release:'+key);}};
+  }};}
+  b.w.tenantTaskDialogTab=fake('dialog');b.w.tenantTaskCompanyTab=fake('company');
+  await b.w.tenantTaskFlow.open('native',b.f.task);
+  assert.deepEqual(calls,[]);assert(!el(b,'taskFlowCardBody').hidden);
+  el(b,'task-detail-tab-dialog').click();assert(el(b,'taskFlowCardBody').hidden);
+  assert(el(b,'taskAlternatePanel').querySelector('.spinner'));assert.deepEqual(calls,['mount:dialog']);
+  el(b,'task-detail-tab-company').click();assert.deepEqual(calls,['mount:dialog','release:dialog','mount:company']);
+  el(b,'taskFlowCard').querySelector('[data-task-card-close]').click();
+  assert.deepEqual(calls,['mount:dialog','release:dialog','mount:company','release:company']);
+  assert(el(b,'taskAlternatePanel').hidden);
+ }finally{b.w.close();}
+});
+test('customer name and phone share one read-only field that opens only an exact linked contact',async()=>{
+ const b=await mount();try{
+  const row=b.f.native[0], id='00000000-0000-4000-8000-000000000851';
+  Object.assign(row,{customer_name:'Linked customer',customer_phone:'+994501234567',customer_revision:'rev-1',can_edit_customer:true});
+  const calls=[];
+  b.w.tenantContactsDirectory={openNative:(ref,options)=>calls.push([ref,options.editOnOpen,options.returnToOrigin,options.isCurrent()])};
+  await b.w.tenantTaskFlow.open('native',b.f.task);
+  const group=()=>el(b,'taskFlowCardBody').querySelector('[data-task-customer]');
+  assert.equal(group().querySelector('[data-task-contact-search]').value,'+994501234567');
+  assert.equal(group().querySelector('a'),null,'do not guess a contact from a phone');
+  row.related_contact={id,name:'Linked customer',ordinary_read:true};
+  await b.w.tenantTaskFlow.open('native',b.f.task,{push:false});
+  assert.equal(group().querySelectorAll('input,textarea').length,0);
+  assert.equal(el(b,'taskFlowCardActions').querySelector('[data-task-open-contact]'),null);
+  const link=group().querySelector('[data-task-customer-link]');
+  assert.equal(link.textContent,'Linked customer · +994501234567');
+  link.click();assert.deepEqual(calls,[[id,true,true,true]]);
+  assert.equal(el(b,'taskFlowCard').classList.contains('show'),true);
+  assert.equal(posts(b).length,0);
+ }finally{b.w.close();}
+});
+test('task contact unlinks without deleting the customer and searching attaches only the selected exact record',async()=>{
+ const b=await mount();try{
+  const row=b.f.native[0],previous='00000000-0000-4000-8000-000000000851', next='00000000-0000-4000-8000-000000000852';
+  const customer={id:next,display_name:'Replacement',phone:'+994509000200'};
+  Object.assign(row,{related_contact:{id:previous,name:'Old contact'},customer_name:'Old contact',customer_phone:'+994509000100'});
+  const original=b.w.fetch,sent=[];
+  b.w.fetch=(path,options={})=>{
+   const url=new URL(String(path),b.w.location.href),body=options.body&&JSON.parse(options.body);
+   if(url.searchParams.has('customer_search')){
+    assert.equal(url.searchParams.get('task_id'),b.f.task);
+    return Promise.resolve(new Response(JSON.stringify({success:true,customers:[customer]})));
+   }
+   if(body?.action==='set_contact'){
+    sent.push(body);
+    const contact=body.contact_id===null?null:customer;
+    return Promise.resolve(new Response(JSON.stringify({success:true,task_id:b.f.task,updated_at:'2026-11-03T01:0'+sent.length+':00+00:00',contact})));
+   }
+   return original(path,options);
+  };
+  await b.w.tenantTaskFlow.open('native',b.f.task);
+  b.d.querySelector('[data-task-contact-detach]').click();await settle();
+  assert.equal(sent[0].contact_id,null);assert.equal(sent[0].expected_updated_at,row.updated_at);
+  const field=b.d.querySelector('[data-task-contact-search]');assert.ok(field);assert.equal(field.value,'');
+  assert.equal(b.d.querySelector('[data-task-customer-link]'),null);
+  field.value='509000200';field.dispatchEvent(new b.w.Event('input'));
+  await new Promise(resolve=>setTimeout(resolve,320));await settle();
+  b.d.querySelector('[data-task-contact-matches] button').click();await settle();
+  assert.equal(sent[1].contact_id,next);assert.equal(sent[1].expected_updated_at,'2026-11-03T01:01:00+00:00');
+  assert.match(b.d.querySelector('[data-task-customer-link]').textContent,/Replacement.*994509000200/);
+  assert.equal(b.d.querySelector('[data-task-contact-search]'),null);
+  assert.equal(posts(b).length,0,'no other records are written');
+ }finally{b.w.close();}
+});
+test('native card edits fields directly, no second editor, and verifies the saved version',async()=>{
+ const b=await mount();try{
+  await b.w.tenantTaskFlow.open('native',b.f.task);await settle();
+  const get=attr=>b.d.querySelector('[data-native-card-'+attr+']');
+  assert.equal(b.d.querySelector('[data-task-card-edit]'),null);
+  assert.equal(el(b,'nativeTaskModal').classList.contains('show'),false);
+  assert.equal(get('assignee').disabled,false);
+  const area=b.d.querySelector('#taskFlowCardBody [data-task-description]');
+  assert.equal(area.readOnly,false);assert.equal(area.value,'PRIVATE task A');
+  area.value='Edited without a second window';area.dispatchEvent(new b.w.Event('input'));
+  get('due').value='2031-01-02T10:15';get('due').dispatchEvent(new b.w.Event('input'));
+  get('priority').value='urgent';get('priority').dispatchEvent(new b.w.Event('change'));
+  get('assignee').value='11';get('assignee').dispatchEvent(new b.w.Event('change'));
+  get('save').click();await settle();
+  assert.equal(posts(b).length,1);const sent=posts(b)[0].body;
+  assert.equal(sent.action,'update');assert.equal(sent.priority,'urgent');assert.equal(sent.responsible_id,'11');
+  assert.equal(sent.expected_updated_at,'2026-11-03T00:00:00+00:00');
+  assert.equal(sent.text,'Edited without a second window');assert.equal(sent.due_at,'2031-01-02T06:15:00.000Z');
+  assert.equal(get('save').disabled,true);assert.equal(el(b,'taskFlowCardTitle').textContent,'Задача');assert.match(el(b,'taskFlowCardBody').querySelector('[data-task-description]').value,/Edited without/);
+  assert.equal(el(b,'taskFlowCard').classList.contains('show'),true);
+  await b.w.tenantTaskFlow.open('native',b.f.task,{push:false});await settle();
+  assert.equal(get('priority').value,'urgent');assert.equal(get('due').value,'2031-01-02T10:15');
+ }finally{b.w.close();}
+});
 test('dialog task opens the full native card in place only after a current ordinary read',async()=>{
  const b=await mount();try{
   const flow=b.w.tenantTaskFlow,location=b.w.location.href;
@@ -89,7 +208,7 @@ test('verified isolated reviewer can read both task sources; unsigned synthetic 
    const reads=b.f.calls.filter(row=>row.url.includes('flow=1'));
    if(valid){assert(reads.length>=2,'both bounded sources load');for(const read of reads)assert.equal(new URL(read.url,'https://fixture.test').searchParams.get('expected_user_id'),String(config.reviewerActor));
     assert.equal(el(b,'nativeTaskCount').textContent,'Задач: 1 / 1');assert.equal(el(b,'kommoTaskCount').textContent,'Задач: 1 / 1');
-    await b.w.tenantTaskFlow.open('kommo','9007199254740993');await settle();assert.equal(el(b,'taskFlowCardTitle').textContent,'Saved external task');
+    await b.w.tenantTaskFlow.open('kommo','9007199254740993');await settle();assert.equal(el(b,'taskFlowCardBody').querySelector('[data-task-description]').value,'Saved external task');
     await create(b,'native');assert.equal(el(b,'nativeTaskResponsible').querySelector('option[value=\"'+config.reviewerActor+'\"]').textContent,'Marketplace reviewer');
     await refreshProfile(b,f=>{delete f.profile.capabilities.moderation_reviewer;});assert.equal(b.w.tenantTaskFlow.ready(),false,'revocation clears readiness');
    }else assert.equal(reads.length,0,'no task read from invalid synthetic identity');
@@ -116,19 +235,26 @@ test('reviewer assignment options cannot substitute another synthetic actor',asy
  }finally{b.w.close();}
 });
 test('native task create and edit show read-only client context without changing its write source',async()=>{
- const created=await mount({empty:true});try{await create(created,'native');assert.equal(el(created,'nativeTaskCustomerName').value,'Client A');assert.equal(el(created,'nativeTaskCustomerPhone').value,'+994501234567');assert.equal(el(created,'nativeTaskCustomerName').readOnly,true);assert.equal(el(created,'nativeTaskCustomerPhone').readOnly,true);el(created,'nativeTaskText').value='New task';el(created,'nativeTaskResponsible').value='22';el(created,'nativeTaskResponsible').dispatchEvent(new created.w.Event('change'));el(created,'nativeTaskForm').requestSubmit();await settle();const write=posts(created).at(-1);assert.equal(write.path,'/api/platform/crm/native/tasks');assert.equal(write.body.text,'New task');assert.equal(Object.hasOwn(write.body,'contact_name'),false);assert.equal(Object.hasOwn(write.body,'contact_phone'),false);assert.deepEqual(created.errors,[]);}finally{created.w.close();}
- const edited=await mount();try{await edited.w.tenantTaskFlow.open('native',edited.f.task);await settle();edited.d.querySelector('[data-task-card-edit]').click();await settle();assert.equal(el(edited,'nativeTaskCustomerName').value,'Client A');assert.equal(el(edited,'nativeTaskCustomerPhone').value,'+994501234567');assert.equal(el(edited,'nativeTaskText').value,'PRIVATE task A');assert.equal(posts(edited).length,0);assert.deepEqual(edited.errors,[]);}finally{edited.w.close();}
+ const created=await mount({empty:true});try{await created.w.tenantTaskFlow.createForNativeDeal({id:created.f.deal,title:'Sales deal'},()=>true);await settle();assert.equal(el(created,'nativeTaskDeal').type,'hidden');assert.equal(el(created,'nativeTaskDealContext').hidden,false);assert.equal(el(created,'nativeTaskDealLink').textContent,'#'+created.f.deal);assert.equal(el(created,'nativeTaskCustomerValue').textContent,'Client A · +994501234567');assert.equal(el(created,'nativeTaskCustomerPhone').value,'+994501234567');assert.equal(el(created,'nativeTaskCustomerPhone').parentElement.hidden,true);assert.equal(el(created,'nativeTaskCustomerPhone').readOnly,false);el(created,'nativeTaskText').value='New task';el(created,'nativeTaskDue').value='2031-01-01T10:00';el(created,'nativeTaskResponsible').value='22';el(created,'nativeTaskResponsible').dispatchEvent(new created.w.Event('change'));el(created,'nativeTaskForm').requestSubmit();await settle();const write=posts(created).at(-1);assert.equal(write.path,'/api/platform/crm/native/tasks');assert.equal(write.body.text,'New task');assert.equal(write.body.deal_id,created.f.deal);assert.equal(Object.hasOwn(write.body,'contact_name'),false);assert.equal(Object.hasOwn(write.body,'contact_phone'),false);assert.deepEqual(created.errors,[]);}finally{created.w.close();}
+ const edited=await mount();try{await edited.w.tenantTaskFlow.open('native',edited.f.task);await settle();await edited.w.tenantTaskFlow.edit(edited.f.task);await settle();assert.equal(el(edited,'nativeTaskCustomerValue').textContent,'Client A · +994501234567');assert.equal(el(edited,'nativeTaskCustomerPhone').value,'+994501234567');assert.equal(el(edited,'nativeTaskText').value,'PRIVATE task A');assert.equal(el(edited,'nativeTaskAuthor'),null);assert.equal(posts(edited).length,0);assert.deepEqual(edited.errors,[]);}finally{edited.w.close();}
 });
 test('standalone native task submits without a deal and keeps the reason and priority',async()=>{
  const b=await mount({empty:true,standalone:true});try{
   await create(b,'native');assert.equal(el(b,'nativeTaskDeal').value,'');
-  assert.match(el(b,'nativeTaskDeal').selectedOptions[0].textContent,/Без сделки/);
+  assert.equal(el(b,'nativeTaskAuthor'),null);
+  assert.equal(el(b,'nativeTaskDeal').type,'hidden');assert.equal(el(b,'nativeTaskDealContext').hidden,true);
   el(b,'nativeTaskText').value='Standalone follow-up';
+  assert.deepEqual([...el(b,'nativeTaskForm').querySelectorAll('[required]')].map(node=>node.id),['nativeTaskResponsible','nativeTaskDue','nativeTaskText']);
+  el(b,'nativeTaskDue').value='';assert.equal(el(b,'nativeTaskDue').validity.valueMissing,true);el(b,'nativeTaskDue').value='2031-01-01T10:00';
+  for(const [id,value] of [['nativeTaskCustomerPhone','+994509123456']]){const input=el(b,id);assert.equal(input.readOnly,false);input.value=value;input.dispatchEvent(new b.w.Event('input',{bubbles:true}));}
+  await b.w.tenantTaskBridge.refreshOptions();
+  assert.equal(el(b,'nativeTaskCustomer').querySelectorAll('input').length,1);assert.equal(el(b,'nativeTaskCustomerPhone').value,'+994509123456');
   el(b,'nativeTaskPriority').value='high';el(b,'nativeTaskReason').value='Requested by the customer';
   el(b,'nativeTaskResponsible').value='22';el(b,'nativeTaskResponsible').dispatchEvent(new b.w.Event('change'));
   el(b,'nativeTaskForm').requestSubmit();await settle();
   assert.equal(posts(b).length,1);assert.equal(posts(b)[0].body.deal_id,null);
-  assert.equal(posts(b)[0].body.priority,'high');assert.equal(posts(b)[0].body.creation_reason,'Requested by the customer');
+  assert.equal(Object.hasOwn(posts(b)[0].body,'customer_name'),false);assert.equal(Object.hasOwn(posts(b)[0].body,'customer_phone'),false);assert.equal(Object.hasOwn(posts(b)[0].body,'customer_contact_id'),false);
+  assert.equal(Object.hasOwn(posts(b)[0].body,'created_by'),false);assert.equal(posts(b)[0].body.priority,'high');assert.equal(posts(b)[0].body.creation_reason,'Requested by the customer');
   assert.deepEqual(b.errors,[]);
  }finally{b.w.close();}
 });
@@ -137,8 +263,8 @@ test('related deal opens above the task card and the deal can reopen the task',a
   b.f.native[0].related_deal_id=b.f.deal;
   await b.w.tenantTaskFlow.open('native',b.f.task);await settle();
   let opened;
-  b.w.tenantTaskBridge.restoreOrigin=(type,id)=>{
-    assert.equal(el(b,'taskFlowCard').classList.contains('show'),false);
+  b.w.tenantTaskBridge.restoreOrigin=(type,id,options)=>{
+    assert.equal(el(b,'taskFlowCard').classList.contains('show'),true);assert.equal(options.fromTask,true);
     opened={type,id};
   };
   b.d.querySelector('[data-task-open-deal]').click();
@@ -157,7 +283,7 @@ test('direct deal and reverse task links can be read without edit rights',async(
   assert.match(el(b,'taskFlowCardBody').textContent,/Только просмотр.*One exact record/);
   assert.equal(el(b,'taskFlowCardActions').querySelector('[data-task-card-edit]'),null);
   await b.w.tenantTaskFlow.openLinkedTask(b.f.task,{kind:'deal',id:b.f.deal});await settle();
-  assert.equal(el(b,'taskFlowCardTitle').textContent,'Scoped Task');
+  assert.equal(el(b,'taskFlowCardTitle').textContent,'Задача');assert.equal(el(b,'taskFlowCardBody').querySelector('[data-task-description]').value,'Scoped Task');
   assert.equal(el(b,'taskFlowCardActions').querySelector('[data-task-open-ordinary]'),null);
   assert.equal(el(b,'taskFlowCardActions').querySelector('[data-task-card-state]'),null);
   assert.equal(posts(b).length,0);
@@ -182,14 +308,16 @@ test('a read-only selected source cannot fall through to a writable source',asyn
   assert.equal(posts(b).length,0);
  }finally{b.w.close();}
 });
-test('contact opens only its exact authorized linked deal without opening task',async()=>{
+test('contact opens only its exact authorized contact card without opening task',async()=>{
  const b=await mount();try{
- const calls=[];b.w.tenantContactsBridge={openEntity:(type,id)=>calls.push([type,id]),openLegacyDeal:id=>calls.push(['kommo',id])};
- b.f.native[0]={...b.f.native[0],contact_name:'Client',phone:'+994000000000',deal_readable:true};
+ const calls=[],contact='00000000-0000-4000-8000-000000000851';b.w.tenantContactsDirectory={openNative:(id,options)=>calls.push([id,options.isCurrent()])};
+ b.f.native[0]={...b.f.native[0],contact_card_id:contact,contact_name:'Client',phone:'+994000000000',deal_readable:true,company_name:'Example company'};
  await b.w.tenantTaskFlow.refreshSource('native');
- const link=b.d.querySelector('#nativeTasksList [data-task-deal-open]');assert(link);link.click();
- assert.deepEqual(calls,[['deal',b.f.native[0].deal_id]]);assert.equal(b.d.querySelector('#taskFlowCard.show'),null);
- b.f.native[0].deal_readable=false;await b.w.tenantTaskFlow.refreshSource('native');assert.equal(b.d.querySelector('#nativeTasksList [data-task-deal-open]'),null);
+ const link=b.d.querySelector('#nativeTasksList [data-task-contact-open]');assert(link);link.click();
+ assert.deepEqual(calls,[[contact,true]]);assert.equal(b.d.querySelector('#taskFlowCard.show'),null);
+ assert.equal(b.d.querySelector('#nativeTasksList [data-task-company-name]').textContent,'Example company');
+ delete b.f.native[0].contact_card_id;await b.w.tenantTaskFlow.refreshSource('native');assert.equal(b.d.querySelector('#nativeTasksList [data-task-contact-open]'),null);
+ b.d.querySelector('#nativeTasksList [data-task-open-surface]').click();await settle();assert(b.d.querySelector('#taskFlowCard.show'));
  assert.match(el(b,'nativeTasksList').textContent,/Client/);assert.equal(posts(b).length,0);
  }finally{b.w.close();}
 });
@@ -198,7 +326,7 @@ test('Kommo display title is readable and searchable without rewriting task text
  b.f.kommo[0]={...b.f.kommo[0],text:'',display_title:'Cavab gözlənilir',task_type_name:'Cavab gözlənilir'};
  await b.w.tenantTaskFlow.refreshSource('kommo');
  const button=b.d.querySelector('#tasksList [data-task-flow-open]');assert.equal(button.textContent,'Cavab gözlənilir');button.click();await settle();
- assert.equal(el(b,'taskFlowCardTitle').textContent,'Cavab gözlənilir');assert.equal(b.f.kommo[0].text,'');
+ assert.equal(el(b,'taskFlowCardTitle').textContent,'Задача');assert.equal(b.f.kommo[0].text,'');
  el(b,'taskSearch').value='Cavab';el(b,'taskSearch').dispatchEvent(new b.w.Event('input'));assert.match(el(b,'tasksList').textContent,/Cavab gözlənilir/);assert.equal(posts(b).length,0);
  }finally{b.w.close();}
 });
@@ -206,24 +334,24 @@ test('loaded-window filtering, true empty, no matches and stale failure are diff
  const b=await mount();try{el(b,'taskSearch').value='missing';el(b,'taskSearch').dispatchEvent(new b.w.Event('input'));assert.match(el(b,'nativeTasksList').textContent,/совпадений нет/);assert.match(el(b,'nativeTaskCount').textContent,/0.*1/);el(b,'taskSearch').value='';el(b,'taskSearch').dispatchEvent(new b.w.Event('input'));b.f.readErrors.native=true;await b.w.tenantTaskFlow.refreshSource('native');assert.match(el(b,'nativeTasksNotice').textContent,/ранее загруженный/);assert.match(el(b,'nativeTasksList').textContent,/PRIVATE task A/);b.f.readErrors.native=false;b.f.native=[];await b.w.tenantTaskFlow.refreshSource('native');assert.match(el(b,'nativeTasksList').textContent,/задач нет/);assert.equal(posts(b).length,0);}finally{b.w.close();}
 });
 test('native save validates and opens returned task ID, status and company-bound route',async()=>{
- const b=await mount({empty:true});try{await create(b,'native');el(b,'nativeTaskText').value='  Confirm exact task  ';el(b,'nativeTaskResponsible').value='22';el(b,'nativeTaskResponsible').dispatchEvent(new b.w.Event('change'));el(b,'nativeTaskDue').value='2031-01-01T10:00';el(b,'nativeTaskForm').requestSubmit();el(b,'nativeTaskForm').requestSubmit();await settle();assert.equal(posts(b).length,1);assert.equal(posts(b)[0].body.deal_id,b.f.deal);assert.notEqual(posts(b)[0].body.request_id,b.f.task);assert.match(el(b,'taskSavedNotice').textContent,/сохранена.*Открыта/);assert.equal(el(b,'nativeTaskModal').classList.contains('show'),false);assert.equal(el(b,'taskFlowCard').classList.contains('show'),true);assert.equal(el(b,'taskFlowCardTitle').textContent,'Confirm exact task');const url=new URL(b.w.location.href);assert.equal(url.searchParams.get('task_id'),b.f.task);assert.equal(url.searchParams.get('task_tenant'),b.f.A);assert.equal(b.w.history.state.taskTenant,b.f.A);assert.deepEqual(b.errors,[]);}finally{b.w.close();}
+ const b=await mount({empty:true});try{await create(b,'native');el(b,'nativeTaskText').value='  Confirm exact task  ';el(b,'nativeTaskResponsible').value='22';el(b,'nativeTaskResponsible').dispatchEvent(new b.w.Event('change'));el(b,'nativeTaskDue').value='2031-01-01T10:00';el(b,'nativeTaskForm').requestSubmit();el(b,'nativeTaskForm').requestSubmit();await settle();assert.equal(posts(b).length,1);assert.equal(posts(b)[0].body.deal_id,null);assert.notEqual(posts(b)[0].body.request_id,b.f.task);assert.match(el(b,'taskSavedNotice').textContent,/сохранена.*Открыта/);assert.equal(el(b,'nativeTaskModal').classList.contains('show'),false);assert.equal(el(b,'taskFlowCard').classList.contains('show'),true);assert.equal(el(b,'taskFlowCardBody').querySelector('[data-task-description]').value,'Confirm exact task');const url=new URL(b.w.location.href);assert.equal(url.searchParams.get('task_id'),b.f.task);assert.equal(url.searchParams.get('task_tenant'),b.f.A);assert.equal(b.w.history.state.taskTenant,b.f.A);assert.deepEqual(b.errors,[]);}finally{b.w.close();}
 });
 test('ambiguous native create persists exact command across full reload; Check is GET only',async()=>{
  let b=await mount({empty:true}),snapshot;try{await create(b,'native');el(b,'nativeTaskText').value='Exact unknown';el(b,'nativeTaskResponsible').value='22';el(b,'nativeTaskResponsible').dispatchEvent(new b.w.Event('change'));b.f.rawWrite='{}';el(b,'nativeTaskForm').requestSubmit();await settle();assert.equal(posts(b).length,1);assert.equal(el(b,'nativeTaskText').readOnly,true);assert.equal(el(b,'nativeTaskSave').disabled,true);const storage=Object.fromEntries(Object.keys(b.w.sessionStorage).map(key=>[key,b.w.sessionStorage.getItem(key)]));snapshot={empty:true,storage,native:JSON.parse(JSON.stringify(b.f.native)),commands:JSON.parse(JSON.stringify(b.f.commands))};assert.equal(Object.keys(storage).filter(key=>key.startsWith('task-flow:')).length,1);}finally{b.w.close();}
- b=await mount(snapshot);try{await create(b,'native');const request=el(b,'nativeTaskRequest').value;assert.match(request,/^[a-f\d-]{36}$/);assert.equal(el(b,'nativeTaskText').value,'Exact unknown');assert.equal(el(b,'nativeTaskText').readOnly,true);assert.equal(posts(b).length,0);el(b,'nativeTaskCheckSave').click();await settle();assert.equal(posts(b).length,0);assert.equal(el(b,'taskFlowCardTitle').textContent,'Exact unknown');assert.equal(new URL(b.w.location.href).searchParams.get('task_id'),b.f.task);assert.notEqual(request,b.f.task);assert.equal(Object.keys(b.w.sessionStorage).filter(key=>key.startsWith('task-flow:')||key.startsWith('crm-task:')).length,0);assert.deepEqual(b.errors,[]);}finally{b.w.close();}
+ b=await mount(snapshot);try{await create(b,'native');const request=el(b,'nativeTaskRequest').value;assert.match(request,/^[a-f\d-]{36}$/);assert.equal(el(b,'nativeTaskText').value,'Exact unknown');assert.equal(el(b,'nativeTaskText').readOnly,true);assert.equal(posts(b).length,0);el(b,'nativeTaskCheckSave').click();await settle();assert.equal(posts(b).length,0);assert.equal(el(b,'taskFlowCardBody').querySelector('[data-task-description]').value,'Exact unknown');assert.equal(new URL(b.w.location.href).searchParams.get('task_id'),b.f.task);assert.notEqual(request,b.f.task);assert.equal(Object.keys(b.w.sessionStorage).filter(key=>key.startsWith('task-flow:')||key.startsWith('crm-task:')).length,0);assert.deepEqual(b.errors,[]);}finally{b.w.close();}
 });
 test('verified reviewer ambiguous self-assigned create survives reload; checking never duplicates writes',async()=>{
  let b=await mount({empty:true,reviewerActor:-1234567890,verifiedReviewer:true}),snapshot;try{await create(b,'native');el(b,'nativeTaskText').value='Exact unknown';el(b,'nativeTaskResponsible').value='-1234567890';el(b,'nativeTaskResponsible').dispatchEvent(new b.w.Event('change'));b.f.rawWrite='{}';el(b,'nativeTaskForm').requestSubmit();await settle();assert.equal(posts(b).length,1);assert.equal(String(posts(b)[0].body.responsible_id),'-1234567890');assert.equal(posts(b)[0].body.expected_user_id,'-1234567890');assert.equal(el(b,'nativeTaskText').readOnly,true);assert.equal(el(b,'nativeTaskSave').disabled,true);const storage=Object.fromEntries(Object.keys(b.w.sessionStorage).map(key=>[key,b.w.sessionStorage.getItem(key)]));snapshot={empty:true,reviewerActor:-1234567890,verifiedReviewer:true,storage,native:JSON.parse(JSON.stringify(b.f.native)),commands:JSON.parse(JSON.stringify(b.f.commands))};assert.equal(Object.keys(storage).filter(key=>key.startsWith('task-flow:')).length,1);}finally{b.w.close();}
- b=await mount(snapshot);try{await create(b,'native');const request=el(b,'nativeTaskRequest').value;assert.match(request,/^[a-f\d-]{36}$/);assert.equal(el(b,'nativeTaskText').value,'Exact unknown');assert.equal(el(b,'nativeTaskText').readOnly,true);assert.equal(posts(b).length,0);el(b,'nativeTaskCheckSave').click();await settle();assert.equal(posts(b).length,0);assert.equal(el(b,'taskFlowCardTitle').textContent,'Exact unknown');assert.equal(new URL(b.w.location.href).searchParams.get('task_id'),b.f.task);assert.notEqual(request,b.f.task);assert.equal(Object.keys(b.w.sessionStorage).filter(key=>key.startsWith('task-flow:')||key.startsWith('crm-task:')).length,0);assert.deepEqual(b.errors,[]);}finally{b.w.close();}
+ b=await mount(snapshot);try{await create(b,'native');const request=el(b,'nativeTaskRequest').value;assert.match(request,/^[a-f\d-]{36}$/);assert.equal(el(b,'nativeTaskText').value,'Exact unknown');assert.equal(el(b,'nativeTaskText').readOnly,true);assert.equal(posts(b).length,0);el(b,'nativeTaskCheckSave').click();await settle();assert.equal(posts(b).length,0);assert.equal(el(b,'taskFlowCardBody').querySelector('[data-task-description]').value,'Exact unknown');assert.equal(new URL(b.w.location.href).searchParams.get('task_id'),b.f.task);assert.notEqual(request,b.f.task);assert.equal(Object.keys(b.w.sessionStorage).filter(key=>key.startsWith('task-flow:')||key.startsWith('crm-task:')).length,0);assert.deepEqual(b.errors,[]);}finally{b.w.close();}
 });
 test('external routes explain keep deal, new personal deal, and standalone; approval is not creation',async()=>{
  const b=await mount({empty:true});try{await create(b,'kommo');assert.match(el(b,'taskRouteHint').textContent,/новая сделка/);el(b,'taskLead').value='7';el(b,'taskLead').dispatchEvent(new b.w.Event('change'));assert.match(el(b,'taskRouteHint').textContent,/этап.*сохранятся/);el(b,'taskLead').value='';el(b,'taskExecutor').value='22';el(b,'taskExecutor').dispatchEvent(new b.w.Event('change'));assert.match(el(b,'taskRouteHint').textContent,/отдельная задача/);el(b,'taskBody').value='Needs approval';el(b,'taskDue').value='2031-01-01T10:00';b.f.externalState='approval_pending';el(b,'tenantTaskForm').requestSubmit();await settle();assert.equal(posts(b).length,1);assert.match(el(b,'taskSavedNotice').textContent,/ожидает согласования.*ещё не создана/);assert.equal(new URL(b.w.location.href).searchParams.has('task_id'),false);assert.equal(b.d.querySelector('#taskFlowCard.show'),null);assert.deepEqual(b.errors,[]);}finally{b.w.close();}
 });
 test('external malformed success holds fields and checks original receipt without another POST',async()=>{
- const b=await mount({empty:true});try{await create(b,'kommo');el(b,'taskBody').value='Unknown external';el(b,'taskDue').value='2031-01-01T10:00';b.f.rawWrite='null';el(b,'tenantTaskForm').requestSubmit();await settle();assert.equal(posts(b).length,1);assert.equal(el(b,'taskBody').disabled,true);const first=JSON.stringify(posts(b)[0].body);el(b,'taskSubmit').click();await settle();assert.equal(posts(b).length,1);assert.equal(JSON.stringify(posts(b)[0].body),first);assert.equal(Object.keys(b.w.sessionStorage).filter(key=>key.startsWith('task-flow:')||key.startsWith('crm-task:')).length,0);assert.equal(el(b,'taskFlowCardTitle').textContent,'Unknown external');assert.equal(new URL(b.w.location.href).searchParams.get('task_source'),'kommo');assert.deepEqual(b.errors,[]);}finally{b.w.close();}
+ const b=await mount({empty:true});try{await create(b,'kommo');el(b,'taskBody').value='Unknown external';el(b,'taskDue').value='2031-01-01T10:00';b.f.rawWrite='null';el(b,'tenantTaskForm').requestSubmit();await settle();assert.equal(posts(b).length,1);assert.equal(el(b,'taskBody').disabled,true);const first=JSON.stringify(posts(b)[0].body);el(b,'taskSubmit').click();await settle();assert.equal(posts(b).length,1);assert.equal(JSON.stringify(posts(b)[0].body),first);assert.equal(Object.keys(b.w.sessionStorage).filter(key=>key.startsWith('task-flow:')||key.startsWith('crm-task:')).length,0);assert.equal(el(b,'taskFlowCardBody').querySelector('[data-task-description]').value,'Unknown external');assert.equal(new URL(b.w.location.href).searchParams.get('task_source'),'kommo');assert.deepEqual(b.errors,[]);}finally{b.w.close();}
 });
 test('exact task route reload, leave and return preserve source, ID and filters',async()=>{
- const b=await mount();try{el(b,'taskSearch').value='PRIVATE';el(b,'taskSearch').dispatchEvent(new b.w.Event('input'));b.d.querySelector('[data-task-flow-open="'+b.f.task+'"]').click();await settle();const url=b.w.location.href;b.w.tenantAppNavigate('profile',true);await settle();assert.equal(el(b,'taskFlowCard').classList.contains('show'),false);b.w.tenantAppNavigate('tasks',true);await settle();assert.equal(el(b,'taskFlowCard').classList.contains('show'),true);assert.equal(el(b,'taskFlowCardTitle').textContent,'PRIVATE task A');assert.equal(el(b,'taskSearch').value,'PRIVATE');assert.equal(posts(b).length,0);const fresh=await mount({},url);try{assert.equal(el(fresh,'taskFlowCardTitle').textContent,'PRIVATE task A');assert.equal(el(fresh,'taskSearch').value,'PRIVATE');}finally{fresh.w.close();}}finally{b.w.close();}
+ const b=await mount();try{el(b,'taskSearch').value='PRIVATE';el(b,'taskSearch').dispatchEvent(new b.w.Event('input'));b.d.querySelector('[data-task-flow-open="'+b.f.task+'"]').click();await settle();const url=b.w.location.href;b.w.tenantAppNavigate('profile',true);await settle();assert.equal(el(b,'taskFlowCard').classList.contains('show'),false);b.w.tenantAppNavigate('tasks',true);await settle();assert.equal(el(b,'taskFlowCard').classList.contains('show'),true);assert.equal(el(b,'taskFlowCardBody').querySelector('[data-task-description]').value,'PRIVATE task A');assert.equal(el(b,'taskSearch').value,'PRIVATE');assert.equal(posts(b).length,0);const fresh=await mount({},url);try{assert.equal(el(fresh,'taskFlowCardBody').querySelector('[data-task-description]').value,'PRIVATE task A');assert.equal(el(fresh,'taskSearch').value,'PRIVATE');}finally{fresh.w.close();}}finally{b.w.close();}
 });
 test('tenant-bound copied/history links fail before lookup and live identity changes clear selection',async()=>{
  const b=await mount();try{b.d.querySelector('[data-task-flow-open="'+b.f.task+'"]').click();await settle();const bound=b.w.location.href;await refreshProfile(b,f=>{f.profile.member.tenant_id=f.B;f.native=[{...f.native[0],text:'PRIVATE B'}];});assert.equal(new URL(b.w.location.href).searchParams.has('task_id'),false);assert.doesNotMatch(el(b,'taskFlowCard').textContent,/PRIVATE task A/);const before=b.f.calls.length;b.w.history.pushState({taskTenant:b.f.A},'',bound);b.w.dispatchEvent(new b.w.PopStateEvent('popstate'));await settle();assert.equal(el(b,'tasksFlowNotice').dataset.taskBindingError,'true');assert.equal(b.f.calls.slice(before).some(call=>new URL(call.url,'https://fixture.test').searchParams.has('task_id')),false);assert.equal(posts(b).length,0);}finally{b.w.close();}
@@ -232,10 +360,10 @@ test('workflow-only scope change discards an already received old exact body',as
  const b=await mount();try{b.f.hold=url=>url.searchParams.has('task_id');const opening=b.w.tenantTaskFlow.open('native',b.f.task);await settle();assert.equal(b.f.pending.length,1);await refreshProfile(b,f=>{f.profile.member.workflow={pipeline_scope:[{pipeline_id:99,status_ids:[100]}]};f.native=[];});b.f.pending.shift()();await opening;await settle();assert.doesNotMatch(el(b,'taskFlowCard').textContent,/PRIVATE task A/);assert.doesNotMatch(el(b,'nativeTasksList').textContent,/PRIVATE task A/);assert.equal(posts(b).length,0);assert.deepEqual(b.errors,[]);}finally{b.w.close();}
 });
 test('CAS conflict retains draft and needs explicit current-version review',async()=>{
- const b=await mount();try{await b.w.tenantTaskFlow.open('native',b.f.task);b.d.querySelector('[data-task-card-edit]').click();await settle();el(b,'nativeTaskText').value='Employee draft';b.f.native[0].updated_at='2026-11-03T02:00:00+00:00';b.f.native[0].text='Other editor text';el(b,'nativeTaskForm').requestSubmit();await settle();assert.equal(posts(b).length,1);assert.equal(posts(b)[0].body.expected_updated_at,'2026-11-03T00:00:00+00:00');assert.equal(el(b,'nativeTaskText').value,'Employee draft');assert.equal(el(b,'nativeTaskSave').disabled,true);assert.match(el(b,'nativeTaskModalError').textContent,/изменилась/);el(b,'nativeTaskReloadCurrent').click();await settle();assert.equal(el(b,'nativeTaskText').value,'Other editor text');assert.equal(posts(b).length,1);assert.deepEqual(b.errors,[]);}finally{b.w.close();}
+ const b=await mount();try{await b.w.tenantTaskFlow.open('native',b.f.task);await b.w.tenantTaskFlow.edit(b.f.task);await settle();el(b,'nativeTaskText').value='Employee draft';b.f.native[0].updated_at='2026-11-03T02:00:00+00:00';b.f.native[0].text='Other editor text';el(b,'nativeTaskForm').requestSubmit();await settle();assert.equal(posts(b).length,1);assert.equal(posts(b)[0].body.expected_updated_at,'2026-11-03T00:00:00+00:00');assert.equal(el(b,'nativeTaskText').value,'Employee draft');assert.equal(el(b,'nativeTaskSave').disabled,true);assert.match(el(b,'nativeTaskModalError').textContent,/изменилась/);el(b,'nativeTaskReloadCurrent').click();await settle();assert.equal(el(b,'nativeTaskText').value,'Other editor text');assert.equal(posts(b).length,1);assert.deepEqual(b.errors,[]);}finally{b.w.close();}
 });
 test('not-confirmed creates allow only an explicit exact original replay, for both sources',async()=>{
- for(const [source,reviewer] of [['native',false],['kommo',false],['native',true]]){const b=await mount({empty:true,...(reviewer?{reviewerActor:-1234567890,verifiedReviewer:true}:{})});try{await create(b,source);if(source==='native'){el(b,'nativeTaskText').value='Never arrived';el(b,'nativeTaskResponsible').value=reviewer?'-1234567890':'22';el(b,'nativeTaskResponsible').dispatchEvent(new b.w.Event('change'));}else{el(b,'taskBody').value='Never arrived';el(b,'taskDue').value='2031-01-01T10:00';}b.f.dropNextWrite=true;el(b,source==='native'?'nativeTaskForm':'tenantTaskForm').requestSubmit();await settle();assert.equal(posts(b).length,1);const body=JSON.stringify(posts(b)[0].body);el(b,source==='native'?'nativeTaskCheckSave':'taskSubmit').click();await settle();assert.equal(posts(b).length,1);const replay=el(b,source==='native'?'nativeTaskReplayOriginal':'taskReplayOriginal');assert.equal(replay.hidden,false);assert.equal(source==='native'?el(b,'nativeTaskText').readOnly:el(b,'taskBody').disabled,true);replay.click();await settle();assert.equal(posts(b).length,2);assert.equal(JSON.stringify(posts(b)[1].body),body);assert.equal(el(b,'taskFlowCardTitle').textContent,'Never arrived');assert.deepEqual(b.errors,[]);}finally{b.w.close();}}
+ for(const [source,reviewer] of [['native',false],['kommo',false],['native',true]]){const b=await mount({empty:true,...(reviewer?{reviewerActor:-1234567890,verifiedReviewer:true}:{})});try{await create(b,source);if(source==='native'){el(b,'nativeTaskText').value='Never arrived';el(b,'nativeTaskResponsible').value=reviewer?'-1234567890':'22';el(b,'nativeTaskResponsible').dispatchEvent(new b.w.Event('change'));}else{el(b,'taskBody').value='Never arrived';el(b,'taskDue').value='2031-01-01T10:00';}b.f.dropNextWrite=true;el(b,source==='native'?'nativeTaskForm':'tenantTaskForm').requestSubmit();await settle();assert.equal(posts(b).length,1);const body=JSON.stringify(posts(b)[0].body);el(b,source==='native'?'nativeTaskCheckSave':'taskSubmit').click();await settle();assert.equal(posts(b).length,1);const replay=el(b,source==='native'?'nativeTaskReplayOriginal':'taskReplayOriginal');assert.equal(replay.hidden,false);assert.equal(source==='native'?el(b,'nativeTaskText').readOnly:el(b,'taskBody').disabled,true);replay.click();await settle();assert.equal(posts(b).length,2);assert.equal(JSON.stringify(posts(b)[1].body),body);assert.equal(el(b,'taskFlowCardBody').querySelector('[data-task-description]').value,'Never arrived');assert.deepEqual(b.errors,[]);}finally{b.w.close();}}
 });
 test('provider-unknown receipt never offers replay; malformed created receipt never clears pending',async()=>{
  for(const malformed of [false,true]){const b=await mount({empty:true});try{await create(b,'kommo');el(b,'taskBody').value='Held original';el(b,'taskDue').value='2031-01-01T10:00';if(malformed)b.f.transformWrite=data=>({...data,command:{...data.command,task_id:null,task:null,cache_state:'unavailable'}});else b.f.externalState='unknown';el(b,'tenantTaskForm').requestSubmit();await settle();assert.equal(el(b,'tenantTaskModal').classList.contains('show'),true);assert.equal(el(b,'taskBody').disabled,true);assert.equal(el(b,'taskReplayOriginal').hidden,true);assert.equal(Object.keys(b.w.sessionStorage).filter(key=>key.startsWith('crm-task:')).length,1);assert.equal(new URL(b.w.location.href).searchParams.has('task_id'),false);assert.equal(posts(b).length,1);}finally{b.w.close();}}
@@ -244,7 +372,7 @@ test('native due and creator mismatch in positive receipt retain exact unknown i
  for(const field of ['due_at','created_by']){const b=await mount({empty:true});try{await create(b,'native');el(b,'nativeTaskText').value='Receipt intent';el(b,'nativeTaskResponsible').value='22';el(b,'nativeTaskResponsible').dispatchEvent(new b.w.Event('change'));el(b,'nativeTaskDue').value='2031-01-01T10:00';b.f.transformWrite=data=>({...data,task:{...data.task,[field]:field==='due_at'?'2031-02-02T00:00:00Z':999}});el(b,'nativeTaskForm').requestSubmit();await settle();assert.equal(posts(b).length,1);assert.equal(el(b,'nativeTaskModal').classList.contains('show'),true);assert.equal(el(b,'nativeTaskText').readOnly,true);assert.equal(el(b,'nativeTaskSave').disabled,true);assert.equal(el(b,'nativeTaskCheckSave').hidden,false);assert.match(el(b,'nativeTaskModalError').textContent,/не подтверждён/);assert.equal(new URL(b.w.location.href).searchParams.has('task_id'),false);}finally{b.w.close();}}
 });
 test('authoritative write denial proves current view, clearing revoked data or preserving an allowed draft',async()=>{
- for(const keepView of [false,true]){const b=await mount();try{await b.w.tenantTaskFlow.open('native',b.f.task);b.d.querySelector('[data-task-card-edit]').click();await settle();el(b,'nativeTaskText').value='Private current employee draft';b.f.flags.find(row=>row.source==='native').view=keepView;b.f.flags.find(row=>row.source==='native').update=false;b.f.saveStatus={status:403,code:'forbidden'};const before=b.f.calls.filter(row=>row.path==='/api/platform/me').length;el(b,'nativeTaskForm').requestSubmit();await settle();assert.ok(b.f.calls.filter(row=>row.path==='/api/platform/me').length>before,'fresh profile proof is required after current native write403');assert.equal(posts(b).length,1);assert.equal(el(b,'nativeTaskSave').disabled,true);if(keepView){assert.equal(el(b,'nativeTaskModal').classList.contains('show'),true);assert.equal(el(b,'nativeTaskText').value,'Private current employee draft');assert.equal(el(b,'nativeTaskText').readOnly,true);}else{assert.equal(el(b,'nativeTaskModal').classList.contains('show'),false);assert.equal(el(b,'nativeTaskText').value,'');assert.doesNotMatch(el(b,'taskFlowCard').textContent,/PRIVATE task A/);assert.doesNotMatch(el(b,'nativeTasksList').textContent,/PRIVATE task A/);}assert.deepEqual(b.errors,[]);}finally{b.w.close();}}
+ for(const keepView of [false,true]){const b=await mount();try{await b.w.tenantTaskFlow.open('native',b.f.task);await b.w.tenantTaskFlow.edit(b.f.task);await settle();el(b,'nativeTaskText').value='Private current employee draft';b.f.flags.find(row=>row.source==='native').view=keepView;b.f.flags.find(row=>row.source==='native').update=false;b.f.saveStatus={status:403,code:'forbidden'};const before=b.f.calls.filter(row=>row.path==='/api/platform/me').length;el(b,'nativeTaskForm').requestSubmit();await settle();assert.ok(b.f.calls.filter(row=>row.path==='/api/platform/me').length>before,'fresh profile proof is required after current native write403');assert.equal(posts(b).length,1);assert.equal(el(b,'nativeTaskSave').disabled,true);if(keepView){assert.equal(el(b,'nativeTaskModal').classList.contains('show'),true);assert.equal(el(b,'nativeTaskText').value,'Private current employee draft');assert.equal(el(b,'nativeTaskText').readOnly,true);}else{assert.equal(el(b,'nativeTaskModal').classList.contains('show'),false);assert.equal(el(b,'nativeTaskText').value,'');assert.doesNotMatch(el(b,'taskFlowCard').textContent,/PRIVATE task A/);assert.doesNotMatch(el(b,'nativeTasksList').textContent,/PRIVATE task A/);}assert.deepEqual(b.errors,[]);}finally{b.w.close();}}
 });
 test('created but cache-unavailable keeps exact bound task identity through reload without another write',async()=>{
  const b=await mount({empty:true});let url;try{await create(b,'kommo');el(b,'taskBody').value='Confirmed external';el(b,'taskDue').value='2031-01-01T10:00';b.f.transformWrite=data=>{b.f.kommo=[];return {...data,command:{...data.command,task:null,cache_state:'unavailable'}};};el(b,'tenantTaskForm').requestSubmit();await settle();assert.equal(posts(b).length,1);assert.match(el(b,'taskSavedNotice').textContent,/Создание подтверждено/);url=b.w.location.href;assert.equal(new URL(url).searchParams.get('task_id'),'9');assert.equal(new URL(url).searchParams.get('task_source'),'kommo');assert.equal(new URL(url).searchParams.get('task_tenant'),b.f.A);assert.equal(el(b,'taskFlowCardTitle').textContent,'Задача больше недоступна или не найдена.');}finally{b.w.close();}const fresh=await mount({empty:true},url);try{assert.equal(posts(fresh).length,0);assert.equal(new URL(fresh.w.location.href).searchParams.get('task_id'),'9');assert.equal(el(fresh,'taskFlowCardTitle').textContent,'Задача больше недоступна или не найдена.');}finally{fresh.w.close();}
@@ -253,25 +381,25 @@ test('real error-only context409 performs fresh identity proof and clears the ol
  const b=await mount({empty:true});try{await create(b,'native');el(b,'nativeTaskText').value='PRIVATE former company draft';el(b,'nativeTaskResponsible').value='22';el(b,'nativeTaskResponsible').dispatchEvent(new b.w.Event('change'));b.f.profile.member.tenant_id=b.f.B;el(b,'nativeTaskForm').requestSubmit();await settle();assert.equal(posts(b).length,1);assert.equal(b.f.native.length,0);assert.equal(el(b,'nativeTaskModal').classList.contains('show'),false);assert.equal(el(b,'nativeTaskText').value,'');assert.ok(b.f.calls.filter(row=>row.path==='/api/platform/me').length>=2);assert.equal(new URL(b.w.location.href).searchParams.has('task_id'),false);assert.deepEqual(b.errors,[]);}finally{b.w.close();}
 });
 test('native state uses returned exact status and version; external large ID stays opaque and cannot round into completion',async()=>{
- const b=await mount();try{await b.w.tenantTaskFlow.open('native',b.f.task);b.d.querySelector('[data-task-card-state]').click();await settle();assert.equal(posts(b).length,1);assert.equal(posts(b)[0].body.action,'complete');assert.equal(posts(b)[0].body.expected_updated_at,'2026-11-03T00:00:00+00:00');assert.equal(el(b,'taskFlowCard').querySelector('[data-task-card-status]').textContent,'Завершена');el(b,'taskFlowCard').querySelector('[data-task-card-close]').click();b.d.querySelector('[data-task-flow-open="9007199254740993"]').click();await settle();assert.equal(new URL(b.w.location.href).searchParams.get('task_id'),'9007199254740993');assert.equal(el(b,'taskFlowCard').querySelector('[data-task-complete]'),null);assert.match(el(b,'taskFlowCardActions').textContent,/идентификатора недоступно/);assert.equal(posts(b).length,1);assert.deepEqual(b.errors,[]);}finally{b.w.close();}
+ const b=await mount();try{await b.w.tenantTaskFlow.open('native',b.f.task);assert.equal(el(b,'nativeTaskResolution'),null);b.d.querySelector('[data-task-card-state]').click();assert.ok(el(b,'nativeTaskResolution').closest('#nativeTaskCompletionDialog[open]'));assert.equal(posts(b).length,0);b.d.querySelector('[data-native-complete-confirm]').click();await settle();assert.equal(posts(b).length,1);assert.equal(posts(b)[0].body.action,'complete');assert.equal(posts(b)[0].body.expected_updated_at,'2026-11-03T00:00:00+00:00');assert.equal(el(b,'taskFlowCard').querySelector('[data-task-status]').dataset.taskStatus,'completed');el(b,'taskFlowCard').querySelector('[data-task-card-close]').click();b.d.querySelector('[data-task-flow-open="9007199254740993"]').click();await settle();assert.equal(new URL(b.w.location.href).searchParams.get('task_id'),'9007199254740993');assert.equal(el(b,'taskFlowCard').querySelector('[data-task-complete]'),null);assert.match(el(b,'taskFlowCardActions').textContent,/идентификатора недоступно/);assert.equal(posts(b).length,1);assert.deepEqual(b.errors,[]);}finally{b.w.close();}
 });
 test('explicit granular-native route reads native only while coarse menu and external actions stay denied',async()=>{
  const b=await mount({nativeOnly:true});try{assert.equal(b.f.profile.capabilities.modules.tasks,false);assert.equal(b.d.querySelector('.nav [data-view="tasks"]').hidden,true);assert.equal(el(b,'view-tasks').classList.contains('active'),true);assert.match(el(b,'nativeTasksList').textContent,/PRIVATE task A/);assert.match(el(b,'tasksNotice').textContent,/недоступны/);assert.equal(el(b,'taskFeedSource').querySelector('[value="kommo"]').disabled,true);await create(b,'native');assert.equal(el(b,'nativeTaskModal').classList.contains('show'),true);assert.equal(el(b,'nativeTaskResponsible').options.length,3);assert.equal(posts(b).length,0);assert.deepEqual(b.errors,[]);}finally{b.w.close();}
 });
 test('task-card completion has one visible overlay, localized fields, exact receipt and guarded cancel restoration',async()=>{
- const config={empty:true,kommo:[{source:'kommo',id:'9',text:'External completion target',status:'open',completed:false}]},b=await mount(config);try{await b.w.tenantTaskFlow.open('kommo','9');b.d.querySelector('#taskFlowCard [data-task-complete]').click();assert.equal(el(b,'taskFlowCard').classList.contains('show'),false);assert.equal(el(b,'tenantCompleteModal').classList.contains('show'),true);assert.match(el(b,'tenantCompleteModal').querySelector('h2').textContent,/Завершить задачу/);el(b,'completeCancel').click();await settle();assert.equal(el(b,'taskFlowCard').classList.contains('show'),true);b.d.querySelector('#taskFlowCard [data-task-complete]').click();el(b,'completeText').value='Exact result';b.f.completeReceipt={task_id:10,completed:true};el(b,'completeForm').requestSubmit();await settle();assert.equal(posts(b).length,1);assert.equal(el(b,'tenantCompleteModal').classList.contains('show'),true);assert.equal(el(b,'completeText').disabled,true);assert.equal(Object.keys(b.w.sessionStorage).filter(key=>key.startsWith('crm-task-complete:')).length,1);el(b,'completeCancel').click();await settle();assert.equal(el(b,'taskFlowCard').classList.contains('show'),true);assert.equal(el(b,'taskFlowCard').querySelector('[data-task-card-status]').textContent,'Открыта');assert.equal(posts(b).length,1);assert.deepEqual(b.errors,[]);}finally{b.w.close();}
+ const config={empty:true,kommo:[{source:'kommo',id:'9',text:'External completion target',status:'open',completed:false}]},b=await mount(config);try{await b.w.tenantTaskFlow.open('kommo','9');b.d.querySelector('#taskFlowCard [data-task-complete]').click();assert.equal(el(b,'taskFlowCard').classList.contains('show'),false);assert.equal(el(b,'tenantCompleteModal').classList.contains('show'),true);assert.match(el(b,'tenantCompleteModal').querySelector('h2').textContent,/Завершить задачу/);el(b,'completeCancel').click();await settle();assert.equal(el(b,'taskFlowCard').classList.contains('show'),true);b.d.querySelector('#taskFlowCard [data-task-complete]').click();el(b,'completeText').value='Exact result';b.f.completeReceipt={task_id:10,completed:true};el(b,'completeForm').requestSubmit();await settle();assert.equal(posts(b).length,1);assert.equal(el(b,'tenantCompleteModal').classList.contains('show'),true);assert.equal(el(b,'completeText').disabled,true);assert.equal(Object.keys(b.w.sessionStorage).filter(key=>key.startsWith('crm-task-complete:')).length,1);el(b,'completeCancel').click();await settle();assert.equal(el(b,'taskFlowCard').classList.contains('show'),true);assert.equal(el(b,'taskFlowCard').querySelector('[data-task-status]').dataset.taskStatus,'open');assert.equal(posts(b).length,1);assert.deepEqual(b.errors,[]);}finally{b.w.close();}
 });
 test('completion cancel cannot restore an old card above a newer route or another view',async()=>{
- const b=await mount({kommo:[{source:'kommo',id:'9',text:'External origin',status:'open',completed:false}]});try{await b.w.tenantTaskFlow.open('kommo','9');b.d.querySelector('#taskFlowCard [data-task-complete]').click();await b.w.tenantTaskFlow.open('native',b.f.task);el(b,'completeCancel').click();await settle();assert.equal(el(b,'taskFlowCardTitle').textContent,'PRIVATE task A');assert.equal(new URL(b.w.location.href).searchParams.get('task_source'),'native');b.w.tenantAppNavigate('profile',true);await settle();assert.equal(el(b,'tenantCompleteModal').classList.contains('show'),false);assert.equal(el(b,'taskFlowCard').classList.contains('show'),false);assert.equal(posts(b).length,0);assert.deepEqual(b.errors,[]);}finally{b.w.close();}
+ const b=await mount({kommo:[{source:'kommo',id:'9',text:'External origin',status:'open',completed:false}]});try{await b.w.tenantTaskFlow.open('kommo','9');b.d.querySelector('#taskFlowCard [data-task-complete]').click();await b.w.tenantTaskFlow.open('native',b.f.task);el(b,'completeCancel').click();await settle();assert.equal(el(b,'taskFlowCardBody').querySelector('[data-task-description]').value,'PRIVATE task A');assert.equal(new URL(b.w.location.href).searchParams.get('task_source'),'native');b.w.tenantAppNavigate('profile',true);await settle();assert.equal(el(b,'tenantCompleteModal').classList.contains('show'),false);assert.equal(el(b,'taskFlowCard').classList.contains('show'),false);assert.equal(posts(b).length,0);assert.deepEqual(b.errors,[]);}finally{b.w.close();}
 });
 test('per-object workflow revoke clears the open manager editor even when source view and update remain true',async()=>{
- const b=await mount({manager:true});try{await b.w.tenantTaskFlow.open('native',b.f.task);b.d.querySelector('[data-task-card-edit]').click();await settle();assert.equal(el(b,'nativeTaskText').value,'PRIVATE task A');await refreshProfile(b,f=>{f.profile.member.workflow={pipeline_scope:[{pipeline_id:99,status_ids:[100]}]};f.optionsError={status:404,error:'task_unavailable'};f.native=[];});assert.equal(b.w.tenantTaskFlow.sourceActions('native').view,true);assert.equal(b.w.tenantTaskFlow.sourceActions('native').update,true);assert.equal(el(b,'nativeTaskModal').classList.contains('show'),false);assert.equal(el(b,'nativeTaskText').value,'');assert.doesNotMatch(el(b,'taskFlowCard').textContent,/PRIVATE task A/);assert.doesNotMatch(el(b,'nativeTasksList').textContent,/PRIVATE task A/);assert.match(el(b,'tasksFlowNotice').textContent,/недоступна/);assert.equal(posts(b).length,0);assert.deepEqual(b.errors,[]);}finally{b.w.close();}
+ const b=await mount({manager:true});try{await b.w.tenantTaskFlow.open('native',b.f.task);await b.w.tenantTaskFlow.edit(b.f.task);await settle();assert.equal(el(b,'nativeTaskText').value,'PRIVATE task A');await refreshProfile(b,f=>{f.profile.member.workflow={pipeline_scope:[{pipeline_id:99,status_ids:[100]}]};f.optionsError={status:404,error:'task_unavailable'};f.native=[];});assert.equal(b.w.tenantTaskFlow.sourceActions('native').view,true);assert.equal(b.w.tenantTaskFlow.sourceActions('native').update,true);assert.equal(el(b,'nativeTaskModal').classList.contains('show'),false);assert.equal(el(b,'nativeTaskText').value,'');assert.doesNotMatch(el(b,'taskFlowCard').textContent,/PRIVATE task A/);assert.doesNotMatch(el(b,'nativeTasksList').textContent,/PRIVATE task A/);assert.match(el(b,'tasksFlowNotice').textContent,/недоступна/);assert.equal(posts(b).length,0);assert.deepEqual(b.errors,[]);}finally{b.w.close();}
 });
 test('options404 with allowed exact view preserves a readonly draft and retries only on explicit eligibility check',async()=>{
- const b=await mount({manager:true});try{await b.w.tenantTaskFlow.open('native',b.f.task);b.d.querySelector('[data-task-card-edit]').click();await settle();el(b,'nativeTaskText').value='Preserved manager draft';await refreshProfile(b,f=>{f.profile.member.workflow={review_revision:2};f.optionsError={status:404,error:'task_unavailable'};});assert.equal(el(b,'nativeTaskModal').classList.contains('show'),true);assert.equal(el(b,'nativeTaskModal').style.visibility,'');assert.equal(el(b,'nativeTaskText').value,'Preserved manager draft');assert.equal(el(b,'nativeTaskText').readOnly,true);assert.equal(el(b,'nativeTaskSave').disabled,true);assert.equal(el(b,'nativeTaskOptionsRetry').hidden,false);assert.ok(b.f.calls.filter(row=>row.url.includes('options=1')).length<8,'a positive view proof must not cause an options404 retry loop');b.f.optionsError=null;el(b,'nativeTaskOptionsRetry').click();await settle();assert.equal(el(b,'nativeTaskText').value,'Preserved manager draft');assert.equal(el(b,'nativeTaskText').readOnly,false);assert.equal(el(b,'nativeTaskSave').disabled,false);assert.equal(posts(b).length,0);assert.deepEqual(b.errors,[]);}finally{b.w.close();}
+ const b=await mount({manager:true});try{await b.w.tenantTaskFlow.open('native',b.f.task);await b.w.tenantTaskFlow.edit(b.f.task);await settle();el(b,'nativeTaskText').value='Preserved manager draft';await refreshProfile(b,f=>{f.profile.member.workflow={review_revision:2};f.optionsError={status:404,error:'task_unavailable'};});assert.equal(el(b,'nativeTaskModal').classList.contains('show'),true);assert.equal(el(b,'nativeTaskModal').style.visibility,'');assert.equal(el(b,'nativeTaskText').value,'Preserved manager draft');assert.equal(el(b,'nativeTaskText').readOnly,true);assert.equal(el(b,'nativeTaskSave').disabled,true);assert.equal(el(b,'nativeTaskOptionsRetry').hidden,false);assert.ok(b.f.calls.filter(row=>row.url.includes('options=1')).length<8,'a positive view proof must not cause an options404 retry loop');b.f.optionsError=null;el(b,'nativeTaskOptionsRetry').click();await settle();assert.equal(el(b,'nativeTaskText').value,'Preserved manager draft');assert.equal(el(b,'nativeTaskText').readOnly,false);assert.equal(el(b,'nativeTaskSave').disabled,false);assert.equal(posts(b).length,0);assert.deepEqual(b.errors,[]);}finally{b.w.close();}
 });
 test('uncertain exact editor proof stays concealed with a reachable outside retry, then restores the same draft',async()=>{
- const b=await mount({manager:true});try{await b.w.tenantTaskFlow.open('native',b.f.task);b.d.querySelector('[data-task-card-edit]').click();await settle();el(b,'nativeTaskText').value='Keep through unavailable proof';await refreshProfile(b,f=>{f.profile.member.workflow={review_revision:3};f.readErrors.native=true;});assert.equal(el(b,'nativeTaskModal').classList.contains('show'),true);assert.equal(el(b,'nativeTaskModal').style.visibility,'hidden');assert.equal(el(b,'nativeTaskText').value,'Keep through unavailable proof');assert.equal(el(b,'nativeTaskSave').disabled,true);const retry=b.d.querySelector('#tasksFlowNotice [data-task-editor-retry]');assert.ok(retry);assert.equal(retry.closest('#nativeTaskModal'),null);b.f.readErrors.native=false;retry.click();await settle();assert.equal(el(b,'nativeTaskModal').style.visibility,'');assert.equal(el(b,'nativeTaskText').value,'Keep through unavailable proof');assert.equal(el(b,'nativeTaskSave').disabled,false);assert.equal(posts(b).length,0);assert.deepEqual(b.errors,[]);}finally{b.w.close();}
+ const b=await mount({manager:true});try{await b.w.tenantTaskFlow.open('native',b.f.task);await b.w.tenantTaskFlow.edit(b.f.task);await settle();el(b,'nativeTaskText').value='Keep through unavailable proof';await refreshProfile(b,f=>{f.profile.member.workflow={review_revision:3};f.readErrors.native=true;});assert.equal(el(b,'nativeTaskModal').classList.contains('show'),true);assert.equal(el(b,'nativeTaskModal').style.visibility,'hidden');assert.equal(el(b,'nativeTaskText').value,'Keep through unavailable proof');assert.equal(el(b,'nativeTaskSave').disabled,true);const retry=b.d.querySelector('#tasksFlowNotice [data-task-editor-retry]');assert.ok(retry);assert.equal(retry.closest('#nativeTaskModal'),null);b.f.readErrors.native=false;retry.click();await settle();assert.equal(el(b,'nativeTaskModal').style.visibility,'');assert.equal(el(b,'nativeTaskText').value,'Keep through unavailable proof');assert.equal(el(b,'nativeTaskSave').disabled,false);assert.equal(posts(b).length,0);assert.deepEqual(b.errors,[]);}finally{b.w.close();}
 });
 test('Delete archives only the displayed native task after confirmation',async()=>{
  const b=await mount();try{
@@ -292,10 +420,29 @@ test('Delete archives only the displayed native task after confirmation',async()
   assert.equal(el(b,'taskFlowCard').classList.contains('show'),false);
  }finally{b.w.close();}
 });
+test('local completion keeps a large external task ID exact and uses the CRM receipt',async()=>{
+ const b=await mount();try{
+  const id=b.f.kommo[0].id;
+  b.f.flags.find(row=>row.source==='kommo').local_completion=true;
+  await b.w.tenantTaskFlow.refresh();
+  await b.w.tenantTaskFlow.open('kommo',id);await settle();
+  assert.equal(b.d.querySelector('#taskFlowCardBody [data-task-complete]').dataset.taskComplete,id);
+  b.d.querySelector('#taskFlowCardBody [data-task-complete]').click();
+  assert.equal(el(b,'completeForm').dataset.taskId,id);
+  el(b,'completeText').value='Recorded locally';
+  b.f.completeReceipt={task_id:id,completed:true,local_only:true};
+  el(b,'completeForm').requestSubmit();await settle();
+  const writes=posts(b).filter(call=>call.path.endsWith('/tasks/complete'));
+  assert.equal(writes.length,1);assert.equal(writes[0].body.task_id,id);
+  assert.equal(b.f.kommo[0].status,'completed');
+  assert.equal(el(b,'tenantCompleteModal').classList.contains('show'),false);
+  assert.match(el(b,'taskSavedNotice').textContent,/только в CRM/);
+ }finally{b.w.close();}
+});
 test('assigned native task exposes completion only, never edit, reopen or archive',async()=>{
- const b=await mount();try{b.f.native[0].capabilities={view:true,update:false,complete:true,reopen:false,delete:false};await b.w.tenantTaskFlow.open('native',b.f.task);assert.equal(b.d.querySelector('[data-task-card-edit]'),null);assert.equal(b.d.querySelector('[data-task-card-archive]'),null);assert.ok(b.d.querySelector('[data-task-card-state]'));b.d.querySelector('[data-task-card-state]').click();await settle();assert.equal(posts(b).length,1);assert.equal(posts(b)[0].body.action,'complete');assert.equal(b.d.querySelector('[data-task-card-state]'),null);assert.equal(b.d.querySelector('[data-task-card-edit]'),null);assert.equal(b.d.querySelector('[data-task-card-archive]'),null);assert.deepEqual(b.errors,[]);}finally{b.w.close();}
+ const b=await mount();try{b.f.native[0].capabilities={view:true,update:false,complete:true,reopen:false,delete:false};await b.w.tenantTaskFlow.open('native',b.f.task);assert.equal(b.d.querySelector('[data-task-card-edit]'),null);assert.equal(b.d.querySelector('[data-task-card-archive]'),null);assert.ok(b.d.querySelector('[data-task-card-state]'));assert.equal(el(b,'nativeTaskResolution'),null);b.d.querySelector('[data-task-card-state]').click();assert.ok(el(b,'nativeTaskResolution').closest('#nativeTaskCompletionDialog[open]'));assert.equal(posts(b).length,0);b.d.querySelector('[data-native-complete-confirm]').click();await settle();assert.equal(posts(b).length,1);assert.equal(posts(b)[0].body.action,'complete');assert.equal(b.d.querySelector('[data-task-card-state]'),null);assert.equal(b.d.querySelector('[data-task-card-edit]'),null);assert.equal(b.d.querySelector('[data-task-card-archive]'),null);assert.deepEqual(b.errors,[]);}finally{b.w.close();}
 });
 test('assigned-only employee can navigate to and complete native task when general read is none',async()=>{
- const b=await mount();try{await refreshProfile(b,f=>{f.profile.member.role='worker';f.profile.member.permissions=[];f.profile.capabilities.modules.tasks=false;f.profile.capabilities.pages={tasks:true,profile:true};Object.assign(f.flags[0],{view:true,create:false,update:false,complete:true,archive:false});Object.assign(f.flags[1],{view:false,create:false,update:false,complete:false,archive:false,sync:false});f.native[0].capabilities={view:true,update:false,complete:true,reopen:false,delete:false};});assert.equal(b.d.querySelector('.nav [data-view="tasks"]').hidden,false);await b.w.tenantTaskFlow.refresh();assert.match(el(b,'nativeTasksList').textContent,/PRIVATE task A/);await b.w.tenantTaskFlow.open('native',b.f.task);assert.equal(b.d.querySelector('[data-task-card-edit]'),null);assert.equal(b.d.querySelector('[data-task-card-archive]'),null);b.d.querySelector('[data-task-card-state]').click();await settle();assert.equal(posts(b).length,1);assert.equal(posts(b)[0].body.action,'complete');assert.deepEqual(b.errors,[]);}finally{b.w.close();}
+ const b=await mount();try{await refreshProfile(b,f=>{f.profile.member.role='worker';f.profile.member.permissions=[];f.profile.capabilities.modules.tasks=false;f.profile.capabilities.pages={tasks:true,profile:true};Object.assign(f.flags[0],{view:true,create:false,update:false,complete:true,archive:false});Object.assign(f.flags[1],{view:false,create:false,update:false,complete:false,archive:false,sync:false});f.native[0].capabilities={view:true,update:false,complete:true,reopen:false,delete:false};});assert.equal(b.d.querySelector('.nav [data-view="tasks"]').hidden,false);await b.w.tenantTaskFlow.refresh();assert.match(el(b,'nativeTasksList').textContent,/PRIVATE task A/);await b.w.tenantTaskFlow.open('native',b.f.task);assert.equal(b.d.querySelector('[data-task-card-edit]'),null);assert.equal(b.d.querySelector('[data-task-card-archive]'),null);assert.equal(el(b,'nativeTaskResolution'),null);b.d.querySelector('[data-task-card-state]').click();assert.ok(el(b,'nativeTaskResolution').closest('#nativeTaskCompletionDialog[open]'));assert.equal(posts(b).length,0);b.d.querySelector('[data-native-complete-confirm]').click();await settle();assert.equal(posts(b).length,1);assert.equal(posts(b)[0].body.action,'complete');assert.deepEqual(b.errors,[]);}finally{b.w.close();}
 });
 (async()=>{for(const [name,fn] of tests){await fn();console.log('PASS: '+name);}console.log('PASS: '+tests.length+' task read/save UI groups.');})().catch(error=>{console.error(error);process.exitCode=1;});

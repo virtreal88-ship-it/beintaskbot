@@ -18,18 +18,26 @@ def profile(settings=None, **changes):
 
 
 def test_deal_api_authenticated_identity_csrf_and_input():
-    save = Mock(return_value={'source': 'kommo'})
+    save = Mock(return_value={'source': 'kommo','mode':'kanban'})
     member = Mock(return_value=profile())
     call = handler(DealViewContext(member, save, 'https://crm.test', TenantPlatformError))
     for req in (Request(), Request('POST', {'source': 'kommo'})):
         response = asyncio.run(call(req))
         assert response.status == 200 and response.headers['Cache-Control'] == 'no-store'
-        assert json.loads(response.body) == {'success': True, 'source': 'kommo'}
+        assert json.loads(response.body) == {'success': True, 'source': 'kommo','mode':'kanban'}
         save.assert_called_with(tenant_id=TENANT, actor_id=17,
                                 source='kommo' if req.method == 'POST' else None)
+    save.return_value = {'source': 'all'}
+    combined = asyncio.run(call(Request('POST', {'source':'all'})))
+    assert combined.status == 200 and json.loads(combined.body)['source']=='all'
+    save.assert_called_with(tenant_id=TENANT, actor_id=17, source='all')
+    save.return_value = {'source':'all','mode':'table'}
+    layout = asyncio.run(call(Request('POST', {'mode':'table'})))
+    assert layout.status == 200 and json.loads(layout.body)['mode']=='table'
+    save.assert_called_with(tenant_id=TENANT, actor_id=17, source=None, mode='table')
     save.reset_mock()
     assert asyncio.run(call(Request('POST', {'source': 'native'}, 'https://foreign.test'))).status == 403
-    for data in ({'source': None}, {'source': []}, {'source': 'all'}, {'source': 'native', 'tenant_id': OTHER}):
+    for data in ({'mode':'grid'}, {'status':'open'}, {'source': None}, {'source': []}, {'source': 'unexpected'}, {'source': 'native', 'tenant_id': OTHER}):
         assert asyncio.run(call(Request('POST', data))).status == 400
     assert asyncio.run(call(Request(tenant=OTHER))).status == 409
     assert asyncio.run(call(Request(actor='18'))).status == 409
@@ -47,7 +55,7 @@ def test_source_access_is_native_scoped_and_kommo_independent(monkeypatch):
     monkeypatch.setattr(store, 'member', member)
     connect = Mock(); monkeypatch.setattr(store, '_connect', connect)
     # A saved source becoming unavailable remains a presentation preference.
-    assert store.preferences(tenant_id=TENANT, actor_id=17) == {'source': 'native'}
+    assert store.preferences(tenant_id=TENANT, actor_id=17) == {'source': 'native', 'mode':'kanban'}
     member.assert_called_with(TENANT, 17)
     with pytest.raises(TenantPlatformError):
         store.preferences(tenant_id=TENANT, actor_id=17, source='native')
@@ -61,11 +69,11 @@ def test_native_grant_does_not_grant_kommo_and_no_read_rewrites(monkeypatch):
     current = profile({'deal_view': {'source': 'kommo'}})
     monkeypatch.setattr(store, 'member', lambda *_: current)
     connect = Mock(); monkeypatch.setattr(store, '_connect', connect)
-    assert store.preferences(tenant_id=TENANT, actor_id=17) == {'source': 'kommo'}
+    assert store.preferences(tenant_id=TENANT, actor_id=17) == {'source': 'kommo', 'mode':'kanban'}
     with pytest.raises(TenantPlatformError):
         store.preferences(tenant_id=TENANT, actor_id=17, source='kommo')
     current['workflow'] = {}
-    assert store.preferences(tenant_id=TENANT, actor_id=17) == {'source': 'kommo'}
+    assert store.preferences(tenant_id=TENANT, actor_id=17) == {'source': 'all', 'mode':'kanban'}
     current['permissions'] = {'deals': True}
     with pytest.raises(TenantPlatformError):
         store.preferences(tenant_id=TENANT, actor_id=17)
@@ -95,15 +103,16 @@ def test_shared_storage_keeps_task_deal_preferences_grants_and_tenants_independe
         for tenant in (TENANT, OTHER):
             database.query("INSERT INTO saas_tenant_workflow_policies VALUES(%s::uuid,'members',%s::jsonb,17,now())", (tenant, json.dumps(initial)))
         store.preferences(tenant_id=TENANT, actor_id=17, source='native')
-        assert store.preferences(tenant_id=TENANT, actor_id=17) == {'source': 'native'}
+        assert store.preferences(tenant_id=TENANT, actor_id=17) == {'source': 'native', 'mode':'kanban'}
         assert task_store.preferences(tenant_id=TENANT, actor_id=17) == {'source': 'kommo', 'status': 'open'}
         def saved(tenant):
             return database.query("SELECT value FROM saas_tenant_workflow_policies WHERE tenant_id=%s::uuid", (tenant,))[0]['value']
         assert saved(TENANT) == {**initial, '17': {**initial['17'], 'deal_view': {'source': 'native'}}}
         assert saved(OTHER) == initial
         task_store.preferences(tenant_id=TENANT, actor_id=17, source='native')
-        store.preferences(tenant_id=TENANT, actor_id=17, source='kommo')
-        assert saved(TENANT)['17'] == {**initial['17'], 'task_view': {'source': 'native'}, 'deal_view': {'source': 'kommo'}}
+        store.preferences(tenant_id=TENANT, actor_id=17, source='all')
+        assert store.preferences(tenant_id=TENANT, actor_id=17) == {'source':'all','mode':'kanban'}
+        assert saved(TENANT)['17'] == {**initial['17'], 'task_view': {'source': 'native'}, 'deal_view': {'source': 'all'}}
     finally:
         database.close()
 
@@ -112,5 +121,5 @@ def test_shared_storage_keeps_task_deal_preferences_grants_and_tenants_independe
 def test_malformed_saved_preference_uses_default_without_write(monkeypatch, value):
     monkeypatch.setattr(store, 'member', lambda *_: profile({'deal_view': value}))
     connect = Mock(); monkeypatch.setattr(store, '_connect', connect)
-    assert store.preferences(tenant_id=TENANT, actor_id=17) == {'source': 'kommo'}
+    assert store.preferences(tenant_id=TENANT, actor_id=17) == {'source': 'all', 'mode':'kanban'}
     connect.assert_not_called()

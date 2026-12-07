@@ -60,6 +60,7 @@ function installDealResponses({native, linking, limited, operatorCompany, longDe
     channel:'WhatsApp', direction, author_name, body, message_type, happened_at:'2026-11-25T16:0'+i+':00Z'}));
   if(dialogPhone)route.phone=dialogPhone;
   const contact='10000000-0000-4000-8000-000000000302';
+  if(!longDetails&&!limited){local.contact_id=contact;kommo.linked_contact_id=contact;}
   const access = {view:true, create:!limited, update:!limited, delete:!limited};
   Object.assign(f.profile.capabilities.modules,{deals:true,dialogs:true});
   f.profile.capabilities.actions={deals:access,tasks:access,customers:{view:!limited}};
@@ -94,6 +95,19 @@ function installDealResponses({native, linking, limited, operatorCompany, longDe
         company_history:[['2026-11-25','25','credit','AZN']]};
       if(rows[fields.action])return json({company_section:{state:'available',rows:rows[fields.action]}});
       return json({},400);
+    }
+    if(p==='/api/platform/crm/native/contacts/'+contact&&method==='GET')return limited?json({},403):json({data:{id:contact,display_name:detail.contact_name,phone:detail.contact_phone,company_name:detail.company_name}});
+    if(p==='/api/platform/crm/native/tasks'&&method==='POST'){
+      const command=JSON.parse(options.body);
+      if(command.from_deal){
+        const expected={source:native?'native':'kommo',id:native?f.deal:'7'};
+        if(limited||String(command.expected_user_id)!=='11'||command.expected_tenant_id!==f.A||
+          command.from_deal.source!==expected.source||command.from_deal.id!==expected.id||
+          !command.request_id||!Number.isFinite(Date.parse(command.due_at)))return json({error:'Wrong task scope'},403);
+        return json({task:{id:'10000000-0000-4000-8000-000000000331',source:'native',text:command.text,
+          due_at:command.due_at,priority:'normal',created_by:11,responsible_id:22,responsible_name:'Eligible employee',
+          status:'open',deal_title:detail.title,contact_id:contact},linked_deal:expected});
+      }
     }
     if(p==='/api/platform/crm/deal-view-preferences')return json({source:native?'native':'kommo'});
     if(p==='/api/platform/crm/native/deals'&&method==='POST')
@@ -163,7 +177,7 @@ function installDealResponses({native, linking, limited, operatorCompany, longDe
       if(dealProof.dialogRead==='error')return json({error:'Unavailable'},503);
       if(pilot)return json({result:{dialogs:[tiktokRoute,...(dealProof.linked?[{...whatsapp,deal_link_id:'test-link'}]:[])],
         can_find_whatsapp:phoneInChat===true,...(scopedAuto?{auto_whatsapp:autoSettings()}: {})}});
-      const selected={...route,provider:native?'connect':'kommo',lead_id:native?77:7,customer_name:'Тестовый клиент',channel_name:'Тестовый источник'};
+      const selected={...route,provider:linking==='empty'?'kommo':'connect',lead_id:linking==='empty'?7:77,customer_name:'Тестовый клиент',channel_name:'Тестовый источник'};
       if(dealProof.dialogRead==='partial')return json({result:{dialogs:[{...selected,relation:'direct'}],source_errors:{CRM:'Unavailable'}}});
       if(dealProof.dialogRead==='related')return json({result:{dialogs:[{...selected,relation:'direct'},{...whatsapp,relation:'contact'}]}});
       return json({result:{dialogs:['linked','empty'].includes(linking)?[selected]:[]}});
@@ -182,7 +196,8 @@ function installDealResponses({native, linking, limited, operatorCompany, longDe
         return json({result:{dialog:{...whatsapp,channel_active:true,available_actions:[],deal_proposal:proposal},
           messages:[phoneMessage],next_before:null}});
       }
-      const dialog={...route,provider:native?'connect':'kommo',lead_id:native?77:7,customer_name:'Тестовый клиент',channel_name:'Тестовый источник',
+      const isLegacy=url.searchParams.get('provider')==='kommo';
+      const dialog={...route,provider:isLegacy?'kommo':'connect',lead_id:isLegacy?7:77,customer_name:'Тестовый клиент',channel_name:'Тестовый источник',
         customer_kind:'contact',channel_active:true,state:'human',can_send:!limited,available_actions:[]};
       return json({result:{dialog,messages:[{id:'quoted-incoming',direction:'incoming',
         body:'Запись операторского диалога',provider_message_id:'quote-provider-1',message_type:'text',
@@ -214,10 +229,10 @@ async function open(page, native) {
     }
     if(native){const trigger=document.createElement('button');trigger.dataset.nativeOpen='deal:'+taskFlowFixture.deal;
       document.body.append(trigger);trigger.click();trigger.remove();}
-    else document.dispatchEvent(new CustomEvent('tenant-duplicate-open',{detail:{lead_id:7}}));
+    else void window.tenantContactsBridge.openLegacyDeal(7);
   },native);
   const modal=page.locator(native?'#nativeEntityCard':'#dealModal');
-  await modal.getByRole('tab',{name:'Чат',exact:true}).waitFor();
+  await modal.getByRole('tab',{name:'Лента',exact:true}).waitFor();
   return modal;
 }
 
@@ -231,28 +246,25 @@ async function checkCreateTaskFromDeal(browser,native){
     await page.goto('https://fixture.test/app?view=deals&lang=ru');
     const deal=await open(page,native);
     await deal.getByRole('tab',{name:'Лента'}).click();
-    const create=deal.locator('[data-related-create]');
-    await create.click();
-    const form=page.locator(native?'#nativeTaskModal':'#tenantTaskModal');
-    await deal.waitFor({state:'hidden'});
-    assert(await form.isVisible());
-    assert.equal(await page.locator('#taskSourceModal').count(),0);
+    const composer=deal.locator('.deal-feed-compose');
+    await composer.getByRole('button',{name:'Задача',exact:true}).click();
+    await composer.getByRole('textbox',{name:'Описание задачи'}).fill('Задача из карточки сделки');
+    const save=composer.getByRole('button',{name:'Сохранить'});
+    assert(await save.isDisabled(),'a deadline is required');
+    await composer.locator('input[type=datetime-local]').fill('2031-01-01T10:00');
+    await save.click();
+    await deal.locator('[data-deal-timeline] .deal-feed-entry').filter({hasText:'Задача из карточки сделки'}).waitFor();
+    await composer.getByText('Задача сохранена',{exact:true}).waitFor();
+    assert.equal(await page.locator('#nativeTaskModal.show,#tenantTaskModal.show,#taskSourceModal.show').count(),0);
     const expectedDeal=native?await page.evaluate(()=>taskFlowFixture.deal):'7';
-    assert.equal(await form.locator(native?'#nativeTaskDeal':'#taskLead').inputValue(),expectedDeal);
-    await (native?form.getByRole('button',{name:'Отмена',exact:true}):form.locator('#taskCancel')).click();
-    await deal.waitFor();
-    assert.equal(await create.evaluate(button=>button===document.activeElement),true);
-    assert.equal(await page.evaluate(()=>taskFlowFixture.calls.filter(call=>call.method==='POST'&&call.path.includes('/tasks')).length),0);
-    if(native){
-      await create.click();
-      await form.locator('#nativeTaskText').fill('Задача из карточки сделки');
-      await form.locator('#nativeTaskResponsible').selectOption('22');
-      await form.locator('#nativeTaskSave').click();
-      await deal.getByText('Задача из карточки сделки').waitFor();
-      const write=await page.evaluate(()=>taskFlowFixture.calls.find(call=>call.method==='POST'&&call.path.includes('/tasks')));
-      assert.equal(write.path,'/api/platform/crm/native/tasks');
-      assert.equal(write.body.deal_id,expectedDeal);
-    }
+    const writes=await page.evaluate(()=>dealProof.requests.filter(call=>call.method==='POST'&&call.p.includes('/tasks')));
+    assert.equal(writes.length,1);
+    assert.equal(writes[0].p,'/api/platform/crm/native/tasks');
+    assert.deepEqual(writes[0].body.from_deal,{source:native?'native':'kommo',id:expectedDeal});
+    assert.equal(writes[0].body.text,'Задача из карточки сделки');
+    assert.equal(writes[0].body.responsible_id,undefined,'the server determines the assignee');
+    assert.equal(writes[0].body.contact_id,undefined,'the server inherits the linked contact');
+    assert.equal(String(writes[0].body.expected_user_id),'11');
   }finally{await page.close();}
 }
 
@@ -305,13 +317,12 @@ async function checkCreateDealFromDialog(browser,{width,limited=false}){
     }
     await createTask.click();
     await taskModal.waitFor();
-    await taskModal.locator('#nativeTaskDeal option').first().waitFor({state:'attached'});
+    assert.equal(await taskModal.locator('#nativeTaskDealLink').isVisible(),false,'a task started from a chat must not invent an attached deal');
     assert.equal(await taskModal.locator('h2').textContent(),'Создать задачу');
-    assert.equal(await taskModal.locator('#nativeTaskDeal option:checked').textContent(),'Sales deal');
     assert(await page.evaluate(()=>dealProof.requests.some(r=>r.p==='/api/platform/crm/tasks'&&r.method==='GET'&&
       r.query.includes('source=native')&&r.query.includes('expected_user_id=11'))));
     await refreshCompany();
-    await taskModal.locator('[data-crm-close]').first().click();
+    await taskModal.locator(':is([data-crm-header-close],.close):visible').click();
     await taskModal.waitFor({state:'hidden'});
     await assertCrmSelected();
     await page.evaluate(()=>{
@@ -320,7 +331,7 @@ async function checkCreateDealFromDialog(browser,{width,limited=false}){
     });
     await create.click();
     await modal.waitFor();
-    assert.equal(await modal.locator('h2').textContent(),'Создать сделку');
+    assert.equal(await modal.locator('#nativeDealModalTitle').textContent(),'Создать сделку');
     assert.equal(await modal.locator('#nativeDealTitle').inputValue(),'Тестовый клиент');
     await refreshCompany();
     await page.keyboard.press('Escape');
@@ -344,7 +355,10 @@ async function checkCreateDealFromDialog(browser,{width,limited=false}){
     await companySearch.focus();
     await companySearch.pressSequentially('deal');
     await modal.getByRole('button',{name:'@deal-company',exact:true}).click();
-    await modal.locator('button[type=submit]').click();
+    await modal.locator(':is([data-crm-header-save], button[type=submit]):visible').click();
+    await page.locator('#crmSaveSuccess:visible').waitFor();
+    assert(await modal.isVisible(),'saving does not implicitly close the deal');
+    await modal.locator(':is([data-crm-header-close],.close):visible').click();
     await modal.waitFor({state:'hidden'});
     const saves=await page.evaluate(()=>dealProof.requests.filter(r=>
       r.p==='/api/platform/crm/native/deals'&&r.method==='POST'));
@@ -383,8 +397,9 @@ async function checkMultichannelPilot(browser,width) {
   const workspace=modal.locator('.deal-linked-dialog');
   const sidebar=modal.getByRole('complementary',{name:'Диалоги'});
   const whatsapp=sidebar.getByRole('button',{name:/Test buyer.*WhatsApp · Test · …101/});
-  const tiktok=sidebar.getByRole('button',{name:'TikTok',exact:true});
+  const tiktok=sidebar.getByRole('button',{name:/TikTok/});
   const back=modal.getByRole('button',{name:'К выбору диалога',exact:true});
+  if(width<900)await back.click();
   await sidebar.getByRole('heading',{name:'Диалоги',exact:true}).waitFor();
   assert.equal(await sidebar.getByRole('button').count(),2);
   if(process.env.DEAL_CARD_SCREENSHOTS&&width<900){
@@ -395,7 +410,7 @@ async function checkMultichannelPilot(browser,width) {
   await modal.locator('.deal-linked-chat-header').getByText('Test buyer',{exact:true}).waitFor();
   assert.equal(await modal.getByText('TikTok test enquiry',{exact:true}).count(),0);
   assert.equal(await modal.locator('.deal-linked-transcript article').count(),1);
-  assert(await modal.getByRole('button',{name:'Открыть полную историю чата'}).isVisible());
+  assert(await modal.getByRole('button',{name:'Более ранние сообщения'}).isVisible());
   if(width>=900){
     assert.equal(await whatsapp.getAttribute('aria-pressed'),'true');
     assert.equal(await back.isVisible(),false);
@@ -493,12 +508,12 @@ async function checkDealDialogueRecovery(browser){
   page.on('pageerror',error=>errors.push(error.message));
   try{
     await page.addInitScript(installFixture,{});
-    await page.addInitScript(installDealResponses,{native:false,linking:'linked'});
+    await page.addInitScript(installDealResponses,{native:true,linking:'linked'});
     await page.route('**/*',r=>r.request().isNavigationRequest()?r.fulfill({contentType:'text/html',body:html}):r.abort());
     await page.goto('https://fixture.test/app?view=deals&lang=ru');
-    const modal=await open(page,false);
+    const modal=await open(page,true);
     const dialogue=modal.getByRole('tab',{name:'Диалог',exact:true});
-    const chat=modal.getByRole('tab',{name:'Чат',exact:true});
+    const feed=modal.getByRole('tab',{name:'Лента',exact:true});
     const retry=modal.getByRole('button',{name:'Повторить',exact:true});
     const reads=()=>page.evaluate(()=>dealProof.requests.filter(r=>r.p.endsWith('/dialogs/for-deal')).length);
     assert.equal(await reads(),0,'related chats are lazy');
@@ -506,7 +521,7 @@ async function checkDealDialogueRecovery(browser){
     await page.evaluate(()=>{dealProof.dialogRead='stalled';});
     await dialogue.click();
     await page.waitForFunction(()=>dealProof.requests.some(r=>r.p.endsWith('/dialogs/for-deal')));
-    await chat.click();
+    await feed.click();
     await page.waitForFunction(()=>dealProof.dealReadAborts===1);
     assert.equal(await retry.count(),0,'leaving the tab aborts the request');
 
@@ -527,7 +542,7 @@ async function checkDealDialogueRecovery(browser){
     await modal.getByText('Запись операторского диалога',{exact:true}).waitFor();
     assert.equal(await reads(),4,'the direct chat is still readable');
 
-    await chat.click();
+    await feed.click();
     await page.evaluate(()=>{dealProof.dialogRead='related';});
     await dialogue.click();
     await modal.getByRole('button',{name:/Напрямую/}).waitFor();
@@ -566,172 +581,147 @@ async function checkDealDialogueRecovery(browser){
       const modal=await open(page,native);
       assert(await modal.getByRole('heading',{name:'Подключение кассового модуля'}).isVisible());
       assert(!/Айгюн Мамедова|\+994/.test(await modal.locator('.modal-head').textContent()));
-      assert.equal(await modal.getByRole('tab',{name:'Чат',exact:true}).getAttribute('aria-selected'),'true');
+      assert.equal(await modal.getByRole('tab',{name:'Лента',exact:true}).getAttribute('aria-selected'),'true');
+      assert.equal(await modal.getByRole('tab',{name:'Чат',exact:true}).count(),0);
       if(width<900)await modal.locator('[data-deal-pane=data]').click();
-      assert.equal(await modal.getByRole('button',{name:'Удалить',exact:true}).isVisible(),native&&!limited);
+      assert.equal(await modal.getByRole('button',{name:'Действия',exact:true}).isVisible(),native&&!limited);
       const info=modal.locator('.deal-info-panel');
       if(longDetails){
         assert.equal(await info.getByRole('heading',{name:'Контакт',exact:true}).count(),0);
         assert(await info.evaluate(panel=>panel.scrollHeight>panel.clientHeight));
       }else{
-        assert(await info.getByText('Araz Retail',{exact:true}).isVisible());
-        assert(await info.getByText('Айгюн Мамедова',{exact:true}).isVisible());
-        assert(await info.getByText('+994 50 123 45 67',{exact:true}).isVisible());
+        if(!limited)await info.locator('.deal-company-from-contact').filter({hasText:'Araz Retail'}).waitFor();
+        if(native&&!limited){
+          await info.getByRole('button',{name:'Айгюн Мамедова · +994 50 123 45 67',exact:true}).waitFor();
+        }else{
+          assert(await info.getByText('Айгюн Мамедова',{exact:true}).isVisible());
+          assert(await info.getByText('+994 50 123 45 67',{exact:true}).isVisible());
+        }
       }
       if(!native)await info.getByText(limited?'Имя недоступно':'Айдан Алиева',{exact:true}).waitFor();
       if(limited)assert(await modal.locator('.deal-stage-trigger').isDisabled());
-      if(operatorCompany){
-        const trigger=info.locator('[data-deal-operator-company]');
-        const inView=await trigger.evaluate(button=>{
-          const bounds=button.getBoundingClientRect(),area=button.closest('.deal-info-panel').getBoundingClientRect();
-          return {height:bounds.height, top:bounds.top,bottom:bounds.bottom,panelTop:area.top,panelBottom:area.bottom,display:getComputedStyle(button).display,minHeight:getComputedStyle(button).minHeight};
-        });
-        assert(inView.height>=40&&inView.top>=inView.panelTop&&inView.bottom<=inView.panelBottom+1,JSON.stringify({native,width,limited,longDetails,...inView}));
-        await trigger.click();
-        const panel=modal.getByRole('dialog',{name:'Компания Operator',exact:true});
-        const search=panel.locator('#operatorDialogueCompanySearch');
-        if(!limited){
-          await search.focus();
-          await panel.locator('#operatorDialogueCompanySearch:not([readonly]):not([disabled])').waitFor();
-          await search.pressSequentially('deal');
-          await panel.getByRole('button',{name:'@deal-company',exact:true}).click();
-        }else{
-          assert.equal(await search.getAttribute('readonly'),'');
-        }
-        await panel.getByText('+994 12 123 45 67',{exact:true}).waitFor();
-        await panel.getByText('Test partner',{exact:true}).waitFor();
-        await panel.getByRole('tab',{name:'Задачи'}).click();
-        await panel.getByRole('link',{name:'https://1000.az/test01'}).waitFor();
-        await panel.getByText('Operator task',{exact:true}).waitFor();
-        await panel.getByRole('tab',{name:'Модули'}).click();
-        await panel.getByText('Point of sale',{exact:true}).waitFor();
-        await panel.getByRole('tab',{name:'Платежи'}).click();
-        await panel.locator('table').waitFor();
-        await panel.getByRole('button',{name:'Закрыть',exact:true}).click();
-        await panel.waitFor({state:'detached'});
-        assert.match(await trigger.textContent(),/deal-company/);
-        await trigger.click();
-        await panel.getByText('+994 12 123 45 67',{exact:true}).waitFor();
-        if(!limited&&width<900){
-          page.once('dialog',dialog=>dialog.accept());
-          await panel.getByRole('button',{name:'Снять связь',exact:true}).click();
-          await panel.getByRole('tab',{name:'Главная',exact:true}).focus();
-          await page.waitForFunction(()=>dealProof.requests.some(r=>r.body?.company_id===null));
-          await panel.locator('[data-company-profile]').waitFor({state:'hidden'});
-          await trigger.filter({hasText:/^Компания Operator$/}).waitFor();
-        }
-        await panel.getByRole('button',{name:'Закрыть',exact:true}).click();
-        await panel.waitFor({state:'detached'});
-        assert.equal(await page.evaluate(()=>dealProof.requests.some(r=>r.p.includes('/operator/dialog-company'))),false);
-      }else{
-        assert.equal(await info.locator('[data-deal-operator-company]').count(),0);
-        assert.equal(await page.evaluate(()=>dealProof.requests.some(r=>r.p.includes('/operator/deal-company'))),false);
-      }
-      if(width<900)await modal.locator('[data-deal-pane=chat]').click();
+      assert.equal(await info.locator('[data-deal-operator-company]').count(),0,'company follows the linked contact; no separate assignment');
+      assert.equal(await page.evaluate(()=>dealProof.requests.some(r=>r.p.includes('/operator/deal-company'))),false);
       assert.equal(await modal.locator('.modal-card').evaluate(n=>n.scrollWidth<=n.clientWidth+1),true);
       const savedCount=()=>page.evaluate(()=>dealProof.requests.filter(r=>r.p==='/api/platform/crm/chat/history').length);
       const dialogue=modal.getByRole('tab',{name:'Диалог',exact:true});
+      const feed=modal.getByRole('tab',{name:'Лента',exact:true});
       assert.equal(await page.evaluate(()=>dealProof.requests.filter(r=>r.p.endsWith('/dialogs/for-deal')).length),0);
+      assert.equal(await savedCount(),0,'saved history also loads only after choosing Dialogue');
+      await dialogue.click();
+      const switchRoute=async name=>{
+        if(width<900)await modal.getByRole('button',{name:'К выбору диалога'}).click();
+        await modal.locator('.deal-dialogue-choice').filter({hasText:name}).click();
+      };
+      const input=()=>modal.locator('#chatText:visible');
       if(linking==='linked'){
-        await modal.getByText('Завтра после 10:00 удобно. Спасибо!',{exact:true}).waitFor();
-        assert(await dialogue.isVisible());
-        assert.equal(await modal.locator('#chatRows').count(),1);
-        assert.equal(await savedCount(),1);
-        assert(await page.evaluate(()=>dealProof.requests.some(r=>r.p==='/api/platform/crm/chat/history'&&r.query.includes('limit=40'))));
-        assert.equal(await modal.locator('[data-chat-attachment]').count(),1);
-        assert.equal(await page.evaluate(()=>dealProof.sendBound),native?77:7);
-        assert.equal(await page.evaluate(()=>dealProof.requests.filter(r=>r.p.endsWith('/deal/notes')).length),0);
+        if(!native){
+          await modal.getByText('Завтра после 10:00 удобно. Спасибо!',{exact:true}).waitFor();
+          assert.equal(await savedCount(),1);
+          assert(await page.evaluate(()=>dealProof.requests.some(r=>r.p==='/api/platform/crm/chat/history'&&r.query.includes('limit=40'))));
+          assert.equal(await modal.locator('[data-chat-attachment]').count(),1);
+          assert.equal(await page.evaluate(()=>dealProof.sendBound),7);
+          await input().fill('Черновик сделки');
+          await switchRoute('Тестовый клиент');
+        }
+        await modal.getByText('Запись операторского диалога',{exact:true}).waitFor();
         if(theme==='light'){
-          await modal.locator('#chatText').fill('Черновик сделки');
+          assert.equal(await page.locator('#chatRows').count(),1);
+          assert.equal(await page.locator('#chatText').count(),1);
+          await modal.locator('[data-message-id="quoted-incoming"]').getByText('Запись операторского диалога',{exact:true}).click({button:'right'});
+          await page.locator('[data-reply-context-action=reply]').click();
+          await input().fill('Черновик диалога');
+          await modal.locator('#operatorReplyQuote').waitFor();
+          await feed.click();
           await dialogue.click();
           await modal.getByText('Запись операторского диалога',{exact:true}).waitFor();
-          const operatorInput=modal.locator('.deal-linked-dialog #chatText');
-          await modal.locator('[data-message-id="quoted-incoming"]').click({button:'right'});
-          await page.locator('[data-reply-context-action=reply]').click();
-          await operatorInput.fill('Черновик диалога');
-          await modal.locator('#operatorReplyQuote').waitFor();
-          assert.equal(await page.locator('#chatText').count(),1);
-          await modal.getByRole('tab',{name:'Лента'}).click();
-          await dialogue.click();
-          assert.equal(await operatorInput.inputValue(),'Черновик диалога');
+          assert.equal(await input().inputValue(),'Черновик диалога');
           await modal.locator('#operatorReplyQuote').waitFor();
           await page.evaluate(()=>{dealProof.holdSend=true;});
           await modal.locator('.deal-linked-dialog #operatorComposerPrimary').click();
           await page.waitForFunction(()=>!!dealProof.confirmSend);
-          await modal.getByRole('tab',{name:'Чат',exact:true}).click();
-          assert.equal(await modal.locator('#chatText').inputValue(),'Черновик сделки');
+          if(native)await feed.click();
+          else{
+            await switchRoute('Kommo');
+            assert.equal(await input().inputValue(),'Черновик сделки');
+          }
           await page.evaluate(()=>dealProof.confirmSend());
-          await dialogue.click();
-          await page.waitForFunction(()=>document.querySelector('.deal-linked-dialog #chatText')?.value==='');
+          if(native)await dialogue.click();
+          else await switchRoute('Тестовый клиент');
+          await page.waitForFunction(()=>document.querySelector('.deal-linked-dialog #chatText:not(.chat-placeholder *)')?.value==='');
           const sends=await page.evaluate(()=>dealProof.requests.filter(r=>r.p==='/api/platform/crm/chat/send'));
           assert.equal(sends.length,1);
           assert.equal(sends[0].body.quote_message_id,'quoted-incoming');
           assert.equal(sends[0].body.quote_channel_id,'10000000-0000-4000-8000-000000000301');
-          await modal.getByRole('tab',{name:'Чат',exact:true}).click();
-          assert.equal(await page.locator('#chatText').count(),1);
+          assert.equal(await input().count(),1);
           assert.equal(await page.evaluate(()=>dealProof.requests.filter(r=>r.p.endsWith('/dialogs/for-deal')).length),1);
         }
         if(screenshots)await page.screenshot({path:path.join(screenshots,`${native?'beintaskbot':'kommo'}-${width}-${theme}.png`)});
         if(width<900){
-          await modal.locator('#chatText').focus();
+          await input().focus();
           await page.evaluate(()=>{
             Object.defineProperty(visualViewport,'height',{configurable:true,value:540});
             visualViewport.dispatchEvent(new Event('resize'));
           });
-          const box=await modal.locator('#chatText').boundingBox();
+          const box=await input().boundingBox();
           assert(box.y+box.height<=541,'composer stays above the reduced visual viewport');
           await page.evaluate(()=>{delete visualViewport.height;visualViewport.dispatchEvent(new Event('resize'));});
         }
         if(native){
-          const stage=modal.getByRole('combobox',{name:'Стадия сделки'});
-          await page.evaluate(()=>{dealProof.rejectMove=true;});
-          await stage.selectOption('3');
-          await modal.getByText('Смена этапа отклонена',{exact:true}).waitFor();
-          assert.equal(await stage.inputValue(),'2');
-          await page.evaluate(()=>{dealProof.rejectMove=false;});
-          await stage.selectOption('3');
-          await page.waitForFunction(()=>document.querySelector('.deal-stage-trigger').value==='3'&&!document.querySelector('.deal-stage-trigger').disabled);
-          assert.equal(await stage.inputValue(),'3');
-          await modal.locator('.modal-head .close').click();
-          await open(page,true);
-          assert.equal(await stage.inputValue(),'3');
           if(width<900)await modal.locator('[data-deal-pane=data]').click();
-          await modal.locator('[data-native-card-edit]').click();
-          await page.locator('#nativeDealModal.show').waitFor();
-          assert.equal(await page.locator('#nativeDealTitle').inputValue(),'Подключение кассового модуля');
+          const stage=modal.locator('[data-deal-stage-selection]'),save=modal.locator('[data-crm-header-save]');
+          await page.evaluate(()=>{dealProof.rejectMove=true;});
+          await stage.selectOption(await stage.locator('option[data-stage="3"]').getAttribute('value'),{force:true});
+          await save.click();
+          await modal.getByText('Смена этапа отклонена',{exact:true}).waitFor();
+          assert.equal(JSON.parse(await stage.inputValue())[1],'3','failed save keeps the requested value');
+          await page.evaluate(()=>{dealProof.rejectMove=false;});
+          await save.click();
+          await page.locator('#crmSaveSuccess:visible').waitFor();
+          assert.equal(JSON.parse(await stage.inputValue())[1],'3');
+          const title=modal.locator('#nativeEntityTitle input');
+          assert.equal(await title.inputValue(),'Подключение кассового модуля');
+          assert.equal(await modal.locator('form [data-deal-edit-field=title]').count(),0,'the single title input lives in the heading');
+          assert.equal(await page.locator('#nativeDealModal.show').count(),0);
+          await modal.locator('[data-crm-header-close]').click();
+          await open(page,true);
+          if(width<900)await modal.locator('[data-deal-pane=data]').click();
+          assert.equal(JSON.parse(await stage.inputValue())[1],'3');
         }else{
-          await modal.locator('#chatText').fill('Черновик');
+          await input().fill('Черновик');
           await modal.getByRole('tab',{name:'Лента'}).click();
-          const task=modal.locator('[data-related-task]');
+          const task=modal.locator('[data-related-task="8"]');
           await task.waitFor();
           assert.match(await task.textContent(),/Согласовать время установки/);
           await modal.getByText('Входящий звонок',{exact:false}).waitFor();
           const events=await modal.locator('.deal-feed-entry').evaluateAll(nodes=>nodes.map(n=>Number(n.dataset.dealWhen)));
-          assert.deepEqual(events,events.slice().sort((a,b)=>b-a));
-          await modal.locator('[data-deal-pane=chat]').click();
-          assert.equal(await modal.locator('#chatText').inputValue(),'Черновик');
-          assert(await modal.locator('.deal-chat-history').isVisible());
+          assert.deepEqual(events,events.slice().sort((a,b)=>a-b));
+          await dialogue.click();
+          await modal.getByText('Запись операторского диалога',{exact:true}).waitFor();
+          assert.equal(await input().inputValue(),'Черновик');
         }
       }else if(native){
-        await modal.locator('[data-deal-pane=chat]').click();
-        assert(await modal.getByText('К сделке не привязан доступный диалог.').isVisible());
+        await modal.locator('.deal-linked-dialog').getByText('К сделке не привязан доступный диалог.',{exact:true}).filter({visible:true}).waitFor();
         assert.equal(await modal.getByRole('button',{name:'Открыть диалог'}).count(),0);
-        assert.equal(await modal.locator('#chatText').count(),0);
+        assert.equal(await input().count(),0);
+        assert.equal(await savedCount(),0);
+      }else if(linking==='empty'){
+        await modal.getByText('Запись операторского диалога',{exact:true}).waitFor();
+        assert.equal(await modal.locator('.deal-dialogue-choice').count(),1,'an exact Kommo route replaces the legacy duplicate');
         assert.equal(await savedCount(),0);
       }else{
         await modal.getByText('Сообщений пока нет.',{exact:true}).waitFor();
-        await dialogue.click();
-        if(linking==='empty'){
-          await modal.getByText('Запись операторского диалога',{exact:true}).waitFor();
-        }else await modal.getByText('К сделке не привязан доступный диалог.',{exact:true}).filter({visible:true}).waitFor();
+        assert.equal(await savedCount(),1,'authorized saved Kommo history is still available without a linked route');
       }
       if(native&&linking==='none'&&!limited){
         await modal.locator('[data-deal-pane=data]').click();
         const remove=modal.getByRole('button',{name:'Удалить',exact:true});
+        const menu=modal.getByRole('button',{name:'Действия',exact:true});
         await page.evaluate(()=>{window.confirm=()=>false;});
-        await remove.click();
+        await menu.click();await remove.click();
         assert.equal(await page.evaluate(()=>dealProof.requests.filter(r=>r.body?.action==='archive').length),0);
         await page.evaluate(()=>{window.confirm=()=>true;});
+        if(await menu.getAttribute('aria-expanded')!=='true')await menu.click();
         await remove.click();
         await modal.waitFor({state:'hidden'});
         assert.equal(await page.evaluate(()=>dealProof.archived),true);

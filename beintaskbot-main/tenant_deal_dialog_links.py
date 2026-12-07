@@ -608,7 +608,9 @@ def _visible_route(cur, tenant, binding, policy, link):
     if not origin:
         return None
     return {'provider':'connect','channel_id':channel,'conversation_id':conversation,'lead_id':lead,
-            'channel_name':origin['name'] or 'WhatsApp','deal_link_id':str(link['id'])}
+            'channel_name':origin['name'] or 'WhatsApp','deal_link_id':str(link['id']),
+            'customer_name':route.get('manual_display_name') or route.get('contact_name') or route.get('display_name'),
+            'customer_phone':_route_number(cur,tenant,channel,conversation)}
 
 
 def routes(cur, tenant, policy, source, ident, binding):

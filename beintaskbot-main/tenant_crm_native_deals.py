@@ -75,7 +75,7 @@ def _related(cur, tenant_id, values, *, profile=None, previous=None, from_dialog
 def create_deal(tenant_id, title, pipeline_id, stage_id, *, contact_id=None, responsible_id=None,
                 channel_id=None, conversation_id='', description='', deal_id=None, actor_id=None,
                 dialog_phone=None, operator_company=None, operator_profile=None, source_task_id=None,
-                sales_task_version=None, sales_route_proof=None, connection=None):
+                sales_task_version=None, sales_route_proof=None, connection=None, standard_form=False):
     from_dialog = dialog_phone is not None
     if from_dialog and not isinstance(dialog_phone, str):
         raise ValueError('invalid dialog phone')
@@ -83,7 +83,12 @@ def create_deal(tenant_id, title, pipeline_id, stage_id, *, contact_id=None, res
     if dialog_phone and (len(dialog_phone) > 40 or not re.fullmatch(r'\+?[0-9][0-9 ()\-.]*', dialog_phone)
                          or not 7 <= len(re.sub(r'[^0-9]', '', dialog_phone)) <= 15):
         raise ValueError('invalid dialog phone')
-    fields = _fields(title, pipeline_id, stage_id, contact_id=contact_id, responsible_id=responsible_id,
+    if responsible_id in (None, '') and actor_id is not None:
+        responsible_id = actor_id
+    if standard_form and not contact_id:
+        raise ValueError('contact_required')
+    default_title=standard_form and not str(title or '').strip()
+    fields = _fields('Sövdələşmə' if default_title else title, pipeline_id, stage_id, contact_id=contact_id, responsible_id=responsible_id,
                      channel_id=channel_id, conversation_id=conversation_id, description=description)
     ident = _uuid(deal_id, 'deal id') if deal_id else str(uuid.uuid4())
     task_company = None
@@ -145,6 +150,12 @@ def create_deal(tenant_id, title, pipeline_id, stage_id, *, contact_id=None, res
                 fields = (*fields[:3],contact,fields[4],task['channel_id'],task['conversation_id'],fields[7])
             _related(cur, tenant_id, fields, profile=profile, from_dialog=from_dialog or bool(source_task_id),
                      authorized_task_route=bool(source_task_id))
+            if standard_form:
+                contact=locked_resource(cur,profile,'customers','view','saas_crm_native_contacts',tenant_id,fields[3])
+                if not contact:
+                    raise CRMAccessError('contact_unavailable',404)
+                if default_title:
+                    fields=((str(contact.get('display_name') or '').strip()[:240] or fields[0]),*fields[1:])
             if fields[5]:
                 cur.execute("""SELECT id,title,pipeline_id,stage_id,contact_id,responsible_id,channel_id,conversation_id,description,created_at,updated_at,dialog_phone
                     FROM saas_crm_native_deals WHERE tenant_id=%s::uuid AND channel_id=%s::uuid
@@ -244,13 +255,21 @@ def read_deal(cur, tenant_id, deal_id, *, actor_id=None):
     # when the separate contact/company directory is closed.
     cur.execute(f"""SELECT d.id,d.title,d.pipeline_id,d.stage_id,d.contact_id,c.display_name AS contact_name,
         d.dialog_phone,c.phone AS contact_phone,c.email AS contact_email,
+        d.client_name_override,d.client_phone_override,
         d.company_id,co.name AS company_name,co.phone AS company_phone,co.email AS company_email,
-        d.responsible_id,m.display_name AS responsible_name,
+        d.responsible_id,m.display_name AS responsible_name,creator.actor_telegram_id AS created_by,author.display_name AS created_by_name,
         d.channel_id,d.conversation_id,d.description,d.created_at,d.updated_at {columns}
         FROM saas_crm_native_deals d LEFT JOIN saas_crm_native_contacts c
           ON c.tenant_id=d.tenant_id AND c.id=d.contact_id
         LEFT JOIN saas_crm_native_companies co ON co.tenant_id=d.tenant_id AND co.id=d.company_id
         LEFT JOIN saas_tenant_members m ON m.tenant_id=d.tenant_id AND m.telegram_id=d.responsible_id
+        LEFT JOIN LATERAL (
+          SELECT a.actor_telegram_id FROM saas_tenant_audit_events a
+          WHERE d.responsible_id IS NULL AND a.tenant_id=d.tenant_id AND a.entity_type='native_deal'
+            AND a.entity_id=d.id::text AND a.action='deal_lifecycle_recorded' AND a.payload->>'kind'='created'
+          ORDER BY a.created_at,a.id LIMIT 1
+        ) creator ON TRUE
+        LEFT JOIN saas_tenant_members author ON author.tenant_id=d.tenant_id AND author.telegram_id=creator.actor_telegram_id
         WHERE d.tenant_id=%s::uuid AND d.id=%s::uuid AND d.archived_at IS NULL AND ({where})""",
         [*action_params, tenant_id, ident, *params])
     return public_deal(cur.fetchone(), profile)
@@ -258,8 +277,8 @@ def read_deal(cur, tenant_id, deal_id, *, actor_id=None):
 
 def list_deals(tenant_id, search='', limit=50, *, actor_id=None, offset=0):
     from tenant_crm_queries import search_predicate
-    predicate, terms = search_predicate(search, ('d.title','c.display_name','co.name','c.phone','co.phone','d.dialog_phone','d.stage_id','stage.name'),
-                                        ('c.phone','co.phone','d.dialog_phone')) if search else ('TRUE', [])
+    predicate, terms = search_predicate(search, ('d.title','d.client_name_override','d.client_phone_override','c.display_name','co.name','c.phone','co.phone','d.dialog_phone','d.stage_id','stage.name'),
+                                        ('d.client_phone_override','c.phone','co.phone','d.dialog_phone')) if search else ('TRUE', [])
     with _connect() as conn:
         _ensure_schema(conn)
         with conn.cursor() as cur:
@@ -268,7 +287,8 @@ def list_deals(tenant_id, search='', limit=50, *, actor_id=None, offset=0):
             contact_scope, contact_params = related_scope_sql(profile, 'customers', 'c')
             company_scope, company_params = related_scope_sql(profile, 'companies', 'co')
             columns, action_params = action_columns(profile, 'deals', 'd')
-            cur.execute(f"""SELECT d.id,d.title,d.pipeline_id,d.stage_id,d.contact_id,c.display_name AS contact_name,
+            cur.execute(f"""SELECT d.id,d.title,d.pipeline_id,d.stage_id,d.contact_id,c.display_name AS contact_name,c.phone AS contact_phone,
+                d.client_name_override,d.client_phone_override,
                 d.company_id,co.name AS company_name,d.responsible_id,d.channel_id,d.conversation_id,d.updated_at {columns}
                 FROM saas_crm_native_deals d
                 LEFT JOIN saas_crm_native_contacts c ON c.tenant_id=d.tenant_id AND c.id=d.contact_id AND c.archived_at IS NULL AND ({contact_scope})
@@ -327,8 +347,26 @@ def search_create_contacts(tenant_id, search, *, actor_id):
             return cur.fetchall()
 
 
+def _client_override(value, *, phone=False):
+    if value is None:
+        return None
+    if not isinstance(value, str):
+        raise ValueError('invalid client details')
+    value = value.strip()
+    if phone:
+        if value and (len(value) > 40 or not re.fullmatch(r'\+?[0-9][0-9 ()\-.]*', value)
+                      or not 7 <= len(re.sub(r'[^0-9]', '', value)) <= 15):
+            raise ValueError('invalid client phone')
+    elif len(value) > 240 or any(ord(char) < 32 for char in value):
+        raise ValueError('invalid client name')
+    return value
+
+
 def update_deal(tenant_id, deal_id, title, pipeline_id, stage_id, *, contact_id=None, responsible_id=None,
-                channel_id=None, conversation_id='', description='', actor_id=None, connection=None):
+                channel_id=None, conversation_id='', description='', actor_id=None, connection=None,
+                client_name_override=None, client_phone_override=None):
+    client_name_override = _client_override(client_name_override)
+    client_phone_override = _client_override(client_phone_override, phone=True)
     ident = _uuid(deal_id, 'deal id')
     fields = _fields(title,pipeline_id,stage_id,contact_id=contact_id,responsible_id=responsible_id,
                      channel_id=channel_id,conversation_id=conversation_id,description=description)
@@ -353,6 +391,8 @@ def update_deal(tenant_id, deal_id, title, pipeline_id, stage_id, *, contact_id=
                 cur.execute("SELECT pipeline_id,stage_id,responsible_id FROM saas_crm_native_deals WHERE tenant_id=%s::uuid AND id=%s::uuid AND archived_at IS NULL FOR UPDATE",(tenant_id,ident))
                 previous=cur.fetchone()
             if (previous and managed(profile, 'deal')
+                    and client_name_override in (None, previous.get('client_name_override'))
+                    and client_phone_override in (None, previous.get('client_phone_override'))
                     and (previous['title'], previous['pipeline_id'], previous['stage_id'],
                          str(previous.get('contact_id') or '') or None, previous.get('responsible_id'),
                          str(previous.get('channel_id') or '') or None,
@@ -364,10 +404,11 @@ def update_deal(tenant_id, deal_id, title, pipeline_id, stage_id, *, contact_id=
                 return row
             stamp_sql = 'clock_timestamp()' if managed(profile, 'deal') else 'now()'
             cur.execute(f"""UPDATE saas_crm_native_deals SET title=%s,pipeline_id=%s,stage_id=%s,contact_id=%s::uuid,
-                responsible_id=%s,channel_id=%s::uuid,conversation_id=%s,description=%s,updated_at={stamp_sql}
+                responsible_id=%s,channel_id=%s::uuid,conversation_id=%s,description=%s,client_name_override=COALESCE(%s,client_name_override),
+                client_phone_override=COALESCE(%s,client_phone_override),updated_at={stamp_sql}
                 WHERE tenant_id=%s::uuid AND id=%s::uuid AND archived_at IS NULL
                 RETURNING id,title,pipeline_id,stage_id,contact_id,responsible_id,channel_id,conversation_id,description,created_at,updated_at""",
-                (*fields[:3], fields[3],fields[4],fields[5],fields[6],fields[7],tenant_id,ident))
+                (*fields[:3], fields[3],fields[4],fields[5],fields[6],fields[7],client_name_override,client_phone_override,tenant_id,ident))
             row=cur.fetchone()
             if row and previous and str(previous['stage_id']) != str(row['stage_id']):
                 from tenant_crm_native_tasks import maybe_create_stage_task
@@ -380,6 +421,33 @@ def update_deal(tenant_id, deal_id, title, pipeline_id, stage_id, *, contact_id=
                 if sync is not None: row = {**row, 'sync': sync}
         conn.commit()
     return row
+
+
+def set_deal_contact(tenant_id, deal_id, contact_id, expected_contact_id, *, actor_id):
+    """Bind an existing CRM contact without creating or copying a customer."""
+    deal=_uuid(deal_id,'deal id')
+    target=_uuid(contact_id,'contact id')
+    expected=_uuid(expected_contact_id,'expected contact id')
+    with _connect() as conn:
+        _ensure_schema(conn)
+        with conn.cursor() as cur:
+            from tenant_crm_writer_fence import lock_card
+            lock_card(cur,tenant_id,'deal',deal)
+            lock_admission(cur,tenant_id,actor_id)
+            profile=current_access(cur,tenant_id,actor_id,'deals','update')
+            row=locked_resource(cur,profile,'deals','update','saas_crm_native_deals',tenant_id,deal)
+            if not row:
+                return None
+            if str(row.get('contact_id') or '') not in (str(expected or ''),str(target or '')):
+                raise CRMAccessError('deal_contact_changed',409)
+            if target and not locked_resource(cur,profile,'customers','view','saas_crm_native_contacts',tenant_id,target):
+                raise CRMAccessError('contact_unavailable',404)
+            cur.execute("""UPDATE saas_crm_native_deals SET contact_id=%s::uuid,updated_at=clock_timestamp()
+                WHERE tenant_id=%s::uuid AND id=%s::uuid AND archived_at IS NULL
+                RETURNING id,contact_id,updated_at""",(target,tenant_id,deal))
+            result=cur.fetchone()
+        conn.commit()
+    return result
 
 
 def archive_deal(tenant_id, deal_id, *, actor_id=None):

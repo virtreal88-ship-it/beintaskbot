@@ -884,6 +884,9 @@ def test_actual_contacts_directory_app_uses_current_cookie_postgres_and_cached_h
         app.router.add_get('/api/platform/account', auth['account'])
         app.router.add_get('/api/platform/sessions', auth['sessions'])
         app.router.add_get('/api/platform/crm/native/tasks', task_api.handler(f['session'].profile, origin, LOGGER))
+        from tenant_crm_sync_history_api import handler as history_handler
+        app.router.add_get('/api/platform/crm/native/contacts/{id}/sync-history',
+                           history_handler(f['session'].profile, LOGGER, entity='contact'))
         async def index(_request): return web.FileResponse(ROOT / 'docs/tenant-app.html')
         app.router.add_get('/app', index)
         register_assets(app)

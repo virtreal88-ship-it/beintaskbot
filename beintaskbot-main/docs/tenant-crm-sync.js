@@ -7,7 +7,13 @@
   const refreshAt=new Map(),nativeReadAt=new Map();
   const fingerprint=data=>JSON.stringify([data.member,data.capabilities,data.role_permissions,(Array.isArray(data.integrations)?data.integrations.map(({updated_at,...binding})=>binding):data.integrations)]);
   const visible=()=>!document.hidden&&!!document.querySelector('#view-deals.active,#view-tasks.active');
-  const selected=resource=>document.getElementById(resource==='tasks'?'view-tasks':'view-deals')?.classList.contains('active')&&document.getElementById(resource==='tasks'?'taskFeedSource':'dealFeedSource')?.value==='kommo';
+  const sourceSelected=(resource,source)=>{
+    if(!document.getElementById(resource==='tasks'?'view-tasks':'view-deals')?.classList.contains('active'))return false;
+    const picker=document.getElementById(resource==='tasks'?'taskFeedSource':'dealFeedSource');
+    return picker?.value===source||resource==='leads'&&picker?.value==='all'
+      &&picker.querySelector('option[value="'+source+'"]')?.disabled===false;
+  };
+  const selected=resource=>sourceSelected(resource,'kommo');
   const query=()=>new URLSearchParams({expected_tenant_id:profile.tenant_id,expected_user_id:String(profile.telegram_id)});
   for (const [resource, view] of Object.entries({leads:'view-deals',tasks:'view-tasks'})) {
     const heading=document.querySelector('#'+view+' .top>div');
@@ -32,11 +38,11 @@
     if (!authorized || !profile || epoch !== generation || !visible() || pollBusy) return;
     pollBusy=true;const controller=new AbortController();pollController=controller;const timeout=setTimeout(()=>controller.abort(),15000);
     try {
-      const nativeResource=['leads','tasks'].find(resource=>document.getElementById(resource==='tasks'?'view-tasks':'view-deals')?.classList.contains('active')&&document.getElementById(resource==='tasks'?'taskFeedSource':'dealFeedSource')?.value==='native');
+      const nativeResource=['leads','tasks'].find(resource=>sourceSelected(resource,'native'));
       if(nativeResource){
-        watching=false;display(nativeResource,'');
+        if(!selected(nativeResource)){watching=false;display(nativeResource,'');}
         if(Date.now()-(nativeReadAt.get(nativeResource)??-Infinity)>=30000){nativeReadAt.set(nativeResource,Date.now());document.dispatchEvent(new CustomEvent('tenant-crm-cache-refresh',{detail:{resource:nativeResource,tenant_id:profile.tenant_id,expected_user_id:String(profile.telegram_id)}}));}
-        return;
+        if(!selected(nativeResource))return;
       }
       const response = await fetch('/api/platform/crm/sync?'+query(), {credentials:'same-origin',cache:'no-store',signal:controller.signal});
       const data = await response.json();

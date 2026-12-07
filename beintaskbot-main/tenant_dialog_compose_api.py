@@ -65,13 +65,16 @@ def _validate_payload(profile,payload):
         channel=str(uuid.UUID(str(payload.get('channel_id') or '')))
         request_id=str(uuid.UUID(str(payload.get('request_id') or '')))
         case_ticket_id=str(uuid.UUID(str(payload['case_ticket_id']))) if payload.get('case_ticket_id') else None
+        task_id=str(uuid.UUID(str(payload['task_id']))) if payload.get('task_id') else None
     except (TypeError,ValueError):
         raise TenantLinearError('Выберите WhatsApp-источник и повторите отправку.',400) from None
+    if case_ticket_id and task_id:
+        raise TenantLinearError('Некорректный запрос.',400)
     phone=normalize_international_number(payload.get('phone'))
     text=payload.get('text')
     if not isinstance(text,str) or not text.strip() or len(text.strip())>8000:
         raise TenantLinearError('Введите сообщение длиной до 8000 символов.',400)
-    return {'channel_id':channel,'request_id':request_id,'phone':phone,'text':text.strip(),**({'case_ticket_id':case_ticket_id} if case_ticket_id else {})}
+    return {'channel_id':channel,'request_id':request_id,'phone':phone,'text':text.strip(),**({'case_ticket_id':case_ticket_id} if case_ticket_id else {'task_id':task_id} if task_id else {})}
 
 
 def _validate_case_phone(cur,profile,ticket_id,phone,channel_id):
@@ -89,6 +92,34 @@ def _validate_case_phone(cur,profile,ticket_id,phone,channel_id):
         verified=verified_case_phone(cur,tenant,route)
     if verified!='+'+phone:
         raise TenantLinearError('Номер клиента не подтверждён для этого обращения.',409)
+
+
+def _validate_task_phone(cur,profile,task_id,phone):
+    from tenant_native_task_links import task_for_read
+    from tenant_crm_native_access import scoped_sql
+    current,task=task_for_read(cur,profile,task_id)
+    predicate,args=scoped_sql(current,'customers','view','c')
+    cur.execute(f'''SELECT c.phone FROM saas_crm_native_tasks t
+        JOIN saas_crm_native_contacts c ON c.id=t.contact_id AND c.tenant_id=t.tenant_id
+        WHERE t.tenant_id=%s::uuid AND t.id=%s::uuid AND c.id=%s::uuid
+          AND t.archived_at IS NULL AND c.archived_at IS NULL AND ({predicate})
+        FOR SHARE OF t,c''',[current['tenant_id'],task_id,task.get('contact_id'),*args])
+    row=cur.fetchone()
+    verified=re.sub(r'[\s().-]','','' if not row else str(row.get('phone') or ''))
+    if verified!='+'+phone:
+        raise TenantLinearError('Номер клиента не подтверждён для этой задачи.',409)
+    return str(task['contact_id'])
+
+
+def _link_task_dialog(cur, tenant, payload, contact_id, route):
+    if not contact_id:
+        return
+    cur.execute("""INSERT INTO saas_native_task_dialog_routes
+        (tenant_id,task_id,contact_id,phone,channel_id,conversation_id,lead_id)
+        VALUES (%s::uuid,%s::uuid,%s::uuid,%s,%s::uuid,%s,%s)
+        ON CONFLICT DO NOTHING""",
+        (tenant,payload['task_id'],contact_id,payload['phone'],route['channel_id'],
+         route['conversation_id'],route['lead_id']))
 
 
 def _link_case_dialog(cur,profile,ticket_id,channel_id,conversation_id):
@@ -143,6 +174,8 @@ def _prepare(profile,payload):
             require_source(cur,tenant,policy,'connect',payload['channel_id'],'update')
             if payload.get('case_ticket_id'):
                 _validate_case_phone(cur,profile,payload['case_ticket_id'],payload['phone'],payload['channel_id'])
+            task_contact = (_validate_task_phone(cur,profile,payload['task_id'],payload['phone'])
+                            if payload.get('task_id') else None)
             cur.execute('''SELECT ch.name FROM saas_connect_channels ch JOIN saas_tenants t ON t.id=ch.tenant_id
               JOIN saas_tenant_integrations i ON i.tenant_id=t.id AND i.provider='connect' AND i.status='connected'
               WHERE ch.tenant_id=%s::uuid AND ch.connect_channel_id=%s::uuid AND ch.active
@@ -168,6 +201,7 @@ def _prepare(profile,payload):
                 from tenant_dialog_lifecycle import require_access
                 require_access(cur,tenant,actor,'connect',payload['channel_id'],row['conversation_id'],'view',owner=policy.profile.get('role')=='owner')
                 route=_display_route(row)
+                _link_task_dialog(cur,tenant,payload,task_contact,route)
                 # An identical prior attempt may only be recovered through the
                 # existing idempotent sender; no retry is dispatched here.
                 from tenant_chat_send_schema import ensure_schema
@@ -208,7 +242,9 @@ def _prepare(profile,payload):
                     _link_case_dialog(cur,profile,payload['case_ticket_id'],payload['channel_id'],row['conversation_id'])
                 from tenant_dialog_lifecycle import require_access
                 require_access(cur,tenant,actor,'connect',payload['channel_id'],row['conversation_id'],'view',owner=policy.profile.get('role')=='owner')
-                return {'route':_display_route(row),'existing':True,'recover':False}
+                route=_display_route(row)
+                _link_task_dialog(cur,tenant,payload,task_contact,route)
+                return {'route':route,'existing':True,'recover':False}
             row={**row,'channel_name':channel_row['name']}
             route=_display_route(row)
             if conflicted(cur,tenant,payload['channel_id'],conversation):
@@ -218,6 +254,7 @@ def _prepare(profile,payload):
             # Bind the actual selected source before committing a new route.
             if not connect_route(cur,tenant,route['lead_id']):
                 raise TenantLinearError('Выбранный WhatsApp-источник не подтвердил маршрут отправки.',409)
+            _link_task_dialog(cur,tenant,payload,task_contact,route)
         conn.commit()
     return {'route':route,'existing':False,'recover':False,'lifecycle':lifecycle}
 

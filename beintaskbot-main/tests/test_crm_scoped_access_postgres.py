@@ -747,3 +747,29 @@ def test_opposite_company_contact_edits_share_contact_first_lock_order(native,mo
             release.set()
         assert first.result(timeout=5)
         assert second.result(timeout=5)
+
+
+def test_deal_contact_reference_persists_until_explicit_unlink(native):
+    set_scopes(native,81,{'deals':{'view':'self','update':'self'},'customers':{'view':'self'}})
+    deal=native['ids']['deals']['self']
+    customer=native['ids']['customers']['self']
+    other=native['ids']['customers']['other']
+    assert str(deals.set_deal_contact(A,deal,customer,None,actor_id=81)['contact_id'])==customer
+    assert str(deals.get_deal(A,deal,actor_id=81)['contact_id'])==customer
+    with pytest.raises(CRMAccessError,match='deal_contact_changed'):
+        deals.set_deal_contact(A,deal,None,None,actor_id=81)
+    with pytest.raises(CRMAccessError,match='contact_unavailable'):
+        deals.set_deal_contact(A,deal,other,customer,actor_id=81)
+    assert str(deals.get_deal(A,deal,actor_id=81)['contact_id'])==customer
+    assert deals.set_deal_contact(A,deal,None,customer,actor_id=81)['contact_id'] is None
+    assert deals.get_deal(A,deal,actor_id=81)['contact_id'] is None
+    assert contacts.get_contact(A,customer,actor_id=81)['display_name']=='self'
+
+
+def test_native_deal_defaults_responsible_to_creator(native):
+    set_scopes(native,81,{'deals':{'view':'self','create':'self','update':'self'}})
+    created=deals.create_deal(A,'Автор по умолчанию','p','s',actor_id=81)
+    assert created['responsible_id']==81
+    read_back=deals.get_deal(A,str(created['id']),actor_id=81)
+    assert read_back['responsible_id']==81
+    assert read_back['responsible_name']=='Actor 81'

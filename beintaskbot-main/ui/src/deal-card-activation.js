@@ -10,6 +10,7 @@ export function useDealCardActivation(onOpen) {
     onPointerDown(event) {
       gesture.current.point={x:event.clientX,y:event.clientY};
       gesture.current.moved=false;
+      gesture.current.until=0;
     },
     onPointerMove(event) {
       const point=gesture.current.point;
@@ -20,7 +21,8 @@ export function useDealCardActivation(onOpen) {
     onDragStartCapture() {gesture.current.until=Date.now()+350;},
     onDragEndCapture() {gesture.current.until=Date.now()+350;},
     onClick(event) {
-      if(!onOpen||event.defaultPrevented||Date.now()<gesture.current.until||event.target.closest(interactive))return;
+      const control=event.target.closest?.(interactive);
+      if(!onOpen||event.defaultPrevented||Date.now()<gesture.current.until||(control&&event.currentTarget.contains(control)))return;
       onOpen(id);
     },
     onKeyDown(event) {

@@ -213,7 +213,8 @@ def create_manual(profile, args, *, remote=None):
         return create_task(tenant,None,args.get('text'),int(args.get('responsible_id') or actor),
             due_at=args['due_at'],created_by=actor,idempotency_key=args.get('request_id'),actor_id=actor,
             origin=origin,creation_reason=args.get('creation_reason',''),priority=args.get('priority','normal'),
-            route_proof=proof,connection=conn,sales=ticket)
+            route_proof=proof,connection=conn,sales=ticket,
+            customer_name=args.get('customer_name',''),customer_phone=args.get('customer_phone',''),customer_contact_id=args.get('customer_contact_id'))
 
 
 def notify_manager_unavailable(cur,tenant,route,source):

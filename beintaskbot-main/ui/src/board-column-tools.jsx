@@ -76,7 +76,7 @@ export function useBoardColumnTools(source, onSaved) {
   const moveRelative = (pipelineId, stageId, anchorId, position) =>
     save(pipelineId,{action:'move_stage',stage_id:String(stageId),anchor_id:String(anchorId),position});
 
-  function dropProps(pipelineId, stageId) {
+  function dropProps(pipelineId, stageId, axis='x') {
     return {
       'data-column-drop-target':target(dragging,pipelineId,stageId)?'':undefined,
       onDragOverCapture:event=>{
@@ -90,7 +90,7 @@ export function useBoardColumnTools(source, onSaved) {
         const column=drag.current;clearDrag();
         if(busy||!target(column,pipelineId,stageId))return;
         const bounds=event.currentTarget.getBoundingClientRect();
-        void moveRelative(pipelineId,column.stageId,stageId,event.clientX<bounds.left+bounds.width/2?'before':'after');
+        void moveRelative(pipelineId,column.stageId,stageId,(axis==='y'?event.clientY<bounds.top+bounds.height/2:event.clientX<bounds.left+bounds.width/2)?'before':'after');
       },
     };
   }
@@ -102,13 +102,39 @@ export function useBoardColumnTools(source, onSaved) {
     drag.current=column;setDragging(column);
     event.dataTransfer.effectAllowed='move';
     event.dataTransfer.setData(dragType,column.stageId);
-    const wholeColumn = event.currentTarget.closest('[data-native-stage],[data-kommo-stage-key]');
+    const wholeColumn = event.currentTarget.closest('[data-native-stage],[data-kommo-stage-key],[data-stage-settings-row]');
     if(wholeColumn&&event.dataTransfer.setDragImage)event.dataTransfer.setDragImage(wholeColumn,20,20);
   }
   return {busy,error,save,startDrag,clearDrag,dropProps,moveRelative};
 }
 
-export function BoardColumnTools({tools, pipeline, stage, appearance, source, previous, next}) {
+export function BoardPipelineTools({pipeline, source, tools}) {
+  const [open,setOpen]=useState(false),[name,setName]=useState('');
+  const trigger=useRef(null),c=copy();
+  const title=({ru:'Настроить воронку',en:'Pipeline settings',az:'Vərəq ayarları'})[document.documentElement.lang]||'Vərəq ayarları';
+  const closeAfter=async action=>{if(await action)setOpen(false);};
+  return <>
+    <button type="button" className="outline" ref={trigger} disabled={tools.busy} title={title} aria-label={title}
+      aria-expanded={open} onClick={()=>{setName(pipeline.name);setOpen(true);}}>⋯</button>
+    <Dialog.Root open={open} onOpenChange={event=>{if(!tools.busy)setOpen(event.open);}} finalFocusEl={()=>trigger.current} placement="center" size="sm">
+      <Portal><Dialog.Backdrop/><Dialog.Positioner><Dialog.Content bg="app.surface" color="app.ink" borderRadius="lg">
+        <Dialog.Header><Dialog.Title>{title}</Dialog.Title></Dialog.Header>
+        <Dialog.Body>
+          <form onSubmit={event=>{event.preventDefault();void closeAfter(tools.save(pipeline.pipeline_id,{action:'rename_pipeline',name}));}}>
+            <Stack gap="2"><label>{c.pipeline}<input value={name} required maxLength={180} onChange={event=>setName(event.target.value)}/></label>
+              <Button type="submit" disabled={tools.busy||!name.trim()||name.trim()===pipeline.name.trim()}>{c.save}</Button></Stack>
+          </form>
+          {source==='kommo'&&pipeline.has_column_overrides&&<Button variant="outline" mt="3" height="auto" minH="44px" whiteSpace="normal"
+            disabled={tools.busy} onClick={()=>void closeAfter(tools.save(pipeline.pipeline_id,{action:'reset'}))}>{c.reset}</Button>}
+          {tools.error&&<p role="alert">{tools.error}</p>}
+        </Dialog.Body>
+        <Dialog.Footer><Button variant="outline" disabled={tools.busy} onClick={()=>setOpen(false)}>{c.cancel}</Button></Dialog.Footer>
+      </Dialog.Content></Dialog.Positioner></Portal>
+    </Dialog.Root>
+  </>;
+}
+
+export function BoardColumnTools({tools, pipeline, stage, appearance, source, previous, next, inline=false, children}) {
   const [open,setOpen] = useState(false);
   const [pipelineName,setPipelineName] = useState('');
   const [stageName,setStageName] = useState('');
@@ -133,41 +159,49 @@ export function BoardColumnTools({tools, pipeline, stage, appearance, source, pr
     action:'edit_stage',stage_id:String(stage.stage_id),
     ...(nameChanged?{name:stageName}:{}),...(colorChanged?{color:automatic?null:color}:{})
   });
-  return <div data-board-column-tools="" style={{display:'flex',alignItems:'center',gap:4,flexShrink:0}}>
+  const forms=<Stack gap="3">
+          {!inline&&<form onSubmit={event=>{event.preventDefault();void closeAfter(tools.save(pipeline.pipeline_id,{action:'rename_pipeline',name:pipelineName}));}}>
+            <Stack gap="2"><label>{c.pipeline}<input value={pipelineName} required maxLength={180} onChange={event=>setPipelineName(event.target.value)}/></label>
+              <Button type="submit" disabled={tools.busy||!pipelineName.trim()||pipelineName.trim()===pipeline.name.trim()}>{c.save}</Button></Stack>
+          </form>}
+          <form onSubmit={event=>{event.preventDefault();void closeAfter(editStage());}}>
+            <Stack gap="3" data-stage-form-fields="">
+              <label style={{display:'grid',gap:6}}><span>{c.stage}</span><input value={stageName} required maxLength={180}
+                style={{width:'100%',padding:'8px 10px',border:'1px solid var(--line)',borderRadius:8,background:'var(--card)'}}
+                onChange={event=>setStageName(event.target.value)}/></label>
+              <label style={{display:'flex',alignItems:'center',gap:10}}><span>{c.color}</span><input type="color" value={color} disabled={automatic}
+                style={{width:44,height:32,padding:3,border:'1px solid var(--line)',borderRadius:7,background:'var(--card)',cursor:automatic?'default':'pointer'}}
+                onChange={event=>setColor(event.target.value)}/></label>
+              <label style={{display:'flex',alignItems:'center',gap:8}}><input type="checkbox" checked={automatic} onChange={event=>setAutomatic(event.target.checked)}/> <span>{c.auto}</span></label>
+              <Button type="submit" disabled={tools.busy||!stageName.trim()||!nameChanged&&!colorChanged}>{c.save}</Button></Stack>
+          </form>
+          {!inline&&<div style={{display:'flex',flexWrap:'wrap',gap:8}}>
+            {previous&&<Button variant="outline" disabled={tools.busy} onClick={()=>void closeAfter(tools.moveRelative(pipeline.pipeline_id,stage.stage_id,previous,'before'))}>{inline?({ru:'Выше',en:'Move up',az:'Yuxarı'})[document.documentElement.lang]||'Yuxarı':c.left}</Button>}
+            {next&&<Button variant="outline" disabled={tools.busy} onClick={()=>void closeAfter(tools.moveRelative(pipeline.pipeline_id,stage.stage_id,next,'after'))}>{inline?({ru:'Ниже',en:'Move down',az:'Aşağı'})[document.documentElement.lang]||'Aşağı':c.right}</Button>}
+          </div>}
+          {!inline&&source==='kommo'&&pipeline.has_column_overrides&&<Button variant="outline" whiteSpace="normal" height="auto" minH="44px"
+            disabled={tools.busy} onClick={()=>void closeAfter(tools.save(pipeline.pipeline_id,{action:'reset'}))}>{c.reset}</Button>}
+          {tools.error&&<p role="alert">{tools.error}</p>}
+        </Stack>;
+  return <div data-board-column-tools="" style={{display:'flex',alignItems:'center',gap:4,flexShrink:0,flexWrap:'wrap',justifyContent:'flex-end'}}>
     <button type="button" className="outline" draggable={!tools.busy} disabled={tools.busy} title={c.drag} aria-label={c.drag}
-      style={{cursor:'grab',padding:'4px 7px'}}
+      style={{cursor:'grab',padding:'4px 7px',...(inline?{border:0,background:'transparent',color:'var(--muted)'}:{})}}
       onDragStart={event=>tools.startDrag(event,pipeline.pipeline_id,stage.stage_id)}
       onDragEnd={tools.clearDrag}
       onKeyDown={event=>{
-        const anchor = event.key==='ArrowLeft'?previous:event.key==='ArrowRight'?next:null;
+        const before=event.key==='ArrowLeft'||inline&&event.key==='ArrowUp',after=event.key==='ArrowRight'||inline&&event.key==='ArrowDown';
+        const anchor=before?previous:after?next:null;
         if(!anchor)return;
         event.preventDefault();
-        void tools.moveRelative(pipeline.pipeline_id,stage.stage_id,anchor,event.key==='ArrowLeft'?'before':'after');
+        void tools.moveRelative(pipeline.pipeline_id,stage.stage_id,anchor,before?'before':'after');
       }}>⋮⋮</button>
+    {children}
     <button type="button" className="outline" ref={trigger} disabled={tools.busy} title={c.settings} aria-label={c.settings}
-      style={{padding:'4px 7px'}} onClick={()=>changeOpen(true)}>⋯</button>
+      style={{padding:'4px 7px',...(inline?{border:0,background:'transparent',color:'var(--muted)'}:{})}} aria-expanded={open} onClick={()=>changeOpen(true)}>{inline?<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true"><path d="M14.5 5.5 18.5 9.5M4 20l4.6-1.1L20 7.5 16.5 4 5.1 15.4 4 20Z"/></svg>:'⋯'}</button>
     <Dialog.Root open={open} onOpenChange={event=>{if(!tools.busy)changeOpen(event.open);}} finalFocusEl={()=>trigger.current} placement="center" size="sm">
-      <Portal><Dialog.Backdrop/><Dialog.Positioner><Dialog.Content bg="app.surface" color="app.ink">
+      <Portal><Dialog.Backdrop/><Dialog.Positioner><Dialog.Content bg="app.surface" color="app.ink" borderRadius="lg">
         <Dialog.Header><Dialog.Title>{c.settings}</Dialog.Title></Dialog.Header>
-        <Dialog.Body><Stack gap="3">
-          <form onSubmit={event=>{event.preventDefault();void closeAfter(tools.save(pipeline.pipeline_id,{action:'rename_pipeline',name:pipelineName}));}}>
-            <Stack gap="2"><label>{c.pipeline}<input value={pipelineName} required maxLength={180} onChange={event=>setPipelineName(event.target.value)}/></label>
-              <Button type="submit" disabled={tools.busy||!pipelineName.trim()||pipelineName.trim()===pipeline.name.trim()}>{c.save}</Button></Stack>
-          </form>
-          <form onSubmit={event=>{event.preventDefault();void closeAfter(editStage());}}>
-            <Stack gap="2"><label>{c.stage}<input value={stageName} required maxLength={180} onChange={event=>setStageName(event.target.value)}/></label>
-              <label>{c.color} <input type="color" value={color} disabled={automatic} onChange={event=>setColor(event.target.value)}/></label>
-              <label><input type="checkbox" checked={automatic} onChange={event=>setAutomatic(event.target.checked)}/> {c.auto}</label>
-              <Button type="submit" disabled={tools.busy||!stageName.trim()||!nameChanged&&!colorChanged}>{c.save}</Button></Stack>
-          </form>
-          <div style={{display:'flex',flexWrap:'wrap',gap:8}}>
-            {previous&&<Button variant="outline" disabled={tools.busy} onClick={()=>void closeAfter(tools.moveRelative(pipeline.pipeline_id,stage.stage_id,previous,'before'))}>{c.left}</Button>}
-            {next&&<Button variant="outline" disabled={tools.busy} onClick={()=>void closeAfter(tools.moveRelative(pipeline.pipeline_id,stage.stage_id,next,'after'))}>{c.right}</Button>}
-          </div>
-          {source==='kommo'&&pipeline.has_column_overrides&&<Button variant="outline" whiteSpace="normal" height="auto" minH="44px"
-            disabled={tools.busy} onClick={()=>void closeAfter(tools.save(pipeline.pipeline_id,{action:'reset'}))}>{c.reset}</Button>}
-          {tools.error&&<p role="alert">{tools.error}</p>}
-        </Stack></Dialog.Body>
+        <Dialog.Body px="5" py="3" css={{'& input[type="color"]::-webkit-color-swatch':{borderRadius:"4px",border:0}}}>{forms}</Dialog.Body>
         <Dialog.Footer><Button variant="outline" disabled={tools.busy} onClick={()=>changeOpen(false)}>{c.cancel}</Button></Dialog.Footer>
       </Dialog.Content></Dialog.Positioner></Portal>
     </Dialog.Root>

@@ -22,29 +22,29 @@ const settle=()=>new Promise(resolve=>setImmediate(resolve));
   }
   return {ok:false,json:async()=>({success:false,error:'board_outcome_unknown',keep_request:true})};
  };
- w.tenantTaskFlow={capture:()=>({}),current:()=>true};
+ w.tenantTaskFlow={capture:()=>({}),current:()=>true,read:async()=>({source:'kommo',tasks:[],sources:[]}),api:async()=>({notes:[],events:[]})};
  const policy={move_context:context,catalog:[{pipeline_id:1,name:'Sales',stages:[{stage_id:10,name:'Новое'},{stage_id:11,name:'В работе'}]}],move_stage_sources:[{pipeline_id:1,stage_id:10},{pipeline_id:1,stage_id:11}],move_stage_targets:[{pipeline_id:1,stage_id:10},{pipeline_id:1,stage_id:11}]};
  function open(){
   d.getElementById('dealModal').classList.add('show');
   const host=d.getElementById('modalContent');host.innerHTML='<div class="chat-placeholder"><div id="chatRows"></div><textarea id="chatText">draft</textarea></div>';
   w.tenantKommoDealCard.mount({host,deal:{kommo_lead_id:7,pipeline_id:1,status_id:savedStatus,stage_name:savedStatus===11?'В работе':'Новое',raw:{updated_at:100},source_revision:'a'.repeat(64)},api:async()=>policy,isCurrent:()=>true});
  }
- async function choose(){d.querySelector('.deal-stage-trigger').click();d.querySelector('[data-stage-id="11"]').click();await settle();await settle();}
+ async function choose(){d.querySelector('#dealModal button.deal-stage-trigger').click();d.querySelector('[data-stage-id="11"]').click();await settle();await settle();}
  open();await settle();await choose();
  assert.deepEqual(calls.map(x=>x.method),['POST','GET']);
- assert.equal(d.querySelector('.deal-stage-trigger').textContent,'В работе');assert.equal(w.sessionStorage.length,0);
+ assert.equal(d.querySelector('#dealModal button.deal-stage-trigger').textContent,'В работе');assert.equal(w.sessionStorage.length,0);
  assert.equal(d.getElementById('chatText').value,'draft');assert.equal(d.querySelector('.deal-info-panel .meta'),null);
  d.getElementById('dealModal').classList.remove('show');open();await settle();
- assert.equal(d.querySelector('.deal-stage-trigger').textContent,'В работе');
+ assert.equal(d.querySelector('#dealModal button.deal-stage-trigger').textContent,'В работе');
  // Uncertain outcome does not lie about state or issue another mutation on retry.
  calls.length=0;mode='unknown';savedStatus=10;open();await settle();await choose();
- assert.equal(d.querySelector('.deal-stage-trigger').textContent,'Новое');assert.equal(w.sessionStorage.length,1);
+ assert.equal(d.querySelector('#dealModal button.deal-stage-trigger').textContent,'Новое');assert.equal(w.sessionStorage.length,1);
  await choose();assert.deepEqual(calls.map(x=>x.method),['POST','GET','GET']);
  assert.match(d.querySelector('.deal-stage-bar [role=status]').textContent,/неизвестен/);
  // Known preflight refusal is not auto-retried/read-verified.
  w.sessionStorage.clear();calls.length=0;mode='denied';open();await settle();await choose();
  assert.deepEqual(calls.map(x=>x.method),['POST']);assert.equal(w.sessionStorage.length,0);
- assert.equal(d.querySelector('.deal-stage-trigger').textContent,'Новое');
+ assert.equal(d.querySelector('#dealModal button.deal-stage-trigger').textContent,'Новое');
  console.log('PASS actual deal modal + command helper: bounded reconciliation, header update, draft, unresolved GET-only retry, refused preflight');
  }finally{w.close();}
 })().catch(e=>{console.error(e);process.exitCode=1});

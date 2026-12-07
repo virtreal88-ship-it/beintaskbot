@@ -209,7 +209,8 @@ def complete_locally(profile: dict, payload: dict, reviewer: dict | None = None)
             if step == 'done':
                 return store.state['result']
 
-            result = {'task_id': task_id, 'completed': True, 'local_only': True}
+            result = {'task_id': str(task_id) if task_id > 2**53 - 1 else task_id,
+                      'completed': True, 'local_only': True}
             existing = read(cur, binding, 'tasks', task_id) or {}
             if existing.get('completed') is True or cached['completed']:
                 result['already_completed'] = True

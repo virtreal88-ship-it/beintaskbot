@@ -63,3 +63,102 @@ def read(tenant,actor,deal_id,*,before=None):
         # A deal read is not permission to enumerate old staff identities.
         entries.append(event)
     return {'events':entries,'next_before':rows[49]['id'] if len(rows)>50 else None}
+
+
+def feed_events(cur,tenant,entity_type,entity_id,binding=None):
+    """Return only known event kinds after the caller proves access to this deal."""
+    kinds={'crm_deal_note':'note_created','crm_deal_add_note':'note_created',
+           'crm_deal_edit_note':'note_edited','crm_deal_delete_note':'note_deleted',
+           'kommo_deal_stage_local':'stage_changed','kommo_deal_customer_local':None,ACTION:None}
+    params=[tenant,entity_type,str(entity_id),list(kinds)]
+    scope=''
+    if binding:
+        scope=" AND e.payload->>'account_id'=%s AND e.payload->>'connection_generation'=%s"
+        params += [binding.account_id,binding.connection_generation]
+    cur.execute("""SELECT e.id::text AS id,e.action,e.payload->>'kind' AS kind,e.payload->'updated_fields' AS fields,e.created_at,m.display_name AS actor,assigned.display_name AS responsible
+          FROM saas_tenant_audit_events e LEFT JOIN saas_tenant_members m
+            ON m.tenant_id=e.tenant_id AND m.telegram_id=e.actor_telegram_id
+          LEFT JOIN saas_tenant_members assigned ON assigned.tenant_id=e.tenant_id AND e.action='deal_lifecycle_recorded'
+            AND e.payload->>'kind'='responsible_changed' AND assigned.telegram_id::text=e.payload->>'after'
+          WHERE e.tenant_id=%s::uuid AND e.entity_type=%s AND e.entity_id=%s AND e.action=ANY(%s::text[])"""
+          +scope+' ORDER BY e.created_at DESC,e.id DESC LIMIT 50',params)
+    result=[]
+    for row in cur.fetchall():
+        kind=kinds[row['action']] or row['kind']
+        if row['action']=='kommo_deal_customer_local':
+            fields=row['fields'] or []
+            kind='stage_changed' if set(fields)&{'pipeline_id','stage_id'} else 'responsible_changed' if 'responsible_id' in fields else None
+        if kind in {'note_created','note_edited','note_deleted','stage_changed','created','responsible_changed'}:
+            result.append({'id':row['id'],'kind':kind,'actor':row['actor'],'responsible':row['responsible'],'created_at':row['created_at'].isoformat()})
+    return result
+
+
+def notes(tenant,actor,deal_id,*,request_id=None,text=None,action=None,note_id=None,revision=None):
+    """Local internal notes for an exact native deal; do not send them to its client."""
+    ident=identifier(deal_id)
+    writing=request_id is not None or action is not None
+    if writing and action is None:
+        request_id=identifier(request_id)
+        if not isinstance(text,str) or not text.strip() or len(text)>10000:
+            raise ValueError('invalid note')
+        text=text.strip()
+    with _connect() as conn,conn.cursor() as cur:
+        profile=current_access(cur,tenant,actor,'deals','update' if writing else 'view')
+        access,params=scoped_sql(profile,'deals','update' if writing else 'view','d')
+        cur.execute(f"""SELECT 1 FROM saas_crm_native_deals d
+          WHERE d.tenant_id=%s::uuid AND d.id=%s::uuid AND d.archived_at IS NULL AND ({access}) FOR SHARE OF d""",[tenant,ident,*params])
+        if not cur.fetchone():
+            raise CRMAccessError('deal_unavailable',404)
+        if action is not None:
+            if action not in ('edit_note','delete_note') or not isinstance(revision,str):
+                raise ValueError('invalid note action')
+            note_id=identifier(note_id)
+            if action=='edit_note' and (not isinstance(text,str) or not text.strip() or len(text)>10000 or '\x00' in text):
+                raise ValueError('invalid note')
+            cur.execute("""SELECT created_at,payload FROM saas_tenant_audit_events
+              WHERE id=%s::uuid AND tenant_id=%s::uuid AND entity_id=%s
+                AND entity_type='native_deal' AND action='crm_deal_note' FOR UPDATE""",(note_id,tenant,ident))
+            row=cur.fetchone()
+            value=(row or {}).get('payload') or {}
+            if not row or value.get('deleted'):
+                raise CRMAccessError('note_unavailable',404)
+            if revision!=value.get('revision',note_id):
+                raise CRMAccessError('note_changed',409)
+            rev=str(uuid4())
+            value.update(revision=rev)
+            if action=='delete_note':
+                value.pop('text',None)
+                value['deleted']=True
+            else:
+                value['text']=text.strip()
+            cur.execute("UPDATE saas_tenant_audit_events SET payload=%s::jsonb WHERE id=%s::uuid",(json.dumps(value),note_id))
+            cur.execute("""INSERT INTO saas_tenant_audit_events
+              (id,tenant_id,actor_telegram_id,action,entity_type,entity_id,payload,created_at)
+              VALUES(%s::uuid,%s::uuid,%s,%s,'native_deal',%s,%s::jsonb,clock_timestamp())""",
+              (str(uuid4()),tenant,actor,'crm_deal_'+action,ident,json.dumps({'note_id':note_id})))
+            conn.commit()
+            return {'deleted':note_id} if value.get('deleted') else {'note':{'id':note_id,'text':value['text'],'created_at':row['created_at'],'revision':rev,'editable':True}}
+        if writing:
+            cur.execute("""INSERT INTO saas_tenant_audit_events
+              (id,tenant_id,actor_telegram_id,action,entity_type,entity_id,payload,created_at)
+              VALUES(%s::uuid,%s::uuid,%s,'crm_deal_note','native_deal',%s,%s::jsonb,clock_timestamp())
+              ON CONFLICT(id) DO NOTHING""",(request_id,tenant,actor,ident,json.dumps({'text':text})))
+            cur.execute("""SELECT id::text AS id,created_at,payload->>'text' AS text,COALESCE(payload->>'revision',id::text) AS revision FROM saas_tenant_audit_events
+              WHERE id=%s::uuid AND tenant_id=%s::uuid AND actor_telegram_id=%s AND entity_id=%s
+                AND entity_type='native_deal' AND action='crm_deal_note'""",(request_id,tenant,actor,ident))
+            saved=cur.fetchone()
+            if not saved or saved['text']!=text:raise CRMAccessError('deal_note_conflict',409)
+            conn.commit()
+            return {'note':{**saved,'editable':True}}
+        from tenant_policy import TenantPolicy
+        can_create=False
+        if TenantPolicy(profile).allows_action('deals','update'):
+            update,update_args=scoped_sql(profile,'deals','update','d')
+            cur.execute(f"SELECT 1 FROM saas_crm_native_deals d WHERE d.tenant_id=%s::uuid AND d.id=%s::uuid AND d.archived_at IS NULL AND ({update})",[tenant,ident,*update_args])
+            can_create=bool(cur.fetchone())
+        cur.execute("""SELECT id::text AS id,created_at,payload->>'text' AS text,
+          COALESCE(payload->>'revision',id::text) AS revision FROM saas_tenant_audit_events
+          WHERE tenant_id=%s::uuid AND entity_id=%s AND entity_type='native_deal' AND action='crm_deal_note'
+          AND NOT (payload ? 'deleted') ORDER BY created_at DESC,id DESC LIMIT 50""",(tenant,ident))
+        rows=[dict(row,editable=can_create) for row in cur.fetchall()]
+        return {'notes':rows,'can_create':can_create,'events':feed_events(cur,tenant,'native_deal',ident)}

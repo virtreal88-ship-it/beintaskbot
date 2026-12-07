@@ -1,5 +1,9 @@
 """Bounded read-only plain-text notes for a currently authorized Kommo lead."""
 import asyncio
+import hashlib
+import json
+from datetime import datetime, timezone
+from uuid import uuid4
 from aiohttp import web
 from tenant_task_flow import TaskFlowError, _positive, _profiles, query
 from tenant_platform_core import _connect
@@ -82,11 +86,148 @@ def read_sync(profile, lead_id, request, *, include_events=False):
                     result['stages_unavailable'] = True
             from tenant_kommo_note_create import can_create
             result['can_create'] = can_create(current, cached) and can_create(current, {**remote, 'tenant_id': tenant, 'raw': remote})
+            from tenant_kommo_deal_customer import can_edit
+            from tenant_kommo_local_deal import project
+            from tenant_kommo_local_state import read
+            state=read(cur,binding,'leads',int(lead_id)) or {}
+            editable=can_edit(current,cached,project(cached,state,None))
+            overrides=state.get('crm_note_overrides') or {}
+            resolved=[]
+            for note in result['notes']:
+                original=_note_revision(note)
+                saved=overrides.get(note['id'])
+                if saved and saved.get('source_revision')==original:
+                    if saved.get('deleted'):
+                        continue
+                    note={**note,'text':saved['text'],'revision':saved['revision']}
+                else:
+                    note['revision']=original
+                resolved.append(dict(note,editable=editable))
+            result['notes']=resolved
             return result
+
+
+def _note_revision(note):
+    return hashlib.sha256(json.dumps([note['id'],note.get('updated_at'),note['text']],ensure_ascii=False).encode()).hexdigest()
+
+
+def local_notes(profile, ident, command, provider):
+    from tenant_crm_native_access import CRMAccessError
+    from tenant_deal_feed_tasks import kommo_target
+    from tenant_kommo_deal_customer import can_edit
+    from tenant_kommo_local_deal import locked_snapshot
+    from tenant_kommo_local_state import audit, read, write
+    from tenant_task_flow import _uuid
+    tenant,actor=str(profile['tenant_id']),int(profile['telegram_id'])
+    with _connect() as conn,conn.cursor() as cur:
+        binding=current_binding(cur,tenant,lock=bool(command))
+        if not binding:
+            raise TaskFlowError('board_connection_unavailable',409)
+        current,_=_profiles(cur,tenant,actor)
+        binding,effective,_=kommo_target(cur,current,ident,binding=binding)
+        base,_,_=locked_snapshot(cur,binding,int(ident))
+        editable=can_edit(current,base,effective)
+        state=read(cur,binding,'leads',int(ident)) or {}
+        notes=dict(state.get('crm_notes') or {})
+        if not command:
+            from tenant_sales_deal_events import feed_events
+            return {'notes':[{key:val for key,val in dict(row,editable=editable).items() if key!='actor'}
+                             for row in notes.values() if not row.get('deleted')],'can_create':editable,
+                    'events':feed_events(cur,tenant,'kommo_lead',ident,binding)}
+        if not editable:
+            raise TaskFlowError('task_forbidden',403)
+        action=command.get('action')
+        text=command.get('text')
+        if action in ('add_note','edit_note') and (not isinstance(text,str) or not text.strip() or len(text)>10000 or chr(0) in text):
+            raise TaskFlowError('note_invalid_text')
+        if action=='add_note':
+            if set(command)!={'action','request_id','text'}:
+                raise TaskFlowError('board_invalid_request')
+            ident_note=_uuid(command['request_id'])
+            if ident_note in notes:
+                old=notes[ident_note]
+                if old.get('deleted') or old['text']!=text.strip() or old.get('actor')!=str(actor):
+                    raise TaskFlowError('note_changed',409)
+                return {'note':{k:v for k,v in dict(old,editable=True).items() if k!='actor'}}
+            if len(notes)>=250:
+                raise TaskFlowError('notes_capacity',409)
+            value={'id':ident_note,'text':text.strip(),'created_at':datetime.now(timezone.utc).isoformat(),
+                    'revision':ident_note,'actor':str(actor)}
+            notes[ident_note]=value
+            state['crm_notes']=notes
+        elif action in ('edit_note','delete_note'):
+            if set(command)!={'action','id','revision'}|({'text'} if action=='edit_note' else set()):
+                raise TaskFlowError('board_invalid_request')
+            ident_note=command['id']
+            if not isinstance(ident_note,str):
+                raise TaskFlowError('board_invalid_request')
+            old=notes.get(ident_note)
+            table=notes
+            if old is None:
+                _positive(ident_note)
+                remote=provider(binding,'GET','leads/'+ident+'/notes/'+ident_note)
+                listed=sanitize_notes({'_embedded':{'notes':[remote]}},ident)['notes']
+                if len(listed)!=1 or listed[0]['id']!=ident_note:
+                    raise TaskFlowError('note_unavailable',404)
+                provider_note=listed[0]
+                original=_note_revision(provider_note)
+                table=dict(state.get('crm_note_overrides') or {})
+                old=table.get(ident_note) or {**provider_note,'source_revision':original,'revision':original}
+                if old['source_revision']!=original:
+                    raise TaskFlowError('note_changed',409)
+                if ident_note not in table and len(table)>=250:
+                    raise TaskFlowError('notes_capacity',409)
+                state['crm_note_overrides']=table
+            if old.get('deleted') or command.get('revision')!=old['revision']:
+                raise TaskFlowError('note_changed',409)
+            value={**old,'revision':str(uuid4())}
+            if action=='delete_note':
+                value['deleted']=True
+                value.pop('text',None)
+            else:
+                value['text']=text.strip()
+            table[ident_note]=value
+            if table is notes:
+                state['crm_notes']=notes
+        else:
+            raise TaskFlowError('board_invalid_request')
+        write(cur,binding,'leads',int(ident),state)
+        audit(cur,binding,actor,'crm_deal_'+action,'kommo_lead',ident,{'note_id':ident_note,
+              'account_id':binding.account_id,'connection_generation':binding.connection_generation})
+        conn.commit()
+        return {'deleted':ident_note} if value.get('deleted') else {'note':{k:v for k,v in dict(value,editable=True).items() if k not in {'actor','source_revision'}}}
 
 
 def handler(*, member, bound_request, logger, origin=None):
     async def handle(request):
+        if request.rel_url.query.get('local')=='1':
+            from tenant_crm_native_access import CRMAccessError
+            try:
+                profile=member(request)
+                if not profile:
+                    raise TaskFlowError('task_forbidden',403)
+                query(request,profile,required=True)
+                if set(request.rel_url.query)!={'lead_id','local','expected_tenant_id','expected_user_id'}:
+                    raise TaskFlowError('board_invalid_request')
+                command=None
+                if request.method=='POST':
+                    if not origin or request.content_type!='application/json' or request.headers.get('Origin','').rstrip('/')!=origin.rstrip('/'):
+                        raise TaskFlowError('task_forbidden',403)
+                    command=await request.json()
+                    if not isinstance(command,dict) or not command:
+                        raise TaskFlowError('board_invalid_request')
+                loop=asyncio.get_running_loop()
+                def provider(binding,method,path):
+                    return asyncio.run_coroutine_threadsafe(bound_request(binding,method,path),loop).result()
+                response=await asyncio.to_thread(local_notes,profile,_positive(request.query['lead_id']),command,provider)
+                return web.json_response({'success':True,**response},headers={'Cache-Control':'no-store'})
+            except (TaskFlowError,CRMAccessError) as exc:
+                return web.json_response({'success':False,'code':exc.code},status=exc.status,headers={'Cache-Control':'no-store'})
+            except (ValueError,TypeError):
+                return web.json_response({'success':False,'code':'note_invalid_text'},status=400)
+            except Exception:
+                logger.exception('Local deal note operation unavailable')
+                return web.json_response({'success':False,'code':'note_unavailable'},status=503)
         if request.method == 'POST' or 'request_id' in request.rel_url.query:
             from tenant_kommo_note_create import handler as create_handler
             if not origin:
