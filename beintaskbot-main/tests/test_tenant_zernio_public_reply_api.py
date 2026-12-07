@@ -175,3 +175,12 @@ def test_production_entry_proves_native_target_and_never_repeats_provider_post(f
         assert len(calls)==(1 if behavior in {"confirmed","timeout"} else 0)
 
     asyncio.run(run())
+
+
+# The established TikTok CI job collects the focused Direct task tests too.
+from test_tenant_zernio_task_origin import (  # noqa: E402,F401
+    setup, test_exact_generation_and_live_work_claim,
+    test_creates_one_task_and_links_exact_chat_without_gateway,
+    test_revoked_or_missing_company_does_not_fall_back_to_another_company,
+    test_operator_active_company_reuses_verified_identity_without_native_fk,
+)

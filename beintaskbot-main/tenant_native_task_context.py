@@ -17,14 +17,16 @@ def normalize_origin(value, deal_id):
         return {'kind': kind, 'id': str(uuid.UUID(str(value['id'])))}
     if kind=='dialog' and value.get('provider') in ('tiktok','instagram'):
         keys={'kind','provider','channel_id','conversation_id'}
-        if value['provider']=='instagram':
+        if value['provider']=='instagram' or 'source_revision' in value:
             import re
             keys.add('source_revision')
-            if not re.fullmatch(r'[a-f0-9]{64}',str(value.get('source_revision') or '')):raise ValueError('invalid task origin')
+            revision=value.get('source_revision')
+            if not isinstance(revision,str) or not re.fullmatch(r'[a-f0-9]{64}',revision):raise ValueError('invalid task origin')
         if set(value)!=keys:
             raise ValueError('invalid task origin')
         thread=value['conversation_id']
-        if not isinstance(thread,str) or not thread or len(thread)>(512 if value['provider']=='instagram' else 240) or any(ord(c)<32 for c in thread):
+        if not isinstance(thread,str) or not thread or (len(thread.encode('utf-8'))>512 if value['provider']=='tiktok' and 'source_revision' in keys
+                else len(thread)>(512 if value['provider']=='instagram' else 240)) or any(ord(c)<32 for c in thread):
             raise ValueError('invalid task origin')
         return {**value,'channel_id':str(uuid.UUID(value['channel_id']))}
     if kind == 'dialog' and set(value) == {'kind','provider','lead_id','channel_id','conversation_id'}:
@@ -194,7 +196,17 @@ def visible_context(cur, profile, task):
         else:
             task['ordinary_case_read']=True
     source=exact_dialog(cur,tenant,task)
-    if source:
+    if source and source.get('provider')=='tiktok' and 'source_revision' in source:
+        from tenant_zernio_task_origin import authorize as zernio_authorize
+        try:
+            zernio_authorize(cur,profile,{'kind':'dialog',**source})
+        except TenantLinearError as error:
+            if error.status not in (403,404,409):
+                raise
+        else:
+            task['related_dialog']={**source,'zernio':True}
+            task['ordinary_dialog_read']=True
+    elif source:
         task['related_dialog']=dict(source)
         task['ordinary_dialog_read']=False
         if source['provider']!='tiktok':

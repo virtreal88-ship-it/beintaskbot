@@ -41,6 +41,12 @@ def proof(cur, profile, ref, *, tiktok_thread=None):
         return
     if kind=='dialog':
         if ref.get('provider')=='tiktok':
+            from tenant_zernio_task_origin import authorize, matches, reserved_source
+            if matches(ref):
+                authorize(cur,profile,ref)
+                return
+            if reserved_source(profile,ref):
+                raise unavailable()
             from tenant_tiktok_source import source_access,source_for
             expected=(source_for(tenant),ref.get('conversation_id'))
             if not source_access(profile) or (ref.get('channel_id'),ref.get('conversation_id'))!=expected or tiktok_thread!=expected:
@@ -89,6 +95,12 @@ def linked_tasks(profile,ref,*,target_id=None,tiktok_thread=None):
                  AND COALESCE(t.origin->>'lead_id','')=%s
                  AND t.origin->>'channel_id'=%s AND t.origin->>'conversation_id'=%s"""
             args.extend([ref['provider'],str(ref.get('lead_id') or ''),ref['channel_id'],ref['conversation_id']])
+            if ref['provider']=='tiktok':
+                if 'source_revision' in ref:
+                    match+=" AND t.origin->>'source_revision'=%s"
+                    args.append(ref['source_revision'])
+                else:
+                    match+=" AND NOT (t.origin ? 'source_revision')"
             if ref['provider']=='kommo':
                 from tenant_crm_relation_identity import current_binding
                 binding=current_binding(cur,tenant)
@@ -134,6 +146,8 @@ def exact_dialog(cur,tenant,task):
     if origin.get('kind')=='dialog' and origin.get('provider')=='operator_widget':
         return {key:origin[key] for key in ('provider','lead_id','channel_id','conversation_id')}
     if origin.get('kind')=='dialog' and origin.get('provider')=='tiktok':
+        if 'source_revision' in origin:
+            return {key:origin[key] for key in ('provider','channel_id','conversation_id','source_revision')}
         from tenant_tiktok_source import source_for
         if origin.get('channel_id')==source_for(tenant):
             return {key:origin[key] for key in ('provider','channel_id','conversation_id')}
@@ -167,7 +181,10 @@ def tiktok_target(profile,task_id):
     with _connect() as conn,conn.cursor() as cur:
         current,task=task_for_read(cur,profile,task_id)
         source=exact_dialog(cur,current['tenant_id'],task)
-        if not source or source['provider']!='tiktok':
+        if not source or source['provider']!='tiktok' or 'source_revision' in source:
+            raise unavailable()
+        from tenant_zernio_task_origin import reserved_source
+        if reserved_source(current,source):
             raise unavailable()
         return source['channel_id'],source['conversation_id']
 
