@@ -1836,7 +1836,16 @@ body[data-app-ui=kwid] .app-avatar-button{position:relative;border-radius:50%}
     resetNativeTaskForm();openNativeTaskForm();await loadNativeTaskOptions();
   };
   let nativeDealSavedExit=null;
+  function suggestedNativeDealTitle(form){
+    if(!form.dataset.suggestedDealTitle){
+      const random=crypto.getRandomValues(new Uint32Array(1))[0];
+      const prefix=({ru:'Сделка',en:'Deal',az:'Sövdələşmə'})[window.tenantI18n?.language]||'Sövdələşmə';
+      form.dataset.suggestedDealTitle=prefix+' № '+(100000+random%900000);
+    }
+    return form.dataset.suggestedDealTitle;
+  }
   const resetNativeDealForm=()=>{
+    delete $('nativeDealForm').dataset.suggestedDealTitle;
     nativeDealSavedExit=null;delete $('nativeDealForm').dataset.exitAfterSave;delete $('nativeDealModal').dataset.standaloneCreate;
     configureEditorDeletion('nativeDealModal','deal',null,false);
     dialogDealDraft=null;
@@ -1874,7 +1883,8 @@ body[data-app-ui=kwid] .app-avatar-button{position:relative;border-radius:50%}
         showCrmModalError('nativeDealModalError',{message:warning||'Mərhələni seçin.'});
         button.disabled=false;delete button.dataset.saving;return;
       }
-    }else if(!id&&!body.title.trim())body.title=nativeDealCreateLabel();
+    }
+    if(!id&&!body.title.trim())body.title=suggestedNativeDealTitle(form);
     const submitContext=draft?.context||(body.standard_form?{expected_tenant_id:state.me?.tenant_id,expected_user_id:String(state.me?.telegram_id||'')}:
         id&&nativeDealRelationContext?{
       expected_tenant_id:nativeDealRelationContext.expected_tenant_id,expected_user_id:nativeDealRelationContext.expected_user_id
