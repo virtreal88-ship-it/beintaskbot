@@ -54,9 +54,17 @@
     .deal-fields-grid [name=stage_id]{background:var(--app-accent-soft,var(--paper))}
     .deal-conversation .deal-chat-identity h2.deal-editable-heading{min-width:0;flex:1;display:block;overflow:visible;white-space:nowrap}
     :is(#dealModal,#nativeEntityCard) .deal-editable-heading .deal-heading-input{box-sizing:border-box;width:min(100%,var(--deal-title-width,100%));max-width:100%;min-width:0;padding:2px 5px;margin-inline-start:-5px;min-height:32px;font:inherit;font-weight:inherit;line-height:inherit;color:inherit;background:transparent!important;border:1px solid transparent!important;border-radius:8px;text-overflow:ellipsis;box-shadow:none!important;outline:none!important}
-    :is(#dealModal,#nativeEntityCard) .deal-editable-heading .deal-heading-input:focus{background:var(--card)!important;border-color:var(--app-line,var(--line))!important}
-    .deal-conversation :is(.deal-heading-input,.kommo-customer-editor :is(input,select,textarea)):focus{
-      outline:0!important;box-shadow:none!important
+    :is(#dealModal,#nativeEntityCard) .deal-editable-heading .deal-heading-input:focus{background:var(--card)!important}
+    :is(#dealModal,#nativeEntityCard[data-type=deal],#nativeDealModal){
+      --deal-input-focus:#16477e
+    }
+    html[data-app-theme=dark] :is(#dealModal,#nativeEntityCard[data-type=deal],#nativeDealModal){
+      --deal-input-focus:#38679d
+    }
+    :is(#dealModal,#nativeEntityCard[data-type=deal],#nativeDealModal)
+      :is(input:not([type=checkbox],[type=radio],[type=hidden]),select,textarea):focus:not([readonly],[disabled]){
+      border-color:var(--deal-input-focus)!important;outline:0!important;
+      box-shadow:inset 0 0 0 1px var(--deal-input-focus)!important
     }
     .deal-fields-grid textarea{min-height:95px;resize:vertical}
     .deal-fields-grid [disabled]{opacity:.65}
