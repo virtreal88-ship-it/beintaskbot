@@ -22,7 +22,13 @@ def migrate(cur):
 
 def eligible(cur, profile, task_id, *, write):
     tenant,actor=operator._tenant(profile),int(profile['telegram_id'])
-    binding=current_binding(cur,tenant) if write else lock_read_binding(cur,tenant)
+    if write:
+        binding=current_binding(cur,tenant)
+    else:
+        # Match reconnect's tenant -> integration row lock order.
+        from tenant_crm_native_tasks import _tenant
+        _tenant(cur,tenant,lock=True)
+        binding=lock_read_binding(cur,tenant)
     if not binding:
         raise operator.OperatorError('Подключение Kommo изменилось.',409)
     where,params=task_filters(tenant_id=tenant)
