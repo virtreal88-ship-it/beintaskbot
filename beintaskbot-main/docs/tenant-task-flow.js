@@ -1081,6 +1081,10 @@
     }
   `;
   document.head.append(descriptionFocus);
+  document.addEventListener('pointerdown',event=>{
+    const field=$('taskFlowCard')?.querySelector('[data-task-deal-binding] .task-deal-binding-empty');
+    if(field&&!field.contains(event.target))field.dispatchEvent(new Event('task-deal-search-close'));
+  },true);
   function mountTaskDealBinding(state,box){
     const lang=window.tenantI18n?.language,words=({
       ru:['Найти сделку','Открепить','Сделка привязана','Сделка откреплена','Нет доступных сделок','Не удалось изменить привязку','Сделка недоступна','Загрузка…'],
@@ -1123,6 +1127,7 @@
       finally{saving=false;if(isCurrent()){field.removeAttribute('aria-busy');controls.forEach(el=>el.disabled=false);}}
     }
     if(model.linked){
+      field.classList.add('task-deal-binding-current');
       if(model.link){
         const link=node('a','#'+(model.link.source==='native'?model.link.id.slice(0,8).toUpperCase():model.link.id));
         link.href='#nativeEntityCard';link.title=model.link.name||link.textContent;
@@ -1143,7 +1148,14 @@
       status.textContent=state.task.task_deal_binding?({ru:'Нет прав изменить привязку сделки.',en:'You cannot change this deal link.',az:'Sövdələşmə bağlantısını dəyişmək icazəniz yoxdur.'}[lang]||words[6]):({ru:'Привязка недоступна в этой карточке.',en:'Linking is unavailable in this task card.',az:'Bu kartda sövdələşmə bağlamaq mümkün deyil.'}[lang]||words[6]);
       return;
     }
+    const clear=node('button','×');clear.type='button';clear.className='task-deal-search-clear';clear.hidden=true;
+    clear.setAttribute('aria-label',({ru:'Очистить поиск сделки',az:'Sövdələşmə axtarışını təmizlə',en:'Clear deal search'})[lang]||'Clear deal search');
+    field.insertBefore(clear,list);
+    clear.onpointerdown=event=>event.preventDefault();
+    clear.onclick=()=>{if(!isCurrent()||saving)return;search.value='';search.focus();searchLater(0);};
+    field.addEventListener('task-deal-search-close',closeSearch);
     function searchLater(delay){
+      clear.hidden=!search.value;
       closeSearch();const version=serial,query=search.value.trim();
       timer=setTimeout(async()=>{
         if(!isCurrent()||version!==serial)return;
@@ -1151,16 +1163,17 @@
         try{
           const {items}=await requestDeal('GET',{q:query},null,request.signal);
           if(!isCurrent()||version!==serial)return;list.replaceChildren();
-          for(const item of items||[]){
-            if(!['native','kommo'].includes(item.source)||!taskId(item.source,item.id))continue;
+          const available=(Array.isArray(items)?items:[]).filter(item=>['native','kommo'].includes(item?.source)&&taskId(item.source,item.id));
+          for(const item of query?available:available.slice(0,5)){
             const option=node('button',item.name||('#'+item.id));option.type='button';
             option.onclick=()=>void save({source:item.source,id:item.id});list.append(option);
           }
+          if(!query&&available.length>5)list.append(node('small',({ru:'Остальные сделки можно найти поиском',az:'Digər sövdələşmələri axtarışla tapın',en:'Search for more deals'})[lang]||'Search for more deals'));
           if(!list.children.length)list.append(node('small',words[4]));
         }catch(_error){if(isCurrent()&&version===serial)list.replaceChildren(node('small',words[5]));}
       },delay);
     }
-    search.onfocus=()=>searchLater(0);search.oninput=()=>searchLater(220);
+    search.onfocus=()=>searchLater(0);search.onclick=()=>{if(list.hidden)searchLater(0);};search.oninput=()=>searchLater(220);
     search.onkeydown=event=>{if(event.key==='Escape'&&!list.hidden){event.preventDefault();event.stopPropagation();closeSearch();}};
     field.onfocusout=event=>{if(!field.contains(event.relatedTarget))closeSearch();};
   }

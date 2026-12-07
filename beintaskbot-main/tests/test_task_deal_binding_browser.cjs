@@ -15,6 +15,7 @@ const native='f3f50296-96c2-4f4a-b9d3-39c7752d979c',kommo='78788011',task='90071
     const fixture=window.taskFlowFixture, row=source==='native'?fixture.native[0]:fixture.kommo.find(r=>r.id===task);
     const deals=[{source:'native',id:native,name:'Внутренняя сделка'},{source:'kommo',id:kommo,name:'Сделка Kommo'}];
     row.task_deal_binding={link:deals[1],linked:true,editable:true,revision:'before'};
+    for(let id=42;id<47;id++)deals.push({source:'kommo',id:String(id),name:'Another deal '+id});
     let calls=0;
     const original=window.fetch;
     window.fetch=async (url,opt={})=>{
@@ -51,6 +52,18 @@ const native='f3f50296-96c2-4f4a-b9d3-39c7752d979c',kommo='78788011',task='90071
     assert(Math.abs(a.y-b.y)<=1,JSON.stringify({a,b}));
     assert(Math.abs(a.height-b.height)<=1,JSON.stringify({a,b}));
    }
+   await search.fill('Коммо');
+   const matches=field.locator('.task-deal-results');
+   await matches.getByRole('button',{name:'Сделка Kommo'}).waitFor();
+   await page.locator('#taskFlowCardTitle').click();
+   await matches.waitFor({state:'hidden'});
+   await search.click();
+   await matches.getByRole('button',{name:'Сделка Kommo'}).waitFor();
+   await field.getByRole('button',{name:'Очистить поиск сделки'}).click();
+   assert.equal(await search.inputValue(),'');
+   assert.equal(await field.getByRole('button',{name:'Очистить поиск сделки'}).isVisible(),false);
+   await page.waitForFunction(()=>document.querySelectorAll('[data-task-deal-binding] .task-deal-results button').length===5);
+   assert.equal(await matches.evaluate(el=>getComputedStyle(el).position),'absolute');
    await field.getByRole('searchbox').fill('Внутренняя');
    await field.getByRole('button',{name:'Внутренняя сделка'}).click();
    await field.getByRole('link',{name:'#F3F50296',exact:true}).waitFor();
