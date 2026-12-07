@@ -19,6 +19,15 @@ export function dealColumns(rows, catalog = [], hidden = []) {
   return [...result.values()].filter(column => !excluded.has(column.key));
 }
 
+export function visibleDealColumns(rows, catalog, hidden, combined) {
+  if (!combined) return dealColumns(rows, catalog, hidden);
+  const excluded = new Set(hidden);
+  // A unified stage has one checkbox (its Kommo key). Apply it to the
+  // entire visual column, not just the Kommo half of the column.
+  return coalesceDealColumns(dealColumns(rows, catalog)).filter(column =>
+    !(column.aliases || [column]).some(alias => excluded.has(alias.key)));
+}
+
 const sameLabel = text => typeof text === 'string'
   ? text.normalize('NFKC').trim().replace(/\s+/gu,' ').toLowerCase().replace(/\u0307/gu,'') : '';
 

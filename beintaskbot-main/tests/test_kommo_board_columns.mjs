@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import {dealColumns,coalesceDealColumns,dealDropStage} from '../ui/src/deal-columns.js';
+import {dealColumns,coalesceDealColumns,dealDropStage,visibleDealColumns} from '../ui/src/deal-columns.js';
 const catalog = [{pipeline_id:1,name:'One',stages:[{stage_id:20,name:'New'},{stage_id:10,name:'Empty'}]}, {pipeline_id:2,name:'Two',stages:[{stage_id:20,name:'New'}]}];
 const rows = [{kommo_lead_id:1,pipeline_id:1,status_id:20,stage_name:'New'}];
 const result = dealColumns(rows,catalog);
@@ -38,4 +38,7 @@ const unrelated={pipeline_id:2,name:'Different funnel',stages:[{stage_id:20,name
 assert.equal(coalesceDealColumns(dealColumns(together,[...same,unrelated])).length,2);
 const ambiguous={...unrelated,name:'Main sales'};
 assert.equal(coalesceDealColumns(dealColumns(together,[...same,ambiguous])).length,3);
-console.log('PASS All visual aliases preserve exact authorized source and pipeline targets');
+assert.deepEqual(visibleDealColumns(together,[...same,unrelated],['1:20'],true).map(c=>c.key),['2:20']);
+assert.deepEqual(visibleDealColumns(together,[...same,unrelated],['1:20'],false).map(c=>c.key),['native|p:local-start','2:20']);
+assert.equal(visibleDealColumns(together,same,[],true)[0].rows.length,2);
+console.log('PASS All visual aliases preserve exact authorized source and pipeline targets and hide the entire shared column');

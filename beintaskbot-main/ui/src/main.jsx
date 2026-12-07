@@ -9,7 +9,7 @@ import { createRoot } from "react-dom/client";
 import { createPortal } from "react-dom";
 import "./app-shell.js";
 import {taskColumns, taskBoardLabels} from "./task-columns.js";
-import {dealColumns,coalesceDealColumns,dealDropStage} from "./deal-columns.js";
+import {dealColumns,visibleDealColumns,dealDropStage} from "./deal-columns.js";
 import {DealStageBadge, DealStageSelect} from "./deal-stage-badge.jsx";
 import {BoardColumnTools, useBoardColumnTools} from "./board-column-tools.jsx";
 import { AIDashboard } from "./ai-dashboard.jsx";
@@ -792,8 +792,7 @@ function DealKanban({ rows = [], catalog = [], hidden = [], onOpen, moveTargets 
   };
   const combined=feed?.sources.includes('native')&&feed?.sources.includes('kommo');
   const groups = useMemo(() => {
-    const columns=dealColumns(displayRows,catalog,hidden);
-    return combined?coalesceDealColumns(columns):columns;
+    return visibleDealColumns(displayRows,catalog,hidden,combined);
   }, [displayRows,catalog,hidden,combined]);
   const dropStage=(row,key)=>row?dealDropStage(row,groups.find(group=>group.key===key),targets(row)):null;
   if (!groups.length) return <Empty>Kanbanda sövdələşmə yoxdur.</Empty>;
