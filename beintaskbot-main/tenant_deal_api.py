@@ -123,6 +123,10 @@ def handlers(context: DealApiContext) -> dict[str, Callable]:
                 return web.json_response({'success': True, 'details': details}, headers={'Cache-Control': 'no-store'})
             from tenant_kommo_deal_details import snapshot_fields
             row = {**row, **snapshot_fields(row)}
+        from tenant_kommo_local_state import enabled
+        if enabled(profile['tenant_id']):
+            from tenant_kommo_local_deal import deal_projection
+            row = await record_read_io.run(deal_projection, profile, row)
         return web.json_response({"success": True, "deal": row}, headers={'Cache-Control': 'no-store'})
 
     return {"sync_status": sync_status, "deals": deals, "deal": deal}

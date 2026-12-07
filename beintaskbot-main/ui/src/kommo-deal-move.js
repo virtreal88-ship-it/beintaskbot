@@ -44,7 +44,7 @@ export async function moveKommoDeal(row, target, context, targetPipeline=row.pip
   }
   if(result.state!=='confirmed'||String(result.lead_id)!==String(row.kommo_lead_id)||String(result.pipeline_id)!==String(targetPipeline)||String(result.status_id)!==String(target)||!Number.isSafeInteger(result.updated_at)||!/^[a-f0-9]{64}$/.test(result.source_revision||''))throw Error(message('receipt'));
   sessionStorage.removeItem(key);
-  const updated={...row,stage_name:result.stage_name||'',pipeline_id:result.pipeline_id,source_revision:result.source_revision,status_id:result.status_id,source_updated_at:new Date(result.updated_at*1000).toISOString(),raw:{...row.raw,pipeline_id:result.pipeline_id,status_id:result.status_id,updated_at:result.updated_at}};
+  const updated={...row,stage_name:result.stage_name||'',pipeline_id:result.pipeline_id,source_revision:result.source_revision,status_id:result.status_id,source_updated_at:new Date(result.updated_at*1000).toISOString(),local_only:result.local_only===true,raw:result.local_only===true?row.raw:{...row.raw,pipeline_id:result.pipeline_id,status_id:result.status_id,updated_at:result.updated_at}};
   globalThis.document?.dispatchEvent(new CustomEvent('tenant-kommo-stage-confirmed',{detail:{context,row:updated}}));
   return updated;
 }

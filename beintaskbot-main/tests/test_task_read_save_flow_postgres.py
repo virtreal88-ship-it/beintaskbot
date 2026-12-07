@@ -1131,3 +1131,103 @@ def test_verified_marketplace_reviewer_reads_only_own_native_and_kommo_tasks(tas
     with pytest.raises(flow.TaskFlowError): flow.read(profile,source='native')
     monkeypatch.setenv('MODERATION_DEMO_ENABLED','false')
     with pytest.raises(flow.TaskFlowError): flow.read(profile,source='kommo')
+
+
+def _task_local_observe(f, tenant, task_id):
+    # Fixture-only, deterministic stand-in for the authenticated sync output.
+    from tenant_crm_relation_identity import current_binding
+    from tenant_kommo_local_state import migrate
+    from tenant_kommo_board_provenance import migrate as migrate_proof, digest
+    with f['factory']() as conn, conn.cursor() as cur:
+        migrate(cur)
+        migrate_proof(cur)
+        binding = current_binding(cur, tenant)
+        raw = conn.execute("SELECT raw FROM saas_crm_tasks WHERE tenant_id=%s::uuid AND kommo_task_id=%s",
+                           (tenant, task_id)).fetchone()['raw']
+        cur.execute("""INSERT INTO saas_crm_board_provenance
+            (tenant_id,resource,external_id,account_id,connection_generation,raw_digest,source_revision)
+            VALUES (%s::uuid,'tasks',%s,%s,%s,%s,%s)""",
+            (tenant, task_id, binding.account_id, binding.connection_generation, digest(raw), 'a'*64))
+        return raw
+
+
+def test_external_completion_local_updates_card_and_filters_without_provider(task_flow, monkeypatch):
+    f = task_flow
+    monkeypatch.setenv('KOMMO_LOCAL_ACTION_TENANTS', A)
+    original = _task_local_observe(f, A, 501)
+    cookie = f['session'].issue(A, 11)
+    outsider = f['session'].issue(A, 83)
+    foreign = f['session'].issue(B, 22)
+    query = {'flow': '1', 'source': 'kommo', **_identity()}
+    command = {'task_id': '501', 'request_id': _uuid('local-completion'), 'result_text': 'Local result <b>'}
+
+    async def scenario():
+        async with TestClient(TestServer(_app(f))) as http:
+            denied, _ = await _post(http, outsider, command, path='/api/platform/crm/tasks/complete',
+                query={**query, **_identity(A, 83)})
+            assert denied == 403
+            first = await _post(http, cookie, command, path='/api/platform/crm/tasks/complete', query=query)
+            assert first == (200, {'success': True, 'task_id': 501, 'completed': True, 'local_only': True})
+            assert first == await _post(http, cookie, command, path='/api/platform/crm/tasks/complete', query=query)
+            status, card = await _get(http, cookie, 'kommo', extra={'task_id': '501'})
+            assert status == 200 and card['task']['status'] == 'completed'
+            assert card['task']['local_result_text'] == 'Local result <b>'
+            assert card['task']['completed_locally'] is True
+            _, open_page = await _get(http, cookie, 'kommo', extra={'status': 'open'})
+            assert {item['id'] for item in open_page['tasks']} == {'502'}
+            _, completed_page = await _get(http, cookie, 'kommo', extra={'status': 'completed'})
+            assert {item['id'] for item in completed_page['tasks']} == {'501'}
+            assert 'local_result_text' not in completed_page['tasks'][0]
+            _, foreign_card = await _get(http, foreign, 'kommo', tenant=B, actor=22, extra={'task_id': '501'})
+            assert foreign_card['task']['status'] == 'open'
+
+            # Next provider snapshot may still report open, but the CRM
+            # completion is not an optimistic change to that snapshot.
+            crm.upsert_crm_tasks(tenant_id=A, tasks=[{'kommo_task_id': 501, 'kommo_lead_id': 101,
+                'text': 'A cached task', 'raw': original, 'due_at': DUE, 'responsible_id': 999, 'completed': False}])
+            _, after_sync = await _get(http, cookie, 'kommo', extra={'task_id': '501'})
+            assert after_sync['task']['status'] == 'completed'
+            with f['factory']() as conn:
+                row = conn.execute('SELECT raw,completed FROM saas_crm_tasks WHERE tenant_id=%s::uuid AND kommo_task_id=501', (A,)).fetchone()
+                assert row == {'raw': original, 'completed': False}
+                count = conn.execute("SELECT count(*) AS n FROM saas_tenant_audit_events WHERE tenant_id=%s::uuid AND action='task_completed_locally'", (A,)).fetchone()['n']
+                assert count == 1
+                conn.execute("UPDATE saas_tenant_integrations SET account_domain='other.invalid' WHERE tenant_id=%s::uuid AND provider='kommo'", (A,))
+            _, replaced = await _get(http, cookie, 'kommo', extra={'task_id': '501'})
+            assert replaced['task']['status'] == 'open'
+            stale, response = await _post(http, cookie, {**command, 'request_id': _uuid('local-different-account')},
+                path='/api/platform/crm/tasks/complete', query=query)
+            assert (stale, response['error']) == (409, 'board_source_sync_required')
+
+    asyncio.run(scenario())
+    assert not f['provider'].calls
+
+
+def test_external_completion_local_approval_and_rollback_never_dispatch(task_flow, monkeypatch):
+    f = task_flow
+    monkeypatch.setenv('KOMMO_LOCAL_ACTION_TENANTS', A)
+    _task_local_observe(f, A, 502)
+    with f['factory']() as conn:
+        conn.execute("""INSERT INTO saas_tenant_workflow_policies(tenant_id,policy_key,value,updated_by)
+            VALUES(%s::uuid,'task_approval','{"completion_requires_admin":true,"self_created_exempt":false}',11)""", (A,))
+    creator = importlib.import_module('tenant_member_store').member(A, 83)
+    reviewer = importlib.import_module('tenant_member_store').member(A, 11)
+    command = {'task_id': '502', 'request_id': _uuid('approval-local-completion'), 'result_text': 'Checked'}
+    reply = asyncio.run(completion.complete_task(creator, command, f['provider']))
+    assert reply['approval_pending'] and reply['local_only']
+    approval = {'creator_id': 83, 'action': 'approve', 'request_id': command['request_id']}
+    monkeypatch.delenv('KOMMO_LOCAL_ACTION_TENANTS')
+    with pytest.raises(TenantPlatformError):
+        asyncio.run(approvals.decide_task_approval(reviewer, approval, f['provider']))
+    monkeypatch.setenv('KOMMO_LOCAL_ACTION_TENANTS', A)
+    assert asyncio.run(approvals.decide_task_approval(reviewer, approval, f['provider']))['local_only'] is True
+    with f['factory']() as conn:
+        row = conn.execute("SELECT value FROM saas_crm_kommo_local_state WHERE tenant_id=%s::uuid AND external_id=502", (A,)).fetchone()
+        assert row['value'] == {'completed': True, 'result_text': 'Checked'}
+        receipt = conn.execute('SELECT state FROM saas_task_commands WHERE tenant_id=%s::uuid AND actor_id=83 AND request_id=%s::uuid',
+                               (A, command['request_id'])).fetchone()
+        assert receipt['state']['approval']['status'] == 'approved'
+        decided = conn.execute('SELECT outcome FROM saas_task_decision_events WHERE tenant_id=%s::uuid AND actor_id=83 AND request_id=%s::uuid',
+                               (A, command['request_id'])).fetchone()
+        assert decided['outcome'] == 'approved'
+    assert not f['provider'].calls

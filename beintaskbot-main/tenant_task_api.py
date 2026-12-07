@@ -94,13 +94,17 @@ def handlers(context: TaskApiContext) -> dict[str, Callable]:
                 if 'deal_filter' in params:
                     options['deal_filter'] = params['deal_filter']
                 result = await record_read_io.run(read_flow, profile, **options)
-                # Resolve provider type labels only after the scoped read grants access.
-                if search and result.get('source') == 'kommo' and 'tasks' in result:
+                # A local-completion card and its post-save refresh remain usable
+                # without the external catalog. Normal Kommo sync is unchanged.
+                from tenant_kommo_local_state import enabled as local_actions_enabled
+                use_catalog = not local_actions_enabled(profile['tenant_id'])
+                if use_catalog and search and result.get('source') == 'kommo' and 'tasks' in result:
                     names = await titles.names(str(profile['tenant_id']))
                     matched = [key for key, name in names.items() if search.casefold() in name.casefold()]
                     if matched:
                         result = await record_read_io.run(read_flow, profile, type_ids=matched, **options)
-                await titles.enrich(profile['tenant_id'], result)
+                if use_catalog:
+                    await titles.enrich(profile['tenant_id'], result)
                 return web.json_response({'success': True, **result}, headers={'Cache-Control': 'no-store'})
             if 'expected_tenant_id' in params:
                 profile = await record_read_io.run(current_profile, profile or {})
@@ -287,6 +291,8 @@ def handlers(context: TaskApiContext) -> dict[str, Callable]:
                 return web.json_response({"success": False, "error": "Sorğunun mənbəyi düzgün deyil."}, status=403)
             result = await context.decide_approval(profile, await _object_body(request), context.crm_request)
             return web.json_response({"success": True, **result})
+        except TaskFlowError as exc:
+            return flow_error(exc)
         except TaskCommandUnavailable:
             return flow_error(TaskFlowError('task_unavailable', 503))
         except context.pending_error as exc:
