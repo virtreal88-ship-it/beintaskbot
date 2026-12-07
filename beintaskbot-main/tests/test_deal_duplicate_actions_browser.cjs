@@ -13,14 +13,16 @@ for(const width of [390,1024,1440])for(const theme of ['light','dark']){
  tenantKommoDealCard.mount({host,deal:{kommo_lead_id:7,contact_name:'Client',phone:'0551234567'},isCurrent:()=>true});document.dispatchEvent(new CustomEvent('tenant-chat-open',{detail:{lead_id:7}}));
  });
  await page.locator('#dealModal>.modal-card').evaluate(async n=>{await Promise.all(n.getAnimations().map(a=>a.finished));});
- const support=page.locator('#supportCreateFromChat');
+ const support=page.locator('#dealModal .deal-feed-compose [data-feed-mode=case]');
  await support.waitFor();
- assert(await support.evaluate(n=>n.closest('.deal-card-tabbar')?.querySelector('[role=tablist]')));
+ assert(await support.evaluate(n=>n.closest('form')?.querySelector('textarea')));
+ assert.equal(await page.locator('#supportCreateFromChat').count(),0);
  assert.equal(await page.locator('[data-duplicate-search]').count(),0);
  await support.click();
- await page.waitForFunction(()=>window.openedCase?.lead_id===7);
+ await page.getByRole('textbox',{name:'Описание обращения'}).waitFor();
+ assert.equal(await page.evaluate(()=>window.openedCase),undefined);
  assert.equal(await page.evaluate(()=>calls.filter(x=>x.includes('/duplicates?')).length),0);
  await page.close();
 }
-console.log('PASS support creation in deal tab row, no duplicate action, desktop/mobile and both themes');
+console.log('PASS deal case composer entry, no duplicate action, desktop/mobile and both themes');
 }finally{await browser.close();}})().catch(e=>{console.error(e);process.exitCode=1;});
