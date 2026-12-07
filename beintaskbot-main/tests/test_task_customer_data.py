@@ -26,8 +26,9 @@ def _app(f):
     app=web.Application()
     external,_=_task_apis(f)
     app.router.add_get('/api/platform/crm/tasks',external['tasks'])
-    app.router.add_put('/api/platform/crm/tasks/customer',
-        handler(member=f['session'].profile, origin=ORIGIN, logger=LOGGER))
+    customer = handler(member=f['session'].profile, origin=ORIGIN, logger=LOGGER)
+    app.router.add_put('/api/platform/crm/tasks/customer', customer)
+    app.router.add_get('/api/platform/crm/tasks/customer', customer)
     return app
 
 
@@ -103,6 +104,49 @@ def test_kommo_updates_only_current_account_with_proof(task_flow,monkeypatch):
             assert body['task']['can_edit_customer'] is False
             status,_=await _put(http,owner,'kommo','501',rev,'Stale identity','050 011 2233')
             assert status in (403,404,409)
+    asyncio.run(scenario())
+    assert not f['provider'].calls
+
+
+def test_kommo_task_contact_link_and_detach_are_local_and_generation_bound(task_flow,monkeypatch):
+    f=task_flow
+    monkeypatch.setenv('KOMMO_LOCAL_ACTION_TENANTS', A)
+    raw=_task_local_observe(f,A,501)
+    owner=f['session'].issue(A,11)
+    outsider=f['session'].issue(A,83)
+    tenant_b=f['session'].issue(B,22)
+    route='/api/platform/crm/tasks/customer'
+    def headers(cookie):
+        return {'Cookie':f'{COOKIE_NAME}={cookie}','Origin':ORIGIN}
+    async def scenario():
+        async with TestClient(TestServer(_app(f))) as http:
+            status,body=await _get(http,owner,'kommo',extra={'task_id':'501'})
+            assert status==200 and body['task']['can_link_customer'] is True
+            async with http.get(route,params={**_identity(),'source':'kommo','task_id':'501','customer_search':'Synthetic task'},headers=headers(owner)) as r:
+                assert r.status==200 and [c['id'] for c in (await r.json())['customers']]==[CONTACT]
+            async with http.get(route,params={**_identity(B,22),'source':'kommo','task_id':'501','customer_search':'Synthetic task'},headers=headers(tenant_b)) as r:
+                assert r.status in (403,404)
+            cmd=dict(action='set_contact',source='kommo',task_id='501',contact_id=CONTACT,
+                     expected_customer_revision=body['task']['customer_revision'])
+            async with http.put(route,params=_identity(A,83),headers=headers(outsider),json=cmd) as r:
+                assert r.status in (403,404,409)
+            async with http.put(route,params=_identity(),headers=headers(owner),json=cmd) as r:
+                assert r.status==200 and (await r.json())['task']['related_contact']['id']==CONTACT
+            _,read=await _get(http,owner,'kommo',extra={'task_id':'501'})
+            assert read['task']['related_contact']['id']==CONTACT
+            async with http.put(route,params=_identity(),headers=headers(owner),json={**cmd,'contact_id':None}) as r:
+                assert r.status==409
+            rev=read['task']['customer_revision']
+            async with http.put(route,params=_identity(),headers=headers(owner),json={**cmd,'contact_id':None,'expected_customer_revision':rev}) as r:
+                assert r.status==200 and (await r.json())['task']['related_contact'] is None
+            _,read=await _get(http,owner,'kommo',extra={'task_id':'501'})
+            assert read['task'].get('related_contact') is None and read['task']['customer_name']==''
+            with f['factory']() as conn:
+                assert conn.execute("SELECT raw FROM saas_crm_tasks WHERE tenant_id=%s::uuid AND kommo_task_id=501",(A,)).fetchone()['raw']==raw
+                assert conn.execute("SELECT 1 FROM saas_crm_native_contacts WHERE id=%s::uuid",(CONTACT,)).fetchone()
+                conn.execute("UPDATE saas_tenant_integrations SET account_domain='changed.invalid' WHERE tenant_id=%s::uuid AND provider='kommo'",(A,))
+            async with http.put(route,params=_identity(),headers=headers(owner),json={**cmd,'expected_customer_revision':read['task']['customer_revision']}) as r:
+                assert r.status in (403,404,409)
     asyncio.run(scenario())
     assert not f['provider'].calls
 

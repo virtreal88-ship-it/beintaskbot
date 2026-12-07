@@ -136,6 +136,46 @@ test('task contact unlinks without deleting the customer and searching attaches 
   assert.equal(posts(b).length,0,'no other records are written');
  }finally{b.w.close();}
 });
+test('Kommo task chooses and unlinks only a locally saved customer without navigating',async()=>{
+ const b=await mount({taskSource:'kommo'});try{
+  const row=b.f.kommo[0],rev='a'.repeat(64),cid='00000000-0000-4000-8000-000000000852';
+  const customer={id:cid,display_name:'Local replacement',phone:'+994509000200'};
+  Object.assign(row,{customer_name:'Old cached customer',customer_phone:'+994509000100',customer_revision:rev,can_link_customer:true});
+  const original=b.w.fetch,updates=[];
+  b.w.fetch=(path,options={})=>{
+   const url=new URL(String(path),b.w.location.href);
+   if(url.pathname!=='/api/platform/crm/tasks/customer')return original(path,options);
+   assert.equal(url.searchParams.get('expected_tenant_id'),b.f.A);
+   assert.equal(url.searchParams.get('expected_user_id'),'11');
+   if(options.method==='GET'){
+    assert.equal(url.searchParams.get('task_id'),row.id);assert.equal(url.searchParams.get('source'),'kommo');
+    return Promise.resolve(new Response(JSON.stringify({success:true,customers:[customer]})));
+   }
+   assert.equal(options.method,'PUT');
+   const write=JSON.parse(options.body);updates.push(write);
+   assert.equal(write.action,'set_contact');assert.equal(write.source,'kommo');assert.equal(write.task_id,row.id);
+   assert.equal(write.expected_customer_revision,row.customer_revision);
+   const contact=write.contact_id===cid?customer:null;
+   const next={contact_id:contact?.id??null,customer_revision:(contact?'b':'c').repeat(64),
+     customer_name:contact?.display_name||'',customer_phone:contact?.phone||'',
+     related_contact:contact?{id:cid,name:customer.display_name,ordinary_read:true}:null,can_link_customer:true};
+   Object.assign(row,next);
+   return Promise.resolve(new Response(JSON.stringify({success:true,task:{id:row.id,...next}})));
+  };
+  await b.w.tenantTaskFlow.open('kommo',row.id);const url=b.w.location.href;
+  const input=b.d.querySelector('[data-task-contact-search]');input.value='509000200';input.dispatchEvent(new b.w.Event('input'));
+  await new Promise(resolve=>setTimeout(resolve,320));await settle();
+  b.d.querySelector('[data-task-contact-matches] button').click();await settle();
+  assert.equal(updates[0].contact_id,cid);assert.match(b.d.querySelector('[data-task-customer-link]').textContent,/Local replacement/);
+  b.d.querySelector('[data-task-contact-detach]').click();await settle();
+  assert.equal(updates[1].contact_id,null);assert.equal(updates.length,2);assert.equal(b.w.location.href,url);
+  assert.equal(b.d.querySelector('[data-task-contact-search]').value,'');
+  assert.equal(el(b,'crmSaveSuccess').textContent,'Клиент откреплён');
+  assert.equal(posts(b).length,0,'no Kommo endpoint is written');
+  row.can_link_customer=false;await b.w.tenantTaskFlow.open('kommo',row.id,{push:false});
+  assert.equal(b.d.querySelector('[data-task-contact-search]'),null);
+ }finally{b.w.close();}
+});
 test('native card edits fields directly, no second editor, and verifies the saved version',async()=>{
  const b=await mount();try{
   await b.w.tenantTaskFlow.open('native',b.f.task);await settle();
