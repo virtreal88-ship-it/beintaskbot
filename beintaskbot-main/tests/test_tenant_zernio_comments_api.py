@@ -8,6 +8,7 @@ from multidict import MultiDict
 
 from test_tenant_support_inbox import database, db
 from test_tenant_zernio_projection import A, B, CA, CB, ACCOUNT, fixture
+from test_tenant_zernio_staff_access import setup
 from test_tenant_zernio_comments import observe
 from test_tenant_zernio_comment_recovery_store import bound
 from test_tenant_zernio_comment_recovery_view import discover, roots, signed
@@ -53,13 +54,13 @@ def test_exact_owner_scope_only_with_observed_partial_coverage(db, monkeypatch):
     member_calls = []
 
     def member(request, *, owner_only):
-        assert owner_only
+        assert owner_only is False
         case = request.headers.get("X-Synthetic-Case")
         member_calls.append(case)
         if case == "anonymous":
             raise TenantLinearError("Private auth text", 401)
         if case == "staff":
-            return {**owner, "role": "employee"}
+            return {**owner, "telegram_id":12, "role":"employee"}
         if case == "foreign":
             return {**owner, "tenant_id": B}
         return owner
@@ -108,7 +109,7 @@ def test_exact_owner_scope_only_with_observed_partial_coverage(db, monkeypatch):
             assert not member_calls
             for query, headers, status in (
                 (base, {"X-Synthetic-Case":"anonymous"}, 401),
-                (base, {"X-Synthetic-Case":"staff"}, 404),
+                ({**base,"expected_user_id":"12"}, {"X-Synthetic-Case":"staff"}, 404),
                 ({**base,"expected_tenant_id":B}, {"X-Synthetic-Case":"foreign"}, 404),
                 ({**base,"channel_id":CB}, {}, 404),
                 ({**base,"expected_user_id":"12"}, {}, 409),
@@ -212,5 +213,88 @@ def test_recovery_get_selector_off_by_default_keeps_signed_path_and_opt_in_reche
             assert reset.status==409
             back=await client.get(url,params={**args,"expected_source_revision":legacy_post["source_revision"]})
             assert back.status==200 and [c["comment"] for c in (await back.json())["comments"]]==["same"]
+
+    asyncio.run(exercise())
+
+
+def test_staff_comments_follow_current_source_roster_and_reply_permissions(setup, monkeypatch):
+    from tenant_tiktok_source import policy_key
+    from tenant_zernio_public_reply import migrate
+    from test_tenant_zernio_projection import consume, deliver, event
+
+    db,receiver,_=setup
+    video="7490000000000000001"
+    number="7490000000000000002"
+    with db.cursor() as cur:
+        migrate(cur)
+        payload=event("comment.received",seq=77,native=number,own=False)
+        payload["comment"]["platformPostId"]=video
+        payload["post"]["platformPostId"]=video
+        assert deliver(cur,receiver.incarnation,payload)=="accepted"
+        assert len(consume(cur,receiver.incarnation))==1
+    db.commit()
+    env={**config(receiver.incarnation),api.ENABLED:"1","ZERNIO_TIKTOK_PUBLIC_REPLY_ENABLED":"1"}
+    from tenant_zernio_webhook import configured_receiver
+    monkeypatch.setattr("tenant_zernio_public_reply_dispatch.approved_scope",configured_receiver)
+    monkeypatch.setattr("tenant_zernio_permanent_retirement.is_permanently_retired",lambda *a:True)
+
+    def member(request,*,owner_only):
+        assert owner_only is False
+        # The authoritative DB grants, not anything on this transport object,
+        # decide whether the actor can see or answer the comments.
+        return {"tenant_id":A,"telegram_id":int(request.headers["X-Actor"]),"active":True,
+                "role":"admin","permissions":["dialogs"]}
+
+    from tenant_zernio_trial_capability import configured_staff_capability
+    eligible={"tenant_id":A,"telegram_id":31,"role":"operator","active":True}
+    assert configured_staff_capability(eligible,env=env,connection=lambda:db)=={
+        "source_id":CA,"dialogs":False,"comments":True,"staff_read":False}
+    assert configured_staff_capability({**eligible,"telegram_id":35},env=env,connection=lambda:db) is None
+    _,url,handle=api.worker_route(member=member,canonical_origin=ORIGIN,env=env,connection=lambda:db)
+    app=web.Application()
+    app.router.add_route("*",url,handle)
+
+    async def exercise():
+        async with TestClient(TestServer(app)) as client:
+            async def get(actor,**query):
+                params={"expected_tenant_id":A,"expected_user_id":str(actor),"channel_id":CA,**query}
+                return await client.get(url,params=params,headers={"X-Actor":str(actor)})
+            permitted=await get(31)
+            assert permitted.status==200
+            [post]=(await permitted.json())["posts"]
+            branch={"post":video,"expected_source_revision":post["source_revision"]}
+            reply=await get(31,**branch)
+            assert reply.status==200
+            data=await reply.json()
+            assert not data["read_only"] and len(data["comments"][0]["public_reply_revision"])==64
+            view_only=await get(36,**branch)
+            assert view_only.status==200
+            data=await view_only.json()
+            assert data["read_only"] and "public_reply_revision" not in data["comments"][0]
+            # No Dialogues view; no production component request to the provider.
+            assert (await get(35)).status==404
+            assert (await get(31,channel_id=CB)).status==404
+
+            # Recovery pages use the same staff access before any metadata read.
+            from tenant_zernio_comment_recovery_store import migrate as migrate_history
+            with db.cursor() as cur:
+                migrate_history(cur)
+            db.commit()
+            env[recovery_view.FLAG]="1"
+            recovered=await get(36)
+            assert recovered.status==200
+            [post]=(await recovered.json())["posts"]
+            assert post["video"]==video
+            branch["expected_source_revision"]=post["source_revision"]
+            assert (await get(36,**branch)).status==200
+
+            with db.cursor() as cur:
+                cur.execute("UPDATE saas_tenant_workflow_policies SET value=%s::jsonb WHERE tenant_id=%s AND policy_key=%s",
+                            (json.dumps({"employee_ids":[36]}),A,policy_key(CA)))
+            db.commit()
+            # Fresh list and formerly valid exact branch both fail after roster removal.
+            assert (await get(31)).status==404
+            assert (await get(31,**branch)).status==404
+            assert (await get(36,**branch)).status==200
 
     asyncio.run(exercise())

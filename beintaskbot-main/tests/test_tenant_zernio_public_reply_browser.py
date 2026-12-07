@@ -77,8 +77,8 @@ def test_manual_reply_is_explicit_targeted_and_never_auto_retried(width,outcome)
     asyncio.run(run())
 
 
-@pytest.mark.parametrize("width",[1366,390])
-def test_comment_tabs_keep_publications_and_composers_separate(width):
+@pytest.mark.parametrize("width,staff",[(1366,False),(390,False),(1366,True),(390,True)])
+def test_comment_tabs_keep_publications_and_composers_separate(width,staff):
     import json
     import re
     from tenant_dialog_integrity_browser import BOOT
@@ -86,6 +86,9 @@ def test_comment_tabs_keep_publications_and_composers_separate(width):
     async def run():
         docs=ROOT/"docs"
         profile={**PROFILE,"capabilities":{**PROFILE["capabilities"],"instagram_inbox":SOURCE}}
+        if staff:
+            profile["member"]={**profile["member"],"role":"operator","telegram_id":31}
+            profile["capabilities"]["tiktok_zernio_read"]={"source_id":SOURCE,"comments":True,"dialogs":False}
         observed=[]
         instagram="/api/platform/integrations/instagram/comments"
         async with async_playwright() as tools:

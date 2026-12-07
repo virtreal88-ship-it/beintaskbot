@@ -5,8 +5,9 @@ import os
 from uuid import UUID, uuid4
 
 from tenant_linear_policy import TenantLinearError
+from tenant_zernio_comment_access import can_reply, principal
 from tenant_zernio_comments import _revision
-from tenant_zernio_dialog_read import _context, _id
+from tenant_zernio_dialog_read import _id
 from tenant_zernio_webhook import Receiver, configured_receiver
 
 ENABLED = "ZERNIO_TIKTOK_PUBLIC_REPLY_ENABLED"
@@ -93,8 +94,9 @@ def _require(runtime_scope):
 
 def inspect_target(cur, scope, profile, post, comment, revision):
     key = _require(scope)
-    current_key,inc,current = _context(cur,profile,scope.source_id,scope.account_id,scope.incarnation,fresh_scope=scope)
-    if current_key != key:
+    current = principal(cur, profile, scope)
+    inc = scope.incarnation
+    if current.route != (*key, inc) or not can_reply(current):
         raise TenantLinearError("public_reply_unavailable",404)
     post,comment = _id(post),_id(comment)
     rev = _revision(key,inc,"comment",post,comment)
@@ -128,7 +130,7 @@ def _authorization(cur, scope, profile, post, comment, revision, capability, own
         cur,current,*key,inc,post,comment,hit["author_id"],hit["first_event_id"]
     ) is not True:
         raise TenantLinearError("public_reply_capability_unverified",409)
-    return int(current["telegram_id"]),hit["author_id"],hit["first_event_id"]
+    return current.actor,hit["author_id"],hit["first_event_id"]
 
 
 def _row(cur,key,request):

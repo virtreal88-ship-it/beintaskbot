@@ -31,7 +31,7 @@ def test_owner_queue_only_and_explicit_scope(fresh):
     db,scope=fresh
     env={**config(scope.incarnation),comments.ENABLED:"1",queue.ENABLED:"1"}
     def member(request,*,owner_only):
-        assert owner_only
+        assert not owner_only
         return STAFF if request.headers.get("X-Synthetic-Case")=="staff" else OWNER
     route=api.worker_route(member=member,canonical_origin=ORIGIN,env=env,connection=lambda:db,capability=ALLOW)
     app=web.Application()
@@ -48,7 +48,7 @@ def test_owner_queue_only_and_explicit_scope(fresh):
                 ({},payload,403),
                 ({"Origin":"https://evil.example"},payload,403),
                 ({**same,"Sec-Fetch-Site":"cross-site"},payload,403),
-                ({**same,"X-Synthetic-Case":"staff"},payload,404),
+                ({**same,"X-Synthetic-Case":"staff"}, {**payload,"expected_user_id":"12"},404),
                 (same,{**payload,"channel_id":CB},404),
                 (same,{**payload,"expected_tenant_id":B},409),
                 (same,{**payload,"expected_user_id":"12"},409),
@@ -184,3 +184,39 @@ from test_tenant_zernio_task_origin import (  # noqa: E402,F401
     test_revoked_or_missing_company_does_not_fall_back_to_another_company,
     test_operator_active_company_reuses_verified_identity_without_native_fk,
 )
+
+
+def test_reply_http_for_assigned_operator_not_viewer_or_outsider(staff_setup):
+    from test_tenant_zernio_comments import observe
+    db,scope,_=staff_setup
+    with db.cursor() as cur:
+        observe(cur,scope.incarnation,90,"public-video",own=False)
+        queue.migrate(cur)
+    db.commit()
+    actor=[31]
+    def member(request,*,owner_only):
+        assert not owner_only
+        return {"tenant_id":A,"telegram_id":actor[0],"role":"operator","active":True}
+    env={**config(scope.incarnation),comments.ENABLED:"1",queue.ENABLED:"1"}
+    route=api.worker_route(member=member,canonical_origin=ORIGIN,env=env,connection=lambda:db,capability=ALLOW)
+    app=web.Application()
+    app.router.add_route(*route)
+    cmd=command(scope,"public-video","comment-90")
+    cmd["expected_source_revision"]=cmd.pop("expected_revision")
+    payload={**cmd,"channel_id":CA,"expected_tenant_id":A}
+    async def run():
+        async with TestClient(TestServer(app)) as client:
+            for who,status in ((36,404),(35,404),(31,202),(31,202)):
+                actor[0]=who
+                result=await client.post(api.ENDPOINT,headers={"Origin":ORIGIN},
+                                         json={**payload,"expected_user_id":str(who)})
+                assert result.status==status
+                if status==202:
+                    assert (await result.json())["state"]=="queued"
+    asyncio.run(run())
+    with db.cursor() as cur:
+        cur.execute("SELECT actor,state FROM saas_zernio_tiktok_public_replies")
+        assert cur.fetchall()==[{"actor":31,"state":"queued"}]
+
+
+from test_tenant_zernio_staff_access import setup as staff_setup

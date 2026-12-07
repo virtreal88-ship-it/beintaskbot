@@ -37,8 +37,8 @@ def _comment(cur,scope,post,comment):
     return cur.fetchone() or _deny()
 
 
-def posts(cur,profile,source,account,incarnation,*,before=None,limit=30,authorize=None,fresh_scope=None):
-    scope,inc,current=_context(cur,profile,source,account,incarnation,fresh_scope=fresh_scope)
+def posts(cur,profile,source,account,incarnation,*,before=None,limit=30,authorize=None,fresh_scope=None,context=_context):
+    scope,inc,current=context(cur,profile,source,account,incarnation,fresh_scope=fresh_scope)
     # List authorization must explicitly affirm visibility of ALL publications
     # in this exact account. No filtering after pagination and no inferred ACL.
     _acl(cur,current,scope,inc,None,"list_all",authorize)
@@ -59,8 +59,8 @@ def posts(cur,profile,source,account,incarnation,*,before=None,limit=30,authoriz
 
 
 def comments(cur,profile,source,account,incarnation,post,*,parent=None,after=None,limit=40,authorize=None,
-             fresh_scope=None,expected_revision=None):
-    scope,inc,current=_context(cur,profile,source,account,incarnation,fresh_scope=fresh_scope)
+             fresh_scope=None,expected_revision=None,context=_context):
+    scope,inc,current=context(cur,profile,source,account,incarnation,fresh_scope=fresh_scope)
     post=_id(post)
     parent=_id(parent) if parent is not None else None
     _acl(cur,current,scope,inc,post,"view",authorize)

@@ -1,6 +1,6 @@
-"""Single-attempt dispatcher for explicit owner public replies.
+"""Single-attempt dispatcher for authorized public replies.
 
-An allowed account, owner and target are independently checked by the queue's
+An allowed account, actor and target are independently checked by the queue's
 server-side capability. A provider key is checked again before the network
 call. Signed webhook evidence alone must not be used as a write credential.
 """
@@ -11,6 +11,8 @@ import os
 import re
 from time import monotonic
 
+from tenant_zernio_comment_access import can_reply
+from tenant_zernio_staff_access import Principal
 from tenant_zernio_client import APIError, ProtocolError, ZernioClient
 from tenant_zernio_public_reply import Permit, ReplyProof, authorize_and_submit, runtime, settle
 from worker_crm_capacity import session_io
@@ -55,7 +57,8 @@ def capability_for(scope,env):
     def capable(cur,current,tenant,source,account,incarnation,post,comment,author,event):
         # Approval is provisioned out of band only after establishing account,
         # key scope and provider write access. Rebinding/rotation invalidates it.
-        return (current.get("role")=="owner" and approved_scope(env)==scope
+        return (type(current) is Principal and can_reply(current)
+                and current.route==(tenant,source,account,incarnation) and approved_scope(env)==scope
                 and (tenant,source,incarnation,account)==(*scope.scope,scope.account_id)
                 and bool(re.fullmatch(r"[1-9][0-9]{0,24}",post))
                 and bool(re.fullmatch(r"[1-9][0-9]{0,24}",comment))

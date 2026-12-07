@@ -25,10 +25,10 @@ def ready(cur):
     return bool((cur.fetchone() or {}).get("ready") is True)
 
 
-def _authorized(cur, profile, source, account, incarnation, fresh_scope, allow_history):
+def _authorized(cur, profile, source, account, incarnation, fresh_scope, allow_history, authorize_key):
     if allow_history is not True:
         return _deny()
-    key=_key(cur,profile,fresh_scope)
+    key=authorize_key(cur,profile,fresh_scope)
     if key[1:]!=(source,account,incarnation):
         return _deny()
     return key
@@ -40,9 +40,9 @@ def _view_revision(key,*area):
 
 
 def posts(cur,profile,source,account,incarnation,*,before=None,limit=30,fresh_scope=None,
-          allow_history=False):
-    """Merge only exact current-generation recovery pages into owner posts."""
-    key=_authorized(cur,profile,source,account,incarnation,fresh_scope,allow_history)
+          allow_history=False, authorize_key=_key):
+    """Merge only exact current-generation recovery pages into permitted posts."""
+    key=_authorized(cur,profile,source,account,incarnation,fresh_scope,allow_history,authorize_key)
     limit=_limit(limit)
     revision=_view_revision(key,"posts")
     params=() if before is None else _cursor(before,revision)
@@ -90,8 +90,8 @@ def _exists(cur,key,post,parent):
 
 
 def comments(cur,profile,source,account,incarnation,post,*,parent=None,after=None,limit=40,
-             fresh_scope=None,expected_revision=None,allow_history=False):
-    key=_authorized(cur,profile,source,account,incarnation,fresh_scope,allow_history)
+             fresh_scope=None,expected_revision=None,allow_history=False, authorize_key=_key):
+    key=_authorized(cur,profile,source,account,incarnation,fresh_scope,allow_history,authorize_key)
     post=_id(post)
     parent=_id(parent) if parent is not None else None
     post_revision=_view_revision(key,"post",post)
