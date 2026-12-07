@@ -9,7 +9,7 @@ import { createRoot } from "react-dom/client";
 import { createPortal } from "react-dom";
 import "./app-shell.js";
 import {taskColumns, taskBoardLabels} from "./task-columns.js";
-import {dealColumns} from "./deal-columns.js";
+import {dealColumns,coalesceDealColumns,dealDropStage} from "./deal-columns.js";
 import {DealStageBadge, DealStageSelect} from "./deal-stage-badge.jsx";
 import {BoardColumnTools, useBoardColumnTools} from "./board-column-tools.jsx";
 import { AIDashboard } from "./ai-dashboard.jsx";
@@ -652,7 +652,26 @@ function TasksView({ rows = [], settings = {} }) {
   </Box>;
 }
 
-function DealTable({ rows = [], customer = false, onOpen, catalog = [] }) {
+const nativeDealPipeline = id => 'native|' + encodeURIComponent(String(id));
+const dealCardSource = row => row._nativeDeal ? 'native' : 'kommo';
+const dealCardRecordId = row => String(row._nativeDeal?.id ?? row.kommo_lead_id);
+const dealCardKey = row => dealCardSource(row)+'|'+dealCardRecordId(row);
+const dealSourceName = row => dealCardSource(row)==='native' ? 'Beintaskbot' : 'Kommo';
+const nativeDealDisplay = (row, previous=null) => ({...previous, _nativeDeal:row, name:row.title,
+  pipeline_id:nativeDealPipeline(row.pipeline_id), status_id:row.stage_id, stage_name:row.stage_name ?? previous?.stage_name,
+  pipeline_name:row.pipeline_name, contact_name:row.contact_name, phone:row.phone||row.contact_phone,
+  last_message:row.last_message, source_updated_at:row.updated_at, synced_at:row.created_at});
+function nativeDealCatalog(workflows){
+  const grouped=new Map();
+  for(const row of workflows||[]){
+    const id=String(row.pipeline_id);
+    if(!grouped.has(id))grouped.set(id,{pipeline_id:nativeDealPipeline(id),original_pipeline_id:id,
+      name:row.pipeline_name,can_manage_columns:row.can_manage_columns,stages:[]});
+    grouped.get(id).stages.push({stage_id:row.stage_id,name:row.stage_name,color:row.color});
+  }
+  return [...grouped.values()];
+}
+function DealTable({ rows = [], customer = false, onOpen, catalog = [], feed = false }) {
   const cardActivation=useDealCardActivation(onOpen);
   const stages = new Map(dealColumns(rows, catalog).map(stage => [stage.key, stage]));
   if (!rows.length) return <Empty>Bu filtr üzrə məlumat tapılmadı.</Empty>;
@@ -678,11 +697,12 @@ function DealTable({ rows = [], customer = false, onOpen, catalog = [] }) {
           <Table.Body>
             {rows.map((deal) => (
               <Table.Row
-                key={deal.kommo_lead_id}
+                key={dealCardKey(deal)}
                 cursor="pointer"
                 _hover={{ bg: "app.raised" }}
-                {...cardActivation(deal.kommo_lead_id)}
-                data-deal-open-surface={deal.kommo_lead_id}
+                {...cardActivation(feed?dealCardKey(deal):deal.kommo_lead_id)}
+                data-deal-open-surface={dealCardRecordId(deal)}
+                data-deal-source={feed?dealCardSource(deal):undefined}
                 role="row"
                 aria-label={deal.contact_name || deal.name}
               >
@@ -691,11 +711,11 @@ function DealTable({ rows = [], customer = false, onOpen, catalog = [] }) {
                     {customer ? deal.contact_name || deal.name : deal.name}
                   </Text>
                   <Text fontSize="xs" color="app.muted">
-                    {deal.phone || deal.contact_name || "Məlumat yoxdur"}
+                    {deal.phone || deal.contact_name || "Məlumat yoxdur"}{feed&&<span> · {dealSourceName(deal)}</span>}
                   </Text>
                 </Table.Cell>
                 <Table.Cell>
-                  <DealStageBadge name={stages.get(`${deal.pipeline_id}:${deal.status_id}`)?.name || deal.stage_name || "Mərhələ"} appearance={stages.get(`${deal.pipeline_id}:${deal.status_id}`).appearance}/>
+                  <DealStageBadge name={stages.get(`${deal.pipeline_id}:${deal.status_id}`)?.name || deal.stage_name || "Mərhələ"} appearance={stages.get(`${deal.pipeline_id}:${deal.status_id}`)?.appearance}/>
                 </Table.Cell>
                 <Table.Cell maxW="330px">
                   <Text truncate color="app.muted">
@@ -720,15 +740,16 @@ function dealCardPreview(deal) {
   return name === `Lead #${deal.kommo_lead_id}` ? '' : name;
 }
 
-function DealKanban({ rows = [], catalog = [], hidden = [], onOpen, moveTargets = [], moveSources = [], completionApproval = false, moveContext, onColumnsSaved }) {
+function DealKanban({ rows = [], catalog = [], hidden = [], onOpen, moveTargets = [], moveSources = [], completionApproval = false, moveContext, onColumnsSaved, feed }) {
   const cardActivation=useDealCardActivation(onOpen);
   const columnTools=useBoardColumnTools('kommo',onColumnsSaved);
+  const nativeTools=useBoardColumnTools('native',feed?.onNativeColumnsSaved);
   const [displayRows,setDisplayRows]=useState(rows),[pending,setPending]=useState(''),[moveError,setMoveError]=useState('');
   const moveFailure=useRef(null);
   const drag=useRef(null),busy=useRef(false),moveSnapshots=useRef(new Map()),revision=useRef(0),alive=useRef(true);
   const checkFailure=async failure=>{
     if(!failure||moveFailure.current!==failure||busy.current)return;
-    const serial=revision.current;busy.current=true;setPending(String(failure.row.kommo_lead_id));
+    const serial=revision.current;busy.current=true;setPending(dealCardKey(failure.row));
     try{
       const result=await verifyKommoDealMove(failure.row,failure.stage,failure.context);
       if(!result&&alive.current&&serial===revision.current&&moveFailure.current===failure){
@@ -737,7 +758,7 @@ function DealKanban({ rows = [], catalog = [], hidden = [], onOpen, moveTargets 
       }
       if(result&&alive.current&&serial===revision.current&&moveFailure.current===failure){
         moveFailure.current=null;setMoveError('');
-        moveSnapshots.current.set(String(result.kommo_lead_id),{row:result,confirmed:true,baseRevision:failure.row.source_revision,sourceRevision:result.source_revision});
+        moveSnapshots.current.set(dealCardKey(result),{row:result,confirmed:true,baseRevision:failure.row.source_revision,sourceRevision:result.source_revision});
         setDisplayRows(values=>values.map(item=>String(item.kommo_lead_id)===String(result.kommo_lead_id)?result:item));
       }
     }catch(error){
@@ -754,30 +775,40 @@ function DealKanban({ rows = [], catalog = [], hidden = [], onOpen, moveTargets 
     if(!observed||!canIdentifyKommoDeal(observed)||String(observed.pipeline_id)!==String(failure.row.pipeline_id)||String(observed.status_id)!==String(failure.stage)||observed.source_revision===failure.row.source_revision||observed.source_revision===failure.checkedRevision)return;
     failure.checkedRevision=observed.source_revision;void checkFailure(failure);
   },[rows,moveError,pending]);
-  useEffect(()=>{setDisplayRows(previous=>rows.map(row=>{const key=String(row.kommo_lead_id),snapshot=moveSnapshots.current.get(key);if(!snapshot)return row;if(snapshot.confirmed&&snapshot.sourceRevision&&row.source_revision===snapshot.sourceRevision){moveSnapshots.current.delete(key);return row;}if(snapshot.confirmed&&snapshot.baseRevision&&row.source_revision&&row.source_revision!==snapshot.baseRevision&&row.source_revision!==snapshot.sourceRevision){moveSnapshots.current.delete(key);return row;}return snapshot.row||previous.find(item=>String(item.kommo_lead_id)===key)||row;}));},[rows]);
+  useEffect(()=>{setDisplayRows(previous=>rows.map(row=>{const key=dealCardKey(row),snapshot=moveSnapshots.current.get(key);if(!snapshot)return row;if(snapshot.confirmed&&snapshot.sourceRevision&&row.source_revision===snapshot.sourceRevision){moveSnapshots.current.delete(key);return row;}if(snapshot.confirmed&&snapshot.baseRevision&&row.source_revision&&row.source_revision!==snapshot.baseRevision&&row.source_revision!==snapshot.sourceRevision){moveSnapshots.current.delete(key);return row;}return snapshot.row||previous.find(item=>dealCardKey(item)===key)||row;}));},[rows]);
   useEffect(()=>{alive.current=true;setDisplayRows(rows);const clear=()=>{revision.current++;drag.current=null;moveSnapshots.current.clear();moveFailure.current=null;busy.current=false;setPending('');setMoveError('');setDisplayRows([]);};let scope=dealProfileScope();const changed=event=>{const next=dealProfileScope(event.detail||{});if(!event.detail?.member||next!==scope){scope=next;clear();}};const invalid=()=>clear();document.addEventListener('tenant-profile',changed);document.addEventListener('tenant-auth-invalid',invalid);return()=>{alive.current=false;clear();document.removeEventListener('tenant-profile',changed);document.removeEventListener('tenant-auth-invalid',invalid);};},[]);
-  const targets=row=>moveSources.some(s=>String(s.pipeline_id)===String(row.pipeline_id)&&String(s.stage_id)===String(row.status_id))?moveTargets.filter(t=>String(t.pipeline_id)===String(row.pipeline_id)):[];
-  const movable=row=>!!moveContext&&canIdentifyKommoDeal(row)&&!busy.current&&targets(row).length>0&&!!(row.raw?.updated_at||row.source_updated_at);
+  const targets=row=>row._nativeDeal?(feed?.nativeUpdate===true&&row._nativeDeal.actions?.update===true?catalog.find(p=>p.pipeline_id===row.pipeline_id)?.stages?.map(t=>({...t,pipeline_id:row.pipeline_id}))||[]:[]):moveSources.some(s=>String(s.pipeline_id)===String(row.pipeline_id)&&String(s.stage_id)===String(row.status_id))?moveTargets.filter(t=>String(t.pipeline_id)===String(row.pipeline_id)):[];
+  const identifiable=row=>row._nativeDeal?!!row._nativeDeal.updated_at:canIdentifyKommoDeal(row);
+  const editable=row=>!!(row._nativeDeal?feed?.onNativeMove:moveContext)&&targets(row).length>0;
+  const movable=row=>editable(row)&&identifiable(row)&&!busy.current&&!!(row._nativeDeal||row.raw?.updated_at||row.source_updated_at);
   const move=async(row,stage)=>{
-    if(moveFailure.current){void checkFailure(moveFailure.current);return;}
+    if(!row._nativeDeal&&moveFailure.current){void checkFailure(moveFailure.current);return;}
     if(!movable(row)||String(row.status_id)===String(stage)||!targets(row).some(t=>String(t.stage_id)===String(stage)))return;
-    const serial=revision.current,key=String(row.kommo_lead_id),optimistic={...row,status_id:stage};busy.current=true;moveSnapshots.current.set(key,{row:optimistic,confirmed:false,sourceRevision:''});setPending(key);setMoveError('');
-    setDisplayRows(values=>values.map(item=>String(item.kommo_lead_id)===key?optimistic:item));
-    try{const result=await moveKommoDeal(row,stage,moveContext);if(alive.current&&serial===revision.current){moveSnapshots.current.set(key,{row:result,confirmed:true,baseRevision:row.source_revision,sourceRevision:result.source_revision});setDisplayRows(values=>values.map(item=>String(item.kommo_lead_id)===key?result:item));}}
-    catch(e){if(alive.current&&serial===revision.current){moveSnapshots.current.delete(key);if(hasPendingKommoDealMove(row,stage,moveContext))moveFailure.current={row,stage,context:moveContext,checkedRevision:null};setDisplayRows(values=>values.map(item=>String(item.kommo_lead_id)===key?row:item));setMoveError(e.message);}}
+    const serial=revision.current,key=dealCardKey(row),optimistic={...row,status_id:stage};busy.current=true;moveSnapshots.current.set(key,{row:optimistic,confirmed:false,sourceRevision:''});setPending(key);setMoveError('');
+    setDisplayRows(values=>values.map(item=>dealCardKey(item)===key?optimistic:item));
+    try{const result=row._nativeDeal?nativeDealDisplay({...row._nativeDeal,...await feed.onNativeMove(row._nativeDeal,stage)},row):await moveKommoDeal(row,stage,moveContext);if(alive.current&&serial===revision.current){if(row._nativeDeal)moveSnapshots.current.delete(key);else moveSnapshots.current.set(key,{row:result,confirmed:true,baseRevision:row.source_revision,sourceRevision:result.source_revision});setDisplayRows(values=>values.map(item=>dealCardKey(item)===key?result:item));}}
+    catch(e){if(alive.current&&serial===revision.current){moveSnapshots.current.delete(key);if(!row._nativeDeal&&hasPendingKommoDealMove(row,stage,moveContext))moveFailure.current={row,stage,context:moveContext,checkedRevision:null};setDisplayRows(values=>values.map(item=>dealCardKey(item)===key?row:item));setMoveError(e.message);}}
     finally{if(alive.current&&serial===revision.current){busy.current=false;setPending('');}}
   };
-  const groups = useMemo(() => dealColumns(displayRows, catalog, hidden), [displayRows, catalog, hidden]);
+  const combined=feed?.sources.includes('native')&&feed?.sources.includes('kommo');
+  const groups = useMemo(() => {
+    const columns=dealColumns(displayRows,catalog,hidden);
+    return combined?coalesceDealColumns(columns):columns;
+  }, [displayRows,catalog,hidden,combined]);
+  const dropStage=(row,key)=>row?dealDropStage(row,groups.find(group=>group.key===key),targets(row)):null;
   if (!groups.length) return <Empty>Kanbanda sövdələşmə yoxdur.</Empty>;
   return (
     <Box>{completionApproval&&<Text fontSize="sm" color="app.muted">{document.documentElement.lang==='ru'?'Для успешного завершения используйте «Завершить сделку»: требуется подтверждение.':document.documentElement.lang==='en'?'Use Complete deal for successful completion: approval is required.':'Uğurlu tamamlamaq üçün «Sövdələşməni tamamla» istifadə edin: təsdiq tələb olunur.'}</Text>}{moveError&&<Box><Text role="alert">{moveError}</Text>{moveFailure.current&&<Button size="sm" disabled={!!pending} onClick={()=>void checkFailure(moveFailure.current)}>{document.documentElement.lang==='ru'?'Проверить':document.documentElement.lang==='en'?'Check':'Yoxla'}</Button>}</Box>}<Flex data-horizontal-scroll="" gap="4" align="flex-start" overflowX="auto" pb="3">
-      {groups.map(({key, pipeline, name: stage, appearance, rows: items, pipelineRecord, stageRecord},index) => (
+      {groups.map(({key, pipeline, name: stage, appearance, rows: items, pipelineRecord, stageRecord,aliases},index) => (
         <Box
           key={key}
-          data-kommo-stage-key={key}
-          {...(pipelineRecord?.can_manage_columns===true?columnTools.dropProps(pipelineRecord.pipeline_id,stageRecord.stage_id):{})}
-          onDragOver={event=>{const row=drag.current;if(row&&targets(row).some(t=>`${t.pipeline_id}:${t.stage_id}`===key)){event.preventDefault();event.dataTransfer.dropEffect='move';}}}
-          onDrop={event=>{event.preventDefault();const row=drag.current;drag.current=null;if(row&&key.startsWith(String(row.pipeline_id)+':'))move(row,key.slice(key.indexOf(':')+1));}}
+          data-kommo-stage-key={pipelineRecord?.original_pipeline_id?undefined:key}
+          data-combined-deal-stage={aliases?.length===2?'':undefined}
+          data-native-stage={pipelineRecord?.original_pipeline_id?stageRecord.stage_id:undefined}
+          data-native-pipeline={pipelineRecord?.original_pipeline_id}
+          {...(!aliases&&pipelineRecord?.can_manage_columns===true?(pipelineRecord.original_pipeline_id?nativeTools:columnTools).dropProps(pipelineRecord.original_pipeline_id||pipelineRecord.pipeline_id,stageRecord.stage_id):{})}
+          onDragOver={event=>{if(dropStage(drag.current,key)!=null){event.preventDefault();event.dataTransfer.dropEffect='move';}}}
+          onDrop={event=>{event.preventDefault();const row=drag.current;drag.current=null;const stage=dropStage(row,key);if(stage!=null)move(row,String(stage));}}
           minW="300px"
           w="300px"
           bg="app.raised"
@@ -787,33 +818,35 @@ function DealKanban({ rows = [], catalog = [], hidden = [], onOpen, moveTargets 
           <Flex data-deal-stage-header="" align="center" justify="space-between" mb="3" pb="3" borderBottomWidth="2px" borderColor={appearance.color} gap="2">
             <Box minW="0"><Text fontSize="xs" color="app.muted">{pipeline}</Text><Heading size="sm" overflowWrap="anywhere">{stage}</Heading></Box>
             <Badge borderRadius="full">{items.length}</Badge>
-            {pipelineRecord&&<BoardColumnTools tools={columnTools} pipeline={pipelineRecord} stage={stageRecord} appearance={appearance}
-              source="kommo" previous={groups[index-1]?.pipelineRecord===pipelineRecord?groups[index-1].stageRecord.stage_id:null}
+            {pipelineRecord&&!aliases&&<BoardColumnTools tools={pipelineRecord.original_pipeline_id?nativeTools:columnTools} pipeline={pipelineRecord.original_pipeline_id?{...pipelineRecord,pipeline_id:pipelineRecord.original_pipeline_id}:pipelineRecord} stage={stageRecord} appearance={appearance}
+              source={pipelineRecord.original_pipeline_id?"native":"kommo"} previous={groups[index-1]?.pipelineRecord===pipelineRecord?groups[index-1].stageRecord.stage_id:null}
               next={groups[index+1]?.pipelineRecord===pipelineRecord?groups[index+1].stageRecord.stage_id:null}/>}
           </Flex>
           <Stack gap="3">
             {items.map((deal) => (
               <Card.Root
-                key={deal.kommo_lead_id}
+                key={dealCardKey(deal)}
                 draggable={movable(deal)}
-                aria-busy={pending===String(deal.kommo_lead_id)}
-                onDragStart={event=>{if(!movable(deal)){event.preventDefault();return;}drag.current=deal;event.dataTransfer.effectAllowed='move';event.dataTransfer.setData('text/plain',String(deal.kommo_lead_id));}}
+                aria-busy={pending===dealCardKey(deal)}
+                onDragStart={event=>{if(!movable(deal)){event.preventDefault();return;}drag.current=deal;event.dataTransfer.effectAllowed='move';event.dataTransfer.setData('text/plain',dealCardKey(deal));}}
                 onDragEnd={()=>{drag.current=null;}}
                 borderWidth="1px"
                 borderColor="app.line"
                 shadow="xs"
                 cursor="pointer"
                 _hover={{ shadow: "md", borderColor: "brand.500" }}
-                {...cardActivation(deal.kommo_lead_id)}
-                data-deal-open-surface={deal.kommo_lead_id}
+                {...cardActivation(feed?dealCardKey(deal):deal.kommo_lead_id)}
+                data-deal-open-surface={dealCardRecordId(deal)}
+                data-deal-source={feed?dealCardSource(deal):undefined}
+                data-native-deal-card={deal._nativeDeal?dealCardRecordId(deal):undefined}
                 aria-label={deal.contact_name || deal.name}
               >
                 <Card.Body p="4">
                   <Text fontWeight="600">{deal.contact_name || dealCardPreview({...deal,last_message: ''}) || (document.documentElement.lang === 'ru' ? 'Сделка' : document.documentElement.lang === 'en' ? 'Deal' : 'Sövdələşmə')}</Text>
-                  {!(moveContext&&targets(deal).length>0)&&<DealStageBadge name={stage} appearance={appearance}/>}
-                  {!!moveContext&&targets(deal).length>0&&<Box onClick={event=>event.stopPropagation()}><DealStageSelect compact appearance={appearance} aria-label={document.documentElement.lang==='ru'?'Изменить этап':document.documentElement.lang==='en'?'Change stage':'Mərhələni dəyiş'} disabled={!!pending||!canIdentifyKommoDeal(deal)} title={!canIdentifyKommoDeal(deal)?(document.documentElement.lang==='ru'?'Сначала синхронизируйте и обновите сделки':document.documentElement.lang==='en'?'Sync and refresh deals first':'Əvvəlcə sövdələşmələri sinxronlaşdırıb yeniləyin'):undefined} value={deal.status_id} onChange={event=>move(deal,event.target.value)} >{catalog.filter(p=>String(p.pipeline_id)===String(deal.pipeline_id)).flatMap(p=>(p.stages||[]).filter(t=>String(t.stage_id)===String(deal.status_id)||targets(deal).some(a=>String(a.stage_id)===String(t.stage_id))).map(t=><option key={t.stage_id} value={t.stage_id}>{t.name}</option>))}</DealStageSelect>{!canIdentifyKommoDeal(deal)&&<Text fontSize="xs" color="app.muted">{document.documentElement.lang==='ru'?'Сначала синхронизируйте и обновите сделки':document.documentElement.lang==='en'?'Sync and refresh deals first':'Əvvəlcə sövdələşmələri sinxronlaşdırıb yeniləyin'}</Text>}</Box>}
+                  {!editable(deal)&&<DealStageBadge name={stage} appearance={appearance}/>}
+                  {editable(deal)&&<Box onClick={event=>event.stopPropagation()}><DealStageSelect compact appearance={appearance} aria-label={document.documentElement.lang==='ru'?'Изменить этап':document.documentElement.lang==='en'?'Change stage':'Mərhələni dəyiş'} disabled={!!pending||!identifiable(deal)} title={!identifiable(deal)?(document.documentElement.lang==='ru'?'Сначала синхронизируйте и обновите сделки':document.documentElement.lang==='en'?'Sync and refresh deals first':'Əvvəlcə sövdələşmələri sinxronlaşdırıb yeniləyin'):undefined} value={deal.status_id} onChange={event=>move(deal,event.target.value)} >{catalog.filter(p=>String(p.pipeline_id)===String(deal.pipeline_id)).flatMap(p=>(p.stages||[]).filter(t=>String(t.stage_id)===String(deal.status_id)||targets(deal).some(a=>String(a.stage_id)===String(t.stage_id))).map(t=><option key={t.stage_id} value={t.stage_id}>{t.name}</option>))}</DealStageSelect>{!identifiable(deal)&&<Text fontSize="xs" color="app.muted">{document.documentElement.lang==='ru'?'Сначала синхронизируйте и обновите сделки':document.documentElement.lang==='en'?'Sync and refresh deals first':'Əvvəlcə sövdələşmələri sinxronlaşdırıb yeniləyin'}</Text>}</Box>}
                   <Text fontSize="sm" color="app.muted">
-                    {deal.phone || "Telefon yoxdur"}
+                    {deal.phone || "Telefon yoxdur"}{feed&&<span> · {dealSourceName(deal)}</span>}
                   </Text>
                   {!!dealCardPreview(deal) && <Text data-deal-preview="" mt="2" fontSize="xs" color="app.muted" lineClamp="2">
                     {dealCardPreview(deal)}
@@ -827,6 +860,7 @@ function DealKanban({ rows = [], catalog = [], hidden = [], onOpen, moveTargets 
                     <span>
                       {formatDate(deal.source_updated_at || deal.synced_at)}
                     </span>
+                    {deal._nativeDeal&&deal._nativeDeal.actions?.update===true&&feed?.onNativeDetail&&<Button size="xs" variant="ghost" data-native-open={`deal:${dealCardRecordId(deal)}`} onClick={event=>{event.stopPropagation();feed.onNativeDetail(dealCardRecordId(deal));}}>{document.documentElement.lang==='ru'?'Открыть':document.documentElement.lang==='en'?'Open':'Aç'}</Button>}
                   </Flex>
                 </Card.Body>
               </Card.Root>
@@ -834,7 +868,7 @@ function DealKanban({ rows = [], catalog = [], hidden = [], onOpen, moveTargets 
           </Stack>
         </Box>
       ))}
-    </Flex>{columnTools.error&&<Text role="alert">{columnTools.error}</Text>}</Box>
+    </Flex>{(columnTools.error||nativeTools.error)&&<Text role="alert">{columnTools.error||nativeTools.error}</Text>}</Box>
   );
 }
 
@@ -843,9 +877,11 @@ const dealColumnCopy = {
   az: {columns:"Sütunlar", hint:"Mərhələləri seçin. Ayarlar yalnız sizin hesabınız üçün saxlanılır.", all:"Hamısını göstər", save:"Saxla", cancel:"Ləğv et", retry:"Yenidən yoxla", error:"Ayarlar yüklənmədi", table:"Cədvəl"},
   en: {columns:"Columns", hint:"Choose stages. Settings are saved only for your account.", all:"Show all", save:"Save", cancel:"Cancel", retry:"Retry", error:"Could not load settings", table:"Table"}
 };
-function DealsView({ rows = [], customer = false, onOpen }) {
-  const [mode, setMode] = useState(() => {try {return localStorage.getItem("tenant-deal-view") === "table" ? "table" : "kanban";} catch {return "kanban";}});
-  const changeMode = value => {setMode(value); try {localStorage.setItem("tenant-deal-view", value);} catch {}};
+function DealsView({ rows = [], customer = false, onOpen, feed }) {
+  const loadKommo=!feed||feed.sources.includes("kommo");
+  const [localMode, setMode] = useState(() => {try {return localStorage.getItem("tenant-deal-view") === "table" ? "table" : "kanban";} catch {return "kanban";}});
+  const mode=feed?.mode||localMode;
+  const changeMode = value => {if(feed){feed.onMode?.(value);return;}setMode(value); try {localStorage.setItem("tenant-deal-view", value);} catch {}};
   const [data, setData] = useState(null), [error, setError] = useState("");
   const [open, setOpen] = useState(false), [draft, setDraft] = useState([]), [saving, setSaving] = useState(false);
   const [language, setLanguage] = useState(document.documentElement.lang || "az");
@@ -859,7 +895,7 @@ function DealsView({ rows = [], customer = false, onOpen }) {
     } catch (e) { if(current()&&retain!==true)setError(e.message); }
   };
   useEffect(() => {
-    if (customer) return;
+    if (customer || !loadKommo) return;
     alive.current = true;
     const scope = profile => dealProfileScope(profile||{});
     let identity = scope(window.tenantProfileSnapshot);
@@ -874,7 +910,7 @@ function DealsView({ rows = [], customer = false, onOpen }) {
     load(); document.addEventListener("tenant-profile", changed); document.addEventListener("tenant-auth-invalid", invalid); document.addEventListener("tenant-language", relabel);
     document.addEventListener("tenant-crm-sync-complete",refreshed);
     return () => {alive.current = false; generation.current++; document.removeEventListener("tenant-profile", changed); document.removeEventListener("tenant-auth-invalid", invalid); document.removeEventListener("tenant-language", relabel);document.removeEventListener("tenant-crm-sync-complete",refreshed);};
-  }, [customer]);
+  }, [customer,loadKommo]);
   const copy = dealColumnCopy[language] || dealColumnCopy.az;
   const save = async () => {
     if (saving) return;
@@ -884,23 +920,27 @@ function DealsView({ rows = [], customer = false, onOpen }) {
     } catch(e) {if (alive.current && token === generation.current) setError(e.message);}
     finally {if (alive.current && token === generation.current) setSaving(false);}
   };
+  const nativeCatalog = useMemo(()=>nativeDealCatalog(feed?.nativeWorkflows),[feed?.nativeWorkflows]);
+  const fullRows = useMemo(()=>feed?[...rows,...feed.nativeRows.map(row=>nativeDealDisplay(row))]:rows,[rows,feed?.nativeRows]);
+  const click = key => feed?onOpen(String(key).slice(0,String(key).indexOf('|')),String(key).slice(String(key).indexOf('|')+1)):onOpen(key);
+  const catalog = loadKommo ? data?.catalog || [] : [];
+  const fullCatalog = [...catalog,...nativeCatalog];
   if (customer) return <DealTable rows={rows} customer onOpen={onOpen} />;
-  const catalog = data?.catalog || [];
   const hidden = data?.hidden_stage_keys || [];
   const controls = <Flex data-deal-view-controls="" justify="flex-end" gap="2" wrap="nowrap">
-      <Button ref={columnTrigger} size="sm" h="44px" w="44px" minW="44px" p="0" aria-label={copy.columns} title={copy.columns} variant="outline" disabled={!data || saving} onClick={() => {setDraft([...hidden]); setOpen(true);}}><BoardControlIcon kind="settings"/></Button>
-      <Button size="sm" h="44px" w="44px" minW="44px" p="0" aria-label={copy.table} title={copy.table} aria-pressed={mode === "table"} variant={mode === "table" ? "solid" : "outline"} onClick={() => changeMode("table")}><BoardControlIcon kind="table"/></Button>
-      <Button size="sm" h="44px" w="44px" minW="44px" p="0" aria-label="Kanban" title="Kanban" aria-pressed={mode === "kanban"} variant={mode === "kanban" ? "solid" : "outline"} onClick={() => changeMode("kanban")}><BoardControlIcon kind="kanban"/></Button>
+      {loadKommo&&<Button ref={columnTrigger} size="sm" h="44px" w="44px" minW="44px" p="0" aria-label={copy.columns} title={copy.columns} variant="outline" disabled={!data || saving} onClick={() => {setDraft([...hidden]); setOpen(true);}}><BoardControlIcon kind="settings"/></Button>}
+      <Button size="sm" h="44px" w="44px" minW="44px" p="0" aria-label={copy.table} title={copy.table} aria-pressed={mode === "table"} disabled={!!feed?.preferenceBusy} variant={mode === "table" ? "solid" : "outline"} onClick={() => changeMode("table")}><BoardControlIcon kind="table"/></Button>
+      <Button size="sm" h="44px" w="44px" minW="44px" p="0" aria-label="Kanban" title="Kanban" aria-pressed={mode === "kanban"} disabled={!!feed?.preferenceBusy} variant={mode === "kanban" ? "solid" : "outline"} onClick={() => changeMode("kanban")}><BoardControlIcon kind="kanban"/></Button>
     </Flex>;
   const controlsTarget = document.getElementById("dealViewControls");
   return <Stack gap="3">
     {controlsTarget ? createPortal(controls, controlsTarget) : controls}
-    {error && <Box role="alert"><Text color="red.500">{error}</Text>{!open && <Button onClick={load}>{copy.retry}</Button>}</Box>}
-    {mode === "kanban" ? <DealKanban rows={rows} catalog={catalog} hidden={hidden} onOpen={onOpen} moveTargets={data?.move_stage_targets || []} moveSources={data?.move_stage_sources || []} completionApproval={data?.move_stage_completion_requires_approval===true} moveContext={data?.move_context}
+    {loadKommo&&error && <Box role="alert"><Text color="red.500">{error}</Text>{!open && <Button onClick={load}>{copy.retry}</Button>}</Box>}
+    {mode === "kanban" ? <DealKanban rows={fullRows} catalog={fullCatalog} hidden={hidden} onOpen={click} feed={feed} moveTargets={data?.move_stage_targets || []} moveSources={data?.move_stage_sources || []} completionApproval={loadKommo&&data?.move_stage_completion_requires_approval===true} moveContext={loadKommo?data?.move_context:null}
       onColumnsSaved={pipeline=>{
         catalogRead.current++;
         setData(previous=>previous?{...previous,catalog:previous.catalog.map(item=>String(item.pipeline_id)===String(pipeline.pipeline_id)?pipeline:item)}:previous);
-      }}/> : <DealTable rows={rows} onOpen={onOpen} catalog={catalog}/>}
+      }}/> : <DealTable rows={fullRows} onOpen={click} catalog={fullCatalog} feed={!!feed}/>}
     <Dialog.Root finalFocusEl={() => columnTrigger.current} open={open} onOpenChange={e => {if (!saving) setOpen(e.open);}} placement="center" size="sm">
       <Portal><Dialog.Backdrop/><Dialog.Positioner><Dialog.Content bg="app.surface" color="app.ink">
         <Dialog.Header><Dialog.Title>{copy.columns}</Dialog.Title></Dialog.Header>
@@ -2899,6 +2939,7 @@ function NotificationPreferencesHub() {
 }
 
 window.tenantChakraCRM = {
+  renderDealFeed: (rows, onOpen, feed) => mount('dealsList', <DealsView rows={rows} onOpen={onOpen} feed={feed} />),
   renderNativeDeals: (rows, settings = {}) => mount("nativeDealsList", <NativeDealBoard rows={rows} settings={settings} />),
   renderTasks: (rows, settings = {}) => mount(settings.target || "tasksList", <TasksView rows={rows} settings={settings} />),
   renderDeals: (target, rows, customer, onOpen) =>

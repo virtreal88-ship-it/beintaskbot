@@ -9,9 +9,10 @@ def validate_source(value, message='Tapşırıq mənbəyi düzgün deyil.'):
 
 
 TASK_STATUSES = ('all', 'open', 'completed')
+DEAL_MODES = ('kanban', 'table')
 
 
-def source_preferences(*, kind, tenant_id, actor_id, policy, allowed, connect, source=None, status=None,
+def source_preferences(*, kind, tenant_id, actor_id, policy, allowed, connect, source=None, status=None, mode=None,
                        invalid_message='Tapşırıq mənbəyi düzgün deyil.',
                        forbidden_message='Tapşırıq mənbəyi üçün icazə yoxdur.'):
     # Static allowlist: callers cannot choose an arbitrary member policy subkey.
@@ -22,13 +23,13 @@ def source_preferences(*, kind, tenant_id, actor_id, policy, allowed, connect, s
     if not isinstance(existing, dict):
         existing = {}
     saved = existing.get('source')
-    choices = ('native', 'kommo', 'all') if kind == 'tasks' else ('native', 'kommo')
+    choices = ('native', 'kommo', 'all')
     if not isinstance(saved, str) or saved not in choices:
-        saved = 'kommo' if kind == 'deals' else 'native'
+        saved = 'all' if kind == 'deals' else 'native'
     result = {'source': saved}
     updates = {}
     if source is not None:
-        if kind != 'tasks' or source != 'all':
+        if source != 'all':
             source = validate_source(source, invalid_message)
         if source not in allowed:
             raise TenantPlatformError(forbidden_message)
@@ -40,6 +41,13 @@ def source_preferences(*, kind, tenant_id, actor_id, policy, allowed, connect, s
             if status not in TASK_STATUSES:
                 raise TenantPlatformError('Tapşırıq vəziyyəti düzgün deyil.')
             updates['status'] = status
+    if kind == 'deals':
+        saved_mode = existing.get('mode')
+        result['mode'] = saved_mode if saved_mode in DEAL_MODES else 'kanban'
+        if mode is not None:
+            if mode not in DEAL_MODES:
+                raise TenantPlatformError('Sövdələşmə görünüşü düzgün deyil.')
+            updates['mode'] = mode
     if updates:
         actor_key = str(int(actor_id))
         value = _json(updates)
