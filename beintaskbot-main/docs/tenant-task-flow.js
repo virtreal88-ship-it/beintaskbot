@@ -803,31 +803,48 @@
     az:{detach:'Ayır',hint:'Müştərinin adı və ya nömrəsi',loading:'Müştəri axtarılır…',empty:'Müştəri tapılmadı',error:'Müştərilər yüklənmədi'},
     en:{detach:'Unlink',hint:'Customer name or phone number',loading:'Searching…',empty:'No customers found',error:'Could not load customers'}
   }[window.tenantI18n?.language]||{detach:'Ayır',hint:'Müştərinin adı və ya nömrəsi',loading:'Müştəri axtarılır…',empty:'Müştəri tapılmadı',error:'Müştərilər yüklənmədi'});
+  const taskContactWritable=value=>nativeCardWritable(value)||value?.source==='kommo'&&!value.linked&&value.task?.can_link_customer===true&&/^[a-f0-9]{64}$/.test(value.task.customer_revision||'');
   async function changeTaskContact(value,contactId){
-    if(card!==value||!nativeCardWritable(value)||value.nativeConflict||value.contactSaving||value.nativeSaving||value.stateSaving||!allowed())return;
-    const scope=capture(),serial=cardRevision,row=value.task;
+    if(card!==value||!taskContactWritable(value)||value.nativeConflict||value.contactSaving||value.nativeSaving||value.saving||value.stateSaving||!allowed())return;
+    const scope=capture(),serial=cardRevision,row=value.task,external=value.source==='kommo';
     const valid=()=>current(scope)&&card===value&&serial===cardRevision;
     value.contactSaving=true;value.message='';renderCard();
     try{
-      const data=await api('/api/platform/crm/native/tasks/'+encodeURIComponent(row.id),{method:'POST',scope,body:{
-        action:'set_contact',contact_id:contactId,expected_updated_at:row.updated_at}});
-      if(!valid())return;
-      const contact=data.contact;
-      if(data.task_id!==row.id||!Number.isFinite(Date.parse(data.updated_at))||
-        (contactId===null?contact!==null:contact?.id!==contactId||typeof contact.display_name!=='string')){
-        throw Object.assign(Error('invalid_contact_receipt'),{unknown:true});
+      if(external){
+        const {task}=await api('/api/platform/crm/tasks/customer',{method:'PUT',scope,body:{
+          action:'set_contact',source:'kommo',task_id:row.id,contact_id:contactId,expected_customer_revision:row.customer_revision}});
+        if(!valid())return;
+        if(task?.id!==row.id||task.contact_id!==contactId||!/^[a-f0-9]{64}$/.test(task.customer_revision||'')||
+          typeof task.customer_name!=='string'||typeof task.customer_phone!=='string'||
+          (contactId===null?task.related_contact!==null:task.related_contact?.id!==contactId)){
+          throw Object.assign(Error('invalid_contact_receipt'),{unknown:true});
+        }
+        value.task={...row,...task,contact_card_id:contactId,has_local_customer_link:Boolean(contactId),
+          contact_name:task.customer_name,phone:task.customer_phone,contact_card_phone:task.customer_phone};
+      }else{
+        const data=await api('/api/platform/crm/native/tasks/'+encodeURIComponent(row.id),{method:'POST',scope,body:{
+          action:'set_contact',contact_id:contactId,expected_updated_at:row.updated_at,
+          expected_tenant_id:scope.expected_tenant_id,expected_user_id:scope.expected_user_id}});
+        if(!valid())return;
+        const contact=data.contact;
+        if(data.task_id!==row.id||!Number.isFinite(Date.parse(data.updated_at))||
+          (contactId===null?contact!==null:contact?.id!==contactId||typeof contact.display_name!=='string')){
+          throw Object.assign(Error('invalid_contact_receipt'),{unknown:true});
+        }
+        value.task={...value.task,updated_at:data.updated_at,contact_id:contactId,
+          related_contact:contact?{id:contact.id,name:contact.display_name,ordinary_read:true}:null,
+          contact_name:contact?.display_name||'',customer_name:contact?.display_name||'',
+          phone:contact?.phone||'',customer_phone:contact?.phone||''};
       }
-      value.task={...value.task,updated_at:data.updated_at,contact_id:contactId,
-        related_contact:contact?{id:contact.id,name:contact.display_name,ordinary_read:true}:null,
-        contact_name:contact?.display_name||'',customer_name:contact?.display_name||'',
-        phone:contact?.phone||'',customer_phone:contact?.phone||''};
       value.contactTerm='';
       if(activeTaskTab==='details')value.focusContact=contactId===null;
-      value.message=text().saved+text()[row.status];void refreshSource('native',{force:true});
+      window.tenantCrmSaveFeedback?.saved(contactId===null?'taskContactDetached':'taskContactAttached');
+      void refreshSource(value.source,{force:true});
     }catch(error){
       if(!valid())return;
-      value.message=error.code==='task_conflict'?text().conflict:error.unknown?text().unknown:text().writeDenied;
-      if(error.code==='task_conflict'||error.unknown)value.nativeConflict=true;
+      const conflict=['task_conflict','task_customer_changed'].includes(error.code);
+      value.message=conflict?text().conflict:error.unknown?text().unknown:text().writeDenied;
+      if(conflict||error.unknown)value.nativeConflict=true;
       if(error.status===403||error.status===404&&error.code!=='task_contact_unavailable')void proveAccess();
     }finally{
       value.contactSaving=false;
@@ -840,7 +857,7 @@
     const phone=row.customer_phone??row.phone??row.contact_phone??contact?.phone??'';
     const group=document.createElement('div');group.dataset.taskCustomer='';group.className='task-detail-field';
     const title=document.createElement('b');title.textContent=label;group.append(title);
-    const writable=nativeCardWritable(value),busy=Boolean(value.nativeSaving||value.contactSaving||value.stateSaving||value.nativeConflict);
+    const writable=taskContactWritable(value),busy=Boolean(value.nativeSaving||value.saving||value.contactSaving||value.stateSaving||value.nativeConflict);
     if(uuid(contact?.id)){
       const display=document.createElement('div'),link=document.createElement('a');
       link.href='#nativeEntityCard';link.dataset.taskCustomerLink='';link.textContent=[name,phone].filter(Boolean).join(' · ')||label;
@@ -854,7 +871,7 @@
         void window.tenantContactsDirectory?.openNative(contact.id,{push:false,isCurrent,editOnOpen:true,returnToOrigin:true,onEdited:updated=>{
           if(!isCurrent()||updated.id!==contact.id)return;
           value.task={...value.task,customer_name:updated.display_name,contact_name:updated.display_name,customer_phone:updated.phone||'',phone:updated.phone||'',contact_card_phone:updated.phone||'',related_contact:{...contact,name:updated.display_name}};
-          renderCard();void refreshSource('native',{force:true});
+          renderCard();void refreshSource(value.source,{force:true});
         }});
       };
       display.append(link);
@@ -882,7 +899,9 @@
           if(!currentField()||ticket!==search)return;
           results.hidden=false;results.textContent=labels.loading;
           try{
-            const data=await api('/api/platform/crm/native/tasks?'+new URLSearchParams({task_id:row.id,customer_search:number||query}),{scope});
+            const external=value.source==='kommo';
+            const endpoint=external?'/api/platform/crm/tasks/customer':'/api/platform/crm/native/tasks';
+            const data=await api(endpoint+'?'+new URLSearchParams({...external&&{source:'kommo'},task_id:row.id,customer_search:number||query}),{scope});
             if(!currentField()||ticket!==search)return;
             if(!Array.isArray(data.customers))throw Error('invalid_customers');
             results.replaceChildren();
@@ -900,6 +919,17 @@
       input.onkeydown=event=>{
         if(event.key==='ArrowDown'&&results.querySelector('button')){event.preventDefault();results.querySelector('button').focus();}
       };
+      queueMicrotask(()=>{
+        if(!currentField())return;
+        window.tenantContactsDirectory?.mountCreatePicker?.(input,{
+          isCurrent:()=>card===value&&current(scope)&&activeTaskTab==='details'&&taskContactWritable(value),
+          onSaved:customer=>{if(uuid(customer?.id))void changeTaskContact(value,customer.id);}
+        });
+      });
+      if(value.source==='kommo'&&(name||phone||row.has_local_customer_link)){
+        const detach=document.createElement('button');detach.type='button';detach.dataset.taskContactDetach='';
+        detach.textContent=labels.detach;detach.disabled=busy;detach.onclick=()=>void changeTaskContact(value,null);group.append(detach);
+      }
       if(value.focusContact){value.focusContact=false;queueMicrotask(()=>{if(currentField())input.focus();});}
     }else{
       const display=document.createElement('div');display.textContent=[name,phone].filter(Boolean).join(' · ')||text().none;group.append(display);

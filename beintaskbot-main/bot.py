@@ -18857,7 +18857,9 @@ def _register_tenant_web_routes(app_web: web.Application) -> None:
     app_web.router.add_post('/api/platform/crm/task-approvals', task_api["approvals"])
     app_web.router.add_post('/api/platform/crm/tasks/complete', task_api["complete"])
     from tenant_task_customer import handler as task_customer_handler
-    app_web.router.add_put("/api/platform/crm/tasks/customer",task_customer_handler(member=_tenant_member_from_request,origin=CANONICAL_WEB_ORIGIN,logger=logger))
+    crm_task_customer=task_customer_handler(member=_tenant_member_from_request,origin=CANONICAL_WEB_ORIGIN,logger=logger)
+    app_web.router.add_get("/api/platform/crm/tasks/customer",crm_task_customer,allow_head=False)
+    app_web.router.add_put("/api/platform/crm/tasks/customer",crm_task_customer)
     from tenant_kommo_task_reschedule import handlers as kommo_reschedule_handlers
     kommo_reschedule = kommo_reschedule_handlers(member=_tenant_member_from_request,
         bound_request=_tenant_kommo_service.request_bound, origin=CANONICAL_WEB_ORIGIN, logger=logger)

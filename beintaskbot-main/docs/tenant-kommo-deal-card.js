@@ -575,6 +575,13 @@
     render();
     return {form,register(key,handler){handlers[key]=handler;if(!mode||key==='note'&&!chosen&&!busy)mode=key;render();}};
   }
+  let activeContactPopup;
+  document.addEventListener('pointerdown',event=>{
+    const popup=activeContactPopup;
+    if(!popup)return;
+    if(!popup.row.isConnected){activeContactPopup=null;return;}
+    if(!popup.row.contains(event.target))popup.close();
+  },true);
   function mountDealLinks(editor,{api,identity,current,initial,saveLink,mayLink={},open,changed}){
     const c=copy(),locale=window.tenantI18n?.language;
     const text=({ru:{customer:'Клиент',detach:'Открепить',clientSearch:'Имя или номер клиента',companySearch:'Найти компанию',empty:'Ничего не найдено',unavailable:'Карточка недоступна',failed:'Связь не сохранена',create:'Создать клиента'},en:{customer:'Customer',detach:'Unlink',clientSearch:'Customer name or phone',companySearch:'Find company',empty:'No results',unavailable:'Record unavailable',failed:'Link was not saved',create:'Create customer'},az:{customer:'Müştəri',detach:'Ayır',clientSearch:'Müştərinin adı və ya nömrəsi',companySearch:'Şirkət axtar',empty:'Nəticə tapılmadı',unavailable:'Kart əlçatan deyil',failed:'Əlaqə saxlanılmadı',create:'Müştəri yarat'}})[locale]||{customer:c.customer,detach:'Ayır',clientSearch:'Müştəri axtar',companySearch:'Şirkət axtar',empty:'Nəticə tapılmadı',unavailable:'Kart əlçatan deyil',failed:'Əlaqə saxlanılmadı',create:'Müştəri yarat'};
@@ -609,6 +616,7 @@
       }
       async function link(id){
         if(busy||!current()||!editAllowed()||String(id||'')===ref)return false;
+        if(activeContactPopup&&host.contains(activeContactPopup.row))activeContactPopup.close();
         busy=true;clearTimeout(timer);render();
         try{
           await saveLink(key,id||null,ref||null);
@@ -636,10 +644,34 @@
           return;
         }
         const search=document.createElement('input'),menu=document.createElement('div');search.type='search';search.placeholder=customer?text.clientSearch:text.companySearch;
-        search.setAttribute('aria-label',search.placeholder);search.disabled=busy||!editAllowed();
-        menu.className='deal-stage-menu';menu.hidden=true;menu.setAttribute('role','listbox');row.append(search,menu);
+        search.setAttribute('aria-label',search.placeholder);search.setAttribute('aria-expanded','false');search.disabled=busy||!editAllowed();
+        const tools=document.createElement('span');tools.className='crm-contact-picker-input';
+        const clear=document.createElement('button');clear.type='button';clear.dataset.crmContactClear='';
+        clear.textContent='×';clear.hidden=true;
+        const clearLabel=({ru:'Очистить поиск',az:'Axtarışı təmizlə',en:'Clear search'})[locale]||'Axtarışı təmizlə';
+        clear.setAttribute('aria-label',clearLabel);clear.title=clearLabel;tools.append(search,clear);
+        menu.className='deal-stage-menu';menu.hidden=true;menu.setAttribute('role','listbox');row.append(tools,menu);
+        window.tenantContactsDirectory?.mountCreatePicker?.(search,{
+          isCurrent:()=>current()&&editAllowed(),
+          onSaved:contact=>{if(current()&&contact?.id)void link(contact.id);}
+        });
+        const popup={row,close:()=>{
+          ++serial;clearTimeout(timer);menu.hidden=true;search.setAttribute('aria-expanded','false');
+          if(activeContactPopup===popup)activeContactPopup=null;
+        }};
+        let suppressFocus=false;
+        clear.onclick=event=>{
+          event.preventDefault();event.stopPropagation();
+          if(!current()||search.disabled)return;
+          search.value='';clear.hidden=true;status.textContent='';popup.close();
+          suppressFocus=true;try{search.focus();}finally{suppressFocus=false;}
+        };
         const lookup=()=>{
-          clearTimeout(timer);const value=search.value.trim(),generation=++serial;menu.hidden=true;if(value.length===1)return;
+          if(suppressFocus||!current()||search.disabled)return;
+          if(activeContactPopup&&activeContactPopup!==popup)activeContactPopup.close();
+          activeContactPopup=popup;
+          clearTimeout(timer);const value=search.value.trim(),generation=++serial;
+          clear.hidden=!search.value;menu.hidden=true;search.setAttribute('aria-expanded','false');if(value.length===1)return;
           timer=setTimeout(async()=>{
             try{
               const query=root({search:value,...(customer?{listing:'1',source:'native',limit:'12'}:{})});
@@ -658,13 +690,17 @@
                 menu.append(create);
               }
               if(!menu.children.length){const hint=document.createElement('div');hint.className='deal-stage-menu-heading';hint.textContent=text.empty;menu.append(hint);}
-              menu.hidden=false;
+              menu.hidden=false;search.setAttribute('aria-expanded','true');
             }catch{if(current()&&generation===serial)status.textContent=text.unavailable;}
           },value?180:0);
         };
         search.addEventListener('input',lookup);search.addEventListener('focus',lookup);
-        search.addEventListener('keydown',event=>{if(event.key==='Escape'&&!menu.hidden){event.stopPropagation();menu.hidden=true;}if(event.key==='ArrowDown'&&!menu.hidden){event.preventDefault();menu.querySelector('button')?.focus();}});
-        row.addEventListener('focusout',event=>{if(event.relatedTarget&&!row.contains(event.relatedTarget))menu.hidden=true;});
+        search.addEventListener('click',()=>{if(!activeContactPopup)lookup();});
+        row.addEventListener('keydown',event=>{
+          if(event.key==='Escape'&&activeContactPopup===popup){event.preventDefault();event.stopPropagation();popup.close();}
+          if(event.target===search&&event.key==='ArrowDown'&&!menu.hidden){event.preventDefault();menu.querySelector('button')?.focus();}
+        });
+        row.addEventListener('focusout',event=>{if(event.relatedTarget&&!row.contains(event.relatedTarget))popup.close();});
       }
       setValue(ref);void load();
     }
@@ -864,9 +900,18 @@
     void Promise.allSettled([api('/api/platform/crm/deal-board-preferences'),api('/api/platform/crm/native/deals?options=1')]).then(([board,native])=>{
       if(!stillCurrent())return;
       const choices=board.value?.move_stage_targets||[],sources=board.value?.move_stage_sources||[];
-      const permitted=sources.some(x=>String(x.pipeline_id)===initial.pipeline_id&&String(x.stage_id)===initial.stage_id);
+      const permitted=sources.some(x=>String(x.pipeline_id)===String(initial.pipeline_id)&&String(x.stage_id)===String(initial.stage_id));
+      const stageHints=({ru:['Не удалось проверить доступные этапы.','Этот этап нельзя менять с текущими правами.','Для этой сделки нет другого доступного этапа.'],
+        en:['Could not check available stages.','Your current permissions do not allow changing this stage.','There is no other available stage for this deal.'],
+        az:['Mövcud mərhələləri yoxlamaq mümkün olmadı.','Cari icazələrlə bu mərhələni dəyişmək olmur.','Bu sövdələşmə üçün başqa mərhələ yoxdur.']})[locale]||
+        ['Could not check available stages.','Changing the stage is not permitted.','No other stage is available.'];
       const pipelines=permitted?(board.value?.catalog||[]).map(row=>({id:String(row.pipeline_id),name:row.name,stages:(row.stages||[]).map((stage,index)=>[stage.stage_id,stage.name,stage.color,index]).filter(stage=>choices.some(opt=>String(opt.pipeline_id)===String(row.pipeline_id)&&String(opt.stage_id)===String(stage[0])))})).filter(row=>row.stages.length):[];
       editor.fill({pipelines,members:native.value?.members?.map(row=>[row.telegram_id,row.display_name])});
+      if(editor.trigger.disabled){
+        const hint=document.createElement('span');hint.className='sub';hint.dataset.dealStageUnavailable='';
+        hint.textContent=stageHints[board.status!=='fulfilled'?0:permitted?2:1];
+        editor.trigger.title=hint.textContent;editor.trigger.parentElement.after(hint);
+      }
     });
     form.onsubmit=async event=>{
       event.preventDefault();if(busy||linkBusy||!stillCurrent())return;busy=true;

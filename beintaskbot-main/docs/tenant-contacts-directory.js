@@ -334,10 +334,50 @@ async function createFromTask(initial){
  if(!ok&&formState?.originCurrent===initial.isCurrent)closeForm(true);
  return ok;
 }
+const createPickerOwners=new WeakMap();
+let createPickerRights;
+function mountCreatePicker(input,{isCurrent,onSaved}){
+ if(!input?.parentNode||typeof isCurrent!=='function')return;
+ let wrap=input.parentElement;
+ if(!wrap.classList.contains('crm-contact-picker-input')){
+  wrap=document.createElement('span');wrap.className='crm-contact-picker-input';
+  input.before(wrap);wrap.append(input);
+ }
+ let button=wrap.querySelector('[data-crm-contact-create]');
+ if(!button){
+  button=document.createElement('button');button.type='button';button.dataset.crmContactCreate='';
+  button.textContent='+';wrap.append(button);
+ }
+ button.setAttribute('aria-label',t('create'));button.title=t('create');button.hidden=true;
+ const token=Symbol(),s=scope();createPickerOwners.set(input,token);
+ const mounted=()=>createPickerOwners.get(input)===token&&current(s)&&isCurrent();
+ const available=()=>mounted()&&input.isConnected&&!input.disabled&&!input.readOnly&&!input.hidden;
+ button.onclick=async event=>{
+  event.preventDefault();event.stopPropagation();
+  if(button.hidden||button.disabled||!available())return;
+  button.disabled=true;
+  const value=input.tagName==='INPUT'?input.value.trim():'';
+  const number=value.replace(/[^0-9+]/g,'');
+  const initial=/^[+0-9() .-]+$/.test(value)&&/^[+]?[0-9]{7,15}$/.test(number)
+    ?{phone:number}:value&&!/[0-9]/.test(value)?{phone:'',name:value}:{};
+  try{await createFromTask({...initial,returnToOrigin:true,isCurrent:mounted,onSaved});}
+  finally{if(mounted())button.disabled=false;}
+ };
+ if(!active())return;
+ const now=Date.now();
+ if(!createPickerRights||createPickerRights.epoch!==s.epoch||createPickerRights.owner!==s.owner||createPickerRights.until<now){
+  createPickerRights={...s,until:now+15000,request:nativeRights(s).then(rights=>rights.create===true).catch(()=>false)};
+ }
+ void createPickerRights.request.then(allowed=>{if(mounted()&&input.isConnected)button.hidden=!allowed;});
+}
+const createPickerStyle=document.createElement('style');
+createPickerStyle.textContent='.crm-contact-picker-input{position:relative;display:block;min-width:0;flex:1;width:100%}.crm-contact-picker-input:has(>[hidden]:first-child){display:none}.crm-contact-picker-input:has(>[data-crm-contact-create]:not([hidden]))>input,.crm-contact-picker-input:has(>[data-crm-contact-create]:not([hidden]))>select{box-sizing:border-box;padding-inline-end:48px;width:100%}.crm-contact-picker-input>[data-crm-contact-create]:not([hidden]){position:absolute;inset-inline-end:2px;top:50%;transform:translateY(-50%);display:grid;place-items:center;padding:0;width:44px;min-width:44px;height:44px;border:0;background:transparent;box-shadow:none;color:var(--muted);font:500 22px/1 system-ui;z-index:1}.crm-contact-picker-input>[data-crm-contact-create]{isolation:isolate}.crm-contact-picker-input>[data-crm-contact-create]:hover{background:transparent;color:var(--ink)}.crm-contact-picker-input>[data-crm-contact-create]::before{content:"";position:absolute;inset:6px;z-index:-1;border-radius:7px;pointer-events:none}.crm-contact-picker-input>[data-crm-contact-create]:hover::before{background:color-mix(in srgb,var(--app-accent,#007fbd) 9%,transparent)}.crm-contact-picker-input:has(>input:disabled)>[data-crm-contact-create],.crm-contact-picker-input:has(>input[readonly])>[data-crm-contact-create],.crm-contact-picker-input:has(>select:disabled)>[data-crm-contact-create]{display:none}';
+createPickerStyle.textContent+='.crm-contact-picker-input:has(>[data-crm-contact-clear]:not([hidden]))>input{padding-inline-end:48px}.crm-contact-picker-input:has(>[data-crm-contact-clear]:not([hidden])):has(>[data-crm-contact-create]:not([hidden]))>input{padding-inline-end:84px}.crm-contact-picker-input>[data-crm-contact-clear]:not([hidden]){position:absolute;inset-inline-end:3px;top:50%;transform:translateY(-50%);display:grid;place-items:center;padding:0;width:38px;min-width:38px;height:36px;border:0;background:transparent;box-shadow:none;color:var(--muted);font:500 20px/1 system-ui;z-index:2}.crm-contact-picker-input:has(>[data-crm-contact-create]:not([hidden]))>[data-crm-contact-clear]{inset-inline-end:45px}.crm-contact-picker-input>[data-crm-contact-clear]:hover{color:var(--ink);background:transparent}';
+document.head.append(createPickerStyle);
 function openLegacyContext(id,{isCurrent}={}){
  if(!/^[1-9][0-9]{0,18}$/.test(String(id)))return false;
  return openEntry({key:'legacy-deal:'+id,kind:'legacy_deal_context'},{push:false,legacyDealId:String(id),isCurrent});
 }
-window.tenantContactsDirectory={refresh,offerPhone,createFromTask,openNative,openEntry,openLegacyContext,closeCard,closeInline,create:()=>openForm('create'),edit:id=>openForm('edit',id),editFromDeal:(id,opts)=>{if(!opts.isCurrent()||formState)return false;$('nativeContactModal').setAttribute('data-deal-link-editor','');return openForm('edit',id,{...opts,allowReadOnly:true});},editCurrent:()=>{if(card?.row?.kind==='native_contact'&&card.row.actions?.update===true)return openForm('edit',card.row.id)},archiveCurrent,leaveCard:()=>{resetEmbeddedEditor();if(ownedCard()){$('nativeEntityCard').style.display='';$('nativeEntityCard').removeAttribute('inert')}routeRevision++;cardRevision++;card=null}};
+window.tenantContactsDirectory={refresh,offerPhone,createFromTask,mountCreatePicker,openNative,openEntry,openLegacyContext,closeCard,closeInline,create:()=>openForm('create'),edit:id=>openForm('edit',id),editFromDeal:(id,opts)=>{if(!opts.isCurrent()||formState)return false;$('nativeContactModal').setAttribute('data-deal-link-editor','');return openForm('edit',id,{...opts,allowReadOnly:true});},editCurrent:()=>{if(card?.row?.kind==='native_contact'&&card.row.actions?.update===true)return openForm('edit',card.row.id)},archiveCurrent,leaveCard:()=>{resetEmbeddedEditor();if(ownedCard()){$('nativeEntityCard').style.display='';$('nativeEntityCard').removeAttribute('inert')}routeRevision++;cardRevision++;card=null}};
 if(window.tenantProfileSnapshot?.member)setProfile(window.tenantProfileSnapshot);else{render();fetch('/api/platform/me',{credentials:'same-origin'}).then(response=>response.ok?response.json():null).then(data=>{if(!profile&&data?.member)setProfile(data)}).catch(()=>{})}
 })();
