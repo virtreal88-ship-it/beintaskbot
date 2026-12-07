@@ -674,7 +674,10 @@ body[data-app-ui=kwid] .app-avatar-button{position:relative;border-radius:50%}
   const esc=s=>String(s??'').replace(/[&<>'"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;',"'":'&#39;','"':'&quot;'}[c]));
   const employeeWaCopy=()=>({ru:{title:'Дополнительные WhatsApp-номера',recognize:'Распознавать как сотрудника',add:'Добавить номер',save:'Сохранить номера',saving:'Сохранение…',saved:'Сохранено',remove:'Удалить номер'},az:{title:'Əlavə WhatsApp nömrələri',recognize:'Əməkdaş kimi tanı',add:'Nömrə əlavə et',save:'Nömrələri saxla',saving:'Yadda saxlanılır…',saved:'Saxlanıldı',remove:'Nömrəni sil'},en:{title:'Additional WhatsApp numbers',recognize:'Recognize as employee',add:'Add number',save:'Save numbers',saving:'Saving…',saved:'Saved',remove:'Remove number'}}[window.tenantI18n?.language]||{title:'Əlavə WhatsApp nömrələri',recognize:'Əməkdaş kimi tanı',add:'Nömrə əlavə et',save:'Nömrələri saxla',saving:'Yadda saxlanılır…',saved:'Saxlanıldı',remove:'Nömrəni sil'});
   const employeeWaRow=(id,item={})=>{const copy=employeeWaCopy();return `<div data-member-wa-row="${id}" style="display:grid;grid-template-columns:minmax(120px,1fr) auto auto;align-items:center;gap:6px"><input type="tel" data-member-wa-phone value="${esc(item.phone||'')}" placeholder="+994501234567" aria-label="${esc(copy.title)}"><label><input type="checkbox" data-member-wa-recognition ${item.recognition_enabled!==false?'checked':''}> ${esc(copy.recognize)}</label><button type="button" class="outline" data-member-wa-remove aria-label="${esc(copy.remove)}">×</button></div>`;};
-  const notice=(id,text)=>{const n=$(id);n.textContent=text||'';n.classList.toggle('show',!!text)}; const date=v=>{if(!v)return 'Tarix göstərilməyib';const d=new Date(v);return Number.isNaN(d.getTime())?'Tarix göstərilməyib':d.toLocaleString('en-GB',{day:'2-digit',month:'2-digit',year:'numeric',hour:'2-digit',minute:'2-digit'}).replace(',','')};
+  const notice=(id,text)=>{const n=$(id);n.textContent=text||'';n.classList.toggle('show',!!text);
+    if(text&&/^(native(?:Deal|Task|Company|Contact)ModalError|native(?:Deals|Tasks|Companies)Notice|(?:deal|task)FeedPreferenceNotice)$/.test(id))
+      n.setAttribute('role','alert');
+  }; const date=v=>{if(!v)return 'Tarix göstərilməyib';const d=new Date(v);return Number.isNaN(d.getTime())?'Tarix göstərilməyib':d.toLocaleString('en-GB',{day:'2-digit',month:'2-digit',year:'numeric',hour:'2-digit',minute:'2-digit'}).replace(',','')};
   const setLoading=(button,on)=>{button.disabled=on;button.classList.toggle('loading',on)};
   function row(d,customer=false){const name=customer?(d.contact_name||d.name):d.name;const sub=customer?`${d.phone||'Telefon yoxdur'} · ${d.name}`:(d.contact_name||d.phone||'Müştəri göstərilməyib');return `<button class="row" data-deal="${d.kommo_lead_id}"><div><div class="deal-title">${esc(name)}</div><div class="sub">${esc(sub)}</div></div><div class="hide-mobile"><span class="badge">${esc(d.stage_name||'Mərhələ')}</span></div><div class="hide-mobile sub">${esc(d.last_message||'Son mesaj yoxdur')}</div><div class="sub">${date(d.source_updated_at||d.synced_at)}</div></button>`}
   let dealsMounted=false;
@@ -1817,7 +1820,7 @@ body[data-app-ui=kwid] .app-avatar-button{position:relative;border-radius:50%}
     nativeDealRelationContext=null;window.tenantCrmSaveReceipt?.clear('nativeDealSyncReceipt');$('nativeDealForm').reset();$('nativeDealId').value='';$('nativeDealChannel').value='';$('nativeDealConversation').value='';$('nativeDealCompany').dataset.current='';fillNativeStages();$('nativeDealForm').dataset.dirty='false'};$('nativeDealPipeline').onchange=()=>fillNativeStages();
   $('nativeDealStageCombined').onchange=event=>{
     const [pipeline,stage]=JSON.parse(event.target.value);$('nativeDealPipeline').value=pipeline;fillNativeStages(stage);
-  };$('nativeDealForm').onsubmit=async e=>{e.preventDefault();const form=e.currentTarget,button=form.querySelector('[type=submit]');if(button.disabled)return;button.disabled=true;button.dataset.saving='true';const id=$('nativeDealId').value,draft=dialogDealDraft;const body={title:$('nativeDealTitle').value,pipeline_id:$('nativeDealPipeline').value,stage_id:$('nativeDealStage').value,contact_id:$('nativeDealContact').value||null,responsible_id:$('nativeDealResponsible').value||null,channel_id:$('nativeDealChannel').value||null,conversation_id:$('nativeDealConversation').value,description:$('nativeDealDescription').value};
+  };$('nativeDealForm').onsubmit=async e=>{e.preventDefault();const form=e.currentTarget,button=form.querySelector('[type=submit]');if(button.disabled)return;notice('nativeDealModalError','');button.disabled=true;button.dataset.saving='true';const id=$('nativeDealId').value,draft=dialogDealDraft;const body={title:$('nativeDealTitle').value,pipeline_id:$('nativeDealPipeline').value,stage_id:$('nativeDealStage').value,contact_id:$('nativeDealContact').value||null,responsible_id:$('nativeDealResponsible').value||null,channel_id:$('nativeDealChannel').value||null,conversation_id:$('nativeDealConversation').value,description:$('nativeDealDescription').value};
     if(id&&nativeDealRelationContext){
       const x=nativeDealRelationContext,name=$('nativeDealClientName').value.trim(),phone=$('nativeDealClientPhone').value.trim();
       if(name!==(x.client_name_override??x.contact_name??''))body.client_name_override=name;
@@ -1857,7 +1860,7 @@ body[data-app-ui=kwid] .app-avatar-button{position:relative;border-radius:50%}
         localizeNativeDealForm();
       }
       if(form.dataset.exitAfterSave==='true')closeCrmModal('nativeDealModal',{force:true});
-      if(nativeAction('deals','view'))await loadNativeDeals()}catch(e){notice('nativeDealsNotice',nativeRelationError(e));showCrmModalError('nativeDealModalError',{message:nativeRelationError(e)})}finally{button.disabled=false;delete button.dataset.saving;delete form.dataset.exitAfterSave;}};
+      if(nativeAction('deals','view'))await loadNativeDeals()}catch(e){if($('nativeDealModal').classList.contains('show'))showCrmModalError('nativeDealModalError',{message:nativeRelationError(e)});else notice('nativeDealsNotice',nativeRelationError(e))}finally{button.disabled=false;delete button.dataset.saving;delete form.dataset.exitAfterSave;}};
   function discardDialogDealDraft(){
     if(!dialogDealDraft&&!$('nativeDealModal').dataset.standaloneCreate)return;
     $('nativeDealModal').classList.remove('show');
@@ -2704,6 +2707,17 @@ body[data-app-ui=kwid] .app-avatar-button{position:relative;border-radius:50%}
 @keyframes crm-save-turn{to{transform:rotate(360deg)}}
 @media(prefers-reduced-motion:reduce){.crm-header-actions [data-crm-header-save][aria-busy=true]::before{animation:none}}
 #crmSaveSuccess{position:fixed;inset:12px auto auto 50%;transform:translateX(-50%);z-index:16000;max-width:calc(100vw - 24px);padding:10px 16px;border:1px solid var(--brand);border-radius:9px;background:var(--card);color:var(--ink);box-shadow:0 5px 24px #0003;pointer-events:none}
+/* Action warnings sit above CRM cards and never push their contents down. */
+:is(#nativeTaskModalError,#nativeDealModalError,#nativeCompanyModalError,#nativeContactModalError,
+    #taskFeedPreferenceNotice,#dealFeedPreferenceNotice,#nativeTasksNotice,#nativeDealsNotice,#nativeCompaniesNotice,
+    #nativeDealSyncReceipt,#nativeDealInlineSyncReceipt,#nativeContactSyncReceipt,#contactsSyncReceipt,#dealFeedSyncReceipt).show:not(:empty),
+:is(#nativeEntityCard,#dealModal,#taskFlowCard).show [role="alert"].notice:not([hidden]):not(:empty){
+  position:fixed;inset:max(12px,env(safe-area-inset-top)) auto auto 50%;transform:translateX(-50%);z-index:16010;
+  box-sizing:border-box;width:max-content;max-width:min(640px,calc(100vw - 28px));margin:0;
+  padding:10px 16px;border:1px solid var(--danger,#ad3e37);border-radius:9px;
+  color:var(--ink);background:var(--card);box-shadow:0 5px 24px #0003;overflow-wrap:anywhere;
+}
+body:has(.modal.show) :is(#nativeTasksNotice,#nativeDealsNotice,#nativeCompaniesNotice,#taskFeedPreferenceNotice,#dealFeedPreferenceNotice,#contactsSyncReceipt,#dealFeedSyncReceipt){display:none}
 .crm-header-actions button:focus-visible{outline:2px solid var(--brand);outline-offset:2px}
 .crm-header-actions .crm-header-menu{position:relative}
 .crm-header-actions .crm-header-menu>button{padding-inline:12px;background:transparent;color:var(--ink);border:0;box-shadow:none}
