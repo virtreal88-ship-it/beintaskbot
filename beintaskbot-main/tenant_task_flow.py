@@ -334,6 +334,9 @@ def _rows(cur, profile, source, *, task_id=None, request_id=None, limit=None, se
     _task_customers(cur, profile, source, result)
     from tenant_task_customer import project as project_customer
     project_customer(cur,profile,source,result,detail=bool(task_id))
+    if task_id and result:
+        from tenant_task_deal_binding import project as project_deal_binding
+        project_deal_binding(cur,profile,result[0],binding=binding)
     return result
 
 

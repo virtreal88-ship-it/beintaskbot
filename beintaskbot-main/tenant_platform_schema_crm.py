@@ -17,6 +17,8 @@ def migrate_crm_schema(cur) -> None:
     migrate_local_kommo(cur)
     from tenant_task_customer import migrate as migrate_task_customer
     migrate_task_customer(cur)
+    from tenant_task_deal_binding import migrate as migrate_task_deal_binding
+    migrate_task_deal_binding(cur)
     migrate_board_columns(cur)
     migrate_crm_identity_schema(cur)
     migrate_native_contacts(cur)

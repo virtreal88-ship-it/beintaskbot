@@ -1,0 +1,212 @@
+"""Task/deal association in this CRM only; upstream Kommo records are unchanged."""
+import hashlib
+import json
+from uuid import uuid4
+
+from tenant_crm_native_access import CRMAccessError, scoped_sql
+from tenant_crm_relation_identity import current_binding, lock_read_binding
+from tenant_deal_feed_tasks import kommo_target
+from tenant_kommo_board_provenance import require as require_proof
+from tenant_linear_policy import TenantLinearError
+from tenant_task_flow import TaskFlowError, _attempt, _positive, _rows, _uuid
+
+
+def migrate(cur):
+    cur.execute("""CREATE TABLE IF NOT EXISTS saas_crm_task_deal_bindings (
+      tenant_id UUID NOT NULL REFERENCES saas_tenants(id) ON DELETE CASCADE,
+      task_source TEXT NOT NULL CHECK(task_source IN ('native','kommo')), task_ref TEXT NOT NULL,
+      task_account TEXT NOT NULL, task_generation TEXT NOT NULL, revision UUID NOT NULL,
+      deal_source TEXT CHECK(deal_source IN ('native','kommo')), deal_ref TEXT,
+      deal_account TEXT, deal_generation TEXT, changed_by BIGINT NOT NULL,
+      changed_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+      PRIMARY KEY(tenant_id,task_source,task_ref,task_account,task_generation),
+      CHECK ((deal_source IS NULL)=(deal_ref IS NULL)))""")
+
+
+def _scope(binding):
+    return (binding.account_id,binding.connection_generation) if binding else ('','')
+
+
+def _target(cur, profile, source, ident, binding=None):
+    if source == 'native':
+        pred,args=scoped_sql(profile,'deals','view','d')
+        cur.execute(f"""SELECT d.id::text AS id,d.title AS name FROM saas_crm_native_deals d
+          WHERE d.tenant_id=%s::uuid AND d.id=%s::uuid AND d.archived_at IS NULL AND ({pred})""",
+          (profile['tenant_id'],_uuid(ident),*args))
+        row=cur.fetchone()
+        return {'source':'native',**row} if row else None
+    try:
+        _,row,_=kommo_target(cur,profile,ident,binding=binding)
+    except (CRMAccessError,TaskFlowError,ValueError):
+        return None
+    return {'source':'kommo','id':str(ident),'name':row.get('name') or ''}
+
+
+def _saved(cur, tenant, source, ident, scope):
+    cur.execute("""SELECT revision::text,deal_source,deal_ref,deal_account,deal_generation
+      FROM saas_crm_task_deal_bindings WHERE tenant_id=%s::uuid AND task_source=%s
+      AND task_ref=%s AND task_account=%s AND task_generation=%s""",(tenant,source,ident,*scope))
+    return cur.fetchone()
+
+
+def project(cur, profile, row, binding=None):
+    tenant,source=profile['tenant_id'],row['source']
+    cur.execute("SELECT to_regclass('saas_crm_task_deal_bindings') IS NOT NULL AS ready")
+    if not cur.fetchone()['ready']:
+        return
+    binding=binding or current_binding(cur,tenant,lock=False)
+    if source=='kommo' and not binding:
+        return
+    saved=_saved(cur,tenant,source,str(row['id']),_scope(binding if source=='kommo' else None))
+    legacy= ('kommo',row.get('kommo_lead_id')) if source=='kommo' else (
+        ('native',row.get('related_deal_id')) if row.get('related_deal_id') else ('kommo',row.get('related_kommo_deal_id')))
+    target= None
+    if saved:
+        kind,ref=saved['deal_source'],saved['deal_ref']
+        if ref and (kind=='native' or _scope(binding)==(saved['deal_account'],saved['deal_generation'])):
+            target=_target(cur,profile,kind,ref,binding)
+    elif legacy[1]:
+        target=_target(cur,profile,*legacy,binding)
+    rev=hashlib.sha256(json.dumps([tenant,str(profile['telegram_id']),source,row['id'],_scope(binding),
+        dict(saved) if saved else legacy,str(row.get('updated_at') or ''),str(row.get('source_revision') or '')],
+        sort_keys=True,default=str).encode()).hexdigest()
+    row['task_deal_binding']={'link':target,'linked':bool(saved['deal_ref'] if saved else legacy[1]),
+        'editable':row.get('can_edit_customer') is True,'revision':rev}
+    if saved:
+        row.pop('related_deal_id',None);row.pop('related_kommo_deal_id',None)
+        if target and target['source']=='native':
+            row['related_deal_id']=target['id'];row['ordinary_deal_read']=True
+        if target and target['source']=='kommo':
+            row['related_kommo_deal_id']=target['id'];row['related_kommo_deal_title']=target['name']
+
+
+def _task(cur, profile, source, ident, *, write=False):
+    tenant=profile['tenant_id']
+    binding=lock_read_binding(cur,tenant) if write else current_binding(cur,tenant,lock=False)
+    if write and source=='native':
+        cur.execute("SELECT id FROM saas_crm_native_tasks WHERE tenant_id=%s::uuid AND id=%s::uuid AND archived_at IS NULL FOR UPDATE",(tenant,ident))
+        if not cur.fetchone():
+            raise TaskFlowError('task_not_found',404)
+    if source=='kommo':
+        if not binding:
+            raise TaskFlowError('task_not_found',404)
+        if write:
+            from tenant_task_customer import _kommo_write_scope
+            require_proof(cur,binding,'tasks',ident,None,allow_latest=True)
+            if not _kommo_write_scope(cur,profile,binding,ident,lock=True):
+                raise TaskFlowError('task_forbidden',403)
+    rows=_rows(cur,profile,source,task_id=ident)
+    if not rows:
+        raise TaskFlowError('task_not_found',404)
+    task=rows[0]
+    if (task.get('task_deal_binding') or {}).get('editable') is not True:
+        raise TaskFlowError('task_forbidden',403)
+    return task,binding
+
+
+def search(profile, source, ident, term):
+    from tenant_policy import TenantPolicy
+    term=str(term or '').strip()[:100]
+    def op(cur,current,_):
+        task,binding=_task(cur,current,source,ident)
+        pred,args=scoped_sql(current,'deals','view','d')
+        cur.execute(f"""SELECT d.id::text AS id,d.title AS name FROM saas_crm_native_deals d
+          WHERE d.tenant_id=%s::uuid AND d.archived_at IS NULL AND ({pred})
+          AND (strpos(lower(coalesce(d.title,'')),lower(%s))>0 OR strpos(d.id::text,lower(%s))>0)
+          ORDER BY d.created_at DESC,d.id LIMIT 15""",(current['tenant_id'],*args,term,term))
+        items=[{'source':'native',**r} for r in cur.fetchall()]
+        policy=TenantPolicy(current)
+        if binding and policy.kommo_access() and policy.action_scope('deals','view') in (None,'all'):
+            cur.execute("""SELECT kommo_lead_id::text AS id FROM saas_crm_deals
+              WHERE tenant_id=%s::uuid AND deleted_at IS NULL
+              AND (strpos(lower(coalesce(name,'')),lower(%s))>0 OR strpos(kommo_lead_id::text,%s)>0)
+              ORDER BY kommo_lead_id DESC LIMIT 40""",(current['tenant_id'],term,term))
+            ids=[row['id'] for row in cur.fetchall()]
+            for deal in ids:
+                if item:=_target(cur,current,'kommo',deal,binding):
+                    items.append(item)
+                if len(items)>=30:
+                    break
+        return items
+    return _attempt(profile,op)
+
+
+def change(profile, source, ident, payload):
+    if set(payload)!={'deal','revision'}:
+        raise TaskFlowError('task_invalid_query')
+    deal=payload['deal']
+    if deal is not None and (not isinstance(deal,dict) or set(deal)!={'source','id'}
+            or deal['source'] not in ('native','kommo') or not isinstance(deal['id'],str)):
+        raise TaskFlowError('task_invalid_query')
+    def op(cur,current,_):
+        task,binding=_task(cur,current,source,ident,write=True)
+        if payload['revision']!=task['task_deal_binding']['revision']:
+            raise TaskFlowError('task_stale',409)
+        target=_target(cur,current,deal['source'],deal['id'],binding) if deal else None
+        if deal and not target:
+            raise TaskFlowError('deal_unavailable',404)
+        tenant=current['tenant_id']
+        scope=_scope(binding if source=='kommo' else None)
+        target_scope=_scope(binding if target and target['source']=='kommo' else None)
+        cur.execute("""INSERT INTO saas_crm_task_deal_bindings
+          (tenant_id,task_source,task_ref,task_account,task_generation,revision,
+           deal_source,deal_ref,deal_account,deal_generation,changed_by)
+          VALUES (%s::uuid,%s,%s,%s,%s,%s::uuid,%s,%s,%s,%s,%s)
+          ON CONFLICT (tenant_id,task_source,task_ref,task_account,task_generation) DO UPDATE
+          SET revision=EXCLUDED.revision,deal_source=EXCLUDED.deal_source,deal_ref=EXCLUDED.deal_ref,
+              deal_account=EXCLUDED.deal_account,deal_generation=EXCLUDED.deal_generation,
+              changed_by=EXCLUDED.changed_by,changed_at=now()""",
+          (tenant,source,ident,*scope,str(uuid4()),target and target['source'],target and target['id'],
+           *target_scope,current['telegram_id']))
+        if source=='native':
+            cur.execute("""UPDATE saas_crm_native_tasks SET deal_id=%s::uuid,updated_at=now()
+               WHERE tenant_id=%s::uuid AND id=%s::uuid""",
+               (target['id'] if target and target['source']=='native' else None,tenant,ident))
+        rows=_rows(cur,current,source,task_id=ident)
+        if not rows:
+            raise TaskFlowError('task_not_found',404)
+        return rows[0]['task_deal_binding']
+    return _attempt(profile,op)
+
+
+def handler(member, origin, logger):
+    from aiohttp import web
+    from tenant_task_flow import query
+    from worker_crm_capacity import CapacityUnavailable, record_read_io, session_io, with_capacity_response
+
+    @with_capacity_response
+    async def handle(request):
+        try:
+            profile=await session_io.run(member,request)
+            if not profile:
+                raise TaskFlowError('task_forbidden',403)
+            query(request,profile,required=True)
+            source=request.query.get('source')
+            if source not in ('native','kommo'):
+                raise TaskFlowError('task_invalid_query')
+            ident=(_uuid if source=='native' else _positive)(request.query.get('task_id'))
+            if request.method=='GET':
+                data={'items':await record_read_io.run(search,profile,source,ident,request.query.get('q',''))}
+            else:
+                if request.headers.get('Origin','').rstrip('/')!=origin.rstrip('/') or request.content_type!='application/json':
+                    raise TaskFlowError('task_forbidden',403)
+                if request.content_length is not None and request.content_length>4096:
+                    raise TaskFlowError('task_invalid_query',413)
+                raw=await request.read()
+                if len(raw)>4096:
+                    raise TaskFlowError('task_invalid_query',413)
+                payload=json.loads(raw)
+                if not isinstance(payload,dict):
+                    raise TaskFlowError('task_invalid_query')
+                data={'binding':await record_read_io.run(change,profile,source,ident,payload)}
+            return web.json_response({'success':True,**data},headers={'Cache-Control':'no-store'})
+        except CapacityUnavailable:
+            raise
+        except (TaskFlowError,TenantLinearError,CRMAccessError) as e:
+            return web.json_response({'success':False,'error':getattr(e,'code','task_unavailable')},status=e.status,headers={'Cache-Control':'no-store'})
+        except (ValueError,TypeError):
+            return web.json_response({'success':False,'error':'task_invalid_query'},status=400,headers={'Cache-Control':'no-store'})
+        except Exception:
+            logger.exception('Task deal binding unavailable')
+            return web.json_response({'success':False,'error':'task_unavailable'},status=503,headers={'Cache-Control':'no-store'})
+    return handle
