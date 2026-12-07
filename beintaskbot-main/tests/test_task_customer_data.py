@@ -125,7 +125,9 @@ def test_kommo_task_contact_link_and_detach_are_local_and_generation_bound(task_
             async with http.get(route,params={**_identity(),'source':'kommo','task_id':'501','customer_search':'Synthetic task'},headers=headers(owner)) as r:
                 assert r.status==200 and [c['id'] for c in (await r.json())['customers']]==[CONTACT]
             async with http.get(route,params={**_identity(B,22),'source':'kommo','task_id':'501','customer_search':'Synthetic task'},headers=headers(tenant_b)) as r:
-                assert r.status in (403,404)
+                assert r.status in (403,404,409)
+                denied=await r.json()
+                assert not denied.get('success') and not denied.get('customers') and str(CONTACT) not in str(denied)
             cmd=dict(action='set_contact',source='kommo',task_id='501',contact_id=CONTACT,
                      expected_customer_revision=body['task']['customer_revision'])
             async with http.put(route,params=_identity(A,83),headers=headers(outsider),json=cmd) as r:
