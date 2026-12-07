@@ -158,7 +158,7 @@ assert(origin && mode && actor && nativeId, 'Required isolated HTTP fixture is m
     assert.deepEqual(await page.locator('#view-customers .top .crm-toolbar-actions button').evaluateAll(nodes=>nodes.map(node=>node.id).sort()),
       ['customersRefresh','nativeContactCreate'],'Contacts have no legacy force-sync control');
     assert.deepEqual(await page.locator('#contactsSource option').evaluateAll(nodes=>nodes.map(node=>node.value)),['native','kommo']);
-    assert.equal(await page.locator('#view-customers').evaluate(node=>node.scrollWidth<=node.clientWidth+1),true,'No horizontal clipping');
+    assert.equal(await page.locator('#customersList').evaluate(node=>{const box=node.getBoundingClientRect();return document.documentElement.scrollWidth<=innerWidth+1&&box.left>=-1&&box.right<=innerWidth+1;}),true,'No horizontal clipping');
 
     await screenshot('native-list');
     if(mode.startsWith('native403_')) {

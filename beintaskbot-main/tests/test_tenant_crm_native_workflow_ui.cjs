@@ -43,7 +43,7 @@ const w=dom.window,d=w.document,wait=()=>new Promise(resolve=>setTimeout(resolve
  assert.equal(contacts.length,1);assert(d.getElementById('customersList').textContent.includes('New contact'),'contact list refreshes after API save');
  w.tenantAppNavigate('deals',true);await wait();d.getElementById('nativeDealCreate').click();await wait();
  d.getElementById('nativeDealTitle').value='New deal';d.getElementById('nativeDealPipeline').value='pipeline-1';d.getElementById('nativeDealStage').value='stage-1';d.getElementById('nativeDealForm').requestSubmit();await wait();await wait();
- assert.equal(deals.length,1);assert(d.getElementById('nativeDealsList').textContent.includes('New deal'),'deal list refreshes after API save');
+ assert.equal(deals.length,1);assert(d.getElementById('dealsList').textContent.includes('New deal'),'deal list refreshes after API save');
  w.tenantAppNavigate('tasks',true);await wait();d.getElementById('nativeTaskCreate').click();await wait();
  d.getElementById('nativeTaskText').value='Past due test task';d.getElementById('nativeTaskResponsible').value='7';d.getElementById('nativeTaskDue').value='2020-01-01T10:00';d.getElementById('nativeTaskForm').requestSubmit();await wait();await wait();
  assert.equal(tasks.length,1);assert.equal(writes.find(x=>x.path==='/api/platform/crm/native/tasks'&&x.method==='POST').body.due_at,'2020-01-01T06:00:00.000Z');assert(d.getElementById('nativeTasksList').textContent.includes('Past due test task'),'task list refreshes after API save');

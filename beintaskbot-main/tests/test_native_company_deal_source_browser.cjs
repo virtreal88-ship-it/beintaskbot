@@ -38,7 +38,8 @@ const server=http.createServer((req,res)=>{const u=new URL(req.url,'http://fixtu
    const companyNumber=page.locator('[data-company-panel=general] [data-i18n=companyRegistrationNumber]');
    assert.equal(await companyNumber.innerText(),'Qeydiyyat nömrəsi');
    assert.match(await page.locator('#companySearch').getAttribute('placeholder'),/qeydiyyat nömrəsi/);
-   await page.locator('#nativeEntityCard :is([data-crm-header-save],[data-native-card-edit]):visible').click();
+   await page.locator('#nativeEntityCard [data-crm-header-close]:visible').click();
+   await page.locator(`#nativeCompaniesList [data-native-edit="company:${ids.company}"]`).click();
    const account=page.locator('#nativeCompanyOperatorAccount');
    await account.waitFor();assert.equal(await account.inputValue(),'@test');
    assert(await page.locator('#nativeCompanyModal').getByLabel('Qeydiyyat nömrəsi',{exact:true}).isVisible());

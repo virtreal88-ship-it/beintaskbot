@@ -568,7 +568,7 @@ async function checkDealDialogueRecovery(browser){
       assert(!/Айгюн Мамедова|\+994/.test(await modal.locator('.modal-head').textContent()));
       assert.equal(await modal.getByRole('tab',{name:'Чат',exact:true}).getAttribute('aria-selected'),'true');
       if(width<900)await modal.locator('[data-deal-pane=data]').click();
-      assert.equal(await modal.getByRole('button',{name:'Удалить',exact:true}).isVisible(),native&&!limited);
+      assert.equal(await modal.getByRole('button',{name:'Действия',exact:true}).isVisible(),native&&!limited);
       const info=modal.locator('.deal-info-panel');
       if(longDetails){
         assert.equal(await info.getByRole('heading',{name:'Контакт',exact:true}).count(),0);
@@ -683,22 +683,25 @@ async function checkDealDialogueRecovery(browser){
           await page.evaluate(()=>{delete visualViewport.height;visualViewport.dispatchEvent(new Event('resize'));});
         }
         if(native){
-          const stage=modal.getByRole('combobox',{name:'Стадия сделки'});
+          if(width<900)await modal.locator('[data-deal-pane=data]').click();
+          const stage=modal.locator('[data-deal-edit-field=stage_id]'),save=modal.locator('[data-crm-header-save]');
           await page.evaluate(()=>{dealProof.rejectMove=true;});
           await stage.selectOption('3');
+          await save.click();
           await modal.getByText('Смена этапа отклонена',{exact:true}).waitFor();
-          assert.equal(await stage.inputValue(),'2');
+          assert.equal(await stage.inputValue(),'3','failed save keeps the requested value');
           await page.evaluate(()=>{dealProof.rejectMove=false;});
-          await stage.selectOption('3');
-          await page.waitForFunction(()=>document.querySelector('.deal-stage-trigger').value==='3'&&!document.querySelector('.deal-stage-trigger').disabled);
+          await save.click();
+          await page.locator('#crmSaveSuccess:visible').waitFor();
           assert.equal(await stage.inputValue(),'3');
-          await modal.locator('.modal-head .close').click();
+          const title=modal.locator('#nativeEntityTitle input');
+          assert.equal(await title.inputValue(),'Подключение кассового модуля');
+          assert.equal(await modal.locator('form [data-deal-edit-field=title]').count(),0,'the single title input lives in the heading');
+          assert.equal(await page.locator('#nativeDealModal.show').count(),0);
+          await modal.locator('[data-crm-header-close]').click();
           await open(page,true);
-          assert.equal(await stage.inputValue(),'3');
           if(width<900)await modal.locator('[data-deal-pane=data]').click();
-          await modal.locator(':is([data-crm-header-save],[data-native-card-edit]):visible').click();
-          await page.locator('#nativeDealModal.show').waitFor();
-          assert.equal(await page.locator('#nativeDealTitle').inputValue(),'Подключение кассового модуля');
+          assert.equal(await stage.inputValue(),'3');
         }else{
           await modal.locator('#chatText').fill('Черновик');
           await modal.getByRole('tab',{name:'Лента'}).click();
@@ -728,11 +731,12 @@ async function checkDealDialogueRecovery(browser){
       if(native&&linking==='none'&&!limited){
         await modal.locator('[data-deal-pane=data]').click();
         const remove=modal.getByRole('button',{name:'Удалить',exact:true});
+        const menu=modal.getByRole('button',{name:'Действия',exact:true});
         await page.evaluate(()=>{window.confirm=()=>false;});
-        await remove.click();
+        await menu.click();await remove.click();
         assert.equal(await page.evaluate(()=>dealProof.requests.filter(r=>r.body?.action==='archive').length),0);
         await page.evaluate(()=>{window.confirm=()=>true;});
-        await remove.click();
+        await menu.click();await remove.click();
         await modal.waitFor({state:'hidden'});
         assert.equal(await page.evaluate(()=>dealProof.archived),true);
         assert.equal(await page.evaluate(()=>dealProof.requests.filter(r=>r.body?.action==='archive').length),1);

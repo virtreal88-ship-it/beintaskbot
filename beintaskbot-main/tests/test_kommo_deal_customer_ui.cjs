@@ -35,9 +35,10 @@ const api=(path,opt)=>{
   assert.deepEqual(calls[0].body,{lead_id:'42',contact_name:'CRM <literal>',contact_phone:'+994509999999',expected_customer_revision:'a'.repeat(64)});
   finish({customer:{contact_name:'CRM <literal>',contact_phone:'+994509999999',customer_revision:'b'.repeat(64),customer_local_fields:['name','phone']}});
   await tick();
-  assert(d.body.textContent.includes('CRM <literal>'));
-  assert(d.body.textContent.includes('+994509999999'));
-  d.querySelector('[data-deal-customer-edit]').click();
+  assert.equal(name.value,'CRM <literal>');
+  assert.equal(phone.value,'+994509999999');
+  assert.equal(d.querySelector('[data-deal-customer-edit]'),null);
+  assert.equal(d.querySelector('[data-deal-customer-form]'),form);
   d.querySelector('[data-deal-customer-form]').dispatchEvent(new w.Event('submit',{bubbles:true,cancelable:true}));
   assert.equal(calls[1].body.expected_customer_revision,'b'.repeat(64));
   w.tenantKommoDealCard.mount({host,deal:{...base,can_edit_customer:false},api,isCurrent:active});

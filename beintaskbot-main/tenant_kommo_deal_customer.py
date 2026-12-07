@@ -3,7 +3,7 @@ import hashlib
 import json
 import re
 from dataclasses import asdict
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 from aiohttp import web
 from tenant_crm_relation_identity import lock_read_binding
@@ -43,9 +43,85 @@ def _parts(binding, ident, raw_proof, row, overlay):
     value=dict(contact_name=local['name'] if local.get('name') is not None else old_name,
                contact_phone=local['phone'] if local.get('phone') is not None else old_phone)
     revision=[asdict(binding),str(ident),raw_proof,str(local.get('revision') or ''),old_name,old_phone]
+    if (overlay or {}).get('revision'):
+        revision.append(overlay['revision'])
     value['customer_revision']=hashlib.sha256(json.dumps(revision,ensure_ascii=False,separators=(',',':')).encode()).hexdigest()
     value['customer_local_fields']=[field for field in ('name','phone') if local.get(field) is not None]
     return value,local
+
+
+def _editor_fields(row, overlay):
+    saved=(overlay or {}).get('deal_fields') or {}
+    return dict(title=saved.get('title',row.get('name') or (row.get('raw') or {}).get('name') or ''),
+                description=saved.get('description',''), contact_id=saved.get('contact_id'),
+                company_id=saved.get('company_id'), responsible_id=saved.get('responsible_id'),
+                pipeline_id=str(row.get('pipeline_id') or ''), stage_id=str(row.get('status_id') or ''))
+
+
+def _edit_details(cur, profile, original, effective, overlay, patch):
+    from tenant_crm_native_access import locked_resource
+    from tenant_kommo_deal_move import stage_choices, positive
+    from tenant_kommo_local_deal import stage_value
+    tenant=profile['tenant_id']
+    old=_editor_fields(effective,overlay)
+    next_overlay=dict(overlay or {})
+    details=dict(next_overlay.get('deal_fields') or {})
+    changed=[]
+    for key, limit in [('title',240),('description',12000)]:
+        value=patch[key]
+        if not isinstance(value,str) or len(value)>limit or any((ord(c)<32 and ord(c) not in (9,10,13)) or ord(c)==127 for c in value):
+            raise TaskFlowError('deal_invalid_fields')
+        value=value.strip()
+        if key=='title' and not value:
+            raise TaskFlowError('deal_invalid_fields')
+        if value!=old[key]:
+            details[key]=value
+            changed.append(key)
+    for key,module,table in [('contact_id','customers','saas_crm_native_contacts'),('company_id','companies','saas_crm_native_companies')]:
+        value=patch[key]
+        if value is not None:
+            try:
+                value=str(UUID(value))
+            except (ValueError,TypeError,AttributeError):
+                raise TaskFlowError('deal_invalid_fields') from None
+        if value==old[key]:
+            continue
+        if value and not locked_resource(cur,profile,module,'view',table,tenant,value):
+            raise TaskFlowError('deal_related_record_unavailable',404)
+        details[key]=value
+        changed.append(key)
+    actor=patch['responsible_id']
+    if actor is not None:
+        try:
+            actor=positive(actor)
+        except ValueError:
+            raise TaskFlowError('deal_invalid_fields') from None
+    actor=str(actor) if actor else None
+    if actor!=old['responsible_id']:
+        if actor:
+            cur.execute("""SELECT 1 FROM saas_tenant_members WHERE tenant_id=%s::uuid
+                        AND telegram_id=%s AND active=TRUE FOR SHARE""",(tenant,actor))
+            if not cur.fetchone():
+                raise TaskFlowError('deal_related_record_unavailable',404)
+        details['responsible_id']=actor
+        changed.append('responsible_id')
+    try:
+        pipeline,stage=positive(patch['pipeline_id']),positive(patch['stage_id'])
+    except ValueError:
+        raise TaskFlowError('deal_invalid_fields') from None
+    current={'pipeline_id':effective['pipeline_id'],'stage_id':effective['status_id']}
+    target={'pipeline_id':pipeline,'stage_id':stage}
+    if current!=target:
+        source={'pipeline_id':original['pipeline_id'],'stage_id':original['status_id']}
+        readable=stage_choices(profile,target=False)
+        if (source not in readable or current not in readable or target not in stage_choices(profile)
+                or (pipeline!=current['pipeline_id'] and stage==142)):
+            raise TaskFlowError('kommo_stage_forbidden',403)
+        next_overlay.update(stage_value(profile,pipeline,stage))
+        changed.extend(['pipeline_id','stage_id'])
+    if details:
+        next_overlay['deal_fields']=details
+    return next_overlay,changed
 
 
 def display(binding, ident, raw_proof, profile, original, effective, overlay):
@@ -53,6 +129,8 @@ def display(binding, ident, raw_proof, profile, original, effective, overlay):
         return effective
     fields,_ = _parts(binding,ident,raw_proof,original,overlay)
     effective={**effective,**fields,'can_edit_customer':can_edit(profile,original,effective)}
+    if effective['can_edit_customer']:
+        effective['form_details']=_editor_fields(effective,overlay)
     if 'phone' in fields['customer_local_fields']:
         effective['phone']=fields['contact_phone']
     return effective
@@ -74,8 +152,13 @@ def _phone(value):
 
 
 def update(profile,data):
-    if not isinstance(data,dict) or set(data)!={'lead_id','contact_name','contact_phone','expected_customer_revision'}:
+    baseline={'lead_id','contact_name','contact_phone','expected_customer_revision'}
+    keys={'title','description','pipeline_id','stage_id','contact_id','company_id','responsible_id'}
+    if not isinstance(data,dict) or set(data) not in (baseline,baseline|{'fields'}):
         raise TaskFlowError('deal_invalid_customer')
+    patch=data.get('fields')
+    if 'fields' in data and (not isinstance(patch,dict) or set(patch)!=keys):
+        raise TaskFlowError('deal_invalid_fields')
     if not isinstance(data['lead_id'],str):
         raise TaskFlowError('deal_invalid_customer')
     ident=_positive(data['lead_id'])
@@ -105,13 +188,18 @@ def update(profile,data):
                     phone=raw_phone if raw_phone==fields['contact_phone'] else _phone(raw_phone))
         previous={key:local.get(key) for key in values}
         next_values={key:previous[key] if values[key]==fields['contact_'+key] else values[key] or None for key in values}
-        if next_values!=previous:
-            new={**next_values,'revision':str(uuid4())}
-            write(cur,binding,'leads',ident,{**(overlay or {}),'customer':new})
-            audit(cur,binding,actor,'kommo_deal_customer_local','kommo_lead',ident,
-                  {'updated_fields':[key for key in values if next_values[key]!=previous[key]]})
-            fields,_=_parts(binding,ident,proof,original,{**(overlay or {}),'customer':new})
-        return {**fields,'can_edit_customer':True}
+        next_overlay,changed=(_edit_details(cur,current,original,effective,overlay,patch)
+                              if patch is not None else (dict(overlay or {}),[]))
+        changed.extend(key for key in values if next_values[key]!=previous[key])
+        if changed:
+            next_overlay['customer']={**next_values,'revision':str(uuid4())}
+            write(cur,binding,'leads',ident,next_overlay)
+            audit(cur,binding,actor,'kommo_deal_customer_local','kommo_lead',ident,{'updated_fields':changed})
+            fields,_=_parts(binding,ident,proof,original,next_overlay)
+        result={**fields,'can_edit_customer':True}
+        if patch is not None:
+            result['form_details']=_editor_fields(project(original,next_overlay,proof),next_overlay)
+        return result
     return _attempt(profile,save)
 
 

@@ -48,6 +48,19 @@
     .deal-card-main{display:flex;flex-direction:column;min-height:0;min-width:0;overflow:hidden}
     .deal-card-layout :is(.deal-info-panel,.deal-card-main){margin:0;min-height:0;min-width:0;border:1px solid var(--line);border-radius:12px;background:var(--card);overscroll-behavior:contain}
     .deal-card-layout .deal-info-panel{overflow:auto;padding:16px}
+    .deal-fields-grid{display:grid;grid-template-columns:minmax(0,1fr);gap:8px;margin-block:0 14px}
+    .deal-fields-grid label{display:grid;gap:5px;min-width:0}
+    .deal-fields-grid :is(input,select,textarea){width:100%;min-width:0;min-height:44px;padding:9px 12px;color:var(--ink);background:var(--card);border:1px solid var(--line);border-radius:8px;font:inherit}
+    .deal-fields-grid [name=stage_id]{background:var(--app-accent-soft,var(--paper))}
+    .deal-conversation .deal-chat-identity h2.deal-editable-heading{min-width:0;flex:1;display:block;overflow:visible;white-space:nowrap}
+    :is(#dealModal,#nativeEntityCard) .deal-editable-heading .deal-heading-input{box-sizing:border-box;width:min(100%,var(--deal-title-width,100%));max-width:100%;min-width:0;padding:2px 5px;margin-inline-start:-5px;min-height:32px;font:inherit;font-weight:inherit;line-height:inherit;color:inherit;background:transparent!important;border:1px solid transparent!important;border-radius:8px;text-overflow:ellipsis;box-shadow:none!important;outline:none!important}
+    :is(#dealModal,#nativeEntityCard) .deal-editable-heading .deal-heading-input:focus{background:var(--card)!important;border-color:var(--app-line,var(--line))!important}
+    .deal-conversation :is(.deal-heading-input,.kommo-customer-editor :is(input,select,textarea)):focus{
+      outline:0!important;box-shadow:none!important
+    }
+    .deal-fields-grid textarea{min-height:95px;resize:vertical}
+    .deal-fields-grid [disabled]{opacity:.65}
+    .deal-stage-bar:has(+ section .deal-fields-grid){display:none}
     .deal-info-panel>h3{margin:0 0 12px;font-size:16px}
     .deal-info-panel,.deal-feed-panel,.deal-chat-history{scrollbar-width:thin;touch-action:pan-y;overscroll-behavior:contain}
     :is(.deal-info-panel,.deal-feed-panel,.deal-chat-history)::-webkit-scrollbar{width:6px}
@@ -297,11 +310,18 @@
         modalCard.style.removeProperty('--deal-viewport-top');
       }
     };
-    const resize=()=>{display();size();};
+    const syncTitleWidth=()=>{
+      if(!media?.matches){identity.style.removeProperty('--deal-title-width');return;}
+      const width=info.getBoundingClientRect().width;
+      if(width>0)identity.style.setProperty('--deal-title-width',width+'px');
+    };
+    const titleWidthObserver=typeof ResizeObserver==='function'?new ResizeObserver(syncTitleWidth):null;
+    titleWidthObserver?.observe(info);
+    const resize=()=>{display();size();syncTitleWidth();};
     media?.addEventListener?.('change',resize);viewport?.addEventListener('resize',size);viewport?.addEventListener('scroll',size);
     const observer=new MutationObserver(()=>{
       if(host.contains(columns))return;
-      observer.disconnect();media?.removeEventListener?.('change',resize);viewport?.removeEventListener('resize',size);viewport?.removeEventListener('scroll',size);
+      observer.disconnect();titleWidthObserver?.disconnect();media?.removeEventListener?.('change',resize);viewport?.removeEventListener('resize',size);viewport?.removeEventListener('scroll',size);
       if(!host.querySelector('.deal-card-columns')){
         modalCard.style.removeProperty('--deal-viewport-height');modalCard.style.removeProperty('--deal-viewport-top');
       }
@@ -332,60 +352,127 @@
     }
     return {dialog,chat,history,composer,entry,chatCalls,companyHost,select};
   }
+  function mountFields(form, initial, heading){
+    const c=copy(),l=detailsCopy(),locale=window.tenantI18n?.language;
+    const title=({ru:'Название',en:'Title',az:'Sövdələşmənin adı'})[locale]||'Sövdələşmənin adı';
+    const stage=({ru:'Этап',en:'Stage',az:'Mərhələ'})[locale]||'Mərhələ';
+    const empty=({ru:'Не выбрано',en:'Not selected',az:'Seçilməyib'})[locale]||'Seçilməyib';
+    const ownKeys=['title','pipeline_id','stage_id','contact_id','company_id','responsible_id','description'];
+    const grid=document.createElement('div');grid.className='deal-fields-grid';
+    const fields={};
+    for(const [key,label,tag] of [['stage_id',stage,'select'],['title',title,'input'],['pipeline_id',c.pipeline,'select'],['contact_id',c.contact,'select'],['company_id',c.company,'select'],['responsible_id',c.responsible,'select'],['description',c.description,'textarea']]){
+      const wrapper=document.createElement('label'),field=document.createElement(tag);
+      field.name=key;field.dataset.dealEditField=key;
+      if(tag==='select'){
+        const value=String(initial[key]??'');
+        field.add(new Option(initial.labels?.[key]||empty,value));field.disabled=true;
+      }else{field.value=initial[key]||'';field.maxLength=key==='title'?240:12000;field.required=(key==='title');}
+      wrapper.append(label,field);grid.append(wrapper);fields[key]=field;
+    }
+    form.prepend(grid);
+    // Reuse one editor control: the title remains part of the same form even
+    // though its input lives in the existing card heading.
+    if(heading){
+      const field=fields.title,wrapper=field.parentElement;
+      const modal=heading.closest('[role=dialog],.modal-card')?.parentElement;
+      form.id=modal?.id==='nativeEntityCard'?'nativeDealInlineForm':'kommoDealInlineForm';
+      field.setAttribute('form',form.id);field.setAttribute('aria-label',title);field.className='deal-heading-input';
+      heading.classList.add('deal-editable-heading');heading.setAttribute('aria-label',field.value);heading.replaceChildren(field);wrapper.remove();
+      field.addEventListener('input',()=>{heading.setAttribute('aria-label',field.value);form.dispatchEvent(new Event('input'));});
+    }
+    const mergeAfterStage=(...labels)=>fields.stage_id.parentElement.after(...labels);
+
+    const addOptions=(field,items,selected,allowed,fallback,allowEmpty=true)=>{
+      if(!Array.isArray(items)||!allowed)return;
+      const candidate=String(selected??'');
+      field.replaceChildren();
+      if(allowEmpty)field.add(new Option(fallback||empty,''));
+      for(const [value,label] of items)field.add(new Option(label,String(value)));
+      if(candidate&&!Array.from(field.options).some(option=>option.value===candidate))
+        field.add(new Option(initial.labels?.[field.name]||empty,candidate));
+      field.value=candidate;
+      field.disabled=!items.length&&!candidate;
+    };
+    const fill=({pipelines,contacts,companies,members,allowCompany=true}={})=>{
+      if(Array.isArray(pipelines)&&pipelines.length){
+        const stageValues=(pid,selected)=>{
+          const group=pipelines.find(p=>String(p.id)===pid),ids=group?.stages||[];
+          addOptions(fields.stage_id,ids,selected,Boolean(group),empty,false);
+          if(!fields.stage_id.value&&ids.length)fields.stage_id.value=String(ids[0][0]);
+          fields.stage_id.disabled=!group||ids.length<2;
+        };
+        addOptions(fields.pipeline_id,pipelines.map(p=>[p.id,p.name]),fields.pipeline_id.value,true,empty,false);
+        fields.pipeline_id.disabled=pipelines.length<2;
+        stageValues(fields.pipeline_id.value,fields.stage_id.value);
+        fields.pipeline_id.onchange=()=>stageValues(fields.pipeline_id.value,'');
+      }
+      addOptions(fields.contact_id,contacts,fields.contact_id.value,true);
+      addOptions(fields.company_id,companies,fields.company_id.value,allowCompany);
+      addOptions(fields.responsible_id,members,fields.responsible_id.value,true,l.unassigned);
+    };
+    return {fields,fill,mergeAfterStage,read:()=>Object.fromEntries(ownKeys.map(key=>[key,['contact_id','company_id','responsible_id'].includes(key)?(fields[key].value||null):fields[key].value]))};
+  }
+
   function customerEditor({general,deal,api,current,view,autoOpen,identity}){
     if(deal.can_edit_customer!==true||!identity?.expected_tenant_id||!identity?.expected_user_id||
        !/^[a-f0-9]{64}$/.test(deal.customer_revision||''))return;
-    const host=general.querySelector('[data-deal-customer-read]'),c=copy(),l=detailsCopy();
+    const host=general.querySelector('[data-deal-customer-read]'),l=detailsCopy();
     const t=({ru:{edit:'Редактировать клиента',save:'Сохранить',saving:'Сохранение…',cancel:'Отмена',failed:'Не удалось сохранить клиента.',conflict:'Данные изменились. Откройте сделку заново.',saved:'Сохранено в CRM',local:'Изменения сохраняются только в нашей CRM.'},
       az:{edit:'Müştərini redaktə et',save:'Saxla',saving:'Saxlanılır…',cancel:'İmtina',failed:'Müştəri saxlanılmadı.',conflict:'Məlumat dəyişib. Sövdələşməni yenidən açın.',saved:'CRM-də saxlanıldı',local:'Dəyişiklik yalnız bizim CRM-də saxlanılır.'},
       en:{edit:'Edit customer',save:'Save',saving:'Saving…',cancel:'Cancel',failed:'Could not save customer.',conflict:'The data changed. Reopen the deal.',saved:'Saved in CRM',local:'Changes are saved in our CRM only.'}})[window.tenantI18n?.language]||
       {edit:'Müştərini redaktə et',save:'Saxla',saving:'Saxlanılır…',cancel:'İmtina',failed:'Müştəri saxlanılmadı.',conflict:'Məlumat dəyişib. Sövdələşməni yenidən açın.',saved:'CRM-də saxlanıldı',local:'Dəyişiklik yalnız bizim CRM-də saxlanılır.'};
-    let editing=false,busy=false;
-    const button=(text,kind='outline')=>{const b=document.createElement('button');b.type='button';b.className=kind;b.textContent=text;return b;};
-    function show(message='',refresh=false){
-      editing=false;
-      if(refresh||!host.children.length){
-        const title=document.createElement('h3');title.textContent=c.contact;
-        const dl=document.createElement('dl');
-        const phone=deal.customer_local_fields?.includes('phone')?deal.contact_phone:deal.dialog_phone||(deal.contact_phone??deal.phone);
-        for(const [key,value] of [[l.name,deal.contact_name],[l.phone,phone],['Email',deal.contact_email]]){
-          if(!value)continue;const pair=document.createElement('div'),label=document.createElement('dt'),details=document.createElement('dd');
-          label.textContent=key;details.textContent=value;pair.append(label,details);dl.append(pair);
-        }
-        const block=document.createElement('section');block.className='deal-data-block';block.append(title,dl);host.replaceChildren(block);
-      }
-      const edit=button(t.edit);edit.dataset.dealCustomerEdit='';edit.onclick=open;host.append(edit);
-      if(message){const notice=document.createElement('p');notice.setAttribute('role','status');notice.textContent=message;host.append(notice);}
+    let busy=false;
+    const form=document.createElement('form');form.className='kommo-customer-editor';form.dataset.dealCustomerForm='';form.dataset.dirty='false';
+    const field=(text,value,type,max)=>{const label=document.createElement('label'),input=document.createElement('input');
+      input.type=type;input.value=value||'';input.maxLength=max;input.autocomplete='off';label.append(text,input);form.append(label);return input;};
+    const visiblePhone=()=>deal.customer_local_fields?.includes('phone')?deal.contact_phone:deal.dialog_phone||(deal.contact_phone??deal.phone);
+    const name=field(l.name,deal.contact_name,'text',180),phone=field(l.phone,visiblePhone(),'tel',49);name.name='contact_name';phone.name='contact_phone';
+    const save=document.createElement('button');save.type='submit';save.className='primary';save.textContent=t.save;save.dataset.crmKommoSave='';
+    const status=document.createElement('p');status.setAttribute('role','status');form.append(save,status);host.replaceChildren(form);
+    const initial=deal.form_details?{...deal.form_details,labels:{pipeline_id:deal.pipeline_name,stage_id:deal.stage_name,responsible_id:deal.responsible_name}}:null;
+    const editor=initial?mountFields(form,initial,document.getElementById('modalTitle')):null;
+    if(editor)editor.mergeAfterStage(name.parentElement,phone.parentElement);
+    const initialFields=editor?.read();
+    if(editor){
+      const modal=host.closest('#dealModal');modal.querySelector('.deal-stage-bar').hidden=true;
+      void Promise.allSettled([
+        api('/api/platform/crm/deal-board-preferences'),
+        api('/api/platform/crm/native/deals?options=1'),
+        api('/api/platform/crm/native/companies')
+      ]).then(([board,native,company])=>{
+        if(!stillCurrent())return;
+        const choices=board.value?.move_stage_targets||[];
+        const permittedSources=board.value?.move_stage_sources||[];
+        const permitted=permittedSources.some(x=>String(x.pipeline_id)===initial.pipeline_id&&String(x.stage_id)===initial.stage_id);
+        const pipelines=permitted?(board.value?.catalog||[]).map(row=>({id:String(row.pipeline_id),name:row.name,stages:(row.stages||[]).filter(stage=>choices.some(opt=>String(opt.pipeline_id)===String(row.pipeline_id)&&String(opt.stage_id)===String(stage.stage_id))).map(stage=>[stage.stage_id,stage.name])})).filter(row=>row.stages.length):[];
+        editor.fill({pipelines,contacts:native.value?.contacts?.map(row=>[row.id,row.display_name]),companies:company.value?.companies?.map(row=>[row.id,row.name]),members:native.value?.members?.map(row=>[row.telegram_id,row.display_name])});
+      });
     }
-    function open(){
-      if(editing||!current())return;editing=true;if(!window.matchMedia?.('(min-width:900px)')?.matches)view.select('data');
-      const form=document.createElement('form');form.className='kommo-customer-editor';form.dataset.dealCustomerForm='';
-      const field=(text,value,type,max)=>{const label=document.createElement('label'),input=document.createElement('input');
-        input.type=type;input.value=value||'';input.maxLength=max;input.autocomplete='off';label.append(text,input);form.append(label);return input;};
-      const name=field(l.name,deal.contact_name,'text',180),phone=field(l.phone,deal.contact_phone,'tel',49);
-      const explanation=document.createElement('small');explanation.textContent=t.local;form.append(explanation);
-      const actions=document.createElement('div');actions.className='deal-card-data-actions';
-      const save=button(t.save,'primary'),cancel=button(t.cancel);save.type='submit';actions.append(save,cancel);form.append(actions);
-      const status=document.createElement('p');status.setAttribute('role','status');form.append(status);host.replaceChildren(form);
-      cancel.onclick=()=>{if(!busy)show('',true);};name.focus();
-      const stillCurrent=()=>current()&&host.contains(form);
-      form.onsubmit=async event=>{
-        event.preventDefault();if(busy||!stillCurrent())return;busy=true;
-        save.disabled=cancel.disabled=name.disabled=phone.disabled=true;status.textContent=t.saving;
-        try{
-          const query=new URLSearchParams({expected_tenant_id:identity.expected_tenant_id,expected_user_id:identity.expected_user_id});
-          const result=await api('/api/platform/crm/deals/customer?'+query,{method:'PUT',body:JSON.stringify({
-            lead_id:String(deal.kommo_lead_id),contact_name:name.value,contact_phone:phone.value,expected_customer_revision:deal.customer_revision})});
-          if(!stillCurrent())return;
-          const customer=result?.customer;
-          if(!customer||!['contact_name','contact_phone'].every(k=>typeof customer[k]==='string')||
-             !/^[a-f0-9]{64}$/.test(customer.customer_revision||'')||!Array.isArray(customer.customer_local_fields))throw Error('invalid_customer_response');
-          Object.assign(deal,customer);show(t.saved,true);
-        }catch(error){if(stillCurrent())status.textContent=error.status===409?t.conflict:t.failed;}
-        finally{busy=false;if(stillCurrent())save.disabled=cancel.disabled=name.disabled=phone.disabled=false;}
-      };
-    }
-    if(autoOpen)open();else show();
+    const stillCurrent=()=>current()&&host.contains(form);
+    let cleanFields=initialFields;
+    const dirty=()=>{form.dataset.dirty=String(name.value!==(deal.contact_name||'')||phone.value!==(visiblePhone()||'')||(editor&&JSON.stringify(editor.read())!==JSON.stringify(cleanFields)));};
+    form.addEventListener('input',dirty);form.addEventListener('change',dirty);
+    if(autoOpen&&!editor){if(!window.matchMedia?.('(min-width:900px)')?.matches)view.select('data');name.focus();}
+    form.onsubmit=async event=>{
+      event.preventDefault();if(busy||!stillCurrent())return;busy=true;
+      const submittedName=name.value,submittedPhone=phone.value,fields=editor?.read();let saved=false;
+      const locked=Object.values(editor?.fields||{}).filter(input=>!input.disabled);locked.forEach(input=>input.disabled=true);
+      save.disabled=name.disabled=phone.disabled=true;save.dataset.saving='true';status.textContent=t.saving;
+      try{
+        const query=new URLSearchParams({expected_tenant_id:identity.expected_tenant_id,expected_user_id:identity.expected_user_id});
+        const result=await api('/api/platform/crm/deals/customer?'+query,{method:'PUT',body:JSON.stringify({
+          lead_id:String(deal.kommo_lead_id),contact_name:submittedName,contact_phone:submittedPhone,expected_customer_revision:deal.customer_revision,...(fields?{fields}:{})})});
+        if(!stillCurrent())return;
+        const customer=result?.customer;
+        if(!customer||!['contact_name','contact_phone'].every(k=>typeof customer[k]==='string')||
+           !/^[a-f0-9]{64}$/.test(customer.customer_revision||'')||!Array.isArray(customer.customer_local_fields))throw Error('invalid_customer_response');
+        Object.assign(deal,customer);name.value=deal.contact_name;phone.value=visiblePhone()||'';
+        if(editor&&customer.form_details){const title=customer.form_details.title;editor.fields.title.value=title;deal.name=title;}
+        cleanFields=editor?.read();dirty();window.tenantCrmSaveFeedback?.saved();
+        status.textContent=t.saved;saved=true;
+      }catch(error){if(stillCurrent())status.textContent=error.status===409?t.conflict:t.failed;}
+      finally{busy=false;if(stillCurrent()){delete save.dataset.saving;locked.forEach(input=>input.disabled=false);save.disabled=name.disabled=phone.disabled=false;form.dispatchEvent(new CustomEvent('crm-customer-settled',{detail:{saved}}));}}
+    };
   }
   function mount({host,deal,api=window.tenantTaskFlow?.api,isCurrent,editCustomer=false}){
     const c=labels(),words=copy(),locale=detailsCopy(),general=document.createElement('section'),tasksPanel=document.createElement('section'),notesPanel=document.createElement('section');
@@ -566,5 +653,5 @@
     }
     return view;
   }
-  window.tenantKommoDealCard={mount,layout,overview,copy,activity};
+  window.tenantKommoDealCard={mount,layout,overview,copy,activity,mountFields};
 })();

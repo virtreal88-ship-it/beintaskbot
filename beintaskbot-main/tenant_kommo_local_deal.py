@@ -29,6 +29,10 @@ def project(row, overlay, proof):
             changes.update(phone=customer['phone'],contact_phone=customer['phone'])
         if changes:
             row={**row,**changes}
+    if proof and isinstance((overlay or {}).get('deal_fields'),dict):
+        title=overlay['deal_fields'].get('title')
+        if isinstance(title,str) and title:
+            row={**row,'name':title}
     return {**row, 'source_revision': revision(proof, overlay) if proof else None}
 
 
@@ -41,7 +45,7 @@ def stage_value(profile, pipeline, stage):
 
 def locked_snapshot(cur, binding, ident):
     proof = require(cur, binding, 'leads', ident, None, allow_latest=True)
-    cur.execute("""SELECT tenant_id,pipeline_id,status_id,raw,deleted_at,contact_name,phone FROM saas_crm_deals
+    cur.execute("""SELECT tenant_id,pipeline_id,status_id,raw,deleted_at,contact_name,phone,name FROM saas_crm_deals
       WHERE tenant_id=%s::uuid AND kommo_lead_id=%s""",(binding.tenant_id,ident))
     row = cur.fetchone()
     if not row or row['deleted_at'] or not isinstance(row['raw'],dict) or row['raw'].get('source')=='connect':
