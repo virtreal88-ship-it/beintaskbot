@@ -74,16 +74,37 @@ class CRMRepository:
         with self.connect() as conn:
             self.ensure_schema(conn)
             with conn.cursor() as cur:
-                cur.execute(f'SELECT count(*) AS total FROM saas_crm_deals WHERE {where}', values)
+                from tenant_kommo_local_state import enabled, join
+                from tenant_crm_relation_identity import current_binding
+                binding = current_binding(cur,tenant_id,lock=False) if enabled(tenant_id) else None
+                table = 'saas_crm_deals'
+                prefix = ''
+                if binding:
+                    source_where, source_args = deal_filters(tenant_id=tenant_id,scope=scope,creator_id=creator_id)
+                    overlay_join, overlay_args = join('leads',binding,'d')
+                    prefix = f'''WITH effective AS (
+                        SELECT e.*,local_kommo.value AS local_value
+                        FROM (SELECT * FROM saas_crm_deals WHERE {source_where}) d
+                        {overlay_join}
+                        CROSS JOIN LATERAL jsonb_populate_record(NULL::saas_crm_deals,
+                            to_jsonb(d) || COALESCE(local_kommo.value,'{{}}'::jsonb)) e
+                    ) '''
+                    values = [*source_args,*overlay_args,*values]
+                    table = 'effective'
+                cur.execute(f'{prefix}SELECT count(*) AS total FROM {table} WHERE {where}', values)
                 total = int((cur.fetchone() or {}).get('total') or 0)
-                cur.execute(f'SELECT * FROM saas_crm_deals WHERE {where} '
+                cur.execute(f'{prefix}SELECT * FROM {table} WHERE {where} '
                             'ORDER BY last_message_at DESC NULLS LAST, source_updated_at DESC NULLS LAST, synced_at DESC, kommo_lead_id DESC '
                             'LIMIT %s OFFSET %s', [*values, safe_limit, safe_offset])
                 rows = cur.fetchall()
                 from tenant_kommo_board_provenance import revisions
                 proof = revisions(cur,tenant_id,'leads',[row['kommo_lead_id'] for row in rows],
                     expected_raw={str(row['kommo_lead_id']):row.get('raw') or {} for row in rows})
-                rows = [{**row,'source_revision':proof.get(str(row['kommo_lead_id']))} for row in rows]
+                if binding:
+                    from tenant_kommo_local_deal import project
+                    rows = [project(row,row.pop('local_value'),proof.get(str(row['kommo_lead_id']))) for row in rows]
+                else:
+                    rows = [{**row,'source_revision':proof.get(str(row['kommo_lead_id']))} for row in rows]
         return [self.payload(row) for row in rows], total
 
     def _one(self, sql: str, parameters: tuple) -> dict | None:

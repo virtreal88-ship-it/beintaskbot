@@ -37,6 +37,11 @@ async def complete(session: dict, data: dict, provider, *, reviewer: dict | None
     fingerprint=hashlib.sha256(json.dumps(payload,sort_keys=True).encode()).hexdigest()
     store=await asyncio.to_thread(DealCommandStore,tenant,actor,payload['request_id'],lead,fingerprint)
     try:
+        from tenant_kommo_local_state import enabled
+        if enabled(tenant):
+            return await asyncio.to_thread(_complete_local,store,profile,payload,reviewer)
+        if store.state.get('local_only'):
+            raise TenantLinearError('Yerli rejim əlçatan deyil.',409)
         if store.state.get('step')=='done':return store.state['result']
         if store.state.get('step')=='rejected':raise TenantLinearError('Sorğu rədd edilib.',409)
         if store.state.get('step')=='sending':raise TenantLinearError('Kommo nəticəsini yoxlayın. Təkrar tamamlamayın.',409)
@@ -114,3 +119,62 @@ async def reviews(session: dict, data: dict | None, provider, *, limit: int=50, 
         await asyncio.to_thread(store.save,{'step':'rejected','reviewer_id':int(profile['telegram_id'])})
         return {'rejected':True}
     finally:await asyncio.to_thread(store.close)
+
+
+def _complete_local(store, profile, payload, reviewer):
+    from dataclasses import asdict
+    from tenant_crm_relation_identity import current_binding
+    from tenant_kommo_local_deal import locked_snapshot, project, stage_value
+    from tenant_kommo_local_state import audit, write
+    from tenant_task_flow import TaskFlowError, _profiles
+
+    tenant, actor = store.key[:2]
+    lead = payload['lead_id']
+    step = store.state.get('step')
+    if step in ('rejected','sending') or (step and not store.state.get('local_only')):
+        raise TenantLinearError('Əvvəlki Kommo sorğusunu yoxlayın.',409)
+    try:
+        with store.conn.cursor() as cur:
+            binding = current_binding(cur,tenant)
+            if not binding or (step and store.state.get('local_binding')!=asdict(binding)):
+                raise TenantLinearError('Kommo hesabı dəyişib.',409)
+            primary, _ = _profiles(cur,tenant,actor)
+            row, proof, overlay = locked_snapshot(cur,binding,lead)
+            actual = project(row,overlay,proof)
+            policy = TenantPolicy(primary)
+            if not policy.allows('deals') or not policy.can_access_deal(row) or not policy.can_access_deal(actual):
+                raise TenantLinearError('Sövdələşməyə giriş yoxdur.',403)
+            if reviewer:
+                review_actor, _ = _profiles(cur,tenant,int(reviewer['telegram_id']))
+                review_policy = TenantPolicy(review_actor)
+                if (step!='waiting_approval' or not review_policy.privileged
+                        or not review_policy.can_access_deal(row) or not review_policy.can_access_deal(actual)):
+                    raise TenantLinearError('Təsdiq üçün sövdələşməyə giriş yoxdur.',403)
+            if step=='done' and actual['status_id']==142:
+                return store.state['result']
+            if step=='done' or actual['status_id']==143:
+                raise TenantLinearError('Sövdələşmənin mərhələsi dəyişib.',409)
+            if step=='waiting_approval' and store.state['expected_revision']!=actual['source_revision']:
+                raise TenantLinearError('Sövdələşmə dəyişib. Sorğunu rədd edin.',409)
+            envelope = {**payload,'local_only':True,'local_binding':asdict(binding),
+                        'expected_revision':actual['source_revision'],'pipeline_id':actual['pipeline_id'],
+                        'name':str((row.get('raw') or {}).get('name',''))[:240]}
+            if actual['status_id']!=142:
+                valid = any(int(p['pipeline_id'])==actual['pipeline_id'] and
+                            any(int(s['stage_id'])==142 for s in p.get('stages',[]))
+                            for p in policy.deal_board())
+                if not valid:
+                    raise TenantLinearError('Uğurlu mərhələ tapılmadı.',409)
+                if reviewer is None and (step=='waiting_approval' or
+                        (not policy.privileged and policy.requires_deal_approval())):
+                    store.save({**envelope,'step':'waiting_approval'})
+                    return {'approval_pending':True,'request_id':payload['request_id'],'local_only':True}
+                value = stage_value(primary,actual['pipeline_id'],142)
+                write(cur,binding,'leads',lead,value)
+                audit(cur,binding,actor,'kommo_deal_completed_local','kommo_lead',lead,
+                      {'request_id':payload['request_id'],'reviewer_id':int(reviewer['telegram_id']) if reviewer else None})
+        result = {'lead_id':lead,'completed':True,'local_only':True}
+        store.save({**envelope,'step':'done','result':result})
+        return result
+    except TaskFlowError as exc:
+        raise TenantLinearError('Sövdələşməni yeniləyin və yenidən yoxlayın.',exc.status) from exc
