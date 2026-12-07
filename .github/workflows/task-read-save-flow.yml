@@ -78,6 +78,7 @@ jobs:
           tests/test_tenant_task_view_preferences.py
           tests/test_tenant_deal_view_preferences.py
           tests/test_task_read_save_flow_postgres.py
+          tests/test_deal_feed_postgres.py
           tests/test_kommo_task_reschedule.py
           tests/test_kommo_deal_customer_data.py
           tests/test_kommo_board_preflight.py
