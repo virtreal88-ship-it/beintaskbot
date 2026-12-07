@@ -97,7 +97,8 @@ def test_staff_reply_persists_intent_across_requests(setup,outcome,permanent):
             assert not attempts
             for _ in range(2):
                 started=await client.post(ENDPOINT,json=body,headers=headers)
-                assert await started.json()=={"state":outcome,"request_id":body["request_id"]}
+                assert await started.json()=={"state":outcome,"request_id":body["request_id"],
+                                              **({"provider_message_id":"1"} if outcome=="accepted" else {})}
             assert len(attempts)==1
             stale_replay=await client.post(ENDPOINT,json={**body,"expected_work_revision":1},headers=headers)
             assert stale_replay.status==409
@@ -244,7 +245,7 @@ def test_scoped_image_reply_has_one_native_post_and_sensitive_bytes_are_not_pers
             assert not attempts
             for _ in range(2):
                 response=await client.post(ENDPOINT,data=form(intent),headers=headers)
-                assert await response.json()=={"request_id":request_id,"state":"accepted"}
+                assert await response.json()=={"request_id":request_id,"state":"accepted","provider_message_id":"fixture-image-id"}
             assert len(attempts)==1
             assert any(headers.get("name")=="file" and value==image for headers,_,value in attempts[0]._fields)
     asyncio.run(scenario())

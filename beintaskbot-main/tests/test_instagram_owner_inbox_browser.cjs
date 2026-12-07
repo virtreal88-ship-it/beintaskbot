@@ -15,7 +15,7 @@ const row={id:'300',title:'Example Customer',username:'sample',pending:1,preview
       const owner=role==='owner',writes=[],comments=[],events=[],uploads=[],actions=[],receiptChecks=[],interactive=[];
       const noticeId='abcd0000-0000-4000-8000-000000000123';
       const work={state:'waiting',operator:null,revision:2,source_revision:'a'.repeat(64),last_incoming:'1',available_actions:editor?['accept']:[]};
-      let blocked=false,access=true,rich=true,holdHistory=null;
+      let blocked=false,access=true,rich=true,holdHistory=null,resumeAuthority=true;
       const messages=[
         {id:'1',body:'Hello',kind:'text',direction:'incoming',ts:row.updated,attachments:[{key:'photo-1',name:'picture.png',kind:'image',available:true},{key:'audio-1',name:'voice.m4a',kind:'audio',available:true},{key:'missing',kind:'unsupported',available:false}]},
         {id:'out',body:'Quoted reply',kind:'text',direction:'outgoing',ts:row.updated+1,reply_to:'1'},
@@ -122,10 +122,13 @@ const row={id:'300',title:'Example Customer',username:'sample',pending:1,preview
           if(searchParams.has('transfer_targets'))return route.fulfill({json:{targets:[{id:'456',name:'Employee B'}]}});
           const canReply=editor&&work.operator==='123'&&!blocked;
           const history=searchParams.has('thread');
-          const reply=history?{work,account_username:'company',internal_comments:comments,operator_events:events,can_transcribe:canReply,
+          const historyWork={...work,available_actions:work.available_actions.filter(action=>resumeAuthority||action!=='resume_ai')};
+          const reply=history?{work:historyWork,account_username:'company',internal_comments:comments,operator_events:events,can_transcribe:canReply,
             can_send_templates:canReply&&rich,can_send_media:canReply&&rich,can_message_action:canReply&&rich,
             can_comment:editor&&work.operator==='123'&&work.state==='accepted',can_reply:canReply,send_block_reason:canReply?null:blocked?'outside_window':work.state==='closed'?'closed':editor?'accept_required':'source_readonly',
-            messages}:{dialogs:[{...row,work,needs_employee:work.state==='waiting'}]};
+            messages}:{dialogs:[{...row,can_reply:canReply,can_comment:editor&&work.operator==='123'&&work.state==='accepted',
+              work:{...work,may_check_resume_ai:resumeAuthority&&editor&&work.operator==='123',
+                available_actions:work.available_actions.filter(action=>action!=='resume_ai')},needs_employee:work.state==='waiting'}]};
           if(history&&holdHistory){
             const held=holdHistory;holdHistory=null;held.entered();await held.release;
           }
@@ -183,6 +186,22 @@ const row={id:'300',title:'Example Customer',username:'sample',pending:1,preview
         const resume=page.locator('[data-resume-ai]');
         await resume.waitFor();
         assert.equal(await resume.textContent(),lang==='ru'?'Возобновить ИИ':'AI-ni bərpa et');
+        let resumeReadEntered,releaseResumeRead;
+        const historyStarted=new Promise(resolve=>{resumeReadEntered=resolve;});
+        holdHistory={entered:resumeReadEntered,release:new Promise(resolve=>{releaseResumeRead=resolve;})};
+        await page.evaluate(()=>document.dispatchEvent(new Event('visibilitychange')));
+        await historyStarted;
+        assert.equal(await resume.isVisible(),true,'queue response must not clear the confirmed history control');
+        resumeAuthority=false;
+        await page.evaluate(()=>document.dispatchEvent(new Event('visibilitychange')));
+        await resume.waitFor({state:'detached'});
+        const oldDetail=page.waitForResponse(response=>response.url().includes('/instagram/dialogs?')&&new URL(response.url()).searchParams.has('thread'));
+        releaseResumeRead();
+        await oldDetail;
+        assert.equal(await resume.count(),0,'stale detail may not restore a revoked action');
+        resumeAuthority=true;
+        await page.evaluate(()=>document.dispatchEvent(new Event('visibilitychange')));
+        await resume.waitFor();
         await resume.click();
         await resume.waitFor({state:'hidden'});
         assert.equal(events.at(-1)?.action,'resume_ai');

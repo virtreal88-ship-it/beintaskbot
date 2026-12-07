@@ -69,7 +69,6 @@ def _parameters(source, search, limit, offset, row_key, legacy_deal_id):
     if (row_key or legacy_deal_id) and source == 'native':
         raise ContactsDirectoryError('contacts_invalid_query')
     needle = str(search or '').strip()[:160]
-    needle = '%' + needle.replace('\\', '\\\\').replace('%', '\\%').replace('_', '\\_') + '%'
     return source or None, needle, limit, offset
 
 
@@ -197,9 +196,11 @@ def _directory_snapshot(profile, *, source=None, search='', limit=50, offset=0, 
                   WHERE c.tenant_id=%s::uuid AND c.archived_at IS NULL AND ({native_where})'''
                 args.extend([*column_args, tenant, *native_args])
             search_columns = ['display_name', 'phone'] + (['email'] if selected == 'native' else ['lead_name', 'stage_name'])
-            search_sql = 'TRUE' if lookup else '(' + ' OR '.join(f"{name} ILIKE %s ESCAPE '\\'" for name in search_columns) + ')'
-            if not lookup:
-                args.extend([needle] * len(search_columns))
+            search_sql='TRUE'
+            if not lookup and needle:
+                from tenant_crm_queries import search_predicate
+                search_sql, terms=search_predicate(needle,search_columns,('phone',))
+                args.extend(terms)
             page_limit, page_offset = (1, 0) if lookup else (limit, offset)
             args.extend([page_limit, page_offset, tenant])
             cur.execute(f'''WITH {ctes},directory AS MATERIALIZED ({base}),

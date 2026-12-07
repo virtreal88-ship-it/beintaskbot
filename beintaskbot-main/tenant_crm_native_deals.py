@@ -319,6 +319,13 @@ def deal_options(tenant_id, *, actor_id=None, action='view'):
                         OR (COALESCE(p.settings->>'provider','')='' AND p.pipeline_id !~ '^[1-9][0-9]*$'))) AS can_manage_columns
                 FROM saas_tenant_pipelines p JOIN saas_tenant_pipeline_stages s
                 USING (tenant_id,pipeline_id) WHERE p.tenant_id=%s::uuid AND p.active=TRUE
+                AND ((COALESCE(p.settings->>'provider','') NOT IN ('kommo','kommo_manual')
+                     AND NOT (COALESCE(p.settings->>'provider','')=''
+                         AND p.pipeline_id ~ '^[1-9][0-9]*$'
+                         AND EXISTS(SELECT 1 FROM saas_tenant_integrations i WHERE i.tenant_id=p.tenant_id
+                                    AND i.provider IN ('kommo','kommo_manual') AND i.status='not_connected')))
+                     OR EXISTS(SELECT 1 FROM saas_tenant_integrations i WHERE i.tenant_id=p.tenant_id
+                               AND i.provider IN ('kommo','kommo_manual') AND i.status='connected'))
                 ORDER BY p.name,p.pipeline_id,s.sort_order,s.name,s.stage_id""",(bool(profile and profile.get('role') == 'owner'), tenant_id))
             workflows=cur.fetchall()
             cur.execute("SELECT telegram_id,display_name FROM saas_tenant_members WHERE tenant_id=%s::uuid AND active=TRUE ORDER BY display_name",(tenant_id,))

@@ -10,10 +10,9 @@ def normalize(value):
     raw = re.sub(r'[ ().-]','',value)
     if not raw or re.fullmatch(r'\+[1-9][0-9]{6,14}',raw):
         return raw
-    if re.fullmatch(r'0[1-9][0-9]{8}',raw):
-        return '+994'+raw[1:]
-    if re.fullmatch(r'994[1-9][0-9]{8}',raw):
-        return '+'+raw
+    from tenant_phone_format import az_national_number
+    if national:=az_national_number(raw):
+        return '+994'+national
     raise TenantLinearError('invalid_phone',400)
 
 
