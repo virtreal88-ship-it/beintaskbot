@@ -514,9 +514,9 @@ function TasksTable({ rows = [], settings = {}, hideCompletion = false }) {
           onDragStartCapture={()=>{dragged.current=true;}} onDragEndCapture={()=>{setTimeout(()=>{dragged.current=false;},0);}}
           onClick={event=>{if(!settings.onOpen || dragged.current || event.defaultPrevented || event.target.closest('button,a,input,select,textarea,label,[role="button"]'))return;settings.onOpen(id,task);}}
           onKeyDown={event=>{if(event.target===event.currentTarget && settings.onOpen && ['Enter',' '].includes(event.key)){event.preventDefault();settings.onOpen(id,task);}}}
-          p="4" gap="3" justify="space-between" wrap="wrap" align="start" position={hideCompletion?"relative":undefined}>
-          {hideCompletion&&<Badge data-task-source-label="" position="absolute" insetInlineEnd="4" top="4" borderRadius="full" colorPalette={native?'teal':'blue'} size="sm">{source === 'kommo' ? 'Kommo' : 'Beintaskbot'}</Badge>}
-          <Box flex="1" minW="180px" display="flex" flexDirection="column" alignItems="flex-start" pe={hideCompletion?"20":undefined}>
+          p="4" pb={hideCompletion?"10":undefined} gap="3" justify="space-between" wrap="wrap" align="start" position={hideCompletion?"relative":undefined}>
+          {hideCompletion&&<Badge data-task-source-label="" position="absolute" insetInlineEnd="4" bottom="4" borderRadius="full" colorPalette={native?'teal':'blue'} size="sm">{source === 'kommo' ? 'Kommo' : 'Beintaskbot'}</Badge>}
+          <Box flex="1" minW="180px" display="flex" flexDirection="column" alignItems="flex-start">
             {title&&(settings.onOpen ? <Button variant="plain" h="auto" minH="44px" p="0" maxW="100%" whiteSpace="normal" textAlign="start" justifyContent="start" data-task-flow-open={id} onClick={event => {event.stopPropagation();settings.onOpen(id,task);}}>
               <Text data-task-title="" fontWeight="400" color="app.ink" overflowWrap="anywhere">{title}</Text>
             </Button> : <Text data-task-title="" fontWeight="400" color="app.ink">{title}</Text>)}
