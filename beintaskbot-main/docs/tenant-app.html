@@ -1536,11 +1536,13 @@ body[data-app-ui=kwid] .app-avatar-button{position:relative;border-radius:50%}
   }
   async function loadNativeDealOptions({fromDialog=false}={}){try{const [options,companyData]=await Promise.all([api('/api/platform/crm/native/deals?options=1'),!fromDialog&&nativeCompanyAction('view')?api('/api/platform/crm/native/companies').catch(()=>({companies:[]})):{companies:[]},loadNativeStageVisibility()]);nativeDealOptions=options;nativeDealOptions.companies=companyData.companies||[];$('nativeDealCompany').disabled=!nativeDealCompanyRelationAllowed(false,nativeDealRelationContext||nativeDealOptions); $('nativeDealCompany').innerHTML='<option value="">Şirkət seçilməyib</option>'+nativeDealOptions.companies.map(c=>`<option value="${esc(c.id)}">${esc(c.name)}</option>`).join('');$('nativeDealPipeline').innerHTML=[...new Map(nativeDealOptions.workflows.map(x=>[x.pipeline_id,x])).values()].map(x=>`<option value="${esc(x.pipeline_id)}">${esc(x.pipeline_name)}</option>`).join('');if(!fromDialog)$('nativeDealContact').innerHTML='<option value="">Əlaqəsiz</option>'+nativeDealOptions.contacts.map(x=>`<option value="${esc(x.id)}">${esc(x.display_name)}</option>`).join('');$('nativeDealResponsible').innerHTML='<option value="">Təyin edilməyib</option>'+nativeDealOptions.members.map(x=>`<option value="${esc(x.telegram_id)}">${esc(x.display_name)}</option>`).join('');$('nativeCompanyResponsible').innerHTML='<option value="">Təyin edilməyib</option>'+nativeDealOptions.members.map(x=>`<option value="${esc(x.telegram_id)}">${esc(x.display_name)}</option>`).join('');fillNativeStages();localizeNativeDealForm();return null}catch(e){notice('nativeDealsNotice',e.message);return e}}
   function nativeDealLabels(pipeline,stage){const wf=(nativeDealOptions.workflows||[]).filter(x=>String(x.pipeline_id)===String(pipeline));return {pipeline:wf[0]?.pipeline_name||'Satış xətti',stage:wf.find(x=>String(x.stage_id)===String(stage))?.stage_name||'Mərhələ'};}
-  function fillNativeStages(selected=''){const p=$('nativeDealPipeline').value,rows=nativeDealOptions.workflows.filter(x=>String(x.pipeline_id)===p&&(showNativeDealStage(p,x.stage_id,nativeDealOptions.workflows)||$('nativeDealId').value&&String(x.stage_id)===String(selected)));$('nativeDealStage').innerHTML=rows.map(x=>`<option value="${esc(x.stage_id)}">${esc(x.stage_name)}</option>`).join('');if(selected)$('nativeDealStage').value=selected;syncNativeCreateStages()}
+  const manualNativeStage=row=>!['неразобранное','unsorted'].includes(String(row.stage_name||'').normalize('NFKC').trim().toLowerCase());
+  function fillNativeStages(selected=''){const p=$('nativeDealPipeline').value,rows=nativeDealOptions.workflows.filter(x=>String(x.pipeline_id)===p&&($('nativeDealId').value||manualNativeStage(x))&&(showNativeDealStage(p,x.stage_id,nativeDealOptions.workflows)||$('nativeDealId').value&&String(x.stage_id)===String(selected)));$('nativeDealStage').innerHTML=rows.map(x=>`<option value="${esc(x.stage_id)}">${esc(x.stage_name)}</option>`).join('');if(selected)$('nativeDealStage').value=selected;syncNativeCreateStages()}
   function syncNativeCreateStages(){
     const field=$('nativeDealStageCombined'),value=JSON.stringify([$('nativeDealPipeline').value,$('nativeDealStage').value]),groups=new Map();
     field.replaceChildren();
     for(const row of nativeDealOptions.workflows||[]){
+      if(!$('nativeDealId').value&&!manualNativeStage(row))continue;
       const id=String(row.pipeline_id);
       if(!showNativeDealStage(id,row.stage_id,nativeDealOptions.workflows)&&(!($('nativeDealId').value)||nativeDealStageKey(id,row.stage_id)!==value))continue;
       if(!groups.has(id)){const group=document.createElement('optgroup');group.label=row.pipeline_name;groups.set(id,group);field.append(group);}
@@ -1553,7 +1555,7 @@ body[data-app-ui=kwid] .app-avatar-button{position:relative;border-radius:50%}
       const [pipeline,stage]=JSON.parse(field.value);
       $('nativeDealPipeline').value=pipeline;
       $('nativeDealStage').replaceChildren(...nativeDealOptions.workflows
-        .filter(row=>String(row.pipeline_id)===pipeline&&showNativeDealStage(pipeline,row.stage_id,nativeDealOptions.workflows))
+        .filter(row=>String(row.pipeline_id)===pipeline&&($('nativeDealId').value||manualNativeStage(row))&&showNativeDealStage(pipeline,row.stage_id,nativeDealOptions.workflows))
         .map(row=>new Option(row.stage_name,String(row.stage_id))));
       $('nativeDealStage').value=stage;
     }
@@ -1850,13 +1852,9 @@ body[data-app-ui=kwid] .app-avatar-button{position:relative;border-radius:50%}
     }
         if(!id&&!draft?.sourceTaskId&&!draft?.createRelated){
       body.standard_form=true;
-      if(!body.contact_id||!body.stage_id){
-        const language=window.tenantI18n?.language;
-        const warning=body.stage_id
-          ?({ru:'Выберите клиента из результатов поиска.',en:'Select a customer from the search results.',az:'Axtarış nəticələrindən müştərini seçin.'})[language]
-          :({ru:'Выберите этап сделки.',en:'Select a deal stage.',az:'Sövdələşmənin mərhələsini seçin.'})[language];
-        showCrmModalError('nativeDealModalError',{message:warning||'Mərhələni və müştərini yoxlayın.'});
-        if(body.stage_id)$('nativeDealContactLookup').querySelector('input:not([hidden]):not(:disabled)')?.focus();
+      if(!body.stage_id){
+        const warning=({ru:'Выберите этап сделки.',en:'Select a deal stage.',az:'Sövdələşmənin mərhələsini seçin.'})[window.tenantI18n?.language];
+        showCrmModalError('nativeDealModalError',{message:warning||'Mərhələni seçin.'});
         button.disabled=false;delete button.dataset.saving;return;
       }
     }else if(!id&&!body.title.trim())body.title=nativeDealCreateLabel();
