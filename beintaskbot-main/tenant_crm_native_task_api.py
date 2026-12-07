@@ -9,7 +9,7 @@ from tenant_crm_native_tasks import create_task,get_task,list_tasks,update_task,
 from tenant_policy import TenantPolicy
 from tenant_scoped_access import scoped_access_enabled
 from tenant_crm_native_access import CRMAccessError
-from tenant_crm_native_tasks import can_transfer_to_manager
+from tenant_crm_native_tasks import can_transfer_to_manager, task_can_assign_others
 from tenant_linear_policy import TenantLinearError
 
 class TaskRequestOriginError(TenantLinearError):
@@ -147,7 +147,7 @@ def handler(member_from_request,origin,logger):
             if not task_id:
                 if set(data)-{'deal_id','text','responsible_id','due_at','request_id','origin','creation_reason','priority','sales_callback','customer_contact_id'}:return web.json_response({'success':False,'error':'invalid_fields'},status=400)
                 responsible=int(data.get('responsible_id') or actor)
-                if not policy.privileged and responsible!=actor:return web.json_response({'success':False,'error':'forbidden_assignment'},status=403)
+                if not task_can_assign_others(policy) and responsible!=actor:return web.json_response({'success':False,'error':'forbidden_assignment'},status=403)
                 if not policy.privileged and policy.requires_task_approval(creator_id=actor,executor_id=responsible):return web.json_response({'success':False,'error':'approval_required'},status=403)
                 source=data.get('origin')
                 zernio_origin=False
@@ -206,7 +206,7 @@ def handler(member_from_request,origin,logger):
                         resolution=data.get('resolution'),actor_id=actor,**version,**result_fields)
                 elif action=='update' and not (set(data)-{'action','text','responsible_id','due_at','priority'}):
                     responsible=int(data.get('responsible_id') or current['responsible_id'])
-                    if not policy.privileged and not can_transfer_to_manager(policy) and (not scoped_access_enabled() or responsible!=int(current['responsible_id'])) and responsible!=actor:return web.json_response({'success':False,'error':'forbidden_assignment'},status=403)
+                    if not task_can_assign_others(policy) and not can_transfer_to_manager(policy) and (not scoped_access_enabled() or responsible!=int(current['responsible_id'])) and responsible!=actor:return web.json_response({'success':False,'error':'forbidden_assignment'},status=403)
                     row=await asyncio.to_thread(update_task,tenant,task_id,data.get('text',current['text']),responsible,due_at=data.get('due_at',current['due_at']),priority=data.get('priority'),actor_id=actor,**version)
                 else:return web.json_response({'success':False,'error':'invalid_action'},status=400)
             return web.json_response({'success':True,'task':_jsonable(row)},headers={'Cache-Control':'no-store'})

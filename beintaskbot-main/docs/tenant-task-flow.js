@@ -916,10 +916,10 @@
       if(!valid())return;
       const blocked=Boolean(value.nativeSaving||value.contactSaving||value.nativeConflict||value.nativeOptionsError||value.stateSaving);
       const members=value.nativeMembers;
-      if(members&&!assignee.dataset.loaded){assignee.dataset.loaded='1';assignee.replaceChildren(new Option(c.none,''),...members.map(m=>new Option(m.display_name,String(m.telegram_id))));assignee.value=draft.assignee;}
+      if(members&&!assignee.dataset.loaded){assignee.dataset.loaded='1';assignee.replaceChildren(new Option(c.none,''),...members.map(m=>{const option=new Option(m.display_name,String(m.telegram_id));option.disabled=m.assignable===false;return option;}));assignee.value=draft.assignee;}
       else if(!assignee.options.length)assignee.add(new Option(row.responsible_name||c.none,draft.assignee));
       field.readOnly=blocked;due.readOnly=blocked;priority.disabled=blocked;assignee.disabled=blocked||!members;
-      save.disabled=blocked||!members?.some(m=>String(m.telegram_id)===draft.assignee)||!nativeCardDirty(value)||!draft.text.trim();
+      save.disabled=blocked||!members?.some(m=>m.assignable!==false&&String(m.telegram_id)===draft.assignee)||!nativeCardDirty(value)||!draft.text.trim();
       readAgain.hidden=!value.nativeConflict&&!value.nativeOptionsError;
     }
     field.oninput=()=>{draft.text=field.value;sync()};

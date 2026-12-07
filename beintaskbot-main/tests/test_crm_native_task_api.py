@@ -1,5 +1,5 @@
 """Native task API access and assignment checks."""
-import asyncio,unittest
+import asyncio,os,unittest
 from types import SimpleNamespace
 from unittest import mock
 import tenant_crm_native_task_api as api
@@ -8,6 +8,25 @@ class ApiTests(unittest.TestCase):
     def request(self,method='GET',body=None,id=''):
         async def json():return body or {}
         return SimpleNamespace(method=method,match_info={'id':id} if id else {},query={},content_type='application/json',headers={'Origin':'https://crm.test'},json=json)
+    def test_assignee_picker_respects_view_scope_and_separate_write_grant(self):
+        from tenant_crm_native_tasks import task_assignee_scope, task_can_assign_others
+        for role, scope, assign, expected, can_assign in (
+            ('operator', None, False, 'self', False),
+            ('operator', 'self', True, 'self', False),
+            ('operator', 'all', False, 'tenant', False),
+            ('operator', 'all', True, 'tenant', True),
+            ('admin', 'self', True, 'self', False),
+            ('owner', None, False, 'tenant', True),
+        ):
+            with self.subTest(role=role, scope=scope, assign=assign), mock.patch.dict(os.environ, {'TENANT_SCOPED_ACCESS_ENABLED':'1'}):
+                settings={'access_scopes':{'tasks':{'view':scope}}} if scope else {}
+                profile={'telegram_id':1,'role':role,'active':True,
+                         'permissions':['tasks:view']+(['tasks:assign'] if assign else []),
+                         'modules':{'tasks':True},'workflow':{'policies':{'members':{'1':settings}}}}
+                policy=api.TenantPolicy(profile)
+                self.assertEqual(task_assignee_scope(policy), expected)
+                self.assertEqual(task_can_assign_others(policy), can_assign)
+
     def test_requires_task_permission(self):
         h=api.handler(lambda _:None,'https://crm.test',mock.MagicMock())
         self.assertEqual(asyncio.run(h(self.request())).status,403)

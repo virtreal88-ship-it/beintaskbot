@@ -654,8 +654,8 @@ def test_operator_can_transfer_own_task_to_manager_only_with_existing_assignment
         WHERE tenant_id=%s AND telegram_id=%s""",(A,actor))
     native['db'].commit()
     options=tasks.task_options(A,actor,task_id=task['id'])
-    assert options['assignment']['scope']=='manager'
-    assert {row['telegram_id'] for row in options['members']}=={actor,34}
+    assert options['assignment']['scope']=='self'
+    assert {row['telegram_id'] for row in options['members']}=={actor}
     with pytest.raises(tasks.NativeTaskAccessError,match='forbidden_assignment'):
         tasks.update_task(A,task['id'],task['text'],41,actor_id=actor)
     moved=tasks.update_task(A,task['id'],task['text'],34,actor_id=actor)
