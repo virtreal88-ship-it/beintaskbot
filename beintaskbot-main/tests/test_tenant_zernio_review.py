@@ -39,6 +39,15 @@ def test_review_scope_pin_fails_closed_across_connection_changes(monkeypatch):
     assert api.scope_for({**env, state.FLAG:"0"}) is None
 
 
+def test_native_review_does_not_change_shared_agent_or_enable_manual():
+    shared = {**AGENT, "mode": "automatic"}
+    assert api._review_agent(shared) == AGENT
+    assert shared["mode"] == "automatic"
+    assert api._review_agent(AGENT) == AGENT
+    with pytest.raises(TenantLinearError, match="review_unavailable"):
+        api._review_agent({**AGENT, "mode": "manual"})
+
+
 def _request(scope, action, revision=0, inbound=None, work=2):
     from tenant_zernio_dialog_read import _rev
     return {"thread":"assigned", "expected_work_revision":work,

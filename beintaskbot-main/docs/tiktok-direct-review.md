@@ -3,7 +3,7 @@
 
 This optional scope adds **text suggestions, never sends**. When an authorized
 operator is viewing an accepted native TikTok Zernio Direct conversation and
-the configured agent is in review mode, they can enable, pause or resume
+the configured agent is in Review or Automatic mode, they can enable, pause or resume
 review. A suggestion is generated only for a new verified incoming text
 after enable or resume, and never replaces text that the employee entered.
 A human manually decides whether to send it. No offline worker, autonomous
@@ -22,7 +22,9 @@ schema leave the current manual draft and reply experience unchanged.
 There is no deployment or account change in this review patch.
 
 The selected primary review agent must be explicitly scoped to the TikTok
-source and within its schedule. The existing company emergency stop, model,
+source and within its schedule. A shared Automatic agent generates drafts only
+here, without changing its saved mode or its behavior in any other channel.
+Manual agents remain manual. The existing company emergency stop, model,
 credential and daily limits apply, and review fails without a spend reservation.
 Owner access retains the existing owner-reply switch, work ownership and
 current grant. Both generation checks verify current account incarnation, agent,

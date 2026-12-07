@@ -50,6 +50,15 @@ def scope_for(env):
     return scope
 
 
+def _review_agent(agent):
+    # The native pilot is review-only even when this shared agent's
+    # configured mode is Automatic on another channel. Never change the
+    # stored mode. Manual remains an explicit opt-out from suggestions.
+    if agent.get("mode") not in {"review", "automatic"}:
+        raise TenantLinearError("review_unavailable", 409)
+    return {**agent, "mode": "review"}
+
+
 def _authority(cur, profile, scope, thread, revision, work_revision, env):
     allow_owner = env.get(OWNER_FLAG) == "1"
     subject, latest, sent_at = _claim(cur, profile, scope, thread, revision, work_revision, allow_owner=allow_owner)
@@ -59,7 +68,8 @@ def _authority(cur, profile, scope, thread, revision, work_revision, env):
         raise TenantLinearError("ai_permission_required", 403)
     require_independent_ai(policy)
     tenant, actor, config, agent = _agent(cur, profile, scope, thread, revision, work_revision, subject.actor, allow_owner=allow_owner)
-    if (actor != subject.actor or agent.get("mode") != "review" or not limit_microusd(tenant)
+    agent = _review_agent(agent)
+    if (actor != subject.actor or not limit_microusd(tenant)
             or not agent_status(cur, tenant, "tiktok", config, agent)["available"]):
         raise TenantLinearError("review_unavailable", 409)
     cur.execute("""SELECT 1 FROM saas_ai_agents WHERE tenant_id=%s::uuid AND id=%s::uuid
