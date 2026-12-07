@@ -19,6 +19,26 @@ MEMBER = {"tenant_id": A, "telegram_id": 31}
 DDL = Path(__file__).resolve().parents[1] / "migrations/zernio_tiktok_review_state.sql"
 
 
+def test_review_scope_pin_fails_closed_across_connection_changes(monkeypatch):
+    from dataclasses import replace
+    from tenant_zernio_webhook import Receiver
+
+    first = Receiver("fixture", b"fixture", A, CA, str(UUID(int=12)), "test-account")
+    monkeypatch.setattr(api, "ai_enabled", lambda _: True)
+    monkeypatch.setattr(api, "configured_scope", lambda _: first)
+    env = {state.FLAG: "1"}
+    assert api.scope_for(env) is None
+    env[api.SCOPE_PIN] = api.scope_sha256(first)
+    assert api.scope_for(env) is first
+    for changed in (replace(first, account_id="other-account"),
+                    replace(first, source_id=str(UUID(int=13))),
+                    replace(first, incarnation=str(UUID(int=14))),
+                    replace(first, tenant_id=str(UUID(int=15)))):
+        monkeypatch.setattr(api, "configured_scope", lambda _, changed=changed: changed)
+        assert api.scope_for(env) is None
+    assert api.scope_for({**env, state.FLAG:"0"}) is None
+
+
 def _request(scope, action, revision=0, inbound=None, work=2):
     from tenant_zernio_dialog_read import _rev
     return {"thread":"assigned", "expected_work_revision":work,

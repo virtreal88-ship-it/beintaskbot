@@ -11,7 +11,11 @@ reply, CRM tools, comments, or legacy transport is part of this scope.
 
 Deployment remains off unless explicitly approved. The review route requires
 `ZERNIO_TIKTOK_REVIEW_DRAFTS_ENABLED=1`, `AI_AGENTS_ENABLED`, and the existing
-verified native staff Direct reply rollout. Apply
+verified native staff Direct reply rollout. Also set
+`ZERNIO_TIKTOK_REVIEW_SCOPE_SHA256` to the digest of the exact authorized
+receiver tuple (see `scope_sha256`); an account, source, tenant or incarnation
+change invalidates it automatically. Verify the provider account before pinning.
+Apply
 `migrations/zernio_tiktok_review_state.sql` only to a provisioned native schema
 as an explicit migration; requests never provision tables. Missing flags or
 schema leave the current manual draft and reply experience unchanged.

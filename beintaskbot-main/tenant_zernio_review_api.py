@@ -1,5 +1,7 @@
 
 """On-view review-only drafting on newly authorized TikTok inbound messages."""
+import hashlib
+import hmac
 import json
 import os
 
@@ -27,10 +29,25 @@ ENDPOINT = "/api/platform/integrations/tiktok/zernio/dialogs/review"
 REQUEST_FIELDS = (FIELDS - {"text", "request_id"}) | {"action", "expected_review_revision", "inbound_id"}
 
 
+SCOPE_PIN = "ZERNIO_TIKTOK_REVIEW_SCOPE_SHA256"
+
+
+def scope_sha256(scope):
+    return hashlib.sha256(json.dumps(
+        [scope.tenant_id, scope.source_id, scope.account_id, scope.incarnation],
+        separators=(",", ":"), ensure_ascii=True).encode("ascii")).hexdigest()
+
+
 def scope_for(env):
-    if env.get(FLAG) == "1" and ai_enabled("AI_AGENTS_ENABLED"):
-        return configured_scope(env)
-    return None
+    if env.get(FLAG) != "1" or not ai_enabled("AI_AGENTS_ENABLED"):
+        return None
+    scope = configured_scope(env)
+    pin = env.get(SCOPE_PIN, "")
+    if scope is None or not isinstance(pin, str) or len(pin) != 64 or not pin.isascii():
+        return None
+    if not hmac.compare_digest(pin, scope_sha256(scope)):
+        return None
+    return scope
 
 
 def _authority(cur, profile, scope, thread, revision, work_revision, env):
