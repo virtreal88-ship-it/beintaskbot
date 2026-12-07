@@ -239,11 +239,17 @@ def public_deal(row, profile):
     return result
 
 
-def get_deal(tenant_id, deal_id, *, actor_id=None):
+def get_deal(tenant_id, deal_id, *, actor_id=None, include_events=False):
     with _connect() as conn:
         _ensure_schema(conn)
         with conn.cursor() as cur:
-            return read_deal(cur, tenant_id, deal_id, actor_id=actor_id)
+            row=read_deal(cur, tenant_id, deal_id, actor_id=actor_id)
+            if row and include_events:
+                from tenant_sales_deal_events import feed_events
+                from tenant_native_task_links import deal_feed_linked_tasks
+                row={**row,'feed_events':feed_events(cur,tenant_id,'native_deal',deal_id),
+                     'feed_tasks':{'linked':deal_feed_linked_tasks(cur,tenant_id,deal_id)}}
+            return row
 
 
 def read_deal(cur, tenant_id, deal_id, *, actor_id=None):
@@ -259,7 +265,7 @@ def read_deal(cur, tenant_id, deal_id, *, actor_id=None):
         d.client_name_override,d.client_phone_override,
         d.company_id,co.name AS company_name,co.phone AS company_phone,co.email AS company_email,
         d.responsible_id,m.display_name AS responsible_name,creator.actor_telegram_id AS created_by,author.display_name AS created_by_name,
-        d.channel_id,d.conversation_id,d.description,d.created_at,d.updated_at {columns}
+        d.channel_id,d.conversation_id,d.description,d.budget,d.created_at,d.updated_at {columns}
         FROM saas_crm_native_deals d LEFT JOIN saas_crm_native_contacts c
           ON c.tenant_id=d.tenant_id AND c.id=d.contact_id
         LEFT JOIN saas_crm_native_companies co ON co.tenant_id=d.tenant_id AND co.id=d.company_id
@@ -370,9 +376,19 @@ def _client_override(value, *, phone=False):
     return value
 
 
+def normalize_budget(value):
+    from decimal import Decimal
+    import re
+    raw = str(value if value is not None else '').strip().replace(',', '.')
+    if not re.fullmatch(r'[0-9]{1,12}(?:\.[0-9]{1,2})?', raw):
+        raise ValueError('invalid budget')
+    return format(Decimal(raw).normalize(), 'f')
+
+
 def update_deal(tenant_id, deal_id, title, pipeline_id, stage_id, *, contact_id=None, responsible_id=None,
                 channel_id=None, conversation_id='', description='', actor_id=None, connection=None,
-                client_name_override=None, client_phone_override=None):
+                client_name_override=None, client_phone_override=None, budget=None):
+    budget = normalize_budget(budget) if budget is not None else None
     client_name_override = _client_override(client_name_override)
     client_phone_override = _client_override(client_phone_override, phone=True)
     ident = _uuid(deal_id, 'deal id')
@@ -401,6 +417,7 @@ def update_deal(tenant_id, deal_id, title, pipeline_id, stage_id, *, contact_id=
             if (previous and managed(profile, 'deal')
                     and client_name_override in (None, previous.get('client_name_override'))
                     and client_phone_override in (None, previous.get('client_phone_override'))
+                    and budget in (None, previous.get('budget'))
                     and (previous['title'], previous['pipeline_id'], previous['stage_id'],
                          str(previous.get('contact_id') or '') or None, previous.get('responsible_id'),
                          str(previous.get('channel_id') or '') or None,
@@ -413,10 +430,10 @@ def update_deal(tenant_id, deal_id, title, pipeline_id, stage_id, *, contact_id=
             stamp_sql = 'clock_timestamp()' if managed(profile, 'deal') else 'now()'
             cur.execute(f"""UPDATE saas_crm_native_deals SET title=%s,pipeline_id=%s,stage_id=%s,contact_id=%s::uuid,
                 responsible_id=%s,channel_id=%s::uuid,conversation_id=%s,description=%s,client_name_override=COALESCE(%s,client_name_override),
-                client_phone_override=COALESCE(%s,client_phone_override),updated_at={stamp_sql}
+                client_phone_override=COALESCE(%s,client_phone_override),budget=COALESCE(%s,budget),updated_at={stamp_sql}
                 WHERE tenant_id=%s::uuid AND id=%s::uuid AND archived_at IS NULL
-                RETURNING id,title,pipeline_id,stage_id,contact_id,responsible_id,channel_id,conversation_id,description,created_at,updated_at""",
-                (*fields[:3], fields[3],fields[4],fields[5],fields[6],fields[7],client_name_override,client_phone_override,tenant_id,ident))
+                RETURNING id,title,pipeline_id,stage_id,contact_id,responsible_id,channel_id,conversation_id,description,created_at,updated_at,budget""",
+                (*fields[:3], fields[3],fields[4],fields[5],fields[6],fields[7],client_name_override,client_phone_override,budget,tenant_id,ident))
             row=cur.fetchone()
             if row and previous and str(previous['stage_id']) != str(row['stage_id']):
                 from tenant_crm_native_tasks import maybe_create_stage_task
@@ -548,10 +565,10 @@ def set_deal_company_link(tenant_id, deal_id, company_id, *, unlink=False, actor
 
 
 def move_deal_stage(tenant_id, deal_id, stage_id, *, expected_updated_at, actor_id,
-                    connection=None, native_only=False):
+                    connection=None, native_only=False, pipeline_id=None):
     """Narrow user stage edit, with row-level update authority and CAS.
 
-    Never accepts a pipeline/relationship or replays a stale full-record form.
+    An explicit destination pipeline is checked; no relationships are changed.
     Existing stage-entry automation and scoped scalar export remain authoritative.
     """
     from datetime import datetime, timezone
@@ -583,24 +600,31 @@ def move_deal_stage(tenant_id, deal_id, stage_id, *, expected_updated_at, actor_
             current=datetime.fromisoformat(str(previous['updated_at']).replace('Z','+00:00'))
             if current.astimezone(timezone.utc) != expected.astimezone(timezone.utc):
                 raise CRMAccessError('deal_changed', 409)
+            pipeline = str(previous['pipeline_id'] if pipeline_id is None else pipeline_id).strip()
+            if not pipeline or len(pipeline)>120 or (native_only and pipeline!=str(previous['pipeline_id'])):
+                raise ValueError('invalid target pipeline')
             native_predicate = " AND p.settings->>'provider' IN ('beintaskbot','native') FOR SHARE OF p" if native_only else ''
             cur.execute('''SELECT 1 FROM saas_tenant_pipeline_stages s JOIN saas_tenant_pipelines p
                 USING(tenant_id,pipeline_id) WHERE s.tenant_id=%s::uuid AND s.pipeline_id=%s
-                AND s.stage_id=%s AND p.active=TRUE''' + native_predicate, (tenant_id, previous['pipeline_id'], stage))
+                AND s.stage_id=%s AND p.active=TRUE''' + native_predicate, (tenant_id, pipeline, stage))
             if not cur.fetchone():
                 raise ValueError('stage outside deal pipeline')
-            if str(previous['stage_id']) == stage:
+            if str(previous['stage_id']) == stage and str(previous['pipeline_id']) == pipeline:
                 return {key: previous[key] for key in ('id', 'title', 'pipeline_id', 'stage_id', 'updated_at')}
-            cur.execute('''UPDATE saas_crm_native_deals SET stage_id=%s,updated_at=clock_timestamp()
+            same_pipeline = pipeline == str(previous['pipeline_id'])
+            fields, values = ('stage_id=%s', (stage,)) if same_pipeline else ('pipeline_id=%s,stage_id=%s', (pipeline,stage))
+            cur.execute(f'''UPDATE saas_crm_native_deals SET {fields},updated_at=clock_timestamp()
                 WHERE tenant_id=%s::uuid AND id=%s::uuid AND archived_at IS NULL
                 RETURNING id,title,pipeline_id,stage_id,contact_id,responsible_id,channel_id,
-                conversation_id,description,created_at,updated_at''', (stage, tenant_id, ident))
+                conversation_id,description,created_at,updated_at''', (*values, tenant_id, ident))
             row = cur.fetchone()
             from tenant_crm_native_tasks import maybe_create_stage_task
             maybe_create_stage_task(cur, tenant_id, row,
                 event_key=f"stage-entered:{ident}:{previous['stage_id']}:{stage}:{row['updated_at'].isoformat()}")
-            from tenant_sales_deal_events import record
-            record(cur,tenant_id,actor_id,row,previous)
+            from tenant_sales_deal_events import feed_events, record
+            events=record(cur,tenant_id,actor_id,row,previous)
+            if events:
+                row={**row,'feed_events':feed_events(cur,tenant_id,'native_deal',ident,event_id=events[0])}
             sync = queue_edit(cur, tenant_id, actor_id, profile, 'deal', row, previous)
             if sync is not None:
                 row = {**row, 'sync': sync}

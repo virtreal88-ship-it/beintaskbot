@@ -107,7 +107,7 @@ def receipt(ident,row,payload):
 
 
 
-def deal_projection(profile, row):
+def deal_projection(profile, row, *, include_events=False):
     from tenant_platform import _connect
     # The base row has already passed the provider ACL. Do not grant visibility
     # solely because an overlay stage happens to be assigned to this actor.
@@ -124,7 +124,33 @@ def deal_projection(profile, row):
         if not TenantPolicy(profile).can_access_kommo_deal(candidate):
             return row
         from tenant_kommo_deal_customer import display
-        return display(binding,ident,proof,profile,row,candidate,overlay)
+        result=display(binding,ident,proof,profile,row,candidate,overlay)
+        policy=TenantPolicy(profile)
+        # A visible CRM contact projection for this exact authorized deal. Do
+        # not reuse Kommo's reported phone as the linked native client's phone.
+        initial_contact=((result.get('form_details') or {}).get('contact_id') or result.get('linked_contact_id'))
+        if include_events and proof and initial_contact:
+            from tenant_crm_native_access import scoped_sql
+            predicate,params=scoped_sql(profile,'customers','view','c')
+            cur.execute(f"""SELECT c.id::text,c.display_name,c.phone FROM saas_crm_native_contacts c
+              WHERE c.tenant_id=%s::uuid AND c.id::text=%s AND c.archived_at IS NULL AND ({predicate})""",
+              [profile['tenant_id'],str(initial_contact),*params])
+            preview=cur.fetchone()
+            if preview:
+                result={**result,'linked_contact_preview':preview}
+        if (include_events and proof and policy.action_scope('deals','view') in (None,'all')
+                and policy.can_read_kommo_chat(row) and policy.can_read_kommo_chat(candidate)):
+            from tenant_sales_deal_events import feed_events
+            from tenant_native_task_links import deal_feed_linked_tasks
+            from tenant_task_flow import _rows
+            tasks={'linked':deal_feed_linked_tasks(cur,profile['tenant_id'],ident,binding=binding)}
+            if policy.kommo_task_access():
+                imported=_rows(cur,profile,'kommo',deal_filter=ident,limit=201)
+                tasks.update(kommo=[{key:item[key] for key in
+                    ('id','source','kommo_lead_id','text','description','due_at','created_at','created_by_name')}
+                    for item in imported[:200]],kommo_has_more=len(imported)>200)
+            result={**result,'feed_events':feed_events(cur,profile['tenant_id'],'kommo_lead',ident,binding,stage_catalog=policy.deal_board()),'feed_tasks':tasks}
+        return result
 
 
 def project_linked_contacts(profile, rows):

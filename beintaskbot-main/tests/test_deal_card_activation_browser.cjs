@@ -94,7 +94,14 @@ const fs=require('node:fs'),assert=require('node:assert/strict');
    await page.setViewportSize({width:1440,height:950});
    await page.evaluate(()=>{window.testStageDrop=true;document.querySelector('.app-kanban-swipe').scrollLeft=0;});
    const column=page.locator(kind==='native'?'[data-native-stage="101"]':'[data-kommo-stage-key="10:101"]');
-   await card.dragTo(column,{sourcePosition:{x:12,y:12},targetPosition:{x:24,y:24}});
+   const cardBounds=await card.boundingBox(),targetBounds=await column.boundingBox();
+   const boardBounds=await page.locator('[data-deal-kanban]').boundingBox();
+   assert.ok(boardBounds.height>=300,'empty lanes accept drops below the header');
+   // Keep the pointer left of the target; most of the dragged card is over it.
+   await page.mouse.move(cardBounds.x+12,cardBounds.y+12);await page.mouse.down();
+   await page.mouse.move(targetBounds.x-20,boardBounds.y+boardBounds.height-35,{steps:20});
+   await page.mouse.move(targetBounds.x-19,boardBounds.y+boardBounds.height-34);
+   await page.mouse.up();
    await column.locator(kind==='native'?'[data-native-deal-card]':'[data-deal-open-surface]').waitFor();
    assert.deepEqual(await page.evaluate(()=>window.writes.map(String)),['101']);
    assert.equal(await count(),before,kind+' successful drop does not open the card');

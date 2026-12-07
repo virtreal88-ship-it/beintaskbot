@@ -9,6 +9,7 @@ import { createRoot } from "react-dom/client";
 import { createPortal } from "react-dom";
 import "./app-shell.js";
 import {taskColumns, taskBoardLabels} from "./task-columns.js";
+import {cardDragFootprint, kanbanDropColumn} from "./kanban-drop.js";
 import {dealColumns,visibleDealColumns,dealDropStage} from "./deal-columns.js";
 import {stageStyle} from "./deal-stage-style.js";
 import {DealStageBadge, DealStageSelect} from "./deal-stage-badge.jsx";
@@ -493,7 +494,7 @@ const taskKeyOf = (task, settings) => {
   return settings.source === 'all' ? taskSourceOf(task,settings)+':'+id : id;
 };
 
-function TasksTable({ rows = [], settings = {} }) {
+function TasksTable({ rows = [], settings = {}, hideCompletion = false }) {
   const labels = settings.labels || {open:'Açıq',completed:'Tamamlandı',view:'Aç',complete:'Tamamla',deal:'Sövdələşmə',status:'Vəziyyət',due:'Son tarix',text:'Tapşırıq',none:'Göstərilməyib'};
   const dragged = useRef(false);
   if (!rows.length) return <Empty>{settings.empty || 'Açıq tapşırıq yoxdur.'}</Empty>;
@@ -502,18 +503,23 @@ function TasksTable({ rows = [], settings = {} }) {
       {rows.map(task => {
         const id = String(task.id || task.kommo_task_id), status = task.status || (task.completed ? 'completed' : 'open');
         const source = taskSourceOf(task,settings), native = source === 'native';
+        const description=String(task.text||task.description||'').replace(/\n?\[CRM:[a-f0-9]{32}\]/g,'');
+        const plainTitle=String(task.display_title||task.text||'').replace(/\n?\[CRM:[a-f0-9]{32}\]/g,'');
+        const genericTitle=['task','задача','tapşırıq'].includes(plainTitle.trim().toLowerCase());
+        const title=hideCompletion&&(genericTitle||native&&plainTitle.trim()===description.trim())?'':plainTitle;
         const clientName = task.customer_name ?? task.contact_name ?? '';
         const clientPhone = task.customer_phone ?? task.phone ?? '';
         const clientText = [clientName, clientPhone && !clientName.includes(clientPhone) ? clientPhone : ''].filter(Boolean).join(' · ');
-        return <Flex key={taskKeyOf(task,settings)} data-task-open-surface={id} data-task-feed-source={source} role={settings.onOpen ? "group" : undefined} tabIndex={settings.onOpen ? 0 : undefined} aria-label={String(task.display_title || task.text || labels.text)} cursor={settings.onOpen ? "pointer" : undefined}
+        return <Flex key={taskKeyOf(task,settings)} data-task-open-surface={id} data-task-feed-source={source} role={settings.onOpen ? "group" : undefined} tabIndex={settings.onOpen ? 0 : undefined} aria-label={title||description||labels.text} cursor={settings.onOpen ? "pointer" : undefined}
           onDragStartCapture={()=>{dragged.current=true;}} onDragEndCapture={()=>{setTimeout(()=>{dragged.current=false;},0);}}
           onClick={event=>{if(!settings.onOpen || dragged.current || event.defaultPrevented || event.target.closest('button,a,input,select,textarea,label,[role="button"]'))return;settings.onOpen(id,task);}}
           onKeyDown={event=>{if(event.target===event.currentTarget && settings.onOpen && ['Enter',' '].includes(event.key)){event.preventDefault();settings.onOpen(id,task);}}}
-          p="4" gap="3" justify="space-between" wrap="wrap" align="start">
+          p="4" pb={hideCompletion?"10":undefined} gap="3" justify="space-between" wrap="wrap" align="start" position={hideCompletion?"relative":undefined}>
+          {hideCompletion&&<Badge data-task-source-label="" position="absolute" insetInlineEnd="4" bottom="4" borderRadius="full" colorPalette={native?'teal':'blue'} size="sm">{source === 'kommo' ? 'Kommo' : 'Beintaskbot'}</Badge>}
           <Box flex="1" minW="180px" display="flex" flexDirection="column" alignItems="flex-start">
-            {settings.onOpen ? <Button variant="plain" h="auto" minH="44px" p="0" maxW="100%" whiteSpace="normal" textAlign="start" justifyContent="start" data-task-flow-open={id} onClick={event => {event.stopPropagation();settings.onOpen(id,task);}}>
-              <Text data-task-title="" fontWeight="400" color="app.ink" overflowWrap="anywhere">{String(task.display_title || task.text || '').replace(/\n?\[CRM:[a-f0-9]{32}\]/g, '')}</Text>
-            </Button> : <Text data-task-title="" fontWeight="400" color="app.ink">{String(task.display_title || task.text || '').replace(/\n?\[CRM:[a-f0-9]{32}\]/g, '')}</Text>}
+            {title&&(settings.onOpen ? <Button variant="plain" h="auto" minH="44px" p="0" maxW="100%" whiteSpace="normal" textAlign="start" justifyContent="start" data-task-flow-open={id} onClick={event => {event.stopPropagation();settings.onOpen(id,task);}}>
+              <Text data-task-title="" fontWeight="400" color="app.ink" overflowWrap="anywhere">{title}</Text>
+            </Button> : <Text data-task-title="" fontWeight="400" color="app.ink">{title}</Text>)}
             {clientText && (settings.canOpenContact?.(task) && settings.onOpenContact ?
               <Button as="a" href="#nativeEntityCard" data-task-client="" data-task-contact-open={id} variant="plain" minH="44px" h="auto" p="0" maxW="100%" whiteSpace="normal" textAlign="start" justifyContent="start" style={{color:"var(--app-accent, #0369a1)",minHeight:44}} textDecoration="none" onClick={event=>{event.preventDefault();event.stopPropagation();settings.onOpenContact(id,task);}} onPointerDown={event=>event.stopPropagation()} draggable={false}>
                 <Text as="span" fontSize="sm" style={{color:"inherit"}} fontWeight="500" overflowWrap="anywhere">{clientText}</Text>
@@ -522,14 +528,17 @@ function TasksTable({ rows = [], settings = {} }) {
             {task.responsible_name && <Text fontSize="sm" color="app.muted">{task.responsible_name}</Text>}
             <Text fontSize="sm" color="app.muted">{labels.due}: {task.due_at ? formatDate(task.due_at) : labels.none}</Text>
           </Box>
-          <Flex gap="2" wrap="wrap" align="center">
-            {settings.source === 'all' && <Badge data-task-source-label='' colorPalette='gray'>{source === 'kommo' ? 'Kommo' : 'Beintaskbot'}</Badge>}
-            <StatusBadge tone={status === 'completed' ? 'gray' : 'green'}>{labels[status]}</StatusBadge>
+          {(!hideCompletion||settings.pendingMove?.(task))&&<Flex gap="2" wrap="wrap" align="center">
+            {!hideCompletion&&settings.source === 'all' && <Badge data-task-source-label='' colorPalette='gray'>{source === 'kommo' ? 'Kommo' : 'Beintaskbot'}</Badge>}
+            {!hideCompletion&&<StatusBadge tone={status === 'completed' ? 'gray' : 'green'}>{labels[status]}</StatusBadge>}
             {settings.pendingMove?.(task) && <Button minH="44px" variant="outline" onClick={event=>{event.stopPropagation();settings.onCheckMove?.(id,task);}}>{labels.check || 'Check original request'}</Button>}
-            {!native && status === 'open' && (settings.canComplete ? settings.canComplete(task) === true : settings.complete !== false) && (settings.completionId ? settings.completionId(id)!==null : Number.isSafeInteger(Number(id))) && <Button minH="44px" colorPalette="brand" variant="outline" data-task-complete={id}>{labels.complete}</Button>}
+            {!hideCompletion && !native && status === 'open' && (settings.canComplete ? settings.canComplete(task) === true : settings.complete !== false) && (settings.completionId ? settings.completionId(id)!==null : Number.isSafeInteger(Number(id))) && <Button minH="44px" colorPalette="brand" variant="outline" data-task-complete={id}>{labels.complete}</Button>}
             {!native && status === 'open' && !(settings.completionId ? settings.completionId(id)!==null : Number.isSafeInteger(Number(id))) && <Text fontSize="sm">{labels.unsafeComplete}</Text>}
-          </Flex>
-          {!native && String(task.text || '').replace(/\n?\[CRM:[a-f0-9]{32}\]/g, '').trim() && <Text data-task-description="" w="100%" fontSize="sm" fontWeight="400" color="app.ink" whiteSpace="pre-wrap" overflowWrap="anywhere">{String(task.text || '').replace(/\n?\[CRM:[a-f0-9]{32}\]/g, '')}</Text>}
+          </Flex>}
+          {(!native||hideCompletion)&&description.trim()&&(hideCompletion&&!title&&settings.onOpen ?
+            <Button data-task-flow-open={id} variant="plain" h="auto" minH="44px" p="0" w="100%" whiteSpace="normal" textAlign="start" justifyContent="start" onClick={event=>{event.stopPropagation();settings.onOpen(id,task);}}>
+              <Text as="span" data-task-description="" w="100%" fontSize="sm" fontWeight="400" color="app.ink" whiteSpace="pre-wrap" overflowWrap="anywhere">{description}</Text>
+            </Button> : <Text data-task-description="" w="100%" fontSize="sm" fontWeight="400" color="app.ink" whiteSpace="pre-wrap" overflowWrap="anywhere">{description}</Text>)}
         </Flex>;
       })}
     </Flex>
@@ -572,7 +581,7 @@ function TaskMoveDialog({ copy, bucketLabel, undated, deadline, busy, error, onC
 function TasksView({ rows = [], settings = {} }) {
   const [mode, setMode] = useState('kanban');
   const [now, setNow] = useState(() => new Date());
-  const drag = useRef(null), moveOpener = useRef(null);
+  const drag = useRef(null), taskDragFootprint=useRef(null), moveOpener = useRef(null);
   const [moving, setMoving] = useState(null), [moveError, setMoveError] = useState('');
   const [deadline, setDeadline] = useState('');
   const [busy, setBusy] = useState(false);
@@ -581,7 +590,12 @@ function TasksView({ rows = [], settings = {} }) {
   const choose = (task, bucket) => {
     if (!editable(task) || !['today','tomorrow','upcoming','later','undated'].includes(bucket) || taskSourceOf(task,settings) === 'kommo' && bucket === 'undated') return;
     const d = new Date(); d.setSeconds(0, 0);
-    if (bucket === 'today') {d.setHours(18, 0, 0, 0);if(d.getTime() <= Date.now())d.setTime(Date.now()+60000);}
+    if (bucket === 'today') {
+      d.setHours(18,0,0,0);
+      const firstFuture=Math.floor(Date.now()/60000)*60000+60000;
+      const endOfDay=new Date(d);endOfDay.setHours(23,59,0,0);
+      d.setTime(Math.min(endOfDay.getTime(),Math.max(d.getTime(),firstFuture+4*60000)));
+    }
     if (bucket === 'tomorrow') {d.setDate(d.getDate()+1);d.setHours(10,0,0,0);}
     // Range columns do not imply a unique deadline. Let the user choose it.
     if (bucket === 'upcoming') {d.setDate(d.getDate()+2);d.setHours(10,0,0,0);}
@@ -598,7 +612,7 @@ function TasksView({ rows = [], settings = {} }) {
       const host=document.getElementById(settings.target || 'tasksList');
       if(document.querySelector('[data-task-move-dialog][open]')||!host?.isConnected||host.closest('.view:not(.active)'))return;
       if(opener?.isConnected&&opener!==document.body)opener.focus({preventScroll:true});
-      else if(id)[...host.querySelectorAll('[data-task-flow-open]')].find(node=>node.dataset.taskFlowOpen===id)?.focus({preventScroll:true});
+      else if(id)[...host.querySelectorAll('[data-task-flow-open],[data-task-open-surface]')].find(node=>(node.dataset.taskFlowOpen||node.dataset.taskOpenSurface)===id)?.focus({preventScroll:true});
     },0);
   };
   const submitMove = async () => {
@@ -606,11 +620,30 @@ function TasksView({ rows = [], settings = {} }) {
     const row = rows.find(row => taskKeyOf(row,settings) === moving.key);
     if (!row || !editable(row)) {setMoving(null);return;}
     const due = moving.bucket === 'undated' ? null : new Date(deadline);
-    if (taskSourceOf(row,settings) === 'kommo' && (!due || due.getTime() <= Date.now())) {setMoveError(copy.error);return;}
+    const lang=window.tenantI18n?.language;
+    const moveText=(ru,en,az)=>({ru,en,az})[lang]||az;
+    const futureError=()=>moveText('Выбери время позже текущего. Если до полуночи не осталось времени, перенеси задачу на завтра.',
+      'Choose a future time. If no time remains today, move the task to tomorrow.',
+      'Gələcək saatı seçin. Bu gün üçün vaxt qalmayıbsa, tapşırığı sabaha keçirin.');
+    if (taskSourceOf(row,settings) === 'kommo' && (!due || due.getTime() <= Date.now())) {setMoveError(futureError());return;}
     if (due && (Number.isNaN(due.getTime()) || taskColumns([{due_at:due.toISOString()}], new Date()).find(g => g.rows.length)?.key !== moving.bucket)) {setMoveError(copy.error);return;}
     setBusy(true);setMoveError('');
     try {await settings.onMove(moving.id,due?.toISOString() || null,row);closeMove();}
-    catch {setMoveError(copy.error);}
+    catch(error){
+      const code=error?.code||error?.message;
+      const message=['invalid_due','board_invalid_deadline','board_deadline_past'].includes(code)?futureError()
+        :error?.unknown||code==='board_outcome_unknown'?moveText('Сервер не подтвердил новый срок. Не повторяй перенос; проверь исходный запрос.',
+          'The new deadline was not confirmed. Check the original request before trying again.',
+          'Yeni son tarix təsdiqlənmədi. Təkrar etməzdən əvvəl ilkin sorğunu yoxlayın.')
+        :error?.status===403||code==='task_forbidden'?moveText('Нет доступа к изменению срока этой задачи.',
+          'You do not have permission to change this deadline.','Bu tapşırığın son tarixini dəyişmək üçün icazə yoxdur.')
+        :['board_conflict','board_source_sync_required','board_changed_since_confirmation','task_conflict','task_stale'].includes(code)
+          ?moveText('Задача изменилась или ещё не синхронизирована. Обнови список и проверь текущий срок.',
+            'The task changed or has not synced yet. Refresh and check its current deadline.',
+            'Tapşırıq dəyişib və ya sinxronizasiya olunmayıb. Siyahını yeniləyib cari son tarixi yoxlayın.')
+          :copy.error;
+      setMoveError(message);
+    }
     finally {setBusy(false);}
   };
   useEffect(() => {
@@ -627,6 +660,15 @@ function TasksView({ rows = [], settings = {} }) {
   }, [settings.target]);
   const c = taskBoardLabels[window.tenantI18n?.language] || taskBoardLabels.az;
   const groups = taskColumns(rows, now);
+  const taskDrop=(board,event)=>{
+    const task=rows.find(row=>taskKeyOf(row,settings)===drag.current);
+    const key=kanbanDropColumn(board,'[data-task-column]',event,taskDragFootprint.current)?.dataset.taskColumn;
+    const group=groups.find(item=>item.key===key);
+    if(!task||!editable(task)||!group||group.rows.includes(task)||!['today','tomorrow','upcoming','later','undated'].includes(key)
+        ||key==='undated'&&taskSourceOf(task,settings)==='kommo')return null;
+    return {task,key};
+  };
+  const clearTaskDrag=()=>{drag.current=null;taskDragFootprint.current=null;};
   const controls = <Flex role="group" aria-label={c.view} data-task-view-controls="" gap="2" wrap="nowrap">
     {['kanban', 'table'].map(value => <Button key={value} size="sm" h="44px" w="44px" minW="44px" p="0" aria-label={c[value]} title={c[value]} aria-pressed={mode === value} variant={mode === value ? 'solid' : 'outline'} onClick={() => setMode(value)}><BoardControlIcon kind={value}/></Button>)}
   </Flex>;
@@ -636,16 +678,17 @@ function TasksView({ rows = [], settings = {} }) {
       deadline={deadline} busy={busy} error={moveError} onChange={setDeadline} onSubmit={submitMove} onClose={closeMove}/>}
     {controlsTarget ? createPortal(controls, controlsTarget) : <Box mb="4">{controls}</Box>}
     {mode === 'table' ? <TasksTable rows={rows} settings={settings}/> : !rows.length ? <Empty>{settings.empty || c.empty}</Empty> :
-      <Flex data-task-kanban="" data-horizontal-scroll="" gap="4" align="flex-start" overflowX="auto" pb="3" scrollSnapType="x proximity">
+      <Flex data-task-kanban="" data-horizontal-scroll="" gap="4" align="stretch" style={{minHeight:"min(50dvh, 360px)"}} overflowX="auto" pb="3" scrollSnapType="x proximity"
+        onDragOver={event=>{if(taskDrop(event.currentTarget,event)){event.preventDefault();event.dataTransfer.dropEffect='move';}}}
+        onDrop={event=>{const target=taskDrop(event.currentTarget,event);clearTaskDrag();if(target){event.preventDefault();choose(target.task,target.key);}}}>
         {groups.map(group => <Box key={group.key} data-task-column={group.key}
-          onDragOver={event=>{if(drag.current && ['today','tomorrow','upcoming','later','undated'].includes(group.key))event.preventDefault();}}
-          onDrop={event=>{event.preventDefault();const task=rows.find(row=>taskKeyOf(row,settings)===drag.current);drag.current=null;if(task && !group.rows.includes(task))choose(task,group.key);}} flex="0 0 300px" minW="300px" w="300px" bg="app.raised" borderRadius="xl" p="3" scrollSnapAlign="start">
+          flex="0 0 300px" minW="300px" w="300px" bg="app.raised" borderRadius="xl" p="3" scrollSnapAlign="start">
           <Flex data-task-stage-header="" align="center" justify="space-between" mb="3" pb="3" borderBottomWidth="2px" borderColor={group.key === 'overdue' ? 'red.400' : group.key === 'today' ? 'green.400' : 'app.line'} gap="2">
             <Box minW="0"><Text fontSize="xs" color="app.muted">{c.count}</Text><Heading size="sm" overflowWrap="anywhere">{c[group.key]}</Heading></Box>
             <Badge data-task-stage-count="" borderRadius="full" aria-label={`${c.count}: ${group.rows.length}`}>{group.rows.length}</Badge>
           </Flex>
-          <Stack gap="3">{group.rows.length ? group.rows.map(task => <Box key={taskKeyOf(task,settings)} data-task-card="" draggable={editable(task)} onDragStart={event=>{if(!editable(task)){event.preventDefault();return;}drag.current=taskKeyOf(task,settings);event.dataTransfer.effectAllowed='move';event.dataTransfer.setData('text/plain',drag.current);}} onDragEnd={()=>{drag.current=null;}}><TasksTable rows={[task]} settings={settings}/>
-            {editable(task) && <Button data-task-move-handle="" variant="outline" size="sm" minH="44px" aria-label={copy.move} title={copy.move} style={{touchAction:'none'}} onKeyDown={event=>{if(window.matchMedia('(max-width:700px)').matches && ['Enter',' '].includes(event.key) && settings.onOpen){event.preventDefault();settings.onOpen(String(task.id || task.kommo_task_id),task);}}} onPointerDown={event=>{if(event.pointerType==='mouse')return;drag.current=taskKeyOf(task,settings);event.currentTarget.setPointerCapture(event.pointerId);}} onPointerUp={event=>{const id=drag.current;drag.current=null;if(!id||event.pointerType==='mouse')return;const column=document.elementFromPoint(event.clientX,event.clientY)?.closest('[data-task-column]');if(column&&column.dataset.taskColumn!==group.key)choose(task,column.dataset.taskColumn);}} onPointerCancel={()=>{drag.current=null;}}><svg data-task-move-grip="" aria-hidden="true" viewBox="0 0 24 24" width="20" height="20" fill="currentColor"><circle cx="8" cy="5" r="1.7"/><circle cx="16" cy="5" r="1.7"/><circle cx="8" cy="12" r="1.7"/><circle cx="16" cy="12" r="1.7"/><circle cx="8" cy="19" r="1.7"/><circle cx="16" cy="19" r="1.7"/></svg><span data-task-move-caption="">↔ {copy.move}</span></Button>}
+          <Stack gap="3">{group.rows.length ? group.rows.map(task => <Box key={taskKeyOf(task,settings)} data-task-card="" draggable={editable(task)} onDragStart={event=>{if(!editable(task)){event.preventDefault();return;}drag.current=taskKeyOf(task,settings);taskDragFootprint.current=cardDragFootprint(event,event.currentTarget);event.dataTransfer.effectAllowed='move';event.dataTransfer.setData('text/plain',drag.current);}} onDragEnd={clearTaskDrag}><TasksTable rows={[task]} settings={settings} hideCompletion/>
+            {editable(task) && <Button data-task-move-handle="" variant="outline" size="sm" minH="44px" aria-label={copy.move} title={copy.move} style={{touchAction:'none'}} onKeyDown={event=>{if(window.matchMedia('(max-width:700px)').matches && ['Enter',' '].includes(event.key) && settings.onOpen){event.preventDefault();settings.onOpen(String(task.id || task.kommo_task_id),task);}}} onPointerDown={event=>{if(event.pointerType==='mouse')return;drag.current=taskKeyOf(task,settings);taskDragFootprint.current=cardDragFootprint(event,event.currentTarget.closest('[data-task-card]'));event.currentTarget.setPointerCapture(event.pointerId);}} onPointerUp={event=>{if(event.pointerType==='mouse')return;const target=taskDrop(event.currentTarget.closest('[data-task-kanban]'),event);clearTaskDrag();if(target)choose(target.task,target.key);}} onPointerCancel={clearTaskDrag}><svg data-task-move-grip="" aria-hidden="true" viewBox="0 0 24 24" width="20" height="20" fill="currentColor"><circle cx="8" cy="5" r="1.7"/><circle cx="16" cy="5" r="1.7"/><circle cx="8" cy="12" r="1.7"/><circle cx="16" cy="12" r="1.7"/><circle cx="8" cy="19" r="1.7"/><circle cx="16" cy="19" r="1.7"/></svg><span data-task-move-caption="">↔ {copy.move}</span></Button>}
             {editable(task) && <label data-task-move-select=""><Text fontSize="sm">{copy.move}</Text><select aria-label={copy.move} value="" style={{minHeight:44,maxWidth:'100%'}} onChange={event=>choose(task,event.target.value)}><option value="">{copy.move}</option>{['today','tomorrow','upcoming','later','undated'].filter(key=>key!==group.key && !(taskSourceOf(task,settings)==='kommo' && key==='undated')).map(key=><option key={key} value={key}>{c[key]}</option>)}</select></label>}
           </Box>) : <Text textAlign="center" fontSize="sm" color="app.muted" py="4">{c.empty}</Text>}</Stack>
         </Box>)}
@@ -745,7 +788,7 @@ function DealKanban({ rows = [], catalog = [], hidden = [], onOpen, moveTargets 
   const cardActivation=useDealCardActivation(onOpen);
   const [displayRows,setDisplayRows]=useState(rows),[pending,setPending]=useState(''),[moveError,setMoveError]=useState('');
   const moveFailure=useRef(null);
-  const drag=useRef(null),busy=useRef(false),moveSnapshots=useRef(new Map()),revision=useRef(0),alive=useRef(true);
+  const drag=useRef(null),dealDragFootprint=useRef(null),busy=useRef(false),moveSnapshots=useRef(new Map()),revision=useRef(0),alive=useRef(true);
   const checkFailure=async failure=>{
     if(!failure||moveFailure.current!==failure||busy.current)return;
     const serial=revision.current;busy.current=true;setPending(dealCardKey(failure.row));
@@ -794,9 +837,17 @@ function DealKanban({ rows = [], catalog = [], hidden = [], onOpen, moveTargets 
     return visibleDealColumns(displayRows,catalog,hidden,combined);
   }, [displayRows,catalog,hidden,combined]);
   const dropStage=(row,key)=>row?dealDropStage(row,groups.find(group=>group.key===key),targets(row)):null;
+  const dealDrop=(board,event)=>{
+    const row=drag.current,key=kanbanDropColumn(board,'[data-deal-drop-column]',event,dealDragFootprint.current)?.dataset.dealDropColumn;
+    const stage=dropStage(row,key);
+    return row&&stage!=null&&String(stage)!==String(row.status_id)?{row,stage}:null;
+  };
+  const clearDealDrag=()=>{drag.current=null;dealDragFootprint.current=null;};
   if (!groups.length) return <Empty>Kanbanda sövdələşmə yoxdur.</Empty>;
   return (
-    <Box>{completionApproval&&<Text fontSize="sm" color="app.muted">{document.documentElement.lang==='ru'?'Для успешного завершения используйте «Завершить сделку»: требуется подтверждение.':document.documentElement.lang==='en'?'Use Complete deal for successful completion: approval is required.':'Uğurlu tamamlamaq üçün «Sövdələşməni tamamla» istifadə edin: təsdiq tələb olunur.'}</Text>}{moveError&&<Box><Text role="alert">{moveError}</Text>{moveFailure.current&&<Button size="sm" disabled={!!pending} onClick={()=>void checkFailure(moveFailure.current)}>{document.documentElement.lang==='ru'?'Проверить':document.documentElement.lang==='en'?'Check':'Yoxla'}</Button>}</Box>}<Flex data-horizontal-scroll="" gap="4" align="flex-start" overflowX="auto" pb="3">
+    <Box>{completionApproval&&<Text fontSize="sm" color="app.muted">{document.documentElement.lang==='ru'?'Для успешного завершения используйте «Завершить сделку»: требуется подтверждение.':document.documentElement.lang==='en'?'Use Complete deal for successful completion: approval is required.':'Uğurlu tamamlamaq üçün «Sövdələşməni tamamla» istifadə edin: təsdiq tələb olunur.'}</Text>}{moveError&&<Box><Text role="alert">{moveError}</Text>{moveFailure.current&&<Button size="sm" disabled={!!pending} onClick={()=>void checkFailure(moveFailure.current)}>{document.documentElement.lang==='ru'?'Проверить':document.documentElement.lang==='en'?'Check':'Yoxla'}</Button>}</Box>}<Flex data-deal-kanban="" data-horizontal-scroll="" gap="4" align="stretch" style={{minHeight:"min(50dvh, 360px)"}} overflowX="auto" pb="3"
+      onDragOver={event=>{if(dealDrop(event.currentTarget,event)){event.preventDefault();event.dataTransfer.dropEffect='move';}}}
+      onDrop={event=>{const target=dealDrop(event.currentTarget,event);clearDealDrag();if(target){event.preventDefault();void move(target.row,String(target.stage));}}}>
       {groups.map(({key, pipeline, name: stage, appearance, rows: items, pipelineRecord, stageRecord,aliases},index) => (
         <Box
           key={key}
@@ -804,8 +855,7 @@ function DealKanban({ rows = [], catalog = [], hidden = [], onOpen, moveTargets 
           data-combined-deal-stage={aliases?.length===2?'':undefined}
           data-native-stage={pipelineRecord?.original_pipeline_id?stageRecord.stage_id:undefined}
           data-native-pipeline={pipelineRecord?.original_pipeline_id}
-          onDragOver={event=>{if(dropStage(drag.current,key)!=null){event.preventDefault();event.dataTransfer.dropEffect='move';}}}
-          onDrop={event=>{event.preventDefault();const row=drag.current;drag.current=null;const stage=dropStage(row,key);if(stage!=null)move(row,String(stage));}}
+          data-deal-drop-column={key}
           minW="300px"
           w="300px"
           bg="app.raised"
@@ -823,8 +873,8 @@ function DealKanban({ rows = [], catalog = [], hidden = [], onOpen, moveTargets 
                 key={dealCardKey(deal)}
                 draggable={movable(deal)}
                 aria-busy={pending===dealCardKey(deal)}
-                onDragStart={event=>{if(!movable(deal)){event.preventDefault();return;}drag.current=deal;event.dataTransfer.effectAllowed='move';event.dataTransfer.setData('text/plain',dealCardKey(deal));}}
-                onDragEnd={()=>{drag.current=null;}}
+                onDragStart={event=>{if(!movable(deal)){event.preventDefault();return;}drag.current=deal;dealDragFootprint.current=cardDragFootprint(event,event.currentTarget);event.dataTransfer.effectAllowed='move';event.dataTransfer.setData('text/plain',dealCardKey(deal));}}
+                onDragEnd={clearDealDrag}
                 borderWidth="1px"
                 borderColor="app.line"
                 shadow="xs"

@@ -54,7 +54,7 @@ def _channel_options(profile):
                 except TenantLinearError:
                     continue
                 result.append({'channel_id':row['channel_id'],'name':row['name'] or 'WhatsApp','owned_by_me':bool(row['owned_by_me'])})
-            return {'sources':result}
+            return {'sources':result,'deal_context':True}
 
 
 def _validate_payload(profile,payload):
@@ -65,16 +65,37 @@ def _validate_payload(profile,payload):
         channel=str(uuid.UUID(str(payload.get('channel_id') or '')))
         request_id=str(uuid.UUID(str(payload.get('request_id') or '')))
         case_ticket_id=str(uuid.UUID(str(payload['case_ticket_id']))) if payload.get('case_ticket_id') else None
-        task_id=str(uuid.UUID(str(payload['task_id']))) if payload.get('task_id') else None
+        task_source=payload.get('task_source')
+        task_ref=str(payload.get('task_id') or '')
+        if task_source=='kommo':
+            if not re.fullmatch(r'[1-9][0-9]{0,18}',task_ref) or int(task_ref)>=2**63:
+                raise ValueError()
+            task_id=None
+        elif task_source is None:
+            task_id=str(uuid.UUID(task_ref)) if task_ref else None
+        else:
+            raise ValueError()
     except (TypeError,ValueError):
         raise TenantLinearError('Выберите WhatsApp-источник и повторите отправку.',400) from None
-    if case_ticket_id and task_id:
+    deal_source=payload.get('deal_source')
+    deal_id=str(payload.get('deal_id') or '')
+    deal_scope={}
+    if deal_source is not None or deal_id:
+        try:
+            if deal_source=='native':
+                deal_id=str(uuid.UUID(deal_id))
+            elif deal_source!='kommo' or not re.fullmatch(r'[1-9][0-9]{0,18}',deal_id) or int(deal_id)>=2**63:
+                raise ValueError()
+        except ValueError:
+            raise TenantLinearError('Invalid deal.',400) from None
+        deal_scope={'deal_source':deal_source,'deal_id':deal_id}
+    if sum(map(bool,(case_ticket_id,task_id,deal_scope,task_source)))>1:
         raise TenantLinearError('Некорректный запрос.',400)
     phone=normalize_international_number(payload.get('phone'))
     text=payload.get('text')
     if not isinstance(text,str) or not text.strip() or len(text.strip())>8000:
         raise TenantLinearError('Введите сообщение длиной до 8000 символов.',400)
-    return {'channel_id':channel,'request_id':request_id,'phone':phone,'text':text.strip(),**({'case_ticket_id':case_ticket_id} if case_ticket_id else {'task_id':task_id} if task_id else {})}
+    return {'channel_id':channel,'request_id':request_id,'phone':phone,'text':text.strip(),**({'case_ticket_id':case_ticket_id} if case_ticket_id else {'task_id':task_id} if task_id else {}),**deal_scope,**({'task_source':'kommo','task_ref':task_ref} if task_source else {})}
 
 
 def _validate_case_phone(cur,profile,ticket_id,phone,channel_id):
@@ -109,6 +130,73 @@ def _validate_task_phone(cur,profile,task_id,phone):
     if verified!='+'+phone:
         raise TenantLinearError('Номер клиента не подтверждён для этой задачи.',409)
     return str(task['contact_id'])
+
+
+def deal_contact(cur, profile, source, deal_id, *, update=False):
+    """Use the deal's current CRM contact, never an inferred phone match."""
+    from tenant_crm_native_access import CRMAccessError, scoped_sql
+    from tenant_deal_feed_tasks import kommo_target
+    from tenant_deal_dialog_candidates import allowed_kommo
+    from tenant_policy import TenantPolicy
+    tenant=profile['tenant_id']
+    binding=None
+    if source=='kommo_task':
+        from tenant_task_flow import TaskFlowError, _rows
+        from tenant_task_customer import _kommo_link_task
+        from tenant_crm_relation_identity import lock_read_binding
+        if not TenantPolicy(profile).allows('tasks'):
+            return None
+        try:
+            if update:
+                binding,task=_kommo_link_task(cur,profile,deal_id)
+            else:
+                binding=lock_read_binding(cur,tenant)
+                rows=_rows(cur,profile,'kommo',task_id=deal_id) if binding else []
+                task=rows[0] if rows and rows[0].get('source_revision') else {}
+        except TaskFlowError:
+            return None
+        contact=task.get('contact_card_id')
+    elif source=='native':
+        view, view_args=scoped_sql(profile,'deals','view','d')
+        edit, edit_args=scoped_sql(profile,'deals','update','d') if update else ('TRUE',[])
+        cur.execute(f"""SELECT d.contact_id FROM saas_crm_native_deals d
+          WHERE d.tenant_id=%s::uuid AND d.id=%s::uuid AND d.archived_at IS NULL
+          AND ({view}) AND ({edit})""" + (' FOR SHARE OF d' if update else ''),
+          (tenant,deal_id,*view_args,*edit_args))
+        contact=(cur.fetchone() or {}).get('contact_id')
+    else:
+        try:
+            binding,deal,fields=kommo_target(cur,profile,deal_id)
+        except CRMAccessError:
+            return None
+        if update and not allowed_kommo(TenantPolicy(profile),deal,update=True):
+            return None
+        contact=fields.get('contact_id')
+    if not contact:
+        return None
+    predicate,args=scoped_sql(profile,'customers','view','c')
+    cur.execute(f"""SELECT c.phone FROM saas_crm_native_contacts c
+           WHERE c.tenant_id=%s::uuid AND c.id=%s::uuid AND c.archived_at IS NULL AND ({predicate})"""
+           + (' FOR SHARE OF c' if update else ''),(tenant,contact,*args))
+    row=cur.fetchone()
+    phone=re.sub(r'[\s().-]','','' if not row else str(row.get('phone') or ''))
+    if not re.fullmatch(r'\+[1-9][0-9]{5,14}',phone):
+        return None
+    return (str(contact),phone[1:],str(binding.account_id) if binding else '',
+            str(binding.connection_generation) if binding else '')
+
+
+def _link_deal_dialog(cur, tenant, payload, target, route):
+    if not target:
+        return
+    contact,phone,account,generation=target
+    cur.execute("""INSERT INTO saas_crm_composed_deal_routes
+       (tenant_id,deal_source,deal_id,account_id,generation,contact_id,phone,channel_id,conversation_id,lead_id)
+       VALUES (%s::uuid,%s,%s,%s,%s,%s::uuid,%s,%s::uuid,%s,%s)
+       ON CONFLICT (tenant_id,deal_source,deal_id,account_id,generation,channel_id,conversation_id)
+       DO UPDATE SET contact_id=excluded.contact_id,phone=excluded.phone,lead_id=excluded.lead_id""",
+       (tenant,payload['deal_source'],payload['deal_id'],account,generation,contact,phone,
+        route['channel_id'],route['conversation_id'],route['lead_id']))
 
 
 def _link_task_dialog(cur, tenant, payload, contact_id, route):
@@ -176,6 +264,13 @@ def _prepare(profile,payload):
                 _validate_case_phone(cur,profile,payload['case_ticket_id'],payload['phone'],payload['channel_id'])
             task_contact = (_validate_task_phone(cur,profile,payload['task_id'],payload['phone'])
                             if payload.get('task_id') else None)
+            deal_target=None
+            if payload.get('task_source')=='kommo':
+                payload={**payload,'deal_source':'kommo_task','deal_id':payload['task_ref']}
+            if payload.get('deal_id'):
+                deal_target=deal_contact(cur,policy.profile,payload['deal_source'],payload['deal_id'],update=True)
+                if not deal_target or deal_target[1]!=payload['phone']:
+                    raise TenantLinearError('Deal contact or permissions changed.',409)
             cur.execute('''SELECT ch.name FROM saas_connect_channels ch JOIN saas_tenants t ON t.id=ch.tenant_id
               JOIN saas_tenant_integrations i ON i.tenant_id=t.id AND i.provider='connect' AND i.status='connected'
               WHERE ch.tenant_id=%s::uuid AND ch.connect_channel_id=%s::uuid AND ch.active
@@ -213,6 +308,7 @@ def _prepare(profile,payload):
                 receipt=cur.fetchone()
                 recover=bool(receipt and int(receipt['lead_id'])==route['lead_id']
                              and receipt['input_hash']==fingerprint(command))
+                _link_deal_dialog(cur,tenant,payload,deal_target,route)
                 conn.commit()
                 return {'route':route,'existing':True,'recover':recover,'command':command if recover else None}
 
@@ -244,6 +340,8 @@ def _prepare(profile,payload):
                 require_access(cur,tenant,actor,'connect',payload['channel_id'],row['conversation_id'],'view',owner=policy.profile.get('role')=='owner')
                 route=_display_route(row)
                 _link_task_dialog(cur,tenant,payload,task_contact,route)
+                _link_deal_dialog(cur,tenant,payload,deal_target,route)
+                conn.commit()
                 return {'route':route,'existing':True,'recover':False}
             row={**row,'channel_name':channel_row['name']}
             route=_display_route(row)
@@ -255,8 +353,19 @@ def _prepare(profile,payload):
             if not connect_route(cur,tenant,route['lead_id']):
                 raise TenantLinearError('Выбранный WhatsApp-источник не подтвердил маршрут отправки.',409)
             _link_task_dialog(cur,tenant,payload,task_contact,route)
+            _link_deal_dialog(cur,tenant,payload,deal_target,route)
         conn.commit()
     return {'route':route,'existing':False,'recover':False,'lifecycle':lifecycle}
+
+
+def _kommo_task_dialogs(profile, ident):
+    from tenant_deal_dialogs import composed_routes
+    with _connect() as conn,conn.cursor() as cur:
+        tenant,actor,policy=access(cur,profile,'dialogs')
+        target=deal_contact(cur,policy.profile,'kommo_task',ident)
+        routes=composed_routes(cur,policy,'kommo_task',ident,target)
+        return {'dialogs':routes,
+                'compose_phone':'+'+target[1] if target and policy.allows_action('dialogs','update') else ''}
 
 
 def handler(member_from_request,canonical_origin,request_provider,wait_slot,logger):
@@ -267,7 +376,13 @@ def handler(member_from_request,canonical_origin,request_provider,wait_slot,logg
             if not profile:raise TenantLinearError('Нет доступа.',403)
             if request.method=='GET':
                 _expected(request.query,profile)
-                result=await asyncio.to_thread(_channel_options,profile)
+                if request.query.get('task_source')=='kommo':
+                    ident=request.query.get('task_id','')
+                    if not re.fullmatch(r'[1-9][0-9]{0,18}',ident) or int(ident)>=2**63:
+                        raise TenantLinearError('Invalid task.',400)
+                    result=await asyncio.to_thread(_kommo_task_dialogs,profile,ident)
+                else:
+                    result=await asyncio.to_thread(_channel_options,profile)
                 return web.json_response({'success':True,'result':result},headers=headers)
             require_json_post(request,canonical_origin)
             if request.content_length is not None and request.content_length>12000:

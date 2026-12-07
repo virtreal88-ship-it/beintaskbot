@@ -17,7 +17,7 @@ const html = fs.readFileSync(path.join(docs, 'tenant-app.html'), 'utf8').replace
       fs.readFileSync(path.join(docs, file), 'utf8').replace(/<\/script/gi, '<\\/script') + '</script>' : '';
   });
 
-function installDealResponses({native, linking, limited, operatorCompany, longDetails, pilot, phoneInChat, autoLink, dialogPhone, dialogCompany}) {
+function installDealResponses({native, linking, limited, operatorCompany, longDetails, pilot, phoneInChat, autoLink, dialogPhone, dialogCompany, firstPaint}) {
   const f = window.taskFlowFixture, originalFetch = window.fetch;
   const channel = '10000000-0000-4000-8000-000000000301';
   const route = {provider:'connect', channel_id:channel,
@@ -61,6 +61,9 @@ function installDealResponses({native, linking, limited, operatorCompany, longDe
   if(dialogPhone)route.phone=dialogPhone;
   const contact='10000000-0000-4000-8000-000000000302';
   if(!longDetails&&!limited){local.contact_id=contact;kommo.linked_contact_id=contact;}
+  if(firstPaint)Object.assign(kommo,{can_edit_customer:true,customer_revision:'a'.repeat(64),
+    form_details:{title:detail.title,pipeline_id:'1',stage_id:'2',contact_id:contact,company_id:null,responsible_id:null,description:detail.description},
+    linked_contact_preview:{id:contact,display_name:detail.contact_name,phone:detail.contact_phone}});
   const access = {view:true, create:!limited, update:!limited, delete:!limited};
   Object.assign(f.profile.capabilities.modules,{deals:true,dialogs:true});
   f.profile.capabilities.actions={deals:access,tasks:access,customers:{view:!limited}};
@@ -96,7 +99,10 @@ function installDealResponses({native, linking, limited, operatorCompany, longDe
       if(rows[fields.action])return json({company_section:{state:'available',rows:rows[fields.action]}});
       return json({},400);
     }
-    if(p==='/api/platform/crm/native/contacts/'+contact&&method==='GET')return limited?json({},403):json({data:{id:contact,display_name:detail.contact_name,phone:detail.contact_phone,company_name:detail.company_name}});
+    if(p==='/api/platform/crm/native/contacts/'+contact&&method==='GET'){
+      if(firstPaint)await new Promise(done=>{dealProof.releaseContact=done;});
+      return limited?json({},403):json({data:{id:contact,display_name:detail.contact_name,phone:detail.contact_phone,company_name:detail.company_name}});
+    }
     if(p==='/api/platform/crm/native/tasks'&&method==='POST'){
       const command=JSON.parse(options.body);
       if(command.from_deal){
@@ -128,8 +134,10 @@ function installDealResponses({native, linking, limited, operatorCompany, longDe
         local.updated_at='2026-11-25T16:10:00Z';}
       return json({deal:local});
     }
-    if(p==='/api/platform/crm/deal')return url.searchParams.has('details')?
-      json({details:limited?{}:{responsible_name:'Айдан Алиева'}}):json({deal:kommo});
+    if(p==='/api/platform/crm/deal'){
+      if(firstPaint&&url.searchParams.has('feed'))await new Promise(done=>{dealProof.releaseDeal=done;});
+      return url.searchParams.has('details')?json({details:limited?{}:{responsible_name:'Айдан Алиева'}}):json({deal:kommo});
+    }
     if(p==='/api/platform/crm/deal/notes')return json({notes:[{id:'note-1',text:'Клиент подтвердил время установки.',created_at:'2026-11-25T16:00:00Z'}],
       calls:[{type:'call_in',created_at:'2026-11-25T16:01:00Z'}],stages:[{stage_id:'2',pipeline_id:'1',created_at:'2026-11-25T15:00:00Z'}]});
     if(p==='/api/platform/crm/deal-board-preferences')return json({catalog:[]});
@@ -236,6 +244,32 @@ async function open(page, native) {
   return modal;
 }
 
+async function checkDealFirstPaint(browser,native){
+  const page=await browser.newPage({viewport:{width:1440,height:900}});
+  page.setDefaultTimeout(6500);
+  try{
+    await page.addInitScript(installFixture,{});
+    await page.addInitScript(installDealResponses,{native,linking:'none',firstPaint:true});
+    await page.route('https://fixture.test/**',r=>r.request().isNavigationRequest()?r.fulfill({contentType:'text/html',body:html}):r.abort());
+    await page.goto('https://fixture.test/app?view=deals&lang=ru');
+    await page.waitForFunction(()=>window.tenantProfileSnapshot?.member?.active===true);
+    if(native)await page.evaluate(()=>void window.tenantContactsBridge.openEntity('deal',taskFlowFixture.deal));
+    else{
+      await page.evaluate(()=>void window.tenantContactsBridge.openLegacyDeal(7,{editCustomer:true}));
+      await page.waitForFunction(()=>dealProof.releaseDeal&&dealProof.requests.some(r=>r.p.endsWith('/deal/notes')&&r.query.includes('include_events=1')));
+      await page.evaluate(()=>dealProof.releaseDeal());
+    }
+    const modal=page.locator(native?'#nativeEntityCard':'#dealModal');
+    const link=modal.locator('[data-deal-entity-link=customer] .deal-person');
+    await link.getByText('+994 50 123 45 67',{exact:true}).waitFor();
+    assert.equal(await link.isDisabled(),true);
+    await page.waitForFunction(()=>dealProof.releaseContact);
+    await page.evaluate(()=>dealProof.releaseContact());
+    await page.waitForFunction(()=>Array.from(document.querySelectorAll('.modal.show [data-deal-entity-link=customer] .deal-person')).some(node=>!node.disabled));
+    assert.equal(await link.getByText('+994 50 123 45 67',{exact:true}).count(),1);
+  }finally{await page.close();}
+}
+
 async function checkCreateTaskFromDeal(browser,native){
   const page=await browser.newPage({viewport:{width:390,height:900}});
   page.setDefaultTimeout(8000);
@@ -249,7 +283,7 @@ async function checkCreateTaskFromDeal(browser,native){
     const composer=deal.locator('.deal-feed-compose');
     await composer.getByRole('button',{name:'Задача',exact:true}).click();
     await composer.getByRole('textbox',{name:'Описание задачи'}).fill('Задача из карточки сделки');
-    const save=composer.getByRole('button',{name:'Сохранить'});
+    const save=composer.getByRole('button',{name:'Подтвердить',exact:true});
     assert(await save.isDisabled(),'a deadline is required');
     await composer.locator('input[type=datetime-local]').fill('2031-01-01T10:00');
     await save.click();
@@ -557,6 +591,8 @@ async function checkDealDialogueRecovery(browser){
   const screenshots=process.env.DEAL_CARD_SCREENSHOTS;
   if(screenshots)fs.mkdirSync(screenshots,{recursive:true});
   try{
+    for(const native of [true,false])await checkDealFirstPaint(browser,native);
+    if(process.env.DEAL_FIRST_PAINT_ONLY){console.log('PASS deal feed requests and linked phone before delayed lookup');return;}
     const variants=[[false,360,'none',false,'dark',true],
         [false,1440,'empty'],[false,1440,'none'],[true,390,'none'],[true,390,'wrong'],[true,390,'denied',true],[false,390,'none',true]];
     for(const native of [false,true])for(const width of [1440,390])for(const theme of ['light','dark'])variants.push([native,width,'linked',false,theme]);
@@ -592,7 +628,10 @@ async function checkDealDialogueRecovery(browser){
       }else{
         if(!limited)await info.locator('.deal-company-from-contact').filter({hasText:'Araz Retail'}).waitFor();
         if(native&&!limited){
-          await info.getByRole('button',{name:'Айгюн Мамедова · +994 50 123 45 67',exact:true}).waitFor();
+          const linkedContact=info.locator('[data-deal-entity-link=customer] button.deal-person');
+          await linkedContact.locator('[data-deal-client-name]').getByText('Айгюн Мамедова',{exact:true}).waitFor();
+          assert.equal(await linkedContact.locator('[data-deal-client-phone]').innerText(),'+994 50 123 45 67');
+          assert.equal(await linkedContact.isEnabled(),true);
         }else{
           assert(await info.getByText('Айгюн Мамедова',{exact:true}).isVisible());
           assert(await info.getByText('+994 50 123 45 67',{exact:true}).isVisible());
@@ -669,15 +708,15 @@ async function checkDealDialogueRecovery(browser){
         }
         if(native){
           if(width<900)await modal.locator('[data-deal-pane=data]').click();
-          const stage=modal.locator('[data-deal-stage-selection]'),save=modal.locator('[data-crm-header-save]');
+          const stage=modal.locator('[data-deal-stage-selection]');
+          const requested=await stage.locator('option[data-stage="3"]').getAttribute('value');
           await page.evaluate(()=>{dealProof.rejectMove=true;});
-          await stage.selectOption(await stage.locator('option[data-stage="3"]').getAttribute('value'),{force:true});
-          await save.click();
+          await stage.selectOption(requested,{force:true});
           await modal.getByText('Смена этапа отклонена',{exact:true}).waitFor();
-          assert.equal(JSON.parse(await stage.inputValue())[1],'3','failed save keeps the requested value');
+          assert.equal(JSON.parse(await stage.inputValue())[1],'2','a rejected automatic stage save restores the last confirmed stage');
           await page.evaluate(()=>{dealProof.rejectMove=false;});
-          await save.click();
-          await page.locator('#crmSaveSuccess:visible').waitFor();
+          await stage.selectOption(requested,{force:true});
+          await page.waitForFunction(()=>document.querySelector('#nativeEntityCard [data-deal-stage-selection]')?.value===JSON.stringify(['1','3'])&&!document.querySelector('#nativeEntityCard [data-crm-header-save]')?.disabled);
           assert.equal(JSON.parse(await stage.inputValue())[1],'3');
           const title=modal.locator('#nativeEntityTitle input');
           assert.equal(await title.inputValue(),'Подключение кассового модуля');
@@ -717,12 +756,17 @@ async function checkDealDialogueRecovery(browser){
         await modal.locator('[data-deal-pane=data]').click();
         const remove=modal.getByRole('button',{name:'Удалить',exact:true});
         const menu=modal.getByRole('button',{name:'Действия',exact:true});
-        await page.evaluate(()=>{window.confirm=()=>false;});
+        const confirmation=page.locator('#crmRecordRemoval');
         await menu.click();await remove.click();
+        await confirmation.waitFor({state:'visible'});
         assert.equal(await page.evaluate(()=>dealProof.requests.filter(r=>r.body?.action==='archive').length),0);
-        await page.evaluate(()=>{window.confirm=()=>true;});
+        await confirmation.locator('[data-crm-removal-cancel]').click();
+        await confirmation.waitFor({state:'detached'});
+        assert.equal(await modal.isVisible(),true);
+        assert.equal(await page.evaluate(()=>dealProof.requests.filter(r=>r.body?.action==='archive').length),0);
         if(await menu.getAttribute('aria-expanded')!=='true')await menu.click();
         await remove.click();
+        await confirmation.locator('[data-crm-removal-confirm]').click();
         await modal.waitFor({state:'hidden'});
         assert.equal(await page.evaluate(()=>dealProof.archived),true);
         assert.equal(await page.evaluate(()=>dealProof.requests.filter(r=>r.body?.action==='archive').length),1);

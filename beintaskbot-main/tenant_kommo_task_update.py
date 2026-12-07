@@ -58,6 +58,62 @@ def cache_confirmed(cur, profile, payload, result):
        payload['expected_text'], payload['text']))
 
 
+def update_locally(profile, payload, *, verify_only=False):
+    """Persist task text in CRM with an atomic, scoped confirmation."""
+    import hashlib
+    import json
+    from dataclasses import asdict
+    from tenant_crm_relation_identity import current_binding
+    from tenant_kommo_board_provenance import require
+    from tenant_kommo_local_state import audit, read, write
+    from tenant_task_commands import TaskCommandStore
+    from tenant_task_customer import _kommo_write_scope
+    from tenant_task_flow import _profiles, _require_schema, _rows
+
+    tenant, actor, ident = str(profile['tenant_id']), int(profile['telegram_id']), payload['task_id']
+    fingerprint = hashlib.sha256(json.dumps({'operation': OPERATION, **payload}, sort_keys=True).encode()).hexdigest()
+    store = TaskCommandStore(tenant, actor, payload['request_id'], fingerprint)
+    try:
+        store.lock_task(int(ident))
+        state = store.state
+        if state and not state.get('local_only'):
+            # An older provider command may have gone through. Never replace it implicitly.
+            error = TaskFlowError('board_outcome_unknown', 409)
+            error.keep_request = True
+            raise error
+        if verify_only and not state:
+            raise TaskFlowError('board_not_found', 404)
+        with store.conn.cursor() as cur:
+            _require_schema(store.conn)
+            binding = current_binding(cur, tenant)
+            if not binding or (state and state.get('board_binding') != asdict(binding)):
+                raise TaskFlowError('board_source_sync_required', 409)
+            current, _ = _profiles(cur, tenant, actor)
+            rows = _rows(cur, current, 'kommo', task_id=ident)
+            if not rows or not _kommo_write_scope(cur, current, binding, ident, lock=True):
+                raise TaskFlowError('task_forbidden', 403)
+            revision = require(cur, binding, 'tasks', ident, payload['source_revision'], allow_latest=bool(state))
+            row = rows[0]
+            if state.get('step') == 'done':
+                if row['text'] != state['result']['task_text']:
+                    raise TaskFlowError('board_changed_since_confirmation', 409)
+                return {**state['result'], 'source_revision': revision}
+            if row['status'] != 'open':
+                raise TaskFlowError('board_task_completed', 409)
+            if row['text'] != payload['expected_text']:
+                raise TaskFlowError('board_conflict', 409)
+            overlay = read(cur, binding, 'tasks', int(ident)) or {}
+            write(cur, binding, 'tasks', int(ident), {**overlay, 'text': payload['text']})
+            audit(cur, binding, actor, 'kommo_task_text_local', 'kommo_task', ident, {'request_id': payload['request_id']})
+            result = {'task_id': ident, 'request_id': payload['request_id'], 'source': 'kommo', 'state': 'confirmed',
+                      'text': payload['visible_text'], 'task_text': payload['text'], 'source_revision': revision, 'local_only': True}
+        store.save({'step':'done', 'local_only':True, 'board_binding':asdict(binding),
+                    'board_operation':OPERATION, 'board_payload':payload, 'result':result})
+        return result
+    finally:
+        store.close()
+
+
 def handlers(*, member, bound_request, origin, logger):
     import asyncio
     from aiohttp import web
@@ -78,6 +134,10 @@ def handlers(*, member, bound_request, origin, logger):
                 if request.content_type != 'application/json' or request.headers.get('Origin', '').rstrip('/') != origin.rstrip('/'):
                     raise TaskFlowError('task_forbidden', 403)
                 payload = normalize(await request.json())
+            from tenant_kommo_local_state import enabled
+            if enabled(profile['tenant_id']):
+                result = await asyncio.to_thread(update_locally, profile, payload, verify_only=checking)
+                return web.json_response({'success': True, **result}, headers={'Cache-Control': 'no-store'})
             result = await execute(profile, payload, bound_request, operation=OPERATION,
                 path='tasks/' + payload['task_id'], prepare=prepare, verified=verified,
                 verify_only=checking, authorize_cached=authorize_cached, cache_confirmed=cache_confirmed)

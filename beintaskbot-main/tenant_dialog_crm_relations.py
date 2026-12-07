@@ -808,7 +808,10 @@ def related_dialogs_for_deal(cur, tenant, policy, source, deal, *, binding=None,
         if deal.get('contact_id'):
             contact_ids = [str(deal['contact_id'])]
         company_id = str(deal.get('company_id') or '')
-        number = deal.get('dialog_phone') or ''
+        # The recorded source phone is not a client link. It can survive
+        # detachment or originate from another operator's dialogue. Keep
+        # exact saved routes, but expand by phone only for the visible client.
+        number = ''
         channel, conversation = deal.get('channel_id'), deal.get('conversation_id')
         if company_id and policy.kommo_access():
             binding = lock_read_binding(cur, tenant)

@@ -79,6 +79,38 @@ def _optional_read(cur, cancellation, errors, savepoint, source, error_message, 
     return value
 
 
+def composed_routes(cur, policy, source, deal_id, target):
+    from tenant_dialog_compose_api import _display_route
+    from tenant_connect_direct_identity import verified_phone_jid
+    from tenant_connect_identity import conflicted
+    if not target:
+        return []
+    tenant=policy.profile['tenant_id']
+    contact,phone,account,generation=target
+    cur.execute("""SELECT c.*,ch.name AS channel_name FROM saas_crm_composed_deal_routes l
+      JOIN saas_connect_conversations c ON c.tenant_id=l.tenant_id AND c.connect_channel_id=l.channel_id
+        AND c.conversation_id=l.conversation_id AND c.lead_id=l.lead_id
+      JOIN saas_connect_channels ch ON ch.tenant_id=l.tenant_id AND ch.connect_channel_id=l.channel_id AND ch.active
+      WHERE l.tenant_id=%s::uuid AND l.deal_source=%s AND l.deal_id=%s AND l.account_id=%s AND l.generation=%s
+        AND l.contact_id=%s::uuid AND l.phone=%s ORDER BY l.linked_at DESC LIMIT 30""",
+        (tenant,source,deal_id,account,generation,contact,phone))
+    result=[]
+    for row in cur.fetchall():
+        route=_display_route(row)
+        channel,conversation=route['channel_id'],route['conversation_id']
+        if verified_phone_jid(cur,tenant,channel,conversation)!=phone+'@s.whatsapp.net' or conflicted(cur,tenant,channel,conversation):
+            continue
+        try:
+            assert_route(cur,tenant,policy,'connect',conversation,channel,route['lead_id'],
+                         allow_closed_archive=True,owner_overview=policy.profile.get('role')=='owner')
+        except TenantLinearError as error:
+            if error.status not in (403,404,409):
+                raise
+            continue
+        result.append(route)
+    return result
+
+
 def linked_dialogs(profile, source, deal_id, *, cancellation=None):
     from tenant_connect_transport import _schema as ensure_connect_schema
     from tenant_crm_native_deals import read_deal
@@ -160,10 +192,21 @@ def linked_dialogs(profile, source, deal_id, *, cancellation=None):
             attached = _optional_read(cur, cancellation, errors, 'deal_saved_chats', 'Связанные чаты',
                 'Не удалось загрузить привязанные чаты.',
                 lambda: routes(cur, tenant, policy, source, deal_id, binding), default=[])
+            from tenant_dialog_compose_api import deal_contact
+            target = _optional_read(cur,cancellation,errors,'deal_compose_contact','WhatsApp contact',
+                'Unable to verify the customer phone.',
+                lambda: deal_contact(cur,policy.profile,source,deal_id))
+            composed = _optional_read(cur,cancellation,errors,'deal_composed_chats','WhatsApp chats',
+                'Unable to load chats started from this deal.',
+                lambda: composed_routes(cur,policy,source,deal_id,target),default=[])
+            existing_keys={(row['provider'],row['channel_id'],row['conversation_id']) for row in attached}
+            attached.extend(row for row in composed if (row['provider'],row['channel_id'],row['conversation_id']) not in existing_keys)
             attached_keys = {(row['provider'], row['channel_id'], row['conversation_id']) for row in attached}
             direct = [row for row in dialogs
                       if (row['provider'], row['channel_id'], row['conversation_id']) not in attached_keys]
             result = {'dialogs': [dict(row, relation='direct') for row in [*direct, *attached]]}
+            if target and policy.allows_action('dialogs','update'):
+                result['compose_phone']='+'+target[1]
             related = _optional_read(cur, cancellation, errors, 'deal_crm_relationships', 'CRM',
                 'Не удалось загрузить дополнительные связи контакта и компании.',
                 lambda: related_dialogs_for_deal(cur, tenant, policy, source, deal,

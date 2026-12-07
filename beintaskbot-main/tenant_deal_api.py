@@ -129,7 +129,8 @@ def handlers(context: DealApiContext) -> dict[str, Callable]:
         from tenant_kommo_local_state import enabled
         if enabled(profile['tenant_id']):
             from tenant_kommo_local_deal import deal_projection
-            row = await record_read_io.run(deal_projection, profile, row)
+            row = await record_read_io.run(deal_projection, profile, row,
+                **({'include_events':True} if request.query.get('feed')=='1' else {}))
         return web.json_response({"success": True, "deal": row}, headers={'Cache-Control': 'no-store'})
 
     return {"sync_status": sync_status, "deals": deals, "deal": deal}

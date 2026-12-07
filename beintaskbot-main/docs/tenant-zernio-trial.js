@@ -532,6 +532,78 @@
     && page?.manual_reply?.version===1&&Number.isSafeInteger(page.work.revision)&&page.work.revision>0
     && page.manual_reply.work_revision===page.work.revision ? page.work.revision : null;
 
+  function reviewLabel(action){
+    return ({ru:{enable:'Включить ИИ-черновики',pause:'Приостановить ИИ-черновики',resume:'Возобновить ИИ'},
+      az:{enable:'AI qaralamalarını aktiv et',pause:'AI qaralamalarını dayandır',resume:'AI-ni bərpa et'},
+      en:{enable:'Enable AI drafts',pause:'Pause AI drafts',resume:'Resume AI'}}[window.tenantI18n?.language]||{})[action]||'AI drafts';
+  }
+  function showReview(view, raw){
+    view.review=view.replyRevision!==null&&raw&&['enable','pause','resume'].includes(raw.action)
+      &&Number.isSafeInteger(raw.revision)&&raw.revision>=0?raw:null;
+    if(!view.reviewButton)return;
+    view.reviewButton.hidden=!view.review;
+    view.reviewButton.disabled=!!view.reviewChanging;
+    if(!view.review)return;
+    setText(view.reviewButton,reviewLabel(view.review.action));
+    if(view.review.eligible===true&&typeof view.review.inbound_id==='string'&&view.review.inbound_id)
+      queueMicrotask(()=>void reviewRequest(view,'draft'));
+  }
+  async function reviewRequest(view,requested){
+    if(chat!==view||!still(view.ctx)||document.hidden||view.reply.hidden||!view.review||
+      view.reviewChanging||view.pending||view.mutating||Date.now()>=(view.grantedUntil||0))return;
+    const offer=view.review,work=view.replyRevision,action=requested==='draft'?'draft':offer.action;
+    const {ctx}=view;
+    if(action==='draft'){
+      if(unconfirmed.has(view.draftKey)||offer.eligible!==true||view.drafting||view.replyInput.value.trim()||view.replyImage)return;
+      const attempt=JSON.stringify([offer.revision,offer.inbound_id]);
+      if(view.reviewAttempt===attempt)return;
+      view.reviewAttempt=attempt;
+      view.drafting=true;
+    }else {
+      view.reviewChanging=true;
+      view.reviewButton.disabled=true;
+    }
+    const live=()=>chat===view&&still(ctx)&&!document.hidden&&!view.reply.hidden&&view.review&&
+      view.review.revision===offer.revision&&view.replyRevision===work&&Date.now()<view.grantedUntil;
+    try{
+      const response=await fetch(prefix+'dialogs/review',{method:'POST',credentials:'same-origin',cache:'no-store',
+        redirect:'error',signal:view.abort.signal,headers:{'Content-Type':'application/json'},
+        body:JSON.stringify({expected_tenant_id:ctx.member.tenant_id,expected_user_id:String(ctx.member.telegram_id),
+          channel_id:ctx.source,thread:view.row.thread,expected_source_revision:view.row.journal_source_revision,
+          expected_work_revision:work,expected_review_revision:offer.revision,action,
+          inbound_id:action==='draft'?offer.inbound_id:null})});
+      if(!live())return;
+      if(!response.ok)throw Error('review');
+      const result=await response.json();
+      if(!live())return;
+      if(action==='draft'&&!view.mutating&&!unconfirmed.has(view.draftKey)&&!view.reviewChanging&&view.review.inbound_id===offer.inbound_id&&
+         result?.inbound_id===offer.inbound_id&&result.revision===offer.revision&&
+         typeof result.text==='string'&&result.text.trim()&&!view.replyInput.value.trim()&&!view.replyImage){
+        view.replyInput.value=result.text;
+        drafts.set(view.draftKey,result.text);
+      }
+      if(action!=='draft'){
+        if(result?.revision!==offer.revision+1||result.active!==(action!=='pause'))throw Error('review');
+        showReview(view,null);
+      }
+    }catch{
+      // Never repeat generation automatically after an uncertain result.
+      if(action!=='draft'&&live()){
+        setText(view.workStatus,({ru:'Настройка ИИ не подтверждена. Проверяем состояние…',
+          az:'AI ayarı təsdiqlənmədi. Vəziyyət yoxlanılır…',en:'AI setting not confirmed. Checking the current state…'})[window.tenantI18n?.language]||'AI setting not confirmed.');
+        view.workStatus.hidden=false;
+      }
+    }
+    finally{
+      if(action==='draft')view.drafting=false;else view.reviewChanging=false;
+      if(chat===view&&still(ctx)){
+        if(view.reviewButton)view.reviewButton.disabled=false;
+        updateReplyButton(view);
+        if(action!=='draft')void readHistory(view,view.tail?'after':'latest');
+      }
+    }
+  }
+
   function showReply(view, page) {
     view.replyRevision=replyRevision(page);
     view.reply.hidden=view.replyRevision===null;
@@ -539,6 +611,7 @@
     view.canImage=view.replyRevision!==null&&page.manual_reply.image===true;
     if(!view.canImage)view.replyImage=null;
     if (view.replyRevision===null) {
+      showReview(view,null);
       if(view.replyInput){view.replyInput.value='';view.replyInput.disabled=true;view.replySend.disabled=true;}
       return;
     }
@@ -558,7 +631,10 @@
       view.attachImage.title=imageWords()[0];view.attachImage.setAttribute('aria-label',imageWords()[0]);
       view.removeImage=button(imageWords()[1],()=>{view.replyImage=null;updateReplyButton(view);});
       view.imageName=el('span','','sub');
+      view.reviewButton=button('',()=>void reviewRequest(view,'change'));
+      view.reviewButton.hidden=true;view.reviewButton.dataset.zernioAiReview='';
       view.replySend.before(view.imagePicker,view.attachImage,view.imageName,view.removeImage);
+      view.reply.prepend(view.reviewButton);
       view.imagePicker.addEventListener('change',()=>{
         const file=view.imagePicker.files?.[0];view.imagePicker.value='';
         if(chat!==view||!still(view.ctx)||view.attachImage.disabled||!file)return;
@@ -870,7 +946,8 @@
       view.earlier.hidden=!view.next;
       clearTimeout(view.expiry);
       view.grantedUntil=started+15000;
-      showWork(view,page); showPilot(view,page); showReply(view,page); showContact(view,page); showCompany(view,page); showTaskAction(view,page);
+      showWork(view,page); showPilot(view,page); showReply(view,page); showReview(view,page.manual_reply?.review);
+      showContact(view,page); showCompany(view,page); showTaskAction(view,page);
       const replyOffered=view.replyRevision!==null;
       setText(view.status,replyOffered?'':direct()[0]); view.status.hidden=replyOffered;
       if(view.workConflict){

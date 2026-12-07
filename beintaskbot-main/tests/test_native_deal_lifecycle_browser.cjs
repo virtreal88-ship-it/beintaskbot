@@ -3,6 +3,10 @@ const {chromium}=require(process.env.PLAYWRIGHT_PATH||'../.support-test-deps/nod
 const html=fs.readFileSync('docs/tenant-app.html','utf8');
 const section=html.slice(html.indexOf('  function mountNativeDealLifecycle('),html.indexOf('  async function mountNativeDealSources('));
 assert.match(section,/mountNativeDealLifecycle/);
+const nativeCard=html.slice(html.indexOf('  function renderNativeDealCard('),html.indexOf('  function dealOpenError('));
+assert.match(nativeCard,/mountNativeDealInline/, 'keep the top customer editor');
+assert.doesNotMatch(nativeCard,/data-deal-unlink-contact|tenantCrmSyncHistory\.mount/, 'do not mount duplicate contact or technical history in the deal card');
+
 const sourceLinks=html.slice(html.indexOf('  async function mountNativeDealSources('),html.indexOf('  async function mountNativeDealEvidence('));
 const evidence=html.slice(html.indexOf('  async function mountNativeDealEvidence('),html.indexOf('  function renderNativeDealCard('));
 (async()=>{
@@ -20,12 +24,16 @@ const evidence=html.slice(html.indexOf('  async function mountNativeDealEvidence
      const path=new URL(raw,'https://fixture.test');
      const earlier=path.searchParams.has('before');
      if(earlier&&window.delay)await new Promise(done=>window.finishRead=done);
+     if(!earlier)await new Promise(done=>window.finishFirstRead=done);
      return {events:[{id:earlier?'second':'first',kind:earlier?'created':'stage_changed',at:'2026-12-05T08:00:00Z'},
        {kind:'untrusted_text',title:'Do not display'}],next_before:earlier?null:next};
     };
     const mount=new Function('state','api',code+';return mountNativeDealLifecycle;')(state,api);
     mount(document.querySelector('main'),'deal-uuid',()=>window.scope);
    },section);
+   await page.waitForFunction(()=>window.finishFirstRead);
+   assert.equal(await page.locator('[data-deal-lifecycle]').isVisible(),false,'headings are not visible while data is pending');
+   await page.evaluate(()=>window.finishFirstRead());
    const list=page.locator('[data-deal-lifecycle] li');
    await list.first().waitFor();
    assert.equal(await list.count(),1);
@@ -81,6 +89,16 @@ const evidence=html.slice(html.indexOf('  async function mountNativeDealEvidence
    assert.deepEqual(await page.evaluate(()=>opened),[
     ['92641cae-cb75-46f8-8959-149d96d30d5a',{kind:'deal',id:'deal'}],
     ['case','92641cae-cb75-46f8-8959-149d96d30d5a']]);
+   await page.evaluate(code=>{
+    const state={me:{tenant_id:'fixture-company',telegram_id:11}};
+    const id='92641cae-cb75-46f8-8959-149d96d30d5a',at='2026-12-05T08:00:00Z';
+    const api=async()=>({events:['task_created','case_opened','ai_deal_stage'].map(kind=>({id,at,kind}))});
+    const mount=new Function('state','api',code+';return mountNativeDealEvidence;')(state,api);
+    window.unifiedEntries=[];
+    return mount(document.querySelector('main'),'deal',()=>true,document.querySelector('main'),
+      {entry:(event,when)=>window.unifiedEntries.push([event.textContent,when])});
+   },evidence);
+   assert.deepEqual((await page.evaluate(()=>unifiedEntries)).map(([text])=>text.split(' · ')[0]),['ИИ сменил этап']);
    await page.close();
   }
   console.log('PASS native deal lifecycle view 390 and 1440');

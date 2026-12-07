@@ -53,7 +53,7 @@ def _parts(binding, ident, raw_proof, row, overlay):
 def _editor_fields(row, overlay):
     saved=(overlay or {}).get('deal_fields') or {}
     return dict(title=saved.get('title',row.get('name') or (row.get('raw') or {}).get('name') or ''),
-                description=saved.get('description',''), contact_id=saved.get('contact_id'),
+                description=saved.get('description',''), budget=saved.get('budget',str(row.get('price') or (row.get('raw') or {}).get('price') or 0)), contact_id=saved.get('contact_id'),
                 company_id=saved.get('company_id'), responsible_id=saved.get('responsible_id'),
                 pipeline_id=str(row.get('pipeline_id') or ''), stage_id=str(row.get('status_id') or ''))
 
@@ -77,6 +77,15 @@ def _edit_details(cur, profile, original, effective, overlay, patch):
         if value!=old[key]:
             details[key]=value
             changed.append(key)
+    if 'budget' in patch:
+        from tenant_crm_native_deals import normalize_budget
+        try:
+            budget = normalize_budget(patch['budget'])
+        except ValueError:
+            raise TaskFlowError('deal_invalid_fields') from None
+        if budget != str(old['budget']):
+            details['budget'] = budget
+            changed.append('budget')
     for key,module,table in [('contact_id','customers','saas_crm_native_contacts'),('company_id','companies','saas_crm_native_companies')]:
         value=patch[key]
         if value is not None:
@@ -129,6 +138,9 @@ def display(binding, ident, raw_proof, profile, original, effective, overlay):
         return effective
     fields,_ = _parts(binding,ident,raw_proof,original,overlay)
     effective={**effective,**fields,'can_edit_customer':can_edit(profile,original,effective)}
+    saved_budget=((overlay or {}).get('deal_fields') or {}).get('budget')
+    if saved_budget is not None:
+        effective['budget']=saved_budget
     if effective['can_edit_customer']:
         effective['form_details']=_editor_fields(effective,overlay)
     elif TenantPolicy(profile).allows_action('customers','view'):
@@ -162,7 +174,7 @@ def update(profile,data):
     relation=data.get('relation')
     if 'relation' in data and (not isinstance(relation,dict) or set(relation)!={'field','id'} or relation['field']!='contact_id'):
         raise TaskFlowError('deal_invalid_fields')
-    if 'fields' in data and (not isinstance(patch,dict) or set(patch)!=keys):
+    if 'fields' in data and (not isinstance(patch,dict) or set(patch) not in (keys, keys|{'budget'})):
         raise TaskFlowError('deal_invalid_fields')
     if not isinstance(data['lead_id'],str):
         raise TaskFlowError('deal_invalid_customer')
@@ -215,13 +227,22 @@ def update(profile,data):
             next_overlay,changed=(_edit_details(cur,current,original,effective,overlay,patch)
                                   if patch is not None else (dict(overlay or {}),[]))
         changed.extend(key for key in values if next_values[key]!=previous[key])
+        event_id=None
         if changed:
             next_overlay['customer']={**next_values,'revision':str(uuid4())}
             write(cur,binding,'leads',ident,next_overlay)
-            audit(cur,binding,actor,'kommo_deal_customer_local','kommo_lead',ident,{'updated_fields':changed,'account_id':binding.account_id,
-                          'connection_generation':binding.connection_generation})
+            audit_payload={'updated_fields':changed,'account_id':binding.account_id,
+                           'connection_generation':binding.connection_generation}
+            if {'stage_id','pipeline_id'}.intersection(changed):
+                updated=project(original,next_overlay,proof)
+                for label, item in (('from',effective),('to',updated)):
+                    audit_payload[label]={'pipeline_id':item['pipeline_id'],'stage_id':item['status_id'],'name':item.get('stage_name') or ''}
+            event_id=audit(cur,binding,actor,'kommo_deal_customer_local','kommo_lead',ident,audit_payload)
             fields,_=_parts(binding,ident,proof,original,next_overlay)
         result={**fields,'can_edit_customer':True}
+        if event_id and {'stage_id','pipeline_id'}.intersection(changed):
+            from tenant_sales_deal_events import feed_events
+            result['feed_events']=feed_events(cur,tenant,'kommo_lead',ident,binding,event_id=event_id,stage_catalog=TenantPolicy(current).deal_board())
         if patch is not None or relation is not None:
             result['form_details']=_editor_fields(project(original,next_overlay,proof),next_overlay)
         return result

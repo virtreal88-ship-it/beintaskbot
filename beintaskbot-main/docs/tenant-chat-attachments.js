@@ -54,7 +54,7 @@
   function photoVisible(host){
     const scope=host.closest?.('#chatRows,[data-support-dialog-history]');
     if(document.hidden||!freshProfile||!member||!host.isConnected||!scope||
-      !host.closest('#view-dialogs.active,.deal-linked-dialog:not([hidden]),#supportDetail:not([hidden])'))return false;
+      !host.closest('#view-dialogs.active,.deal-linked-dialog:not([hidden]),#supportDetail:not([hidden]),.task-linked-dialog-content:not([hidden])'))return false;
     if(document.getElementById('operatorCopilotBackdrop')?.hidden===false)return false;
     const rect=host.getBoundingClientRect(),chat=scope.getBoundingClientRect();
     return rect.width>0&&rect.height>0&&rect.bottom>Math.max(0,chat.top)&&rect.top<Math.min(innerHeight,chat.bottom)&&rect.right>0&&rect.left<innerWidth;
@@ -271,7 +271,7 @@
     for(const [url,preview] of previews){if(!preview.host.isConnected){stop(preview.media);URL.revokeObjectURL(url);urls.delete(url);previews.delete(url);}}
 
     document.querySelectorAll('[data-media-download]').forEach(button=>{button.onclick=()=>downloadAttachment(button,button.dataset.mediaDownload,button.closest('.operator-media-card')?.querySelector('[data-media-load-status]')||button.closest('.operator-media-card')?.querySelector('[role="status"]'));});
-    document.querySelectorAll('#chatRows [data-chat-attachment], [data-learning-chat] [data-chat-attachment], [data-support-dialog-history] [data-chat-attachment]').forEach(host=>{
+    document.querySelectorAll('#chatRows [data-chat-attachment], [data-learning-chat] [data-chat-attachment], [data-support-dialog-history] [data-chat-attachment], .task-chat-transcript [data-linked-task-id][data-chat-attachment]').forEach(host=>{
       const button=host.querySelectorAll('button[data-media-open]')[0]||host.querySelector('button'),status=host.querySelector('[data-media-load-status]')||host.querySelector('[role="status"]');
       if(!button)return;
       const menuLoad=host.querySelector('[data-media-menu-load]');if(menuLoad&&!menuLoad.dataset.bound){menuLoad.dataset.bound='true';menuLoad.onclick=()=>{menuLoad.closest('details')?.removeAttribute('open');button.click();};}
@@ -279,11 +279,12 @@
       if(host.querySelector('[data-media-preview]'))return;
       if(host.querySelector('.operator-native-audio')&&!status.textContent)status.textContent=({ru:'Аудио не загружено',az:'Səs yüklənməyib',en:'Audio not loaded'}[window.tenantI18n?.language]||'Audio is not loaded in this tab');
       const ticket=host.dataset.mediaKind==='document'&&host.closest?.('[data-support-dialog-history]')?.dataset.supportTicketId;
-      const mediaQuery=()=>new URLSearchParams({lead_id:host.dataset.attachmentLeadId||viewLead(host),message_id:host.dataset.chatAttachment,...(ticket?{support_ticket_id:ticket}:{}),...(host.closest?.('[data-owner-overview-read-only]')?{owner_overview:'1'}:{}),expected_tenant_id:member.tenant_id,expected_user_id:member.telegram_id,...(host.dataset.channelId&&host.dataset.conversationId?{channel_id:host.dataset.channelId,conversation_id:host.dataset.conversationId}:{}),...(/^[a-f0-9]{64}$/.test(host.dataset.mediaVersion||'')?{expected_media_version:host.dataset.mediaVersion}:{})});
+      const linkedTask=host.closest?.('.task-chat-transcript')&&host.dataset.linkedTaskId;
+      const mediaQuery=()=>new URLSearchParams({lead_id:host.dataset.attachmentLeadId||viewLead(host),message_id:host.dataset.chatAttachment,...(linkedTask?{linked_task_id:linkedTask}:{}),...(ticket?{support_ticket_id:ticket}:{}),...(host.closest?.('[data-owner-overview-read-only]')?{owner_overview:'1'}:{}),expected_tenant_id:member.tenant_id,expected_user_id:member.telegram_id,...(host.dataset.channelId&&host.dataset.conversationId?{channel_id:host.dataset.channelId,conversation_id:host.dataset.conversationId}:{}),...(/^[a-f0-9]{64}$/.test(host.dataset.mediaVersion||'')?{expected_media_version:host.dataset.mediaVersion}:{})});
       const previewKey=()=>mediaQuery().toString()+'|'+String(host.dataset.mediaVersion||'');
       const load=async(cachedOnly=false,automatic=false,intentBinding=null,serverCacheOnly=false,photoAuto=false)=>{
         if(button.disabled||!member||!(viewLead(host)||host.dataset.attachmentLeadId))return;
-        const passive=!!host.closest?.('[data-owner-overview-read-only]');
+        const passive=!!linkedTask||!!host.closest?.('[data-owner-overview-read-only]');
         if(passive&&cachedOnly)return;
         const requestKey=previewKey();if(pendingKeys.has(requestKey)){status.textContent=busyText();return;}
         const retry=retryAt(host,button,host.dataset.chatAttachment||'');
@@ -295,6 +296,7 @@
         if(!cachedOnly&&!canStartMedia(host)){status.textContent=busyText();return;}
         if(!previewRoom()){host.dataset.previewResidentWait='true';status.textContent=busyText();return 'resident_busy';}
         const current=epoch,who=identity(member),selected=viewLead(host)||host.dataset.attachmentLeadId,controller=new AbortController();
+        controller.taskHistory=linkedTask?host.closest('.task-chat-transcript'):null;
         controller.audioReload=automatic;controller.connectMedia=host.dataset.connectMedia==='true';controller.video=isVideo(host);if(!cachedOnly){active.add(controller);pendingKeys.set(requestKey,controller);}button.disabled=true;button.setAttribute('aria-busy','true');if(menuLoad)menuLoad.disabled=true;status.textContent=' '+text('loading','Yüklənir…');updateMediaMenu(host);
         if(serverCacheOnly||photoAuto)controller.photoHost=host;
         if(host.dataset.mediaPreviewState==='retryable')delete host.dataset.mediaPreviewState;
@@ -311,7 +313,7 @@
         let blobUrl,restoreRetained=false;
         try{
           const query=mediaQuery(),cacheKey=previewKey();
-          const disk=query.has('expected_media_version')&&query.has('channel_id')&&window.tenantDialogOnlineCache;
+          const disk=!linkedTask&&query.has('expected_media_version')&&query.has('channel_id')&&window.tenantDialogOnlineCache;
           if(serverCacheOnly)query.set('cache_only','1');
           if(photoAuto)query.set('auto_preview','1');
           let hit;
@@ -405,6 +407,14 @@
   document.addEventListener('tenant-chat-close',clear);
   // Operator history only needs preview binding; legacy loaded events carry a different contract.
   document.addEventListener('tenant-chat-attachments-ready',bind);
+  document.addEventListener('tenant-task-history-closed',event=>{
+    const history=event.detail?.history;
+    if(!history)return;
+    for(const controller of active)if(controller.taskHistory===history)controller.abort();
+    for(const [url,preview] of previews)if(history.contains(preview.host)){
+      stop(preview.media);URL.revokeObjectURL(url);urls.delete(url);previews.delete(url);
+    }
+  });
   document.addEventListener('tenant-chat-loaded',bind);
   document.addEventListener('tenant-chat-history-added',bind);
   document.getElementById('closeModal')?.addEventListener('click',clear);
