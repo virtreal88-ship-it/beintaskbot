@@ -80,6 +80,7 @@ jobs:
           tests/test_task_read_save_flow_postgres.py
           tests/test_kommo_task_reschedule.py
           tests/test_kommo_board_preflight.py
+          tests/test_task_operator_company.py
           tests/test_task_customer_context.py
           tests/test_task_customer_context_postgres.py
           tests/test_external_dialog_documents_postgres.py
@@ -102,6 +103,7 @@ jobs:
         run: |
           node tests/test_task_read_save_flow_ui.cjs
           node tests/test_tenant_task_dialog_tab.cjs
+          node tests/test_task_company_tab_ui.cjs
           node tests/test_task_move_flow.cjs
           node tests/test_kommo_task_move_flow.cjs
           node tests/test_task_move_ui.cjs
