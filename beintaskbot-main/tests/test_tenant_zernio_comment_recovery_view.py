@@ -145,3 +145,16 @@ def test_empty_continuation_is_not_deletion_and_old_history_is_never_shown_under
     with patch("tenant_scoped_access_store.read_access_profile",return_value={**OWNER,"active":False}):
         with pytest.raises(TenantLinearError,match="dialog_unavailable"):
             read(db,new)
+
+
+def test_only_titles_from_bound_post_discovery_are_displayed(bound):
+    db,scope=bound
+    discovered=post(account=ACCOUNT,video=VIDEO,title="  Spring  collection ",content="Unused caption")
+    other=post(account=ACCOUNT,video=OTHER_VIDEO,content="Do not keep",contentNotRetained=True)
+    data=post_page(1,discovered,other,more=False)
+    apply(db,scope,fetch(db,plan(db,scope,"external"),data))
+    signed(db,scope,VIDEO,"signed-title")
+    by_video={row["video"]:row for row in read(db,scope)["posts"]}
+    assert by_video[VIDEO]["title"]=="Spring collection"
+    assert not by_video[VIDEO]["historical_only"]
+    assert "title" not in by_video[OTHER_VIDEO]

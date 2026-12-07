@@ -50,23 +50,24 @@ def posts(cur,profile,source,account,incarnation,*,before=None,limit=30,fresh_sc
     # Recovery pages are bounded per collection, scoped by the primary key
     # to this generation and discovery only. Signed rows keep precedence.
     cur.execute(f"""WITH observations AS (
-        SELECT platform_post_id AS video,first_seen_at AS stamp,true AS signed
+        SELECT platform_post_id AS video,first_seen_at AS stamp,true AS signed,NULL::text AS title
           FROM saas_zernio_tiktok_posts WHERE {_SIGNED}
         UNION ALL
-        SELECT item->>'video_id',r.observed_at,false
+        SELECT item->>'video_id',r.observed_at,false,nullif(left(item->>'title',240),'')
           FROM {TABLE} r CROSS JOIN LATERAL jsonb_array_elements(r.observations) item
           WHERE {_HISTORY} AND video_key='' AND parent_key=''
     ), unified AS (
-        SELECT video,min(stamp) AS sort_at,bool_or(signed) AS signed
+        SELECT video,min(stamp) AS sort_at,bool_or(signed) AS signed,
+               (array_agg(title ORDER BY stamp DESC,title) FILTER (WHERE title IS NOT NULL))[1] AS title
           FROM observations GROUP BY video
     )
-    SELECT video,sort_at,signed FROM unified {clause}
+    SELECT video,sort_at,signed,title FROM unified {clause}
         ORDER BY sort_at DESC,video DESC LIMIT %s""",(*key[:3],*key,*params,limit+1))
     seen=cur.fetchall()
     last=seen[limit-1] if len(seen)>limit else None
     return {**_COVERAGE,"posts":[{"video":row["video"],"observed_at":_time(row["sort_at"]),
                       "source_revision":_view_revision(key,"post",row["video"]),
-                      "historical_only":not row["signed"]} for row in seen[:limit]],
+                      "historical_only":not row["signed"],**({"title":row["title"]} if row["title"] else {})} for row in seen[:limit]],
             "next_before":page_key(revision,last["sort_at"],last["video"]) if last else None}
 
 

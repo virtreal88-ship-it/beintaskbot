@@ -770,10 +770,11 @@
       view.moreAfter=page.more_after===true;
       view.burst=view.moreAfter?(view.burst||0)+1:0;
       view.earlier.hidden=!view.next;
-      setText(view.status,direct()[0]); view.status.hidden=false;
       clearTimeout(view.expiry);
       view.grantedUntil=started+15000;
       showWork(view,page); showPilot(view,page); showReply(view,page); showContact(view,page); showCompany(view,page);
+      const replyOffered=view.replyRevision!==null;
+      setText(view.status,replyOffered?'':direct()[0]); view.status.hidden=replyOffered;
       if(view.workConflict){
         view.workConflict=false;
         const current=page.work?.state;
@@ -808,18 +809,24 @@
     az:['Açıq cavab ver','Cavabı dərc et','Ləğv et','TikTok-da açıq cavab','TikTok cavabı qəbul etdi.','Göndəriş təsdiqlənməyib. TikTok-u yoxlayın və cavabı təkrarlamayın.','Cavab göndərilmədi. Girişi yoxlayın və şərhləri yeniləyin.','TikTok şərhləri'],
     en:['Reply publicly','Publish reply','Cancel','Public reply on TikTok','TikTok accepted the reply.','Send not confirmed. Check TikTok and do not resend.','No reply sent. Check access and refresh the comments.','TikTok comments'],
   };
-  function commentComposer(ctx,row,comment,current,onAccepted,attempts){
+  function commentComposer(ctx,row,comment,current,onAccepted,attempts,footer){
     const language=publicLabels[window.tenantI18n?.language]||publicLabels.ru;
     const name=row.video+':'+comment.comment;
-    const wrap=el('div'), note=el('p'), form=el('form');
+    const wrap=el('div'), note=el('p','','operator-comment-note'), form=el('form','','operator-composer operator-comment-composer');
     const input=el('textarea');input.maxLength=1000;input.rows=2;
-    input.style.width='100%';input.setAttribute('aria-label',language[3]);
+    input.placeholder=language[3];input.setAttribute('aria-label',language[3]);
     note.setAttribute('role','status');
     form.hidden=true;
-    const start=button(language[0],()=>{form.hidden=false;start.hidden=true;input.focus();});
-    const close=button(language[2],()=>{form.hidden=true;start.hidden=false;start.focus();});
-    const send=el('button',language[1]);send.type='submit';
-    form.append(input,send,close);
+    const start=button(language[0],()=>{
+      if(!current()||attempts.has(name))return;
+      if(footer)footer.replaceChildren(form);
+      form.hidden=false;input.focus();
+    });
+    const close=button(language[2],()=>{form.hidden=true;if(footer?.firstElementChild===form)footer.replaceChildren();start.focus();});
+    const send=el('button',language[1],'operator-comment-send');send.type='submit';send.disabled=true;
+    input.oninput=()=>{send.disabled=!input.value.trim();};
+    const actions=el('div','','operator-composer-actions');actions.append(close,send);
+    form.append(el('strong',language[3],'operator-comment-target'),input,actions);
     const prior=attempts.get(name);
     if(prior){
       start.hidden=true;
@@ -851,12 +858,13 @@
       if(!current())return;
       if(state==='confirmed'){
         input.value='';form.hidden=true;start.hidden=true;note.textContent=language[4];
+        if(footer?.firstElementChild===form)footer.replaceChildren();
         onAccepted();
       }else if(state==='not_sent'){
         input.disabled=close.disabled=send.disabled=false;note.textContent=language[6];
-      }else note.textContent=language[5];
+      }else{start.hidden=true;note.textContent=language[5];}
     };
-    wrap.append(start,form,note);
+    wrap.append(start,note);if(!footer)wrap.append(form);
     return wrap;
   }
   function mountComments(member,source,signal,panel) {
@@ -864,7 +872,10 @@
     const ctx={member,source,abort:new AbortController()};
     signal.addEventListener('abort',()=>ctx.abort.abort(),{once:true});
     const scope=ctx.abort.signal;
-    const posts=el('div'), active=el('div'), attempts=new Map();
+    const posts=el('div'), active=el('div','','operator-chat-history'), attempts=new Map();
+    const header=el('header','','operator-publication-head'),heading=el('h3');header.hidden=true;header.append(heading);
+    const fallback=({ru:'Без названия',az:'Başlıqsız',en:'Untitled'})[window.tenantI18n?.language]||'Untitled';
+    const title=(row)=>String(row.title||row.caption||'').trim()||fallback;
     let selected=null, version=0, loading=false;
     const postPage=async before=>{
       if(loading||scope.aborted)return; loading=true;
@@ -872,12 +883,18 @@
         const page=await get(ctx,'comments',{before,limit:25});
         if(scope.aborted)return;
         posts.querySelector('[data-zernio-more]')?.remove();
-        if(!before)posts.replaceChildren();
+        if(!before){
+          posts.replaceChildren();selected=null;version++;header.hidden=true;panel.footer?.replaceChildren();
+          active.replaceChildren(el('p',words()[4]));
+        }
         for(const row of page.posts){
-          const entry=item(row.video,()=>{posts.querySelectorAll('[aria-pressed]').forEach(b=>b.setAttribute('aria-pressed',String(b===entry)));
-            selected=row;version++;active.replaceChildren();
+          const entry=el('button','','operator-row');entry.type='button';
+          entry.append(el('span',title(row),'operator-publication-name'),el('span',date(row.observed_at),'operator-publication-date'));
+          entry.onclick=()=>{posts.querySelectorAll('[aria-pressed]').forEach(b=>b.setAttribute('aria-pressed',String(b===entry)));
+            selected=row;version++;heading.textContent=title(row);header.hidden=false;
+            panel.footer?.replaceChildren();active.replaceChildren();
             panel.select({focus:true}); void branch(row,active,null,null,version);
-          },date(row.observed_at));
+          };
           entry.setAttribute('aria-pressed','false'); posts.append(entry);
         }
         if(!posts.children.length)posts.append(el('p',words()[5]));
@@ -892,23 +909,32 @@
         target.querySelector(':scope > [data-zernio-more]')?.remove();
         if(!after)target.replaceChildren();
         for(const comment of page.comments){
-          const line=el('div','','operator-message'), copy=el('div','','operator-message-bubble');
-          const children=el('div'); children.hidden=true;
+          const line=el('article','','operator-comment-entry'), content=el('div','','operator-comment-content');
+          const author=comment.username?'@'+comment.username:'TikTok';
+          const avatar=el('span',comment.username?.slice(0,1).toUpperCase()||'T','operator-row-avatar');
+          avatar.setAttribute('aria-hidden','true');
+          const bubble=el('div','','operator-comment-bubble'), controls=el('div','','operator-comment-actions');
+          bubble.append(el('strong',author),el('p',comment.text||''),el('time',date(comment.created_at)));
+          const children=el('div','','operator-comment-replies'); children.hidden=true;
           let loaded=false;
-          copy.append(el('div',comment.text || ''),el('time',date(comment.created_at)),
-            button(words()[7],()=>{children.hidden=!children.hidden;if(!loaded&&!children.hidden){loaded=true;void branch(row,children,comment.comment,null,stamp);}}),children);
+          controls.append(button(words()[7],()=>{children.hidden=!children.hidden;
+            if(!loaded&&!children.hidden){loaded=true;void branch(row,children,comment.comment,null,stamp);}}));
           if(page.read_only===false&&/^[a-f0-9]{64}$/.test(comment.public_reply_revision||'')){
-            copy.append(commentComposer(ctx,row,comment,()=>!scope.aborted&&selected===row&&stamp===version&&copy.isConnected,
-              ()=>{loaded=true;children.hidden=false;void branch(row,children,comment.comment,null,stamp);},attempts));
+            controls.append(commentComposer(ctx,row,comment,()=>!scope.aborted&&selected===row&&stamp===version&&content.isConnected,
+              ()=>{loaded=true;children.hidden=false;void branch(row,children,comment.comment,null,stamp);},attempts,panel.footer));
           }
-          line.append(copy); target.append(line);
+          content.append(bubble,controls,children);line.append(avatar,content);target.append(line);
         }
         if(!target.children.length)target.append(el('p',words()[5]));
         if(page.next_after){const more=button(words()[2],()=>branch(row,target,parent,page.next_after,stamp));more.dataset.zernioMore='';target.append(more);}
-      }catch{if(!scope.aborted&&selected===row&&stamp===version)active.replaceChildren(el('p',words()[6]));}
+      }catch{if(!scope.aborted&&selected===row&&stamp===version){
+        if(target===active)panel.footer?.replaceChildren();
+        target.replaceChildren(el('p',words()[6]));
+      }}
     };
-    panel.list.append(el('small',(publicLabels[window.tenantI18n?.language]||publicLabels.ru)[7]),button(words()[1],()=>postPage(null)),posts);
-    panel.detail.append(el('p',words()[4]),active);
+    active.append(el('p',words()[4]));
+    panel.list.append(button(words()[1],()=>postPage(null)),posts);
+    panel.detail.append(header,active);
     for(const event of ['tenant-auth-pending','tenant-auth-invalid'])
       document.addEventListener(event,()=>{ctx.abort.abort();posts.replaceChildren();active.replaceChildren();},{signal:scope});
     void postPage(null);
