@@ -15,6 +15,8 @@ def migrate_crm_schema(cur) -> None:
     migrate_board_provenance(cur)
     from tenant_kommo_local_state import migrate as migrate_local_kommo
     migrate_local_kommo(cur)
+    from tenant_task_customer import migrate as migrate_task_customer
+    migrate_task_customer(cur)
     migrate_board_columns(cur)
     migrate_crm_identity_schema(cur)
     migrate_native_contacts(cur)

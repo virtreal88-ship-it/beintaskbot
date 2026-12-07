@@ -81,6 +81,7 @@ jobs:
           tests/test_kommo_task_reschedule.py
           tests/test_kommo_board_preflight.py
           tests/test_task_operator_company.py
+          tests/test_task_customer_data.py
           tests/test_task_customer_context.py
           tests/test_task_customer_context_postgres.py
           tests/test_external_dialog_documents_postgres.py

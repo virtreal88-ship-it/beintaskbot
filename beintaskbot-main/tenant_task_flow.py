@@ -329,6 +329,8 @@ def _rows(cur, profile, source, *, task_id=None, request_id=None, limit=None, se
         row['source'] = source
         result.append(public(row))
     _task_customers(cur, profile, source, result)
+    from tenant_task_customer import project as project_customer
+    project_customer(cur,profile,source,result,detail=bool(task_id))
     return result
 
 
