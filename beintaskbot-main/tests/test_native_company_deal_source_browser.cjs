@@ -8,25 +8,26 @@ const server=http.createServer((req,res)=>{const u=new URL(req.url,'http://fixtu
  browser=await chromium.launch({headless:true,executablePath:process.env.CHROMIUM_EXECUTABLE_PATH||'/usr/bin/chromium',args:['--no-sandbox']});const origin='http://127.0.0.1:'+server.address().port;
  const setup=async(width,config)=>{const context=await browser.newContext({viewport:{width,height:900}}),page=await context.newPage(),errors=[];await context.addInitScript(installNativeTaskFixture,{});await context.addInitScript(installNativeCompanyDealFixture,config);await page.route('**/*',route=>new URL(route.request().url()).origin===origin?route.continue():route.abort());page.on('pageerror',e=>errors.push(e.message));await page.goto(origin+'/app?view=deals');await page.waitForFunction(()=>window.tenantProfileSnapshot?.member?.tenant_id);const ids=await page.evaluate(()=>nativeTaskFixture.ids);return{context,page,errors,ids}};
  const posts=page=>page.evaluate(()=>nativeTaskFixture.calls.filter(c=>c.method==='POST'));
- const openDealCompany=async page=>{
-  const summary=page.locator('[data-deal-tab=company]');
-  await summary.waitFor({state:'attached'});
+ const dealData=async page=>{
   const tab=page.locator('[data-deal-pane=data]');
+  await tab.waitFor({state:'attached'});
   if(await tab.isVisible()&&await tab.getAttribute('aria-selected')==='false')await tab.click();
-  if(!await summary.evaluate(node=>node.parentElement.open))await summary.click();
+  return page.locator('#nativeEntityCard.show .deal-info-panel');
  };
  for(const width of [1280,390]){
   let b=await setup(width,{dealUpdate:true,companyUpdate:false});try{const{page,ids}=b;
-   await page.locator(`[data-native-open="deal:${ids.deal}"]`).click();
-   await openDealCompany(page);
-   await page.locator('[data-deal-company-select]').selectOption(ids.otherCompany);
-   await page.locator('[data-deal-link-company]').click();
-   await page.locator('#nativeEntityBody .deal-data-block dd').filter({hasText:/^Available company$/}).waitFor({state:'attached'});
-   await openDealCompany(page);
-   assert.deepEqual((await posts(page))[0].body,{company_id:ids.otherCompany,unlink:false});assert.equal((await posts(page))[0].path,'/api/platform/crm/native/deals/'+ids.deal+'/company-link');
-   const bounds=await page.locator('#nativeEntityCard .modal-card').boundingBox();assert(bounds&&bounds.x>=0&&bounds.x+bounds.width<=width+1,'card fits viewport');await page.screenshot({path:'/tmp/crm-source-deal-'+width+'.png'});
-   await page.evaluate(()=>{nativeTaskFixture.relationError='scoped_relation_sync_not_configured'});await page.locator('[data-deal-unlink-company]').click();await page.locator('#nativeEntityBody [role=alert]').waitFor();assert.match(await page.locator('#nativeEntityBody [role=alert]').textContent(),/Əlaqə dəyişdirilmədi/);assert.equal((await posts(page)).length,2);assert.equal(await page.evaluate(()=>nativeTaskFixture.deals[0].company_id),ids.otherCompany,'409 leaves link unchanged');
-   await page.evaluate(()=>{nativeTaskFixture.relationError=null;nativeTaskFixture.holdRelations=true});await page.locator('[data-deal-unlink-company]').click();await page.evaluate(()=>document.querySelector('[data-deal-unlink-company]').click());await page.waitForFunction(()=>nativeTaskFixture.pendingRelations.length===1);assert.equal((await posts(page)).length,3);await page.locator('#nativeEntityCard :is([data-crm-header-close],[data-native-card-close]):visible').first().click();await page.evaluate(()=>nativeTaskFixture.pendingRelations.shift()());await page.waitForTimeout(50);assert.equal(await page.locator('#nativeEntityCard').isVisible(),false,'late response cannot reopen');assert.deepEqual(b.errors,[]);
+   await page.locator('[data-feed-deal="'+ids.deal+'"]').click();
+   const data=await dealData(page),company=data.locator('.deal-company-from-contact').filter({visible:true});
+   await company.filter({hasText:'Source company'}).waitFor();
+   assert.equal(await company.getAttribute('aria-disabled'),'true');
+   assert.equal(await data.locator('[data-deal-link-company],[data-deal-unlink-company]').count(),0);
+   assert.deepEqual(await posts(page),[]);
+   const bounds=await page.locator('#nativeEntityCard .modal-card').boundingBox();
+   assert(bounds&&bounds.x>=0&&bounds.x+bounds.width<=width+1,'card fits viewport');
+   await page.screenshot({path:'/tmp/crm-source-deal-'+width+'.png'});
+   await page.locator('#nativeEntityCard [data-crm-header-close]:visible').click();
+   await page.locator('#nativeEntityCard').waitFor({state:'hidden'});
+   assert.deepEqual(b.errors,[]);
   }catch(error){throw await diagnose(b.page,error)}finally{await b.context.close()}
   b=await setup(width,{companyUpdate:true,dealUpdate:false});try{const{page,ids}=b;if(await page.locator('#nativeCrmNav').getAttribute('open')===null)await page.locator('#nativeCrmNav > summary').click();await page.locator('.nav [data-view=companies]').click();await page.locator(`[data-native-open="company:${ids.company}"]`).click();await page.locator('[data-company-tab=deals]').click();await page.locator('#companyCardDealSelect').selectOption(ids.otherDeal);await page.locator('[data-company-link=deal]').click();await page.waitForFunction(()=>nativeTaskFixture.deals[1].company_id===nativeTaskFixture.ids.company);assert.deepEqual((await posts(page))[0].body,{action:'link_deal',entity_id:ids.otherDeal});await page.locator('[data-company-tab=deals]').click();await page.locator('[data-company-unlink=deal]').first().click();await page.waitForFunction(()=>nativeTaskFixture.deals[0].company_id===null);assert.equal((await posts(page))[1].body.action,'unlink_deal');await page.screenshot({path:'/tmp/crm-source-company-'+width+'.png'});assert.deepEqual(b.errors,[]);}catch(error){throw await diagnose(b.page,error)}finally{await b.context.close()}
   b=await setup(width,{companyUpdate:true});try{const{page,ids}=b;
@@ -46,6 +47,9 @@ const server=http.createServer((req,res)=>{const u=new URL(req.url,'http://fixtu
    assert.equal(await account.isEditable(),false);
    await page.locator('#nativeCompanyName').fill('Local display name');
    await page.locator('#nativeCompanyModal :is([data-crm-header-save],#nativeCompanySave):visible').click();
+   await page.locator('#nativeCompanyForm[data-dirty=false]').waitFor();
+   assert(await page.locator('#nativeCompanyModal').isVisible(),'company save does not close the editor');
+   await page.locator('#nativeCompanyModal [data-crm-header-close]:visible').click();
    await page.locator('#nativeCompanyModal').waitFor({state:'hidden'});
    const writes=await posts(page);assert.equal(writes.length,1);
    assert.equal(writes[0].body.name,'Local display name');assert(!('operator_account' in writes[0].body));
@@ -57,8 +61,13 @@ const server=http.createServer((req,res)=>{const u=new URL(req.url,'http://fixtu
    assert.equal(await page.locator('[data-company-operator-account]').count(),0);
    assert.deepEqual(b.errors,[]);
   }catch(error){throw await diagnose(b.page,error)}finally{await b.context.close()}
-  b=await setup(width,{dealCreate:true,dealRead:false,dealUpdate:false,companyRead:false,contactRead:true});try{const{page,ids}=b;await page.waitForFunction(()=>document.querySelector('#view-deals').classList.contains('active'));assert.equal(await page.locator('#nativeDealCreate').isVisible(),true);await page.locator('.nav [data-view=profile]').click();assert.equal(await page.locator('#nativeDealCreate').isVisible(),false);if(await page.locator('#nativeCrmNav').getAttribute('open')===null)await page.locator('#nativeCrmNav > summary').click();await page.locator('.nav [data-view=deals]').click();assert.equal(await page.locator('#nativeDealsList').isVisible(),false);await page.locator('#nativeDealCreate').click();await page.locator('#nativeDealContact').selectOption(ids.contact);assert.equal(await page.locator('#nativeDealCompany').isDisabled(),true);await page.locator('#nativeDealTitle').fill('Browser creation with readable contact');await page.locator('#nativeDealModal :is([data-crm-header-save],#nativeDealForm [type=submit]):visible').click();await page.waitForFunction(()=>!document.getElementById('nativeDealModal').classList.contains('show'));const calls=await posts(page);assert.equal(calls.length,1);assert.equal(calls[0].body.contact_id,ids.contact);assert.equal(calls[0].path,'/api/platform/crm/native/deals');assert.equal(await page.evaluate(()=>nativeTaskFixture.calls.some(c=>c.method==='GET'&&c.url==='/api/platform/crm/native/deals')),false);assert.deepEqual(b.errors,[]);}catch(error){throw await diagnose(b.page,error)}finally{await b.context.close()}
-  console.log('PASS Chromium '+width+': source-company U, source-deal U, exact routes, create C/contact R, 409, duplicate click and close without reopen');
+  b=await setup(width,{dealCreate:true,dealRead:false,dealUpdate:false,companyRead:false,contactRead:true});try{const{page,ids}=b;await page.waitForFunction(()=>document.querySelector('#view-deals').classList.contains('active'));assert.equal(await page.locator('#nativeDealCreate').isVisible(),true);await page.locator('.nav [data-view=profile]').click();assert.equal(await page.locator('#nativeDealCreate').isVisible(),false);if(await page.locator('#nativeCrmNav').getAttribute('open')===null)await page.locator('#nativeCrmNav > summary').click();await page.locator('.nav [data-view=deals]').click();assert.equal(await page.locator('#nativeDealsList').isVisible(),false);await page.locator('#nativeDealCreate').click();const lookup=page.locator('#nativeDealContactLookup');await lookup.locator('input').fill('Readable');
+  await lookup.getByRole('button',{name:'Readable contact',exact:true}).click();
+  assert.equal(await page.locator('#nativeDealCompany').isDisabled(),true);await page.locator('#nativeDealTitle').fill('Browser creation with readable contact');await page.locator('#nativeDealModal :is([data-crm-header-save],#nativeDealForm [type=submit]):visible').click();await page.waitForFunction(()=>Boolean(document.getElementById('nativeDealId').value));
+  assert(await page.locator('#nativeDealModal').isVisible());
+  await page.locator('#nativeDealModal [data-crm-header-close]:visible').click();
+  const calls=await posts(page);assert.equal(calls.length,1);assert.equal(calls[0].body.contact_id,ids.contact);assert.equal(calls[0].path,'/api/platform/crm/native/deals');assert.equal(await page.evaluate(()=>nativeTaskFixture.calls.some(c=>c.method==='GET'&&c.url==='/api/platform/crm/native/deals')),false);assert.deepEqual(b.errors,[]);}catch(error){throw await diagnose(b.page,error)}finally{await b.context.close()}
+  console.log('PASS Chromium '+width+': company-owned relations, read-only deal company, permitted create and save without implicit close');
  }
  const localized=await setup(390,{dealCreate:true});
  try{
@@ -67,14 +76,14 @@ const server=http.createServer((req,res)=>{const u=new URL(req.url,'http://fixtu
      window.tenantI18n.setLanguage('ru');
      await window.tenantDealCreate.open({dialogPhone:'',createRelated:()=>{throw Error('unexpected save')}});
    });
-   await modal.getByRole('heading',{name:'Создать сделку'}).waitFor();
-   for(const label of ['Название','Воронка','Этап','Ответственный','Описание'])
+   await modal.getByRole('dialog',{name:'Создать сделку'}).waitFor();
+   for(const label of ['Этап','Ответственный','Описание'])
      await modal.getByText(label,{exact:true}).waitFor();
    assert.equal(await modal.locator('#nativeDealResponsible option').first().textContent(),'Не назначен');
    await modal.getByRole('button',{name:'Сохранить',exact:true}).waitFor();
    await page.evaluate(()=>window.tenantI18n.setLanguage('en'));
-   await modal.getByRole('heading',{name:'Create deal'}).waitFor();
-   await modal.getByRole('button',{name:'Cancel',exact:true}).click();
+   await modal.getByRole('dialog',{name:'Create deal'}).waitFor();
+   await modal.getByRole('button',{name:'Close',exact:true}).click();
    assert.deepEqual(localized.errors,[]);
  }finally{await localized.context.close()}
  const paged=await setup(390,{pagination:true});try{const {page}=paged;
@@ -93,5 +102,18 @@ const server=http.createServer((req,res)=>{const u=new URL(req.url,'http://fixtu
   assert.equal(await page.locator('#nativeCompaniesPager').isVisible(),false);
   assert.deepEqual(paged.errors,[]);console.log('PASS Chromium: Companies past 100; search resets to first results page');
  }catch(error){throw await diagnose(paged.page,error)}finally{await paged.context.close()}
- const b=await setup(390,{dealUpdate:true,companyRead:false,contactRead:false});try{const{page,ids}=b;await page.locator(`[data-native-open="deal:${ids.deal}"]`).click();await openDealCompany(page);await page.locator('[data-deal-companies-unavailable]').waitFor();assert.equal(await page.locator('[data-deal-company-select] option').count(),1);assert.equal(await page.evaluate(()=>nativeTaskFixture.calls.some(c=>c.path==='/api/platform/crm/native/companies')),false);await page.locator('[data-deal-unlink-company]').click();await page.waitForFunction(()=>nativeTaskFixture.deals[0].company_id===null);assert.deepEqual((await posts(page))[0].body,{company_id:ids.company,unlink:true});assert.deepEqual(b.errors,[]);console.log('PASS Chromium denied directory: source context survives; unlink known target without company R/U/D');}catch(error){throw await diagnose(b.page,error)}finally{await b.context.close()}
+ const b=await setup(390,{dealUpdate:true,companyRead:false,contactRead:false});try{
+  const{page,ids}=b;await page.locator('[data-feed-deal="'+ids.deal+'"]').click();
+  const data=await dealData(page);
+  const company=data.locator('.deal-company-from-contact').filter({visible:true});
+  await company.waitFor();
+  assert.equal(await company.getAttribute('aria-disabled'),'true');
+  assert.doesNotMatch(await company.textContent(),/Source company|Available company/);
+  assert.equal(await data.locator('[data-deal-link-company],[data-deal-unlink-company]').count(),0);
+  assert.equal(await page.evaluate(()=>nativeTaskFixture.calls.some(c=>c.path==='/api/platform/crm/native/companies')),false);
+  assert.deepEqual(await posts(page),[]);
+  assert.deepEqual(b.errors,[]);
+  console.log('PASS Chromium denied directory: no hidden company details or write actions on a deal');
+ }catch(error){throw await diagnose(b.page,error)}finally{await b.context.close()}
+
 }finally{if(browser)await browser.close();await new Promise(resolve=>server.close(resolve))}})().catch(e=>{console.error(e);process.exitCode=1});

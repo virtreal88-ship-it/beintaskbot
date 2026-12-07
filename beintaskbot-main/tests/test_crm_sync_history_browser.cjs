@@ -19,8 +19,9 @@ const event=(state='synced',index=1)=>({event_id:'20000000-0000-4000-8000-'+Stri
     if(type==='deal'){
      const tab=page.locator('[data-deal-tab=feed]');
      await tab.waitFor();
-     assert.equal(await page.evaluate(()=>syncHistoryFixture.calls.length),before,'opening the deal does not eagerly fetch history');
-     await tab.click();
+     assert.equal(await tab.getAttribute('aria-selected'),'true','the activity feed is the initial tab');
+     await page.waitForFunction(n=>syncHistoryFixture.calls.length===n,before+1);
+     assert.equal(await page.evaluate(()=>syncHistoryFixture.calls.length),before+1,'the visible feed reads one bounded page');
     }
    };
    await open();await page.locator('[data-sync-history-event]').waitFor();const history=page.locator('[data-sync-history]');assert.match(await history.textContent(),/journal recorded completion/);assert.match(await history.textContent(),/current external state is not verified/);assert.equal(await page.locator('[data-native-card-edit]').isHidden(),true);

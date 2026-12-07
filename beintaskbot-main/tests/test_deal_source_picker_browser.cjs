@@ -75,12 +75,13 @@ for(const denied of ['native','kommo']){
   assert.equal(await column.locator('[data-deal-source="native"]').count(),1);
   assert.equal(await column.locator('[data-deal-source="kommo"]').count(),2);
   const stagesButton=page.getByRole('button',{name:'Столбцы',exact:true});
-  const stage=page.getByRole('checkbox',{name:'Kommo pipeline · New'});
+  const row=page.getByRole('dialog',{name:'Столбцы',exact:true}).locator('[data-pipeline-settings-id="1"] [data-stage-settings-id="10"]');
+  const stage=row.getByRole('checkbox',{name:'New',exact:true});
   const save=page.getByRole('dialog').getByRole('button',{name:'Сохранить',exact:true});
   const headers=page.locator('#dealsList [data-deal-stage-header]');
   assert.equal(await headers.count(),1);
   await stagesButton.click();
-  await page.getByText('Kommo pipeline · New',{exact:true}).click();
+  await row.getByText('New',{exact:true}).click();
   await save.click();
   await stage.waitFor({state:'hidden'});
   assert.deepEqual(await page.evaluate(()=>dealSourceFixture.hidden),['1:10']);
@@ -89,7 +90,7 @@ for(const denied of ['native','kommo']){
   await stagesButton.click();
   assert.equal(await stage.isChecked(),false);
   assert.equal(await headers.count(),0);
-  await page.getByText('Kommo pipeline · New',{exact:true}).click();
+  await row.getByText('New',{exact:true}).click();
   await save.click();
   await column.locator('[data-deal-source="native"]').waitFor();
   await page.selectOption('#dealFeedSource','native');

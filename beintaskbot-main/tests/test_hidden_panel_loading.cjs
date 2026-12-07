@@ -47,9 +47,13 @@ async function navigation(){
    await tick();await tick();const resolvedView=view==='settings'?'profile':view;assert.ok(b.w.document.getElementById('view-'+resolvedView).classList.contains('active'),`direct ${view} resolves to ${resolvedView}`);
    if(view==='news')assert.match(b.w.document.getElementById('tnRows').textContent,/Synthetic tenant-a/);
    if(view==='integrations')assert.ok(b.requests.some(r=>r.url.endsWith('/integrations/connect')));
-   if(view==='settings')assert.ok(!b.requests.some(r=>r.url.endsWith('/integrations/connect/diagnostics')),'legacy Settings URL resolves to Profile without eagerly loading Connect diagnostics');
-   const before=b.nonProfile().length;b.show('dialogs');b.w.history.back();await tick();assert.ok(b.w.document.getElementById('view-'+resolvedView).classList.contains('active'),'real back restores view');
-   assert.equal(b.nonProfile().length,before,'warm back reuses rendered data');
+   if(view==='settings'){
+    await until(()=>b.requests.some(r=>r.url==='/api/platform/sessions'),'initial profile sessions request finishes mounting');
+    assert.ok(!b.requests.some(r=>r.url.endsWith('/integrations/connect/diagnostics')),'legacy Settings URL resolves to Profile without eagerly loading Connect diagnostics');
+   }
+   const before=b.nonProfile().map(r=>r.url);b.show('dialogs');b.w.history.back();await until(()=>b.w.document.getElementById('view-'+resolvedView).classList.contains('active'),'real back restores view');
+   await tick();
+   assert.deepEqual(b.nonProfile().map(r=>r.url),before,'warm back reuses rendered '+view+' data');
    b.w.history.forward();await tick();assert.ok(b.w.document.getElementById('view-dialogs').classList.contains('active'),'real forward');
   }finally{b.close();}
  }

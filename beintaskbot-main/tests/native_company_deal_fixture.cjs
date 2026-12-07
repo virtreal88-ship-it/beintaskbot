@@ -24,8 +24,18 @@ function installNativeCompanyDealFixture(config={}){
   const kind=u.pathname.split('/')[5],id=u.pathname.split('/')[6];
   if(method==='GET'){
    if(u.pathname.endsWith('/sync-history'))return response({history:{events:[],has_more:false,next_cursor:null,external_state_checked:false}});
+   if(kind==='deals'&&u.searchParams.has('contact_search')){
+    if(!a.deals.create||!a.customers.view)return response({error:'forbidden'},403);
+    const search=u.searchParams.get('contact_search').toLowerCase();
+    return response({contacts:clone(f.options.contacts.filter(row=>row.display_name.toLowerCase().includes(search)))});
+   }
    if(kind==='deals'&&u.searchParams.get('options')==='1')return response(clone(f.options));
-   if(kind==='contacts')return f.profile.capabilities.actions.customers.view?response({data:clone(f.options.contacts)}):response({error:'forbidden'},403);
+   if(kind==='contacts'){
+    if(!f.profile.capabilities.actions.customers.view)return response({error:'forbidden'},403);
+    if(!id)return response({data:clone(f.options.contacts)});
+    const row=f.options.contacts.find(item=>item.id===id);
+    return row?response({data:{...clone(row),company_id:ids.company,company_name:'Source company'}}):response({error:'not_found'},404);
+   }
    if(!f.profile.capabilities.actions[kind].view||f[kind+'Failure'])return response({error:'forbidden'},403);
    const rows=f[kind];
    if(kind==='companies'&&!id&&config.pagination){
