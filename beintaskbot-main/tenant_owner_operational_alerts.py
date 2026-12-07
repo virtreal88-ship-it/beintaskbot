@@ -1,5 +1,6 @@
 """Owner-only, incident-deduplicated alerts from existing CRM queues and receipts."""
 import asyncio
+from collections import Counter
 from datetime import datetime, timezone
 from zoneinfo import ZoneInfo
 import json
@@ -40,6 +41,41 @@ SIGNS = {
     'hot_order_reward': ('Проверить начисления по завершённым заказам', ()),
     'dialog_list': ('Проверить список CRM «Диалоги»', ()),
 }
+# This projection deliberately excludes identifiers, field values, and provider payloads.
+_SYNC_FIELDS = (
+    "provider, entity_type AS entity, 'legacy' AS operation",
+    "provider, entity_type AS entity, source_action AS operation",
+    "'kommo' AS provider, changed_type AS entity, relation AS operation",
+)
+_SYNC_PROVIDER = {'kommo':'Kommo', 'beinsystems':'BeinSystems'}
+_SYNC_ENTITY = {'contact':'контакт', 'deal':'сделка'}
+_SYNC_OPERATION = {'create':'создание', 'update':'изменение полей',
+                   'deal_contact':'связь сделки с контактом', 'contact_company':'связь контакта с компанией'}
+_SYNC_STATE = {'failed':'ошибка', 'conflict':'конфликт', 'unknown':'не подтверждено',
+               'needs_verification':'нужна сверка'}
+_SYNC_REASON = {
+    'both_sides_changed':'запись изменили с обеих сторон',
+    'scalar_remote_changed':'внешняя запись изменилась перед отправкой',
+    'scalar_readback_conflict':'проверка после отправки обнаружила расхождение полей',
+    'relation_readback_conflict':'проверка после отправки обнаружила другую связь',
+    'relation_remote_conflict':'внешняя связь уже изменилась',
+    'relation_validation_conflict':'не удалось проверить связь',
+    'legacy_scoped_revision_conflict':'версия записи изменилась',
+    'provider_http_400':'внешняя система отклонила запрос',
+    'provider_http_401':'внешняя система не подтвердила авторизацию',
+    'provider_http_403':'внешняя система отказала в доступе',
+    'provider_http_404':'внешняя запись не найдена',
+    'provider_http_409':'внешняя система сообщила о конфликте',
+    'provider_http_422':'внешняя система не приняла данные',
+    **dict.fromkeys(('kommo_create_outcome_unknown','provider_create_outcome_unknown'),
+                    'создание записи не подтверждено'),
+    **dict.fromkeys(('legacy_outcome_unknown','scalar_outcome_unknown','relation_outcome_unknown'),
+                    'результат отправки не подтверждён'),
+    **dict.fromkeys(('scalar_previous_outcome_unknown','scalar_legacy_outcome_unknown',
+                     'legacy_historical_attempt_unverified','relation_readback_unknown'),
+                    'нужно сверить результат предыдущей операции'),
+}
+
 # Delivery states are evidence of CRM uncertainty, not evidence of customer
 # non-delivery. Aged-out samples are not presented as repaired records.
 
@@ -289,15 +325,49 @@ def _count(cur, tenant, signal):
     return total
 
 
+def _sync_sample(cur, tenant):
+    rows = []
+    for (table, predicates), fields in zip(SIGNS['sync'][1], _SYNC_FIELDS):
+        cur.execute("SELECT to_regclass(%s) IS NOT NULL AS ready", (table,))
+        if not (cur.fetchone() or {}).get('ready'):
+            return None
+        cur.execute(f'''SELECT {fields}, state, error_code FROM {table}
+          WHERE tenant_id=%s::uuid AND {predicates}
+          LIMIT %s''', (tenant, CAP+1-len(rows)))
+        rows.extend(cur.fetchall())
+        if len(rows) > CAP:
+            break
+    return rows
+
+
+def _sync_groups(rows):
+    groups = Counter()
+    for row in rows:
+        provider = _SYNC_PROVIDER.get(row.get('provider'), 'Источник не указан')
+        entity = _SYNC_ENTITY.get(row.get('entity'), 'запись CRM')
+        operation = _SYNC_OPERATION.get(row.get('operation'))
+        target = f"{entity}, {operation}" if operation else entity
+        status = _SYNC_STATE.get(row.get('state'), 'статус не указан')
+        reason = _SYNC_REASON.get(row.get('error_code'), 'причина не уточнена')
+        groups[provider, target, status, reason] += 1
+    return groups
+
+
 def _step(tenant, signal, now):
     from tenant_connect_health import _owner
     with _db() as conn, conn.cursor() as cur:
         owner = _owner(cur, tenant)
         if owner is None:
             return None
-        value = _count(cur, tenant, signal)
-        if value is None:
-            return None
+        if signal == 'sync':
+            sample = _sync_sample(cur, tenant)
+            if sample is None:
+                return None
+            value = len(sample)
+        else:
+            value = _count(cur, tenant, signal)
+            if value is None:
+                return None
         cur.execute("""INSERT INTO saas_owner_operational_alert_checkpoints(tenant_id,signal)
           VALUES(%s::uuid,%s) ON CONFLICT DO NOTHING""", (tenant, signal))
         cur.execute("""SELECT value FROM saas_owner_operational_alert_checkpoints
@@ -310,6 +380,8 @@ def _step(tenant, signal, now):
         if result != state:
             cur.execute("""UPDATE saas_owner_operational_alert_checkpoints SET value=%s::jsonb,updated_at=now()
               WHERE tenant_id=%s::uuid AND signal=%s""", (json.dumps(result),tenant,signal))
+        if signal == 'sync' and item and item['kind'] == 'down':
+            item['sync_groups'] = _sync_groups(sample)
         return item
 
 
@@ -354,7 +426,18 @@ def _message(signal, item):
         'sync':'За последние 30 минут есть ошибки или неподтверждённые изменения',
         'hot_order_reward':'завершённые заказы и связанные внутренние начисления не согласованы',
     }[signal]
-    return f"CRM: {label}. {details}: {count}.\nhttps://crm.pro.az/app"
+    message = f"CRM: {label}. {details}: {count}."
+    groups = item.get('sync_groups') if signal == 'sync' else None
+    if groups:
+        selected = sorted(groups.items(), key=lambda entry: (-entry[1], entry[0]))[:5]
+        lines = [f"{n} × {provider}: {target}, {status}. Причина: {reason}."
+                 for (provider, target, status, reason), n in selected]
+        if item['count'] > CAP:
+            lines.append('Показана часть записей.')
+        elif len(groups) > len(selected):
+            lines.append(f"Другие записи: {item['count'] - sum(n for _, n in selected)}.")
+        message += '\n' + '\n'.join(lines)
+    return message + '\nhttps://crm.pro.az/app'
 
 
 async def deliver(bot, logger):

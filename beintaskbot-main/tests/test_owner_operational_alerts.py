@@ -40,6 +40,25 @@ class SignalTests(unittest.TestCase):
             s, i = alerts.transition(s, n, t, 1)
             self.assertIsNone(i)
 
+    def test_sync_details_group_by_source_operation_and_safely_render_reason(self):
+        kommo = dict(provider='kommo', entity='deal', operation='update',
+                     state='unknown', error_code='scalar_outcome_unknown')
+        relation = dict(provider='kommo', entity='contact', operation='contact_company',
+                        state='conflict', error_code='relation_readback_conflict')
+        hidden = dict.fromkeys(kommo, 'private phone and token')
+        rows = [kommo, kommo, relation, hidden]
+        rendered = alerts._message('sync', dict(kind='down', count=len(rows),
+                                                 sync_groups=alerts._sync_groups(rows)))
+        self.assertIn('2 × Kommo: сделка, изменение полей, не подтверждено.', rendered)
+        self.assertIn('результат отправки не подтверждён', rendered)
+        self.assertIn('связь контакта с компанией, конфликт', rendered)
+        self.assertIn('причина не уточнена', rendered)
+        self.assertNotIn('private phone and token', rendered)
+        capped = alerts._message('sync', dict(kind='down', count=21,
+                                    sync_groups=alerts._sync_groups([kommo] * 21)))
+        self.assertIn('Показана часть записей', capped)
+        self.assertIn('20+', capped)
+
     def test_count_only_returns_aggregate_from_each_scoped_queue(self):
         class Cursor:
             statements=[]
@@ -102,6 +121,8 @@ class PostgresSamples(unittest.TestCase):
                           'saas_crm_scalar_outbox','saas_crm_relation_outbox'):
                 cur.execute(f"""CREATE TEMP TABLE {table}(
                     tenant_id UUID, state TEXT, created_at TIMESTAMPTZ DEFAULT now(),
+                    provider TEXT, entity_type TEXT, error_code TEXT, source_action TEXT,
+                    changed_type TEXT, relation TEXT,
                     updated_at TIMESTAMPTZ DEFAULT now(), next_attempt_at TIMESTAMPTZ DEFAULT now(),
                     lease_until TIMESTAMPTZ DEFAULT now()
                 ) ON COMMIT DROP""")
@@ -121,6 +142,24 @@ class PostgresSamples(unittest.TestCase):
             self.assertEqual(alerts._count(cur,str(tenant),'send'),1)
             self.assertEqual(alerts._count(cur,str(tenant),'queue'),2)
             self.assertEqual(alerts._count(cur,str(tenant),'sync'),1)
+            cur.execute("""INSERT INTO saas_crm_scalar_outbox
+                (tenant_id,provider,entity_type,state,source_action,error_code,updated_at)
+                VALUES (%s,'kommo','deal','unknown','update','scalar_outcome_unknown',now()),
+                       (%s,'kommo','deal','unknown','update','secret payload',now()),
+                       (%s,'beinsystems','contact','conflict','update','both_sides_changed',now()-interval '31 minutes')""",
+                (tenant,other,tenant))
+            cur.execute("""INSERT INTO saas_crm_relation_outbox
+                (tenant_id,state,changed_type,relation,error_code)
+                VALUES (%s,'conflict','contact','contact_company','relation_remote_conflict')""", (tenant,))
+            sample = alerts._sync_sample(cur,str(tenant))
+            self.assertEqual(len(sample),3)
+            self.assertEqual(len(sample),alerts._count(cur,str(tenant),'sync'))
+            self.assertIn(dict(provider='kommo', entity='contact', state='conflict',
+                               operation='contact_company', error_code='relation_remote_conflict'),sample)
+            self.assertNotIn('secret payload',repr(sample))
+            cur.execute("""INSERT INTO saas_crm_scalar_outbox (tenant_id,state)
+                SELECT %s,'unknown' FROM generate_series(1,30)""", (tenant,))
+            self.assertEqual(len(alerts._sync_sample(cur,str(tenant))), alerts.CAP+1)
 
 
     def test_order_reward_mismatch_counts_only_proven_in_tenant_invariant_breaks(self):
